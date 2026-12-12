@@ -67,6 +67,9 @@ struct Length {
 		NORMAL, // gap: normal, etc.
 	};
 	Kind kind = FIXED;
+	// A percentage was written (or one of the two mixed) even where it is zero: Chrome keeps "0%" and "calc(0% + 25px)" apart from "0px"
+	// and "25px" in motion path values. Not part of ==, and only the offset-* serialisers read it (style/css_motion_path.cpp).
+	bool percent_unit = false;
 	float px = 0.0f;
 	float percent = 0.0f; // 50% => 50.0
 	Ref<RefCounted> calc; // Holds a CalcNode tree when not reducible; null otherwise.
@@ -79,6 +82,7 @@ struct Length {
 	static Length make_percent(float p_percent) {
 		Length l;
 		l.percent = p_percent;
+		l.percent_unit = true;
 		return l;
 	}
 	static Length make(Kind p_kind) {
@@ -117,6 +121,12 @@ enum Display : uint8_t {
 	DISPLAY_TABLE_COLUMN_GROUP,
 	DISPLAY_TABLE_COLUMN,
 	DISPLAY_TABLE_CAPTION,
+	// CSS Ruby 1. Appended after the table parts so the range tests above stay as they are.
+	DISPLAY_RUBY,
+	DISPLAY_RUBY_BASE,
+	DISPLAY_RUBY_TEXT,
+	DISPLAY_RUBY_BASE_CONTAINER,
+	DISPLAY_RUBY_TEXT_CONTAINER,
 };
 
 enum Position : uint8_t {
@@ -207,6 +217,32 @@ enum TextWrapMode : uint8_t {
 	TEXT_WRAP,
 	TEXT_NOWRAP
 };
+// CSS Writing Modes 4. The frame a box is laid out in follows from it (layout/layout_frame.h): horizontal-tb is the physical frame,
+// vertical-rl and sideways-rl turn the page a quarter clockwise, sideways-lr a quarter counter-clockwise, vertical-lr transposes it.
+enum WritingMode : uint8_t {
+	WRITING_MODE_HORIZONTAL_TB,
+	WRITING_MODE_VERTICAL_RL,
+	WRITING_MODE_VERTICAL_LR,
+	WRITING_MODE_SIDEWAYS_RL,
+	WRITING_MODE_SIDEWAYS_LR,
+};
+enum TextOrientation : uint8_t {
+	TEXT_ORIENTATION_MIXED,
+	TEXT_ORIENTATION_UPRIGHT,
+	TEXT_ORIENTATION_SIDEWAYS,
+};
+enum RubyPosition : uint8_t {
+	RUBY_POSITION_OVER,
+	RUBY_POSITION_UNDER,
+	RUBY_POSITION_ALTERNATE,
+	RUBY_POSITION_INTER_CHARACTER,
+};
+enum RubyAlign : uint8_t {
+	RUBY_ALIGN_SPACE_AROUND,
+	RUBY_ALIGN_START,
+	RUBY_ALIGN_CENTER,
+	RUBY_ALIGN_SPACE_BETWEEN,
+};
 enum UnicodeBidi : uint8_t {
 	UNICODE_BIDI_NORMAL,
 	UNICODE_BIDI_EMBED,
@@ -219,6 +255,13 @@ enum WordBreak : uint8_t {
 	WORD_BREAK_NORMAL,
 	WORD_BREAK_BREAK_ALL,
 	WORD_BREAK_KEEP_ALL
+};
+enum LineBreak : uint8_t {
+	LINE_BREAK_AUTO,
+	LINE_BREAK_LOOSE,
+	LINE_BREAK_NORMAL,
+	LINE_BREAK_STRICT,
+	LINE_BREAK_ANYWHERE
 };
 enum OverflowWrap : uint8_t {
 	OVERFLOW_WRAP_NORMAL,
@@ -682,6 +725,17 @@ struct MotionStyle {
 	Length anchor[2] = { Length::make_percent(50), Length::make_percent(50) };
 	PositionKind position_kind = POSITION_NORMAL;
 	Length position[2] = { Length::make_percent(50), Length::make_percent(50) };
+	// Every longhand at its initial value (a style that is, keeps no MotionStyle at all: see ComputedStyle::motion_box).
+	bool is_default() const {
+		return path == PATH_NONE && distance.kind == Length::FIXED && distance.px == 0.0f && distance.percent == 0.0f && !distance.percent_unit && distance.calc.is_null() && rotate_auto && rotate_angle == 0.0f && anchor_auto && position_kind == POSITION_NORMAL;
+	}
+};
+
+// A MotionStyle behind a reference (about 650 bytes, 14% of a ComputedStyle): nearly every element has the initial one, which is no
+// allocation, and the rest share it between copies of the style until one writes (ComputedStyle::motion_mut()).
+class MotionStyleBox : public RefCounted {
+public:
+	MotionStyle style;
 };
 
 struct ClipPath {
@@ -902,6 +956,11 @@ struct ComputedStyle {
 	float outline_offset = 0.0f;
 	Overflow overflow_x = OVERFLOW_VISIBLE;
 	Overflow overflow_y = OVERFLOW_VISIBLE;
+	// The body when it passed its overflow to the viewport (CSS Overflow 3, "Overflow: propagation to the viewport": the root's own
+	// is visible, so the body's counts): overflow_x/y above are then its used value, visible, and these are what it was given.
+	bool overflow_propagated = false;
+	Overflow propagated_overflow_x = OVERFLOW_VISIBLE;
+	Overflow propagated_overflow_y = OVERFLOW_VISIBLE;
 	int z_index = 0;
 	bool z_index_auto = true;
 	Visibility visibility = VISIBILITY_VISIBLE;
@@ -926,8 +985,24 @@ struct ComputedStyle {
 	WhiteSpaceCollapse white_space_collapse = WS_COLLAPSE;
 	TextWrapMode text_wrap_mode = TEXT_WRAP;
 	WordBreak word_break = WORD_BREAK_NORMAL;
+	LineBreak line_break = LINE_BREAK_AUTO;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
+	WritingMode writing_mode = WRITING_MODE_HORIZONTAL_TB; // inherited
+	TextOrientation text_orientation = TEXT_ORIENTATION_MIXED; // inherited
+	// text-combine-upright (inherited): 0 none, 1 all, 2..4 digits N (Chrome only knows none and all; digits is ours).
+	uint8_t text_combine_upright = 0;
+	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
+	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
+	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
+	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
+	uint8_t text_emphasis_shape = 0;
+	bool text_emphasis_filled = true;
+	String text_emphasis_string;
+	bool text_emphasis_color_auto = true;
+	Color text_emphasis_color;
+	bool text_emphasis_under = false;
+	bool text_emphasis_left = false;
 	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
 	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
 	uint8_t tab_size = 8;
@@ -963,6 +1038,10 @@ struct ComputedStyle {
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
+	uint8_t hyphenate_limit_word = 0; // hyphenate-limit-chars: the shortest word, then the most letters kept before and after the hyphen; 0 is auto
+	uint8_t hyphenate_limit_before = 0;
+	uint8_t hyphenate_limit_after = 0;
 	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
 	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
@@ -996,8 +1075,12 @@ struct ComputedStyle {
 	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
-	MotionStyle motion;
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || motion.path != MotionStyle::PATH_NONE; }
+	Ref<MotionStyleBox> motion_box; // null: offset-path none and the other four offset-* longhands initial
+	const MotionStyle &motion() const;
+	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
+	MotionStyle &motion_mut();
+	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || has_motion_path(); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
@@ -1049,6 +1132,7 @@ struct ComputedStyle {
 	BorderImageEdges border_image_outset;
 	uint8_t border_image_repeat_x = 0;
 	uint8_t border_image_repeat_y = 0;
+	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
 
 	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
 	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.
@@ -1223,9 +1307,13 @@ struct ComputedStyle {
 	// Helpers used by layout.
 	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves
 	bool is_out_of_flow() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED || float_side != 0; }
-	bool is_inline_level() const { return display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
+	bool is_vertical() const { return writing_mode != WRITING_MODE_HORIZONTAL_TB; }
+	bool is_inline_level() const { return display == DISPLAY_RUBY || display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
 	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
+	// What the author wrote for the overflow, used value or not (getComputedStyle, and the viewport's own overflow).
+	Overflow specified_overflow_x() const { return overflow_propagated ? propagated_overflow_x : overflow_x; }
+	Overflow specified_overflow_y() const { return overflow_propagated ? propagated_overflow_y : overflow_y; }
 	bool is_scroll_container() const { return overflow_x != OVERFLOW_VISIBLE && overflow_x != OVERFLOW_CLIP; }
 	// Containment that container-type implies: size containment on the contained axes (the content does not count towards the
 	// box's size) and, with it, an independent formatting context. Chrome gives container-type no more than that: no layout
@@ -1271,6 +1359,10 @@ struct StyleResult {
 	const CounterStyles *counter_styles = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
+	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up
+	// because the root's is visible. Null before the first style. The viewport's overflow is its specified_overflow_x()/y(), with
+	// visible meaning auto and clip meaning hidden.
+	const ComputedStyle *viewport_style(const Dom &p_dom) const;
 };
 
 // The OpenType features (tag -> value) the font-variant-* properties ask for. font-feature-settings applies over them.

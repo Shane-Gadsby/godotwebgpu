@@ -109,6 +109,16 @@ Copyright: 2007, Starbreeze Studios
  2007-2014, Juan Linietsky, Ariel Manzur
 License: Expat and Zlib
 
+Files: modules/html_ui/layout/hyphenation/en-gb.pat.txt
+Comment: hyph-utf8 British English hyphenation patterns
+Copyright: 1992, 1996, 2005, 2016, Dominik Wujastyk, Graham Toal
+License: Expat
+
+Files: modules/html_ui/layout/hyphenation/en-us.pat.txt
+Comment: hyph-utf8 American English hyphenation patterns
+Copyright: 1990, 2004, 2005, Gerard D.C. Kuiken
+License: hyph-en-us
+
 Files: modules/jolt_physics/spaces/jolt_temp_allocator.cpp
 Comment: Jolt Physics
 Copyright: 2021, Jorrit Rouwe
@@ -1796,6 +1806,11 @@ License: HarfBuzz
  FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
  ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
  PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+License: hyph-en-us
+ Copying and distribution of this file, with or without modification, are
+ permitted in any medium without royalty provided the copyright notice and
+ this notice are preserved.
 
 License: IJG
  The authors make NO WARRANTY or representation, either express or implied,

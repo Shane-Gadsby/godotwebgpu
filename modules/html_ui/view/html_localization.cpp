@@ -1,6 +1,6 @@
 /**************************************************************************/
-/*  html_binding.h                                                        */
-/*  html_localization.cpp                                                  */
+/*  html_localization.cpp                                                 */
+/**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
 /*                        https://godotengine.org                         */
@@ -177,13 +177,440 @@ String _fill_count(const String &p_message, int p_n) {
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Paragraphs of mixed content
+
+namespace {
+
+// Inline elements whose text is part of the paragraph's message.
+bool _is_phrasing_tag(const StringName &p_tag) {
+	static const char *tags[] = { "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", nullptr };
+	const String t = p_tag;
+	for (int i = 0; tags[i]; i++) {
+		if (t == tags[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Elements that sit in a line as one object: a `[3/]` marker in the message, their own text translated on its own.
+bool _is_atomic_tag(const StringName &p_tag) {
+	static const char *tags[] = { "br", "wbr", "img", "input", "button", "select", "textarea", "svg", "canvas", "video", "audio", "iframe", "object", "embed", "picture", "meter", "progress", "math", "godot-slot", "godot-input", nullptr };
+	const String t = p_tag;
+	for (int i = 0; tags[i]; i++) {
+		if (t == tags[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// White space runs become one space; the ends keep theirs (a message trims the whole, not each node).
+String _collapse_keep_edges(const String &p_text) {
+	String out;
+	bool pending = false;
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (_ws(c)) {
+			pending = true;
+			continue;
+		}
+		if (pending) {
+			out += ' ';
+			pending = false;
+		}
+		out += String::chr(c);
+	}
+	return pending ? out + " " : out;
+}
+
+String _escape_brackets(const String &p_text) {
+	return p_text.replace("[", "[[").replace("]", "]]");
+}
+
+// What an element is in the message of its paragraph.
+struct ParagraphSource {
+	const Dom &dom;
+	String message;
+	int counter = 0;
+	int inline_elements = 0;
+	bool has_text = false;
+	bool disqualified = false;
+	bool last_is_space = true;
+	HashMap<int, NodeId> element_of; // marker number -> element
+	HashMap<NodeId, int> index_of;
+	HashSet<int> opaque; // markers written `[3/]`
+
+	explicit ParagraphSource(const Dom &p_dom) :
+			dom(p_dom) {}
+
+	void add_text(const String &p_text) {
+		String t = _collapse_keep_edges(p_text);
+		if (t.is_empty()) {
+			return;
+		}
+		if (last_is_space && t[0] == ' ') {
+			t = t.substr(1);
+			if (t.is_empty()) {
+				return;
+			}
+		}
+		last_is_space = t[t.length() - 1] == ' ';
+		has_text = has_text || _has_letter(t);
+		message += _escape_brackets(t);
+	}
+
+	bool is_opaque(NodeId p_element) const {
+		static const StringName bind_text("bind:text");
+		const Settings s = _settings_of(dom, p_element);
+		return !s.enabled || (dom.has_attribute(p_element, bind_text) && !s.explicit_yes);
+	}
+
+	void walk(NodeId p_container) {
+		static const StringName script_tag("script"), style_tag("style"), template_tag("template");
+		for (NodeId c = dom.get(p_container).first_child; c != INVALID_NODE && !disqualified; c = dom.get(c).next_sibling) {
+			const HtmlUI::Node &n = dom.get(c);
+			if (n.internal) {
+				continue;
+			}
+			if (n.type == NODE_TEXT) {
+				add_text(n.text);
+				continue;
+			}
+			if (n.type != NODE_ELEMENT || n.tag == script_tag || n.tag == style_tag || n.tag == template_tag) {
+				continue;
+			}
+			const bool phrasing = _is_phrasing_tag(n.tag);
+			const bool atomic = _is_atomic_tag(n.tag);
+			if (!phrasing && !atomic && !is_opaque(c)) {
+				disqualified = true; // a block in the paragraph: its own paragraphs are separate
+				return;
+			}
+			const int idx = ++counter;
+			element_of[idx] = c;
+			index_of[c] = idx;
+			if (!phrasing || is_opaque(c)) {
+				opaque.insert(idx);
+				message += "[" + itos(idx) + "/]";
+				last_is_space = false;
+				continue;
+			}
+			inline_elements++;
+			message += "[" + itos(idx) + "]";
+			walk(c);
+			message += "[/" + itos(idx) + "]";
+		}
+	}
+};
+
+// The translated message as a tree: text, elements with their own content, and opaque markers.
+struct TNode {
+	enum Kind { TEXT,
+		ELEMENT,
+		OPAQUE };
+	Kind kind = TEXT;
+	String text;
+	int index = 0;
+	Vector<TNode> kids;
+};
+
+bool _read_number(const String &p_s, int &r_pos, int &r_value) {
+	int pos = r_pos;
+	int v = 0;
+	bool any = false;
+	while (pos < p_s.length() && p_s[pos] >= '0' && p_s[pos] <= '9' && v < 100000) {
+		v = v * 10 + (p_s[pos] - '0');
+		pos++;
+		any = true;
+	}
+	if (any) {
+		r_pos = pos;
+		r_value = v;
+	}
+	return any;
+}
+
+// Reads p_s from r_pos up to the `[/p_close]` that ends the element (or the end of the message for p_close 0). False when the markers
+// do not nest.
+bool _parse_message(const String &p_s, int &r_pos, int p_close, Vector<TNode> &r_out, int p_depth = 0) {
+	if (p_depth > 64) {
+		return false;
+	}
+	String text;
+	auto flush = [&]() {
+		if (!text.is_empty()) {
+			TNode t;
+			t.text = text;
+			r_out.push_back(t);
+			text = String();
+		}
+	};
+	while (r_pos < p_s.length()) {
+		const char32_t c = p_s[r_pos];
+		if (c == ']') {
+			text += ']';
+			r_pos += (r_pos + 1 < p_s.length() && p_s[r_pos + 1] == ']') ? 2 : 1;
+			continue;
+		}
+		if (c != '[') {
+			text += String::chr(c);
+			r_pos++;
+			continue;
+		}
+		if (r_pos + 1 < p_s.length() && p_s[r_pos + 1] == '[') {
+			text += '[';
+			r_pos += 2;
+			continue;
+		}
+		int pos = r_pos + 1;
+		const bool closing = pos < p_s.length() && p_s[pos] == '/';
+		if (closing) {
+			pos++;
+		}
+		int n = 0;
+		if (!_read_number(p_s, pos, n)) {
+			text += '[';
+			r_pos++;
+			continue;
+		}
+		if (closing && pos < p_s.length() && p_s[pos] == ']') {
+			flush();
+			r_pos = pos + 1;
+			return n == p_close; // the end of the element being read; any other close is a malformed message
+		}
+		if (!closing && pos < p_s.length() && p_s[pos] == '/' && pos + 1 < p_s.length() && p_s[pos + 1] == ']') {
+			flush();
+			TNode t;
+			t.kind = TNode::OPAQUE;
+			t.index = n;
+			r_out.push_back(t);
+			r_pos = pos + 2;
+			continue;
+		}
+		if (!closing && pos < p_s.length() && p_s[pos] == ']') {
+			flush();
+			TNode t;
+			t.kind = TNode::ELEMENT;
+			t.index = n;
+			r_pos = pos + 1;
+			if (!_parse_message(p_s, r_pos, n, t.kids, p_depth + 1)) {
+				return false;
+			}
+			r_out.push_back(t);
+			continue;
+		}
+		text += '[';
+		r_pos++;
+	}
+	flush();
+	return p_close == 0; // an element that never closed is malformed
+}
+
+String _flat_text(const Vector<TNode> &p_nodes) {
+	String out;
+	for (const TNode &n : p_nodes) {
+		out += n.kind == TNode::TEXT ? n.text : _flat_text(n.kids);
+	}
+	return out;
+}
+
+// Gives every text node under p_element (an element the translation left out) the empty text.
+void _hide_texts(const Dom &p_dom, NodeId p_element, HashMap<NodeId, String> &r_texts) {
+	for (NodeId c = p_dom.get(p_element).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		if (p_dom.get(c).type == NODE_TEXT) {
+			r_texts[c] = String();
+		} else if (p_dom.get(c).type == NODE_ELEMENT && !p_dom.get(c).internal) {
+			_hide_texts(p_dom, c, r_texts);
+		}
+	}
+}
+
+// Puts the translated children of one element (or the paragraph) into the text nodes the source has for it: the text before the first
+// element into the first text node, the text after an element into the text node that follows it.
+void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &p_source, const Vector<TNode> &p_kids, HashMap<NodeId, String> &r_texts) {
+	LocalVector<NodeId> slot_node; // slot i is after the i-th element (slot 0: before the first)
+	LocalVector<NodeId> extra; // a second text node in a slot (a comment between them)
+	LocalVector<NodeId> elements; // by position, 1-based (element 0 unused)
+	HashMap<int, int> position_of; // marker number -> position
+	slot_node.push_back(INVALID_NODE);
+	elements.push_back(INVALID_NODE);
+	for (NodeId c = p_dom.get(p_container).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+		const HtmlUI::Node &n = p_dom.get(c);
+		if (n.internal) {
+			continue;
+		}
+		if (n.type == NODE_TEXT) {
+			if (slot_node[slot_node.size() - 1] == INVALID_NODE) {
+				slot_node[slot_node.size() - 1] = c;
+			} else {
+				extra.push_back(c);
+			}
+		} else if (n.type == NODE_ELEMENT) {
+			if (const int *idx = p_source.index_of.getptr(c)) {
+				elements.push_back(c);
+				position_of[*idx] = elements.size() - 1;
+				slot_node.push_back(INVALID_NODE);
+			}
+		}
+	}
+	Vector<String> slot_text;
+	slot_text.resize(slot_node.size());
+	LocalVector<bool> seen;
+	for (uint32_t i = 0; i < elements.size(); i++) {
+		seen.push_back(false);
+	}
+	int current = 0;
+	for (const TNode &t : p_kids) {
+		if (t.kind == TNode::TEXT) {
+			slot_text.write[current] += t.text;
+			continue;
+		}
+		const HashMap<int, int>::ConstIterator it = position_of.find(t.index);
+		if (!it) {
+			slot_text.write[current] += _flat_text(t.kids); // a marker the page has no element for: its words stay in the line
+			continue;
+		}
+		seen[it->value] = true;
+		if (t.kind == TNode::ELEMENT && !p_source.opaque.has(t.index)) {
+			_assign_texts(p_dom, elements[it->value], p_source, t.kids, r_texts);
+		}
+		current = it->value;
+	}
+	for (int i = 1; i < elements.size(); i++) {
+		const int *idx = nullptr;
+		for (const KeyValue<int, int> &kv : position_of) {
+			if (kv.value == i) {
+				idx = &kv.key;
+			}
+		}
+		if (!seen[i] && idx && !p_source.opaque.has(*idx)) {
+			_hide_texts(p_dom, elements[i], r_texts); // the translation left the element out
+		}
+	}
+	for (int i = 0; i < slot_node.size(); i++) {
+		if (slot_node[i] != INVALID_NODE) {
+			r_texts[slot_node[i]] = slot_text[i];
+			continue;
+		}
+		if (slot_text[i].is_empty()) {
+			continue;
+		}
+		// No text node where the translation has words: they go in the nearest one, the one before it, else the one after.
+		int target = -1;
+		for (int j = i - 1; j >= 0 && target < 0; j--) {
+			if (slot_node[j] != INVALID_NODE) {
+				target = j;
+			}
+		}
+		const bool before = target >= 0;
+		for (int j = i + 1; j < slot_node.size() && target < 0; j++) {
+			if (slot_node[j] != INVALID_NODE) {
+				target = j;
+			}
+		}
+		if (target >= 0) {
+			String &dst = r_texts[slot_node[target]];
+			dst = before ? dst + slot_text[i] : slot_text[i] + dst;
+		}
+	}
+	for (NodeId e : extra) {
+		r_texts[e] = String();
+	}
+}
+
+} // namespace
+
+String ViewLocalization::paragraph_message_of(const Dom &p_dom, NodeId p_element) {
+	if (p_element == INVALID_NODE || p_dom.get(p_element).type != NODE_ELEMENT) {
+		return String();
+	}
+	static const StringName pre("pre"), listing("listing"), xmp("xmp"), script_tag("script"), style_tag("style"), textarea_tag("textarea"), template_tag("template");
+	const StringName &tag = p_dom.get(p_element).tag;
+	if (tag == pre || tag == listing || tag == xmp || tag == script_tag || tag == style_tag || tag == textarea_tag || tag == template_tag || _is_phrasing_tag(tag) || _is_atomic_tag(tag)) {
+		return String();
+	}
+	ParagraphSource src(p_dom);
+	src.walk(p_element);
+	if (src.disqualified || src.counter < 1 || !src.has_text) {
+		return String();
+	}
+	String m = src.message;
+	while (m.ends_with(" ")) {
+		m = m.substr(0, m.length() - 1);
+	}
+	return m;
+}
+
+NodeId ViewLocalization::_paragraph_root(const Dom &p_dom, NodeId p_text_node) const {
+	NodeId p = p_dom.get(p_text_node).parent;
+	while (p != INVALID_NODE && p_dom.get(p).type == NODE_ELEMENT && _is_phrasing_tag(p_dom.get(p).tag)) {
+		p = p_dom.get(p).parent;
+	}
+	return p != INVALID_NODE && p_dom.get(p).type == NODE_ELEMENT ? p : INVALID_NODE;
+}
+
+const ViewLocalization::Paragraph *ViewLocalization::_paragraph(const Dom &p_dom, NodeId p_root) {
+	static const StringName key_name("data-tr");
+	Paragraph &para = paragraphs[p_root];
+	if (para.version == p_dom.get_version() + 1 && para.generation == p_dom.get_localization_generation()) {
+		return &para;
+	}
+	para.version = p_dom.get_version() + 1; // (0 is "never computed")
+	para.generation = p_dom.get_localization_generation();
+	para.translated = false;
+	para.texts.clear();
+	const Settings settings = _settings_of(p_dom, p_root);
+	if (!settings.enabled) {
+		return &para;
+	}
+	const String message = paragraph_message_of(p_dom, p_root);
+	if (message.is_empty()) {
+		return &para;
+	}
+	String msgid = message;
+	bool keyed = false;
+	if (const String *key = p_dom.get_attribute(p_root, key_name)) {
+		const String k = key->strip_edges();
+		if (!k.is_empty()) {
+			msgid = k;
+			keyed = true;
+		}
+	}
+	Ref<TranslationDomain> domain = TranslationServer::get_singleton()->get_or_add_domain(view->get_translation_domain());
+	if (domain.is_null()) {
+		return &para;
+	}
+	const StringName context = settings.has_context ? StringName(settings.context) : StringName();
+	String translated = String(domain->translate(StringName(msgid), context));
+	const bool pseudo = domain->is_pseudolocalization_enabled();
+	if (translated == msgid || (keyed && pseudo && translated == String(domain->pseudolocalize(StringName(msgid))))) {
+		if (!keyed || !pseudo) {
+			return &para; // no translation of the whole: each text node on its own
+		}
+		translated = String(domain->pseudolocalize(StringName(message)));
+	}
+	ParagraphSource src(p_dom);
+	src.walk(p_root);
+	Vector<TNode> tree;
+	int pos = 0;
+	if (!_parse_message(translated, pos, 0, tree)) {
+		WARN_PRINT_ONCE(vformat("html_ui: the translation of the paragraph \"%s\" does not nest its [n]...[/n] markers; each text node is translated on its own.", message.left(60)));
+		return &para;
+	}
+	_assign_texts(p_dom, p_root, src, tree, para.texts);
+	para.translated = true;
+	return &para;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // TextLocalizer
 
 void ViewLocalization::init(HtmlView *p_view) {
 	view = p_view;
+	paragraphs.clear();
 }
 
-bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out) {
+bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out, bool &r_paragraph) {
 	static const StringName script_tag("script"), style_tag("style"), textarea_tag("textarea"), template_tag("template");
 	static const StringName key_name("data-tr"), plural_name("data-tr-plural"), n_name("data-tr-n"), bind_text("bind:text");
 	if (!view || !TranslationServer::get_singleton() || !view->can_auto_translate()) {
@@ -202,8 +629,19 @@ bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, Strin
 	if (!settings.enabled) {
 		return false;
 	}
-	if (p_dom.has_attribute(parent, bind_text) && !settings.explicit_yes) {
-		return false;
+	if ((p_dom.has_attribute(parent, bind_text) || p_dom.has_attribute(parent, StringName("bind:html")) || view->get_bindings().is_interpolated(p_text_node, StringName())) && !settings.explicit_yes) {
+		return false; // binding: what a binding writes is not a message
+	}
+
+	// A paragraph of mixed content is translated as one message first.
+	if (const NodeId root = _paragraph_root(p_dom, p_text_node); root != INVALID_NODE) {
+		if (const Paragraph *para = _paragraph(p_dom, root); para && para->translated) {
+			if (const String *t = para->texts.getptr(p_text_node)) {
+				r_out = *t;
+				r_paragraph = true;
+				return true;
+			}
+		}
 	}
 
 	// The text and the white space around it, which is put back as it was.
@@ -301,7 +739,7 @@ bool ViewLocalization::localize_attribute(const Dom &p_dom, NodeId p_element, co
 	if (!settings.enabled) {
 		return false;
 	}
-	if (p_dom.has_attribute(p_element, StringName("bind:attr." + String(p_name))) && !settings.explicit_yes) {
+	if ((p_dom.has_attribute(p_element, StringName("bind:attr." + String(p_name))) || view->get_bindings().is_interpolated(p_element, p_name)) && !settings.explicit_yes) {
 		return false;
 	}
 	const String msg = message_of(p_source);
@@ -350,6 +788,7 @@ void ViewLocalization::apply_root_attributes(Dom &p_dom) {
 }
 
 void ViewLocalization::invalidate_all(Dom &p_dom) {
+	paragraphs.clear();
 	p_dom.bump_localization();
 	p_dom.mark_all_dirty(DIRTY_LAYOUT | DIRTY_PAINT);
 }

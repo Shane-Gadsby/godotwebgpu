@@ -50,6 +50,23 @@ float Length::resolve(float p_basis) const {
 	return r != r ? 0.0f : CLAMP(r, -CSS_MAX_LENGTH, CSS_MAX_LENGTH); // NaN is 0, infinity is the largest length
 }
 
+const MotionStyle &ComputedStyle::motion() const {
+	static const MotionStyle initial;
+	return motion_box.is_valid() ? motion_box->style : initial;
+}
+
+MotionStyle &ComputedStyle::motion_mut() {
+	if (motion_box.is_null()) {
+		motion_box.instantiate();
+	} else if (motion_box->get_reference_count() > 1) {
+		Ref<MotionStyleBox> own;
+		own.instantiate();
+		own->style = motion_box->style;
+		motion_box = own;
+	}
+	return motion_box->style;
+}
+
 bool Length::operator==(const Length &p_other) const {
 	if (kind != p_other.kind || px != p_other.px || percent != p_other.percent) {
 		return false;
@@ -86,6 +103,21 @@ const ComputedStyle *StyleResult::get(const Dom &p_dom, NodeId p_node) const {
 		id = n.parent;
 	}
 	return nullptr;
+}
+
+const ComputedStyle *StyleResult::viewport_style(const Dom &p_dom) const {
+	const ComputedStyle *root = get(p_dom, p_dom.get_document_element());
+	if (!root) {
+		return nullptr;
+	}
+	const NodeId body = p_dom.get_body();
+	if (body != INVALID_NODE) {
+		const ComputedStyle *bs = get(p_dom, body);
+		if (bs && bs->overflow_propagated) {
+			return bs;
+		}
+	}
+	return root;
 }
 
 const ComputedStyle *StyleResult::get_pseudo(NodeId p_element, PseudoElement p_which) const {

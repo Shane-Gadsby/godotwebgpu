@@ -1,0 +1,175 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 364,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 8,
+   "y": 8,
+   "w": 784,
+   "h": 348,
+   "text": []
+  },
+  {
+   "path": "html>body>p:nth-child(1)",
+   "id": "p1",
+   "tag": "p",
+   "x": 8,
+   "y": 8,
+   "w": 784,
+   "h": 42,
+   "text": [
+    [
+     8,
+     28,
+     31.453,
+     20
+    ],
+    [
+     63.453,
+     28,
+     38.391,
+     20
+    ],
+    [
+     129.844,
+     28,
+     31.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(1)>span:nth-child(1)",
+   "id": "s1",
+   "tag": "span",
+   "x": 39.453,
+   "y": 28,
+   "w": 24,
+   "h": 16,
+   "text": [
+    [
+     41.453,
+     28,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(1)>span:nth-child(2)",
+   "id": "s2",
+   "tag": "span",
+   "x": 101.844,
+   "y": 8,
+   "w": 28,
+   "h": 36,
+   "text": [
+    [
+     105.844,
+     10,
+     20,
+     32
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)",
+   "id": "p2",
+   "tag": "p",
+   "x": 8,
+   "y": 56,
+   "w": 50,
+   "h": 300,
+   "text": [
+    [
+     23,
+     56,
+     20,
+     52.5
+    ],
+    [
+     23,
+     132.5,
+     20,
+     25
+    ],
+    [
+     23,
+     181.5,
+     20,
+     41
+    ],
+    [
+     23,
+     252.5,
+     20,
+     20.5
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)>span:nth-child(1)",
+   "id": "s3",
+   "tag": "span",
+   "x": 19.047,
+   "y": 108.5,
+   "w": 27.922,
+   "h": 24,
+   "text": [
+    [
+     19.047,
+     110.5,
+     27.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)>span:nth-child(2)",
+   "id": "s4",
+   "tag": "span",
+   "x": 8,
+   "y": 157.5,
+   "w": 50,
+   "h": 24,
+   "text": [
+    [
+     8,
+     159.5,
+     26.563,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>p:nth-child(2)>span:nth-child(3)",
+   "id": "s5",
+   "tag": "span",
+   "x": 23,
+   "y": 222.5,
+   "w": 20,
+   "h": 30,
+   "text": []
+  }
+ ],
+ "fixture": "vert_inline_orth",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

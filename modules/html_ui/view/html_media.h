@@ -32,6 +32,7 @@
 
 #include "../dom/html_dom.h"
 #include "../layout/media_provider.h"
+#include "lottie_player.h"
 
 #include "core/object/object_id.h"
 #include "core/templates/hash_map.h"
@@ -41,12 +42,16 @@ class HtmlView;
 class SubViewport;
 class VideoStreamPlayer;
 
-// <canvas>, <video> and <iframe> of one HtmlView (view/html_media.cpp).
+// <canvas>, <video>, <lottie> and <iframe> of one HtmlView (view/html_media.cpp).
 //
 // - A <canvas> shows a Texture2D, a SubViewport's texture, or an Image the script draws into; it is sized like a replaced element
 //   (width and height attributes, else the texture's size, else 300x150) and object-fit applies.
 // - A <video> plays a VideoStream (Theora) through a VideoStreamPlayer the view keeps as an internal child; the page paints that
 //   player's texture like an image, so the box's borders, radius, object-fit and z-order all apply. The poster shows until it plays.
+// - A <lottie> (and an <img> whose src is a .json file) plays a Lottie animation through a LottiePlayer (view/lottie_player.h):
+//   the page paints its texture like an image (intrinsic size from the file, object-fit, borders, radius), the clock runs in tick(),
+//   and a new frame is drawn into the same texture without repainting the page. Attributes: src, autoplay, loop, speed, marker,
+//   segment ("begin end" in frames). Events: load, error, play, pause, ended, loop. An <img> of a .json file plays and loops by itself.
 // - An <iframe> is a nested HtmlView, an internal child of the view placed over the iframe's content box.
 //
 // Everything a page names (a src, a poster) goes through the view's ResourceGate before it is loaded.
@@ -55,6 +60,7 @@ namespace HtmlUI {
 
 class MediaHost : public MediaProvider {
 	HtmlView *view;
+	static constexpr int64_t MAX_FILE_BYTES = 32 * 1024 * 1024; // a Lottie file bigger than this is refused
 
 	struct Canvas {
 		uint32_t generation = 0;
@@ -84,11 +90,34 @@ class MediaHost : public MediaProvider {
 		bool seen = false;
 	};
 	HashMap<NodeId, Canvas> canvases;
+	struct Lottie {
+		uint32_t generation = 0;
+		LottiePlayer player;
+		String src; // as last loaded
+		bool requested = false;
+		bool failed = false;
+		bool play_requested = false; // play() (or autoplay) before there was a file to play
+		bool attrs_applied = false;
+		String speed_attr;
+		String segment_key;
+		bool seen = false;
+	};
+	struct PendingEvent {
+		NodeId node = INVALID_NODE;
+		uint32_t generation = 0;
+		StringName name;
+	};
 	HashMap<NodeId, Video> videos;
 	HashMap<NodeId, Frame> frames;
+	HashMap<NodeId, Lottie *> lotties;
+	Vector<PendingEvent> pending_events;
 
 	void _sync_video(NodeId p_node);
 	void _sync_frame(NodeId p_node);
+	void _sync_lottie(NodeId p_node);
+	void _free_lottie(NodeId p_node);
+	void _queue_event(NodeId p_node, const StringName &p_name);
+	void _lottie_event(NodeId p_node, const StringName &p_name);
 	VideoStreamPlayer *_player(NodeId p_node) const;
 	void _request_layout();
 	String _resolve(const String &p_src) const;
@@ -102,11 +131,15 @@ public:
 	Ref<Texture2D> get_media_texture(NodeId p_node) const override;
 	bool get_media_size(NodeId p_node, Vector2 &r_size) const override;
 	bool media_shows_poster(NodeId p_node) const override;
+	bool is_lottie(NodeId p_node) const override;
+	Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const override;
 
 	// Called for every <video> and <iframe> element while the view places its slots; begin/end bracket one pass, and what the
 	// pass did not see (a removed element) is freed.
 	void begin_sync();
 	void sync_node(NodeId p_node);
+	// Whether sync_node() has work for this element: a <video>, <iframe>, <lottie> or an <img> naming a .json file.
+	bool wants_sync(NodeId p_node) const;
 	void end_sync();
 	// A canvas, video or iframe attribute changed.
 	void node_changed(NodeId p_node);
@@ -114,6 +147,9 @@ public:
 	void clear();
 	// Once per frame (the view's internal process): a video's size or state changed, one ended.
 	void poll();
+	// Once per frame with the view's time step (HtmlView::_frame, so a manual clock drives it): Lottie clocks move, the frames that
+	// changed are drawn into their textures and loop/ended events go out.
+	void tick(double p_delta);
 
 	// <canvas>
 	void set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture);
@@ -135,6 +171,12 @@ public:
 	void video_set_volume(NodeId p_node, float p_volume);
 	float video_get_volume(NodeId p_node) const;
 	VideoStreamPlayer *get_video_player(NodeId p_node) const { return _player(p_node); }
+
+	// <lottie> and <img src=x.json>; play(), pause(), the time and the duration go through the video_* calls above.
+	LottiePlayer *get_lottie(NodeId p_node) const;
+	// After the script changed the clock or the segment: draws the frame now and tells a world-space view something changed.
+	void lottie_refresh(NodeId p_node);
+	void lottie_dispatch(NodeId p_node, const StringName &p_event);
 
 	// <iframe>
 	HtmlView *get_frame_view(NodeId p_node) const;

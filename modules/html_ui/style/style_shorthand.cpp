@@ -868,6 +868,33 @@ bool expand_two_any_order(const Toks &v, Scratch &sc, CssProp a, CssProp b, Vect
 	return true;
 }
 
+// text-emphasis: <text-emphasis-style> || <color>, where the style itself can be two words (`filled sesame`).
+bool expand_textemphasis(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty() || c.size() > 3) {
+		return false;
+	}
+	Toks color = initial_value();
+	bool have_color = false;
+	Vector<Toks> style_parts;
+	for (const Toks &comp : c) {
+		if (!have_color && sc.ok(CSS_PROP_TEXT_EMPHASIS_COLOR, comp)) {
+			color = comp;
+			have_color = true;
+		} else {
+			style_parts.push_back(comp);
+		}
+	}
+	Toks style = style_parts.is_empty() ? initial_value() : join(style_parts);
+	if (!style_parts.is_empty() && !sc.ok(CSS_PROP_TEXT_EMPHASIS_STYLE, style)) {
+		return false;
+	}
+	put(out, CSS_PROP_TEXT_EMPHASIS_STYLE, style);
+	put(out, CSS_PROP_TEXT_EMPHASIS_COLOR, color);
+	return true;
+}
+
 bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
@@ -1777,6 +1804,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_flex(v, r_out);
 		case CSS_SHORTHAND_FLEXFLOW:
 			return expand_two_any_order(v, sc, CSS_PROP_FLEX_DIRECTION, CSS_PROP_FLEX_WRAP, r_out);
+		case CSS_SHORTHAND_TEXTEMPHASIS:
+			return expand_textemphasis(v, sc, r_out);
 		case CSS_SHORTHAND_GAP:
 			return expand_gap(info, v, r_out);
 		case CSS_SHORTHAND_PLACE:

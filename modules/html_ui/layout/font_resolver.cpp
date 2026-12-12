@@ -79,8 +79,13 @@ struct State {
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
+	int system_fonts_mode = -1; // -1: read html_ui/text/system_fonts when first needed, 0 off, 1 on
+	HashMap<uint64_t, Ref<Font>> private_copies; // a font (by instance id) -> its copy without the system fallback, see without_system_fallback()
 	// MSDF: the bitmap font object (by instance id) -> its twin with MSDF glyphs, made once however many styles use the face.
 	HashMap<uint64_t, Ref<Font>> twins;
+	// A font the engine shares with Controls (the theme's default, a project fallback font) by instance id -> its copy with the colour
+	// bitmap strikes sized as Chrome does, see emoji_sized().
+	HashMap<uint64_t, Ref<Font>> emoji_copies;
 	// The bitmap fonts' RIDs, as a shaped glyph names them, -> the RID of the same glyphs in the MSDF font chain of the style that
 	// resolved them. The chain is kept in `owner` so the RID stays valid.
 	struct TwinRid {
@@ -257,6 +262,7 @@ Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, fl
 	sf->set_hinting(TextServer::HINTING_NONE);
 	sf->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	sf->set_antialiasing(TextServer::FONT_ANTIALIASING_GRAY);
+	sf->set_bitmap_scale_by_ppem(true); // Chrome's emoji size, see emoji_sized()
 	return sf;
 }
 
@@ -315,6 +321,7 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	if (ff.is_valid()) {
 		ff->set_hinting(TextServer::HINTING_NONE);
 		ff->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+		ff->set_bitmap_scale_by_ppem(true); // the page's own face, so like the hinting above it is set in place: see emoji_sized()
 	}
 	s.faces[p_family.strip_edges().to_lower()].push_back(e);
 	s.cache.clear();
@@ -329,9 +336,51 @@ void FontResolver::clear_font_faces() {
 	s.cache.clear();
 	s.fast_cache.clear();
 	s.twins.clear();
+	s.emoji_copies.clear();
 	s.twin_rids.clear();
 	s.system_family_exists.clear();
 	clear_font_metrics_cache();
+}
+
+// Colour bitmap emoji (CBDT, sbix) at Chrome's size. Godot scales a strike by its bitmap's width (136 px for Noto Color Emoji, so the
+// emoji is 1 em wide and about 0.79 of Chrome's height) where Chrome scales it by the strike's ppem (109: 1.25 em wide). The text
+// server's per-font `bitmap_scale_by_ppem` does the latter, and its system fallback font takes the setting of the font it falls back
+// from. A font the engine shares with Controls must not change for them, so it is flagged as a private copy (made once, and the
+// copy is the font HtmlView lays out and paints with); fonts html_ui makes or is given as a page's own (make_system_font(),
+// register_font_face()) are flagged in place. Fonts that are neither a FontFile nor a SystemFont come back as they are.
+static Ref<Font> emoji_sized(const Ref<Font> &p_font) {
+	State &s = state();
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (const Ref<Font> *known = s.emoji_copies.getptr(p_font->get_instance_id())) {
+		return *known;
+	}
+	Ref<Font> copy;
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		if (ff->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<FontFile> c = ff->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		if (sf->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<SystemFont> c = sf->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	}
+	if (copy.is_null()) {
+		copy = p_font;
+	}
+	s.emoji_copies[p_font->get_instance_id()] = copy;
+	return copy;
 }
 
 // The same face with MSDF glyphs: a copy of the FontFile (or SystemFont) with the multichannel signed distance field on, made
@@ -383,6 +432,7 @@ namespace {
 
 struct FallbackFonts {
 	Vector<Ref<Font>> general;
+	Ref<Font> emoji; // html_ui/text/emoji_font or set_emoji_font(): the colour emoji face, tried after every other fallback
 	HashMap<String, Vector<Ref<Font>>> by_language; // lower-case language tag, `-` separated, as `ja` or `zh-hans`
 	bool settings_read = false;
 	bool builtin_made = false;
@@ -420,6 +470,17 @@ void read_fallback_settings(FallbackFonts &p_f) {
 	};
 	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts")) {
 		load_list(GLOBAL_GET("html_ui/text/fallback_fonts"), p_f.general);
+	}
+	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/emoji_font")) {
+		const String path = GLOBAL_GET("html_ui/text/emoji_font");
+		if (!path.is_empty()) {
+			Ref<Font> f = ResourceLoader::load(path);
+			if (f.is_valid()) {
+				p_f.emoji = f;
+			} else {
+				WARN_PRINT(vformat("HtmlView: the emoji font \"%s\" could not be loaded.", path));
+			}
+		}
 	}
 	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts_by_language")) {
 		const Dictionary d = GLOBAL_GET("html_ui/text/fallback_fonts_by_language");
@@ -523,6 +584,11 @@ void collect_fallbacks(const StringName &p_lang, LocalVector<Ref<Font>> &r_out) 
 		add(f.builtin_ja);
 	}
 	add(f.builtin_general);
+	if (f.emoji.is_valid()) {
+		Vector<Ref<Font>> one;
+		one.push_back(f.emoji);
+		add(one);
+	}
 }
 
 } // namespace
@@ -552,11 +618,76 @@ void FontResolver::clear_fallback_fonts() {
 	f.settings_read = true;
 	f.general.clear();
 	f.by_language.clear();
+	f.emoji = Ref<Font>();
 	State &s = state();
 	s.cache.clear();
 	s.fast_cache.clear();
 	clear_font_metrics_cache();
 }
+
+void FontResolver::set_emoji_font(const Ref<Font> &p_font) {
+	FallbackFonts &f = fallback_state();
+	read_fallback_settings(f);
+	f.emoji = p_font;
+	State &s = state();
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+void FontResolver::set_system_fonts_enabled(bool p_enabled) {
+	State &s = state();
+	s.system_fonts_mode = p_enabled ? 1 : 0;
+	s.cache.clear();
+	s.fast_cache.clear();
+	clear_font_metrics_cache();
+}
+
+bool FontResolver::is_system_fonts_enabled() {
+	State &s = state();
+	if (s.system_fonts_mode < 0) {
+		s.system_fonts_mode = 1;
+		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/text/system_fonts")) {
+			s.system_fonts_mode = GLOBAL_GET("html_ui/text/system_fonts") ? 1 : 0;
+		}
+	}
+	return s.system_fonts_mode == 1 && OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
+}
+
+namespace {
+
+// The font with the TextServer's system fallback off: with the platform's fonts not in use, no glyph may come from them,
+// so a page looks the same on every platform and in a web export. A FontFile the page or the project gave (an @font-face
+// face, a fallback font) is switched off itself; p_copy is for one the engine shares with Controls (the theme's default),
+// which gets a private copy instead.
+Ref<Font> without_system_fallback(const Ref<Font> &p_font, bool p_copy) {
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		if (!ff->is_allow_system_fallback()) {
+			return p_font;
+		}
+		if (!p_copy) {
+			ff->set_allow_system_fallback(false);
+			return p_font;
+		}
+		State &s = state();
+		if (const Ref<Font> *known = s.private_copies.getptr(ff->get_instance_id())) {
+			return *known;
+		}
+		Ref<FontFile> copy = ff->duplicate();
+		copy->set_allow_system_fallback(false);
+		s.private_copies[ff->get_instance_id()] = copy;
+		return copy;
+	}
+	if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
+		without_system_fallback(fv->get_base_font(), p_copy);
+	}
+	return p_font;
+}
+
+} // namespace
 
 // A system font with the variation settings the CSS asks for (a SystemFont has no axes of its own to set).
 static Ref<Font> vary_system_font(const Ref<Font> &p_font, const Dictionary &p_variation) {
@@ -631,7 +762,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	bool italic = p_style.font_style != FONT_STYLE_NORMAL;
 	const Dictionary variation = parse_variation_settings(p_style.font_variation_settings);
 	LocalVector<Ref<Font>> chain;
-	bool system_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
+	const bool platform_fonts = OS::get_singleton() && OS::get_singleton()->has_feature("system_fonts");
+	const bool system_fonts = FontResolver::is_system_fonts_enabled();
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		String fam = p_style.font_family[i].strip_edges();
 		String lower = fam.to_lower();
@@ -686,10 +818,19 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	}
 
 	Ref<Font> theme_default = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_fallback_font() : Ref<Font>();
+	if (platform_fonts && !system_fonts) {
+		theme_default = without_system_fallback(theme_default, true);
+	}
+	theme_default = emoji_sized(theme_default);
 	if (p_msdf) {
 		theme_default = msdf_twin(theme_default);
 	}
 	Ref<Font> result;
+	if (platform_fonts && !system_fonts) {
+		for (uint32_t i = 0; i < chain.size(); i++) {
+			chain[i] = without_system_fallback(chain[i], false);
+		}
+	}
 	if (chain.is_empty()) {
 		if (system_fonts) {
 			Ref<Font> sys = make_system_font("sans-serif", p_style.font_weight, italic, p_style.font_stretch);
@@ -715,7 +856,12 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 		LocalVector<Ref<Font>> script_fonts;
 		collect_fallbacks(p_style.lang, script_fonts);
 		for (const Ref<Font> &sf : script_fonts) {
-			fallbacks.push_back(p_msdf ? msdf_twin(sf) : sf);
+			if (platform_fonts && !system_fonts) {
+				without_system_fallback(sf, false);
+			}
+			// A colour face has no MSDF twin: its bitmaps are what is drawn, in either mode.
+			const Ref<Font> sized = emoji_sized(sf);
+			fallbacks.push_back(p_msdf && sf != fallback_state().emoji ? msdf_twin(sized) : sized);
 		}
 	}
 	wrapper->set_fallbacks(fallbacks);

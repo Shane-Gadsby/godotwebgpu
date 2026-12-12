@@ -886,4 +886,729 @@ TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 bound rows") {
 	memdelete(view);
 }
 
+// ---- Binding leftovers (task 212): handler arguments, {{ }}, bind:html, bare row variables, class name case ----
+
+static Ref<GDScript> make_view_script(const String &p_body) {
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends HtmlView\n" + p_body);
+	REQUIRE(script->reload() == OK);
+	return script;
+}
+
+static HtmlView *make_scripted_view(const Ref<GDScript> &p_script, const String &p_html, const Variant &p_model) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_script(p_script);
+	view->set_size(Size2(400, 300));
+	view->set_model(p_model);
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+static Ref<HtmlElement> nth(HtmlView *p_view, const String &p_selector, int p_index) {
+	TypedArray<HtmlElement> all = p_view->query_selector_all(p_selector);
+	REQUIRE(p_index < all.size());
+	return all[p_index];
+}
+
+TEST_CASE("[HtmlUI][Binding] on:click arguments are expressions over the row, $index and the model") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script(
+			"var picks = []\nvar removed = []\nvar misc = []\n"
+			"func pick(id, i, up):\n\tpicks.append([id, i, up])\n"
+			"func remove_row(i):\n\tremoved.append(i)\n"
+			"func lit(a, b, c):\n\tmisc.append([a, b, c])\n"
+			"func word(w):\n\tmisc.append(w)\n"
+			"func two(arr, id):\n\tmisc.append([arr, id])\n"
+			"func with_event(id, e):\n\tmisc.append([id, e.type])\n"
+			"func sel(v):\n\tmisc.append(v)\n");
+	Array items;
+	items.push_back(dict({ { "id", 10 }, { "name", "ada" }, { "note", Variant() } }));
+	items.push_back(dict({ { "id", 20 }, { "name", "bo" }, { "note", "hi" } }));
+	items.push_back(dict({ { "id", 30 }, { "name", "cy" }, { "note", Variant() } }));
+	Dictionary model = dict({ { "items", items }, { "selected", 20 } });
+	HtmlView *view = make_scripted_view(script,
+			"<body><template bind:for='item in items' bind:key='item.id'><div class='line'>"
+			"<b class='row' on:click=\"pick(item.id, $index, item.name.to_upper())\">x</b>"
+			"<i class='rm' on:click='remove_row($index)'>x</i>"
+			"<u class='lit' on:click=\"lit(3, 'x, y', true)\">x</u>"
+			"<s class='two' on:click='two([1, 2], item.id)'>x</s>"
+			"<q class='ev' on:click='with_event(item.id)'>x</q>"
+			"<em class='note' on:click='sel(item.note)'>x</em>"
+			"<span class='model' on:click='sel(selected + item.id)'>x</span>"
+			"</div></template><a id='plain' on:click='word(foo)'>x</a></body>",
+			model);
+	nth(view, ".row", 1)->click();
+	Array picks = view->get("picks");
+	REQUIRE(picks.size() == 1);
+	CHECK(Array(picks[0]) == Array({ 20, 1, "BO" }));
+	nth(view, ".rm", 2)->click();
+	CHECK(Array(view->get("removed")) == Array({ 2 }));
+	nth(view, ".lit", 0)->click();
+	CHECK(Array(Array(view->get("misc"))[0]) == Array({ 3, "x, y", true }));
+	nth(view, ".two", 2)->click(); // a comma inside brackets does not split the arguments
+	CHECK(Array(Array(view->get("misc"))[1]) == Array({ Array({ 1, 2 }), 30 }));
+	nth(view, ".ev", 0)->click(); // the event still comes after the expressions when the method takes one more
+	CHECK(Array(Array(view->get("misc"))[2]) == Array({ 10, "click" }));
+	nth(view, ".note", 0)->click(); // a null field is passed as null
+	CHECK(Array(view->get("misc")).size() == 4);
+	CHECK(Array(view->get("misc"))[3].get_type() == Variant::NIL);
+	nth(view, ".note", 1)->click();
+	CHECK(String(Array(view->get("misc"))[4]) == "hi");
+	nth(view, ".model", 2)->click(); // the model is read when the click happens: 20 + 30
+	CHECK(int(Array(view->get("misc"))[5]) == 50);
+	model["selected"] = 100;
+	nth(view, ".model", 0)->click();
+	CHECK(int(Array(view->get("misc"))[6]) == 110);
+	// A bare word that is no variable is still the text itself.
+	view->get_element_by_id("plain")->click();
+	CHECK(String(Array(view->get("misc"))[7]) == "foo");
+
+	// $index follows a reorder: the row for id 30 moves to the front.
+	Array reordered;
+	reordered.push_back(items[2]);
+	reordered.push_back(items[0]);
+	reordered.push_back(items[1]);
+	model["items"] = reordered;
+	view->notify_changed("items");
+	view->update_now();
+	nth(view, ".rm", 0)->click();
+	CHECK(Array(view->get("removed")) == Array({ 2, 0 }));
+	nth(view, ".row", 0)->click();
+	CHECK(Array(Array(view->get("picks"))[1]) == Array({ 30, 0, "CY" }));
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] on:click with nested rows sees the outer and the inner variable") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var got = []\nfunc cell(g, m, i, j):\n\tgot.append([g, m, i, j])\n");
+	Array groups;
+	groups.push_back(dict({ { "name", "A" }, { "members", Array({ "a1", "a2" }) } }));
+	groups.push_back(dict({ { "name", "B" }, { "members", Array({ "b1" }) } }));
+	HtmlView *view = make_scripted_view(script,
+			"<body><template bind:for='g, gi in groups'><template bind:for='m in g.members'>"
+			"<p class='c' on:click='cell(g.name, m, gi, $index)'>x</p></template></template></body>",
+			dict({ { "groups", groups } }));
+	nth(view, ".c", 1)->click();
+	nth(view, ".c", 2)->click();
+	Array got = view->get("got");
+	REQUIRE(got.size() == 2);
+	CHECK(Array(got[0]) == Array({ "A", "a2", 0, 1 }));
+	CHECK(Array(got[1]) == Array({ "B", "b1", 1, 0 }));
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a handler argument that fails is reported once with file and line, and the method is not called") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var calls = 0\nfunc pick(v):\n\tcalls += 1\nfunc bad(v):\n\tcalls += 1\n");
+	Array items;
+	items.push_back(dict({ { "id", 1 } }));
+	MessageCounter counter;
+	HtmlView *view = make_scripted_view(script,
+			"<body>\n<template bind:for='item in items'>\n<b class='row' on:click='pick(item.nope)'>x</b>\n<i class='syntax' on:click='bad(item.id +)'>x</i>\n</template>\n"
+			"<u id='nomodel' on:click='pick(missing.thing)'>x</u></body>",
+			dict({ { "items", items } }));
+	nth(view, ".row", 0)->click();
+	CHECK(int(view->get("calls")) == 0);
+	CHECK(counter.warnings == 1);
+	CHECK(counter.last.contains("<string>:3:"));
+	CHECK(counter.last.contains("on:click"));
+	CHECK(counter.last.contains("item.nope"));
+	nth(view, ".row", 0)->click();
+	CHECK(counter.warnings == 1); // once per handler
+	nth(view, ".syntax", 0)->click();
+	CHECK(counter.warnings == 2);
+	CHECK(counter.last.contains("<string>:4:"));
+	CHECK(int(view->get("calls")) == 0);
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] {{ }} interpolates text and attributes, escaped, writing only what it touches") {
+	Dictionary player = dict({ { "name", "Ada" }, { "nick", Variant() } });
+	Dictionary model = dict({ { "player", player }, { "n", 3 }, { "cls", "hot" }, { "other", "x" } });
+	HtmlView *view = make_view(
+			"<body><p id='a'>Hello {{ player.name }}, you have {{ n }} items.</p>"
+			"<p id='nick'>[{{ player.nick }}]</p>"
+			"<p id='o' bind:text='other'></p>"
+			"<a id='l' class='k {{ cls }}' title='Delete {{ player.name }}' data-n='{{ n }}'>link</a>"
+			"<p id='q'>{{ \"}}\" }} and {{ {\"a\": {\"b\": 2}}[\"a\"][\"b\"] }}</p>"
+			"<p id='mixed'>{{ n + 1 }}{{ n * 2 }}</p></body>",
+			model);
+	CHECK(text_of(view, "a") == "Hello Ada, you have 3 items.");
+	CHECK(text_of(view, "nick") == "[]"); // null is empty
+	CHECK(text_of(view, "q") == "}} and 2");
+	CHECK(text_of(view, "mixed") == "46");
+	Ref<HtmlElement> l = view->get_element_by_id("l");
+	CHECK(l->get_attribute("title") == "Delete Ada");
+	CHECK(l->get_attribute("data-n") == "3");
+	CHECK(l->has_class("k"));
+	CHECK(l->has_class("hot"));
+
+	// Escaped: markup in the data is text.
+	player["name"] = "<b>x</b>";
+	view->notify_changed("player.name");
+	view->update_now();
+	CHECK(text_of(view, "a") == "Hello <b>x</b>, you have 3 items.");
+	CHECK(view->query_selector("#a b").is_null());
+	CHECK(l->get_attribute("title") == "Delete <b>x</b>");
+
+	// One path changes: only the bindings that read it evaluate and write.
+	const int64_t evaluations = stat(view, "evaluations");
+	const int64_t writes = stat(view, "dom_writes");
+	model["n"] = 4;
+	view->notify_changed("n");
+	view->update_now();
+	CHECK(text_of(view, "a") == "Hello <b>x</b>, you have 4 items.");
+	CHECK(l->get_attribute("data-n") == "4");
+	CHECK(text_of(view, "mixed") == "58");
+	CHECK(stat(view, "dom_writes") - writes == 3); // the two texts and the one attribute that read n
+	CHECK(stat(view, "evaluations") - evaluations == 5); // `a` (two expressions), data-n (one), mixed (two); the ones that read `cls` or only `player` sleep
+	// The same value again writes nothing.
+	const int64_t writes2 = stat(view, "dom_writes");
+	view->notify_changed("n");
+	view->update_now();
+	CHECK(stat(view, "dom_writes") == writes2);
+	// The attribute the class interpolation made follows.
+	model["cls"] = "cold";
+	view->notify_changed("cls");
+	view->update_now();
+	CHECK(l->has_class("cold"));
+	CHECK(!l->has_class("hot"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] {{ }} waits for a model, and is not interpolated where it is code or data") {
+	HtmlView *view = make_view(
+			"<body><p id='a'>Hi {{ who }}</p><code id='c'>{{ who }}</code><textarea id='t'>{{ who }}</textarea>"
+			"<p id='b' bind:text='raw'></p><div id='host'><span id='s'>x</span></div></body>");
+	CHECK(text_of(view, "a") == "Hi {{ who }}"); // no model: left as written
+	view->set_model(dict({ { "who", "Ada" }, { "raw", "{{ who }}" } }));
+	view->update_now();
+	CHECK(text_of(view, "a") == "Hi Ada");
+	CHECK(text_of(view, "c") == "{{ who }}");
+	CHECK(view->get_element_by_id("t")->get_text_content() == "{{ who }}");
+	// Text a binding wrote, or script set, is data: moving it around never makes it an expression.
+	CHECK(text_of(view, "b") == "{{ who }}");
+	view->get_element_by_id("s")->set_text_content("{{ who }}");
+	Ref<HtmlElement> host = view->get_element_by_id("host");
+	Ref<HtmlElement> holder = host->get_parent();
+	holder->append_child(host); // re-inserted: scanned again
+	view->get_element_by_id("b")->get_parent()->append_child(view->get_element_by_id("b"));
+	view->update_now();
+	CHECK(text_of(view, "s") == "{{ who }}");
+	CHECK(text_of(view, "b") == "{{ who }}");
+	// Markup that script makes with innerHTML is markup, so it interpolates like the page's own.
+	host->set_inner_html("<em id='e'>by {{ who }}</em>");
+	view->update_now();
+	CHECK(text_of(view, "e") == "by Ada");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] {{ }} in rows reads the row, updates one row only, and reports errors with file and line") {
+	Array items;
+	for (int i = 0; i < 4; i++) {
+		items.push_back(dict({ { "id", i }, { "name", "n" + itos(i) }, { "tags", Array({ "x", "y" }) } }));
+	}
+	Dictionary model = dict({ { "items", items } });
+	HtmlView *view = make_view(
+			"<body><template bind:for='item in items' bind:key='item.id'><div class='row' title='#{{ $index }} {{ item.name }}'>{{ item.name }}/{{ index }}"
+			"<template bind:for='t in item.tags'><i class='tag'>{{ item.name }}{{ t }}</i></template></div></template></body>",
+			model);
+	CHECK(row_texts(view, ".row")[2] == "n2/2n2xn2y");
+	CHECK(nth(view, ".row", 3)->get_attribute("title") == "#3 n3");
+	const int64_t evaluations = stat(view, "evaluations");
+	const int64_t writes = stat(view, "dom_writes");
+	Dictionary changed_row = items[1];
+	changed_row["name"] = "changed";
+	view->notify_changed("items[1].name");
+	view->update_now();
+	CHECK(row_texts(view, ".row")[1] == "changed/1changedxchangedy");
+	CHECK(nth(view, ".row", 1)->get_attribute("title") == "#1 changed");
+	CHECK(row_texts(view, ".row")[0] == "n0/0n0xn0y");
+	// Row 1's title, its text and its two tags: four writes. The other three rows evaluated nothing.
+	CHECK(stat(view, "dom_writes") - writes == 4);
+	CHECK(stat(view, "evaluations") - evaluations == 8); // row 1's title (2 expressions), text (2) and two tags (2 each); no other row
+	memdelete(view);
+
+	// Errors: a missing field, a syntax error and an unclosed `{{`; each warns once with the line, the text stays as written.
+	MessageCounter counter;
+	HtmlView *bad = make_view("<body>\n<p id='a'>one {{ player.gone }}</p>\n<p id='b'>two {{ 1 + }}</p>\n<p id='c'>three {{ n</p>\n<p id='d' title='x {{ nope.nope }}'>four</p>\n<p id='ok'>{{ n }}</p></body>",
+			dict({ { "player", dict({ { "name", "Ada" } }) }, { "n", 5 } }));
+	CHECK(counter.warnings == 4);
+	CHECK(text_of(bad, "a") == "one {{ player.gone }}");
+	CHECK(text_of(bad, "b") == "two {{ 1 + }}");
+	CHECK(text_of(bad, "c") == "three {{ n");
+	CHECK(text_of(bad, "ok") == "5");
+	for (int i = 0; i < 3; i++) {
+		bad->notify_changed();
+		bad->update_now();
+	}
+	CHECK(counter.warnings == 4);
+	memdelete(bad);
+
+	MessageCounter first;
+	HtmlView *line = make_view("<body>\n\n<p>x {{ player.gone }}</p></body>", dict({ { "player", dict({ { "name", "Ada" } }) } }));
+	CHECK(first.warnings == 1);
+	CHECK(first.last.contains("<string>:3:"));
+	CHECK(first.last.contains("player.gone"));
+	memdelete(line);
+}
+
+TEST_CASE("[HtmlUI][Binding] binding errors name the line of the attribute, rows included") {
+	MessageCounter counter;
+	HtmlView *view = make_view("<body>\n<i id='x' bind:text='missing.path'></i>\n<template bind:for='r in rows'>\n<b bind:text='r.nope'></b>\n</template></body>",
+			dict({ { "rows", Array({ dict({ { "a", 1 } }) }) } }));
+	CHECK(counter.warnings == 2);
+	CHECK(counter.last.contains("<string>:4:"));
+	memdelete(view);
+	MessageCounter other;
+	HtmlView *view2 = make_view("<body>\n\n\n<i bind:text='1 +'></i></body>", dict({ { "a", 1 } }));
+	CHECK(other.last.contains("<string>:4:"));
+	memdelete(view2);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:html shows sanitised markup and never scans it") {
+	const String markup = String(
+			"<b class='x'>Bold</b> and <i>it</i><script>bad()</script>"
+			"<a href='javascript:alert(1)' onclick='x()' on:click='_evil' bind:text='n' style='color:red' id='y'>link</a>"
+			"<a class='ok' href='https://example.com/a' title='t'>site</a><a class='anchor' href='#top'>top</a>"
+			"<a class='sneaky' href=' Java\tScript:alert(1)'>s</a><a class='data' href='data:text/html,x'>d</a>"
+			"<img class='im' src='res://icons/a.png' alt='A' onerror='z()'><img class='bad' src='file:///etc/passwd'>"
+			"<my-comp id='comp'>custom</my-comp><form><input class='in'><button>b</button></form>"
+			"<font>plain</font><!-- gone --><span class='sp' bind:text='n'>{{ n }}</span>");
+	Dictionary model = dict({ { "desc", markup }, { "n", 7 }, { "raw", "<b>no</b>" } });
+	ERR_PRINT_OFF; // the res:// image does not exist
+	HtmlView *view = make_view("<body><div id='h' bind:html='desc'>fallback</div><p id='t' bind:text='raw'></p></body>", model);
+	Ref<HtmlElement> h = view->get_element_by_id("h");
+	REQUIRE(h.is_valid());
+	CHECK(!h->get_text_content().contains("fallback"));
+	REQUIRE(view->query_selector("#h b.x").is_valid());
+	CHECK(view->query_selector("#h b.x")->get_text_content() == "Bold");
+	CHECK(view->query_selector("#h i").is_valid());
+	CHECK(view->query_selector("#h script").is_null());
+	CHECK(!h->get_text_content().contains("bad()"));
+	CHECK(view->query_selector("#h form").is_null());
+	CHECK(view->query_selector("#h input").is_null());
+	CHECK(view->query_selector("#h button").is_null());
+	CHECK(view->query_selector("#comp").is_null());
+	CHECK(!h->get_text_content().contains("custom")); // a component tag (any tag with a dash) goes with its content
+	CHECK(h->get_text_content().contains("plain")); // any other tag that is not allowed is unwrapped: its text stays
+	CHECK(!h->get_inner_html().contains("gone"));
+	TypedArray<HtmlElement> links = view->query_selector_all("#h a");
+	Ref<HtmlElement> js = links[0];
+	for (const char *name : { "href", "onclick", "on:click", "bind:text", "style", "id" }) {
+		CHECK(!js->has_attribute(name));
+	}
+	CHECK(js->get_text_content() == "link");
+	CHECK(view->query_selector("#h a.ok")->get_attribute("href") == "https://example.com/a");
+	CHECK(view->query_selector("#h a.ok")->get_attribute("title") == "t");
+	CHECK(view->query_selector("#h a.anchor")->get_attribute("href") == "#top");
+	CHECK(!view->query_selector("#h a.sneaky")->has_attribute("href"));
+	CHECK(!view->query_selector("#h a.data")->has_attribute("href"));
+	CHECK(view->query_selector("#h img.im")->get_attribute("src") == "res://icons/a.png");
+	CHECK(view->query_selector("#h img.im")->get_attribute("alt") == "A");
+	CHECK(!view->query_selector("#h img.im")->has_attribute("onerror"));
+	CHECK(!view->query_selector("#h img.bad")->has_attribute("src"));
+	// What is in it is never bound: not bind:text, not {{ }}, even when the page is scanned again.
+	CHECK(!view->query_selector("#h .sp")->has_attribute("bind:text"));
+	CHECK(view->query_selector("#h .sp")->get_text_content() == "{{ n }}");
+	h->get_parent()->append_child(h);
+	view->notify_changed();
+	view->update_now();
+	CHECK(view->query_selector("#h .sp")->get_text_content() == "{{ n }}");
+	// bind:text stays text.
+	CHECK(text_of(view, "t") == "<b>no</b>");
+	CHECK(view->query_selector("#t b").is_null());
+
+	// Replaced when the value changes, untouched when it does not, empty for null.
+	const int64_t writes = stat(view, "dom_writes");
+	model["desc"] = "<u>new</u>";
+	view->notify_changed("desc");
+	view->update_now();
+	CHECK(view->query_selector("#h u").is_valid());
+	CHECK(view->query_selector("#h b").is_null());
+	CHECK(stat(view, "dom_writes") - writes == 1);
+	view->notify_changed("desc");
+	view->update_now();
+	CHECK(stat(view, "dom_writes") - writes == 1);
+	model["desc"] = Variant();
+	view->notify_changed("desc");
+	view->update_now();
+	CHECK(h->get_text_content().is_empty());
+	CHECK(h->get_inner_html().is_empty());
+
+	// For comparison: the page's own innerHTML is the author's and is not cleaned.
+	h->set_inner_html("<a id='z' on:click='_e' style='color:red'>x</a>");
+	CHECK(view->get_element_by_id("z")->has_attribute("on:click"));
+	ERR_PRINT_ON;
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:html in a row, with a number and a missing field") {
+	MessageCounter counter;
+	Array items;
+	items.push_back(dict({ { "d", "<b>one</b>" } }));
+	items.push_back(dict({ { "d", 5 } }));
+	items.push_back(dict({ { "other", 1 } }));
+	HtmlView *view = make_view("<body><template bind:for='it in items'><div class='r' bind:html='it.d'></div></template></body>", dict({ { "items", items } }));
+	CHECK(nth(view, ".r", 0)->get_inner_html() == "<b>one</b>");
+	CHECK(nth(view, ".r", 1)->get_inner_html() == "5");
+	CHECK(counter.warnings == 1); // the row without `d`
+	Dictionary first_row = items[0];
+	first_row["d"] = "<i>two</i>";
+	view->notify_changed("items[0].d");
+	view->update_now();
+	CHECK(nth(view, ".r", 0)->get_inner_html() == "<i>two</i>");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:value on a bare row variable writes the backing Array element") {
+	Array names = Array({ "a", "b", "c" });
+	Array numbers = Array({ 1, 2, 3 });
+	Array flags = Array({ true, false });
+	Dictionary model = dict({ { "names", names }, { "numbers", numbers }, { "flags", flags } });
+	HtmlView *view = make_view(
+			"<body><template bind:for='n in names'><input class='in' bind:value='n'><b class='out' bind:text='n'></b></template>"
+			"<template bind:for='x in numbers'><input class='num' type='number' bind:value='x'></template>"
+			"<template bind:for='f in flags'><input class='chk' type='checkbox' bind:checked='f'></template>"
+			"<i id='all' bind:text='str(names)'></i><i id='sum' bind:text='numbers[0] + numbers[1] + numbers[2]'></i></body>",
+			model);
+	CHECK(row_texts(view, ".out") == Vector<String>({ "a", "b", "c" }));
+	const int64_t rows = stat(view, "rows_created");
+	Ref<HtmlElement> second = nth(view, ".in", 1);
+	second->set_value("zed");
+	second->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(String(names[1]) == "zed");
+	CHECK(String(names[0]) == "a");
+	view->update_now();
+	CHECK(row_texts(view, ".out") == Vector<String>({ "a", "zed", "c" })); // the row's other bindings follow
+	CHECK(text_of(view, "all") == "[\"a\", \"zed\", \"c\"]"); // so does everything that reads the list
+	CHECK(stat(view, "rows_created") == rows); // no rows were rebuilt
+	CHECK(stat(view, "write_backs") == 1);
+
+	// The type of the element is kept.
+	Ref<HtmlElement> third = nth(view, ".num", 2);
+	third->set_value("40");
+	third->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(numbers[2].get_type() == Variant::INT);
+	CHECK(int(numbers[2]) == 40);
+	view->update_now();
+	CHECK(text_of(view, "sum") == "43");
+	Ref<HtmlElement> chk = nth(view, ".chk", 1);
+	chk->set_checked(true);
+	chk->dispatch_event(HtmlEvent::create("change", true));
+	CHECK(bool(flags[1]) == true);
+
+	// After the list changed, a row writes to the place it holds now (an unkeyed list reuses rows by position).
+	names.remove_at(0);
+	view->notify_changed("names");
+	view->update_now();
+	Ref<HtmlElement> first = nth(view, ".in", 0);
+	CHECK(first->get_value() == "zed");
+	first->set_value("front");
+	first->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(names.size() == 2);
+	CHECK(String(names[0]) == "front");
+	CHECK(String(names[1]) == "c");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:value on a bare row variable: Packed arrays, nested rows, and what cannot be written") {
+	PackedStringArray packed;
+	packed.push_back("p");
+	packed.push_back("q");
+	Array grid = Array({ Array({ "a", "b" }), Array({ "c", "d" }) });
+	Dictionary dictionary = dict({ { "k", "v" } });
+	Dictionary model = dict({ { "packed", packed }, { "grid", grid }, { "dictionary", dictionary } });
+	MessageCounter counter;
+	HtmlView *view = make_view(
+			"<body><template bind:for='p in packed'><input class='p' bind:value='p'></template>"
+			"<template bind:for='row in grid'><template bind:for='cell in row'><input class='cell' bind:value='cell'><b class='c' bind:text='cell'></b></template></template>"
+			"<template bind:for='k in dictionary'><input class='k' bind:value='k'></template>"
+			"<template bind:for='s in packed.slice(0)'><input class='slice' bind:value='s'></template></body>",
+			model);
+	Ref<HtmlElement> q = nth(view, ".p", 1);
+	q->set_value("QQ");
+	q->dispatch_event(HtmlEvent::create("input", true));
+	PackedStringArray now = model["packed"];
+	CHECK(now[1] == "QQ"); // a Packed array is a value: the model got the changed copy
+	CHECK(now[0] == "p");
+	view->update_now();
+	CHECK(nth(view, ".p", 1)->get_value() == "QQ");
+
+	Ref<HtmlElement> cell = nth(view, ".cell", 2); // grid[1][0]
+	cell->set_value("C!");
+	cell->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(String(Array(grid[1])[0]) == "C!");
+	CHECK(String(Array(grid[0])[0]) == "a");
+	view->update_now();
+	CHECK(row_texts(view, ".c") == Vector<String>({ "a", "b", "C!", "d" }));
+
+	CHECK(counter.warnings == 0);
+	nth(view, ".k", 0)->set_value("x");
+	nth(view, ".k", 0)->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(counter.warnings == 1);
+	CHECK(counter.last.contains("Dictionary"));
+	CHECK(String(dictionary["k"]) == "v");
+	nth(view, ".slice", 0)->set_value("x");
+	nth(view, ".slice", 0)->dispatch_event(HtmlEvent::create("input", true));
+	CHECK(counter.warnings == 2);
+	CHECK(counter.last.contains("plain path"));
+	CHECK(PackedStringArray(model["packed"])[0] == "p");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:class.<name> keeps the case of the class name") {
+	Dictionary model = dict({ { "on", true }, { "sel", false }, { "items", Array({ dict({ { "hot", true } }), dict({ { "hot", false } }) }) } });
+	HtmlView *view = make_view(
+			"<body><div id='c' class='base' bind:class.isActive='on' bind:class.Selected='sel' BIND:CLASS.camelCase='on'></div>"
+			"<template bind:for='it in items'><p class='row' bind:class.isHot='it.hot'></p></template></body>",
+			model);
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	CHECK(c->has_class("isActive"));
+	CHECK(!c->has_class("isactive"));
+	CHECK(c->has_class("camelCase"));
+	CHECK(!c->has_class("Selected"));
+	CHECK(view->query_selector(".isActive") == c);
+	CHECK(nth(view, ".row", 0)->has_class("isHot"));
+	CHECK(!nth(view, ".row", 1)->has_class("isHot"));
+	CHECK(c->get_attribute("bind:class.isActive") == "on");
+	CHECK(c->has_attribute("BIND:CLASS.isActive"));
+	model["sel"] = true;
+	model["on"] = false;
+	view->notify_changed();
+	view->update_now();
+	CHECK(c->has_class("Selected"));
+	CHECK(!c->has_class("isActive"));
+	CHECK(!c->has_class("camelCase"));
+	CHECK(c->has_class("base"));
+	// Set from script after load, then removed.
+	c->set_attribute("bind:class.fooBar", "sel");
+	view->update_now();
+	CHECK(c->has_class("fooBar"));
+	c->remove_attribute("BIND:CLASS.fooBar");
+	model["sel"] = false;
+	view->notify_changed();
+	view->update_now();
+	CHECK(c->has_class("fooBar")); // removing a binding leaves what it applied, as before
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 rows with {{ }}, handler arguments and a bare row variable") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var picked = 0\nfunc pick(id, i):\n\tpicked += id + i\n");
+	Array items;
+	Array names;
+	for (int i = 0; i < 1000; i++) {
+		items.push_back(dict({ { "id", i }, { "name", "item " + itos(i) }, { "qty", i % 7 } }));
+		names.push_back("n" + itos(i));
+	}
+	Dictionary model = dict({ { "items", items }, { "names", names } });
+	HtmlView *view = memnew(HtmlView);
+	view->set_script(script);
+	view->set_size(Size2(400, 300));
+	view->set_model(model);
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	view->load_html_string("<body><template bind:for='it in items' bind:key='it.id'><div class='row' title='{{ it.name }}' on:click='pick(it.id, $index)'><span>{{ it.name }}</span><b>{{ it.qty }} left</b></div></template>"
+						   "<template bind:for='n in names'><input class='in' bind:value='n'></template></body>");
+	view->get_bindings().flush(*view);
+	const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+	view->update_now();
+	REQUIRE(view->query_selector_all(".row").size() == 1000);
+	const int N = 20;
+	uint64_t bind_only = 0, with_layout = 0;
+	for (int k = 0; k < N; k++) {
+		Dictionary hot = items[500];
+		hot["name"] = "changed " + itos(k);
+		const uint64_t a = OS::get_singleton()->get_ticks_usec();
+		view->notify_changed("items[500].name");
+		view->get_bindings().flush(*view);
+		const uint64_t b = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		const uint64_t c = OS::get_singleton()->get_ticks_usec();
+		bind_only += b - a;
+		with_layout += c - a;
+	}
+	CHECK(String(nth(view, ".row", 500)->get_attribute("title")) == "changed 19");
+	Ref<HtmlElement> row = nth(view, ".row", 500);
+	const uint64_t c0 = OS::get_singleton()->get_ticks_usec();
+	for (int k = 0; k < N; k++) {
+		row->click();
+	}
+	const uint64_t c1 = OS::get_singleton()->get_ticks_usec();
+	CHECK(int(view->get("picked")) == N * 1000);
+	Ref<HtmlElement> in = nth(view, ".in", 700);
+	const uint64_t w0 = OS::get_singleton()->get_ticks_usec();
+	for (int k = 0; k < N; k++) {
+		in->set_value("v" + itos(k));
+		in->dispatch_event(HtmlEvent::create("input", true));
+		view->get_bindings().flush(*view);
+	}
+	const uint64_t w1 = OS::get_singleton()->get_ticks_usec();
+	CHECK(String(names[700]) == "v19");
+	print_line(vformat("[HtmlUI][Binding] 1000 rows with {{ }} and handlers: build %.1f ms; one value changed: binding update %.3f ms, with style and layout %.3f ms; a click with expression arguments %.3f ms; a bare-variable write-back %.3f ms",
+			(t1 - t0) / 1000.0, bind_only / (1000.0 * N), with_layout / (1000.0 * N), (c1 - c0) / (1000.0 * N), (w1 - w0) / (1000.0 * N)));
+	CHECK(bind_only / N < 2000);
+	memdelete(view);
+	script.unref();
+}
+
+// ---- Binding leftovers (task 251): $event, handlers on the model, calls in handler arguments, components, custom property names ----
+
+TEST_CASE("[HtmlUI][Binding] $event in a handler argument is the event, alone or inside an expression, in a row too") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script(
+			"var got = []\n"
+			"func ev(e):\n\tgot.append([e.type, e.target.get_attribute('id')])\n"
+			"func mixed(id, t, k):\n\tgot.append([id, t, k])\n"
+			"func quoted(a, b):\n\tgot.append([a, b])\n");
+	Array items;
+	items.push_back(dict({ { "id", 7 } }));
+	HtmlView *view = make_scripted_view(script,
+			"<body><b id='one' on:click='ev($event)'>x</b>"
+			"<template bind:for='item in items'><i class='r' on:click='mixed(item.id, $event.type, $event.type + \"!\")'>x</i></template>"
+			"<u id='q' on:click=\"quoted('$event', $event.type)\">x</u></body>",
+			dict({ { "items", items } }));
+	view->get_element_by_id("one")->click();
+	nth(view, ".r", 0)->click();
+	view->get_element_by_id("q")->click();
+	Array got = view->get("got");
+	REQUIRE(got.size() == 3);
+	CHECK(Array(got[0]) == Array({ "click", "one" }));
+	CHECK(Array(got[1]) == Array({ 7, "click", "click!" }));
+	CHECK(Array(got[2]) == Array({ "$event", "click" })); // inside quotes it is the text
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the model, nearest first, after every older target") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var from_view = []\nfunc shared():\n\tfrom_view.append('view')\n");
+	const String model_source =
+			"extends RefCounted\n"
+			"var calls = []\n"
+			"var tag = 'view model'\n"
+			"func shared():\n\tcalls.append('model')\n"
+			"func add(n):\n\tcalls.append(n)\n"
+			"func who():\n\tcalls.append(tag)\n";
+	Variant model = make_object(model_source);
+	Variant inner = make_object(model_source);
+	Object::cast_to<RefCounted>((Object *)inner)->set("tag", "element model");
+	HtmlView *view = make_scripted_view(script,
+			"<body><a id='a' on:click='add(5)'>x</a><a id='s' on:click='shared'>x</a><div id='box'><a id='w' on:click='who'>x</a></div><a id='n' on:click='nope'>x</a></body>",
+			model);
+	Object *vm = model.get_validated_object();
+	view->get_element_by_id("a")->click();
+	CHECK(Array(vm->get("calls")) == Array({ 5 }));
+	// The view's own script has `shared`, so the model's is not called.
+	view->get_element_by_id("s")->click();
+	CHECK(Array(view->get("from_view")) == Array({ "view" }));
+	CHECK(Array(vm->get("calls")) == Array({ 5 }));
+	// A model set on an element is nearer than the view's.
+	view->get_element_by_id("w")->click();
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	view->get_element_by_id("box")->set_model(inner);
+	view->get_element_by_id("w")->click();
+	CHECK(Array(inner.get_validated_object()->get("calls")) == Array({ "element model" }));
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	// The view's model replaced later: the next click goes to the new one.
+	Variant other = make_object(model_source);
+	view->set_model(other);
+	view->get_element_by_id("a")->click();
+	CHECK(Array(other.get_validated_object()->get("calls")) == Array({ 5 }));
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	// No model has it: one warning, not one per click.
+	MessageCounter counter;
+	view->get_element_by_id("n")->click();
+	view->get_element_by_id("n")->click();
+	CHECK(counter.warnings == 1);
+	CHECK(counter.last.contains("no such method"));
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a handler argument may call methods that change the model; a binding still may not") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var seen = []\nfunc take(v):\n\tseen.append(v)\n");
+	Array queue = Array({ 1, 2, 3, 4 });
+	Dictionary model = dict({ { "queue", queue } });
+	MessageCounter counter;
+	HtmlView *view = make_scripted_view(script,
+			"<body><b id='b' on:click='take(queue.pop_front())'>x</b><i id='i' bind:text='queue.pop_back()'></i><u id='u' bind:text='queue.size()'></u></body>",
+			model);
+	CHECK(queue.size() == 4); // the binding's pop_back() was refused, size() is allowed
+	CHECK(counter.warnings >= 1);
+	CHECK(text_of(view, "u") == "4");
+	view->get_element_by_id("b")->click();
+	view->get_element_by_id("b")->click();
+	CHECK(Array(view->get("seen")) == Array({ 1, 2 }));
+	CHECK(queue == Array({ 3, 4 }));
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a component template interpolates {{ }} and passes expression arguments from its own script") {
+	ScriptingOn scripting;
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code(
+			"extends RefCounted\n"
+			"var label = 'from component'\n"
+			"var picks = []\n"
+			"var nums = [4, 5]\n"
+			"func pick(l, t, i):\n\tpicks.append([l, t, i])\n");
+	REQUIRE(script->reload() == OK);
+	HtmlView::register_component_source("bind-chip",
+			"<span class='l' title='{{ label }}!'>{{ label }} ({{ label.length() }})</span>"
+			"<div class='rows'><template bind:for='n in nums'><i class='r' on:click='pick(label, $event.type, n * $index)'>x</i></template></div>",
+			script);
+	{
+		HtmlView *view = make_view("<body><bind-chip id='a'></bind-chip><b id='page'>{{ label }}</b></body>", dict({ { "label", "page model" } }));
+		Ref<HtmlElement> a = view->get_element_by_id("a");
+		CHECK(a->query_selector(".l")->get_text_content() == "from component (14)");
+		CHECK(a->query_selector(".l")->get_attribute("title") == "from component!");
+		CHECK(text_of(view, "page") == "page model");
+		TypedArray<HtmlElement> chips = a->query_selector_all(".r");
+		REQUIRE(chips.size() == 2);
+		Ref<HtmlElement> second = chips[1];
+		second->click();
+		Object *comp = a->get_component().ptr();
+		Array picks = comp->get("picks");
+		REQUIRE(picks.size() == 1);
+		CHECK(Array(picks[0]) == Array({ "from component", "click", 5 })); // the component's label, not the page's
+		comp->set("label", "changed");
+		a->notify_changed("label");
+		view->update_now();
+		CHECK(a->query_selector(".l")->get_text_content() == "changed (7)");
+		memdelete(view);
+	}
+	HtmlView::unregister_component("bind-chip");
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:style.--Custom keeps the case of the custom property") {
+	Dictionary model = dict({ { "c", "red" }, { "w", 12 } });
+	HtmlView *view = make_view(
+			"<body><div id='d' bind:style.--MyColor='c' BIND:STYLE.--Gap.px='w' bind:style.COLOR='c'></div></body>",
+			model);
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	CHECK(d->get_style("--MyColor") == "red");
+	CHECK(d->get_attribute("style").contains("--MyColor: red")); // written under the name as spelled, not lower-cased
+	CHECK_FALSE(d->get_attribute("style").contains("--mycolor"));
+	CHECK(d->get_style("--Gap") == "12px");
+	CHECK(d->get_style("color") == "red"); // an ordinary property is still case-insensitive
+	CHECK(d->has_attribute("bind:style.--MyColor"));
+	model["c"] = "blue";
+	view->notify_changed();
+	view->update_now();
+	CHECK(d->get_style("--MyColor") == "blue");
+	d->set_attribute("bind:style.--Other", "c"); // from script
+	view->update_now();
+	CHECK(d->get_attribute("style").contains("--Other: blue"));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIBinding

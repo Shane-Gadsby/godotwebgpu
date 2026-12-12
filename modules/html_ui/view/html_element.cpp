@@ -102,13 +102,13 @@ String HtmlElement::get_id() const {
 
 String HtmlElement::get_attribute(const String &p_name) const {
 	ELEMENT_VIEW(String());
-	const String *v = view->dom.get_attribute(node, StringName(p_name.to_lower()));
+	const String *v = view->dom.get_attribute(node, StringName(normalize_attribute_name(p_name)));
 	return v ? *v : String();
 }
 
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	const StringName name(p_name.to_lower());
+	const StringName name(normalize_attribute_name(p_name));
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.set_attribute(node, name, p_value);
@@ -121,7 +121,7 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 
 void HtmlElement::remove_attribute(const String &p_name) {
 	ELEMENT_VIEW_QUIET();
-	const StringName name(p_name.to_lower());
+	const StringName name(normalize_attribute_name(p_name));
 	const String *old_ptr = view->dom.get_attribute(node, name);
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.remove_attribute(node, name);
@@ -136,7 +136,7 @@ void HtmlElement::remove_attribute(const String &p_name) {
 
 bool HtmlElement::has_attribute(const String &p_name) const {
 	ELEMENT_VIEW(false);
-	return view->dom.has_attribute(node, StringName(p_name.to_lower()));
+	return view->dom.has_attribute(node, StringName(normalize_attribute_name(p_name)));
 }
 
 String HtmlElement::_class_string() const {
@@ -340,7 +340,7 @@ String HtmlElement::get_selected_text() const {
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.to_lower()), p_value);
+	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value); // a custom property name is case-sensitive
 	view->queue_update();
 }
 
@@ -366,7 +366,7 @@ Variant HtmlElement::get_shader_parameter(const String &p_name) const {
 
 String HtmlElement::get_style(const String &p_property) const {
 	ELEMENT_VIEW(String());
-	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
+	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()));
 }
 
 String HtmlElement::get_computed_style(const String &p_property) const {
@@ -644,38 +644,64 @@ void HtmlElement::update_canvas() {
 	view->media.update_canvas(node);
 }
 
+// <video>, <lottie> and an <img> of a Lottie file share play(), pause(), the time and the duration.
+#define IS_LOTTIE_ELEMENT(m_view, m_node) (m_view->dom.get(m_node).tag == StringName("lottie") || m_view->media.is_lottie(m_node))
+#define TIMED_ELEMENT(m_ret) \
+	ELEMENT_VIEW(m_ret); \
+	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <video> or <lottie>.");
+#define TIMED_ELEMENT_VOID() \
+	ELEMENT_VIEW_VOID(); \
+	ERR_FAIL_COND_MSG(view->dom.get(node).tag != StringName("video") && !IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <video> or <lottie>.");
+// What only a Lottie animation has; the page is brought up to date first, so a <lottie> just added has loaded its file.
+#define LOTTIE_ELEMENT(m_ret) \
+	ELEMENT_VIEW(m_ret); \
+	ERR_FAIL_COND_V_MSG(!IS_LOTTIE_ELEMENT(view, node), m_ret, "This HtmlElement is not a <lottie> (or an <img> of a .json Lottie file)."); \
+	view->update_now(); \
+	LottiePlayer *lottie = view->media.get_lottie(node); \
+	if (!lottie || !lottie->is_loaded()) { \
+		return m_ret; \
+	}
+#define LOTTIE_ELEMENT_VOID() \
+	ELEMENT_VIEW_VOID(); \
+	ERR_FAIL_COND_MSG(!IS_LOTTIE_ELEMENT(view, node), "This HtmlElement is not a <lottie> (or an <img> of a .json Lottie file)."); \
+	view->update_now(); \
+	LottiePlayer *lottie = view->media.get_lottie(node); \
+	if (!lottie || !lottie->is_loaded()) { \
+		return; \
+	}
+
 void HtmlElement::play() {
-	MEDIA_ELEMENT_VOID("video");
+	TIMED_ELEMENT_VOID();
 	view->media.video_play(node);
 }
 
 void HtmlElement::pause() {
-	MEDIA_ELEMENT_VOID("video");
+	TIMED_ELEMENT_VOID();
 	view->media.video_pause(node);
 }
 
 bool HtmlElement::is_paused() const {
-	MEDIA_ELEMENT("video", true);
+	TIMED_ELEMENT(true);
 	return view->media.video_is_paused(node);
 }
 
 bool HtmlElement::has_ended() const {
-	MEDIA_ELEMENT("video", false);
+	TIMED_ELEMENT(false);
 	return view->media.video_has_ended(node);
 }
 
 double HtmlElement::get_current_time() const {
-	MEDIA_ELEMENT("video", 0.0);
+	TIMED_ELEMENT(0.0);
 	return view->media.video_get_time(node);
 }
 
 void HtmlElement::set_current_time(double p_seconds) {
-	MEDIA_ELEMENT_VOID("video");
+	TIMED_ELEMENT_VOID();
 	view->media.video_set_time(node, p_seconds);
 }
 
 double HtmlElement::get_duration() const {
-	MEDIA_ELEMENT("video", 0.0);
+	TIMED_ELEMENT(0.0);
 	return view->media.video_get_duration(node);
 }
 
@@ -697,6 +723,76 @@ void HtmlElement::set_volume(float p_volume) {
 float HtmlElement::get_volume() const {
 	MEDIA_ELEMENT("video", 0.0f);
 	return view->media.video_get_volume(node);
+}
+
+double HtmlElement::get_current_frame() const {
+	LOTTIE_ELEMENT(0.0);
+	return lottie->get_frame();
+}
+
+void HtmlElement::set_current_frame(double p_frame) {
+	LOTTIE_ELEMENT_VOID();
+	lottie->set_frame(p_frame);
+	view->media.lottie_refresh(node);
+}
+
+double HtmlElement::get_frame_count() const {
+	LOTTIE_ELEMENT(0.0);
+	return lottie->get_frame_count();
+}
+
+double HtmlElement::get_frame_rate() const {
+	LOTTIE_ELEMENT(0.0);
+	return lottie->get_frame_rate();
+}
+
+double HtmlElement::get_progress() const {
+	LOTTIE_ELEMENT(0.0);
+	return lottie->get_progress();
+}
+
+void HtmlElement::set_progress(double p_progress) {
+	LOTTIE_ELEMENT_VOID();
+	lottie->set_progress(p_progress);
+	view->media.lottie_refresh(node);
+}
+
+double HtmlElement::get_playback_rate() const {
+	LOTTIE_ELEMENT(1.0);
+	return lottie->get_speed();
+}
+
+void HtmlElement::set_playback_rate(double p_rate) {
+	LOTTIE_ELEMENT_VOID();
+	lottie->set_speed(p_rate);
+}
+
+bool HtmlElement::set_segment(double p_begin, double p_end) {
+	LOTTIE_ELEMENT(false);
+	lottie->set_segment(p_begin, p_end);
+	view->media.lottie_refresh(node);
+	return true;
+}
+
+bool HtmlElement::set_marker(const String &p_name) {
+	LOTTIE_ELEMENT(false);
+	const bool found = lottie->set_marker(p_name);
+	view->media.lottie_refresh(node);
+	return found;
+}
+
+TypedArray<Dictionary> HtmlElement::get_markers() const {
+	TypedArray<Dictionary> markers;
+	LOTTIE_ELEMENT(markers);
+	for (int i = 0; i < lottie->get_marker_count(); i++) {
+		const LottiePlayer::Marker m = lottie->get_marker(i);
+		Dictionary d;
+		d["name"] = m.name;
+		d["begin"] = m.begin;
+		d["end"] = m.end;
+		markers.push_back(d);
+	}
+	return markers;
 }
 
 VideoStreamPlayer *HtmlElement::get_video_player() const {
@@ -940,6 +1036,17 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_volume", "volume"), &HtmlElement::set_volume);
 	ClassDB::bind_method(D_METHOD("get_volume"), &HtmlElement::get_volume);
 	ClassDB::bind_method(D_METHOD("get_video_player"), &HtmlElement::get_video_player);
+	ClassDB::bind_method(D_METHOD("get_current_frame"), &HtmlElement::get_current_frame);
+	ClassDB::bind_method(D_METHOD("set_current_frame", "frame"), &HtmlElement::set_current_frame);
+	ClassDB::bind_method(D_METHOD("get_frame_count"), &HtmlElement::get_frame_count);
+	ClassDB::bind_method(D_METHOD("get_frame_rate"), &HtmlElement::get_frame_rate);
+	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlElement::get_progress);
+	ClassDB::bind_method(D_METHOD("set_progress", "progress"), &HtmlElement::set_progress);
+	ClassDB::bind_method(D_METHOD("get_playback_rate"), &HtmlElement::get_playback_rate);
+	ClassDB::bind_method(D_METHOD("set_playback_rate", "rate"), &HtmlElement::set_playback_rate);
+	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &HtmlElement::set_segment);
+	ClassDB::bind_method(D_METHOD("set_marker", "name"), &HtmlElement::set_marker);
+	ClassDB::bind_method(D_METHOD("get_markers"), &HtmlElement::get_markers);
 	ClassDB::bind_method(D_METHOD("get_frame_view"), &HtmlElement::get_frame_view);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));

@@ -43,7 +43,9 @@ static const CssKeyword kw_display[] = {
 	{ "list-item", DISPLAY_LIST_ITEM }, { "table", DISPLAY_TABLE },
 	{ "inline-table", DISPLAY_INLINE_TABLE }, { "table-row-group", DISPLAY_TABLE_ROW_GROUP }, { "table-header-group", DISPLAY_TABLE_HEADER_GROUP },
 	{ "table-footer-group", DISPLAY_TABLE_FOOTER_GROUP }, { "table-row", DISPLAY_TABLE_ROW }, { "table-cell", DISPLAY_TABLE_CELL },
-	{ "table-column-group", DISPLAY_TABLE_COLUMN_GROUP }, { "table-column", DISPLAY_TABLE_COLUMN }, { "table-caption", DISPLAY_TABLE_CAPTION }
+	{ "table-column-group", DISPLAY_TABLE_COLUMN_GROUP }, { "table-column", DISPLAY_TABLE_COLUMN }, { "table-caption", DISPLAY_TABLE_CAPTION },
+	{ "ruby", DISPLAY_RUBY }, { "ruby-base", DISPLAY_RUBY_BASE }, { "ruby-text", DISPLAY_RUBY_TEXT },
+	{ "ruby-base-container", DISPLAY_RUBY_BASE_CONTAINER }, { "ruby-text-container", DISPLAY_RUBY_TEXT_CONTAINER }
 };
 static const CssKeyword kw_position[] = { { "static", POSITION_STATIC }, { "relative", POSITION_RELATIVE }, { "absolute", POSITION_ABSOLUTE }, { "fixed", POSITION_FIXED }, { "sticky", POSITION_STICKY } };
 static const CssKeyword kw_box_sizing[] = { { "content-box", BOX_SIZING_CONTENT_BOX }, { "border-box", BOX_SIZING_BORDER_BOX } };
@@ -66,9 +68,29 @@ static const CssKeyword kw_unicode_bidi[] = {
 	{ "normal", UNICODE_BIDI_NORMAL }, { "embed", UNICODE_BIDI_EMBED }, { "isolate", UNICODE_BIDI_ISOLATE }, { "bidi-override", UNICODE_BIDI_BIDI_OVERRIDE },
 	{ "isolate-override", UNICODE_BIDI_ISOLATE_OVERRIDE }, { "plaintext", UNICODE_BIDI_PLAINTEXT }
 };
+static const CssKeyword kw_line_break[] = { { "auto", LINE_BREAK_AUTO }, { "loose", LINE_BREAK_LOOSE }, { "normal", LINE_BREAK_NORMAL }, { "strict", LINE_BREAK_STRICT }, { "anywhere", LINE_BREAK_ANYWHERE } };
 static const CssKeyword kw_word_break[] = { { "normal", WORD_BREAK_NORMAL }, { "break-all", WORD_BREAK_BREAK_ALL }, { "keep-all", WORD_BREAK_KEEP_ALL } };
 static const CssKeyword kw_overflow_wrap[] = { { "normal", OVERFLOW_WRAP_NORMAL }, { "break-word", OVERFLOW_WRAP_BREAK_WORD }, { "anywhere", OVERFLOW_WRAP_ANYWHERE } };
 static const CssKeyword kw_direction[] = { { "ltr", DIRECTION_LTR }, { "rtl", DIRECTION_RTL } };
+// The legacy SVG 1.1 values compute to what Chrome maps them to: lr, rl, lr-tb and rl-tb to horizontal-tb, tb, tb-rl and tb-lr to vertical-rl.
+static const CssKeyword kw_writing_mode[] = {
+	{ "horizontal-tb", WRITING_MODE_HORIZONTAL_TB }, { "vertical-rl", WRITING_MODE_VERTICAL_RL }, { "vertical-lr", WRITING_MODE_VERTICAL_LR },
+	{ "sideways-rl", WRITING_MODE_SIDEWAYS_RL }, { "sideways-lr", WRITING_MODE_SIDEWAYS_LR }, { "lr", WRITING_MODE_HORIZONTAL_TB },
+	{ "rl", WRITING_MODE_HORIZONTAL_TB }, { "lr-tb", WRITING_MODE_HORIZONTAL_TB }, { "rl-tb", WRITING_MODE_HORIZONTAL_TB },
+	{ "tb", WRITING_MODE_VERTICAL_RL }, { "tb-rl", WRITING_MODE_VERTICAL_RL }, { "tb-lr", WRITING_MODE_VERTICAL_RL }
+};
+static const CssKeyword kw_text_orientation[] = {
+	{ "mixed", TEXT_ORIENTATION_MIXED }, { "upright", TEXT_ORIENTATION_UPRIGHT }, { "sideways", TEXT_ORIENTATION_SIDEWAYS }, { "sideways-right", TEXT_ORIENTATION_SIDEWAYS }
+};
+static const CssKeyword kw_emphasis_shape[] = {
+	{ "dot", 1 }, { "circle", 2 }, { "double-circle", 3 }, { "triangle", 4 }, { "sesame", 5 }
+};
+static const CssKeyword kw_ruby_position[] = {
+	{ "over", RUBY_POSITION_OVER }, { "under", RUBY_POSITION_UNDER }, { "alternate", RUBY_POSITION_ALTERNATE }, { "inter-character", RUBY_POSITION_INTER_CHARACTER }
+};
+static const CssKeyword kw_ruby_align[] = {
+	{ "space-around", RUBY_ALIGN_SPACE_AROUND }, { "start", RUBY_ALIGN_START }, { "center", RUBY_ALIGN_CENTER }, { "space-between", RUBY_ALIGN_SPACE_BETWEEN }
+};
 static const CssKeyword kw_content_visibility[] = { { "visible", CONTENT_VISIBILITY_VISIBLE }, { "auto", CONTENT_VISIBILITY_AUTO }, { "hidden", CONTENT_VISIBILITY_HIDDEN } };
 static const CssKeyword kw_container_type[] = { { "normal", CONTAINER_NORMAL }, { "size", CONTAINER_SIZE }, { "inline-size", CONTAINER_INLINE_SIZE } };
 static const CssKeyword kw_text_overflow[] = { { "clip", TEXT_OVERFLOW_CLIP }, { "ellipsis", TEXT_OVERFLOW_ELLIPSIS } };
@@ -124,6 +146,7 @@ static const CssKeyword kw_break_between[] = {
 	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
 };
 static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
+static const CssKeyword kw_box_decoration_break[] = { { "slice", 0 }, { "clone", 1 } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };

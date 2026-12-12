@@ -98,12 +98,16 @@ private:
 		K_SHOW,
 		K_VALUE, // phase 2: after the rows a <select>'s options come from
 		K_CHECKED,
+		K_HTML, // phase 1: bind:html, sanitised markup
+		K_INTERP_TEXT, // `{{ }}` in a text node
+		K_INTERP_ATTR, // `{{ }}` in an attribute value
 	};
 
 	struct Scope;
 	struct Row;
 	struct ForState;
 	struct IfState;
+	struct InterpState;
 	struct Binding;
 	struct Program;
 
@@ -153,10 +157,14 @@ private:
 	// ---- Parsing and registration ----
 	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
 	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
-	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error);
+	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false);
 	void _build_deps(const Program &p_program, bool p_shallow_first, Vector<BindDep> &r_deps) const;
 	NodeId _resolve_root(HtmlView &p_view, NodeId p_node) const;
 	NodeId _wrap_for_element(HtmlView &p_view, NodeId p_node);
+	void _register_interpolation(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, int p_source_offset, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
+	Binding *_alloc_binding(HtmlView &p_view, Kind p_kind, NodeId p_node, const StringName &p_attr, Scope *p_scope, NodeId p_root, bool p_has_context);
+	Scope *_scope_at(HtmlView &p_view, NodeId p_node) const;
+	String _where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const;
 	void _normalize_template_content(HtmlView &p_view, NodeId p_template);
 	void _adopt_template_content(HtmlView &p_view, ForState &p_state);
 
@@ -165,7 +173,7 @@ private:
 		ST_UNAVAILABLE,
 		ST_ERROR };
 	Variant _get_model(HtmlView &p_view, NodeId p_root);
-	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id);
+	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
 	void _process(HtmlView &p_view, Binding &p_binding);
@@ -173,6 +181,8 @@ private:
 	void _apply_for(HtmlView &p_view, Binding &p_binding, const Variant &p_source);
 	void _apply_if(HtmlView &p_view, Binding &p_binding, bool p_on);
 	void _apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	void _apply_html(HtmlView &p_view, Binding &p_binding, const Variant &p_value);
+	void _process_interpolation(HtmlView &p_view, Binding &p_binding);
 	void _report(HtmlView &p_view, Binding &p_binding, const String &p_message);
 
 	// ---- Rows ----
@@ -194,6 +204,8 @@ private:
 
 	// ---- Form write-back ----
 	bool _write_back(HtmlView &p_view, Binding &p_binding);
+	bool _assign_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, uint32_t p_binding_id, const Variant &p_value, String &r_error);
+	bool _assign_row_variable(HtmlView &p_view, Scope *p_scope, const Variant &p_value, String &r_error);
 
 public:
 	bool is_active() const { return live_count > 0; }
@@ -230,6 +242,19 @@ public:
 	void form_event(HtmlView &p_view, NodeId p_target);
 	// The value of a for-row variable (`item`, `index` or the names used in bind:for) visible at p_node.
 	Variant get_variable(HtmlView &p_view, NodeId p_node, const String &p_name, bool &r_found);
+
+	// Evaluates p_text as a binding expression where p_node sits: the row variables around it (and `$index`, `$item` for the
+	// innermost row), then the model. This is what the arguments of `on:click="select(item.id)"` use, when the handler runs.
+	// Returns false with r_error set when it does not parse or fails; r_unavailable is set when there is no model to read.
+	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr);
+	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
+	// on:* handler the view's script and its scene owner do not have. Null when none does.
+	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);
+	// Warns (print_verbose in the editor preview) that the expression in attribute p_attr of p_node failed: the file, the line
+	// when the source is known, the element, the attribute and the message.
+	void report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message);
+	// Whether the text node p_node (p_attr empty) or the attribute p_attr of the element p_node is written by `{{ }}`.
+	bool is_interpolated(NodeId p_node, const StringName &p_attr) const;
 
 	~ViewBindings();
 };

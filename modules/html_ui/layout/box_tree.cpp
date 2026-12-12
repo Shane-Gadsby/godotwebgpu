@@ -84,6 +84,9 @@ Display blockify(Display p_display) {
 			return DISPLAY_GRID;
 		case DISPLAY_INLINE_TABLE:
 			return DISPLAY_TABLE;
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
+			return DISPLAY_BLOCK;
 		case DISPLAY_TABLE_ROW_GROUP:
 		case DISPLAY_TABLE_HEADER_GROUP:
 		case DISPLAY_TABLE_FOOTER_GROUP:
@@ -111,7 +114,7 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
@@ -290,6 +293,36 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 }
 
 // Intrinsic size and ratio of a replaced element (content box, px).
+// An <img> whose image cannot be had: no src, a file that is not there or is not an image.
+bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
+	const String src = attr_or_empty(p_ctx.dom, p_node, "src");
+	if (src.is_empty()) {
+		return true;
+	}
+	if (svg_is_svg_path(src)) {
+		return svg_load_file(src, p_ctx.eng.base_path, p_ctx.eng.gate) == nullptr;
+	}
+	return html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate).is_null();
+}
+
+// What Chrome shows of a broken image that has alt text: the broken image icon and the text, inline for an inline <img> and in the
+// box it has for any other display. The parent box is the <img>'s own, made as a box that has children (not a replaced one); the
+// icon is a replaced box of the img's node with pseudo ::before (as a generated box has), which the painter draws.
+void build_alt_fallback(FlowCtx &p_ctx, BoxId p_box, NodeId p_node, const String &p_alt, const ComputedStyle *p_style) {
+	ComputedStyle *icon_style = p_ctx.make_anonymous_style(p_style, DISPLAY_INLINE_BLOCK);
+	icon_style->width = Length::make_px(16.0f);
+	icon_style->height = Length::make_px(16.0f);
+	BoxId icon = add_box(p_ctx, BOX_REPLACED, p_node, icon_style, PSEUDO_ELEMENT_BEFORE, false);
+	p_ctx.b(icon).inline_level = true;
+	p_ctx.b(icon).intrinsic_size = Vector2(16.0f, 16.0f);
+	append_child_box(p_ctx, p_box, icon);
+	ComputedStyle *text_style = p_ctx.make_anonymous_style(p_style, DISPLAY_INLINE);
+	BoxId text = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_AFTER, true);
+	p_ctx.b(text).inline_level = true;
+	p_ctx.b(text).text = p_alt;
+	append_child_box(p_ctx, p_box, text);
+}
+
 void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
@@ -329,6 +362,13 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			} else {
 				size = Vector2(0, 0);
 			}
+		} else if (!src.is_empty() && media_is_lottie_path(src)) {
+			// An <img> of a Lottie file is as big as the animation says (the media host loads it, view/html_media.cpp), and
+			// broken until it has.
+			Vector2 lottie_size;
+			if (p_ctx.eng.media && p_ctx.eng.media->get_media_size(p_node, lottie_size)) {
+				natural = lottie_size;
+			}
 		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
@@ -340,7 +380,9 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
 		}
 		if (natural.x < 0 && !svg_image) {
-			size = Vector2(0, 0); // Broken image without alt text.
+			// A broken image: nothing for an empty alt, else the icon (with alt text it is not a replaced box at all).
+			const bool icon = !dom.has_attribute(p_node, StringName("alt")) && !src.is_empty();
+			size = icon ? Vector2(16, 16) : Vector2(0, 0);
 		}
 	} else if (tag == StringName("svg")) {
 		float vb[4] = { 0, 0, 0, 0 };
@@ -494,7 +536,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 					media_size = Vector2(tex->get_width(), tex->get_height());
 				}
 			}
-		} else if ((tag == StringName("canvas") || tag == StringName("video")) && p_ctx.eng.media) {
+		} else if ((tag == StringName("canvas") || tag == StringName("video") || tag == StringName("lottie")) && p_ctx.eng.media) {
 			p_ctx.eng.media->get_media_size(p_node, media_size);
 		}
 		if (media_size.x > 0.0f && media_size.y > 0.0f) {
@@ -859,6 +901,8 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 	bool inline_level = false;
 	switch (d) {
 		case DISPLAY_INLINE:
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
 			type = BOX_INLINE;
 			inline_level = true;
 			break;
@@ -1007,6 +1051,68 @@ BoxId hoist_block(FlowCtx &p_ctx, BoxId p_inline, NodeId p_node, const ComputedS
 }
 
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root);
+bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box);
+
+// CSS Ruby 1: the children of a <ruby> (display: ruby) are grouped in ruby columns, each an atomic inline holding a base (the inline
+// content before an annotation, in an anonymous block) and the annotation after it (a <rt>, display: ruby-text, a block). A run of
+// base content with no annotation after it is a column of its own, and a ruby with no annotation at all stays inline text.
+void restructure_ruby(FlowCtx &p_ctx, BoxId p_ruby) {
+	LocalVector<BoxId> kids;
+	for (BoxId c = p_ctx.b(p_ruby).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		kids.push_back(c);
+	}
+	bool any_annotation = false;
+	for (BoxId k : kids) {
+		const Box &kb = p_ctx.b(k);
+		any_annotation = any_annotation || (kb.style && kb.type != BOX_TEXT && kb.style->display == DISPLAY_RUBY_TEXT);
+	}
+	if (!any_annotation) {
+		return;
+	}
+	const ComputedStyle *ruby_style = p_ctx.b(p_ruby).style;
+	LocalVector<BoxId> columns;
+	LocalVector<BoxId> run;
+	auto flush = [&](BoxId p_annotation) {
+		bool real = false; // a run of nothing but collapsible white space makes no column
+		for (BoxId r : run) {
+			real = real || !is_ignorable_whitespace_box(p_ctx, r);
+		}
+		if (!real && p_annotation == INVALID_BOX) {
+			run.clear();
+			return;
+		}
+		ComputedStyle *column_style = p_ctx.make_anonymous_style(ruby_style, DISPLAY_INLINE_BLOCK);
+		BoxId column = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, column_style, PSEUDO_ELEMENT_NONE, true);
+		p_ctx.b(column).inline_level = true;
+		p_ctx.b(column).establishes_bfc = true;
+		p_ctx.b(column).ruby = 1;
+		LocalVector<BoxId> parts;
+		if (real) {
+			ComputedStyle *base_style = p_ctx.make_anonymous_style(ruby_style, DISPLAY_BLOCK);
+			BoxId base = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, base_style, PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(base).establishes_bfc = true;
+			p_ctx.b(base).ruby = 2;
+			relink_children(p_ctx, base, run);
+			parts.push_back(base);
+		}
+		if (p_annotation != INVALID_BOX) {
+			parts.push_back(p_annotation);
+		}
+		relink_children(p_ctx, column, parts);
+		columns.push_back(column);
+		run.clear();
+	};
+	for (BoxId k : kids) {
+		const Box &kb = p_ctx.b(k);
+		if (kb.style && kb.type != BOX_TEXT && kb.style->display == DISPLAY_RUBY_TEXT) {
+			flush(k);
+		} else {
+			run.push_back(k);
+		}
+	}
+	flush(INVALID_BOX);
+	relink_children(p_ctx, p_ruby, columns);
+}
 
 BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	counters_enter(p_ctx, p_node, *p_style, p_display);
@@ -1022,11 +1128,32 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
+	// A broken <img> with alt text is not a replaced element: it shows the broken image icon and the text (Chrome).
+	String alt_text;
+	if (replaced && tag == StringName("img") && img_is_broken(p_ctx, p_node)) {
+		alt_text = dom.get_display_attribute(p_node, StringName("alt"));
+		if (!alt_text.strip_edges().is_empty()) {
+			replaced = false;
+			if (p_display != DISPLAY_INLINE) {
+				// A box of its own clips what does not fit it.
+				ComputedStyle *clipped = memnew(ComputedStyle);
+				*clipped = *p_style;
+				clipped->overflow_x = OVERFLOW_CLIP; // (clip keeps the baseline of the content: not a scroll container)
+				clipped->overflow_y = OVERFLOW_CLIP;
+				p_ctx.tree.anonymous_styles.push_back(clipped);
+				p_style = clipped;
+			}
+		} else {
+			alt_text = String();
+		}
+	}
 	Display d = p_display;
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool inline_level = false;
 	switch (d) {
 		case DISPLAY_INLINE:
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
 			type = BOX_INLINE;
 			inline_level = true;
 			break;
@@ -1079,6 +1206,10 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		}
 	}
 
+	if (!alt_text.is_empty()) {
+		build_alt_fallback(p_ctx, id, p_node, alt_text, p_style);
+		return id;
+	}
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
 		// A replaced box has no children of its own: the parts of the control that show beside it (its validation message, which
@@ -1113,6 +1244,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
 	build_children(p_ctx, id, p_node, flex_or_grid);
 	build_pseudo(p_ctx, split_tail_of(p_ctx, id), p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	if (d == DISPLAY_RUBY) {
+		restructure_ruby(p_ctx, id);
+	} else if (d == DISPLAY_RUBY_TEXT) {
+		p_ctx.b(id).establishes_bfc = true;
+		p_ctx.b(id).ruby = 3;
+	}
 	return id;
 }
 

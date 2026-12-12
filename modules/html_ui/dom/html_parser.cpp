@@ -308,7 +308,11 @@ struct Converter {
 			const lxb_char_t *value = lxb_dom_attr_value(a, &value_length);
 
 			Attribute attribute;
-			attribute.name = StringName(to_string(attr_name, attr_name_length).to_lower());
+			String name_text = to_string(attr_name, attr_name_length);
+			if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
+				name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
+			}
+			attribute.name = StringName(normalize_attribute_name(name_text));
 			attribute.value = to_string(value, value_length);
 			if (in_buffer(a->node.src_begin) && in_buffer(a->node.src_end)) {
 				const size_t name_begin = offset_of(a->node.src_begin);

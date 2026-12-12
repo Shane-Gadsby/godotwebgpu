@@ -67,6 +67,14 @@ The pieces:
 3. `node chrome_dump.mjs <name>` writes the reference. Look at it: does Chrome do what you meant the fixture to test?
 4. `run.sh <name>` against a Godot build, then commit the fixture and its reference together.
 
+**Hyphenation.** Fixtures named `hyph_*` need Chrome's hyphenation dictionaries, which headless Chrome does not load from a fresh
+profile (the component updater delivers them, and Playwright passes `--disable-component-update`). `chrome_dump.mjs` runs them in a
+profile that holds `hyphen-data/`, copied from `CHROME_HYPHEN_DATA` or `~/.config/google-chrome/hyphen-data` (any Chrome that has
+hyphenated a page once has it), waits until `hyphens: auto` breaks a word, and otherwise says how to supply the folder. Give the text of
+these fixtures its own `lang` on the element (`<div lang="en">`): the view's root `lang` follows the game's locale, so a `lang` on `<html>`
+would not be the one Chrome sees. Chrome's English dictionary is a newer build of the patterns this module ships (about two words in a
+hundred hyphenate differently, `extraordinarily` among them), so a fixture takes its words and widths from where both agree.
+
 **Classic scrollbars.** Every other fixture is dumped with `--hide-scrollbars` (Playwright's headless default), which gives a
 scrollbar no room, so a scroll container's content is as wide as its box. Fixtures named `sb_*` are about scrollbars that do
 take room (15 px in Chrome on Linux, 10 px with `scrollbar-width: thin`, `scrollbar-gutter`, `::-webkit-scrollbar`, the document's

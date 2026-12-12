@@ -497,7 +497,11 @@ Ref<HtmlElement> HtmlAnimation::get_target() const {
 
 Variant HtmlAnimation::get_current_time() const {
 	AnimationInfo info;
-	if (!_info(info) || !info.has_current_time) {
+	if (!_info(info)) {
+		// A CSS transition that ran out is gone from the engine; its handle stays finished at the end of its effect, as in Chrome.
+		return finished_seen && finished_time >= 0.0 ? Variant(finished_time) : Variant();
+	}
+	if (!info.has_current_time) {
 		return Variant();
 	}
 	return info.current_time;
@@ -818,6 +822,9 @@ void HtmlView::_deliver_animation_event(const StyleEvent &p_event) {
 	Ref<HtmlAnimation> a(it->value);
 	if (p_event.type == StringName("finish")) {
 		a->finished_seen = true;
+		if (p_event.elapsed_time > 0.0) {
+			a->finished_time = p_event.elapsed_time * 1000.0;
+		}
 		a->emit_signal(SNAME("finished"), a);
 	} else if (p_event.type == StringName("cancel")) {
 		a->cancelled_seen = true;

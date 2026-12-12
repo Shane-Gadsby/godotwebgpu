@@ -74,15 +74,20 @@ bool HtmlDataTransfer::effect_permits(const String &p_effect_allowed, const Stri
 	return p_effect_allowed.to_lower().contains(p_drop_effect);
 }
 
+// The operation a drag starts from, as Chrome's DefaultOperationForDrag and the platform's key rules give it: Control asks for a
+// copy, Shift for a move, Alt (or both) for a link, when the allowed effects permit it. Otherwise, with every effect allowed
+// (`all`, or `uninitialized`, which allows all of them) a copy; else a move, then a copy, then a link.
 String HtmlDataTransfer::default_drop_effect(const String &p_effect_allowed, bool p_ctrl, bool p_shift, bool p_alt) {
 	if (p_effect_allowed == "none") {
 		return "none";
 	}
-	const char *wanted = p_ctrl ? "copy" : (p_alt ? "link" : (p_shift ? "move" : nullptr));
+	const char *wanted = (p_ctrl && p_shift) || p_alt ? "link" : (p_ctrl ? "copy" : (p_shift ? "move" : nullptr));
 	if (wanted && effect_permits(p_effect_allowed, wanted)) {
 		return wanted;
 	}
-	// No modifier (or one that is not allowed): move, then copy, then link.
+	if (p_effect_allowed == "all" || p_effect_allowed == "uninitialized") {
+		return "copy";
+	}
 	static const char *order[] = { "move", "copy", "link" };
 	for (const char *w : order) {
 		if (effect_permits(p_effect_allowed, w)) {

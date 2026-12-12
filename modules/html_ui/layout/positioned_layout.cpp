@@ -57,6 +57,9 @@ float inset_value(const Length &p_len, float p_basis) {
 } // namespace
 
 void FlowCtx::layout_positioned(BoxId p_cb) {
+	if (tree.has_flows && b(p_cb).rel_done) {
+		return; // a box of another flow laid its positioned boxes out in its own frame when it was done (LayoutEngine::layout_cross())
+	}
 	LocalVector<BoxId> *list = tree.positioned_children.getptr(p_cb);
 	if (!list || list->is_empty()) {
 		return;
@@ -391,6 +394,10 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 		// A subtree the incremental layout kept (Box::hit_pass) still has the offsets of its relative boxes applied: only the
 		// box's own offset was lost when it was moved to its place in the flow.
 		if (eng.cache_enabled && b(id).hit_pass == eng.cache_pass) {
+			continue;
+		}
+		// A box of another flow had the offsets below it applied in its own frame when it was laid out (LayoutEngine::layout_cross()).
+		if (id != p_root && bx.rel_done) {
 			continue;
 		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.

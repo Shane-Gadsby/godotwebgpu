@@ -30,6 +30,7 @@
 
 #include "../dom/html_limits.h"
 #include "../style/css_values.h"
+#include "hyphenation.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
 
@@ -68,6 +69,7 @@ struct Item {
 	int start = 0; // paragraph offsets
 	int end = 0;
 	float edge = 0.0f; // OPEN/CLOSE: margin + border + padding on that side
+	bool clone = false; // OPEN/CLOSE: box-decoration-break: clone (each line the box is cut over gets both its edges)
 	float w = 0.0f; // ATOMIC: margin box
 	float h = 0.0f;
 	float asc = 0.0f; // ATOMIC: margin-box top to baseline
@@ -75,6 +77,8 @@ struct Item {
 	// where in the box's text the run starts (a box's text is cut where its first line ends).
 	const ComputedStyle *style = nullptr;
 	int box_offset = 0;
+	// TEXT: set as one upright cell in vertical text (text-combine-upright): one em along the line, the characters side by side across it.
+	bool combine = false;
 };
 
 // What ::first-line changes: the style each text and inline box has on the first line of the block (the root of an inline formatting
@@ -115,19 +119,43 @@ struct InlineMetrics {
 	uint8_t align_kind = 0; // 0 normal, 1 top, 2 bottom
 };
 
+// A glyph drawn by a fallback font (not its run's primary one) whose ascent or descent, rounded as Chrome does, is more than the
+// primary font's: with line-height: normal it makes the line taller (Chrome counts the fonts a line uses). By paragraph offset.
+struct UsedFontExtent {
+	int start = 0;
+	float asc = 0.0f;
+	float desc = 0.0f;
+	bool operator<(const UsedFontExtent &p_o) const { return start < p_o.start; }
+};
+
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
+	// Vertical text (layout/layout_frame.h): the lines run down the page, so the frame is not the horizontal one. `upright_ok` is for
+	// the writing modes whose characters can stand upright (vertical-rl and vertical-lr; sideways-rl and -lr set all of them sideways),
+	// and `central` for the ones whose lines keep to the central baseline, not the alphabetic one (those with text-orientation: sideways
+	// do not).
+	uint8_t frame = 0;
+	bool vertical = false;
+	bool upright_ok = false;
+	bool central = false;
+	HashMap<int, float> combine_scale; // by the paragraph offset a combined run starts at: how much narrower than its natural width it is drawn
 	bool plaintext = false; // unicode-bidi: plaintext on the root: the paragraph direction is the first strong character's
 	bool has_bidi = false; // bidi controls or right-to-left characters: lines are reordered visually (reorder_pieces)
 	float cb_width = 0.0f;
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
+	LocalVector<UsedFontExtent> used_fonts; // sorted by start; empty for vertical text
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
-	LocalVector<float> hyph; // at a soft hyphen (U+00AD): the width of the hyphen drawn when a line ends there; 0 elsewhere
+	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
+	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
+	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
+	// box-decoration-break: clone: a line that starts at an offset inside such a box begins with its start edge (the edges of every cloned
+	// box open there, summed). Empty without a cloned box.
+	LocalVector<float> clone_start;
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
@@ -149,6 +177,15 @@ enum BuildMode : uint8_t {
 	BUILD_MAX,
 };
 
+// The hyphen a line that is broken inside a word ends with: hyphenate-character, else U+2010 when the font has it (Chrome's choice), else
+// the hyphen-minus.
+String hyphen_text(const ComputedStyle &p_s, const Ref<Font> &p_font) {
+	if (!p_s.hyphenate_character.is_empty()) {
+		return p_s.hyphenate_character;
+	}
+	return p_font.is_valid() && p_font->has_char(0x2010) ? String::chr(0x2010) : String("-");
+}
+
 bool is_css_space(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\r' || p_c == '\f';
 }
@@ -162,6 +199,18 @@ bool is_rtl_character(char32_t p_c) {
 // An ideograph, kana or hangul syllable: the characters word-break: keep-all keeps together.
 bool is_cjk_letter(char32_t p_c) {
 	return (p_c >= 0x3040 && p_c <= 0x30FF) || (p_c >= 0x3400 && p_c <= 0x4DBF) || (p_c >= 0x4E00 && p_c <= 0x9FFF) || (p_c >= 0xAC00 && p_c <= 0xD7AF) || (p_c >= 0x1100 && p_c <= 0x11FF) || (p_c >= 0x3130 && p_c <= 0x318F) || (p_c >= 0xF900 && p_c <= 0xFAFF) || (p_c >= 0xFF66 && p_c <= 0xFF9F) || (p_c >= 0x20000 && p_c <= 0x2FA1F);
+}
+
+// line-break (CSS Text 3 section 5.3), on top of the TextServer's break opportunities (ICU's `normal`).
+// strict: no break before a small kana or the prolonged sound mark (ICU class CJ). loose: also allow one before an iteration
+// mark, a wave dash, a hyphen-like or a centred punctuation mark that follows kana or an ideograph.
+bool is_line_break_cj(char32_t p_c) {
+	return p_c == 0x30FC || p_c == 0xFF70 || p_c == 0x3041 || p_c == 0x3043 || p_c == 0x3045 || p_c == 0x3047 || p_c == 0x3049 || p_c == 0x3063 || p_c == 0x3083 || p_c == 0x3085 || p_c == 0x3087 || p_c == 0x308E || p_c == 0x3095 || p_c == 0x3096 ||
+			p_c == 0x30A1 || p_c == 0x30A3 || p_c == 0x30A5 || p_c == 0x30A7 || p_c == 0x30A9 || p_c == 0x30C3 || p_c == 0x30E3 || p_c == 0x30E5 || p_c == 0x30E7 || p_c == 0x30EE || p_c == 0x30F5 || p_c == 0x30F6 || (p_c >= 0x31F0 && p_c <= 0x31FF) || (p_c >= 0xFF67 && p_c <= 0xFF6F);
+}
+
+bool is_line_break_loose_start(char32_t p_c) {
+	return p_c == 0x3005 || p_c == 0x303B || p_c == 0x309D || p_c == 0x309E || p_c == 0x30FD || p_c == 0x30FE || p_c == 0x301C || p_c == 0xFF5E || p_c == 0x30A0 || p_c == 0x2010 || p_c == 0x30FB || p_c == 0xFF65 || p_c == 0x2025 || p_c == 0x2026;
 }
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
@@ -244,8 +293,11 @@ struct InlineBuilder {
 		if (p_s.text_wrap_mode == TEXT_NOWRAP) {
 			f |= F_NOWRAP;
 		}
-		if (p_s.word_break == WORD_BREAK_BREAK_ALL) {
+		if (p_s.word_break == WORD_BREAK_BREAK_ALL || p_s.line_break == LINE_BREAK_ANYWHERE) {
 			f |= F_BREAKALL;
+		}
+		if (p_s.line_break == LINE_BREAK_ANYWHERE) {
+			f |= F_EMERGENCY | F_ANYWHERE; // a break around every typographic character unit, and so in the min-content width too
 		}
 		if (p_s.overflow_wrap != OVERFLOW_WRAP_NORMAL) {
 			f |= F_EMERGENCY;
@@ -430,6 +482,7 @@ struct InlineBuilder {
 		it.box = p_box;
 		it.start = it.end = ifc.text.length();
 		it.edge = p_open ? start : end;
+		it.clone = ctx.st(p_box).box_decoration_break == 1;
 		ifc.items.push_back(it);
 	}
 
@@ -468,7 +521,31 @@ struct InlineBuilder {
 					ifc.text += t;
 					it.end = ifc.text.length();
 					ctx.b(c).text = t;
-					if (first_line && it.start < ifc.fl_limit) {
+					if (!first_line && ifc.upright_ok && cb.style->text_combine_upright != 0 && it.end > it.start) {
+						// text-combine-upright: all of the text is one cell; `digits N` combines each run of up to N ASCII digits.
+						const int mode = cb.style->text_combine_upright;
+						if (mode == 1) {
+							it.combine = true;
+							ifc.items.push_back(it);
+						} else {
+							const int n = t.length();
+							int i = 0;
+							while (i < n) {
+								const bool digit = t[i] >= '0' && t[i] <= '9';
+								int j = i + 1;
+								while (j < n && ((t[j] >= '0' && t[j] <= '9') == digit)) {
+									j++;
+								}
+								Item part = it;
+								part.start = it.start + i;
+								part.end = it.start + j;
+								part.box_offset = it.box_offset + i;
+								part.combine = digit && j - i <= mode;
+								ifc.items.push_back(part);
+								i = j;
+							}
+						}
+					} else if (first_line && it.start < ifc.fl_limit) {
 						if (it.end <= ifc.fl_limit) {
 							it.style = first_line;
 							ifc.items.push_back(it);
@@ -544,7 +621,7 @@ struct InlineBuilder {
 			r_item.h = rb.border_rect.size.y + rb.margin.top + rb.margin.bottom;
 			// Baseline: the last line box for inline-block (first for flex/grid), the bottom margin edge otherwise.
 			float base_rel = NAN;
-			if (rb.style->overflow_x == OVERFLOW_VISIBLE && rb.style->overflow_y == OVERFLOW_VISIBLE) {
+			if (!rb.style->is_scroll_container()) { // (overflow: clip is not one: Chrome keeps the content's baseline)
 				if (rb.type == BOX_BLOCK_CONTAINER) {
 					base_rel = rb.last_baseline;
 				} else if (rb.type == BOX_FLEX || rb.type == BOX_GRID) {
@@ -553,7 +630,9 @@ struct InlineBuilder {
 					base_rel = rb.first_baseline;
 				}
 			}
-			if (rb.border_edge_baseline) {
+			if (ifc.central && rb.ruby != 1) {
+				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it)
+			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
 			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {
 				// An empty <button> has no line to take a baseline from: Blink uses the bottom of its content box.
@@ -573,6 +652,33 @@ struct InlineBuilder {
 	}
 
 	// ---- Shaping and the per-character tables.
+	// Adds one piece of text to the paragraph. In vertical text with upright characters it goes in runs of upright and sideways ones,
+	// the upright ones shaped with the font's vertical forms (the `vert` feature: brackets, the long vowel mark, the small kana and
+	// the punctuation of Japanese turn to their forms for vertical text).
+	void add_text_run(const String &p_text, const TypedArray<RID> &p_rids, int p_size, const ComputedStyle &p_style) {
+		const String lang = String(p_style.lang).replace("_", "-");
+		if (!ifc.upright_ok) {
+			ts->shaped_text_add_string(ifc.para, p_text, p_rids, p_size, parse_features(p_style), lang);
+			return;
+		}
+		const int n = p_text.length();
+		int from = 0;
+		while (from < n) {
+			const bool upright = char_is_upright(p_text[from], p_style.text_orientation);
+			int to = from + 1;
+			while (to < n && char_is_upright(p_text[to], p_style.text_orientation) == upright) {
+				to++;
+			}
+			Dictionary features = parse_features(p_style);
+			if (upright) {
+				features["vert"] = 1;
+				features["kern"] = 0; // upright text is kerned along the vertical (vkrn), which the horizontal shaping cannot do: not at all
+			}
+			ts->shaped_text_add_string(ifc.para, p_text.substr(from, to - from), p_rids, p_size, features, lang);
+			from = to;
+		}
+	}
+
 	const ComputedStyle &istyle(const Item &p_item) {
 		return p_item.style ? *p_item.style : ctx.st(p_item.box);
 	}
@@ -580,6 +686,9 @@ struct InlineBuilder {
 	void shape() {
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
 		uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
+		if (ifc.upright_ok) {
+			signature = mix64(signature, 0x55 + ifc.frame); // the characters that stand upright are shaped apart, with the vertical forms
+		}
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
 				if (it.end == it.start) {
@@ -595,6 +704,9 @@ struct InlineBuilder {
 				signature = mix64(signature, fm.font->get_instance_id());
 				signature = mix64(signature, (uint64_t)fm.size);
 				signature = mix64(signature, s.font_kerning ? 1 : 0);
+				if (ifc.upright_ok) {
+					signature = mix64(signature, 0x6F + s.text_orientation);
+				}
 				if (s.lang != StringName()) {
 					signature = mix64(signature, String(s.lang).hash64()); // the language picks glyph forms (locl) and fallback faces
 				}
@@ -653,10 +765,10 @@ struct InlineBuilder {
 					if (FontResolver::split_by_unicode_range(s, piece, uruns)) {
 						for (const FontResolver::UnicodeRun &run : uruns) {
 							ctx.tree.keep_font(run.font);
-							ts->shaped_text_add_string(ifc.para, piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+							add_text_run(piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, s);
 						}
 					} else {
-						ts->shaped_text_add_string(ifc.para, piece, fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+						add_text_run(piece, fm.font->get_rids(), fm.size, s);
 					}
 				} else if (it.kind == ITEM_ATOMIC) {
 					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
@@ -712,15 +824,73 @@ struct InlineBuilder {
 				}
 			}
 		}
+		// The characters of vertical text that stand upright advance by the glyph's vertical advance: the font's own, when it has vertical
+		// metrics (a full-width glyph: one em), else the height of its content area (what HarfBuzz and so Chrome use).
+		LocalVector<uint8_t> upright;
+		if (ifc.upright_ok) {
+			upright.resize(n + 1);
+			for (int i = 0; i <= n; i++) {
+				upright[i] = 0;
+			}
+			for (const Item &it : ifc.items) {
+				if (it.kind == ITEM_TEXT) {
+					const ComputedStyle &us = istyle(it);
+					for (int i = it.start; i < it.end && i < n; i++) {
+						upright[i] = char_is_upright(ifc.text[i], us.text_orientation) ? 1 : 0;
+					}
+				}
+			}
+		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
+		ifc.used_fonts.clear();
+		// The run a glyph belongs to: its style's primary font and its extent, for the used-fonts check below.
+		int run = -1;
+		RID run_primary;
+		float run_asc = 0.0f, run_desc = 0.0f, run_fs = 0.0f;
 		for (int i = 0; i < gc; i++) {
 			const Glyph &g = glyphs[i];
 			if (g.start < 0 || g.start >= n) {
 				continue;
 			}
+			if (!ifc.vertical && ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
+					run = -1;
+					run_primary = RID();
+					for (int k = 0; k < (int)ifc.items.size(); k++) {
+						const Item &it = ifc.items[k];
+						if (it.kind == ITEM_TEXT && g.start >= it.start && g.start < it.end) {
+							run = k;
+							const ComputedStyle &rs = istyle(it);
+							if (rs.line_height.kind == LineHeight::NORMAL) {
+								const FontMetricsPx fm = ctx.font_metrics(rs);
+								const TypedArray<RID> rids = fm.font.is_valid() ? fm.font->get_rids() : TypedArray<RID>();
+								if (!rids.is_empty()) {
+									run_primary = rids[0];
+									run_asc = fm.ascent;
+									run_desc = fm.descent;
+									run_fs = rs.font_size;
+								}
+							}
+							break;
+						}
+					}
+				}
+				if (run_primary.is_valid() && g.font_rid != run_primary) {
+					// Unhinted metrics are linear in the size (as in measure_font_metrics()): measure big, scale to the fractional size.
+					const float a = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
+					const float d = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					if (a > run_asc || d > run_desc) {
+						ifc.used_fonts.push_back({ g.start, a, d });
+					}
+				}
+			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
-				ifc.adv[g.start] += g.advance * g.repeat;
+				float glyph_advance = g.advance;
+				if (ifc.upright_ok && upright[g.start] && g.font_rid.is_valid()) {
+					glyph_advance = upright_glyph_advance(ts.ptr(), g);
+				}
+				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
 				if (g.count > 0) {
 					ifc.adv[g.start] += lsp[g.start];
@@ -739,6 +909,9 @@ struct InlineBuilder {
 				ifc.gend[g.end] = 1;
 			}
 		}
+		if (ifc.used_fonts.size() > 1) {
+			ifc.used_fonts.sort();
+		}
 		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT && istyle(it).word_break == WORD_BREAK_KEEP_ALL) {
@@ -746,6 +919,26 @@ struct InlineBuilder {
 					if (is_cjk_letter(ifc.text[i - 1]) && is_cjk_letter(ifc.text[i])) {
 						ifc.brk[i] = 0;
 					}
+				}
+			}
+		}
+		// line-break: strict and loose move the opportunities before the characters that tell them apart.
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT) {
+				continue;
+			}
+			const LineBreak lb = istyle(it).line_break;
+			if (lb != LINE_BREAK_STRICT && lb != LINE_BREAK_LOOSE) {
+				continue;
+			}
+			for (int i = MAX(it.start, 1); i < it.end && i < n; i++) {
+				const char32_t c = ifc.text[i];
+				if (lb == LINE_BREAK_STRICT) {
+					if (is_line_break_cj(c)) {
+						ifc.brk[i] = 0;
+					}
+				} else if (is_line_break_loose_start(c) && (is_cjk_letter(ifc.text[i - 1]) || is_line_break_loose_start(ifc.text[i - 1]) || ifc.text[i - 1] == 0x3005) && ifc.gend[i]) {
+					ifc.brk[i] = 1;
 				}
 			}
 		}
@@ -762,6 +955,23 @@ struct InlineBuilder {
 				for (int i = it.start; i < it.end && i < n; i++) {
 					ifc.adv[i] *= k;
 				}
+			}
+		}
+		// text-combine-upright: a combined run advances one em along the line, and a line breaks nowhere inside it. Drawn horizontally in that
+		// cell, it is squeezed to fit when it is wider than that.
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT && it.combine && it.end > it.start) {
+				const float em = istyle(it).font_size;
+				float w = 0.0f;
+				for (int i = it.start; i < it.end && i < n; i++) {
+					w += ifc.adv[i];
+					ifc.adv[i] = 0.0f;
+					if (i > it.start) {
+						ifc.brk[i] = 0;
+					}
+				}
+				ifc.adv[it.start] = em;
+				ifc.combine_scale[it.start] = w > em * 1.1f ? em * 1.1f / w : 1.0f; // Chrome squeezes it to a little over an em (the glyphs' side bearings)
 			}
 		}
 		// Our own widths override the TextServer's for objects and newlines.
@@ -781,9 +991,10 @@ struct InlineBuilder {
 			}
 		}
 		// Soft hyphens (hyphens: manual and auto): invisible, a break opportunity, and a hyphen when a line ends there. With
-		// `hyphens: none` they are not even a break opportunity. (`auto` has no dictionary behind it: it breaks where the text
-		// says, as `manual` does.)
+		// `hyphens: none` they are not even a break opportunity. `auto` adds the break opportunities the language's dictionary finds in
+		// words, each with the same hyphen.
 		ifc.hyph.resize(n + 1);
+		ifc.virt.clear();
 		for (int i = 0; i <= n; i++) {
 			ifc.hyph[i] = 0.0f;
 		}
@@ -794,6 +1005,26 @@ struct InlineBuilder {
 			const ComputedStyle &hs = istyle(it);
 			FontMetricsPx hfm;
 			bool have_font = false;
+			float hyphen_w = 0.0f;
+			auto hyphen_width = [&]() {
+				if (!have_font) {
+					hfm = ctx.font_metrics(hs);
+					have_font = true;
+					if (hfm.font.is_valid()) {
+						// Shaped like the text, so its advance is fractional as the text's are (get_string_size rounds up to whole pixels).
+						const RID hs_shaped = ts->create_shaped_text();
+						ts->shaped_text_add_string(hs_shaped, hyphen_text(hs, hfm.font), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
+						const Glyph *hg = ts->shaped_text_get_glyphs(hs_shaped);
+						const int hgc = ts->shaped_text_get_glyph_count(hs_shaped);
+						for (int gi = 0; gi < hgc; gi++) {
+							hyphen_w += hg[gi].advance * hg[gi].repeat;
+						}
+						hyphen_w *= hs.font_size / (float)hfm.size;
+						ts->free_rid(hs_shaped);
+					}
+				}
+				return hyphen_w;
+			};
 			for (int i = it.start; i < it.end && i < n; i++) {
 				if (ifc.text[i] != 0x00AD) {
 					continue;
@@ -803,13 +1034,58 @@ struct InlineBuilder {
 					ifc.brk[i + 1] = 0;
 					continue;
 				}
-				if (!have_font) {
-					hfm = ctx.font_metrics(hs);
-					have_font = true;
+				ifc.hyph[i] = hyphen_width();
+			}
+			if (hs.hyphens == 2 && !hs.lang.is_empty() && Hyphenation::has_dictionary(String(hs.lang)) && hyphen_width() > 0.0f) {
+				HyphenationLimits limits;
+				limits.word = hs.hyphenate_limit_word;
+				limits.before = hs.hyphenate_limit_before;
+				limits.after = hs.hyphenate_limit_after;
+				const String language = String(hs.lang);
+				LocalVector<int> points;
+				int run_start = it.start;
+				for (int o = it.start + 1; o <= it.end && o <= n; o++) {
+					if (o != it.end && !ifc.brk[o]) {
+						continue;
+					}
+					points.clear();
+					Hyphenation::hyphenate_run(language, ifc.text, run_start, o, limits, points);
+					for (int p : points) {
+						if (p <= run_start || p >= o || ifc.brk[p]) {
+							continue;
+						}
+						if (ifc.virt.is_empty()) {
+							ifc.virt.resize(n + 1);
+							for (int i = 0; i <= n; i++) {
+								ifc.virt[i] = 0;
+							}
+						}
+						ifc.brk[p] = 1;
+						ifc.virt[p] = 1;
+						ifc.hyph[p - 1] = hyphen_width();
+					}
+					run_start = o;
 				}
-				if (hfm.font.is_valid()) {
-					ifc.hyph[i] = hfm.font->get_char_size('-', hfm.size).x * (hs.font_size / (float)hfm.size);
-				}
+			}
+		}
+		// Chrome does not hyphenate the last word of a paragraph unless it is the first on its line (or the only word): the line before
+		// it is cut short at its space instead. Keep where that word starts.
+		ifc.last_word_start = -1;
+		if (!ifc.virt.is_empty()) {
+			int end = n;
+			while (end > 0 && (ifc.text[end - 1] == ' ' || ifc.text[end - 1] == '\t' || ifc.text[end - 1] == '\n')) {
+				end--;
+			}
+			int ws = end;
+			while (ws > 0 && !(ifc.brk[ws] && !ifc.virt[ws]) && ws > 0) {
+				ws--;
+			}
+			bool text_before = false;
+			for (int i = 0; i < ws && !text_before; i++) {
+				text_before = !(ifc.text[i] == ' ' || ifc.text[i] == '\t' || ifc.text[i] == '\n');
+			}
+			if (ws < end && text_before) {
+				ifc.last_word_start = ws;
 			}
 		}
 	}
@@ -829,6 +1105,34 @@ struct InlineBuilder {
 				ifc.end_edge[it.start] += it.edge;
 			}
 		}
+		ifc.clone_start.clear();
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_OPEN || !it.clone) {
+				continue;
+			}
+			// Its matching close is the next CLOSE of the same box after it.
+			int close_at = -1;
+			float close_edge = 0.0f;
+			for (const Item &c : ifc.items) {
+				if (c.kind == ITEM_CLOSE && c.box == it.box && &c > &it) {
+					close_at = c.start;
+					close_edge = c.edge;
+					break;
+				}
+			}
+			if (close_at < 0) {
+				continue;
+			}
+			if (ifc.clone_start.is_empty()) {
+				ifc.clone_start.resize(n + 1);
+				for (int i = 0; i <= n; i++) {
+					ifc.clone_start[i] = 0.0f;
+				}
+			}
+			for (int x = it.start + 1; x < close_at && x <= n; x++) {
+				ifc.clone_start[x] += it.edge;
+			}
+		}
 		ifc.cum.resize(n + 1);
 		ifc.cum[0] = 0.0f;
 		for (int i = 0; i < n; i++) {
@@ -840,6 +1144,10 @@ struct InlineBuilder {
 		ifc.cb_width = p_content_width;
 		ifc.rtl = ctx.st(ifc.root).direction == DIRECTION_RTL;
 		const ComputedStyle &rs = ctx.st(ifc.root);
+		ifc.frame = ctx.b(ifc.root).frame;
+		ifc.vertical = frame_vertical(ifc.frame);
+		ifc.upright_ok = ifc.vertical && (rs.writing_mode == WRITING_MODE_VERTICAL_RL || rs.writing_mode == WRITING_MODE_VERTICAL_LR);
+		ifc.central = ifc.upright_ok && rs.text_orientation != TEXT_ORIENTATION_SIDEWAYS;
 		ifc.at_line_start = true;
 		(void)rs;
 		String root_open, root_close;
@@ -881,7 +1189,10 @@ float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
 float line_width(const Ifc &p_ifc, int p_s, int p_e) {
 	// A line that ends at a soft hyphen shows a hyphen there.
 	const float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
-	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen;
+	// The edges every cloned box open at the line's start and end repeats.
+	// (Blink takes only the edge a cloned box repeats at the start into the fit; the one it repeats at the end may overflow.)
+	const float cloned = p_ifc.clone_start.is_empty() ? 0.0f : p_ifc.clone_start[p_s];
+	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen + cloned;
 }
 
 bool allowed_break(const Ifc &p_ifc, int p_o) {
@@ -908,6 +1219,9 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 		bool opp = o == n || hard || allowed_break(p_ifc, o);
 		if (!opp) {
 			continue;
+		}
+		if (o < n && p_ifc.last_word_start > p_s && o > p_ifc.last_word_start && o < (int)p_ifc.virt.size() && p_ifc.virt[o]) {
+			continue; // the last word is hyphenated only when the line starts in it
 		}
 		float w = line_width(p_ifc, p_s, o);
 		if (w <= p_avail + eps) {
@@ -947,6 +1261,136 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 		return o;
 	}
 	return n;
+}
+
+// Blink's ScoreLineBreaker (text-wrap: pretty and balance), after Android's high-quality line breaker: every break opportunity of the
+// window is a candidate, a line costs the square of its slack (nothing for the last line unless balanced, where it counts too), a
+// break at a hyphen costs a penalty, and a break before the last word (a typographic orphan) a very large one. The best way of
+// breaking the window into as many lines as the greedy breaker made is taken.
+struct ScoreCandidate {
+	int offset = 0;
+	float pos_no_break = 0.0f; // where the next line starts when the line breaks here (after the spaces)
+	float pos_if_break = 0.0f; // where this line ends when it breaks here (before the spaces, plus the hyphen)
+	float penalty = 0.0f;
+	bool hyphenated = false;
+};
+
+// p_from..the end of the text is the window (a paragraph, or the part of one after a forced break); p_lines is how many lines the
+// greedy breaker made of it. r_ends gets the offset each line of the optimal breaking ends at. False: keep the greedy lines.
+bool score_line_breaks(const Ifc &p_ifc, int p_from, int p_to, int p_lines, float p_avail, float p_indent, float p_font_size, bool p_balanced, bool p_justified, LocalVector<int> &r_ends) {
+	const float eps = 1.0f / 64.0f;
+	const float hyphen_penalty = p_justified ? p_avail * p_font_size * 0.5f : p_avail * p_font_size * 2.0f;
+	const float line_penalty = p_justified ? 0.0f : hyphen_penalty * 2.0f;
+	LocalVector<ScoreCandidate> cands;
+	{
+		ScoreCandidate first;
+		first.offset = p_from;
+		cands.push_back(first);
+	}
+	const float origin = p_ifc.cum[p_from];
+	for (int o = p_from + 1; o <= p_to; o++) {
+		const bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
+		if (!(o == p_to || hard || allowed_break(p_ifc, o))) {
+			continue;
+		}
+		ScoreCandidate c;
+		c.offset = o;
+		c.pos_no_break = p_ifc.cum[o] - origin;
+		const float hyphen = o - 1 < (int)p_ifc.hyph.size() ? p_ifc.hyph[o - 1] : 0.0f;
+		c.pos_if_break = c.pos_no_break - trim_width(p_ifc, p_from, o) + hyphen;
+		c.hyphenated = hyphen > 0.0f && o < p_to;
+		c.penalty = c.hyphenated ? hyphen_penalty : 0.0f;
+		cands.push_back(c);
+	}
+	// The first and the last entry are sentinels; with fewer than three break opportunities between them there is nothing to choose.
+	if (cands.size() < 5) {
+		return false;
+	}
+	if (cands.size() >= 4) {
+		// Typographic orphans: breaking before the last word (and before the hyphenated pieces of it) is very expensive.
+		for (int i = (int)cands.size() - 2; i >= 0; i--) {
+			cands[i].penalty += 10000.0f;
+			if (!cands[i].hyphenated) {
+				break;
+			}
+		}
+	}
+	const float overfull = 1e12f;
+	auto available_to_fit = [&](int p_line) {
+		return MAX(0.0f, p_avail - (p_line == 0 ? p_indent : 0.0f)) + eps;
+	};
+	struct Score {
+		float score = 0.0f;
+		int prev = 0;
+		int line = 0;
+	};
+	LocalVector<Score> scores;
+	scores.push_back(Score());
+	int active = 0;
+	for (int end = 1; end < (int)cands.size(); end++) {
+		const ScoreCandidate &ec = cands[end];
+		const bool is_last = end == (int)cands.size() - 1;
+		float best = Math::INF;
+		int best_prev = 0;
+		int last_line = scores[active].line;
+		float available = available_to_fit(last_line);
+		float start_edge = ec.pos_if_break - available;
+		float best_hope = 0.0f;
+		for (int start = active; start < end; start++) {
+			const Score &ss = scores[start];
+			if (ss.line != last_line) {
+				last_line = ss.line;
+				const float na = available_to_fit(last_line);
+				if (na != available) {
+					available = na;
+					start_edge = ec.pos_if_break - available;
+					best_hope = 0.0f;
+				}
+			}
+			if (ss.score + best_hope >= best) {
+				continue;
+			}
+			const float delta = cands[start].pos_no_break - start_edge;
+			float width_score = 0.0f;
+			float additional = 0.0f;
+			if ((is_last || !p_justified) && delta < 0.0f) {
+				width_score = overfull;
+			} else if (is_last && !p_balanced) {
+				additional = 4.0f * cands[start].penalty; // a hyphen on the last line (or a break before its single word) is worse
+			} else if (delta < 0.0f) {
+				width_score = overfull;
+			} else {
+				width_score = delta * delta;
+			}
+			if (delta < 0.0f) {
+				active = start + 1;
+			} else {
+				best_hope = width_score;
+			}
+			const float score = ss.score + width_score + additional;
+			if (score <= best) {
+				best = score;
+				best_prev = start;
+			}
+		}
+		Score sc;
+		sc.score = best + ec.penalty + line_penalty;
+		sc.prev = best_prev;
+		sc.line = scores[best_prev].line + 1;
+		scores.push_back(sc);
+	}
+	r_ends.clear();
+	for (int i = (int)scores.size() - 1; i > 0; i = scores[i].prev) {
+		r_ends.push_back(cands[i].offset);
+	}
+	for (int a = 0, b2 = (int)r_ends.size() - 1; a < b2; a++, b2--) {
+		SWAP(r_ends[a], r_ends[b2]);
+	}
+	if ((int)r_ends.size() != p_lines || r_ends.is_empty() || r_ends[r_ends.size() - 1] != p_to) {
+		r_ends.clear();
+		return false;
+	}
+	return true;
 }
 
 } // namespace
@@ -1013,7 +1457,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	}
 	const int n = ifc.text.length();
 	const ComputedStyle &rs = st(p_root);
-	float indent = rs.text_indent.kind == Length::FIXED ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
 	{
@@ -1106,6 +1550,7 @@ struct Piece {
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
 	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
+	bool synthetic = false; // OPEN/CLOSE of box-decoration-break: clone: the edge a box repeats on a line it only continues on or only starts
 	bool line_start = false; // TEXT starting a line
 	bool last_line = false; // TEXT on the last line of the paragraph
 };
@@ -1212,7 +1657,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	const float content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
 
 	// text-indent (percentages of the content width), applies to the first line only.
-	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? rs.text_indent.resolve(p_content_width) : 0.0f; // (a ruby base or annotation is not indented)
 
 	// ---- Inline box metrics (per box, shared by all lines).
 	bool fl_mode = false; // the line being laid out is the first, and ::first-line changes the boxes' styles
@@ -1228,10 +1673,32 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		InlineMetrics m;
 		m.font_asc = fm.ascent;
 		m.font_desc = fm.descent;
+		float asc_for_lead = fm.ascent, desc_for_lead = fm.descent;
+		if (ifc.central) {
+			// The central baseline: the content area is centred on it, whatever the font's ascent and descent are.
+			m.font_asc = m.font_desc = asc_for_lead = desc_for_lead = (fm.ascent + fm.descent) / 2.0f;
+		} else if (ifc.frame == FRAME_LR) {
+			// vertical-lr: the lines' over side is the physical right, which is the logical bottom here: ascent counts downwards.
+			m.font_asc = asc_for_lead = fm.descent;
+			m.font_desc = desc_for_lead = fm.ascent;
+		}
 		m.x_height = fm.x_height;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
-		leaded_extents(m.line_height, fm.ascent, fm.descent, m.asc, m.desc);
+		leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
+		if (s.text_emphasis_shape != 0) {
+			// text-emphasis marks go beside the content area; what the line's half-leading does not give them makes the line taller on that side.
+			const float mark = Math::round(0.35f * s.font_size);
+			const float half_leading = MAX(0.0f, (m.line_height - (asc_for_lead + desc_for_lead)) / 2.0f);
+			const float extra = MAX(0.0f, mark - half_leading);
+			// Which side of the logical frame: the top of the frame is where blocks start, the physical side listed by frame_side().
+			const int physical_side = ifc.vertical ? (s.text_emphasis_left ? 3 : 1) : (s.text_emphasis_under ? 2 : 0);
+			if (physical_side == frame_side(ifc.frame, 0)) {
+				m.asc += extra;
+			} else if (physical_side == frame_side(ifc.frame, 2)) {
+				m.desc += extra;
+			}
+		}
 		if (p_box != p_root) {
 			BoxId parent = b(p_box).parent;
 			const InlineMetrics pm = self(parent, self);
@@ -1274,6 +1741,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		return *cache.getptr(p_box);
 	};
 	get_metrics(p_root, get_metrics);
+
+	auto ab_ruby = [&](BoxId p_box) -> bool { return b(p_box).ruby == 1; };
+	auto combine_scale_of = [&](const Item &p_item) -> float {
+		const float *k = ifc.combine_scale.getptr(p_item.start);
+		return k ? *k : 1.0f;
+	};
+
+	// What paint needs to draw a fragment of vertical text (TextFragment::flow and the rest): the central baseline the line keeps to, and
+	// where the alphabetic one is, which the glyphs set sideways sit on.
+	auto set_vertical_fields = [&](TextFragment &r_frag, float p_baseline, const ComputedStyle &p_style) {
+		r_frag.flow = ifc.frame;
+		r_frag.orientation = p_style.text_orientation;
+		r_frag.alpha_baseline = p_baseline;
+		if (ifc.central) {
+			const FontMetricsPx fm = font_metrics(p_style);
+			r_frag.central = true;
+			r_frag.alpha_baseline = p_baseline + (ifc.frame == FRAME_LR ? -1.0f : 1.0f) * (fm.ascent - fm.descent) / 2.0f;
+		}
+	};
 
 	// ---- Visual order of a line (UAX 9 L2, at the level of the line's pieces).
 	//
@@ -1610,18 +2096,28 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	}()
 											  : 0.0f;
 
-	// text-wrap: balance (CSS Text 4): every line is broken at the narrowest width that keeps the line count the full width gives
-	// (found by bisection, as Blink does; at most 6 lines, as Blink does). text-wrap: pretty moves a word down to a last line that
-	// would otherwise hold a single word. Neither applies beside floats.
+	// text-wrap: balance and pretty (CSS Text 4), as Blink does them: its ScoreLineBreaker (score_line_breaks()) over the last four lines
+	// of a paragraph for pretty (and only when the last line is a short single word, or two hyphens end the lines before it), over all
+	// of up to six lines for balance, with balance falling back to bisection (the narrowest width that keeps the greedy line count).
+	// Neither applies beside floats.
 	float balanced_width = -1.0f;
-	int pretty_start = -1, pretty_end = -1;
+	int balanced_until = 0; // the bisected width holds for the lines that start before this offset
+	LocalVector<int> scored_start, scored_end; // the lines the scorer chose: where each starts and ends
 	if (n > 0 && rs.text_wrap_mode == TEXT_WRAP && rs.text_wrap_style != 0 && !floats_active && !(fc && !fc->floats.is_empty())) {
-		auto breaks_at = [&](float p_width, LocalVector<int> *r_ends) {
+		// Balance works on the first paragraph only: the text up to the first forced break.
+		int balance_end = n;
+		for (int i = 0; i < n; i++) {
+			if (ifc.flags[i] & F_NL) {
+				balance_end = i + 1;
+				break;
+			}
+		}
+		auto breaks_at = [&](float p_width, LocalVector<int> *r_ends, int p_limit = INT32_MAX) {
 			int count = 0, from = 0;
 			if (r_ends) {
 				r_ends->clear();
 			}
-			while (from < n && count < 1000) {
+			while (from < n && from < p_limit && count < 1000) {
 				int end = find_line_end(ifc, from, MAX(0.0f, p_width - (count == 0 ? indent : 0.0f)));
 				if (end <= from) {
 					end = n;
@@ -1636,35 +2132,84 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		};
 		LocalVector<int> ends;
 		const int full_count = breaks_at(p_content_width, &ends);
-		if (rs.text_wrap_style == 1 && full_count >= 2 && full_count <= 6) {
-			float lo = 0.0f, hi = p_content_width;
-			for (int it = 0; it < 24 && hi - lo > 1.0f / 128.0f; it++) {
-				const float mid = (lo + hi) * 0.5f;
-				if (breaks_at(mid, nullptr) <= full_count) {
-					hi = mid;
-				} else {
-					lo = mid;
+		const bool justified = rs.text_align == TEXT_ALIGN_JUSTIFY;
+		const bool scoring_allowed = rs.white_space_collapse != WS_BREAK_SPACES && ifc.clone_start.is_empty(); // Blink turns it off with a cloned box
+		// A greedy line that overflows (a word wider than the box) turns the scorer off.
+		auto overflows = [&](int p_first_line, int p_last_line) {
+			for (int li2 = p_first_line; li2 <= p_last_line; li2++) {
+				const int ls = li2 == 0 ? 0 : ends[li2 - 1];
+				if (line_width(ifc, ls, ends[li2]) > MAX(0.0f, p_content_width - (li2 == 0 ? indent : 0.0f)) + 1.0f / 64.0f) {
+					return true;
 				}
 			}
-			balanced_width = hi;
-		} else if (rs.text_wrap_style == 3 && full_count >= 2) {
-			const int last_start = ends[full_count - 2];
-			const int prev_start = full_count >= 3 ? ends[full_count - 3] : 0;
-			// The last line is one word when no break opportunity lies inside it.
-			bool single_word = true;
-			for (int o = last_start + 1; o < n && single_word; o++) {
-				single_word = !allowed_break(ifc, o);
+			return false;
+		};
+		auto take = [&](int p_first_start, const LocalVector<int> &p_ends) {
+			for (int k = 0; k < (int)p_ends.size(); k++) {
+				scored_start.push_back(k == 0 ? p_first_start : p_ends[k - 1]);
+				scored_end.push_back(p_ends[k]);
 			}
-			if (single_word) {
-				// Move the previous line's last word down, when that word and the orphan fit on a line together.
-				for (int o = last_start - 1; o > prev_start; o--) {
-					if (allowed_break(ifc, o)) {
-						if (line_width(ifc, o, n) <= p_content_width + 1.0f / 64.0f) {
-							pretty_start = prev_start;
-							pretty_end = o;
-						}
-						break;
+		};
+		const int balance_count = rs.text_wrap_style == 1 ? breaks_at(p_content_width, nullptr, balance_end) : 0;
+		if (rs.text_wrap_style == 1 && balance_count >= 2 && balance_count <= 6) {
+			LocalVector<int> chosen;
+			const int score_to = (ifc.flags[balance_end - 1] & F_NL) != 0 ? balance_end - 1 : balance_end;
+			if (scoring_allowed && !overflows(0, balance_count - 1) && score_line_breaks(ifc, 0, score_to, balance_count, p_content_width, indent, rs.font_size, true, justified, chosen)) {
+				chosen[chosen.size() - 1] = balance_end; // the line keeps its forced break
+				take(0, chosen);
+			} else {
+				float lo = 0.0f, hi = p_content_width;
+				for (int it = 0; it < 24 && hi - lo > 1.0f / 128.0f; it++) {
+					const float mid = (lo + hi) * 0.5f;
+					if (breaks_at(mid, nullptr, balance_end) <= balance_count) {
+						hi = mid;
+					} else {
+						lo = mid;
 					}
+				}
+				balanced_width = hi;
+				balanced_until = balance_end;
+			}
+		} else if (rs.text_wrap_style == 3 && full_count >= 2 && scoring_allowed) {
+			// Each part of the text between forced breaks is a paragraph of its own.
+			int seg_first = 0;
+			for (int line = 0; line < full_count; line++) {
+				const bool forced = (ifc.flags[ends[line] - 1] & F_NL) != 0;
+				if (!forced && line != full_count - 1) {
+					continue;
+				}
+				const int seg_last = line;
+				const int window_first = MAX(seg_first, seg_last - 3);
+				const int window_lines = seg_last - window_first + 1;
+				const int seg_end = ends[seg_last] - (forced ? 1 : 0); // the forced break itself is not part of what is broken
+				const int window_start = window_first == 0 ? 0 : ends[window_first - 1];
+				seg_first = line + 1;
+				if (window_lines < 2 || overflows(window_first, seg_last)) {
+					continue;
+				}
+				// Only when the last line is short (under a third of the box) and one word, or the two lines before it end in hyphens.
+				const int last_start = ends[seg_last - 1];
+				bool should = false;
+				if (line_width(ifc, last_start, seg_end) < p_content_width / 3.0f) {
+					bool single_word = true;
+					for (int o = last_start + 1; o < seg_end && single_word; o++) {
+						single_word = !allowed_break(ifc, o) || (o < (int)ifc.virt.size() && ifc.virt[o]);
+					}
+					should = single_word;
+				}
+				if (!should && window_lines >= 3) {
+					const int e1 = ends[seg_last - 1], e2 = ends[seg_last - 2];
+					should = e1 > 0 && e2 > 0 && ifc.hyph[e1 - 1] > 0.0f && ifc.hyph[e2 - 1] > 0.0f;
+				}
+				if (!should) {
+					continue;
+				}
+				LocalVector<int> chosen;
+				if (score_line_breaks(ifc, window_start, seg_end, window_lines, p_content_width, window_first == 0 ? indent : 0.0f, rs.font_size, false, justified, chosen)) {
+					if (forced) {
+						chosen[chosen.size() - 1] = ends[seg_last]; // the line keeps its forced break
+					}
+					take(window_start, chosen);
 				}
 			}
 		}
@@ -1696,7 +2241,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			float_shift = l - band_left;
 			line_avail_full = MAX(0.0f, r - l);
 			float line_avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
-			if (balanced_width >= 0.0f) {
+			if (balanced_width >= 0.0f && s < balanced_until) {
 				line_avail = MIN(line_avail, MAX(0.0f, balanced_width - (first_line ? indent : 0.0f)));
 			}
 			if (n == 0) {
@@ -1706,8 +2251,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				if (e <= s) {
 					e = n; // Safety: never loop.
 				}
-				if (s == pretty_start && pretty_end > s && pretty_end < e) {
-					e = pretty_end;
+				for (int k = 0; k < (int)scored_start.size(); k++) {
+					if (scored_start[k] == s) {
+						e = scored_end[k];
+						break;
+					}
 				}
 			}
 			const bool last = e >= n;
@@ -1872,7 +2420,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 
 		// A line that ends at a soft hyphen: its last text piece carries the width of the hyphen drawn after it.
-		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && ifc.text[ce - 1] == 0x00AD) {
+		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && (ifc.text[ce - 1] == 0x00AD || (ce < (int)ifc.virt.size() && ifc.virt[ce]))) {
 			for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
 				if (pieces[pi].kind == PK_TEXT && pieces[pi].hi == ce) {
 					pieces[pi].hyphen_w = ifc.hyph[ce - 1];
@@ -1882,6 +2430,64 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				if (pieces[pi].kind == PK_TEXT || pieces[pi].kind == PK_ATOMIC) {
 					break;
 				}
+			}
+		}
+
+		// box-decoration-break: clone: a cloned box that was already open when the line began opens again at its start, one that is still
+		// open when it ends closes at its end (each with the edge on that side), as the box of its own that every fragment is.
+		if (!ifc.clone_start.is_empty()) {
+			auto clone_edge = [&](BoxId p_box, bool p_open) {
+				const Box &cb = b(p_box);
+				float start = cb.margin.left + cb.border.left + cb.padding.left;
+				float end = cb.margin.right + cb.border.right + cb.padding.right;
+				if (st(p_box).direction == DIRECTION_RTL) {
+					SWAP(start, end);
+				}
+				return p_open ? start : end;
+			};
+			LocalVector<BoxId> still_open;
+			for (BoxId ob : line_open_at_start) {
+				still_open.push_back(ob);
+			}
+			LocalVector<Piece> with_clones;
+			for (BoxId ob : line_open_at_start) {
+				if (st(ob).box_decoration_break == 1) {
+					Piece sp;
+					sp.kind = PK_OPEN;
+					sp.box = ob;
+					sp.w = clone_edge(ob, true);
+					sp.synthetic = true;
+					with_clones.push_back(sp);
+				}
+			}
+			for (const Piece &p : pieces) {
+				with_clones.push_back(p);
+				if (p.kind == PK_OPEN) {
+					still_open.push_back(p.box);
+				} else if (p.kind == PK_CLOSE) {
+					for (int k = (int)still_open.size() - 1; k >= 0; k--) {
+						if (still_open[k] == p.box) {
+							still_open.remove_at(k);
+							break;
+						}
+					}
+				}
+			}
+			if (!is_last_line) {
+				for (int k = (int)still_open.size() - 1; k >= 0; k--) {
+					if (st(still_open[k]).box_decoration_break == 1) {
+						Piece sp;
+						sp.kind = PK_CLOSE;
+						sp.box = still_open[k];
+						sp.w = clone_edge(still_open[k], false);
+						sp.synthetic = true;
+						with_clones.push_back(sp);
+					}
+				}
+			}
+			pieces.clear();
+			for (const Piece &p : with_clones) {
+				pieces.push_back(p);
 			}
 		}
 
@@ -1986,6 +2592,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			align = rs.text_align_last;
 		} else if (last_like && align == TEXT_ALIGN_JUSTIFY) {
 			align = TEXT_ALIGN_START;
+		}
+		if (ellipsized) {
+			align = TEXT_ALIGN_START; // the line overflowed before it was cut: it starts at the start edge, whatever text-align says (Chrome)
 		}
 		float line_left = content_left + float_shift + ((first_line && !rtl) ? indent : 0.0f);
 		float line_width_avail = avail;
@@ -2128,6 +2737,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
+						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
+						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
+						if (tm.align_kind == 0) {
+							int lo = 0, hi = (int)ifc.used_fonts.size();
+							while (lo < hi) {
+								const int mid = (lo + hi) / 2;
+								if (ifc.used_fonts[mid].start < p.lo) {
+									lo = mid + 1;
+								} else {
+									hi = mid;
+								}
+							}
+							for (int k = lo; k < (int)ifc.used_fonts.size() && ifc.used_fonts[k].start < p.hi; k++) {
+								top_rel = MIN(top_rel, tm.shift - ifc.used_fonts[k].asc);
+								bottom_rel = MAX(bottom_rel, tm.shift + ifc.used_fonts[k].desc);
+							}
+						}
+					}
 				} break;
 				case PK_OPEN:
 				case PK_CLOSE: {
@@ -2148,6 +2776,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const ComputedStyle &as = st(p.box);
 					float A = it.asc;
 					float D = it.h - it.asc;
+					if (ab_ruby(p.box)) {
+						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
+						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
+						// room the neighbouring line leaves (Chrome).
+						const Box &col = b(p.box);
+						const Box &rb0 = b(p_root);
+						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
+						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+					}
 					float rel = 0.0f;
 					uint8_t kind = 0;
 					switch (as.vertical_align.kind) {
@@ -2310,11 +2947,32 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					if (visual) {
 						break; // the stack and the fragments were settled with the order
 					}
+					if (p.synthetic) {
+						// A cloned box that was already open: it starts again here, with its start edge.
+						for (OpenRec &orc : open_recs) {
+							if (orc.box == p.box) {
+								orc.x0 = p.x;
+								orc.first = true;
+							}
+						}
+						break;
+					}
 					open_stack.push_back(p.box);
 					open_recs.push_back({ p.box, p.x, true });
 				} break;
 				case PK_CLOSE: {
 					if (visual) {
+						break;
+					}
+					if (p.synthetic) {
+						// A cloned box that goes on: its fragment ends here, with its end edge, and the box stays open.
+						for (int k = (int)open_recs.size() - 1; k >= 0; k--) {
+							if (open_recs[k].box == p.box) {
+								frag_recs.push_back({ p.box, open_recs[k].x0, p.x + p.w, open_recs[k].first, true });
+								open_recs.remove_at(k);
+								break;
+							}
+						}
 						break;
 					}
 					// Pop the box from the stack (it is the innermost open one in well-formed content).
@@ -2349,10 +3007,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						float fx = phys_x(p_x, p_w);
 						f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p_w), m.font_asc + m.font_desc);
 						f.baseline = by;
+						set_vertical_fields(f, by, it.style ? *it.style : st(p.box));
 						f.text_start = p_lo - it.start + it.box_offset;
 						f.text_end = p_hi - it.start + it.box_offset;
 						f.style = it.style;
 						f.ellipsis = p_ellipsis;
+						if (it.combine) {
+							f.combined = true;
+							f.combine_scale = combine_scale_of(it);
+						}
 						f.clamped = clamp_lines > 0 && li >= clamp_lines;
 						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
@@ -2409,10 +3072,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							tree.keep_font(hfm.font);
 							TextFragment hf;
 							hf.shaped = ts->create_shaped_text();
-							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(it.style ? *it.style : st(p.box)), String());
+							ts->shaped_text_add_string(hf.shaped, hyphen_text(it.style ? *it.style : st(p.box), hfm.font), hfm.font->get_rids(), hfm.size, parse_features(it.style ? *it.style : st(p.box)), String());
 							const float hx = phys_x(main_x + main_w, p.hyphen_w);
 							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
 							hf.baseline = by;
+							set_vertical_fields(hf, by, it.style ? *it.style : st(p.box));
 							hf.text_start = main_hi - it.start + it.box_offset;
 							hf.text_end = main_hi - it.start + it.box_offset;
 							hf.style = it.style;
@@ -2483,10 +3147,26 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				} break;
 			}
 		}
+		// A box inside a cloned one that goes on: its fragment lies between the cloned box's repeated edges.
+		auto inside_clone_edges = [&](BoxId p_box, bool p_open) {
+			float w = 0.0f;
+			for (const Piece &p : pieces) {
+				if (!p.synthetic || p.kind != (p_open ? PK_OPEN : PK_CLOSE) || p.box == p_box) {
+					continue;
+				}
+				for (BoxId a = b(p_box).parent; a != INVALID_BOX; a = b(a).parent) {
+					if (a == p.box) {
+						w += p.w;
+						break;
+					}
+				}
+			}
+			return w;
+		};
 		// Boxes still open at the end of the line continue on the next one.
 		for (const OpenRec &orc : open_recs) {
 			if (!visual) {
-				frag_recs.push_back({ orc.box, orc.x0, used - 0.0f, orc.first, false });
+				frag_recs.push_back({ orc.box, orc.x0, used - inside_clone_edges(orc.box, false), orc.first, false });
 			}
 		}
 		if (ellipsized && !ellipsis_placed) {
@@ -2505,7 +3185,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 			}
 			if (!opened_here) {
-				fr.x0 = 0.0f;
+				fr.x0 = inside_clone_edges(fr.box, true);
 				fr.first = false;
 			}
 		}
