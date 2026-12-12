@@ -660,6 +660,22 @@ void FontResolver::clear_fallback_fonts() {
 	clear_font_metrics_cache();
 }
 
+void FontResolver::release_all() {
+	clear_font_faces(true);
+	State &s = state();
+	s.private_copies.clear();
+	s.blocked_families.clear();
+	FallbackFonts &f = fallback_state();
+	f.general.clear();
+	f.by_language.clear();
+	f.emoji = Ref<Font>();
+	f.builtin_general.clear();
+	f.builtin_ja.clear();
+	// Read again (and the built-in faces made again) if the module is initialised again in this process.
+	f.settings_read = false;
+	f.builtin_made = false;
+}
+
 void FontResolver::set_emoji_font(const Ref<Font> &p_font) {
 	FallbackFonts &f = fallback_state();
 	read_fallback_settings(f);

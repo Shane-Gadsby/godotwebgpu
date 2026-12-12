@@ -245,7 +245,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	HtmlUI::html_debugger_deinitialize();
-	HtmlUI::FontResolver::clear_font_faces(true);
+	HtmlUI::FontResolver::release_all();
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();

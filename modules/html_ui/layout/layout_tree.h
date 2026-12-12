@@ -648,6 +648,9 @@ public:
 	// project settings `html_ui/text/fallback_fonts` and `html_ui/text/fallback_fonts_by_language` gave for it.
 	static void set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language = String());
 	static void clear_fallback_fonts();
+	// Module shutdown: drops every font reference the resolver holds (faces, caches, twins, copies, fallback and built-in faces),
+	// which its never-destroyed state would otherwise keep past the engine's own teardown (leaked fonts, FontAdvanced RIDs).
+	static void release_all();
 	// The colour emoji face (`html_ui/text/emoji_font`): tried after every other fallback face, and the only one the TextServer
 	// takes for an emoji presentation run besides the platform's own emoji font. An empty reference forgets it.
 	static void set_emoji_font(const Ref<Font> &p_font);

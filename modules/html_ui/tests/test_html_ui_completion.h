@@ -86,7 +86,8 @@ static LangCompletionEnvironment make_env() {
 
 // Completion at the bar of "text|more", in a file called p_path, against the sample project.
 static LangCompletionResult complete(const String &p_path, const String &p_marked, bool p_forced = false) {
-	static Ref<ProjectIndexSnapshot> snapshot = project();
+	// Not a static: a Ref held by a function-local static is released at process exit, after ObjectDB has gone (task 337).
+	const Ref<ProjectIndexSnapshot> snapshot = project();
 	const int caret = p_marked.find("|");
 	REQUIRE(caret >= 0);
 	const Ref<LangDocument> doc = LangDocument::analyse(p_path, p_marked.replace("|", ""));
