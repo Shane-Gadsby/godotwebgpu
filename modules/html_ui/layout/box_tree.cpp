@@ -406,7 +406,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = Vector2(50, 27);
 		} else if (type == "button" || type == "submit" || type == "reset") {
 			String label = attr_or_empty(dom, p_node, "value");
-			if (label.is_empty()) {
+			if (label.is_empty() && !dom.has_attribute(p_node, StringName("value"))) { // value="" is an empty label, not the default one
 				label = type == "submit" ? "Submit" : (type == "reset" ? "Reset" : "");
 			}
 			float w = fm.font.is_valid() ? fm.font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * s.font_size / 1000.0f : 0.0f; // unhinted advances are linear in the size

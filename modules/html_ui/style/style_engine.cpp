@@ -378,6 +378,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.root_font_size = root_font_size;
 	c.text_scale = env.text_scale;
 	c.device_pixel_ratio = env.device_pixel_ratio;
+	c.prefers_dark = env.prefers_dark;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -646,6 +647,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						is.native_mask |= 2;
 					} else if (ss.pseudo == PSEUDO_NATIVE_BASE) {
 						is.native_mask |= 4;
+					} else if (ss.pseudo == PSEUDO_THEMED) {
+						is.native_mask |= 8;
 					}
 				}
 			}
@@ -2157,6 +2160,56 @@ static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
 	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
 }
 
+// Chrome's theme gives a text field, button, select, textarea, colour well, progress bar or meter up when the author styles its border or
+// its background (LayoutTheme::IsControlStyled): the control is then drawn from its CSS, the UA sheet's own border and background.
+// Buttons and the colour well also give up on a border-radius, text fields and selects on a box-shadow. Checkboxes, radio buttons, ranges
+// and file inputs keep their native look whatever the author says short of `appearance: none`.
+static bool author_styled_control(const Dom &p_dom, NodeId p_node, const CascadeResult &p_cr) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return false;
+	}
+	static const StringName input("input"), button("button"), textarea("textarea"), select("select"), progress("progress"), meter("meter");
+	enum { NONE, TEXT, BUTTON, BAR } kind = NONE;
+	if (n.tag == input) {
+		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String type = t ? t->strip_edges().to_lower() : String();
+		if (type == "button" || type == "submit" || type == "reset" || type == "color") {
+			kind = BUTTON;
+		} else if (!(type == "checkbox" || type == "radio" || type == "range" || type == "file" || type == "image" || type == "hidden")) {
+			kind = TEXT;
+		}
+	} else if (n.tag == button) {
+		kind = BUTTON;
+	} else if (n.tag == textarea || n.tag == select) {
+		kind = TEXT;
+	} else if (n.tag == progress || n.tag == meter) {
+		kind = BAR;
+	}
+	if (kind == NONE) {
+		return false;
+	}
+	static const CssProp props[] = {
+		CSS_PROP_BACKGROUND_COLOR, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_BACKGROUND_POSITION_X, CSS_PROP_BACKGROUND_POSITION_Y, CSS_PROP_BACKGROUND_SIZE, CSS_PROP_BACKGROUND_REPEAT, CSS_PROP_BACKGROUND_ORIGIN, CSS_PROP_BACKGROUND_CLIP, CSS_PROP_BACKGROUND_ATTACHMENT,
+		CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_RIGHT_WIDTH, CSS_PROP_BORDER_BOTTOM_WIDTH, CSS_PROP_BORDER_LEFT_WIDTH, CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_RIGHT_STYLE, CSS_PROP_BORDER_BOTTOM_STYLE, CSS_PROP_BORDER_LEFT_STYLE,
+		CSS_PROP_BORDER_TOP_COLOR, CSS_PROP_BORDER_RIGHT_COLOR, CSS_PROP_BORDER_BOTTOM_COLOR, CSS_PROP_BORDER_LEFT_COLOR,
+		CSS_PROP_BORDER_IMAGE_SOURCE, CSS_PROP_BORDER_IMAGE_SLICE, CSS_PROP_BORDER_IMAGE_WIDTH, CSS_PROP_BORDER_IMAGE_OUTSET, CSS_PROP_BORDER_IMAGE_REPEAT,
+	};
+	const auto author = [&](CssProp p_prop) {
+		const Winner &w = p_cr.winners[p_prop];
+		return w.decl && w.set && w.set->origin != ORIGIN_USER_AGENT;
+	};
+	for (CssProp p : props) {
+		if (author(p)) {
+			return true;
+		}
+	}
+	if (kind == BUTTON) {
+		return author(CSS_PROP_BORDER_TOP_LEFT_RADIUS) || author(CSS_PROP_BORDER_TOP_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS);
+	}
+	return kind == TEXT && author(CSS_PROP_BOX_SHADOW);
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -2204,10 +2257,14 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 					appearance = 2;
 				}
 			}
+			if (appearance == 0 && p_pseudo == PSEUDO_ELEMENT_NONE && author_styled_control(p_dom, p_node, r_out)) {
+				appearance = 3; // auto, but the author's border or background is what draws the control
+				r_out.styled_control = true;
+			}
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {
@@ -2274,6 +2331,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
+		s.scheme_dark = css_resolve_scheme_dark(s.color_scheme, env.prefers_dark); // the user's preference may have changed since the parent was styled
 		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
 			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
 		}
@@ -2470,6 +2528,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
 		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
+	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
+		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
+	}
+	if (cr.styled_control && s.appearance == 0) {
+		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
 	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {

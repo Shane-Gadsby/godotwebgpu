@@ -1002,6 +1002,24 @@ class Builder {
 			if (!piece_last) {
 				border.radii[2] = border.radii[3] = Vector2();
 			}
+			// A fieldset's rendered legend (HTML Rendering 15.5.12): the border starts at the middle of the legend and is broken where it is.
+			bool legend_gap = false;
+			Rect2 legend_rect;
+			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == StringName("fieldset") && piece_first) {
+				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					const Box &cb = box(c);
+					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == StringName("legend")) {
+						legend_rect = cb.border_rect;
+						const float dy = (legend_rect.size.y - fb.border.top) * 0.5f;
+						if (dy > 0.0f && cb.style && cb.style->position != POSITION_ABSOLUTE && cb.style->position != POSITION_FIXED && cb.style->float_side == 0) {
+							border.rect.position.y += dy;
+							border.rect.size.y -= dy;
+							legend_gap = fb.border.top > 0.0f;
+						}
+						break;
+					}
+				}
+			}
 			const RoundedRect padding = inset_shape(border, fb.border);
 			const RoundedRect content = inset_shape(padding, fb.padding);
 
@@ -1028,7 +1046,7 @@ class Builder {
 				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path, ctx.gate);
 			}
 
-			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
+			if (!legend_gap && !has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
 				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
@@ -1053,7 +1071,26 @@ class Builder {
 				if (has_inset) {
 					emit_shadows(*st, padding, true);
 				}
-				if (has_border) {
+				if (has_border && legend_gap) {
+					// Three pieces of the one border: left of the legend, right of it, and under the top edge where the legend is.
+					const Rect2 r = border.rect.grow(1.0f);
+					const float band = border.rect.position.y + fb.border.top;
+					const Rect2 pieces[3] = {
+						Rect2(r.position, Vector2(legend_rect.position.x - r.position.x, r.size.y)),
+						Rect2(Vector2(legend_rect.position.x + legend_rect.size.x, r.position.y), Vector2(r.position.x + r.size.x - legend_rect.position.x - legend_rect.size.x, r.size.y)),
+						Rect2(Vector2(legend_rect.position.x, band), Vector2(legend_rect.size.x, r.position.y + r.size.y - band)),
+					};
+					for (const Rect2 &piece : pieces) {
+						if (piece.size.x <= 0.0f || piece.size.y <= 0.0f) {
+							continue;
+						}
+						RoundedRect clip;
+						clip.rect = piece;
+						push_clip(clip, p_id);
+						emit(border_op);
+						emit_simple(PAINT_POP_CLIP, p_id);
+					}
+				} else if (has_border) {
 					emit(border_op);
 				}
 			}

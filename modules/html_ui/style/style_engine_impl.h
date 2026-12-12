@@ -108,7 +108,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
-	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4): the rule applies only for those appearances (see collect_matches()).
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -149,7 +149,9 @@ struct CascadeResult {
 	LocalVector<uint16_t> touched;
 	HashMap<StringName, Winner> custom;
 	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
+	bool styled_control = false; // An author border or background took the native look of a themed control away (collect_matches()).
 	void clear() {
+		styled_control = false;
 		for (uint16_t p : touched) {
 			winners[p] = Winner();
 			ua_winners[p] = Winner();

@@ -739,7 +739,8 @@ TEST_CASE("[HtmlUI][Forms] button states: disabled and active come from the styl
 	b->add_event_listener("click", callable_mp(&log, &Counter::on).bind("b"));
 	d->add_event_listener("click", callable_mp(&log, &Counter::on).bind("d"));
 	CHECK(b->get_computed_style("background-color") == "rgb(239, 239, 239)");
-	CHECK(d->get_computed_style("background-color") == "rgba(239, 239, 239, 0.3)");
+	// The native look's fill of a disabled button (Chrome's theme paints #eee under the wash-out); the text colour is the UA rule's.
+	CHECK(d->get_computed_style("background-color") == "rgb(238, 238, 238)");
 	CHECK(d->get_computed_style("color") == "rgba(16, 16, 16, 0.3)");
 	d->click(); // a disabled button gets no click
 	CHECK(log.count("d") == 0);
@@ -747,11 +748,11 @@ TEST_CASE("[HtmlUI][Forms] button states: disabled and active come from the styl
 	const Rect2 r = b->get_bounding_rect();
 	view->gui_input(mouse_button(r.get_center(), true));
 	CHECK(b->matches(":active"));
-	CHECK(b->get_computed_style("background-color") == "rgb(229, 229, 229)");
+	CHECK(b->get_computed_style("background-color") == "rgb(245, 245, 245)"); // the native fill of a pressed button
 	view->gui_input(mouse_button(r.get_center(), false));
 	CHECK_FALSE(b->matches(":active"));
 	CHECK(log.count("b") == 1);
-	CHECK(b->get_computed_style("background-color") == "rgb(239, 239, 239)");
+	CHECK(b->get_computed_style("background-color") == "rgb(229, 229, 229)"); // released with the pointer still over it: hovered
 	memdelete(view);
 }
 

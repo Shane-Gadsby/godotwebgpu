@@ -215,6 +215,22 @@ const NamedColor named_colors[] = {
 };
 const int named_color_count = sizeof(named_colors) / sizeof(named_colors[0]);
 
+// The system colours as Chrome 159 on Linux gives them under `color-scheme: dark` (the ones that differ from the light table above).
+const NamedColor dark_system_colors[] = {
+	{ "canvas", 0x121212 },
+	{ "canvastext", 0xffffff },
+	{ "linktext", 0x9e9eff },
+	{ "visitedtext", 0xd0adf0 },
+	{ "buttonface", 0x6b6b6b },
+	{ "buttontext", 0xffffff },
+	{ "buttonborder", 0xffffff },
+	{ "threedface", 0x6b6b6b },
+	{ "field", 0x3b3b3b },
+	{ "fieldtext", 0xffffff },
+	{ "selecteditem", 0x99c8ff },
+	{ "selecteditemtext", 0x3b3b3b },
+};
+
 struct Vec3 {
 	double v[3];
 };
@@ -770,7 +786,11 @@ bool parse_color_function(const String &p_name, TokenReader &p_args, const Style
 			return false;
 		}
 		Color light, dark;
-		return parse_color_value(a, p_ctx, light, p_depth + 1) && parse_color_value(b, p_ctx, dark, p_depth + 1) && (r_out = light, true);
+		if (!parse_color_value(a, p_ctx, light, p_depth + 1) || !parse_color_value(b, p_ctx, dark, p_depth + 1)) {
+			return false;
+		}
+		r_out = p_ctx.style && p_ctx.style->scheme_dark ? dark : light;
+		return true;
 	}
 	return false;
 }
@@ -816,6 +836,10 @@ bool parse_color_value(TokenReader &r, const StyleContext &p_ctx, Color &r_out, 
 				r.next();
 				return true;
 			}
+			if (p_ctx.style && p_ctx.style->scheme_dark && css_dark_system_color(k->value, r_out)) {
+				r.next();
+				return true;
+			}
 			if (css_named_color(k->value, r_out)) {
 				r.next();
 				return true;
@@ -838,6 +862,25 @@ bool parse_color_value(TokenReader &r, const StyleContext &p_ctx, Color &r_out, 
 	}
 }
 } // namespace
+
+bool css_resolve_scheme_dark(uint8_t p_scheme, bool p_prefers_dark) {
+	const bool dark = p_scheme & ComputedStyle::COLOR_SCHEME_DARK;
+	const bool light = p_scheme & ComputedStyle::COLOR_SCHEME_LIGHT;
+	if (dark && !light) {
+		return true;
+	}
+	return dark && light && p_prefers_dark;
+}
+
+bool css_dark_system_color(const String &p_name, Color &r_out) {
+	for (const NamedColor &c : dark_system_colors) {
+		if (css_ascii_eq(p_name, c.name)) {
+			r_out = Color(((c.rgb >> 16) & 0xff) / 255.0f, ((c.rgb >> 8) & 0xff) / 255.0f, (c.rgb & 0xff) / 255.0f, 1.0f);
+			return true;
+		}
+	}
+	return false;
+}
 
 bool css_named_color(const String &p_name, Color &r_out) {
 	for (int i = 0; i < named_color_count; i++) {

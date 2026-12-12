@@ -206,9 +206,15 @@ vec4 draw_box(ivec2 b, float aa) {
 				if (v <= 0.0) {
 					bc.rgb = vec3(dark ? 0.3294 : 0.6588);
 				} else if (dark) {
-					bc.rgb *= max(0.0, (v - 0.33) / v);
+					// Too dark already (nearer black than 0x202020): left alone, as Blink does.
+					if (dot(bc.rgb, bc.rgb) > 3.0 * 0.0156) {
+						bc.rgb *= max(0.0, (v - 0.33) / v);
+					}
 				} else {
-					bc.rgb *= min(1.0, v + 0.33) / v;
+					vec3 w = vec3(1.0) - bc.rgb;
+					if (dot(w, w) > 3.0 * 0.0062) { // not nearer white than 0xEBEBEB
+						bc.rgb *= min(1.0, v + 0.33) / v;
+					}
 				}
 			}
 			col = over(vec4(bc.rgb, bc.a * band * sc), col);

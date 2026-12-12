@@ -145,7 +145,7 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR_SCHEME, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -196,6 +196,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.color_scheme = p.color_scheme;
+	s.scheme_dark = p.scheme_dark;
 	s.accent_auto = p.accent_auto;
 	s.accent_color = p.accent_color;
 	s.caret_auto = p.caret_auto;
@@ -627,6 +629,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
 			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
+		case CSS_PROP_COLOR_SCHEME:
+			to.color_scheme = from.color_scheme;
+			to.scheme_dark = from.scheme_dark;
+			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -3019,6 +3025,40 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 		}
 		case CSS_PROP__GODOT_EDGE_COLOR:
 			return css_parse_color(r, ctx, s.edge_color) && r.at_end();
+		case CSS_PROP_COLOR_SCHEME: {
+			// normal | [ light | dark | <custom-ident> ]+ && only?
+			uint8_t bits = 0;
+			if (r.accept_ident("normal")) {
+				if (!r.at_end()) {
+					return false;
+				}
+			} else {
+				bool any = false;
+				while (!r.at_end()) {
+					const CssToken *k = r.next();
+					if (!k || k->type != CSS_TOKEN_IDENT) {
+						return false;
+					}
+					const String w = k->value.to_lower();
+					if (w == "light") {
+						bits |= ComputedStyle::COLOR_SCHEME_LIGHT;
+					} else if (w == "dark") {
+						bits |= ComputedStyle::COLOR_SCHEME_DARK;
+					} else if (w == "only") {
+						bits |= ComputedStyle::COLOR_SCHEME_ONLY;
+					} else if (is_css_wide_keyword(w) || w == "normal" || w == "default") {
+						return false;
+					}
+					any = true;
+				}
+				if (!any) {
+					return false;
+				}
+			}
+			s.color_scheme = bits;
+			s.scheme_dark = css_resolve_scheme_dark(bits, ctx.prefers_dark);
+			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3985,6 +4025,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(caret_color)
 	LAYOUT(resize)
 	PAINT(edge_color)
+	PAINT(color_scheme)
+	PAINT(scheme_dark)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)

@@ -560,8 +560,8 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
-	set_text(ids[0], multiple ? "Choose files" : "Choose file");
-	String label = multiple ? "No files chosen" : "No file chosen";
+	set_text(ids[0], multiple ? "Choose Files" : "Choose File");
+	String label = multiple ? "No Files Chosen" : "No file chosen";
 	if (files.size() == 1) {
 		label = files[0].get_file();
 	} else if (files.size() > 1) {

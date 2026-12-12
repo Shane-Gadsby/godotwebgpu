@@ -1222,6 +1222,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTENT_VISIBILITY:
 			return css_keyword_name(s.content_visibility, kw_content_visibility);
+		case CSS_PROP_COLOR_SCHEME: {
+			if ((s.color_scheme & (ComputedStyle::COLOR_SCHEME_LIGHT | ComputedStyle::COLOR_SCHEME_DARK)) == 0) {
+				return "normal";
+			}
+			String out;
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_LIGHT) {
+				out = "light";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_DARK) {
+				out += out.is_empty() ? "dark" : " dark";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_ONLY) {
+				out += " only";
+			}
+			return out;
+		}
 		case CSS_PROP__GODOT_EDGE_COLOR:
 			return css_serialize_color(s.edge_color);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
@@ -1367,7 +1383,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_APPEARANCE:
-			return css_keyword_name(s.appearance, kw_appearance);
+			return css_keyword_name(s.appearance == 3 ? 0 : s.appearance, kw_appearance);
 		case CSS_PROP_RESIZE:
 			return css_keyword_name(s.resize, kw_resize);
 		case CSS_PROP_ACCENT_COLOR:

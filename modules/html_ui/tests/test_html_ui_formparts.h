@@ -235,7 +235,7 @@ TEST_CASE("[HtmlUI][FormParts] `*` and other author selectors do not reach a par
 	HtmlView *view = make_view("<style>* { background-color: #ff0000 } :not(.x) { border-top-width: 5px; border-top-style: solid }</style><input id='r' type='range'>");
 	const ComputedStyle *track = style_of(view, part_of(view, "r", "slider-track"));
 	CHECK(track->background_color != Color(1, 0, 0, 1));
-	CHECK(track->border_width[0] == 0.0f);
+	CHECK(track->border_width[0] == 1.0f); // the native track's own 1px edge, not the author's 5px
 	memdelete(view);
 }
 
@@ -255,7 +255,7 @@ TEST_CASE("[HtmlUI][FormParts] appearance: none takes the native look away from 
 	CHECK(style_of(view, part_of(view, "pa", "progress-value"))->background_color.a == 1.0f);
 	CHECK(style_of(view, part_of(view, "pb", "progress-value"))->background_color.a == 0.0f);
 	CHECK(style_of(view, part_of(view, "pb", "progress-bar"))->background_color.a == 0.0f);
-	CHECK(style_of(view, part_of(view, "sa", "picker-icon"))->width.px == 18.0f);
+	CHECK(style_of(view, part_of(view, "sa", "picker-icon"))->width.px == 16.0f);
 	CHECK(style_of(view, part_of(view, "sb", "picker-icon"))->width.px == 0.0f);
 	CHECK(style_of(view, part_of(view, "ra", "slider-thumb"))->width.px == 16.0f);
 	CHECK(style_of(view, part_of(view, "rb", "slider-thumb"))->width.px == 0.0f);
@@ -320,15 +320,16 @@ TEST_CASE("[HtmlUI][FormParts] the thumb of a range is where the value is, and t
 		return rect_of(view, part_of(view, "r", "slider-thumb")).position.x - rect_of(view, part_of(view, "r", "slider-track")).position.x;
 	};
 	CHECK(rect_of(view, part_of(view, "r", "slider-thumb")).size.x == 16.0f);
-	// The thumb travels the track less its own width: 100 px of it.
-	CHECK(thumb_x() == doctest::Approx(25.0f).epsilon(0.02));
+	// The thumb travels the control less its own width, 100 px of it, as Chrome's does; the track sits one pixel inside the control, so the
+	// thumb is one pixel left of the track at 0 and one pixel short of its end at 100.
+	CHECK(thumb_x() == doctest::Approx(24.0f).epsilon(0.02));
 	r->focus();
 	press(view, Key::END);
-	CHECK(thumb_x() == doctest::Approx(100.0f).epsilon(0.02));
+	CHECK(thumb_x() == doctest::Approx(99.0f).epsilon(0.02));
 	press(view, Key::HOME);
-	CHECK(thumb_x() == doctest::Approx(0.0f).epsilon(0.02));
+	CHECK(thumb_x() == doctest::Approx(-1.0f).epsilon(0.02));
 	r->set_value("60");
-	CHECK(thumb_x() == doctest::Approx(60.0f).epsilon(0.02));
+	CHECK(thumb_x() == doctest::Approx(59.0f).epsilon(0.02));
 	// A wider thumb is a shorter way to travel, and the thumb still ends at the end of the track.
 	view->add_stylesheet_string("input::-webkit-slider-thumb { width: 36px }");
 	view->update_now();
@@ -337,7 +338,7 @@ TEST_CASE("[HtmlUI][FormParts] the thumb of a range is where the value is, and t
 	const Rect2 track = rect_of(view, part_of(view, "r", "slider-track"));
 	const Rect2 thumb = rect_of(view, part_of(view, "r", "slider-thumb"));
 	CHECK(thumb.size.x == 36.0f);
-	CHECK(thumb.position.x + thumb.size.x == doctest::Approx(track.position.x + track.size.x).epsilon(0.01));
+	CHECK(thumb.position.x + thumb.size.x == doctest::Approx(track.position.x + track.size.x + 1.0f).epsilon(0.01)); // the control's end, one pixel past the track's
 	// A press on the track puts the thumb's centre under the pointer.
 	r->set_value("0");
 	view->update_now();
@@ -625,6 +626,9 @@ TEST_CASE("[HtmlUI][FormParts] a list box shows its options in the page: click, 
 	CHECK(Ref<HtmlElement>(mo[0])->has_attribute("selected"));
 	// A list box with a size: the arrows move the selection.
 	l->focus();
+	CHECK(l->get_value() == ""); // a list box starts with nothing selected
+	press(view, Key::DOWN);
+	CHECK(l->get_value() == "a");
 	press(view, Key::DOWN);
 	CHECK(l->get_value() == "b");
 	press(view, Key::END);
