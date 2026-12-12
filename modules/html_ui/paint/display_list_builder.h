@@ -47,6 +47,8 @@ namespace HtmlUI {
 struct ScrollbarArrow {
 	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar; smaller on a short bar); zero size draws none
 	int tip = 1; // the width of the row at the tip: each row after it is 2 wider
+	int sizes[3] = { 0, 0, 0 }; // a bar too short for that: the width of each row, in the order of the bar (size_count of them)
+	int size_count = 0;
 	int direction = 0; // 0 up, 1 down, 2 left, 3 right
 	bool pressed = false; // a pressed arrow loses its base row
 	bool thin = false;

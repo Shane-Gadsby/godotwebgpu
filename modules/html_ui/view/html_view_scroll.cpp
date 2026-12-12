@@ -1153,10 +1153,48 @@ ArrowShape scrollbar_arrow_shape(bool p_thin, int p_length) {
 	return { 3 + (p_length >= 24 ? 1 : 0), 4, 2, 3 };
 }
 
+// What Chrome draws in the buttons of a bar too short for the table above (a vertical one under 8 px, a horizontal one under 14, where it
+// does not shift the triangle by a pixel and clips it): rows of arrows of no one shape, so the width of each row (the height of each
+// column, on a horizontal bar) is listed from the bar's end inward. Read off Chrome 159's pixels (tests/pixel sb_tiny_bars,
+// sb_tiny_bars_thin, 15 px thick bars). The two ends are not always alike (a horizontal bar of 12 or 13 px).
+struct TinyArrow {
+	int n;
+	int sizes[3];
+	int shift = 0; // pixels across the bar from the centre it would have (Chrome rounds a 3 px row on a thin bar of 4 or 5 px the other way)
+};
+
+bool scrollbar_tiny_arrow(bool p_vertical, bool p_thin, int p_length, bool p_start, TinyArrow &r_arrow) {
+	static const TinyArrow vertical[2][5] = {
+		{ { 1, { 3 } }, { 1, { 6 } }, { 1, { 6 } }, { 2, { 1, 5 } }, { 2, { 1, 5 } } },
+		{ { 1, { 3 } }, { 1, { 3 }, 1 }, { 1, { 3 }, 1 }, { 2, { 1, 3 } }, { 2, { 1, 3 } } },
+	};
+	// By length from 6: the start button's arrow, then the end button's.
+	static const TinyArrow horizontal[2][8][2] = {
+		{ { { 1, { 5 } }, { 1, { 5 } } }, { { 1, { 5 } }, { 1, { 5 } } }, { { 2, { 4, 6 } }, { 2, { 4, 6 } } }, { { 2, { 4, 6 } }, { 2, { 4, 6 } } },
+				{ { 3, { 1, 3, 5 } }, { 3, { 1, 3, 5 } } }, { { 3, { 1, 3, 5 } }, { 3, { 1, 3, 5 } } }, { { 3, { 2, 4, 6 } }, { 3, { 4, 6, 8 } } }, { { 3, { 2, 4, 6 } }, { 3, { 4, 6, 8 } } } },
+		{ { { 1, { 3 } }, { 1, { 3 } } }, { { 1, { 3 } }, { 1, { 3 } } }, { { 2, { 2, 4 } }, { 2, { 2, 4 } } }, { { 2, { 2, 4 } }, { 2, { 2, 4 } } },
+				{ { 3, { 1, 3, 5 } }, { 3, { 1, 3, 5 } } }, { { 3, { 1, 3, 5 } }, { 3, { 1, 3, 5 } } }, { { 3, { 2, 4, 6 } }, { 3, { 2, 4, 6 } } }, { { 3, { 2, 4, 6 } }, { 3, { 2, 4, 6 } } } },
+	};
+	const int thin = p_thin ? 1 : 0;
+	if (p_vertical) {
+		if (p_length < 3 || p_length >= 8) {
+			return false;
+		}
+		r_arrow = vertical[thin][p_length - 3];
+		return true;
+	}
+	if (p_length < 6 || p_length >= 14) {
+		return false;
+	}
+	r_arrow = horizontal[thin][p_length - 6][p_start ? 0 : 1];
+	return true;
+}
+
 } // namespace
 
-// The bounding box of the triangle in the start or end button of Chrome's own bar, as whole pixels, and the width of its tip row.
-Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start, int *r_tip) {
+// The bounding box of the triangle in the start or end button of Chrome's own bar, as whole pixels, and the width of its tip row. A bar
+// too short for the table has arrows of explicit row sizes instead (r_sizes, r_size_count; r_tip is then 0), in the order of the bar.
+Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start, int *r_tip, int *r_sizes, int *r_size_count) {
 	const bool vertical = p_bar.vertical;
 	const Rect2 &button = p_start ? p_bar.button_start : p_bar.button_end;
 	const float button_len = vertical ? button.size.y : button.size.x;
@@ -1164,6 +1202,25 @@ Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start, int *r
 	const int bar_len = (int)(vertical ? p_bar.bar.size.y : p_bar.bar.size.x);
 	if (button_len <= 0.0f) {
 		return Rect2();
+	}
+	TinyArrow tiny;
+	if (scrollbar_tiny_arrow(vertical, p_bar.thin, bar_len, p_start, tiny) && r_sizes && r_size_count) {
+		int widest = 0;
+		for (int i = 0; i < tiny.n; i++) {
+			widest = MAX(widest, tiny.sizes[i]);
+			r_sizes[p_start ? i : tiny.n - 1 - i] = tiny.sizes[i];
+		}
+		*r_size_count = tiny.n;
+		if (r_tip) {
+			*r_tip = 0;
+		}
+		const float origin = vertical ? p_bar.bar.position.y : p_bar.bar.position.x;
+		const float start = origin + (p_start ? 0.0f : (float)(bar_len - tiny.n));
+		const float cross = Math::round((vertical ? p_bar.bar.position.x : p_bar.bar.position.y) + Math::floor((thickness - (float)widest) * 0.5f)) + (float)tiny.shift;
+		return vertical ? Rect2(cross, Math::round(start), (float)widest, (float)tiny.n) : Rect2(Math::round(start), cross, (float)tiny.n, (float)widest);
+	}
+	if (r_size_count) {
+		*r_size_count = 0;
 	}
 	ArrowShape shape = scrollbar_arrow_shape(p_bar.thin, bar_len);
 	if (shape.rows == 0) {
@@ -1218,7 +1275,8 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 		}
 		if (bg.overlay) {
 			if (!st.scrollbar_color_auto) {
-				out.thumb_color = st.scrollbar_thumb_color;
+				// With a scrollbar-color pair the thumb takes the same hover colour as Chrome's own bar (the contrast blend of the pair).
+				out.thumb_color = (hot || active) ? palette(st).hover : st.scrollbar_thumb_color;
 				out.track_color = st.scrollbar_track_color;
 			} else {
 				out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
@@ -1237,7 +1295,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 			ScrollbarArrow &a = out.arrows[k];
 			a.thin = bg.thin;
 			a.direction = vertical ? k : 2 + k;
-			a.rect = _arrow_rect(bg, k == 0, &a.tip);
+			a.rect = _arrow_rect(bg, k == 0, &a.tip, a.sizes, &a.size_count);
 			const ScrollController &sc = view->scroller;
 			const bool disabled = k == 0 ? bg.start_disabled : bg.end_disabled;
 			const bool on = sc.hover.box == p_box && sc.hover.vertical == vertical && sc.hover.part == part;

@@ -2395,10 +2395,13 @@ class Builder {
 		const float across = vertical ? p_arrow.rect.size.x : p_arrow.rect.size.y;
 		for (int i = 0; i < rows; i++) {
 			const int from_tip = tip_first ? i : rows - 1 - i;
-			if (p_arrow.pressed && from_tip == rows - 1) {
+			if (p_arrow.size_count > 0 && i >= p_arrow.size_count) {
+				break;
+			}
+			if (p_arrow.size_count == 0 && p_arrow.pressed && from_tip == rows - 1) {
 				continue;
 			}
-			const float w = (float)(p_arrow.tip + 2 * from_tip);
+			const float w = p_arrow.size_count > 0 ? (float)p_arrow.sizes[i] : (float)(p_arrow.tip + 2 * from_tip);
 			const float off = (across - w) * 0.5f;
 			if (vertical) {
 				emit_flat(Rect2(p_arrow.rect.position.x + off, p_arrow.rect.position.y + i, w, 1.0f), p_arrow.color);
