@@ -165,7 +165,7 @@ void HtmlUIComputedPane::_draw_strike(Object *p_item, const Rect2 &p_rect, int p
 	const int font_size = tree->get_theme_font_size(SceneStringName(font_size), SNAME("Tree"));
 	const float pad = tree->get_theme_constant(SNAME("h_separation"), SNAME("Tree"));
 	const float width = MIN(font->get_string_size(item->get_text(p_column), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, MAX(0.0f, p_rect.size.x - pad));
-	const float y = p_rect.position.y + p_rect.size.y * 0.5f;
+	const float y = p_rect.position.y + p_rect.size.y * 0.5f - 1.5f * EDSCALE;
 	const Color color = tree->get_theme_color(SceneStringName(font_color), SNAME("Tree")) * Color(1, 1, 1, 0.75);
 	tree->draw_line(Point2(p_rect.position.x + pad, y), Point2(p_rect.position.x + pad + width, y), color, MAX(1.0f, EDSCALE));
 }
@@ -238,6 +238,13 @@ void HtmlUIComputedPane::_rebuild() {
 		for (int t = 0; t < traces.size(); t++) {
 			const Dictionary trace = traces[t];
 			TreeItem *child = tree->create_item(item);
+			if (bool(trace.get("overridden", false))) {
+				// A custom cell calls the draw callback (the strike) before it draws its text; the mode is set first, as it clears the text.
+				for (int column : { COLUMN_NAME, COLUMN_VALUE, COLUMN_WHERE }) {
+					child->set_cell_mode(column, TreeItem::CELL_MODE_CUSTOM);
+					child->set_custom_draw_callback(column, callable_mp(this, &HtmlUIComputedPane::_draw_strike).bind(column));
+				}
+			}
 			String where = trace.get("location", String());
 			String name = trace.get("selector", String());
 			if (bool(trace.get("inherited", false))) {
@@ -253,10 +260,6 @@ void HtmlUIComputedPane::_rebuild() {
 				child->set_custom_color(COLUMN_VALUE, dim);
 				child->set_custom_color(COLUMN_WHERE, dim);
 				child->set_tooltip_text(COLUMN_NAME, TTR("Overridden by a declaration that wins over this one."));
-				for (int column : { COLUMN_NAME, COLUMN_VALUE, COLUMN_WHERE }) {
-					child->set_cell_mode(column, TreeItem::CELL_MODE_CUSTOM);
-					child->set_custom_draw_callback(column, callable_mp(this, &HtmlUIComputedPane::_draw_strike).bind(column));
-				}
 			}
 		}
 		item->set_collapsed(!expanded.has(property));
