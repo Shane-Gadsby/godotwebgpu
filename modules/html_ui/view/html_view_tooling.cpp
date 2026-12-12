@@ -39,6 +39,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/debugger/engine_debugger.h"
+#include "core/io/file_access.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -566,6 +567,13 @@ String HtmlView::edit_sheet_source(int p_sheet_index, const String &p_text) {
 	}
 	for (const Ref<CssStyleSheet> &s : owners) {
 		if (&s->get_data() == sheet_data) {
+			if (origin && !origin->file.is_empty() && origin->style_node == INVALID_NODE) {
+				// A <link> file: kept across the rebuilds of the view's sheets, which read the file again.
+				SheetOverride keep;
+				keep.text = text;
+				keep.modified = FileAccess::get_modified_time(origin->file);
+				sheet_overrides[origin->file] = keep;
+			}
 			s->set_source(text);
 			return String();
 		}

@@ -50,6 +50,7 @@
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/resources/style_box_flat.h"
 #include "servers/display/display_server.h"
 
@@ -554,6 +555,7 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	const bool editable = bool(p_block->rule.get("editable", false)) && bool(p_decl.get("editable", true));
 	const bool disabled = p_decl.get("disabled", false);
 	const bool overridden = bool(p_decl.get("overridden", false)) && !disabled;
+	const bool invalid = bool(p_decl.get("invalid", false)) && !disabled;
 
 	HBoxContainer *line = memnew(HBoxContainer);
 	line->add_theme_constant_override("separation", 2);
@@ -617,9 +619,20 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	Label *semi = memnew(Label);
 	semi->set_text(";");
 	line->add_child(semi);
-	if (overridden) {
+	if (overridden || invalid) {
 		name->set_strike(true);
 		value->set_strike(true);
+	}
+	if (invalid) {
+		// As Chrome: the declaration the cascade drops is struck out, with a warning mark that says why.
+		TextureRect *warning = memnew(TextureRect);
+		warning->set_name("InvalidMark");
+		warning->set_texture(get_editor_theme_icon(SNAME("NodeWarning")));
+		warning->set_stretch_mode(TextureRect::STRETCH_KEEP_CENTERED);
+		warning->set_tooltip_text(vformat(TTR("%s The declaration is ignored."), String(p_decl.get("invalid_reason", String()))));
+		warning->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+		line->add_child(warning);
+		line->move_child(warning, check->get_index() + 1);
 	}
 	if (!p_new) {
 		const String why = HtmlUI::StyleTools::declaration_tooltip(p_block->rule, p_decl, sections);
@@ -1041,6 +1054,12 @@ Vector<String> HtmlUIStylesPane::describe_rows() const {
 		String flags;
 		if (bool(r->decl.get("overridden", false)) && !bool(r->decl.get("disabled", false))) {
 			flags += " struck";
+		}
+		if (bool(r->decl.get("invalid", false)) && !bool(r->decl.get("disabled", false))) {
+			flags += " invalid";
+			if (r->line && r->line->find_child("InvalidMark", false, false)) {
+				flags += " marked";
+			}
 		}
 		if (bool(r->decl.get("disabled", false))) {
 			flags += " off";

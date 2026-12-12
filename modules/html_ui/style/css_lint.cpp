@@ -52,6 +52,19 @@ const char *CssWarning::kind_name(Kind p_kind) {
 	return "syntax";
 }
 
+String css_declaration_invalid_reason(const StringName &p_name, const CssTokenList &p_value) {
+	if (String(p_name).begins_with("--")) {
+		return String();
+	}
+	if (!css_is_supported_property(p_name)) {
+		return "Unknown property name.";
+	}
+	if (!css_declaration_is_valid(p_name, p_value)) {
+		return "Invalid property value.";
+	}
+	return String();
+}
+
 void css_offset_to_line_column(const String &p_source, int p_offset, int &r_line, int &r_column) {
 	const int length = p_source.length();
 	p_offset = CLAMP(p_offset, 0, length);

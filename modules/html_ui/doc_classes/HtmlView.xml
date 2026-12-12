@@ -347,6 +347,7 @@
 			<param index="0" name="element" type="HtmlElement" />
 			<description>
 				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code] and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
+				A declaration the cascade drops (an unknown property, a value that does not parse for it) is listed too, after the working ones, with [code]invalid[/code] [code]true[/code] and [code]invalid_reason[/code] ("Unknown property name." or "Invalid property value."), so a tool can show it struck out with a warning.
 			</description>
 		</method>
 		<method name="dump_layout" experimental="">

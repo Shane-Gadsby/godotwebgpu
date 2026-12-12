@@ -597,6 +597,14 @@ private:
 		uint32_t update_serial = 0;
 	} tooling;
 	Vector<SheetOrigin> sheet_origins; // filled by _collect_document_sheets()
+	// What a <link> sheet was edited to from the inspector (edit_sheet_source()), by file: the view reads a link's file again whenever it
+	// rebuilds its sheets, which would give an edit back. The edit holds while the file's modification time is the one it was made
+	// against (a change on disk is newer, and wins), and until another page is loaded.
+	struct SheetOverride {
+		String text;
+		uint64_t modified = 0;
+	};
+	HashMap<String, SheetOverride> sheet_overrides;
 	String html_source; // the text the DOM was parsed from: node and attribute spans point into it
 	void _tooling_enter_tree();
 	void _tooling_exit_tree();
