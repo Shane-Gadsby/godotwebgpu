@@ -338,6 +338,30 @@ LangDocEntry LangDocs::get_media_feature(const String &p_name) {
 	return row ? entry_from_row(*row, doc_url_for("#at-rules")) : LangDocEntry();
 }
 
+LangDocEntry LangDocs::get_media_value(const String &p_feature, const String &p_value) {
+	String feature = lower(p_feature);
+	if (feature.begins_with("min-") || feature.begins_with("max-")) {
+		feature = feature.substr(4);
+	}
+	const String value = lower(p_value);
+	for (const LangDocsData::ValueRow &r : LangDocsData::media_value_rows) {
+		if (value == r.keyword && property_in_list(r.properties, feature)) {
+			LangDocEntry e;
+			e.found = true;
+			e.name = value;
+			e.description = r.description;
+			e.doc_url = doc_url_for("#at-rules");
+			return e;
+		}
+	}
+	return LangDocEntry();
+}
+
+LangDocEntry LangDocs::get_media_word(const String &p_word) {
+	const LangDocsData::NameRow *row = find_row(LangDocsData::media_word_rows, lower(p_word), true);
+	return row ? entry_from_row(*row, doc_url_for("#at-rules")) : LangDocEntry();
+}
+
 LangDocEntry LangDocs::get_element(const String &p_tag) {
 	const String tag = lower(p_tag);
 	for (const LangElementInfo &info : LangCatalog::get_elements()) {
