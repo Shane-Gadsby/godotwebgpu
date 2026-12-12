@@ -353,6 +353,7 @@ private:
 	void _sync_popovers();
 	void _popover_focus_into(HtmlUI::NodeId p_popover);
 
+	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();

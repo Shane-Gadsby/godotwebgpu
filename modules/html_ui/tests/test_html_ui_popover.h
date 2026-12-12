@@ -253,4 +253,74 @@ TEST_CASE("[HtmlUI][Popover] a popover inside a clipped, transformed ancestor st
 	memdelete(view);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The context menu pattern (examples/context_menu): a `contextmenu` listener moves a zero-size anchor to the event's position and shows
+// a popover anchored to it, which flips at the edges of the view.
+
+struct MenuHost : public Object {
+	HtmlView *view = nullptr;
+	Vector<String> log;
+	void on_context(const Ref<HtmlEvent> &p_event) {
+		log.push_back(p_event->get_pointer_type() + ":" + itos((int)p_event->get_position().x) + "," + itos((int)p_event->get_position().y));
+		p_event->prevent_default();
+		view->get_element_by_id("pt")->set_style("left", rtos(p_event->get_position().x) + "px");
+		view->get_element_by_id("pt")->set_style("top", rtos(p_event->get_position().y) + "px");
+		view->get_element_by_id("menu")->show_popover();
+	}
+};
+
+static const char *MENU_PAGE = "<style>body{margin:0} #pt{position:fixed;width:0;height:0;anchor-name:--pt}"
+							   " #menu{position-anchor:--pt;inset:auto;margin:0;padding:0;border:0;width:100px;top:anchor(bottom);left:anchor(right);position-try-fallbacks:flip-inline, flip-block, flip-block flip-inline;-godot-focus-group:;}"
+							   " #menu button{display:block;width:100px;height:24px;margin:0;padding:0;border:0} #area{width:400px;height:300px}</style>"
+							   "<div id='area'>area</div><div id='pt'></div><div id='menu' popover><button id='i1' autofocus>one</button><button id='i2'>two</button><button id='i3'>three</button></div>";
+
+TEST_CASE("[HtmlUI][Popover] context menu: right click, the keyboard and the gamepad open a popover at the pointer that flips at the edges") {
+	HtmlView *view = make_view(MENU_PAGE, Size2(400, 300));
+	MenuHost host;
+	host.view = view;
+	view->get_element_by_id("area")->add_event_listener("contextmenu", callable_mp(&host, &MenuHost::on_context));
+	// Right click: down and to the right of the pointer.
+	{
+		Ref<InputEventMouseButton> mb;
+		mb.instantiate();
+		mb->set_position(Vector2(50, 40));
+		mb->set_global_position(Vector2(50, 40));
+		mb->set_button_index(MouseButton::RIGHT);
+		mb->set_pressed(true);
+		view->gui_input(mb);
+		view->update_now();
+	}
+	CHECK(host.log.size() == 1);
+	CHECK(el(view, "menu")->is_popover_open());
+	CHECK(el(view, "menu")->get_bounding_rect() == Rect2(50, 40, 100, 72));
+	CHECK(view->get_focused_element()->get_id() == "i1"); // autofocus: the menu is driven from the keyboard and the pad at once
+	// Near the right and bottom edges it opens up and to the left of the pointer.
+	el(view, "menu")->hide_popover();
+	view->update_now();
+	{
+		Ref<InputEventMouseButton> mb;
+		mb.instantiate();
+		mb->set_position(Vector2(380, 290));
+		mb->set_global_position(Vector2(380, 290));
+		mb->set_button_index(MouseButton::RIGHT);
+		mb->set_pressed(true);
+		view->gui_input(mb);
+		view->update_now();
+	}
+	CHECK(el(view, "menu")->get_bounding_rect() == Rect2(280, 218, 100, 72));
+	// The keyboard's menu key and the gamepad's button: a contextmenu event on the focused element, at the middle of its box.
+	el(view, "menu")->hide_popover();
+	view->update_now();
+	HtmlView::ensure_input_actions();
+	host.log.clear();
+	view->get_element_by_id("area")->set_attribute("tabindex", "0");
+	view->get_element_by_id("area")->focus();
+	CHECK(view->route_action("html_ui_context_menu"));
+	view->update_now();
+	CHECK(host.log.size() == 1);
+	CHECK(host.log[0] == "keyboard:200,150");
+	CHECK(el(view, "menu")->is_popover_open());
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPopover

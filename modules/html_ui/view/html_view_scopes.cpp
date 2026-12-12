@@ -747,6 +747,10 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		_mouse_button(mb);
 		return true;
 	}
+	if (String(p_action) == "html_ui_context_menu") {
+		_fire_context_menu_from_input();
+		return true;
+	}
 	// An element that asks to be held for this action.
 	if (!hold.active) {
 		const NodeId scope = _top_modal();
@@ -1051,6 +1055,53 @@ void HtmlView::ensure_input_actions() {
 		e->set_axis_value(d.value);
 		map->action_add_event(d.name, e);
 	}
+	// The context menu key of a keyboard (Menu, Shift+F10) and the gamepad's top face button: a `contextmenu` event on the focused element.
+	if (!map->has_action("html_ui_context_menu")) {
+		map->add_action("html_ui_context_menu", 0.5f);
+		Ref<InputEventKey> menu_key;
+		menu_key.instantiate();
+		menu_key->set_keycode(Key::MENU);
+		map->action_add_event("html_ui_context_menu", menu_key);
+		Ref<InputEventKey> shift_f10;
+		shift_f10.instantiate();
+		shift_f10->set_keycode(Key::F10);
+		shift_f10->set_shift_pressed(true);
+		map->action_add_event("html_ui_context_menu", shift_f10);
+		Ref<InputEventJoypadButton> pad;
+		pad.instantiate();
+		pad->set_button_index(JoyButton::Y);
+		map->action_add_event("html_ui_context_menu", pad);
+	}
+}
+
+// The `contextmenu` event of the keyboard and the gamepad (Chrome fires it from the Menu key, on the focused element, at the middle of
+// its box): the target is the focused element, else the top modal dialog, else the body; with the virtual cursor on and nothing focused
+// it is the cursor's position. `pointer_type` says which device asked ("keyboard" or "gamepad").
+void HtmlView::_fire_context_menu_from_input() {
+	update_now();
+	NodeId target = _alive(focused) ? focused.id : _top_modal();
+	Vector2 position = get_size() * 0.5f;
+	const bool gamepad = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD;
+	if (target != INVALID_NODE) {
+		position = _rect_of(target, true).get_center();
+	} else if (virtual_cursor_enabled && cursor_pos_valid && gamepad) {
+		position = cursor_pos;
+		target = _node_at(cursor_pos);
+	}
+	if (target == INVALID_NODE) {
+		target = dom.get_body();
+	}
+	if (target == INVALID_NODE) {
+		target = _root_element();
+	}
+	if (target == INVALID_NODE) {
+		return;
+	}
+	Ref<HtmlEvent> ev = _new_event("contextmenu", target, true, true);
+	ev->position = position;
+	ev->button = 2;
+	ev->pointer_type = gamepad ? "gamepad" : "keyboard";
+	dispatch_event(ev, target);
 }
 
 static bool actions_exist(const char *const *p_names, int p_count) {

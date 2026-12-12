@@ -535,6 +535,10 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		keyboard_modality = false;
 		if (button == 0) {
 			_popover_pointer_down(node);
+		} else {
+			// Another button dismisses the popovers it is outside of at once, before its own events: a `contextmenu` listener
+			// that shows a menu at the new place is not undone by the release.
+			_popover_hide_all_until(_nearest_open_popover(node), false);
 		}
 		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
 			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
