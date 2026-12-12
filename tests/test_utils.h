@@ -37,6 +37,10 @@ namespace TestUtils {
 String get_data_path(const String &p_file);
 String get_executable_dir();
 String get_temp_path(const String &p_suffix);
+// Fork: every test process gets its own temp folder and user:// folder, so concurrent `--test` runs do not clobber each other.
+String get_process_app_name();
+void prepare_process_folders();
+void remove_process_folders();
 } // namespace TestUtils
 
 // FIXME: This was originally constrained to `tests/core/config/test_project_settings.h`, but that
