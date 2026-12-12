@@ -55,24 +55,24 @@ def main(argv):
         gp = os.path.join(golden_dir, n + ".png")
         rp = os.path.join(results, n + ".png")
         if not os.path.exists(rp):
-            print("FAIL %-28s no picture in %s" % (n, results))
+            print(f"FAIL {n:<28} no picture in {results}")
             failed += 1
             continue
         if not os.path.exists(gp):
-            print("FAIL %-28s no golden (run.sh --update, after looking at the picture)" % n)
+            print(f"FAIL {n:<28} no golden (run.sh --update, after looking at the picture)")
             failed += 1
             continue
         a, b = load(gp), load(rp)
         if a.shape != b.shape:
-            print("FAIL %-28s size %s against golden %s" % (n, b.shape[:2], a.shape[:2]))
+            print(f"FAIL {n:<28} size {b.shape[:2]} against golden {a.shape[:2]}")
             failed += 1
             continue
         if (b.reshape(-1, 3) == b.reshape(-1, 3)[0]).all():
-            print("FAIL %-28s the picture is one flat colour" % n)
+            print(f"FAIL {n:<28} the picture is one flat colour")
             failed += 1
             continue
         d = np.abs(a - b)
-        off = (d.max(axis=2) > channel)
+        off = d.max(axis=2) > channel
         share = off.mean()
         mean = d.mean()
         faint = (a * 0.25 + 191).astype(np.uint8)
@@ -80,8 +80,10 @@ def main(argv):
         Image.fromarray(faint).save(os.path.join(diff_dir, n + ".png"))
         ok = share <= off_max and mean <= mean_max
         failed += 0 if ok else 1
-        print("%s %-28s off %.4f%% mean %.3f max %d" % ("ok  " if ok else "FAIL", n, share * 100, mean, d.max()))
-    print("%d fixtures, %d failed" % (len(names), failed))
+        print(
+            "{} {:<28} off {:.4f}% mean {:.3f} max {}".format("ok  " if ok else "FAIL", n, share * 100, mean, d.max())
+        )
+    print(f"{len(names)} fixtures, {failed} failed")
     return 1 if failed else 0
 
 

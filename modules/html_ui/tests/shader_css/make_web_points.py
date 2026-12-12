@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 golden = os.path.join(HERE, "golden")
 out = {}
 for f in sorted(os.listdir(golden)):
-    if not f.endswith(".png") or f.endswith("_2x.png") or f.startswith("bg_spotlight"):  # the hover needs a pointer, which the web check does not send
+    if (
+        not f.endswith(".png") or f.endswith("_2x.png") or f.startswith("bg_spotlight")
+    ):  # the hover needs a pointer, which the web check does not send
         continue
     a = np.asarray(Image.open(os.path.join(golden, f)).convert("RGB"), dtype=np.int16)
     h, w, _ = a.shape
@@ -35,4 +37,3 @@ for f in sorted(os.listdir(golden)):
     print(f, "shaded", len([p for p in pick if p in shaded]), "page", len([p for p in pick if p in plain]))
 with open(os.path.join(HERE, "web", "web_points.json"), "w") as fh:
     json.dump(out, fh, indent=0)
-
