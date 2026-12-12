@@ -268,4 +268,25 @@ TEST_CASE("[HtmlUI][Media233] an inline svg is written out with the cascade's SV
 	CHECK(text.substr(text.rfind("<path id=\"q\"")).count("stroke-dasharray") == 0);
 }
 
+TEST_CASE("[HtmlUI][Media233] an inline svg carries what it refers to in other parts of the document") {
+	Dom dom;
+	html_parse_document("<svg id=a><defs><symbol id=sym viewBox='0 0 4 4'><path d='M0 0' fill='currentColor'/></symbol><linearGradient id=g><stop offset='0' stop-color='red'/></linearGradient><g id=grp><use href='#sym'/></g></defs></svg>"
+						"<svg id=b color=blue><use href='#sym' width=4 height=4 /><rect fill='url(#g)'/><use href='#grp'/><use href='#nothing'/></svg>",
+			dom);
+	StyleEngine engine;
+	StyleResult result;
+	engine.update(dom, result, true);
+	const String text = svg_serialize_inline(dom, dom.get_element_by_id(StringName("b")), result);
+	const int defs = text.find("<defs>");
+	REQUIRE(defs >= 0);
+	CHECK(defs < text.find("<use")); // the definitions come first
+	CHECK(text.count("id=\"sym\"") == 1); // once, however often it is used
+	CHECK(text.contains("id=\"g\""));
+	CHECK(text.contains("id=\"grp\""));
+	CHECK(text.contains("fill=\"currentColor\"")); // resolved against the use that refers to it
+	CHECK(text.contains("color=\"#0000ff\""));
+	// What is inside the svg itself is not copied.
+	CHECK(svg_serialize_inline(dom, dom.get_element_by_id(StringName("a")), result).count("id=\"sym\"") == 1);
+}
+
 } // namespace TestHtmlUIMedia233

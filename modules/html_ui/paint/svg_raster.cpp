@@ -36,6 +36,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/resources/image_texture.h"
 
@@ -498,8 +499,11 @@ String color_text(const Color &p_color) {
 }
 
 // What an element's fill or stroke resolves to as an attribute value, and the opacity the colour carries.
-String paint_text(const SvgPaint &p_paint, const Color &p_current, float &r_alpha) {
+String paint_text(const SvgPaint &p_paint, const Color &p_current, float &r_alpha, bool p_keep_current = false) {
 	r_alpha = 1.0f;
+	if (p_keep_current && p_paint.kind == SvgPaint::PAINT_CURRENT_COLOR) {
+		return "currentColor";
+	}
 	switch (p_paint.kind) {
 		case SvgPaint::PAINT_NONE:
 			return "none";
@@ -566,6 +570,66 @@ struct Serializer {
 	const StyleResult &styles;
 	int nodes = 0;
 	String out;
+	// Elements of other parts of the document the SVG refers to (a <use> of a symbol or shape in another <svg>, a gradient, clip
+	// path, mask or filter defined elsewhere): written into a <defs> after the root's start tag, once each.
+	NodeId root = INVALID_NODE;
+	String external;
+	int external_insert_at = 0;
+	HashSet<String> included;
+	int in_external = 0; // inside an element written for a reference: currentColor stays as written, the referring element sets `color`
+
+	bool inside_root(NodeId p_node) const {
+		for (NodeId n = p_node; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (n == root) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The id behind `#id` or `url(#id)`, or empty.
+	static String reference_id(const String &p_value) {
+		const String v = p_value.strip_edges();
+		int start = -1;
+		if (v.begins_with("#")) {
+			start = 1;
+		} else {
+			const int at = v.find("url(#");
+			if (at >= 0) {
+				start = at + 5;
+			}
+		}
+		if (start < 0) {
+			return String();
+		}
+		int end = start;
+		while (end < v.length() && v[end] != ')' && v[end] != '"' && v[end] != '\'' && v[end] != ' ') {
+			end++;
+		}
+		return v.substr(start, end - start);
+	}
+
+	void include_external(const String &p_id) {
+		if (p_id.is_empty() || included.has(p_id) || included.size() > 64) {
+			return;
+		}
+		included.insert(p_id);
+		const NodeId target = const_cast<Dom &>(dom).get_element_by_id(StringName(p_id));
+		if (target == INVALID_NODE || inside_root(target)) {
+			return;
+		}
+		// Written as it is where it lives, against its own parent's style: what the target's rules set it writes, what it only
+		// inherits comes from the element that refers to it, as a use's clone does.
+		const NodeId parent = dom.get(target).parent;
+		const ComputedStyle *parent_style = parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT ? styles.get(dom, parent) : nullptr;
+		String saved = out;
+		out = String();
+		in_external++;
+		element(target, parent_style, false);
+		in_external--;
+		external += out;
+		out = saved;
+	}
 
 	void element(NodeId p_node, const ComputedStyle *p_parent_style, bool p_root) {
 		const Node &n = dom.get(p_node);
@@ -585,22 +649,34 @@ struct Serializer {
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
-			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink")) {
+			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink") || (name == "color" && lower == "use" && cs)) {
 				continue;
 			}
 			String value = a.value;
+			if (name == "href" || name == "xlink:href" || value.contains("url(#")) {
+				include_external(reference_id(value));
+			}
 			if (name == "style") {
 				value = strip_resolved_declarations(value);
 				if (value.is_empty()) {
 					continue;
 				}
 			}
-			out += " " + camel_case(name) + "=\"" + escape_xml(replace_current_color(value, current), true) + "\"";
+			out += " " + camel_case(name) + "=\"" + escape_xml(in_external > 0 ? value : replace_current_color(value, current), true) + "\"";
+		}
+		if (cs && lower == "use") {
+			out += " color=\"" + color_text(cs->color) + "\""; // what the clone's currentColor resolves to
 		}
 		if (cs) {
+			if (cs->fill.kind == SvgPaint::PAINT_URL) {
+				include_external(reference_id(cs->fill.url));
+			}
+			if (cs->stroke.kind == SvgPaint::PAINT_URL) {
+				include_external(reference_id(cs->stroke.url));
+			}
 			float fa = 1.0f, sa = 1.0f;
-			const String fill = paint_text(cs->fill, current, fa);
-			const String stroke = paint_text(cs->stroke, current, sa);
+			const String fill = paint_text(cs->fill, current, fa, in_external > 0);
+			const String stroke = paint_text(cs->stroke, current, sa, in_external > 0);
 			float pfa = 1.0f, psa = 1.0f;
 			const String pfill = p_parent_style ? paint_text(p_parent_style->fill, p_parent_style->color, pfa) : String();
 			const String pstroke = p_parent_style ? paint_text(p_parent_style->stroke, p_parent_style->color, psa) : String();
@@ -654,6 +730,9 @@ struct Serializer {
 			}
 		}
 		out += ">";
+		if (p_root) {
+			external_insert_at = out.length();
+		}
 		children(p_node, cs);
 		out += "</" + tag + ">";
 	}
@@ -677,7 +756,11 @@ String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &
 		return String();
 	}
 	Serializer s{ p_dom, p_styles };
+	s.root = p_node;
 	s.element(p_node, nullptr, true);
+	if (!s.external.is_empty()) {
+		return s.out.substr(0, s.external_insert_at) + "<defs>" + s.external + "</defs>" + s.out.substr(s.external_insert_at);
+	}
 	return s.out;
 }
 
