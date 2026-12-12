@@ -51,6 +51,7 @@ constexpr int DEFAULT_CSS_SUFFIX = 2;
 
 struct PatternDictionary {
 	HashMap<String, Vector<uint8_t>> patterns; // letters (and `.`) -> the digit between each pair of them, one more than there are letters
+	HashMap<String, Vector<int>> exceptions; // a whole word (lower case) -> the offsets it may break at, and nowhere else (Chrome's `.hyp.txt`)
 	HashSet<char32_t> alphabet;
 	int max_length = 0;
 	bool english = false; // a capitalised word is left alone
@@ -80,9 +81,39 @@ struct PatternDictionary {
 		max_length = MAX(max_length, letters.length());
 	}
 
+	// "ta-ble": the word with the places it hyphenates at, which the patterns do not get to change.
+	void add_exception(const String &p_hyphenated) {
+		String word;
+		Vector<int> at;
+		for (int i = 0; i < p_hyphenated.length(); i++) {
+			const char32_t c = p_hyphenated[i];
+			if (c == '-') {
+				if (!word.is_empty() && (at.is_empty() || at[at.size() - 1] != word.length())) {
+					at.push_back(word.length());
+				}
+			} else {
+				word += String::chr(c);
+			}
+		}
+		if (!word.is_empty()) {
+			exceptions[word.to_lower()] = at;
+		}
+	}
+
 	void parse(const String &p_text) {
+		bool in_exceptions = false;
 		for (const String &line : p_text.split("\n", false)) {
 			const String t = line.strip_edges();
+			if (t == "!exceptions") {
+				in_exceptions = true;
+				continue;
+			}
+			if (in_exceptions) {
+				if (!t.is_empty() && !t.begins_with("%")) {
+					add_exception(t);
+				}
+				continue;
+			}
 			if (t.is_empty() || t.begins_with("%") || t.begins_with("#")) {
 				continue;
 			}
@@ -98,6 +129,15 @@ struct PatternDictionary {
 	// Liang's algorithm: the offsets before which the word may be hyphenated, ascending, before the limits.
 	void points(const String &p_word, LocalVector<int> &r_points) const {
 		const int n = p_word.length();
+		const Vector<int> *exception = exceptions.getptr(p_word);
+		if (exception) {
+			for (int k : *exception) {
+				if (k >= 1 && k < n) {
+					r_points.push_back(k);
+				}
+			}
+			return;
+		}
 		const String w = "." + p_word + ".";
 		LocalVector<uint8_t> values;
 		values.resize(n + 3);
