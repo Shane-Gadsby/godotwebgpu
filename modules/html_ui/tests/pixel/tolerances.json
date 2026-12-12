@@ -435,5 +435,10 @@
   "channel": 32,
   "off": 0.03,
   "mean": 2.0
+ },
+ "button_text_centred": {
+  "channel": 40,
+  "off": 0.0105,
+  "mean": 0.85
  }
 }
