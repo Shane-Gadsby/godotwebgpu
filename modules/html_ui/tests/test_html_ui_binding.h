@@ -1457,4 +1457,187 @@ TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 rows with {{ }}, handler arguments
 	script.unref();
 }
 
+// ---- Binding leftovers (task 251): $event, handlers on the model, calls in handler arguments, components, custom property names ----
+
+TEST_CASE("[HtmlUI][Binding] $event in a handler argument is the event, alone or inside an expression, in a row too") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script(
+			"var got = []\n"
+			"func ev(e):\n\tgot.append([e.type, e.target.get_attribute('id')])\n"
+			"func mixed(id, t, k):\n\tgot.append([id, t, k])\n"
+			"func quoted(a, b):\n\tgot.append([a, b])\n");
+	Array items;
+	items.push_back(dict({ { "id", 7 } }));
+	HtmlView *view = make_scripted_view(script,
+			"<body><b id='one' on:click='ev($event)'>x</b>"
+			"<template bind:for='item in items'><i class='r' on:click='mixed(item.id, $event.type, $event.type + \"!\")'>x</i></template>"
+			"<u id='q' on:click=\"quoted('$event', $event.type)\">x</u></body>",
+			dict({ { "items", items } }));
+	view->get_element_by_id("one")->click();
+	nth(view, ".r", 0)->click();
+	view->get_element_by_id("q")->click();
+	Array got = view->get("got");
+	REQUIRE(got.size() == 3);
+	CHECK(Array(got[0]) == Array({ "click", "one" }));
+	CHECK(Array(got[1]) == Array({ 7, "click", "click!" }));
+	CHECK(Array(got[2]) == Array({ "$event", "click" })); // inside quotes it is the text
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a handler the view's script lacks is found on the model, nearest first, after every older target") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var from_view = []\nfunc shared():\n\tfrom_view.append('view')\n");
+	const String model_source =
+			"extends RefCounted\n"
+			"var calls = []\n"
+			"var tag = 'view model'\n"
+			"func shared():\n\tcalls.append('model')\n"
+			"func add(n):\n\tcalls.append(n)\n"
+			"func who():\n\tcalls.append(tag)\n";
+	Variant model = make_object(model_source);
+	Variant inner = make_object(model_source);
+	Object::cast_to<RefCounted>((Object *)inner)->set("tag", "element model");
+	HtmlView *view = make_scripted_view(script,
+			"<body><a id='a' on:click='add(5)'>x</a><a id='s' on:click='shared'>x</a><div id='box'><a id='w' on:click='who'>x</a></div><a id='n' on:click='nope'>x</a></body>",
+			model);
+	Object *vm = model.get_validated_object();
+	view->get_element_by_id("a")->click();
+	CHECK(Array(vm->get("calls")) == Array({ 5 }));
+	// The view's own script has `shared`, so the model's is not called.
+	view->get_element_by_id("s")->click();
+	CHECK(Array(view->get("from_view")) == Array({ "view" }));
+	CHECK(Array(vm->get("calls")) == Array({ 5 }));
+	// A model set on an element is nearer than the view's.
+	view->get_element_by_id("w")->click();
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	view->get_element_by_id("box")->set_model(inner);
+	view->get_element_by_id("w")->click();
+	CHECK(Array(inner.get_validated_object()->get("calls")) == Array({ "element model" }));
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	// The view's model replaced later: the next click goes to the new one.
+	Variant other = make_object(model_source);
+	view->set_model(other);
+	view->get_element_by_id("a")->click();
+	CHECK(Array(other.get_validated_object()->get("calls")) == Array({ 5 }));
+	CHECK(Array(vm->get("calls")) == Array({ 5, "view model" }));
+	// No model has it: one warning, not one per click.
+	MessageCounter counter;
+	view->get_element_by_id("n")->click();
+	view->get_element_by_id("n")->click();
+	CHECK(counter.warnings == 1);
+	CHECK(counter.last.contains("no such method"));
+	memdelete(view);
+	script.unref();
+}
+
+TEST_CASE("[HtmlUI][Binding] a handler argument may call methods that change the model; a binding still may not") {
+	ScriptingOn scripting;
+	Ref<GDScript> script = make_view_script("var seen = []\nfunc take(v):\n\tseen.append(v)\n");
+	Array queue = Array({ 1, 2, 3, 4 });
+	Dictionary model = dict({ { "queue", queue } });
+	MessageCounter counter;
+	HtmlView *view = make_scripted_view(script,
+			"<body><b id='b' on:click='take(queue.pop_front())'>x</b><i id='i' bind:text='queue.pop_back()'></i><u id='u' bind:text='queue.size()'></u></body>",
+			model);
+	CHECK(queue.size() == 4); // the binding's pop_back() was refused, size() is allowed
+	CHECK(counter.warnings >= 1);
+	CHECK(text_of(view, "u") == "4");
+	view->get_element_by_id("b")->click();
+	view->get_element_by_id("b")->click();
+	CHECK(Array(view->get("seen")) == Array({ 1, 2 }));
+	CHECK(queue == Array({ 3, 4 }));
+	memdelete(view);
+	script.unref();
+}
+
+// A binding is meant to read. Expression refuses what it can tell is not a read (a built-in type's non-const method, a native
+// object's non-const method, free()), but a script method has no const flag in GDScript, so one that changes the model runs, once per
+// evaluation, and re-evaluates whatever reads what it changed. This pins that, so the documented limit cannot drift unnoticed.
+TEST_CASE("[HtmlUI][Binding] a binding refuses native writes, but runs a script method that writes (documented, not checked)") {
+	ScriptingOn scripting;
+	Variant model = make_object(
+			"extends RefCounted\n"
+			"var count = 0\n"
+			"var tag = 'x'\n"
+			"func bump():\n\tcount += 1\n\treturn count\n"
+			"func peek():\n\treturn count\n");
+	Object *m = model.get_validated_object();
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><b id='native' bind:text='set(\"tag\", \"y\")'></b><i id='free' bind:text='free()'></i><u id='bump' bind:text='bump()'></u><s id='peek' bind:text='peek()'></s></body>", model);
+	CHECK(m->get("tag") == Variant("x")); // set() is a native non-const method of Object: refused
+	CHECK(counter.warnings >= 2); // set() and free(), each reported
+	CHECK(text_of(view, "peek") == "1"); // the script method ran, and peek() read what it left behind
+	CHECK(int(m->get("count")) == 1);
+	const int after_first = m->get("count");
+	for (int i = 0; i < 5; i++) {
+		view->update_now();
+	}
+	CHECK_MESSAGE(int(m->get("count")) == after_first, "an idle view does not evaluate the binding again");
+	view->notify_changed("count"); // whoever reads count (peek) is evaluated again; bump() itself reads nothing the model announces
+	view->update_now();
+	CHECK(text_of(view, "peek") == String::num_int64(int(m->get("count"))));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Binding] a component template interpolates {{ }} and passes expression arguments from its own script") {
+	ScriptingOn scripting;
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code(
+			"extends RefCounted\n"
+			"var label = 'from component'\n"
+			"var picks = []\n"
+			"var nums = [4, 5]\n"
+			"func pick(l, t, i):\n\tpicks.append([l, t, i])\n");
+	REQUIRE(script->reload() == OK);
+	HtmlView::register_component_source("bind-chip",
+			"<span class='l' title='{{ label }}!'>{{ label }} ({{ label.length() }})</span>"
+			"<div class='rows'><template bind:for='n in nums'><i class='r' on:click='pick(label, $event.type, n * $index)'>x</i></template></div>",
+			script);
+	{
+		HtmlView *view = make_view("<body><bind-chip id='a'></bind-chip><b id='page'>{{ label }}</b></body>", dict({ { "label", "page model" } }));
+		Ref<HtmlElement> a = view->get_element_by_id("a");
+		CHECK(a->query_selector(".l")->get_text_content() == "from component (14)");
+		CHECK(a->query_selector(".l")->get_attribute("title") == "from component!");
+		CHECK(text_of(view, "page") == "page model");
+		TypedArray<HtmlElement> chips = a->query_selector_all(".r");
+		REQUIRE(chips.size() == 2);
+		Ref<HtmlElement> second = chips[1];
+		second->click();
+		Object *comp = a->get_component().ptr();
+		Array picks = comp->get("picks");
+		REQUIRE(picks.size() == 1);
+		CHECK(Array(picks[0]) == Array({ "from component", "click", 5 })); // the component's label, not the page's
+		comp->set("label", "changed");
+		a->notify_changed("label");
+		view->update_now();
+		CHECK(a->query_selector(".l")->get_text_content() == "changed (7)");
+		memdelete(view);
+	}
+	HtmlView::unregister_component("bind-chip");
+}
+
+TEST_CASE("[HtmlUI][Binding] bind:style.--Custom keeps the case of the custom property") {
+	Dictionary model = dict({ { "c", "red" }, { "w", 12 } });
+	HtmlView *view = make_view(
+			"<body><div id='d' bind:style.--MyColor='c' BIND:STYLE.--Gap.px='w' bind:style.COLOR='c'></div></body>",
+			model);
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	CHECK(d->get_style("--MyColor") == "red");
+	CHECK(d->get_attribute("style").contains("--MyColor: red")); // written under the name as spelled, not lower-cased
+	CHECK_FALSE(d->get_attribute("style").contains("--mycolor"));
+	CHECK(d->get_style("--Gap") == "12px");
+	CHECK(d->get_style("color") == "red"); // an ordinary property is still case-insensitive
+	CHECK(d->has_attribute("bind:style.--MyColor"));
+	model["c"] = "blue";
+	view->notify_changed();
+	view->update_now();
+	CHECK(d->get_style("--MyColor") == "blue");
+	d->set_attribute("bind:style.--Other", "c"); // from script
+	view->update_now();
+	CHECK(d->get_attribute("style").contains("--Other: blue"));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIBinding

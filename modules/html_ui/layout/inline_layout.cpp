@@ -85,6 +85,8 @@ struct Item {
 // context), computed from the declarations of the ::first-line rules of the block and of the blocks it is the first content of.
 struct FirstLinePlan {
 	HashMap<BoxId, const ComputedStyle *> styles;
+	TextTransform transform = TEXT_TRANSFORM_NONE; // the text-transform the ::first-line rules declare, applied on top of the box's own
+	const ComputedStyle *decor = nullptr; // the ::first-line background: a style with only the declared background properties set
 	bool active() const { return !styles.is_empty(); }
 	const ComputedStyle *get(BoxId p_box) const {
 		const ComputedStyle *const *found = styles.getptr(p_box);
@@ -119,6 +121,15 @@ struct InlineMetrics {
 	uint8_t align_kind = 0; // 0 normal, 1 top, 2 bottom
 };
 
+// A glyph drawn by a fallback font (not its run's primary one) whose ascent or descent, rounded as Chrome does, is more than the
+// primary font's: with line-height: normal it makes the line taller (Chrome counts the fonts a line uses). By paragraph offset.
+struct UsedFontExtent {
+	int start = 0;
+	float asc = 0.0f;
+	float desc = 0.0f;
+	bool operator<(const UsedFontExtent &p_o) const { return start < p_o.start; }
+};
+
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
@@ -137,6 +148,7 @@ struct Ifc {
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
+	LocalVector<UsedFontExtent> used_fonts; // sorted by start; empty for vertical text
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
@@ -159,6 +171,7 @@ struct Ifc {
 	bool at_line_start = true;
 	int column = 0;
 	bool prev_letter = false;
+	bool prev_letter_fl = false; // the same for the text-transform of ::first-line, which applies to the text the box's own gave
 };
 
 enum BuildMode : uint8_t {
@@ -267,6 +280,7 @@ struct InlineBuilder {
 	Ifc &ifc;
 	BuildMode mode;
 	Ref<TextServer> ts;
+	HashMap<uint64_t, String> case_cache;
 
 	InlineBuilder(FlowCtx &p_ctx, Ifc &p_ifc, BuildMode p_mode) :
 			ctx(p_ctx), ifc(p_ifc), mode(p_mode) {
@@ -298,6 +312,63 @@ struct InlineBuilder {
 		return f;
 	}
 
+	// One source character of a text node through text-transform: the character it becomes, which is one or more (ß in upper case is SS,
+	// the ligatures split, İ in lower case is i and a combining dot) and so changes the length of the text the lines are broken in.
+	// Chrome maps with ICU's full case mapping; the TextServer does the same when it has the data.
+	String map_case(char32_t p_c, bool p_upper, const StringName &p_lang) {
+		if (p_c < 0x80) {
+			return String::chr(p_upper ? ((p_c >= 'a' && p_c <= 'z') ? p_c - 32 : p_c) : ((p_c >= 'A' && p_c <= 'Z') ? p_c + 32 : p_c));
+		}
+		const uint64_t key = uint64_t(p_c) | (uint64_t(p_upper) << 32) | ((uint64_t)p_lang.hash() << 33);
+		if (const String *found = case_cache.getptr(key)) {
+			return *found;
+		}
+		const String language = p_lang.is_empty() ? String("en") : String(p_lang).replace("_", "-");
+		const String one = String::chr(p_c);
+		String r;
+		if (ts.is_valid()) {
+			r = p_upper ? ts->string_to_upper(one, language) : ts->string_to_lower(one, language);
+		} else {
+			r = p_upper ? one.to_upper() : one.to_lower();
+		}
+		if (r.is_empty()) {
+			r = one;
+		}
+		case_cache[key] = r;
+		return r;
+	}
+
+	static bool is_cased_letter(char32_t p_c) {
+		return String::chr(p_c).to_upper() != String::chr(p_c).to_lower();
+	}
+
+	String transform_char(const String &p_raw, int p_i, TextTransform p_transform, const StringName &p_lang, bool &r_prev_letter) {
+		const char32_t c = p_raw[p_i];
+		switch (p_transform) {
+			case TEXT_TRANSFORM_UPPERCASE:
+				return map_case(c, true, p_lang);
+			case TEXT_TRANSFORM_LOWERCASE:
+				if (c == 0x3A3 && p_i > 0 && is_cased_letter(p_raw[p_i - 1]) && !(p_i + 1 < p_raw.length() && is_cased_letter(p_raw[p_i + 1]))) {
+					return String::chr(0x3C2); // a capital sigma at the end of a word is the final sigma
+				}
+				return map_case(c, false, p_lang);
+			case TEXT_TRANSFORM_CAPITALIZE: {
+				const bool letter = (c >= '0' && c <= '9') || is_cased_letter(c) || c > 0x7f;
+				String r = String::chr(c);
+				if (letter && !r_prev_letter) {
+					r = map_case(c, true, p_lang);
+					if (r.length() > 1) {
+						r = r.substr(0, 1) + r.substr(1).to_lower(); // title case: ß is Ss, ﬁ is Fi
+					}
+				}
+				r_prev_letter = letter && !is_css_space(c);
+				return r;
+			}
+			default:
+				return String::chr(c);
+		}
+	}
+
 	// CSS Text 3 section 4.1: white space processing of one text run.
 	String process_text(BoxId p_box, const ComputedStyle *p_first_line) {
 		Box &bx = ctx.b(p_box);
@@ -317,78 +388,79 @@ struct InlineBuilder {
 			// Text before the end of the first line has the first line's style, text after it the box's own.
 			const ComputedStyle &s = p_first_line && ifc.text.length() + out.length() < ifc.fl_limit ? *p_first_line : normal_style;
 			const uint8_t base = style_flags(s);
-			char32_t c = raw[i];
-			// text-transform
-			if (s.text_transform == TEXT_TRANSFORM_UPPERCASE) {
-				c = String::chr(c).to_upper()[0];
-			} else if (s.text_transform == TEXT_TRANSFORM_LOWERCASE) {
-				c = String::chr(c).to_lower()[0];
-			} else if (s.text_transform == TEXT_TRANSFORM_CAPITALIZE) {
-				bool letter = (c >= '0' && c <= '9') || String::chr(c).to_upper() != String::chr(c).to_lower() || c > 0x7f;
-				if (letter && !ifc.prev_letter) {
-					c = String::chr(c).to_upper()[0];
+			// text-transform: the full case mapping, which can change the length (ß is SS in upper case).
+			// The first line's transform applies to what the box's own made of the text (Chrome composes them: an upper case paragraph
+			// whose ::first-line says `capitalize` stays upper case, one that says `none` too).
+			String transformed = transform_char(raw, i, normal_style.text_transform, normal_style.lang, ifc.prev_letter);
+			if (&s != &normal_style && ifc.plan && ifc.plan->transform != TEXT_TRANSFORM_NONE) {
+				String second;
+				for (int tk = 0; tk < transformed.length(); tk++) {
+					second += transform_char(transformed, tk, ifc.plan->transform, normal_style.lang, ifc.prev_letter_fl);
 				}
-				ifc.prev_letter = letter && !is_css_space(c);
+				transformed = second;
 			}
-			switch (s.white_space_collapse) {
-				case WS_COLLAPSE: {
-					if (is_css_space(c)) {
-						if (!ifc.last_was_space && !ifc.at_line_start) {
-							push_char(' ', base | F_TRIM | F_JUST, out);
-							ifc.last_was_space = true;
+			for (int tk = 0; tk < transformed.length(); tk++) {
+				char32_t c = transformed[tk];
+				switch (s.white_space_collapse) {
+					case WS_COLLAPSE: {
+						if (is_css_space(c)) {
+							if (!ifc.last_was_space && !ifc.at_line_start) {
+								push_char(' ', base | F_TRIM | F_JUST, out);
+								ifc.last_was_space = true;
+							}
+							continue;
 						}
-						continue;
-					}
-					push_char(c, base, out);
-					ifc.last_was_space = false;
-					ifc.at_line_start = false;
-				} break;
-				case WS_PRESERVE_BREAKS: {
-					if (c == '\n') {
-						if (ifc.last_was_space && !out.is_empty() && out[out.length() - 1] == ' ') {
-							out = out.substr(0, out.length() - 1);
-							ifc.flags.resize(ifc.flags.size() - 1);
-						}
-						push_char('\n', base | F_NL, out);
-						ifc.last_was_space = false;
-						ifc.at_line_start = true;
-						continue;
-					}
-					if (is_css_space(c)) {
-						if (!ifc.last_was_space && !ifc.at_line_start) {
-							push_char(' ', base | F_TRIM | F_JUST, out);
-							ifc.last_was_space = true;
-						}
-						continue;
-					}
-					push_char(c, base, out);
-					ifc.last_was_space = false;
-					ifc.at_line_start = false;
-				} break;
-				default: { // WS_PRESERVE, WS_BREAK_SPACES
-					uint8_t space_flags = base | F_JUST | (s.white_space_collapse == WS_PRESERVE && s.text_wrap_mode == TEXT_WRAP ? F_HANG : 0);
-					if (c == '\n') {
-						push_char('\n', base | F_NL, out);
-						ifc.column = 0;
-					} else if (c == '\r') {
-						continue;
-					} else if (c == '\t') {
-						int tab = MAX(1, (int)s.tab_size);
-						int n = tab - (ifc.column % tab);
-						for (int k = 0; k < n; k++) {
-							push_char(' ', space_flags & ~F_JUST, out);
-						}
-						ifc.column += n;
-					} else if (c == ' ') {
-						push_char(' ', space_flags, out);
-						ifc.column++;
-					} else {
 						push_char(c, base, out);
-						ifc.column++;
-					}
-					ifc.last_was_space = false;
-					ifc.at_line_start = c == '\n';
-				} break;
+						ifc.last_was_space = false;
+						ifc.at_line_start = false;
+					} break;
+					case WS_PRESERVE_BREAKS: {
+						if (c == '\n') {
+							if (ifc.last_was_space && !out.is_empty() && out[out.length() - 1] == ' ') {
+								out = out.substr(0, out.length() - 1);
+								ifc.flags.resize(ifc.flags.size() - 1);
+							}
+							push_char('\n', base | F_NL, out);
+							ifc.last_was_space = false;
+							ifc.at_line_start = true;
+							continue;
+						}
+						if (is_css_space(c)) {
+							if (!ifc.last_was_space && !ifc.at_line_start) {
+								push_char(' ', base | F_TRIM | F_JUST, out);
+								ifc.last_was_space = true;
+							}
+							continue;
+						}
+						push_char(c, base, out);
+						ifc.last_was_space = false;
+						ifc.at_line_start = false;
+					} break;
+					default: { // WS_PRESERVE, WS_BREAK_SPACES
+						uint8_t space_flags = base | F_JUST | (s.white_space_collapse == WS_PRESERVE && s.text_wrap_mode == TEXT_WRAP ? F_HANG : 0);
+						if (c == '\n') {
+							push_char('\n', base | F_NL, out);
+							ifc.column = 0;
+						} else if (c == '\r') {
+							continue;
+						} else if (c == '\t') {
+							int tab = MAX(1, (int)s.tab_size);
+							int n = tab - (ifc.column % tab);
+							for (int k = 0; k < n; k++) {
+								push_char(' ', space_flags & ~F_JUST, out);
+							}
+							ifc.column += n;
+						} else if (c == ' ') {
+							push_char(' ', space_flags, out);
+							ifc.column++;
+						} else {
+							push_char(c, base, out);
+							ifc.column++;
+						}
+						ifc.last_was_space = false;
+						ifc.at_line_start = c == '\n';
+					} break;
+				}
 			}
 		}
 		return out;
@@ -624,6 +696,9 @@ struct InlineBuilder {
 				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it)
 			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
+			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {
+				// An empty <button> has no line to take a baseline from: Blink uses the bottom of its content box.
+				r_item.asc = rb.margin.top + rb.border_rect.size.y - rb.border.bottom - rb.padding.bottom;
 			} else if (Math::is_nan(base_rel)) {
 				r_item.asc = r_item.h;
 			} else {
@@ -830,10 +905,47 @@ struct InlineBuilder {
 		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
+		ifc.used_fonts.clear();
+		// The run a glyph belongs to: its style's primary font and its extent, for the used-fonts check below.
+		int run = -1;
+		RID run_primary;
+		float run_asc = 0.0f, run_desc = 0.0f, run_fs = 0.0f;
 		for (int i = 0; i < gc; i++) {
 			const Glyph &g = glyphs[i];
 			if (g.start < 0 || g.start >= n) {
 				continue;
+			}
+			if (!ifc.vertical && ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
+					run = -1;
+					run_primary = RID();
+					for (int k = 0; k < (int)ifc.items.size(); k++) {
+						const Item &it = ifc.items[k];
+						if (it.kind == ITEM_TEXT && g.start >= it.start && g.start < it.end) {
+							run = k;
+							const ComputedStyle &rs = istyle(it);
+							if (rs.line_height.kind == LineHeight::NORMAL) {
+								const FontMetricsPx fm = ctx.font_metrics(rs);
+								const TypedArray<RID> rids = fm.font.is_valid() ? fm.font->get_rids() : TypedArray<RID>();
+								if (!rids.is_empty()) {
+									run_primary = rids[0];
+									run_asc = fm.ascent;
+									run_desc = fm.descent;
+									run_fs = rs.font_size;
+								}
+							}
+							break;
+						}
+					}
+				}
+				if (run_primary.is_valid() && g.font_rid != run_primary) {
+					// Unhinted metrics are linear in the size (as in measure_font_metrics()): measure big, scale to the fractional size.
+					const float a = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
+					const float d = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					if (a > run_asc || d > run_desc) {
+						ifc.used_fonts.push_back({ g.start, a, d });
+					}
+				}
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				float glyph_advance = g.advance;
@@ -858,6 +970,9 @@ struct InlineBuilder {
 			if (g.count > 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL) && g.end >= 0 && g.end <= n) {
 				ifc.gend[g.end] = 1;
 			}
+		}
+		if (ifc.used_fonts.size() > 1) {
+			ifc.used_fonts.sort();
 		}
 		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
 		for (const Item &it : ifc.items) {
@@ -1359,6 +1474,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 		}
 		bx.text_fragments.clear();
 		bx.inline_fragments.clear();
+		bx.first_line_style = nullptr;
 		if (id == p_root) {
 			bx.lines.clear();
 			paragraph_cache_release(bx.paragraph);
@@ -1533,6 +1649,37 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 		}
 	}
 	r_plan.styles[p_root] = root_fl;
+	for (const FlowCtx::FirstLineSource &src : sources) {
+		for (uint16_t prop : *src.declared) {
+			if (prop == CSS_PROP_TEXT_TRANSFORM) {
+				r_plan.transform = src.style->text_transform;
+			}
+		}
+	}
+	{
+		// The background is painted behind the first line as a whole, as an inline box around it would: a style of its own that holds
+		// only what the ::first-line rules declared, because the block's own background is not the first line's.
+		bool any = false;
+		for (const FlowCtx::FirstLineSource &src : sources) {
+			for (uint16_t prop : *src.declared) {
+				any = any || (prop >= CSS_PROP_BACKGROUND_COLOR && prop <= CSS_PROP_BACKGROUND_ATTACHMENT);
+			}
+		}
+		if (any) {
+			ComputedStyle *decor = memnew(ComputedStyle);
+			p_ctx.tree.anonymous_styles.push_back(decor);
+			for (const FlowCtx::FirstLineSource &src : sources) {
+				for (uint16_t prop : *src.declared) {
+					if (prop >= CSS_PROP_BACKGROUND_COLOR && prop <= CSS_PROP_BACKGROUND_ATTACHMENT) {
+						css_copy_property((CssProp)prop, *src.style, *decor);
+					}
+				}
+			}
+			if (decor->background_color.a > 0.0f || !decor->background_layers.is_empty()) {
+				r_plan.decor = decor;
+			}
+		}
+	}
 	if (UpdateBudget::exceeded()) {
 		return; // the root's own first line is all there is time for
 	}
@@ -1598,7 +1745,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	builder.build(p_content_width);
 	b(p_root).paragraph = ifc.para;
 
-	const int n = ifc.text.length();
+	int n = ifc.text.length(); // (changes once, when ::first-line's text-transform makes the first line's text another length than the rest's)
 	const bool rtl = ifc.rtl;
 	const float content_left = b(p_root).border_rect.position.x + b(p_root).border.left + b(p_root).padding.left;
 	const float content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
@@ -2249,6 +2396,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			builder.build(p_content_width);
 			b(p_root).paragraph = ifc.para;
 			item_count = ifc.items.size();
+			n = ifc.text.length();
 			float_items.clear();
 			for (int i = 0; i < item_count; i++) {
 				if (ifc.items[i].kind == ITEM_FLOAT) {
@@ -2684,6 +2832,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
+						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
+						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
+						if (tm.align_kind == 0) {
+							int lo = 0, hi = (int)ifc.used_fonts.size();
+							while (lo < hi) {
+								const int mid = (lo + hi) / 2;
+								if (ifc.used_fonts[mid].start < p.lo) {
+									lo = mid + 1;
+								} else {
+									hi = mid;
+								}
+							}
+							for (int k = lo; k < (int)ifc.used_fonts.size() && ifc.used_fonts[k].start < p.hi; k++) {
+								top_rel = MIN(top_rel, tm.shift - ifc.used_fonts[k].asc);
+								bottom_rel = MAX(bottom_rel, tm.shift + ifc.used_fonts[k].desc);
+							}
+						}
+					}
 				} break;
 				case PK_OPEN:
 				case PK_CLOSE: {
@@ -3173,6 +3340,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			} else {
 				inline_union[fr.box] = inf.border_rect;
 			}
+		}
+
+		if (fl_mode && first_line_plan.decor && !empty_line && used > 0.0f) {
+			// The first line's background: the line's content, the height of the ::first-line's own font (an inline box around the line).
+			const InlineMetrics &rm = get_metrics(p_root, get_metrics);
+			InlineFragment inf;
+			inf.border_rect = Rect2(x_start, baseline_y - rm.font_asc, used, rm.font_asc + rm.font_desc);
+			b(p_root).inline_fragments.push_back(inf);
+			b(p_root).first_line_style = first_line_plan.decor;
 		}
 
 		if (!empty_line) {

@@ -67,6 +67,9 @@ struct Length {
 		NORMAL, // gap: normal, etc.
 	};
 	Kind kind = FIXED;
+	// A percentage was written (or one of the two mixed) even where it is zero: Chrome keeps "0%" and "calc(0% + 25px)" apart from "0px"
+	// and "25px" in motion path values. Not part of ==, and only the offset-* serialisers read it (style/css_motion_path.cpp).
+	bool percent_unit = false;
 	float px = 0.0f;
 	float percent = 0.0f; // 50% => 50.0
 	Ref<RefCounted> calc; // Holds a CalcNode tree when not reducible; null otherwise.
@@ -79,6 +82,7 @@ struct Length {
 	static Length make_percent(float p_percent) {
 		Length l;
 		l.percent = p_percent;
+		l.percent_unit = true;
 		return l;
 	}
 	static Length make(Kind p_kind) {
@@ -721,6 +725,17 @@ struct MotionStyle {
 	Length anchor[2] = { Length::make_percent(50), Length::make_percent(50) };
 	PositionKind position_kind = POSITION_NORMAL;
 	Length position[2] = { Length::make_percent(50), Length::make_percent(50) };
+	// Every longhand at its initial value (a style that is, keeps no MotionStyle at all: see ComputedStyle::motion_box).
+	bool is_default() const {
+		return path == PATH_NONE && distance.kind == Length::FIXED && distance.px == 0.0f && distance.percent == 0.0f && !distance.percent_unit && distance.calc.is_null() && rotate_auto && rotate_angle == 0.0f && anchor_auto && position_kind == POSITION_NORMAL;
+	}
+};
+
+// A MotionStyle behind a reference (about 650 bytes, 14% of a ComputedStyle): nearly every element has the initial one, which is no
+// allocation, and the rest share it between copies of the style until one writes (ComputedStyle::motion_mut()).
+class MotionStyleBox : public RefCounted {
+public:
+	MotionStyle style;
 };
 
 struct ClipPath {
@@ -1075,8 +1090,12 @@ struct ComputedStyle {
 	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
-	MotionStyle motion;
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || motion.path != MotionStyle::PATH_NONE; }
+	Ref<MotionStyleBox> motion_box; // null: offset-path none and the other four offset-* longhands initial
+	const MotionStyle &motion() const;
+	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
+	MotionStyle &motion_mut();
+	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || has_motion_path(); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
@@ -1202,7 +1221,8 @@ struct ComputedStyle {
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
-	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto; 3 is auto with the native look taken away by an
+	// author border or background, which reads back as auto), accent-color and caret-color
 	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
 	uint8_t appearance = 0;
 	bool accent_auto = true;
@@ -1210,6 +1230,17 @@ struct ComputedStyle {
 	bool caret_auto = true;
 	Color caret_color;
 	uint8_t resize = 0;
+	// color-scheme (inherited): COLOR_SCHEME_LIGHT / _DARK bits of the keywords, _ONLY when `only` was given; scheme_dark is the scheme the
+	// element is drawn with (dark only when the keywords say so, or name both and the user prefers dark): what the system colours, light-dark()
+	// and the UA sheet's control colours follow.
+	enum { COLOR_SCHEME_LIGHT = 1,
+		COLOR_SCHEME_DARK = 2,
+		COLOR_SCHEME_ONLY = 4 };
+	uint8_t color_scheme = 0;
+	bool scheme_dark = false;
+	// -godot-edge-color: the 1px ring a native-looking control (appearance auto, see ua_stylesheet.css) draws on the edge of its border box,
+	// inside the border (Chrome's native theme paints a 1px edge in the 2px border's place). Transparent draws nothing.
+	Color edge_color = Color(0, 0, 0, 0);
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits

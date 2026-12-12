@@ -144,6 +144,17 @@ struct CacheEntry {
 	bool through = false;
 };
 
+// The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
+// grid-template-columns / -rows. `sizes` are the border-box-free track breadths in px, implicit tracks included; `names` is empty
+// or holds one space-separated list of line names per line (sizes.size() + 1), only for the lines the template names. A subgrid
+// axis has `sizes` only to count its lines.
+struct GridUsedAxis {
+	bool valid = false;
+	bool subgrid = false;
+	Vector<float> sizes;
+	Vector<String> names;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -196,6 +207,12 @@ struct Box {
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
+	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
+	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
+	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
+	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	Rect2 hit_ink;
+	bool hit_ink_valid = false;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -204,13 +221,16 @@ struct Box {
 	int32_t raw_begin = 0;
 	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
-	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+	Vector<InlineFragment> inline_fragments; // BOX_INLINE only, and the first line's one rectangle of an inline formatting context root with first_line_style
+	const ComputedStyle *first_line_style = nullptr; // IFC root: the background of its ::first-line (only those properties are set), painted over inline_fragments[0]
 	// Multi-column layout (multicol_layout.cpp). A block container cut over several columns has one rectangle per column it
 	// reaches here (border_rect is their union, as getBoundingClientRect() reports it); `first` and `last` say which carry the
 	// block-start and block-end edges (box-decoration-break: slice). Empty for a box that sits in one column.
 	Vector<InlineFragment> block_fragments;
 	// A multicol container: the rectangles its column rules are drawn in (view space), one between each two filled columns.
 	Vector<Rect2> column_rules;
+	// A grid container: its tracks per axis (0 columns, 1 rows) as the last layout left them (layout/grid_layout.cpp).
+	GridUsedAxis grid_used[2];
 
 	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
 	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the
@@ -296,6 +316,11 @@ struct Box {
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
+	// The document the boxes were made from, set when a layout starts (LayoutEngine::attach) and kept: what offset-path: url(#id) reads
+	// to find its SVG element when the matrix of a box is made. Null for a hand-built tree.
+	const Dom *dom = nullptr;
+	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
+	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
 	float viewport_width = 0.0f;
@@ -374,7 +399,18 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
-	BoxId hit_test(const Vector2 &p_point) const; // topmost box under the point, honouring stacking order, clips, pointer-events
+	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the computed styles
+	// (StyleEngine::get_computed_stamp()): the children a hit test may leave out depend on which boxes have a transform, and an animation
+	// can give one without a layout. The tests that build a tree by hand pass none.
+	BoxId hit_test(const Vector2 &p_point, uint32_t p_style_stamp = 0) const;
+	// Bumped by every layout (it is when each box's hit_ink was settled) and by clear().
+	uint32_t layout_stamp = 1;
+	bool hit_pruning = true; // false: a hit test visits every child (what the pruning must give the same answers as: the tests flip it)
+	// What the pruning knows (layout_tree.cpp): per box, whether the box or something under it has a transform, is fixed or sticky,
+	// which makes where it can be hit differ from its ink. Rebuilt when the layout or the styles changed.
+	mutable LocalVector<uint8_t> hit_special;
+	mutable uint32_t hit_key_layout = 0, hit_key_style = 0, hit_key_boxes = 0;
+	void refresh_hit_special(uint32_t p_style_stamp) const;
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
 };
 
@@ -446,6 +482,8 @@ public:
 	void attach(LayoutTree &p_tree, const Dom &p_dom, const StyleResult &p_styles) {
 		tree = &p_tree;
 		dom = &p_dom;
+		p_tree.dom = &p_dom;
+		p_tree.styles = &p_styles;
 		styles = &p_styles;
 	}
 

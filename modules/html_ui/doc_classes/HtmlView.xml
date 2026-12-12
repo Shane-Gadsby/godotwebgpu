@@ -4,7 +4,7 @@
 		Shows an HTML document laid out and painted with CSS.
 	</brief_description>
 	<description>
-		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. An argument that is not a literal is an expression read when the event fires: inside a [code]bind:for[/code] row, [code]on:click="select(item.id)"[/code] and [code]on:click="remove_at($index)"[/code] pass the row's values, and a name outside a row is read from [member model]. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists, form values and sanitised markup ([code]bind:html[/code]) to [member model] without script touching the document, and [code]{{ expression }}[/code] in a text node or an attribute value of the page is replaced by its result as text. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the script of the component whose template the element is in, else the view's script, else its scene owner, else the nearest [member HtmlElement.model] set on an element around it, else [member model]. An argument that is not a literal is an expression read when the event fires: inside a [code]bind:for[/code] row, [code]on:click="select(item.id)"[/code] and [code]on:click="remove_at($index)"[/code] pass the row's values, a name outside a row is read from [member model], and [code]$event[/code] is the event itself ([code]on:keydown="key($event.key)"[/code]). A handler argument is an action, so it may call methods that change things ([code]on:click="take(queue.pop_front())"[/code]); a [code]bind:*[/code] expression and a [code]{{ }}[/code] may only read. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists, form values and sanitised markup ([code]bind:html[/code]) to [member model] without script touching the document, and [code]{{ expression }}[/code] in a text node or an attribute value of the page is replaced by its result as text. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
 		The page's text and its [code]placeholder[/code], [code]title[/code], [code]alt[/code], [code]aria-label[/code], button [code]value[/code] and option [code]label[/code] are translated with the [TranslationServer], as a [Control] does with [member Node.auto_translate_mode]: each text node is a message (white space collapsed), [code]data-tr-context[/code] gives the message context, [code]data-tr="KEY"[/code] makes the key the message (the page's text is the default), [code]data-tr-plural[/code] with [code]data-tr-n[/code] makes it a plural, and [code]translate="no"[/code] leaves a subtree alone. What a [code]bind:text[/code] writes is the data's and is not translated unless [code]translate="yes"[/code] is on the element. The DOM keeps the source text; layout shows the translation.
 		[b]Screens and input.[/b] The [code]inert[/code] attribute removes a subtree from focus, hit testing and events, and [code]:-godot-inert[/code] matches it. A [code]&lt;dialog&gt;[/code] opens with [method HtmlElement.show] or [method HtmlElement.show_modal]; a modal one makes the rest of the page inert, keeps Tab and the D-pad inside it, closes on Escape or [code]ui_cancel[/code] (after a cancelable [code]cancel[/code] event, then [code]close[/code]) and gives focus back to what had it. [code]-godot-focus-wrap: wrap[/code] makes a container's focus wrap at its edges; [code]-godot-focus-group: group [left] [right] [up] [down][/code] keeps the arrows inside a group (leaving by the listed directions only) and remembers its last focused child. Actions are routed as [code]action[/code] events ([code]on:action.ui_accept="_method"[/code]); [code]-godot-hold-duration[/code] (or a [code]hold-duration[/code] attribute) makes an element hold-to-confirm, with [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code] events and a [code]--hold-progress[/code] custom property from 0 to 1. [code]&lt;godot-input action="ui_accept"&gt;&lt;/godot-input&gt;[/code] draws the button or key for the action on the device in use, from an [HtmlInputGlyphs] set. A stack of screens is an [HtmlScreenStack].
 		[b]Stability.[/b] The parts of the API marked experimental (limits and sandbox, tests, drag and drop, gestures, screens and input, text rendering modes, data binding polling and preview) can change in any release; the rest changes only after a release that warns about it. [HtmlUITester] tests a view from a game's own test suite. [b]Limits.[/b] [member max_dom_nodes] and the other [code]max_*[/code] members, [member update_budget_ms] and [member sandbox] keep pages the game did not write from crashing, hanging or reading what they should not.
@@ -224,6 +224,7 @@
 			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
 			<description>
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
+				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
 			</description>
 		</method>
 		<method name="add_stylesheet_string">
@@ -344,6 +345,7 @@
 			<description>
 				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
 				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
+				[param update] may wait: a callable that returns a [Signal], or a coroutine (a function that [code]await[/code]s), keeps the page on its old state until the signal is emitted or the coroutine returns, and the new state is captured then. It gives up after four seconds. [signal HtmlViewTransition.ready] and [signal HtmlViewTransition.finished] can be [code]await[/code]ed through [method HtmlViewTransition.wait_ready] and [method HtmlViewTransition.wait_finished], which work however late they are asked for.
 				[codeblock]
 				func open_detail(card: HtmlElement):
 				    view.start_view_transition(func():
@@ -575,7 +577,20 @@
 			<param index="1" name="volume_db" type="float" default="0.0" />
 			<param index="2" name="pitch_scale" type="float" default="1.0" />
 			<description>
-				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree.
+				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree. A path is checked against [member allowed_roots] and [member sandbox] like every other file the view reads, and is refused (one warning) outside them; a theme name is not a path and is never refused. The preference [member reduced_sound] does not apply to a call from a script.
+			</description>
+		</method>
+		<method name="get_ui_sound_stream" experimental="">
+			<return type="AudioStream" />
+			<param index="0" name="sound" type="String" />
+			<description>
+				The stream a sound name or path plays in this view, or [code]null[/code] when the theme has no such name, the path is not an [AudioStream], or it is outside [member allowed_roots] (or refused by [member sandbox]). It is what a [code]-godot-sound-*[/code] value or [method play_ui_sound] would play.
+			</description>
+		</method>
+		<method name="is_sound_reduced" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				Whether the reduced-sound preference is on for this view: [member reduced_sound], and for [constant SOUNDS_AUTO] the project setting [code]html_ui/accessibility/reduced_sound[/code].
 			</description>
 		</method>
 		<method name="get_ui_sound_bus" qualifiers="const" experimental="">
@@ -740,6 +755,9 @@
 		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0">
 			What [code]prefers-reduced-motion[/code] answers. [constant MOTION_AUTO] asks the project setting [code]html_ui/accessibility/reduced_motion[/code], then the operating system. The page decides what to do about it with [code]@media (prefers-reduced-motion: reduce)[/code]; transitions and animations are not stopped for it.
 		</member>
+		<member name="reduced_sound" type="int" setter="set_reduced_sound" getter="get_reduced_sound" enum="HtmlView.SoundPreference" default="0" experimental="">
+			With [constant SOUNDS_REDUCED] the cues that come with every move of the pointer, the focus or a value ([code]-godot-sound-hover[/code], [code]focus[/code], [code]change[/code], [code]drag[/code] and [code]drop[/code]) play nothing and are not announced by [signal ui_sound_requested]; [code]press[/code], [code]open[/code], [code]close[/code] and [code]error[/code], which answer something the player did, still do. [constant SOUNDS_AUTO] asks the project setting [code]html_ui/accessibility/reduced_sound[/code] (the operating system has no such preference to ask). [method play_ui_sound] is the game's own call and is not reduced.
+		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
@@ -797,6 +815,12 @@
 				Emitted with what a screen reader is told by a live region that changed ([code]aria-live[/code], [code]role="alert"[/code], [code]role="status"[/code], [code]aria-atomic[/code]) or by [method announce]. Only while a screen reader is active (and for [method announce] always), so a game can mirror it as a caption.
 			</description>
 		</signal>
+		<signal name="view_transition_started">
+			<param index="0" name="transition" type="HtmlViewTransition" />
+			<description>
+				Emitted when loading another page started a view transition (both pages have [code]@view-transition { navigation: auto }[/code], see [method load_html_string]), once its pseudo-elements exist. A transition made by [method start_view_transition] is returned by it and is not announced here.
+			</description>
+		</signal>
 		<signal name="html_event">
 			<param index="0" name="event" type="HtmlEvent" />
 			<description>
@@ -815,7 +839,7 @@
 			<param index="3" name="volume_db" type="float" />
 			<param index="4" name="pitch_scale" type="float" />
 			<description>
-				Emitted for every UI sound that passed the rate limit, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
+				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">
@@ -892,6 +916,15 @@
 		</constant>
 		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
 			[code]reduce[/code].
+		</constant>
+		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference">
+			Ask the project setting.
+		</constant>
+		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference">
+			Every UI sound plays.
+		</constant>
+		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference">
+			Hover, focus, change, drag and drop sounds are left out.
 		</constant>
 		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
 			Ask the project setting, then the operating system.

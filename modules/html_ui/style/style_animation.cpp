@@ -970,6 +970,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				fe.node = p_node;
 				fe.type = StringName("finish");
 				fe.uid = rt.uid;
+				fe.elapsed_time = rt.delay + rt.duration; // where the handle's current time stays
 				anim_events.push_back(fe);
 			}
 			StyleEvent ev;
@@ -1076,6 +1077,16 @@ void StyleEngine::Impl::anim_build_keyframe(Dom &p_dom, NodeId p_node, const Com
 	}
 }
 
+// A running transition that is replaced or removed before it ran out: its Animation handle is cancelled (Chrome: oncancel, playState idle).
+void StyleEngine::Impl::anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node) {
+	StyleEvent ev;
+	ev.node = p_node;
+	ev.type = StringName("cancel");
+	ev.uid = r_ea.transitions[p_index].uid;
+	anim_events.push_back(ev);
+	r_ea.transitions.remove_at(p_index);
+}
+
 void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &ns, bool p_had_old) {
 	ElementAnim *ea = anims.getptr(p_node);
 	bool existed = ea != nullptr && ea->has_base; // an entry script made before the first style has no base to compare with
@@ -1150,7 +1161,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			}
 			if (!def) {
 				if (running >= 0) {
-					ea->transitions.remove_at(running);
+					anim_drop_transition(*ea, running, p_node);
 				}
 				continue;
 			}
@@ -1167,7 +1178,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			float combined = MAX(def->duration, 0.0f) + def->delay;
 			if (combined <= 0.0f) {
 				if (running >= 0) {
-					ea->transitions.remove_at(running);
+					anim_drop_transition(*ea, running, p_node);
 				}
 				continue;
 			}
@@ -1192,7 +1203,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					nt.delay = nt.delay < 0.0f ? nt.delay * factor : nt.delay;
 					nt.reversing_factor = factor;
 				}
-				ea->transitions.remove_at(running);
+				anim_drop_transition(*ea, running, p_node);
 			}
 			ea->transitions.push_back(nt);
 		}
@@ -1325,7 +1336,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 			continue;
 		}
 		if (!def) {
-			ea.transitions.remove_at(running);
+			anim_drop_transition(ea, running);
 			continue;
 		}
 		const RegisteredProperty *rp = registered.getptr(name);
@@ -1344,7 +1355,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 		const float combined = MAX(def->duration, 0.0f) + def->delay;
 		if (combined <= 0.0f) {
 			if (running >= 0) {
-				ea.transitions.remove_at(running);
+				anim_drop_transition(ea, running);
 			}
 			continue;
 		}
@@ -1378,7 +1389,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 				nt.delay = nt.delay < 0.0f ? nt.delay * factor : nt.delay;
 				nt.reversing_factor = factor;
 			}
-			ea.transitions.remove_at(running);
+			anim_drop_transition(ea, running);
 		}
 		ea.transitions.push_back(nt);
 	}
@@ -1521,6 +1532,9 @@ bool StyleEngine::has_active_animations() const {
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
 	I.now = p_time;
+	if (!I.anims.is_empty()) {
+		I.computed_stamp++; // an animation may change anything that is read from a computed style
+	}
 	bool running = false;
 	LocalVector<NodeId> remove;
 	for (KeyValue<NodeId, ElementAnim> &kv : I.anims) {

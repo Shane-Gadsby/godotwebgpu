@@ -1169,6 +1169,13 @@ bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<Longhan
 			case CSS_PROP_ANIMATION_FILL_MODE:
 				s = fills;
 				break;
+			case CSS_PROP_ANIMATION_TIMELINE:
+				s = "auto"; // the shorthand takes no timeline: it resets it, as Chrome's does (a later animation-timeline sets it)
+				break;
+			case CSS_PROP_ANIMATION_RANGE_START:
+			case CSS_PROP_ANIMATION_RANGE_END:
+				s = "normal"; // ... and the range, which is reset-only too
+				break;
 			default:
 				s = states;
 				break;
@@ -1754,7 +1761,52 @@ bool expand_gridarea(CssProp sh, const Toks &v, Vector<LonghandValue> &out) {
 
 } // namespace
 
+namespace {
+bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleContext &p_ctx, Vector<LonghandValue> &r_out);
+}
+
 bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleContext &p_ctx, Vector<LonghandValue> &r_out) {
+	if (p_ctx.quirks && sh == CSS_PROP_BACKGROUND_POSITION) {
+		// The shorthand (not background-position-x or -y) takes unitless lengths in quirks mode.
+		CssTokenList px_value = p_value;
+		int depth = 0;
+		for (int i = 0; i < px_value.size(); i++) {
+			CssToken &t = px_value.write[i];
+			if (t.type == CSS_TOKEN_FUNCTION || t.type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t.type == CSS_TOKEN_CLOSE_PAREN) {
+				depth--;
+			} else if (t.type == CSS_TOKEN_NUMBER && depth == 0 && t.number != 0.0) {
+				t.type = CSS_TOKEN_DIMENSION;
+				t.value = "px";
+			}
+		}
+		return expand_shorthand_impl(sh, px_value, p_ctx, r_out);
+	}
+	if (!expand_shorthand_impl(sh, p_value, p_ctx, r_out)) {
+		return false;
+	}
+	// In quirks mode only margin, padding, border-width and border-color take their longhands' unitless lengths and hashless colours; the other shorthands (border,
+	// inset, font, outline ...) are invalid with one, so their parts must hold up without the quirk.
+	if (p_ctx.quirks && sh != CSS_PROP_MARGIN && sh != CSS_PROP_PADDING && sh != CSS_PROP_BORDER_WIDTH && sh != CSS_PROP_BORDER_COLOR) {
+		StyleContext plain = p_ctx;
+		plain.quirks = false;
+		for (const LonghandValue &lv : r_out) {
+			ComputedStyle s2;
+			plain.style = &s2;
+			// A part left at `initial` (what the shorthand resets) needs no check.
+			const bool wide = lv.value.size() == 1 && lv.value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(lv.value[0].value, "initial");
+			if (!wide && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), plain)) {
+				r_out.clear();
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+namespace {
+bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleContext &p_ctx, Vector<LonghandValue> &r_out) {
 	r_out.clear();
 	const CssPropertyInfo &info = css_property_table[sh];
 	Toks v = p_value;
@@ -1864,5 +1916,7 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return false;
 	}
 }
+
+} // namespace
 
 } // namespace HtmlUI

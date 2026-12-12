@@ -400,6 +400,7 @@ void HtmlView::_sync_popovers() {
 			dom.set_state(e.node.id, STATE_POPOVER_OPEN, false);
 			dom.top_layer_remove(e.node.id);
 			dom.set_implicit_anchor(e.node.id, INVALID_NODE);
+			ui_sound.deferred_close.push_back(e.node);
 		}
 		popovers.remove_at(i);
 	}

@@ -71,6 +71,54 @@ function serve(rootDir) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// <meta name="pixel-actions" content="scroll #a 0 50; move 10 20; down; wait 200">: what to do to the page before its picture
+// (make_scrollbar_fixtures.py describes the steps; shot.gd does the same on the engine's side).
+async function runActions(page) {
+	const text = await page.evaluate(() => document.querySelector('meta[name="pixel-actions"]')?.content ?? "");
+	for (const step of text.split(";").map((s) => s.trim()).filter(Boolean)) {
+		const [op, ...a] = step.split(/\s+/);
+		if (op === "scroll") {
+			await page.evaluate(([sel, x, y]) => document.querySelector(sel).scrollTo(x, y), [a[0], +a[1], +a[2]]);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the scroll lands before the next step
+		} else if (op === "move") {
+			await page.mouse.move(+a[0], +a[1]);
+		} else if (op === "down") {
+			await page.mouse.down();
+		} else if (op === "up") {
+			await page.mouse.up();
+		} else if (op === "wait") {
+			await page.waitForTimeout(+a[0]);
+		} else {
+			throw new Error("unknown pixel action: " + step);
+		}
+	}
+	if (text) {
+		await page.waitForTimeout(60);
+	}
+}
+
+// A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
+// focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time.
+async function applyStates(page) {
+	const content = await page.evaluate(() => document.querySelector('meta[name="godot-state"]')?.content ?? "");
+	for (const item of content.split(";").map((s) => s.trim()).filter(Boolean)) {
+		const [kind, sel] = item.split(":");
+		if (kind === "hover") {
+			await page.hover(sel, {force: true});
+		} else if (kind === "active") {
+			await page.hover(sel, {force: true});
+			await page.mouse.down();
+		} else if (kind === "focus") {
+			await page.focus(sel);
+		} else if (kind === "focusvisible") {
+			await page.keyboard.press("Shift");
+			await page.focus(sel);
+		} else {
+			throw new Error("unknown godot-state " + kind);
+		}
+	}
+}
+
 const names = [];
 let outDir = path.join(HERE, "results", "chrome");
 const argv = process.argv.slice(2);
@@ -93,6 +141,9 @@ const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
 const server = await serve(HERE);
 const port = server.address().port;
 const baseArgs = ["--hide-scrollbars", "--mute-audio", "--disable-lcd-text", "--font-render-hinting=none"];
+// A fixture named sb_* is about classic scrollbars: Playwright's headless default hides them, so those run in a Chrome without
+// --hide-scrollbars (the same split as the parity harness).
+const classicArgs = ["--mute-audio", "--disable-lcd-text", "--font-render-hinting=none", "--force-device-scale-factor=1"];
 const args = [...baseArgs, "--force-device-scale-factor=1"];
 const systemChrome = chromeExecutable();
 let browser, which;
@@ -106,7 +157,14 @@ if (fs.existsSync(systemChrome)) {
 console.log(`chrome_shot: ${which} ${browser.version()}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
 // A fixture whose name ends in _2x is shot at device scale factor 2 (800x600 pixels): the Godot half draws it in an 800x600 window with
 // the canvas scaled 2x, so the SVG and image-set() cases can be judged at the density they exist for.
-const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x"))}];
+const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x") && !n.startsWith("sb_"))}];
+const wantsClassic = todo.filter((n) => n.startsWith("sb_"));
+if (wantsClassic.length) {
+	const browserClassic = fs.existsSync(systemChrome)
+		? await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, executablePath: systemChrome, ignoreDefaultArgs: ["--hide-scrollbars"]})
+		: await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, ignoreDefaultArgs: ["--hide-scrollbars"]});
+	shots.push({scale: 1, browser: browserClassic, names: wantsClassic, close: true});
+}
 const wants2x = todo.filter((n) => n.endsWith("_2x"));
 if (wants2x.length) {
 	const args2 = [...baseArgs, "--force-device-scale-factor=2"];
@@ -132,6 +190,9 @@ for (const group of shots) {
 				await page.waitForTimeout(800); // the loading spinner of a video's controls fades out
 			}
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			await runActions(page);
+			await applyStates(page);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
 			console.log("  " + n);
 		} catch (e) {
@@ -140,7 +201,7 @@ for (const group of shots) {
 		}
 		await page.close();
 	}
-	if (group.scale !== 1) {
+	if (group.scale !== 1 || group.close) {
 		await group.browser.close();
 	}
 }

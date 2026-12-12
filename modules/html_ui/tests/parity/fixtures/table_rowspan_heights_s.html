@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_rowspan_heights_s</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<table id="t1" border="1" style="border-collapse:separate;border-spacing:2px">
+<tr><td id="a" rowspan="2" style="height:100px;width:40px">A</td><td id="b">b1</td></tr>
+<tr><td id="c">c1</td></tr>
+</table>
+<table id="t2" border="1" style="margin-top:10px">
+<tr><td id="d" rowspan="3" style="height:200px">tall</td><td id="e" style="height:20px">e</td></tr>
+<tr><td id="f" style="height:60px">f</td></tr>
+<tr><td id="g">g</td></tr>
+</table>
+<table id="t3" border="1" style="margin-top:10px">
+<tr><td id="h" rowspan="2">h<br>h<br>h<br>h<br>h</td><td id="i">i</td><td id="j" rowspan="2">j<br>j</td></tr>
+<tr><td id="k">k</td></tr>
+<tr><td id="l" colspan="3">l</td></tr>
+</table>
+<table id="t4" border="1" style="margin-top:10px;height:300px">
+<tr><td id="m" rowspan="2">m</td><td id="n">n</td></tr>
+<tr><td id="o">o</td></tr>
+<tr><td id="p" colspan="2">p</td></tr>
+</table>
+<table id="t5" border="1" style="margin-top:10px">
+<tr><td id="q" rowspan="2" style="height:80px">q</td><td id="r" style="height:10px">r</td></tr>
+<tr><td id="s" style="height:30%">s</td></tr>
+</table>
+<table id="t6" border="1" style="margin-top:10px">
+<tr><td id="t" rowspan="4" style="height:300px">t</td><td id="u">u</td></tr>
+<tr><td id="v" style="height:50px">v</td></tr>
+<tr style="height:20px"><td id="w">w</td></tr>
+<tr><td id="x">x</td></tr>
+</table>
+
+</body>
+</html>

@@ -85,6 +85,9 @@ struct StyleSheetEntry {
 	// Layers a sheet that imports others names with `@layer a, b;` before its first @import, as absolute dotted names: declared (so they
 	// get their place in the order) before this entry's rules, which come before those of the importing sheet.
 	Vector<String> declare_layers;
+	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
+	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
+	Vector<const CssRule *> import_rules;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.
@@ -226,12 +229,18 @@ public:
 	// by update(): a part has no element, and its states belong to the scrollbar. False when no rule matches. The serial changes
 	// whenever an update changed a style, the sheets or the environment: what the caller cached is then stale.
 	uint32_t get_style_serial() const;
+	// Changes whenever a computed style may have changed, animations included (the style serial leaves those out): what a cache of
+	// something read from the styles (a hit test's list of boxes with transforms) is keyed on.
+	uint32_t get_computed_stamp() const;
 	bool has_pseudo_rules_for(PseudoElement p_pseudo);
 	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 
 	// Whether this element has a keyframe animation that has not ended, or a transition in progress (a view transition is over when none
 	// of its pseudo-elements does).
 	bool node_has_running_animation(NodeId p_node) const;
+	// `@view-transition { navigation: auto }` in the sheets that apply (inside @media and @supports too): the page opts in to the transition
+	// a navigation to another page of the view gets (the other page has to as well).
+	bool get_view_transition_navigation() const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

@@ -123,6 +123,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/hdr/paper_white_nits", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_sound", PROPERTY_HINT_ENUM, "Auto,Normal,Reduced"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/forced_colors", PROPERTY_HINT_ENUM, "Auto,Off,Active"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), 1.0);

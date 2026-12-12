@@ -771,7 +771,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_LETTER_SPACING:
 			return s.letter_spacing == 0.0f ? String("normal") : px(s.letter_spacing);
 		case CSS_PROP_WORD_SPACING:
-			return s.word_spacing == 0.0f ? String("normal") : px(s.word_spacing);
+			return px(s.word_spacing); // `normal` is 0px in a computed value (Chrome)
 		case CSS_PROP_TEXT_INDENT:
 			return css_serialize_length(s.text_indent);
 		case CSS_PROP_TEXT_ALIGN:
@@ -839,7 +839,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_TABLE_LAYOUT:
 			return s.table_layout_fixed ? "fixed" : "auto";
 		case CSS_PROP_BORDER_SPACING:
-			return px(s.border_spacing_h) + " " + px(s.border_spacing_v);
+			return s.border_spacing_h == s.border_spacing_v ? px(s.border_spacing_h) : px(s.border_spacing_h) + " " + px(s.border_spacing_v);
 		case CSS_PROP_CURSOR:
 			return css_cursor_name(s.cursor);
 		case CSS_PROP_POINTER_EVENTS:
@@ -1252,6 +1252,24 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTENT_VISIBILITY:
 			return css_keyword_name(s.content_visibility, kw_content_visibility);
+		case CSS_PROP_COLOR_SCHEME: {
+			if ((s.color_scheme & (ComputedStyle::COLOR_SCHEME_LIGHT | ComputedStyle::COLOR_SCHEME_DARK)) == 0) {
+				return "normal";
+			}
+			String out;
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_LIGHT) {
+				out = "light";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_DARK) {
+				out += out.is_empty() ? "dark" : " dark";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_ONLY) {
+				out += " only";
+			}
+			return out;
+		}
+		case CSS_PROP__GODOT_EDGE_COLOR:
+			return css_serialize_color(s.edge_color);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
@@ -1301,6 +1319,21 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 				v[i] = css_serialize_length(s.scroll_padding[i]);
 			}
 			return box4_text(v);
+		}
+		case CSS_PROP_SCROLL_MARGIN_INLINE:
+		case CSS_PROP_SCROLL_MARGIN_BLOCK:
+		case CSS_PROP_SCROLL_PADDING_INLINE:
+		case CSS_PROP_SCROLL_PADDING_BLOCK: {
+			// The shorthand of two logical sides: each is read from the physical side it is for this element's direction and writing mode.
+			const bool inline_axis = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_PADDING_INLINE;
+			const bool margin = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_MARGIN_BLOCK;
+			String v[2];
+			for (int i = 0; i < 2; i++) {
+				const CssProp logical = margin ? (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_MARGIN_INLINE_START : CSS_PROP_SCROLL_MARGIN_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_MARGIN_BLOCK_START : CSS_PROP_SCROLL_MARGIN_BLOCK_END))
+											   : (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_PADDING_INLINE_START : CSS_PROP_SCROLL_PADDING_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_PADDING_BLOCK_START : CSS_PROP_SCROLL_PADDING_BLOCK_END));
+				v[i] = css_serialize_property(logical, s);
+			}
+			return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
 		}
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
@@ -1395,7 +1428,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_APPEARANCE:
-			return css_keyword_name(s.appearance, kw_appearance);
+			return css_keyword_name(s.appearance == 3 ? 0 : s.appearance, kw_appearance);
 		case CSS_PROP_RESIZE:
 			return css_keyword_name(s.resize, kw_resize);
 		case CSS_PROP_ACCENT_COLOR:
@@ -1481,6 +1514,25 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 				v[i] = css_serialize_length(s.inset[i]);
 			}
 			return box4_text(v);
+		}
+		case CSS_PROP_MARGIN_INLINE:
+		case CSS_PROP_MARGIN_BLOCK:
+		case CSS_PROP_PADDING_INLINE:
+		case CSS_PROP_PADDING_BLOCK:
+		case CSS_PROP_INSET_INLINE:
+		case CSS_PROP_INSET_BLOCK:
+		case CSS_PROP_BORDER_INLINE_WIDTH:
+		case CSS_PROP_BORDER_BLOCK_WIDTH:
+		case CSS_PROP_BORDER_INLINE_STYLE:
+		case CSS_PROP_BORDER_BLOCK_STYLE:
+		case CSS_PROP_BORDER_INLINE_COLOR:
+		case CSS_PROP_BORDER_BLOCK_COLOR: {
+			// The two sides of an axis, start then end (each follows the direction and writing mode as its longhand does); one
+			// value when they match.
+			const CssPropertyInfo &info = css_property_info(p);
+			const String a = css_serialize_property((CssProp)css_shorthand_longhands[info.longhand_start], s);
+			const String b = css_serialize_property((CssProp)css_shorthand_longhands[info.longhand_start + 1], s);
+			return a == b ? a : a + " " + b;
 		}
 		case CSS_PROP_SCROLL_MARGIN: {
 			String v[4];

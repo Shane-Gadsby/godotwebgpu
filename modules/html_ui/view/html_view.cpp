@@ -157,7 +157,9 @@ String HtmlView::_document_path() const {
 void HtmlView::_on_document_changed() {
 	// Hot reload: the file changed on disk (or the source was edited in the inspector).
 	if (document.is_valid()) {
+		suppress_navigation_transition = true; // the same page, changed: not a navigation
 		load_html_string(document->get_source(), document->get_path());
+		suppress_navigation_transition = false;
 	}
 }
 
@@ -357,7 +359,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
-	view_transitions.clear(*this); // before the DOM it added its elements to goes
+	view_transitions.before_load(*this, p_html); // ends a running transition, before the DOM it added its elements to goes; or keeps the old page for one
 	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
@@ -499,6 +501,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	view_transitions.navigation_commit(*this); // a page that replaced another: its first update
 	_refresh_overflow_report(); // localisation
 }
 
@@ -757,6 +760,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		display_list_serial++;
 		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
@@ -792,6 +796,15 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (!ui_sound.deferred_close.is_empty()) {
+		Vector<NodeRef> closed = ui_sound.deferred_close;
+		ui_sound.deferred_close.clear();
+		for (const NodeRef &c : closed) {
+			if (_alive(c)) {
+				_ui_sound(ComputedStyle::SOUND_CLOSE, c.id);
+			}
+		}
+	}
 	if (painted_changed) {
 		emit_signal(SNAME("painted"));
 	}
@@ -844,6 +857,7 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 }
 
 void HtmlView::_frame(double p_delta) {
+	ui_sound.clock += p_delta;
 	tooltips.tick(*this, p_delta);
 	if (font_display.tick(p_delta)) {
 		layout_forced = true; // a face arrived, or a block period ended: text is measured and drawn again
@@ -872,6 +886,7 @@ void HtmlView::_frame(double p_delta) {
 			queue_update();
 		}
 	}
+	media.tick(p_delta); // Lottie clocks and their frames
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
 	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
@@ -983,11 +998,10 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
-	static const StringName video_tag("video"), iframe_tag("iframe");
 	media.begin_sync();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type == NODE_ELEMENT && (node.tag == video_tag || node.tag == iframe_tag)) {
+		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);
 			continue;
 		}
@@ -1464,7 +1478,7 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	if (prop != CSS_PROP_INVALID) {
 		const ComputedStyle *style = style_result.get(dom, p_element->node);
 		String used;
-		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, prop, used)) {
 			return used;
 		}
 	}
@@ -1639,7 +1653,7 @@ NodeId HtmlView::_node_at(const Vector2 &p_pos) const {
 	if (layout_tree.boxes.size() < 2) {
 		return INVALID_NODE;
 	}
-	BoxId b = layout_tree.hit_test(p_pos);
+	BoxId b = layout_tree.hit_test(p_pos, style_engine.get_computed_stamp());
 	while (b != INVALID_BOX && b < layout_tree.boxes.size()) {
 		const NodeId n = layout_tree.boxes[b].node;
 		if (n != INVALID_NODE && dom.is_alive(n)) {
@@ -2215,6 +2229,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
 
+	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 

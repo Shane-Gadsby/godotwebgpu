@@ -60,13 +60,13 @@ struct Page {
 	Ref<FontFile> emoji;
 	bool restore_system = true;
 
-	Page(const Vector<String> &p_samples, bool p_system = false, bool p_emoji_font = true) {
+	Page(const Vector<String> &p_samples, bool p_system = false, bool p_emoji_font = true, const String &p_emoji_path = "modules/html_ui/tests/fonts/TestEmoji.ttf") {
 		restore_system = HtmlView::is_system_fonts_enabled();
 		HtmlView::set_system_fonts_enabled(p_system);
 		HtmlView::clear_fallback_fonts();
 		if (p_emoji_font) {
 			emoji.instantiate();
-			REQUIRE(emoji->load_dynamic_font("modules/html_ui/tests/fonts/TestEmoji.ttf") == OK);
+			REQUIRE(emoji->load_dynamic_font(p_emoji_path) == OK);
 			HtmlView::set_emoji_font(emoji);
 		}
 		String body = "<style>@font-face{font-family:TestLatin;src:url(res://modules/html_ui/tests/pixel/fonts/Inter_Regular.woff2)}body{margin:0;font:16px TestLatin} p{margin:0}</style>";
@@ -288,6 +288,86 @@ TEST_CASE("[HtmlUI][Emoji] the system emoji font draws one glyph for a sequence"
 			CHECK(TS->font_get_name(g[0].font_rid).to_lower().contains("emoji"));
 		}
 	}
+}
+
+// ---- Colour bitmap emoji at Chrome's size in HtmlView only (task 255) ----
+//
+// fonts/TestBitmapEmoji.ttf is a CBDT font shaped like Noto Color Emoji: one 109 ppem strike of 136 x 128 px bitmaps, advance
+// 2550/2048 em. Godot scales such a strike by its width (an emoji 1 em wide), Chrome by its ppem (1.25 em wide, 128/109 em high).
+
+static const char *BITMAP_EMOJI = "modules/html_ui/tests/fonts/TestBitmapEmoji.ttf";
+
+// The advance and the bitmap's size of the emoji glyph (the one from the bitmap font) in sample p_i of a page.
+static bool bitmap_glyph(Page &p_page, int p_i, double &r_advance, Vector2 &r_size) {
+	for (const Glyph &g : p_page.glyphs_of(p_i)) {
+		if (g.font_rid.is_valid() && TS->font_get_name(g.font_rid).contains("Bitmap") && g.index != 0 && g.advance > 0) {
+			r_advance = g.advance;
+			r_size = TS->font_get_glyph_size(g.font_rid, Vector2i(g.font_size, 0), g.index);
+			return true;
+		}
+	}
+	return false;
+}
+
+TEST_CASE("[HtmlUI][Emoji] the text server sizes a bitmap strike by its width unless bitmap_scale_by_ppem is set") {
+	Ref<FontFile> ff;
+	ff.instantiate();
+	REQUIRE(ff->load_dynamic_font(BITMAP_EMOJI) == OK);
+	CHECK_FALSE(ff->get_bitmap_scale_by_ppem()); // off by default: Controls are as they were
+	const int index = TS->font_get_glyph_index(ff->get_rids()[0], 32, 0x1F600, 0);
+	REQUIRE(index != 0);
+	const RID rid = ff->get_rids()[0];
+	CHECK(TS->font_get_glyph_advance(rid, 32, index).x == doctest::Approx(32.0).epsilon(0.01));
+	CHECK(TS->font_get_glyph_size(rid, Vector2i(32, 0), index).y == doctest::Approx(32.0 * 128 / 136).epsilon(0.03));
+	ff->set_bitmap_scale_by_ppem(true);
+	CHECK(TS->font_get_glyph_advance(rid, 32, index).x == doctest::Approx(32.0 * 136 / 109).epsilon(0.01));
+	CHECK(TS->font_get_glyph_size(rid, Vector2i(32, 0), index).y == doctest::Approx(32.0 * 128 / 109).epsilon(0.03));
+	ff->set_bitmap_scale_by_ppem(false);
+	CHECK(TS->font_get_glyph_advance(rid, 32, index).x == doctest::Approx(32.0).epsilon(0.01));
+}
+
+TEST_CASE("[HtmlUI][Emoji] HtmlView draws a bitmap emoji at Chrome's size, a Control sharing the font keeps Godot's") {
+	Vector<String> s;
+	s.push_back("A" + chr(0x1F600));
+	Page p(s, false, true, BITMAP_EMOJI);
+	double advance = 0;
+	Vector2 size;
+	REQUIRE(bitmap_glyph(p, 0, advance, size));
+	// 16 px text: the 136 x 128 bitmap is scaled by 16 / 109, as Chrome does.
+	CHECK(advance == doctest::Approx(16.0 * 136 / 109).epsilon(0.01));
+	CHECK(size.x == doctest::Approx(16.0 * 136 / 109).epsilon(0.03));
+	CHECK(size.y == doctest::Approx(16.0 * 128 / 109).epsilon(0.03));
+
+	// The very FontFile the view was given (the emoji face is the caller's, shared), measured the way a Label does (a Label's
+	// minimum size is its font's string size): unchanged, 1 em wide. (A Label itself cannot be made in a doctest run after a
+	// Page: its constructor crashes there, with or without this change.)
+	CHECK(p.emoji->get_string_size(chr(0x1F600), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x == doctest::Approx(16.0).epsilon(0.02));
+	CHECK_FALSE(p.emoji->get_bitmap_scale_by_ppem());
+}
+
+TEST_CASE("[HtmlUI][Emoji] the system emoji font is Chrome's size in HtmlView and Godot's for a Control") {
+	if (!OS::get_singleton()->has_feature("system_fonts") || !system_has_font_for(0x1F600)) {
+		MESSAGE("no system emoji font: skipped");
+		return;
+	}
+	Vector<String> s;
+	s.push_back(chr(0x1F600));
+	Page p(s, true, false);
+	const Vector<Glyph> g = p.glyphs_of(0);
+	REQUIRE(g.size() == 1);
+	const String name = TS->font_get_name(g[0].font_rid);
+	INFO(name);
+	const double view_advance = g[0].advance;
+	// The same character measured as a Label does, with a plain font that falls back to the system emoji font.
+	Ref<FontFile> inter;
+	inter.instantiate();
+	REQUIRE(inter->load_dynamic_font("modules/html_ui/tests/pixel/fonts/Inter_Regular.woff2") == OK);
+	const double label_advance = inter->get_string_size(chr(0x1F600), HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x;
+	if (name.to_lower().contains("noto color emoji")) {
+		CHECK(view_advance == doctest::Approx(16.0 * 136 / 109).epsilon(0.01));
+		CHECK(label_advance == doctest::Approx(16.0).epsilon(0.02));
+	}
+	CHECK(view_advance > label_advance * 1.1); // 1.25 against 1 for a bitmap strike wider than its ppem
 }
 
 } // namespace TestHtmlUIEmoji

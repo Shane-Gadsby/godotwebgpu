@@ -44,11 +44,18 @@ struct MotionBoxes {
 	Rect2 border;
 	Rect2 padding;
 	Rect2 content;
+	// The containing block is the initial one (an element whose box is the root's, or an absolute or fixed box with no positioned
+	// ancestor): Chrome's zero-offset behaviour below does not apply there.
+	bool initial_containing_block = false;
+	// offset-path: url(#id): the path data of the SVG element the fragment names, in the element's user units, resolved by whoever knows
+	// the document (layout/transform_context.cpp). Empty when there is no such element or it has no geometry: the path is then empty
+	// and the element sits with its anchor on the origin of the path, as in Chrome.
+	String url_path;
 };
 
 // The matrix of the motion, in the element's own coordinates (its border box top left is the origin of translation, p_style's
 // transform-origin the point it turns about): translate(point - origin) rotate(angle) translate(origin - anchor). False when the
-// style moves nothing (no path, a url(), a path that does not parse).
+// style moves nothing (no path, a url() that is not a #fragment, a path that does not parse).
 bool css_motion_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes &p_boxes, Matrix4 &r_matrix);
 
 // Path data as getComputedStyle() writes it: absolute commands, one space between the parts ("M 10 10 L 60 10 H 80 Z"). Empty when the data

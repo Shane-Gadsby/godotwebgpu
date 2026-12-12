@@ -121,7 +121,8 @@ struct StyleInvalidation {
 };
 
 // The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
-// (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive).
+// (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive), and what follows `bind:style.--` (the name of a
+// custom property, `bind:style.--MyColor`).
 String normalize_attribute_name(const String &p_name);
 
 struct Attribute {
@@ -141,6 +142,9 @@ struct Node {
 	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
 	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
 	bool internal = false;
+	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
+	// nodes that were parsed, which have a source span, or came from a row or a template).
+	bool from_template = false;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
@@ -201,8 +205,8 @@ private:
 	TextLocalizer *localizer = nullptr;
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
-	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
-	bool id_index_dirty = true;
+	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
+	mutable bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
@@ -331,7 +335,7 @@ public:
 
 	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
 
-	NodeId get_element_by_id(const StringName &p_id);
+	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 

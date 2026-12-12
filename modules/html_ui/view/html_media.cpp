@@ -46,6 +46,14 @@ static const StringName &tag_video() {
 	static const StringName s("video");
 	return s;
 }
+static const StringName &tag_lottie() {
+	static const StringName s("lottie");
+	return s;
+}
+static const StringName &tag_img() {
+	static const StringName s("img");
+	return s;
+}
 static const StringName &tag_iframe() {
 	static const StringName s("iframe");
 	return s;
@@ -53,6 +61,9 @@ static const StringName &tag_iframe() {
 
 MediaHost::~MediaHost() {
 	// The players and nested views are the view's children and go with it.
+	for (const KeyValue<NodeId, Lottie *> &kv : lotties) {
+		memdelete(kv.value);
+	}
 }
 
 String MediaHost::_resolve(const String &p_src) const {
@@ -95,6 +106,11 @@ void MediaHost::clear() {
 	videos.clear();
 	frames.clear();
 	canvases.clear();
+	for (const KeyValue<NodeId, Lottie *> &kv : lotties) {
+		memdelete(kv.value);
+	}
+	lotties.clear();
+	pending_events.clear();
 }
 
 void MediaHost::begin_sync() {
@@ -103,6 +119,9 @@ void MediaHost::begin_sync() {
 	}
 	for (KeyValue<NodeId, Frame> &kv : frames) {
 		kv.value.seen = false;
+	}
+	for (KeyValue<NodeId, Lottie *> &kv : lotties) {
+		kv.value->seen = false;
 	}
 }
 
@@ -133,6 +152,18 @@ void MediaHost::end_sync() {
 		}
 		frames.erase(n);
 	}
+	gone.clear();
+	for (const KeyValue<NodeId, Lottie *> &kv : lotties) {
+		if (!kv.value->seen) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (NodeId n : gone) {
+		_free_lottie(n);
+	}
+	if (!gone.is_empty()) {
+		_request_layout(); // an <img> that stopped naming a .json file is laid out as an image again
+	}
 	// A canvas keeps what the script gave it only while its element lives.
 	gone.clear();
 	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
@@ -151,7 +182,21 @@ void MediaHost::sync_node(NodeId p_node) {
 		_sync_video(p_node);
 	} else if (tag == tag_iframe()) {
 		_sync_frame(p_node);
+	} else if (tag == tag_lottie() || tag == tag_img()) {
+		_sync_lottie(p_node);
 	}
+}
+
+bool MediaHost::wants_sync(NodeId p_node) const {
+	const HtmlUI::Node &node = view->dom.get(p_node);
+	if (node.tag == tag_video() || node.tag == tag_iframe() || node.tag == tag_lottie()) {
+		return true;
+	}
+	if (node.tag == tag_img()) {
+		const String *src = view->dom.get_attribute(p_node, StringName("src"));
+		return (src && LottiePlayer::is_lottie_path(*src)) || lotties.has(p_node);
+	}
+	return false;
 }
 
 void MediaHost::node_changed(NodeId p_node) {
@@ -159,7 +204,7 @@ void MediaHost::node_changed(NodeId p_node) {
 		return;
 	}
 	const StringName &tag = view->dom.get(p_node).tag;
-	if (tag == tag_video() || tag == tag_iframe()) {
+	if (tag == tag_video() || tag == tag_iframe() || tag == tag_lottie() || (tag == tag_img() && (lotties.has(p_node) || LottiePlayer::is_lottie_path(view->dom.get_attribute(p_node, StringName("src")) ? *view->dom.get_attribute(p_node, StringName("src")) : String())))) {
 		view->slots_dirty = true; // the next update syncs the element again
 	} else if (tag == StringName("canvas")) {
 		_request_layout(); // width and height are the box's natural size
@@ -233,6 +278,9 @@ void MediaHost::update_canvas(NodeId p_node) {
 }
 
 Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
+	if (lotties.has(p_node)) {
+		return Ref<Texture2D>(); // a Lottie is drawn at the size its box needs: get_lottie_texture()
+	}
 	if (const Canvas *c = canvases.getptr(p_node)) {
 		if (c->viewport.is_valid()) {
 			if (SubViewport *vp = ObjectDB::get_instance<SubViewport>(c->viewport)) {
@@ -252,6 +300,13 @@ Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
 }
 
 bool MediaHost::get_media_size(NodeId p_node, Vector2 &r_size) const {
+	if (Lottie *const *l = lotties.getptr(p_node)) {
+		if (!(*l)->player.is_loaded()) {
+			return false;
+		}
+		r_size = (*l)->player.get_size();
+		return r_size.x > 0.0f && r_size.y > 0.0f;
+	}
 	Ref<Texture2D> t = get_media_texture(p_node);
 	if (t.is_null() || t->get_width() <= 0 || t->get_height() <= 0) {
 		return false;
@@ -343,6 +398,14 @@ void MediaHost::_sync_video(NodeId p_node) {
 }
 
 void MediaHost::video_play(NodeId p_node) {
+	if (Lottie **l = lotties.getptr(p_node)) {
+		if (!(*l)->player.is_loaded()) {
+			(*l)->play_requested = !(*l)->failed;
+		} else if ((*l)->player.play()) {
+			lottie_dispatch(p_node, StringName("play"));
+		}
+		return;
+	}
 	VideoStreamPlayer *p = _player(p_node);
 	if (!p || p->get_stream().is_null()) {
 		return;
@@ -361,6 +424,13 @@ void MediaHost::video_play(NodeId p_node) {
 }
 
 void MediaHost::video_pause(NodeId p_node) {
+	if (Lottie **l = lotties.getptr(p_node)) {
+		(*l)->play_requested = false;
+		if ((*l)->player.pause()) {
+			lottie_dispatch(p_node, StringName("pause"));
+		}
+		return;
+	}
 	VideoStreamPlayer *p = _player(p_node);
 	if (!p || !p->is_playing() || p->is_paused()) {
 		return;
@@ -370,21 +440,35 @@ void MediaHost::video_pause(NodeId p_node) {
 }
 
 bool MediaHost::video_is_paused(NodeId p_node) const {
+	if (Lottie *const *l = lotties.getptr(p_node)) {
+		return !(*l)->player.is_playing();
+	}
 	const VideoStreamPlayer *p = _player(p_node);
 	return !p || !p->is_playing() || p->is_paused();
 }
 
 bool MediaHost::video_has_ended(NodeId p_node) const {
+	if (Lottie *const *l = lotties.getptr(p_node)) {
+		return (*l)->player.has_ended();
+	}
 	const Video *v = videos.getptr(p_node);
 	return v && v->ended;
 }
 
 double MediaHost::video_get_time(NodeId p_node) const {
+	if (Lottie *const *l = lotties.getptr(p_node)) {
+		return (*l)->player.get_time();
+	}
 	const VideoStreamPlayer *p = _player(p_node);
 	return p ? p->get_stream_position() : 0.0;
 }
 
 void MediaHost::video_set_time(NodeId p_node, double p_seconds) {
+	if (Lottie **l = lotties.getptr(p_node)) {
+		(*l)->player.set_time(p_seconds);
+		lottie_refresh(p_node);
+		return;
+	}
 	VideoStreamPlayer *p = _player(p_node);
 	if (p && p->get_stream().is_valid()) {
 		Video &v = videos[p_node];
@@ -405,6 +489,9 @@ void MediaHost::video_set_time(NodeId p_node, double p_seconds) {
 }
 
 double MediaHost::video_get_duration(NodeId p_node) const {
+	if (Lottie *const *l = lotties.getptr(p_node)) {
+		return (*l)->player.get_duration();
+	}
 	const VideoStreamPlayer *p = _player(p_node);
 	return p && p->get_stream().is_valid() ? p->get_stream_length() : 0.0;
 }
@@ -484,6 +571,204 @@ void MediaHost::poll() {
 		if (view->dom.is_alive(n)) {
 			view->dispatch_event(view->_new_event("ended", n, false, false), n);
 		}
+	}
+}
+
+// ---- <lottie> and <img src=x.json> ----
+
+bool MediaHost::is_lottie(NodeId p_node) const {
+	return lotties.has(p_node);
+}
+
+LottiePlayer *MediaHost::get_lottie(NodeId p_node) const {
+	Lottie *const *l = lotties.getptr(p_node);
+	return l ? &(*l)->player : nullptr;
+}
+
+Ref<Texture2D> MediaHost::get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const {
+	Lottie *const *l = lotties.getptr(p_node);
+	return l ? (*l)->player.get_texture(p_px_size) : Ref<Texture2D>();
+}
+
+void MediaHost::_free_lottie(NodeId p_node) {
+	if (Lottie **l = lotties.getptr(p_node)) {
+		memdelete(*l);
+		lotties.erase(p_node);
+	}
+}
+
+void MediaHost::_queue_event(NodeId p_node, const StringName &p_name) {
+	PendingEvent e;
+	e.node = p_node;
+	e.generation = view->dom.get(p_node).generation;
+	e.name = p_name;
+	pending_events.push_back(e);
+}
+
+void MediaHost::lottie_dispatch(NodeId p_node, const StringName &p_event) {
+	if (view->dom.is_alive(p_node)) {
+		view->dispatch_event(view->_new_event(p_event, p_node, false, false), p_node);
+	}
+}
+
+void MediaHost::lottie_refresh(NodeId p_node) {
+	Lottie **l = lotties.getptr(p_node);
+	if (l && (*l)->player.render_current()) {
+		view->emit_signal(SNAME("painted"));
+	}
+}
+
+void MediaHost::_sync_lottie(NodeId p_node) {
+	const Dom &dom = view->dom;
+	const uint32_t gen = dom.get(p_node).generation;
+	Lottie *&slot = lotties[p_node];
+	if (slot && slot->generation != gen) {
+		memdelete(slot);
+		slot = nullptr;
+	}
+	if (!slot) {
+		slot = memnew(Lottie);
+		slot->generation = gen;
+	}
+	Lottie &l = *slot;
+	l.seen = true;
+	// An <img> of a Lottie file plays and loops by itself, like an animated GIF; <lottie> waits for autoplay or play().
+	const bool image = dom.get(p_node).tag == tag_img();
+
+	const String *src_attr = dom.get_attribute(p_node, StringName("src"));
+	const String want = src_attr ? src_attr->strip_edges() : String();
+	if (!l.requested || want != l.src) {
+		l.requested = true;
+		l.src = want;
+		l.failed = false;
+		l.attrs_applied = false;
+		l.segment_key = String();
+		const bool was_playing = l.player.is_playing();
+		l.player.unload();
+		Error err = ERR_FILE_NOT_FOUND;
+		if (!want.is_empty()) {
+			const String path = _resolve(want);
+			if (!path.is_empty() && view->gate.count_image(path)) {
+				if (FileAccess::exists(path)) {
+					Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+					const int64_t size = file.is_valid() ? (int64_t)file->get_length() : 0;
+					if (file.is_null()) {
+						err = ERR_FILE_CANT_OPEN;
+					} else if (size > MAX_FILE_BYTES) {
+						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
+						err = ERR_INVALID_DATA;
+					} else {
+						const Vector<uint8_t> bytes = file->get_buffer(size);
+						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
+						err = l.player.load(bytes.ptr(), bytes.size(), max_dim);
+						if (err == ERR_UNAVAILABLE) {
+							view->gate.warn_once("lottie_unavailable", "HtmlView: this build has no Lottie support (built with lottie=no), <lottie> stays empty.");
+						} else if (err == ERR_PARSE_ERROR) {
+							view->gate.warn_once("lottie_parse:" + path, vformat("HtmlView: '%s' is not a Lottie animation ThorVG can read.", path));
+						} else if (err == ERR_INVALID_PARAMETER) {
+							view->gate.warn_once("lottie_dim:" + path, vformat("HtmlView: Lottie animation '%s' is over max_image_dimension (%d); it is not drawn.", path, max_dim));
+						}
+					}
+				}
+			}
+		}
+		if (err == OK) {
+			if (image || dom.has_attribute(p_node, StringName("autoplay")) || was_playing) {
+				l.play_requested = true;
+			}
+			_queue_event(p_node, StringName("load"));
+		} else {
+			l.failed = true;
+			l.play_requested = false;
+			if (!want.is_empty()) {
+				_queue_event(p_node, StringName("error"));
+			}
+		}
+		_request_layout();
+	}
+	if (!l.player.is_loaded()) {
+		return;
+	}
+
+	// The attributes that steer the clock; each is applied when it changes (or after a load), so a script that set the speed,
+	// the segment or the time in between is not overridden by every sync.
+	const String *speed_attr = dom.get_attribute(p_node, StringName("speed"));
+	const String speed_text = speed_attr ? speed_attr->strip_edges() : String();
+	if (!l.attrs_applied || speed_text != l.speed_attr) {
+		l.speed_attr = speed_text;
+		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? 1.0f : speed_text.to_float());
+	}
+	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")));
+	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
+	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
+	const String marker = marker_attr ? marker_attr->strip_edges() : String();
+	const String segment = segment_attr ? segment_attr->strip_edges() : String();
+	const String key = marker + "|" + segment;
+	if (!l.attrs_applied || key != l.segment_key) {
+		const bool had = !l.segment_key.is_empty() && l.segment_key != "|";
+		l.segment_key = key;
+		if (!marker.is_empty()) {
+			if (!l.player.set_marker(marker)) {
+				view->gate.warn_once("lottie_marker:" + marker, vformat("HtmlView: the Lottie animation has no marker '%s'.", marker));
+			}
+		} else if (!segment.is_empty()) {
+			const Vector<String> parts = segment.replace(",", " ").split(" ", false);
+			if (parts.size() == 2 && parts[0].is_valid_float() && parts[1].is_valid_float()) {
+				l.player.set_segment(parts[0].to_float(), parts[1].to_float());
+			} else {
+				view->gate.warn_once("lottie_segment:" + segment, vformat("HtmlView: segment=\"%s\" is not two frame numbers (\"begin end\").", segment));
+			}
+		} else if (had) {
+			l.player.clear_segment();
+		}
+	}
+	l.attrs_applied = true;
+	if (l.play_requested) {
+		l.play_requested = false;
+		if (l.player.play()) {
+			_queue_event(p_node, StringName("play"));
+		}
+	}
+}
+
+void MediaHost::tick(double p_delta) {
+	if (!pending_events.is_empty()) {
+		const Vector<PendingEvent> events = pending_events;
+		pending_events.clear();
+		for (const PendingEvent &e : events) {
+			if (view->dom.is_alive(e.node) && view->dom.get(e.node).generation == e.generation) {
+				lottie_dispatch(e.node, e.name);
+			}
+		}
+	}
+	if (lotties.is_empty() || (view->is_inside_tree() && !view->is_visible_in_tree())) {
+		return;
+	}
+	bool drawn = false;
+	Vector<PendingEvent> now;
+	for (KeyValue<NodeId, Lottie *> &kv : lotties) {
+		LottiePlayer &p = kv.value->player;
+		if (!p.is_loaded()) {
+			continue;
+		}
+		const LottiePlayer::Tick t = p.advance(p_delta);
+		drawn = p.render_current() || drawn;
+		PendingEvent e;
+		e.node = kv.key;
+		if (t.looped) {
+			e.name = StringName("loop");
+			now.push_back(e);
+		}
+		if (t.ended) {
+			e.name = StringName("ended");
+			now.push_back(e);
+		}
+	}
+	if (drawn) {
+		view->emit_signal(SNAME("painted")); // a world-space page draws again for a texture that changed under it
+	}
+	for (const PendingEvent &e : now) {
+		lottie_dispatch(e.node, e.name);
 	}
 }
 

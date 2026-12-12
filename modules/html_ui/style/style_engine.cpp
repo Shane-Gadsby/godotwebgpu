@@ -249,13 +249,13 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		return;
 	}
 	if (n.id != StringName()) {
-		const LocalVector<int> *l = I.by_id.getptr(n.id);
+		const LocalVector<int> *l = I.by_id.getptr(I.quirk_name(n.id));
 		if (l) {
 			try_list(*l);
 		}
 	}
 	for (const StringName &c : n.classes) {
-		const LocalVector<int> *l = I.by_class.getptr(c);
+		const LocalVector<int> *l = I.by_class.getptr(I.quirk_name(c));
 		if (l) {
 			try_list(*l);
 		}
@@ -379,11 +379,13 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.root_font_size = root_font_size;
 	c.text_scale = env.text_scale;
 	c.device_pixel_ratio = env.device_pixel_ratio;
+	c.prefers_dark = env.prefers_dark;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
 	c.dom = p_dom;
 	c.node = p_node;
+	c.quirks = quirks_mode;
 	return c;
 }
 
@@ -511,6 +513,10 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	e.decl_index = p_index;
 	e.base_path = p_base;
 	e.uses_cq = tokens_use_cq_units(d.value);
+	{
+		int which = -1;
+		e.revert_layer = is_css_wide(d.value.ptr(), d.value.size(), &which) && which == 4;
+	}
 	if (e.uses_cq) {
 		has_cq_units = true;
 	}
@@ -647,6 +653,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						is.native_mask |= 2;
 					} else if (ss.pseudo == PSEUDO_NATIVE_BASE) {
 						is.native_mask |= 4;
+					} else if (ss.pseudo == PSEUDO_THEMED) {
+						is.native_mask |= 8;
 					}
 				}
 			}
@@ -673,9 +681,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						break;
 					}
 					if (pass == 0 && ss.type == SEL_ID) {
-						is.hashes[is.hash_count++] = hash_id(ss.name);
+						is.hashes[is.hash_count++] = hash_id(quirk_name(ss.name));
 					} else if (pass == 1 && ss.type == SEL_CLASS) {
-						is.hashes[is.hash_count++] = hash_class(ss.name);
+						is.hashes[is.hash_count++] = hash_class(quirk_name(ss.name));
 					} else if (pass == 2 && ss.type == SEL_TYPE) {
 						is.hashes[is.hash_count++] = hash_tag(ss.name);
 					}
@@ -714,9 +722,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		} else if (key_tag && String(key_tag->name).begins_with("-godot-pe-")) {
 			by_tag[key_tag->name].push_back(idx); // a part of a control (Node::internal) is looked up by its tag only, whatever else the selector says of it
 		} else if (key_id) {
-			by_id[key_id->name].push_back(idx);
+			by_id[quirk_name(key_id->name)].push_back(idx);
 		} else if (key_class) {
-			by_class[key_class->name].push_back(idx);
+			by_class[quirk_name(key_class->name)].push_back(idx);
 		} else if (key_tag) {
 			by_tag[key_tag->name].push_back(idx);
 		} else {
@@ -796,9 +804,11 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 	switch (p_simple.type) {
 		case SEL_CLASS:
 			inv_class[p_simple.name] |= p_flags;
+			inv_class_union |= p_flags;
 			break;
 		case SEL_ID:
 			inv_id[p_simple.name] |= p_flags;
+			inv_id_union |= p_flags;
 			break;
 		case SEL_ATTRIBUTE:
 			if (p_simple.name == class_name) {
@@ -933,7 +943,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 
 // ---- :has() invalidation ----
 
-static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name);
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks);
 
 // What one compound of a relative selector reads of its element (and what is nested in its arguments).
 static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const SimpleSelector &p_simple);
@@ -1085,7 +1095,7 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 // Marks what a changed :has() result of p_anchor restyles: the anchor, and what the enclosing selector reads from it.
 void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry) {
 	const Node &an = p_dom.get(p_anchor);
-	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name)) {
+	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name, quirks_mode)) {
 		return;
 	}
 	p_dom.mark_dirty(p_anchor, DIRTY_STYLE);
@@ -1104,12 +1114,12 @@ void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEn
 	}
 }
 
-static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound, const StyleInvalidation &p_entry) {
+static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound, const StyleInvalidation &p_entry, bool p_quirks) {
 	switch (p_entry.kind) {
 		case INVALIDATE_CLASS:
-			return p_compound.any_class || p_compound.classes.has(p_entry.name);
+			return p_compound.any_class || (p_quirks ? !p_compound.classes.is_empty() : p_compound.classes.has(p_entry.name));
 		case INVALIDATE_ID:
-			return p_compound.any_id || p_compound.ids.has(p_entry.name);
+			return p_compound.any_id || (p_quirks ? !p_compound.ids.is_empty() : p_compound.ids.has(p_entry.name));
 		case INVALIDATE_ATTRIBUTE:
 			return p_compound.any_attr || p_compound.attrs.has(p_entry.name);
 		case INVALIDATE_STATE:
@@ -1164,7 +1174,7 @@ void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidati
 		for (const HasRelative &rel : h.relatives) {
 			for (int k = 0; k < (int)rel.compounds.size(); k++) {
 				const HasCompound &hc = rel.compounds[k];
-				if (!has_compound_reads(hc, p_entry)) {
+				if (!has_compound_reads(hc, p_entry, quirks_mode)) {
 					continue;
 				}
 				LocalVector<NodeId> frontier;
@@ -1226,10 +1236,16 @@ void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidati
 uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) const {
 	switch (p_entry.kind) {
 		case INVALIDATE_CLASS: {
+			if (quirks_mode) {
+				return inv_class_any | inv_class_union; // names match without regard to case there: any class selector may read it
+			}
 			const uint8_t *f = inv_class.getptr(p_entry.name);
 			return inv_class_any | (f ? *f : 0);
 		}
 		case INVALIDATE_ID: {
+			if (quirks_mode) {
+				return inv_id_any | inv_id_union;
+			}
 			const uint8_t *f = inv_id.getptr(p_entry.name);
 			return inv_id_any | (f ? *f : 0);
 		}
@@ -1249,12 +1265,12 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 }
 
 // Whether p_node is what an invalidation set's subject key names (always, when it has no key).
-static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name) {
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks) {
 	switch (p_type) {
 		case SEL_ID:
-			return p_node.id == p_name;
+			return p_quirks || p_node.id == p_name; // in quirks mode the case of a name does not matter: keep every candidate
 		case SEL_CLASS:
-			return p_node.classes.has(p_name);
+			return p_quirks || p_node.classes.has(p_name);
 		case SEL_TYPE:
 			return p_node.tag == p_name;
 		default:
@@ -1263,10 +1279,10 @@ static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type,
 }
 
 // Marks the elements below p_root (not p_root) that an invalidation set's subject can be.
-static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType p_type, const StringName &p_name) {
+static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks) {
 	for (NodeId n = p_dom.next_in_tree_order(p_root, p_root); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_root)) {
 		const Node &node = p_dom.get(n);
-		if (node.type == NODE_ELEMENT && state_set_key_matches(node, p_type, p_name)) {
+		if (node.type == NODE_ELEMENT && state_set_key_matches(node, p_type, p_name, p_quirks)) {
 			p_dom.mark_dirty(n, DIRTY_STYLE);
 		}
 	}
@@ -1307,7 +1323,7 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 			const bool keyed = set.key_type != SEL_UNIVERSAL;
 			if (set.flags & INV_DESCENDANTS) {
 				if (keyed) {
-					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name);
+					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name, quirks_mode);
 				} else {
 					p_dom.mark_dirty(e.node, DIRTY_STYLE);
 					p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
@@ -1318,14 +1334,14 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 					if (p_dom.get(s).type != NODE_ELEMENT) {
 						continue;
 					}
-					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name)) {
+					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name, quirks_mode)) {
 						p_dom.mark_dirty(s, DIRTY_STYLE);
 						if (!keyed && (set.flags & INV_DESCENDANTS)) {
 							p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
 						}
 					}
 					if (keyed && (set.flags & INV_DESCENDANTS)) {
-						mark_keyed_descendants(p_dom, s, set.key_type, set.key_name);
+						mark_keyed_descendants(p_dom, s, set.key_type, set.key_name, quirks_mode);
 					}
 				}
 			}
@@ -1428,15 +1444,28 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 	fp_leaves.push_back(leaf);
 }
 
+// In quirks mode a bare :hover or :active (no type, class, id, attribute or other pseudo-class beside it) matches links only, so
+// whether the element is one is part of what the fingerprint of an element holds.
+void StyleEngine::Impl::fp_add_quirk_link_leaf() {
+	if (!quirks_mode) {
+		return;
+	}
+	static SimpleSelector link;
+	static CompoundSelector none;
+	link.type = SEL_PSEUDO_CLASS;
+	link.pseudo = PSEUDO_LINK;
+	fp_add_leaf(link, none);
+}
+
 void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 	for (const CompoundSelector &c : p_selector.compounds) {
 		for (const SimpleSelector &ss : c.simple) {
 			switch (ss.type) {
 				case SEL_ID:
-					fp_ids.insert(ss.name);
+					fp_ids.insert(quirk_name(ss.name));
 					break;
 				case SEL_CLASS:
-					fp_classes.insert(ss.name);
+					fp_classes.insert(quirk_name(ss.name));
 					break;
 				case SEL_ATTRIBUTE:
 					fp_add_leaf(ss, c);
@@ -1445,9 +1474,11 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 					switch (ss.pseudo) {
 						case PSEUDO_HOVER:
 							fp_state_mask |= STATE_HOVER;
+							fp_add_quirk_link_leaf();
 							break;
 						case PSEUDO_ACTIVE:
 							fp_state_mask |= STATE_ACTIVE;
+							fp_add_quirk_link_leaf();
 							break;
 						case PSEUDO_FOCUS:
 							fp_state_mask |= STATE_FOCUS;
@@ -1515,10 +1546,10 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	FpNode &t = fp_tmp;
 	t.parent = p_parent_fp;
 	t.tag = n.tag;
-	t.id = (n.id != StringName() && fp_ids.has(n.id)) ? n.id : StringName();
+	t.id = (n.id != StringName() && fp_ids.has(quirk_name(n.id))) ? n.id : StringName();
 	t.classes.clear();
 	for (const StringName &c : n.classes) {
-		if (fp_classes.has(c)) {
+		if (fp_classes.has(quirk_name(c))) {
 			// Insertion into a sorted, duplicate-free list: the same set of classes always gives the same list.
 			uint32_t at = t.classes.size();
 			bool dup = false;
@@ -1558,12 +1589,14 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	auto eval_leaves = [&](const LocalVector<int> &p_list) {
 		for (int li : p_list) {
 			const FpLeaf &leaf = fp_leaves[li];
-			if ((leaf.tag != StringName() && n.tag != leaf.tag) || (leaf.id != StringName() && n.id != leaf.id)) {
+			// In quirks mode ids and classes match without regard to case, which this exact prefilter cannot say: it is only an
+			// optimisation (the selector is matched below), so it is left out there.
+			if ((leaf.tag != StringName() && n.tag != leaf.tag) || (!quirks_mode && leaf.id != StringName() && n.id != leaf.id)) {
 				continue;
 			}
 			bool ok = true;
 			for (const StringName &c : leaf.classes) {
-				if (!p_dom.has_class(p_node, c)) {
+				if (!quirks_mode && !p_dom.has_class(p_node, c)) {
 					ok = false;
 					break;
 				}
@@ -1785,6 +1818,17 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			container_stack.resize(container_stack.size() - 1);
 			break;
 		}
+		case CSS_RULE_VIEW_TRANSITION:
+			for (const CssDeclaration &d : r.declarations) {
+				if (d.name == StringName("navigation")) {
+					for (const CssToken &t : d.value) {
+						if (t.type == CSS_TOKEN_IDENT) {
+							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
+						}
+					}
+				}
+			}
+			break;
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
@@ -1834,13 +1878,78 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 	}
 }
 
-void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare) {
+// Whether the conditions after the url of an @import hold: `@import url(x.css) layer(a) supports(display: grid) screen and (min-width: 600px)`.
+// The layer is not a condition. supports() takes a condition or one declaration; what follows is a media query list.
+bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
+	const CssTokenList &t = p_import.prelude;
+	const int n = t.size();
+	auto skip_args = [&](int p_open) { // the index after the matching close paren of the function at p_open
+		int depth = 0;
+		for (int k = p_open; k < n; k++) {
+			if (t[k].type == CSS_TOKEN_FUNCTION || t[k].type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+				return k + 1;
+			}
+		}
+		return n;
+	};
+	CssTokenList media;
+	for (int k = n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1; k < n;) { // (past url("..."))
+		const CssToken &tok = t[k];
+		if (tok.type == CSS_TOKEN_WHITESPACE || (tok.type == CSS_TOKEN_IDENT && tok.value.to_lower() == "layer" && media.is_empty())) {
+			k++;
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "layer") {
+			k = skip_args(k);
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "supports") {
+			const int end = skip_args(k);
+			CssTokenList inner;
+			for (int m = k + 1; m < end - 1; m++) {
+				inner.push_back(t[m]);
+			}
+			int first = 0;
+			while (first < inner.size() && inner[first].type == CSS_TOKEN_WHITESPACE) {
+				first++;
+			}
+			// A condition starts with `not`, a parenthesis or a function (selector()); anything else is a declaration: `supports(display: grid)`.
+			const bool condition = first < inner.size() && (inner[first].type == CSS_TOKEN_OPEN_PAREN || inner[first].type == CSS_TOKEN_FUNCTION || (inner[first].type == CSS_TOKEN_IDENT && inner[first].value.to_lower() == "not"));
+			if (!condition) {
+				CssToken open, close;
+				open.type = CSS_TOKEN_OPEN_PAREN;
+				close.type = CSS_TOKEN_CLOSE_PAREN;
+				inner.insert(0, open);
+				inner.push_back(close);
+			}
+			if (!css_supports_condition_matches(inner)) {
+				return false;
+			}
+			k = end;
+		} else {
+			media.push_back(tok);
+			k++;
+		}
+	}
+	bool any = false;
+	for (const CssToken &tok : media) {
+		any = any || tok.type != CSS_TOKEN_WHITESPACE;
+	}
+	return !any || css_media_query_matches(media, env);
+}
+
+void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports) {
 	if (!p_sheet) {
 		return;
 	}
 	if (p_declare) {
 		for (const String &name : *p_declare) {
 			layer_path(0, name);
+		}
+	}
+	if (p_imports) {
+		for (const CssRule *rule : *p_imports) {
+			if (!import_conditions_match(*rule)) {
+				return;
+			}
 		}
 	}
 	const int saved = current_layer;
@@ -1972,6 +2081,7 @@ void StyleEngine::Impl::rebuild_index() {
 	container_conditions.clear();
 	container_stack.clear();
 	has_container_rules = false;
+	view_transition_navigation = false;
 	has_container_pseudo_rules = false;
 	has_cq_units = false;
 	custom_cq = false;
@@ -1979,6 +2089,7 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_id.clear();
 	inv_attr.clear();
 	inv_class_any = inv_id_any = inv_attr_any = 0;
+	inv_class_union = inv_id_union = 0;
 	inv_state_descendants = inv_state_siblings = 0;
 	state_sets.clear();
 	has_entries.clear();
@@ -2015,7 +2126,7 @@ void StyleEngine::Impl::rebuild_index() {
 		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
-		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
+		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
 	}
 	compute_layer_ranks();
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
@@ -2083,6 +2194,12 @@ const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) 
 // proximity of the @scope root (nearer wins), then source order. A presentational hint is an author declaration of specificity
 // zero in a layer below every other author one, ordered below every real author rule (their numbers start at 256).
 // Bits: tier 63-61, inline 60, layer 59-52, specificity 51-28 (8 bits each of ids, classes and types), proximity 27-20, order 19-0.
+// What `revert-layer` compares: the origin and importance tier and the cascade layer of a declaration, nothing of where in the layer.
+// (Element-attached style is in the unlayered layer, so it rolls back with it.)
+static uint32_t layer_key(uint64_t p_rank) {
+	return (uint32_t(p_rank >> 61) << 8) | uint32_t((p_rank >> 52) & 0xFF);
+}
+
 static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline, uint32_t p_layer_rank, uint32_t p_scope_distance) {
 	const bool ua = p_origin == ORIGIN_USER_AGENT;
 	const int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
@@ -2101,6 +2218,9 @@ uint64_t StyleEngine::Impl::rank_of(const ExpandedDecl &d, const DeclSet &p_set,
 void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) {
 	bool ua = p_set->origin == ORIGIN_USER_AGENT;
 	uint64_t rank = rank_of(d, *p_set, p_specificity, p_inline, p_scope_distance);
+	if (d.revert_layer) {
+		c.revert_layer_seen = true;
+	}
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -2111,6 +2231,9 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 		return;
 	}
 	auto take = [&](uint16_t p) {
+		if (revert_cap_prop == (int)p && layer_key(rank) >= revert_cap_key) {
+			return; // rolled back by `revert-layer`
+		}
 		Winner &w = c.winners[p];
 		if (!w.decl) {
 			c.touched.push_back(p);
@@ -2160,6 +2283,81 @@ static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
 	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
 }
 
+// Chrome's theme gives a text field, button, select, textarea, colour well, progress bar or meter up when the author styles its border or
+// its background (LayoutTheme::IsControlStyled): the control is then drawn from its CSS, the UA sheet's own border and background.
+// Buttons and the colour well also give up on a border-radius, text fields and selects on a box-shadow. Checkboxes, radio buttons, ranges
+// and file inputs keep their native look whatever the author says short of `appearance: none`.
+static bool author_styled_control(const Dom &p_dom, NodeId p_node, const CascadeResult &p_cr) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return false;
+	}
+	static const StringName input("input"), button("button"), textarea("textarea"), select("select"), progress("progress"), meter("meter");
+	enum { NONE,
+		TEXT,
+		BUTTON,
+		BAR } kind = NONE;
+	if (n.tag == input) {
+		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String type = t ? t->strip_edges().to_lower() : String();
+		if (type == "button" || type == "submit" || type == "reset" || type == "color") {
+			kind = BUTTON;
+		} else if (!(type == "checkbox" || type == "radio" || type == "range" || type == "file" || type == "image" || type == "hidden")) {
+			kind = TEXT;
+		}
+	} else if (n.tag == button) {
+		kind = BUTTON;
+	} else if (n.tag == textarea || n.tag == select) {
+		kind = TEXT;
+	} else if (n.tag == progress || n.tag == meter) {
+		kind = BAR;
+	}
+	if (kind == NONE) {
+		return false;
+	}
+	static const CssProp props[] = {
+		CSS_PROP_BACKGROUND_COLOR,
+		CSS_PROP_BACKGROUND_IMAGE,
+		CSS_PROP_BACKGROUND_POSITION_X,
+		CSS_PROP_BACKGROUND_POSITION_Y,
+		CSS_PROP_BACKGROUND_SIZE,
+		CSS_PROP_BACKGROUND_REPEAT,
+		CSS_PROP_BACKGROUND_ORIGIN,
+		CSS_PROP_BACKGROUND_CLIP,
+		CSS_PROP_BACKGROUND_ATTACHMENT,
+		CSS_PROP_BORDER_TOP_WIDTH,
+		CSS_PROP_BORDER_RIGHT_WIDTH,
+		CSS_PROP_BORDER_BOTTOM_WIDTH,
+		CSS_PROP_BORDER_LEFT_WIDTH,
+		CSS_PROP_BORDER_TOP_STYLE,
+		CSS_PROP_BORDER_RIGHT_STYLE,
+		CSS_PROP_BORDER_BOTTOM_STYLE,
+		CSS_PROP_BORDER_LEFT_STYLE,
+		CSS_PROP_BORDER_TOP_COLOR,
+		CSS_PROP_BORDER_RIGHT_COLOR,
+		CSS_PROP_BORDER_BOTTOM_COLOR,
+		CSS_PROP_BORDER_LEFT_COLOR,
+		CSS_PROP_BORDER_IMAGE_SOURCE,
+		CSS_PROP_BORDER_IMAGE_SLICE,
+		CSS_PROP_BORDER_IMAGE_WIDTH,
+		CSS_PROP_BORDER_IMAGE_OUTSET,
+		CSS_PROP_BORDER_IMAGE_REPEAT,
+	};
+	const auto author = [&](CssProp p_prop) {
+		const Winner &w = p_cr.winners[p_prop];
+		return w.decl && w.set && w.set->origin != ORIGIN_USER_AGENT;
+	};
+	for (CssProp p : props) {
+		if (author(p)) {
+			return true;
+		}
+	}
+	if (kind == BUTTON) {
+		return author(CSS_PROP_BORDER_TOP_LEFT_RADIUS) || author(CSS_PROP_BORDER_TOP_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS);
+	}
+	return kind == TEXT && author(CSS_PROP_BOX_SHADOW);
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -2168,6 +2366,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		uint32_t distance;
 	};
 	LocalVector<NativeMatch> native;
+	r_out.starting = p_starting;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
@@ -2207,10 +2406,14 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 					appearance = 2;
 				}
 			}
+			if (appearance == 0 && p_pseudo == PSEUDO_ELEMENT_NONE && author_styled_control(p_dom, p_node, r_out)) {
+				appearance = 3; // auto, but the author's border or background is what draws the control
+				r_out.styled_control = true;
+			}
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {
@@ -2277,6 +2480,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
+		s.scheme_dark = css_resolve_scheme_dark(s.color_scheme, env.prefers_dark); // the user's preference may have changed since the parent was styled
 		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
 			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
 		}
@@ -2356,6 +2560,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
+	Winner rolled_back; // the declaration `revert-layer` rolled the property back to
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
@@ -2416,7 +2621,23 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				int which = -1;
 				if (is_css_wide(toks, n, &which)) {
-					if (which >= 3) { // revert, revert-layer
+					if (which == 4) { // revert-layer: what the cascade gives without this declaration's layer, and the layers above it
+						if (depth < 256) {
+							rolled_back = *cur;
+							revert_cap_prop = (int)p;
+							revert_cap_key = layer_key(rolled_back.rank);
+							rollback_cascade.clear();
+							collect_matches(p_dom, p_node, p_pseudo, nullptr, rollback_cascade, p_parent, cr.starting);
+							revert_cap_prop = -1;
+							if (rollback_cascade.winners[p].decl) {
+								rolled_back = rollback_cascade.winners[p];
+								cur = &rolled_back;
+								depth++;
+								continue;
+							}
+						}
+						which = 2; // unset
+					} else if (which == 3) { // revert
 						const Winner &ua = cr.ua_winners[p];
 						if (cur->set->origin != ORIGIN_USER_AGENT && ua.decl && depth == 0) {
 							cur = &ua;
@@ -2477,6 +2698,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
 		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
+	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
+		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
+	}
+	if (cr.styled_control && s.appearance == 0) {
+		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
 	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {
@@ -2615,6 +2842,11 @@ const CssRule *StyleEngine::find_keyframes(const StringName &p_name) const {
 Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	impl->ensure_index();
 	return impl->font_faces;
+}
+
+bool StyleEngine::get_view_transition_navigation() const {
+	impl->ensure_index();
+	return impl->view_transition_navigation;
 }
 
 bool StyleEngine::has_container_queries() const {
@@ -2891,10 +3123,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const Node &pn = p_dom.get(top.parent_node);
 				I.filter.remove(hash_tag(pn.tag));
 				if (pn.id != StringName()) {
-					I.filter.remove(hash_id(pn.id));
+					I.filter.remove(hash_id(I.quirk_name(pn.id)));
 				}
 				for (const StringName &c : pn.classes) {
-					I.filter.remove(hash_class(c));
+					I.filter.remove(hash_class(I.quirk_name(c)));
 				}
 			}
 			stack.resize(stack.size() - 1);
@@ -2993,6 +3225,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.sharing_stats.cascaded++;
 				I.cascade.clear();
 				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
+				if (I.cascade.revert_layer_seen) {
+					shareable = false;
+				}
 				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
 					shareable = false;
 				}
@@ -3184,10 +3419,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural && children_changed);
 			I.filter.add(hash_tag(cn2.tag));
 			if (cn2.id != StringName()) {
-				I.filter.add(hash_id(cn2.id));
+				I.filter.add(hash_id(I.quirk_name(cn2.id)));
 			}
 			for (const StringName &c : cn2.classes) {
-				I.filter.add(hash_class(c));
+				I.filter.add(hash_class(I.quirk_name(c)));
 			}
 			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, fp_enabled ? get_fp() : 0u });
 		}
@@ -3201,8 +3436,13 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	if (any_change) {
 		I.style_serial++;
+		I.computed_stamp++;
 	}
 	return any_change;
+}
+
+uint32_t StyleEngine::get_computed_stamp() const {
+	return impl->computed_stamp;
 }
 
 uint32_t StyleEngine::get_style_serial() const {

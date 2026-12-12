@@ -1,0 +1,11 @@
+<!doctype html><html><head>
+<meta name="vt-navigate" content="vt_nav_b">
+<meta name="vt-times" content="0,60,150,250,400">
+<style>
+@view-transition{navigation:auto}
+html,body{margin:0;height:100%}
+body{background:#e53935}
+#box{position:absolute;left:30px;top:40px;width:120px;height:80px;background:#fff;view-transition-name:box}
+::view-transition-group(*){animation-duration:0.4s;animation-timing-function:linear}
+::view-transition-old(*),::view-transition-new(*){animation-duration:0.4s;animation-timing-function:linear}
+</style></head><body><div id="box"></div></body></html>

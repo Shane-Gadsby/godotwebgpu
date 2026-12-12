@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  html_view_transition.cpp                             */
+/*  html_view_transition.cpp                                              */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -36,6 +36,8 @@
 #include "html_view.h"
 
 #include "core/object/class_db.h"
+#include "core/os/os.h"
+#include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 
 using namespace HtmlUI;
@@ -48,19 +50,89 @@ void HtmlViewTransition::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_finished"), &HtmlViewTransition::is_finished);
 	ClassDB::bind_method(D_METHOD("is_skipped"), &HtmlViewTransition::is_skipped);
 	ClassDB::bind_method(D_METHOD("get_names"), &HtmlViewTransition::get_names);
+	ClassDB::bind_method(D_METHOD("is_ready"), &HtmlViewTransition::is_ready);
+	ClassDB::bind_method(D_METHOD("is_update_callback_done"), &HtmlViewTransition::is_update_callback_done);
+	ClassDB::bind_method(D_METHOD("wait_update_callback_done"), &HtmlViewTransition::wait_update_callback_done);
+	ClassDB::bind_method(D_METHOD("wait_ready"), &HtmlViewTransition::wait_ready);
+	ClassDB::bind_method(D_METHOD("wait_finished"), &HtmlViewTransition::wait_finished);
+	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "_update_awaited", &HtmlViewTransition::_update_awaited, MethodInfo("_update_awaited"));
 	ADD_SIGNAL(MethodInfo("ready"));
 	ADD_SIGNAL(MethodInfo("update_callback_done"));
 	ADD_SIGNAL(MethodInfo("finished"));
+}
+
+Variant HtmlViewTransition::_update_awaited(const Variant **p_args, int p_argcount, Callable::CallError &r_error) {
+	r_error.error = Callable::CallError::CALL_OK;
+	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
+	pending_result = Variant();
+	if (view) {
+		view->view_transitions.update_finished(*view, this);
+	} else {
+		_mark_update_done();
+	}
+	return Variant();
+}
+
+bool HtmlViewTransition::_is_settled(Promise p_which) const {
+	return p_which == PROMISE_UPDATE_DONE ? update_done : (p_which == PROMISE_READY ? (ready_emitted || skipped) : finished);
+}
+
+Signal HtmlViewTransition::_wait(Promise p_which) {
+	Ref<RefCounted> awaiter;
+	awaiter.instantiate();
+	awaiter->add_user_signal(MethodInfo("done"));
+	if (_is_settled(p_which)) {
+		retired.push_back(awaiter);
+		awaiter->call_deferred(SNAME("emit_signal"), SNAME("done"));
+	} else {
+		waiting[p_which].push_back(awaiter);
+	}
+	return Signal(awaiter.ptr(), SNAME("done"));
+}
+
+void HtmlViewTransition::_settle(Promise p_which) {
+	for (const Ref<RefCounted> &awaiter : waiting[p_which]) {
+		retired.push_back(awaiter);
+		awaiter->call_deferred(SNAME("emit_signal"), SNAME("done"));
+	}
+	waiting[p_which].clear();
+}
+
+void HtmlViewTransition::_mark_update_done() {
+	if (update_done) {
+		return;
+	}
+	update_done = true;
+	call_deferred(SNAME("emit_signal"), SNAME("update_callback_done"));
+	_settle(PROMISE_UPDATE_DONE);
+}
+
+void HtmlViewTransition::_mark_ready() {
+	if (ready_emitted) {
+		return;
+	}
+	ready_emitted = true;
+	call_deferred(SNAME("emit_signal"), SNAME("ready"));
+	_settle(PROMISE_READY);
+}
+
+void HtmlViewTransition::_mark_finished(bool p_skipped) {
+	if (finished) {
+		return;
+	}
+	finished = true;
+	skipped = p_skipped;
+	emit_signal(SNAME("finished"));
+	_settle(PROMISE_READY); // a transition skipped before it was ready never will be
+	_settle(PROMISE_FINISHED);
 }
 
 void HtmlViewTransition::skip_transition() {
 	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
 	if (view) {
 		view->view_transitions.skip(*view, this);
-	} else if (!finished) {
-		finished = true;
-		skipped = true;
-		emit_signal(SNAME("finished"));
+	} else {
+		_mark_finished(true);
 	}
 }
 
@@ -123,6 +195,11 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 		by_box[p_named[i].box] = i;
 	}
 	r_out.clear();
+	BoxId overlay_box = INVALID_BOX;
+	if (overlay_root != INVALID_NODE) {
+		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(overlay_root);
+		overlay_box = it ? it->value : INVALID_BOX;
+	}
 	LocalVector<bool> included;
 	for (int i = 0; i < list.ops.size(); i++) {
 		const PaintOp &op = list.ops[i];
@@ -140,6 +217,10 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 					owner = *found;
 					break;
 				}
+				if (b == overlay_box) {
+					owner = -2; // the transition's own pseudo-elements are not part of any state of the page
+					break;
+				}
 			}
 			if (op.box == INVALID_BOX && op.type != PAINT_PUSH_CLIP && op.type != PAINT_PUSH_LAYER && op.type != PAINT_FOCUS_RING) {
 				// Backgrounds, borders, shadows and images are not tied to a box: they belong to the innermost named element they lie in.
@@ -152,7 +233,7 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 					}
 				}
 			}
-			inc = p_only < 0 ? owner < 0 : owner == p_only;
+			inc = owner == -2 ? false : (p_only < 0 ? owner < 0 : owner == p_only);
 			if (op.type == PAINT_SLOT) {
 				inc = false;
 			}
@@ -177,25 +258,78 @@ void ViewTransitions::_free_snapshot(Snapshot &p_snapshot) {
 		p_snapshot.painter = nullptr;
 	}
 	if (rs) {
-		if (p_snapshot.holder.is_valid()) {
-			rs->free_rid(p_snapshot.holder);
-		}
-		if (p_snapshot.item.is_valid()) {
-			rs->free_rid(p_snapshot.item);
+		for (const RID &rid : { p_snapshot.holder, p_snapshot.item, p_snapshot.material, p_snapshot.canvas, p_snapshot.viewport }) {
+			if (rid.is_valid()) {
+				rs->free_rid(rid);
+			}
 		}
 	}
 	p_snapshot.holder = RID();
 	p_snapshot.item = RID();
+	p_snapshot.material = RID();
+	p_snapshot.canvas = RID();
+	p_snapshot.viewport = RID();
 	p_snapshot.list.clear();
 	p_snapshot.fonts.clear();
 }
 
-// One snapshot: the ops of p_only recorded into canvas items of their own.
-void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot) {
-	r_snapshot.rect = p_rect;
-	_extract(p_view, p_named, p_only, r_snapshot.list);
+// The shaders the images composite with. Both read the viewport's texture, which is premultiplied. `over` is the ordinary composite of one
+// image with an opacity. `pair` is mix-blend-mode: plus-lighter inside the image pair's own isolated group: one quad covers both images and each
+// fragment adds what the old image and what the new one give there (each found through the inverse of its own placement), so a cross-fade
+// of complementary opacities is exactly a mix of the two, and where only one image is, that one at its own opacity.
+void ViewTransitions::_ensure_shaders() {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || r_snapshot.list.ops.is_empty()) {
+	if (!rs || over_shader.is_valid()) {
+		return;
+	}
+	over_shader = rs->shader_create();
+	rs->shader_set_code(over_shader, R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+uniform float opacity = 1.0;
+void fragment() {
+	COLOR = texture(TEXTURE, UV) * opacity;
+}
+)");
+	pair_shader = rs->shader_create();
+	rs->shader_set_code(pair_shader, R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+uniform sampler2D old_tex : filter_linear, repeat_disable;
+uniform sampler2D new_tex : filter_linear, repeat_disable;
+uniform vec3 old_row0;
+uniform vec3 old_row1;
+uniform vec3 new_row0;
+uniform vec3 new_row1;
+uniform vec2 old_size = vec2(1.0);
+uniform vec2 new_size = vec2(1.0);
+uniform float old_opacity = 1.0;
+uniform float new_opacity = 1.0;
+uniform float opacity = 1.0;
+varying vec2 group_pos;
+void vertex() {
+	group_pos = VERTEX;
+}
+vec4 image(sampler2D tex, vec3 row0, vec3 row1, vec2 size, vec2 pos) {
+	vec2 local = vec2(dot(row0, vec3(pos, 1.0)), dot(row1, vec3(pos, 1.0)));
+	vec2 uv = local / size;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+		return vec4(0.0);
+	}
+	return texture(tex, uv);
+}
+void fragment() {
+	vec4 o = image(old_tex, old_row0, old_row1, old_size, group_pos) * old_opacity;
+	vec4 n = image(new_tex, new_row0, new_row1, new_size, group_pos) * new_opacity;
+	COLOR = min(o + n, vec4(1.0)) * opacity;
+}
+)");
+}
+
+// The recorded list of a snapshot drawn into a texture of its own, shown by a quad under p_parent.
+void ViewTransitions::_record(HtmlView &p_view, Snapshot &r_snapshot, RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || r_snapshot.list.ops.is_empty() || r_snapshot.rect.size.x <= 0.0f || r_snapshot.rect.size.y <= 0.0f) {
 		return;
 	}
 	r_snapshot.painter = memnew(CanvasPainter);
@@ -204,18 +338,53 @@ void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_nam
 		r_snapshot.painter = nullptr;
 		return;
 	}
+	_ensure_shaders();
+	const Vector2 size = r_snapshot.rect.size;
+	float scale = p_view._raster_scale();
+	scale = MIN(scale, 8192.0f / MAX(size.x, size.y)); // a texture the card can make
+	r_snapshot.scale = scale;
+	r_snapshot.viewport = rs->viewport_create();
+	r_snapshot.canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(r_snapshot.viewport, r_snapshot.canvas);
+	rs->viewport_set_size(r_snapshot.viewport, MAX(1, (int)Math::ceil(size.x * scale)), MAX(1, (int)Math::ceil(size.y * scale)));
+	rs->viewport_set_transparent_background(r_snapshot.viewport, true);
+	rs->viewport_set_update_mode(r_snapshot.viewport, RSE::VIEWPORT_UPDATE_ONCE);
+	rs->viewport_set_clear_mode(r_snapshot.viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(r_snapshot.viewport, true);
+	rs->viewport_set_active(r_snapshot.viewport, true);
+	RID parent_viewport;
+	if (p_view.is_inside_tree()) {
+		parent_viewport = p_view.get_viewport()->get_viewport_rid();
+		rs->viewport_set_parent_viewport(r_snapshot.viewport, parent_viewport); // drawn before the page that shows it
+	}
+	r_snapshot.holder = rs->canvas_item_create();
+	rs->canvas_item_set_parent(r_snapshot.holder, r_snapshot.canvas);
+	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(Vector2(scale, 0.0f), Vector2(0.0f, scale), -r_snapshot.rect.position * scale));
+	r_snapshot.painter->set_environment(r_snapshot.viewport, scale);
+	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, true);
+	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
+	r_snapshot.item = rs->canvas_item_create();
+	rs->canvas_item_set_parent(r_snapshot.item, p_parent);
+	r_snapshot.material = rs->material_create();
+	rs->material_set_shader(r_snapshot.material, over_shader);
+	rs->canvas_item_set_material(r_snapshot.item, r_snapshot.material);
+	rs->canvas_item_add_texture_rect(r_snapshot.item, Rect2(Vector2(), size), rs->viewport_get_texture(r_snapshot.viewport));
+}
+
+// One snapshot: the ops of p_only recorded into a texture of their own.
+void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot) {
+	r_snapshot.rect = p_rect;
+	_extract(p_view, p_named, p_only, r_snapshot.list);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || r_snapshot.list.ops.is_empty()) {
+		return;
+	}
 	if (!overlay_item.is_valid()) {
 		overlay_item = rs->canvas_item_create();
 		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
 		rs->canvas_item_set_visible(overlay_item, false);
 	}
-	r_snapshot.item = rs->canvas_item_create();
-	rs->canvas_item_set_parent(r_snapshot.item, overlay_item);
-	r_snapshot.holder = rs->canvas_item_create();
-	rs->canvas_item_set_parent(r_snapshot.holder, r_snapshot.item);
-	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(0.0f, -p_rect.position));
-	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, true);
-	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
+	_record(p_view, r_snapshot, overlay_item);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -231,15 +400,17 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 	String css;
 	css += "godot-view-transition { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }\n";
 	css += "godot-vt-group { display: block; position: absolute; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
-	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100% }\n";
-	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; isolation: isolate }\n";
+	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; mix-blend-mode: plus-lighter; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
 	css += "@keyframes -godot-vt-fade-out { to { opacity: 0 } }\n";
 	css += "@keyframes -godot-vt-fade-in { from { opacity: 0 } }\n";
 	for (uint32_t i = 0; i < entries.size(); i++) {
 		const Entry &e = entries[i];
 		const Rect2 to = e.has_new ? e.new_viewport_rect : e.old_viewport_rect;
 		const String selector = e.is_root ? String("godot-vt-group[data-vt-name=\"root\"]") : "godot-vt-group[data-vt-name=\"" + e.name + "\"]";
-		css += selector + " { left: " + px(to.position.x) + "; top: " + px(to.position.y) + "; width: " + px(to.size.x) + "; height: " + px(to.size.y);
+		// Where the new element is comes from custom properties of the group's style attribute (_set_geometry()): the new image is live, so
+		// its rectangle moves while the group animates towards it.
+		css += selector + " { left: var(--godot-vt-left, " + px(to.position.x) + "); top: var(--godot-vt-top, " + px(to.position.y) + "); width: var(--godot-vt-width, " + px(to.size.x) + "); height: var(--godot-vt-height, " + px(to.size.y) + ")";
 		if (e.has_old && e.has_new) {
 			css += "; animation-name: -godot-vt-group-" + itos(i) + " }\n";
 			css += "@keyframes -godot-vt-group-" + itos(i) + " { from { left: " + px(e.old_viewport_rect.position.x) + "; top: " + px(e.old_viewport_rect.position.y) + "; width: " + px(e.old_viewport_rect.size.x) + "; height: " + px(e.old_viewport_rect.size.y) + " } }\n";
@@ -289,6 +460,72 @@ void ViewTransitions::_build_tree(HtmlView &p_view) {
 	}
 }
 
+// Tells the pseudo-elements where the new element is now: the group's end rectangle (custom properties of its style attribute, which the user
+// agent rules read) and the size of the new image (its ratio).
+void ViewTransitions::_set_geometry(HtmlView &p_view, Entry &r_entry) {
+	Dom &dom = p_view.dom;
+	if (!r_entry.has_new || r_entry.group == INVALID_NODE || !dom.is_alive(r_entry.group)) {
+		return;
+	}
+	const Rect2 to = r_entry.new_viewport_rect;
+	static const StringName style_name("style");
+	const String value = "--godot-vt-left:" + px(to.position.x) + ";--godot-vt-top:" + px(to.position.y) + ";--godot-vt-width:" + px(to.size.x) + ";--godot-vt-height:" + px(to.size.y);
+	const String *now = dom.get_attribute(r_entry.group, style_name);
+	if (!now || *now != value) {
+		dom.set_attribute(r_entry.group, style_name, value);
+	}
+	if (r_entry.new_element != INVALID_NODE && dom.is_alive(r_entry.new_element)) {
+		const String w = rtos(r_entry.new_snapshot.rect.size.x);
+		const String h = rtos(r_entry.new_snapshot.rect.size.y);
+		const StringName w_name("data-vt-w"), h_name("data-vt-h");
+		const String *old_w = dom.get_attribute(r_entry.new_element, w_name);
+		const String *old_h = dom.get_attribute(r_entry.new_element, h_name);
+		if (!old_w || *old_w != w) {
+			dom.set_attribute(r_entry.new_element, w_name, w);
+		}
+		if (!old_h || *old_h != h) {
+			dom.set_attribute(r_entry.new_element, h_name, h);
+		}
+	}
+}
+
+// The new state is live: whatever the page does while the transition runs (a script, an animation, a hover) shows in the new images, and the
+// groups move towards where the elements are now. Called after an update that built a new display list.
+void ViewTransitions::_refresh_new(HtmlView &p_view) {
+	LocalVector<Named> now;
+	if (!_collect_named(p_view, now)) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Vector2 view_size = p_view.get_size();
+	for (Entry &e : entries) {
+		if (!e.has_new) {
+			continue;
+		}
+		int index = -1;
+		Rect2 rect = Rect2(Vector2(), view_size);
+		if (!e.is_root) {
+			for (uint32_t i = 0; i < now.size(); i++) {
+				if (now[i].name == e.name) {
+					index = i;
+					break;
+				}
+			}
+			if (index < 0) {
+				continue; // gone from the page: the new image stays as it was
+			}
+			rect = now[index].rect;
+		}
+		_free_snapshot(e.new_snapshot);
+		_capture(p_view, now, index, rect, e.new_snapshot);
+		e.new_viewport_rect = e.is_root ? rect : Rect2(rect.position - p_view.document_scroll, rect.size);
+		if (rs && e.new_snapshot.item.is_valid() && e.group_item.is_valid()) {
+			rs->canvas_item_set_parent(e.new_snapshot.item, e.group_item);
+		}
+		_set_geometry(p_view, e);
+	}
+}
+
 // Puts each snapshot where its pseudo-element is, as big and as see-through as the pseudo-element's style says.
 void ViewTransitions::_sync_visuals(HtmlView &p_view) {
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -311,25 +548,74 @@ void ViewTransitions::_sync_visuals(HtmlView &p_view) {
 			rs->canvas_item_set_visible(e.group_item, shown);
 			if (shown) {
 				rs->canvas_item_set_transform(e.group_item, html_ui_build_transform(*gs, group->border_rect));
-				rs->canvas_item_set_modulate(e.group_item, Color(1, 1, 1, gs->opacity));
 			}
 		}
+		// Old and new add (mix-blend-mode: plus-lighter inside the image pair's isolated group): one quad draws the sum of both. Otherwise
+		// each draws over what is below it.
+		const Box *old_box = box_of(e.old_element);
+		const Box *new_box = box_of(e.new_element);
+		const bool adds = e.old_snapshot.item.is_valid() && e.new_snapshot.item.is_valid() && old_box && new_box && old_box->style && new_box->style && old_box->style->mix_blend_mode == BLEND_PLUS_LIGHTER && new_box->style->mix_blend_mode == BLEND_PLUS_LIGHTER;
+		const float group_opacity = gs ? gs->opacity : 1.0f;
+		Transform2D placed[2];
+		bool shown_at[2] = { false, false };
 		for (int which = 0; which < 2; which++) {
 			Snapshot &snap = which == 0 ? e.old_snapshot : e.new_snapshot;
-			const Box *el = box_of(which == 0 ? e.old_element : e.new_element);
+			const Box *el = which == 0 ? old_box : new_box;
 			if (!snap.item.is_valid()) {
 				continue;
 			}
 			const ComputedStyle *es = el ? el->style : nullptr;
 			const bool shown = el && es && es->display != DISPLAY_NONE && es->visibility == VISIBILITY_VISIBLE && snap.rect.size.x > 0.0f && snap.rect.size.y > 0.0f;
-			rs->canvas_item_set_visible(snap.item, shown);
-			if (!shown) {
-				continue;
+			shown_at[which] = shown;
+			if (shown) {
+				const Rect2 r = el->border_rect;
+				const Transform2D place(Vector2(r.size.x / snap.rect.size.x, 0.0f), Vector2(0.0f, r.size.y / snap.rect.size.y), r.position);
+				placed[which] = html_ui_build_transform(*es, r) * place;
+				rs->canvas_item_set_transform(snap.item, placed[which]);
+				rs->material_set_param(snap.material, "opacity", es->opacity * group_opacity);
 			}
-			const Rect2 r = el->border_rect;
-			const Transform2D place(Vector2(r.size.x / snap.rect.size.x, 0.0f), Vector2(0.0f, r.size.y / snap.rect.size.y), r.position);
-			rs->canvas_item_set_transform(snap.item, html_ui_build_transform(*es, r) * place);
-			rs->canvas_item_set_modulate(snap.item, Color(1, 1, 1, es->opacity));
+			rs->canvas_item_set_visible(snap.item, shown && !adds);
+		}
+		if (adds && !e.pair_item.is_valid() && e.group_item.is_valid()) {
+			_ensure_shaders();
+			e.pair_item = rs->canvas_item_create();
+			rs->canvas_item_set_parent(e.pair_item, e.group_item);
+			e.pair_material = rs->material_create();
+			rs->material_set_shader(e.pair_material, pair_shader);
+			rs->canvas_item_set_material(e.pair_item, e.pair_material);
+		}
+		if (e.pair_item.is_valid()) {
+			const bool show_pair = adds && (shown_at[0] || shown_at[1]);
+			rs->canvas_item_set_visible(e.pair_item, show_pair);
+			if (show_pair) {
+				Rect2 bounds;
+				bool have = false;
+				for (int which = 0; which < 2; which++) {
+					if (!shown_at[which]) {
+						continue;
+					}
+					const Snapshot &snap = which == 0 ? e.old_snapshot : e.new_snapshot;
+					const Transform2D inverse = placed[which].affine_inverse();
+					const String prefix = which == 0 ? "old_" : "new_";
+					const Rect2 covers = placed[which].xform(Rect2(Vector2(), snap.rect.size));
+					bounds = have ? bounds.merge(covers) : covers;
+					have = true;
+					rs->material_set_param(e.pair_material, prefix + "tex", rs->viewport_get_texture(snap.viewport));
+					rs->material_set_param(e.pair_material, prefix + "row0", Vector3(inverse.columns[0].x, inverse.columns[1].x, inverse.columns[2].x));
+					rs->material_set_param(e.pair_material, prefix + "row1", Vector3(inverse.columns[0].y, inverse.columns[1].y, inverse.columns[2].y));
+					rs->material_set_param(e.pair_material, prefix + "size", snap.rect.size);
+					const Box *el = which == 0 ? old_box : new_box;
+					rs->material_set_param(e.pair_material, prefix + "opacity", el->style->opacity);
+				}
+				for (int which = 0; which < 2; which++) {
+					if (!shown_at[which]) {
+						rs->material_set_param(e.pair_material, which == 0 ? "old_opacity" : "new_opacity", 0.0f);
+					}
+				}
+				rs->material_set_param(e.pair_material, "opacity", group_opacity);
+				rs->canvas_item_clear(e.pair_item);
+				rs->canvas_item_add_rect(e.pair_item, bounds, Color(1, 1, 1, 1));
+			}
 		}
 	}
 }
@@ -355,9 +641,11 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 	}
 	rs->canvas_item_set_visible(overlay_item, true);
 	// The page itself goes to a holder of its own, which stays hidden while the transition draws.
-	content_holder = rs->canvas_item_create();
-	rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
-	rs->canvas_item_set_visible(content_holder, false);
+	if (!content_holder.is_valid()) {
+		content_holder = rs->canvas_item_create();
+		rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
+		rs->canvas_item_set_visible(content_holder, false);
+	}
 	p_view.painter.clear();
 	p_view.paint_forced = true;
 }
@@ -365,27 +653,11 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Running
 
-Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update) {
-	if (active) {
-		_end(p_view, true, false); // A new transition skips the one that runs: it ends at once, in the state it is in. It updates next.
-	}
-	Ref<HtmlViewTransition> transition;
-	transition.instantiate();
-	transition->view_id = p_view.get_instance_id();
-	if (update_running || p_view.dom.get_document_element() == INVALID_NODE) {
-		// Called from its own update callback, or no document: the callback runs, nothing animates.
-		if (p_update.is_valid()) {
-			p_update.call();
-		}
-		transition->finished = true;
-		transition->skipped = true;
-		return transition;
-	}
-	p_view.update_now();
-
-	// The old state.
+// The old state: the page without its named elements, and each named element, captured into the entries (the root first). False when two
+// elements share a name (or one is called root): there is nothing to animate.
+bool ViewTransitions::_capture_old(HtmlView &p_view) {
 	LocalVector<Named> before;
-	const bool before_ok = _collect_named(p_view, before);
+	before_ok = _collect_named(p_view, before);
 	entries.clear();
 	Entry root;
 	root.name = "root";
@@ -407,21 +679,127 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 			entries.push_back(e);
 		}
 	}
+	return before_ok;
+}
 
-	// The change.
+// What an update callback returned that says it is not done: a Signal to wait for, or the state a GDScript coroutine returns when it awaits
+// (`func change(): await get_tree().create_timer(0.3).timeout ...`), which emits `completed`.
+static bool awaitable_result(const Variant &p_result, Object *&r_object, StringName &r_signal) {
+	if (p_result.get_type() == Variant::SIGNAL) {
+		const Signal signal = p_result;
+		r_object = signal.get_object();
+		r_signal = signal.get_name();
+		return r_object != nullptr;
+	}
+	if (p_result.get_type() == Variant::OBJECT) {
+		Object *object = p_result;
+		if (object && object->has_signal(SNAME("completed"))) {
+			r_object = object;
+			r_signal = SNAME("completed");
+			return true;
+		}
+	}
+	return false;
+}
+
+Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update) {
+	if (active) {
+		_end(p_view, true, false); // A new transition skips the one that runs: it ends at once, in the state it is in. It updates next.
+	}
+	Ref<HtmlViewTransition> transition;
+	transition.instantiate();
+	transition->view_id = p_view.get_instance_id();
+	if (update_running || p_view.dom.get_document_element() == INVALID_NODE) {
+		// Called from its own update callback, or no document: the callback runs, nothing animates.
+		if (p_update.is_valid()) {
+			p_update.call();
+		}
+		transition->_mark_update_done();
+		transition->_mark_finished(true);
+		return transition;
+	}
+	p_view.update_now();
+	_capture_old(p_view);
+
+	// The change. A callback that returns something to wait for (a coroutine that awaits, a Signal) keeps the page on the old state until it is
+	// done: the new state is only captured then.
 	update_running = true;
+	Variant result;
 	if (p_update.is_valid()) {
-		p_update.call();
+		result = p_update.call();
 	}
 	update_running = false;
-	transition->call_deferred(SNAME("emit_signal"), SNAME("update_callback_done"));
-	p_view.update_now();
+	Object *awaited = nullptr;
+	StringName awaited_signal;
+	if (before_ok && awaitable_result(result, awaited, awaited_signal)) {
+		transition->pending_result = result;
+		if (awaited->connect(awaited_signal, Callable(transition.ptr(), SNAME("_update_awaited")), Object::CONNECT_ONE_SHOT) == OK) {
+			current = transition;
+			active = true;
+			pending_update = true;
+			pending_since = OS::get_singleton()->get_ticks_msec();
+			_freeze(p_view);
+			return transition;
+		}
+		transition->pending_result = Variant();
+	}
+	transition->_mark_update_done();
+	_begin_animation(p_view, transition);
+	return transition;
+}
 
-	// The new state.
+// The page stays as it was while the update callback is not done: the old images are drawn where the elements were, the page itself, which
+// carries on changing, goes to a holder that is not shown.
+void ViewTransitions::_freeze(HtmlView &p_view) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return;
+	}
+	if (!overlay_item.is_valid()) {
+		overlay_item = rs->canvas_item_create();
+		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
+	}
+	rs->canvas_item_set_visible(overlay_item, true);
+	for (Entry &e : entries) {
+		if (e.old_snapshot.item.is_valid()) {
+			rs->canvas_item_set_transform(e.old_snapshot.item, Transform2D(0.0f, e.old_viewport_rect.position));
+			rs->material_set_param(e.old_snapshot.material, "opacity", 1.0f);
+			rs->canvas_item_set_visible(e.old_snapshot.item, true);
+		}
+	}
+	if (!content_holder.is_valid()) {
+		content_holder = rs->canvas_item_create();
+		rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
+		rs->canvas_item_set_visible(content_holder, false);
+	}
+	p_view.painter.clear();
+	p_view.paint_forced = true;
+	p_view.queue_update();
+}
+
+void ViewTransitions::update_finished(HtmlView &p_view, HtmlViewTransition *p_transition) {
+	p_transition->_mark_update_done();
+	if (!pending_update || current.ptr() != p_transition) {
+		return; // skipped meanwhile: the page has its new state, nothing animates
+	}
+	pending_update = false;
+	Ref<HtmlViewTransition> transition = current;
+	p_view.update_now();
+	_begin_animation(p_view, transition);
+}
+
+// The new state: captured, the pseudo-elements built, the animations on their way.
+void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTransition> &p_transition) {
+	const Vector2 view_size = p_view.get_size();
+	p_view.update_now();
 	LocalVector<Named> after;
 	const bool after_ok = before_ok && _collect_named(p_view, after);
 	if (!after_ok) {
 		// A name twice (or the document is gone): no transition, the page shows its new state.
+		if (active) {
+			_end(p_view, true, true);
+			return;
+		}
 		for (Entry &e : entries) {
 			_free_snapshot(e.old_snapshot);
 			_free_snapshot(e.new_snapshot);
@@ -432,9 +810,8 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 			rs->free_rid(overlay_item);
 		}
 		overlay_item = RID();
-		transition->finished = true;
-		transition->skipped = true;
-		return transition;
+		p_transition->_mark_finished(true);
+		return;
 	}
 	const Vector2 scroll_after = p_view.document_scroll;
 	{
@@ -465,27 +842,101 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 	for (const Entry &e : entries) {
 		names.push_back(e.name);
 	}
-	transition->names = names;
+	p_transition->names = names;
 
 	// The pseudo-elements: rules, tree, style, snapshots in place.
-	current = transition;
+	current = p_transition;
 	active = true;
 	frames = 0;
 	sheet.instantiate();
 	sheet->set_source(_make_sheet(p_view));
 	_build_tree(p_view);
+	for (Entry &e : entries) {
+		_set_geometry(p_view, e);
+	}
 	p_view.sheets_dirty = true;
 	_build_visuals(p_view);
 	p_view.update_now();
+	live_serial = p_view.display_list_serial;
 	_sync_visuals(p_view);
-	transition->call_deferred(SNAME("emit_signal"), SNAME("ready"));
-	transition->ready_emitted = true;
-	return transition;
+	p_transition->_mark_ready();
+}
+
+// A page is about to replace the one the view shows.
+void ViewTransitions::before_load(HtmlView &p_view, const String &p_html) {
+	if (navigating) {
+		return; // a page was already on its way: the old state stays the first page's, the one the player saw
+	}
+	if (active) {
+		overlay_root = INVALID_NODE; // the page it added its elements to is going
+		_end(p_view, true, false);
+	}
+	if (p_html.is_empty() || p_html == p_view.html_source || p_view.suppress_navigation_transition || p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
+		return; // nothing to leave, or the same page again (a reload does not get a transition)
+	}
+	if (!p_view.style_engine.get_view_transition_navigation() || !RenderingServer::get_singleton()) {
+		return;
+	}
+	if (!_capture_old(p_view)) {
+		entries.clear();
+		return;
+	}
+	Ref<HtmlViewTransition> transition;
+	transition.instantiate();
+	transition->view_id = p_view.get_instance_id();
+	current = transition;
+	active = true;
+	pending_update = true;
+	navigating = true;
+	pending_since = OS::get_singleton()->get_ticks_msec();
+	_freeze(p_view);
+}
+
+// The new page has had its first update.
+void ViewTransitions::navigation_commit(HtmlView &p_view) {
+	if (!navigating || !pending_update || p_view.updating) {
+		return;
+	}
+	if (p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
+		return; // not laid out yet
+	}
+	navigating = false;
+	if (!p_view.style_engine.get_view_transition_navigation()) {
+		_end(p_view, true, true); // the new page did not opt in: it shows at once
+		return;
+	}
+	pending_update = false;
+	Ref<HtmlViewTransition> transition = current;
+	transition->_mark_update_done();
+	_begin_animation(p_view, transition);
+	if (active && current == transition) {
+		p_view.emit_signal(SNAME("view_transition_started"), transition);
+	}
 }
 
 void ViewTransitions::tick(HtmlView &p_view) {
 	if (!active) {
 		return;
+	}
+	if (pending_update && navigating) {
+		navigation_commit(p_view);
+		if (pending_update && OS::get_singleton()->get_ticks_msec() - pending_since > 4000) {
+			_end(p_view, true, true);
+		}
+		return;
+	}
+	if (pending_update) {
+		// A callback that never completes would hold the page on the old state for good: browsers give up after four seconds.
+		if (OS::get_singleton()->get_ticks_msec() - pending_since > 4000) {
+			WARN_PRINT("HtmlView: the view transition's update callback did not complete in four seconds; the transition is skipped.");
+			_end(p_view, true, true);
+		}
+		return;
+	}
+	if (p_view.display_list_serial != live_serial) {
+		live_serial = p_view.display_list_serial;
+		_refresh_new(p_view);
+		p_view.update_now(); // the groups' new geometry
 	}
 	_sync_visuals(p_view);
 	frames++;
@@ -505,10 +956,8 @@ void ViewTransitions::tick(HtmlView &p_view) {
 void ViewTransitions::skip(HtmlView &p_view, HtmlViewTransition *p_transition) {
 	if (active && current.ptr() == p_transition) {
 		_end(p_view, true, true);
-	} else if (!p_transition->finished) {
-		p_transition->finished = true;
-		p_transition->skipped = true;
-		p_transition->emit_signal(SNAME("finished"));
+	} else {
+		p_transition->_mark_finished(true);
 	}
 }
 
@@ -523,8 +972,12 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	for (Entry &e : entries) {
 		_free_snapshot(e.old_snapshot);
 		_free_snapshot(e.new_snapshot);
-		if (rs && e.group_item.is_valid()) {
-			rs->free_rid(e.group_item);
+		if (rs) {
+			for (const RID &rid : { e.pair_item, e.pair_material, e.group_item }) {
+				if (rid.is_valid()) {
+					rs->free_rid(rid);
+				}
+			}
 		}
 	}
 	entries.clear();
@@ -551,10 +1004,14 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 		// frame's update the frame this ends in would show nothing at all (task 231).
 		p_view._update(false);
 	}
-	if (transition.is_valid() && !transition->finished) {
-		transition->finished = true;
-		transition->skipped = p_skipped;
-		transition->emit_signal(SNAME("finished"));
+	const bool was_pending = pending_update;
+	pending_update = false;
+	navigating = false;
+	if (transition.is_valid()) {
+		if (!was_pending) {
+			transition->_mark_update_done();
+		}
+		transition->_mark_finished(p_skipped);
 	}
 }
 
@@ -562,5 +1019,14 @@ void ViewTransitions::clear(HtmlView &p_view) {
 	if (active) {
 		overlay_root = INVALID_NODE; // The DOM is gone with the document.
 		_end(p_view, true, false);
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs) {
+		for (RID *shader : { &over_shader, &pair_shader }) {
+			if (shader->is_valid()) {
+				rs->free_rid(*shader);
+			}
+			*shader = RID();
+		}
 	}
 }

@@ -133,6 +133,8 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 	static const CssProp margin[4] = { CSS_PROP_MARGIN_TOP, CSS_PROP_MARGIN_RIGHT, CSS_PROP_MARGIN_BOTTOM, CSS_PROP_MARGIN_LEFT };
 	static const CssProp padding[4] = { CSS_PROP_PADDING_TOP, CSS_PROP_PADDING_RIGHT, CSS_PROP_PADDING_BOTTOM, CSS_PROP_PADDING_LEFT };
 	static const CssProp inset[4] = { CSS_PROP_TOP, CSS_PROP_RIGHT, CSS_PROP_BOTTOM, CSS_PROP_LEFT };
+	static const CssProp scroll_margin[4] = { CSS_PROP_SCROLL_MARGIN_TOP, CSS_PROP_SCROLL_MARGIN_RIGHT, CSS_PROP_SCROLL_MARGIN_BOTTOM, CSS_PROP_SCROLL_MARGIN_LEFT };
+	static const CssProp scroll_padding[4] = { CSS_PROP_SCROLL_PADDING_TOP, CSS_PROP_SCROLL_PADDING_RIGHT, CSS_PROP_SCROLL_PADDING_BOTTOM, CSS_PROP_SCROLL_PADDING_LEFT };
 	static const CssProp border_width[4] = { CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_RIGHT_WIDTH, CSS_PROP_BORDER_BOTTOM_WIDTH, CSS_PROP_BORDER_LEFT_WIDTH };
 	static const CssProp border_style[4] = { CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_RIGHT_STYLE, CSS_PROP_BORDER_BOTTOM_STYLE, CSS_PROP_BORDER_LEFT_STYLE };
 	static const CssProp border_color[4] = { CSS_PROP_BORDER_TOP_COLOR, CSS_PROP_BORDER_RIGHT_COLOR, CSS_PROP_BORDER_BOTTOM_COLOR, CSS_PROP_BORDER_LEFT_COLOR };
@@ -170,6 +172,22 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 			return inset[block_start];
 		case CSS_PROP_INSET_BLOCK_END:
 			return inset[block_end];
+		case CSS_PROP_SCROLL_MARGIN_INLINE_START:
+			return scroll_margin[inline_start];
+		case CSS_PROP_SCROLL_MARGIN_INLINE_END:
+			return scroll_margin[inline_end];
+		case CSS_PROP_SCROLL_MARGIN_BLOCK_START:
+			return scroll_margin[block_start];
+		case CSS_PROP_SCROLL_MARGIN_BLOCK_END:
+			return scroll_margin[block_end];
+		case CSS_PROP_SCROLL_PADDING_INLINE_START:
+			return scroll_padding[inline_start];
+		case CSS_PROP_SCROLL_PADDING_INLINE_END:
+			return scroll_padding[inline_end];
+		case CSS_PROP_SCROLL_PADDING_BLOCK_START:
+			return scroll_padding[block_start];
+		case CSS_PROP_SCROLL_PADDING_BLOCK_END:
+			return scroll_padding[block_end];
 		case CSS_PROP_BORDER_INLINE_START_WIDTH:
 			return border_width[inline_start];
 		case CSS_PROP_BORDER_INLINE_END_WIDTH:
@@ -228,7 +246,7 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR_SCHEME, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -293,6 +311,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.color_scheme = p.color_scheme;
+	s.scheme_dark = p.scheme_dark;
 	s.accent_auto = p.accent_auto;
 	s.accent_color = p.accent_color;
 	s.caret_auto = p.caret_auto;
@@ -772,6 +792,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.caret_color = from.caret_color;
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
+			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
+		case CSS_PROP_COLOR_SCHEME:
+			to.color_scheme = from.color_scheme;
+			to.scheme_dark = from.scheme_dark;
+			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -1676,7 +1701,135 @@ const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 
 } // namespace
 
+namespace {
+
+// The longhands that take a unitless length in quirks mode (what Chrome 159 accepts; the logical forms and the others do not).
+bool quirks_takes_unitless_length(CssProp p) {
+	switch (p) {
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_FONT_SIZE:
+		case CSS_PROP_TEXT_INDENT:
+		case CSS_PROP_LETTER_SPACING:
+		case CSS_PROP_WORD_SPACING:
+		case CSS_PROP_BORDER_SPACING:
+		case CSS_PROP_VERTICAL_ALIGN:
+			return true;
+		default:
+			return (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) || (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) || (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) || (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH);
+	}
+}
+
+bool quirks_takes_hashless_color(CssProp p) {
+	return p == CSS_PROP_COLOR || p == CSS_PROP_BACKGROUND_COLOR || (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR);
+}
+
+// A hex colour written without its `#`, as Blink reads one in quirks mode: an identifier of 3 or 6 hex digits, or a number or
+// dimension whose integer part and unit spell up to 6 (zero padded on the left: `123` is #000123). False when the value is
+// anything else.
+bool quirks_hashless_color(const CssToken *p_tokens, int p_count, CssToken &r_hash) {
+	int first = 0;
+	int last = p_count;
+	while (first < last && p_tokens[first].type == CSS_TOKEN_WHITESPACE) {
+		first++;
+	}
+	while (last > first && (p_tokens[last - 1].type == CSS_TOKEN_WHITESPACE || p_tokens[last - 1].type == CSS_TOKEN_EOF)) {
+		last--;
+	}
+	if (last - first != 1) {
+		return false;
+	}
+	const CssToken &t = p_tokens[first];
+	String digits;
+	switch (t.type) {
+		case CSS_TOKEN_IDENT:
+			digits = t.value;
+			if (digits.length() != 3 && digits.length() != 6) {
+				return false;
+			}
+			break;
+		case CSS_TOKEN_NUMBER:
+		case CSS_TOKEN_DIMENSION:
+			if (!t.number_is_integer || t.number < 0.0 || t.number >= 1000000.0) {
+				return false;
+			}
+			digits = itos((int64_t)t.number) + (t.type == CSS_TOKEN_DIMENSION ? t.value : String());
+			if (digits.length() > 6) {
+				return false;
+			}
+			while (digits.length() < 6) {
+				digits = "0" + digits;
+			}
+			break;
+		default:
+			return false;
+	}
+	for (int i = 0; i < digits.length(); i++) {
+		if (!is_hex_digit(digits[i])) {
+			return false;
+		}
+	}
+	r_hash = CssToken();
+	r_hash.type = CSS_TOKEN_HASH;
+	r_hash.value = digits;
+	return true;
+}
+
+bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx);
+
+} // namespace
+
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	if (ctx.quirks && !css_is_logical(p)) {
+		if (quirks_takes_unitless_length(p)) {
+			bool any = false;
+			int depth = 0;
+			for (int i = 0; i < p_count && !any; i++) {
+				const CssTokenType ty = p_tokens[i].type;
+				if (ty == CSS_TOKEN_FUNCTION || ty == CSS_TOKEN_OPEN_PAREN) {
+					depth++;
+				} else if (ty == CSS_TOKEN_CLOSE_PAREN) {
+					depth--;
+				} else if (ty == CSS_TOKEN_NUMBER && depth == 0 && p_tokens[i].number != 0.0) {
+					any = true;
+				}
+			}
+			if (any) {
+				// Each bare number outside a function is a length in px.
+				LocalVector<CssToken> fixed;
+				depth = 0;
+				for (int i = 0; i < p_count; i++) {
+					CssToken t = p_tokens[i];
+					if (t.type == CSS_TOKEN_FUNCTION || t.type == CSS_TOKEN_OPEN_PAREN) {
+						depth++;
+					} else if (t.type == CSS_TOKEN_CLOSE_PAREN) {
+						depth--;
+					} else if (t.type == CSS_TOKEN_NUMBER && depth == 0 && t.number != 0.0) {
+						t.type = CSS_TOKEN_DIMENSION;
+						t.value = "px";
+					}
+					fixed.push_back(t);
+				}
+				return css_apply_longhand_impl(p, fixed.ptr(), (int)fixed.size(), ctx);
+			}
+		} else if (quirks_takes_hashless_color(p)) {
+			if (css_apply_longhand_impl(p, p_tokens, p_count, ctx)) {
+				return true;
+			}
+			CssToken hash;
+			return quirks_hashless_color(p_tokens, p_count, hash) && css_apply_longhand_impl(p, &hash, 1, ctx);
+		}
+	}
+	return css_apply_longhand_impl(p, p_tokens, p_count, ctx);
+}
+
+namespace {
+
+bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
 	p = css_logical_to_physical(p, ctx.rtl, ctx.wm);
 	ComputedStyle &s = *ctx.style;
 	TokenReader r(p_tokens, p_count);
@@ -3447,6 +3600,42 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.container_anchored = anchored;
 			return true;
 		}
+		case CSS_PROP__GODOT_EDGE_COLOR:
+			return css_parse_color(r, ctx, s.edge_color) && r.at_end();
+		case CSS_PROP_COLOR_SCHEME: {
+			// normal | [ light | dark | <custom-ident> ]+ && only?
+			uint8_t bits = 0;
+			if (r.accept_ident("normal")) {
+				if (!r.at_end()) {
+					return false;
+				}
+			} else {
+				bool any = false;
+				while (!r.at_end()) {
+					const CssToken *k = r.next();
+					if (!k || k->type != CSS_TOKEN_IDENT) {
+						return false;
+					}
+					const String w = k->value.to_lower();
+					if (w == "light") {
+						bits |= ComputedStyle::COLOR_SCHEME_LIGHT;
+					} else if (w == "dark") {
+						bits |= ComputedStyle::COLOR_SCHEME_DARK;
+					} else if (w == "only") {
+						bits |= ComputedStyle::COLOR_SCHEME_ONLY;
+					} else if (is_css_wide_keyword(w) || w == "normal" || w == "default") {
+						return false;
+					}
+					any = true;
+				}
+				if (!any) {
+					return false;
+				}
+			}
+			s.color_scheme = bits;
+			s.scheme_dark = css_resolve_scheme_dark(bits, ctx.prefers_dark);
+			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3905,6 +4094,8 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return false;
 	}
 }
+
+} // namespace
 
 // ---- Post-cascade fix-ups ----
 
@@ -4451,6 +4642,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(caret_auto)
 	PAINT(caret_color)
 	LAYOUT(resize)
+	PAINT(edge_color)
+	PAINT(color_scheme)
+	PAINT(scheme_dark)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)
