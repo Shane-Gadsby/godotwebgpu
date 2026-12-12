@@ -140,6 +140,11 @@ public:
 	GDVIRTUAL2(_font_set_disable_embedded_bitmaps, RID, bool);
 	GDVIRTUAL1RC(bool, _font_get_disable_embedded_bitmaps, RID);
 
+	virtual void font_set_bitmap_scale_by_ppem(const RID &p_font_rid, bool p_bitmap_scale_by_ppem) override;
+	virtual bool font_get_bitmap_scale_by_ppem(const RID &p_font_rid) const override;
+	GDVIRTUAL2(_font_set_bitmap_scale_by_ppem, RID, bool);
+	GDVIRTUAL1RC(bool, _font_get_bitmap_scale_by_ppem, RID);
+
 	virtual void font_set_generate_mipmaps(const RID &p_font_rid, bool p_generate_mipmaps) override;
 	virtual bool font_get_generate_mipmaps(const RID &p_font_rid) const override;
 	GDVIRTUAL2(_font_set_generate_mipmaps, RID, bool);

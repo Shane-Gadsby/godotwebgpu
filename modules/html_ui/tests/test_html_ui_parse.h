@@ -1366,7 +1366,7 @@ TEST_CASE("[HtmlUI][Parse] Selectors: :not, :is, :where and :empty") {
 
 TEST_CASE("[HtmlUI][Parse] Selectors: state, form, language and scope pseudo-classes") {
 	Dom dom;
-	parse_doc(dom, "<div lang='en-GB' dir=rtl><input id=i disabled><input id=j><button id=b>x</button><a href=# id=l>link</a><a id=n>no</a><p lang=fr id=f>y</p><textarea placeholder=hint id=t></textarea><input placeholder=h value=v id=u><input placeholder=h id=w></div>");
+	parse_doc(dom, "<!DOCTYPE html><div lang='en-GB' dir=rtl><input id=i disabled><input id=j><button id=b>x</button><a href=# id=l>link</a><a id=n>no</a><p lang=fr id=f>y</p><textarea placeholder=hint id=t></textarea><input placeholder=h value=v id=u><input placeholder=h id=w></div>");
 	const NodeId input_i = dom.get_element_by_id("i");
 	const NodeId input_j = dom.get_element_by_id("j");
 	const NodeId button = dom.get_element_by_id("b");

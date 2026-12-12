@@ -1,0 +1,16 @@
+; Look hand-off project for the Lottie element: run with --path on this folder (look.gd, look.html), see README.md.
+
+config_version=5
+
+[application]
+
+config/name="html_ui lottie look"
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

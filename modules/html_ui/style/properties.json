@@ -64,6 +64,7 @@
 {"name": "white-space-collapse", "inherited": 1, "initial": "collapse", "anim": "discrete"},
 {"name": "text-wrap-mode", "inherited": 1, "initial": "wrap", "anim": "discrete"},
 {"name": "word-break", "inherited": 1, "initial": "normal", "anim": "discrete"},
+{"name": "line-break", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "overflow-wrap", "inherited": 1, "initial": "normal", "anim": "discrete"},
 {"name": "direction", "inherited": 1, "initial": "ltr", "anim": "discrete"},
 {"name": "unicode-bidi", "inherited": 0, "initial": "normal", "anim": "discrete"},

@@ -927,7 +927,8 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		}
 		// Vertical text scrolls towards where its lines come from: leftwards when they stack from the right, upwards when they run up.
 		const bool rtl = bx2.style->direction == DIRECTION_RTL;
-		const bool to_left = bx2.frame == FRAME_RL;
+		// (A right-to-left box of the page's own flow does the same: its scroll origin is the right edge, scrollLeft counts from there.)
+		const bool to_left = bx2.frame == FRAME_RL || (rtl && bx2.frame == FRAME_H);
 		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
 		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x) - bx2.scroll_min.x, MAX(pr.size.y, all.position.y + all.size.y - pr.position.y) - bx2.scroll_min.y);
@@ -1037,6 +1038,9 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
 			doc_min.y = MIN(0.0f, ink.position.y);
 		}
+	}
+	if (root_frame == FRAME_H && tree.root() != INVALID_BOX && b(tree.root()).style && b(tree.root()).style->direction == DIRECTION_RTL) {
+		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
 	}
 	tree.boxes[0].scroll_min = doc_min;
 	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, ink.position.y + ink.size.y) - doc_min.y);
@@ -1521,7 +1525,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	r_tree.layout_stamp++;
 	Rect2 ink = compute_overflow(ctx, 0);
 	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
-	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left), MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y));
+	Vector2 doc_min;
+	const BoxId root_box = r_tree.root();
+	if (root_box != INVALID_BOX && r_tree.boxes[root_box].style && r_tree.boxes[root_box].style->direction == DIRECTION_RTL && r_tree.boxes[root_box].frame == FRAME_H) {
+		doc_min.x = MIN(0.0f, ink.position.x - doc_bars.left); // a right-to-left page scrolls from its right edge
+	}
+	r_tree.boxes[0].scroll_min = doc_min;
+	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left) - doc_min.x, MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y) - doc_min.y);
 	return true;
 }
 

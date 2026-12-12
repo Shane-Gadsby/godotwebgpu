@@ -405,6 +405,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
 	localization.reset(); // localisation
+	tooltips.clear();
 	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
@@ -669,7 +670,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
 		for (int pass = 0; pass < 3; pass++) {
-			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this);
+			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this) | tooltips.sync_side(*this);
 			if (!forms.fit_parts(*this) && !placed) {
 				break;
 			}
@@ -827,7 +828,16 @@ bool HtmlView::_sync_container_sizes() {
 	return restyle;
 }
 
+void HtmlView::set_title_tooltips(bool p_enabled) {
+	title_tooltips = p_enabled;
+	if (!p_enabled) {
+		tooltips.dismiss(*this);
+		tooltips.clear();
+	}
+}
+
 void HtmlView::_frame(double p_delta) {
+	tooltips.tick(*this, p_delta);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
@@ -850,6 +860,7 @@ void HtmlView::_frame(double p_delta) {
 			queue_update();
 		}
 	}
+	media.tick(p_delta); // Lottie clocks and their frames
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
@@ -960,11 +971,10 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
-	static const StringName video_tag("video"), iframe_tag("iframe");
 	media.begin_sync();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type == NODE_ELEMENT && (node.tag == video_tag || node.tag == iframe_tag)) {
+		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);
 			continue;
 		}
@@ -1147,6 +1157,14 @@ String HtmlView::format_date(double p_unix_time, const String &p_style, const St
 	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
 }
 
+String HtmlView::format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_currency(p_value, p_currency, p_style, p_locale);
+}
+
+String HtmlView::format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+	return LocaleFormat::format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
+}
+
 void HtmlView::set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
 	Hyphenation::register_patterns(p_language, p_patterns);
 }
@@ -1157,6 +1175,18 @@ void HtmlView::clear_hyphenation_dictionaries() {
 
 void HtmlView::clear_fallback_fonts() {
 	FontResolver::clear_fallback_fonts();
+}
+
+void HtmlView::set_emoji_font(const Ref<Font> &p_font) {
+	FontResolver::set_emoji_font(p_font);
+}
+
+void HtmlView::set_system_fonts_enabled(bool p_enabled) {
+	FontResolver::set_system_fonts_enabled(p_enabled);
+}
+
+bool HtmlView::is_system_fonts_enabled() {
+	return FontResolver::is_system_fonts_enabled();
 }
 
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
@@ -1421,7 +1451,7 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	if (prop != CSS_PROP_INVALID) {
 		const ComputedStyle *style = style_result.get(dom, p_element->node);
 		String used;
-		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, prop, used)) {
 			return used;
 		}
 	}
@@ -1529,7 +1559,7 @@ void HtmlView::scroll_node_to(NodeId p_node, const Vector2 &p_position, ScrollBe
 	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
 		return;
 	}
-	scroller.scroll_to(*this, box, p_position, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+	scroller.scroll_to(*this, box, p_position - _scroll_origin(box), HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
 }
 
 void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior) {
@@ -1538,13 +1568,20 @@ void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehav
 	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
 		return;
 	}
-	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior)); // (a delta needs no origin)
 }
 
 Vector2 HtmlView::get_node_scroll(NodeId p_node) {
 	update_now();
 	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
-	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box);
+	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box) + _scroll_origin(box);
+}
+
+// Offsets the page sees (scrollLeft, scrollTop) are counted from the scroll origin, which is where the scrollable overflow starts
+// unless that reaches before the scrollport (a right-to-left box and a vertical-rl one start at their right edge): the layout's own offset
+// is from the start of the overflow, so the two differ by Box::scroll_min.
+Vector2 HtmlView::_scroll_origin(BoxId p_box) const {
+	return p_box < layout_tree.boxes.size() ? layout_tree.boxes[p_box].scroll_min : Vector2();
 }
 
 Vector2 HtmlView::get_node_scroll_size(NodeId p_node) {
@@ -1575,7 +1612,7 @@ void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
-	document_scroll = p_offset.clamp(Vector2(), _max_scroll(0));
+	document_scroll = (p_offset - _scroll_origin(0)).clamp(Vector2(), _max_scroll(0));
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 	}
@@ -2032,17 +2069,28 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
 	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_title_tooltips", "enabled"), &HtmlView::set_title_tooltips);
+	ClassDB::bind_method(D_METHOD("get_title_tooltips"), &HtmlView::get_title_tooltips);
+	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
+	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_emoji_font", "font"), &HtmlView::set_emoji_font);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_system_fonts_enabled", "enabled"), &HtmlView::set_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_system_fonts_enabled"), &HtmlView::is_system_fonts_enabled);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::set_hyphenation_dictionary);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::clear_hyphenation_dictionaries);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_currency", "value", "currency", "style", "locale"), &HtmlView::format_currency, DEFVAL("symbol"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_relative_time", "value", "unit", "style", "numeric", "locale"), &HtmlView::format_relative_time, DEFVAL("long"), DEFVAL("always"), DEFVAL(String()));
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");

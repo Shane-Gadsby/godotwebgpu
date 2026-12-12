@@ -114,7 +114,7 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
@@ -293,6 +293,36 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 }
 
 // Intrinsic size and ratio of a replaced element (content box, px).
+// An <img> whose image cannot be had: no src, a file that is not there or is not an image.
+bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
+	const String src = attr_or_empty(p_ctx.dom, p_node, "src");
+	if (src.is_empty()) {
+		return true;
+	}
+	if (svg_is_svg_path(src)) {
+		return svg_load_file(src, p_ctx.eng.base_path, p_ctx.eng.gate) == nullptr;
+	}
+	return html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate).is_null();
+}
+
+// What Chrome shows of a broken image that has alt text: the broken image icon and the text, inline for an inline <img> and in the
+// box it has for any other display. The parent box is the <img>'s own, made as a box that has children (not a replaced one); the
+// icon is a replaced box of the img's node with pseudo ::before (as a generated box has), which the painter draws.
+void build_alt_fallback(FlowCtx &p_ctx, BoxId p_box, NodeId p_node, const String &p_alt, const ComputedStyle *p_style) {
+	ComputedStyle *icon_style = p_ctx.make_anonymous_style(p_style, DISPLAY_INLINE_BLOCK);
+	icon_style->width = Length::make_px(16.0f);
+	icon_style->height = Length::make_px(16.0f);
+	BoxId icon = add_box(p_ctx, BOX_REPLACED, p_node, icon_style, PSEUDO_ELEMENT_BEFORE, false);
+	p_ctx.b(icon).inline_level = true;
+	p_ctx.b(icon).intrinsic_size = Vector2(16.0f, 16.0f);
+	append_child_box(p_ctx, p_box, icon);
+	ComputedStyle *text_style = p_ctx.make_anonymous_style(p_style, DISPLAY_INLINE);
+	BoxId text = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_AFTER, true);
+	p_ctx.b(text).inline_level = true;
+	p_ctx.b(text).text = p_alt;
+	append_child_box(p_ctx, p_box, text);
+}
+
 void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
@@ -331,6 +361,13 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			} else {
 				size = Vector2(0, 0);
 			}
+		} else if (!src.is_empty() && media_is_lottie_path(src)) {
+			// An <img> of a Lottie file is as big as the animation says (the media host loads it, view/html_media.cpp), and
+			// broken until it has.
+			Vector2 lottie_size;
+			if (p_ctx.eng.media && p_ctx.eng.media->get_media_size(p_node, lottie_size)) {
+				natural = lottie_size;
+			}
 		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
@@ -342,7 +379,9 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
 		}
 		if (natural.x < 0 && !svg_image) {
-			size = Vector2(0, 0); // Broken image without alt text.
+			// A broken image: nothing for an empty alt, else the icon (with alt text it is not a replaced box at all).
+			const bool icon = !dom.has_attribute(p_node, StringName("alt")) && !src.is_empty();
+			size = icon ? Vector2(16, 16) : Vector2(0, 0);
 		}
 	} else if (tag == StringName("svg")) {
 		float vb[4] = { 0, 0, 0, 0 };
@@ -457,7 +496,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 					media_size = Vector2(tex->get_width(), tex->get_height());
 				}
 			}
-		} else if ((tag == StringName("canvas") || tag == StringName("video")) && p_ctx.eng.media) {
+		} else if ((tag == StringName("canvas") || tag == StringName("video") || tag == StringName("lottie")) && p_ctx.eng.media) {
 			p_ctx.eng.media->get_media_size(p_node, media_size);
 		}
 		if (media_size.x > 0.0f && media_size.y > 0.0f) {
@@ -1048,6 +1087,25 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
+	// A broken <img> with alt text is not a replaced element: it shows the broken image icon and the text (Chrome).
+	String alt_text;
+	if (replaced && tag == StringName("img") && img_is_broken(p_ctx, p_node)) {
+		alt_text = dom.get_display_attribute(p_node, StringName("alt"));
+		if (!alt_text.strip_edges().is_empty()) {
+			replaced = false;
+			if (p_display != DISPLAY_INLINE) {
+				// A box of its own clips what does not fit it.
+				ComputedStyle *clipped = memnew(ComputedStyle);
+				*clipped = *p_style;
+				clipped->overflow_x = OVERFLOW_CLIP; // (clip keeps the baseline of the content: not a scroll container)
+				clipped->overflow_y = OVERFLOW_CLIP;
+				p_ctx.tree.anonymous_styles.push_back(clipped);
+				p_style = clipped;
+			}
+		} else {
+			alt_text = String();
+		}
+	}
 	Display d = p_display;
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool inline_level = false;
@@ -1107,6 +1165,10 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		}
 	}
 
+	if (!alt_text.is_empty()) {
+		build_alt_fallback(p_ctx, id, p_node, alt_text, p_style);
+		return id;
+	}
 	if (replaced) {
 		compute_replaced_intrinsics(p_ctx, id, p_node);
 		// A replaced box has no children of its own: the parts of the control that show beside it (its validation message, which

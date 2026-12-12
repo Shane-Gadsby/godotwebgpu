@@ -337,6 +337,21 @@ struct StyleEngine::Impl {
 	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
 	bool ua_quirks_parsed = false;
 	bool quirks_mode = false;
+	// In quirks mode ids and classes match without regard to case: the rule index, the ancestor filter and the sharing fingerprint
+	// key them lower-cased (quirk_name()), and the invalidation sets are widened to every class or id selector.
+	mutable HashMap<StringName, StringName> quirk_names;
+	StringName quirk_name(const StringName &p_name) const {
+		if (!quirks_mode) {
+			return p_name;
+		}
+		const StringName *known = quirk_names.getptr(p_name);
+		if (known) {
+			return *known;
+		}
+		const StringName lower = StringName(String(p_name).to_lower());
+		quirk_names.insert(p_name, lower);
+		return lower;
+	}
 	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
 
 	// Rule index.
@@ -404,6 +419,8 @@ struct StyleEngine::Impl {
 	};
 	HashMap<StringName, uint8_t> inv_class;
 	HashMap<StringName, uint8_t> inv_id;
+	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
+	uint8_t inv_id_union = 0;
 	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
 	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
@@ -557,6 +574,7 @@ struct StyleEngine::Impl {
 	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
 	StyleEngine::SharingStats sharing_stats;
 	void fp_collect_selector(const Selector &p_selector);
+	void fp_add_quirk_link_leaf();
 	void fp_add_leaf(const SimpleSelector &p_simple, const CompoundSelector &p_compound);
 	void fp_reset();
 	void fp_reset_tables();
@@ -619,6 +637,7 @@ struct StyleEngine::Impl {
 	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
 	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
 	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
+	void anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node = INVALID_NODE);
 	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
 };

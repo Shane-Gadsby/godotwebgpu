@@ -336,6 +336,57 @@ float edge_value(float p_edge) {
 	return p_edge < 0.0f ? 0.0f : p_edge;
 }
 
+// The border that paints a grid line segment (CSS 2 17.6.2.1): the widest, then the style by priority, then a cell over the
+// table, then the one nearer the top or left (the first offered). `hidden` leaves nobody to paint it.
+struct EdgeWinner {
+	BoxId box = INVALID_BOX;
+	int side = 0;
+	float width = 0.0f;
+	int rank = 0;
+	bool hidden = false;
+};
+
+int edge_style_rank(BorderStyle p_style) {
+	switch (p_style) {
+		case BORDER_DOUBLE:
+			return 9;
+		case BORDER_SOLID:
+			return 8;
+		case BORDER_DASHED:
+			return 7;
+		case BORDER_DOTTED:
+			return 6;
+		case BORDER_RIDGE:
+			return 5;
+		case BORDER_OUTSET:
+			return 4;
+		case BORDER_GROOVE:
+			return 3;
+		case BORDER_INSET:
+			return 2;
+		default:
+			return 1;
+	}
+}
+
+void offer_edge(EdgeWinner &r_win, BoxId p_box, int p_side, const ComputedStyle &p_s, bool p_cell) {
+	if (p_s.border_style[p_side] == BORDER_HIDDEN) {
+		r_win.hidden = true;
+		return;
+	}
+	const float w = edge_width(p_s, p_side);
+	if (w <= 0.0f) {
+		return;
+	}
+	const int rank = edge_style_rank(p_s.border_style[p_side]) * 2 + (p_cell ? 1 : 0);
+	if (r_win.box == INVALID_BOX || w > r_win.width || (w == r_win.width && rank > r_win.rank)) {
+		r_win.box = p_box;
+		r_win.side = p_side;
+		r_win.width = w;
+		r_win.rank = rank;
+	}
+}
+
 // ---- Column sizing ----
 
 float cell_style_adjust(const Box &p_cell) {
@@ -577,6 +628,80 @@ void distribute_fixed(FlowCtx &p_ctx, Grid &p_grid, float p_target, float p_spac
 	}
 }
 
+// A cell that spans rows needs `p_desired` of height over its rows; the rows it spans give it what they lack in Blink's order
+// (table_layout_utils.cc, DistributeExcessBlockSizeToRows with is_rowspan_distribution): the rows below the first that start a
+// spanning cell of their own share it evenly; else the rows with no height set grow in proportion to their height; when the
+// rows are all empty the last one takes it; else every row that has a height grows in proportion.
+void distribute_rowspan(LocalVector<TRow> &r_rows, const LocalVector<bool> &p_starts_span, int p_first, int p_count, float p_desired, float p_spacing) {
+	const int end = MIN(p_first + p_count, (int)r_rows.size());
+	if (p_first < 0 || end - p_first < 1) {
+		return;
+	}
+	const int row_count = end - p_first;
+	LocalVector<int> originating;
+	LocalVector<int> unconstrained_non_empty;
+	LocalVector<int> non_empty;
+	int empty_count = 0;
+	int last_empty = -1;
+	float total = 0.0f;
+	float unconstrained_total = 0.0f;
+	for (int i = p_first; i < end; i++) {
+		const TRow &row = r_rows[i];
+		total += row.height;
+		if (i != p_first && p_starts_span[i]) {
+			originating.push_back(i);
+		}
+		if (row.height == 0.0f) {
+			empty_count++;
+			last_empty = i;
+		} else {
+			non_empty.push_back(i);
+			// A row with a percentage height is not constrained while the table's height is not known.
+			if (!(row.fixed_h && row.pct_h < 0.0f)) {
+				unconstrained_non_empty.push_back(i);
+				unconstrained_total += row.height;
+			}
+		}
+	}
+	float distributable = (p_desired - p_spacing * (row_count - 1)) - total;
+	if (distributable <= 0.0f) {
+		return;
+	}
+	if (!originating.is_empty()) {
+		const float share = distributable / originating.size();
+		float left = distributable;
+		for (int i : originating) {
+			r_rows[i].height += share;
+			left -= share;
+		}
+		r_rows[originating[originating.size() - 1]].height += left;
+		return;
+	}
+	if (!unconstrained_non_empty.is_empty()) {
+		float left = distributable;
+		for (int i : unconstrained_non_empty) {
+			const float delta = distributable * r_rows[i].height / unconstrained_total;
+			r_rows[i].height += delta;
+			left -= delta;
+		}
+		r_rows[unconstrained_non_empty[unconstrained_non_empty.size() - 1]].height += left;
+		return;
+	}
+	if (empty_count == row_count) {
+		r_rows[last_empty].height += distributable;
+		return;
+	}
+	if (!non_empty.is_empty()) {
+		float left = distributable;
+		for (int i : non_empty) {
+			const float delta = distributable * r_rows[i].height / total;
+			r_rows[i].height += delta;
+			left -= delta;
+		}
+		r_rows[non_empty[non_empty.size() - 1]].height += left;
+	}
+}
+
 } // namespace
 
 bool FlowCtx::is_table_box(BoxId p_box) {
@@ -607,23 +732,45 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 		hedge[i] = 0.0f;
 	}
 	const ComputedStyle &ts = *tb.style;
+	LocalVector<EdgeWinner> vwin, hwin; // who paints each segment (paint draws a line once, in full width, from its winner)
+	vwin.resize(vedge.size());
+	hwin.resize(hedge.size());
 	for (int r = 0; r < nrows; r++) {
 		combine_edge(vedge[r * (ncols + 1)], edge_width(ts, 3));
 		combine_edge(vedge[r * (ncols + 1) + ncols], edge_width(ts, 1));
+		offer_edge(vwin[r * (ncols + 1)], p_table, 3, ts, false);
+		offer_edge(vwin[r * (ncols + 1) + ncols], p_table, 1, ts, false);
 	}
 	for (int c = 0; c < ncols; c++) {
 		combine_edge(hedge[c], edge_width(ts, 0));
 		combine_edge(hedge[nrows * ncols + c], edge_width(ts, 2));
+		offer_edge(hwin[c], p_table, 0, ts, false);
+		offer_edge(hwin[nrows * ncols + c], p_table, 2, ts, false);
 	}
 	for (const TCell &cell : g.cells) {
 		const ComputedStyle &cs = *b(cell.box).style;
 		for (int r = cell.row; r < cell.row + cell.rowspan; r++) {
 			combine_edge(vedge[r * (ncols + 1) + cell.col], edge_width(cs, 3));
 			combine_edge(vedge[r * (ncols + 1) + cell.col + cell.colspan], edge_width(cs, 1));
+			offer_edge(vwin[r * (ncols + 1) + cell.col], cell.box, 3, cs, true);
+			offer_edge(vwin[r * (ncols + 1) + cell.col + cell.colspan], cell.box, 1, cs, true);
 		}
 		for (int c = cell.col; c < cell.col + cell.colspan; c++) {
 			combine_edge(hedge[cell.row * ncols + c], edge_width(cs, 0));
 			combine_edge(hedge[(cell.row + cell.rowspan) * ncols + c], edge_width(cs, 2));
+			offer_edge(hwin[cell.row * ncols + c], cell.box, 0, cs, true);
+			offer_edge(hwin[(cell.row + cell.rowspan) * ncols + c], cell.box, 2, cs, true);
+		}
+	}
+	tb.collapsed_paint = 0;
+	for (const TCell &cell : g.cells) {
+		b(cell.box).collapsed_paint = 0;
+	}
+	for (const LocalVector<EdgeWinner> *wins : { &vwin, &hwin }) {
+		for (const EdgeWinner &w : *wins) {
+			if (w.box != INVALID_BOX && !w.hidden) {
+				b(w.box).collapsed_paint |= (uint8_t)(1 << w.side);
+			}
 		}
 	}
 	for (const TCell &cell : g.cells) {
@@ -831,20 +978,52 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		row.has_baseline_cells = any_baseline;
 		row.height = h;
 	}
-	// Cells that span rows add what the rows below them lack, evenly.
-	for (const TCell &c : g.cells) {
-		if (c.rowspan <= 1) {
-			continue;
-		}
-		float have = (c.rowspan - 1) * sp_v;
-		for (int r = c.row; r < c.row + c.rowspan; r++) {
-			have += g.rows[r].height;
-		}
-		if (c.natural_h > have) {
-			const float add = (c.natural_h - have) / c.rowspan;
-			for (int r = c.row; r < c.row + c.rowspan; r++) {
-				g.rows[r].height += add;
+	// Cells that span rows add what the rows below them lack, as Blink's DistributeRowspanCellToRows() does: the cells in the order
+	// of CompareRowspanCellsInHeightDistributionOrder (an enclosed cell first, the lower start row first), each one growing rows.
+	{
+		LocalVector<int> order;
+		for (uint32_t i = 0; i < g.cells.size(); i++) {
+			if (g.cells[i].rowspan > 1) {
+				order.push_back((int)i);
 			}
+		}
+		auto before = [&](const TCell &p_a, const TCell &p_b) {
+			auto enclosed = [](const TCell &p_c1, const TCell &p_c2) {
+				return p_c1.row >= p_c2.row && p_c1.row + p_c1.rowspan <= p_c2.row + p_c2.rowspan;
+			};
+			if (p_a.row == p_b.row && p_a.rowspan == p_b.rowspan) {
+				return p_a.natural_h > p_b.natural_h; // the bigger cell first
+			}
+			if (enclosed(p_a, p_b)) {
+				return true;
+			}
+			if (enclosed(p_b, p_a)) {
+				return false;
+			}
+			return p_a.row < p_b.row;
+		};
+		// A stable insertion sort: the cells that span rows are few.
+		for (uint32_t i = 1; i < order.size(); i++) {
+			const int moving = order[i];
+			int j = (int)i - 1;
+			while (j >= 0 && before(g.cells[moving], g.cells[order[j]])) {
+				order[j + 1] = order[j];
+				j--;
+			}
+			order[j + 1] = moving;
+		}
+		LocalVector<bool> starts_span;
+		starts_span.resize(nrows);
+		for (int ri = 0; ri < nrows; ri++) {
+			starts_span[ri] = false;
+		}
+		for (const TCell &c : g.cells) {
+			if (c.rowspan > 1 && c.row >= 0 && c.row < nrows) {
+				starts_span[c.row] = true;
+			}
+		}
+		for (int idx : order) {
+			distribute_rowspan(g.rows, starts_span, g.cells[idx].row, g.cells[idx].rowspan, g.cells[idx].natural_h, sp_v);
 		}
 	}
 	float rows_h = 0.0f;
