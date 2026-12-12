@@ -452,7 +452,18 @@ private:
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
 	uint64_t prompts_seen_version = UINT64_MAX;
-	HashMap<HtmlUI::NodeId, String> prompt_keys;
+	// <godot-input> prompts: what each shows (so an unchanged one is left alone), the action and its bindings' signature (an
+	// InputMap edit changes it), and whether the label is the author's.
+	struct PromptState {
+		String key;
+		StringName action;
+		uint32_t signature = 0;
+		String written_label; // the aria-label this view wrote, to tell it from one the author set
+	};
+	HashMap<HtmlUI::NodeId, PromptState> prompt_states;
+	uint32_t prompts_env_seen = 0;
+	int emitted_device = -1;
+	int emitted_family = -1;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
@@ -504,6 +515,9 @@ private:
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
+	bool _prompts_stale() const;
+	uint32_t _prompt_environment() const;
+	void _build_prompt_glyph(HtmlUI::NodeId p_parent, const Dictionary &p_part);
 	void _sync_cursor_element();
 	bool _is_inert(HtmlUI::NodeId p_node) const;
 	bool _blocked_by_inert(const Vector2 &p_pos);
@@ -881,6 +895,9 @@ public:
 	static String get_input_device();
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
+	// While locked, what the player presses no longer changes the device (set_input_device() still does).
+	static void set_input_device_locked(bool p_locked);
+	static bool is_input_device_locked();
 	bool is_animating() const { return animating; }
 	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
 	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).

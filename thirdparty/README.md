@@ -605,6 +605,29 @@ Patches:
 - `0001-backport-upstream-commit-63f2f57.patch` ([GH-121974](https://github.com/godotengine/godot/pull/121974))
 
 
+## kenney_input_prompts
+
+- Upstream: https://kenney.nl/assets/input-prompts
+- Version: 1.5A (2026)
+- License: CC0 1.0
+
+Used by `modules/html_ui` for the built-in glyphs of `<godot-input>` (button prompts for the keyboard, mouse and Xbox,
+PlayStation and Switch pads), turned into path data at build time by `modules/html_ui/view/input_glyphs/input_glyphs_gen.py`
+and drawn as inline SVG in the element's colour. Only the files that script's table names are kept.
+
+Files extracted from upstream source:
+
+- `License.txt`
+- `Keyboard & Mouse/Vector/keyboard_*.svg` and `mouse_*.svg` as `keyboard/`, `Xbox Series/Vector/xbox_*.svg` as `xbox/`,
+  `PlayStation Series/Vector/playstation*.svg` as `playstation/` and `Nintendo Switch/Vector/switch_*.svg` as `switch/`: the
+  filled variants, not the `_outline` ones, unchanged. The folder names in the pack are different, so the build reads the
+  short names
+
+Notes:
+
+- The pack was taken from a mirror of Kenney's zip (https://github.com/Maaack/Kenney-Input-Prompts, its `License.txt` intact),
+  because the zip on kenney.nl is only served through a signed download link. The files are the ones in his zip
+
 ## lexbor
 
 - Upstream: https://github.com/lexbor/lexbor

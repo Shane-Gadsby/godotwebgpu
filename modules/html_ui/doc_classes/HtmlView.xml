@@ -463,6 +463,12 @@
 				Returns [code]true[/code] while a drag started in or handed to this page is going on.
 			</description>
 		</method>
+		<method name="is_input_device_locked" qualifiers="static" experimental="">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the device in use is held by [method set_input_device_locked].
+			</description>
+		</method>
 		<method name="cancel_drag" experimental="">
 			<return type="void" />
 			<description>
@@ -555,7 +561,7 @@
 		<method name="get_input_device" qualifiers="static" experimental="">
 			<return type="String" />
 			<description>
-				The device the player used last: [code]"keyboard"[/code] (keyboard and mouse), [code]"gamepad"[/code] or [code]"touch"[/code]. It follows every input event the views see. CSS reads it with [code]:-godot-device(gamepad)[/code], and [code]&lt;godot-input&gt;[/code] prompts follow it.
+				The device the player used last: [code]"keyboard"[/code] (keyboard and mouse), [code]"gamepad"[/code] or [code]"touch"[/code]. It follows the input events the views see: a key, mouse button, pad button or touch switches at once, a mouse after it has moved a dozen pixels in one burst, a stick or trigger when it is pushed past its threshold from rest (project settings [code]html_ui/input/device_switch/*[/code]), so a nudge or a drifting stick does not flip it. CSS reads it with [code]:-godot-device(gamepad)[/code] (also [code]keyboard[/code], [code]mouse[/code], [code]touch[/code] and, for the pad in use, [code]xbox[/code], [code]playstation[/code], [code]switch[/code] and [code]generic[/code]), [signal input_device_changed] tells scripts, and [code]&lt;godot-input&gt;[/code] prompts follow it.
 			</description>
 		</method>
 		<method name="get_virtual_cursor_position" qualifiers="const" experimental="">
@@ -621,7 +627,14 @@
 			<param index="0" name="device" type="String" />
 			<param index="1" name="gamepad_family" type="String" default="&quot;generic&quot;" />
 			<description>
-				Sets the device in use by hand, for a game that knows better than the events do (a controller that never reports a button until pressed) and for tests.
+				Sets the device in use by hand, for a game that knows better than the events do (a controller that never reports a button until pressed) and for tests. The next input event can change it again; to keep it, see [method set_input_device_locked].
+			</description>
+		</method>
+		<method name="set_input_device_locked" qualifiers="static" experimental="">
+			<return type="void" />
+			<param index="0" name="locked" type="bool" />
+			<description>
+				While [code]true[/code], what the player presses and moves no longer changes the device in use, so [code]&lt;godot-input&gt;[/code] prompts and [code]:-godot-device()[/code] stay as [method set_input_device] left them: a console build that only ever shows its pad's glyphs, a tutorial that shows one family. [method set_input_device] itself still works.
 			</description>
 		</method>
 		<method name="set_virtual_cursor_position" experimental="">
@@ -841,6 +854,13 @@
 			<param index="4" name="pitch_scale" type="float" />
 			<description>
 				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
+			</description>
+		</signal>
+		<signal name="input_device_changed" experimental="">
+			<param index="0" name="device" type="String" />
+			<param index="1" name="gamepad_family" type="String" />
+			<description>
+				Emitted, while the view updates, when the device in use ([method get_input_device]) or the family of the pad in use ([method get_gamepad_family]) changes: the player picked up the pad, or went back to the keyboard. Not emitted for what the view saw when it started.
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">

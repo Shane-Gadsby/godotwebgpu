@@ -893,8 +893,8 @@ void HtmlView::_frame(double p_delta) {
 	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
-	if (HtmlInputDevice::get_serial() != device_serial_seen) {
-		queue_update(); // another view saw the player switch device
+	if (HtmlInputDevice::get_serial() != device_serial_seen || _prompts_stale()) {
+		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
 	_hold_tick(p_delta);
 	_tick_scroll_comfort(p_delta);
@@ -2230,6 +2230,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_input_device"), &HtmlView::get_input_device);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_gamepad_family"), &HtmlView::get_gamepad_family);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device", "device", "gamepad_family"), &HtmlView::set_input_device, DEFVAL("generic"));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_input_device_locked", "locked"), &HtmlView::set_input_device_locked);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_input_device_locked"), &HtmlView::is_input_device_locked);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "inert"), "set_inert", "is_inert");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "haptics_enabled"), "set_haptics_enabled", "get_haptics_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "stick_scroll_enabled"), "set_stick_scroll_enabled", "get_stick_scroll_enabled");
@@ -2240,6 +2242,7 @@ void HtmlView::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
+	ADD_SIGNAL(MethodInfo("input_device_changed", PropertyInfo(Variant::STRING, "device"), PropertyInfo(Variant::STRING, "gamepad_family")));
 
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_OVERLAY);

@@ -942,3 +942,20 @@ Limits and what is not here yet: a script's text is read by a line scan (top lev
 inner classes); the handler and member lists cannot know which script a screen's scene gives its page, so they offer all of them;
 `.tscn` and GDScript string uses of classes (`query_selector(".btn")`) are the usages feature's (task 281); entities in a
 `style=""` value are not decoded (the raw text is parsed); an `Expression` is tokenised, not parsed. Tests: `[HtmlUI][Language]`.
+
+## Button prompts (task 290)
+
+`<godot-input action>` (task 194) draws built-in vector glyphs: Kenney Input Prompts (CC0, `thirdparty/kenney_input_prompts/`, only
+the SVGs the table uses), turned into `input_glyph_data.gen.h` by `view/input_glyphs/input_glyphs_gen.py` and parsed into the prompt
+as an inline `<svg>` 2em square with `fill: currentColor` from the UA sheet (accent paths keep their colour); `generic` pads use the
+Xbox art with their own labels. Precedence: a set's texture, a set's SVG, a set's label, the built-in SVG, label text
+(`html_ui/input/glyph_style` = Text skips the art). `HtmlInputDevice::note_event` applies the hysteresis: presses switch at once;
+mouse by accumulated distance with a 300 ms burst gap; sticks and triggers by a per-axis Schmitt trigger
+(`html_ui/input/device_switch/*`); emulated events ignored; an equal motion seen twice in one frame counts once; `set_locked`. The
+family sets `STATE_FAMILY_*` (bits 27-29) on the document element for `:-godot-device(xbox|playstation|switch|generic)`. The prompt
+sync polls a hash of each prompt's action bindings, the active glyph set and revision, the glyph style and the locale in `_frame`, so
+a remap redraws without an event. Prompts are `role="img"` with a translatable `aria-label` ("Press {keys} to {action}",
+`HtmlInputGlyphs.action_verb`). `HtmlView.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
+game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
+a web export.
+
