@@ -1544,7 +1544,7 @@
 			If [code]true[/code], trims trailing whitespace when saving a script. Trailing whitespace refers to tab and space characters placed at the end of lines. Since these serve no practical purpose, they can and should be removed to make version control diffs less noisy.
 		</member>
 		<member name="text_editor/behavior/formatting/css_blank_lines_between_rules_min" type="int" setter="" getter="">
-			The blank lines [b]Reformat Code[/b] adds after a rule in a [code].css[/code] file or a [code]&lt;style&gt;[/code] element when there are fewer. Rider adds none. A project's [code].editorconfig[/code] overrides it ([code]css_blank_lines_between_rules_min[/code]).
+			The blank lines [b]Reformat Code[/b] adds after a rule in a [code].css[/code] file or a [code]&lt;style&gt;[/code] element when there are fewer. Rider adds one. A project's [code].editorconfig[/code] overrides it ([code]css_blank_lines_between_rules_min[/code]).
 		</member>
 		<member name="text_editor/behavior/formatting/css_blank_lines_max" type="int" setter="" getter="">
 			The most blank lines left between two things in CSS. More are removed.
@@ -1611,6 +1611,9 @@
 		</member>
 		<member name="text_editor/behavior/general/find_in_file_extensions" type="PackedStringArray" setter="" getter="">
 			Text-based file extensions to include in the editor's "Find in Files" feature. You can add e.g. [code]tscn[/code] if you wish to also parse your scene files, especially if you use built-in scripts which are serialized in the scene files.
+		</member>
+		<member name="text_editor/behavior/html/emmet_expand_with_tab" type="bool" setter="" getter="">
+			If [code]true[/code], pressing [kbd]Tab[/kbd] after an Emmet abbreviation in an [code].html[/code] or [code].css[/code] file expands it ([code]ul&gt;li*3[/code], [code]m10[/code], [code]@media[/code]). Turn it off if Tab should only indent there: abbreviations are still offered in the completion list, and live templates still expand with [kbd]Tab[/kbd].
 		</member>
 		<member name="text_editor/behavior/indent/auto_indent" type="bool" setter="" getter="">
 			If [code]true[/code], automatically indents code when pressing the [kbd]Enter[/kbd] key based on blocks above the new line.

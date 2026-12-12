@@ -219,7 +219,7 @@ void HtmlCodeEditor::register_with_editor() {
 	EDITOR_DEF("text_editor/behavior/formatting/html_blank_lines_max", 2);
 	EDITOR_DEF("text_editor/behavior/formatting/html_do_not_indent_children_of", "html, body, thead, tbody, tfoot");
 	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_max", 2);
-	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 0);
+	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 1);
 	EDITOR_DEF("text_editor/behavior/formatting/css_hex_color_case", 0);
 	if (EditorSettings::get_singleton()) {
 		EditorSettings *settings = EditorSettings::get_singleton();
@@ -232,6 +232,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
+	ED_SHORTCUT("html_ui/surround_with_live_template", TTRC("Surround with Live Template"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::T);
 	HtmlCodeSnippets::register_with_editor();
 	HtmlCodeNavigation::register_shortcuts();
 	if (ScriptEditor::get_singleton()) {
@@ -797,15 +798,21 @@ void HtmlCodeEditor::reformat_code(bool p_report_errors) {
 	const String text = edit->get_text();
 	const Ref<LangDocument> doc = LangDocument::analyse(get_path(), text);
 
-	// The selected lines (a selection that ends at the start of a line does not include it), else the whole file.
+	// The selected lines of every caret that has a selection, each by itself (a selection that ends at the start of a line does not
+	// include it), else the whole file.
 	Vector<Vector2i> ranges;
 	if (p_report_errors && edit->has_selection()) {
-		const int from = edit->get_selection_from_line();
-		int to = edit->get_selection_to_line();
-		if (to > from && edit->get_selection_to_column() == 0) {
-			to--;
+		for (int caret = 0; caret < edit->get_caret_count(); caret++) {
+			if (!edit->has_selection(caret)) {
+				continue;
+			}
+			const int from = edit->get_selection_from_line(caret);
+			int to = edit->get_selection_to_line(caret);
+			if (to > from && edit->get_selection_to_column(caret) == 0) {
+				to--;
+			}
+			ranges.push_back(Vector2i(from + 1, to + 1));
 		}
-		ranges.push_back(Vector2i(from + 1, to + 1));
 	}
 	const LangFormatResult result = lang_format(**doc, get_format_options(), ranges);
 	if (result.error != OK) {

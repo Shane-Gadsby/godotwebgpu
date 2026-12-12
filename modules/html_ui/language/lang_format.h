@@ -55,7 +55,7 @@ struct LangFormatOptions {
 	int max_line_length = 120; // Where text and attributes wrap; 0 never wraps.
 	int html_blank_lines_max = 2; // The most blank lines kept between two things in HTML. More are removed.
 	int css_blank_lines_max = 2;
-	int css_blank_lines_between_rules_min = 0; // Blank lines added after a rule when there are fewer. Rider adds none.
+	int css_blank_lines_between_rules_min = 1; // Blank lines added after a rule when there are fewer. Rider adds one (BLANK_LINES_BETWEEN_BLOCKS).
 	String html_no_indent_children = "html, body, thead, tbody, tfoot"; // Rider's "Do not indent children of".
 	LangHexCase hex_case = HEX_CASE_KEEP;
 	String eol; // "\n" or "\r\n"; empty keeps the first line break of the text.
@@ -70,6 +70,14 @@ struct LangFormatAnchor {
 	int length = 0;
 };
 
+struct LangFormatPiece {
+	int src_begin = 0;
+	int src_end = 0;
+	int text_begin = 0;
+	int text_end = 0;
+	String text;
+};
+
 struct LangFormatResult {
 	Error error = OK;
 	String message; // Why it could not format.
@@ -79,12 +87,10 @@ struct LangFormatResult {
 
 	Vector<LangFormatAnchor> anchors; // Of the whole formatted text, sorted.
 	HashSet<int> gap_breaks; // The anchors that a line break follows in the original, before the next anchor.
-	// With line ranges: the original [src_begin, src_end) was replaced by [out_begin, out_end) of the whole formatted text, which
-	// is [src_begin, src_begin + out_end - out_begin) of `text`. -1 when the whole text was formatted.
-	int merge_src_begin = -1;
-	int merge_src_end = -1;
-	int merge_out_begin = -1;
-	int merge_out_end = -1;
+	// With line ranges: the pieces of the original that were laid out again, [src_begin, src_end) of the original being
+	// [text_begin, text_end) of `text`; the rest of the text is as it was. Empty when the whole text was formatted. The anchors of a
+	// ranged result are those inside the pieces, with offsets into `text`.
+	Vector<LangFormatPiece> pieces;
 
 	// Where an offset of the text that was formatted is in `text`: inside a token the same place in it, in white space the end of the
 	// token before (the start of the next one when a line break lies between).

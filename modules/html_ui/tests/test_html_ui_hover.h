@@ -32,6 +32,8 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/language/lang_catalog.h"
@@ -41,8 +43,6 @@
 #include "modules/html_ui/language/lang_hover.h"
 #include "modules/html_ui/language/lang_media.h"
 #include "modules/html_ui/language/lang_values.h"
-#include "core/io/file_access.h"
-#include "core/os/os.h"
 #include "modules/html_ui/language/project_index.h"
 #include "modules/html_ui/style/style_engine.h"
 

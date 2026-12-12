@@ -325,6 +325,9 @@ private:
 		const LangToken &t = T[p_i];
 		if (t.kind == TOKEN_CSS_COMMENT) {
 			w.emit_comment(t.begin, t.end);
+		} else if (t.kind == TOKEN_CSS_VALUE_URL && src.substr(t.begin, t.end - t.begin).to_lower().begins_with("url(") && src[t.end - 1] == ')') {
+			// url( a.png ): the white space inside the parentheses goes, as Rider does.
+			w.lit(src.substr(t.begin, 4) + src.substr(t.begin + 4, t.end - t.begin - 5).strip_edges() + ")");
 		} else if (t.kind == TOKEN_CSS_VALUE_COLOR && opt.hex_case != HEX_CASE_KEEP) {
 			const String text = src.substr(t.begin, t.end - t.begin);
 			w.emit_as(t.begin, opt.hex_case == HEX_CASE_LOWER ? text.to_lower() : text.to_upper());
@@ -342,6 +345,19 @@ private:
 
 	// The colon that follows a declaration's name: the only one of a declaration that is laid out (a value may hold JSON).
 	int decl_colon = -1;
+	// What the statement being laid out is, as far as its spacing goes (set by _tokens()).
+	bool at_media = false; // `@media`: its conditions are laid out, range operators included.
+	bool keep_spacing = false; // `@supports` and `@container`: the white space is as written, as Rider leaves it.
+	bool grid_template = false; // grid-template*: no space is added after the colon.
+	Vector<bool> selector_parens; // The parentheses open now: true for a pseudo-class's (`:is(.a,.b)`, which keeps its spacing).
+
+	bool _is_range_op(int p_i) const {
+		if (p_i < 0 || p_i >= n || T[p_i].end - T[p_i].begin != 1) {
+			return false;
+		}
+		const char32_t c = src[T[p_i].begin];
+		return c == '<' || c == '>' || c == '=';
+	}
 
 	// Is the colon at p_i one that is laid out: a declaration's own, or a media feature's inside parentheses.
 	bool _spaced_colon(int p_i, Context p_context, int p_depth) const {
@@ -351,6 +367,18 @@ private:
 	// What goes between two tokens of one statement.
 	Sep _separator(int p_a, int p_b, Context p_context, int p_depth) const {
 		const Gap g = _gap_before(p_b);
+		if (p_context == CTX_PRELUDE && T[p_a].kind == TOKEN_CSS_AT_KEYWORD && _is_open(p_b)) {
+			return SEP_SPACE; // `@media(min-width: 1px)` is `@media (min-width: 1px)`.
+		}
+		if (T[p_a].kind != TOKEN_CSS_COMMENT && T[p_b].kind != TOKEN_CSS_COMMENT && ((p_context == CTX_PRELUDE && keep_spacing) || (!selector_parens.is_empty() && selector_parens[selector_parens.size() - 1]))) {
+			return g.ws ? SEP_SPACE : SEP_NONE;
+		}
+		if (p_context == CTX_PRELUDE && at_media && p_depth > 0 && (_is_range_op(p_a) != _is_range_op(p_b)) && !_is_open(p_a) && !_is_close(p_b)) {
+			return SEP_SPACE; // `(width>=600px)` is `(width >= 600px)`.
+		}
+		if (p_context == CTX_VALUE && p_depth > 0 && !_is_open(p_a) && !_is_close(p_b) && T[p_a].kind != TOKEN_CSS_COMMENT && ((T[p_a].kind == TOKEN_CSS_OPERATOR && T[p_a].end - T[p_a].begin == 1 && (src[T[p_a].begin] == '*' || src[T[p_a].begin] == '/')) || (T[p_b].kind == TOKEN_CSS_OPERATOR && T[p_b].end - T[p_b].begin == 1 && (src[T[p_b].begin] == '*' || src[T[p_b].begin] == '/')))) {
+			return SEP_SPACE; // calc(100%/3) is calc(100% / 3).
+		}
 		if (_is_open(p_a) && T[p_a].kind != TOKEN_CSS_COMMENT) {
 			return SEP_NONE;
 		}
@@ -359,21 +387,19 @@ private:
 		}
 		if (_is_punct(p_a, ',')) {
 			if (g.newlines > 0) {
-				return (p_context == CTX_PRELUDE && p_depth == 0) ? SEP_BREAK_SAME : SEP_BREAK_CONT;
+				// A line break after a comma is kept, under the line's own start (Rider does not indent the continuation).
+				return p_depth == 0 ? SEP_BREAK_SAME : SEP_BREAK_CONT;
 			}
 			return SEP_SPACE;
 		}
 		if (_spaced_colon(p_a, p_context, p_depth)) {
-			return SEP_SPACE;
+			return grid_template ? (g.ws ? SEP_SPACE : SEP_NONE) : SEP_SPACE;
 		}
 		if (T[p_b].kind == TOKEN_CSS_IMPORTANT) {
 			return SEP_SPACE;
 		}
 		if (T[p_a].kind == TOKEN_CSS_SELECTOR_COMBINATOR || T[p_b].kind == TOKEN_CSS_SELECTOR_COMBINATOR) {
 			return SEP_SPACE;
-		}
-		if (g.newlines > 0) {
-			return p_context == CTX_VALUE ? SEP_BREAK_CONT : SEP_SPACE;
 		}
 		return g.ws ? SEP_SPACE : SEP_NONE;
 	}
@@ -382,6 +408,18 @@ private:
 	bool _tokens(int p_from, int p_to, int p_level, Context p_context) {
 		int depth = 0;
 		decl_colon = -1;
+		at_media = false;
+		keep_spacing = false;
+		grid_template = false;
+		selector_parens.clear();
+		if (p_context == CTX_PRELUDE && p_from < p_to && T[p_from].kind == TOKEN_CSS_AT_KEYWORD) {
+			const String at = src.substr(T[p_from].begin, T[p_from].end - T[p_from].begin).to_lower();
+			at_media = at == "@media";
+			keep_spacing = at == "@supports" || at == "@container";
+		}
+		if (p_context == CTX_VALUE && p_from < p_to) {
+			grid_template = src.substr(T[p_from].begin, T[p_from].end - T[p_from].begin).to_lower().begins_with("grid-template");
+		}
 		if (p_context == CTX_VALUE) {
 			int d = 0;
 			for (int i = p_from; i < p_to; i++) {
@@ -419,8 +457,12 @@ private:
 				depth = MAX(depth - 1, 0);
 			}
 			_emit_token(i);
+			if (_is_close(i) && !selector_parens.is_empty()) {
+				selector_parens.resize(selector_parens.size() - 1);
+			}
 			if (_is_open(i)) {
 				depth++;
+				selector_parens.push_back(p_context == CTX_PRELUDE && T[i].kind == TOKEN_CSS_SELECTOR_PSEUDO);
 			}
 		}
 		return true;
@@ -462,12 +504,32 @@ private:
 	}
 
 	// The statements of a block, up to its `}` (not consumed) or the end.
-	bool _block(int p_level, bool p_top, int p_open = -1) {
+	// The blank lines to keep between the `{` and the `}` of a block with nothing in it, which the caller puts before the `}`.
+	int closing_blank = 0;
+
+	// Does the statement before p_from (which is the `;` or `}` that ended it) start with the at-keyword p_name?
+	bool _previous_statement_starts_with(int p_end, const char *p_name) const {
+		int k = p_end - 1;
+		while (k >= 0 && !(T[k].kind == TOKEN_CSS_PUNCT && T[k].end - T[k].begin == 1 && (src[T[k].begin] == ';' || src[T[k].begin] == '}' || src[T[k].begin] == '{'))) {
+			k--;
+		}
+		k++;
+		while (k < p_end && T[k].kind == TOKEN_CSS_COMMENT) {
+			k++;
+		}
+		return k < p_end && T[k].kind == TOKEN_CSS_AT_KEYWORD && src.substr(T[k].begin, T[k].end - T[k].begin).to_lower() == p_name;
+	}
+
+	bool _block(int p_level, bool p_top, int p_open = -1, bool p_keyframes = false) {
 		bool first = true;
 		while (pos < n) {
 			if (_is_punct(pos, '}')) {
 				if (p_top) {
 					return _fail(T[pos].begin, "a `}` with no `{`");
+				}
+				if (first && p_open >= 0) {
+					const Gap inside = measure_gap(src, p_open + 1, T[pos].begin);
+					closing_blank = inside.clean && inside.newlines > 1 ? MIN(inside.newlines - 1, opt.css_blank_lines_max) : 0;
 				}
 				return true;
 			}
@@ -486,7 +548,13 @@ private:
 			const bool after_rule = pos > 0 && _is_punct(pos - 1, '}');
 			int blank = g.newlines > 0 ? g.newlines - 1 : 0;
 			blank = MIN(blank, opt.css_blank_lines_max);
-			if (after_rule) {
+			if (after_rule && !p_keyframes) {
+				blank = MAX(blank, opt.css_blank_lines_between_rules_min);
+			}
+			bool is_rule = false;
+			const int end = T[pos].kind == TOKEN_CSS_COMMENT ? pos : _statement_end(pos, is_rule);
+			if (is_rule && !first && pos > 0 && _is_punct(pos - 1, ';') && !p_keyframes && (!p_top ? true : _previous_statement_starts_with(pos - 1, "@layer"))) {
+				// A rule that follows a declaration (a nested rule), or an @layer statement: Rider's blank line around nested blocks.
 				blank = MAX(blank, opt.css_blank_lines_between_rules_min);
 			}
 			if (first) {
@@ -494,7 +562,8 @@ private:
 			}
 
 			if (T[pos].kind == TOKEN_CSS_COMMENT) {
-				const bool trailing = g.newlines == 0 && pos > 0;
+				// A comment on the line of a rule's closing brace is the next thing's, on its own line: Rider moves it.
+				const bool trailing = g.newlines == 0 && pos > 0 && !after_rule;
 				if (trailing) {
 					w.cancel_break();
 					w.space(false);
@@ -510,8 +579,6 @@ private:
 			w.brk(p_level, blank);
 			first = false;
 
-			bool is_rule = false;
-			const int end = _statement_end(pos, is_rule);
 			if (is_rule) {
 				if (end > pos) {
 					if (!_tokens(pos, end, p_level, CTX_PRELUDE)) {
@@ -520,14 +587,17 @@ private:
 					w.space(false);
 				}
 				w.lit("{");
+				const bool keyframes = T[pos].kind == TOKEN_CSS_AT_KEYWORD && src.substr(T[pos].begin, T[pos].end - T[pos].begin).to_lower().ends_with("keyframes");
 				pos = end + 1;
-				if (!_block(p_level + 1, false, T[end].begin)) {
+				closing_blank = 0;
+				if (!_block(p_level + 1, false, T[end].begin, keyframes)) {
 					return false;
 				}
 				if (pos >= n || !_is_punct(pos, '}')) {
 					return _fail(T[end].begin, "a `{` that is never closed");
 				}
-				w.brk(p_level);
+				w.brk(p_level, closing_blank);
+				closing_blank = 0;
 				_emit_token(pos);
 				pos++;
 				// What follows a rule is on a line of its own, unless it is a comment on the same line (handled above).
@@ -574,6 +644,12 @@ bool tag_in(const String &p_tag, const char *const *p_list) {
 // on the page. Everything else, a component's tag included, is part of the line it stands in.
 bool is_block_tag(const String &p_tag) {
 	static const char *const tags[] = { "address", "article", "aside", "base", "blockquote", "body", "caption", "colgroup", "dd", "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "legend", "li", "link", "main", "menu", "meta", "nav", "noscript", "ol", "optgroup", "option", "p", "pre", "script", "search", "section", "summary", "style", "table", "tbody", "td", "template", "tfoot", "th", "thead", "title", "tr", "ul", nullptr };
+	return tag_in(p_tag, tags);
+}
+
+// The elements Rider lays out as part of their line (its "inline elements" list): the others are blocks to it.
+bool is_rider_inline_tag(const String &p_tag) {
+	static const char *const tags[] = { "a", "abbr", "acronym", "b", "basefont", "bdo", "big", "br", "cite", "code", "dfn", "em", "font", "i", "img", "input", "kbd", "label", "q", "s", "samp", "select", "small", "span", "strike", "strong", "sub", "sup", "textarea", "tt", "u", "var", "del", "ins", nullptr };
 	return tag_in(p_tag, tags);
 }
 
@@ -872,11 +948,17 @@ private:
 		}
 	}
 
+	// Set by _emit_start_tag(): the tag it wrote has a line break in it.
+	bool last_tag_wrapped = false;
+
 	void _emit_start_tag(int p_node, int p_level) {
 		const HtmlSourceNode &n = tree.nodes[p_node];
+		last_tag_wrapped = false;
 		w.emit(n.start_tag_span.begin, n.name_span.end);
 		const int gt = n.start_tag_span.end - 1;
 		const int align = w.col + 1;
+		// Attributes that start on a line of their own, one under the other, as Rider keeps them: two levels in, whatever the tag's length.
+		const bool own_lines = !n.attributes.is_empty() && measure_gap(src, n.name_span.end, n.attributes[0].name_span.begin).newlines > 0;
 		bool slash = n.self_closing;
 		int prev_end = n.name_span.end;
 		for (int i = 0; i < n.attributes.size(); i++) {
@@ -902,12 +984,22 @@ private:
 			}
 			const Gap g = measure_gap(src, prev_end, a.name_span.begin);
 			if (i == 0) {
-				w.space(false);
+				if (own_lines) {
+					w.brk(p_level + 2);
+					last_tag_wrapped = true;
+				} else {
+					w.space(false);
+				}
 			} else {
 				const int closing = (i == n.attributes.size() - 1) ? (slash ? 2 : 1) : 0;
 				const bool too_long = opt.max_line_length > 0 && w.col + 1 + first_line + closing > opt.max_line_length;
 				if (g.newlines > 0 || too_long) {
-					w.brk(p_level, 0, MAX(align - w.indent_width(p_level), 0));
+					if (own_lines) {
+						w.brk(p_level + 2);
+					} else {
+						w.brk(p_level, 0, MAX(align - w.indent_width(p_level), 0));
+					}
+					last_tag_wrapped = true;
 				} else {
 					w.space(false);
 				}
@@ -1006,7 +1098,15 @@ private:
 		}
 		if (first < last) {
 			const Gap lead = measure_gap(src, inner_begin, first);
-			if (lead.newlines > 0) {
+			const String code = src.substr(first, last - first);
+			// Text that holds a template literal or a line continued with a backslash is meaningful in its white space.
+			const bool white_space_matters = code.contains_char('`') || code.contains("\\\n");
+			if (lead.newlines > 0 && !white_space_matters) {
+				// As Rider lays the code out under its tag: the block moves as a whole, one level in, and its own indentation is kept
+				// relative to its first line. (Rider also formats JavaScript, which the engine does not: the lines stay as written.)
+				w.brk(p_level + 1);
+				w.emit_comment(first, last);
+			} else if (lead.newlines > 0) {
 				// The text keeps its own indentation: it is code the engine reads as written.
 				const int line_start = src.rfind_char('\n', first) + 1;
 				w.brk(0);
@@ -1085,7 +1185,9 @@ private:
 		}
 		const Gap start_gap = measure_gap(src, inner_begin, items[0].begin);
 		const Gap end_gap = has_end ? measure_gap(src, items[items.size() - 1].end, inner_end) : Gap();
-		const bool expanded = ((has_block_child || structural) && (block_container || structural)) || start_gap.newlines > 0 || end_gap.newlines > 0;
+		const bool wrapped_block = last_tag_wrapped && !is_rider_inline_tag(n.tag);
+		// A block whose start tag is wrapped has its end tag on a line of its own: that break is the layout's, not the text's.
+		const bool expanded = ((has_block_child || structural) && (block_container || structural)) || start_gap.newlines > 0 || (end_gap.newlines > 0 && !wrapped_block);
 
 		w.wrap_level = child_level;
 		if (expanded) {
@@ -1095,7 +1197,7 @@ private:
 		}
 		_emit_children(items, child_level, structural, block_container || structural);
 		if (has_end) {
-			if (expanded) {
+			if (expanded || wrapped_block) {
 				w.brk(p_level);
 			} else if (end_gap.ws && !block_container) {
 				w.space();
@@ -1111,16 +1213,24 @@ private:
 // ---- The result ----
 
 int LangFormatResult::map_offset(int p_offset) const {
-	if (merge_src_begin >= 0) {
-		if (p_offset < merge_src_begin) {
-			return p_offset;
+	// With line ranges the text outside the pieces is as it was, moved by what the pieces before it grew by.
+	int shift_before = 0;
+	const LangFormatPiece *inside = nullptr;
+	for (const LangFormatPiece &piece : pieces) {
+		if (p_offset < piece.src_begin) {
+			return p_offset + shift_before;
 		}
-		if (p_offset >= merge_src_end) {
-			return p_offset - merge_src_end + merge_src_begin + (merge_out_end - merge_out_begin);
+		if (p_offset < piece.src_end) {
+			inside = &piece;
+			break;
 		}
+		shift_before = piece.text_end - piece.src_end;
+	}
+	if (!pieces.is_empty() && !inside) {
+		return p_offset + shift_before;
 	}
 	if (anchors.is_empty()) {
-		return MAX(merge_src_begin, 0);
+		return inside ? inside->text_begin : 0;
 	}
 	// The last anchor that starts at or before the offset.
 	int lo = 0;
@@ -1148,11 +1258,125 @@ int LangFormatResult::map_offset(int p_offset) const {
 			out = a.out + a.length;
 		}
 	}
-	if (merge_src_begin >= 0) {
-		return merge_src_begin + CLAMP(out - merge_out_begin, 0, merge_out_end - merge_out_begin);
+	if (inside) {
+		return CLAMP(out, inside->text_begin, inside->text_end);
 	}
 	return out;
 }
+
+namespace {
+
+struct Vector2iSort {
+	bool operator()(const Vector2i &p_a, const Vector2i &p_b) const { return p_a.x < p_b.x || (p_a.x == p_b.x && p_a.y < p_b.y); }
+};
+
+int leading_columns(const String &p_text, int p_line_begin, const LangFormatOptions &p_options) {
+	int w = 0;
+	for (int i = p_line_begin; i < p_text.length(); i++) {
+		if (p_text[i] == ' ') {
+			w++;
+		} else if (p_text[i] == '\t') {
+			w += p_options.tab_width;
+		} else {
+			break;
+		}
+	}
+	return w;
+}
+
+bool blank_line(const String &p_text, int p_line_begin) {
+	for (int i = p_line_begin; i < p_text.length() && p_text[i] != '\n'; i++) {
+		if (p_text[i] != ' ' && p_text[i] != '\t' && p_text[i] != '\r') {
+			return false;
+		}
+	}
+	return true;
+}
+
+// How many columns the lines of a piece move: the line that holds the piece (the nearest line above it in the layout that is less
+// indented than the piece's first line) is at some column in the layout and at another in the text, and the piece follows the text.
+int _range_indent_shift(const String &p_src, const String &p_out, const Vector<LangFormatAnchor> &p_anchors, int p_first_anchor, int p_out_begin, const LangFormatOptions &p_options) {
+	const int first_line = SourceText::line_start(p_out, p_out_begin);
+	const int first_width = leading_columns(p_out, first_line, p_options);
+	int line = first_line;
+	while (line > 0) {
+		// The line above: its start.
+		const int above = SourceText::line_start(p_out, line - 1);
+		line = above;
+		if (blank_line(p_out, above)) {
+			continue;
+		}
+		if (leading_columns(p_out, above, p_options) >= first_width) {
+			continue;
+		}
+		// The holder. Its first anchor gives the same line in the text.
+		int line_end = p_out.find_char('\n', above);
+		line_end = line_end < 0 ? p_out.length() : line_end;
+		for (int i = p_first_anchor - 1; i >= 0; i--) {
+			const LangFormatAnchor &a = p_anchors[i];
+			if (a.out >= above && a.out < line_end) {
+				const int src_line = SourceText::line_start(p_src, a.src);
+				return leading_columns(p_src, src_line, p_options) - leading_columns(p_out, above, p_options);
+			}
+			if (a.out < above) {
+				break;
+			}
+		}
+		return 0;
+	}
+	return 0;
+}
+
+String make_indent(int p_columns, const LangFormatOptions &p_options) {
+	p_columns = MAX(p_columns, 0);
+	if (p_options.indent.contains("\t") && p_options.tab_width > 0) {
+		return String("\t").repeat(p_columns / p_options.tab_width) + String(" ").repeat(p_columns % p_options.tab_width);
+	}
+	return String(" ").repeat(p_columns);
+}
+
+// The text of a piece with the indentation of its lines moved by p_shift columns (the first line's only when the piece starts a
+// line), and the piece's anchors, with their out offsets relative to the new text.
+String _shift_indentation(const String &p_text, bool p_first_line_starts, int p_shift, const LangFormatOptions &p_options, const Vector<LangFormatAnchor> &p_anchors, int p_first, int p_last, int p_out_begin, Vector<LangFormatAnchor> &r_anchors) {
+	String result;
+	int moved = 0; // How much the text so far grew against p_text.
+	int line_begin = 0;
+	int next_anchor = p_first;
+	while (line_begin <= p_text.length()) {
+		int line_end = p_text.find_char('\n', line_begin);
+		const bool last_line = line_end < 0;
+		line_end = last_line ? p_text.length() : line_end;
+		int content = line_begin;
+		while (content < line_end && (p_text[content] == ' ' || p_text[content] == '\t')) {
+			content++;
+		}
+		const bool shifted = p_shift != 0 && (line_begin > 0 || p_first_line_starts) && content < line_end;
+		String indent = p_text.substr(line_begin, content - line_begin);
+		if (shifted) {
+			indent = make_indent(leading_columns(p_text, line_begin, p_options) + p_shift, p_options);
+		}
+		result += indent;
+		const int grow = indent.length() - (content - line_begin);
+		// The anchors on this line move by what the earlier lines grew, and by this one's growth when they are past the indentation.
+		while (next_anchor <= p_last && p_anchors[next_anchor].out - p_out_begin < (last_line ? p_text.length() + 1 : line_end + 1)) {
+			LangFormatAnchor a = p_anchors[next_anchor];
+			const int at = a.out - p_out_begin;
+			a.out = at + moved + (at >= content ? grow : 0);
+			r_anchors.push_back(a);
+			next_anchor++;
+		}
+		moved += grow;
+		result += p_text.substr(content, line_end - content);
+		if (last_line) {
+			break;
+		}
+		result += "\n";
+		line_begin = line_end + 1;
+	}
+	return result;
+}
+
+} // namespace
 
 LangFormatResult lang_format(const LangDocument &p_doc, const LangFormatOptions &p_options, const Vector<Vector2i> &p_line_ranges) {
 	LangFormatResult result;
@@ -1238,53 +1462,116 @@ LangFormatResult lang_format(const LangDocument &p_doc, const LangFormatOptions 
 		return result;
 	}
 
-	// Only the lines asked for: the pieces between the first and last anchor on them are replaced by what the whole file's layout
-	// made of those pieces, and everything else stays as it was.
+	// Only the lines asked for. Each range is laid out by itself: the pieces between the first and last anchor on its lines are replaced
+	// by what the whole file's layout made of them, and everything else stays as it was. The indentation is Rider's: the lines of a
+	// piece sit under the line of the element or rule that holds them as that line is in the text now, not as the whole file would
+	// have it (a misindented parent keeps its children relative to it).
 	const LineIndex &lines = p_doc.get_lines();
-	int first_line = INT_MAX;
-	int last_line = 0;
+	Vector<Vector2i> ranges;
 	for (const Vector2i &r : p_line_ranges) {
-		first_line = MIN(first_line, MIN(r.x, r.y));
-		last_line = MAX(last_line, MAX(r.x, r.y));
+		ranges.push_back(Vector2i(CLAMP(MIN(r.x, r.y) - 1, 0, lines.get_line_count() - 1), CLAMP(MAX(r.x, r.y) - 1, 0, lines.get_line_count() - 1)));
 	}
-	first_line = CLAMP(first_line - 1, 0, lines.get_line_count() - 1);
-	last_line = CLAMP(last_line - 1, 0, lines.get_line_count() - 1);
-	const int range_begin = lines.get_line_start(first_line);
-	const int range_end = lines.get_line_end(last_line, src);
-	int first = -1;
-	int last = -1;
-	for (int i = 0; i < result.anchors.size(); i++) {
-		const LangFormatAnchor &a = result.anchors[i];
-		if (first < 0 && a.src >= range_begin && a.src + a.length <= range_end) {
-			first = i;
-		}
-		if (a.src >= range_begin && a.src + a.length <= range_end) {
-			last = i;
+	ranges.sort_custom<Vector2iSort>();
+	Vector<Vector2i> merged_ranges; // Overlapping or touching ranges are one.
+	for (const Vector2i &r : ranges) {
+		if (!merged_ranges.is_empty() && r.x <= merged_ranges[merged_ranges.size() - 1].y + 1) {
+			merged_ranges.write[merged_ranges.size() - 1].y = MAX(merged_ranges[merged_ranges.size() - 1].y, r.y);
+		} else {
+			merged_ranges.push_back(r);
 		}
 	}
-	if (first < 0) {
+
+	Vector<LangFormatPiece> pieces;
+	Vector<LangFormatAnchor> piece_anchors;
+	Vector<int> piece_first_anchor; // Where the anchors of each piece start in piece_anchors.
+	for (const Vector2i &r : merged_ranges) {
+		const int range_begin = lines.get_line_start(r.x);
+		const int range_end = lines.get_line_end(r.y, src);
+		int first = -1;
+		int last = -1;
+		for (int i = 0; i < result.anchors.size(); i++) {
+			const LangFormatAnchor &a = result.anchors[i];
+			if (a.src >= range_begin && a.src + a.length <= range_end) {
+				if (first < 0) {
+					first = i;
+				}
+				last = i;
+			}
+		}
+		if (first < 0) {
+			continue;
+		}
+		const LangFormatAnchor &fa = result.anchors[first];
+		const LangFormatAnchor &la = result.anchors[last];
+		int src_begin = fa.src;
+		if (SourceText::only_space_before_on_line(src, src_begin)) {
+			src_begin = SourceText::line_start(src, src_begin);
+		}
+		int out_begin = fa.out;
+		const bool at_line_start = SourceText::only_space_before_on_line(out, out_begin);
+		if (at_line_start) {
+			out_begin = SourceText::line_start(out, out_begin);
+		}
+		const int src_end = la.src + la.length;
+		const int out_end = la.out + la.length;
+		if (!pieces.is_empty() && src_begin < pieces[pieces.size() - 1].src_end) {
+			continue; // Reached into the previous piece: it is already laid out.
+		}
+
+		// The indentation of the line the piece starts on is moved by as much as its holder's line is in the text against the layout.
+		const int shift = _range_indent_shift(src, out, result.anchors, first, out_begin, options);
+		// In a style sheet the white space before the piece is Rider's too: a rule gets its blank line before it as well as after.
+		bool starts_line = at_line_start;
+		if (p_doc.get_file_kind() == FILE_CSS && at_line_start && first > 0) {
+			const LangFormatAnchor &previous = result.anchors[first - 1];
+			const int previous_end = previous.src + previous.length;
+			if (previous_end >= (pieces.is_empty() ? 0 : pieces[pieces.size() - 1].src_end) && previous_end <= src_begin && measure_gap(src, previous_end, src_begin).clean) {
+				src_begin = previous_end;
+				out_begin = previous.out + previous.length;
+				starts_line = false;
+			}
+		}
+		LangFormatPiece piece;
+		piece.src_begin = src_begin;
+		piece.src_end = src_end;
+		piece_first_anchor.push_back(piece_anchors.size());
+		String text = out.substr(out_begin, out_end - out_begin);
+		piece.text = _shift_indentation(text, starts_line, shift, options, result.anchors, first, last, out_begin, piece_anchors);
+		pieces.push_back(piece);
+	}
+	piece_first_anchor.push_back(piece_anchors.size());
+	if (pieces.is_empty()) {
 		result.text = src;
 		result.anchors.clear();
 		return result;
 	}
-	const LangFormatAnchor &fa = result.anchors[first];
-	const LangFormatAnchor &la = result.anchors[last];
-	int src_begin = fa.src;
-	if (SourceText::only_space_before_on_line(src, src_begin)) {
-		src_begin = SourceText::line_start(src, src_begin);
+
+	// The text: the source with each piece replaced; and where each piece's text begins in it.
+	String text;
+	int cursor = 0;
+	for (int i = 0; i < pieces.size(); i++) {
+		LangFormatPiece &piece = pieces.write[i];
+		text += src.substr(cursor, piece.src_begin - cursor);
+		piece.text_begin = text.length();
+		text += piece.text;
+		piece.text_end = text.length();
+		for (int k = piece_first_anchor[i]; k < piece_first_anchor[i + 1]; k++) {
+			piece_anchors.write[k].out += piece.text_begin; // The anchors' out offsets are relative to their piece's text so far.
+		}
+		cursor = piece.src_end;
 	}
-	int out_begin = fa.out;
-	if (SourceText::only_space_before_on_line(out, out_begin)) {
-		out_begin = SourceText::line_start(out, out_begin);
+	text += src.substr(cursor);
+	result.text = text;
+	result.changed = text != src;
+	result.pieces = pieces;
+	result.anchors = piece_anchors;
+	result.gap_breaks.clear();
+	for (int i = 0; i + 1 < result.anchors.size(); i++) {
+		const LangFormatAnchor &a = result.anchors[i];
+		if (measure_gap(src, a.src + a.length, result.anchors[i + 1].src).newlines > 0) {
+			result.gap_breaks.insert(i);
+		}
 	}
-	const int src_end = la.src + la.length;
-	const int out_end = la.out + la.length;
-	result.text = src.substr(0, src_begin) + out.substr(out_begin, out_end - out_begin) + src.substr(src_end);
-	result.changed = result.text != src;
-	result.merge_src_begin = src_begin;
-	result.merge_src_end = src_end;
-	result.merge_out_begin = out_begin;
-	result.merge_out_end = out_end;
 	return result;
 }
 
@@ -1415,7 +1702,7 @@ String lang_format_editorconfig_keys() {
 		   "insert_final_newline = true | false\n"
 		   "html_blank_lines_max = <n> (blank lines kept between things in HTML, default 2)\n"
 		   "css_blank_lines_max = <n> (blank lines kept between things in CSS, default 2)\n"
-		   "css_blank_lines_between_rules_min = <n> (blank lines added after a rule, default 0)\n"
+		   "css_blank_lines_between_rules_min = <n> (blank lines added after a rule, default 1)\n"
 		   "html_do_not_indent_children_of = <tag list> (default html, body, thead, tbody, tfoot)\n"
 		   "css_hex_color_case = keep | lower | upper (default keep)\n";
 }
