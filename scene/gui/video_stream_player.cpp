@@ -45,7 +45,36 @@ int VideoStreamPlayer::sp_get_channel_count() const {
 	return playback->get_channels();
 }
 
+// Called from the audio thread by the time stretch: hands it what the resampler has, at the mix rate and at speed 1.
+int VideoStreamPlayer::_stretch_source(void *p_udata, AudioFrame *r_dest, int p_frames) {
+	VideoStreamPlayer *vp = static_cast<VideoStreamPlayer *>(p_udata);
+	const int frames = MIN(p_frames, vp->resampler.get_num_of_ready_frames());
+	if (frames <= 0) {
+		return 0;
+	}
+	vp->resampler.mix(r_dest, frames);
+	return frames;
+}
+
 bool VideoStreamPlayer::mix(AudioFrame *p_buffer, int p_frames) {
+	if (stretch_reset.clear_if_set()) {
+		stretch.reset();
+	}
+	if (stretch_rate != 1.0f && stretch.is_setup()) {
+		// Preserving the pitch: the resampler only converts the rate (it is set to speed 1), the stretch makes the speed.
+		if (!resampler.is_ready()) {
+			return false;
+		}
+		stretching_in_audio = true;
+		stretch.set_rate(stretch_rate);
+		stretch.process(p_buffer, p_frames, _stretch_source, this);
+		return true;
+	}
+	if (stretching_in_audio) {
+		// Back to the resampler alone: what the stretch still holds belongs to the speed that has ended.
+		stretching_in_audio = false;
+		stretch.reset();
+	}
 	// Check the amount resampler can really handle.
 	// If it cannot, wait "wait_resampler_phase_limit" times.
 	// This mechanism contributes to smoother pause/unpause operation.
@@ -76,6 +105,26 @@ int VideoStreamPlayer::_audio_mix_callback(void *p_udata, const float *p_data, i
 	vp->resampler.write(todo);
 
 	return todo;
+}
+
+// Called from the main thread. Sets how the speed is made: by the resampler (the pitch follows it) or, with preserve_pitch,
+// by the time stretch (the resampler only converts the rate).
+void VideoStreamPlayer::_update_stretch() {
+	const double speed = Engine::get_singleton()->get_effective_time_scale() * speed_scale;
+	const bool stretching = preserve_pitch && speed >= AudioTimeStretch::MIN_RATE && speed <= AudioTimeStretch::MAX_RATE && Math::abs(speed - 1.0) > 0.001;
+	if (stretching) {
+		resampler.set_playback_speed(1.0);
+		stretch_rate = (float)speed;
+	} else {
+		resampler.set_playback_speed(speed);
+		stretch_rate = 1.0f;
+	}
+}
+
+// Empties what has been decoded but not yet played.
+void VideoStreamPlayer::_flush_audio() {
+	resampler.flush();
+	stretch_reset.set();
 }
 
 void VideoStreamPlayer::_mix_audios(void *p_self) {
@@ -161,12 +210,12 @@ void VideoStreamPlayer::_notification(int p_notification) {
 			double delta = first_frame ? 0 : get_process_delta_time();
 			first_frame = false;
 
-			resampler.set_playback_speed(Engine::get_singleton()->get_effective_time_scale() * speed_scale);
+			_update_stretch();
 
 			playback->update(delta * speed_scale); // playback->is_playing() returns false in the last video frame
 
 			if (!playback->is_playing()) {
-				resampler.flush();
+				_flush_audio();
 				if (loop) {
 					play();
 					return;
@@ -357,7 +406,7 @@ void VideoStreamPlayer::stop() {
 
 	AudioServer::get_singleton()->set_mix_callback_state(_mix_audios, this, false);
 	playback->stop();
-	resampler.flush();
+	_flush_audio();
 	set_process_internal(false);
 }
 
@@ -439,6 +488,24 @@ float VideoStreamPlayer::get_volume_db() const {
 	}
 }
 
+void VideoStreamPlayer::set_preserve_pitch(bool p_preserve) {
+	if (preserve_pitch == p_preserve) {
+		return;
+	}
+	preserve_pitch = p_preserve;
+	if (preserve_pitch) {
+		AudioServer::get_singleton()->lock();
+		stretch.setup(AudioServer::get_singleton()->get_mix_rate());
+		AudioServer::get_singleton()->unlock();
+	}
+	_update_stretch();
+	stretch_reset.set();
+}
+
+bool VideoStreamPlayer::is_preserving_pitch() const {
+	return preserve_pitch;
+}
+
 void VideoStreamPlayer::set_speed_scale(float p_speed_scale) {
 	ERR_FAIL_COND(p_speed_scale < 0.0);
 	speed_scale = p_speed_scale;
@@ -471,7 +538,7 @@ double VideoStreamPlayer::get_stream_position() const {
 
 void VideoStreamPlayer::set_stream_position(double p_position) {
 	if (playback.is_valid()) {
-		resampler.flush();
+		_flush_audio();
 		playback->seek(p_position);
 		first_frame = true;
 	}
@@ -533,6 +600,9 @@ void VideoStreamPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_speed_scale", "speed_scale"), &VideoStreamPlayer::set_speed_scale);
 	ClassDB::bind_method(D_METHOD("get_speed_scale"), &VideoStreamPlayer::get_speed_scale);
 
+	ClassDB::bind_method(D_METHOD("set_preserve_pitch", "preserve"), &VideoStreamPlayer::set_preserve_pitch);
+	ClassDB::bind_method(D_METHOD("is_preserving_pitch"), &VideoStreamPlayer::is_preserving_pitch);
+
 	ClassDB::bind_method(D_METHOD("set_audio_track", "track"), &VideoStreamPlayer::set_audio_track);
 	ClassDB::bind_method(D_METHOD("get_audio_track"), &VideoStreamPlayer::get_audio_track);
 
@@ -563,6 +633,7 @@ void VideoStreamPlayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume_db", PROPERTY_HINT_RANGE, "-80,24,0.01,suffix:dB"), "set_volume_db", "get_volume_db");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "volume", PROPERTY_HINT_RANGE, "0,15,0.01,exp", PROPERTY_USAGE_NONE), "set_volume", "get_volume");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_scale", PROPERTY_HINT_RANGE, "0,4,0.001,or_greater"), "set_speed_scale", "get_speed_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "preserve_pitch"), "set_preserve_pitch", "is_preserving_pitch");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "autoplay"), "set_autoplay", "has_autoplay");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "paused"), "set_paused", "is_paused");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "expand"), "set_expand", "has_expand");

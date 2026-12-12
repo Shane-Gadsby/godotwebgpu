@@ -82,6 +82,7 @@ class MediaHost : public MediaProvider {
 		bool muted = false; // the muted attribute, or the mute button: the player is silent, the volume is kept
 		float volume = 1.0f;
 		double rate = 1.0; // playbackRate (the player's speed scale)
+		bool preserves_pitch = true; // preservesPitch: the audio keeps its pitch at a rate other than 1 (the player's preserve_pitch)
 		String current_src; // the file that plays (currentSrc): the src attribute, or the <source> that was chosen
 		bool from_source = false; // current_src came from a <source> child
 		String source_sig; // the playable-looking <source> urls the last selection was made from
@@ -183,6 +184,9 @@ public:
 	// playbackRate: 1 is normal speed; `ratechange` fires when it changes. Negative and absurd rates are refused (the engine does not play backwards).
 	void video_set_rate(NodeId p_node, double p_rate);
 	double video_get_rate(NodeId p_node) const;
+	// preservesPitch: true (as in Chrome) keeps the audio's pitch at a playbackRate other than 1, false lets it follow the speed.
+	void video_set_preserves_pitch(NodeId p_node, bool p_preserves);
+	bool video_get_preserves_pitch(NodeId p_node) const;
 	// currentSrc: the file the video plays, as written (empty when none could be played).
 	String video_get_current_src(NodeId p_node) const;
 	VideoStreamPlayer *get_video_player(NodeId p_node) const { return _player(p_node); }

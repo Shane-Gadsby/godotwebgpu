@@ -724,6 +724,16 @@ double HtmlElement::get_duration() const {
 	return view->media.video_get_duration(node);
 }
 
+void HtmlElement::set_preserves_pitch(bool p_preserves) {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_set_preserves_pitch(node, p_preserves);
+}
+
+bool HtmlElement::get_preserves_pitch() const {
+	MEDIA_ELEMENT("video", true);
+	return view->media.video_get_preserves_pitch(node);
+}
+
 void HtmlElement::set_muted(bool p_muted) {
 	MEDIA_ELEMENT_VOID("video");
 	view->media.video_set_muted(node, p_muted);
@@ -1088,6 +1098,8 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_current_time"), &HtmlElement::get_current_time);
 	ClassDB::bind_method(D_METHOD("set_current_time", "seconds"), &HtmlElement::set_current_time);
 	ClassDB::bind_method(D_METHOD("get_duration"), &HtmlElement::get_duration);
+	ClassDB::bind_method(D_METHOD("set_preserves_pitch", "preserves"), &HtmlElement::set_preserves_pitch);
+	ClassDB::bind_method(D_METHOD("get_preserves_pitch"), &HtmlElement::get_preserves_pitch);
 	ClassDB::bind_method(D_METHOD("set_muted", "muted"), &HtmlElement::set_muted);
 	ClassDB::bind_method(D_METHOD("is_muted"), &HtmlElement::is_muted);
 	ClassDB::bind_method(D_METHOD("set_volume", "volume"), &HtmlElement::set_volume);

@@ -379,6 +379,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 		p = memnew(VideoStreamPlayer);
 		p->set_visible(false); // its frames are painted by the page, like an image
 		p->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		p->set_preserve_pitch(v.preserves_pitch); // as Chrome's preservesPitch default
 		view->add_child(p, false, ::Node::INTERNAL_MODE_BACK);
 		v.player = p->get_instance_id();
 	}
@@ -586,6 +587,22 @@ void MediaHost::video_set_rate(NodeId p_node, double p_rate) {
 	v->rate = p_rate;
 	p->set_speed_scale((float)p_rate);
 	view->dispatch_event(view->_new_event("ratechange", p_node, false, false), p_node);
+}
+
+void MediaHost::video_set_preserves_pitch(NodeId p_node, bool p_preserves) {
+	Video *v = videos.getptr(p_node);
+	if (!v) {
+		return;
+	}
+	v->preserves_pitch = p_preserves;
+	if (VideoStreamPlayer *p = _player(p_node)) {
+		p->set_preserve_pitch(p_preserves);
+	}
+}
+
+bool MediaHost::video_get_preserves_pitch(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	return v ? v->preserves_pitch : true;
 }
 
 double MediaHost::video_get_rate(NodeId p_node) const {
