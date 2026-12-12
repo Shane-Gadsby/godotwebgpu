@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>replaced2_svg_img_sizes</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#d{display:flex;gap:4px;align-items:flex-start} #w{width:200px}
+</style>
+</head>
+<body>
+<div id="r1"><img id="i1" src="svg_40x20.svg"><img id="i2" src="svg_40x20.svg" style="width:100px"><img id="i3" src="svg_40x20.svg" style="height:50px"><img id="i4" src="svg_40x20.svg" width="60"></div>
+<div id="r2"><img id="i5" src="svg_viewbox_10x5.svg" style="width:100px"><img id="i6" src="svg_viewbox_10x5.svg" style="height:30px"><img id="i7" src="svg_viewbox_10x5.svg" style="width:80px;height:80px"><img id="i8" src="svg_viewbox_10x5.svg" width="50" height="50"></div>
+<div id="r3"><img id="i9" src="svg_width_only.svg"><img id="i10" src="svg_width_only.svg" style="height:40px"><img id="i11" src="svg_width_only.svg" style="width:90px"></div>
+<div id="d"><img id="i12" src="svg_40x20.svg"><img id="i13" src="svg_viewbox_10x5.svg" style="width:50px"><img id="i14" src="svg_40x20.svg" style="width:100%"></div>
+<div id="w"><img id="i15" src="svg_40x20.svg" style="max-width:50%"><img id="i16" src="svg_viewbox_10x5.svg" style="width:100%"></div>
+<div id="r5" style="font-size:20px">text <img id="i17" src="svg_40x20.svg"> and <img id="i18" src="svg_40x20.svg" style="vertical-align:middle;height:10px"> more</div>
+</body>
+</html>

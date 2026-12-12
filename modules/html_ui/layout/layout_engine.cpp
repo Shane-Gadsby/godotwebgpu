@@ -289,6 +289,10 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 				content = bx.intrinsic_size.x;
 			} else if (ratio > 0.0f && s.height.kind == Length::FIXED && !s.height.has_percent()) {
 				content = s.height.resolve(-1.0f) * ratio;
+			} else if (ratio > 0.0f && s.width.kind == Length::FIXED && !s.width.has_percent() && !s.width.calc.is_valid()) {
+				// No intrinsic width but a definite one given: that is its contribution (an SVG with a view box only, `width: 50px`),
+				// so a flex item of it does not shrink below it.
+				content = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(0.0f, s.width.resolve(-1.0f) - bp) : s.width.resolve(-1.0f);
 			} else {
 				content = ratio > 0.0f ? 0.0f : 300.0f;
 			}

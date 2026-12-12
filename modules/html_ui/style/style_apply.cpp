@@ -210,6 +210,9 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.sound_pitch_min = p.sound_pitch_min;
 	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
+	s.fill = p.fill;
+	s.stroke = p.stroke;
+	s.stroke_width = p.stroke_width;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
@@ -461,6 +464,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
+			CP(CSS_PROP_FILL, fill)
+			CP(CSS_PROP_STROKE, stroke)
+			CP(CSS_PROP_STROKE_WIDTH, stroke_width)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
@@ -2366,6 +2372,66 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.forced_color_adjust = (uint8_t)v;
 			return true;
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE: {
+			SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			SvgPaint parsed;
+			if (r.accept_ident("none")) {
+				parsed.kind = SvgPaint::PAINT_NONE;
+			} else if (r.accept_ident("currentcolor")) {
+				parsed.kind = SvgPaint::PAINT_CURRENT_COLOR;
+			} else if (const CssToken *k = r.peek(); k && (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url")))) {
+				// A reference into the document (`url(#grad)`), not a file: kept as written.
+				parsed.kind = SvgPaint::PAINT_URL;
+				if (k->type == CSS_TOKEN_URL) {
+					parsed.url = k->value;
+					r.next();
+				} else {
+					TokenReader inner;
+					r.enter_block(inner);
+					const CssToken *str = inner.next();
+					if (!str || str->type != CSS_TOKEN_STRING) {
+						return false;
+					}
+					parsed.url = str->value;
+				}
+				if (!parsed.url.begins_with("#")) {
+					return false;
+				}
+				// A fallback colour after it is not used: a missing server draws nothing here.
+				if (!r.at_end()) {
+					Color ignored;
+					if (!css_parse_color(r, ctx, ignored) && !r.accept_ident("none")) {
+						return false;
+					}
+				}
+			} else if (css_parse_color(r, ctx, parsed.color)) {
+				parsed.kind = SvgPaint::PAINT_COLOR;
+			} else {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			paint = parsed;
+			return true;
+		}
+		case CSS_PROP_STROKE_WIDTH: {
+			float w = 0.0f;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+				w = (float)k->number;
+				r.next();
+			} else {
+				if (!css_parse_length(r, ctx, w, true)) {
+					return false;
+				}
+			}
+			if (!r.at_end() || w < 0.0f) {
+				return false;
+			}
+			s.stroke_width = w;
+			return true;
+		}
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -3353,7 +3419,7 @@ bool eq(const Gradient &a, const Gradient &b) {
 	return eq(a.stops, b.stops);
 }
 bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
-	if (a.image_kind != b.image_kind || a.url != b.url || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
+	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -3547,6 +3613,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(image_rendering)
+	PAINT(fill)
+	PAINT(stroke)
+	PAINT(stroke_width)
 	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)
