@@ -526,5 +526,45 @@
    280,
    203
   ]
+ },
+ "form_switch_rest": {
+  "channel": 24,
+  "off": 0.0036,
+  "mean": 0.6
+ },
+ "form_switch_hover": {
+  "channel": 24,
+  "off": 0.0008,
+  "mean": 0.6
+ },
+ "form_switch_hover_on": {
+  "channel": 24,
+  "off": 0.0018,
+  "mean": 0.6
+ },
+ "form_switch_active": {
+  "channel": 24,
+  "off": 0.0007,
+  "mean": 0.6
+ },
+ "form_switch_active_on": {
+  "channel": 24,
+  "off": 0.0018,
+  "mean": 0.6
+ },
+ "form_switch_focus": {
+  "channel": 24,
+  "off": 0.0015,
+  "mean": 0.6
+ },
+ "form_dark_switch": {
+  "channel": 24,
+  "off": 0.0006,
+  "mean": 0.6
+ },
+ "form_dark_switch_on_hover": {
+  "channel": 24,
+  "off": 0.0064,
+  "mean": 0.6
  }
 }

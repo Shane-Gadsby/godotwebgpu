@@ -1383,6 +1383,11 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (kind == KIND_TEXTAREA && p_hit != INVALID_NODE && dom.get(p_hit).internal && dom.get(p_hit).tag == StringName("-godot-pe-resizer")) {
 		return _start_resize(p_view, node, p_event->get_position());
 	}
+	switch_skip_click = INVALID_NODE;
+	if (kind == KIND_CHECKBOX && dom.has_attribute(node, StringName("switch"))) {
+		_switch_press(p_view, node, p_event->get_position());
+		return false; // the press still focuses, activates and clicks as a checkbox's does
+	}
 	if (kind == KIND_TEXT && p_hit != INVALID_NODE && dom.get(p_hit).internal) {
 		const StringName &pt = dom.get(p_hit).tag;
 		if (pt == StringName("-godot-pe-inner-spin-button")) {
@@ -1501,8 +1506,67 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	return true;
 }
 
+bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	const NodeId track = _find_part(dom, p_node, "switch-track");
+	const NodeId thumb = _find_part(dom, p_node, "switch-thumb");
+	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
+		return false;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
+	HashMap<NodeId, BoxId>::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
+	if (!tr || !th) {
+		return false;
+	}
+	const Box &tb = p_view.layout_tree.boxes[tr->value];
+	const Box &hb = p_view.layout_tree.boxes[th->value];
+	switch_travel = MAX(0.0f, tb.border_rect.size.x - tb.border.left - tb.border.right - hb.border_rect.size.x - 4.0f);
+	switch_start = (p_view.dom.get(p_node).state & STATE_CHECKED) ? switch_travel : 0.0f;
+	switch_offset = switch_start;
+	switch_press_x = p_pos.x;
+	switch_moved = false;
+	switch_node = p_node;
+	return true;
+}
+
+// The thumb follows the pointer once it has moved a few pixels: its transform is set inline, without the transition, until the button is let go.
+void FormControls::_switch_drag(HtmlView &p_view, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	if (switch_node == INVALID_NODE || !dom.is_alive(switch_node)) {
+		switch_node = INVALID_NODE;
+		return;
+	}
+	const float dx = p_pos.x - switch_press_x;
+	if (!switch_moved && Math::abs(dx) < 3.0f) {
+		return;
+	}
+	switch_moved = true;
+	const ComputedStyle *st = p_view.style_result.get(dom, switch_node);
+	const bool rtl = st && st->direction == DIRECTION_RTL;
+	switch_offset = CLAMP(switch_start + (rtl ? -dx : dx), 0.0f, switch_travel);
+	const NodeId thumb = _find_part(dom, switch_node, "switch-thumb");
+	if (thumb != INVALID_NODE) {
+		_set_part_style(p_view, thumb, vformat("transition:none;transform:translateX(%spx)", String::num((rtl ? -switch_offset : switch_offset), 2)));
+	}
+}
+
+bool FormControls::take_switch_drag(NodeId p_node) {
+	if (switch_skip_click != p_node || p_node == INVALID_NODE) {
+		return false;
+	}
+	switch_skip_click = INVALID_NODE;
+	return true;
+}
+
 void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	Dom &dom = p_view.dom;
+	if (switch_node != INVALID_NODE) {
+		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			switch_node = INVALID_NODE;
+		} else {
+			_switch_drag(p_view, p_event->get_position());
+		}
+	}
 	if (resize_node != INVALID_NODE) {
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
 			resize_node = INVALID_NODE;
@@ -1580,6 +1644,24 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 	}
 	Dom &dom = p_view.dom;
 	resize_node = INVALID_NODE;
+	if (switch_node != INVALID_NODE) {
+		const NodeId node = switch_node;
+		switch_node = INVALID_NODE;
+		if (switch_moved && dom.is_alive(node)) {
+			const bool want = switch_offset > switch_travel / 2.0f;
+			const NodeId thumb = _find_part(dom, node, "switch-thumb");
+			if (thumb != INVALID_NODE) {
+				_set_part_style(p_view, thumb, String()); // back to the style sheet's position: the thumb slides on from where it was let go
+			}
+			switch_skip_click = node;
+			if (want != ((dom.get(node).state & STATE_CHECKED) != 0)) {
+				p_view._set_checked(node, want);
+				p_view._fire("input", node, true, false);
+				p_view._fire("change", node, true, false);
+			}
+			p_view.queue_update();
+		}
+	}
 	if (cancel_node != INVALID_NODE) {
 		const NodeId node = cancel_node;
 		const NodeId part = cancel_part;

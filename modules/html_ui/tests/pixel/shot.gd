@@ -120,6 +120,8 @@ func _apply_states(view: Control) -> void:
 				e.focus()
 				view.call("focus_next_element", false)
 				view.call("focus_next_element", true)
+	# Transitions the state starts (a switch's thumb slides in 150 ms) are over before the shot: the Chrome shot is of the settled page.
+	await create_timer(0.4).timeout
 	for k in 4:
 		await process_frame
 

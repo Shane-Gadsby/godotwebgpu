@@ -1524,6 +1524,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			const String *type_attr = dom.get_attribute(n, names().type);
 			const String type = type_attr ? type_attr->to_lower() : String("text");
 			if (type == "checkbox") {
+				if (forms.take_switch_drag(n)) {
+					return; // a switch dragged to its state: the drag has set it
+				}
 				_set_checked(n, !(node.state & STATE_CHECKED));
 				_fire("input", n, true, false);
 				_fire("change", n, true, false);

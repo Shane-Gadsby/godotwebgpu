@@ -282,8 +282,14 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 	switch (kind_of(dom, p_node)) {
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
-			static const PartSpec specs[] = { { "checkmark", -1 } };
 			LocalVector<NodeId> ids;
+			if (kind_of(dom, p_node) == KIND_CHECKBOX && dom.has_attribute(p_node, StringName("switch"))) {
+				// A switch: its track, and the thumb that slides along it.
+				static const PartSpec switch_specs[] = { { "switch-track", -1 }, { "switch-thumb", 0 } };
+				_ensure_parts(p_view, p_node, switch_specs, 2, ids);
+				break;
+			}
+			static const PartSpec specs[] = { { "checkmark", -1 } };
 			_ensure_parts(p_view, p_node, specs, 1, ids);
 		} break;
 		case KIND_RANGE:

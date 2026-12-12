@@ -31,7 +31,9 @@
 
 #include "tests/test_macros.h"
 
+#include "core/variant/dictionary.h"
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
+#include "modules/html_ui/view/html_accessibility.h"
 
 // The parts inside a text field (task 221): the number field's spin button and the search field's cancel button, in Chrome 159's geometry.
 
@@ -243,6 +245,159 @@ TEST_CASE("[HtmlUI][FieldParts] ArrowUp and ArrowDown in a number field fire `ch
 	press(view, Key::UP);
 	CHECK(a->get_value() == "2");
 	CHECK(log.log == Vector<String>({ "input", "change" }));
+	memdelete(view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The switch: <input type=checkbox switch> (task 271). Chrome 159 draws it as a checkbox; the engine draws Safari's toggle.
+
+// The rectangle with its transforms applied (a thumb slides by a translation).
+static Rect2 trect(HtmlView *p_view, NodeId p_node) {
+	return p_view->get_node_transformed_rect(p_node);
+}
+
+static const char *SWITCH_PAGE = "<style>body{margin:0}input{position:absolute;left:10px;top:10px;margin:0}</style>";
+
+TEST_CASE("[HtmlUI][Switch] a switch is 2.4em by 1.2em with a track and a thumb, a plain checkbox is not") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch><input id='c' type='checkbox' style='top:40px'>");
+	const Rect2 host = el(view, "s")->get_bounding_rect();
+	CHECK(host.size.x == doctest::Approx(2.4f * 13.3333f));
+	CHECK(host.size.y == doctest::Approx(1.2f * 13.3333f));
+	const NodeId track = part_of(view, "s", "switch-track");
+	const NodeId thumb = part_of(view, "s", "switch-thumb");
+	REQUIRE(track != INVALID_NODE);
+	REQUIRE(thumb != INVALID_NODE);
+	CHECK(rect_of(view, track).size == host.size);
+	// 1px border, then 2px: the thumb is 1.2em - 6px across and sits at the start.
+	const Rect2 t = trect(view, thumb);
+	CHECK(t.size.x == doctest::Approx(1.2f * 13.3333f - 6.0f));
+	CHECK(t.position.x == doctest::Approx(host.position.x + 3.0f));
+	CHECK(t.position.y == doctest::Approx(host.position.y + 3.0f));
+	CHECK(part_of(view, "c", "switch-track") == INVALID_NODE);
+	CHECK(part_of(view, "c", "checkmark") != INVALID_NODE);
+	CHECK(el(view, "c")->get_bounding_rect().size == Size2(13, 13));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] clicking, Space and a label toggle it, with input and change; the thumb slides to the other end") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch><label for='s' id='l' style='position:absolute;left:100px;top:10px'>Sound</label>");
+	Log log;
+	Ref<HtmlElement> s = el(view, "s");
+	s->add_event_listener("input", callable_mp(&log, &Log::on).bind("input"));
+	s->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	const NodeId thumb = part_of(view, "s", "switch-thumb");
+	const float x0 = trect(view, thumb).position.x;
+	click_at(view, Vector2(20, 18));
+	CHECK(s->is_checked());
+	CHECK(log.log == Vector<String>({ "input", "change" }));
+	// The slide is a transition: it is on its way, then at the end (1.2em along).
+	view->process_frame_for_test(0.016); // the frame that starts it
+	view->process_frame_for_test(0.05);
+	const float mid = trect(view, thumb).position.x;
+	CHECK(mid > x0);
+	CHECK(mid < x0 + 1.2f * 13.3333f);
+	view->process_frame_for_test(0.5);
+	CHECK(trect(view, thumb).position.x == doctest::Approx(x0 + 1.2f * 13.3333f));
+	s->focus();
+	press(view, Key::SPACE, ' ');
+	CHECK_FALSE(s->is_checked());
+	click_at(view, Vector2(110, 18)); // the label
+	CHECK(s->is_checked());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] a disabled switch does not toggle; the checked and disabled looks are the checkbox's colours") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch disabled checked>");
+	click_at(view, Vector2(20, 18));
+	CHECK(el(view, "s")->is_checked());
+	const ComputedStyle *track = style_of(view, part_of(view, "s", "switch-track"));
+	CHECK(track->background_color.to_html(false) == "d1d1d1");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] accent-color paints the checked track; appearance none leaves the parts for the author") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch checked style='accent-color:#e91e63'>"
+													  "<input id='n' type='checkbox' switch checked style='appearance:none;top:40px'><style>#n::track{background:#123456;border-radius:2px}#n::thumb{background:#abcdef;width:5px;height:5px}</style>");
+	CHECK(style_of(view, part_of(view, "s", "switch-track"))->background_color.to_html(false) == "e91e63");
+	CHECK(style_of(view, part_of(view, "s", "switch-thumb"))->background_color.to_html(false) == "ffffff");
+	// No native look: the author's track and thumb, and the size the control keeps.
+	CHECK(style_of(view, part_of(view, "n", "switch-track"))->background_color.to_html(false) == "123456");
+	CHECK(rect_of(view, part_of(view, "n", "switch-thumb")).size == Size2(5, 5));
+	CHECK(el(view, "n")->get_bounding_rect().size.x == doctest::Approx(2.4f * 13.3333f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] right to left: the thumb starts at the right and travels left") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch dir='rtl'>");
+	const Rect2 host = el(view, "s")->get_bounding_rect();
+	const NodeId thumb = part_of(view, "s", "switch-thumb");
+	CHECK(trect(view, thumb).position.x + trect(view, thumb).size.x == doctest::Approx(host.position.x + host.size.x - 3.0f));
+	click_at(view, Vector2(20, 18));
+	view->process_frame_for_test(0.016);
+	view->process_frame_for_test(1.0);
+	CHECK(trect(view, thumb).position.x == doctest::Approx(host.position.x + 3.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] dragging the thumb past the middle turns it on, short of it leaves it off, and the click that ends a drag does not toggle it again") {
+	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch>");
+	Log log;
+	Ref<HtmlElement> s = el(view, "s");
+	s->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	const NodeId thumb = part_of(view, "s", "switch-thumb");
+	const Rect2 t = trect(view, thumb);
+	const Vector2 from = t.position + t.size / 2.0f;
+	// Along: the thumb follows the pointer while it is held.
+	view->gui_input(mouse_motion(from));
+	view->gui_input(mouse_button(from, true));
+	view->gui_input(mouse_motion(from + Vector2(8, 0), true));
+	view->update_now();
+	CHECK(trect(view, thumb).position.x == doctest::Approx(t.position.x + 8.0f));
+	view->gui_input(mouse_motion(from + Vector2(14, 0), true));
+	view->gui_input(mouse_button(from + Vector2(14, 0), false));
+	CHECK(s->is_checked());
+	CHECK(log.count("change") == 1); // the click that followed did not toggle it back
+	// Back, but short of the middle: stays on.
+	const Vector2 on_from = trect(view, thumb).position + t.size / 2.0f;
+	view->process_frame_for_test(1.0);
+	const Vector2 start = trect(view, thumb).position + t.size / 2.0f;
+	view->gui_input(mouse_motion(start));
+	view->gui_input(mouse_button(start, true));
+	view->gui_input(mouse_motion(start - Vector2(4, 0), true));
+	view->gui_input(mouse_button(start - Vector2(4, 0), false));
+	CHECK(s->is_checked());
+	// Back past the middle: off.
+	view->process_frame_for_test(1.0);
+	const Vector2 s2 = trect(view, thumb).position + t.size / 2.0f;
+	view->gui_input(mouse_motion(s2));
+	view->gui_input(mouse_button(s2, true));
+	view->gui_input(mouse_motion(s2 - Vector2(12, 0), true));
+	view->gui_input(mouse_button(s2 - Vector2(12, 0), false));
+	CHECK_FALSE(s->is_checked());
+	(void)on_from;
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Switch] it is a `switch` for assistive technology, with its checked state, and bind:checked works") {
+	Dictionary model;
+	model["on"] = false;
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_model(model);
+	view->load_html_string(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch bind:checked='on' aria-label='Sound'><input id='c' type='checkbox' style='top:40px'>");
+	view->update_now();
+	const A11yTree &tree = view->get_accessibility().get_tree(true);
+	const int i = tree.find(el(view, "s")->get_node());
+	REQUIRE(i >= 0);
+	CHECK(String(tree.nodes[i].aria_role) == "switch");
+	const int c = tree.find(el(view, "c")->get_node());
+	CHECK(String(tree.nodes[c].aria_role) == "checkbox");
+	click_at(view, Vector2(20, 18));
+	CHECK(bool(model["on"]));
+	model["on"] = false;
+	view->notify_changed("on");
+	view->update_now();
+	CHECK_FALSE(el(view, "s")->is_checked());
 	memdelete(view);
 }
 

@@ -282,6 +282,16 @@ private:
 	NodeId cancel_part = INVALID_NODE;
 	bool _spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part, const Vector2 &p_pos);
 	int _spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const;
+	// A switch (<input type=checkbox switch>) dragged by its thumb: it follows the pointer, and lets go where it is past the middle.
+	NodeId switch_node = INVALID_NODE;
+	float switch_press_x = 0.0f;
+	float switch_start = 0.0f; // the thumb's offset along the track when the press began
+	float switch_offset = 0.0f;
+	float switch_travel = 0.0f;
+	bool switch_moved = false;
+	NodeId switch_skip_click = INVALID_NODE; // the drag decided the state: the click that ends it must not toggle it again
+	bool _switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
+	void _switch_drag(HtmlView &p_view, const Vector2 &p_pos);
 	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
@@ -415,6 +425,8 @@ public:
 	// The pointer is over p_node: the spin button's half under it is the one drawn darker (data-godot-half on the part).
 	void hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	// True once when the click that ended a drag of a switch arrives (its state was set by the drag): the click then does nothing.
+	bool take_switch_drag(NodeId p_node);
 	// Wheel over a textarea whose text overflows. True when it scrolled.
 	bool wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta);
 	void focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new);
