@@ -1631,6 +1631,22 @@ class Builder {
 		}
 	}
 
+	// A gradient that is the image of a `content` value or a list marker: it fills the box's content rectangle.
+	void emit_content_gradient(const BackgroundLayer &p_layer, const RoundedRect &p_content) {
+		if (p_content.rect.size.x <= 0.0f || p_content.rect.size.y <= 0.0f) {
+			return;
+		}
+		BackgroundLayer layer = p_layer;
+		layer.origin = 2;
+		layer.clip = 2;
+		layer.size_keyword = 0;
+		layer.size[0] = Length::make(Length::AUTO);
+		layer.size[1] = Length::make(Length::AUTO);
+		layer.repeat_x = 1;
+		layer.repeat_y = 1;
+		emit_background_layer(layer, p_content, p_content, p_content);
+	}
+
 	// An image of a `content` value or a list marker: drawn over the box's content rectangle, which has its natural size.
 	void emit_generated_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const String &p_url, float p_resolution) {
 		const Rect2 c = p_content.rect;
@@ -1651,6 +1667,26 @@ class Builder {
 
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.style && b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+			emit_content_gradient(b.style->generated_gradient, p_content);
+			return;
+		}
+		if (b.content_image && b.style) {
+			if (const ContentItem *item = b.style->single_content_image()) {
+				if (item->is_gradient()) {
+					// (A pseudo-element's gradient is the content of a box that is not replaced: its radius does not round it.)
+					if (b.type != BOX_REPLACED && (b.style->width.kind == Length::AUTO || b.style->height.kind == Length::AUTO)) {
+						return; // the image has no size of its own: it needs both a width and a height to show
+					}
+					RoundedRect plain;
+					plain.rect = p_content.rect;
+					emit_content_gradient(item->gradient, b.type == BOX_REPLACED ? p_content : plain);
+				} else if (b.type == BOX_REPLACED) {
+					emit_generated_image(p_id, p_style, p_content, item->text, item->resolution);
+				}
+			}
+			return;
+		}
 		if (b.type == BOX_REPLACED && b.style && !b.style->generated_image_url.is_empty()) {
 			emit_generated_image(p_id, p_style, p_content, b.style->generated_image_url, b.style->generated_image_resolution);
 			return;
