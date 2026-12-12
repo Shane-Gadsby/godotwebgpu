@@ -40,6 +40,16 @@
 
 namespace HtmlUI {
 
+// Whether a src names a Lottie animation: a .json file (a query string is ignored). An <img> with one is played, not decoded.
+inline bool media_is_lottie_path(const String &p_src) {
+	String s = p_src.strip_edges();
+	const int cut = s.find_char('?');
+	if (cut >= 0) {
+		s = s.left(cut);
+	}
+	return s.to_lower().ends_with(".json");
+}
+
 class MediaProvider {
 public:
 	virtual ~MediaProvider() {}

@@ -52,12 +52,7 @@ bool LottiePlayer::is_supported() {
 }
 
 bool LottiePlayer::is_lottie_path(const String &p_src) {
-	String s = p_src.strip_edges();
-	const int cut = s.find_char('?');
-	if (cut >= 0) {
-		s = s.left(cut);
-	}
-	return s.to_lower().ends_with(".json");
+	return media_is_lottie_path(p_src);
 }
 
 #ifdef LOTTIE_ENABLED

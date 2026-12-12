@@ -151,22 +151,27 @@ Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &
 	p_frame = CLAMP(p_frame, 0.0f, MAX(0.0f, impl->frame_count - 1.0f));
 
 	if (!impl->canvas || impl->target_size != p_size) {
-		if (impl->canvas) {
-			delete impl->canvas;
-			impl->canvas = nullptr;
+		// A new size re-targets the canvas the picture is already on: ThorVG refuses a picture that was drawn by another renderer.
+		const bool first = impl->canvas == nullptr;
+		if (first) {
+			impl->canvas = tvg::SwCanvas::gen();
 		}
 		impl->buffer.resize((int64_t)p_size.x * p_size.y * 4);
-		impl->canvas = tvg::SwCanvas::gen();
 		if (impl->canvas->target((uint32_t *)impl->buffer.ptrw(), p_size.x, p_size.x, p_size.y, tvg::ColorSpace::ABGR8888S) != tvg::Result::Success) {
 			delete impl->canvas;
 			impl->canvas = nullptr;
-			ERR_FAIL_V(FAILED);
+			impl->target_size = Vector2i();
+			ERR_FAIL_V_MSG(FAILED, "LottieRenderer: ThorVG would not take the target buffer.");
 		}
 		impl->animation->picture()->size(p_size.x, p_size.y);
-		if (impl->canvas->add(impl->animation->picture()) != tvg::Result::Success) {
-			delete impl->canvas;
-			impl->canvas = nullptr;
-			ERR_FAIL_V(FAILED);
+		if (first) {
+			const tvg::Result added = impl->canvas->add(impl->animation->picture());
+			if (added != tvg::Result::Success) {
+				delete impl->canvas;
+				impl->canvas = nullptr;
+				impl->target_size = Vector2i();
+				ERR_FAIL_V_MSG(FAILED, vformat("LottieRenderer: ThorVG would not add the animation to its canvas (error %d).", (int)added));
+			}
 		}
 		impl->target_size = p_size;
 	}

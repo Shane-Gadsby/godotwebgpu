@@ -37,6 +37,8 @@
 #include "core/string/ustring.h"
 #include "scene/resources/image_texture.h"
 
+#include "../layout/media_provider.h"
+
 class LottieRenderer;
 
 // One Lottie animation as <lottie> and <img src="*.json"> play it (view/html_media.cpp holds one per element): the clock (play,

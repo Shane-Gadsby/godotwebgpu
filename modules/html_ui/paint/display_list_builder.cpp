@@ -1298,8 +1298,10 @@ class Builder {
 				}
 				return;
 			}
-			if (ctx.media && ctx.media->is_lottie(b.node)) {
-				emit_lottie_image(p_id, p_style, p_content);
+			if (media_is_lottie_path(*src)) {
+				if (ctx.media && ctx.media->is_lottie(b.node)) {
+					emit_lottie_image(p_id, p_style, p_content);
+				}
 				return;
 			}
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));

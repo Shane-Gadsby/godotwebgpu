@@ -331,10 +331,11 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			} else {
 				size = Vector2(0, 0);
 			}
-		} else if (!src.is_empty() && p_ctx.eng.media && p_ctx.eng.media->is_lottie(p_node)) {
-			// An <img> of a Lottie file is as big as the animation says (the media host loaded it, view/html_media.cpp).
+		} else if (!src.is_empty() && media_is_lottie_path(src)) {
+			// An <img> of a Lottie file is as big as the animation says (the media host loads it, view/html_media.cpp), and
+			// broken until it has.
 			Vector2 lottie_size;
-			if (p_ctx.eng.media->get_media_size(p_node, lottie_size)) {
+			if (p_ctx.eng.media && p_ctx.eng.media->get_media_size(p_node, lottie_size)) {
 				natural = lottie_size;
 			}
 		} else if (!src.is_empty()) {
