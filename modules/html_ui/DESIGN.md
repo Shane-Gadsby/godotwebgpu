@@ -723,3 +723,17 @@ arguments with `const_calls_only=false` (bindings stay const; Expression only en
 marks component-template text so `_scan_node` interpolates it in the component's scope. `normalize_attribute_name` keeps case after
 `bind:class.` and `bind:style.--`, and `HtmlElement.set_style`/`get_style` keep custom property names as written.
 
+## Emoji at Chrome's size (task 255) and the test theme trap (task 259)
+
+Colour bitmap emoji are sized like Chrome's: `FontFile` and `SystemFont` have `bitmap_scale_by_ppem` (TextServer
+`font_set_bitmap_scale_by_ppem`, default false, so Controls keep Godot's scaling by the strike's width, 136 px for Noto Color Emoji,
+0.79 of Chrome's height), and `FontResolver` sets it: in place on fonts html_ui makes or is given as a page's own
+(`make_system_font`, `register_font_face`), on a private copy (`emoji_sized`, cached by instance id) of fonts shared with Controls
+(theme default, project fallback and emoji fonts). A system fallback font takes the setting of the font it falls back from.
+`inline_layout.cpp` (`Ifc::used_fonts`) makes a `line-height: normal` line as tall as the rounded ascent and descent of every
+fallback font its glyphs use (measured at 1000 px and scaled), except in ruby annotations. Tests: `TestBitmapEmoji*.ttf` (CBDT, made
+by `tests/fonts/make_test_bitmap_emoji.py`), parity `text_bitmap_emoji_*`, `[HtmlUI][Emoji]`, `emoji_compare.py` (colour height
+0.90 to 1.10). A test that creates a Control must be tagged `[SceneTree]`: `test_main` finalises ThemeDB after every case and only
+`[SceneTree]` cases initialise it again, so an untagged case crashes in `ThemeContext::get_themes()` (task 259,
+`test_html_ui_font_state.h`). Games are not affected.
+
