@@ -339,7 +339,7 @@ TEST_CASE("[HtmlUI][TextRendering] every face has one MSDF twin, made once") {
 	if (!text_server_has_msdf()) {
 		return;
 	}
-	FontResolver::clear_font_faces();
+	FontResolver::clear_font_faces(true);
 	Ref<Font> regular = load_font("Inter_Regular.woff2");
 	Ref<Font> bold = load_font("Inter_Bold.woff2");
 	FontResolver::register_font_face("Twins", 400, FONT_STYLE_NORMAL, regular);
@@ -396,9 +396,43 @@ TEST_CASE("[HtmlUI][TextRendering] every face has one MSDF twin, made once") {
 	}
 	CHECK_FALSE(FontResolver::msdf_twin_rid(RID()).is_valid());
 
-	FontResolver::clear_font_faces();
+	FontResolver::clear_font_faces(true);
 	CHECK(FontResolver::get_msdf_twin_count() == 0);
 	CHECK_FALSE(FontResolver::msdf_twin_rid(from[0]).is_valid());
+}
+
+TEST_CASE("[HtmlUI][TextRendering] registering fonts again keeps the twins of the faces that are alive, and drops those of faces that are gone") {
+	if (!text_server_has_msdf()) {
+		return;
+	}
+	FontResolver::clear_font_faces(true);
+	Ref<Font> regular = load_font("Inter_Regular.woff2");
+	FontResolver::register_font_face("Kept", 400, FONT_STYLE_NORMAL, regular);
+	ComputedStyle s;
+	s.font_family.push_back("Kept");
+	REQUIRE(FontResolver::resolve_msdf(s).is_valid());
+	Ref<FontFile> twin = FontResolver::get_msdf_twin(regular);
+	REQUIRE(twin.is_valid());
+	const RID twin_rid = twin->get_rids()[0];
+	const int count = FontResolver::get_msdf_twin_count();
+	CHECK(count >= 1);
+
+	// Every view that registers its @font-face rules clears the faces first. Canvas items another view drew from this twin name its
+	// glyph pages by RID and are not redrawn, so the twin (which owns the pages) must be the very same one afterwards, not a new copy
+	// that leaves the old one to be freed with the textures under those items.
+	twin.unref();
+	FontResolver::clear_font_faces();
+	CHECK(FontResolver::get_msdf_twin_count() == count);
+	CHECK(TS->font_is_multichannel_signed_distance_field(twin_rid));
+	Ref<FontFile> again = FontResolver::get_msdf_twin(regular);
+	CHECK(again->get_rids()[0] == twin_rid);
+	again.unref();
+
+	// A face nobody has any more takes its twin with it.
+	regular.unref();
+	FontResolver::clear_font_faces();
+	CHECK(FontResolver::get_msdf_twin_count() < count);
+	FontResolver::clear_font_faces(true);
 }
 
 TEST_CASE("[HtmlUI][TextRendering] the MSDF twin has the same glyphs and advances as the bitmap font") {

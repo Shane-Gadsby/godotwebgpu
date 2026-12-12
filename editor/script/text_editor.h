@@ -39,6 +39,10 @@ class TextEditor : public TextEditorBase {
 
 	static inline EditMenus *edit_menus = nullptr;
 
+	enum {
+		EDIT_REFORMAT_CODE = BASE_ENUM_COUNT, // HTML UI: Reformat Code (task 283).
+	};
+
 protected:
 	class EditMenusTEB : public EditMenus {
 		GDCLASS(EditMenusTEB, EditMenus);
@@ -46,13 +50,21 @@ protected:
 	public:
 		virtual bool handles(ScriptEditorBase *p_seb) override { return Object::cast_to<TextEditor>(p_seb); }
 
-		EditMenusTEB(DocumentEditorContainer *p_document_editor_container) : EditMenus(p_document_editor_container) {}
+		void _update_reformat_item();
+
+		EditMenusTEB(DocumentEditorContainer *p_document_editor_container);
 	};
 
 	virtual void _validate_script() override;
+	virtual bool _edit_option(int p_op) override;
 
 public:
 	virtual void apply_code() override;
+
+	// A language service that lays out its own text files (the HTML and CSS formatter) gives the text edit a Callable, taking a
+	// bool (report errors), as the meta "reformat_code". That is what Edit > Reformat Code and formatting on save run.
+	bool can_reformat_code() const;
+	void reformat_code(bool p_report_errors);
 
 	virtual EditMenusBase *create_edit_menu(DocumentEditorContainer *p_document_editor_container) override { return memnew(EditMenusTEB(p_document_editor_container)); }
 

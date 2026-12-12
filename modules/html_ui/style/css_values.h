@@ -308,6 +308,8 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out);
 String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0, 0, 0.5)" as getComputedStyle does.
 bool css_named_color(const String &p_name, Color &r_out);
+// Every named colour the parser knows (red, rebeccapurple ...), in the table's order: the names an editor offers for a colour value.
+Vector<String> css_get_named_color_names();
 // The name of an opaque colour that has one (`red`, `rebeccapurple`), empty for any other.
 String css_color_name_of(const Color &p_color);
 // A colour as the components of a CSS colour function: hsl (degrees, 0..1, 0..1), hwb (degrees, 0..1, 0..1), lab, lch (L 0..100, chroma, degrees),

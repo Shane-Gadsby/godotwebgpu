@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "lang_format.h"
 #include "lang_ide_files.h"
 
 #include "core/templates/list.h"
@@ -50,8 +51,17 @@ public:
 	// Returns the process exit code.
 	static int run_web_types(const List<String> &p_args);
 
+	// --html-format <files or folders>: reformat .html, .htm and .css files in place, as the editor's Reformat Code does (task 283).
+	//   --check [--diff]            only report what would change; the exit code is 1 when anything would
+	//   --setting <key>=<value>     a style setting in .editorconfig's spelling, below .editorconfig (lang_format_editorconfig_keys())
+	//   --indent-style tab|space, --indent-size <n>   override .editorconfig
+	//   --stdin [--stdin-path <path>] [--range <first>:<last>]   format standard input to standard output
+	// Returns the process exit code.
+	static int run_format(const List<String> &p_args);
+
 	// The text of the --help entries.
 	static const char *get_web_types_help();
+	static const char *get_format_help();
 };
 
 } // namespace HtmlUI

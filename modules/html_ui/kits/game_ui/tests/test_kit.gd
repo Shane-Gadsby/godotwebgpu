@@ -1588,3 +1588,54 @@ func test_screen_transitions_do_not_flash_the_game_through() -> void:
 		_check(absf(_backdrop_coverage(stack) - before) < 0.02, "%s: the backdrop after closing Settings is %.2f, was %.2f" % [first, _backdrop_coverage(stack), before])
 		stack.clear()
 		await _wait(0.1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Text drawn from distance fields (the hero title is 76 px, so the engine picks them) while another screen opens
+
+
+## The longest run of near-white pixels along any row of `rect` in `image`, in pixels. Glyph strokes of a 76 px bold title are a dozen
+## pixels wide and the foot of an L about 40; a quad drawn with a texture that is not a glyph page (an atlas freed under it) is a solid
+## block of the text colour, 95 px wide.
+func _longest_ink_run(image: Image, rect: Rect2i) -> int:
+	var longest := 0
+	for y in range(rect.position.y, rect.end.y, 3):
+		var run := 0
+		for x in range(rect.position.x, rect.end.x):
+			if image.get_pixel(x, y).get_luminance() > 0.7:
+				run += 1
+				longest = maxi(longest, run)
+			else:
+				run = 0
+	return longest
+
+
+## A screen opened over the main menu lays out its own text, and the page's fonts are registered again for it. The title of the screen
+## below is not redrawn (nothing about it changed), so its glyphs must still find their distance-field pages: for two frames it was
+## a solid block, then the text came back when the screen faded.
+func test_picture_a_title_is_never_a_solid_block_while_a_screen_opens_over_it() -> void:
+	var stack := HtmlScreenStack.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_runner.host.add_child(stack)
+	var base: HtmlView = load("res://ui_kit/screens/main_menu.gd").new()
+	stack.push(base)
+	await _wait(0.6)
+	var title := base.get_element_by_id("game-title")
+	var box := title.get_bounding_rect()
+	var rect := Rect2i(Vector2i(box.position) + Vector2i(0, 0), Vector2i(box.size))
+	await _runner.process_frame
+	var settled := _longest_ink_run(_runner.root.get_texture().get_image(), rect)
+	_check(settled > 5 and settled < 60, "the title at rest has an ink run of %d px: the title is not where this test looks (%s)" % [settled, rect])
+	var worst := 0
+	var frames := 0
+	var over: HtmlView = load("res://ui_kit/screens/settings.gd").new()
+	stack.push(over)
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 600:
+		await _runner.process_frame
+		worst = maxi(worst, _longest_ink_run(_runner.root.get_texture().get_image(), rect))
+		frames += 1
+	_check(frames > 5, "only %d frames were sampled" % frames)
+	_check(worst < 60, "the title drew a solid block %d px wide while Settings opened over it (at rest its longest run is %d px)" % [worst, settled])
+	stack.clear()
+	await _wait(0.1)

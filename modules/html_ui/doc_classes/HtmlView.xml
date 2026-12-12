@@ -52,7 +52,7 @@
 				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
 			</description>
 		</method>
-		<method name="get_env_variable" experimental="">
+		<method name="get_env_variable">
 			<return type="String" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -85,7 +85,7 @@
 				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
 			</description>
 		</method>
-		<method name="set_env_variable" experimental="">
+		<method name="set_env_variable">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="String" />
@@ -723,6 +723,9 @@
 		<member name="max_image_dimension" type="int" setter="set_max_image_dimension" getter="get_max_image_dimension" default="8192" experimental="">
 			The longest side, in pixels, of an image the page may use. A bigger one is treated as missing.
 		</member>
+		<member name="max_image_pixels" type="int" setter="set_max_image_pixels" getter="get_max_image_pixels" default="33554432" experimental="">
+			The most pixels (width times height) an image the page may use can have. The default, 32 million (8192 x 4096), is 128 MB as RGBA8, so a single image cannot take a large share of video memory, as Chrome also refuses what it cannot hold. A bigger one is treated as missing, with one warning, and a PNG, JPEG, WebP, BMP, DDS, TGA, HDR, EXR or KTX one is refused from its header before any pixel is decoded. [code]0[/code] means no limit. [member max_image_dimension] still limits the longest side.
+		</member>
 		<member name="max_images" type="int" setter="set_max_images" getter="get_max_images" default="1024" experimental="">
 			How many different images the page may use. The same image used again costs nothing.
 		</member>
@@ -747,7 +750,7 @@
 		<member name="bind_preview" type="bool" setter="set_bind_preview" getter="get_bind_preview" default="false" experimental="">
 			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
 		</member>
-		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0" experimental="">
+		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0">
 			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
 		</member>
 		<member name="color_vision" type="int" setter="set_color_vision" getter="get_color_vision" enum="HtmlView.ColorVision" default="0" experimental="">
@@ -760,7 +763,7 @@
 		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
 		</member>
-		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0" experimental="">
+		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0">
 			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colours answer [code]custom[/code].
 		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
@@ -769,7 +772,7 @@
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
 		</member>
-		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0" experimental="">
+		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0">
 			Forced colours mode ([code]forced-colors: active[/code]): the page's colours are replaced by a small system palette, as Windows High Contrast does (CSS Color Adjust Module Level 1). Text becomes [code]CanvasText[/code] ([code]LinkText[/code] on links, [code]GrayText[/code] when disabled, [code]ButtonText[/code] and [code]FieldText[/code] on controls), backgrounds become [code]Canvas[/code] ([code]ButtonFace[/code], [code]Field[/code]) keeping their alpha, borders and outlines take the text colour, shadows and gradients are removed and [code]url()[/code] images stay. An element with [code]forced-color-adjust: none[/code] keeps its own colours; [code]preserve-parent-color[/code] keeps only its text colour. The palette is black on white in a light colour scheme and white on black in a dark one. [constant FORCED_COLORS_AUTO] asks the project setting [code]html_ui/accessibility/forced_colors[/code] and means off when that is Auto. Native controls (the range track, the progress bar) keep their own look.
 		</member>
 		<member name="min_font_size" type="float" setter="set_min_font_size" getter="get_min_font_size" default="0.0" experimental="">
@@ -790,7 +793,7 @@
 		<member name="picture_in_picture_enabled" type="bool" setter="set_picture_in_picture_enabled" getter="is_picture_in_picture_enabled" default="false" experimental="">
 			Whether the overflow menu of a [code]&lt;video controls&gt;[/code] has [i]Picture-in-picture[/i], as [code]document.pictureInPictureEnabled[/code] is in a browser. Off, because a view has no second window to put the picture in, and Chrome leaves the entry out where it cannot do it too. Turn it on when the game provides its own picture-in-picture: choosing the entry sends an [code]enterpictureinpicture[/code] event to the video (it bubbles, and also reaches [signal html_event]), and the game does the rest. A video with [code]disablepictureinpicture[/code] never shows it.
 		</member>
-		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0" experimental="">
+		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0">
 			What [code]prefers-reduced-motion[/code] answers. [constant MOTION_AUTO] asks the project setting [code]html_ui/accessibility/reduced_motion[/code], then the operating system. The page decides what to do about it with [code]@media (prefers-reduced-motion: reduce)[/code]; transitions and animations are not stopped for it.
 		</member>
 		<member name="reduced_sound" type="int" setter="set_reduced_sound" getter="get_reduced_sound" enum="HtmlView.SoundPreference" default="0" experimental="">
@@ -953,22 +956,22 @@
 		<constant name="DIR_RIGHT" value="3" enum="Direction">
 
 		</constant>
-		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme" experimental="">
+		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="COLOR_SCHEME_LIGHT" value="1" enum="ColorScheme" experimental="">
+		<constant name="COLOR_SCHEME_LIGHT" value="1" enum="ColorScheme">
 			Light.
 		</constant>
-		<constant name="COLOR_SCHEME_DARK" value="2" enum="ColorScheme" experimental="">
+		<constant name="COLOR_SCHEME_DARK" value="2" enum="ColorScheme">
 			Dark.
 		</constant>
-		<constant name="MOTION_AUTO" value="0" enum="MotionPreference" experimental="">
+		<constant name="MOTION_AUTO" value="0" enum="MotionPreference">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="MOTION_NO_PREFERENCE" value="1" enum="MotionPreference" experimental="">
+		<constant name="MOTION_NO_PREFERENCE" value="1" enum="MotionPreference">
 			[code]no-preference[/code].
 		</constant>
-		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference" experimental="">
+		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
 			[code]reduce[/code].
 		</constant>
 		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference" experimental="">
@@ -980,25 +983,25 @@
 		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference" experimental="">
 			Hover, focus, change, drag and drop sounds are left out.
 		</constant>
-		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference" experimental="">
+		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="CONTRAST_NO_PREFERENCE" value="1" enum="ContrastPreference" experimental="">
+		<constant name="CONTRAST_NO_PREFERENCE" value="1" enum="ContrastPreference">
 			[code]no-preference[/code].
 		</constant>
-		<constant name="CONTRAST_MORE" value="2" enum="ContrastPreference" experimental="">
+		<constant name="CONTRAST_MORE" value="2" enum="ContrastPreference">
 			[code]more[/code].
 		</constant>
-		<constant name="CONTRAST_LESS" value="3" enum="ContrastPreference" experimental="">
+		<constant name="CONTRAST_LESS" value="3" enum="ContrastPreference">
 			[code]less[/code].
 		</constant>
-		<constant name="FORCED_COLORS_AUTO" value="0" enum="ForcedColors" experimental="">
+		<constant name="FORCED_COLORS_AUTO" value="0" enum="ForcedColors">
 			Ask the project setting; off when that is Auto.
 		</constant>
-		<constant name="FORCED_COLORS_NONE" value="1" enum="ForcedColors" experimental="">
+		<constant name="FORCED_COLORS_NONE" value="1" enum="ForcedColors">
 			[code]forced-colors: none[/code].
 		</constant>
-		<constant name="FORCED_COLORS_ACTIVE" value="2" enum="ForcedColors" experimental="">
+		<constant name="FORCED_COLORS_ACTIVE" value="2" enum="ForcedColors">
 			[code]forced-colors: active[/code].
 		</constant>
 		<constant name="COLOR_VISION_NONE" value="0" enum="ColorVision" experimental="">

@@ -485,7 +485,9 @@ struct Gradient {
 	uint8_t to_corner = 0; // linear `to top right` etc.: bit0 top, bit1 right, bit2 bottom, bit3 left; 0 = use angle.
 	bool radial_circle = false;
 	uint8_t radial_extent = 3; // 0 closest-side, 1 closest-corner, 2 farthest-side, 3 farthest-corner
-	Length radial_size[2]; // Explicit size; kind AUTO when an extent keyword is used.
+	// Explicit size; kind AUTO when an extent keyword is used or nothing is written (a radial gradient with no configuration part, where
+	// the parser never touches it, is a farthest-corner ellipse: a default of FIXED 0 made it a zero-sized one that painted its last stop).
+	Length radial_size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
 	Vector<ColorStop> stops;
 };
@@ -1368,6 +1370,15 @@ struct ComputedStyle {
 			return 0;
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
+	}
+	// Size containment of any origin, which layout reads: container-type's (above) and content-visibility: hidden's, which skips the
+	// contents (Chrome: size, layout, style and paint containment), so the box has no size of its contents on either axis. It applies to
+	// the same boxes as container-type does.
+	uint8_t size_contained_axes() const {
+		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			return CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+		}
+		return contained_axes();
 	}
 	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
 	// size containment, only a box (it is positioned against an anchor, which layout reports).

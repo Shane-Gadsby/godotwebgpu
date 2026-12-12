@@ -35,6 +35,7 @@
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 
 namespace HtmlUI {
 
@@ -90,6 +91,10 @@ class ProjectIndexSnapshot : public RefCounted {
 	HashMap<String, Vector<LangSymbolLocation>> by_name[SYMBOL_KIND_COUNT];
 	StylesheetVariableIndex variables;
 	Vector<LangComponentInfo> components;
+	// The words in the scripts' string literals, made when first asked (a snapshot never changes, so it is made once).
+	mutable Mutex script_words_lock;
+	mutable bool script_words_made = false;
+	mutable HashSet<String> script_words;
 
 	static String _key(LangSymbolKind p_kind, const String &p_name);
 	static LangSymbolLocation _locate(const Ref<LangDocument> &p_doc, const LangSymbol &p_symbol);
@@ -123,6 +128,15 @@ public:
 	// declares, an on:click handler no script has, a component tag with no components/<tag>.html. It is what the Problems feature
 	// reports; a class a script adds at run time is a false positive, which is why the severity is the feature's to choose.
 	Vector<LangSymbol> get_unresolved_usages(const String &p_path) const;
+	// Whether a name has a declaration, or a usage, in a file other than p_exclude_path: the problems feature checks an open buffer
+	// against the rest of the project, whose copy of that file is older than the text being typed.
+	bool is_declared_outside(LangSymbolKind p_kind, const String &p_name, const String &p_exclude_path) const;
+	bool is_used_outside(LangSymbolKind p_kind, const String &p_name, const String &p_exclude_path) const;
+	// Whether a word appears inside a string literal of any script of the project (`add_class("active")`, `query_selector(".card")`,
+	// `set_custom_property("--accent", ...)`): the name may be set at run time, so it is neither unused nor unknown.
+	// Whether any file declares anything of the kind (a project with no CSS rule at all has no class to be unknown).
+	bool has_any_declaration(LangSymbolKind p_kind) const;
+	bool is_named_by_script(const String &p_word) const;
 
 	// ---- Components and handlers ----
 	const Vector<LangComponentInfo> &get_components() const { return components; }

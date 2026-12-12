@@ -343,6 +343,8 @@ Vector<StringName> css_get_supported_properties();
 // the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.
 Vector<String> css_get_pseudo_class_names();
 Vector<String> css_get_device_names();
+// Every keyword in the engine's keyword tables (css_keyword_tables.h), once each: candidates an editor tries against a property.
+Vector<String> css_get_keyword_vocabulary();
 // The user agent style sheet's text, for tools that read the names it uses (::-godot-* pseudo-elements, godot-* elements).
 String css_get_ua_stylesheet_text();
 

@@ -1008,6 +1008,7 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_selector_complexity)
 	HTML_VIEW_LIMIT_ACCESSORS(max_import_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
+	HTML_VIEW_LIMIT_ACCESSORS(max_image_pixels)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
 	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
@@ -1112,6 +1113,10 @@ public:
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
+	// The HTML "ancestor revealing algorithm" for hidden="until-found": every inclusive ancestor of p_node that has it gets a bubbling
+	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute. Run by what finds content in
+	// this engine: a click on a link to a fragment (`<a href="#id">`). There is no find in page.
+	void _reveal_ancestors(HtmlUI::NodeId p_node);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
