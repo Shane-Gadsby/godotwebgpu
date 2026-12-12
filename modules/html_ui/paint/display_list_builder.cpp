@@ -1203,66 +1203,56 @@ class Builder {
 
 	// ---- Collapsed borders (border-collapse: collapse) ----
 
-	// A collapsed line is drawn once, at its full width, centred on the grid line, from the box whose border wins the segment
-	// (Box::collapsed_paint). A cell's border box edge is the grid line and holds half the line, so the ring grows by that half on
-	// each side it paints; the table's border box already is the outer half plus the cell's, so it draws as it stands.
-	void emit_collapsed_box(BoxId p_id) {
-		const Box &b = box(p_id);
-		const ComputedStyle *st = b.style;
-		if (!st || !b.has_border_override || b.collapsed_paint == 0 || st->visibility != VISIBILITY_VISIBLE) {
-			return;
-		}
-		const bool is_table = st->display == DISPLAY_TABLE || st->display == DISPLAY_INLINE_TABLE;
-		const float half[4] = { b.border_override.top, b.border_override.right, b.border_override.bottom, b.border_override.left };
-		PaintOp op;
-		op.type = PAINT_BOX;
-		op.color = Color(0, 0, 0, 0);
-		Rect2 r = b.border_rect;
-		float grow[4] = {};
-		bool any = false;
-		for (int i = 0; i < 4; i++) {
-			if ((b.collapsed_paint & (1 << i)) == 0 || half[i] <= 0.0f) {
-				continue;
-			}
-			any = true;
-			op.border_widths[i] = half[i] * 2.0f;
-			op.border_colors[i] = st->border_color[i];
-			op.border_styles[i] = st->border_style[i];
-			grow[i] = is_table ? 0.0f : half[i];
-		}
-		if (!any) {
-			return;
-		}
-		r.position -= Vector2(grow[3], grow[0]);
-		r.size += Vector2(grow[3] + grow[1], grow[0] + grow[2]);
-		op.shape.rect = r;
-		emit(op);
-	}
-
-	// After the table's own and its cells' backgrounds: the table's lines, then each cell's.
+	// A border-collapse table's lines, one rectangle to each segment of a grid line as Blink paints them (TablePainter::PaintCollapsedBorders,
+	// resolved by resolve_collapsed_borders()): the rectangle is snapped to whole pixels and drawn as a border of that one side, so a
+	// dashed line is fitted to the segment. A cell's own border radius never reaches these lines.
 	void emit_collapsed_borders(BoxId p_table) {
 		const ComputedStyle *st = box(p_table).style;
-		if (!st || (st->display != DISPLAY_TABLE && st->display != DISPLAY_INLINE_TABLE) || !st->border_collapse) {
+		if (!st || (st->display != DISPLAY_TABLE && st->display != DISPLAY_INLINE_TABLE) || !st->border_collapse || st->visibility != VISIBILITY_VISIBLE) {
 			return;
 		}
-		emit_collapsed_box(p_table);
-		LocalVector<BoxId> todo;
-		todo.push_back(p_table);
-		while (!todo.is_empty()) {
-			const BoxId parent = todo[todo.size() - 1];
-			todo.remove_at(todo.size() - 1);
-			LocalVector<BoxId> kids;
-			for (BoxId c = box(parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				kids.push_back(c);
+		const CollapsedGrid *cg = tree.collapsed_grids.getptr(p_table);
+		if (!cg || cg->col_lines.is_empty() || cg->row_lines.is_empty()) {
+			return;
+		}
+		// Blink adds LayoutUnits (1/64 px): the table's place, the grid line's offset in it and a joint's shift each lose what is below that.
+		const Vector2 origin(layout_unit_floor(box(p_table).border_rect.position.x), layout_unit_floor(box(p_table).border_rect.position.y));
+		for (const CollapsedEdge &e : cg->edges) {
+			const ComputedStyle *es = box(e.box).style;
+			if (!es || e.line >= (e.horizontal ? (int)cg->row_lines.size() : (int)cg->col_lines.size()) || e.seg + 1 >= (e.horizontal ? (int)cg->col_lines.size() : (int)cg->row_lines.size())) {
+				continue;
 			}
-			for (int i = kids.size() - 1; i >= 0; i--) { // so that they pop in document order
-				const Box &cb = box(kids[i]);
-				if (cb.has_border_override) {
-					emit_collapsed_box(kids[i]); // a cell: what is inside it is no part of this table's grid
-				} else if (cb.style && cb.style->display != DISPLAY_TABLE && cb.style->display != DISPLAY_INLINE_TABLE) {
-					todo.push_back(kids[i]);
-				}
+			float x0, y0, x1, y1;
+			if (e.horizontal) {
+				const float y = origin.y + layout_unit_floor(cg->row_lines[e.line]);
+				y0 = y - e.width / 2.0f;
+				y1 = y + e.width / 2.0f;
+				x0 = origin.x + layout_unit_floor(cg->col_lines[e.seg]) + e.start_shift;
+				x1 = origin.x + layout_unit_floor(cg->col_lines[e.seg + 1]) + e.end_shift;
+			} else {
+				const float x = origin.x + layout_unit_floor(cg->col_lines[e.line]);
+				x0 = x - e.width / 2.0f;
+				x1 = x + e.width / 2.0f;
+				y0 = origin.y + layout_unit_floor(cg->row_lines[e.seg]) + e.start_shift;
+				y1 = origin.y + layout_unit_floor(cg->row_lines[e.seg + 1]) + e.end_shift;
 			}
+			// Blink's ToPixelSnappedRect: each edge to the nearest pixel, the size the difference.
+			x0 = Math::round(x0);
+			y0 = Math::round(y0);
+			x1 = Math::round(x1);
+			y1 = Math::round(y1);
+			if (x1 <= x0 || y1 <= y0) {
+				continue;
+			}
+			const int side = e.horizontal ? 0 : 3;
+			PaintOp op;
+			op.type = PAINT_BOX;
+			op.color = Color(0, 0, 0, 0);
+			op.shape.rect = Rect2(x0, y0, x1 - x0, y1 - y0);
+			op.border_widths[side] = e.horizontal ? y1 - y0 : x1 - x0;
+			op.border_colors[side] = es->border_color[e.side];
+			op.border_styles[side] = es->border_style[e.side];
+			emit(op);
 		}
 	}
 

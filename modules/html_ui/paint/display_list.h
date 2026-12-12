@@ -41,6 +41,13 @@
 
 namespace HtmlUI {
 
+// What a float becomes as a Blink LayoutUnit (1/64 px, truncated), for the places that have to round a position to a pixel as Blink
+// does: a value that is a multiple of 1/64 in exact arithmetic but a hair under in float (7.296875 held as 7.2968749) must not drop a
+// step, hence the epsilon.
+static _FORCE_INLINE_ float layout_unit_floor(float p_value) {
+	return Math::floor(p_value * 64.0f + 0.001f) / 64.0f;
+}
+
 struct RoundedRect {
 	Rect2 rect;
 	Vector2 radii[4]; // top-left, top-right, bottom-right, bottom-left (x = horizontal, y = vertical)

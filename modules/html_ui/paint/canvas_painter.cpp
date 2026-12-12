@@ -135,6 +135,231 @@ float cov(float d, float aa) {
 	return clamp(0.5 - d / aa, 0.0, 1.0);
 }
 
+// ---- Dashed and dotted border sides, as Blink draws them (box_border_painter.cc DrawDashedOrDottedBoxSide, styled_stroke_data.cc) ----
+// A side is a line along its centre, from one corner of the outer box to the other, `w` thick: a Skia dash with butt caps (dashes, and
+// dots up to 3 px) or with round caps and a zero-length dash (dots over 3 px). L is the side's length in whole pixels.
+
+// How much of the dashes that start at 0 (dash d, period p) lies in [0, x].
+float dash_total(float x, float d, float p) {
+	float k = floor(x / p);
+	return k * d + min(x - k * p, d);
+}
+
+// The length of [x0, x1] (inside the line, 0 <= x0) covered by dashes starting at 0 with dash d and period p.
+float dash_len(float x0, float x1, float d, float p) {
+	if (x1 <= x0) {
+		return 0.0;
+	}
+	return dash_total(x1, d, p) - dash_total(x0, d, p);
+}
+
+// The same on a closed path of length lf: what lies past either end continues on the other.
+float dash_len_closed(float x0, float x1, float lf, float d, float p) {
+	float on = dash_len(max(x0, 0.0), min(x1, lf), d, p);
+	if (x1 > lf) {
+		on += dash_len(0.0, x1 - lf, d, p);
+	}
+	if (x0 < 0.0) {
+		on += dash_len(lf + x0, lf, d, p);
+	}
+	return on;
+}
+
+// SelectBestDashGap: the gap nearest g0 that lets dashes of length d end both ends of a line L long (a closed path of length L has
+// as many gaps as dashes).
+float best_gap(float L, float d, float g0, bool closed) {
+	float avail = closed ? L : L + g0;
+	float n0 = floor(avail / (d + g0));
+	float n1 = n0 + 1.0;
+	float gaps0 = closed ? n0 : n0 - 1.0;
+	float gaps1 = closed ? n1 : n1 - 1.0;
+	float gap1 = (L - n1 * d) / gaps1;
+	if (gaps0 <= 0.0) {
+		return gap1;
+	}
+	float gap0 = (L - n0 * d) / gaps0;
+	return (gap1 <= 0.0 || abs(gap0 - g0) < abs(gap1 - g0)) ? gap0 : gap1;
+}
+
+float dot_distance(float a, float perp, float first, float step, float kmax, float w) {
+	float k = clamp(floor((a - first) / step + 0.5), 0.0, kmax);
+	float dd = length(vec2(a - (first + k * step), perp - 0.5 * w));
+	// The pixel one dot over can reach too, between two dots.
+	float k2 = (a - first) / step - k > 0.0 ? k + 1.0 : k - 1.0;
+	if (k2 >= 0.0 && k2 <= kmax) {
+		dd = min(dd, length(vec2(a - (first + k2 * step), perp - 0.5 * w)));
+	}
+	return dd;
+}
+
+// The ink share of a pixel (interval [a - h, a + h] along the line, perp px from the outer edge) of a dashed or dotted side of
+// thickness w and length L (whole pixels). closed is a stroked closed path (a rounded box), lf its true length, a the arc length.
+float dash_side(float a, float perp, float L, float lf, float w, bool dotted, float h, float aa, bool closed) {
+	w = floor(w + 0.5);
+	if (dotted && w > 3.0) {
+		// Round dots: a zero-length dash with round caps, step gap + w. A line starts and ends w / 2 in so the caps stay inside.
+		float step = 2.0 * w;
+		if (L >= 2.0 * w) {
+			step = best_gap(L, w, w, closed) + w - 0.01;
+		}
+		float kmax = closed ? floor(lf / step) : floor((L - w) / step);
+		float first = closed ? 0.0 : 0.5 * w; // a closed path is not shortened by the cap
+		float dd = dot_distance(a, perp, first, step, kmax, w);
+		if (closed) {
+			dd = min(dd, dot_distance(a > 0.5 * lf ? a - lf : a + lf, perp, first, step, kmax, w));
+		}
+		return clamp(0.5 + (0.5 * w - dd) / aa, 0.0, 1.0);
+	}
+	float x0 = a - h;
+	float x1 = a + h;
+	if (dotted) {
+		// Dots of 1 to 3 px are dashes of w with a gap of w, and whole dots forced at both ends (EnforceDotsAtEndpoints).
+		float p1 = 0.0;
+		float p2 = L;
+		float cover = 0.0;
+		if (!closed) {
+			float m4 = mod(L, 4.0);
+			float m6 = mod(L, 6.0);
+			bool start_dot = false;
+			bool end_dot = false;
+			float start_growth = 0.0;
+			float start_off = 0.0;
+			float end_growth = 0.0;
+			if ((w == 1.0 && mod(L, 2.0) == 0.0) || (w == 3.0 && m6 == 0.0)) {
+				start_dot = true;
+				start_growth = 1.0;
+				start_off = 1.0;
+			}
+			if ((w == 2.0 && (m4 == 0.0 || m4 == 1.0)) || (w == 3.0 && (m6 == 1.0 || m6 == 2.0))) {
+				start_dot = true;
+				start_off = -1.0;
+			}
+			if ((w == 2.0 && m4 == 0.0) || (w == 3.0 && m6 == 1.0)) {
+				end_dot = true;
+			}
+			if ((w == 2.0 && m4 == 3.0) || (w == 3.0 && (m6 == 4.0 || m6 == 5.0))) {
+				start_dot = true;
+				start_off = 1.0;
+			}
+			if (w == 3.0 && m6 == 5.0) {
+				end_dot = true;
+			} else if (w == 3.0 && m6 == 0.0) {
+				end_dot = true;
+				end_growth = 1.0;
+			}
+			if (start_dot) {
+				cover += max(min(x1, w + start_growth) - max(x0, 0.0), 0.0) / (x1 - x0);
+				p1 = 2.0 * w + start_off;
+			}
+			if (end_dot) {
+				cover += max(min(x1, L) - max(x0, L - w - end_growth), 0.0) / (x1 - x0);
+				p2 = L - (w + end_growth + 1.0);
+			}
+		}
+		float dl = w;
+		bool solid = L <= 2.0 * w;
+		float whole = 3.0 * w + (closed ? w : 0.0);
+		if (!solid && L <= whole) {
+			dl = w * L / whole;
+		}
+		if (closed) {
+			cover += solid ? 1.0 : dash_len_closed(x0, x1, lf, dl, 2.0 * dl) / (x1 - x0);
+		} else {
+			float lo = max(x0, min(p1, p2));
+			float hi = min(x1, max(p1, p2));
+			if (hi > lo) {
+				cover += (solid ? hi - lo : dash_len(lo - p1, hi - p1, dl, 2.0 * dl)) / (x1 - x0);
+			}
+		}
+		return clamp(cover, 0.0, 1.0);
+	}
+	// Dashes: 3w long with a gap of 2w (up to 2 px), else 2w with a gap of w; the gap is fitted so that both ends are dashes.
+	float d = w >= 3.0 ? 2.0 * w : 3.0 * w;
+	float g = w >= 3.0 ? w : 2.0 * w;
+	if (L <= 2.0 * d) {
+		return 1.0;
+	}
+	float two = 2.0 * d + g + (closed ? g : 0.0);
+	if (L <= two) {
+		float mul = L / two;
+		d *= mul;
+		g *= mul;
+	} else {
+		g = best_gap(L, d, g, closed);
+	}
+	if (closed) {
+		return dash_len_closed(x0, x1, lf, d, d + g) / (x1 - x0);
+	}
+	return dash_len(max(x0, 0.0), x1, d, d + g) / (x1 - x0);
+}
+
+// Quarter of an ellipse's perimeter (Ramanujan's approximation; Skia's measure of a conic comes out the same to a fraction of a pixel).
+float quarter_len(vec2 r) {
+	return 0.25 * 3.14159265 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
+}
+
+// A rounded box's dashed or dotted side: Blink strokes the whole closed centre line of the border (the outer edge moved in by half
+// of each width) with one dash pattern that starts on the top edge, after the top left corner, and runs clockwise
+// (DrawCurvedDashedDottedBoxSide); the side only shows through its clip. Returns the ink share of the pixel.
+float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float aa) {
+	vec4 h = floor(0.5 * bw); // Blink's centre line is moved in by whole pixels (an integer Outsets)
+	vec2 tl = s.xy - s.zw;
+	vec2 br = s.xy + s.zw;
+	float lc = tl.x + h.w;
+	float rc = br.x - h.y;
+	float tc = tl.y + h.x;
+	float bc = br.y - h.z;
+	vec2 c_tl = max(r1.xy - vec2(h.w, h.x), vec2(0.0));
+	vec2 c_tr = max(r1.zw - vec2(h.y, h.x), vec2(0.0));
+	vec2 c_br = max(r2.xy - vec2(h.y, h.z), vec2(0.0));
+	vec2 c_bl = max(r2.zw - vec2(h.w, h.z), vec2(0.0));
+	float e1 = max(rc - lc - c_tl.x - c_tr.x, 0.0);
+	float q1 = quarter_len(c_tr);
+	float e2 = max(bc - tc - c_tr.y - c_br.y, 0.0);
+	float q2 = quarter_len(c_br);
+	float e3 = max(rc - lc - c_br.x - c_bl.x, 0.0);
+	float q3 = quarter_len(c_bl);
+	float e4 = max(bc - tc - c_bl.y - c_tl.y, 0.0);
+	float q4 = quarter_len(c_tl);
+	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
+	vec2 p = v_pos;
+	const float half_pi = 1.5707963;
+	float pos;
+	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
+		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
+		pos = total - q4 + atan(q.y, q.x) / half_pi * q4;
+	} else if (c_tr.x > 0.0 && c_tr.y > 0.0 && p.x > rc - c_tr.x && p.y < tc + c_tr.y) {
+		vec2 q = vec2((p.x - (rc - c_tr.x)) / c_tr.x, (tc + c_tr.y - p.y) / c_tr.y);
+		pos = e1 + atan(q.x, q.y) / half_pi * q1;
+	} else if (c_br.x > 0.0 && c_br.y > 0.0 && p.x > rc - c_br.x && p.y > bc - c_br.y) {
+		vec2 q = vec2((p.x - (rc - c_br.x)) / c_br.x, (p.y - (bc - c_br.y)) / c_br.y);
+		pos = e1 + q1 + e2 + atan(q.y, q.x) / half_pi * q2;
+	} else if (c_bl.x > 0.0 && c_bl.y > 0.0 && p.x < lc + c_bl.x && p.y > bc - c_bl.y) {
+		vec2 q = vec2((lc + c_bl.x - p.x) / c_bl.x, (p.y - (bc - c_bl.y)) / c_bl.y);
+		pos = e1 + q1 + e2 + q2 + e3 + atan(q.x, q.y) / half_pi * q3;
+	} else {
+		float dt = abs(p.y - tc);
+		float dr = abs(rc - p.x);
+		float db = abs(bc - p.y);
+		float dl = abs(p.x - lc);
+		float m = min(min(dt, dr), min(db, dl));
+		if (m == dt) {
+			pos = clamp(p.x - (lc + c_tl.x), 0.0, e1);
+		} else if (m == dr) {
+			pos = e1 + q1 + clamp(p.y - (tc + c_tr.y), 0.0, e2);
+		} else if (m == db) {
+			pos = e1 + q1 + e2 + q2 + clamp((rc - c_br.x) - p.x, 0.0, e3);
+		} else {
+			pos = e1 + q1 + e2 + q2 + e3 + q3 + clamp((bc - c_bl.y) - p.y, 0.0, e4);
+		}
+	}
+	vec4 cs = vec4(0.5 * (lc + rc), 0.5 * (tc + bc), 0.5 * (rc - lc), 0.5 * (bc - tc));
+	vec4 cr1 = vec4(c_tl, c_tr);
+	vec4 cr2 = vec4(c_br, c_bl);
+	float n = shape_sd(p, cs, cr1, cr2);
+	return dash_side(pos, abs(n) + 0.5 * w, floor(total), total, w, dotted, 0.5 * aa, aa, true);
+}
+
 vec4 draw_box(ivec2 b, float aa) {
 	vec4 s = f(b, 0);
 	vec4 r1 = f(b, 1);
@@ -181,13 +406,23 @@ vec4 draw_box(ivec2 b, float aa) {
 			vec4 bc = f(b, 5 + side);
 			int st = int(comp(f(b, 9), side) + 0.5);
 			float sc = 1.0;
-			if (st == 3) {
-				float period = max(6.0 * w, 6.0);
-				float e = period * 0.25 - abs(mod(along, period) - period * 0.25);
-				sc = clamp(0.5 + e / aa, 0.0, 1.0);
-			} else if (st == 4) {
-				float dd = length(vec2(mod(along, 2.0 * w) - w, (u - 0.5) * w));
-				sc = clamp(0.5 + (0.5 * w - dd) / aa, 0.0, 1.0);
+			if (st == 3 || st == 4) {
+				float sl = (side == 0 || side == 2) ? 2.0 * s.z : 2.0 * s.w;
+				sc = dash_side(along, m * w, floor(sl + 0.5), sl, w, st == 4, 0.5 * aa, aa, false);
+				// A side whose inner edge has a rounded end is drawn along the whole rounded path.
+				bool curved = false;
+				if (side == 0) {
+					curved = max(max(ir1.x, ir1.y), max(ir1.z, ir1.w)) > 0.0;
+				} else if (side == 1) {
+					curved = max(max(ir1.z, ir1.w), max(ir2.x, ir2.y)) > 0.0;
+				} else if (side == 2) {
+					curved = max(max(ir2.x, ir2.y), max(ir2.z, ir2.w)) > 0.0;
+				} else {
+					curved = max(max(ir2.z, ir2.w), max(ir1.x, ir1.y)) > 0.0;
+				}
+				if (curved) {
+					sc = path_dash(s, r1, r2, bw, w, st == 4, aa);
+				}
 			} else if (st == 5) {
 				if (w >= 3.0 && u > 0.3333 && u < 0.6667) {
 					sc = 0.0;
@@ -917,10 +1152,15 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
 static Rect2 snap_box_rect(const Rect2 &p_rect) {
-	const float x0 = Math::round(p_rect.position.x);
-	const float y0 = Math::round(p_rect.position.y);
-	const float x1 = Math::round(p_rect.position.x + p_rect.size.x);
-	const float y1 = Math::round(p_rect.position.y + p_rect.size.y);
+	// Blink lays out in LayoutUnits, 1/64 px: a position and a size each lose what is below that (truncated), and the edge the
+	// pixel snap rounds is their sum. A float that lands a hair under a .5 edge (a 97.3% wide table ending at 396.5) then rounds as
+	// Blink's does.
+	const float x = layout_unit_floor(p_rect.position.x);
+	const float y = layout_unit_floor(p_rect.position.y);
+	const float x0 = Math::round(x);
+	const float y0 = Math::round(y);
+	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
+	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
 	return Rect2(x0, y0, x1 - x0, y1 - y0);
 }
 
