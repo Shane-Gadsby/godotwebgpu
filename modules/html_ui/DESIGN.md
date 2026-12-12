@@ -786,3 +786,18 @@ and head from the primary FontFile (TTF/OTF/TTC, WOFF2 through brotli); `font_co
 borders start mid-legend and break around it. Date/time fields reserve six year digits and the widest month (`_sync_datetime`). Form
 text baselines use the primary face. Pixel tier: `<meta name="godot-state" content="hover:#a">` and a `region` per tolerance entry.
 
+## Scrolling leftovers (task 229)
+
+Classic scrollbars match Chrome 159 on Linux. `ViewScrollbars::BarGeometry` gains `thumb_visual` (the inset drawn thumb; `thumb` stays
+the hit rect across the whole bar), `thin` and `start_disabled`/`end_disabled`; `ScrollbarBarVisual` gains `arrows[2]`
+(`ScrollbarArrow`), drawn as whole-pixel rows. `palette(style)` picks the colours from `ComputedStyle::scheme_dark` (task 248's
+`color-scheme`). Touch presses go through `ScrollController::bar_touch_press/drag/release`, sharing `_bar_press`/`_bar_drag_to` with
+the mouse. Snapping uses `snap_flow(frame, rtl)` for the container's axes and start side, converting candidates with `scroll_min`.
+`Box::hit_ink` (set in `compute_overflow`) and `LayoutTree::refresh_hit_special` let `hit_box` skip children whose ink cannot hold the
+pointer (not under transform, fixed, sticky, perspective, preserve-3d or anchors); `layout_stamp` and
+`StyleEngine::get_computed_stamp()` invalidate it, and `hit_pruning` can be switched off for the exactness test (7.46 ms to 0.04 ms on
+5,000 rows). `Box::rel_shift` records the relative offset, so end padding (now scrollable overflow, as Chrome) counts a box where the
+flow put it. Pointer motion and press use `_update_if_pending()`. The `animation` shorthand takes no timeline and resets
+`animation-timeline`/`animation-range`. Pixel harness: `<meta name="pixel-actions">` (scroll, move, down, up, wait), `sb_*` fixtures
+run Chrome without `--hide-scrollbars`, and `tolerances.json` takes `*` prefix keys and a `worst` channel limit.
+
