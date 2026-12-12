@@ -574,7 +574,7 @@ private:
 	void _position_slots();
 	void _on_children_changed();
 	void _on_child_renamed();
-	void _update_min_size();
+	void _update_min_size(bool p_main_layout_current = false);
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();
 	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);

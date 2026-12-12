@@ -99,6 +99,7 @@ struct IncPage {
 	LayoutTree tree;
 	LayoutEngine layout;
 	Vector2 viewport = Vector2(800, 600);
+	Vector2 doc_scroll = Vector2(0, 30); // the document is scrolled, so a sticky box has shifted (the view applies them after every layout)
 	bool layout_was_incremental = false;
 	bool relaid_out = false;
 	int incremental_count = 0;
@@ -150,6 +151,8 @@ struct IncPage {
 			layout_was_incremental = tree.incremental_layouts != before;
 			update_count++;
 			incremental_count += layout_was_incremental ? 1 : 0;
+			tree.boxes[0].scroll_offset = doc_scroll;
+			layout.apply_sticky_offsets(dom, result, tree);
 		}
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
 		t_style = double(t1 - t0);
@@ -168,6 +171,8 @@ struct IncPage {
 		LayoutTree fresh;
 		LayoutEngine engine2;
 		engine2.layout(dom, result, viewport, fresh);
+		fresh.boxes[0].scroll_offset = doc_scroll;
+		engine2.apply_sticky_offsets(dom, result, fresh);
 		String d = TestHtmlUIPerf::compare_trees(tree, fresh);
 		if (d.is_empty()) {
 			d = more_differences(tree, fresh);
@@ -340,8 +345,28 @@ static Vector<Doc> make_docs() {
 	add("float beside text",
 			"<div class='card' id='fc1'><div class='fl' id='fl1'></div><p id='fp'>Text beside the float, enough of it to run past the bottom of the float.</p></div>"
 			"<div class='card' id='fc2'><div id='fp2'>plain after</div></div>",
-			"", false,
+			"", true,
 			{ { "fp", "t", LONG_TEXT }, { "fp", "t", "short" }, { "fl1", "s", "height: 90px" }, { "fl1", "s", "" }, { "fp2", "c", "fl" }, { "fp2", "c", "" }, { "fp2", "t", "x" } });
+
+	add("floats among blocks",
+			"<div class='card' id='fa1'><div class='fl' id='fa2'></div><p id='fa3'>Text beside the float, enough of it to run past the bottom of the float and wrap.</p><p id='fa4'>Second paragraph, also beside it.</p>"
+			"<div id='fa5' style='clear:both'>cleared</div><div class='sc' id='fa6' style='height:50px'>scroller beside nothing</div></div>"
+			"<div class='card' id='fb1'><div class='fl' id='fb2' style='float:right'></div><div id='fb3' style='display:flow-root'>flow root beside the float, with text that can wrap around</div><p id='fb4'>after</p></div>"
+			"<div class='card' id='fc1x'><p id='fc2x'>no floats here, <span id='fc3x'>just text</span></p><p id='fc4x'>and more</p></div>",
+			"", true,
+			{ { "fa3", "t", LONG_TEXT }, { "fa3", "t", "short" }, { "fa4", "t", LONG_TEXT }, { "fa2", "s", "height: 120px" }, { "fa2", "s", "" }, { "fa5", "s", "clear: none" }, { "fa5", "s", "clear: both" }, { "fa6", "s", "height: 90px" }, { "fb3", "t", LONG_TEXT }, { "fb4", "t", LONG_TEXT }, { "fb2", "s", "float: left; height: 80px" }, { "fb2", "s", "float: right" }, { "fc2x", "t", LONG_TEXT }, { "fc4x", "c", "fl" }, { "fc4x", "c", "" }, { "fc1x", "a", "appended" }, { "fa1", "a", "appended in the float card" }, { "fa1", "r", "" }, { "fb1", "s", "width: 300px" }, { "fb1", "s", "" } });
+
+	add("separate table",
+			"<table id='st' style='border-collapse:separate;border-spacing:3px'><tr><td id='sc1'>a</td><td id='sc2'>bb</td><td id='sc3'>ccc</td></tr><tr><td id='sc4'>d</td><td id='sc5' colspan='2'>e</td></tr><tr><td id='sc6'>f</td><td id='sc7'>g</td><td id='sc8'>h</td></tr></table>"
+			"<div id='sa' class='card'>after the table <span id='sax'>x</span></div><table id='st2' style='width:300px;border-collapse:separate;border-spacing:3px'><tr><td id='sd1'>one</td><td id='sd2'>two</td></tr></table>",
+			"", true,
+			{ { "sc1", "t", LONG_TEXT }, { "sc1", "t", "a" }, { "sc5", "t", LONG_TEXT }, { "sc8", "s", "width: 120px" }, { "sc8", "s", "" }, { "sc2", "s", "display: none" }, { "sc2", "s", "" }, { "sa", "t", LONG_TEXT }, { "sax", "t", "yyyyyyyy" }, { "sd1", "t", LONG_TEXT }, { "sd2", "s", "padding: 20px" }, { "sd2", "s", "" }, { "st", "s", "border-collapse:separate;border-spacing:3px;width: 400px" }, { "st", "s", "border-collapse:separate;border-spacing:3px" }, { "sc7", "a", "added" }, { "sc3", "r", "" }, { "st2", "s", "width:300px;border-collapse:separate;border-spacing:10px" }, { "st2", "s", "width:300px;border-collapse:separate;border-spacing:3px" }, { "st", "c", "flex" }, { "st", "c", "item" }, { "sc3", "c", "flex" }, { "sc3", "c", "" } });
+
+	add("sticky boxes",
+			"<div id='sk0' class='card'><div id='sk1' class='card' style='position:sticky;top:0'>sticky header</div><p id='sk2'>paragraph one</p><p id='sk3'>paragraph two</p>"
+			"<div id='sk4' style='position:sticky;top:10px;padding:4px'><span id='sk5'>second sticky</span></div><p id='sk6'>tail</p></div><div class='card' id='sk7'>after</div>",
+			"", true,
+			{ { "sk2", "t", LONG_TEXT }, { "sk5", "t", LONG_TEXT }, { "sk1", "s", "position: sticky; top: 0; height: 60px" }, { "sk1", "s", "position: sticky; top: 0" }, { "sk3", "t", LONG_TEXT }, { "sk4", "s", "position: static" }, { "sk4", "s", "position: sticky; top: 10px" }, { "sk6", "t", LONG_TEXT }, { "sk7", "t", LONG_TEXT }, { "sk0", "a", "added" }, { "sk0", "r", "" } });
 
 	add("positioned boxes",
 			"<div id='pr' class='card rel'><div id='pa' class='abs item'>badge</div><div id='pt'>Some text in a relatively positioned card</div></div>"
@@ -382,6 +407,8 @@ static Vector<Doc> make_docs() {
 	return docs;
 }
 
+static void dump_both_forward(IncPage &p_page);
+
 static void run_scripted(const Doc &p_doc) {
 	IncPage page(p_doc.html, p_doc.css);
 	const String base = page.diff_from_scratch();
@@ -394,6 +421,9 @@ static void run_scripted(const Doc &p_doc) {
 		CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", p_doc.name, e.id, e.kind, e.value, diff));
 		edits++;
 		incremental += page.incremental_count - before;
+		if (page.incremental_count == before && !OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
+			print_line(vformat("%s: not incremental after %s %s '%s'", p_doc.name, e.id, e.kind, String(e.value).left(20)));
+		}
 	}
 	if (p_doc.incremental_expected) {
 		CHECK_MESSAGE(incremental * 3 >= edits * 2, vformat("%s: only %d of %d edits were laid out incrementally", p_doc.name, incremental, edits));
@@ -532,6 +562,10 @@ static void dump_both(IncPage &p_page) {
 	dump_box(p_page.tree, 0, 0, a);
 	dump_box(fresh, 0, 0, b);
 	print_line("INCREMENTAL\n" + a + "\nFRESH\n" + b);
+}
+
+static void dump_both_forward(IncPage &p_page) {
+	dump_both(p_page);
 }
 
 struct RandomStats {

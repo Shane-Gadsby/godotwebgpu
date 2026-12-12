@@ -142,6 +142,7 @@ struct CacheEntry {
 	float content_height = 0.0f; // Box::content_height
 	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
 	bool through = false;
+	bool float_dependent = false; // laid out beside floats of the formatting context it is in (they are not part of the key)
 };
 
 // The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
@@ -461,6 +462,7 @@ public:
 	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
 	// offset changes; boxes keep their static position plus Box::sticky_shift.
 	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
+	void undo_sticky_offsets(LayoutTree &r_tree); // (sticky_layout.cpp) the offsets of the last apply_sticky_offsets() taken off again
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that

@@ -602,22 +602,33 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 		return CACHE_MISS;
 	}
 	const Box &bx = b(p_box);
-	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass) {
+	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass || bx.cache_cur.float_dependent) {
 		return CACHE_MISS;
 	}
 	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED)) {
 		return CACHE_MISS; // The flow overwrites the rectangle of an out-of-flow box with its static position, size included.
 	}
+	if (bx.style && bx.style->display == DISPLAY_TABLE_CELL) {
+		return CACHE_MISS; // The table moves a cell's content for its vertical alignment after the cell is laid out: kept geometry would be moved again.
+	}
+	if (!bx.establishes_bfc) {
+		// A box that does not make a block formatting context of its own is laid out among the floats of the one it is in: it adds the
+		// ones inside it to them (which its place in the flow and the guess its parent makes of it depend on), and the lines inside it
+		// shorten beside the ones before it. Neither is in the key.
+		if (bx.contains_float || (eng.float_ctx && !eng.float_ctx->floats.is_empty())) {
+			return CACHE_MISS;
+		}
+	}
 	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height)) {
 		return CACHE_HIT;
 	}
-	if (bx.cache_prev.valid && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height)) {
+	if (bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height)) {
 		return CACHE_SUMMARY;
 	}
 	return CACHE_MISS;
 }
 
-void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins) {
+void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins, bool p_float_dependent) {
 	Box &bx = b(p_box);
 	CacheEntry e;
 	e.key.space = p_space;
@@ -627,6 +638,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 	e.key.forced_height = bx.forced_height;
 	e.key.style = bx.style;
 	e.valid = true;
+	e.float_dependent = p_float_dependent;
 	e.size = bx.border_rect.size;
 	const float top = bx.border_rect.position.y;
 	e.first_baseline = Math::is_nan(bx.first_baseline) ? NAN : bx.first_baseline - top;
@@ -1149,23 +1161,23 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	if (!p_dom.get_top_layer().is_empty() || !r_tree.top_layer.is_empty() || r_tree.has_anchored) {
 		return false; // The top layer and anchored boxes are placed against the whole view: lay out in full.
 	}
-	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
+	// Inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
 	if (!r_tree.split_groups.is_empty()) {
 		return false;
 	}
 	for (uint32_t i = 0; i < r_tree.boxes.size(); i++) {
-		if (r_tree.boxes[i].contains_float) {
-			return false;
-		}
-		// Tables size their columns from every cell, and sticky boxes move with the scroll position: lay these out in full.
+		// Collapsed table borders are resolved for a whole table from the cells' styles, and a cell's border is part of what its cached layout holds.
 		const ComputedStyle *bs = r_tree.boxes[i].style;
-		if (bs && r_tree.boxes[i].type != BOX_TEXT && ((bs->display >= DISPLAY_TABLE && bs->display <= DISPLAY_TABLE_CAPTION) || bs->position == POSITION_STICKY)) {
+		if (bs && r_tree.boxes[i].type != BOX_TEXT && bs->border_collapse && (bs->display == DISPLAY_TABLE || bs->display == DISPLAY_INLINE_TABLE)) {
 			return false;
 		}
 	}
 	attach(r_tree, p_dom, p_styles);
 	height_memo.clear();
 	FlowCtx ctx(*this);
+	if (r_tree.has_sticky) {
+		undo_sticky_offsets(r_tree); // the geometry the cache holds is the layout's, not what scrolling made of it (the view applies the offsets again after)
+	}
 
 	// 1. Owners of the dirty nodes, and which of the owner's children each of them reaches.
 	struct OwnerPlan {
@@ -1285,7 +1297,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			const Box &rb = ctx.b(root);
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && length_is_fixed_px(rb.style->width) && length_is_fixed_px(rb.style->height);
-			isolated = isolated && !inside_multicol(ctx, root);
+			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
 			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
 				// An item's automatic minimum size reads its content unless it is a scroll container.
 				isolated = rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE;
@@ -1448,7 +1460,10 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		if (nb.style->uses_anchor_positioning()) {
 			return false;
 		}
-		if (nb.style->float_side != 0 || nb.style->position == POSITION_STICKY || (nb.style->display >= DISPLAY_TABLE && nb.style->display <= DISPLAY_TABLE_CAPTION)) {
+		if (nb.style->position == POSITION_STICKY) {
+			r_tree.has_sticky = true;
+		}
+		if (nb.style->border_collapse && (nb.style->display == DISPLAY_TABLE || nb.style->display == DISPLAY_INLINE_TABLE)) {
 			return false;
 		}
 	}

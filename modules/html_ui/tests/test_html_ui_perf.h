@@ -532,7 +532,7 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 		}
 		for (int i = 0; i < x.lines.size(); i++) {
 			if (!same_rect(x.lines[i].rect, y.lines[i].rect) || !same_float(x.lines[i].baseline, y.lines[i].baseline)) {
-				return where + vformat(": line %d differs", i);
+				return where + vformat(": line %d differs: %s base %f vs %s base %f", i, describe_rect(x.lines[i].rect), x.lines[i].baseline, describe_rect(y.lines[i].rect), y.lines[i].baseline);
 			}
 		}
 		for (int i = 0; i < x.inline_fragments.size(); i++) {

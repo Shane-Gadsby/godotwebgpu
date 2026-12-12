@@ -2093,6 +2093,9 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	} else {
 		return CHILD_REBUILD_NO;
 	}
+	if (is_table_display(ob.style->display)) {
+		return CHILD_REBUILD_NO; // a table part wraps its children that are not parts of the next kind down in anonymous ones
+	}
 	if (is_list_container(dom.get(ob.node).tag)) {
 		// The items of a list number each other: a child that is not an item, among children that are not, changes no number.
 		if (d == DISPLAY_LIST_ITEM) {

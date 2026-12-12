@@ -258,7 +258,7 @@ public:
 		CACHE_SUMMARY,
 	};
 	CacheResult cache_lookup(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
-	void cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins);
+	void cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins, bool p_float_dependent = false);
 	void cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins);
 	void cache_invalidate(BoxId p_box);
 	void settle_summaries();
