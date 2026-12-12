@@ -307,7 +307,8 @@ void HtmlUIEditor::_update_layout() {
 	if (width <= 0) {
 		return;
 	}
-	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true);
+	const float min_source = get_source_min_width() / EDSCALE;
+	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true, min_source);
 	layout_beside = layout.source_beside;
 	layout_dom = layout.show_dom;
 	layout_panels_beside = layout.panels_beside;
@@ -315,12 +316,22 @@ void HtmlUIEditor::_update_layout() {
 	if (panels_split->is_vertical() == layout_panels_beside) {
 		panels_split->set_vertical(!layout_panels_beside);
 	}
-	tabs->set_custom_minimum_size(Size2(PreviewLayout::MIN_PANELS, layout_panels_beside ? 0 : 200) * EDSCALE);
-	preview_scroll->set_custom_minimum_size(Size2(200, layout_panels_beside ? 160 : 260) * EDSCALE);
+	tabs->set_custom_minimum_size(Size2(layout.panels_width, layout_panels_beside ? 0 : 160) * EDSCALE);
+	// The split keeps what the layout counted on: the source its columns beside the preview, the preview its width.
+	preview_scroll->set_custom_minimum_size(Size2(layout_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW, layout_panels_beside ? 160 : 220) * EDSCALE);
+	code_edit->set_custom_minimum_size(Size2(layout_beside ? min_source : 160, 120) * EDSCALE);
 	code_edit->set_visible(source_toggle->is_pressed());
 	if (centre->is_vertical() == layout_beside) {
 		centre->set_vertical(!layout_beside);
 	}
+}
+
+// The least width the Source view is given beside the preview: SOURCE_COLUMNS characters of its font, its gutters and a scroll bar.
+float HtmlUIEditor::get_source_min_width() const {
+	const Ref<Font> font = code_edit->get_theme_font(SNAME("font"));
+	const int font_size = code_edit->get_theme_font_size(SNAME("font_size"));
+	const float character = font.is_valid() ? font->get_char_size('0', font_size).x : 8.0f * EDSCALE;
+	return SOURCE_COLUMNS * character + code_edit->get_total_gutter_width() + 16 * EDSCALE;
 }
 
 // ---- Which page a style sheet is shown on ----
@@ -525,6 +536,9 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["panels_beside"] = layout_panels_beside;
 	d["preview_rect"] = preview_scroll->get_global_rect();
 	d["screen_rect"] = main_split->get_global_rect();
+	d["source_min_width"] = get_source_min_width();
+	d["source_h_overflow"] = code_edit->get_h_scroll_bar()->get_max() > code_edit->get_h_scroll_bar()->get_page() + 1;
+	d["source_h_scroll"] = code_edit->get_h_scroll();
 	d["source_rect"] = code_edit->is_visible_in_tree() ? code_edit->get_global_rect() : Rect2();
 	d["panels_rect"] = tabs->get_global_rect();
 	d["dom_rect"] = left_column->is_visible_in_tree() ? left_column->get_global_rect() : Rect2();

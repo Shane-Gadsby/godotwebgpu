@@ -499,26 +499,44 @@ Vector<String> PreviewMap::pages_using_component(const Vector<Ref<LangDocument>>
 
 // ---- Layout ----
 
-PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom) {
+PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom, float p_min_source) {
+	struct Step {
+		bool beside;
+		bool dom;
+		float panels;
+		bool panels_beside;
+	};
+	const bool want_beside = p_prefer_beside && p_source;
+	const Step steps[] = {
+		{ true, true, MIN_PANELS, true },
+		{ true, false, MIN_PANELS, true },
+		{ true, false, MIN_PANELS_NARROW, true },
+		{ false, true, MIN_PANELS, true },
+		{ false, false, MIN_PANELS, true },
+		{ false, false, MIN_PANELS, false },
+	};
 	PreviewLayout layout;
-	layout.source_beside = p_prefer_beside;
 	layout.show_dom = p_prefer_dom;
 	layout.panels_beside = p_panels;
-	bool beside = p_prefer_beside && p_source;
-	auto need = [&]() {
-		return (beside ? MIN_PREVIEW_BESIDE + MIN_SOURCE : MIN_PREVIEW) + (layout.panels_beside ? MIN_PANELS : 0) + (layout.show_dom ? MIN_DOM : 0);
-	};
-	if (need() > p_width && beside) {
-		beside = false;
-		layout.source_beside = false;
+	layout.source_beside = p_prefer_beside;
+	for (const Step &step : steps) {
+		if (step.beside && !want_beside) {
+			continue; // Not wanted (or no source): start where it is not beside.
+		}
+		const bool dom = step.dom && p_prefer_dom;
+		const bool panels = step.panels_beside && p_panels;
+		const float beside_width = (panels ? step.panels : 0) + (dom ? MIN_DOM : 0); // What the Styles pane and the element list take.
+		const float need = (step.beside ? MIN_PREVIEW_BESIDE + p_min_source : MAX(MIN_PREVIEW, p_source ? p_min_source : 0.0f)) + beside_width;
+		layout.source_beside = step.beside ? true : (p_source ? false : p_prefer_beside);
+		layout.show_dom = dom;
+		layout.panels_beside = panels;
+		layout.panels_width = step.panels;
+		layout.preview_width = MAX(p_width - (panels ? step.panels : 0) - (dom ? MIN_DOM : 0) - (step.beside ? p_min_source : 0), 0.0f);
+		layout.source_width = step.beside ? p_min_source : MAX(p_width - beside_width, 0.0f);
+		if (need <= p_width) {
+			break;
+		}
 	}
-	if (need() > p_width && layout.show_dom) {
-		layout.show_dom = false;
-	}
-	if (need() > p_width && layout.panels_beside) {
-		layout.panels_beside = false;
-	}
-	layout.preview_width = MAX(p_width - (layout.panels_beside ? MIN_PANELS : 0) - (layout.show_dom ? MIN_DOM : 0) - (beside ? MIN_SOURCE : 0), 0.0f);
 	return layout;
 }
 

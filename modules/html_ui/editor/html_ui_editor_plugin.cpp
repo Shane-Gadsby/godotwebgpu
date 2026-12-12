@@ -586,6 +586,7 @@ void HtmlUIEditor::_build_ui() {
 	centre = memnew(SplitContainer);
 	centre->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	centre->set_vertical(false);
+	centre->set_stretch_ratio(2.2); // Under the preview the Styles pane gets the smaller share.
 	right_split->add_child(centre);
 
 	preview_scroll = memnew(ScrollContainer);
@@ -635,6 +636,8 @@ void HtmlUIEditor::_build_ui() {
 	code_edit->set_draw_line_numbers(true);
 	code_edit->set_indent_size(4);
 	code_edit->set_auto_indent_enabled(true);
+	// A line longer than the column wraps: the source is never scrolled sideways to read the end of a tag.
+	code_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
 	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
 	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));

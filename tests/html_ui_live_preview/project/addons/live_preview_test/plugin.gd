@@ -224,7 +224,7 @@ func _test_typing() -> void:
 
 func _test_layout() -> void:
 	# The Styles pane is open (the screen's tabs are always shown): the preview keeps a usable size at three window widths.
-	for size in [_full_size(), Vector2i(1280, 800), Vector2i(1000, 700)]:
+	for size in [_full_size(), Vector2i(1366, 768), Vector2i(1280, 800), Vector2i(1024, 700)]:
 		get_window().mode = Window.MODE_WINDOWED
 		get_window().size = size
 		await _seconds(0.8)
@@ -235,6 +235,10 @@ func _test_layout() -> void:
 		var window_size := get_window().size
 		print("[LP-TEST] window %s screen %s preview %s source %s panels %s dom %s" % [window_size, screen, rect, s.source_rect, panels, s.dom_rect])
 		_check("layout %dx%d: the screen fits the window" % [size.x, size.y], screen.end.x <= window_size.x + 1 and panels.end.x <= window_size.x + 1, "")
+		var source: Rect2 = s.source_rect
+		var needed := minf(s.source_min_width, screen.size.x)
+		_check("layout %dx%d: the source column is %d px, at least its %d" % [size.x, size.y, source.size.x, needed], source.size.x >= needed - 2.0, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
+		_check("layout %dx%d: no sideways scroll in the source" % [size.x, size.y], not s.source_h_overflow and s.source_h_scroll == 0, "scroll %s overflow %s" % [s.source_h_scroll, s.source_h_overflow])
 		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 235, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
 		await _shot("layout_%d" % size.x)
 	get_window().size = _full_size()

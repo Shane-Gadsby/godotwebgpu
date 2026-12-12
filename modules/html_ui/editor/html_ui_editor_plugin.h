@@ -137,6 +137,7 @@ class HtmlUIEditor : public EditorDock {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
 public:
+	static constexpr int SOURCE_COLUMNS = 70; // The Source view is never narrower than this many characters of its font.
 	struct PreviewStats {
 		int reloads = 0; // Full reloads of the preview.
 		int scans = 0; // HtmlSourceTree::scan() runs: opening a file and an edit of ours, never typing.
@@ -262,6 +263,7 @@ private:
 	void _clear_rule_tint();
 	void _show_matches(const HtmlUI::PreviewRule &p_rule);
 	void _update_layout();
+	float get_source_min_width() const;
 	void _beside_toggled(bool p_on);
 	void _fill_pages();
 	void _page_selected(int p_index);

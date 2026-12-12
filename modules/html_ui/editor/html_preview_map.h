@@ -104,24 +104,34 @@ public:
 	static String resolve_path(const String &p_page_path, const String &p_href);
 };
 
-// How the UI screen divides its width (the screen is `p_width` px wide; every size in px at scale 1): the preview keeps a usable
-// size, so the sides give way in order: the source goes under the preview, then the element list is hidden, then the Styles pane's
-// tabs go under the preview too. A narrow window is never made to scroll sideways: the minimum sizes of the parts stay small and
-// this decides, from the width the screen is given.
+// How the UI screen divides its width (the screen is `p_width` px wide; every size in px at scale 1). The preview and the source
+// each keep a usable size: the source is never squeezed below `p_min_source` (a number of text columns, measured by the caller in
+// the editor's font), so when the parts do not fit, the first of these that does is taken:
+//   1. source beside the preview, element list and Styles pane as they are
+//   2. the element list hidden
+//   3. the Styles pane narrowed to MIN_PANELS_NARROW
+//   4. the source under the preview (both then need only the wider of MIN_PREVIEW and the source), the element list shown
+//   5. ... with the element list hidden
+//   6. ... with the Styles pane under the preview too
+// A narrow window is never made to scroll sideways: the minimum sizes of the parts stay small and this decides, from the width the
+// screen is given. When nothing fits, the last one stands (the source then has the whole width under the preview).
 struct PreviewLayout {
 	bool source_beside = true;
 	bool show_dom = true;
 	bool panels_beside = true;
+	float panels_width = 300; // MIN_PANELS, or MIN_PANELS_NARROW.
 	float preview_width = 0; // What the preview gets.
+	float source_width = 0; // What the source gets: its minimum beside the preview, the width of the column under it.
 
 	static constexpr float MIN_PREVIEW = 360;
 	static constexpr float MIN_PREVIEW_BESIDE = 480; // The source goes beside the preview only when that leaves it this much.
-	static constexpr float MIN_SOURCE = 280;
+	static constexpr float MIN_SOURCE = 600; // The default of p_min_source: about 70 columns of the editor's font and its gutters.
 	static constexpr float MIN_DOM = 200;
 	static constexpr float MIN_PANELS = 300;
+	static constexpr float MIN_PANELS_NARROW = 240;
 
 	// p_prefer_beside: the user's choice. p_source: the source is shown at all. p_panels: the Styles pane's tabs are shown.
-	static PreviewLayout compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom = true);
+	static PreviewLayout compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom = true, float p_min_source = MIN_SOURCE);
 };
 
 } // namespace HtmlUI
