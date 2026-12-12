@@ -695,6 +695,41 @@ TEST_CASE("[HtmlUI][Lottie] a broken file in the page leaves an empty box and an
 	memdelete(view);
 }
 
+// ---- cost ----
+
+// Microseconds to draw one new frame (seek, draw, upload to the texture) of a sample at p_size, the average of p_count frames spread
+// over the animation, after one warm-up draw.
+static double microseconds_per_frame(const String &p_name, const Vector2i &p_size, int p_count) {
+	LottiePlayer player;
+	REQUIRE(load_sample(player, p_name));
+	player.set_frame(0);
+	REQUIRE(player.get_texture(p_size).is_valid());
+	const int frames = (int)player.get_frame_count();
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	for (int i = 0; i < p_count; i++) {
+		player.set_frame((float)((i * 7 + 3) % frames));
+		player.render_current();
+	}
+	return (double)(OS::get_singleton()->get_ticks_usec() - start) / p_count;
+}
+
+TEST_CASE("[HtmlUI][Lottie][Perf] what a frame costs at icon sizes") {
+	SKIP_WITHOUT_LOTTIE();
+	const bool stats = !OS::get_singleton()->get_environment("LOTTIE_STATS").is_empty();
+	const char *names[] = { "circle", "loader", "heart", "tiles", "dalek", nullptr };
+	for (int i = 0; names[i]; i++) {
+		const double at64 = microseconds_per_frame(names[i], Vector2i(64, 64), 200);
+		const double at256 = microseconds_per_frame(names[i], Vector2i(256, 256), 100);
+		if (stats) {
+			print_line(vformat("lottie perf %s: %.0f us/frame at 64 px, %.0f us/frame at 256 px", names[i], at64, at256));
+		}
+		// A very loose ceiling (a debug build on a shared machine is slow): it is there to catch a frame that takes whole milliseconds
+		// more than it should, not to time anything.
+		CHECK_MESSAGE(at64 < 20000.0, vformat("%s: %.0f us a frame at 64 px", names[i], at64));
+		CHECK_MESSAGE(at256 < 60000.0, vformat("%s: %.0f us a frame at 256 px", names[i], at256));
+	}
+}
+
 // ---- images inside the animation ----
 
 static String image_asset_animation(const String &p_asset_fields) {
