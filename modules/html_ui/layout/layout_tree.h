@@ -167,6 +167,12 @@ struct Box {
 	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+	// Multi-column layout (multicol_layout.cpp). A block container cut over several columns has one rectangle per column it
+	// reaches here (border_rect is their union, as getBoundingClientRect() reports it); `first` and `last` say which carry the
+	// block-start and block-end edges (box-decoration-break: slice). Empty for a box that sits in one column.
+	Vector<InlineFragment> block_fragments;
+	// A multicol container: the rectangles its column rules are drawn in (view space), one between each two filled columns.
+	Vector<Rect2> column_rules;
 
 	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
 	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the
@@ -271,6 +277,14 @@ public:
 	uint32_t anchored_next = 0;
 	HashMap<BoxId, uint8_t> anchored_state; // 1 waiting, 2 being laid out, 3 done
 	HashMap<BoxId, Vector2> anchored_static; // the static position the flow left each anchored box at (a re-placement starts from it)
+	HashMap<BoxId, const ComputedStyle *> anchored_base; // the style each anchored box had before a try-fallback replaced it (a re-placement starts from it)
+	// Where each anchored box ended up against its default anchor, for @container anchored() (style/ asks after layout).
+	struct AnchorPlacement {
+		bool fallback_used = false; // a position-try fallback (not the box's own styles) placed it
+		PositionTryOption fallback; // which
+		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on
+	};
+	HashMap<BoxId, AnchorPlacement> anchor_placement;
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
 	LocalVector<BoxId> anchor_trial_deferred;
 	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
@@ -367,6 +381,7 @@ public:
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;
 	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
+	const class MediaProvider *media = nullptr; // sizes of <canvas> and <video> content (layout/media_provider.h); null: the default 300x150
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
@@ -430,8 +445,24 @@ public:
 // generic families, @font-face FontFiles registered by the view). layout/font_resolver.cpp (flow).
 class FontResolver {
 public:
-	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font);
+	// p_ranges is the face's unicode-range as (first, last) code point pairs; empty is every character. Faces of one family with
+	// the same weight and style form one composite face (CSS Fonts 4 section 4.5): each character comes from the face that
+	// covers it, the one declared last when several do.
+	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
 	static void clear_font_faces();
+	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
+	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the
+	// caller then uses resolve() for the whole text.
+	struct UnicodeRun {
+		int start = 0;
+		int end = 0;
+		Ref<Font> font;
+	};
+	static bool split_by_unicode_range(const ComputedStyle &p_style, const String &p_text, Vector<UnicodeRun> &r_runs);
+	// The chain that draws p_char: resolve() with the faces whose unicode-range lacks it left out.
+	static Ref<Font> resolve_for_char(const ComputedStyle &p_style, char32_t p_char);
+	// Parses a unicode-range descriptor (`U+26`, `U+0-7F`, `U+4??`, comma separated) into code point pairs. False when invalid.
+	static bool parse_unicode_range(const String &p_text, Vector<Vector2i> &r_ranges);
 	static Ref<Font> resolve(const ComputedStyle &p_style);
 	// Fallback faces for glyphs the page's fonts lack (CJK, Arabic, Hebrew, Thai, the Indic scripts ...): p_language "" is the
 	// general list, `ja`, `zh-hans`, `zh-hant`, `ko` ... the faces to try first for text in that language. Replaces what the

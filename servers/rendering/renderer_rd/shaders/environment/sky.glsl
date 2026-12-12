@@ -14,6 +14,10 @@ layout(push_constant, std430) uniform Params {
 	vec2 pad;
 	float luminance_multiplier;
 	float brightness_multiplier;
+	float debanding_strength; // 0 when the tonemapper adds the noise after the exposure instead.
+	float pad0;
+	float pad1;
+	float pad2;
 }
 params;
 
@@ -48,6 +52,10 @@ layout(push_constant, std430) uniform Params {
 	vec2 border_size;
 	float luminance_multiplier;
 	float brightness_multiplier;
+	float debanding_strength; // 0 when the tonemapper adds the noise after the exposure instead.
+	float pad0;
+	float pad1;
+	float pad2;
 }
 params;
 
@@ -570,6 +578,6 @@ void main() {
 	}
 
 #ifdef USE_DEBANDING
-	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * params.luminance_multiplier;
+	frag_color.rgb += interleaved_gradient_noise(gl_FragCoord.xy) * params.luminance_multiplier * params.debanding_strength;
 #endif
 }

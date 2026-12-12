@@ -29,7 +29,9 @@
 /**************************************************************************/
 
 #include "../paint/display_list_builder.h"
+#include "../paint/svg_raster.h"
 #include "layout_internal.h"
+#include "media_provider.h"
 
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
@@ -214,6 +216,12 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	a->background_layers.clear();
 	a->box_shadow.clear();
 	a->transform.clear();
+	a->translate_property = TranslateProperty();
+	a->rotate_property = RotateProperty();
+	a->scale_property = ScaleProperty();
+	a->perspective = 0.0f;
+	a->transform_style_preserve_3d = false;
+	a->backface_hidden = false;
 	a->transitions.clear();
 	a->animations.clear();
 	a->content_none = true;
@@ -296,10 +304,31 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	bool has_aw = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
 	bool has_ah = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
 
+	Vector2 media_size; // what a canvas or video content says of its size
+	bool no_ratio = false; // an object with a size and no intrinsic ratio: one side given leaves the other at its default
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
 		String src = attr_or_empty(dom, p_node, "src");
-		if (!src.is_empty()) {
+		bool svg_image = false;
+		if (!src.is_empty() && svg_is_svg_path(src)) {
+			// An SVG image has the size its root says, a side missing from it follows the other through the ratio, and none at
+			// all is a box of the ratio only (CSS Images 3 section 5.3).
+			svg_image = true;
+			if (const SvgFile *file = svg_load_file(src, p_ctx.eng.base_path, p_ctx.eng.gate)) {
+				size = Vector2(file->info.width, file->info.height);
+				ratio = file->info.ratio;
+				if (size.x <= 0.0f && size.y > 0.0f && ratio > 0.0f) {
+					size.x = size.y * ratio;
+				} else if (size.y <= 0.0f && size.x > 0.0f && ratio > 0.0f) {
+					size.y = size.x / ratio;
+				}
+				if (size.x <= 0.0f || size.y <= 0.0f) {
+					size = Vector2(-1, -1);
+				}
+			} else {
+				size = Vector2(0, 0);
+			}
+		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
 				natural = Vector2(tex->get_width(), tex->get_height());
@@ -309,7 +338,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = natural;
 			ratio = natural.y > 0 ? natural.x / natural.y : 0.0f;
 		}
-		if (natural.x < 0) {
+		if (natural.x < 0 && !svg_image) {
 			size = Vector2(0, 0); // Broken image without alt text.
 		}
 	} else if (tag == StringName("svg")) {
@@ -337,6 +366,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		if (!has_aw && !has_ah && !has_vb) {
 			size = Vector2(300, 150);
 		}
+		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
@@ -408,7 +438,37 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	} else {
 		// canvas, video, iframe, embed, object, godot-slot: width/height attributes or the 300x150 default (CSS 2 10.3.2).
 		size = Vector2(has_aw ? aw : 300, has_ah ? ah : 150);
-		if (size.y > 0) {
+		// A canvas with no width and height takes its texture's size, a video the frame's (or its poster's before the first).
+		media_size = Vector2();
+		if (tag == StringName("video") && p_ctx.eng.media && p_ctx.eng.media->media_shows_poster(p_node)) {
+			const String poster = attr_or_empty(dom, p_node, "poster");
+			if (!poster.is_empty() && svg_is_svg_path(poster)) {
+				if (const SvgFile *file = svg_load_file(poster, p_ctx.eng.base_path, p_ctx.eng.gate)) {
+					if (file->info.width > 0.0f && file->info.height > 0.0f) {
+						media_size = Vector2(file->info.width, file->info.height);
+					}
+				}
+			} else if (!poster.is_empty()) {
+				Ref<Texture2D> tex = html_ui_load_image(poster, p_ctx.eng.base_path, p_ctx.eng.gate);
+				if (tex.is_valid()) {
+					media_size = Vector2(tex->get_width(), tex->get_height());
+				}
+			}
+		} else if ((tag == StringName("canvas") || tag == StringName("video")) && p_ctx.eng.media) {
+			p_ctx.eng.media->get_media_size(p_node, media_size);
+		}
+		if (media_size.x > 0.0f && media_size.y > 0.0f) {
+			if (!has_aw && !has_ah) {
+				size = media_size;
+			} else if (!has_aw) {
+				size.x = size.y * media_size.x / media_size.y;
+			} else if (!has_ah) {
+				size.y = size.x * media_size.y / media_size.x;
+			}
+		}
+		// A canvas has the ratio of its size; a frame, and a video before it knows its frame size, have none.
+		no_ratio = tag == StringName("iframe") || (tag == StringName("video") && !(media_size.x > 0.0f && media_size.y > 0.0f));
+		if (size.y > 0 && !no_ratio) {
 			ratio = size.x / size.y;
 		}
 	}
@@ -418,7 +478,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	// Form controls have an intrinsic size but no intrinsic ratio in Chrome: an <input> with a width and no height keeps its
 	// own height.
 	const bool form_control = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
-	if (form_control) {
+	if (form_control || no_ratio) {
 		bx.intrinsic_ratio = 0.0f;
 	} else if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
 		bx.intrinsic_ratio = size.x / size.y;
@@ -432,15 +492,56 @@ bool is_list_container(const StringName &p_tag) {
 }
 
 bool is_numeric_list_style(uint8_t p_type) {
-	return p_type == 3 || (p_type >= 5 && p_type <= 12);
+	return p_type == 3 || (p_type >= 5 && p_type <= 12) || p_type >= LIST_STYLE_NAMED;
 }
 
-// The step the list-item counter takes in a list: -1 in an <ol reversed>, else 1.
+// disc, circle, square and the disclosure triangles: markers Blink draws (or sizes) as symbols, not as the text of a counter.
+bool is_symbol_list_style(uint8_t p_type) {
+	return p_type <= 2 || p_type == 13 || p_type == 14;
+}
+
+const CounterStyles &counter_styles_of(const FlowCtx &p_ctx) {
+	return p_ctx.styles.counter_styles ? *p_ctx.styles.counter_styles : CounterStyles::predefined();
+}
+
+// The name a counter style reference is looked up by; empty for `none`, which writes nothing.
+String counter_style_lookup_name(uint8_t p_kind, const String &p_ref) {
+	return p_kind == LIST_STYLE_NONE ? String() : css_counter_style_ref_name(p_kind, p_ref);
+}
+
+// The step the list-item counter takes in a list: -1 in an <ol reversed>, else 1. p_parent is the element's parent; an item in a wrapper
+// (a div in the list) counts with the list that holds it.
 int list_item_step(const Dom &p_dom, NodeId p_parent) {
-	if (p_parent != INVALID_NODE && p_dom.get(p_parent).type == NODE_ELEMENT && p_dom.get(p_parent).tag == StringName("ol") && p_dom.has_attribute(p_parent, StringName("reversed"))) {
+	NodeId owner = p_parent;
+	while (owner != INVALID_NODE && p_dom.get(owner).type == NODE_ELEMENT && !is_list_container(p_dom.get(owner).tag)) {
+		owner = p_dom.get(owner).parent;
+	}
+	if (owner != INVALID_NODE && p_dom.get(owner).type == NODE_ELEMENT && p_dom.get(owner).tag == StringName("ol") && p_dom.has_attribute(owner, StringName("reversed"))) {
 		return -1;
 	}
 	return 1;
+}
+
+// The list items an <ol reversed> counts, as Blink does: the ones below it that generate a box, but not through a nested list.
+int count_list_items(FlowCtx &p_ctx, NodeId p_parent) {
+	const Dom &dom = p_ctx.dom;
+	int count = 0;
+	for (NodeId c = dom.get(p_parent).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		if (dom.get(c).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+		if (!cs || cs->display == DISPLAY_NONE) {
+			continue;
+		}
+		if (cs->display == DISPLAY_LIST_ITEM) {
+			count++;
+		}
+		if (!is_list_container(dom.get(c).tag)) {
+			count += count_list_items(p_ctx, c);
+		}
+	}
+	return count;
 }
 
 // What a list resets list-item to: the value before the first item. <ol start> and <ol reversed> (HTML 15.3.2) count here.
@@ -455,13 +556,7 @@ int list_reset_value(FlowCtx &p_ctx, NodeId p_list) {
 	if (sv && sv->is_valid_int()) {
 		start = sv->to_int();
 	} else if (step < 0) {
-		start = 0;
-		for (NodeId c = dom.get(p_list).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			const ComputedStyle *cs = dom.get(c).type == NODE_ELEMENT ? p_ctx.styles.get(dom, c) : nullptr;
-			if (cs && cs->display == DISPLAY_LIST_ITEM) {
-				start++;
-			}
-		}
+		start = count_list_items(p_ctx, p_list);
 	}
 	return start - step;
 }
@@ -480,6 +575,116 @@ bool counter_ops_name(const Vector<CounterOp> &p_ops, const StringName &p_name) 
 	return false;
 }
 
+// The starting value of a reversed counter given none (CSS Lists 3, "Instantiating Counters"): the elements in its scope that
+// increment or set it, negated and summed, plus the last non-zero of those increments, so that the first of them lands on the count.
+struct ReversedScan {
+	FlowCtx &ctx;
+	StringName name;
+	int num = 0;
+	int last_non_zero = 0;
+	bool done = false;
+
+	bool resets(NodeId p_node, const ComputedStyle &p_style) const {
+		return counter_ops_name(p_style.counter_reset, name) || (name == StringName("list-item") && is_list_container(ctx.dom.get(p_node).tag));
+	}
+
+	// One element's, or pseudo-element's, effect: its increment (the implicit list-item one included) and its counter-set.
+	void apply(NodeId p_node, const ComputedStyle &p_style, bool p_is_element) {
+		int increment = 0;
+		bool has_increment = false;
+		for (const CounterOp &op : p_style.counter_increment) {
+			if (op.name == name) {
+				increment += op.value;
+				has_increment = true;
+			}
+		}
+		if (!has_increment && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == StringName("list-item")) {
+			increment = -1; // The implicit increment of a reversed list-item counter.
+		}
+		const int negated = -increment;
+		if (negated != 0) {
+			last_non_zero = negated;
+		}
+		bool sets = false;
+		int set_value = 0;
+		for (const CounterOp &op : p_style.counter_set) {
+			if (op.name == name) {
+				sets = true;
+				set_value = op.value;
+			}
+		}
+		if (!sets && p_is_element && p_style.display == DISPLAY_LIST_ITEM && name == StringName("list-item") && ctx.dom.get(p_node).tag == StringName("li")) {
+			const String *v = ctx.dom.get_attribute(p_node, StringName("value"));
+			if (v && v->is_valid_int()) {
+				sets = true;
+				set_value = v->to_int();
+			}
+		}
+		if (sets) {
+			num += set_value;
+			done = true;
+			return;
+		}
+		num += negated;
+	}
+
+	void apply_pseudo(NodeId p_element, PseudoElement p_which) {
+		const ComputedStyle *ps = ctx.styles.get_pseudo(p_element, p_which);
+		if (ps && !ps->content_none && ps->display != DISPLAY_NONE) {
+			apply(p_element, *ps, false);
+		}
+	}
+
+	// The contents of an element in the scope (::before, children, ::after).
+	void scan_contents(NodeId p_node) {
+		apply_pseudo(p_node, PSEUDO_ELEMENT_BEFORE);
+		if (done) {
+			return;
+		}
+		scan_siblings(ctx.dom.get(p_node).first_child, false);
+		if (done) {
+			return;
+		}
+		apply_pseudo(p_node, PSEUDO_ELEMENT_AFTER);
+	}
+
+	// A run of siblings. p_top: they follow the instantiating element, so one that instantiates the counter again replaces it and
+	// ends the scope; deeper, one that does is a counter of its own, which is left out together with its later siblings.
+	void scan_siblings(NodeId p_first, bool p_top) {
+		const Dom &dom = ctx.dom;
+		for (NodeId n = p_first; n != INVALID_NODE && !done; n = dom.get(n).next_sibling) {
+			if (dom.get(n).type != NODE_ELEMENT) {
+				continue;
+			}
+			const ComputedStyle *cs = ctx.styles.get(dom, n);
+			if (!cs || cs->display == DISPLAY_NONE) {
+				continue;
+			}
+			if (resets(n, *cs)) {
+				done = p_top;
+				return;
+			}
+			apply(n, *cs, true);
+			if (done) {
+				return;
+			}
+			scan_contents(n);
+		}
+	}
+};
+
+int reversed_initial_value(FlowCtx &p_ctx, NodeId p_origin, const ComputedStyle &p_style, const StringName &p_name) {
+	ReversedScan scan{ p_ctx, p_name };
+	scan.apply(p_origin, p_style, true);
+	if (!scan.done) {
+		scan.scan_contents(p_origin);
+	}
+	if (!scan.done) {
+		scan.scan_siblings(p_ctx.dom.get(p_origin).next_sibling, true);
+	}
+	return scan.num + scan.last_non_zero;
+}
+
 // Applies the counter properties of an element, or of a pseudo-element p_creator_parent is the parent of.
 void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element) {
 	const Dom &dom = p_ctx.dom;
@@ -488,7 +693,9 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 		p_ctx.tree.counters_author = true;
 	}
 	for (const CounterOp &op : p_style.counter_reset) {
-		p_ctx.counters.reset(op.name, op.value, p_creator_parent);
+		// A reversed counter without a value counts the items in its scope. (A pseudo-element's own scope is not looked ahead in.)
+		const int value = op.has_value ? op.value : (p_is_element ? reversed_initial_value(p_ctx, p_node, p_style, op.name) : 0);
+		p_ctx.counters.reset(op.name, value, p_creator_parent, op.reversed);
 	}
 	if (p_is_element && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
 		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
@@ -504,7 +711,7 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 				p_ctx.tree.counters_exotic = true;
 			}
 		}
-		p_ctx.counters.increment(list_item, list_item_step(dom, parent), p_creator_parent);
+		p_ctx.counters.increment(list_item, list_item_step(dom, parent) < 0 || p_ctx.counters.is_reversed(list_item) ? -1 : 1, p_creator_parent);
 	}
 	for (const CounterOp &op : p_style.counter_set) {
 		p_ctx.counters.set(op.name, op.value, p_creator_parent);
@@ -563,11 +770,14 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 			case ContentItem::TEXT:
 				text += it.text;
 				break;
-			case ContentItem::COUNTER:
-				text += css_counter_style_text(p_ctx.counters.value(it.name, p_creator_parent), it.style);
+			case ContentItem::COUNTER: {
+				const String style = counter_style_lookup_name(it.style, it.style_ref);
+				const int value = p_ctx.counters.value(it.name, p_creator_parent);
+				text += style.is_empty() ? String() : counter_styles_of(p_ctx).representation(style, value);
 				break;
+			}
 			case ContentItem::COUNTERS:
-				text += p_ctx.counters.counters_text(it.name, it.text, it.style, p_creator_parent);
+				text += p_ctx.counters.counters_text(it.name, it.text, counter_styles_of(p_ctx), counter_style_lookup_name(it.style, it.style_ref), p_creator_parent);
 				break;
 		}
 	}
@@ -579,19 +789,16 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 		return evaluate_content(p_ctx, *p_marker_style, p_li);
 	}
 	const uint8_t type = p_style.list_style_type;
-	switch (type) {
-		case 0:
-		case 1:
-		case 2:
-		case 13:
-		case 14:
-			return css_counter_style_text(0, type) + " ";
-		case 4:
-			return String();
-		default:
-			break;
+	if (type == LIST_STYLE_NONE) {
+		return String();
 	}
-	return css_counter_style_text(p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent), type) + ". ";
+	if (type == LIST_STYLE_STRING) {
+		return p_style.list_style_ref;
+	}
+	const String name = css_counter_style_ref_name(type, p_style.list_style_ref);
+	// A symbol marker shows the same bullet for every item, so it does not touch the list-item counter.
+	const int value = is_symbol_list_style(type) ? 0 : p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent);
+	return counter_styles_of(p_ctx).marker_text(name, value);
 }
 
 void build_children(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, bool p_parent_flex_or_grid);
@@ -663,7 +870,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
-		if (p_li_style->list_style_type <= 2 || p_li_style->list_style_type >= 13) {
+		if (is_symbol_list_style(p_li_style->list_style_type)) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
 			// margin make up the width.
@@ -675,7 +882,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
 			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
 			// fixed here so it does not depend on which font the platform falls back to.
-			const float total = p_li_style->list_style_type >= 13 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
+			const float total = p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
 			is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
 			inl_style = is;
 		}
@@ -812,7 +1019,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0;
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0 || p_style->is_multicol();
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;

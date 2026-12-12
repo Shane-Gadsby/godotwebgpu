@@ -44,6 +44,8 @@
 
 namespace HtmlUI {
 
+class CounterStyles; // style/css_counter_style.h
+
 // The largest computed font-size, in px (the text server cannot take sizes in the millions).
 static constexpr float CSS_MAX_FONT_SIZE = 16384.0f;
 // The largest length, in px, a computed length keeps (2^25 less a few: what browsers' layout units hold). Past it a sum overflows to
@@ -153,6 +155,24 @@ enum BorderStyle : uint8_t {
 	BORDER_INSET,
 	BORDER_OUTSET,
 };
+// break-before, break-after and break-inside (CSS Break 3). Only the column ones act in a multi-column container (Chrome
+// ignores the page ones outside pagination); every keyword is kept so that it reads back as written.
+enum BreakValue : uint8_t {
+	BREAK_AUTO,
+	BREAK_AVOID,
+	BREAK_ALWAYS,
+	BREAK_ALL,
+	BREAK_AVOID_PAGE,
+	BREAK_PAGE,
+	BREAK_LEFT,
+	BREAK_RIGHT,
+	BREAK_RECTO,
+	BREAK_VERSO,
+	BREAK_AVOID_COLUMN,
+	BREAK_COLUMN,
+	BREAK_AVOID_REGION,
+	BREAK_REGION,
+};
 enum FontStyle : uint8_t {
 	FONT_STYLE_NORMAL,
 	FONT_STYLE_ITALIC,
@@ -225,7 +245,8 @@ enum ContainerType : uint8_t {
 // The axes a query container (and its containment) covers. Horizontal writing modes only: inline is x, block is y.
 enum ContainerAxis : uint8_t {
 	CONTAINER_AXIS_INLINE = 1,
-	CONTAINER_AXIS_BLOCK = 2
+	CONTAINER_AXIS_BLOCK = 2,
+	CONTAINER_AXIS_ANCHORED = 4 // container-type: anchored: not an axis, but the same bit set says what a container answers to
 };
 enum Direction : uint8_t {
 	DIRECTION_LTR,
@@ -326,6 +347,17 @@ struct PositionTryOption {
 	bool operator==(const PositionTryOption &p_o) const { return name == p_o.name && tactic_count == p_o.tactic_count && tactics[0] == p_o.tactics[0] && tactics[1] == p_o.tactics[1] && tactics[2] == p_o.tactics[2] && area == p_o.area; }
 };
 
+// Which side of its anchor a positioned box ended up on, after the position-try fallbacks: what `@container anchored(-godot-side: ...)`
+// answers. A box above the anchor is TOP, so the edge of the box that faces the anchor is its bottom one.
+enum AnchorSide : uint8_t {
+	ANCHOR_SIDE_NONE, // not positioned against an anchor (or the anchor was not found)
+	ANCHOR_SIDE_TOP,
+	ANCHOR_SIDE_RIGHT,
+	ANCHOR_SIDE_BOTTOM,
+	ANCHOR_SIDE_LEFT,
+	ANCHOR_SIDE_OVERLAP // the box covers the anchor
+};
+
 // Grid.
 struct GridTrackSize {
 	enum Kind : uint8_t {
@@ -358,7 +390,12 @@ struct GridRepeat {
 };
 struct GridTrackList {
 	bool none = true;
-	bool subgrid = false; // Later.
+	// `subgrid [a b] [c]`: the container takes the tracks of its parent grid in this axis. `tracks` then holds only names: entry i is
+	// the list of line names of the subgrid's line i, and `repeats` the `repeat(auto-fill, [names])` that fills the lines left.
+	bool subgrid = false;
+	// `masonry` (CSS Grid 3): the items of this axis are packed into the tracks of the other axis, one after another, each into the
+	// track where it ends up highest.
+	bool masonry = false;
 	Vector<GridTrackEntry> tracks;
 	Vector<GridRepeat> repeats; // Expanded by the grid layout (auto-fill/fit need the container size).
 	Vector<StringName> trailing_line_names;
@@ -407,6 +444,23 @@ struct Gradient {
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
 	Vector<ColorStop> stops;
 };
+// fill and stroke (inline <svg> and its shapes): a colour, none, currentcolor (kept as the keyword: it resolves against each
+// element's own colour) or a reference to a paint server in the document (`url(#id)`).
+struct SvgPaint {
+	enum Kind : uint8_t {
+		PAINT_NONE,
+		PAINT_COLOR,
+		PAINT_CURRENT_COLOR,
+		PAINT_URL
+	};
+	Kind kind = PAINT_NONE;
+	Color color = Color(0, 0, 0, 1);
+	String url; // the fragment as written, `#id`
+	bool operator==(const SvgPaint &p_other) const {
+		return kind == p_other.kind && (kind != PAINT_COLOR || color == p_other.color) && (kind != PAINT_URL || url == p_other.url);
+	}
+	bool operator!=(const SvgPaint &p_other) const { return !(*this == p_other); }
+};
 struct BackgroundLayer {
 	enum ImageKind : uint8_t {
 		IMAGE_NONE,
@@ -415,6 +469,7 @@ struct BackgroundLayer {
 	};
 	ImageKind image_kind = IMAGE_NONE;
 	String url; // Resolved res:// or uid:// path.
+	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
 	Length position[2]; // background-position x, y (percent default 0).
 	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
@@ -569,24 +624,131 @@ enum BlendMode : uint8_t {
 	BLEND_COUNT,
 };
 
+// clip-path (CSS Masking 1): none, a basic shape, a geometry box, or both. Lengths stay unresolved (percentages are of the reference box).
+struct BasicShape {
+	enum Kind : uint8_t {
+		INSET, // edge: top, right, bottom, left; corner: top-left, top-right, bottom-right, bottom-left, each horizontal then vertical
+		CIRCLE, // radius[0]
+		ELLIPSE, // radius[0], radius[1]
+		POLYGON, // points: x0, y0, x1, y1, ...
+		PATH, // path: the SVG path data, in px of the reference box's top left corner
+	};
+	enum Radius : uint8_t {
+		RADIUS_LENGTH,
+		RADIUS_CLOSEST_SIDE,
+		RADIUS_FARTHEST_SIDE,
+	};
+	Kind kind = INSET;
+	Length edge[4];
+	Length corner[4][2];
+	Length radius[2];
+	uint8_t radius_keyword[2] = {};
+	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool evenodd = false; // polygon(), path(): fill-rule
+	Vector<Length> points;
+	String path;
+	bool operator==(const BasicShape &p_other) const;
+};
+struct ClipPath {
+	enum Kind : uint8_t {
+		NONE,
+		SHAPE, // a basic shape, in `box`
+		BOX, // a geometry box alone: the box's own (rounded) outline
+		URL, // url(#id) of an SVG clipPath: parsed, and clips nothing
+	};
+	Kind kind = NONE;
+	BasicShape shape;
+	uint8_t box = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box (fill-box is content-box; stroke-box and view-box are border-box)
+	bool box_written = false; // the box keyword was written, so it serialises
+	String url;
+	bool operator==(const ClipPath &p_other) const;
+};
+
+// mask-position, mask-size, mask-repeat: one entry per layer, the list cycling over the layers of mask-image.
+struct MaskPosition {
+	Length v[2] = { Length::make_percent(0), Length::make_percent(0) };
+	bool operator==(const MaskPosition &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
+};
+struct MaskSize {
+	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	uint8_t keyword = 0; // 0 explicit, 1 cover, 2 contain
+	bool operator==(const MaskSize &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && keyword == p_other.keyword; }
+};
+struct MaskRepeat {
+	uint8_t x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
+	uint8_t y = 0;
+	bool operator==(const MaskRepeat &p_other) const { return x == p_other.x && y == p_other.y; }
+};
+
+// -webkit-box-reflect: a mirrored copy of the element drawn beside it, optionally faded by a mask image.
+struct BoxReflect {
+	enum Direction : uint8_t {
+		BELOW,
+		ABOVE,
+		LEFT,
+		RIGHT,
+	};
+	bool none = true;
+	Direction direction = BELOW;
+	Length offset;
+	BackgroundLayer mask; // image_kind NONE: no mask
+	bool operator==(const BoxReflect &p_other) const;
+};
+
 // Transforms: kept as functions; layout/paint build the matrix once the border box is known.
 struct TransformFunction {
 	enum Kind : uint8_t {
 		TRANSLATE,
 		SCALE,
-		ROTATE,
+		ROTATE, // rotate(), rotateZ(): a rotation in the plane
 		SKEW,
-		MATRIX
+		MATRIX, // matrix(): the six numbers sit in the 4x4 `matrix` as a 2D matrix
+		ROTATE3D, // rotate3d(), rotateX(), rotateY(): `axis` and the angle in args[0].px
+		PERSPECTIVE, // perspective(): the distance in args[0].px (0 for none)
+		MATRIX3D,
+		BLEND, // two lists that cannot be paired function by function, interpolated as matrices (TransformBlend), at paint time
 	};
 	Kind kind = TRANSLATE;
-	Length args[2]; // TRANSLATE: x, y (percent of border box). SCALE/SKEW/ROTATE: px holds the number/degrees.
-	float matrix[6] = { 1, 0, 0, 1, 0, 0 };
+	Length args[2]; // TRANSLATE: x, y (percent of border box). SCALE/SKEW/ROTATE/ROTATE3D: px holds the number/degrees.
+	float z = 0.0f; // TRANSLATE: z in px. SCALE: the z factor (1 for none).
+	float axis[3] = { 0, 0, 1 }; // ROTATE3D: the axis (not normalised, as written)
+	// MATRIX and MATRIX3D: column-major 4x4 (m11 m12 m13 m14 m21 ...), as matrix3d() writes it.
+	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	Ref<RefCounted> blend; // BLEND: a TransformBlend
+};
+
+// A pair of transform lists and how far between them (0..1): what an animation sample holds when the lists cannot be paired
+// (CSS Transforms 2, interpolation of transform lists falls back to matrices). Percentages need the border box, so the matrices
+// are built, and decomposed and mixed, when painting.
+class TransformBlend : public RefCounted {
+public:
+	Vector<TransformFunction> from;
+	Vector<TransformFunction> to;
+	double t = 0.0;
+};
+
+// translate, rotate and scale: the individual transform properties (CSS Transforms 2). Applied before `transform`.
+struct TranslateProperty {
+	bool set = false; // false: none
+	Length x, y;
+	float z = 0.0f;
+};
+struct RotateProperty {
+	bool set = false;
+	float axis[3] = { 0, 0, 1 };
+	float angle = 0.0f; // degrees
+};
+struct ScaleProperty {
+	bool set = false;
+	float s[3] = { 1, 1, 1 };
 };
 
 // counter-reset / counter-increment / counter-set: one counter name and its integer.
 struct CounterOp {
 	StringName name;
 	int value = 0;
+	bool reversed = false; // counter-reset: reversed(name)
+	bool has_value = true; // false: a reversed counter without a starting value (the layout counts its items)
 };
 
 // One piece of a `content` value that cannot be flattened to text at style time: a counter() or counters() (CSS Lists 3).
@@ -600,7 +762,8 @@ struct ContentItem {
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
 	StringName name; // COUNTER, COUNTERS: the counter's name.
-	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type.
+	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type (15 or 17: style_ref names it).
+	String style_ref;
 };
 
 // Transitions and animations.
@@ -735,7 +898,8 @@ struct ComputedStyle {
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
-	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...
+	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
+	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
@@ -756,11 +920,16 @@ struct ComputedStyle {
 	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
+	SvgPaint fill = []() { SvgPaint p; p.kind = SvgPaint::PAINT_COLOR; return p; }(); // fill: black
+	SvgPaint stroke; // stroke: none
+	float stroke_width = 1.0f; // stroke-width, px (user units)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
+	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
 
 	// Not inherited text bits.
@@ -782,8 +951,57 @@ struct ComputedStyle {
 	Vector<FilterFunction> backdrop_filter;
 	uint8_t mix_blend_mode = BLEND_NORMAL;
 	bool isolation_isolate = false;
-	// A transform, a filter or a backdrop-filter makes the element the containing block of its absolute and fixed descendants.
-	bool makes_containing_block() const { return !transform.is_empty() || !filter.is_empty() || !backdrop_filter.is_empty(); }
+	// 3D transforms (CSS Transforms 2): the individual properties, the perspective the children are seen through and whether they
+	// keep their own planes. transform_origin_z is the third value of transform-origin.
+	TranslateProperty translate_property;
+	RotateProperty rotate_property;
+	ScaleProperty scale_property;
+	float perspective = 0.0f; // px; 0 is none
+	Length perspective_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
+	bool backface_hidden = false;
+	float transform_origin_z = 0.0f;
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set; }
+	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
+	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
+	bool used_preserve_3d() const {
+		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && clip_path.kind == ClipPath::NONE && !has_mask() && box_reflect.none;
+	}
+	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
+	// containing block of its absolute and fixed descendants (and a stacking context).
+	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty(); }
+	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
+	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
+	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
+	ClipPath clip_path;
+	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
+	Vector<MaskPosition> mask_position;
+	Vector<MaskSize> mask_size;
+	Vector<MaskRepeat> mask_repeat;
+	Vector<uint8_t> mask_origin; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box
+	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
+	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	BoxReflect box_reflect;
+	bool has_mask() const {
+		for (const BackgroundLayer &l : mask_image) {
+			if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
+				return true;
+			}
+		}
+		return false;
+	}
+	// -webkit-text-stroke and -webkit-text-fill-color (currentColor resolved), and paint-order: 0 normal (fill stroke markers), 1 fill
+	// markers stroke, 2 stroke fill markers, 3 stroke markers fill, 4 markers fill stroke, 5 markers stroke fill.
+	float text_stroke_width = 0.0f;
+	Color text_stroke_color; // when not text_stroke_current
+	Color text_fill_color; // when not text_fill_current
+	bool text_stroke_current = true; // currentcolor, which an inheriting element resolves against its own color
+	bool text_fill_current = true;
+	Color stroke_color() const { return text_stroke_current ? color : text_stroke_color; }
+	Color fill_color() const { return text_fill_current ? color : text_fill_color; }
+	uint8_t paint_order = 0;
+	bool paints_stroke_first() const { return paint_order == 2 || paint_order == 3 || paint_order == 5; }
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
@@ -824,6 +1042,20 @@ struct ComputedStyle {
 	Length row_gap = Length::make(Length::NORMAL);
 	Length column_gap = Length::make(Length::NORMAL);
 
+	// Multi-column layout (CSS Multicol 1) and fragmentation (CSS Break 3); layout/multicol_layout.cpp.
+	int column_count = 0; // 0 auto
+	Length column_width = Length::make(Length::AUTO);
+	uint8_t column_fill = 0; // 0 balance, 1 auto
+	uint8_t column_span = 0; // 0 none, 1 all
+	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
+	BorderStyle column_rule_style = BORDER_NONE;
+	Color column_rule_color;
+	uint8_t break_before = 0; // BreakValue
+	uint8_t break_after = 0;
+	uint8_t break_inside = 0;
+	// A box with a column width or count (and no other formatting context kind) lays its content out in columns.
+	bool is_multicol() const { return column_count > 0 || column_width.kind != Length::AUTO; }
+
 	// Grid.
 	GridTrackList grid_template_columns;
 	GridTrackList grid_template_rows;
@@ -849,6 +1081,7 @@ struct ComputedStyle {
 
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
+	bool container_anchored = false; // container-type: anchored (alone or with size / inline-size): @container anchored() asks about it
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
@@ -959,6 +1192,15 @@ struct ComputedStyle {
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
 	}
+	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
+	// size containment, only a box (it is positioned against an anchor, which layout reports).
+	uint8_t query_axes() const {
+		uint8_t axes = contained_axes();
+		if (container_anchored && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			axes |= CONTAINER_AXIS_ANCHORED;
+		}
+		return axes;
+	}
 	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
 };
 
@@ -978,6 +1220,9 @@ struct StyleResult {
 	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
 	// declarations of the ones position-try-fallbacks names.
 	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
+	// The counter styles (the author's @counter-style rules and the predefined ones) markers and counter() are written in; null reads
+	// as the predefined ones alone.
+	const CounterStyles *counter_styles = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };

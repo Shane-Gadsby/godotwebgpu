@@ -438,3 +438,110 @@ at the start of `apply_sticky_offsets`, so anchors follow scroll containers. `Do
 `style/css_anchor_values.cpp` parses the values. The root's own `overflow` never clips the page in the display list (it belongs to
 the viewport).
 
+## Media, SVG and environment (task 188)
+
+`layout/media_provider.h` (`MediaProvider`: texture, size and poster for canvas and video) is filled by `view/html_media.{h,cpp}`
+(`MediaHost`: canvas textures/SubViewports/Images, a `VideoStreamPlayer` per `<video>` kept as an internal child, a nested
+`HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
+keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
+serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
+at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+`styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
+`BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
+whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
+face and inline layout splits runs where the face changes. Internal children (media, iframes) are skipped by the slot loops
+(`get_child_count(false)`). Every new load goes through the ResourceGate.
+
+## Multi-column, subgrid and masonry (task 185)
+
+A multicol container (`ComputedStyle::is_multicol()`) lays its content out in `layout/multicol_layout.cpp` inside `layout_block()`:
+each run of children as one tall flow at the column width, then cut into columns; balancing grows the height by the smallest
+step that changes any column, as Chrome does. Inside it the layout cache is off, so a change in a column re-lays the container,
+and a box inside a multicol is never an incremental region root. A block cut over columns keeps `Box::block_fragments`
+(`border_rect` is the union); a container's rules are `Box::column_rules`; painting and hit testing go per piece. Flex, grid,
+table and nested multicol containers are not fragmented (they move whole). A subgrid gets its tracks from the parent through
+`SubgridImport` in `grid_layout.cpp`, valid only while the parent lays it out; the parent sizes the axis with the subgrid's items
+as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
+`display: grid-lanes`, which matched on two pages).
+
+When a view transition ends (its animations finish, or `skip_transition()`), `ViewTransitions::_end` frees the hidden holder and
+the page's canvas items and then updates the view synchronously, so the page is drawn into the view's own item in that same
+frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
+straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
+
+## 3D transforms (task 181)
+
+`ComputedStyle` gained `translate_property`, `rotate_property`, `scale_property`, `perspective`, `perspective_origin`,
+`transform_style_preserve_3d`, `backface_hidden`, `transform_origin_z`, and `has_transform()`, `has_transform_family()`,
+`used_preserve_3d()`; `makes_containing_block()` also covers translate/rotate/scale, perspective and preserve-3d. `TransformFunction`
+gained `ROTATE3D`, `PERSPECTIVE`, `MATRIX3D` and `BLEND` (an unpaired list mixed as decomposed matrices at paint time, so percentages
+resolve against the box), plus `z`, `axis` and a 4x4 `matrix`. `style/transform_matrix.*` (`Matrix4`, `css_element_matrix()`,
+`css_perspective_matrix()`, `css_interpolate_matrices()`); `html_ui_build_transform()` is now the 2D part of `css_element_matrix()`.
+`layout/transform_context.*` decides which boxes are planes of a 3D rendering context, their matrices and their back-to-front order
+by centre depth (no plane splitting); painting and hit testing both use it. A plane that stays on z=0 keeps the 2D layer path; any
+other is a `PAINT_PUSH_LAYER` with a `ViewportSpec` that is `projected` (`matrix` column-major, layout coordinates to the layer's
+parent, `resolution` rounded up to quarters, at most 2x), drawn by `paint/projection_layer.*` as the exact inverse homography per
+pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may sit inside canvas groups; an empty plane is removed.
+Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
+`HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
+
+## World-space UI and HDR brightness (task 198)
+
+`view/html_view_3d.*` (`HtmlView3D`) owns an internal SubViewport, HtmlView, MeshInstance3D and VisibleOnScreenNotifier3D. The
+HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is false) sets the viewport to UPDATE_ONCE in the same
+frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
+and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
+`generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
+surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+`InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
+Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
+
+## Clipping and masking (task 180)
+
+A clip-path is a `PAINT_PUSH_CLIP` around the element's painting, inside its opacity, filter and transform layers.
+`paint/clip_geometry.cpp` resolves the shape against a geometry box into a rounded rectangle or a polygon (rings, at most 120
+vertices, `ResolvedClip`); hit testing uses the same resolution. A rounded shape or a polygon is a CLIP_ONLY canvas group drawn by
+the mask shader (a polygon row kind with anti-aliased edge distance); a plain rectangle is a scissor, or the mask shader when the
+layers above it rotate or skew (`PaintOp::force_mask`).
+
+`mask-*` is `DisplayList::masks` (`MaskSpec`, at most four layers plus a folded clip-path layer). A mask layer is a
+`PAINT_PUSH_LAYER` with `mask_index`: a transparent canvas group whose own draw is one quad, run by the mask-layer shader, which
+reads the layers from ops-texture rows (a header row with per-layer kind, row offset, composite and luminance; gradient layers are
+the painter's gradient rows; an image layer is one row; a folded clip-path is a rounded-shape row or polygon rows). Keys hold only
+structure; geometry is `MaskSpec::hash` and a change rewrites rows in place. A rounded clip group, a filter, a material and a mask
+each count toward `real_depth`, because the engine's canvas groups do not nest: inside one, a rounded clip is its rectangle and a
+mask is not drawn.
+
+Text stroke is `PaintOp::stroke_*`: the text server's outline ring drawn at 2 to 4 times the size and scaled back (the ring is whole
+pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element again under a flip layer with its fade as a mask
+layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
+box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
+
+## Anchored containers and tooltip tails (task 235)
+
+`container-type: anchored` (`ComputedStyle::container_anchored`, bit `CONTAINER_AXIS_ANCHORED` in `query_axes()`) makes a box answer
+`@container anchored(fallback: ...)` (Chrome's: the `PositionTryOption` layout used, or `none`) and the engine's
+`anchored(-godot-side: top|right|bottom|left|overlap|none)` (the side of its default anchor the final border box is on, from
+`AnchorSession::side_of()`). `layout_anchored_box` records both in `LayoutTree::anchor_placement` after the last trial;
+`HtmlView::_sync_container_sizes()` reports them to `StyleEngine::set_anchored_state()` in the container-size loop (after layout,
+again after `_apply_scroll_offsets()`, and at the start of `_update()` for a pending scroll), and descendants and pseudo-elements
+restyle only when an answer changes. Re-placement on scroll starts from `LayoutTree::anchored_base` (the style before any fallback).
+Extension: a `::before`/`::after` with no `position-anchor` resolves its default anchor to its originating box's
+(`AnchorSession::default_anchor_box()`), so `anchor(center)` in a tail aims at the item and follows a shifted tooltip. The tooltip
+tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
+on every page.
+
+## Counter styles (task 205)
+
+Counter styles live in `style/css_counter_style.{h,cpp}`: `CounterStyleDef` (the descriptors) and `CounterStyles` (the author's
+`@counter-style` rules over the predefined set: the spec's own rules in `style/ua_counter_styles.css`, generated into
+`ua_counter_styles.gen.h`, plus native Chinese longhand, `cjk-ideographic` and `ethiopic-numeric` algorithms), reached through
+`StyleResult::counter_styles`. `ComputedStyle::list_style_type` is a keyword id (0 to 14) or 15 named / 16 string / 17 `symbols()`,
+with the name, string or canonical `symbols()` text in `list_style_ref` (`ContentItem::style` and `style_ref` likewise); layout looks
+the name up when it writes a marker or evaluates `counter()`. `CounterOp` gains `reversed` and `has_value`; a reversed counter with no
+value gets its start from `ReversedScan` in `layout/box_tree.cpp`. `HtmlView.register_property()` registers into
+`StyleEngine::Impl::script_registered`, applied after every `@property` rule when the index is rebuilt (`make_registration()` is
+shared with `@property`).
+

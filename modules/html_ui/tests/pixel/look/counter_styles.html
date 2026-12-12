@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_styles</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@counter-style act { system: extends upper-roman; prefix: "Act "; suffix: " - " }
+@counter-style quest { system: cyclic; symbols: "\2694" "\1F6E1" "\1F3F9" "\1F52E"; suffix: "  " }
+@counter-style done { system: fixed; symbols: "\2713" "\2713" "\2717"; suffix: " "; fallback: lower-alpha }
+@counter-style tminus { system: extends decimal; prefix: "T-"; suffix: "  "; pad: 2 "0" }
+@counter-style rank { system: additive; additive-symbols: 10 "X", 9 "IX", 5 "V", 4 "IV", 1 "I", 0 "-"; range: 0 20; suffix: " | " }
+html{font-family:Look;font-size:15px;line-height:22px}
+body{margin:0;background:#141a2b;color:#e8e4d8;width:800px;height:600px;position:relative}
+h2{position:absolute;margin:0;font-size:13px;line-height:16px;color:#8d98b5;letter-spacing:.06em;text-transform:uppercase}
+ol,ul{position:absolute;margin:0;padding-left:34px;width:330px}
+li{color:#ffe9a8}
+li span{color:#e8e4d8}
+#t1{left:20px;top:16px}#l1{left:20px;top:38px;padding-left:88px;list-style-type:act}
+#t2{left:410px;top:16px}#l2{left:410px;top:38px;list-style-type:quest}
+#t3{left:20px;top:210px}#l3{left:20px;top:232px;padding-left:44px;list-style-type:tminus}
+#t4{left:410px;top:210px}#l4{left:410px;top:232px;list-style-type:done}
+#t5{left:20px;top:380px}#l5{left:20px;top:402px;list-style-type:symbols(cyclic "\2605" "\2606")}
+#t6{left:410px;top:400px}#l6{left:410px;top:422px;list-style-type:rank;padding-left:44px}
+#t7{left:20px;top:522px}#l7{left:20px;top:542px;list-style-type:"\2192  "}
+</style>
+</head>
+<body>
+<h2 id="t1">Campaign, @counter-style act</h2>
+<ol id="l1" start="3"><li><span>The siege of Cinder Gate</span></li><li><span>A debt in the lower town</span></li><li><span>What the lantern showed</span></li><li><span>The long road north</span></li></ol>
+<h2 id="t2">Party roles, cyclic symbols</h2>
+<ul id="l2"><li><span>Vanguard of the east wall</span></li><li><span>Shield bearer</span></li><li><span>Archer on the rooftops</span></li><li><span>Seer</span></li><li><span>A second vanguard</span></li></ul>
+<h2 id="t3">Launch countdown, ol reversed</h2>
+<ol id="l3" reversed><li><span>Fuel lines pressurised</span></li><li><span>Guidance on internal power</span></li><li><span>Range safety confirmed</span></li><li><span>Flight crew aboard</span></li><li><span>Ignition sequence start</span></li><li><span>Liftoff</span></li></ol>
+<h2 id="t4">Objectives, fixed with a fallback</h2>
+<ol id="l4"><li><span>Find the key</span></li><li><span>Open the vault</span></li><li><span>Do not wake the guard</span></li><li><span>Escape through the sewer</span></li><li><span>Return to the camp</span></li></ol>
+<h2 id="t5">symbols(cyclic ...)</h2>
+<ul id="l5"><li><span>Fire</span></li><li><span>Frost</span></li><li><span>Storm</span></li><li><span>Earth</span></li></ul>
+<h2 id="t6">Ranks, additive, 0 to 20</h2>
+<ol id="l6" start="0"><li><span>Recruit</span></li><li><span>Scout</span></li><li><span>Ranger</span></li><li><span>Warden</span></li><li><span>Marshal</span></li></ol>
+<h2 id="t7">A string as the marker</h2>
+<ul id="l7"><li><span>Is the whole marker</span></li><li><span>No suffix, no counter</span></li></ul>
+</body>
+</html>
