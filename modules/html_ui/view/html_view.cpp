@@ -1109,6 +1109,18 @@ void HtmlView::clear_fallback_fonts() {
 	FontResolver::clear_fallback_fonts();
 }
 
+void HtmlView::set_emoji_font(const Ref<Font> &p_font) {
+	FontResolver::set_emoji_font(p_font);
+}
+
+void HtmlView::set_system_fonts_enabled(bool p_enabled) {
+	FontResolver::set_system_fonts_enabled(p_enabled);
+}
+
+bool HtmlView::is_system_fonts_enabled() {
+	return FontResolver::is_system_fonts_enabled();
+}
+
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 	gamepad_connected = Input::get_singleton() && !Input::get_singleton()->get_connected_joypads().is_empty();
 	style_full = true;
@@ -1932,6 +1944,9 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_emoji_font", "font"), &HtmlView::set_emoji_font);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_system_fonts_enabled", "enabled"), &HtmlView::set_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_system_fonts_enabled"), &HtmlView::is_system_fonts_enabled);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));

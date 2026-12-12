@@ -89,7 +89,27 @@
 		<method name="clear_fallback_fonts" qualifiers="static">
 			<return type="void" />
 			<description>
-				Forgets every list set by [method set_fallback_fonts] and by the project settings.
+				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font].
+			</description>
+		</method>
+		<method name="set_emoji_font" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
+			<description>
+				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font.
+			</description>
+		</method>
+		<method name="set_system_fonts_enabled" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
+			</description>
+		</method>
+		<method name="is_system_fonts_enabled" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
 			</description>
 		</method>
 		<method name="format_number" qualifiers="static">

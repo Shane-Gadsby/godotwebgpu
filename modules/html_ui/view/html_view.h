@@ -661,6 +661,9 @@ public:
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
 	static void clear_fallback_fonts();
+	static void set_emoji_font(const Ref<Font> &p_font);
+	static void set_system_fonts_enabled(bool p_enabled);
+	static bool is_system_fonts_enabled();
 	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
 	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
 	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());

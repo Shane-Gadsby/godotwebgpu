@@ -469,6 +469,13 @@ public:
 	// project settings `html_ui/text/fallback_fonts` and `html_ui/text/fallback_fonts_by_language` gave for it.
 	static void set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language = String());
 	static void clear_fallback_fonts();
+	// The colour emoji face (`html_ui/text/emoji_font`): tried after every other fallback face, and the only one the TextServer
+	// takes for an emoji presentation run besides the platform's own emoji font. An empty reference forgets it.
+	static void set_emoji_font(const Ref<Font> &p_font);
+	// Whether the platform's fonts are in use (`html_ui/text/system_fonts`, true by default; always false where the platform has
+	// none, as in a web export): generic and installed families, and the TextServer's per-glyph system fallback.
+	static void set_system_fonts_enabled(bool p_enabled);
+	static bool is_system_fonts_enabled();
 
 	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
 	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with
