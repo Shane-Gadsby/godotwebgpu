@@ -73,6 +73,9 @@ void EditorStylesheetColors::destroy() {
 }
 
 void EditorStylesheetColors::_bind_methods() {
+	// Any variable or @font-face of the project's style sheets changed (a length, a font, a number too: `changed` is the colours').
+	// What the inspector's style sheet links follow.
+	ADD_SIGNAL(MethodInfo("variables_changed"));
 }
 
 EditorHtmlLanguage *EditorStylesheetColors::_get_language() const {
@@ -129,11 +132,29 @@ void EditorStylesheetColors::_index_changed() {
 		return;
 	}
 	snapshot = now;
+	// The links of properties to variables of other kinds than colours follow these.
+	uint32_t signature = 0;
+	for (const StylesheetFileScan &file : get_index().get_files()) {
+		for (const StylesheetVariable &v : file.variables) {
+			signature = hash_murmur3_one_32(v.name.hash(), signature);
+			signature = hash_murmur3_one_32(v.value_text.hash(), signature);
+			signature = hash_murmur3_one_32(file.path.hash(), signature);
+		}
+		for (const StylesheetFontFace &f : file.font_faces) {
+			signature = hash_murmur3_one_32(f.family.hash(), signature);
+			signature = hash_murmur3_one_32(f.url.hash(), signature);
+		}
+	}
+	const bool variables_moved = signature != variables_signature;
+	variables_signature = signature;
 	// The snapshot changes with every .gd and .html edit: the pickers are told only when the variables they list did.
 	const TypedArray<Dictionary> before = groups;
 	_rebuild_groups();
 	if (!groups.recursive_equal(before, 0)) {
 		notify_changed();
+	}
+	if (variables_moved) {
+		emit_signal(SNAME("variables_changed"));
 	}
 }
 

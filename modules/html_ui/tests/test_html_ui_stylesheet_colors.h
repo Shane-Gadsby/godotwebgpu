@@ -100,6 +100,8 @@ public:
 	Vector<String> order;
 	Color last;
 	bool changed = false;
+	int variables_changed = 0;
+	void on_variables_changed() { variables_changed++; }
 	void on_named(const String &p_name, const Variant &p_source, const Dictionary &p_entry) { order.push_back("named:" + p_name); }
 	void on_color(const Color &p_color) {
 		order.push_back("color");
@@ -476,6 +478,39 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the
 	CHECK_FALSE(source->is_scanning());
 	CHECK(recorder->changed);
 	CHECK(source->get_groups().size() == 2);
+	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] a length or font variable that changes says variables_changed, though no colour moved") {
+	const String dir = test_dir();
+	const String sheet = dir + "/lengths.css";
+	write_file(sheet, ":root { --gap: 5px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(a.ttf); }\n");
+	Vector<String> files;
+	files.push_back(sheet);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	Recorder *recorder = memnew(Recorder);
+	source->connect("changed", callable_mp(recorder, &Recorder::on_changed));
+	source->connect("variables_changed", callable_mp(recorder, &Recorder::on_variables_changed));
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 1);
+	recorder->changed = false;
+
+	OS::get_singleton()->delay_usec(1100000); // modification times are whole seconds
+	write_file(sheet, ":root { --gap: 9px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(a.ttf); }\n");
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 2); // the length moved
+	CHECK_FALSE(recorder->changed); // the colours did not
+
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(sheet, ":root { --gap: 9px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(b.ttf); }\n");
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 3); // a font face moved
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 3); // nothing moved: nothing said
 	memdelete(recorder);
 	memdelete(language);
 }

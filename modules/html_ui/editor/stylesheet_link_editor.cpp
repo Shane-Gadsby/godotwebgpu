@@ -477,8 +477,8 @@ void StylesheetLinkEditor::_connect_index() {
 		return;
 	}
 	const Callable callable = callable_mp_static(&StylesheetLinkEditor::_index_changed);
-	if (!colors->is_connected("changed", callable)) {
-		colors->connect("changed", callable);
+	if (!colors->is_connected("variables_changed", callable)) {
+		colors->connect("variables_changed", callable);
 	}
 }
 
