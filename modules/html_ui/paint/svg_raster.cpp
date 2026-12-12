@@ -36,6 +36,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/crypto/crypto_core.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/resources/image_texture.h"
@@ -397,8 +398,50 @@ HashMap<String, SvgFile *> &file_cache() {
 constexpr int64_t MAX_SVG_FILE_BYTES = 8 * 1024 * 1024;
 } // namespace
 
+bool html_ui_decode_data_url(const String &p_url, String &r_mime, Vector<uint8_t> &r_bytes) {
+	const String u = p_url.strip_edges();
+	if (!u.to_lower().begins_with("data:")) {
+		return false;
+	}
+	const int comma = u.find_char(',');
+	if (comma < 0) {
+		return false;
+	}
+	const String head = u.substr(5, comma - 5);
+	const String body = u.substr(comma + 1);
+	if ((int64_t)body.length() > MAX_SVG_FILE_BYTES * 2) {
+		return false;
+	}
+	bool base64 = false;
+	r_mime = String();
+	const Vector<String> params = head.split(";");
+	for (int i = 0; i < params.size(); i++) {
+		const String p = params[i].strip_edges().to_lower();
+		if (i == 0 && p.contains("/")) {
+			r_mime = p;
+		} else if (p == "base64") {
+			base64 = true;
+		}
+	}
+	if (base64) {
+		const CharString text = body.uri_decode().strip_edges().utf8();
+		r_bytes.resize(text.length() / 4 * 3 + 6);
+		size_t written = 0;
+		if (CryptoCore::b64_decode(r_bytes.ptrw(), r_bytes.size(), &written, (const uint8_t *)text.get_data(), text.length()) != OK) {
+			return false;
+		}
+		r_bytes.resize(written);
+	} else {
+		r_bytes = body.uri_decode().to_utf8_buffer();
+	}
+	return !r_bytes.is_empty() && (int64_t)r_bytes.size() <= MAX_SVG_FILE_BYTES;
+}
+
 bool svg_is_svg_path(const String &p_url) {
 	String u = p_url.strip_edges();
+	if (u.length() > 5 && u.substr(0, 18).to_lower() == "data:image/svg+xml") {
+		return true;
+	}
 	const int cut = MIN(u.find_char('?') < 0 ? u.length() : u.find_char('?'), u.find_char('#') < 0 ? u.length() : u.find_char('#'));
 	u = u.substr(0, cut).to_lower();
 	return u.ends_with(".svg");
@@ -417,7 +460,29 @@ const SvgFile *svg_load_file(const String &p_url, const String &p_base_path, con
 		return nullptr;
 	}
 	String url = p_url.strip_edges();
-	if (url.is_empty() || url.begins_with("data:") || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.to_lower().begins_with("data:")) {
+		// The text is the URL itself: no file, so no path check, and cached under the URL.
+		HashMap<String, SvgFile *> &dc = file_cache();
+		if (SvgFile **known = dc.getptr(url)) {
+			return *known;
+		}
+		SvgFile *file = nullptr;
+		String mime;
+		Vector<uint8_t> bytes;
+		if (html_ui_decode_data_url(url, mime, bytes)) {
+			const String text = String::utf8((const char *)bytes.ptr(), bytes.size());
+			SvgInfo info = svg_read_info(text);
+			if (info.valid) {
+				file = memnew(SvgFile);
+				file->path = url;
+				file->source = text;
+				file->info = info;
+			}
+		}
+		dc[url] = file;
+		return file;
+	}
+	if (url.is_empty() || url.begins_with("http:") || url.begins_with("https:")) {
 		return nullptr;
 	}
 	String path = url;

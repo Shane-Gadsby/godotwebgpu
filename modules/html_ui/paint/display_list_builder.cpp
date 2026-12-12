@@ -109,6 +109,37 @@ static String resolve_url(const String &p_url, const String &p_base_path) {
 }
 
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_url.strip_edges().to_lower().begins_with("data:image/")) {
+		// An image written into the URL: decoded once, cached under the URL, no path to check.
+		const String key = p_url.strip_edges();
+		HashMap<String, Ref<Texture2D>> &cache = image_cache();
+		HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(key);
+		if (it) {
+			return it->value;
+		}
+		String mime;
+		Vector<uint8_t> bytes;
+		Ref<Texture2D> tex;
+		if (html_ui_decode_data_url(key, mime, bytes)) {
+			Ref<Image> img;
+			img.instantiate();
+			Error err = ERR_FILE_UNRECOGNIZED;
+			if (mime == "image/png") {
+				err = img->load_png_from_buffer(bytes);
+			} else if (mime == "image/jpeg" || mime == "image/jpg") {
+				err = img->load_jpg_from_buffer(bytes);
+			} else if (mime == "image/webp") {
+				err = img->load_webp_from_buffer(bytes);
+			} else if (mime == "image/bmp") {
+				err = img->load_bmp_from_buffer(bytes);
+			}
+			if (err == OK && !img->is_empty()) {
+				tex = ImageTexture::create_from_image(img);
+			}
+		}
+		cache[key] = tex;
+		return tex;
+	}
 	const String path = resolve_url(p_url, p_base_path);
 	if (path.is_empty()) {
 		return Ref<Texture2D>();

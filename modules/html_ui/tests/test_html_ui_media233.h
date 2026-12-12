@@ -33,6 +33,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/crypto/crypto_core.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -113,6 +114,10 @@ TEST_CASE("[HtmlUI][Media233] <picture>: the first source whose media and type m
 	CHECK(pick("<picture><source type='image/nonsense' srcset='x.png'><img id=t src=s.png></picture>", 800, 1.0f).url == "s.png");
 	CHECK(pick("<picture><source type='image/png' srcset='x.png'><img id=t src=s.png></picture>", 800, 1.0f).url == "x.png");
 	CHECK(pick("<picture><source srcset=''><img id=t src=s.png></picture>", 800, 1.0f).url == "s.png");
+}
+
+static String b64(const Vector<uint8_t> &p_bytes) {
+	return CryptoCore::b64_encode_str(p_bytes.ptr(), p_bytes.size());
 }
 
 static void write_png(const String &p_path, int p_size) {
@@ -342,5 +347,33 @@ TEST_CASE("[HtmlUI][Media233] the export plugin finds the .svg files a document 
 	CHECK(found.size() == 2);
 }
 #endif
+
+TEST_CASE("[HtmlUI][Media233] data: URLs carry SVG and raster images") {
+	String mime;
+	Vector<uint8_t> bytes;
+	CHECK(html_ui_decode_data_url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'/%3E", mime, bytes));
+	CHECK(mime == "image/svg+xml");
+	CHECK(String::utf8((const char *)bytes.ptr(), bytes.size()).begins_with("<svg"));
+	CHECK(html_ui_decode_data_url("data:text/plain;base64,aGk=", mime, bytes));
+	CHECK(bytes.size() == 2);
+	CHECK_FALSE(html_ui_decode_data_url("data:nonsense", mime, bytes));
+	CHECK_FALSE(html_ui_decode_data_url("https://example.org/x", mime, bytes));
+	Ref<Image> png;
+	png = Image::create_empty(7, 5, false, Image::FORMAT_RGBA8);
+	png->fill(Color(1, 0, 0));
+	const String png_url = "data:image/png;base64," + b64(png->save_png_to_buffer());
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(1.0f);
+	view->load_html_string("<body style='margin:0'><img id=a src=\"data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='20'%3E%3Crect width='30' height='20' fill='red'/%3E%3C/svg%3E\">"
+						   "<img id=b src=\"data:image/svg+xml;base64," + b64(String("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 4'><path d='M0 0H8V4H0z'/></svg>").to_utf8_buffer()) + "\" style='width:16px'>"
+						   "<img id=c src=\"" + png_url + "\"><div id=d style=\"width:20px;height:20px;background:url(" + png_url + ")\"></div></body>");
+	view->update_now();
+	CHECK(border_rect_of(view, "a").size == Size2(30, 20));
+	CHECK(border_rect_of(view, "b").size == Size2(16, 8)); // the view box's ratio
+	CHECK(border_rect_of(view, "c").size == Size2(7, 5));
+	CHECK(widest_raster(view) >= 16); // the SVGs were rasterised
+	memdelete(view);
+}
 
 } // namespace TestHtmlUIMedia233

@@ -86,7 +86,10 @@ struct SvgFile {
 	SvgInfo info;
 };
 const SvgFile *svg_load_file(const String &p_url, const String &p_base_path, const ResourceGate *p_gate);
-bool svg_is_svg_path(const String &p_url);
+bool svg_is_svg_path(const String &p_url); // a path ending in .svg, or a data:image/svg+xml URL
+// A data: URL (RFC 2397) taken apart: its media type (lower case, empty when it names none) and its bytes (base64 or percent-encoded).
+// False when it is not one or is bigger than 8 MiB.
+bool html_ui_decode_data_url(const String &p_url, String &r_mime, Vector<uint8_t> &r_bytes);
 void svg_clear_files();
 
 // The SVG text of the inline <svg> element p_node: its subtree, every shape with the fill, stroke, stroke-width and colour the
