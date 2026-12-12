@@ -32,6 +32,7 @@
 
 #include "../language/lang_document.h"
 #include "../language/lang_editing.h"
+#include "../language/lang_format.h"
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
@@ -39,7 +40,9 @@
 #include "scene/main/node.h"
 
 class CodeEdit;
+class HtmlCodeCompletion;
 class HtmlCodeEditor;
+class HtmlCodeSnippets;
 
 // The syntax colours of .html and .css, from the language service's tokens (modules/html_ui/DESIGN.md, "The code editor"). One is
 // made per text editor; it is the script editor's highlighter for .html, .htm and .css files, and the HTML UI screen's Source view
@@ -93,8 +96,17 @@ class HtmlCodeEditor : public Node {
 	uint64_t job_generation = 0;
 	Vector<int> job_map;
 	Ref<HtmlUI::LangDocument> job_result;
+	uint64_t job_usec = 0; // How long the job took (under job_mutex).
+	uint64_t analysis_usec[8] = {}; // The last analyses, on the spot or on the thread (0: none yet).
+	int analysis_next = 0;
+	void _note_analysis(uint64_t p_usec);
+	bool analysis_deferred = false;
+	void _defer_analysis();
+	void _run_deferred_analysis();
 
 	HtmlUI::LangMatch match;
+	HtmlCodeCompletion *completion = nullptr;
+	HtmlCodeSnippets *snippets = nullptr;
 
 	static void _job_thunk(void *p_self);
 	void _start_job();
@@ -144,6 +156,9 @@ public:
 	Ref<HtmlUI::LangDocument> get_document() const { return document; }
 	Ref<HtmlUI::LangDocument> get_current_document();
 	bool is_document_current() const;
+	// True when analysing the text again costs so little (under 10 ms) that a key press may do it on the main thread (a small file). A large one
+	// is left to the thread, and what asks for it waits for document_changed.
+	bool is_analysis_cheap() const;
 	// Which line of get_document() a line of the text shows, -1 for none (a line typed since).
 	int get_document_line(int p_line) const;
 	void request_analysis();
@@ -151,7 +166,21 @@ public:
 	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket or tag.
 	void toggle_comment();
 	void jump_to_match();
+
+	// Reformat Code (Ctrl+Alt+L, task 283): the selected lines, or the whole file, laid out as JetBrains Rider's Reformat Code does
+	// (language/lang_format.h), as one undo step with the caret kept on the same token. Unless p_report_errors is off (formatting on
+	// save, which stays silent) it says why it could not. The CodeEdit carries this as the meta "reformat_code", which is how the
+	// script editor's text tab runs it for a file it holds as plain text.
+	void reformat_code(bool p_report_errors = true);
+	// The style: the editor's indentation and the Behavior > Formatting settings, then the project's .editorconfig over them.
+	HtmlUI::LangFormatOptions get_format_options() const;
 	const HtmlUI::LangMatch &get_match() const { return match; }
+	// The completion popup of this editor (task 275), made with it.
+	HtmlCodeCompletion *get_completion() const { return completion; }
+	// Emmet, live templates and Wrap with Abbreviation (task 284).
+	HtmlCodeSnippets *get_snippets() const { return snippets; }
+	// One level of indentation as the editor writes it.
+	String get_indent_unit() const { return _indent_unit(); }
 
 	HtmlCodeEditor();
 	~HtmlCodeEditor();
