@@ -482,7 +482,18 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 	}
 	const HintTag tag = hint_tag(node.tag);
 	if (tag == HT_NONE) {
-		return String();
+		// SVG presentation attributes on <svg> and what is inside it: fill, stroke and stroke-width are CSS properties here.
+		static const StringName svg_tag("svg");
+		if (node.attributes.is_empty() || (node.tag != svg_tag && ancestor_with_tag(p_dom, p_node, svg_tag) == INVALID_NODE)) {
+			return String();
+		}
+		Out svg;
+		for (const Attribute &a : node.attributes) {
+			if (a.name == "fill" || a.name == "stroke" || a.name == "stroke-width") {
+				svg.css += String(a.name) + ": " + a.value + "; ";
+			}
+		}
+		return svg.css;
 	}
 	Out o;
 	if (tag == HT_CELL) {

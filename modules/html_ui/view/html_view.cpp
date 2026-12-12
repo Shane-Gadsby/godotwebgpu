@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../style/css_values.h"
 #include "../paint/display_list_builder.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
@@ -390,11 +391,12 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 		env.device_pixel_ratio = 1.0f;
 	}
 	_apply_accessibility_environment(env);
+	_fill_env_vars(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine && a.same_env_vars(b);
 }
 
 void HtmlView::queue_update() {
@@ -1441,8 +1443,17 @@ void HtmlView::_register_font_faces() {
 		String family, url;
 		int weight = 400;
 		FontStyle fstyle = FONT_STYLE_NORMAL;
+		Vector<Vector2i> ranges;
+		bool bad_range = false;
 		for (const CssDeclaration &decl : rule->declarations) {
-			if (decl.name == StringName("font-family")) {
+			if (decl.name == StringName("unicode-range")) {
+				// The tokenizer reads `U+0-7F` as an ident, a number and a dimension: put the text back together.
+				String text = css_serialize_tokens(decl.value).replace(" ", "");
+				ranges.clear();
+				bad_range = !FontResolver::parse_unicode_range(text, ranges);
+			} else if (decl.name == StringName("font-display")) {
+				// Accepted and ignored: a face loads synchronously with the document, so there is no block or swap period to choose.
+			} else if (decl.name == StringName("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
 						family = t.value;
@@ -1479,7 +1490,7 @@ void HtmlView::_register_font_faces() {
 				}
 			}
 		}
-		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http")) {
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http") || bad_range) {
 			continue;
 		}
 		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
@@ -1507,7 +1518,7 @@ void HtmlView::_register_font_faces() {
 				continue;
 			}
 		}
-		FontResolver::register_font_face(family, weight, fstyle, font);
+		FontResolver::register_font_face(family, weight, fstyle, font, ranges);
 	}
 }
 
@@ -1611,6 +1622,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
 	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
+	ClassDB::bind_method(D_METHOD("set_env_variable", "name", "value"), &HtmlView::set_env_variable);
+	ClassDB::bind_method(D_METHOD("get_env_variable", "name"), &HtmlView::get_env_variable);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);

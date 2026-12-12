@@ -34,9 +34,10 @@
 
 namespace HtmlUI {
 
+// env() is substituted by the same pass as var(): a value with either is resolved when the computed value is made.
 bool css_has_var(const CssToken *p_tokens, int p_count) {
 	for (int i = 0; i < p_count; i++) {
-		if (p_tokens[i].type == CSS_TOKEN_FUNCTION && css_ascii_eq(p_tokens[i].value, "var")) {
+		if (p_tokens[i].type == CSS_TOKEN_FUNCTION && (css_ascii_eq(p_tokens[i].value, "var") || css_ascii_eq(p_tokens[i].value, "env"))) {
 			return true;
 		}
 	}
@@ -54,7 +55,8 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 	int i = 0;
 	while (i < p_count) {
 		const CssToken &t = p_tokens[i];
-		if (t.type != CSS_TOKEN_FUNCTION || !css_ascii_eq(t.value, "var")) {
+		const bool is_env = t.type == CSS_TOKEN_FUNCTION && css_ascii_eq(t.value, "env");
+		if (t.type != CSS_TOKEN_FUNCTION || (!is_env && !css_ascii_eq(t.value, "var"))) {
 			r_out.push_back(t);
 			i++;
 			continue;
@@ -82,13 +84,19 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 		while (a < end && p_tokens[a].type == CSS_TOKEN_WHITESPACE) {
 			a++;
 		}
-		if (a >= end || p_tokens[a].type != CSS_TOKEN_IDENT || !p_tokens[a].value.begins_with("--")) {
+		if (a >= end || p_tokens[a].type != CSS_TOKEN_IDENT || (!is_env && !p_tokens[a].value.begins_with("--"))) {
 			return false;
 		}
-		StringName name = StringName(p_tokens[a].value);
+		StringName name = StringName(is_env ? p_tokens[a].value.to_lower() : p_tokens[a].value);
 		a++;
 		while (a < end && p_tokens[a].type == CSS_TOKEN_WHITESPACE) {
 			a++;
+		}
+		if (is_env) {
+			// env(name <integer>*, fallback): the indices pick a viewport segment (a foldable's), of which there is one.
+			while (a < end && (p_tokens[a].type == CSS_TOKEN_NUMBER || p_tokens[a].type == CSS_TOKEN_WHITESPACE)) {
+				a++;
+			}
 		}
 		int fb = -1;
 		if (a < end) {
@@ -100,7 +108,17 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 				fb++;
 			}
 		}
-		const CssTokenList *value = p_lookup.lookup(name);
+		CssTokenList env_value;
+		const CssTokenList *value = nullptr;
+		if (is_env) {
+			const String *text = p_lookup.env_vars ? p_lookup.env_vars->getptr(name) : nullptr;
+			if (text) {
+				css_tokenize(*text, env_value);
+				value = &env_value;
+			}
+		} else {
+			value = p_lookup.lookup(name);
+		}
 		if (value) {
 			// Values are already free of var() (resolved with their own element's properties).
 			r_out.append_array(*value);

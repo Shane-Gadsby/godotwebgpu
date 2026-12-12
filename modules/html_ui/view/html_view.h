@@ -292,6 +292,9 @@ private:
 	ForcedColors forced_colors = FORCED_COLORS_AUTO;
 	float text_scale = 1.0f;
 	float min_font_size = 0.0f;
+	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
+	HashMap<StringName, String> env_overrides;
+	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
@@ -724,6 +727,12 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
+	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
+	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
+	// title-safe area, say) with CSS text such as "24px"; an empty value takes it away again.
+	void set_env_variable(const String &p_name, const String &p_value);
+	String get_env_variable(const String &p_name) const;
 	void set_min_font_size(float p_size);
 	float get_min_font_size() const { return min_font_size; }
 	void set_color_vision(ColorVision p_mode);

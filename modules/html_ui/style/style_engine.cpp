@@ -372,6 +372,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.parent = p_parent;
 	c.root_font_size = root_font_size;
 	c.text_scale = env.text_scale;
+	c.device_pixel_ratio = env.device_pixel_ratio;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -1695,6 +1696,7 @@ void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p
 		if (css_has_var(value)) {
 			CssTokenList out;
 			CustomLookup lk(r_style.custom_properties.ptr());
+			lk.env_vars = &env.env_vars;
 			if (!css_substitute_var(value.ptr(), value.size(), lk, out)) {
 				continue;
 			}
@@ -1774,6 +1776,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 	}
 	CustomResolver cres;
+	cres.env_vars = &env.env_vars;
 	if (build_custom) {
 		cres.raw = &cr.custom;
 		cres.parent = p_parent && p_parent->custom_properties.is_valid() ? p_parent->custom_properties.ptr() : nullptr;
@@ -1809,6 +1812,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 
 	CustomLookup lookup(s.custom_properties.ptr());
+	lookup.env_vars = &env.env_vars;
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
@@ -1958,7 +1962,7 @@ void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
 	impl->env = p_env;
 	if (!same) {
 		impl->index_valid = false;

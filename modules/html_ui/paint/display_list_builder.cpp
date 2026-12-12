@@ -31,6 +31,8 @@
 #include "display_list_builder.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/media_provider.h"
+#include "svg_raster.h"
 #include "../view/form_controls.h"
 
 #include "core/io/image.h"
@@ -63,6 +65,8 @@ static HashMap<String, Ref<StyleBox>> &stylebox_cache();
 static HashMap<String, Ref<ShaderMaterial>> &material_cache();
 
 void html_ui_clear_image_cache() {
+	svg_clear_files();
+	svg_cache_clear();
 	image_cache().clear();
 	stylebox_cache().clear();
 	material_cache().clear();
@@ -615,12 +619,27 @@ class Builder {
 
 		Vector2 image_size; // natural size, for url images
 		ResolvedImage img;
+		const SvgFile *svg = nullptr; // an .svg: no pixels until the tile's size is known
 		if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
-			img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path, ctx.gate));
-			if (!img.is_valid()) {
+			if (svg_is_svg_path(p_layer.url)) {
+				svg = svg_load_file(p_layer.url, ctx.base_path, ctx.gate);
+				if (!svg) {
+					return;
+				}
+				image_size = svg_natural_size(svg->info, origin.size);
+			} else {
+				img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path, ctx.gate));
+				if (!img.is_valid()) {
+					return;
+				}
+				// image-set() picks a file made for a denser screen: its pixels cover fewer CSS px.
+				image_size = img.size / MAX(0.01f, p_layer.image_resolution);
+			}
+		}
+		if (image_size.x <= 0.0f || image_size.y <= 0.0f) {
+			if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
 				return;
 			}
-			image_size = img.size;
 		}
 
 		// The size of one tile (CSS Backgrounds 3 section 3.9).
@@ -673,6 +692,15 @@ class Builder {
 			return;
 		}
 
+		if (svg) {
+			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1));
+			if (tex.is_null()) {
+				return;
+			}
+			img = html_ui_resolve_image(tex);
+		}
+		const Vector2 src_size = img.size; // the texture's pixels, whatever the CSS size they stand for
+
 		// Images: one op per visible tile, each clipped to the area rectangle (a rounded area gets one clip around all).
 		const bool rounded = clip.is_rounded();
 		if (rounded) {
@@ -692,7 +720,7 @@ class Builder {
 				if (++count > 2048) {
 					break; // A 1px tile over a big area: stop rather than emit a million ops.
 				}
-				emit_image(img, Rect2(x, y, tile.x, tile.y), Rect2(Vector2(), image_size), p_nearest, &area);
+				emit_image(img, Rect2(x, y, tile.x, tile.y), Rect2(Vector2(), src_size), p_nearest, &area);
 				if (!rep_x) {
 					break;
 				}
@@ -1013,6 +1041,104 @@ class Builder {
 		}
 	}
 
+	// ---- SVG ----
+
+	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
+	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
+		const float scale = MAX(0.01f, ctx.raster_scale);
+		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
+		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
+		const int max_dim = limits ? limits->max_image_dimension : 8192;
+		const int64_t budget = limits ? limits->max_svg_cache_bytes : 32 * 1024 * 1024;
+		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget);
+		if (tex.is_valid()) {
+			out.textures.push_back(tex);
+		}
+		return tex;
+	}
+
+	// The size an SVG image has when it is drawn into p_box: its own width and height, else the one it has with the ratio, else
+	// as big as fits the box in its ratio (CSS Images 3 section 5.3), else the box.
+	static Vector2 svg_natural_size(const SvgInfo &p_info, const Vector2 &p_box) {
+		if (p_info.width > 0.0f && p_info.height > 0.0f) {
+			return Vector2(p_info.width, p_info.height);
+		}
+		if (p_info.width > 0.0f && p_info.ratio > 0.0f) {
+			return Vector2(p_info.width, p_info.width / p_info.ratio);
+		}
+		if (p_info.height > 0.0f && p_info.ratio > 0.0f) {
+			return Vector2(p_info.height * p_info.ratio, p_info.height);
+		}
+		if (p_info.ratio > 0.0f) {
+			const float w = MIN(p_box.x, p_box.y * p_info.ratio);
+			return Vector2(w, w / p_info.ratio);
+		}
+		return p_box;
+	}
+
+	void emit_svg_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const SvgFile &p_file) {
+		const Rect2 c = p_content.rect;
+		const Vector2 natural = svg_natural_size(p_file.info, c.size);
+		Vector2 ds, dp;
+		fit_object(p_style, c, natural, ds, dp);
+		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1));
+		if (tex.is_null()) {
+			return;
+		}
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(html_ui_resolve_image(tex), Rect2(dp, ds), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
+	// object-fit and object-position: where an object of natural size p_natural lands in the content box p_c.
+	static void fit_object(const ComputedStyle &p_style, const Rect2 &p_c, const Vector2 &p_natural, Vector2 &r_size, Vector2 &r_pos) {
+		float scale_x = 1.0f, scale_y = 1.0f;
+		const Vector2 ts = p_natural;
+		switch (p_style.object_fit) {
+			case 0: // fill
+				scale_x = p_c.size.x / ts.x;
+				scale_y = p_c.size.y / ts.y;
+				break;
+			case 1: // contain
+				scale_x = scale_y = MIN(p_c.size.x / ts.x, p_c.size.y / ts.y);
+				break;
+			case 2: // cover
+				scale_x = scale_y = MAX(p_c.size.x / ts.x, p_c.size.y / ts.y);
+				break;
+			case 3: // none
+				break;
+			default: // scale-down
+				scale_x = scale_y = MIN(1.0f, MIN(p_c.size.x / ts.x, p_c.size.y / ts.y));
+				break;
+		}
+		r_size = Vector2(ts.x * scale_x, ts.y * scale_y);
+		r_pos = p_c.position + Vector2(resolve_pos(p_style.object_position[0], p_c.size.x - r_size.x), resolve_pos(p_style.object_position[1], p_c.size.y - r_size.y));
+	}
+
+	// Draws the texture of p_img, taken to be p_natural big (an <img>'s own pixels, a canvas's width and height), in the content box
+	// by object-fit and object-position.
+	void emit_fitted_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const ResolvedImage &p_img, const Vector2 &p_natural) {
+		const Rect2 c = p_content.rect;
+		if (p_natural.x <= 0.0f || p_natural.y <= 0.0f) {
+			return;
+		}
+		Vector2 ds, dp;
+		fit_object(p_style, c, p_natural, ds, dp);
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(p_img, Rect2(dp, ds), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
 		if (b.type != BOX_REPLACED || !dom || b.node == INVALID_NODE || !dom->is_alive(b.node)) {
@@ -1029,47 +1155,62 @@ class Builder {
 			}
 		}
 		const Rect2 c = p_content.rect;
-		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input");
-		if (node.tag == slot_tag) {
-			emit_simple(PAINT_SLOT, p_id);
+		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), iframe_tag = StringName("iframe");
+		if (node.tag == slot_tag || node.tag == iframe_tag) {
+			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag) {
 			const String *src = dom->get_attribute(b.node, StringName("src"));
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
+			if (svg_is_svg_path(*src)) {
+				if (const SvgFile *file = svg_load_file(*src, ctx.base_path, ctx.gate)) {
+					emit_svg_image(p_id, p_style, p_content, *file);
+				}
+				return;
+			}
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
+			if (img.is_valid()) {
+				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			}
+		} else if (node.tag == svg_tag) {
+			if (!ctx.styles || c.size.x <= 0.0f || c.size.y <= 0.0f) {
+				return;
+			}
+			// The inline <svg> as text with the CSS it was given, rasterised at its box's device size.
+			const String text = svg_serialize_inline(*dom, b.node, *ctx.styles);
+			Ref<Texture2D> tex = raster_svg(text, c.size, c.size);
+			if (tex.is_valid()) {
+				emit_image(html_ui_resolve_image(tex), c, Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+			}
+		} else if (node.tag == canvas_tag || node.tag == video_tag) {
+			if (!ctx.media || c.size.x <= 0.0f || c.size.y <= 0.0f) {
+				return;
+			}
+			ResolvedImage img;
+			if (node.tag == video_tag && ctx.media->media_shows_poster(b.node)) {
+				const String *poster = dom->get_attribute(b.node, StringName("poster"));
+				if (poster && svg_is_svg_path(*poster)) {
+					if (const SvgFile *file = svg_load_file(*poster, ctx.base_path, ctx.gate)) {
+						emit_svg_image(p_id, p_style, p_content, *file);
+					}
+					return;
+				}
+				if (poster) {
+					img = html_ui_resolve_image(html_ui_load_image(*poster, ctx.base_path, ctx.gate));
+				}
+				if (img.is_valid()) {
+					emit_fitted_image(p_id, p_style, p_content, img, img.size);
+				}
+				return;
+			}
+			img = html_ui_resolve_image(ctx.media->get_media_texture(b.node));
 			if (!img.is_valid()) {
 				return;
 			}
-			const Vector2 ts = img.size;
-			float scale_x = 1.0f, scale_y = 1.0f;
-			switch (p_style.object_fit) {
-				case 0: // fill
-					scale_x = c.size.x / ts.x;
-					scale_y = c.size.y / ts.y;
-					break;
-				case 1: // contain
-					scale_x = scale_y = MIN(c.size.x / ts.x, c.size.y / ts.y);
-					break;
-				case 2: // cover
-					scale_x = scale_y = MAX(c.size.x / ts.x, c.size.y / ts.y);
-					break;
-				case 3: // none
-					break;
-				default: // scale-down
-					scale_x = scale_y = MIN(1.0f, MIN(c.size.x / ts.x, c.size.y / ts.y));
-					break;
-			}
-			const Vector2 ds(ts.x * scale_x, ts.y * scale_y);
-			const Vector2 dp = c.position + Vector2(resolve_pos(p_style.object_position[0], c.size.x - ds.x), resolve_pos(p_style.object_position[1], c.size.y - ds.y));
-			const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
-			if (overflows || p_content.is_rounded()) {
-				push_clip(p_content, p_id);
-			}
-			emit_image(img, Rect2(dp, ds), Rect2(Vector2(), ts), p_style.image_rendering >= 3, nullptr, p_id);
-			if (overflows || p_content.is_rounded()) {
-				emit_simple(PAINT_POP_CLIP);
-			}
+			// A canvas is as big as its width and height say; the texture is stretched to that, then object-fit applies.
+			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
+			emit_fitted_image(p_id, p_style, p_content, img, natural);
 		} else if (node.tag == input_tag) {
 			const String *type = dom->get_attribute(b.node, StringName("type"));
 			if (!type || (*type != "checkbox" && *type != "radio")) {

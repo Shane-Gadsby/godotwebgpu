@@ -206,6 +206,7 @@ struct StyleContext {
 	const ComputedStyle *font_basis = nullptr; // What em/ex/ch/lh refer to: style normally, parent for font-size.
 	float root_font_size = 16.0f;
 	float text_scale = 1.0f; // MediaEnvironment::text_scale
+	float device_pixel_ratio = 1.0f; // MediaEnvironment::device_pixel_ratio (image-set() picks by it)
 	float absolute_scale = 1.0f; // Multiplies absolute and viewport lengths; set to text_scale only while font-size is parsed
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;
@@ -271,7 +272,8 @@ Color css_linear_to_srgb(const Color &p_c);
 bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradient &r_out); // At a *-gradient( FUNCTION.
 String css_resolve_url(const String &p_url, const String &p_base_path);
 bool css_parse_url(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url); // url(...) token or function.
-bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer); // none, url(), gradient
+bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer); // none, url(), image-set(), gradient
+bool css_parse_image_set(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url, float &r_resolution); // the option for the device pixel ratio
 
 // ---- Misc value grammars ----
 
@@ -292,6 +294,8 @@ bool css_has_var(const CssTokenList &p_tokens);
 bool css_has_var(const CssToken *p_tokens, int p_count);
 // Where var() looks custom properties up. lookup() returns null for a missing or invalid (guaranteed-invalid) property.
 struct VarLookup {
+	// The environment variables env() reads (MediaEnvironment::env_vars), as CSS text; null when there are none.
+	const HashMap<StringName, String> *env_vars = nullptr;
 	virtual const CssTokenList *lookup(const StringName &p_name) = 0;
 	virtual ~VarLookup() {}
 };
