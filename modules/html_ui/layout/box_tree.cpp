@@ -1249,7 +1249,23 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			}
 		}
 	}
+	// The children in the order they are shown in: the DOM's, except that a translated paragraph may order its elements otherwise.
+	LocalVector<NodeId> shown_children;
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		shown_children.push_back(c);
+	}
+	{
+		LocalVector<NodeId> element_order;
+		if (dom.get_display_element_order(p_element, element_order)) {
+			uint32_t next = 0;
+			for (uint32_t i = 0; i < shown_children.size(); i++) {
+				if (element_order.find(shown_children[i]) >= 0 && next < element_order.size()) {
+					shown_children[i] = element_order[next++]; // an element of the paragraph: the next one the translation shows
+				}
+			}
+		}
+	}
+	for (const NodeId c : shown_children) {
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
 			continue;
