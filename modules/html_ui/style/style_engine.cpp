@@ -835,6 +835,10 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
 					inv_state_descendants |= STATE_INERT;
 					break;
+				case PSEUDO_ACTIVE_VT:
+				case PSEUDO_ACTIVE_VT_TYPE:
+					inv_state_descendants |= STATE_VT_ACTIVE | STATE_VT_TYPES; // on the root: everything restyles
+					break;
 				case PSEUDO_DEVICE:
 					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH; // on the root: everything restyles
 					break;
@@ -996,6 +1000,8 @@ static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const
 				case PSEUDO_LANG:
 				case PSEUDO_DIR:
 				case PSEUDO_DEVICE:
+				case PSEUDO_ACTIVE_VT:
+				case PSEUDO_ACTIVE_VT_TYPE:
 					r_compound.any_attr = true;
 					r_compound.wide = true; // Read from the ancestors.
 					break;
@@ -1826,6 +1832,14 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
 						}
 					}
+				} else if (d.name == StringName("types")) {
+					// `types: none | <custom-ident>+` (space separated; the last rule says): the initial types of a cross-document transition.
+					view_transition_types.clear();
+					for (const CssToken &t : d.value) {
+						if (t.type == CSS_TOKEN_IDENT && !css_ascii_eq(t.value, "none")) {
+							view_transition_types.push_back(t.value);
+						}
+					}
 				}
 			}
 			break;
@@ -2090,6 +2104,7 @@ void StyleEngine::Impl::rebuild_index() {
 	container_stack.clear();
 	has_container_rules = false;
 	view_transition_navigation = false;
+	view_transition_types.clear();
 	has_container_pseudo_rules = false;
 	has_cq_units = false;
 	custom_cq = false;
@@ -2858,6 +2873,11 @@ const CssRule *StyleEngine::find_keyframes(const StringName &p_name) const {
 Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	impl->ensure_index();
 	return impl->font_faces;
+}
+
+const Vector<String> &StyleEngine::get_view_transition_types() const {
+	impl->ensure_index();
+	return impl->view_transition_types;
 }
 
 bool StyleEngine::get_view_transition_navigation() const {

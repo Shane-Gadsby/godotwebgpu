@@ -61,6 +61,7 @@ class HtmlViewTransition : public RefCounted {
 	bool finished = false;
 	bool skipped = false;
 	PackedStringArray names;
+	Vector<String> types; // the transition's active types (:active-view-transition-type()), in the order they were added
 	// What an update callback returned that the transition waits for (a coroutine's state, a Signal's object), kept alive until it is done.
 	Variant pending_result;
 	// The objects the wait_*() Signals belong to: each emits "done" once when its event has happened (now, if it already had).
@@ -78,6 +79,7 @@ class HtmlViewTransition : public RefCounted {
 	void _mark_update_done(); // the update callback is done (it returned, or what it returned completed)
 	void _mark_ready();
 	void _mark_finished(bool p_skipped);
+	void _types_changed();
 
 protected:
 	static void _bind_methods();
@@ -98,6 +100,14 @@ public:
 	Signal wait_finished() { return _wait(PROMISE_FINISHED); }
 	// The names of the groups the transition has: "root" first, then the elements with a view-transition-name.
 	PackedStringArray get_names() const { return names; }
+	// The types of the transition (View Transitions 2): `html:active-view-transition-type(slide)` matches the document element while it has
+	// one of them, so one set of rules can animate a forwards and a backwards page change differently. They can change until the transition ends.
+	PackedStringArray get_types() const;
+	void set_types(const PackedStringArray &p_types);
+	void add_type(const String &p_type);
+	void remove_type(const String &p_type);
+	bool has_type(const String &p_type) const;
+	void clear_types();
 };
 
 namespace HtmlUI {
@@ -160,6 +170,16 @@ class ViewTransitions {
 	RID pair_shader; // the sum of the old and the new image, each placed by its own transform (mix-blend-mode: plus-lighter)
 	bool active = false;
 	bool update_running = false;
+	bool queued = false; // start() was called: the old state is captured, and the update callback runs, at the next frame
+	Callable queued_update;
+	bool swapping = false; // the old page's `pageswap` event is being dispatched (see before_load())
+	bool reveal_due = false; // a page was loaded: `pagereveal` is dispatched after its first update
+	// A transition that was skipped before it began still runs its update callback, at the next frame (as a browser does), then finishes.
+	struct Orphan {
+		Ref<HtmlViewTransition> transition;
+		Callable update;
+	};
+	LocalVector<Orphan> orphans;
 	bool pending_update = false; // the update callback returned something to wait for: the page is frozen on the old state meanwhile
 	bool before_ok = false;
 	bool navigating = false; // pending_update, because the page is being replaced by another (see before_load())
@@ -183,10 +203,18 @@ class ViewTransitions {
 	void _freeze(HtmlView &p_view);
 	bool _capture_old(HtmlView &p_view);
 	void _begin_animation(HtmlView &p_view, const Ref<HtmlViewTransition> &p_transition);
+	void _begin_queued(HtmlView &p_view);
+	void _drop_queued(HtmlView &p_view, bool p_run_update);
+	void _run_orphans(HtmlView &p_view);
+	void _sync_state(HtmlView &p_view);
+	void _dispatch_page_event(HtmlView &p_view, const char *p_type, const Ref<HtmlViewTransition> &p_transition);
 
 public:
-	// Starts a transition: captures the old state, runs p_update, captures the new one and starts the animations.
-	Ref<HtmlViewTransition> start(HtmlView &p_view, const Callable &p_update);
+	// Starts a transition. At the next frame the old state is captured, p_update runs, the new state is captured and the animations start; until
+	// then nothing has been captured, so changes made right after this call are in the old state, as with document.startViewTransition().
+	Ref<HtmlViewTransition> start(HtmlView &p_view, const Callable &p_update, const PackedStringArray &p_types = PackedStringArray());
+	// A transition's types changed: the selectors that read them restyle.
+	void types_changed(HtmlView &p_view, HtmlViewTransition *p_transition);
 	// After each update: places the snapshots, ends the transition when its pseudo-elements stopped animating.
 	void tick(HtmlView &p_view);
 	// A page is about to replace the one the view shows (HtmlView.load_html_string()). When both opt in with `@view-transition { navigation: auto }`
@@ -200,7 +228,7 @@ public:
 	// The canvas item the page's own items are recorded under.
 	RID paint_parent(RID p_default) const { return content_holder.is_valid() ? content_holder : p_default; }
 	bool is_active() const { return active; }
-	Ref<HtmlViewTransition> get_current() const { return active ? current : Ref<HtmlViewTransition>(); }
+	Ref<HtmlViewTransition> get_current() const { return active || queued || swapping ? current : Ref<HtmlViewTransition>(); }
 	CssStyleSheet *get_sheet() const { return active ? sheet.ptr() : nullptr; }
 	// The document went away or the view is being freed: drops everything.
 	void clear(HtmlView &p_view);

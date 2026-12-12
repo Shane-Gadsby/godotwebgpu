@@ -399,6 +399,7 @@ struct StyleEngine::Impl {
 	LocalVector<ContainerCondition> container_conditions;
 	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
 	bool view_transition_navigation = false; // @view-transition { navigation: auto }
+	Vector<String> view_transition_types; // @view-transition { types: ... }
 	bool has_container_rules = false;
 	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
 	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.

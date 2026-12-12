@@ -260,8 +260,8 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 	queue_update();
 }
 
-Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update) {
-	return view_transitions.start(*this, p_update);
+Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update, const PackedStringArray &p_types) {
+	return view_transitions.start(*this, p_update, p_types);
 }
 
 Ref<HtmlViewTransition> HtmlView::get_view_transition() const {
@@ -2267,7 +2267,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
-	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
+	ClassDB::bind_method(D_METHOD("start_view_transition", "update", "types"), &HtmlView::start_view_transition, DEFVAL(PackedStringArray()));
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));
