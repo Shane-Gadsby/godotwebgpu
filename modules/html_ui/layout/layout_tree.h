@@ -194,6 +194,11 @@ struct Box {
 	EdgeSizes margin, border, padding; // used values, px
 	float content_height = 0.0f; // What a block container's content needed, whatever height it was given: a table cell centres this in the row
 	float first_baseline = NAN; // view-space y, NAN when none
+	// A text field (<input> drawn by the form code) with internal parts that sit inside its content box (the number spin button, the search
+	// cancel button): the parts' containing block is the content box, as tall as one line (`field_line`) and centred in it (Blink's
+	// text-field container), not the padding box.
+	bool field_parts = false;
+	float field_line = 0.0f;
 	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers

@@ -573,6 +573,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse("pointermove", target, true, false, p_event, 0);

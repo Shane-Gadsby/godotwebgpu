@@ -299,6 +299,27 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			_sync_file(p_view, p_node);
 			break;
 		default: {
+			// The number field's spin button and the search field's cancel button (Blink's ::-webkit-inner-spin-button and
+			// ::-webkit-search-cancel-button), which the text field's layout leaves room for.
+			const String type = kind_of(dom, p_node) == KIND_TEXT ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
+			const char *want = type == "number" ? "inner-spin-button" : (type == "search" ? "search-cancel-button" : nullptr);
+			if (want) {
+				const PartSpec spec = { want, -1 };
+				LocalVector<NodeId> ids;
+				_ensure_parts(p_view, p_node, &spec, 1, ids);
+				if (type == "search") {
+					// The cancel button shows only over text (`[data-godot-filled]`).
+					const bool filled = !attr_text(dom, p_node, "value").is_empty();
+					if (dom.has_attribute(ids[0], StringName("data-godot-filled")) != filled) {
+						if (filled) {
+							dom.set_attribute(ids[0], StringName("data-godot-filled"), String());
+						} else {
+							dom.remove_attribute(ids[0], StringName("data-godot-filled"));
+						}
+					}
+				}
+				break;
+			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
 				has_parts = dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble");

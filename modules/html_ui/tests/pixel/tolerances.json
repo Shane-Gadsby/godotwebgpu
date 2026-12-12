@@ -394,5 +394,137 @@
    280,
    130
   ]
+ },
+ "form_spin_rest": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 0.5,
+  "region": [
+   136,
+   0,
+   172,
+   160
+  ]
+ },
+ "form_spin_hover": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_spin_up": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_spin_down": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_dark_spin": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_search_hover": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_search_active": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_dark_search": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_spin_big": {
+  "channel": 24,
+  "off": 0.03,
+  "mean": 2.0,
+  "region": [
+   290,
+   5,
+   325,
+   50
+  ]
+ },
+ "form_spin_tall": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 1.0,
+  "region": [
+   262,
+   55,
+   302,
+   112
+  ]
+ },
+ "form_search_big": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   286,
+   115,
+   325,
+   152
+  ]
+ },
+ "form_spin_padded": {
+  "channel": 24,
+  "off": 0.01,
+  "mean": 0.5,
+  "region": [
+   236,
+   165,
+   280,
+   203
+  ]
  }
 }

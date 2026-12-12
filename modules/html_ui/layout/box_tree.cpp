@@ -413,6 +413,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
+		p_ctx.b(p_box).field_line = line;
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -1220,6 +1221,13 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 			if (cs && cs->display != DISPLAY_NONE) {
+				if (tag == StringName("input") && cs->position == POSITION_ABSOLUTE) {
+					// The number spin button, the search cancel button: positioned against the field's content box, so boxes of the
+					// field itself (it is their containing block), laid out and moved with it.
+					p_ctx.b(id).field_parts = true;
+					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
+					continue;
+				}
 				build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
 			}
 		}
@@ -1909,7 +1917,7 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block();
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block() || bx.field_parts;
 }
 
 // The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and

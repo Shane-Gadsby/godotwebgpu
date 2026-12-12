@@ -271,6 +271,17 @@ private:
 	void _sync_resizers(HtmlView &p_view);
 	bool _start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void _resize_to(HtmlView &p_view, const Vector2 &p_pos);
+	// The number field's spin button (view/form_controls.cpp): a press steps once, then repeats while held, and `change` fires on release.
+	NodeId spin_node = INVALID_NODE;
+	int spin_dir = 0;
+	double spin_clock = 0.0;
+	double spin_next = 0.0;
+	bool spin_stepped = false;
+	NodeId spin_hover_part = INVALID_NODE;
+	NodeId cancel_node = INVALID_NODE; // the search field whose cancel button is held down, and the button
+	NodeId cancel_part = INVALID_NODE;
+	bool _spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part, const Vector2 &p_pos);
+	int _spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const;
 	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
@@ -401,6 +412,8 @@ public:
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
 	bool mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	// The pointer is over p_node: the spin button's half under it is the one drawn darker (data-godot-half on the part).
+	void hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
 	// Wheel over a textarea whose text overflows. True when it scrolled.
 	bool wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta);

@@ -87,16 +87,29 @@ func _apply_states(view: Control) -> void:
 		return
 	for item in String(meta.get_attribute("content")).split(";", false):
 		var p: PackedStringArray = item.strip_edges().split(":")
-		var e = view.call("query_selector", p[1])
+		# `#a@dx,dy`: the point dx, dy from the element's centre, else its centre.
+		var sel_at: PackedStringArray = p[1].split("@")
+		var e = view.call("query_selector", sel_at[0])
 		if e == null:
-			printerr("shot: godot-state: no element ", p[1])
+			printerr("shot: godot-state: no element ", sel_at[0])
 			continue
 		var r: Rect2 = e.get_bounding_rect()
 		var c := r.position + r.size / 2.0
+		if sel_at.size() > 1:
+			var d: PackedStringArray = sel_at[1].split(",")
+			c += Vector2(float(d[0]), float(d[1]))
 		match p[0]:
 			"hover":
+				# A part that shows on hover (a spin button) is under the pointer only once the control is restyled: the pointer comes by way of
+				# the control, and is hit-tested again afterwards, as a hand and Chrome's fake mouse move do.
+				_mouse_move(r.position + r.size / 2.0)
+				for k in 3:
+					await process_frame
 				_mouse_move(c)
 			"active":
+				_mouse_move(r.position + r.size / 2.0)
+				for k in 3:
+					await process_frame
 				_mouse_move(c)
 				await process_frame
 				_mouse_button(c, true)

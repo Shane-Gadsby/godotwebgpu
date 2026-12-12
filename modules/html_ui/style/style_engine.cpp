@@ -2394,6 +2394,14 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		int appearance = 0; // 0 auto, 1 none, 2 base-select
 		if (appearance_follows_parent(p_dom, p_node) || p_pseudo != PSEUDO_ELEMENT_NONE) {
 			appearance = p_parent ? p_parent->appearance : 0;
+			// A part the author gives `appearance: none` itself (::-webkit-inner-spin-button { -webkit-appearance: none }) loses its native look
+			// alone, the control and its other parts keeping theirs.
+			if (appearance == 0 && p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).internal) {
+				const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
+				if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(w.decl->value[0].value, "none")) {
+					appearance = 1;
+				}
+			}
 		} else {
 			const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
 			if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT) {
