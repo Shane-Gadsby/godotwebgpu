@@ -45,6 +45,8 @@ The pieces:
 | `bi_inline` | about 0.7% (max channel 83) | border-image on a box cut over lines: slice (the strip clipped to each fragment) and clone, with and without `fill`; what is left is the inline-blocks' edges, a pixel off vertically |
 | `bi_table_collapse` | 0.13% | collapsed borders ignore a border image (Chrome draws the collapsed border), a separated table draws it |
 
+`button_text_centred` is the one fixture with text (Inter from `fonts/`, the same file in both): buttons with the padding a sheet uses to centre a button's text optically, so a text that sits a pixel off in HtmlView against Chrome is off pixels. Its tolerance is tight (0.92% measured, 1.05% allowed): moving the text of half the buttons by 2 px in Chrome's picture alone gives 1.19% and fails it. `../theme_stylesheet/button_centre.sh` measures the same thing in numbers, native Buttons included.
+
 Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name>`, look at `results/diff/<name>.png`, give it an
 entry in `tolerances.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,
 see FAIL, change it back): the exact fixtures failed at 14% and 9.6% off when the slice was 15 instead of 16 and when
