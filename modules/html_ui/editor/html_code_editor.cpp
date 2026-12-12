@@ -30,6 +30,8 @@
 
 #include "html_code_editor.h"
 
+#include "html_code_completion.h"
+
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
@@ -258,6 +260,7 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SNAME("caret_changed"), callable_mp(this, &HtmlCodeEditor::_caret_changed));
 	edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlCodeEditor::_gui_input));
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
+	completion = HtmlCodeCompletion::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
@@ -500,6 +503,9 @@ void HtmlCodeEditor::_update_match() {
 }
 
 void HtmlCodeEditor::_draw_overlay() {
+	if (completion) {
+		completion->draw_card();
+	}
 	if (match.kind == MATCH_NONE || !is_active() || !is_document_current()) {
 		return;
 	}
@@ -644,6 +650,9 @@ void HtmlCodeEditor::jump_to_match() {
 bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 	if (!is_active() || !edit->is_editable() || edit->get_caret_count() != 1) {
 		return false;
+	}
+	if (completion && completion->handle_key(p_key)) {
+		return false; // An open list takes Enter and Tab: they accept an item, they do not start a line.
 	}
 	const EditorSettings *settings = EditorSettings::get_singleton();
 	if (settings && settings->has_shortcut("script_text_editor/toggle_comment") && settings->is_shortcut("script_text_editor/toggle_comment", p_key)) {

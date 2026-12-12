@@ -893,6 +893,14 @@ bool css_dark_system_color(const String &p_name, Color &r_out) {
 	return false;
 }
 
+Vector<String> css_get_named_color_names() {
+	Vector<String> out;
+	for (int i = 0; i < named_color_count; i++) {
+		out.push_back(named_colors[i].name);
+	}
+	return out;
+}
+
 bool css_named_color(const String &p_name, Color &r_out) {
 	for (int i = 0; i < named_color_count; i++) {
 		if (css_ascii_eq(p_name, named_colors[i].name)) {

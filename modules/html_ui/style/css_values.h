@@ -308,6 +308,8 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out);
 String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0, 0, 0.5)" as getComputedStyle does.
 bool css_named_color(const String &p_name, Color &r_out);
+// Every named colour the parser knows (red, rebeccapurple ...), in the table's order: the names an editor offers for a colour value.
+Vector<String> css_get_named_color_names();
 // The scheme a style is drawn with: dark when color-scheme says dark alone, or light and dark while the user prefers dark.
 bool css_resolve_scheme_dark(uint8_t p_scheme, bool p_prefers_dark);
 bool css_dark_system_color(const String &p_name, Color &r_out); // the system colours Chrome changes under color-scheme: dark

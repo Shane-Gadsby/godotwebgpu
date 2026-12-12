@@ -39,6 +39,7 @@
 #include "scene/main/node.h"
 
 class CodeEdit;
+class HtmlCodeCompletion;
 class HtmlCodeEditor;
 
 // The syntax colours of .html and .css, from the language service's tokens (modules/html_ui/DESIGN.md, "The code editor"). One is
@@ -95,6 +96,7 @@ class HtmlCodeEditor : public Node {
 	Ref<HtmlUI::LangDocument> job_result;
 
 	HtmlUI::LangMatch match;
+	HtmlCodeCompletion *completion = nullptr;
 
 	static void _job_thunk(void *p_self);
 	void _start_job();
@@ -152,6 +154,8 @@ public:
 	void toggle_comment();
 	void jump_to_match();
 	const HtmlUI::LangMatch &get_match() const { return match; }
+	// The completion popup of this editor (task 275), made with it.
+	HtmlCodeCompletion *get_completion() const { return completion; }
 
 	HtmlCodeEditor();
 	~HtmlCodeEditor();
