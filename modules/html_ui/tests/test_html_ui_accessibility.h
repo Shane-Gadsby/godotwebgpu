@@ -83,6 +83,7 @@ struct RecordingSink : public A11ySink {
 	int creates = 0, frees = 0, pushes = 0;
 	Vector<NodeId> pushed; // the DOM node of each element sent
 	HashMap<uint64_t, String> names; // rid -> name last sent
+	HashMap<uint64_t, int> roles; // rid -> AccessibilityRole last sent
 	RID create(const RID &p_parent, const A11yNode &p_node, int p_position) override {
 		creates++;
 		return RID::from_uint64(next++);
@@ -125,6 +126,7 @@ struct RecordingSink : public A11ySink {
 		pushes++;
 		pushed.push_back(p_node.node);
 		names[p_rid.get_id()] = p_node.name;
+		roles[p_rid.get_id()] = p_node.role;
 	}
 	void reset_counts() {
 		creates = frees = pushes = 0;
@@ -1208,6 +1210,7 @@ TEST_CASE("[HtmlUI][Accessibility] a list marker is a node named with its text, 
 	REQUIRE(t.nodes[li].children.size() >= 2);
 	const A11yNode &marker = t.nodes[t.nodes[li].children[0]];
 	CHECK(marker.is_marker);
+	CHECK(marker.role == AccessibilityServerEnums::ROLE_LIST_MARKER); // AccessKit's ListMarker, not static text
 	CHECK(marker.bounds.size.x > 0.0f);
 	CHECK(marker.bounds.position.x < t.nodes[li].bounds.position.x + t.nodes[li].bounds.size.x);
 	CHECK(t.nodes[t.nodes[li].children[1]].name == "plain");
@@ -1215,6 +1218,14 @@ TEST_CASE("[HtmlUI][Accessibility] a list marker is a node named with its text, 
 	RecordingSink sink;
 	const int sent = sync_all(view, sink);
 	CHECK(sent > 0);
+	int marker_pushes = 0;
+	for (const KeyValue<uint64_t, int> &kv : sink.roles) {
+		if (kv.value == AccessibilityServerEnums::ROLE_LIST_MARKER) {
+			marker_pushes++;
+			CHECK(!sink.names[kv.key].is_empty()); // named with the marker's text, which the server reads for a marker
+		}
+	}
+	CHECK(marker_pushes == 10); // 2 + 2 + 2 + 1 + 1 + 1 + 1 items with a marker (the none list has none)
 	memdelete(view);
 }
 

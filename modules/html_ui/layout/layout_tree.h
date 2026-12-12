@@ -235,6 +235,12 @@ struct Box {
 	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
 	// (CounterStyles::spoken_text()).
 	String marker_announce;
+	// The text box of a symbol list marker that Blink draws as a shape (list-style disc, circle, square): 1 disc, 2 circle, 3 square, 0 for
+	// any other box. The glyph in the box is never painted; marker_ascent is the font's rounded ascent the shape's size and place come from
+	// (ListMarker::RelativeSymbolMarkerRect), and marker_start_shift how far Blink's marker fragment starts from this box's start edge.
+	uint8_t marker_shape = 0;
+	int32_t marker_ascent = 0;
+	float marker_start_shift = 0.0f;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
 	// the end). ::first-letter splits a text node's box in two.
 	int32_t raw_begin = 0;

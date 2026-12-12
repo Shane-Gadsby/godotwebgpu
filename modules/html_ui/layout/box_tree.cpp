@@ -1128,6 +1128,10 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
 	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
 	const bool failed_image = !has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
+	// disc, circle and square are shapes in Blink (ListMarkerPainter::PaintSymbol), never a glyph: the text box keeps the bullet for the
+	// layout, and paint draws the shape from the font's rounded ascent.
+	const uint8_t symbol_shape = !has_marker_content && p_li_style->list_style_type <= 2 ? (uint8_t)(p_li_style->list_style_type + 1) : 0;
+	const int symbol_ascent = symbol_shape ? (int)p_ctx.font_metrics(*ms).ascent : 0;
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
@@ -1169,6 +1173,9 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
+		p_ctx.b(t).marker_shape = symbol_shape;
+		p_ctx.b(t).marker_ascent = symbol_ascent;
+		p_ctx.b(t).marker_start_shift = -1.0f; // (Blink's fragment starts 1 px before the box here: its start margin is -1, ours is in the end margin)
 		append_child_box(p_ctx, inl, t);
 		append_child_box(p_ctx, p_item_box, inl);
 	} else {
@@ -1178,6 +1185,13 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		if (is_numeric_list_style(p_li_style->list_style_type)) {
 			add_tabular_nums(*as);
 		}
+		if (symbol_shape) {
+			// Blink's outside symbol marker: its fragment starts (ascent * 2 / 3 + 7 + 1) before the item's content, so the box is that wide
+			// (the bullet's own advance, which a glyph would give it, is no part of the shape).
+			// (The style is the physical one: in a vertical flow the line runs along the height.)
+			(ms->writing_mode == WRITING_MODE_HORIZONTAL_TB ? as->width : as->height) = Length::make_px((float)(symbol_ascent * 2 / 3 + 8));
+			text = text.substr(0, 1);
+		}
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
@@ -1185,6 +1199,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
+		p_ctx.b(t).marker_shape = symbol_shape;
+		p_ctx.b(t).marker_ascent = symbol_ascent;
 		append_child_box(p_ctx, blk, t);
 		append_child_box(p_ctx, p_item_box, blk);
 	}

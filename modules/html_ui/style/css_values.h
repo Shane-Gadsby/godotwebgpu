@@ -307,6 +307,10 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 // currentcolor (resolved from p_ctx.style) and the system colours.
 bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out);
 String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0, 0, 0.5)" as getComputedStyle does.
+// A `color-mix()` as Chrome serialises one: the space (oklab and a shorter hue are left out), the colours (currentcolor kept, the others as
+// rgb()), and the percentages completed to a pair unless they are the even split. p_computed is a registered custom property's computed
+// value: named colours become rgb() and a pair over 100% is scaled to it. Empty when the tokens are not one color-mix() function.
+String css_serialize_color_mix(const CssToken *p_tokens, int p_count, bool p_computed);
 bool css_named_color(const String &p_name, Color &r_out);
 // Every named colour the parser knows (red, rebeccapurple ...), in the table's order: the names an editor offers for a colour value.
 Vector<String> css_get_named_color_names();

@@ -1991,4 +1991,162 @@ Vector<String> css_get_keyword_vocabulary() {
 	return out;
 }
 
+// ---- color-mix() as Chrome writes it ----
+
+namespace {
+
+// The tokens p_tokens[p_from, p_to) with the whitespace at both ends cut off.
+void color_mix_trim(const CssToken *p_tokens, int &r_from, int &r_to) {
+	while (r_from < r_to && p_tokens[r_from].type == CSS_TOKEN_WHITESPACE) {
+		r_from++;
+	}
+	while (r_to > r_from && p_tokens[r_to - 1].type == CSS_TOKEN_WHITESPACE) {
+		r_to--;
+	}
+}
+
+// One colour of a mix. A named colour keeps its name (a computed value has it as rgb()), currentcolor stays the keyword, a nested mix is
+// written the same way, a legacy colour is rgb()/rgba(), and a colour in a space of its own (lab, oklch, color()) is kept as written
+// (Chrome writes it in that space; the module keeps one sRGB colour, so the notation is not rebuilt).
+String color_mix_operand_text(const CssToken *p_tokens, int p_from, int p_to, bool p_computed) {
+	color_mix_trim(p_tokens, p_from, p_to);
+	if (p_from >= p_to) {
+		return String();
+	}
+	const CssToken &first = p_tokens[p_from];
+	if (p_to - p_from == 1 && first.type == CSS_TOKEN_IDENT) {
+		if (css_ascii_eq(first.value, "currentcolor")) {
+			return "currentcolor";
+		}
+		Color named;
+		if (!p_computed && (css_named_color(first.value, named) || css_ascii_eq(first.value, "transparent"))) {
+			return first.value.to_lower();
+		}
+	}
+	if (first.type == CSS_TOKEN_FUNCTION) {
+		const String name = first.value.to_lower();
+		if (name == "color-mix") {
+			const String nested = css_serialize_color_mix(p_tokens + p_from, p_to - p_from, p_computed);
+			return nested.is_empty() ? css_serialize_tokens(p_tokens + p_from, p_to - p_from) : nested;
+		}
+		if (name == "lab" || name == "lch" || name == "oklab" || name == "oklch" || name == "color") {
+			return css_serialize_tokens(p_tokens + p_from, p_to - p_from);
+		}
+	}
+	StyleContext ctx;
+	TokenReader reader(p_tokens + p_from, p_to - p_from);
+	Color c;
+	if (!css_parse_color(reader, ctx, c) || !reader.at_end()) {
+		return css_serialize_tokens(p_tokens + p_from, p_to - p_from);
+	}
+	return css_serialize_color(c);
+}
+
+} // namespace
+
+String css_serialize_color_mix(const CssToken *p_tokens, int p_count, bool p_computed) {
+	int from = 0, to = p_count;
+	color_mix_trim(p_tokens, from, to);
+	if (to - from < 3 || p_tokens[from].type != CSS_TOKEN_FUNCTION || !css_ascii_eq(p_tokens[from].value, "color-mix") || p_tokens[to - 1].type != CSS_TOKEN_CLOSE_PAREN) {
+		return String();
+	}
+	// The arguments, cut at the commas that are not inside a nested function or parenthesis; the last paren must be the function's own.
+	LocalVector<int> cuts; // start of each argument, then the end of the last
+	cuts.push_back(from + 1);
+	int depth = 1;
+	for (int i = from + 1; i < to; i++) {
+		const CssTokenType t = p_tokens[i].type;
+		if (t == CSS_TOKEN_FUNCTION || t == CSS_TOKEN_OPEN_PAREN) {
+			depth++;
+		} else if (t == CSS_TOKEN_CLOSE_PAREN) {
+			depth--;
+			if (depth == 0 && i != to - 1) {
+				return String();
+			}
+		} else if (t == CSS_TOKEN_COMMA && depth == 1) {
+			cuts.push_back(i + 1);
+		}
+	}
+	if (depth != 0 || cuts.size() != 3) {
+		return String();
+	}
+	// `in <space> [<hue method> hue]`.
+	String method_text;
+	String space;
+	{
+		int a = cuts[0], b = cuts[1] - 1;
+		color_mix_trim(p_tokens, a, b);
+		LocalVector<const CssToken *> words;
+		for (int i = a; i < b; i++) {
+			if (p_tokens[i].type == CSS_TOKEN_WHITESPACE) {
+				continue;
+			}
+			if (p_tokens[i].type != CSS_TOKEN_IDENT) {
+				return String();
+			}
+			words.push_back(&p_tokens[i]);
+		}
+		if (words.size() != 2 && words.size() != 4) {
+			return String();
+		}
+		if (!css_ascii_eq(words[0]->value, "in")) {
+			return String();
+		}
+		space = words[1]->value.to_lower();
+		if (words.size() == 4) {
+			if (!css_ascii_eq(words[3]->value, "hue")) {
+				return String();
+			}
+			const String m = words[2]->value.to_lower();
+			method_text = m == "shorter" ? String() : " " + m + " hue";
+		}
+	}
+	// Each colour with its optional percentage, which may come before or after it.
+	String colors[2];
+	double pct[2] = { -1.0, -1.0 };
+	for (int k = 0; k < 2; k++) {
+		const int a = cuts[k + 1];
+		const int b = k == 0 ? cuts[2] - 1 : to - 1;
+		int c0 = a, c1 = b;
+		color_mix_trim(p_tokens, c0, c1);
+		if (c0 < c1 && p_tokens[c0].type == CSS_TOKEN_PERCENTAGE) {
+			pct[k] = p_tokens[c0].number;
+			c0++;
+		} else if (c0 < c1 && p_tokens[c1 - 1].type == CSS_TOKEN_PERCENTAGE) {
+			pct[k] = p_tokens[c1 - 1].number;
+			c1--;
+		}
+		colors[k] = color_mix_operand_text(p_tokens, c0, c1, p_computed);
+		if (colors[k].is_empty()) {
+			return String();
+		}
+	}
+	// The percentages as Chrome writes them: a missing one is the rest of 100, and nothing is written for the even split. A computed
+	// value also scales a pair that adds up to more than 100 down to 100; one that adds up to less keeps its numbers (the mix is then
+	// partly transparent).
+	String percent_text[2];
+	if (pct[0] >= 0.0 || pct[1] >= 0.0) {
+		double p1 = pct[0], p2 = pct[1];
+		if (p1 < 0.0) {
+			p1 = 100.0 - p2;
+		} else if (p2 < 0.0) {
+			p2 = 100.0 - p1;
+		}
+		const double sum = p1 + p2;
+		if (p_computed && sum > 100.0) {
+			p1 = p1 * 100.0 / sum;
+			p2 = p2 * 100.0 / sum;
+		}
+		if (!(Math::is_equal_approx(p1, 50.0) && Math::is_equal_approx(p2, 50.0))) {
+			percent_text[0] = " " + css_format_number(p1) + "%";
+			percent_text[1] = " " + css_format_number(p2) + "%";
+		}
+	}
+	String out = "color-mix(";
+	if (space != "oklab" || !method_text.is_empty()) { // (oklab is the default space, and is left out)
+		out += "in " + space + method_text + ", ";
+	}
+	return out + colors[0] + percent_text[0] + ", " + colors[1] + percent_text[1] + ")";
+}
+
 } // namespace HtmlUI

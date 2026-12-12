@@ -109,6 +109,7 @@ enum AccessibilityRole {
 	ROLE_PASSWORD_FIELD,
 	ROLE_SEARCH_FIELD,
 	ROLE_NUMBER_FIELD,
+	ROLE_LIST_MARKER,
 };
 
 enum AccessibilityPopupType {

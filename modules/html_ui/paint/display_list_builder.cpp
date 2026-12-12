@@ -1891,10 +1891,60 @@ class Builder {
 		}
 	}
 
+	// A list marker of disc, circle or square, as Blink's ListMarkerPainter draws it: a square of (ascent * 2 / 3 + 1) / 2 px, whole pixels, at
+	// (1, 3 * (ascent - ascent * 2 / 3) / 2) from the start of its fragment's em box (turned a quarter in vertical text, where the second
+	// number counts from the right edge, the top of the glyphs), filled (disc,
+	// square) or stroked 1 px around the same rectangle (circle), in the text colour. Its ascent is the font's rounded one.
+	void emit_marker_shape(BoxId p_id, const Box &p_box, const TextFragment &p_fragment, const ComputedStyle &p_style) {
+		const int asc = p_box.marker_ascent;
+		const int size = (asc * 2 / 3 + 1) / 2;
+		const int across = 3 * (asc - asc * 2 / 3) / 2; // along the ascent
+		const bool vertical = p_fragment.baseline_x;
+		const bool rtl = p_style.direction == DIRECTION_RTL && !vertical;
+		float x, y;
+		if (vertical) {
+			x = p_fragment.rect.get_end().x - across - size; // (the glyphs' top is on the right of a vertical line, so the ascent runs from there)
+			y = p_fragment.rect.position.y + p_box.marker_start_shift + 1;
+		} else {
+			x = (rtl ? p_fragment.rect.position.x + p_fragment.rect.size.x - (size + 2) - p_box.marker_start_shift : p_fragment.rect.position.x + p_box.marker_start_shift) + 1;
+			y = p_fragment.baseline - asc + across;
+		}
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.box = p_id;
+		Rect2 r(Math::floor(x + 0.5f), Math::floor(y + 0.5f), size, size);
+		const Color color = p_style.fill_color();
+		if (p_box.marker_shape == 3) {
+			op.shape.rect = r;
+			op.color = color;
+		} else if (p_box.marker_shape == 1) {
+			op.shape.rect = r;
+			op.color = color;
+			for (int i = 0; i < 4; i++) {
+				op.shape.radii[i] = Vector2(size * 0.5f, size * 0.5f);
+			}
+		} else {
+			op.shape.rect = r.grow(1.0f); // (the stroke's centre line is on the square's edge, so the outer edge is half a width past it, and the border box is that again)
+			for (int i = 0; i < 4; i++) {
+				op.shape.radii[i] = Vector2((size + 2) * 0.5f, (size + 2) * 0.5f);
+				op.border_widths[i] = 1.0f;
+				op.border_colors[i] = color;
+				op.border_styles[i] = BORDER_SOLID;
+			}
+		}
+		emit(op);
+	}
+
 	void emit_text(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
 		if (!st || st->visibility != VISIBILITY_VISIBLE || FontResolver::is_first_family_blocked(*st)) { // (font-display: the block period draws nothing)
+			return;
+		}
+		if (b.marker_shape != 0) {
+			for (int i = 0; i < b.text_fragments.size(); i++) {
+				emit_marker_shape(p_id, b, b.text_fragments[i], b.text_fragments[i].style ? *b.text_fragments[i].style : *st);
+			}
 			return;
 		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {
