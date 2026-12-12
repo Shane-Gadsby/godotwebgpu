@@ -846,6 +846,90 @@ TEST_CASE("[HtmlUI][TextFx] generated content counts in the typewriter's word un
 	CHECK(d.shown() == "One two three");
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The leftovers of 304 (task 351)
+
+TEST_CASE("[HtmlUI][TextFx] an effect in the text of a typewriter runs from the moment its first glyph is revealed") {
+	// "ab" appear at 0 and 0.1, the span's "c" at 0.2. pop() lasts 400 ms a glyph: at 0.45 the effect is 0.25 s old (the first glyph is
+	// still popping), where a clock that began with the page would have finished it.
+	Dialog d("<p id='o' style='-godot-typewriter: 100ms'>ab<span id='e' style='-godot-text-effect: pop(0, 400ms, 60ms)'>cdef</span></p>");
+	d.run(0.45);
+	Vector<GlyphFx> states = d.glyph_states(1);
+	REQUIRE(states.size() == 4);
+	CHECK(states[0].sx > 0.01f);
+	CHECK(states[0].sx > states[3].sx - 0.0001f); // (the glyph that is not there yet has not begun)
+	d.run(3.0);
+	CHECK(d.shown() == "abcdef");
+	CHECK(d.glyph_states(1).size() == 0); // settled
+	// A restart plays it again, from the reveal.
+	CHECK(d.el("o")->typewriter_restart());
+	d.run(0.15);
+	CHECK(d.shown() == "ab____");
+	d.run(0.3); // 0.45
+	states = d.glyph_states(1);
+	REQUIRE(states.size() == 4);
+	CHECK(states[0].sx > 0.01f);
+	// Skipping puts the effect at its end, as the typewriter's own text has appeared long ago.
+	CHECK(d.el("o")->typewriter_restart());
+	d.run(0.05);
+	CHECK(d.el("o")->typewriter_skip());
+	d.run(0.05);
+	CHECK(d.shown() == "abcdef");
+	CHECK(d.glyph_states(1).size() == 0);
+}
+
+TEST_CASE("[HtmlUI][TextFx] -godot-typewriter on a ::before or ::after types that generated text") {
+	{
+		Dialog d("<style>#t::before{content:'> '; -godot-typewriter: 100ms}</style><p id='t'>Hi</p>");
+		d.listen("t");
+		CHECK(d.el("t")->get_typewriter_count() == 0); // (the element itself has no typewriter)
+		d.run(0.05);
+		CHECK(d.shown() == ">_Hi"); // the text of the element is not typed, the generated text is
+		d.run(0.3);
+		CHECK(d.shown() == "> Hi");
+		CHECK(d.log.count("typewriterstart") == 1); // the events go to the element
+		CHECK(d.log.count("typewriterend") == 1);
+		CHECK(d.log.joined_keys("typewriterchar") == "> ");
+	}
+	{
+		// In a typewriter: its own pace, when the outer one gets to it.
+		Dialog d("<style>#o::after{content:' there'; -godot-typewriter: 200ms}</style><p id='o' style='-godot-typewriter: 100ms'>Hi</p>");
+		d.run(0.15);
+		CHECK(d.shown() == "Hi______");
+		d.run(0.3); // 0.45: the pseudo-element began at 0.2, its space at 0.2 and its t at 0.4
+		CHECK(d.shown() == "Hi t____");
+		d.run(3.0);
+		CHECK(d.shown() == "Hi there");
+		CHECK_FALSE(d.view->advance_typewriters());
+	}
+	{
+		// Accept finishes the one that is typing.
+		Dialog d("<style>#t::after{content:' there'; -godot-typewriter: 200ms}</style><p id='t'>Hi</p>");
+		d.run(0.3);
+		CHECK(d.shown() == "Hi t____");
+		CHECK(d.view->advance_typewriters());
+		d.run(0.05);
+		CHECK(d.shown() == "Hi there");
+	}
+}
+
+TEST_CASE("[HtmlUI][TextFx] a wait at the first grapheme of a nested typewriter is the nested one's") {
+	Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 100ms'><godot-pause time='input'></godot-pause>ab</span> end</p>");
+	d.run(1.0);
+	CHECK(d.shown() == "Hi ______");
+	CHECK(d.el("i")->is_typewriter_waiting());
+	CHECK_FALSE(d.el("o")->is_typewriter_waiting());
+	CHECK(d.el("o")->typewriter_continue()); // the one waiting is the inner one
+	d.run(2.0);
+	CHECK(d.shown() == "Hi ab end");
+	// A pause after the nested one, in the outer one's text, is still the outer one's.
+	Dialog e("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 100ms'>ab</span><godot-pause time='input'></godot-pause> end</p>");
+	e.run(2.0);
+	CHECK(e.shown() == "Hi ab____");
+	CHECK(e.el("o")->is_typewriter_waiting());
+	CHECK_FALSE(e.el("i")->is_typewriter_waiting());
+}
+
 // The box of the text node with this text.
 static const Box *text_box(HtmlView *p_view, const String &p_text) {
 	const LayoutTree &tree = p_view->get_layout_tree();
