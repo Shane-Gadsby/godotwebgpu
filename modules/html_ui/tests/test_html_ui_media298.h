@@ -605,12 +605,20 @@ TEST_CASE("[HtmlUI][Media298] a gradient as content is a box that shows it only 
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, 7/16 of the font size square, rounded to even") {
-	// Probed on Chrome 159 at ten sizes: 10 -> 4, 12 -> 5, 14 -> 6, 16 -> 7, 20 -> 9, 24 -> 10, 32 -> 14, 40 -> 18, 64 -> 28.
-	const int sizes[] = { 10, 12, 14, 16, 20, 24, 32, 40, 64 };
-	const int want[] = { 4, 5, 6, 7, 9, 10, 14, 18, 28 };
+TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, half the font's rounded ascent square") {
+	// Chrome 159 with Inter (the parity fixture list_style_gradient_sizes has 17 sizes): 10 -> 5, 11 -> 5.5, 12 -> 6, 14 -> 7, 16 -> 8,
+	// 20 -> 9.5, 24 -> 11.5, 32 -> 15.5, 64 -> 31.
+	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Regular.woff2", FileAccess::READ);
+	REQUIRE(in.is_valid());
+	{
+		Ref<FileAccess> out = FileAccess::open("user://m298_inter.woff2", FileAccess::WRITE);
+		REQUIRE(out.is_valid());
+		out->store_buffer(in->get_buffer(in->get_length()));
+	}
+	const int sizes[] = { 10, 11, 12, 14, 16, 20, 24, 32, 64 };
+	const float want[] = { 5, 5.5f, 6, 7, 8, 9.5f, 11.5f, 15.5f, 31 };
 	for (int i = 0; i < 9; i++) {
-		HtmlView *view = page_view(vformat("<style>body{margin:0} ul{margin:0;padding-left:100px;list-style-image:linear-gradient(red,blue)} li{font-size:%dpx}</style><ul><li id=i>x</li></ul>", sizes[i]));
+		HtmlView *view = page_view(vformat("<style>@font-face { font-family: Inter298; src: url(user://m298_inter.woff2) } body{margin:0;font-family:Inter298} ul{margin:0;padding-left:100px;list-style-image:linear-gradient(red,blue)} li{font-size:%dpx}</style><ul><li id=i>x</li></ul>", sizes[i]));
 		float side = -1.0f;
 		for (const Box &b : view->get_layout_tree().boxes) {
 			if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_MARKER) {
@@ -618,7 +626,7 @@ TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, 7/16 o
 				CHECK(b.border_rect.size.y == side);
 			}
 		}
-		CHECK_MESSAGE(side == (float)want[i], vformat("at %d px", sizes[i]));
+		CHECK_MESSAGE(side == want[i], vformat("at %d px: %f", sizes[i], side));
 		memdelete(view);
 	}
 	// An image that loads is still the marker at its own size, and none (or a missing file) leaves the bullet.

@@ -1085,9 +1085,10 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		return;
 	}
 	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-		// A gradient has no size: Blink makes the marker the size of the bullet, 7/16 of the font size, rounded to even (probed at ten
-		// sizes from 10 to 64 px), sitting on the baseline with the 7 px after it that an image marker has.
-		const float side = (float)std::nearbyint(0.4375 * ms->font_size);
+		// A gradient has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
+		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
+		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
+		const float side = p_ctx.font_metrics(*ms).ascent / 2.0f;
 		const bool inside = p_li_style->list_style_position == 1;
 		BoxId holder;
 		if (inside) {
@@ -1116,9 +1117,18 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	if (text.is_empty()) {
 		return;
 	}
+	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
+	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
+	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
+	const bool failed_image = !has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
+		if (failed_image && !is_symbol_list_style(p_li_style->list_style_type)) {
+			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
+			is->margin[1] = Length::make_px(7.0f);
+			inl_style = is;
+		}
 		if (is_symbol_list_style(p_li_style->list_style_type)) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
@@ -1131,8 +1141,8 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
 			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
 			// fixed here so it does not depend on which font the platform falls back to.
-			const float total = p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
-			is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
+			const float total = p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14 ? ms->font_size * 1.1192f : failed_image ? symbol_w + 7.0f : symbol_w - 1.0f + ms->font_size;
+			is->margin[1] = Length::make_px(failed_image ? total - bullet_w : MAX(0.0f, total - bullet_w)); // (A glyph wider than the bullet Blink draws is pulled in.)
 			inl_style = is;
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
