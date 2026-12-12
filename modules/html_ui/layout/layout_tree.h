@@ -316,9 +316,6 @@ struct Box {
 	// collapsed grid lines and not from the box's own style (set when the box tree is built).
 	EdgeSizes border_override;
 	bool has_border_override = false;
-	// With border_override: the sides (bit 0 top, 1 right, 2 bottom, 3 left) whose collapsed line this box paints, because its
-	// border wins the grid line segment. Paint draws the line at its full width, centred on the box's edge.
-	uint8_t collapsed_paint = 0;
 
 	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
 	Vector2 sticky_shift;
@@ -327,6 +324,27 @@ struct Box {
 	Rect2 padding_rect() const;
 	Rect2 scrollport_rect() const; // the padding box less the scrollbars: what scrolls
 	Rect2 margin_rect() const;
+};
+
+// One segment of a grid line of a border-collapse table, as Blink paints it (TablePainter::PaintCollapsedBorders): a rectangle of the
+// winning border's width, centred on the grid line, along the cell column or row it borders. Where lines cross, the one that
+// wins the joint runs through it and the others stop half its width short (ComputeEdgeJoints).
+struct CollapsedEdge {
+	BoxId box = INVALID_BOX; // whose border paints it (a cell or the table)
+	uint8_t side = 0; // which side of that box (colour and style)
+	bool horizontal = false; // a piece of a horizontal grid line (painted as a top border), else of a vertical one (a left border)
+	int line = 0; // the grid line it lies on: the row line of a horizontal edge, the column line of a vertical one
+	int seg = 0; // the column of a horizontal edge, the row of a vertical one: its extent is that between two lines
+	float width = 0.0f;
+	float start_shift = 0.0f; // added to where the segment starts and ends along the line (a joint it wins extends it)
+	float end_shift = 0.0f;
+};
+
+// The grid of a border-collapse table: its edges in paint order, and where the grid lines are, relative to the table's border box.
+struct CollapsedGrid {
+	LocalVector<CollapsedEdge> edges;
+	LocalVector<float> col_lines; // ncols + 1
+	LocalVector<float> row_lines; // nrows + 1
 };
 
 class LayoutTree {
@@ -342,6 +360,8 @@ public:
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
 	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
 	HashMap<BoxId, LocalVector<BoxId>> dropped_children;
+	// By border-collapse table: the lines its borders are painted along (layout/table_layout.cpp, resolve_collapsed_borders()).
+	HashMap<BoxId, CollapsedGrid> collapsed_grids;
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
 	Vector2 document_scroll_size;

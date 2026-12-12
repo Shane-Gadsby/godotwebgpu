@@ -195,7 +195,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		border_w = bxr.border_rect.size.x;
 		w_specified = true;
 	} else if (s.width.kind == Length::FIXED && !(s.width.has_percent() && cb_w < 0.0f)) {
-		float v = s.width.resolve(cb_w);
+		float v = floor_lu(s.width.resolve(cb_w)); // truncated to 1/64 px, as Blink's LayoutUnit is
 		border_w = border_box_sizing ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w;
 		w_specified = true;
 	} else if (s.width.kind == Length::MIN_CONTENT) {
@@ -264,7 +264,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	float forced_h = -1.0f;
 	if (!replaced) {
 		if (s.height.kind == Length::FIXED && !(s.height.has_percent() && cb_h < 0.0f)) {
-			float v = s.height.resolve(cb_h);
+			float v = floor_lu(s.height.resolve(cb_h));
 			forced_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
 		} else if (!t_auto && !b_auto && !shrink_y && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {

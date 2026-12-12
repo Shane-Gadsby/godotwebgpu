@@ -117,13 +117,13 @@
  },
  "border_sides_table": {
   "channel": 8,
-  "off": 0.0005,
-  "mean": 0.05
+  "off": 1e-06,
+  "mean": 0.01
  },
  "border_sides_patterned": {
-  "channel": 24,
-  "off": 0.008,
-  "mean": 1.0
+  "channel": 8,
+  "off": 2e-05,
+  "mean": 0.01
  },
  "border_sides_rotated": {
   "channel": 24,
@@ -717,6 +717,46 @@
   "channel": 24,
   "off": 0.001,
   "mean": 0.6
+ },
+ "border_dash_h": {
+  "channel": 72,
+  "off": 0.0001,
+  "mean": 0.5
+ },
+ "border_dash_v": {
+  "channel": 72,
+  "off": 0.0001,
+  "mean": 0.5
+ },
+ "border_dash_box": {
+  "channel": 100,
+  "off": 0.001,
+  "mean": 0.3
+ },
+ "border_dash_round": {
+  "channel": 100,
+  "off": 0.008,
+  "mean": 1.4
+ },
+ "border_dash_circles": {
+  "channel": 100,
+  "off": 0.006,
+  "mean": 1.4
+ },
+ "border_dash_circles_dotted": {
+  "channel": 100,
+  "off": 0.008,
+  "mean": 1.7
+ },
+ "border_collapse_dash": {
+  "channel": 64,
+  "off": 0.0001,
+  "mean": 0.1
+ },
+ "border_collapse_radius": {
+  "channel": 130,
+  "off": 0.0015,
+  "mean": 0.1
  },
  "radial_*": {
   "channel": 4,

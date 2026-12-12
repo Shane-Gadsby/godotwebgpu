@@ -762,15 +762,128 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 			offer_edge(hwin[(cell.row + cell.rowspan) * ncols + c], cell.box, 2, cs, true);
 		}
 	}
-	tb.collapsed_paint = 0;
-	for (const TCell &cell : g.cells) {
-		b(cell.box).collapsed_paint = 0;
+	// Blink paints each segment of a grid line as a rectangle of its own (TablePainter::PaintCollapsedBorders), so a dashed line is fitted
+	// to each segment and not to the whole side of a cell that spans several. Where lines meet, the stronger one runs through the joint
+	// (CompareForPaint) and the other stops half its width short of it.
+	CollapsedGrid &cg = tree.collapsed_grids[p_table];
+	cg.edges.clear();
+	cg.col_lines.resize(ncols + 1);
+	cg.row_lines.resize(nrows + 1);
+	for (int i = 0; i <= ncols; i++) {
+		cg.col_lines[i] = 0.0f;
 	}
-	for (const LocalVector<EdgeWinner> *wins : { &vwin, &hwin }) {
-		for (const EdgeWinner &w : *wins) {
-			if (w.box != INVALID_BOX && !w.hidden) {
-				b(w.box).collapsed_paint |= (uint8_t)(1 << w.side);
+	for (int i = 0; i <= nrows; i++) {
+		cg.row_lines[i] = 0.0f;
+	}
+	struct EdgeInfo {
+		bool horizontal = false;
+		int r = -1;
+		int c = -1;
+		bool exists = false;
+		bool paints = false;
+		float width = 0.0f;
+		int rank = 0;
+		BoxId order = INVALID_BOX;
+	};
+	// Horizontal edge (r, c): the line above row r, over column c. Vertical edge (r, c): row r, the line left of column c.
+	auto info = [&](bool p_horizontal, int p_r, int p_c) {
+		EdgeInfo e;
+		e.horizontal = p_horizontal;
+		e.r = p_r;
+		e.c = p_c;
+		const bool inside = p_horizontal ? (p_r >= 0 && p_r <= nrows && p_c >= 0 && p_c < ncols) : (p_r >= 0 && p_r < nrows && p_c >= 0 && p_c <= ncols);
+		if (!inside) {
+			return e;
+		}
+		e.exists = true;
+		const EdgeWinner &w = p_horizontal ? hwin[p_r * ncols + p_c] : vwin[p_r * (ncols + 1) + p_c];
+		if (w.box != INVALID_BOX && !w.hidden && w.width > 0.0f) {
+			e.paints = true;
+			e.width = w.width;
+			e.rank = edge_style_rank(b(w.box).style->border_style[w.side]);
+			e.order = w.box;
+		}
+		return e;
+	};
+	// Which edge paints a joint: 1 when the first, -1 when the second, 0 for a tie (CompareForPaint; a box earlier in the tree wins).
+	auto compare = [&](const EdgeInfo &p_a, const EdgeInfo &p_b) {
+		if (p_a.horizontal == p_b.horizontal && p_a.r == p_b.r && p_a.c == p_b.c) {
+			return 0;
+		}
+		if (p_a.paints && p_b.paints) {
+			if (p_a.width != p_b.width) {
+				return p_a.width > p_b.width ? 1 : -1;
 			}
+			if (p_a.rank == p_b.rank) {
+				return p_a.order < p_b.order ? 1 : (p_a.order > p_b.order ? -1 : 0);
+			}
+			return p_a.rank > p_b.rank ? 1 : -1;
+		}
+		if (!p_a.paints && !p_b.paints) {
+			return 0;
+		}
+		return p_a.paints ? 1 : -1;
+	};
+	// One end of an edge: the four edges meeting there, collinear before and after it, and across it over and under. For a horizontal
+	// edge "before" is left and "over" is above; for a vertical one "before" is the horizontal edge to the left of the joint and "over"
+	// the vertical edge above it.
+	auto joint = [&](const EdgeInfo &p_edge, bool p_end, float &r_size, bool &r_wins) {
+		EdgeInfo before, after, over, under;
+		const int r = p_edge.r;
+		const int c = p_edge.c;
+		if (p_edge.horizontal) {
+			const int jc = p_end ? c + 1 : c; // the column line of the joint
+			before = info(true, r, jc - 1);
+			after = info(true, r, jc);
+			over = info(false, r - 1, jc);
+			under = info(false, r, jc);
+		} else {
+			const int jr = p_end ? r + 1 : r; // the row line of the joint
+			before = info(true, jr, c - 1);
+			after = info(true, jr, c);
+			over = info(false, jr - 1, c);
+			under = info(false, jr, c);
+		}
+		const int inline_compare = compare(before, after);
+		const int block_compare = compare(over, under);
+		const int inline_vs_block = compare(inline_compare == 1 ? before : after, block_compare == 1 ? over : under);
+		if (p_edge.horizontal) {
+			r_size = block_compare == 1 ? over.width : under.width;
+			r_wins = p_end ? (inline_vs_block != -1 && inline_compare != -1) : (inline_vs_block != -1 && inline_compare != 1);
+		} else {
+			r_size = inline_compare == 1 ? before.width : after.width;
+			r_wins = p_end ? (inline_vs_block != 1 && block_compare != -1) : (inline_vs_block != 1 && block_compare != 1);
+		}
+	};
+	for (int r = 0; r <= nrows; r++) {
+		for (int pass = 0; pass < 2 * ncols + 1; pass++) {
+			// Blink's order: along a row of edges, the vertical edge at each column line and then the horizontal edge over each column.
+			const bool horizontal = pass % 2 == 1;
+			const int c = pass / 2;
+			if (!horizontal && r >= nrows) {
+				continue;
+			}
+			const EdgeInfo e = info(horizontal, r, c);
+			if (!e.paints) {
+				continue;
+			}
+			const EdgeWinner &w = horizontal ? hwin[r * ncols + c] : vwin[r * (ncols + 1) + c];
+			CollapsedEdge ce;
+			ce.box = w.box;
+			ce.side = (uint8_t)w.side;
+			ce.horizontal = horizontal;
+			ce.line = horizontal ? r : c;
+			ce.seg = horizontal ? c : r;
+			ce.width = e.width;
+			float start_size = 0.0f;
+			float end_size = 0.0f;
+			bool start_wins = false;
+			bool end_wins = false;
+			joint(e, false, start_size, start_wins);
+			joint(e, true, end_size, end_wins);
+			ce.start_shift = start_wins ? -start_size / 2.0f : start_size / 2.0f;
+			ce.end_shift = end_wins ? end_size / 2.0f : -end_size / 2.0f;
+			cg.edges.push_back(ce);
 		}
 	}
 	for (const TCell &cell : g.cells) {
@@ -913,9 +1026,22 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			distribute_auto(g, target);
 		}
 	}
+	// Blink's columns are LayoutUnits (1/64 px): each loses what is below that and the last takes what that leaves over, so the columns
+	// still add up to the table's inner width (a 97.3% wide table of three 33.3% columns ends where the table does).
+	float raw_sum = 0.0f;
+	for (const TCol &c : g.cols) {
+		raw_sum += c.w;
+	}
+	float floored_sum = 0.0f;
+	for (TCol &c : g.cols) {
+		c.w = floor_lu(c.w);
+		floored_sum += c.w;
+	}
+	if (n > 0 && Math::abs(raw_sum - target) < 0.01f && target - floored_sum > 0.0f) {
+		g.cols[n - 1].w += target - floored_sum;
+	}
 	float x = inner_l + sp_h;
 	for (TCol &c : g.cols) {
-		c.w = snap_lu(c.w);
 		c.x = x;
 		x += c.w + sp_h;
 	}
@@ -1161,6 +1287,26 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		Box &cb4 = b(c.box);
 		cb4.border_rect.size.y = MAX(h, c.natural_h);
 		eng.move_box(c.box, Vector2(g.cols[c.col].x, row.y));
+	}
+
+	// The grid lines a border-collapse table's borders are painted along (resolve_collapsed_borders() made the edges).
+	if (tb.style->border_collapse) {
+		auto cg_it = tree.collapsed_grids.find(p_table);
+		if (cg_it && (int)cg_it->value.col_lines.size() == n + 1 && (int)cg_it->value.row_lines.size() == nrows + 1) {
+			CollapsedGrid &cg = cg_it->value;
+			for (int i = 0; i < n; i++) {
+				cg.col_lines[i] = g.cols[i].x;
+			}
+			if (n > 0) {
+				cg.col_lines[n] = g.cols[n - 1].x + g.cols[n - 1].w;
+			}
+			for (int i = 0; i < nrows; i++) {
+				cg.row_lines[i] = g.rows[i].y;
+			}
+			if (nrows > 0) {
+				cg.row_lines[nrows] = g.rows[nrows - 1].y + g.rows[nrows - 1].height;
+			}
+		}
 	}
 
 	// ---- Rows, row groups, columns.
