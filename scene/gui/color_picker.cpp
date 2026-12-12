@@ -2179,7 +2179,7 @@ void ColorPicker::_fit_named_colors_scroll(ObjectID p_scroll, ObjectID p_list) {
 		return;
 	}
 	// As tall as its rows, up to a few rows more than the swatches' grid, then it scrolls.
-	const float max_height = 160 * theme_cache.base_scale;
+	const float max_height = 140 * theme_cache.base_scale;
 	scroll->set_custom_minimum_size(Size2(0, MIN(list->get_combined_minimum_size().y, max_height)));
 }
 
