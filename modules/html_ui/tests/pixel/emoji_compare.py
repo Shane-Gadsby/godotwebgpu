@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """Emoji and symbol sheet, ours against Chrome (task 244): results/look/emoji_sheet_chrome.png and emoji_sheet_ours.png.
 
-The two draw the same system fonts, but a colour bitmap emoji is sized differently (Godot fits the bitmap's width into the em,
-Chrome scales by the strike's ppem: Chrome's emoji are about 1.25 times bigger), so pixels cannot be compared one to one. Per
-glyph cell of the grid rows this compares what must be the same:
+The two draw the same system fonts, and since task 255 HtmlView sizes a colour bitmap emoji as Chrome does (by the strike's ppem, not
+its width, which Controls still do and is about 0.8 of that), but the rasterisers differ, so pixels cannot be compared one to one.
+Per glyph cell of the grid rows this compares what must be the same:
 
   - the cell is there (the same number of glyphs in the row: a sequence drawn as pieces, or a missing glyph, changes it),
   - it is drawn in colour in both or in neither (a monochrome glyph where Chrome has colour emoji, or the reverse, fails),
   - it is not a hex box (a box has a frame: ink along all four edges of its bounding box and a high share of ink pixels),
   - its shape matches Chrome's after both are scaled to one size (IoU of the ink masks; mono glyphs come from the same font and
     match closely, colour emoji at a loose tolerance for the scaling and the resampling),
-  - its size is in the expected ratio to Chrome's (mono about 1, colour bitmap emoji about 0.8).
+  - its height is within 10% of Chrome's (colour bitmap emoji too since task 255; 12% for monochrome glyphs).
 
   python3 emoji_compare.py [--ours results/look/emoji_sheet_ours.png] [--chrome ...] [--verbose]    exit 1 when a cell fails
 """
+
 import argparse
 import os
 import sys
@@ -26,7 +27,17 @@ BG = np.array([0x14, 0x1A, 0x2B])
 ROW_H = 41
 LABEL_W = 168
 # The grid rows of look/emoji_sheet.html (the sentence rows, 9 and 10, hold text and are skipped).
-GRID_ROWS = {0: "text default", 1: "emoji default", 2: "VS16", 3: "VS15", 4: "ZWJ", 5: "skin tones", 6: "flags", 7: "keycaps", 10: "symbols"}
+GRID_ROWS = {
+    0: "text default",
+    1: "emoji default",
+    2: "VS16",
+    3: "VS15",
+    4: "ZWJ",
+    5: "skin tones",
+    6: "flags",
+    7: "keycaps",
+    10: "symbols",
+}
 
 
 # Glyphs Chrome and we draw from different system fonts (both have the character; Chrome's fallback order differs from
@@ -65,11 +76,13 @@ def crop(img, box):
     return img[y0:y1, x0:x1]
 
 
-def colourful(c):
+def colourful(c, solid=330):
     """The share of solid ink that is saturated. Chrome's text has LCD fringes (saturated edge pixels of a white glyph); the
-    solid core of a monochrome glyph is not saturated, a colour emoji's is."""
+    solid core of a monochrome glyph is not saturated, a colour emoji's is. `solid` is how far from the background a pixel must
+    be to count: our own text is grey scale, so for it a low value is safe, and a dark flag (the Australian one: mostly dark blue)
+    has hardly a pixel above the default."""
     mx, mn = c.max(axis=2), c.min(axis=2)
-    ink = np.abs(c - BG).sum(axis=2) > 330
+    ink = np.abs(c - BG).sum(axis=2) > solid
     if not ink.any():
         return 0.0
     return float(((mx - mn)[ink] > 80).mean())
@@ -83,7 +96,12 @@ def is_tofu(c):
     if h < 12 or w < 12:
         return False
     edges = [ink[:2].mean(), ink[-2:].mean(), ink[:, :2].mean(), ink[:, -2:].mean()]
-    ring = np.concatenate([ink[3:5, 3:-3].ravel(), ink[-5:-3, 3:-3].ravel(), ink[3:-3, 3:5].ravel(), ink[3:-3, -5:-3].ravel()])
+    ring = np.concatenate([
+        ink[3:5, 3:-3].ravel(),
+        ink[-5:-3, 3:-3].ravel(),
+        ink[3:-3, 3:5].ravel(),
+        ink[3:-3, -5:-3].ravel(),
+    ])
     return min(edges) > 0.6 and ring.mean() < 0.45
 
 
@@ -121,7 +139,11 @@ def main():
             # Chrome's LCD fringes give a monochrome glyph up to 0.25, a colour emoji is 0.45 and up (a grey emoji such as the
             # copyright sign is not told from its text form by this: its shape is).
             if max(va, vb) >= 0.45 and min(va, vb) < 0.15:
-                problems.append("colour in Chrome, monochrome here" if vb > va else "monochrome in Chrome, colour here")
+                # (A dark colour emoji has few solid pixels: ours is counted again with a lower bar, see colourful().)
+                if not (vb > va and colourful(ca, 120) >= 0.45):
+                    problems.append(
+                        "colour in Chrome, monochrome here" if vb > va else "monochrome in Chrome, colour here"
+                    )
             if is_tofu(ca) and not is_tofu(cb):
                 problems.append("hex box")
             if (row, i) in DIFFERENT_FONT:
@@ -129,10 +151,12 @@ def main():
                     fails += 1
                     print(f"FAIL row {row} {name} glyph {i}: " + "; ".join(problems))
                 continue
-            wa, ha = ba[2] - ba[0], ba[3] - ba[1]
-            wb, hb = bb[2] - bb[0], bb[3] - bb[1]
+            _wa, ha = ba[2] - ba[0], ba[3] - ba[1]
+            _wb, hb = bb[2] - bb[0], bb[3] - bb[1]
             ratio = ha / max(1, hb)
-            lo, hi = 0.65, 1.25 # monochrome glyphs come out at 1, colour bitmap emoji at about 0.8
+            # Both come out at 1 (task 255 sized colour bitmap emoji as Chrome does: they were 0.8). The measured spread is the ink box's
+            # pixel rounding: 0.92 to 1.04 for monochrome glyphs, 0.93 to 1.00 for colour emoji.
+            lo, hi = (0.90, 1.10) if colb else (0.88, 1.12)
             if not lo <= ratio <= hi:
                 problems.append(f"height ratio {ratio:.2f} outside {lo}..{hi}")
             m = iou(mask(ca), mask(cb))
@@ -143,7 +167,9 @@ def main():
                 fails += 1
                 print(f"FAIL row {row} {name} glyph {i}: " + "; ".join(problems))
             elif args.verbose:
-                print(f"ok   row {row} {name} glyph {i}: {'colour' if colb else 'mono'}, height ratio {ratio:.2f}, IoU {m:.2f}")
+                print(
+                    f"ok   row {row} {name} glyph {i}: {'colour' if colb else 'mono'}, height ratio {ratio:.2f}, IoU {m:.2f}"
+                )
     print(f"emoji_compare: {total - fails}/{total} checks passed")
     return 1 if fails else 0
 
