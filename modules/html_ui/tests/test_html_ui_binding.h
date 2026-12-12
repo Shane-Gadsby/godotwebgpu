@@ -847,37 +847,36 @@ TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 bound rows") {
 	REQUIRE(view->query_selector_all(".row").size() == 1000);
 
 	// One value changed, announced narrowly: the frame is the binding flush plus style and layout. The same with a full notify_changed()
-	// (every binding re-evaluates, none writes). Five rounds of each, one after the other, and the best round of each is kept: a round
-	// that was preempted shows how busy the machine was, not what the update costs.
-	const int N = 20;
-	uint64_t bind_only = UINT64_MAX, with_layout = UINT64_MAX, full = UINT64_MAX;
-	for (int round = 0; round < 5; round++) {
-		uint64_t narrow = 0, narrow_layout = 0, everything = 0;
-		for (int k = 0; k < N; k++) {
-			Dictionary hot = items[500];
-			hot["name"] = "changed " + itos(round * N + k);
-			const uint64_t a = OS::get_singleton()->get_ticks_usec();
-			view->notify_changed("items[500].name");
-			view->get_bindings().flush(*view);
-			const uint64_t b = OS::get_singleton()->get_ticks_usec();
-			view->update_now();
-			const uint64_t c = OS::get_singleton()->get_ticks_usec();
-			narrow += b - a;
-			narrow_layout += c - a;
-		}
+	// (every binding re-evaluates, none writes). Each pair is a narrow update and then a full one, back to back, so whatever the machine
+	// is doing lands on both; the smallest single call of each is kept (task 344): a call that was preempted shows how busy the machine
+	// was, not what the update costs, and the smallest of 100 calls is the one that ran undisturbed. The sums of blocks of 20 calls that
+	// stood here put a preempted block into the ratio and read 0.73 against its 0.70 limit once at a load of 30.
+	const int PAIRS = 100;
+	Vector<double> narrow_us, layout_us, full_us;
+	for (int k = 0; k < PAIRS; k++) {
+		Dictionary hot = items[500];
+		hot["name"] = "changed " + itos(k);
+		const uint64_t a = OS::get_singleton()->get_ticks_usec();
+		view->notify_changed("items[500].name");
+		view->get_bindings().flush(*view);
+		const uint64_t b = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		const uint64_t c = OS::get_singleton()->get_ticks_usec();
+		narrow_us.push_back(double(b - a));
+		layout_us.push_back(double(c - a));
 		const int64_t writes = stat(view, "dom_writes");
-		for (int k = 0; k < N; k++) {
-			const uint64_t a = OS::get_singleton()->get_ticks_usec();
-			view->notify_changed();
-			view->get_bindings().flush(*view);
-			everything += OS::get_singleton()->get_ticks_usec() - a;
-		}
+		const uint64_t d = OS::get_singleton()->get_ticks_usec();
+		view->notify_changed();
+		view->get_bindings().flush(*view);
+		const uint64_t e = OS::get_singleton()->get_ticks_usec();
+		full_us.push_back(double(e - d));
 		CHECK(stat(view, "dom_writes") == writes);
-		bind_only = MIN(bind_only, narrow);
-		with_layout = MIN(with_layout, narrow_layout);
-		full = MIN(full, everything);
 	}
+	const double bind_only = TestHtmlUITiming::smallest(narrow_us);
+	const double with_layout = TestHtmlUITiming::smallest(layout_us);
+	const double full = TestHtmlUITiming::smallest(full_us);
 	// Poll mode: every frame compares all of them.
+	const int N = 20;
 	view->set_bind_poll(true);
 	uint64_t poll = 0;
 	for (int k = 0; k < N; k++) {
@@ -888,14 +887,15 @@ TEST_CASE("[HtmlUI][Binding] benchmark: 1,000 bound rows") {
 	}
 	view->set_bind_poll(false);
 	print_line(vformat("[HtmlUI][Binding] 1000 rows, 3001 bindings: build %.1f ms (+ %.1f ms first style and layout); one value changed: binding update %.3f ms, with style and layout %.3f ms; full notify_changed() %.3f ms; poll frame %.3f ms",
-			(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, bind_only / (1000.0 * N), with_layout / (1000.0 * N), full / (1000.0 * N), poll / (1000.0 * N)));
+			(t1 - t0) / 1000.0, (t2 - t1) / 1000.0, bind_only / 1000.0, with_layout / 1000.0, full / 1000.0, poll / (1000.0 * N)));
 	// One value changed, announced narrowly, must cost well under announcing everything (which re-evaluates every binding): both are the
-	// best of five rounds taken here, one after the other, so a busy machine slows them alike (an absolute 2 ms was five times what a
-	// quiet one takes). It costs a third to two thirds of the full notify; a narrow notify that re-evaluates all the bindings costs all of it.
-	CHECK_MESSAGE(bind_only * 10 < full * 7, vformat("a narrow notify_changed() took %.3f ms beside %.3f ms for a full one", bind_only / (1000.0 * N), full / (1000.0 * N)));
+	// smallest of 100 calls taken here, in pairs, so a busy machine slows them alike (an absolute 2 ms was five times what a quiet one
+	// takes). A narrow notify costs about a seventh of the full one (0.13 to 0.2 here, at a load of 1 and of 40 alike); one that
+	// re-evaluates all the bindings costs all of it, and a narrow path that has slipped to a third of the full one is already a loss.
+	CHECK_MESSAGE(bind_only * 20 < full * 7, vformat("a narrow notify_changed() took %.3f ms beside %.3f ms for a full one", bind_only / 1000.0, full / 1000.0));
 	double slow = 1.0;
 	if (TestHtmlUITiming::absolute_budget_applies("binding update", &slow)) {
-		CHECK_LT(bind_only / N, 2000 * slow); // under 2 ms per frame: a frame is the point
+		CHECK_LT(bind_only, 2000 * slow); // under 2 ms per frame: a frame is the point
 	}
 	memdelete(view);
 }
