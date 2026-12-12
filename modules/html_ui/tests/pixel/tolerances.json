@@ -48,5 +48,45 @@
   "channel": 24,
   "off": 0.02,
   "mean": 1.5
+ },
+ "tooltip_tail_above": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_below": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_beside_right": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_beside_left": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_shifted_left": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_shifted_below": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_shifted_right": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
+ },
+ "tooltip_tail_shifted_beside": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.3
  }
 }
