@@ -758,7 +758,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				ev.node = p_node;
 				ev.type = StringName("finish");
 				ev.uid = ra.uid;
-				events.push_back(ev);
+				anim_events.push_back(ev);
 			} else if (!finished) {
 				ra.finish_sent = false;
 			}
@@ -797,7 +797,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 				fe.node = p_node;
 				fe.type = StringName("finish");
 				fe.uid = rt.uid;
-				events.push_back(fe);
+				anim_events.push_back(fe);
 			}
 			StyleEvent ev;
 			ev.node = p_node;
@@ -1003,7 +1003,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.from = p_old_displayed ? *p_old_displayed : old_base;
 			nt.to = ns;
 			nt.clock.anchor = now;
-		nt.uid = next_uid++;
+			nt.uid = next_uid++;
 			nt.duration = MAX(def->duration, 0.0f);
 			nt.delay = def->delay;
 			nt.easing = def->easing;
@@ -1358,7 +1358,7 @@ bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 		if (I.anim_update_element(p_dom, r_result, kv.key, kv.value)) {
 			running = true;
 		}
-		if (kv.value.transitions.is_empty() && kv.value.animations.is_empty() && kv.value.scripts.is_empty()) {
+		if (kv.value.had_scripts && kv.value.transitions.is_empty() && kv.value.animations.is_empty() && kv.value.scripts.is_empty() && kv.value.custom_values.is_empty() && kv.value.custom_applied.is_empty()) {
 			remove.push_back(kv.key);
 		}
 	}

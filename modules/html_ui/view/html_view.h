@@ -39,6 +39,7 @@
 #include "css_style_sheet.h"
 #include "form_controls.h"
 #include "html_accessibility.h"
+#include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
 #include "html_document.h"
@@ -51,7 +52,6 @@
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_transition.h" // view transitions
-#include "html_animation.h" // Web Animations
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -858,6 +858,7 @@ public:
 	Ref<HtmlElement> get_element_at_point(const Vector2 &p_point);
 	// Manual clock: the view stops running its own frames (animations, transitions, caret, long presses, drags) and moves only when
 	// process_frame_for_test() or HtmlUITester say so, which makes a run repeatable. Off by default.
+	bool is_animating_for_test() const { return animating; }
 	void set_manual_clock(bool p_manual);
 	bool is_manual_clock() const { return manual_clock; }
 	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.

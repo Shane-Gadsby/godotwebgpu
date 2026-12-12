@@ -153,4 +153,332 @@ TEST_CASE("[HtmlUI][WebAnimations] sampled values match Chrome 159 (scenarios.js
 	}
 }
 
+// What a script connects to an animation's signals.
+struct Sink : public Object {
+	int finished = 0, cancelled = 0, removed = 0;
+	void on_finished(const Ref<HtmlAnimation> &) { finished++; }
+	void on_cancelled(const Ref<HtmlAnimation> &) { cancelled++; }
+	void on_removed(const Ref<HtmlAnimation> &) { removed++; }
+	void watch(const Ref<HtmlAnimation> &p_animation) {
+		p_animation->connect("finished", callable_mp(this, &Sink::on_finished));
+		p_animation->connect("cancelled", callable_mp(this, &Sink::on_cancelled));
+		p_animation->connect("removed", callable_mp(this, &Sink::on_removed));
+	}
+};
+
+static Array opacity_frames(double p_from, double p_to) {
+	Array kf;
+	Dictionary a, b;
+	a["opacity"] = p_from;
+	b["opacity"] = p_to;
+	kf.push_back(a);
+	kf.push_back(b);
+	return kf;
+}
+
+static Dictionary options(double p_duration, const String &p_fill = "forwards") {
+	Dictionary o;
+	o["duration"] = p_duration;
+	o["easing"] = "linear";
+	o["fill"] = p_fill;
+	return o;
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] animate() starts on the next frame, plays out and sends finished once") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	Ref<HtmlAnimation> a = el->animate(opacity_frames(0.0, 1.0), options(1000));
+	REQUIRE(a.is_valid());
+	Sink sink;
+	sink.watch(a);
+	CHECK(a->get_play_state() == "running");
+	CHECK(a->is_pending());
+	CHECK(a->get_current_time() == Variant(0.0));
+	CHECK(a->get_start_time().get_type() == Variant::NIL); // the start time is the next frame's
+	CHECK(a->get_kind() == "script");
+	CHECK(a->get_target() == el);
+	CHECK(css(view, "opacity") == "0");
+	view->process_frame_for_test(0.0); // the frame that gives it its start time
+	CHECK_FALSE(a->is_pending());
+	CHECK(a->get_start_time().get_type() == Variant::FLOAT);
+	view->process_frame_for_test(0.25);
+	CHECK_NEAR((double)a->get_current_time(), 250.0);
+	CHECK(css(view, "opacity") == "0.25");
+	CHECK(sink.finished == 0);
+	view->process_frame_for_test(0.5);
+	CHECK(css(view, "opacity") == "0.75");
+	view->process_frame_for_test(0.5);
+	CHECK(a->get_play_state() == "finished");
+	CHECK_NEAR((double)a->get_current_time(), 1000.0); // held at the end, not running past it
+	CHECK(css(view, "opacity") == "1"); // fill: forwards
+	CHECK(sink.finished == 1);
+	view->process_frame_for_test(0.5);
+	view->process_frame_for_test(0.5);
+	CHECK(sink.finished == 1);
+	CHECK(sink.cancelled == 0);
+	CHECK_FALSE(view->is_animating_for_test()); // nothing left to tick
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] fill none gives the element back its own value, and the animation leaves getAnimations()") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	Ref<HtmlAnimation> a = el->animate(opacity_frames(0.0, 0.2), options(100, "none"));
+	view->process_frame_for_test(0.0);
+	CHECK(el->get_animations().size() == 1);
+	view->process_frame_for_test(0.05);
+	CHECK(css(view, "opacity") == "0.1");
+	view->process_frame_for_test(0.1);
+	CHECK(a->get_play_state() == "finished");
+	CHECK(css(view, "opacity") == "0.8"); // the style's own
+	CHECK(el->get_animations().size() == 0);
+	CHECK(view->get_animations().size() == 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] pause, play, seek, rate, reverse, finish and cancel") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	Ref<HtmlAnimation> a = el->animate(opacity_frames(0.0, 1.0), options(1000));
+	Sink sink;
+	sink.watch(a);
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.2);
+	a->pause();
+	CHECK(a->get_play_state() == "paused");
+	CHECK(a->is_pending()); // the pause settles with the next frame
+	view->process_frame_for_test(0.3);
+	CHECK_FALSE(a->is_pending());
+	CHECK_NEAR((double)a->get_current_time(), 200.0); // it did not move
+	CHECK(a->get_start_time().get_type() == Variant::NIL);
+	a->set_current_time(800.0);
+	CHECK(css(view, "opacity") == "0.8"); // a seek shows at once
+	a->play();
+	CHECK(a->get_play_state() == "running");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.1);
+	CHECK_NEAR((double)a->get_current_time(), 900.0);
+	a->set_playback_rate(2.0);
+	view->process_frame_for_test(0.025);
+	CHECK_NEAR((double)a->get_current_time(), 950.0);
+	a->set_playback_rate(1.0);
+	a->reverse();
+	CHECK_NEAR(a->get_playback_rate(), -1.0);
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.2);
+	CHECK_NEAR((double)a->get_current_time(), 750.0);
+	CHECK(sink.finished == 0);
+	view->process_frame_for_test(1.0); // runs back past the start
+	CHECK(a->get_play_state() == "finished");
+	CHECK_NEAR((double)a->get_current_time(), 0.0);
+	CHECK(sink.finished == 1);
+	a->finish(); // finishing a reversed animation goes to its start; it is there already
+	a->set_playback_rate(1.0);
+	a->finish();
+	CHECK_NEAR((double)a->get_current_time(), 1000.0);
+	CHECK(css(view, "opacity") == "1");
+	a->cancel();
+	CHECK(a->get_play_state() == "idle");
+	CHECK(a->get_current_time().get_type() == Variant::NIL);
+	view->process_frame_for_test(0.0);
+	CHECK(css(view, "opacity") == "0.8");
+	CHECK(sink.cancelled == 1);
+	a->play(); // plays again from the start
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	CHECK(css(view, "opacity") == "0.5");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] finished animations that later ones cover are replaced, so fill: forwards does not pile up") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	Ref<HtmlAnimation> first = el->animate(opacity_frames(0.1, 0.2), options(100));
+	Sink sink;
+	sink.watch(first);
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.2);
+	CHECK(first->get_replace_state() == "active");
+	CHECK(css(view, "opacity") == "0.2");
+	Ref<HtmlAnimation> second = el->animate(opacity_frames(0.3, 0.4), options(100));
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.05);
+	CHECK(first->get_replace_state() == "active"); // the second is still running
+	view->process_frame_for_test(0.2);
+	CHECK(second->get_play_state() == "finished");
+	CHECK(first->get_replace_state() == "removed");
+	CHECK(sink.removed == 1);
+	CHECK(css(view, "opacity") == "0.4");
+	CHECK(el->get_animations().size() == 1);
+	// A script that animates every frame with forwards keeps one animation per element in the engine, not thousands.
+	for (int i = 0; i < 40; i++) {
+		el->animate(opacity_frames(0.0, 0.01 * i), options(10));
+		view->process_frame_for_test(0.0);
+		view->process_frame_for_test(0.02);
+		view->process_frame_for_test(0.0);
+	}
+	CHECK(view->get_style_engine().get_script_animation_count() <= 4);
+	CHECK(css(view, "opacity") == "0.39");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] persist() keeps a replaced animation, commit_styles() writes the shown values into the style attribute") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	Ref<HtmlAnimation> keep = el->animate(opacity_frames(0.1, 0.2), options(100));
+	keep->persist();
+	Ref<HtmlAnimation> later = el->animate(opacity_frames(0.3, 0.4), options(100));
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	view->process_frame_for_test(0.0);
+	CHECK(keep->get_replace_state() == "persisted");
+	Ref<HtmlAnimation> b = el->animate(opacity_frames(0.5, 0.6), options(100, "both"));
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.05);
+	b->commit_styles();
+	CHECK(el->get_style("opacity") == "0.55");
+	b->cancel();
+	later->cancel();
+	keep->cancel();
+	view->process_frame_for_test(0.0);
+	CHECK(css(view, "opacity") == "0.55"); // the committed value stays when the animations do not
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] keyframe and option forms, timing getters and errors") {
+	HtmlView *view = make(PAGE);
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	// A plain duration, snake_case and camelCase property names, a Color value and a number for a length.
+	Array kf;
+	Dictionary k0, k1;
+	k0["background_color"] = Color(1, 0, 0);
+	k0["width"] = 100;
+	k1["backgroundColor"] = Color(0, 0, 1);
+	k1["width"] = 200.0;
+	kf.push_back(k0);
+	kf.push_back(k1);
+	Ref<HtmlAnimation> a = el->animate(kf, 1000.0);
+	REQUIRE(a.is_valid());
+	a->pause();
+	a->set_current_time(500.0);
+	CHECK(css(view, "width") == "150px");
+	CHECK(css(view, "background-color") == "rgb(128, 0, 128)");
+	const Dictionary timing = a->get_timing();
+	CHECK_NEAR((double)timing["duration"], 1000.0);
+	CHECK(timing["fill"] == "auto");
+	CHECK(timing["easing"] == "linear");
+	CHECK(timing["direction"] == "normal");
+	a->update_timing(Dictionary(JSON::parse_string("{\"duration\": 2000, \"delay\": 100, \"fill\": \"both\", \"iterations\": 2}")));
+	const Dictionary computed = a->get_computed_timing();
+	CHECK_NEAR((double)computed["endTime"], 4100.0);
+	CHECK_NEAR((double)computed["activeDuration"], 4000.0);
+	CHECK(computed["fill"] == "both");
+	CHECK_NEAR((double)computed["localTime"], 500.0);
+	CHECK_NEAR((double)computed["progress"], 0.2);
+	CHECK_NEAR((double)computed["currentIteration"], 0.0);
+	const Array keyframes = a->get_keyframes();
+	REQUIRE(keyframes.size() == 2);
+	CHECK(Dictionary(keyframes[0])["offset"].get_type() == Variant::NIL); // not given
+	CHECK_NEAR((double)Dictionary(keyframes[1])["computedOffset"], 1.0);
+	CHECK(Dictionary(keyframes[0])["width"] == "100px");
+	a->set_id("slide");
+	CHECK(a->get_id() == "slide");
+	// Errors: nothing is created, the engine reports and returns null.
+	ERR_PRINT_OFF;
+	Array bad_offsets;
+	Dictionary b0, b1;
+	b0["offset"] = 0.8;
+	b0["opacity"] = 0;
+	b1["offset"] = 0.2;
+	b1["opacity"] = 1;
+	bad_offsets.push_back(b0);
+	bad_offsets.push_back(b1);
+	CHECK(el->animate(bad_offsets, 100.0).is_null());
+	Dictionary bad_easing = options(100);
+	bad_easing["easing"] = "wobble";
+	CHECK(el->animate(opacity_frames(0, 1), bad_easing).is_null());
+	Dictionary bad_fill = options(100, "sideways");
+	CHECK(el->animate(opacity_frames(0, 1), bad_fill).is_null());
+	Dictionary negative = options(-5);
+	CHECK(el->animate(opacity_frames(0, 1), negative).is_null());
+	CHECK(el->animate("opacity", 100.0).is_null());
+	Dictionary infinite = options(100);
+	infinite["iterations"] = INFINITY;
+	Ref<HtmlAnimation> forever = el->animate(opacity_frames(0, 1), infinite);
+	REQUIRE(forever.is_valid());
+	forever->finish(); // cannot finish an infinite animation
+	CHECK(forever->get_play_state() == "running");
+	ERR_PRINT_ON;
+	// Properties given as a Dictionary of Arrays, and an animation of an element that is no longer there.
+	Dictionary indexed;
+	Array widths;
+	widths.push_back("10px");
+	widths.push_back("30px");
+	widths.push_back("50px");
+	indexed["width"] = widths;
+	Ref<HtmlAnimation> c = el->animate(indexed, options(1000));
+	c->pause();
+	c->set_current_time(250.0);
+	CHECK(css(view, "width") == "20px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][WebAnimations] getAnimations() lists CSS animations and transitions, which script can pause, seek and cancel") {
+	HtmlView *view = make(PAGE, "@keyframes k { from { left: 0px } to { left: 100px } } #a { animation: k 1s linear forwards; transition: top 1s linear } #a.moved { top: 120px }");
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.25);
+	TypedArray<HtmlAnimation> list = el->get_animations();
+	REQUIRE(list.size() == 1);
+	Ref<HtmlAnimation> css_anim = list[0];
+	CHECK(css_anim->get_kind() == "css_animation");
+	CHECK(css_anim->get_animation_name() == "k");
+	CHECK_NEAR((double)css_anim->get_current_time(), 250.0);
+	CHECK(css(view, "left") == "25px");
+	css_anim->pause();
+	view->process_frame_for_test(0.25);
+	CHECK(css(view, "left") == "25px"); // held although animation-play-state says running
+	css_anim->set_current_time(800.0);
+	CHECK(css(view, "left") == "80px");
+	css_anim->play();
+	view->process_frame_for_test(0.1);
+	CHECK(css(view, "left") == "90px");
+	Sink sink;
+	sink.watch(css_anim);
+	view->process_frame_for_test(0.2);
+	CHECK(css_anim->get_play_state() == "finished");
+	CHECK(sink.finished == 1);
+	CHECK(css(view, "left") == "100px");
+	css_anim->set_playback_rate(-1.0);
+	css_anim->set_current_time(500.0);
+	view->process_frame_for_test(0.2);
+	CHECK(css(view, "left") == "30px"); // plays backwards
+	css_anim->cancel();
+	CHECK(css(view, "left") == "10px"); // the style's own
+	view->process_frame_for_test(0.0);
+	CHECK(sink.cancelled == 1);
+	// A transition.
+	el->add_class("moved");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	list = el->get_animations();
+	Ref<HtmlAnimation> transition;
+	for (int i = 0; i < list.size(); i++) {
+		Ref<HtmlAnimation> t = list[i];
+		if (t->get_kind() == "css_transition") {
+			transition = t;
+		}
+	}
+	REQUIRE(transition.is_valid());
+	CHECK(transition->get_transition_property() == "top");
+	CHECK(css(view, "top") == "70px");
+	Sink tsink;
+	tsink.watch(transition);
+	transition->finish();
+	view->process_frame_for_test(0.0);
+	CHECK(css(view, "top") == "120px");
+	CHECK(tsink.finished == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIWebAnimations

@@ -573,12 +573,12 @@ String HtmlAnimation::get_replace_state() const {
 	return _info(info) ? info.replace_state : (removed_seen ? String("removed") : String("active"));
 }
 
-#define ANIMATION_COMMAND(m_name, m_command)                                                                    \
-	void HtmlAnimation::m_name() {                                                                              \
-		HtmlView *view = _view();                                                                               \
-		ERR_FAIL_NULL(view);                                                                                    \
-		_report(view->style_engine.animation_command(view->dom, node, uid, m_command));                         \
-		_changed();                                                                                             \
+#define ANIMATION_COMMAND(m_name, m_command) \
+	void HtmlAnimation::m_name() { \
+		HtmlView *view = _view(); \
+		ERR_FAIL_NULL(view); \
+		_report(view->style_engine.animation_command(view->dom, node, uid, m_command)); \
+		_changed(); \
 	}
 ANIMATION_COMMAND(play, ANIM_PLAY)
 ANIMATION_COMMAND(pause, ANIM_PAUSE)
@@ -679,8 +679,8 @@ Array HtmlAnimation::get_keyframes() const {
 		for (const Pair<StringName, String> &p : k.properties) {
 			d[String(p.first)] = p.second;
 		}
-		d["offset"] = k.offset;
-		d["computedOffset"] = k.offset;
+		d["offset"] = k.offset < 0.0 ? Variant() : Variant(k.offset);
+		d["computedOffset"] = k.computed_offset;
 		d["easing"] = k.easing;
 		d["composite"] = k.composite;
 		out.push_back(d);

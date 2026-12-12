@@ -776,11 +776,10 @@ void HtmlView::_frame(double p_delta) {
 	_tooling_tick(p_delta);
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
+	for (const StyleEvent &ev : style_engine.take_animation_events()) {
+		_deliver_animation_event(ev); // finish, cancel and remove belong to the Animation object, not to the document
+	}
 	for (const StyleEvent &ev : style_engine.take_events()) {
-		if (ev.uid != 0) {
-			_deliver_animation_event(ev); // finish, cancel and remove belong to the Animation object, not to the document
-			continue;
-		}
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
 			e->delta = Vector2((float)ev.elapsed_time, 0);

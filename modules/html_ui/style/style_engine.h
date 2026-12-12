@@ -112,6 +112,7 @@ struct StyleEvent {
 // the Web Animations API.
 struct AnimationKeyframeSpec {
 	double offset = -1.0; // < 0: none given (the engine spaces the keyframes out)
+	double computed_offset = -1.0; // get_animation_keyframes(): where the keyframe really is
 	String easing; // "" is linear
 	String composite; // "", "auto", "replace", "add" or "accumulate"
 	Vector<Pair<StringName, String>> properties;
@@ -245,6 +246,7 @@ public:
 	// The longhands (and custom properties) the animation's effect changes.
 	Vector<StringName> get_animation_properties(NodeId p_node, uint32_t p_uid) const;
 	double get_timeline_time() const; // ms: document.timeline.currentTime
+	uint32_t get_script_animation_count() const; // tests: the animations made from script the engine still keeps
 
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
@@ -258,6 +260,8 @@ public:
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
 	Vector<StyleEvent> take_events();
+	// The finish, cancel and remove events of animations (StyleEvent::uid says which one), apart from the document's events above.
+	Vector<StyleEvent> take_animation_events();
 
 	// Style sharing (perf; never changes a result). Elements whose selector-visible features and ancestry are the same, and
 	// whose parent style is the same, take the style of one that was already computed instead of running the cascade

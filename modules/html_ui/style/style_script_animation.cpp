@@ -432,6 +432,7 @@ String keyframes_from_spec(const Vector<AnimationKeyframeSpec> &p_specs, Vector<
 			}
 			k.offset = spec.offset;
 			k.offset_given = true;
+			k.offset_user = true;
 			last = spec.offset;
 		}
 		if (!parse_easing_text(spec.easing, k.easing)) {
@@ -497,7 +498,8 @@ Vector<AnimationKeyframeSpec> keyframes_to_spec(const Vector<ScriptKeyframe> &p_
 	Vector<AnimationKeyframeSpec> out;
 	for (const ScriptKeyframe &k : p_keyframes) {
 		AnimationKeyframeSpec spec;
-		spec.offset = k.offset;
+		spec.offset = k.offset_user ? k.offset : -1.0;
+		spec.computed_offset = k.offset;
 		spec.easing = k.easing_text.is_empty() ? String("linear") : css_serialize_easing(k.easing);
 		spec.composite = composite_name(k.composite);
 		for (const CssDeclaration &d : k.decls) {
@@ -574,7 +576,7 @@ bool target_idle(const AnimTarget &p_t) {
 }
 
 bool target_pending(const AnimTarget &p_t) {
-	return p_t.sa ? p_t.sa->pending : false;
+	return p_t.sa ? (p_t.sa->pending || p_t.sa->pending_pause) : false;
 }
 
 // The current time (seconds), held at the end of the effect once it has played out.
@@ -636,6 +638,7 @@ uint32_t StyleEngine::create_script_animation(Dom &p_dom, NodeId p_node, const V
 	sa.ra.def.easing = EasingFunction();
 	sa.ra.def.easing.kind = EasingFunction::LINEAR;
 	ElementAnim &ea = I.anims[p_node];
+	ea.had_scripts = true;
 	ea.scripts.push_back(sa);
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
 	return sa.uid;
@@ -683,7 +686,7 @@ void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, Compute
 			ev.node = p_node;
 			ev.type = StringName("finish");
 			ev.uid = sa.uid;
-			events.push_back(ev);
+			anim_events.push_back(ev);
 		} else if (!finished) {
 			sa.finish_sent = false;
 		}
@@ -696,6 +699,7 @@ void StyleEngine::Impl::script_apply(NodeId p_node, ElementAnim &r_anim, Compute
 
 void StyleEngine::Impl::script_tick(ElementAnim &r_anim) {
 	for (ScriptAnimation &sa : r_anim.scripts) {
+		sa.pending_pause = false;
 		if (sa.pending) {
 			sa.pending = false;
 			sa.clock.resume(now);
@@ -708,7 +712,7 @@ bool StyleEngine::Impl::script_running(const ElementAnim &p_anim) const {
 		if (sa.idle || sa.removed) {
 			continue;
 		}
-		if (sa.pending) {
+		if (sa.pending || sa.pending_pause) {
 			return true;
 		}
 		if (!sa.clock.paused && sa.clock.rate != 0.0 && !sa.finish_sent) {
@@ -757,7 +761,7 @@ void StyleEngine::Impl::script_cleanup(NodeId p_node, ElementAnim &r_anim) {
 				ev.node = p_node;
 				ev.type = StringName("remove");
 				ev.uid = sa.uid;
-				events.push_back(ev);
+				anim_events.push_back(ev);
 			}
 		}
 	}
@@ -778,6 +782,20 @@ void StyleEngine::Impl::script_cleanup(NodeId p_node, ElementAnim &r_anim) {
 }
 
 // ---- Reading ----
+
+uint32_t StyleEngine::get_script_animation_count() const {
+	uint32_t n = 0;
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		n += kv.value.scripts.size();
+	}
+	return n;
+}
+
+Vector<StyleEvent> StyleEngine::take_animation_events() {
+	Vector<StyleEvent> e = impl->anim_events;
+	impl->anim_events.clear();
+	return e;
+}
 
 double StyleEngine::get_timeline_time() const {
 	return impl->now * 1000.0;
@@ -803,7 +821,7 @@ bool StyleEngine::get_animation_info(NodeId p_node, uint32_t p_uid, AnimationInf
 	}
 	if (idle) {
 		r_info.play_state = "idle";
-	} else if (t.clock->paused && !r_info.pending) {
+	} else if (t.clock->paused && !(t.sa && t.sa->pending)) {
 		r_info.play_state = "paused";
 	} else if (target_finished(t, I.now)) {
 		r_info.play_state = "finished";
@@ -814,7 +832,7 @@ bool StyleEngine::get_animation_info(NodeId p_node, uint32_t p_uid, AnimationInf
 	if (!idle) {
 		r_info.has_current_time = true;
 		r_info.current_time = target_current(t, I.now) * 1000.0;
-		if (!t.clock->paused && t.clock->rate != 0.0) {
+		if ((!t.clock->paused || (t.sa && t.sa->pending_pause)) && t.clock->rate != 0.0) {
 			r_info.has_start_time = true;
 			r_info.start_time = (t.clock->anchor - t.clock->local / t.clock->rate) * 1000.0;
 		}
@@ -1097,10 +1115,11 @@ String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid,
 			} else {
 				clock.seek(now, target_current(t, now));
 			}
-			clock.paused = true;
 			if (t.sa) {
+				t.sa->pending_pause = !clock.paused;
 				t.sa->pending = false;
 			}
+			clock.paused = true;
 		} break;
 		case ANIM_REVERSE: {
 			if (target_idle(t) && Math::is_inf(end) && clock.rate > 0.0) {
@@ -1139,7 +1158,7 @@ String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid,
 				ev.node = p_node;
 				ev.type = StringName("cancel");
 				ev.uid = p_uid;
-				I.events.push_back(ev);
+				I.anim_events.push_back(ev);
 				break;
 			}
 			if (!target_idle(t)) {
@@ -1154,7 +1173,7 @@ String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid,
 				ev.node = p_node;
 				ev.type = StringName("cancel");
 				ev.uid = p_uid;
-				I.events.push_back(ev);
+				I.anim_events.push_back(ev);
 			}
 		} break;
 		case ANIM_SET_CURRENT_TIME: {

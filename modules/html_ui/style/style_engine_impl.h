@@ -277,6 +277,7 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 struct ScriptKeyframe {
 	double offset = 0.0; // computed
 	bool offset_given = false;
+	bool offset_user = false; // script gave it (getKeyframes() reports null for the others)
 	EasingFunction easing; // linear unless given
 	String easing_text;
 	int8_t composite = -1; // auto, replace, add, accumulate
@@ -291,6 +292,7 @@ struct ScriptAnimation {
 	AnimClock clock;
 	bool idle = true; // no current time: never played, or cancelled
 	bool pending = false; // a play is waiting for the next frame to give it a start time
+	bool pending_pause = false; // a pause is waiting for the next frame (the animation is held already; Animation.pending says so)
 	bool finish_sent = false;
 	bool persisted = false;
 	bool removed = false; // replaced by later animations (Animation.replaceState)
@@ -304,6 +306,7 @@ struct ScriptAnimation {
 
 struct ElementAnim {
 	Vector<ScriptAnimation> scripts;
+	bool had_scripts = false; // a script animation lived here: the entry goes when the last one does
 	bool has_base = false; // `base` was set by a style change (a script animation can make the entry first)
 	ComputedStyle base; // The cascade result, without animation values.
 	// Custom properties: transitions and animations feed their values into the cascade of the element (a var() reading one
@@ -550,6 +553,7 @@ struct StyleEngine::Impl {
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
 	Vector<StyleEvent> events;
+	Vector<StyleEvent> anim_events; // finish, cancel and remove of Animation objects (uid set)
 	double now = 0.0;
 
 	// Scratch.
