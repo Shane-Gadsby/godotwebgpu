@@ -116,7 +116,12 @@
  },
  "border_sides_patterned": {
   "channel": 24,
-  "off": 0.01,
-  "mean": 1.2
+  "off": 0.008,
+  "mean": 1.0
+ },
+ "border_sides_rotated": {
+  "channel": 24,
+  "off": 0.0015,
+  "mean": 0.2
  }
 }
