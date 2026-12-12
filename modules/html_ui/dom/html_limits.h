@@ -53,6 +53,7 @@ struct Limits {
 	int32_t max_import_depth = 8; // @import inside @import inside ...
 	// Resources.
 	int32_t max_image_dimension = 8192; // Longest side, in pixels, of an image the page may use.
+	int32_t max_image_pixels = 33554432; // Width times height of an image the page may use (32 Mpx: 128 MB as RGBA8, 8192 x 4096); 0 is unlimited.
 	int32_t max_images = 1024; // Different images one page may use.
 	int32_t max_svg_cache_bytes = 32 * 1024 * 1024; // Pixels of rasterised SVG kept for reuse (all views share one cache); the oldest go first.
 	int32_t max_iframe_depth = 3; // <iframe> inside <iframe> inside ...; a deeper one stays empty.
@@ -87,7 +88,8 @@ public:
 	void warn_once(const String &p_key, const String &p_message) const;
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
-	bool image_size_ok(const String &p_path, int p_width, int p_height) const;
+	// p_check_pixels is false for a vector image, whose declared size is not what is allocated (it is rasterised at the box it fills).
+	bool image_size_ok(const String &p_path, int p_width, int p_height, bool p_check_pixels = true) const;
 	// The same check on what an image's own header declares, before anything is decoded (dom/html_image_header.h): a decompression
 	// bomb is refused without its pixels ever being allocated. True too when the format's header cannot be read: the decoded image is
 	// checked afterwards. r_size gets the declared size when it was read (else 0, 0).

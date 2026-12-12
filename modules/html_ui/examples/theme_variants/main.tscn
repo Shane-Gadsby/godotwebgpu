@@ -1,0 +1,117 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="HtmlDocument" path="res://page.html" id="2"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.913725, 0.929412, 0.956863, 1)
+metadata/_stylesheet_links = {
+"color": "var(--bg)"
+}
+
+[node name="Scroll" type="ScrollContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_scroll_mode = 0
+
+[node name="Margin" type="MarginContainer" parent="Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 16
+
+[node name="Outer" type="VBoxContainer" parent="Scroll/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Bar" type="HFlowContainer" parent="Scroll/Margin/Outer"]
+layout_mode = 2
+
+[node name="Row" type="HBoxContainer" parent="Scroll/Margin/Outer"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 24
+
+[node name="Native" type="PanelContainer" parent="Scroll/Margin/Outer/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VBox" type="VBoxContainer" parent="Scroll/Margin/Outer/Row/Native"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+theme_type_variation = &"title"
+text = "Native Controls"
+
+[node name="Hint" type="Label" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+theme_type_variation = &"muted"
+text = "Variant: light, text size 100%"
+
+[node name="Buttons" type="HBoxContainer" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+
+[node name="Plain" type="Button" parent="Scroll/Margin/Outer/Row/Native/VBox/Buttons"]
+layout_mode = 2
+text = "Button"
+
+[node name="Accent" type="Button" parent="Scroll/Margin/Outer/Row/Native/VBox/Buttons"]
+layout_mode = 2
+theme_type_variation = &"accent"
+text = "Accent"
+
+[node name="Danger" type="Button" parent="Scroll/Margin/Outer/Row/Native/VBox/Buttons"]
+layout_mode = 2
+theme_type_variation = &"danger"
+text = "Danger"
+
+[node name="Disabled" type="Button" parent="Scroll/Margin/Outer/Row/Native/VBox/Buttons"]
+layout_mode = 2
+disabled = true
+text = "Disabled"
+
+[node name="Edit" type="LineEdit" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+text = "A text field"
+
+[node name="Check" type="CheckBox" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+button_pressed = true
+text = "A check box"
+
+[node name="Slider" type="HSlider" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+layout_mode = 2
+value = 40.0
+
+[node name="Progress" type="ProgressBar" parent="Scroll/Margin/Outer/Row/Native/VBox"]
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+value = 60.0
+show_percentage = false
+
+[node name="Page" type="HtmlView" parent="Scroll/Margin/Outer/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+document = ExtResource("2")

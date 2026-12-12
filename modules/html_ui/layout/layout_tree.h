@@ -559,7 +559,9 @@ public:
 	// the same weight and style form one composite face (CSS Fonts 4 section 4.5): each character comes from the face that
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
-	static void clear_font_faces();
+	// Forgets the registered faces and every cached chain. The MSDF twins of faces still alive stay (see the definition), unless
+	// p_release_twins: the shutdown and the tests that count them.
+	static void clear_font_faces(bool p_release_twins = false);
 	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
 	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
 	static void block_family(const String &p_family, bool p_blocked);
@@ -596,7 +598,7 @@ public:
 
 	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
 	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with
-	// MSDF glyphs, made once and kept until clear_font_faces().
+	// MSDF glyphs, made once and kept as long as the face lives (clear_font_faces() prunes the twins of faces that are gone).
 	static constexpr int MSDF_SOURCE_SIZE = 48; // px the glyphs are rasterised at; they scale from there
 	static constexpr int MSDF_PIXEL_RANGE = 16; // px of distance field around each glyph at that size
 	// The font chain resolve() gives, with every face replaced by its MSDF twin. Also registers the pairs of RIDs

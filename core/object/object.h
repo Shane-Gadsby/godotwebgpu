@@ -752,6 +752,10 @@ public:
 	DEBUG_VIRTUAL void set_script(const Variant &p_script);
 	DEBUG_VIRTUAL Variant get_script() const;
 
+	// Called after set_meta() changed or removed a metadata entry of this name (a module that follows one kind of metadata, such as
+	// html_ui's `_stylesheet_links`, installs it). It may run on a loading thread.
+	static inline void (*meta_changed_hook)(Object *p_object, const StringName &p_name) = nullptr;
+
 	DEBUG_VIRTUAL bool has_meta(const StringName &p_name) const;
 	DEBUG_VIRTUAL void set_meta(const StringName &p_name, const Variant &p_value);
 	DEBUG_VIRTUAL void remove_meta(const StringName &p_name);

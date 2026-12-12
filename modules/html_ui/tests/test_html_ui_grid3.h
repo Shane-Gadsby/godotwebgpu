@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_grid3.h                                                */
+/*  test_html_ui_grid3.h                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -160,6 +160,34 @@ TEST_CASE("[HtmlUI][Subgrid] `subgrid` parses with names and reads back; elsewhe
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Subgrid] a subgrid inside a subgrid sizes the root's tracks, and keeps clear of every edge it touches") {
+	HtmlView *view = make_view("<style>body{margin:0}#g{display:grid;grid-template-columns:auto auto auto;width:fit-content;gap:4px}"
+							   "#s{display:grid;grid-template-columns:subgrid;grid-column:1 / 4;padding:0 3px;border:2px solid}"
+							   "#t{display:grid;grid-template-columns:subgrid;grid-column:2 / 4;padding:0 2px}"
+							   "#u{display:grid;grid-template-columns:subgrid;grid-column:2 / 3}#a,#b,#c{height:10px}#a{width:20px}#b{width:30px}#c{width:90px}</style>"
+							   "<div id='g'><div id='s'><div id='a'></div><div id='t'><div id='b'></div><div id='u'><div id='c'></div></div></div></div></div>");
+	// Column 1 is a (20) and the 5px edge of s; column 2 is b (30) and t's 2px; column 3 is c (90) and the edges t (2) and s (5) share at
+	// the end. Only the grandchild c (three levels down) makes the third one 97 wide: the numbers of the parity fixture subgrid_deep.
+	check_rect(view, "g", 0, 0, 162, 14);
+	check_rect(view, "a", 5, 2, 20, 10);
+	check_rect(view, "b", 31, 2, 30, 10);
+	check_rect(view, "u", 65, 2, 90, 10);
+	check_rect(view, "c", 65, 2, 90, 10);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Subgrid] a grid-template with area strings has no subgrid rows") {
+	HtmlView *view = make_view("<style>#a{display:grid;grid-template:subgrid / 1fr 1fr}#b{display:grid;grid-template:'x y' subgrid / subgrid}#c{display:grid;grid-template:1fr 1fr / subgrid}</style>"
+							   "<div id='a'></div><div id='b'></div><div id='c'></div>");
+	// The first and the last are valid: subgrid rows with two columns, two rows with subgrid columns.
+	CHECK(view->get_element_by_id("a")->get_computed_style("grid-template-rows") == "subgrid");
+	CHECK(view->get_element_by_id("c")->get_computed_style("grid-template-columns") == "subgrid");
+	// Area strings name the rows themselves: `subgrid` after one makes the declaration invalid, so everything stays `none`.
+	CHECK(view->get_element_by_id("b")->get_computed_style("grid-template-areas") == "none");
+	CHECK(view->get_element_by_id("b")->get_computed_style("grid-template-rows") == "none");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Subgrid] incremental layout equals a layout from scratch") {
 	using namespace TestHtmlUIIncremental;
 	IncPage page("<div id='g' style='display:grid;grid-template-columns:70px auto 1fr;width:420px;gap:6px'><div id='top' class='card' style='grid-column:1/4'>head</div>"
@@ -210,13 +238,64 @@ TEST_CASE("[HtmlUI][Masonry] items go to the column where they end up highest, a
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Masonry] a column within 1em of the best is as good as the best, and the earlier one wins") {
+TEST_CASE("[HtmlUI][Masonry] a column within 1em of the best is as good as the best, and the first one after the last item's wins") {
 	HtmlView *view = make_view(String(MASONRY_PAGE) + "<div class='w' id='w'><div id='a' style='height:100px'></div><div id='b' style='height:60px'></div><div id='c' style='height:52px'></div>"
 													  "<div id='d' style='height:20px'></div><div id='e' style='height:20px'></div></div>");
 	// After the first three the columns end at 110, 70 and 62: 70 is within 16px of 62, so d goes to the second column; e then goes to the third (62).
 	check_rect(view, "d", 108, 70, 100, 20);
 	check_rect(view, "e", 216, 62, 100, 20);
 	check_rect(view, "w", 0, 0, 400, 100);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Masonry] display: grid-lanes packs like grid-template-rows: masonry, with the ties Chrome's flagged build breaks") {
+	// The numbers of Chrome 159 with --enable-experimental-web-platform-features (display: grid-lanes is not on by default).
+	HtmlView *view = make_view("<style>body{margin:0;font-size:14px}.m{display:grid-lanes;width:300px;gap:10px;grid-template-columns:100px 100px 80px}</style>"
+							   "<div class='m' id='a'><div id='a1' style='height:50px'></div><div id='a2' style='height:30px'></div><div id='a3' style='height:40px'></div>"
+							   "<div id='a4' style='height:20px'></div><div id='a5' style='height:60px'></div></div>");
+	// a5 sees the lanes end at 60, 70 and 50: all within 14px of the best (50), and the first after the lane of a4 (the second) is the third.
+	check_rect(view, "a", 0, 0, 300, 110);
+	check_rect(view, "a4", 110, 40, 100, 20);
+	check_rect(view, "a5", 220, 50, 80, 60);
+	CHECK(view->get_element_by_id("a")->get_computed_style("display") == "grid-lanes");
+	memdelete(view);
+	// Auto-fill lanes with their own gaps; the rows of the template are not used.
+	view = make_view("<style>body{margin:0;font-size:14px}.m{display:grid-lanes;width:300px;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));column-gap:7px;row-gap:3px;grid-template-rows:60px 60px}</style>"
+					 "<div class='m' id='e'><div id='e1' style='height:50px'></div><div id='e2' style='height:30px'></div><div id='e3' style='height:40px'></div>"
+					 "<div id='e4' style='height:20px'></div><div id='e5' style='height:60px'></div><div id='e6' style='height:10px'></div></div>");
+	check_rect(view, "e", 0, 0, 300, 103);
+	check_rect(view, "e4", 102.328125, 33, 95.328125, 20);
+	check_rect(view, "e5", 204.65625, 43, 95.328125, 60);
+	check_rect(view, "e6", 0, 53, 95.328125, 10);
+	memdelete(view);
+	// inline-grid-lanes, and the values that read back.
+	view = make_view("<style>#a{display:inline-grid-lanes;grid-lanes-direction:column}#b{display:grid-lanes;grid-lanes-direction:row;flow-tolerance:5px}#c{display:grid;item-tolerance:2em}#d{flow-tolerance:-1px;grid-lanes-direction:diagonal}</style>"
+					 "<div id='a'></div><div id='b'></div><div id='c'></div><div id='d'></div>");
+	CHECK(view->get_element_by_id("a")->get_computed_style("display") == "inline-grid-lanes");
+	CHECK(view->get_element_by_id("a")->get_computed_style("grid-lanes-direction") == "column");
+	CHECK(view->get_element_by_id("b")->get_computed_style("grid-lanes-direction") == "row");
+	CHECK(view->get_element_by_id("b")->get_computed_style("flow-tolerance") == "5px");
+	CHECK(view->get_element_by_id("c")->get_computed_style("flow-tolerance") == "32px");
+	CHECK(view->get_element_by_id("d")->get_computed_style("flow-tolerance") == "normal");
+	CHECK(view->get_element_by_id("d")->get_computed_style("grid-lanes-direction") == "normal");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Masonry] flow-tolerance sets how far a lane may be from the best, and 0 always takes the best") {
+	const String page = "<style>body{margin:0;font-size:20px}.m{display:grid-lanes;width:200px;grid-template-columns:100px 100px}</style>";
+	// The second lane ends 15px above the first: within 1em (20px), so c goes first-after-b's-lane, the first lane; with flow-tolerance: 0 it goes to the best.
+	const String items = "<div id='a' style='height:65px'></div><div id='b' style='height:50px'></div><div id='c' style='height:10px'></div>";
+	HtmlView *view = make_view(page + "<div class='m' id='m'>" + items + "</div>");
+	check_rect(view, "c", 0, 65, 100, 10);
+	memdelete(view);
+	view = make_view(page + "<div class='m' id='m' style='flow-tolerance:0'>" + items + "</div>");
+	check_rect(view, "c", 100, 50, 100, 10);
+	memdelete(view);
+	view = make_view(page + "<div class='m' id='m' style='item-tolerance:10px'>" + items + "</div>");
+	check_rect(view, "c", 100, 50, 100, 10);
+	memdelete(view);
+	view = make_view(page + "<div class='m' id='m' style='flow-tolerance:15px'>" + items + "</div>");
+	check_rect(view, "c", 0, 65, 100, 10);
 	memdelete(view);
 }
 

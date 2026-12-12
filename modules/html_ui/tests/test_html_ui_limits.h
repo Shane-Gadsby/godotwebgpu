@@ -507,6 +507,73 @@ static Vector<uint8_t> crafted_tga(int p_w, int p_h) {
 	return bytes_of({ 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, p_w & 255, p_w >> 8, p_h & 255, p_h >> 8, 32, 0 });
 }
 
+static void put_text(Vector<uint8_t> &r_out, const char *p_text, bool p_nul = false) {
+	for (const char *c = p_text; *c; c++) {
+		r_out.push_back((uint8_t)*c);
+	}
+	if (p_nul) {
+		r_out.push_back(0);
+	}
+}
+
+static Vector<uint8_t> crafted_hdr(int p_w, int p_h) {
+	Vector<uint8_t> b;
+	put_text(b, "#?RADIANCE\n# a comment\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=1.0\n\n");
+	put_text(b, vformat("-Y %d +X %d\n", p_h, p_w).utf8().get_data());
+	return b;
+}
+
+// An OpenEXR header: a few attributes before the data window (as a real file has), and the window as inclusive coordinates.
+static Vector<uint8_t> crafted_exr(int p_w, int p_h, int p_x0 = 0, int p_y0 = 0) {
+	Vector<uint8_t> b = bytes_of({ 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 });
+	put_text(b, "channels", true);
+	put_text(b, "chlist", true);
+	put_le32(b, 5);
+	b.append_array(bytes_of({ 0, 0, 0, 0, 0 }));
+	put_text(b, "compression", true);
+	put_text(b, "compression", true);
+	put_le32(b, 1);
+	b.push_back(3);
+	put_text(b, "dataWindow", true);
+	put_text(b, "box2i", true);
+	put_le32(b, 16);
+	put_le32(b, (uint32_t)p_x0);
+	put_le32(b, (uint32_t)p_y0);
+	put_le32(b, (uint32_t)(p_x0 + p_w - 1));
+	put_le32(b, (uint32_t)(p_y0 + p_h - 1));
+	b.push_back(0);
+	return b;
+}
+
+static Vector<uint8_t> crafted_ktx(int p_version, int p_w, int p_h, bool p_big_endian = false) {
+	Vector<uint8_t> b = bytes_of({ 0xAB, 'K', 'T', 'X', ' ', '0' + p_version, p_version == 1 ? '1' : '0', 0xBB, 0x0D, 0x0A, 0x1A, 0x0A });
+	if (p_version == 1) {
+		if (p_big_endian) {
+			put_be32(b, 0x04030201);
+			for (int i = 0; i < 5; i++) {
+				put_be32(b, 0);
+			}
+			put_be32(b, (uint32_t)p_w);
+			put_be32(b, (uint32_t)p_h);
+		} else {
+			put_le32(b, 0x04030201);
+			for (int i = 0; i < 5; i++) {
+				put_le32(b, 0);
+			}
+			put_le32(b, (uint32_t)p_w);
+			put_le32(b, (uint32_t)p_h);
+		}
+		put_le32(b, 0);
+	} else {
+		put_le32(b, 37); // vkFormat
+		put_le32(b, 1); // typeSize
+		put_le32(b, (uint32_t)p_w);
+		put_le32(b, (uint32_t)p_h);
+		put_le32(b, 0);
+	}
+	return b;
+}
+
 static Vector2i header_size(const Vector<uint8_t> &p_bytes, const String &p_name = String()) {
 	Vector2i size(-1, -1);
 	if (!html_ui_image_header_size(p_bytes.ptr(), p_bytes.size(), size, p_name)) {
@@ -526,6 +593,27 @@ TEST_CASE("[HtmlUI][Limits] image headers: the size is read without decoding, pe
 	CHECK(header_size(crafted_dds(30000, 20000)) == Vector2i(30000, 20000));
 	CHECK(header_size(crafted_tga(40000, 10000), "x.tga") == Vector2i(40000, 10000));
 	CHECK(header_size(crafted_tga(40000, 10000)) == Vector2i(-1, -1)); // no signature: only by its extension
+	// HDR, EXR and KTX (task 312).
+	CHECK(header_size(crafted_hdr(30000, 20000)) == Vector2i(30000, 20000));
+	CHECK(header_size(crafted_hdr(7, 3)) == Vector2i(7, 3));
+	CHECK(header_size(crafted_exr(30000, 20000)) == Vector2i(30000, 20000)); // past the channels and compression attributes
+	CHECK(header_size(crafted_exr(100, 50, -20, -10)) == Vector2i(100, 50)); // the window's corner is not at the origin
+	CHECK(header_size(crafted_ktx(1, 30000, 20000)) == Vector2i(30000, 20000));
+	CHECK(header_size(crafted_ktx(1, 30000, 20000, true)) == Vector2i(30000, 20000)); // the file's own byte order
+	CHECK(header_size(crafted_ktx(2, 30000, 20000)) == Vector2i(30000, 20000));
+	// Cut off before the size: unknown, never a crash or a wrong size.
+	Vector<uint8_t> cut_hdr = crafted_hdr(5, 5);
+	cut_hdr.resize(cut_hdr.size() - 6);
+	CHECK(header_size(cut_hdr) == Vector2i(-1, -1));
+	Vector<uint8_t> cut_exr = crafted_exr(5, 5);
+	cut_exr.resize(cut_exr.size() - 10);
+	CHECK(header_size(cut_exr) == Vector2i(-1, -1));
+	Vector<uint8_t> cut_ktx = crafted_ktx(1, 5, 5);
+	cut_ktx.resize(30);
+	CHECK(header_size(cut_ktx) == Vector2i(-1, -1));
+	Vector<uint8_t> no_window = bytes_of({ 0x76, 0x2F, 0x31, 0x01, 2, 0, 0, 0 }); // no attributes: the header ends at once
+	no_window.push_back(0);
+	CHECK(header_size(no_window) == Vector2i(-1, -1));
 	// Cut off, empty or not an image: unknown, never a crash.
 	Vector<uint8_t> cut = crafted_png(5, 5);
 	cut.resize(20);
@@ -546,6 +634,7 @@ TEST_CASE("[HtmlUI][Limits] image headers: the size is read without decoding, pe
 TEST_CASE("[HtmlUI][Limits] image headers: the gate refuses an oversized declaration before any decoding") {
 	Limits limits;
 	limits.max_image_dimension = 8192;
+	limits.max_image_pixels = 0; // the pixel count has its own test
 	ResourceGate gate;
 	gate.set_limits(&limits);
 	MessageCounter messages;
@@ -613,6 +702,43 @@ TEST_CASE("[HtmlUI][Limits] image headers: a data: URL, a file and an SVG that d
 		memdelete(view);
 	}
 	html_ui_clear_image_cache();
+}
+
+TEST_CASE("[HtmlUI][Limits] image headers: the pixel count is limited as well as the longest side (task 312)") {
+	Limits limits; // the defaults: 8192 a side, 32 Mpx
+	CHECK(limits.max_image_pixels == 8192 * 4096);
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	MessageCounter messages;
+	// 8192 x 8192 passed the dimension limit and is 256 MB as RGBA8: the pixel count refuses it.
+	const Vector<uint8_t> square = crafted_png(8192, 8192);
+	CHECK_FALSE(gate.image_data_header_ok("square.png", square.ptr(), square.size()));
+	CHECK(messages.any("max_image_pixels"));
+	CHECK(messages.any("8192x8192"));
+	const Vector<uint8_t> wide = crafted_png(8192, 4096); // exactly the limit
+	CHECK(gate.image_data_header_ok("wide.png", wide.ptr(), wide.size()));
+	const Vector<uint8_t> over = crafted_png(8192, 4097);
+	CHECK_FALSE(gate.image_data_header_ok("over.png", over.ptr(), over.size()));
+	const Vector<uint8_t> uhd = crafted_png(3840, 2160); // a 4K background is fine
+	CHECK(gate.image_data_header_ok("uhd.png", uhd.ptr(), uhd.size()));
+	// The new formats are refused from their headers too.
+	const Vector<uint8_t> hdr = crafted_hdr(8000, 8000);
+	CHECK_FALSE(gate.image_data_header_ok("sky.hdr", hdr.ptr(), hdr.size()));
+	const Vector<uint8_t> exr = crafted_exr(8000, 8000);
+	CHECK_FALSE(gate.image_data_header_ok("sky.exr", exr.ptr(), exr.size()));
+	const Vector<uint8_t> ktx = crafted_ktx(2, 8000, 8000);
+	CHECK_FALSE(gate.image_data_header_ok("sky.ktx2", ktx.ptr(), ktx.size()));
+	const Vector<uint8_t> ktx_ok = crafted_ktx(1, 4000, 4000);
+	CHECK(gate.image_data_header_ok("sky.ktx", ktx_ok.ptr(), ktx_ok.size()));
+	// A vector image is not held at its declared size: only the side limit applies to it.
+	CHECK(gate.image_size_ok("v.svg", 8000, 8000, false));
+	CHECK_FALSE(gate.image_size_ok("v.svg", 8000, 8000));
+	CHECK_FALSE(gate.image_size_ok("v.svg", 100000, 10, false));
+	// A decoded image the header did not describe is checked as well.
+	CHECK_FALSE(gate.image_size_ok("decoded.png", 6000, 6000));
+	limits.max_image_pixels = 0;
+	CHECK(gate.image_size_ok("decoded.png", 6000, 6000)); // 0 is no limit
+	CHECK(gate.image_data_header_ok("square.png", square.ptr(), square.size()));
 }
 
 // ---- Animations ----

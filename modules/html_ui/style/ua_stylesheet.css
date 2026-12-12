@@ -6,9 +6,11 @@ head, link, meta, script, style, title, base, template, area, datalist, noscript
 ruby { display: ruby }
 rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowrap }
 /* Chrome's html.css is in the HTML namespace: `hidden` means nothing on an SVG element (the svg element, and what is drawn by it, up to a
-   foreignObject, whose content is HTML again), and an embed ignores it. (hidden=until-found is hidden here too: there is no
-   content-visibility and no find in page to reveal it.) */
-[hidden]:not(embed):not(svg):not(svg *:not(foreignObject *)) { display: none }
+   foreignObject, whose content is HTML again), and an embed ignores it. hidden=until-found is not display: none: its box stays (with
+   its width, padding and border, and no height from its content) and only its contents are skipped; a fragment link to something inside
+   reveals it (HtmlView::_reveal_ancestors()). */
+[hidden]:not([hidden=until-found i]):not(embed):not(svg):not(svg *:not(foreignObject *)) { display: none }
+[hidden=until-found i]:not(embed):not(svg):not(svg *:not(foreignObject *)) { content-visibility: hidden }
 godot-slot { display: block }
 
 /* Directionality (HTML Rendering "bidirectional text"): the dir attribute, with dir=auto resolved by :dir(), and the isolation

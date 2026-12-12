@@ -21,7 +21,7 @@
 				Returns what a [code]&lt;canvas&gt;[/code] shows: the texture it was given, the texture of its [SubViewport], or the one of [method get_canvas_image]. Null when it shows nothing.
 			</description>
 		</method>
-		<method name="get_current_frame" experimental="">
+		<method name="get_current_frame">
 			<return type="float" />
 			<description>
 				Returns the frame a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) shows, as a frame of the animation (0 is its first). During playback that is a whole frame; after [method set_current_frame] it is the exact one asked for. 0 when no animation is loaded.
@@ -39,19 +39,19 @@
 				Returns the length of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (its segment) in seconds, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_count" experimental="">
+		<method name="get_frame_count">
 			<return type="float" />
 			<description>
 				Returns how many frames the whole animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) has (the last is one less), or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_rate" experimental="">
+		<method name="get_frame_rate">
 			<return type="float" />
 			<description>
 				Returns the frames per second the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) was made at, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_view" experimental="">
+		<method name="get_frame_view">
 			<return type="HtmlView" />
 			<description>
 				Returns the [HtmlView] an [code]&lt;iframe&gt;[/code] shows its document in, or null when the frame is not made yet or its depth is past [member HtmlView.max_iframe_depth]. Use it to reach the elements of the inner document.
@@ -243,7 +243,7 @@
 				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
 			</description>
 		</method>
-		<method name="set_current_frame" experimental="">
+		<method name="set_current_frame">
 			<return type="void" />
 			<param index="0" name="frame" type="float" />
 			<description>
@@ -580,7 +580,7 @@
 				The border box in the view, with scrolling applied. Runs a pending update first.
 			</description>
 		</method>
-		<method name="get_transformed_bounding_rect" experimental="">
+		<method name="get_transformed_bounding_rect">
 			<return type="Rect2" />
 			<description>
 				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports).

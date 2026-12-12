@@ -617,6 +617,12 @@ TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome
 	video_click(view, overflow.get_center());
 	view->update_now();
 	CHECK(part_rect(view, "media-overflow-menu").size.x >= 160.0f);
+	// The menu scales in over 0.3 s and its entries follow (task 311): a press needs it to be there.
+	view->set_manual_clock(true);
+	for (int i = 0; i < 60; i++) {
+		view->process_frame_for_test(1.0 / 60.0);
+	}
+	view->update_now();
 	CHECK(part_rect(view, "media-menu-play").size.y == 46.0f); // Chrome 159: 46 an entry
 	CHECK(part_rect(view, "media-menu-mute").size.y == 46.0f); // Chrome 159: 46 an entry
 	CHECK(part_rect(view, "media-menu-fullscreen").size.y == 46.0f); // Chrome 159: 46 an entry

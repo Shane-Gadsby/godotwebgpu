@@ -525,7 +525,7 @@ static const SvgFile *svg_load_file_unchecked(const String &p_url, const String 
 // is, though the raster itself would be clamped. Checked on every call, so a limit raised later lets the file through.
 const SvgFile *svg_load_file(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	const SvgFile *file = svg_load_file_unchecked(p_url, p_base_path, p_gate);
-	if (file && p_gate && !p_gate->image_size_ok(file->path.begins_with("data:") ? String("data:image/svg+xml") : file->path, (int)MIN(MAX(file->info.width, 0.0f), 2.0e9f), (int)MIN(MAX(file->info.height, 0.0f), 2.0e9f))) {
+	if (file && p_gate && !p_gate->image_size_ok(file->path.begins_with("data:") ? String("data:image/svg+xml") : file->path, (int)MIN(MAX(file->info.width, 0.0f), 2.0e9f), (int)MIN(MAX(file->info.height, 0.0f), 2.0e9f), false)) {
 		return nullptr;
 	}
 	return file;

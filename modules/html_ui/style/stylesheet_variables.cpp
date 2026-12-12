@@ -116,6 +116,77 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 	r_rule_counter += sheet.rules.size();
 }
 
+// The first family of a font-family declaration (an @font-face holds one), and the first url() of a src list.
+String first_family(const CssTokenList &p_tokens) {
+	String out;
+	for (const CssToken &t : p_tokens) {
+		if (t.type == CSS_TOKEN_COMMA) {
+			break;
+		}
+		if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
+			out += (out.is_empty() ? "" : " ") + t.value;
+		}
+	}
+	return out;
+}
+
+String first_url(const CssTokenList &p_tokens) {
+	for (int i = 0; i < p_tokens.size(); i++) {
+		const CssToken &t = p_tokens[i];
+		if (t.type == CSS_TOKEN_URL) {
+			return t.value;
+		}
+		if (t.type == CSS_TOKEN_FUNCTION && t.value == "url") {
+			for (int j = i + 1; j < p_tokens.size() && p_tokens[j].type != CSS_TOKEN_CLOSE_PAREN; j++) {
+				if (p_tokens[j].type == CSS_TOKEN_STRING) {
+					return p_tokens[j].value;
+				}
+			}
+		}
+	}
+	return String();
+}
+
+void scan_faces(const CssStyleSheetData &sheet, int p_base, const LineTable &p_lines, const String &p_path, Vector<StylesheetFontFace> &r_out) {
+	for (const CssRule &rule : sheet.rules) {
+		if (rule.type != CSS_RULE_FONT_FACE) {
+			continue;
+		}
+		StylesheetFontFace face;
+		face.file = p_path;
+		for (const CssDeclaration &d : rule.declarations) {
+			if (d.name == "font-family") {
+				face.family = first_family(d.value);
+			} else if (d.name == "src") {
+				const String url = first_url(d.value);
+				face.url = url.is_empty() ? url : css_resolve_url(url, p_path);
+			} else if (d.name == "font-weight") {
+				for (const CssToken &t : d.value) {
+					if (t.type == CSS_TOKEN_NUMBER) {
+						face.weight = (int)t.number;
+						break;
+					}
+					if (t.type == CSS_TOKEN_IDENT && (t.value == "bold" || t.value == "bolder")) {
+						face.weight = 700;
+						break;
+					}
+				}
+			} else if (d.name == "font-style") {
+				for (const CssToken &t : d.value) {
+					if (t.type == CSS_TOKEN_IDENT && (t.value == "italic" || t.value == "oblique")) {
+						face.italic = true;
+					}
+				}
+			}
+		}
+		if (face.family.is_empty()) {
+			continue;
+		}
+		p_lines.locate(p_base + MAX(0, rule.span.begin), face.line, face.column);
+		r_out.push_back(face);
+	}
+}
+
 bool parse_color_with(const CssTokenList &p_tokens, const Color &p_current, Color &r_color) {
 	if (p_tokens.is_empty()) {
 		return false;
@@ -148,6 +219,7 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 		CssStyleSheetData sheet;
 		css_parse_stylesheet(p_text, sheet);
 		scan_sheet(sheet, 0, lines, p_path, rule_counter, scan.variables);
+		scan_faces(sheet, 0, lines, p_path, scan.font_faces);
 		return scan;
 	}
 	Dom dom;
@@ -169,6 +241,7 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 				CssStyleSheetData sheet;
 				css_parse_stylesheet(t.text, sheet);
 				scan_sheet(sheet, t.span.begin, lines, p_path, rule_counter, scan.variables);
+				scan_faces(sheet, t.span.begin, lines, p_path, scan.font_faces);
 			}
 		}
 	}
@@ -183,6 +256,7 @@ StylesheetFileScan StylesheetVariables::scan_parsed(const String &p_file_text, c
 	for (const ParsedSheet &parsed : p_sheets) {
 		if (parsed.sheet) {
 			scan_sheet(*parsed.sheet, parsed.base, lines, p_path, rule_counter, scan.variables);
+			scan_faces(*parsed.sheet, parsed.base, lines, p_path, scan.font_faces);
 		}
 	}
 	return scan;
@@ -217,6 +291,11 @@ String StylesheetVariables::color_to_css(const Color &p_color) {
 }
 
 // ---- Index ----
+
+void StylesheetVariables::scan_font_faces(const CssStyleSheetData &p_sheet, const String &p_path, Vector<StylesheetFontFace> &r_faces) {
+	const LineTable lines(p_sheet.source);
+	scan_faces(p_sheet, 0, lines, p_path, r_faces);
+}
 
 int StylesheetVariableIndex::_find_file(const String &p_path) const {
 	for (int i = 0; i < files.size(); i++) {
@@ -436,6 +515,14 @@ Vector<StylesheetVariable> StylesheetVariableIndex::get_color_variables() const 
 				out.push_back(v);
 			}
 		}
+	}
+	return out;
+}
+
+Vector<StylesheetFontFace> StylesheetVariableIndex::get_font_faces() const {
+	Vector<StylesheetFontFace> out;
+	for (const StylesheetFileScan &file : files) {
+		out.append_array(file.font_faces);
 	}
 	return out;
 }

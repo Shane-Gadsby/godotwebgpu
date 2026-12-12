@@ -57,6 +57,7 @@ Limits Limits::from_project_settings() {
 	geti("html_ui/limits/max_selector_complexity", l.max_selector_complexity);
 	geti("html_ui/limits/max_import_depth", l.max_import_depth);
 	geti("html_ui/limits/max_image_dimension", l.max_image_dimension);
+	geti("html_ui/limits/max_image_pixels", l.max_image_pixels);
 	geti("html_ui/limits/max_images", l.max_images);
 	geti("html_ui/limits/max_animations", l.max_animations);
 	geti("html_ui/limits/max_svg_cache_bytes", l.max_svg_cache_bytes);
@@ -166,12 +167,16 @@ bool ResourceGate::count_image(const String &p_path) const {
 	return true;
 }
 
-bool ResourceGate::image_size_ok(const String &p_path, int p_width, int p_height) const {
-	if (!limits || limits->max_image_dimension <= 0) {
+bool ResourceGate::image_size_ok(const String &p_path, int p_width, int p_height, bool p_check_pixels) const {
+	if (!limits) {
 		return true;
 	}
-	if (p_width > limits->max_image_dimension || p_height > limits->max_image_dimension) {
+	if (limits->max_image_dimension > 0 && (p_width > limits->max_image_dimension || p_height > limits->max_image_dimension)) {
 		warn_once("image_dim:" + p_path, vformat("HtmlView: image '%s' is %dx%d, over max_image_dimension (%d); it is not drawn.", p_path, p_width, p_height, limits->max_image_dimension));
+		return false;
+	}
+	if (p_check_pixels && limits->max_image_pixels > 0 && (int64_t)p_width * (int64_t)p_height > (int64_t)limits->max_image_pixels) {
+		warn_once("image_px:" + p_path, vformat("HtmlView: image '%s' is %dx%d, %.1f million pixels, over max_image_pixels (%d); it is not drawn.", p_path, p_width, p_height, (double)p_width * (double)p_height / 1.0e6, limits->max_image_pixels));
 		return false;
 	}
 	return true;
