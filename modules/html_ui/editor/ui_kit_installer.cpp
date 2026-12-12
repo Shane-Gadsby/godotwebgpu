@@ -49,10 +49,10 @@
 
 namespace HtmlUI {
 
-const char *UiKitInstaller::STYLES[] = { "clean", "scifi", "fantasy" };
+const char *UiKitInstaller::STYLES[] = { "clean", "scifi", "fantasy", "neutral" };
 
 int UiKitInstaller::get_style_count() {
-	return 3;
+	return 4;
 }
 
 Vector<String> UiKitInstaller::get_file_list() {
@@ -180,6 +180,7 @@ public:
 		style->add_item(TTR("Clean"));
 		style->add_item(TTR("Sci-fi"));
 		style->add_item(TTR("Fantasy"));
+		style->add_item(TTR("Neutral"));
 		box->add_margin_child(TTR("Look (the starting tokens.css)"), style);
 		theme_box = memnew(CheckBox);
 		theme_box->set_text(TTR("Use the kit's theme as the project theme (when the project has none)"));

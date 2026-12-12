@@ -33,8 +33,8 @@ reads only those properties; it names no colour. Change a value in `tokens.css` 
 Theme: `theme.tres` reads `ui.css`, which imports `tokens.css` and `kit.css`, so native Controls (`Button`, `Label`, `LineEdit`,
 `PanelContainer`, `ProgressBar`) take the same colours, radii and fonts.
 
-`styles/` has three complete token sheets, the same names with other values: `clean.css`, `scifi.css` and `fantasy.css`. Copy one over
-`tokens.css` to make it yours, or switch at run time with `kit.set_style("scifi")` (`""` goes back to `tokens.css`). A game that ships one
+`styles/` has four complete token sheets, the same names with other values: `clean.css`, `scifi.css`, `fantasy.css` and `neutral.css` (graphite and silver, no hue). Copy one over
+`tokens.css` to make it yours, or switch at run time with `kit.set_style("scifi")` (or `"neutral"`) (`""` goes back to `tokens.css`). A game that ships one
 look hides the picker with `kit.allow_style_choice = false`.
 
 Fonts are Inter and JetBrains Mono (SIL Open Font License, licences in `fonts/`). Name your own in `--ui-font`.

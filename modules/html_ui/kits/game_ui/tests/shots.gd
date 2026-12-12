@@ -2,7 +2,7 @@ extends SceneTree
 ## Stills of every screen in every style, from the demo, in a window (Vulkan, a display or xvfb):
 ##
 ##   xvfb-run -a -s "-screen 0 3840x2160x24" godot --path . --resolution 1280x720 -s res://tests/shots.gd -- --out=/some/dir
-##       [--styles=clean,scifi,fantasy] [--screens=main_menu,pause,settings_video,...] [--suffix=_720p] [--locale=fr]
+##       [--styles=clean,scifi,fantasy,neutral] [--screens=main_menu,pause,settings_video,...] [--suffix=_720p] [--locale=fr]
 ##
 ## Files are <out>/<style>/<screen><suffix>.png. `res://tests/golden/<style>/<screen>.png` are these at 1280x720: `--out=res://tests/golden`
 ## writes them there.
@@ -29,7 +29,7 @@ func _arg(name: String, fallback: String = "") -> String:
 func _run() -> void:
 	out_dir = _arg("out", "user://shots")
 	suffix = _arg("suffix", "")
-	var styles := _arg("styles", "clean,scifi,fantasy").split(",")
+	var styles := _arg("styles", "clean,scifi,fantasy,neutral").split(",")
 	var screens := _arg("screens", ",".join(SCREENS)).split(",")
 	var locale := _arg("locale", "")
 	var size := _arg("size", "")  # the window: "3840x2160"

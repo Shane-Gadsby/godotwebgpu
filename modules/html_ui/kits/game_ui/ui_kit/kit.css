@@ -21,7 +21,10 @@ html {
 	font-size: var(--ui-font-size);
 	color: var(--ui-text);
 	background-color: transparent;
-	transition: opacity var(--ui-speed) ease-out, transform var(--ui-speed) ease-out;
+	/* Text from the glyph atlas, never from multichannel distance fields: a screen opened over another re-lays out its titles, the field pages
+	   of the screen below are rebuilt, and for one frame a title is drawn as a solid block of its colour. (Titles at 4K are over the size
+	   where the engine chooses fields by itself.) The kit never scales or rotates text, which is what fields are for. */
+	-godot-text-rendering: bitmap;
 }
 
 body {
@@ -29,15 +32,29 @@ body {
 	min-height: 100vh;
 }
 
-/* A screen that enters or leaves with the stack's classes. */
-html.-godot-screen-entering { opacity: 0; transform: translateY(1rem); }
-html.-godot-screen-leaving { opacity: 0; transform: translateY(-1rem); }
-html.-godot-screen-inactive { opacity: 0.35; }
+/*
+ * A screen that enters, leaves or is covered, in the stack's classes (on <html>). What moves is the screen's content, never the page: a
+ * screen's backdrop (the scrim over the game, the solid colour of the main menu) is not faded with its content, or two screens trading
+ * places would both be half see-through for a moment and the game would flash through between them. The backdrop of a screen only fades
+ * IN when it arrives and OUT when it is popped, while the screen below keeps its own, so what is behind the stack only ever gets
+ * darker as screens are pushed and lighter as they are popped.
+ */
+:is(.ui-screen, .ui-dialogue) > * {
+	transition: opacity var(--ui-speed) ease-out, transform var(--ui-speed) ease-out;
+}
+.ui-screen { transition: background-color var(--ui-speed) ease-out; }
+
+html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(1rem); }
+html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { opacity: 0; transform: translateY(-1rem); }
+html.-godot-screen-inactive :is(.ui-screen, .ui-dialogue) > * { opacity: 0; }  /* covered: gone from under the next screen, back when it is popped */
+html.-godot-screen-entering .ui-screen:not(.ui-screen--solid),
+html.-godot-screen-leaving .ui-screen:not(.ui-screen--solid) { background-color: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
-	html { transition: none; }
-	html.-godot-screen-entering,
-	html.-godot-screen-leaving { transform: none; }
+	:is(.ui-screen, .ui-dialogue) > *,
+	.ui-screen { transition: none; }
+	html.-godot-screen-entering :is(.ui-screen, .ui-dialogue) > *,
+	html.-godot-screen-leaving :is(.ui-screen, .ui-dialogue) > * { transform: none; }
 }
 
 h1, h2, h3, p { margin: 0; }
@@ -319,7 +336,7 @@ dialog h2 { margin-bottom: 0.5rem; font-family: var(--ui-font-display); font-siz
 dialog p { margin-bottom: 1.2rem; color: var(--ui-text-muted); }
 dialog .buttons { display: flex; flex-wrap: wrap; gap: 0.7rem; }
 dialog .buttons button { flex: 1 1 8rem; }
-.ui-screen:-godot-inert { opacity: 0.5; }
+.ui-screen:-godot-inert > * { opacity: 0.5; }  /* the content dims, the backdrop stays */
 
 /* ---------------------------------------------------------------------------------------------------------------------
    Main menu and pause menu
@@ -536,7 +553,7 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-ware .name { flex: 1 1 auto; font-weight: var(--ui-weight-bold); }
 .ui-ware .qty { color: var(--ui-text-muted); }
 .ui-ware .price { color: var(--ui-warning); font-variant-numeric: tabular-nums; }
-.ui-ware.-cant .price { color: var(--ui-danger); }
+.ui-ware.-unaffordable .price { color: var(--ui-danger); }
 .ui-shop-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .ui-stepper { display: inline-flex; align-items: center; gap: 0.4rem; }
 .ui-stepper button { min-width: var(--ui-touch-min); padding: 0.2rem; }

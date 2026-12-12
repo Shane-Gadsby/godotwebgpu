@@ -7,7 +7,7 @@ extends RefCounted
 
 const UiKit := preload("res://ui_kit/kit.gd")
 const SCREENS := ["main_menu", "pause_menu", "settings", "hud", "inventory", "dialogue", "shop"]
-const STYLES := ["clean", "scifi", "fantasy"]
+const STYLES := ["clean", "scifi", "fantasy", "neutral"]
 
 var failures: PackedStringArray = []
 ## Engine messages a test expects (a string in the message is enough).
@@ -235,6 +235,9 @@ func _drive(ui: HtmlUITester, view: HtmlView, key: String) -> void:
 	else:
 		ui.focus(element)
 		ui.press_key(KEY_RIGHT)
+	# On a window a changed display mode or size asks "Keep these display settings?": keep them.
+	if view.get_element_by_id("keep").has_attribute("open"):
+		ui.click("#keep-yes")
 	_drain(ui)
 
 
@@ -326,6 +329,7 @@ func test_picture_video_settings_reach_the_window() -> void:
 	s.set_value("video/mode", 0)
 	_eq(_runner.root.size, Vector2i(1280, 720), "window size")
 	s.set_value("video/resolution", "1600x900")
+	await _frames(4)  # a window manager answers a resize on a later frame
 	_eq(_runner.root.size, Vector2i(1600, 900), "window size after a change")
 
 
@@ -804,13 +808,15 @@ func test_accessibility_settings_change_what_the_screens_draw() -> void:
 	_check(absf(size_after / size_before - 1.5) < 0.02, "the title grew %.2f times for a text scale of 1.5 (%f -> %f)" % [size_after / size_before, size_before, size_after])
 	_check(ui.get_rect("#continue").size.y > height_before, "the buttons did not grow with the text")
 	# Reduced motion turns the screen transitions off.
+	var moving := view.query_selector(".ui-screen > *")
+	_check(not view.get_computed_style(moving, "transition-duration").begins_with("0s"), "the screen's content has no transition to turn off: " + view.get_computed_style(moving, "transition-duration"))
 	_kit.settings.set_value("access/text_scale", 1.0)
 	_kit.settings.set_value("access/reduced_motion", 2)
 	ui.settle()
-	_check(view.get_computed_style(view.get_document_element(), "transition-duration").begins_with("0"), "reduced motion left the page's transition on: " + view.get_computed_style(view.get_document_element(), "transition-duration"))
+	_check(view.get_computed_style(moving, "transition-duration").begins_with("0"), "reduced motion left the content's transition on: " + view.get_computed_style(moving, "transition-duration"))
 	_kit.settings.set_value("access/reduced_motion", 1)
 	ui.settle()
-	_check(not view.get_computed_style(view.get_document_element(), "transition-duration").begins_with("0s"), "motion did not come back")
+	_check(not view.get_computed_style(moving, "transition-duration").begins_with("0s"), "motion did not come back")
 	_drain(ui)
 
 
@@ -992,7 +998,7 @@ func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
 		"inventory": [{"id": "pelt", "name": "Pelt", "price": 10, "count": 4}]})
 	ui.settle()
 	_check(ui.assert_text("#gold", "100"), "gold")
-	_check(ui.query("[data-id=gem]").has_class("-cant"), "a ware that costs too much is not marked")
+	_check(ui.query("[data-id=gem]").has_class("-unaffordable"), "a ware that costs too much is not marked")
 	# What cannot be afforded asks for nothing.
 	ui.click("[data-id=gem]")
 	_check(ui.assert_visible("#confirm", false), "a deal opened for something unaffordable")
@@ -1291,10 +1297,10 @@ func test_changing_the_style_restyles_open_screens_and_native_controls() -> void
 	var clean_fill: Color = (native.get_theme_stylebox("normal", "Button") as StyleBoxFlat).bg_color
 	_check(_same_color(clean_text, Color.html("#e8ebf3")), "clean: a native Button's text is not the text token: %s" % str(clean_text))
 	_check(_same_color(clean_fill, Color.html("#232938")), "clean: a native Button's fill is not the raised surface: %s" % str(clean_fill))
-	for style in ["fantasy", "scifi"]:
+	for style in ["fantasy", "scifi", "neutral"]:
 		_kit.set_style(style)
 		ui.settle()
-		var accent := Color.html("#e0b050") if style == "fantasy" else Color.html("#19e3ff")
+		var accent := Color.html({"fantasy": "#e0b050", "scifi": "#19e3ff", "neutral": "#d6d6d9"}[style])
 		var shown := _css_color(view.get_computed_style(button, "background-color"))
 		_check(_same_color(shown, accent), "%s: the open screen's primary button is %s, expected %s" % [style, str(shown), str(accent)])
 		var theme: Theme = _kit.make_theme()
@@ -1506,3 +1512,80 @@ func test_up_and_down_leave_a_select_and_left_and_right_change_it() -> void:
 	ui.press_key(KEY_RIGHT)
 	_check(_kit.settings.get_value("video/vsync") != before, "Right did not change the select")
 	_drain(ui)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Screen transitions: the dark behind a screen never lets go
+
+
+## How much of what is behind the stack the screens hide right now: each screen's backdrop (its `.ui-screen` background, a solid colour
+## or a gradient) at the opacity it is drawn with, laid over one another. A transition that fades a screen's backdrop out while the next
+## one's fades in dips here, and the game shows through for a few frames.
+func _backdrop_coverage(stack: HtmlScreenStack) -> float:
+	var clear := 1.0
+	for child in stack.get_children():
+		var view := child as HtmlView
+		if view == null:
+			continue
+		var panel := view.query_selector(".ui-screen")
+		if panel == null:
+			continue
+		var alpha := _css_color(view.get_computed_style(panel, "background-color")).a
+		if view.get_computed_style(panel, "background-image") != "none":
+			alpha = 1.0
+		var opacity := 1.0
+		for element in [view.get_document_element(), view.get_body(), panel]:
+			opacity *= float(view.get_computed_style(element, "opacity"))
+		clear *= 1.0 - alpha * opacity
+	return 1.0 - clear
+
+
+## Frames of a transition, as the coverage seen on each, until `settle_seconds` have passed.
+func _sample_coverage(stack: HtmlScreenStack, seconds: float) -> Array[float]:
+	var samples: Array[float] = []
+	var start := Time.get_ticks_msec()
+	while (Time.get_ticks_msec() - start) / 1000.0 < seconds:
+		await _runner.process_frame
+		samples.append(_backdrop_coverage(stack))
+	return samples
+
+
+func _assert_no_dip(samples: Array[float], before: float, what: String) -> void:
+	_check(samples.size() > 5, "%s: only %d frames were sampled" % [what, samples.size()])
+	var after: float = samples[samples.size() - 1]
+	var floor_value := minf(before, after) - 0.02
+	var worst := 1.0
+	for s in samples:
+		worst = minf(worst, s)
+	_check(worst >= floor_value, "%s: the backdrop dipped to %.2f between %.2f and %.2f (the game showed through mid-transition)" % [what, worst, before, after])
+
+
+## A screen pushed over another, and popped again: the dark behind them only ever goes from one steady value to the next, never lower
+## than both. Covers a translucent screen over the game, a screen over a solid one and a screen over a translucent one.
+func test_screen_transitions_do_not_flash_the_game_through() -> void:
+	var stack := HtmlScreenStack.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_runner.host.add_child(stack)
+	for first in ["main_menu", "pause_menu"]:
+		var base: HtmlView = load("res://ui_kit/screens/%s.gd" % first).new()
+		stack.push(base)
+		await _wait(0.5)
+		var before := _backdrop_coverage(stack)
+		_check(before > 0.5, "%s has no backdrop to speak of: %.2f" % [first, before])
+		# A confirm dialog dims the screen's content (it is inert), not its backdrop.
+		var confirm := base.get_element_by_id("confirm")
+		if confirm != null:
+			confirm.show_modal()
+			_assert_no_dip(await _sample_coverage(stack, 0.4), before, "%s with a dialog open" % first)
+			confirm.close("cancel")
+			_assert_no_dip(await _sample_coverage(stack, 0.4), before, "%s with a dialog closed again" % first)
+		var over: HtmlView = load("res://ui_kit/screens/settings.gd").new()
+		stack.push(over)
+		_assert_no_dip(await _sample_coverage(stack, 0.5), before, "%s then Settings" % first)
+		var both := _backdrop_coverage(stack)
+		stack.back()
+		_assert_no_dip(await _sample_coverage(stack, 0.5), both, "back from Settings to %s" % first)
+		_check(absf(_backdrop_coverage(stack) - before) < 0.02, "%s: the backdrop after closing Settings is %.2f, was %.2f" % [first, _backdrop_coverage(stack), before])
+		stack.clear()
+		await _wait(0.1)
+

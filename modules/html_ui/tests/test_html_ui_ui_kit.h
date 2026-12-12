@@ -60,7 +60,7 @@ static String text_of(const String &p_path) {
 TEST_CASE("[HtmlUI][EditorTools] the editor carries every file of the UI kit") {
 	const Vector<String> files = UiKitInstaller::get_file_list();
 	CHECK(files.size() > 30);
-	for (const String &f : { "kit.gd", "kit.css", "ui.css", "tokens.css", "theme.tres", "README.md", "styles/clean.css", "styles/scifi.css", "styles/fantasy.css",
+	for (const String &f : { "kit.gd", "kit.css", "ui.css", "tokens.css", "theme.tres", "README.md", "styles/clean.css", "styles/scifi.css", "styles/fantasy.css", "styles/neutral.css",
 				 "screens/settings.gd", "screens/settings.html", "components/ui-meter.html", "scripts/settings.gd", "scripts/input_bindings.gd", "strings.gd", "fonts/Inter_Regular.woff2" }) {
 		CHECK_MESSAGE(files.has(f), vformat("%s is not in the embedded kit", f));
 	}
@@ -99,6 +99,15 @@ TEST_CASE("[HtmlUI][EditorTools] an install writes the kit, starts from the chos
 	r = UiKitInstaller::install(dir, "fantasy", true, false);
 	CHECK(r.written.has("tokens.css"));
 	CHECK(text_of(dir + "/tokens.css") == text_of(dir + "/styles/fantasy.css"));
+
+	// Every look the dialog offers is a style the kit has, and starts from its own sheet.
+	for (int i = 0; i < UiKitInstaller::get_style_count(); i++) {
+		const String look = scratch(String("look") + UiKitInstaller::STYLES[i]) + "/kit";
+		r = UiKitInstaller::install(look, UiKitInstaller::STYLES[i], false, false);
+		CHECK_MESSAGE(r.error.is_empty(), UiKitInstaller::STYLES[i]);
+		CHECK(text_of(look + "/tokens.css") == text_of(look + "/styles/" + UiKitInstaller::STYLES[i] + ".css"));
+	}
+	CHECK(UiKitInstaller::get_style_count() == 4);
 
 	// Clean is the kit's own tokens.css.
 	const String clean = scratch("clean") + "/kit";

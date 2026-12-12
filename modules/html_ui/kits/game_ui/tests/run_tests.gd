@@ -81,6 +81,8 @@ func _reset() -> void:
 	Kit.release_instance()
 	_cleanup_files()
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	if DisplayServer.get_name() != "headless":
+		root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1280, 720)
 	host = Control.new()
 	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

@@ -16,7 +16,7 @@ const Settings := preload("scripts/settings.gd")
 const InputBindings := preload("scripts/input_bindings.gd")
 const Strings := preload("strings.gd")
 
-const STYLES := ["clean", "scifi", "fantasy"]
+const STYLES := ["clean", "scifi", "fantasy", "neutral"]
 
 static var _instance: RefCounted
 
@@ -136,7 +136,7 @@ func _restyle_views() -> void:
 			view.stylesheets = get_sheets()
 
 
-## Switches to a preset ("clean", "scifi", "fantasy") or back to the project's own tokens ("").
+## Switches to a preset ("clean", "scifi", "fantasy", "neutral") or back to the project's own tokens ("").
 func set_style(style_name: String) -> void:
 	if style_name == style or (not style_name.is_empty() and not STYLES.has(style_name)):
 		return
