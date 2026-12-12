@@ -714,7 +714,17 @@ TEST_CASE("[HtmlUI][Pointer] touch-action: a touch scrolls only where the page a
 class DropTarget : public Control {
 	GDCLASS(DropTarget, Control);
 
+protected:
+	void _notification(int p_what) {
+		if (p_what == NOTIFICATION_DRAG_BEGIN) {
+			drag_begins++;
+		} else if (p_what == NOTIFICATION_DRAG_END) {
+			drag_ends++;
+		}
+	}
+
 public:
+	int drag_begins = 0, drag_ends = 0;
 	Variant received;
 	bool dropped = false;
 	bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override { return true; }
@@ -996,6 +1006,234 @@ TEST_CASE("[HtmlUI][DragDrop][ChromeTrace] dragenter is not repeated at the body
 	view->gui_input(button(Vector2(50, 250), false));
 	CHECK(String(",").join(ears.targets) == "b,c");
 	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] the drag image follows the transforms of the element's ancestors, 2D and 3D") {
+	// The boxes are what Chrome gives getBoundingClientRect() for the same pages (dragdrop_trace/bbox.mjs).
+	struct Case {
+		const char *name;
+		const char *html;
+		Rect2 chrome;
+		bool projected; // the ghost carries a projected (3D) layer
+	};
+	static const Case cases[] = {
+		{ "rotate90", "<style>body{margin:0}#w{position:absolute;left:100px;top:100px;width:200px;height:100px;transform:rotate(90deg)}#a{width:100px;height:50px;background:#36f}</style><div id=w><div id=a draggable=true></div></div>", Rect2(200, 50, 50, 100), false },
+		{ "rotate30_nested", "<style>body{margin:0}#w{position:absolute;left:100px;top:100px;width:200px;height:100px;transform:rotate(30deg)}#m{margin:10px 20px;transform:scale(1.5)}#a{width:100px;height:50px;background:#36f}</style><div id=w><div id=m><div id=a draggable=true></div></div></div>", Rect2(84.83f, 44.53f, 167.4f, 139.95f), false },
+		{ "tilt_y", "<style>body{margin:0}#w{position:absolute;left:100px;top:50px;width:300px;height:200px;perspective:500px}#in{width:300px;height:200px;transform:rotateY(50deg)}#a{width:100px;height:100px;margin-left:20px;background:#36f}</style><div id=w><div id=in><div id=a draggable=true></div></div></div>", Rect2(145.66f, 25.13f, 84.13f, 124.87f), true },
+		{ "tilt_x_preserve", "<style>body{margin:0}#w{position:absolute;left:100px;top:50px;width:300px;height:200px;perspective:600px;transform-style:preserve-3d;transform:rotateX(40deg)}#a{width:100px;height:100px;margin:20px;background:#36f;transform:translateZ(30px)}</style><div id=w><div id=a draggable=true></div></div>", Rect2(113.16f, 65.19f, 105.26f, 80.64f), true },
+	};
+	Window *root = SceneTree::get_singleton()->get_root();
+	for (const Case &c : cases) {
+		INFO(c.name);
+		HtmlView *view = make_view(c.html, Size2(600, 400));
+		root->add_child(view);
+		const Vector2 grab_point = c.chrome.get_center();
+		view->gui_input(button(grab_point, true));
+		view->gui_input(motion(grab_point + Vector2(0, 8)));
+		REQUIRE(view->is_dragging());
+		DragDrop &dd = view->get_drag_drop();
+		Control *ghost = dd.get_ghost(*view);
+		REQUIRE(ghost != nullptr);
+		// The snapshot is the box as drawn, and it sits over it: moved with the pointer from there.
+		CHECK(Math::abs(ghost->get_size().x - c.chrome.size.x) < 1.5f);
+		CHECK(Math::abs(ghost->get_size().y - c.chrome.size.y) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().x - c.chrome.position.x) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().y - c.chrome.position.y) < 1.5f);
+		bool moving_layer = false, projected = false;
+		for (const PaintOp &op : dd.get_ghost_list().ops) {
+			if (op.type == PAINT_PUSH_LAYER) {
+				moving_layer = moving_layer || op.viewport_index >= 0 || op.transform != Transform2D();
+				projected = projected || op.viewport_index >= 0;
+			}
+		}
+		CHECK(moving_layer);
+		CHECK(projected == c.projected);
+		view->gui_input(motion(grab_point + Vector2(40, 108)));
+		CHECK(Math::abs(ghost->get_position().x - (c.chrome.position.x + 40)) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().y - (c.chrome.position.y + 100)) < 1.5f);
+		view->cancel_drag();
+		root->remove_child(view);
+		memdelete(view);
+	}
+}
+
+// What the lead of a gamepad drag sees: the page's rows on the left, a Control on the right.
+static const char *PAD_ROWS = "<style>body{margin:0} .r{width:100px;height:100px}</style>"
+							  "<div class='r' id='a' draggable='true' tabindex='0'>A</div><div class='r' id='b' tabindex='0'>B</div>";
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a drag moves onto a Control, back to the page, and drops on either") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(PAD_ROWS, Size2(300, 300));
+	DropTarget *target = memnew(DropTarget);
+	target->set_position(Point2(450, 20));
+	target->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(target);
+	DndLog log;
+	log.accept.insert("b");
+	Ref<RefCounted> item;
+	item.instantiate();
+	log.payload = item;
+	watch(view, log, ids("a", "b"));
+	DragDrop &dd = view->get_drag_drop();
+
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	REQUIRE(view->is_dragging());
+	CHECK_FALSE(dd.is_native());
+	CHECK(target->drag_begins == 0);
+
+	// Right of the page there is the Control, which takes drops: the page's target is left, Godot's drag begins.
+	log.clear();
+	view->gui_input(action("ui_right"));
+	CHECK(dd.get_control_target() == target->get_instance_id());
+	CHECK(dd.is_native());
+	CHECK(root->gui_is_dragging());
+	CHECK(target->drag_begins == 1);
+	CHECK(log.joined().contains("dragleave@a"));
+	CHECK(dd.is_accepting());
+	CHECK(dd.has_ghost());
+
+	// Back to the left: the row that accepts takes it, and the Control is left.
+	log.clear();
+	view->gui_input(action("ui_left"));
+	CHECK(dd.get_control_target() == ObjectID());
+	CHECK(view->get_element_by_id("b")->matches(":-godot-drop-target"));
+	CHECK(log.joined().contains("dragenter@b"));
+
+	// And onto the Control again, which is where it is put down.
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	log.clear();
+	view->gui_input(action("ui_accept"));
+	CHECK(target->dropped);
+	CHECK(HtmlDataTransfer::from_variant(target->received)->get_data("application/x-item").operator Object *() == item.ptr());
+	CHECK(log.joined() == "dragend@a");
+	CHECK(log.end_effect == "copy");
+	CHECK(target->drag_ends == 1);
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Again, and this time put down on the page after visiting the Control.
+	target->dropped = false;
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	view->gui_input(action("ui_left"));
+	log.clear();
+	view->gui_input(action("ui_accept"));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.joined().contains("drop@b"));
+	CHECK(log.joined().ends_with("dragend@a"));
+	CHECK(target->drag_ends == 2);
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Cancelled over the Control: nothing dropped, dragend with no operation.
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	log.clear();
+	view->gui_input(action("ui_cancel"));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.joined() == "dragend@a");
+	CHECK(log.end_effect == "none");
+	CHECK_FALSE(root->gui_is_dragging());
+	root->remove_child(view);
+	root->remove_child(target);
+	memdelete(view);
+	memdelete(target);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a Control that takes nothing is not a target") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(PAD_ROWS, Size2(300, 300));
+	DragSource *plain = memnew(DragSource); // can_drop_data is false
+	plain->set_position(Point2(450, 20));
+	plain->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(plain);
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	REQUIRE(view->is_dragging());
+	view->gui_input(action("ui_right"));
+	CHECK(view->get_drag_drop().get_control_target() == ObjectID());
+	CHECK_FALSE(view->get_drag_drop().is_native());
+	view->cancel_drag();
+	root->remove_child(view);
+	root->remove_child(plain);
+	memdelete(view);
+	memdelete(plain);
+}
+
+struct EmulationScope {
+	bool old;
+	EmulationScope(bool p_value) {
+		old = Input::get_singleton()->is_emulating_mouse_from_touch();
+		Input::get_singleton()->set_emulate_mouse_from_touch(p_value);
+	}
+	~EmulationScope() { Input::get_singleton()->set_emulate_mouse_from_touch(old); }
+};
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] touch: a drag leaving the page reaches Controls without emulate_mouse_from_touch") {
+	EmulationScope no_emulation(false);
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view("<style>body{margin:0} .r{width:100px;height:100px}</style>"
+							   "<div class='r' id='a' draggable='true' style='touch-action:none'>A</div><div class='r' id='b'>B</div>",
+			Size2(300, 300));
+	DropTarget *target = memnew(DropTarget);
+	target->set_position(Point2(450, 20));
+	target->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(target);
+	DndLog log;
+	Ref<RefCounted> item;
+	item.instantiate();
+	log.payload = item;
+	watch(view, log, ids("a", "b"));
+
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	REQUIRE(view->is_dragging());
+	CHECK_FALSE(view->get_drag_drop().is_native());
+	view->gui_input(touch_drag(0, Vector2(350, 60), Vector2(300, -90))); // out of the page
+	CHECK(view->get_drag_drop().is_native());
+	CHECK(root->gui_is_dragging());
+	view->gui_input(touch_drag(0, Vector2(500, 60), Vector2(150, 0))); // over the Control
+	log.clear();
+	view->gui_input(touch(0, Vector2(500, 60), false));
+	CHECK(target->dropped);
+	CHECK(HtmlDataTransfer::from_variant(target->received)->get_data("application/x-item").operator Object *() == item.ptr());
+	CHECK(log.joined() == "dragend@a");
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Lifting the finger over nothing: no drop, no operation.
+	target->dropped = false;
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	view->gui_input(touch_drag(0, Vector2(350, 260), Vector2(300, 110)));
+	CHECK(view->get_drag_drop().is_native());
+	log.clear();
+	view->gui_input(touch(0, Vector2(350, 260), false));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.end_effect == "none");
+	CHECK_FALSE(root->gui_is_dragging());
+
+	// Cancelled (the system took the touch): the Viewport's drag ends without a drop.
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	view->gui_input(touch_drag(0, Vector2(500, 60), Vector2(450, -90)));
+	REQUIRE(root->gui_is_dragging());
+	view->cancel_drag();
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(target->dropped);
+	root->remove_child(view);
+	root->remove_child(target);
+	memdelete(view);
+	memdelete(target);
 }
 
 } // namespace TestHtmlUIDragDrop

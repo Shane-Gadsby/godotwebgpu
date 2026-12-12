@@ -82,6 +82,7 @@ private:
 	bool native = false; // handed over to the Viewport's drag and drop (the pointer left the view)
 	bool dropped_here = false; // native: the drop landed on this view, the Viewport's DRAG_END finishes the drag
 	bool finishing = false;
+	ObjectID ctrl_target; // keyboard or gamepad: the Control the drag is over (native: the Viewport's drag is the one in progress)
 	bool fresh = false; // begun this frame: the next tick repeats nothing
 	bool accepting = false; // the last dragover was cancelled and its drop effect is allowed
 	bool only_over = false; // Chrome: the last update changed the target (dragenter, dragleave): the next one is a bare dragover, no drag
@@ -126,6 +127,13 @@ private:
 	void _move_ghost(HtmlView &p_view);
 	void _read_modifiers(const Ref<InputEvent> &p_event);
 	bool _kbd_navigate(HtmlView &p_view, int p_direction);
+	static bool _kbd_score(const Rect2 &p_cur, const Rect2 &p_c, float &r_score);
+	static Rect2 _control_rect(HtmlView &p_view, Control *p_control);
+	void _collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<Control *> &r_out, int &r_budget);
+	void _kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center);
+	Vector2 last_pushed; // the viewport position of the last mouse motion a touch drag made for the Viewport
+	void _push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what);
+	static bool _emulating_mouse();
 
 public:
 	static NodeId draggable_for(HtmlView &p_view, NodeId p_node); // the draggable element at or above p_node, or none
@@ -139,6 +147,7 @@ public:
 	NodeId get_source() const { return source.id; }
 	NodeId get_over() const { return over.id; }
 	NodeId get_accepted() const { return accepted.id; }
+	ObjectID get_control_target() const { return ctrl_target; } // keyboard and gamepad: the Control the drag is over
 	Ref<HtmlDataTransfer> get_transfer() const { return transfer; }
 	int get_ghost_op_count() const { return ghost_ops; } // tests
 	const DisplayList &get_ghost_list() const { return ghost_list; } // tests

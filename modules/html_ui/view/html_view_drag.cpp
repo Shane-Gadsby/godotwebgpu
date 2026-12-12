@@ -221,12 +221,15 @@ bool DragDrop::touch_move(HtmlView &p_view, int p_index, const Vector2 &p_pos) {
 	}
 	if (phase == PHASE_ACTIVE) {
 		if (!native) {
-			if (!Rect2(Vector2(), p_view.get_size()).has_point(p_pos) && p_view.is_inside_tree() && Input::get_singleton() && Input::get_singleton()->is_emulating_mouse_from_touch()) {
+			if (!Rect2(Vector2(), p_view.get_size()).has_point(p_pos) && p_view.is_inside_tree()) {
 				pos = p_pos;
-				_to_native(p_view);
+				_to_native(p_view); // pushes its first motion
 			} else {
 				_step(p_view, p_pos);
 			}
+		} else {
+			pos = p_pos;
+			_push_mouse(p_view, p_pos, 0);
 		}
 		return true;
 	}
@@ -245,7 +248,12 @@ bool DragDrop::touch_up(HtmlView &p_view, int p_index, const Vector2 &p_pos, boo
 		return false;
 	}
 	if (native) {
-		// The Viewport finishes it with the emulated mouse release.
+		// The Viewport finishes it with the mouse release: Godot's, when it makes mouse events from touches, else ours.
+		if (!p_cancelled) {
+			_push_mouse(p_view, p_pos, 1);
+		} else if (p_view.is_inside_tree()) {
+			p_view.get_viewport()->gui_cancel_drag();
+		}
 		return true;
 	}
 	if (!p_cancelled && p_pos != pos) {
@@ -253,6 +261,41 @@ bool DragDrop::touch_up(HtmlView &p_view, int p_index, const Vector2 &p_pos, boo
 	}
 	_finish(p_view, !p_cancelled, p_pos);
 	return true;
+}
+
+bool DragDrop::_emulating_mouse() {
+	return Input::get_singleton() && Input::get_singleton()->is_emulating_mouse_from_touch();
+}
+
+// Godot's drag and drop is driven by the mouse, and a touch has none unless the project asks Godot to make one
+// (input_devices/pointing/emulate_mouse_from_touch). Without it the touch hands the Viewport the mouse events it would have made:
+// p_what 0 is the finger moving, 1 it lifting. They carry the emulation device id, so the page ignores them as it does Godot's own.
+void DragDrop::_push_mouse(HtmlView &p_view, const Vector2 &p_pos, int p_what) {
+	if (_emulating_mouse() || !p_view.is_inside_tree()) {
+		return;
+	}
+	const Vector2 at = p_view.get_global_transform_with_canvas().xform(p_pos);
+	if (p_what == 0) {
+		Ref<InputEventMouseMotion> mm;
+		mm.instantiate();
+		mm->set_device(InputEvent::DEVICE_ID_EMULATION);
+		mm->set_position(at);
+		mm->set_global_position(at);
+		mm->set_relative(at - last_pushed);
+		mm->set_button_mask(MouseButtonMask::LEFT);
+		last_pushed = at;
+		p_view.get_viewport()->push_input(mm);
+	} else {
+		Ref<InputEventMouseButton> mb;
+		mb.instantiate();
+		mb->set_device(InputEvent::DEVICE_ID_EMULATION);
+		mb->set_position(at);
+		mb->set_global_position(at);
+		mb->set_button_index(MouseButton::LEFT);
+		mb->set_pressed(false);
+		mb->set_button_mask(MouseButtonMask::NONE);
+		p_view.get_viewport()->push_input(mb);
+	}
 }
 
 bool DragDrop::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
@@ -532,6 +575,7 @@ void DragDrop::_reset(HtmlView &p_view) {
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
+	ctrl_target = ObjectID();
 	transfer.unref();
 	touch_index = -1;
 	needs_hold = false;
@@ -566,6 +610,7 @@ void DragDrop::clear(HtmlView &p_view) {
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
+	ctrl_target = ObjectID();
 	transfer.unref();
 }
 
@@ -611,6 +656,10 @@ void DragDrop::_to_native(HtmlView &p_view) {
 	_set_accepted(p_view, INVALID_NODE, false);
 	native = true;
 	p_view.force_drag(Variant(transfer), nullptr);
+	last_pushed = p_view.get_global_transform_with_canvas().xform(pos);
+	if (kind == KIND_TOUCH) {
+		_push_mouse(p_view, pos, 0);
+	}
 }
 
 bool DragDrop::can_drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_data) {
@@ -886,6 +935,17 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 				case PAINT_PUSH_CLIP:
 				case PAINT_PUSH_LAYER:
 				default: {
+					if (op.type == PAINT_PUSH_LAYER && ancestor_layers.has(op.box) && (op.viewport_index >= 0 || op.transform != Transform2D())) {
+						PaintOp bare = op;
+						bare.opacity = 1.0f;
+						bare.ancestor_alpha = 1.0f;
+						bare.filter_index = -1;
+						bare.mask_index = -1;
+						bare.resource_index = -1;
+						included.push_back(true);
+						ghost_list.ops.push_back(bare);
+						break;
+					}
 					for (BoxId b = op.box; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
 						if (b == root) {
 							inc = true;
@@ -910,6 +970,13 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 			}
 		}
 		ghost_list.gradients = p_view.display_list.gradients;
+		ghost_list.styleboxes = p_view.display_list.styleboxes;
+		ghost_list.materials = p_view.display_list.materials;
+		ghost_list.textures = p_view.display_list.textures;
+		ghost_list.filters = p_view.display_list.filters;
+		ghost_list.viewports = p_view.display_list.viewports;
+		ghost_list.polygons = p_view.display_list.polygons;
+		ghost_list.masks = p_view.display_list.masks;
 		ghost_ops = ghost_list.ops.size();
 	}
 	p_view.dom.set_state(img, STATE_DRAG_IMAGE, false);
@@ -1006,6 +1073,20 @@ bool DragDrop::put_down(HtmlView &p_view) {
 	if (phase != PHASE_ACTIVE || kind != KIND_KEYBOARD) {
 		return false;
 	}
+	if (native && p_view.is_inside_tree()) {
+		Viewport *vp = p_view.get_viewport();
+		Control *c = ctrl_target.is_valid() ? ObjectDB::get_instance<Control>(ctrl_target) : nullptr;
+		if (c && c->is_inside_tree()) {
+			// On a Control: the Viewport drops it there, and its DRAG_END gives the source its dragend with the operation.
+			vp->gui_perform_drop_at(c->get_size() * 0.5f, c);
+		} else {
+			// Back on the page after visiting a Control: an ordinary drop here, then the Viewport's drag is over.
+			native = false;
+			_finish(p_view, true, pos);
+			vp->gui_cancel_drag();
+		}
+		return true;
+	}
 	_finish(p_view, true, pos);
 	return true;
 }
@@ -1053,6 +1134,73 @@ bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 	return false;
 }
 
+// The score of a candidate in the direction of travel (both rectangles already turned so that the direction is "right"): how far
+// along, how far off to the side, how little it overlaps. False for one that is not further along than where it starts.
+bool DragDrop::_kbd_score(const Rect2 &p_cur, const Rect2 &p_c, float &r_score) {
+	const float cur_end = p_cur.position.x + p_cur.size.x;
+	const float c_end = p_c.position.x + p_c.size.x;
+	if (!(p_c.position.x + p_c.size.x * 0.5f > p_cur.position.x + p_cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
+		return false;
+	}
+	const float along = MAX(0.0f, p_c.position.x - cur_end);
+	const float gap = MAX(0.0f, MAX(p_c.position.y - (p_cur.position.y + p_cur.size.y), p_cur.position.y - (p_c.position.y + p_c.size.y)));
+	const float overlap = MAX(0.0f, MIN(p_c.position.y + p_c.size.y, p_cur.position.y + p_cur.size.y) - MAX(p_c.position.y, p_cur.position.y));
+	const float center_dy = Math::abs((p_c.position.y + p_c.size.y * 0.5f) - (p_cur.position.y + p_cur.size.y * 0.5f));
+	r_score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
+	return true;
+}
+
+// A Control's box in the view's space.
+Rect2 DragDrop::_control_rect(HtmlView &p_view, Control *p_control) {
+	const Transform2D to_view = p_view.get_global_transform_with_canvas().affine_inverse() * p_control->get_global_transform_with_canvas();
+	return to_view.xform(Rect2(Vector2(), p_control->get_size()));
+}
+
+// The visible Controls of the view's viewport that a drag could land on, outside this view and the drag's ghost.
+void DragDrop::_collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<Control *> &r_out, int &r_budget) {
+	for (int i = 0; i < p_node->get_child_count() && r_budget > 0; i++) {
+		::Node *n = p_node->get_child(i);
+		r_budget--;
+		if (n == &p_view || n->get_instance_id() == ghost_id || Object::cast_to<Viewport>(n)) {
+			continue; // another Window or SubViewport has a drag of its own
+		}
+		Control *c = Object::cast_to<Control>(n);
+		if (c && !c->is_visible_in_tree()) {
+			continue;
+		}
+		if (c && c->get_mouse_filter_with_override() != Control::MOUSE_FILTER_IGNORE && c->get_size().x > 0.0f && c->get_size().y > 0.0f) {
+			r_out.push_back(c);
+		}
+		_collect_controls(p_view, n, r_out, r_budget);
+	}
+}
+
+// The drag moves onto a Control: the page's target is left, and the Viewport's drag (Godot's own, which tells every Control that a
+// drag began and ends) carries it from here, as it does when the pointer leaves the page.
+void DragDrop::_kbd_enter_control(HtmlView &p_view, Control *p_control, const Vector2 &p_center) {
+	if (ref_alive(p_view.dom, over)) {
+		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	over = DomRef();
+	_set_accepted(p_view, INVALID_NODE, false);
+	pos = p_center;
+	canvas_pos = p_view.get_global_transform().xform(p_center);
+	_move_ghost(p_view);
+	_fire(p_view, "drag", source.id, INVALID_NODE, true, p_center);
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
+	ctrl_target = p_control->get_instance_id();
+	accepting = true;
+	if (!native && p_view.is_inside_tree()) {
+		native = true;
+		p_view.force_drag(Variant(transfer), nullptr);
+	}
+}
+
 // Moves the carried element's target to the nearest element in a direction that accepts it. Candidates are the focusable
 // elements and the elements with a dragover or drop listener; each is asked with a dragover event, and the first to cancel it
 // wins (so the page sees dragover for the elements passed over, as it would for a pointer).
@@ -1077,11 +1225,13 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 	static const StringName t_dragover("dragover"), t_dragenter("dragenter"), t_drop("drop");
 	static const StringName a_dragover("on:dragover"), a_drop("on:drop");
 	struct Candidate {
-		NodeId node;
-		float score;
+		NodeId node = INVALID_NODE;
+		ObjectID control; // a Godot Control that takes the drag (its can_drop_data said yes)
+		float score = 0.0f;
 	};
 	LocalVector<Candidate> found;
-	const Rect2 cur = to_dir(p_view._visual_rect_of(cur_node, true));
+	Control *cur_control = ctrl_target.is_valid() ? ObjectDB::get_instance<Control>(ctrl_target) : nullptr;
+	const Rect2 cur = to_dir(cur_control ? _control_rect(p_view, cur_control) : p_view._visual_rect_of(cur_node, true));
 	const NodeId doc = p_view.dom.get_document();
 	for (NodeId n = p_view.dom.next_in_tree_order(doc, doc); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, doc)) {
 		if (p_view.dom.get(n).type != NODE_ELEMENT || n == cur_node || p_view.dom.is_inclusive_ancestor(n, cur_node) || p_view.dom.is_inclusive_ancestor(cur_node, n)) {
@@ -1110,19 +1260,31 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
 			continue;
 		}
-		const float cur_end = cur.position.x + cur.size.x;
-		const float c_end = c.position.x + c.size.x;
-		if (!(c.position.x + c.size.x * 0.5f > cur.position.x + cur.size.x * 0.5f + 0.5f) || c_end <= cur_end - 0.5f) {
+		float score = 0.0f;
+		if (!_kbd_score(cur, c, score)) {
 			continue;
 		}
-		const float along = MAX(0.0f, c.position.x - cur_end);
-		const float gap = MAX(0.0f, MAX(c.position.y - (cur.position.y + cur.size.y), cur.position.y - (c.position.y + c.size.y)));
-		const float overlap = MAX(0.0f, MIN(c.position.y + c.size.y, cur.position.y + cur.size.y) - MAX(c.position.y, cur.position.y));
-		const float center_dy = Math::abs((c.position.y + c.size.y * 0.5f) - (cur.position.y + cur.size.y * 0.5f));
 		Candidate cand;
 		cand.node = n;
-		cand.score = along + gap * 3.0f + center_dy * 0.5f - overlap * 0.25f;
+		cand.score = score;
 		found.push_back(cand);
+	}
+	// Godot's Controls that take what is carried: found by asking can_drop_data at their middle, nearest in the direction first.
+	if (p_view.is_inside_tree()) {
+		LocalVector<Control *> controls;
+		int budget = 4096;
+		_collect_controls(p_view, p_view.get_viewport(), controls, budget);
+		for (Control *c : controls) {
+			const Rect2 r = to_dir(_control_rect(p_view, c));
+			float score = 0.0f;
+			if (c->get_instance_id() == ctrl_target || r.size.x <= 0.0f || r.size.y <= 0.0f || !_kbd_score(cur, r, score)) {
+				continue;
+			}
+			Candidate cand;
+			cand.control = c->get_instance_id();
+			cand.score = score;
+			found.push_back(cand);
+		}
 	}
 	for (uint32_t i = 1; i < found.size(); i++) { // by score, nearest first
 		Candidate v = found[i];
@@ -1134,6 +1296,20 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		found[j + 1] = v;
 	}
 	for (const Candidate &cand : found) {
+		if (cand.control.is_valid()) {
+			Control *c = ObjectDB::get_instance<Control>(cand.control);
+			if (!c || !c->is_inside_tree()) {
+				continue;
+			}
+			const Rect2 r = _control_rect(p_view, c);
+			const Vector2 center = r.position + r.size * 0.5f;
+			const Vector2 local = c->get_size() * 0.5f;
+			if (!c->can_drop_data(local, Variant(transfer))) {
+				continue;
+			}
+			_kbd_enter_control(p_view, c, center);
+			return true;
+		}
 		const Rect2 r = p_view._visual_rect_of(cand.node, true);
 		const Vector2 center = r.position + r.size * 0.5f;
 		transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
@@ -1151,6 +1327,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		if (phase != PHASE_ACTIVE) {
 			return true;
 		}
+		ctrl_target = ObjectID();
 		_set_target(p_view, cand.node, center);
 		if (phase == PHASE_ACTIVE) {
 			_dragover(p_view, center);
