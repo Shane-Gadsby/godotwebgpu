@@ -363,6 +363,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.expand_all(*this); // components
 	bindings.scan(*this, dom.get_document()); // binding
 	localization.reset(); // localisation
+	tooltips.clear();
 	localization.apply_root_attributes(dom);
 	sheets_dirty = true;
 	style_full = true;
@@ -627,7 +628,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
 		for (int pass = 0; pass < 3; pass++) {
-			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this);
+			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this) | tooltips.sync_side(*this);
 			if (!forms.fit_parts(*this) && !placed) {
 				break;
 			}
@@ -784,7 +785,16 @@ bool HtmlView::_sync_container_sizes() {
 	return restyle;
 }
 
+void HtmlView::set_title_tooltips(bool p_enabled) {
+	title_tooltips = p_enabled;
+	if (!p_enabled) {
+		tooltips.dismiss(*this);
+		tooltips.clear();
+	}
+}
+
 void HtmlView::_frame(double p_delta) {
+	tooltips.tick(*this, p_delta);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
@@ -1940,6 +1950,12 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_auto_direction", "enabled"), &HtmlView::set_auto_direction);
 	ClassDB::bind_method(D_METHOD("get_auto_direction"), &HtmlView::get_auto_direction);
 	ClassDB::bind_method(D_METHOD("retranslate"), &HtmlView::retranslate);
+	ClassDB::bind_method(D_METHOD("set_title_tooltips", "enabled"), &HtmlView::set_title_tooltips);
+	ClassDB::bind_method(D_METHOD("get_title_tooltips"), &HtmlView::get_title_tooltips);
+	ClassDB::bind_method(D_METHOD("set_tooltip_delay", "seconds"), &HtmlView::set_tooltip_delay);
+	ClassDB::bind_method(D_METHOD("get_tooltip_delay"), &HtmlView::get_tooltip_delay);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "title_tooltips"), "set_title_tooltips", "get_title_tooltips");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tooltip_delay", PROPERTY_HINT_RANGE, "0,5,0.05,or_greater,suffix:s"), "set_tooltip_delay", "get_tooltip_delay");
 	ClassDB::bind_method(D_METHOD("set_report_text_overflow", "enabled"), &HtmlView::set_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("get_report_text_overflow"), &HtmlView::get_report_text_overflow);
 	ClassDB::bind_method(D_METHOD("find_text_overflows"), &HtmlView::find_text_overflows);

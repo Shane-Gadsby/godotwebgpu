@@ -586,6 +586,12 @@
 		<member name="max_svg_cache_bytes" type="int" setter="set_max_svg_cache_bytes" getter="get_max_svg_cache_bytes" default="33554432" experimental="">
 			How many bytes of rasterised SVG the page may keep for reuse (width x height x 4 per picture; one cache is shared by all views). The least recently used go first when it is full, and a picture the page still draws is not freed by that.
 		</member>
+		<member name="title_tooltips" type="bool" setter="set_title_tooltips" getter="get_title_tooltips" default="true">
+			Whether an element with a [code]title[/code] attribute shows it as a tooltip when the pointer rests on it for [member tooltip_delay] seconds. The tooltip is an internal element of the root in the top layer, [code]::-godot-tooltip[/code] in a style sheet, anchored to the element (above it, flipping below or to the side when it does not fit) with a tail that points at it. Its default look reads the custom properties [code]--godot-tooltip-fill[/code], [code]--godot-tooltip-line[/code], [code]--godot-tooltip-ink[/code] and [code]--godot-tooltip-radius[/code] (set them on [code]:root[/code]), and a page can restyle the box and its [code]::after[/code] tail outright; [code]data-side[/code] on it is [code]top[/code], [code]bottom[/code], [code]left[/code] or [code]right[/code], the side of the element it ended up on. The nearest ancestor with a [code]title[/code] decides, and an empty one cancels it. A press, a key or the wheel dismisses the tooltip until the pointer moves to another element. The title is translated like any attribute.
+		</member>
+		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
+			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
+		</member>
 		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false">
 			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.
 		</member>

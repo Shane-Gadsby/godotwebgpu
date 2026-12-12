@@ -524,4 +524,159 @@ TEST_CASE("[HtmlUI][Leftovers][SceneTree] a locale switch translates a paragraph
 	memdelete(view);
 }
 
+// The text boxes below a box.
+static String shown_text_of_box(HtmlView *p_view, const Box *p_box) {
+	const LayoutTree &t = p_view->get_layout_tree();
+	String out;
+	for (uint32_t i = 0; i < t.boxes.size(); i++) {
+		if (t.boxes[i].type == BOX_TEXT) {
+			for (BoxId a = t.boxes[i].parent; a != INVALID_BOX; a = t.boxes[a].parent) {
+				if (&t.boxes[a] == p_box) {
+					out += t.boxes[i].text;
+					break;
+				}
+			}
+		}
+	}
+	return out;
+}
+
+// The tooltip of a title attribute.
+static const Box *tooltip_box(HtmlView *p_view) {
+	const LayoutTree &t = p_view->get_layout_tree();
+	const Dom &dom = p_view->get_dom();
+	for (uint32_t i = 0; i < t.boxes.size(); i++) {
+		if (t.boxes[i].node != INVALID_NODE && t.boxes[i].pseudo == PSEUDO_ELEMENT_NONE && dom.get(t.boxes[i].node).tag == StringName("-godot-pe-tooltip")) {
+			return &t.boxes[i];
+		}
+	}
+	return nullptr;
+}
+
+static void move_pointer(HtmlView *p_view, const Vector2 &p_position) {
+	Ref<InputEventMouseMotion> mm;
+	mm.instantiate();
+	mm->set_position(p_position);
+	mm->set_global_position(p_position);
+	p_view->gui_input(mm);
+}
+
+TEST_CASE("[HtmlUI][Leftovers] a title attribute shows a tooltip after the pointer rests on its element") {
+	HtmlView *view = make_view(
+			"<style>button{display:block;margin:100px 0 0 100px;width:80px;height:30px}</style>"
+			"<button id='a' title='Saves it'>Save</button>"
+			"<div id='b' title='Outer'><span id='c'>inner text</span><i id='d' title=''>cancelled</i></div>"
+			"<button id='e'>no title</button>");
+	view->set_manual_clock(true);
+	const Rect2 a = view->get_element_by_id("a")->get_bounding_rect();
+	move_pointer(view, a.get_center());
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr); // not yet
+	view->process_frame_for_test(0.3);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	view->process_frame_for_test(0.3); // past the default delay of half a second
+	view->update_now();
+	const Box *tip = tooltip_box(view);
+	REQUIRE(tip != nullptr);
+	CHECK(view->get_element_by_id("a")->get_text_content() == "Save"); // the tooltip is not part of the element's content
+	CHECK(shown_text_of_box(view, tip) == "Saves it");
+	// It is beside the element it describes (above, as it fits), inside the view, and its tail points at it.
+	CHECK(tip->border_rect.get_center().y < a.position.y);
+	CHECK(Rect2(Vector2(), view->get_size()).encloses(tip->border_rect));
+	// Leaving the element takes it away; an element with no title, or an empty one, shows nothing.
+	move_pointer(view, view->get_element_by_id("e")->get_bounding_rect().get_center());
+	view->process_frame_for_test(0.1);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	view->process_frame_for_test(2.0);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	// A child of an element with a title shows the title; an empty title on the child cancels it.
+	move_pointer(view, view->get_element_by_id("c")->get_bounding_rect().get_center());
+	view->process_frame_for_test(0.6);
+	view->update_now();
+	CHECK(tooltip_box(view) != nullptr);
+	move_pointer(view, view->get_element_by_id("d")->get_bounding_rect().get_center());
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	view->process_frame_for_test(1.0);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	// A press dismisses it, and it stays away until the pointer goes to another element.
+	move_pointer(view, a.get_center());
+	view->process_frame_for_test(0.6);
+	view->update_now();
+	REQUIRE(tooltip_box(view) != nullptr);
+	Ref<InputEventMouseButton> mb;
+	mb.instantiate();
+	mb->set_position(a.get_center());
+	mb->set_button_index(MouseButton::LEFT);
+	mb->set_pressed(true);
+	view->gui_input(mb);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	view->process_frame_for_test(2.0);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Leftovers] the tooltip delay and the switch are the view's, and the title is translated") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("fr");
+	HtmlView *view = make_view("<style>button{display:block;margin:60px 0 0 60px;width:80px;height:30px}</style><button id='a' title='Search'>x</button>");
+	view->set_manual_clock(true);
+	view->set_tooltip_delay(0.1);
+	move_pointer(view, view->get_element_by_id("a")->get_bounding_rect().get_center());
+	view->process_frame_for_test(0.2);
+	view->update_now();
+	const Box *tip = tooltip_box(view);
+	REQUIRE(tip != nullptr);
+	CHECK(shown_text_of_box(view, tip) == "Rechercher");
+	view->set_title_tooltips(false);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	move_pointer(view, Vector2(5, 5));
+	move_pointer(view, view->get_element_by_id("a")->get_bounding_rect().get_center());
+	view->process_frame_for_test(1.0);
+	view->update_now();
+	CHECK(tooltip_box(view) == nullptr);
+	memdelete(view);
+}
+
+// A broken image shows its alt text, as Chrome does.
+TEST_CASE("[HtmlUI][Leftovers] a broken image shows the broken image icon and its alt text") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("fr");
+	HtmlView *view = make_view(
+			"<style>img{margin:0}</style>"
+			"<p>one <img id='a' src='missing_a.png' alt='Search'> after</p>"
+			"<p>two <img id='b' src='missing_b.png' alt=''> after</p>"
+			"<p>three <img id='c' src='missing_c.png'> after</p>"
+			"<p><img id='d' src='missing_d.png' alt='Block alt' style='display:block;width:60px;height:20px'></p>"
+			"<p>five <img id='e' src='missing_e.png' alt='Sized' width='100' height='50'> after</p>");
+	const Box *a = box_of(view, "a");
+	CHECK(a->type == BOX_INLINE); // not a replaced box: the icon and the text sit in the line
+	REQUIRE(a->first_child != INVALID_BOX);
+	const LayoutTree &t = view->get_layout_tree();
+	const Box &icon = t.boxes[a->first_child];
+	CHECK(icon.type == BOX_REPLACED);
+	CHECK(icon.border_rect.size == Vector2(16, 16));
+	REQUIRE(icon.next_sibling != INVALID_BOX);
+	CHECK(t.boxes[icon.next_sibling].text == "Rechercher"); // the alt text is translated
+	CHECK(a->border_rect.size.x > 16 + 40);
+	// An empty alt shows nothing, no alt shows the icon.
+	CHECK(box_of(view, "b")->border_rect.size == Vector2(0, 0));
+	CHECK(box_of(view, "c")->border_rect.size == Vector2(16, 16));
+	CHECK(box_of(view, "c")->type == BOX_REPLACED);
+	// An <img> that is not inline has the box its style gives it, which clips; an inline one ignores width and height.
+	const Box *d = box_of(view, "d");
+	CHECK(d->border_rect.size == Vector2(60, 20));
+	CHECK(d->style->overflow_x != OVERFLOW_VISIBLE);
+	CHECK(box_of(view, "e")->type == BOX_INLINE);
+	CHECK(box_of(view, "e")->border_rect.size.y < 30);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUILeftovers

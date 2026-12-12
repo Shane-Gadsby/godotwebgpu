@@ -50,6 +50,7 @@
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
@@ -155,6 +156,7 @@ private:
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
@@ -203,6 +205,9 @@ private:
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
+	bool title_tooltips = true;
+	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
@@ -674,6 +679,10 @@ public:
 	static String format_currency(double p_value, const String &p_currency, const String &p_style = "symbol", const String &p_locale = String());
 	static String format_relative_time(double p_value, const String &p_unit, const String &p_style = "long", const String &p_numeric = "always", const String &p_locale = String());
 	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_title_tooltips(bool p_enabled);
+	bool get_title_tooltips() const { return title_tooltips; }
+	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
+	float get_tooltip_delay() const { return tooltip_delay; }
 	void set_report_text_overflow(bool p_enabled);
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;

@@ -559,7 +559,7 @@ struct InlineBuilder {
 			r_item.h = rb.border_rect.size.y + rb.margin.top + rb.margin.bottom;
 			// Baseline: the last line box for inline-block (first for flex/grid), the bottom margin edge otherwise.
 			float base_rel = NAN;
-			if (rb.style->overflow_x == OVERFLOW_VISIBLE && rb.style->overflow_y == OVERFLOW_VISIBLE) {
+			if (!rb.style->is_scroll_container()) { // (overflow: clip is not one: Chrome keeps the content's baseline)
 				if (rb.type == BOX_BLOCK_CONTAINER) {
 					base_rel = rb.last_baseline;
 				} else if (rb.type == BOX_FLEX || rb.type == BOX_GRID) {

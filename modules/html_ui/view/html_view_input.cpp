@@ -459,6 +459,7 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 		dom.set_state(n, STATE_HOVER, true);
 	}
 	hovered = _ref(p_new);
+	tooltips.hover_changed(*this, p_new);
 	queue_update();
 	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
@@ -1665,6 +1666,13 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
 	note_input_event(p_event);
+	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
+		Ref<InputEventMouseButton> press = p_event;
+		Ref<InputEventKey> key = p_event;
+		if ((press.is_valid() && press->is_pressed()) || (key.is_valid() && key->is_pressed())) {
+			tooltips.dismiss(*this); // a press, a key or the wheel (a wheel turn is a press of a wheel button)
+		}
+	}
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}
