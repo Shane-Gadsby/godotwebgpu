@@ -179,6 +179,14 @@ private:
 	void _draw_box(const PaintOp &p_op);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags);
+	int _mask_rows(const MaskSpec &p_mask) const;
+	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
+	void _write_polygon(float *f, const PolygonSpec &p_poly);
+	int _layer_rows(const Spec &p_spec) const;
+	uint64_t _mask_digest(const PaintOp &p_op, const MaskSpec &p_mask) const;
+	void _write_mask(Node *p_node, const MaskSpec &p_mask);
+	void _apply_mask(Node *p_node, const PaintOp &p_push, const MaskSpec &p_mask);
 	int _clip_rows(const PaintOp &p_op) const;
 	void _draw_gradient(const PaintOp &p_op);
 	void _draw_image(const PaintOp &p_op);

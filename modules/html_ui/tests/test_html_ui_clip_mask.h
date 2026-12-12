@@ -46,8 +46,9 @@ namespace TestHtmlUIClipMask {
 using namespace HtmlUI;
 using TestHtmlUIStyle::value_of;
 
-static HtmlView *make_view(const String &p_html) {
+static HtmlView *make_view(const String &p_html, bool p_digest = false) {
 	HtmlView *view = memnew(HtmlView);
+	view->get_painter().set_record_digest(p_digest);
 	view->set_content_minimum_size(false);
 	view->set_size(Size2(400, 300));
 	view->load_html_string("<body style='margin:0'>" + p_html + "</body>");
@@ -278,6 +279,191 @@ TEST_CASE("[HtmlUI][Clip] a clip-path is a stacking context and puts a clip in t
 	CHECK(list.polygons[0].points.size() == 5); // three vertices, the first again, the break
 	String error;
 	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+
+TEST_CASE("[HtmlUI][Mask] mask longhands parse and compute as lists") {
+	CHECK(value_of("mask-image", "none") == "none");
+	CHECK(value_of("mask-image", "linear-gradient(black, transparent)") == "linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0))");
+	CHECK(value_of("mask-image", "url(a.png), none") == "url(\"a.png\"), none");
+	CHECK(value_of("-webkit-mask-image", "url(a.png)") == "url(\"a.png\")");
+	CHECK(value_of("mask-position", "10px 20%") == "10px 20%");
+	CHECK(value_of("mask-position", "center") == "50% 50%");
+	CHECK(value_of("mask-position", "right 10px bottom 5px, 0 0") == "calc(100% - 10px) calc(100% - 5px), 0% 0%");
+	CHECK(value_of("mask-size", "cover, contain, 50%, 10px 20px, auto 5px") == "cover, contain, 50%, 10px 20px, auto 5px");
+	CHECK(value_of("mask-repeat", "repeat-x, space round, no-repeat") == "repeat no-repeat, space round, no-repeat");
+	CHECK(value_of("mask-origin", "content-box, fill-box, stroke-box") == "content-box, content-box, border-box");
+	CHECK(value_of("mask-clip", "padding-box, no-clip, margin-box") == "padding-box, no-clip, margin-box");
+	CHECK(value_of("mask-composite", "add, subtract, intersect, exclude") == "add, subtract, intersect, exclude");
+	CHECK(value_of("-webkit-mask-composite", "source-over, source-out, source-in, xor") == "add, subtract, intersect, exclude");
+	CHECK(value_of("mask-mode", "alpha, luminance, match-source") == "alpha, luminance, match-source");
+	// The initial values.
+	CHECK(value_of("mask-position", "0% 0%") == "0% 0%");
+	CHECK(value_of("mask-size", "auto") == "auto");
+	CHECK(value_of("mask-repeat", "repeat") == "repeat");
+}
+
+TEST_CASE("[HtmlUI][Mask] mask longhands reject what they do not take") {
+	CHECK(value_of("mask-composite", "overlay") == "<invalid>");
+	CHECK(value_of("mask-mode", "blend") == "<invalid>");
+	CHECK(value_of("mask-repeat", "repeat repeat repeat") == "<invalid>");
+	CHECK(value_of("mask-origin", "no-clip") == "<invalid>");
+	CHECK(value_of("mask-size", "-5px") == "<invalid>");
+	CHECK(value_of("mask-size", "cover contain") == "<invalid>");
+	CHECK(value_of("mask-image", "wobble(1)") == "<invalid>");
+	CHECK(value_of("mask-clip", "text") == "<invalid>");
+}
+
+TEST_CASE("[HtmlUI][Mask] the mask shorthand expands into its longhands, and resets the rest") {
+	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div>",
+			"#a { mask: url(m.png) 10px 20px / 50% 60% no-repeat padding-box content-box subtract luminance }"
+			"#b { mask-composite: intersect; mask: linear-gradient(#000, transparent), url(n.png) center / contain space }");
+	CHECK(p.computed("a", "mask-image") == "url(\"m.png\")");
+	CHECK(p.computed("a", "mask-position") == "10px 20px");
+	CHECK(p.computed("a", "mask-size") == "50% 60%");
+	CHECK(p.computed("a", "mask-repeat") == "no-repeat");
+	CHECK(p.computed("a", "mask-origin") == "padding-box");
+	CHECK(p.computed("a", "mask-clip") == "content-box");
+	CHECK(p.computed("a", "mask-composite") == "subtract");
+	CHECK(p.computed("a", "mask-mode") == "luminance");
+	// A single box keyword sets both origin and clip; the shorthand resets what it does not name (the earlier mask-composite).
+	CHECK(p.computed("b", "mask-composite") == "add, add");
+	CHECK(p.computed("b", "mask-origin") == "border-box, border-box");
+	CHECK(p.computed("b", "mask-position") == "0% 0%, 50% 50%");
+	CHECK(p.computed("b", "mask-size") == "auto, contain");
+	CHECK(p.computed("b", "mask-repeat") == "repeat, space");
+	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { -webkit-mask: url(m.png) no-repeat; mask-clip: padding-box }");
+	CHECK(q.computed("a", "mask-image") == "url(\"m.png\")");
+	CHECK(q.computed("a", "mask-clip") == "padding-box");
+	CHECK(value_of("mask", "foo") == "<invalid>");
+}
+
+TEST_CASE("[HtmlUI][Mask] mask-position interpolates per layer") {
+	TestHtmlUIStyle::Page p("<div id=a></div>", "#a { mask-image: linear-gradient(#000, transparent); transition: mask-position 1s linear } #a.on { mask-position: 100px 50% }");
+	p.engine.animate(p.dom, p.result, 0.0);
+	p.set_attr("a", "class", "on");
+	CHECK(p.engine.has_active_animations());
+	p.engine.animate(p.dom, p.result, 0.5);
+	CHECK(p.computed("a", "mask-position") == "50px 25%");
+	TestHtmlUIStyle::Page k("<div id=a></div>", "@keyframes slide { from { mask-position: 0 0 } to { mask-position: 200px 0 } } #a { animation: slide 2s linear infinite }");
+	k.engine.animate(k.dom, k.result, 0.0);
+	k.engine.animate(k.dom, k.result, 0.5);
+	CHECK(k.computed("a", "mask-position") == "50px 0%");
+}
+
+TEST_CASE("[HtmlUI][Mask] -webkit-text-stroke, -webkit-text-fill-color and paint-order") {
+	CHECK(value_of("-webkit-text-stroke-width", "2px") == "2px");
+	CHECK(value_of("-webkit-text-stroke-width", "thin") == "1px");
+	CHECK(value_of("-webkit-text-stroke-width", "medium") == "3px");
+	CHECK(value_of("-webkit-text-stroke-width", "thick") == "5px");
+	CHECK(value_of("-webkit-text-stroke-width", "-1px") == "<invalid>");
+	CHECK(value_of("-webkit-text-stroke-color", "red") == "rgb(255, 0, 0)");
+	CHECK(value_of("-webkit-text-fill-color", "transparent") == "rgba(0, 0, 0, 0)");
+	CHECK(value_of("paint-order", "normal") == "normal");
+	CHECK(value_of("paint-order", "stroke") == "stroke fill markers");
+	CHECK(value_of("paint-order", "stroke fill") == "stroke fill markers");
+	CHECK(value_of("paint-order", "markers stroke") == "markers stroke fill");
+	CHECK(value_of("paint-order", "fill") == "normal");
+	CHECK(value_of("paint-order", "fill fill") == "<invalid>");
+	CHECK(value_of("paint-order", "stroke bogus") == "<invalid>");
+	TestHtmlUIStyle::Page p("<p id=a>x<span id=b>y</span></p>", "#a { color: #00f; -webkit-text-stroke: 3px #f00; paint-order: stroke } #b { color: #0f0 }");
+	CHECK(p.computed("a", "-webkit-text-stroke-width") == "3px");
+	CHECK(p.computed("a", "-webkit-text-stroke-color") == "rgb(255, 0, 0)");
+	CHECK(p.computed("b", "-webkit-text-stroke-width") == "3px"); // inherited
+	CHECK(p.computed("b", "paint-order") == "stroke fill markers");
+	// currentcolor inherits as the keyword: the fill and an unset stroke colour follow each element's own colour.
+	CHECK(p.computed("a", "-webkit-text-fill-color") == "rgb(0, 0, 255)");
+	CHECK(p.computed("b", "-webkit-text-fill-color") == "rgb(0, 255, 0)");
+	TestHtmlUIStyle::Page q("<p id=a>x<span id=b>y</span></p>", "#a { color: #00f; -webkit-text-stroke: 2px } #b { color: #0f0 }");
+	CHECK(q.computed("a", "-webkit-text-stroke-color") == "rgb(0, 0, 255)");
+	CHECK(q.computed("b", "-webkit-text-stroke-color") == "rgb(0, 255, 0)");
+	// The shorthand takes the width and the colour in either order.
+	TestHtmlUIStyle::Page r("<p id=a></p>", "#a { -webkit-text-stroke: #f00 4px }");
+	CHECK(r.computed("a", "-webkit-text-stroke-width") == "4px");
+	CHECK(r.computed("a", "-webkit-text-stroke-color") == "rgb(255, 0, 0)");
+}
+
+TEST_CASE("[HtmlUI][Mask] a mask is a layer with its own rows, and changing only its geometry updates it in place") {
+	HtmlView *view = make_view("<div id=a style='margin:20px;width:120px;height:80px;background:red;mask-image:linear-gradient(#000, transparent);mask-size:100% 100%;mask-position:0 0'></div>"
+							   "<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>", true);
+	const DisplayList &list = view->get_display_list();
+	REQUIRE(list.masks.size() == 1);
+	CHECK(count_ops(list, PAINT_PUSH_LAYER) == 1);
+	const MaskSpec &mask = list.masks[0];
+	REQUIRE(mask.layers.size() == 1);
+	CHECK(mask.layers[0].kind == MaskLayerSpec::GRADIENT);
+	CHECK(mask.layers[0].tile == Rect2(20, 20, 120, 80));
+	CHECK(mask.rect.position.x <= 20.0f);
+	CHECK(mask.rect.size.x >= 120.0f);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	const uint64_t before = mask.hash;
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	REQUIRE(a.is_valid());
+	a->set_style("mask-position", "30px 0");
+	view->update_now();
+	REQUIRE(view->get_display_list().masks.size() == 1);
+	CHECK(view->get_display_list().masks[0].hash != before);
+	CHECK(view->get_display_list().masks[0].layers[0].tile == Rect2(50, 20, 120, 80));
+	// Only the layer's rows were rewritten: no canvas item was made again, and what is kept is what a fresh view records.
+	CHECK_MESSAGE(view->get_painter().get_stats().created == 0, "created ", view->get_painter().get_stats().created);
+	CHECK(view->get_painter().check_integrity(error));
+	const uint64_t digest = view->get_painter().get_recorded_digest();
+	HtmlView *fresh = make_view("<div id=a style='margin:20px;width:120px;height:80px;background:red;mask-image:linear-gradient(#000, transparent);mask-size:100% 100%;mask-position:30px 0'></div>"
+								"<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>", true);
+	fresh->get_painter().replay(fresh->get_layout_tree(), fresh->get_display_list(), fresh->get_canvas_item(), true);
+	CHECK(fresh->get_painter().get_recorded_digest() == digest);
+	memdelete(fresh);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Mask] mask layers: gradient, none, composite, mode, a layer with nothing to show, and the cap") {
+	HtmlView *view = make_view("<div id=a style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent),none,linear-gradient(#fff,#000);mask-composite:subtract,add,intersect;mask-mode:alpha,alpha,luminance'></div>"
+							   "<div id=b style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent);mask-size:0 0'></div>"
+							   "<div id=c style='width:100px;height:100px;mask-image:linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000)'></div>"
+							   "<div id=d style='width:100px;height:100px;mask-image:none, none'></div>");
+	const DisplayList &list = view->get_display_list();
+	REQUIRE(list.masks.size() == 3); // d has none throughout: no mask
+	const MaskSpec &a = list.masks[0];
+	REQUIRE(a.layers.size() == 3);
+	CHECK(a.layers[0].kind == MaskLayerSpec::GRADIENT);
+	CHECK(a.layers[0].composite == 1);
+	CHECK(a.layers[1].kind == MaskLayerSpec::NONE);
+	CHECK(a.layers[2].composite == 2);
+	CHECK(a.layers[2].luminance);
+	CHECK_FALSE(a.layers[0].luminance);
+	// A layer that is not `none` but has no size is transparent black, which masks everything out (it is not "no mask").
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::NONE);
+	// Six layers: the first four count.
+	CHECK(list.masks[2].layers.size() == (uint32_t)MaskSpec::MAX_LAYERS);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Mask] a mask beside a clip-path folds the clip in, and beside a filter or in a group falls back") {
+	HtmlView *view = make_view("<div id=a style='width:100px;height:100px;clip-path:circle(40px);mask-image:linear-gradient(#000,transparent)'></div>"
+							   "<div id=b style='width:100px;height:100px;clip-path:polygon(0 0,100% 0,0 100%);mask-image:linear-gradient(#000,transparent)'></div>"
+							   "<div id=c style='width:100px;height:100px;filter:blur(2px);mask-image:linear-gradient(#000,transparent)'></div>"
+							   "<div style='width:100px;height:100px;overflow:hidden;border-radius:20px'><div id=d style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'></div></div>");
+	const DisplayList &list = view->get_display_list();
+	// a and b fold their clip into the mask (no clip op of their own), c keeps its filter and loses its mask, d is inside a group.
+	REQUIRE(list.masks.size() == 2);
+	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::ROUNDED);
+	CHECK(list.masks[0].layers[0].composite == 2);
+	CHECK(list.masks[0].layers.size() == 2);
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::POLYGON);
+	CHECK(count_ops(list, PAINT_PUSH_CLIP) == 1); // the overflow clip of d's parent
+	CHECK(list.filters.size() == 1);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Mask] a mask does not change what a pointer hits") {
+	HtmlView *view = make_view("<div id=a style='position:absolute;left:0;top:0;width:100px;height:100px;mask-image:linear-gradient(to right,transparent,transparent)'></div>");
+	CHECK(id_at(view, Vector2(50, 50)) == "a");
 	memdelete(view);
 }
 

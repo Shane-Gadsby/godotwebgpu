@@ -385,6 +385,134 @@ static String mask_shader_code() {
 	return code;
 }
 
+// The shader of a mask layer (mask-image): the layer is a transparent canvas group, and its own draw (one quad over what the mask can
+// let through) multiplies the group's picture (the screen texture) by the mask. The mask is read from rows of the ops texture: row 0
+// is the header (slot 0: layer count; slot 1 + k: kind (0 none, 1 gradient, 2 image, 3 polygon, 4 rounded), the layer's row offset, mask-composite, 1 for
+// luminance), the layers' rows follow, a gradient as the painter's gradient op (data row and colour row) and an image as one row
+// (slots 0..2 clip shape, 4 tile, 5 image size and where its painted region starts, 6 that region in texels, 7 repeat x and y and
+// the texture), a polygon (kind 3) as the clip-path polygon's rows, a rounded shape (kind 4) as its clip shape in slots 0..2. Layers combine from the last, the bottom one, up, by Porter-Duff as mask-composite says.
+static const char *MASK_LAYER_SHADER_CODE = R"(
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
+uniform sampler2D mask_tex0 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex1 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex2 : filter_linear, repeat_disable;
+uniform sampler2D mask_tex3 : filter_linear, repeat_disable;
+
+vec4 mask_texel(int k, vec2 uv) {
+	if (k == 0) {
+		return textureLod(mask_tex0, uv, 0.0);
+	}
+	if (k == 1) {
+		return textureLod(mask_tex1, uv, 0.0);
+	}
+	if (k == 2) {
+		return textureLod(mask_tex2, uv, 0.0);
+	}
+	return textureLod(mask_tex3, uv, 0.0);
+}
+
+vec2 mask_texture_size(int k) {
+	if (k == 0) {
+		return vec2(textureSize(mask_tex0, 0));
+	}
+	if (k == 1) {
+		return vec2(textureSize(mask_tex1, 0));
+	}
+	if (k == 2) {
+		return vec2(textureSize(mask_tex2, 0));
+	}
+	return vec2(textureSize(mask_tex3, 0));
+}
+
+vec4 draw_mask_image(ivec2 b, float aa, int k) {
+	vec4 s = f(b, 0);
+	vec4 r1 = f(b, 1);
+	vec4 r2 = f(b, 2);
+	vec4 tile = f(b, 4);
+	vec4 im = f(b, 5);
+	vec4 reg = f(b, 6);
+	vec4 rp = f(b, 7);
+	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
+	vec2 lp = v_pos - tile.xy;
+	if (rp.x > 0.5) {
+		lp.x = mod(lp.x, tile.z);
+	} else if (lp.x < 0.0 || lp.x > tile.z) {
+		return vec4(0.0);
+	}
+	if (rp.y > 0.5) {
+		lp.y = mod(lp.y, tile.w);
+	} else if (lp.y < 0.0 || lp.y > tile.w) {
+		return vec4(0.0);
+	}
+	vec2 tp = lp / tile.zw * im.xy - im.zw;
+	if (tp.x < 0.0 || tp.y < 0.0 || tp.x > reg.z || tp.y > reg.w) {
+		return vec4(0.0);
+	}
+	vec4 c = mask_texel(k, (reg.xy + tp) / mask_texture_size(k));
+	c.a *= clip;
+	return c;
+}
+
+float mask_alpha(ivec2 b, float aa) {
+	int n = int(f(b, 0).x + 0.5);
+	float acc = 0.0;
+	for (int k = 4; k >= 0; k--) {
+		if (k >= n) {
+			continue;
+		}
+		vec4 d = f(b, 1 + k);
+		int kind = int(d.x + 0.5);
+		float a = 0.0;
+		if (kind != 0) {
+			ivec2 rb = b + ivec2(0, int(d.y + 0.5));
+			if (kind == 1 || kind == 2) {
+				vec4 c = kind == 1 ? draw_gradient(rb, aa) : draw_mask_image(rb, aa, int(f(rb, 7).z + 0.5));
+				a = d.w > 0.5 ? dot(c.rgb, vec3(0.2125, 0.7154, 0.0721)) * c.a : c.a;
+			} else if (kind == 3) {
+				a = draw_polygon(rb, aa).a;
+			} else {
+				a = cov(shape_sd(v_pos, f(rb, 0), f(rb, 1), f(rb, 2)), aa);
+			}
+		}
+		if (k == n - 1) {
+			acc = a;
+		} else {
+			int op = int(d.z + 0.5);
+			if (op == 0) {
+				acc = a + acc * (1.0 - a);
+			} else if (op == 1) {
+				acc = a * (1.0 - acc);
+			} else if (op == 2) {
+				acc = a * acc;
+			} else {
+				acc = a * (1.0 - acc) + acc * (1.0 - a);
+			}
+		}
+	}
+	return acc;
+}
+
+void fragment() {
+	ivec2 sz = textureSize(ops, 0);
+	ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+	float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
+	float m = mask_alpha(b, aa);
+	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
+	if (c.a > 0.0001) {
+		c.rgb /= c.a;
+	}
+	COLOR = vec4(c.rgb, c.a * m) * v_mod;
+}
+)";
+
+static String mask_layer_shader_code() {
+	String code = PAINTER_SHADER;
+	const int at = code.find("void fragment() {");
+	return code.substr(0, at) + POLYGON_SHADER_CODE + MASK_LAYER_SHADER_CODE;
+}
+
+static RID shared_mask_layer_shader;
+
 static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
@@ -425,6 +553,10 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_mask_shader);
 	}
 	shared_mask_shader = RID();
+	if (shared_mask_layer_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_mask_layer_shader);
+	}
+	shared_mask_layer_shader = RID();
 	if (shared_blend_shader.is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(shared_blend_shader);
 	}
@@ -435,6 +567,14 @@ void CanvasPainter::free_shared_shader() {
 		}
 		shader = RID();
 	}
+}
+
+static RID get_mask_layer_shader() {
+	if (!shared_mask_layer_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_mask_layer_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_mask_layer_shader, mask_layer_shader_code());
+	}
+	return shared_mask_layer_shader;
 }
 
 static RID get_shared_mask_shader() {
@@ -744,7 +884,103 @@ void CanvasPainter::_draw_box(const PaintOp &p_op) {
 	_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
 }
 
+// The rows a mask layer needs: the header and each layer's, which may not straddle a page (so the range has that much slack).
+int CanvasPainter::_mask_rows(const MaskSpec &p_mask) const {
+	int rows = 1;
+	for (const MaskLayerSpec &l : p_mask.layers) {
+		rows += _mask_layer_rows(l);
+	}
+	return rows + rows - 1;
+}
+
+int CanvasPainter::_mask_layer_rows(const MaskLayerSpec &p_layer) const {
+	switch (p_layer.kind) {
+		case MaskLayerSpec::GRADIENT:
+			return 2;
+		case MaskLayerSpec::IMAGE:
+		case MaskLayerSpec::ROUNDED:
+			return 1;
+		case MaskLayerSpec::POLYGON:
+			return p_layer.polygon_index >= 0 && list && p_layer.polygon_index < list->polygons.size() ? 1 + ((int)MIN(list->polygons[p_layer.polygon_index].points.size(), 120u) + 29) / 30 : 0;
+		default:
+			return 0;
+	}
+}
+
+uint64_t CanvasPainter::_mask_digest(const PaintOp &p_op, const MaskSpec &p_mask) const {
+	return hbytes(hfloat(hbytes(0x3A5C1ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity), &p_mask.hash, sizeof(uint64_t));
+}
+
+// Writes the rows of a mask into the node's range and draws its quad (again): see MASK_LAYER_SHADER_CODE for the layout.
+void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	_begin_record(p_node->item, p_node->row_start, p_node->row_count);
+	const int n = MIN((int)p_mask.layers.size(), MaskSpec::MAX_LAYERS + 1);
+	int needed = 1;
+	for (int k = 0; k < n; k++) {
+		needed += _mask_layer_rows(p_mask.layers[k]);
+	}
+	int row;
+	float *f = _alloc_rows(needed, row);
+	ERR_FAIL_NULL(f);
+	const int width = 64 * tex_pages;
+	put4(f, 0, (float)n, 0, 0, 0);
+	int offset = 1;
+	int textures = 0;
+	for (int k = 0; k < n; k++) {
+		const MaskLayerSpec &l = p_mask.layers[k];
+		float *lf = f + (size_t)offset * width;
+		int kind = 0;
+		int used = 0;
+		if (l.kind == MaskLayerSpec::GRADIENT && l.gradient_index >= 0 && l.gradient_index < list->gradients.size()) {
+			used = 2;
+			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags) ? 1 : 0;
+		} else if (l.kind == MaskLayerSpec::IMAGE && textures < MaskSpec::MAX_TEXTURES) {
+			used = 1;
+			kind = 2;
+			put_shape(lf, 0, l.clip);
+			put4(lf, 4, l.tile.position.x, l.tile.position.y, l.tile.size.x, l.tile.size.y);
+			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
+			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
+			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)textures, 0);
+			put4(lf, 15, 5, 0, 0, 0);
+			rs->material_set_param(p_node->material, vformat("mask_tex%d", textures), l.texture);
+			textures++;
+		} else if (l.kind == MaskLayerSpec::ROUNDED) {
+			used = 1;
+			kind = 4;
+			put_shape(lf, 0, l.clip);
+		} else if (l.kind == MaskLayerSpec::POLYGON && l.polygon_index >= 0 && l.polygon_index < list->polygons.size()) {
+			used = _mask_layer_rows(l);
+			kind = 3;
+			_write_polygon(lf, list->polygons[l.polygon_index]);
+		}
+		put4(f, 1 + k, (float)kind, (float)offset, (float)l.composite, l.luminance ? 1.0f : 0.0f);
+		offset += used;
+	}
+	put4(f, 15, 4, 0, 0, 0);
+	rs->canvas_item_clear(p_node->item);
+	_draw_quad(p_node->item, p_mask.rect, row);
+	p_node->material_hash = p_mask.hash;
+}
+
+void CanvasPainter::_apply_mask(Node *p_node, const PaintOp &p_push, const MaskSpec &p_mask) {
+	_write_mask(p_node, p_mask);
+	_end_record(p_node);
+	if (record_digest) {
+		p_node->digest = _mask_digest(p_push, p_mask);
+	}
+}
+
 // The rows a clip's mask item needs: one for a rounded shape; a polygon a header and its vertices, which may not straddle a page.
+int CanvasPainter::_layer_rows(const Spec &p_spec) const {
+	if (p_spec.kind != Node::LAYER) {
+		return 0;
+	}
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	return op.mask_index >= 0 && op.mask_index < list->masks.size() ? _mask_rows(list->masks[op.mask_index]) : 0;
+}
+
 int CanvasPainter::_clip_rows(const PaintOp &p_op) const {
 	if (p_op.polygon_index < 0 || !list || p_op.polygon_index >= list->polygons.size()) {
 		return 1;
@@ -756,22 +992,27 @@ int CanvasPainter::_clip_rows(const PaintOp &p_op) const {
 void CanvasPainter::_draw_polygon(const PaintOp &p_op) {
 	ERR_FAIL_INDEX(p_op.polygon_index, list->polygons.size());
 	const PolygonSpec &poly = list->polygons[p_op.polygon_index];
-	const int n = MIN((int)poly.points.size(), 120);
-	const int rows = 1 + (n + 29) / 30;
+	const int rows = 1 + ((int)MIN(poly.points.size(), 120u) + 29) / 30;
 	int row;
 	float *f = _alloc_rows(rows, row);
 	ERR_FAIL_NULL(f);
+	_write_polygon(f, poly);
+	_draw_quad(_run(), poly.bounds.grow(1.0f), row);
+}
+
+// The rows of a polygon at f: the header, then 30 vertices to a row (see POLYGON_SHADER_CODE).
+void CanvasPainter::_write_polygon(float *f, const PolygonSpec &p_poly) {
+	const int n = MIN((int)p_poly.points.size(), 120);
 	const int width = 64 * tex_pages;
-	put4(f, 0, (float)n, poly.evenodd ? 1.0f : 0.0f, 0, 0);
+	put4(f, 0, (float)n, p_poly.evenodd ? 1.0f : 0.0f, 0, 0);
 	put4(f, 15, 3, 0, 0, 0);
 	for (int i = 0; i < n; i++) {
 		float *r = f + (size_t)(1 + i / 30) * width;
 		const int k = i % 30;
 		float *slot = r + (k / 2) * 4 + (k % 2) * 2;
-		slot[0] = poly.points[i].x;
-		slot[1] = poly.points[i].y;
+		slot[0] = p_poly.points[i].x;
+		slot[1] = p_poly.points[i].y;
 	}
-	_draw_quad(_run(), poly.bounds.grow(1.0f), row);
 }
 
 void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
@@ -874,16 +1115,11 @@ static void resolve_stops(const Gradient &p_gradient, float p_reference, bool p_
 	}
 }
 
-void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
-	ERR_FAIL_INDEX(p_op.gradient_index, list->gradients.size());
-	const Gradient &g = list->gradients[p_op.gradient_index];
-	const Rect2 tile = p_op.src_rect;
+// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
+bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags) {
 	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
-		return;
+		return false;
 	}
-	int row;
-	float *f = _alloc_rows(2, row);
-	ERR_FAIL_NULL(f);
 	const int width = 64 * tex_pages;
 
 	float params[4] = { 0, 0, 0, 0 };
@@ -975,7 +1211,7 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	LocalVector<ResolvedStop> stops;
 	resolve_stops(g, reference, g.kind == Gradient::CONIC, stops);
 	if (stops.is_empty()) {
-		return;
+		return false;
 	}
 	const int n = MIN((int)stops.size(), 16);
 	// Too many stops: keep the first 15 and the last.
@@ -983,11 +1219,11 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 		stops[15] = stops[stops.size() - 1];
 	}
 
-	put_shape(f, 0, p_op.shape);
+	put_shape(f, 0, p_shape);
 	put4(f, 3, (float)kind, g.repeating ? 1.0f : 0.0f, (float)n, 0);
 	put4(f, 4, tile.position.x, tile.position.y, tile.size.x, tile.size.y);
 	put4(f, 5, params[0], params[1], params[2], params[3]);
-	put4(f, 6, (p_op.repeat_flags & 1) ? 1.0f : 0.0f, (p_op.repeat_flags & 2) ? 1.0f : 0.0f, stops[0].pos, stops[n - 1].pos);
+	put4(f, 6, (p_repeat_flags & 1) ? 1.0f : 0.0f, (p_repeat_flags & 2) ? 1.0f : 0.0f, stops[0].pos, stops[n - 1].pos);
 	float positions[16] = {};
 	for (int i = 0; i < n; i++) {
 		positions[i] = stops[i].pos;
@@ -1000,7 +1236,21 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	for (int i = 0; i < n; i++) {
 		put_color(colors, i, stops[i].color);
 	}
-	_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+	return true;
+}
+
+void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
+	ERR_FAIL_INDEX(p_op.gradient_index, list->gradients.size());
+	const Gradient &g = list->gradients[p_op.gradient_index];
+	if (p_op.src_rect.size.x <= 0.0f || p_op.src_rect.size.y <= 0.0f || g.stops.size() < 1) {
+		return;
+	}
+	int row;
+	float *f = _alloc_rows(2, row);
+	ERR_FAIL_NULL(f);
+	if (_write_gradient(f, g, p_op.src_rect, p_op.shape, p_op.repeat_flags)) {
+		_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+	}
 }
 
 void CanvasPainter::_draw_image(const PaintOp &p_op) {
@@ -1401,6 +1651,18 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				h = hmix(h, 0x71E3D00);
 				break;
 			}
+			if (list && p_op.mask_index >= 0 && p_op.mask_index < list->masks.size()) {
+				// A mask layer: the structure of its mask (what it reads), not its geometry (MaskSpec::hash is the spec's `extra`), and not the
+				// transform or the opacity, which are the node's params.
+				const MaskSpec &mask = list->masks[p_op.mask_index];
+				h = hmix(h, 0x3A5C0000ULL + mask.layers.size());
+				h = hfloat(h, p_op.ancestor_alpha);
+				for (const MaskLayerSpec &l : mask.layers) {
+					h = hmix(h, (uint64_t)l.kind | ((uint64_t)l.composite << 8) | ((uint64_t)(l.luminance ? 1 : 0) << 16));
+					h = hmix(h, l.texture.get_id());
+				}
+				break;
+			}
 			if (list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size()) {
 				// A filter layer is keyed on all of it but the filter's own params (FilterSpec::hash is the spec's `extra`).
 				h = hfloat(h, p_op.opacity);
@@ -1672,6 +1934,31 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 	if (track_repaints) {
 		stats.repainted.push_back(op.transform.xform(op.shape.rect));
 	}
+	if (op.mask_index >= 0 && op.mask_index < list->masks.size()) {
+		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
+		rs->canvas_item_set_transform(p_node->item, op.transform);
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_mask_layer_shader());
+		rs->material_set_param(p_node->material, "ops", ops_texture);
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		_set_group_opacity(p_node->item, op);
+		const MaskSpec &mask = list->masks[op.mask_index];
+		const int count = _mask_rows(mask);
+		const int start = _alloc_range(count);
+		if (start < 0) {
+			alloc_failed = true;
+			return;
+		}
+		p_node->row_start = start;
+		p_node->row_count = count;
+		_write_mask(p_node, mask);
+		_end_record(p_node);
+		if (record_digest) {
+			p_node->digest = _mask_digest(op, mask);
+		}
+		return;
+	}
 	if (op.filter_index >= 0 && op.filter_index < list->filters.size()) {
 		rs->canvas_item_set_transform(p_node->item, op.transform);
 		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
@@ -1710,6 +1997,9 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 }
 
 uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
+	if (p_op.mask_index >= 0 && list && p_op.mask_index < list->masks.size()) {
+		return hfloat(hbytes(0x3A5CULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	}
 	if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
 		return 0; // A -godot-material layer is keyed on all of it.
 	}
@@ -1722,6 +2012,15 @@ uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 // Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
 void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_op.mask_index >= 0 && list && p_op.mask_index < list->masks.size()) {
+		rs->canvas_item_set_transform(p_node->item, p_op.transform);
+		_set_group_opacity(p_node->item, p_op);
+		p_node->params = _layer_params(p_op);
+		if (record_digest) {
+			p_node->digest = _mask_digest(p_op, list->masks[p_op.mask_index]);
+		}
+		return;
+	}
 	rs->canvas_item_set_transform(p_node->item, p_op.transform);
 	if (p_op.opacity < 1.0f) {
 		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
@@ -1925,7 +2224,11 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 				}
 				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP) && node->material.is_valid()) {
 					const PaintOp &push = list->ops[spec.op_begin];
-					if (push.filter_index >= 0 && push.filter_index < list->filters.size()) {
+					if (push.mask_index >= 0 && push.mask_index < list->masks.size()) {
+						if (node->material_hash != list->masks[push.mask_index].hash) {
+							_apply_mask(node, push, list->masks[push.mask_index]);
+						}
+					} else if (push.filter_index >= 0 && push.filter_index < list->filters.size()) {
 						if (node->material_hash != list->filters[push.filter_index].hash) {
 							_apply_filter(node, list->filters[push.filter_index]);
 						}
@@ -2041,6 +2344,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 						group.extra = _viewport_hash(p_list.viewports[op.viewport_index]);
 					} else if (op.filter_index >= 0 && op.filter_index < p_list.filters.size()) {
 						group.extra = p_list.filters[op.filter_index].hash;
+					} else if (op.mask_index >= 0 && op.mask_index < p_list.masks.size()) {
+						group.extra = p_list.masks[op.mask_index].hash;
 					} else if (op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
 						group.extra = p_list.materials[op.resource_index].params_hash;
 					}
@@ -2131,7 +2436,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		alloc_failed = false;
 		int rows = 1;
 		for (const Spec &spec : specs) {
-			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : 0);
+			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : _layer_rows(spec));
 		}
 		_ensure_capacity(rows + rows / 4 + 16);
 		root = memnew(Node);

@@ -214,6 +214,12 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
 	s.text_shadow = p.text_shadow;
+	s.text_stroke_width = p.text_stroke_width;
+	s.text_stroke_color = p.text_stroke_color;
+	s.text_stroke_current = p.text_stroke_current;
+	s.text_fill_color = p.text_fill_color;
+	s.text_fill_current = p.text_fill_current;
+	s.paint_order = p.paint_order;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
 }
@@ -272,6 +278,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
 			return &s.godot_material_margin;
+		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
+			return &s.text_stroke_width;
 		case CSS_PROP_OPACITY:
 			return &s.opacity;
 		case CSS_PROP_FONT_SIZE:

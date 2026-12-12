@@ -151,11 +151,15 @@ struct PolygonSpec {
 // being the bottom. At most MAX_LAYERS count.
 struct MaskLayerSpec {
 	enum Kind : uint8_t {
+		NONE, // `none`: transparent black, which masks everything out of its own layer
 		GRADIENT,
 		IMAGE,
+		ROUNDED, // a clip-path folded into the mask: `clip` is the shape, and the layer intersects the ones below
+		POLYGON, // the same for a polygon: DisplayList::polygons[polygon_index]
 	};
-	Kind kind = GRADIENT;
+	Kind kind = NONE;
 	int gradient_index = -1; // GRADIENT: into DisplayList::gradients
+	int polygon_index = -1; // POLYGON: into DisplayList::polygons
 	RID texture; // IMAGE: the texture, and how the image CSS sees maps onto it
 	Vector2 image_size;
 	Vector2 image_offset;
@@ -167,7 +171,8 @@ struct MaskLayerSpec {
 	bool luminance = false; // the mask value is the luminance of the colour times its alpha, not its alpha
 };
 struct MaskSpec {
-	static const int MAX_LAYERS = 4;
+	static const int MAX_LAYERS = 4; // of mask-image; a clip-path folded in is a fifth layer
+	static const int MAX_TEXTURES = 4;
 	Vector<MaskLayerSpec> layers;
 	Rect2 rect; // what the layer's own draw covers: where the mask can let anything through
 	uint64_t hash = 0; // everything above

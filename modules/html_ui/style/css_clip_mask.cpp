@@ -866,7 +866,7 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 			return true;
 		case CSS_PROP_MASK_SIZE:
 			for (const MaskSize &m : s.mask_size) {
-				parts.push_back(m.keyword == 1 ? String("cover") : (m.keyword == 2 ? String("contain") : css_serialize_length(m.v[0]) + (m.v[1].kind == Length::AUTO && m.v[0].kind == Length::AUTO ? String() : " " + css_serialize_length(m.v[1]))));
+				parts.push_back(m.keyword == 1 ? String("cover") : (m.keyword == 2 ? String("contain") : css_serialize_length(m.v[0]) + (m.v[1].kind == Length::AUTO ? String() : " " + css_serialize_length(m.v[1]))));
 			}
 			r_out = join(parts, "auto");
 			return true;
