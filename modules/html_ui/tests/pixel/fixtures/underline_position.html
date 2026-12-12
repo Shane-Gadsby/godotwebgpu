@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>underline_position</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:30px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.h{position:absolute;left:10px;width:170px;text-decoration:underline}
+.v{position:absolute;top:150px;height:120px;width:34px;writing-mode:vertical-rl;text-decoration:underline}
+.s{text-orientation:sideways}
+#h1{top:10px;text-underline-offset:3px}
+#h2{top:40px;text-underline-offset:10px}
+#h3{top:70px;text-underline-position:under}
+#h4{top:100px;text-underline-position:under;text-underline-offset:4px}
+#h6{left:200px;top:10px;text-underline-offset:0.2em;text-decoration-thickness:3px}
+#h7{left:200px;top:40px;text-underline-position:from-font}
+#v1{left:10px;text-underline-offset:4px}
+#v2{left:60px;text-underline-position:right}
+#v3{left:110px;text-underline-position:right;text-underline-offset:5px}
+#v4{left:160px;text-underline-offset:4px}
+#v5{left:210px;text-underline-position:right}
+#v6{left:260px;text-underline-position:under}
+</style>
+</head>
+<body>
+<div class="h" id="h1">xxxxxxx</div><div class="h" id="h2">xxxxxxx</div><div class="h" id="h3">xxxxxxx</div><div class="h" id="h4">xxxxxxx</div>
+<div class="h" id="h6">xxxxxxx</div><div class="h" id="h7">xxxxxxx</div>
+<div class="v" id="v1">日本語の縦</div><div class="v" id="v2">日本語の縦</div><div class="v" id="v3">日本語の縦</div>
+<div class="v s" id="v4">xxxxxx</div><div class="v s" id="v5">xxxxxx</div><div class="v s" id="v6">xxxxxx</div>
+</body>
+</html>

@@ -242,6 +242,12 @@ enum RubyAlign : uint8_t {
 	RUBY_ALIGN_CENTER,
 	RUBY_ALIGN_SPACE_BETWEEN,
 };
+enum TextUnderlinePosition : uint8_t {
+	TEXT_UNDERLINE_UNDER = 1,
+	TEXT_UNDERLINE_FROM_FONT = 2,
+	TEXT_UNDERLINE_LEFT = 4,
+	TEXT_UNDERLINE_RIGHT = 8,
+};
 enum RubyOverhang : uint8_t {
 	RUBY_OVERHANG_AUTO,
 	RUBY_OVERHANG_NONE,
@@ -1087,6 +1093,9 @@ struct ComputedStyle {
 	};
 	Vector<TypewriterPause> typewriter_pauses;
 
+	// Inherited: where underlines go (text-underline-offset, text-underline-position: the TEXT_UNDERLINE_* bits).
+	Length text_underline_offset = Length::make(Length::AUTO);
+	uint8_t text_underline_position = 0;
 	// Not inherited text bits.
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
 	Color text_decoration_color; // currentColor resolved

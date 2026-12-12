@@ -913,6 +913,23 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_decoration_style, kw_td_style);
 		case CSS_PROP_TEXT_DECORATION_THICKNESS:
 			return css_serialize_length(s.text_decoration_thickness);
+		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+			return css_serialize_length(s.text_underline_offset);
+		case CSS_PROP_TEXT_UNDERLINE_POSITION: {
+			if (s.text_underline_position == 0) {
+				return "auto";
+			}
+			String out;
+			if (s.text_underline_position & TEXT_UNDERLINE_UNDER) {
+				out = "under";
+			} else if (s.text_underline_position & TEXT_UNDERLINE_FROM_FONT) {
+				out = "from-font";
+			}
+			if (s.text_underline_position & (TEXT_UNDERLINE_LEFT | TEXT_UNDERLINE_RIGHT)) {
+				out += String(out.is_empty() ? "" : " ") + ((s.text_underline_position & TEXT_UNDERLINE_LEFT) ? "left" : "right");
+			}
+			return out;
+		}
 		case CSS_PROP_TEXT_OVERFLOW:
 			return css_keyword_name(s.text_overflow, kw_text_overflow);
 		case CSS_PROP_VERTICAL_ALIGN:

@@ -279,4 +279,24 @@ TEST_CASE("[HtmlUI][Vertical] scrollLeft counts from the right end in vertical-r
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Vertical] text-underline-offset and text-underline-position: values, inheritance, invalid values") {
+	HtmlView *view = make_view("<div id='a' style='text-underline-offset:3px;text-underline-position:under right'><span id='b'>x</span></div>"
+							   "<div id='c' style='text-underline-offset:20%;text-underline-position:from-font'></div>"
+							   "<div id='d' style='text-underline-offset:red;text-underline-position:under from-font'></div>"
+							   "<div id='e' style='text-underline-position:left right'></div><div id='f' style='text-underline-position:auto under'></div><div id='g' style='text-underline-position:left'></div>");
+	CHECK(style_of(view, "a", "text-underline-offset") == "3px");
+	CHECK(style_of(view, "a", "text-underline-position") == "under right");
+	CHECK(style_of(view, "b", "text-underline-offset") == "3px"); // both are inherited
+	CHECK(style_of(view, "b", "text-underline-position") == "under right");
+	CHECK(style_of(view, "c", "text-underline-offset") == "20%");
+	CHECK(style_of(view, "c", "text-underline-position") == "from-font");
+	// invalid values are dropped
+	CHECK(style_of(view, "d", "text-underline-offset") == "auto");
+	CHECK(style_of(view, "d", "text-underline-position") == "auto");
+	CHECK(style_of(view, "e", "text-underline-position") == "auto");
+	CHECK(style_of(view, "f", "text-underline-position") == "auto");
+	CHECK(style_of(view, "g", "text-underline-position") == "left");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIVerticalLeftovers

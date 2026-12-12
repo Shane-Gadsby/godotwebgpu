@@ -290,6 +290,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.ruby_position = p.ruby_position;
 	s.ruby_align = p.ruby_align;
 	s.ruby_overhang = p.ruby_overhang;
+	s.text_underline_offset = p.text_underline_offset;
+	s.text_underline_position = p.text_underline_position;
 	s.text_emphasis_shape = p.text_emphasis_shape;
 	s.text_emphasis_filled = p.text_emphasis_filled;
 	s.text_emphasis_string = p.text_emphasis_string;
@@ -394,6 +396,8 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.text_indent;
 		case CSS_PROP_TEXT_DECORATION_THICKNESS:
 			return &s.text_decoration_thickness;
+		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+			return &s.text_underline_offset;
 		case CSS_PROP_FLEX_BASIS:
 			return &s.flex_basis;
 		case CSS_PROP_ROW_GAP:
@@ -594,6 +598,8 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_RUBY_POSITION, ruby_position)
 			CP(CSS_PROP_RUBY_ALIGN, ruby_align)
 			CP(CSS_PROP_RUBY_OVERHANG, ruby_overhang)
+			CP(CSS_PROP_TEXT_UNDERLINE_OFFSET, text_underline_offset)
+			CP(CSS_PROP_TEXT_UNDERLINE_POSITION, text_underline_position)
 		case CSS_PROP_TEXT_EMPHASIS_STYLE:
 			to.text_emphasis_shape = from.text_emphasis_shape;
 			to.text_emphasis_filled = from.text_emphasis_filled;
@@ -2614,6 +2620,41 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return r.at_end();
 			}
 			return css_parse_length_percentage(r, ctx, s.text_decoration_thickness, LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
+		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+			return css_parse_length_percentage(r, ctx, s.text_underline_offset, LP_AUTO) && r.at_end();
+		case CSS_PROP_TEXT_UNDERLINE_POSITION: {
+			// auto | [ from-font | under ] || [ left | right ]
+			uint8_t bits = 0;
+			bool auto_kw = false, vertical_side = false, base = false;
+			int count = 0;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				const String w = k->value.to_lower();
+				count++;
+				if (w == "auto" && count == 1) {
+					auto_kw = true;
+				} else if (w == "under" && !base) {
+					bits |= TEXT_UNDERLINE_UNDER;
+					base = true;
+				} else if (w == "from-font" && !base) {
+					bits |= TEXT_UNDERLINE_FROM_FONT;
+					base = true;
+				} else if ((w == "left" || w == "right") && !vertical_side) {
+					bits |= w == "left" ? TEXT_UNDERLINE_LEFT : TEXT_UNDERLINE_RIGHT;
+					vertical_side = true;
+				} else {
+					return false;
+				}
+			}
+			if (count == 0 || (auto_kw && count > 1)) {
+				return false;
+			}
+			s.text_underline_position = bits;
+			return true;
+		}
 		case CSS_PROP_TEXT_OVERFLOW:
 			if (!kw_only(r, kw_text_overflow, v)) {
 				return false;
@@ -4622,6 +4663,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(text_decoration_color)
 	PAINT(text_decoration_style)
 	PAINT(text_decoration_thickness)
+	PAINT(text_underline_offset)
+	PAINT(text_underline_position)
 	LAYOUT(text_overflow)
 	LAYOUT(vertical_align)
 	PAINT(background_color)

@@ -120,6 +120,8 @@
 {"name": "text-decoration-line", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "text-decoration-color", "inherited": 0, "initial": "currentcolor", "anim": "color"},
 {"name": "text-decoration-style", "inherited": 0, "initial": "solid", "anim": "discrete"},
+{"name": "text-underline-offset", "inherited": 1, "initial": "auto", "anim": "length"},
+{"name": "text-underline-position", "inherited": 1, "initial": "auto", "anim": "none"},
 {"name": "text-decoration-thickness", "inherited": 0, "initial": "auto", "anim": "length"},
 {"name": "text-overflow", "inherited": 0, "initial": "clip", "anim": "discrete"},
 {"name": "vertical-align", "inherited": 0, "initial": "baseline", "anim": "length"},
