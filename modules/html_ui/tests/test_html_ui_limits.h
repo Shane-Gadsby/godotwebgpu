@@ -34,10 +34,12 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/core_bind.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/css/css_types.h"
+#include "modules/html_ui/dom/html_image_header.h"
 #include "modules/html_ui/dom/html_limits.h"
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/paint/display_list_builder.h"
@@ -409,6 +411,205 @@ TEST_CASE("[HtmlUI][Limits] images: size and count") {
 		CHECK(view->get_element_by_id("c")->get_bounding_rect().size.x != 22.0f); // the third different image
 		CHECK(view->get_element_by_id("a2")->get_bounding_rect().size.x == 20.0f); // the same image again costs nothing
 		CHECK(messages.any("max_images"));
+		memdelete(view);
+	}
+	html_ui_clear_image_cache();
+}
+
+// ---- Image headers: a decompression bomb is refused before it is decoded ----
+
+// Crafted headers: only the bytes the size is read from, then nothing that a decoder could finish (a real decode of any of
+// them would fail, or allocate gigabytes).
+static Vector<uint8_t> bytes_of(std::initializer_list<int> p_bytes) {
+	Vector<uint8_t> out;
+	for (int b : p_bytes) {
+		out.push_back((uint8_t)b);
+	}
+	return out;
+}
+
+static void put_be32(Vector<uint8_t> &r_out, uint32_t p_v) {
+	r_out.push_back(p_v >> 24);
+	r_out.push_back(p_v >> 16);
+	r_out.push_back(p_v >> 8);
+	r_out.push_back(p_v);
+}
+
+static void put_le32(Vector<uint8_t> &r_out, uint32_t p_v) {
+	r_out.push_back(p_v);
+	r_out.push_back(p_v >> 8);
+	r_out.push_back(p_v >> 16);
+	r_out.push_back(p_v >> 24);
+}
+
+static Vector<uint8_t> crafted_png(uint32_t p_w, uint32_t p_h) {
+	Vector<uint8_t> b = bytes_of({ 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A });
+	put_be32(b, 13);
+	b.append_array(bytes_of({ 'I', 'H', 'D', 'R' }));
+	put_be32(b, p_w);
+	put_be32(b, p_h);
+	b.append_array(bytes_of({ 8, 6, 0, 0, 0, 0, 0, 0, 0 })); // depth, colour type, ..., a CRC that is wrong
+	return b;
+}
+
+static Vector<uint8_t> crafted_jpeg(int p_w, int p_h) {
+	Vector<uint8_t> b = bytes_of({ 0xFF, 0xD8, 0xFF, 0xE1, 0x01, 0x02 }); // an APP1 (EXIF) segment of 258 bytes comes first
+	for (int i = 0; i < 256; i++) {
+		b.push_back(0);
+	}
+	b.append_array(bytes_of({ 0xFF, 0xC4, 0x00, 0x04, 0, 0 })); // a DHT: not a frame header
+	b.append_array(bytes_of({ 0xFF, 0xC2, 0x00, 0x11, 8, p_h >> 8, p_h & 255, p_w >> 8, p_w & 255, 3 })); // progressive SOF2
+	return b;
+}
+
+static Vector<uint8_t> crafted_webp(const char *p_chunk, int p_w, int p_h) {
+	Vector<uint8_t> b = bytes_of({ 'R', 'I', 'F', 'F', 100, 0, 0, 0, 'W', 'E', 'B', 'P' });
+	for (int i = 0; i < 4; i++) {
+		b.push_back(p_chunk[i]);
+	}
+	put_le32(b, 50);
+	const String chunk = p_chunk;
+	if (chunk == "VP8X") {
+		put_le32(b, 0);
+		const uint32_t w = p_w - 1, h = p_h - 1;
+		b.append_array(bytes_of({ (int)(w & 255), (int)((w >> 8) & 255), (int)(w >> 16), (int)(h & 255), (int)((h >> 8) & 255), (int)(h >> 16) }));
+	} else if (chunk == "VP8L") {
+		b.push_back(0x2F);
+		put_le32(b, (uint32_t)(p_w - 1) | ((uint32_t)(p_h - 1) << 14));
+	} else {
+		b.append_array(bytes_of({ 0, 0, 0, 0x9D, 0x01, 0x2A, p_w & 255, p_w >> 8, p_h & 255, p_h >> 8 }));
+	}
+	for (int i = 0; i < 8; i++) {
+		b.push_back(0);
+	}
+	return b;
+}
+
+static Vector<uint8_t> crafted_bmp(int p_w, int p_h) {
+	Vector<uint8_t> b = bytes_of({ 'B', 'M', 0, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0 });
+	put_le32(b, 40);
+	put_le32(b, (uint32_t)p_w);
+	put_le32(b, (uint32_t)(-p_h)); // a top-down bitmap has a negative height
+	put_le32(b, 0x00180001);
+	return b;
+}
+
+static Vector<uint8_t> crafted_dds(int p_w, int p_h) {
+	Vector<uint8_t> b = bytes_of({ 'D', 'D', 'S', ' ' });
+	put_le32(b, 124);
+	put_le32(b, 0x1007);
+	put_le32(b, (uint32_t)p_h);
+	put_le32(b, (uint32_t)p_w);
+	return b;
+}
+
+static Vector<uint8_t> crafted_tga(int p_w, int p_h) {
+	return bytes_of({ 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, p_w & 255, p_w >> 8, p_h & 255, p_h >> 8, 32, 0 });
+}
+
+static Vector2i header_size(const Vector<uint8_t> &p_bytes, const String &p_name = String()) {
+	Vector2i size(-1, -1);
+	if (!html_ui_image_header_size(p_bytes.ptr(), p_bytes.size(), size, p_name)) {
+		return Vector2i(-1, -1);
+	}
+	return size;
+}
+
+TEST_CASE("[HtmlUI][Limits] image headers: the size is read without decoding, per format") {
+	CHECK(header_size(crafted_png(100000, 90000)) == Vector2i(100000, 90000));
+	CHECK(header_size(crafted_png(7, 3)) == Vector2i(7, 3));
+	CHECK(header_size(crafted_jpeg(50000, 40000)) == Vector2i(50000, 40000)); // past the EXIF segment and the DHT
+	CHECK(header_size(crafted_webp("VP8X", 20000, 12345)) == Vector2i(20000, 12345));
+	CHECK(header_size(crafted_webp("VP8L", 16000, 9000)) == Vector2i(16000, 9000));
+	CHECK(header_size(crafted_webp("VP8 ", 16000, 9000)) == Vector2i(16000, 9000));
+	CHECK(header_size(crafted_bmp(30000, 20000)) == Vector2i(30000, 20000));
+	CHECK(header_size(crafted_dds(30000, 20000)) == Vector2i(30000, 20000));
+	CHECK(header_size(crafted_tga(40000, 10000), "x.tga") == Vector2i(40000, 10000));
+	CHECK(header_size(crafted_tga(40000, 10000)) == Vector2i(-1, -1)); // no signature: only by its extension
+	// Cut off, empty or not an image: unknown, never a crash.
+	Vector<uint8_t> cut = crafted_png(5, 5);
+	cut.resize(20);
+	CHECK(header_size(cut) == Vector2i(-1, -1));
+	Vector<uint8_t> cut_jpeg = crafted_jpeg(5, 5);
+	cut_jpeg.resize(cut_jpeg.size() - 5);
+	CHECK(header_size(cut_jpeg) == Vector2i(-1, -1));
+	CHECK(header_size(Vector<uint8_t>()) == Vector2i(-1, -1));
+	CHECK(header_size(bytes_of({ 'h', 'e', 'l', 'l', 'o' })) == Vector2i(-1, -1));
+	// A JPEG whose segments never end in a frame header does not loop.
+	Vector<uint8_t> endless = bytes_of({ 0xFF, 0xD8 });
+	for (int i = 0; i < 10000; i++) {
+		endless.append_array(bytes_of({ 0xFF, 0xE0, 0x00, 0x02 }));
+	}
+	CHECK(header_size(endless) == Vector2i(-1, -1));
+}
+
+TEST_CASE("[HtmlUI][Limits] image headers: the gate refuses an oversized declaration before any decoding") {
+	Limits limits;
+	limits.max_image_dimension = 8192;
+	ResourceGate gate;
+	gate.set_limits(&limits);
+	MessageCounter messages;
+	const Vector<uint8_t> big = crafted_png(100000, 100000);
+	Vector2i declared;
+	CHECK_FALSE(gate.image_data_header_ok("big.png", big.ptr(), big.size(), &declared));
+	CHECK(declared == Vector2i(100000, 100000));
+	CHECK(messages.any("max_image_dimension"));
+	const Vector<uint8_t> edge = crafted_png(8192, 8192);
+	CHECK(gate.image_data_header_ok("edge.png", edge.ptr(), edge.size())); // exactly the limit is fine
+	const Vector<uint8_t> over = crafted_png(8193, 10);
+	CHECK_FALSE(gate.image_data_header_ok("over.png", over.ptr(), over.size()));
+	const Vector<uint8_t> text = bytes_of({ 'n', 'o', 't', 'a', 'n', 'i', 'm', 'a', 'g', 'e' });
+	CHECK(gate.image_data_header_ok("text", text.ptr(), text.size())); // unknown: left to the decoder and the check after it
+	limits.max_image_dimension = 0; // no limit
+	CHECK(gate.image_data_header_ok("big2.png", big.ptr(), big.size()));
+}
+
+TEST_CASE("[HtmlUI][Limits] image headers: a data: URL, a file and an SVG that declare a bomb are refused, and nothing is decoded") {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path(TEST_DIR));
+	const Vector<uint8_t> bomb = crafted_png(100000, 100000);
+	{
+		Ref<FileAccess> f = FileAccess::open(TEST_DIR.path_join("bomb.png"), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_buffer(bomb.ptr(), bomb.size());
+	}
+	{
+		const Vector<uint8_t> jpg = crafted_jpeg(60000, 60000);
+		Ref<FileAccess> f = FileAccess::open(TEST_DIR.path_join("bomb.jpg"), FileAccess::WRITE);
+		f->store_buffer(jpg.ptr(), jpg.size());
+	}
+	write_text("bomb.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='100000' height='100000'><rect width='5' height='5'/></svg>");
+	write_png("fine.png", 20, 20);
+	PackedByteArray raw;
+	raw.resize(bomb.size());
+	memcpy(raw.ptrw(), bomb.ptr(), bomb.size());
+	const String url = "data:image/png;base64," + CoreBind::Marshalls::get_singleton()->raw_to_base64(raw);
+	PackedStringArray roots;
+	roots.push_back("user://");
+	html_ui_clear_image_cache();
+	const String doc = TEST_DIR.path_join("bomb.html");
+	{
+		MessageCounter messages;
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 400));
+		view->set_allowed_roots(roots);
+		view->load_html_string("<body style='margin:0'><img id='d' src='" + url + "'><img id='f' src='bomb.png'><img id='j' src='bomb.jpg'><img id='s' src='bomb.svg'><img id='ok' src='fine.png'></body>", doc);
+		view->update_now();
+		// Each is told apart by name in the warning, which only a header check can give: a decode of these fails without one.
+		CHECK(messages.any("data:image"));
+		CHECK(messages.any("bomb.png"));
+		CHECK(messages.any("bomb.jpg"));
+		CHECK(messages.any("bomb.svg"));
+		CHECK(messages.any("100000x100000"));
+		CHECK(messages.any("60000x60000"));
+		CHECK(view->get_element_by_id("ok")->get_bounding_rect().size.x == 20.0f);
+		for (const char *id : { "d", "f", "j", "s" }) {
+			CHECK(view->get_element_by_id(id)->get_bounding_rect().size.x < 400.0f);
+		}
+		// The limit is the page's own: raised, the same files are tried (and fail to decode, quietly: they are cut off).
+		MessageCounter after;
+		view->set_max_image_dimension(200000);
+		view->update_now();
+		CHECK_FALSE(after.any("max_image_dimension"));
 		memdelete(view);
 	}
 	html_ui_clear_image_cache();

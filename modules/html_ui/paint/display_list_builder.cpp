@@ -65,6 +65,13 @@ static HashMap<String, Ref<Texture2D>> &image_cache() {
 	return cache;
 }
 
+// Images refused on their header's size, by path or data URL: the declared size, so a raised limit can let them through later
+// without the file being read again and again.
+static HashMap<String, Vector2i> &oversized_images() {
+	static HashMap<String, Vector2i> sizes;
+	return sizes;
+}
+
 static HashMap<String, Ref<Texture2D>> &region_cache();
 static HashMap<String, Ref<StyleBox>> &stylebox_cache();
 static HashMap<String, Ref<ShaderMaterial>> &material_cache();
@@ -73,6 +80,7 @@ void html_ui_clear_image_cache() {
 	svg_clear_files();
 	svg_cache_clear();
 	image_cache().clear();
+	oversized_images().clear();
 	stylebox_cache().clear();
 	material_cache().clear();
 	region_cache().clear();
@@ -115,12 +123,31 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 		HashMap<String, Ref<Texture2D>> &cache = image_cache();
 		HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(key);
 		if (it) {
+			if (p_gate && it->value.is_valid() && !p_gate->image_size_ok(String("data:image"), it->value->get_width(), it->value->get_height())) {
+				return Ref<Texture2D>();
+			}
 			return it->value;
+		}
+		if (p_gate) {
+			if (Vector2i *known = oversized_images().getptr(key)) { // refused on its header before, not decoded again
+				if (!p_gate->image_size_ok(String("data:image"), known->x, known->y)) {
+					return Ref<Texture2D>();
+				}
+				oversized_images().erase(key); // the limit was raised since
+			}
 		}
 		String mime;
 		Vector<uint8_t> bytes;
 		Ref<Texture2D> tex;
 		if (html_ui_decode_data_url(key, mime, bytes)) {
+			// The header's size is checked before anything is decoded: a few hundred bytes can declare gigapixels.
+			if (p_gate) {
+				Vector2i declared;
+				if (!p_gate->image_data_header_ok(String("data:image"), bytes.ptr(), bytes.size(), &declared)) {
+					oversized_images()[key] = declared;
+					return Ref<Texture2D>();
+				}
+			}
 			Ref<Image> img;
 			img.instantiate();
 			Error err = ERR_FILE_UNRECOGNIZED;
@@ -138,6 +165,9 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 			}
 		}
 		cache[key] = tex;
+		if (p_gate && tex.is_valid() && !p_gate->image_size_ok(String("data:image"), tex->get_width(), tex->get_height())) {
+			return Ref<Texture2D>();
+		}
 		return tex;
 	}
 	const String path = resolve_url(p_url, p_base_path);
@@ -154,6 +184,14 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 			return Ref<Texture2D>();
 		}
 	}
+	if (p_gate) {
+		if (Vector2i *known = oversized_images().getptr(path)) {
+			if (!p_gate->image_size_ok(path, known->x, known->y)) {
+				return Ref<Texture2D>();
+			}
+			oversized_images().erase(path); // the limit was raised since
+		}
+	}
 	HashMap<String, Ref<Texture2D>> &cache = image_cache();
 	HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(path);
 	if (it) {
@@ -161,6 +199,15 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 			return Ref<Texture2D>();
 		}
 		return it->value;
+	}
+	if (p_gate && !registered_image_urls().has(path)) {
+		// Before the decoder sees it: the size the file's header declares. (An imported texture has no source file to read in
+		// an export, and is the game's own: it is checked once loaded.)
+		Vector2i declared;
+		if (!p_gate->image_file_header_ok(path, &declared)) {
+			oversized_images()[path] = declared;
+			return Ref<Texture2D>();
+		}
 	}
 	Ref<Texture2D> tex;
 	if (ResourceLoader::exists(path)) {
