@@ -39,9 +39,12 @@
 #include "scene/gui/button.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/gradient.h"
+#include "scene/resources/gradient_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/style_box_flat.h"
 #include "scene/resources/style_box_line.h"
+#include "scene/resources/style_box_texture.h"
 #include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
@@ -337,7 +340,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning wi
 			"  display: flex;\n"
 			"  transition: all 1s;\n"
 			"  --h-separation: banana;\n"
-			"  background: linear-gradient(red, blue);\n"
+			"  background: linear-gradient(red, blue); border-radius: 3px;\n"
 			"}\n"
 			"Button:hover { box-shadow: inset 0 0 4px red; }\n"
 			".x { display: none; }\n"
@@ -346,7 +349,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning wi
 	CHECK(has_warning(theme, ":3: 'display'"));
 	CHECK(has_warning(theme, ":4: 'transition'"));
 	CHECK(has_warning(theme, ":5:"));
-	CHECK(has_warning(theme, "background image or gradient"));
+	CHECK(has_warning(theme, "a gradient on a box with a border, rounded corners or a shadow"));
 	CHECK(has_warning(theme, "inset box-shadow"));
 	CHECK(has_warning(theme, "more than one class"));
 	CHECK(has_warning(theme, "is not a StyleBox resource"));
@@ -743,6 +746,195 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every item of the default theme 
 	}
 	CHECK_MESSAGE(missing == 0, vformat("%d of %d items not reached, first: %s", missing, expected, first_missing));
 	CHECK(theme->get_stylesheet_warnings().is_empty());
+}
+
+static String make_test_image(const String &p_name, int p_size = 16) {
+	const String dir = test_dir();
+	Ref<Image> image = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0.5f, 1));
+	ResourceSaver::save(ImageTexture::create_from_image(image), dir.path_join(p_name));
+	return dir + "/" + p_name;
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] -webkit-text-stroke is the text outline, one value per type") {
+	Ref<Theme> theme = make_theme(
+			"Label { color: #ffffff; -webkit-text-stroke: 3px #112233; }\n"
+			"Button { color: #445566; -webkit-text-stroke-width: 2px; }\n"
+			"Button:hover { -webkit-text-stroke: 5px red; }\n"
+			"LineEdit { -webkit-text-stroke: 1px #010203; }\n"
+			"LineEdit[item=\"font_outline_color\"] { color: #ff0000; }\n"
+			"HSeparator { -webkit-text-stroke: 1px red; }\n");
+	CHECK(theme->get_constant("outline_size", "Label") == 3);
+	CHECK(near(theme->get_color("font_outline_color", "Label"), Color::html("#112233")));
+	// A width alone takes the text colour, as CSS does.
+	CHECK(theme->get_constant("outline_size", "Button") == 2);
+	CHECK(near(theme->get_color("font_outline_color", "Button"), Color::html("#445566")));
+	// The exact item name wins over the friendly property.
+	CHECK(theme->get_constant("outline_size", "LineEdit") == 1);
+	CHECK(near(theme->get_color("font_outline_color", "LineEdit"), Color(1, 0, 0)));
+	// A state has no outline item of its own, and a type with none says so.
+	CHECK(has_warning(theme, ":3: the text outline is one item per type"));
+	CHECK(has_warning(theme, "HSeparator has no text outline items"));
+	CHECK_FALSE(has_warning(theme, ":1:"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] caret-color and ::selection are the caret and selection colours") {
+	Ref<Theme> theme = make_theme(
+			"LineEdit { caret-color: #ff8800; }\n"
+			"LineEdit::selection { background-color: #224466; color: #ffeedd; }\n"
+			"TextEdit { caret-color: #0000ff; }\n"
+			"TextEdit:focus { caret-color: #00ff00; }\n"
+			"TextEdit::selection { background: #112233; }\n"
+			"CodeEdit { caret-color: auto; }\n"
+			"Label::selection { color: red; }\n"
+			"Button::before { color: red; }\n"
+			"RichTextLabel:hover { caret-color: red; }\n"
+			"TextEdit::selection { text-decoration: underline; }\n");
+	CHECK(near(theme->get_color("caret_color", "LineEdit"), Color::html("#ff8800")));
+	CHECK(near(theme->get_color("selection_color", "LineEdit"), Color::html("#224466")));
+	CHECK(near(theme->get_color("font_selected_color", "LineEdit"), Color::html("#ffeedd")));
+	// :focus is the state a caret is seen in, so a rule that names it wins.
+	CHECK(near(theme->get_color("caret_color", "TextEdit"), Color::html("#00ff00")));
+	CHECK(near(theme->get_color("selection_color", "TextEdit"), Color::html("#112233")));
+	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_selected_color", "TextEdit"));
+	// auto leaves the theme's own caret.
+	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "caret_color", "CodeEdit"));
+	// The selection rule does not make the box of the control, and the link names the rule.
+	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_STYLEBOX, "normal", "LineEdit"));
+	const Dictionary link = theme->get_theme_item_link(Theme::DATA_TYPE_COLOR, "selection_color", "LineEdit");
+	CHECK(int(link["line"]) == 2);
+	CHECK(has_warning(theme, "Label has no selection items"));
+	CHECK(has_warning(theme, ":8: a pseudo-element other than ::selection has no theme item"));
+	CHECK(has_warning(theme, ":9: caret-color is read from a rule with no state"));
+	CHECK(has_warning(theme, ":10: only color and background-color are read inside ::selection"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] percentage radii and padding: 50% is a pill, the rest warns") {
+	Ref<Theme> theme = make_theme(
+			"PanelContainer { background: #202020; border-radius: 50%; }\n"
+			"Panel { background: #202020; border-radius: 25%; }\n"
+			"Tree { background: #202020; border-radius: 10px / 20px; }\n"
+			"Button { background: #202020; padding: 10%; }\n");
+	Ref<StyleBoxFlat> pill = flat(theme, "panel", "PanelContainer");
+	for (int i = 0; i < 4; i++) {
+		CHECK(pill->get_corner_radius((Corner)i) >= 1024);
+	}
+	CHECK_FALSE(has_warning(theme, ":1:"));
+	Ref<StyleBoxFlat> quarter = flat(theme, "panel", "Panel");
+	CHECK(quarter->get_corner_radius(CORNER_TOP_LEFT) == 0);
+	CHECK(has_warning(theme, ":2: a percentage border-radius below 50%"));
+	CHECK(flat(theme, "panel", "Tree")->get_corner_radius(CORNER_TOP_LEFT) == 10);
+	CHECK(has_warning(theme, ":3: an elliptical corner"));
+	CHECK(flat(theme, "normal", "Button")->get_content_margin(SIDE_LEFT) == 0.0f);
+	CHECK(has_warning(theme, ":4: a percentage padding has no Godot equivalent"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a gradient on a plain box is a StyleBoxTexture, on a shaped one its middle colour with a warning") {
+	Ref<Theme> theme = make_theme(
+			"PanelContainer { background: linear-gradient(to bottom, #ff0000, #0000ff); padding: 4px 6px; }\n"
+			"Panel { background: linear-gradient(90deg, #ff0000 0%, #00ff00 30%, #0000ff); }\n"
+			"Button { background: linear-gradient(#ff0000, #0000ff); border-radius: 4px; }\n"
+			"Tree { background: conic-gradient(red, blue); }\n"
+			"ItemList { background: radial-gradient(#ffffff, #000000); }\n"
+			"LineEdit { background: linear-gradient(#ff0000, #0000ff 20px); }\n"
+			"Label { background: linear-gradient(#ff0000, #0000ff), linear-gradient(#00ff00, #ffff00); }\n");
+	Ref<StyleBoxTexture> down = theme->get_stylebox("panel", "PanelContainer");
+	REQUIRE(down.is_valid());
+	Ref<GradientTexture2D> texture = down->get_texture();
+	REQUIRE(texture.is_valid());
+	CHECK(texture->get_fill() == GradientTexture2D::FILL_LINEAR);
+	CHECK(texture->get_fill_from().is_equal_approx(Vector2(0.5f, 0.0f)));
+	CHECK(texture->get_fill_to().is_equal_approx(Vector2(0.5f, 1.0f)));
+	CHECK(near(texture->get_gradient()->get_color(0), Color(1, 0, 0)));
+	CHECK(near(texture->get_gradient()->get_color(1), Color(0, 0, 1)));
+	CHECK(down->get_content_margin(SIDE_TOP) == 4.0f);
+	CHECK(down->get_content_margin(SIDE_LEFT) == 6.0f);
+
+	Ref<StyleBoxTexture> across = theme->get_stylebox("panel", "Panel");
+	REQUIRE(across.is_valid());
+	Ref<GradientTexture2D> across_texture = across->get_texture();
+	CHECK(across_texture->get_fill_from().is_equal_approx(Vector2(0.0f, 0.5f)));
+	CHECK(across_texture->get_fill_to().is_equal_approx(Vector2(1.0f, 0.5f)));
+	Ref<::Gradient> stops = across_texture->get_gradient();
+	REQUIRE(stops->get_point_count() == 3);
+	CHECK(Math::is_equal_approx(stops->get_offset(1), 0.3f));
+	CHECK(Math::is_equal_approx(stops->get_offset(2), 1.0f));
+
+	// With a radius the box keeps its shape and is the colour halfway; the warning says so.
+	Ref<StyleBoxFlat> shaped = flat(theme, "normal", "Button");
+	CHECK(shaped->get_corner_radius(CORNER_TOP_LEFT) == 4);
+	CHECK(near(shaped->get_bg_color(), Color(0.5f, 0, 0.5f)));
+	CHECK(has_warning(theme, ":3: a gradient on a box with a border, rounded corners or a shadow"));
+	// Conic has no texture of its own.
+	CHECK(has_warning(theme, ":4: a conic-gradient() has no StyleBox equivalent"));
+	CHECK(Object::cast_to<StyleBoxEmpty>(theme->get_stylebox("panel", "Tree").ptr()));
+	Ref<StyleBoxTexture> radial = theme->get_stylebox("panel", "ItemList");
+	REQUIRE(radial.is_valid());
+	Ref<GradientTexture2D> radial_texture = radial->get_texture();
+	CHECK(radial_texture->get_fill() == GradientTexture2D::FILL_RADIAL);
+	CHECK(radial_texture->get_fill_from().is_equal_approx(Vector2(0.5f, 0.5f)));
+	CHECK(Math::abs((radial_texture->get_fill_to() - radial_texture->get_fill_from()).length() - 0.7071f) < 0.01f);
+	CHECK(has_warning(theme, ":6: a gradient stop at a length"));
+	CHECK(has_warning(theme, ":7: more than one background image or gradient"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a background image is a stretched StyleBoxTexture, and says what it cannot do") {
+	const String image = make_test_image("bg.tres");
+	Ref<Theme> theme = make_theme(
+			"PanelContainer { background: url(\"" + image + "\"); background-size: 100% 100%; }\n"
+			"Panel { background-image: url(\"" + image + "\"); background-color: #ffffff; }\n"
+			"Button { background: url(\"" + image + "\") #202020; border: 1px solid red; }\n"
+			"Tree { background: url(\"user://html_ui_theme_stylesheet/none.png\"); }\n");
+	Ref<StyleBoxTexture> fill = theme->get_stylebox("panel", "PanelContainer");
+	REQUIRE(fill.is_valid());
+	CHECK(fill->get_texture().is_valid());
+	CHECK(fill->get_texture()->get_size() == Size2(16, 16));
+	CHECK_FALSE(has_warning(theme, ":1:"));
+	CHECK(Object::cast_to<StyleBoxTexture>(theme->get_stylebox("panel", "Panel").ptr()));
+	CHECK(has_warning(theme, ":2: a StyleBox cannot place, size or tile a background image"));
+	CHECK(has_warning(theme, ":2: the background colour behind a background image is not drawn"));
+	// A border means a StyleBoxFlat: the colour and border stay, the image does not.
+	Ref<StyleBoxFlat> bordered = flat(theme, "normal", "Button");
+	CHECK(near(bordered->get_bg_color(), Color::html("#202020")));
+	CHECK(has_warning(theme, ":3: a background image on a box with a border"));
+	CHECK(has_warning(theme, ":4: background image: 'user://html_ui_theme_stylesheet/none.png' is not a texture that loads"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] border-image is a nine-patch StyleBoxTexture") {
+	const String image = make_test_image("nine.tres");
+	Ref<Theme> theme = make_theme(
+			"Button { border: 4px solid transparent; padding: 3px; border-image: url(\"" + image + "\") 4 fill round stretch; }\n"
+			"Button:hover { border: 6px solid transparent; border-image: url(\"" + image + "\") 4 / 6px; border-radius: 3px; box-shadow: 0 0 4px red; }\n"
+			"Panel { border: 2px solid transparent; border-image: url(\"" + image + "\") 25% 4 / 2px / 3px repeat; }\n"
+			"Tree { border: 2px solid red; border-image-source: linear-gradient(red, blue); border-image-slice: 1; }\n");
+	Ref<StyleBoxTexture> normal = theme->get_stylebox("normal", "Button");
+	REQUIRE(normal.is_valid());
+	CHECK(normal->get_texture().is_valid());
+	for (int i = 0; i < 4; i++) {
+		CHECK(normal->get_texture_margin((Side)i) == 4.0f);
+		CHECK(normal->get_content_margin((Side)i) == 7.0f);
+	}
+	CHECK(normal->is_draw_center_enabled());
+	CHECK(normal->get_h_axis_stretch_mode() == StyleBoxTexture::AXIS_STRETCH_MODE_TILE_FIT);
+	CHECK(normal->get_v_axis_stretch_mode() == StyleBoxTexture::AXIS_STRETCH_MODE_STRETCH);
+	CHECK_FALSE(has_warning(theme, ":1:"));
+	// Without fill the middle is not drawn; the edges are the slice, not the border width, and a radius and a shadow have no place.
+	Ref<StyleBoxTexture> hover = theme->get_stylebox("hover", "Button");
+	REQUIRE(hover.is_valid());
+	CHECK_FALSE(hover->is_draw_center_enabled());
+	CHECK(has_warning(theme, ":2: a StyleBoxTexture draws the edges of a border-image at the size of the slice"));
+	CHECK(has_warning(theme, ":2: border-image-width has no StyleBox equivalent"));
+	CHECK(has_warning(theme, ":2: a border-image is drawn by a StyleBoxTexture, which has no background colour, border-radius or box-shadow"));
+	// A percentage slice is of the image, and the outset is the expand margin.
+	Ref<StyleBoxTexture> panel = theme->get_stylebox("panel", "Panel");
+	REQUIRE(panel.is_valid());
+	CHECK(panel->get_texture_margin(SIDE_TOP) == 4.0f); // 25% of 16
+	CHECK(panel->get_texture_margin(SIDE_RIGHT) == 4.0f);
+	CHECK(panel->get_expand_margin(SIDE_LEFT) == 3.0f);
+	CHECK(panel->get_h_axis_stretch_mode() == StyleBoxTexture::AXIS_STRETCH_MODE_TILE);
+	CHECK(has_warning(theme, ":4: a border-image-source that is not a url()"));
+	// The box of the rule is still made, as a flat one, when the image cannot be.
+	CHECK(Object::cast_to<StyleBoxFlat>(theme->get_stylebox("panel", "Tree").ptr()));
 }
 
 } // namespace TestHtmlUIThemeStylesheet

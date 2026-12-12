@@ -43,12 +43,18 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "scene/resources/font.h"
+#include "scene/resources/gradient.h"
+#include "scene/resources/gradient_texture.h"
 #include "scene/resources/style_box_flat.h"
 #include "scene/resources/style_box_line.h"
+#include "scene/resources/style_box_texture.h"
 #include "scene/resources/texture.h"
 #include "scene/theme/theme_db.h"
 
 namespace HtmlUI {
+
+// The scene resource, where `Gradient` is the CSS one (style/computed_style.h).
+using GradientResource = ::Gradient;
 
 // ---- Item names ----
 
@@ -626,6 +632,9 @@ struct RuleInfo {
 	bool root = false; // :root, html or body.
 	bool plain = false; // Some selector's subject has no class.
 	bool names_focus = false; // :focus or :focus-visible in a subject
+	bool names_state = false; // any pseudo-class but :root in a subject
+	bool selection = false; // a subject ends in ::selection (it styles the selected text, not the box)
+	bool other_pseudo_element = false; // ::before and the rest: no theme item
 	HashSet<String> classes;
 	HashSet<String> types; // canonical
 	HashSet<String> unknown_types; // type selectors that are not theme types and not html/body
@@ -695,6 +704,9 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 				is_root = true;
 			} else if (s.type == SEL_PSEUDO_CLASS && (s.pseudo == PSEUDO_FOCUS || s.pseudo == PSEUDO_FOCUS_VISIBLE)) {
 				info.names_focus = true;
+				info.names_state = true;
+			} else if (s.type == SEL_PSEUDO_CLASS) {
+				info.names_state = true;
 			} else if (_is_item_attribute(s)) {
 				explicit_item = true;
 			}
@@ -705,6 +717,11 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 		}
 		if (type.is_empty()) {
 			continue;
+		}
+		if (sel.pseudo_element == PSEUDO_ELEMENT_SELECTION) {
+			info.selection = true;
+		} else if (sel.pseudo_element != PSEUDO_ELEMENT_NONE) {
+			info.other_pseudo_element = true;
 		}
 		const String canonical = ThemeStylesheet::canonical_type(type);
 		if (canonical.is_empty()) {
@@ -725,7 +742,7 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 static bool _is_mapped_property(const String &p_name) {
 	static const char *const exact[] = {
 		"color", "font", "font-family", "font-size", "font-weight", "font-style", "font-stretch", "box-shadow", "gap", "row-gap", "column-gap",
-		"-godot-stylebox", "padding", "-webkit-text-stroke", "-webkit-text-stroke-width", "-webkit-text-stroke-color"
+		"-godot-stylebox", "padding", "-webkit-text-stroke", "-webkit-text-stroke-width", "-webkit-text-stroke-color", "caret-color"
 	};
 	for (const char *e : exact) {
 		if (p_name == e) {
@@ -743,6 +760,8 @@ enum Category {
 	CAT_GAP,
 	CAT_STROKE_COLOR,
 	CAT_STROKE_WIDTH,
+	CAT_CARET,
+	CAT_SELECTION_BACKGROUND, // background-color or background inside ::selection
 	CAT_OTHER,
 };
 
@@ -768,6 +787,9 @@ static Category _category(const String &p_name) {
 	if (p_name == "-webkit-text-stroke-width") {
 		return CAT_STROKE_WIDTH;
 	}
+	if (p_name == "caret-color") {
+		return CAT_CARET;
+	}
 	if (p_name.begins_with("background") || p_name.begins_with("border") || p_name.begins_with("padding") || p_name == "box-shadow" || p_name == "-godot-stylebox") {
 		return CAT_BOX;
 	}
@@ -775,6 +797,9 @@ static Category _category(const String &p_name) {
 }
 
 static bool _matches_category(const String &p_name, Category p_wanted) {
+	if (p_wanted == CAT_SELECTION_BACKGROUND) {
+		return p_name == "background" || p_name == "background-color";
+	}
 	const Category c = _category(p_name);
 	if (p_name == "font") {
 		return p_wanted == CAT_FAMILY || p_wanted == CAT_SIZE;
@@ -1165,16 +1190,19 @@ public:
 	// ---- Reading a probe ----
 
 	// The winning declaration of a category among those the target's rules made on the stand-in.
-	Match find_match(const Target &p_target, const Probe &p_probe, Category p_category, bool p_need_focus = false) const {
+	Match find_match(const Target &p_target, const Probe &p_probe, Category p_category, bool p_need_focus = false, PseudoElement p_pseudo = PSEUDO_ELEMENT_NONE) const {
 		Match best;
 		const bool explicit_probe = !p_probe.item.is_empty();
-		Vector<MatchedDeclaration> matched = engine.get_matched_declarations(dom, p_probe.node);
+		Vector<MatchedDeclaration> matched = engine.get_matched_declarations(dom, p_probe.node, p_pseudo);
 		for (const MatchedDeclaration &md : matched) {
 			if (!md.sheet || md.sheet != &data || md.rule_index < 0 || md.declaration_index < 0 || md.rule_index >= rules.size()) {
 				continue;
 			}
 			const RuleInfo &ri = rules[md.rule_index];
 			if (!ri.style || !ri.has_type || ri.explicit_item != explicit_probe) {
+				continue;
+			}
+			if (p_pseudo == PSEUDO_ELEMENT_SELECTION && !ri.selection) {
 				continue;
 			}
 			if (!ri.types.has(p_target.type) || (p_need_focus && !ri.names_focus)) {
@@ -1202,6 +1230,269 @@ public:
 	}
 
 	// ---- StyleBox ----
+
+	// ---- Gradients, images and nine-patches a StyleBoxTexture can show ----
+
+	// A StyleBoxFlat clamps a corner radius to the box, so a radius this large is the half-height of any box: a pill, and with 50% of a
+	// square a circle.
+	static constexpr int PILL_RADIUS = 9999;
+
+	int corner_radius_px(const BorderRadius &p_radius, int p_line) {
+		const Length &h = p_radius.horizontal;
+		int result = 0;
+		if (h.has_percent()) {
+			if (h.calc.is_null() && h.px == 0.0f && h.percent >= 50.0f) {
+				result = PILL_RADIUS;
+			} else {
+				warn(p_line, "a percentage border-radius below 50% (or mixed with a length) has no StyleBoxFlat equivalent, which has no size to take a percentage of: used as 0 (50% and over is a pill, or a circle on a square box)");
+			}
+		} else {
+			result = (int)Math::round(h.is_fixed() ? h.px : 0.0f);
+		}
+		const Length &v = p_radius.vertical;
+		if (v.is_fixed() && !v.has_percent() && h.is_fixed() && !h.has_percent() && Math::abs(v.px - h.px) > 0.5f) {
+			warn(p_line, "an elliptical corner (different horizontal and vertical radii) has no StyleBoxFlat equivalent: the horizontal radius is used");
+		}
+		return result;
+	}
+
+	Ref<Texture2D> load_texture(const String &p_url) const {
+		if (p_url.is_empty() || !ResourceLoader::exists(p_url)) {
+			return Ref<Texture2D>();
+		}
+		return ResourceLoader::load(p_url);
+	}
+
+	// A linear or radial gradient as a texture a StyleBoxTexture stretches over the box. `r_middle` is its colour halfway, for the box
+	// that cannot show it. Null (with a warning) for the ones it cannot make.
+	Ref<Texture2D> make_gradient_texture(const Gradient &p_gradient, int p_line, Color &r_middle, bool &r_translucent) {
+		if (p_gradient.kind == Gradient::CONIC) {
+			warn(p_line, "a conic-gradient() has no StyleBox equivalent and is skipped");
+			return Ref<Texture2D>();
+		}
+		if (p_gradient.repeating) {
+			warn(p_line, "a repeating gradient has no StyleBox equivalent: drawn once, not repeated");
+		}
+		Vector<float> offsets;
+		Vector<Color> colors;
+		bool warned_hint = false;
+		bool warned_length = false;
+		for (const ColorStop &stop : p_gradient.stops) {
+			if (stop.is_hint) {
+				if (!warned_hint) {
+					warn(p_line, "a colour hint in a gradient has no StyleBox equivalent and is skipped");
+					warned_hint = true;
+				}
+				continue;
+			}
+			float offset = -1.0f; // Not set.
+			if (stop.position.kind == Length::FIXED && stop.position.calc.is_null()) {
+				if (stop.position.px != 0.0f) {
+					if (!warned_length) {
+						warn(p_line, "a gradient stop at a length has no StyleBox equivalent (the box has no size yet): it is placed like a stop with no position");
+						warned_length = true;
+					}
+				} else {
+					offset = stop.position.percent / 100.0f;
+				}
+			}
+			offsets.push_back(offset);
+			colors.push_back(stop.color);
+		}
+		if (colors.size() < 2) {
+			warn(p_line, "a gradient needs two colour stops to be drawn by a StyleBox: skipped");
+			return Ref<Texture2D>();
+		}
+		// CSS spreads stops with no position evenly between the ones around them, and never lets one go back.
+		if (offsets[0] < 0.0f) {
+			offsets.write[0] = 0.0f;
+		}
+		if (offsets[offsets.size() - 1] < 0.0f) {
+			offsets.write[offsets.size() - 1] = 1.0f;
+		}
+		float highest = 0.0f;
+		for (int i = 0; i < offsets.size(); i++) {
+			if (offsets[i] >= 0.0f) {
+				offsets.write[i] = MAX(offsets[i], highest);
+				highest = offsets[i];
+			}
+		}
+		for (int i = 1; i < offsets.size() - 1; i++) {
+			if (offsets[i] >= 0.0f) {
+				continue;
+			}
+			int next = i;
+			while (offsets[next] < 0.0f) {
+				next++;
+			}
+			const float from = offsets[i - 1];
+			const float to = offsets[next];
+			for (int k = i; k < next; k++) {
+				offsets.write[k] = from + (to - from) * float(k - i + 1) / float(next - i + 1);
+			}
+			i = next;
+		}
+		// Equal offsets (a hard stop) stay in order.
+		for (int i = 1; i < offsets.size(); i++) {
+			if (offsets[i] <= offsets[i - 1]) {
+				offsets.write[i] = offsets[i - 1] + 0.0001f;
+			}
+		}
+		Ref<GradientResource> resource;
+		resource.instantiate();
+		resource->set_offsets(offsets);
+		resource->set_colors(colors);
+		r_middle = resource->get_color_at_offset(0.5f);
+		r_translucent = false;
+		for (const Color &c : colors) {
+			r_translucent = r_translucent || c.a < 1.0f;
+		}
+
+		Ref<GradientTexture2D> texture;
+		texture.instantiate();
+		texture->set_gradient(resource);
+		texture->set_width(128);
+		texture->set_height(128);
+		if (p_gradient.kind == Gradient::LINEAR) {
+			// The gradient line of the unit square the box is stretched from. Exact for the four sides and the corners, and a slant
+			// on a box that is not square is drawn as in a square (the texture is stretched).
+			Vector2 direction;
+			float length = 1.0f;
+			if (p_gradient.to_corner != 0) {
+				direction.x = (p_gradient.to_corner & 2 ? 1.0f : 0.0f) - (p_gradient.to_corner & 8 ? 1.0f : 0.0f);
+				direction.y = (p_gradient.to_corner & 4 ? 1.0f : 0.0f) - (p_gradient.to_corner & 1 ? 1.0f : 0.0f);
+			} else {
+				const float angle = Math::deg_to_rad(p_gradient.angle_deg);
+				direction = Vector2(Math::sin(angle), -Math::cos(angle));
+				length = Math::abs(direction.x) + Math::abs(direction.y);
+				direction *= length;
+			}
+			const Vector2 centre(0.5f, 0.5f);
+			texture->set_fill(GradientTexture2D::FILL_LINEAR);
+			texture->set_fill_from(centre - direction * 0.5f);
+			texture->set_fill_to(centre + direction * 0.5f);
+		} else {
+			Vector2 centre(0.5f, 0.5f);
+			bool length_position = false;
+			for (int i = 0; i < 2; i++) {
+				const Length &c = p_gradient.center[i];
+				if (c.kind == Length::FIXED && c.calc.is_null() && c.px == 0.0f) {
+					centre[i] = c.percent / 100.0f;
+				} else {
+					length_position = true;
+				}
+			}
+			if (length_position) {
+				warn(p_line, "a radial-gradient() centre at a length has no StyleBox equivalent: centred");
+			}
+			if (p_gradient.radial_size[0].kind != Length::AUTO || p_gradient.radial_size[1].kind != Length::AUTO) {
+				warn(p_line, "a radial-gradient() with a size has no StyleBox equivalent: it reaches the farthest corner (or the side the keyword says)");
+			}
+			if (p_gradient.radial_circle) {
+				warn(p_line, "a circular radial-gradient() is drawn as an ellipse the shape of the box by a StyleBox");
+			}
+			const float near_x = MIN(centre.x, 1.0f - centre.x);
+			const float near_y = MIN(centre.y, 1.0f - centre.y);
+			const float far_x = MAX(centre.x, 1.0f - centre.x);
+			const float far_y = MAX(centre.y, 1.0f - centre.y);
+			float radius = 0.0f;
+			switch (p_gradient.radial_extent) {
+				case 0:
+					radius = MIN(near_x, near_y);
+					break;
+				case 1:
+					radius = Math::sqrt(near_x * near_x + near_y * near_y);
+					break;
+				case 2:
+					radius = MAX(far_x, far_y);
+					break;
+				default:
+					radius = Math::sqrt(far_x * far_x + far_y * far_y);
+					break;
+			}
+			texture->set_fill(GradientTexture2D::FILL_RADIAL);
+			texture->set_fill_from(centre);
+			texture->set_fill_to(centre + Vector2(MAX(radius, 0.001f), 0));
+		}
+		return texture;
+	}
+
+	Ref<StyleBoxTexture> make_texture_box(const Ref<Texture2D> &p_texture, const float p_content[4]) {
+		Ref<StyleBoxTexture> box;
+		box.instantiate();
+		box->set_texture(p_texture);
+		box->set_content_margin(SIDE_TOP, p_content[0]);
+		box->set_content_margin(SIDE_RIGHT, p_content[1]);
+		box->set_content_margin(SIDE_BOTTOM, p_content[2]);
+		box->set_content_margin(SIDE_LEFT, p_content[3]);
+		return box;
+	}
+
+	// border-image: a nine-patch. The slice is the texture margin, the repeat keywords the axis modes, `fill` the centre, the outset the
+	// expand margin. What a StyleBoxTexture cannot do (the edges at the border width, a radius, a shadow, a colour behind) is a warning.
+	Ref<StyleBox> make_border_image_box(const ComputedStyle &p_style, const float p_border[4], const float p_content[4], bool p_has_shadow, bool p_any_radius, int p_line) {
+		const BackgroundLayer &source = p_style.border_image_source;
+		if (source.image_kind != BackgroundLayer::IMAGE_URL) {
+			warn(p_line, "a border-image-source that is not a url() has no StyleBox equivalent and is skipped");
+			return Ref<StyleBox>();
+		}
+		Ref<Texture2D> texture = load_texture(source.url);
+		if (texture.is_null()) {
+			warn(p_line, vformat("border-image: '%s' is not a texture that loads: skipped", source.url));
+			return Ref<StyleBox>();
+		}
+		const Size2 size = texture->get_size();
+		float slice[4]; // top right bottom left, in pixels of the image
+		for (int i = 0; i < 4; i++) {
+			const Length &l = p_style.border_image_slice.value[i];
+			const float dimension = (i % 2 == 0) ? size.y : size.x;
+			slice[i] = CLAMP(l.has_percent() ? dimension * l.percent / 100.0f : l.px, 0.0f, dimension);
+		}
+		Ref<StyleBoxTexture> box = make_texture_box(texture, p_content);
+		box->set_texture_margin(SIDE_TOP, slice[0]);
+		box->set_texture_margin(SIDE_RIGHT, slice[1]);
+		box->set_texture_margin(SIDE_BOTTOM, slice[2]);
+		box->set_texture_margin(SIDE_LEFT, slice[3]);
+		box->set_draw_center(p_style.border_image_slice.fill);
+		auto axis = [&](uint8_t p_repeat) {
+			switch (p_repeat) {
+				case 1:
+					return StyleBoxTexture::AXIS_STRETCH_MODE_TILE;
+				case 2:
+					return StyleBoxTexture::AXIS_STRETCH_MODE_TILE_FIT;
+				case 3:
+					warn(p_line, "border-image-repeat: space has no StyleBox equivalent: tiled (repeat)");
+					return StyleBoxTexture::AXIS_STRETCH_MODE_TILE;
+				default:
+					return StyleBoxTexture::AXIS_STRETCH_MODE_STRETCH;
+			}
+		};
+		box->set_h_axis_stretch_mode(axis(p_style.border_image_repeat_x));
+		box->set_v_axis_stretch_mode(axis(p_style.border_image_repeat_y));
+
+		bool edges_differ = false;
+		for (int i = 0; i < 4; i++) {
+			edges_differ = edges_differ || Math::abs(slice[i] - p_border[i]) > 0.5f;
+		}
+		if (edges_differ) {
+			warn(p_line, "a StyleBoxTexture draws the edges of a border-image at the size of the slice, not the border width: the box is laid out with the border and padding, and the edges are drawn at the slice");
+		}
+		if (!(p_style.border_image_width == default_border_image_width())) {
+			warn(p_line, "border-image-width has no StyleBox equivalent: the edges are drawn at the size of the slice");
+		}
+		static const Side sides[4] = { SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM, SIDE_LEFT };
+		for (int i = 0; i < 4; i++) {
+			const BorderImageEdge &outset = p_style.border_image_outset.side[i];
+			const float px = outset.kind == BorderImageEdge::NUMBER ? outset.number * p_border[i] : outset.length.px;
+			if (px > 0.0f) {
+				box->set_expand_margin(sides[i], px);
+			}
+		}
+		if (p_has_shadow || p_any_radius || p_style.background_color.a > 0.0f) {
+			warn(p_line, "a border-image is drawn by a StyleBoxTexture, which has no background colour, border-radius or box-shadow: they are not drawn");
+		}
+		return box;
+	}
 
 	Ref<StyleBox> make_stylebox(const Target &p_target, const ThemeItemInfo &p_info, const ComputedStyle &p_style, const Match &p_match) {
 		if (!p_style.godot_stylebox.is_empty()) {
@@ -1266,35 +1557,93 @@ public:
 
 		bool has_shadow = false;
 		Shadow shadow;
-		for (const Shadow &s : p_style.box_shadow) {
-			if (s.inset) {
+		for (const Shadow &sh : p_style.box_shadow) {
+			if (sh.inset) {
 				warn(line, "an inset box-shadow has no StyleBoxFlat equivalent and is skipped");
 				continue;
 			}
 			if (has_shadow) {
-				warn(line, "more than one box-shadow: only the first is used");
+				warn(line, "more than one box-shadow: a StyleBoxFlat has one shadow, only the first is used");
 				break;
 			}
-			shadow = s;
+			shadow = sh;
 			has_shadow = true;
 		}
-		if (!p_style.background_layers.is_empty()) {
-			bool image = false;
-			for (const BackgroundLayer &layer : p_style.background_layers) {
-				image = image || layer.image_kind != BackgroundLayer::IMAGE_NONE;
-			}
-			if (image) {
-				warn(line, "a background image or gradient has no StyleBoxFlat equivalent and is skipped (use -godot-stylebox: url(...) for a StyleBox resource)");
-			}
-		}
 
+		int radius[4]; // top left, top right, bottom right, bottom left
+		bool any_radius = false;
+		for (int i = 0; i < 4; i++) {
+			radius[i] = corner_radius_px(p_style.border_radius[i], line);
+			any_radius = any_radius || radius[i] > 0;
+		}
 		bool any_border = false;
 		for (int i = 0; i < 4; i++) {
 			any_border = any_border || border[i] > 0;
 		}
 		const float content[4] = { border[0] + padding[0], border[1] + padding[1], border[2] + padding[2], border[3] + padding[3] };
 
-		if (p_style.background_color.a <= 0.0f && !any_border && !has_shadow) {
+		if (p_style.border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+			Ref<StyleBox> nine_patch = make_border_image_box(p_style, border, content, has_shadow, any_radius, line);
+			if (nine_patch.is_valid()) {
+				return nine_patch;
+			}
+		}
+
+		// A gradient or an image is a StyleBoxTexture stretched over a box that has no border, corners or shadow of its own; with them
+		// it cannot be drawn, and the box keeps its shape and the colour behind it.
+		Color background = p_style.background_color;
+		const BackgroundLayer *image_layer = nullptr;
+		int image_layers = 0;
+		for (const BackgroundLayer &layer : p_style.background_layers) {
+			if (layer.image_kind != BackgroundLayer::IMAGE_NONE) {
+				image_layer = image_layer ? image_layer : &layer;
+				image_layers++;
+			}
+		}
+		if (image_layers > 1) {
+			warn(line, "more than one background image or gradient: a StyleBox shows one, only the top one is used");
+		}
+		if (image_layer) {
+			Ref<Texture2D> texture;
+			Color middle;
+			bool translucent = false;
+			if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+				texture = make_gradient_texture(image_layer->gradient, line, middle, translucent);
+			} else if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
+				texture = load_texture(image_layer->url);
+				if (texture.is_null()) {
+					warn(line, vformat("background image: '%s' is not a texture that loads: skipped", image_layer->url));
+				}
+			} else {
+				warn(line, "a shader() background has no StyleBox equivalent and is skipped");
+			}
+			if (texture.is_valid()) {
+				if (!any_border && !any_radius && !has_shadow) {
+					const bool full = image_layer->size_keyword == 0 && image_layer->size[0].kind == Length::FIXED && image_layer->size[1].kind == Length::FIXED && image_layer->size[0].px == 0.0f && image_layer->size[1].px == 0.0f && image_layer->size[0].percent == 100.0f && image_layer->size[1].percent == 100.0f;
+					if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
+						if (!full) {
+							warn(line, "a StyleBox cannot place, size or tile a background image (only background-size: 100% 100%): it is stretched over the whole box");
+						}
+						if (background.a > 0.0f) {
+							warn(line, "the background colour behind a background image is not drawn by a StyleBoxTexture");
+						}
+					} else if (background.a > 0.0f && translucent) {
+						warn(line, "the background colour behind a translucent gradient is not drawn by a StyleBoxTexture");
+					}
+					return make_texture_box(texture, content);
+				}
+				if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+					warn(line, "a gradient on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat: the box is drawn in the gradient's middle colour (a gradient on a box with none of those is a StyleBoxTexture)");
+					if (background.a <= 0.0f) {
+						background = middle;
+					}
+				} else {
+					warn(line, "a background image on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat and is skipped (use border-image for a nine-patch, or -godot-stylebox: url(...) for a StyleBox resource)");
+				}
+			}
+		}
+
+		if (background.a <= 0.0f && !any_border && !has_shadow) {
 			Ref<StyleBoxEmpty> empty;
 			empty.instantiate();
 			empty->set_content_margin(SIDE_TOP, content[0]);
@@ -1306,7 +1655,7 @@ public:
 
 		Ref<StyleBoxFlat> flat;
 		flat.instantiate();
-		flat->set_bg_color(p_style.background_color);
+		flat->set_bg_color(background);
 		flat->set_border_width(SIDE_TOP, (int)Math::round(border[0]));
 		flat->set_border_width(SIDE_RIGHT, (int)Math::round(border[1]));
 		flat->set_border_width(SIDE_BOTTOM, (int)Math::round(border[2]));
@@ -1314,11 +1663,7 @@ public:
 		flat->set_border_color(border_color);
 		static const Corner corners[4] = { CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT, CORNER_BOTTOM_LEFT };
 		for (int i = 0; i < 4; i++) {
-			const BorderRadius &r = p_style.border_radius[i];
-			if (r.horizontal.has_percent()) {
-				warn(line, "a percentage border-radius has no StyleBoxFlat equivalent: used as 0");
-			}
-			flat->set_corner_radius(corners[i], (int)Math::round(r.horizontal.is_fixed() ? r.horizontal.px : 0.0f));
+			flat->set_corner_radius(corners[i], radius[i]);
 		}
 		flat->set_content_margin(SIDE_TOP, content[0]);
 		flat->set_content_margin(SIDE_RIGHT, content[1]);
@@ -1454,6 +1799,7 @@ public:
 				apply_gap_constants(p_target, items, *plain, *plain_style);
 			}
 		}
+		apply_text_extras(p_target, items, plain);
 		for (const ThemeItemInfo &info : items) {
 			const bool explicit_item = uses_item_attribute;
 			// The friendly way (Type:state) for the primary items, then the exact one (Type[item="name"]); the exact one wins.
@@ -1508,6 +1854,70 @@ public:
 					} break;
 					default:
 						break;
+				}
+			}
+		}
+	}
+
+	// The text outline (-webkit-text-stroke: outline_size and font_outline_color), the caret (caret-color: caret_color) and the selected
+	// text (::selection: selection_color from its background, font_selected_color from its colour), for the types that have those
+	// items. The outline is read from the rule with no state (an item per type, not per state); the caret from :focus when a rule
+	// names it, else from the plain rule.
+	void apply_text_extras(const Target &p_target, const Vector<ThemeItemInfo> &p_items, const Probe *p_plain) {
+		if (!p_plain) {
+			return;
+		}
+		const ComputedStyle *plain_style = style.get(dom, p_plain->node);
+		if (!plain_style) {
+			return;
+		}
+		HashSet<String> names;
+		for (const ThemeItemInfo &i : p_items) {
+			names.insert(i.name);
+		}
+
+		const Match width = find_match(p_target, *p_plain, CAT_STROKE_WIDTH);
+		const Match stroke_color = find_match(p_target, *p_plain, CAT_STROKE_COLOR);
+		if (width.found || stroke_color.found) {
+			if (names.has("outline_size")) {
+				add_item(Theme::DATA_TYPE_CONSTANT, p_target.theme_type, "outline_size", (int)Math::round(plain_style->text_stroke_width), link_of(width.found ? width : stroke_color));
+			}
+			if (names.has("font_outline_color")) {
+				add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "font_outline_color", plain_style->stroke_color(), link_of(stroke_color.found ? stroke_color : width));
+			}
+			if (!names.has("outline_size") && !names.has("font_outline_color")) {
+				const Match &m = width.found ? width : stroke_color;
+				warn(line_of(data.rules[m.rule].declarations[m.declaration].span.begin), vformat("%s has no text outline items: -webkit-text-stroke is ignored", p_target.type));
+			}
+		}
+
+		if (names.has("caret_color")) {
+			const Probe *focus = find_probe(p_target, THEME_STATE_FOCUS, String());
+			Match m;
+			const ComputedStyle *cs = nullptr;
+			if (focus) {
+				m = find_match(p_target, *focus, CAT_CARET);
+				cs = m.found ? style.get(dom, focus->node) : nullptr;
+			}
+			if (!m.found) {
+				m = find_match(p_target, *p_plain, CAT_CARET);
+				cs = plain_style;
+			}
+			if (m.found && cs && !cs->caret_auto) {
+				add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "caret_color", cs->caret_color, link_of(m));
+			}
+		}
+
+		if (names.has("selection_color") || names.has("font_selected_color")) {
+			const ComputedStyle *selected = style.get_pseudo(p_plain->node, PSEUDO_ELEMENT_SELECTION);
+			if (selected) {
+				const Match background = find_match(p_target, *p_plain, CAT_SELECTION_BACKGROUND, false, PSEUDO_ELEMENT_SELECTION);
+				const Match text = find_match(p_target, *p_plain, CAT_COLOR, false, PSEUDO_ELEMENT_SELECTION);
+				if (background.found && names.has("selection_color")) {
+					add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "selection_color", selected->background_color, link_of(background));
+				}
+				if (text.found && names.has("font_selected_color")) {
+					add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "font_selected_color", selected->color, link_of(text));
 				}
 			}
 		}
@@ -1705,8 +2115,37 @@ public:
 				continue;
 			}
 			const CssRule &rule = data.rules[i];
+			if (ri.other_pseudo_element && !ri.selection) {
+				warn(line_of(rule.prelude_span.begin), vformat("a pseudo-element other than ::selection has no theme item: the rule '%s' is ignored by the Theme", text_of(rule.prelude_span)));
+				continue;
+			}
+			if (ri.selection) {
+				for (const String &type : ri.types) {
+					bool has_items = false;
+					for (const ThemeItemInfo &info : ThemeStylesheet::get_items(type)) {
+						has_items = has_items || info.name == "selection_color" || info.name == "font_selected_color";
+					}
+					if (!has_items) {
+						warn(line_of(rule.prelude_span.begin), vformat("%s has no selection items (selection_color, font_selected_color): '%s' is ignored", type, text_of(rule.prelude_span)));
+					}
+				}
+			}
 			for (const CssDeclaration &d : rule.declarations) {
 				const String name = String(d.name);
+				if (ri.selection) {
+					if (name != "color" && name != "background" && name != "background-color" && !name.begins_with("--")) {
+						warn(line_of(d.span.begin), vformat("only color and background-color are read inside ::selection: '%s' is ignored (rule '%s')", name, text_of(rule.prelude_span)));
+					}
+					continue;
+				}
+				if (ri.names_state && (name == "-webkit-text-stroke" || name == "-webkit-text-stroke-width" || name == "-webkit-text-stroke-color")) {
+					warn(line_of(d.span.begin), vformat("the text outline is one item per type, not per state: '%s' is ignored in the rule '%s'", name, text_of(rule.prelude_span)));
+					continue;
+				}
+				if (ri.names_state && !ri.names_focus && name == "caret-color") {
+					warn(line_of(d.span.begin), vformat("caret-color is read from a rule with no state or one that names :focus: it is ignored in the rule '%s'", text_of(rule.prelude_span)));
+					continue;
+				}
 				if (_is_mapped_property(name)) {
 					continue;
 				}

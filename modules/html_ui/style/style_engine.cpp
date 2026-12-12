@@ -3683,7 +3683,7 @@ String StyleEngine::get_computed_value_text(const Dom &p_dom, const StyleResult 
 	return css_serialize_property(p, *s);
 }
 
-Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_dom, NodeId p_node) const {
+Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo) const {
 	Impl &I = *impl;
 	I.ensure_index();
 	struct Entry {
@@ -3720,12 +3720,12 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 			entries.push_back(e);
 		}
 	};
-	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) { add(set, s.specificity, false, p_distance); });
-	const DeclSet *hints = I.get_hint_set(p_dom, p_node);
+	each_match(I, p_dom, p_node, p_pseudo, nullptr, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) { add(set, s.specificity, false, p_distance); });
+	const DeclSet *hints = p_pseudo == PSEUDO_ELEMENT_NONE ? I.get_hint_set(p_dom, p_node) : nullptr;
 	if (hints) {
 		add(*hints, 0, false, UINT32_MAX);
 	}
-	const DeclSet *inl = I.get_inline_set(p_dom, p_node);
+	const DeclSet *inl = p_pseudo == PSEUDO_ELEMENT_NONE ? I.get_inline_set(p_dom, p_node) : nullptr;
 	if (inl) {
 		add(*inl, 0, true, UINT32_MAX);
 	}
