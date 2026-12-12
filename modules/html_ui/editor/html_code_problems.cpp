@@ -341,22 +341,26 @@ Vector<LangDiagnostic> HtmlCodeProblems::_theme_sheet_problems(const Ref<LangDoc
 
 // The sheet's own file is a resource when a Theme (or a page) loaded it: its `changed` is the moment the Themes read it again.
 void HtmlCodeProblems::_watch_sheet() {
-	Ref<Resource> sheet;
+	ObjectID id;
 	if (owner && owner->get_document().is_valid() && owner->get_document()->get_file_kind() == FILE_CSS) {
 		const String path = owner->get_document()->get_path();
 		if (!path.is_empty() && ResourceCache::has(path)) {
-			sheet = ResourceCache::get_ref(path);
+			const Ref<Resource> sheet = ResourceCache::get_ref(path);
+			if (sheet.is_valid()) {
+				id = sheet->get_instance_id();
+			}
 		}
 	}
-	if (sheet == watched_sheet) {
+	if (id == watched_sheet) {
 		return;
 	}
-	if (watched_sheet.is_valid()) {
-		watched_sheet->disconnect_changed(callable_mp(this, &HtmlCodeProblems::_sheet_changed));
+	const Callable changed = callable_mp(this, &HtmlCodeProblems::_sheet_changed);
+	if (Resource *old = Object::cast_to<Resource>(ObjectDB::get_instance(watched_sheet))) {
+		old->disconnect_changed(changed);
 	}
-	watched_sheet = sheet;
-	if (watched_sheet.is_valid()) {
-		watched_sheet->connect_changed(callable_mp(this, &HtmlCodeProblems::_sheet_changed), CONNECT_DEFERRED);
+	watched_sheet = id;
+	if (Resource *now = Object::cast_to<Resource>(ObjectDB::get_instance(id))) {
+		now->connect_changed(changed, CONNECT_DEFERRED);
 	}
 }
 
