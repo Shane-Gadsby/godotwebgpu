@@ -178,7 +178,7 @@ private:
 	uint64_t _fold_digest(const Node *p_node) const;
 	bool _check_node(const Node *p_node, LocalVector<int> &r_owner, int p_depth, String &r_error) const;
 
-	void _draw_box(const PaintOp &p_op);
+	void _draw_box(const PaintOp &p_op, bool p_snap = true);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
 	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags);

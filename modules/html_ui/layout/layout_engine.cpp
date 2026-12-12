@@ -159,20 +159,15 @@ EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
 		return e;
 	}
 	// The root's overflow is the viewport's; when the root does not scroll the body's stands in for it.
-	const ComputedStyle *vs = s;
-	if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && p_dom.get_body() != INVALID_NODE) {
-		if (const ComputedStyle *bs = styles->get(p_dom, p_dom.get_body())) {
-			vs = bs;
-		}
-	}
+	const ComputedStyle *vs = styles->viewport_style(p_dom);
 	float tv = 0.0f, th = 0.0f;
 	scrollbars->thickness(INVALID_NODE, *vs, tv, th);
 	const uint8_t *state = auto_bars.getptr(INVALID_NODE);
-	const bool ys = vs->overflow_y == OVERFLOW_SCROLL, ya = vs->overflow_y == OVERFLOW_AUTO;
-	const bool xs = vs->overflow_x == OVERFLOW_SCROLL, xa = vs->overflow_x == OVERFLOW_AUTO;
+	const bool ys = vs->specified_overflow_y() == OVERFLOW_SCROLL, ya = vs->specified_overflow_y() == OVERFLOW_AUTO;
+	const bool xs = vs->specified_overflow_x() == OVERFLOW_SCROLL, xa = vs->specified_overflow_x() == OVERFLOW_AUTO;
 	const bool stable = (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
 	const bool rtl = s->direction == DIRECTION_RTL;
-	if (tv > 0.0f && (ys || ((ya || vs->overflow_y == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
+	if (tv > 0.0f && (ys || ((ya || vs->specified_overflow_y() == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
 		(rtl ? e.left : e.right) = tv;
 		if (stable && (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
 			(rtl ? e.right : e.left) = tv;
@@ -191,8 +186,8 @@ bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
 		return false;
 	}
 	bool changed = false;
-	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size) {
-		const bool ya = p_style.overflow_y == OVERFLOW_AUTO, xa = p_style.overflow_x == OVERFLOW_AUTO;
+	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size, Overflow p_overflow_x, Overflow p_overflow_y) {
+		const bool ya = p_overflow_y == OVERFLOW_AUTO, xa = p_overflow_x == OVERFLOW_AUTO;
 		if (!ya && !xa) {
 			return;
 		}
@@ -218,20 +213,15 @@ bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
 	for (BoxId id : r_tree.scroll_containers) {
 		const Box &bx = r_tree.boxes[id];
 		if (bx.style && bx.node != INVALID_NODE && !bx.anonymous && bx.node != dom->get_document_element()) {
-			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size);
+			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size, bx.style->overflow_x, bx.style->overflow_y);
 		}
 	}
 	const NodeId root = dom->get_document_element();
 	if (root != INVALID_NODE && r_tree.boxes.size() > 0) {
 		const ComputedStyle *s = styles->get(*dom, root);
 		if (s) {
-			const ComputedStyle *vs = s;
-			if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && dom->get_body() != INVALID_NODE) {
-				if (const ComputedStyle *bs = styles->get(*dom, dom->get_body())) {
-					vs = bs;
-				}
-			}
-			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size);
+			const ComputedStyle *vs = styles->viewport_style(*dom);
+			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size, vs->specified_overflow_x(), vs->specified_overflow_y());
 		}
 	}
 	return changed;
@@ -847,7 +837,8 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		Rect2 all = have_children ? own.merge(children_ink) : own;
 		// Vertical text scrolls towards where its lines come from: leftwards when they stack from the right, upwards when they run up.
 		const bool rtl = bx2.style->direction == DIRECTION_RTL;
-		const bool to_left = bx2.frame == FRAME_RL;
+		// (A right-to-left box of the page's own flow does the same: its scroll origin is the right edge, scrollLeft counts from there.)
+		const bool to_left = bx2.frame == FRAME_RL || (rtl && bx2.frame == FRAME_H);
 		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
 		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x) - bx2.scroll_min.x, MAX(pr.size.y, all.position.y + all.size.y - pr.position.y) - bx2.scroll_min.y);
@@ -946,6 +937,9 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
 			doc_min.y = MIN(0.0f, ink.position.y);
 		}
+	}
+	if (root_frame == FRAME_H && tree.root() != INVALID_BOX && b(tree.root()).style && b(tree.root()).style->direction == DIRECTION_RTL) {
+		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
 	}
 	tree.boxes[0].scroll_min = doc_min;
 	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, ink.position.y + ink.size.y) - doc_min.y);
@@ -1429,7 +1423,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	r_tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(ctx, 0);
 	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
-	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left), MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y));
+	Vector2 doc_min;
+	const BoxId root_box = r_tree.root();
+	if (root_box != INVALID_BOX && r_tree.boxes[root_box].style && r_tree.boxes[root_box].style->direction == DIRECTION_RTL && r_tree.boxes[root_box].frame == FRAME_H) {
+		doc_min.x = MIN(0.0f, ink.position.x - doc_bars.left); // a right-to-left page scrolls from its right edge
+	}
+	r_tree.boxes[0].scroll_min = doc_min;
+	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left) - doc_min.x, MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y) - doc_min.y);
 	return true;
 }
 

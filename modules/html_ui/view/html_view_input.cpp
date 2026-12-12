@@ -30,6 +30,7 @@
 
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
+#include "../layout/transform_context.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -504,6 +505,7 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 		dom.set_state(n, STATE_HOVER, true);
 	}
 	hovered = _ref(p_new);
+	tooltips.hover_changed(*this, p_new);
 	queue_update();
 	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
@@ -724,9 +726,9 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		const Vector2 cur = b == 0 ? document_scroll : box.scroll_offset;
 		bool can_y = false, can_x = false;
 		if (b == 0) {
-			const ComputedStyle *root_style = layout_tree.root() != INVALID_BOX ? layout_tree.boxes[layout_tree.root()].style : nullptr;
-			const bool y_allowed = !root_style || (root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP);
-			const bool x_allowed = !root_style || (root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP);
+			const ComputedStyle *root_style = style_result.viewport_style(dom);
+			const bool y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
+			const bool x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
 			can_y = y_allowed && max_scroll.y > 0.0f;
 			can_x = x_allowed && max_scroll.x > 0.0f;
 		} else if (box.style && !box.anonymous) {
@@ -1074,6 +1076,70 @@ Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 		r.position -= _scroll_of_ancestors(it->value);
 	}
 	return r;
+}
+
+Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
+	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	const Rect2 border = layout_tree.boxes[it->value].border_rect;
+	Vector2 pts[4] = { border.position, border.position + Vector2(border.size.x, 0), border.position + border.size, border.position + Vector2(0, border.size.y) };
+	// From the box up: its matrix takes its coordinates to its parent's content; then the parent's scroll moves that content.
+	bool scrolls = p_apply_scroll;
+	for (BoxId b = it->value; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
+		const Box &bx = layout_tree.boxes[b];
+		if (bx.style && !bx.anonymous) {
+			Matrix4 m;
+			bool has = false;
+			if (transform_is_participant(layout_tree, b)) {
+				// A plane of a 3D rendering context: its matrix holds everything up to the context root's parent, so go on from the
+				// root (whose own matrix is in it).
+				BoxId root = b;
+				while (root != INVALID_BOX && transform_is_participant(layout_tree, root)) {
+					root = transform_logical_parent(layout_tree, root);
+				}
+				if (root != INVALID_BOX) {
+					LocalVector<TransformPlane> planes;
+					transform_collect_planes(layout_tree, root, planes);
+					for (const TransformPlane &pl : planes) {
+						if (pl.box == b) {
+							m = pl.matrix;
+							has = true;
+							break;
+						}
+					}
+					b = root;
+				}
+			} else {
+				m = transform_box_matrix(layout_tree, b, &has);
+			}
+			if (has) {
+				for (Vector2 &pt : pts) {
+					Vector2 projected;
+					if (m.project_plane_point(pt, projected)) {
+						pt = projected;
+					}
+				}
+			}
+			if (layout_tree.boxes[b].style && layout_tree.boxes[b].style->position == POSITION_FIXED) {
+				scrolls = false;
+			}
+		}
+		if (scrolls) {
+			const BoxId parent = layout_tree.boxes[b].parent;
+			if (parent != INVALID_BOX && layout_tree.boxes[parent].scroll_offset != Vector2()) {
+				for (Vector2 &pt : pts) {
+					pt -= layout_tree.boxes[parent].scroll_offset;
+				}
+			}
+		}
+	}
+	Rect2 out(pts[0], Vector2());
+	for (int i = 1; i < 4; i++) {
+		out.expand_to(pts[i]);
+	}
+	return out;
 }
 
 Rect2 HtmlView::_focus_rect(NodeId p_node) const {
@@ -1709,6 +1775,13 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
 	note_input_event(p_event);
+	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
+		Ref<InputEventMouseButton> press = p_event;
+		Ref<InputEventKey> key = p_event;
+		if ((press.is_valid() && press->is_pressed()) || (key.is_valid() && key->is_pressed())) {
+			tooltips.dismiss(*this); // a press, a key or the wheel (a wheel turn is a press of a wheel button)
+		}
+	}
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}

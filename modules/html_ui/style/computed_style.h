@@ -252,6 +252,13 @@ enum WordBreak : uint8_t {
 	WORD_BREAK_BREAK_ALL,
 	WORD_BREAK_KEEP_ALL
 };
+enum LineBreak : uint8_t {
+	LINE_BREAK_AUTO,
+	LINE_BREAK_LOOSE,
+	LINE_BREAK_NORMAL,
+	LINE_BREAK_STRICT,
+	LINE_BREAK_ANYWHERE
+};
 enum OverflowWrap : uint8_t {
 	OVERFLOW_WRAP_NORMAL,
 	OVERFLOW_WRAP_BREAK_WORD,
@@ -934,6 +941,11 @@ struct ComputedStyle {
 	float outline_offset = 0.0f;
 	Overflow overflow_x = OVERFLOW_VISIBLE;
 	Overflow overflow_y = OVERFLOW_VISIBLE;
+	// The body when it passed its overflow to the viewport (CSS Overflow 3, "Overflow: propagation to the viewport": the root's own
+	// is visible, so the body's counts): overflow_x/y above are then its used value, visible, and these are what it was given.
+	bool overflow_propagated = false;
+	Overflow propagated_overflow_x = OVERFLOW_VISIBLE;
+	Overflow propagated_overflow_y = OVERFLOW_VISIBLE;
 	int z_index = 0;
 	bool z_index_auto = true;
 	Visibility visibility = VISIBILITY_VISIBLE;
@@ -958,6 +970,7 @@ struct ComputedStyle {
 	WhiteSpaceCollapse white_space_collapse = WS_COLLAPSE;
 	TextWrapMode text_wrap_mode = TEXT_WRAP;
 	WordBreak word_break = WORD_BREAK_NORMAL;
+	LineBreak line_break = LINE_BREAK_AUTO;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
 	WritingMode writing_mode = WRITING_MODE_HORIZONTAL_TB; // inherited
@@ -1010,6 +1023,10 @@ struct ComputedStyle {
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
+	uint8_t hyphenate_limit_word = 0; // hyphenate-limit-chars: the shortest word, then the most letters kept before and after the hyphen; 0 is auto
+	uint8_t hyphenate_limit_before = 0;
+	uint8_t hyphenate_limit_after = 0;
 	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
 	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
@@ -1096,6 +1113,7 @@ struct ComputedStyle {
 	BorderImageEdges border_image_outset;
 	uint8_t border_image_repeat_x = 0;
 	uint8_t border_image_repeat_y = 0;
+	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
 
 	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
 	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.
@@ -1264,6 +1282,9 @@ struct ComputedStyle {
 	bool is_inline_level() const { return display == DISPLAY_RUBY || display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
 	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
+	// What the author wrote for the overflow, used value or not (getComputedStyle, and the viewport's own overflow).
+	Overflow specified_overflow_x() const { return overflow_propagated ? propagated_overflow_x : overflow_x; }
+	Overflow specified_overflow_y() const { return overflow_propagated ? propagated_overflow_y : overflow_y; }
 	bool is_scroll_container() const { return overflow_x != OVERFLOW_VISIBLE && overflow_x != OVERFLOW_CLIP; }
 	// Containment that container-type implies: size containment on the contained axes (the content does not count towards the
 	// box's size) and, with it, an independent formatting context. Chrome gives container-type no more than that: no layout
@@ -1309,6 +1330,10 @@ struct StyleResult {
 	const CounterStyles *counter_styles = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
+	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up
+	// because the root's is visible. Null before the first style. The viewport's overflow is its specified_overflow_x()/y(), with
+	// visible meaning auto and clip meaning hidden.
+	const ComputedStyle *viewport_style(const Dom &p_dom) const;
 };
 
 // The OpenType features (tag -> value) the font-variant-* properties ask for. font-feature-settings applies over them.

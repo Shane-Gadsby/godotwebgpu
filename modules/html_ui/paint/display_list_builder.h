@@ -107,6 +107,10 @@ void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture
 
 // The same for -godot-stylebox (a StyleBox resource) and -godot-material (a ShaderMaterial resource); null when it does not load.
 Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr);
+// The StyleBoxes the display list names are shared, loaded once: a view watches them (their `changed`) and calls this when one changes, so
+// that no canvas item drawn from it is reused. The painter keys what it draws from a StyleBox on this counter.
+uint64_t html_ui_stylebox_serial();
+void html_ui_stylebox_touched();
 Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr);
 
 // What a texture draws from: a CSS image can be any Texture2D resource. For an AtlasTexture that is its atlas and the region of

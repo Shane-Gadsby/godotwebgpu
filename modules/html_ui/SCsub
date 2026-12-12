@@ -43,6 +43,11 @@ ua_gen = env_html_ui.CommandNoCache(
     env.Run(css_properties_gen.build_ua_header),
 )
 
+hyphenation_gen = env_html_ui.CommandNoCache(
+    "layout/hyphenation_data.gen.h",
+    ["layout/hyphenation/en-us.pat.txt", "layout/hyphenation/en-gb.pat.txt", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_hyphenation_header),
+)
 ua_counters_gen = env_html_ui.CommandNoCache(
     "style/ua_counter_styles.gen.h",
     ["style/ua_counter_styles.css", "style/css_properties_gen.py"],
@@ -56,5 +61,5 @@ if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
 
 env.modules_sources += module_obj
-env.Depends(module_obj, [properties_gen, ua_gen, ua_counters_gen])
+env.Depends(module_obj, [properties_gen, ua_gen, hyphenation_gen, ua_counters_gen])
 env.Depends(module_obj, thirdparty_obj)

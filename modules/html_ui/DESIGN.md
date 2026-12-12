@@ -623,3 +623,73 @@ a vertical box sets `LayoutTree::has_flows` and always lays out in full (not inc
 content="px">` in a parity fixture, and a `blur` (px) key in pixel `tolerances.json` for text. TextServer is used only for the `vert`
 feature, vertical advances and VORG; it has no per-run orientation, UAX #50 or text-combine, and no `vkrn` in horizontal shaping.
 
+## Drag and drop: Chrome's order, transformed ghosts, pads into Controls (task 216)
+
+`DragDrop::only_over` is Chrome's should_only_fire_drag_over: a step that changes the target sets it, and the next step is a bare
+dragover. `_finish` does the release update and the unaccepted path (`drag`, `dragleave`); keyboard drags skip the release update.
+The default dropEffect for `all`/uninitialized effectAllowed is copy. `ctrl_target` plus `native` is the pad's Controls state: native
+means the Viewport's drag is in progress, and put down branches on `ctrl_target` (`gui_perform_drop_at`) or the page (`_finish`, then
+`gui_cancel_drag`). A touch hand-off with emulate_mouse_from_touch off pushes `DEVICE_ID_EMULATION` mouse events from
+`DragDrop::_push_mouse`; `Touch::ignored` marks fingers put down during a touch drag. `HtmlView::_visual_rect_of(node, scroll)` is
+the transform-aware border-box bounding box (3D context participants through their plane matrix); the ghost replays ancestor layers
+and copies every display-list table. `tests/dragdrop_trace/record.mjs --out chrome_trace.json` re-records the Chrome trace that
+`[HtmlUI][DragDrop][ChromeTrace]` replays (27 scenarios). Not done: drags between HtmlView3D panels (needs a coordinator, task 252).
+
+## Viewport overflow, text-wrap, hyphenation, box-decoration-break (task 214)
+
+Overflow propagation: `ComputedStyle::overflow_propagated`, `propagated_overflow_x/y` and `specified_overflow_x()/y()`; the body's
+`overflow_x/y` is the used value (visible) when it passed its overflow to the viewport, and `StyleResult::viewport_style(dom)` is the
+style whose overflow and scrollbar properties the viewport uses (the root's or the body's). `StyleEngine::update` restyles the root's
+children when its overflow turns visible or stops being visible. `ComputedStyle` gains `box_decoration_break`, `hyphenate_character`,
+`hyphenate_limit_word/before/after`. Inline layout: `Ifc::virt` marks offsets only the dictionary breaks at, `Ifc::hyph[o - 1]` is
+the hyphen width of a line ending at `o`, `Ifc::last_word_start` is the last-word rule, `Ifc::clone_start[o]` the edge a cloned box
+repeats on a line starting at `o`; `Piece::synthetic` marks repeated edges; `score_line_breaks()` is Blink's scorer (pretty and
+balance; off when `clone_start` is non-empty); `line_width()` counts `clone_start` but not the repeated end edge. Paint:
+`emit_inline_decor` draws border-image per fragment (strip plus clip for slice); a box with `has_border_override` ignores it.
+`html_ui_stylebox_serial()`/`html_ui_stylebox_touched()` key stylebox ops, and `HtmlView::_watch_styleboxes()` connects `changed`
+of each StyleBox in the display list. `layout/hyphenation.{h,cpp}` is the dictionary; the build generates
+`layout/hyphenation_data.gen.h` from `layout/hyphenation/*.pat.txt` (licences there and in COPYRIGHT.txt). Parity fixtures named
+`hyph_*` need Chrome's hyphenation dictionaries (chrome_dump.mjs copies `hyphen-data/`). `tests/pixel/resources_check.sh` and
+`tests/pixel/resources_web/run.sh` check `-godot-stylebox` and `-godot-material` pixels per renderer.
+
+## Emoji and system fonts (task 244)
+
+Font fallback order: page families, theme font, per-language list, general list, (editor builds) the engine's Noto faces, then the
+emoji face (`html_ui/text/emoji_font`, `FontResolver::set_emoji_font`), then the TextServer's per-glyph system fallback.
+`FontResolver::is_system_fonts_enabled()` (setting `html_ui/text/system_fonts` and the platform's `system_fonts` feature) decides
+whether SystemFonts and that fallback exist: when false every FontFile in the chain gets `allow_system_fallback=false` (a private copy
+for the theme default), which is also how native tests run the web export's path. Emoji presentation runs (the text server's
+`ScriptIterator`, tag sequences included) skip text faces while a colour face is in the list or the system fallback is on. Engine
+fixes that reach Controls too: `OS_LinuxBSD::get_system_font_path_for_text()` no longer counts the terminating NUL in the fontconfig
+charset (it picked a font mapping U+0000 and drew a hex box), `_find_sys_font_for_text` ignores variation selectors, ZWJ and tags
+when querying, and `ScriptIterator` keeps U+E0020..E007F in the emoji run. Colour bitmap emoji are ~0.79x Chrome's size (Godot
+scales a strike by its width): task 255 changes that for HtmlView only. `tests/pixel/emoji_run.sh` is the Chrome comparison and
+`tests/fonts/TestEmoji.ttf` the test colour face.
+
+## Pixel-snapped boxes and collapsed borders (task 247)
+
+Painter: `PAINT_BOX`, `PAINT_OUTLINE` and `PAINT_FOCUS_RING` rects snap to whole pixels (`snap_box_rect`, Blink's
+PixelSnappedIntRect); the display list keeps the layout's fractional geometry, so hit testing is unchanged, and gradient/image layers
+and the mask path do not snap. The border ring is `max(cov_o - cov_i, 0)` (the old `cov_o * (1 - cov_i)` left a hairline on a side
+without a border at a fractional edge). Collapsed borders: `resolve_collapsed_borders` records each grid segment's winner (widest, then
+style, then cell over table, then top/left first; `hidden` removes it) in `Box::collapsed_paint` (a bit per side); the display list
+builder emits those lines once, full width, centred on the grid line, after the table's cell backgrounds (`emit_collapsed_borders`),
+and boxes with `has_border_override` carry no border in their own op. Not done: dashed/dotted patterns as Chrome's, rowspan cells that
+win only part of a side, radius on collapsed cells' border lines.
+
+## RTL scrolling, line-break, paragraph translation, tooltips, broken images (task 217)
+
+Scrolling: horizontal RTL reuses `Box::scroll_min` (in `compute_overflow` and `layout_everything`): an RTL element or root gets
+`scroll_min.x` negative and starts at its right edge; the script API (`HtmlElement.get_scroll_position/scroll_to/scroll_by`,
+`HtmlView.get/set_scroll_offset`) converts with `HtmlView::_scroll_origin()`, so it speaks scrollLeft (0 at the start edge, negative
+towards the end in RTL and in vertical-rl). RTL x skips scroll snapping and its scroll-timeline progress (task 229 takes snapping).
+`line-break` strict/loose/anywhere adjust break opportunities in `inline_layout` (the text server has only a global strictness).
+Localisation: `TextLocalizer::localize_text` has `r_paragraph`; `Node::display_version`/`display_paragraph` make a paragraph's text
+nodes ask again when the DOM changes; `ViewLocalization::_paragraph` caches per root by DOM version and localisation generation; a
+paragraph is one message with `[n]...[/n]` and `[n/]` markers. Tooltips: `view/html_view_tooltip.{h,cpp}` (an internal
+`-godot-pe-tooltip` under the root, `Dom::top_layer_add`, `set_implicit_anchor`); `sync_side()` runs in the post-layout place loop and
+sets `data-side`, which the UA rules read (never `@container` in the UA sheet: it turns off style sharing for every page). Broken
+images: `build_alt_fallback()` in `layout/box_tree.cpp`; the icon box is `BOX_REPLACED` with node=img and
+`pseudo=PSEUDO_ELEMENT_BEFORE`. An inline-block with `overflow: clip` keeps its content baseline. `view/html_locale_format.*` holds
+`format_currency`/`format_relative_time` (relative-time words generated by `tools/gen_relative_time_data.mjs` from Node's ICU).
+

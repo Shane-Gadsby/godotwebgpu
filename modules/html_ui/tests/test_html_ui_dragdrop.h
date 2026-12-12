@@ -33,6 +33,8 @@
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
+#include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/object/callable_mp.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
@@ -245,12 +247,15 @@ TEST_CASE("[HtmlUI][DragDrop] event order and acceptance by cancelling dragover"
 	// Leaving b for c: dragenter on the new element before dragleave on the old one; c does not cancel dragover.
 	log.clear();
 	view->gui_input(motion(Vector2(50, 250)));
-	CHECK(log.joined() == "drag@a,dragenter@c,dragleave@b,dragover@c");
-
-	// Released over c, which accepts nothing: dragleave, then dragend with no operation.
+	CHECK(log.joined() == "drag@a,dragenter@c,dragleave@b"); // Chrome: dragover waits for the next update, which has no drag before it
 	log.clear();
-	view->gui_input(button(Vector2(50, 250), false));
-	CHECK(log.joined() == "dragleave@c,dragend@a");
+	view->gui_input(motion(Vector2(50, 251)));
+	CHECK(log.joined() == "dragover@c");
+
+	// Released over c, which accepts nothing: the release is one more update, then drag and dragleave, then dragend with no operation.
+	log.clear();
+	view->gui_input(button(Vector2(50, 251), false));
+	CHECK(log.joined() == "drag@a,dragover@c,drag@a,dragleave@c,dragend@a");
 	CHECK(log.end_effect == "none");
 	CHECK_FALSE(view->is_dragging());
 
@@ -260,8 +265,8 @@ TEST_CASE("[HtmlUI][DragDrop] event order and acceptance by cancelling dragover"
 	view->gui_input(motion(Vector2(50, 150)));
 	log.clear();
 	view->gui_input(button(Vector2(50, 150), false));
-	CHECK(log.joined() == "drop@b,dragend@a");
-	CHECK(log.end_effect == "move");
+	CHECK(log.joined() == "drag@a,dragover@b,drop@b,dragend@a");
+	CHECK(log.end_effect == "copy"); // nothing was set: every effect is allowed, which Chrome resolves to a copy
 	memdelete(view);
 }
 
@@ -317,7 +322,9 @@ TEST_CASE("[HtmlUI][DragDrop] data carries any Variant, an Object too, from drag
 	view->gui_input(button(Vector2(50, 50), true));
 	view->gui_input(motion(Vector2(50, 120)));
 	view->gui_input(held);
-	view->gui_input(button(Vector2(50, 150), false));
+	Ref<InputEventMouseButton> up = button(Vector2(50, 150), false);
+	up->set_ctrl_pressed(true);
+	view->gui_input(up);
 	CHECK(log.end_effect == "copy");
 	memdelete(view);
 }
@@ -437,7 +444,7 @@ TEST_CASE("[HtmlUI][DragDrop] cancel_drag ends a drag with no drop") {
 	view->gui_input(motion(Vector2(50, 150)));
 	log.clear();
 	view->cancel_drag();
-	CHECK(log.joined() == "dragleave@b,dragend@a");
+	CHECK(log.joined() == "drag@a,dragleave@b,dragend@a");
 	CHECK(log.end_effect == "none");
 	CHECK_FALSE(view->is_dragging());
 	// The button is still down: the rest of the gesture does nothing.
@@ -478,7 +485,7 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] keyboard and gamepad: pick up, move bet
 	log.clear();
 	view->gui_input(action("ui_accept")); // put down
 	CHECK(log.joined() == "drop@s3,dragend@i1,dragend@s1");
-	CHECK(log.end_effect == "move");
+	CHECK(log.end_effect == "copy");
 	CHECK_FALSE(view->is_dragging());
 	CHECK_FALSE(view->get_element_by_id("s3")->matches(":-godot-drop-target"));
 	CHECK_FALSE(view->get_element_by_id("i1")->matches(":-godot-dragging"));
@@ -550,7 +557,7 @@ TEST_CASE("[HtmlUI][DragDrop] touch: touch-action none drags at once, a long pre
 	CHECK(log.joined() == "dragstart@a,drag@a,dragenter@b,dragover@b");
 	log.clear();
 	view->gui_input(touch(0, Vector2(50, 150), false));
-	CHECK(log.joined() == "drop@b,dragend@a");
+	CHECK(log.joined() == "drag@a,dragover@b,drop@b,dragend@a");
 
 	// Default touch-action: moving first scrolls (nothing here), a hold picks the element up.
 	log.clear();
@@ -562,7 +569,7 @@ TEST_CASE("[HtmlUI][DragDrop] touch: touch-action none drags at once, a long pre
 	CHECK(log.joined().contains("dragenter@d"));
 	log.clear();
 	view->gui_input(touch(0, Vector2(50, 350), false));
-	CHECK(log.joined() == "drop@d,dragend@c");
+	CHECK(log.joined() == "dragover@d,drop@d,dragend@c");
 
 	// Moving before the hold is over is a scroll, not a drag.
 	log.clear();
@@ -707,7 +714,17 @@ TEST_CASE("[HtmlUI][Pointer] touch-action: a touch scrolls only where the page a
 class DropTarget : public Control {
 	GDCLASS(DropTarget, Control);
 
+protected:
+	void _notification(int p_what) {
+		if (p_what == NOTIFICATION_DRAG_BEGIN) {
+			drag_begins++;
+		} else if (p_what == NOTIFICATION_DRAG_END) {
+			drag_ends++;
+		}
+	}
+
 public:
+	int drag_begins = 0, drag_ends = 0;
 	Variant received;
 	bool dropped = false;
 	bool can_drop_data(const Point2 &p_point, const Variant &p_data) const override { return true; }
@@ -757,7 +774,7 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] a drag from the page drops on a Control
 	CHECK(got == carried);
 	CHECK(got->get_data("application/x-item").operator Object *() == item.ptr());
 	CHECK(log.joined() == "dragend@a");
-	CHECK(log.end_effect == "move"); // the Control took it
+	CHECK(log.end_effect == "copy"); // the Control took it: the operation the drag had, Chrome's default for every effect allowed
 	CHECK_FALSE(view->is_dragging());
 	root->remove_child(view);
 	root->remove_child(target);
@@ -842,6 +859,381 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] a Control's drag that leaves or is canc
 	root->remove_child(source);
 	memdelete(view);
 	memdelete(source);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Chrome's drag and drop, recorded: dragdrop_trace/record.mjs drives Chrome 159 with real pointer input (Input.dispatchMouseEvent
+// and Input.dispatchDragEvent) over dragdrop_trace/fixture.html and stores, per scenario, every drag event the page saw as
+// "type@target dropEffect" (and " cancelled" when a listener cancelled it). The same page and the same pointer path are replayed on
+// a HtmlView here, and the events must be the same, in the same order, with the same dropEffect.
+
+struct TraceListener : public Object {
+	Dictionary cfg;
+	Vector<String> events;
+	String prop(const String &p_group, const String &p_id) const {
+		Dictionary g = cfg.get(p_group, Dictionary());
+		return g.has(p_id) ? String(g[p_id]) : String();
+	}
+	bool flag(const String &p_group, const String &p_id) const {
+		Dictionary g = cfg.get(p_group, Dictionary());
+		return g.has(p_id) && bool(g[p_id]);
+	}
+	// What each element of the fixture does about each event (fixture.html's listeners).
+	void act(const Ref<HtmlEvent> &p_event, const String &p_id) {
+		const String t = p_event->get_type();
+		Ref<HtmlDataTransfer> dt = p_event->get_data_transfer();
+		if (t == "dragstart") {
+			dt->set_data("text/plain", "item");
+			if (cfg.has("effectAllowed") && cfg["effectAllowed"].get_type() == Variant::STRING) {
+				dt->set_effect_allowed(cfg["effectAllowed"]);
+			}
+			if (bool(cfg.get("dragstartPrevent", false))) {
+				p_event->prevent_default();
+			}
+		}
+		if (t == "dragenter" && flag("enter", p_id)) {
+			p_event->prevent_default();
+		}
+		if (t == "dragover" && flag("over", p_id)) {
+			p_event->prevent_default();
+			const String effect = prop("effect", p_id);
+			if (!effect.is_empty()) {
+				dt->set_drop_effect(effect);
+			}
+		}
+		if (t == "drop" && flag("drop", p_id)) {
+			p_event->prevent_default();
+		}
+	}
+	// The document's listener in the page: one line per event, after every element had its say.
+	void log(const Ref<HtmlEvent> &p_event) {
+		Ref<HtmlElement> target = p_event->get_target();
+		Ref<HtmlDataTransfer> dt = p_event->get_data_transfer();
+		events.push_back(vformat("%s@%s %s%s", p_event->get_type(), target->get_id(), dt->get_drop_effect(), p_event->get_default_prevented() ? " cancelled" : ""));
+	}
+};
+
+TEST_CASE("[HtmlUI][DragDrop][ChromeTrace] the drag events are the ones Chrome 159 sent for the same pointer path") {
+	const String dir = String(__FILE__).get_base_dir().path_join("dragdrop_trace");
+	Ref<FileAccess> fa = FileAccess::open(dir.path_join("chrome_trace.json"), FileAccess::READ);
+	REQUIRE_MESSAGE(fa.is_valid(), "chrome_trace.json is missing: node dragdrop_trace/record.mjs --out dragdrop_trace/chrome_trace.json");
+	Variant parsed = JSON::parse_string(fa->get_as_text());
+	REQUIRE(parsed.get_type() == Variant::DICTIONARY);
+	Dictionary scenarios = Dictionary(parsed)["scenarios"];
+	Ref<FileAccess> fx = FileAccess::open(dir.path_join("fixture.html"), FileAccess::READ);
+	REQUIRE(fx.is_valid());
+	const String fixture = fx->get_as_text();
+	CHECK(scenarios.size() >= 20);
+
+	for (const Variant &key : scenarios.keys()) {
+		const String name = key;
+		Dictionary sc = scenarios[key];
+		INFO(name);
+		HtmlView *view = make_view(fixture, Size2(800, 600));
+		TraceListener listener;
+		listener.cfg = sc["cfg"];
+		static const char *types[] = { "dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend" };
+		for (const char *id : { "html", "body", "a", "b", "c", "p", "q", "t" }) {
+			Ref<HtmlElement> el = view->get_element_by_id(id);
+			REQUIRE(el.is_valid());
+			for (const char *t : types) {
+				el->add_event_listener(t, callable_mp(&listener, &TraceListener::act).bind(String(id)));
+			}
+		}
+		Ref<HtmlElement> html = view->get_element_by_id("html");
+		for (const char *t : types) {
+			html->add_event_listener(t, callable_mp(&listener, &TraceListener::log));
+		}
+
+		Vector<String> steps;
+		for (const Variant &st : Array(sc["steps"])) {
+			steps.push_back(st);
+		}
+		Vector2 at;
+		for (int i = 0; i < steps.size(); i++) {
+			const Vector<String> parts = steps[i].split(" ");
+			const Vector2 p(parts.size() > 1 ? parts[1].to_float() : 0, parts.size() > 2 ? parts[2].to_float() : 0);
+			const String op = parts[0];
+			if (op == "down") {
+				view->gui_input(button(p, true));
+			} else if (op == "move") {
+				// Chrome's drag started here and the page heard nothing until the first dragEnter; the first move that matters is that one.
+				if (i + 1 >= steps.size() || !steps[i + 1].begins_with("over")) {
+					view->gui_input(motion(p));
+				}
+			} else if (op == "over") {
+				view->gui_input(motion(p));
+			} else if (op == "drop") {
+				view->gui_input(button(p, false));
+			} else if (op == "cancel") {
+				view->cancel_drag();
+			}
+			at = p;
+		}
+		Vector<String> got = listener.events;
+		if (view->is_dragging()) {
+			view->cancel_drag(); // the scenario stops mid-drag
+		}
+		Vector<String> want;
+		for (const Variant &e : Array(sc["events"])) {
+			want.push_back(e);
+		}
+		if (name == "cancel") {
+			// Input.dispatchDragEvent's dragCancel only ends the source's side. A cancelled drag in a browser (Escape) is Blink's
+			// CancelDragAndDrop: `drag` and dragleave on the element the pointer was over, then dragend.
+			want.insert(want.size() - 1, "dragleave@b none");
+			want.insert(want.size() - 2, "drag@a none");
+		}
+		CHECK_MESSAGE(String(",").join(got) == String(",").join(want), vformat("%s\n  ours:   %s\n  chrome: %s", name, String(", ").join(got), String(", ").join(want)));
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][DragDrop][ChromeTrace] dragenter is not repeated at the body when nothing accepts the drag") {
+	// The HTML spec has dragenter fall back to the body; Chrome 159 does not (dragdrop_trace: nothing_accepts, enter_only): the
+	// element under the pointer gets dragenter once, and the body only hears it by bubbling.
+	struct BodyEars : public Object {
+		Vector<String> targets;
+		void on(const Ref<HtmlEvent> &p_event) { targets.push_back(p_event->get_target()->get_id()); }
+	} ears;
+	HtmlView *view = make_view(ROWS);
+	Ref<HtmlElement> body = view->get_element_by_id("a")->get_parent();
+	REQUIRE(body.is_valid());
+	body->add_event_listener("dragenter", callable_mp(&ears, &BodyEars::on));
+	view->gui_input(button(Vector2(50, 50), true));
+	view->gui_input(motion(Vector2(50, 150)));
+	view->gui_input(motion(Vector2(50, 250)));
+	view->gui_input(button(Vector2(50, 250), false));
+	CHECK(String(",").join(ears.targets) == "b,c");
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] the drag image follows the transforms of the element's ancestors, 2D and 3D") {
+	// The boxes are what Chrome gives getBoundingClientRect() for the same pages (dragdrop_trace/bbox.mjs).
+	struct Case {
+		const char *name;
+		const char *html;
+		Rect2 chrome;
+		bool projected; // the ghost carries a projected (3D) layer
+	};
+	static const Case cases[] = {
+		{ "rotate90", "<style>body{margin:0}#w{position:absolute;left:100px;top:100px;width:200px;height:100px;transform:rotate(90deg)}#a{width:100px;height:50px;background:#36f}</style><div id=w><div id=a draggable=true></div></div>", Rect2(200, 50, 50, 100), false },
+		{ "rotate30_nested", "<style>body{margin:0}#w{position:absolute;left:100px;top:100px;width:200px;height:100px;transform:rotate(30deg)}#m{margin:10px 20px;transform:scale(1.5)}#a{width:100px;height:50px;background:#36f}</style><div id=w><div id=m><div id=a draggable=true></div></div></div>", Rect2(84.83f, 44.53f, 167.4f, 139.95f), false },
+		{ "tilt_y", "<style>body{margin:0}#w{position:absolute;left:100px;top:50px;width:300px;height:200px;perspective:500px}#in{width:300px;height:200px;transform:rotateY(50deg)}#a{width:100px;height:100px;margin-left:20px;background:#36f}</style><div id=w><div id=in><div id=a draggable=true></div></div></div>", Rect2(145.66f, 25.13f, 84.13f, 124.87f), true },
+		{ "tilt_x_preserve", "<style>body{margin:0}#w{position:absolute;left:100px;top:50px;width:300px;height:200px;perspective:600px;transform-style:preserve-3d;transform:rotateX(40deg)}#a{width:100px;height:100px;margin:20px;background:#36f;transform:translateZ(30px)}</style><div id=w><div id=a draggable=true></div></div>", Rect2(113.16f, 65.19f, 105.26f, 80.64f), true },
+	};
+	Window *root = SceneTree::get_singleton()->get_root();
+	for (const Case &c : cases) {
+		INFO(c.name);
+		HtmlView *view = make_view(c.html, Size2(600, 400));
+		root->add_child(view);
+		const Vector2 grab_point = c.chrome.get_center();
+		view->gui_input(button(grab_point, true));
+		view->gui_input(motion(grab_point + Vector2(0, 8)));
+		REQUIRE(view->is_dragging());
+		DragDrop &dd = view->get_drag_drop();
+		Control *ghost = dd.get_ghost(*view);
+		REQUIRE(ghost != nullptr);
+		// The snapshot is the box as drawn, and it sits over it: moved with the pointer from there.
+		CHECK(Math::abs(ghost->get_size().x - c.chrome.size.x) < 1.5f);
+		CHECK(Math::abs(ghost->get_size().y - c.chrome.size.y) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().x - c.chrome.position.x) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().y - c.chrome.position.y) < 1.5f);
+		bool moving_layer = false, projected = false;
+		for (const PaintOp &op : dd.get_ghost_list().ops) {
+			if (op.type == PAINT_PUSH_LAYER) {
+				moving_layer = moving_layer || op.viewport_index >= 0 || op.transform != Transform2D();
+				projected = projected || op.viewport_index >= 0;
+			}
+		}
+		CHECK(moving_layer);
+		CHECK(projected == c.projected);
+		view->gui_input(motion(grab_point + Vector2(40, 108)));
+		CHECK(Math::abs(ghost->get_position().x - (c.chrome.position.x + 40)) < 1.5f);
+		CHECK(Math::abs(ghost->get_position().y - (c.chrome.position.y + 100)) < 1.5f);
+		view->cancel_drag();
+		root->remove_child(view);
+		memdelete(view);
+	}
+}
+
+// What the lead of a gamepad drag sees: the page's rows on the left, a Control on the right.
+static const char *PAD_ROWS = "<style>body{margin:0} .r{width:100px;height:100px}</style>"
+							  "<div class='r' id='a' draggable='true' tabindex='0'>A</div><div class='r' id='b' tabindex='0'>B</div>";
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a drag moves onto a Control, back to the page, and drops on either") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(PAD_ROWS, Size2(300, 300));
+	DropTarget *target = memnew(DropTarget);
+	target->set_position(Point2(450, 20));
+	target->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(target);
+	DndLog log;
+	log.accept.insert("b");
+	Ref<RefCounted> item;
+	item.instantiate();
+	log.payload = item;
+	watch(view, log, ids("a", "b"));
+	DragDrop &dd = view->get_drag_drop();
+
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	REQUIRE(view->is_dragging());
+	CHECK_FALSE(dd.is_native());
+	CHECK(target->drag_begins == 0);
+
+	// Right of the page there is the Control, which takes drops: the page's target is left, Godot's drag begins.
+	log.clear();
+	view->gui_input(action("ui_right"));
+	CHECK(dd.get_control_target() == target->get_instance_id());
+	CHECK(dd.is_native());
+	CHECK(root->gui_is_dragging());
+	CHECK(target->drag_begins == 1);
+	CHECK(log.joined().contains("dragleave@a"));
+	CHECK(dd.is_accepting());
+	CHECK(dd.has_ghost());
+
+	// Back to the left: the row that accepts takes it, and the Control is left.
+	log.clear();
+	view->gui_input(action("ui_left"));
+	CHECK(dd.get_control_target() == ObjectID());
+	CHECK(view->get_element_by_id("b")->matches(":-godot-drop-target"));
+	CHECK(log.joined().contains("dragenter@b"));
+
+	// And onto the Control again, which is where it is put down.
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	log.clear();
+	view->gui_input(action("ui_accept"));
+	CHECK(target->dropped);
+	CHECK(HtmlDataTransfer::from_variant(target->received)->get_data("application/x-item").operator Object *() == item.ptr());
+	CHECK(log.joined() == "dragend@a");
+	CHECK(log.end_effect == "copy");
+	CHECK(target->drag_ends == 1);
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Again, and this time put down on the page after visiting the Control.
+	target->dropped = false;
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	view->gui_input(action("ui_left"));
+	log.clear();
+	view->gui_input(action("ui_accept"));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.joined().contains("drop@b"));
+	CHECK(log.joined().ends_with("dragend@a"));
+	CHECK(target->drag_ends == 2);
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Cancelled over the Control: nothing dropped, dragend with no operation.
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	view->gui_input(action("ui_right"));
+	REQUIRE(dd.get_control_target() == target->get_instance_id());
+	log.clear();
+	view->gui_input(action("ui_cancel"));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.joined() == "dragend@a");
+	CHECK(log.end_effect == "none");
+	CHECK_FALSE(root->gui_is_dragging());
+	root->remove_child(view);
+	root->remove_child(target);
+	memdelete(view);
+	memdelete(target);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] gamepad: a Control that takes nothing is not a target") {
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view(PAD_ROWS, Size2(300, 300));
+	DragSource *plain = memnew(DragSource); // can_drop_data is false
+	plain->set_position(Point2(450, 20));
+	plain->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(plain);
+	view->get_element_by_id("a")->focus();
+	view->gui_input(action("ui_accept"));
+	REQUIRE(view->is_dragging());
+	view->gui_input(action("ui_right"));
+	CHECK(view->get_drag_drop().get_control_target() == ObjectID());
+	CHECK_FALSE(view->get_drag_drop().is_native());
+	view->cancel_drag();
+	root->remove_child(view);
+	root->remove_child(plain);
+	memdelete(view);
+	memdelete(plain);
+}
+
+struct EmulationScope {
+	bool old;
+	EmulationScope(bool p_value) {
+		old = Input::get_singleton()->is_emulating_mouse_from_touch();
+		Input::get_singleton()->set_emulate_mouse_from_touch(p_value);
+	}
+	~EmulationScope() { Input::get_singleton()->set_emulate_mouse_from_touch(old); }
+};
+
+TEST_CASE("[SceneTree][HtmlUI][DragDrop] touch: a drag leaving the page reaches Controls without emulate_mouse_from_touch") {
+	EmulationScope no_emulation(false);
+	Window *root = SceneTree::get_singleton()->get_root();
+	HtmlView *view = make_view("<style>body{margin:0} .r{width:100px;height:100px}</style>"
+							   "<div class='r' id='a' draggable='true' style='touch-action:none'>A</div><div class='r' id='b'>B</div>",
+			Size2(300, 300));
+	DropTarget *target = memnew(DropTarget);
+	target->set_position(Point2(450, 20));
+	target->set_size(Size2(100, 100));
+	root->add_child(view);
+	root->add_child(target);
+	DndLog log;
+	Ref<RefCounted> item;
+	item.instantiate();
+	log.payload = item;
+	watch(view, log, ids("a", "b"));
+
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	REQUIRE(view->is_dragging());
+	CHECK_FALSE(view->get_drag_drop().is_native());
+	view->gui_input(touch_drag(0, Vector2(350, 60), Vector2(300, -90))); // out of the page
+	CHECK(view->get_drag_drop().is_native());
+	CHECK(root->gui_is_dragging());
+	view->gui_input(touch_drag(0, Vector2(500, 60), Vector2(150, 0))); // over the Control
+	log.clear();
+	view->gui_input(touch(0, Vector2(500, 60), false));
+	CHECK(target->dropped);
+	CHECK(HtmlDataTransfer::from_variant(target->received)->get_data("application/x-item").operator Object *() == item.ptr());
+	CHECK(log.joined() == "dragend@a");
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(view->is_dragging());
+
+	// Lifting the finger over nothing: no drop, no operation.
+	target->dropped = false;
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	view->gui_input(touch_drag(0, Vector2(350, 260), Vector2(300, 110)));
+	CHECK(view->get_drag_drop().is_native());
+	log.clear();
+	view->gui_input(touch(0, Vector2(350, 260), false));
+	CHECK_FALSE(target->dropped);
+	CHECK(log.end_effect == "none");
+	CHECK_FALSE(root->gui_is_dragging());
+
+	// Cancelled (the system took the touch): the Viewport's drag ends without a drop.
+	view->gui_input(touch(0, Vector2(50, 50), true));
+	view->gui_input(touch_drag(0, Vector2(50, 150), Vector2(0, 100)));
+	view->gui_input(touch_drag(0, Vector2(500, 60), Vector2(450, -90)));
+	REQUIRE(root->gui_is_dragging());
+	view->cancel_drag();
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(target->dropped);
+	root->remove_child(view);
+	root->remove_child(target);
+	memdelete(view);
+	memdelete(target);
 }
 
 } // namespace TestHtmlUIDragDrop

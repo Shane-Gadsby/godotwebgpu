@@ -190,6 +190,16 @@ static HashMap<String, Ref<ShaderMaterial>> &material_cache() {
 	return cache;
 }
 
+static uint64_t stylebox_serial = 0;
+
+uint64_t html_ui_stylebox_serial() {
+	return stylebox_serial;
+}
+
+void html_ui_stylebox_touched() {
+	stylebox_serial++;
+}
+
 Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	if (p_gate && !gate_allows_resource(p_gate, resolve_url(p_url, p_base_path))) {
 		return Ref<StyleBox>();
@@ -606,7 +616,9 @@ class Builder {
 		op.shape = p_shape;
 		// Color() is opaque black: a border-only box (a list row with a border-bottom) must start fully transparent.
 		op.color = p_background ? p_style.background_color : Color(0, 0, 0, 0);
-		if (p_borders) {
+		// A border-collapse table and its cells draw their borders as collapsed lines, after every cell's background
+		// (emit_collapsed_borders).
+		if (p_borders && !p_box.has_border_override) {
 			const float widths[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 			for (int i = 0; i < 4; i++) {
 				if (side_has_border(p_style, i) || (widths[i] > 0.0f && p_style.border_style[i] != BORDER_NONE && p_style.border_style[i] != BORDER_HIDDEN)) {
@@ -874,10 +886,7 @@ class Builder {
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
 		float outset[4];
-		for (int i = 0; i < 4; i++) {
-			const BorderImageEdge &e = p_style.border_image_outset.side[i];
-			outset[i] = e.kind == BorderImageEdge::NUMBER ? e.number * bw[i] : e.length.px;
-		}
+		border_image_outsets(p_style, p_box.border, outset);
 		Rect2 area = p_box.border_rect;
 		area.position -= Vector2(outset[3], outset[0]);
 		area.size += Vector2(outset[1] + outset[3], outset[0] + outset[2]);
@@ -984,6 +993,71 @@ class Builder {
 		}
 	}
 
+	// ---- Collapsed borders (border-collapse: collapse) ----
+
+	// A collapsed line is drawn once, at its full width, centred on the grid line, from the box whose border wins the segment
+	// (Box::collapsed_paint). A cell's border box edge is the grid line and holds half the line, so the ring grows by that half on
+	// each side it paints; the table's border box already is the outer half plus the cell's, so it draws as it stands.
+	void emit_collapsed_box(BoxId p_id) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!st || !b.has_border_override || b.collapsed_paint == 0 || st->visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		const bool is_table = st->display == DISPLAY_TABLE || st->display == DISPLAY_INLINE_TABLE;
+		const float half[4] = { b.border_override.top, b.border_override.right, b.border_override.bottom, b.border_override.left };
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.color = Color(0, 0, 0, 0);
+		Rect2 r = b.border_rect;
+		float grow[4] = {};
+		bool any = false;
+		for (int i = 0; i < 4; i++) {
+			if ((b.collapsed_paint & (1 << i)) == 0 || half[i] <= 0.0f) {
+				continue;
+			}
+			any = true;
+			op.border_widths[i] = half[i] * 2.0f;
+			op.border_colors[i] = st->border_color[i];
+			op.border_styles[i] = st->border_style[i];
+			grow[i] = is_table ? 0.0f : half[i];
+		}
+		if (!any) {
+			return;
+		}
+		r.position -= Vector2(grow[3], grow[0]);
+		r.size += Vector2(grow[3] + grow[1], grow[0] + grow[2]);
+		op.shape.rect = r;
+		emit(op);
+	}
+
+	// After the table's own and its cells' backgrounds: the table's lines, then each cell's.
+	void emit_collapsed_borders(BoxId p_table) {
+		const ComputedStyle *st = box(p_table).style;
+		if (!st || (st->display != DISPLAY_TABLE && st->display != DISPLAY_INLINE_TABLE) || !st->border_collapse) {
+			return;
+		}
+		emit_collapsed_box(p_table);
+		LocalVector<BoxId> todo;
+		todo.push_back(p_table);
+		while (!todo.is_empty()) {
+			const BoxId parent = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			LocalVector<BoxId> kids;
+			for (BoxId c = box(parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				kids.push_back(c);
+			}
+			for (int i = kids.size() - 1; i >= 0; i--) { // so that they pop in document order
+				const Box &cb = box(kids[i]);
+				if (cb.has_border_override) {
+					emit_collapsed_box(kids[i]); // a cell: what is inside it is no part of this table's grid
+				} else if (cb.style && cb.style->display != DISPLAY_TABLE && cb.style->display != DISPLAY_INLINE_TABLE) {
+					todo.push_back(kids[i]);
+				}
+			}
+		}
+	}
+
 	// ---- One box's own painting: shadows, background, borders, replaced content, outline (deferred) ----
 
 	void emit_own(BoxId p_id) {
@@ -1016,7 +1090,8 @@ class Builder {
 			}
 			// A border image that loads replaces the border drawn from the border-style.
 			ResolvedImage bi_img;
-			const bool use_bi = prepare_border_image(*st, bi_img);
+			// (A table with collapsed borders and its cells draw the collapsed border: Chrome ignores a border image there.)
+			const bool use_bi = !b.has_border_override && prepare_border_image(*st, bi_img);
 			PaintOp border_op = make_box_op(fb, *st, border, false, true);
 			bool has_border = false;
 			for (int i = 0; i < 4; i++) {
@@ -1268,8 +1343,34 @@ class Builder {
 		}
 	}
 
+	// The broken image icon (a small picture with a crack across it), 16 by 16 from p_at.
+	void emit_broken_image_icon(const Vector2 &p_at) {
+		auto rect = [&](float p_x, float p_y, float p_w, float p_h, const Color &p_color, float p_radius) {
+			PaintOp op;
+			op.type = PAINT_BOX;
+			op.shape.rect = Rect2(p_at + Vector2(p_x, p_y), Vector2(p_w, p_h));
+			for (int i = 0; i < 4; i++) {
+				op.shape.radii[i] = Vector2(p_radius, p_radius);
+			}
+			op.color = p_color;
+			emit(op);
+		};
+		rect(1, 1, 14, 14, Color(0.54f, 0.56f, 0.60f), 2); // the frame
+		rect(2, 2, 12, 12, Color(1, 1, 1), 1); // the paper
+		rect(3, 3, 10, 6, Color(0.66f, 0.78f, 0.98f), 0); // sky
+		rect(3, 9, 10, 4, Color(0.48f, 0.78f, 0.54f), 0); // ground
+		rect(10, 4, 2, 2, Color(0.98f, 0.78f, 0.31f), 1); // sun
+		for (int i = 0; i < 5; i++) {
+			rect(4 + i * 2, 11 - i * 2, 2, 2, Color(0.85f, 0.19f, 0.15f), 0); // the crack
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_BEFORE) {
+			emit_broken_image_icon(p_content.rect.position); // the icon of a broken image that has alt text
+			return;
+		}
 		if (b.type != BOX_REPLACED || !dom || b.node == INVALID_NODE || !dom->is_alive(b.node)) {
 			return;
 		}
@@ -1307,6 +1408,8 @@ class Builder {
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			} else if (!dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
 			}
 		} else if (node.tag == lottie_tag) {
 			if (ctx.media && c.size.x > 0.0f && c.size.y > 0.0f) {
@@ -1417,8 +1520,19 @@ class Builder {
 		}
 	}
 
+	// border-image-outset resolved against the border widths (top, right, bottom, left): how far the image reaches past the border box.
+	static void border_image_outsets(const ComputedStyle &p_style, const EdgeSizes &p_border, float r_outset[4]) {
+		const float bw[4] = { p_border.top, p_border.right, p_border.bottom, p_border.left };
+		for (int i = 0; i < 4; i++) {
+			const BorderImageEdge &e = p_style.border_image_outset.side[i];
+			r_outset[i] = e.kind == BorderImageEdge::NUMBER ? e.number * bw[i] : e.length.px;
+		}
+	}
+
 	// The backgrounds and borders of a <span> split over lines: each fragment gets its own, the inline-start edge only on
-	// the first and the inline-end edge only on the last (box-decoration-break: slice).
+	// the first and the inline-end edge only on the last (box-decoration-break: slice), or every edge on each (clone). A border image
+	// is drawn the way Blink does it: for slice, once over the box as if its fragments lay end to end on one line (each fragment clips
+	// out its part of it); for clone, over each fragment.
 	void emit_inline_decor(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
@@ -1426,31 +1540,72 @@ class Builder {
 			return;
 		}
 		const bool has_bg = st->background_color.a > 0.0f;
+		ResolvedImage bi_img;
+		const bool use_bi = prepare_border_image(*st, bi_img);
 		bool has_border = false;
 		for (int i = 0; i < 4; i++) {
 			has_border = has_border || side_has_border(*st, i);
 		}
-		if (!has_bg && !has_border) {
+		if (!has_bg && !has_border && !use_bi) {
 			return;
 		}
+		const bool clone = st->box_decoration_break == 1;
+		float total_width = 0.0f;
+		for (const InlineFragment &frag : b.inline_fragments) {
+			total_width += frag.border_rect.size.x;
+		}
+		float offset_on_line = 0.0f;
 		for (const InlineFragment &frag : b.inline_fragments) {
 			Box tmp;
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
-			if (!frag.first) {
+			if (!frag.first && !clone) {
 				tmp.border.left = 0.0f;
 			}
-			if (!frag.last) {
+			if (!frag.last && !clone) {
 				tmp.border.right = 0.0f;
 			}
 			RoundedRect shape = make_border_shape(tmp, *st);
-			if (!frag.first) {
+			if (!frag.first && !clone) {
 				shape.radii[0] = shape.radii[3] = Vector2();
 			}
-			if (!frag.last) {
+			if (!frag.last && !clone) {
 				shape.radii[1] = shape.radii[2] = Vector2();
 			}
-			emit(make_box_op(tmp, *st, shape, has_bg, true));
+			if (has_bg || (has_border && !use_bi)) {
+				emit(make_box_op(tmp, *st, shape, has_bg, !use_bi));
+			}
+			if (use_bi) {
+				if (b.inline_fragments.size() > 1 && !clone) {
+					// The strip: the box laid out on one line, this fragment's part of it clipped out (grown by the image's outset on the
+					// sides this fragment has).
+					Box strip;
+					strip.border = b.border;
+					strip.border_rect = Rect2(frag.border_rect.position.x - offset_on_line, frag.border_rect.position.y, total_width, frag.border_rect.size.y);
+					float outset[4];
+					border_image_outsets(*st, b.border, outset);
+					Rect2 clip = frag.border_rect;
+					clip.position.y -= outset[0];
+					clip.size.y += outset[0] + outset[2];
+					if (frag.first) {
+						clip.position.x -= outset[3];
+						clip.size.x += outset[3];
+					}
+					if (frag.last) {
+						clip.size.x += outset[1];
+					}
+					RoundedRect clip_shape;
+					clip_shape.rect = clip;
+					push_clip(clip_shape, p_id);
+					emit_border_image(strip, *st, bi_img);
+					emit_simple(PAINT_POP_CLIP, p_id);
+				} else {
+					Box whole = tmp;
+					whole.border = b.border;
+					emit_border_image(whole, *st, bi_img);
+				}
+			}
+			offset_on_line += frag.border_rect.size.x;
 		}
 	}
 
@@ -1656,6 +1811,9 @@ class Builder {
 				emit_own(c);
 			}
 			walk_blocks(c);
+			if (cb.has_border_override && cb.style && cb.style->border_collapse) {
+				emit_collapsed_borders(c);
+			}
 		}
 	}
 
@@ -2411,6 +2569,9 @@ class Builder {
 		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
 			paint_list(lists.neg);
 			walk_blocks(p_id);
+			if (b.has_border_override && st && st->border_collapse) {
+				emit_collapsed_borders(p_id);
+			}
 			walk_inline(p_id);
 			paint_list(lists.zero);
 			paint_list(lists.pos);
@@ -2586,8 +2747,9 @@ public:
 			}
 		}
 		const ComputedStyle *root_style = style(root_box);
-		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP && !emit_scrollbars(0)) {
-			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
+		const ComputedStyle *viewport_style = root_style && dom && ctx.styles ? ctx.styles->viewport_style(*dom) : root_style; // the root's, or the body's it came from
+		if (root_style && viewport_style->specified_overflow_y() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_y() != OVERFLOW_CLIP && !emit_scrollbars(0)) {
+			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, viewport_style->specified_overflow_x() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_x() != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}
 };

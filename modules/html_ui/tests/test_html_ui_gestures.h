@@ -381,4 +381,79 @@ TEST_CASE("[HtmlUI][Gestures] trackpad: magnify makes pinch events, pan scrolls 
 	memdelete(view);
 }
 
+// A real finger is not a clean line: these are the sequences a screen gives (injected as touch and drag events, since a real device is
+// not here), on content that is turned or tilted.
+TEST_CASE("[HtmlUI][Gestures] on a transformed element the gestures reach the element under the fingers, in screen coordinates") {
+	// A 200x100 box turned a quarter circle about its middle (300, 300) covers x 250..350, y 200..400 on the screen.
+	Seen seen;
+	HtmlView *view = make_view("<style>body{margin:0} #t{position:absolute;left:200px;top:250px;width:200px;height:100px;transform:rotate(90deg)}</style><div id='t'>t</div>", seen);
+	// Outside the turned box (but inside its untransformed one): nothing.
+	view->gui_input(touch(0, Vector2(210, 300), true));
+	view->gui_input(touch(1, Vector2(230, 300), true));
+	CHECK(seen.joined() == "");
+	view->gui_input(touch(1, Vector2(230, 300), false));
+	view->gui_input(touch(0, Vector2(210, 300), false));
+
+	// A pinch inside it: the middle of the fingers is where the event says, scale from their distance on the screen.
+	view->gui_input(touch(0, Vector2(300, 250), true));
+	view->gui_input(touch(1, Vector2(300, 350), true));
+	CHECK(seen.joined() == "-godot-gesturestart@t");
+	CHECK(seen.events[0]->get_position() == Vector2(300, 300));
+	seen.clear();
+	view->gui_input(touch_drag(1, Vector2(300, 380), Vector2(0, 30)));
+	REQUIRE(seen.log.size() >= 1);
+	CHECK(seen.events[0]->get_scale() == doctest::Approx(1.3f));
+	view->gui_input(touch(1, Vector2(300, 380), false));
+	view->gui_input(touch(0, Vector2(300, 250), false));
+
+	// A swipe down the screen along the turned box is "down", whatever the box's own axes are.
+	seen.clear();
+	view->gui_input(touch(0, Vector2(300, 220), true));
+	view->gui_input(touch_drag(0, Vector2(300, 300), Vector2(0, 80)));
+	view->process_frame_for_test(0.2);
+	view->gui_input(touch_drag(0, Vector2(300, 380), Vector2(0, 80)));
+	view->gui_input(touch(0, Vector2(300, 380), false));
+	REQUIRE(seen.log.size() == 1);
+	CHECK(seen.log[0] == "-godot-swipe@t");
+	CHECK(seen.events[0]->get_direction() == "down");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Gestures] on a tilted plane the fingers hit what the projection draws there") {
+	Seen seen;
+	// The plane is turned about the vertical axis in perspective: its left edge is nearer and taller than its right.
+	HtmlView *view = make_view("<style>body{margin:0} #w{position:absolute;left:0;top:0;width:400px;height:300px;perspective:400px} #t{width:400px;height:300px;transform:rotateY(60deg);transform-origin:0 50%}</style><div id='w'><div id='t'>t</div></div>", seen);
+	// Far to the right of where the plane ends up on the screen: nothing.
+	view->gui_input(touch(0, Vector2(380, 150), true));
+	view->gui_input(touch(1, Vector2(395, 150), true));
+	CHECK(seen.joined() == "");
+	view->gui_input(touch(1, Vector2(395, 150), false));
+	view->gui_input(touch(0, Vector2(380, 150), false));
+	// Near its left edge: on it.
+	view->gui_input(touch(0, Vector2(60, 150), true));
+	view->gui_input(touch(1, Vector2(100, 150), true));
+	CHECK(seen.joined() == "-godot-gesturestart@t");
+	view->gui_input(touch(1, Vector2(100, 150), false));
+	view->gui_input(touch(0, Vector2(60, 150), false));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Gestures] a long press on a draggable element picks it up, and a second finger does not make a pinch of it") {
+	Seen seen;
+	HtmlView *view = make_view("<style>body{margin:0} #t{width:300px;height:300px}</style><div id='t' draggable='true'>t</div>", seen);
+	view->gui_input(touch(0, Vector2(100, 100), true));
+	view->process_frame_for_test(0.6);
+	CHECK(view->is_dragging());
+	CHECK(seen.joined().contains("-godot-long-press@t")); // the page hears the long press as well
+	seen.clear();
+	view->gui_input(touch(1, Vector2(200, 100), true));
+	view->gui_input(touch_drag(1, Vector2(300, 100), Vector2(100, 0)));
+	CHECK_FALSE(seen.joined().contains("-godot-pinch"));
+	view->gui_input(touch(1, Vector2(300, 100), false));
+	CHECK(view->is_dragging()); // the first finger's drag goes on
+	view->gui_input(touch(0, Vector2(100, 100), false));
+	CHECK_FALSE(view->is_dragging());
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIGestures

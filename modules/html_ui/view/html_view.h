@@ -48,6 +48,7 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
+#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
@@ -157,6 +158,7 @@ private:
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
@@ -213,6 +215,9 @@ private:
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
+	bool title_tooltips = true;
+	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
@@ -548,6 +553,9 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
+	void _watch_styleboxes();
+	void _on_stylebox_changed();
 	void _on_joy_changed(int p_device, bool p_connected);
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
@@ -606,6 +614,7 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 _scroll_origin(HtmlUI::BoxId p_box) const; // Box::scroll_min: what to add to a layout offset for the scrollLeft and scrollTop of the page
 	Vector2 last_document_scroll_min; // the start of the document's overflow the last layout found: a change puts the scroll back at the origin side (vertical-rl documents start at the right)
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
@@ -618,6 +627,9 @@ private:
 
 	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
+	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
+	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
@@ -681,12 +693,23 @@ public:
 	bool get_auto_direction() const { return localization.auto_direction; }
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void set_hyphenation_dictionary(const String &p_language, const String &p_patterns);
+	static void clear_hyphenation_dictionaries();
 	static void clear_fallback_fonts();
+	static void set_emoji_font(const Ref<Font> &p_font);
+	static void set_system_fonts_enabled(bool p_enabled);
+	static bool is_system_fonts_enabled();
 	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
 	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
 	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
 	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	static String format_currency(double p_value, const String &p_currency, const String &p_style = "symbol", const String &p_locale = String());
+	static String format_relative_time(double p_value, const String &p_unit, const String &p_style = "long", const String &p_numeric = "always", const String &p_locale = String());
 	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
+	void set_title_tooltips(bool p_enabled);
+	bool get_title_tooltips() const { return title_tooltips; }
+	void set_tooltip_delay(float p_seconds) { tooltip_delay = MAX(0.0f, p_seconds); }
+	float get_tooltip_delay() const { return tooltip_delay; }
 	void set_report_text_overflow(bool p_enabled);
 	bool get_report_text_overflow() const { return report_text_overflow; }
 	Array find_text_overflows() const;
@@ -872,7 +895,7 @@ public:
 	Vector2 get_node_scroll(HtmlUI::NodeId p_node); // scrollLeft and scrollTop
 	Vector2 get_node_scroll_size(HtmlUI::NodeId p_node); // scrollWidth and scrollHeight
 	Vector2 get_node_client_size(HtmlUI::NodeId p_node); // clientWidth and clientHeight: what the scrollbars leave
-	Vector2 get_scroll_offset() const { return document_scroll; }
+	Vector2 get_scroll_offset() const { return document_scroll + _scroll_origin(0); } // scrollX and scrollY
 
 	// Limits and sandbox: what user and mod content may cost and read. The defaults are the html_ui/limits/* and
 	// html_ui/security/* project settings.
