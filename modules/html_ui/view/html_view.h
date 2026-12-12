@@ -660,6 +660,8 @@ public:
 	bool get_auto_direction() const { return localization.auto_direction; }
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void set_hyphenation_dictionary(const String &p_language, const String &p_patterns);
+	static void clear_hyphenation_dictionaries();
 	static void clear_fallback_fonts();
 	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
 	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());

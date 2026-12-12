@@ -30,6 +30,7 @@
 
 #include "../dom/html_limits.h"
 #include "../style/css_values.h"
+#include "hyphenation.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
 
@@ -128,6 +129,7 @@ struct Ifc {
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
 	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
+	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
 	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
@@ -149,6 +151,15 @@ enum BuildMode : uint8_t {
 	BUILD_MIN,
 	BUILD_MAX,
 };
+
+// The hyphen a line that is broken inside a word ends with: hyphenate-character, else U+2010 when the font has it (Chrome's choice), else
+// the hyphen-minus.
+String hyphen_text(const ComputedStyle &p_s, const Ref<Font> &p_font) {
+	if (!p_s.hyphenate_character.is_empty()) {
+		return p_s.hyphenate_character;
+	}
+	return p_font.is_valid() && p_font->has_char(0x2010) ? String::chr(0x2010) : String("-");
+}
 
 bool is_css_space(char32_t p_c) {
 	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == '\r' || p_c == '\f';
@@ -779,9 +790,10 @@ struct InlineBuilder {
 			}
 		}
 		// Soft hyphens (hyphens: manual and auto): invisible, a break opportunity, and a hyphen when a line ends there. With
-		// `hyphens: none` they are not even a break opportunity. (`auto` has no dictionary behind it: it breaks where the text
-		// says, as `manual` does.)
+		// `hyphens: none` they are not even a break opportunity. `auto` adds the break opportunities the language's dictionary finds in
+		// words, each with the same hyphen.
 		ifc.hyph.resize(n + 1);
+		ifc.virt.clear();
 		for (int i = 0; i <= n; i++) {
 			ifc.hyph[i] = 0.0f;
 		}
@@ -792,6 +804,26 @@ struct InlineBuilder {
 			const ComputedStyle &hs = istyle(it);
 			FontMetricsPx hfm;
 			bool have_font = false;
+			float hyphen_w = 0.0f;
+			auto hyphen_width = [&]() {
+				if (!have_font) {
+					hfm = ctx.font_metrics(hs);
+					have_font = true;
+					if (hfm.font.is_valid()) {
+						// Shaped like the text, so its advance is fractional as the text's are (get_string_size rounds up to whole pixels).
+						const RID hs_shaped = ts->create_shaped_text();
+						ts->shaped_text_add_string(hs_shaped, hyphen_text(hs, hfm.font), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
+						const Glyph *hg = ts->shaped_text_get_glyphs(hs_shaped);
+						const int hgc = ts->shaped_text_get_glyph_count(hs_shaped);
+						for (int gi = 0; gi < hgc; gi++) {
+							hyphen_w += hg[gi].advance * hg[gi].repeat;
+						}
+						hyphen_w *= hs.font_size / (float)hfm.size;
+						ts->free_rid(hs_shaped);
+					}
+				}
+				return hyphen_w;
+			};
 			for (int i = it.start; i < it.end && i < n; i++) {
 				if (ifc.text[i] != 0x00AD) {
 					continue;
@@ -801,13 +833,58 @@ struct InlineBuilder {
 					ifc.brk[i + 1] = 0;
 					continue;
 				}
-				if (!have_font) {
-					hfm = ctx.font_metrics(hs);
-					have_font = true;
+				ifc.hyph[i] = hyphen_width();
+			}
+			if (hs.hyphens == 2 && !hs.lang.is_empty() && Hyphenation::has_dictionary(String(hs.lang)) && hyphen_width() > 0.0f) {
+				HyphenationLimits limits;
+				limits.word = hs.hyphenate_limit_word;
+				limits.before = hs.hyphenate_limit_before;
+				limits.after = hs.hyphenate_limit_after;
+				const String language = String(hs.lang);
+				LocalVector<int> points;
+				int run_start = it.start;
+				for (int o = it.start + 1; o <= it.end && o <= n; o++) {
+					if (o != it.end && !ifc.brk[o]) {
+						continue;
+					}
+					points.clear();
+					Hyphenation::hyphenate_run(language, ifc.text, run_start, o, limits, points);
+					for (int p : points) {
+						if (p <= run_start || p >= o || ifc.brk[p]) {
+							continue;
+						}
+						if (ifc.virt.is_empty()) {
+							ifc.virt.resize(n + 1);
+							for (int i = 0; i <= n; i++) {
+								ifc.virt[i] = 0;
+							}
+						}
+						ifc.brk[p] = 1;
+						ifc.virt[p] = 1;
+						ifc.hyph[p - 1] = hyphen_width();
+					}
+					run_start = o;
 				}
-				if (hfm.font.is_valid()) {
-					ifc.hyph[i] = hfm.font->get_char_size('-', hfm.size).x * (hs.font_size / (float)hfm.size);
-				}
+			}
+		}
+		// Chrome does not hyphenate the last word of a paragraph unless it is the first on its line (or the only word): the line before
+		// it is cut short at its space instead. Keep where that word starts.
+		ifc.last_word_start = -1;
+		if (!ifc.virt.is_empty()) {
+			int end = n;
+			while (end > 0 && (ifc.text[end - 1] == ' ' || ifc.text[end - 1] == '\t' || ifc.text[end - 1] == '\n')) {
+				end--;
+			}
+			int ws = end;
+			while (ws > 0 && !(ifc.brk[ws] && !ifc.virt[ws]) && ws > 0) {
+				ws--;
+			}
+			bool text_before = false;
+			for (int i = 0; i < ws && !text_before; i++) {
+				text_before = !(ifc.text[i] == ' ' || ifc.text[i] == '\t' || ifc.text[i] == '\n');
+			}
+			if (ws < end && text_before) {
+				ifc.last_word_start = ws;
 			}
 		}
 	}
@@ -906,6 +983,9 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 		bool opp = o == n || hard || allowed_break(p_ifc, o);
 		if (!opp) {
 			continue;
+		}
+		if (o < n && p_ifc.last_word_start > p_s && o > p_ifc.last_word_start && o < (int)p_ifc.virt.size() && p_ifc.virt[o]) {
+			continue; // the last word is hyphenated only when the line starts in it
 		}
 		float w = line_width(p_ifc, p_s, o);
 		if (w <= p_avail + eps) {
@@ -2059,7 +2139,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 
 		// A line that ends at a soft hyphen: its last text piece carries the width of the hyphen drawn after it.
-		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && ifc.text[ce - 1] == 0x00AD) {
+		if (ce > s && ce - 1 < (int)ifc.hyph.size() && ifc.hyph[ce - 1] > 0.0f && (ifc.text[ce - 1] == 0x00AD || (ce < (int)ifc.virt.size() && ifc.virt[ce]))) {
 			for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
 				if (pieces[pi].kind == PK_TEXT && pieces[pi].hi == ce) {
 					pieces[pi].hyphen_w = ifc.hyph[ce - 1];
@@ -2553,7 +2633,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							tree.keep_font(hfm.font);
 							TextFragment hf;
 							hf.shaped = ts->create_shaped_text();
-							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(it.style ? *it.style : st(p.box)), String());
+							ts->shaped_text_add_string(hf.shaped, hyphen_text(it.style ? *it.style : st(p.box), hfm.font), hfm.font->get_rids(), hfm.size, parse_features(it.style ? *it.style : st(p.box)), String());
 							const float hx = phys_x(main_x + main_w, p.hyphen_w);
 							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
 							hf.baseline = by;

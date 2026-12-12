@@ -8,6 +8,7 @@
 
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
@@ -147,6 +148,43 @@ function serve(rootDir) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// A Chrome profile that has the hyphenation dictionaries (`hyphen-data/`, installed by the component updater; headless Chrome with
+// Playwright's default flags never loads them). They are copied from the user's Chrome (CHROME_HYPHEN_DATA, else ~/.config/google-chrome/
+// hyphen-data), which keeps the run offline; when there is none the profile is empty and the update downloads them, which
+// waitForHyphenation() waits for.
+function hyphenProfile() {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chrome-hyphen-profile-"));
+	const src = process.env.CHROME_HYPHEN_DATA || path.join(os.homedir(), ".config", "google-chrome", "hyphen-data");
+	if (fs.existsSync(src)) {
+		fs.cpSync(src, path.join(dir, "hyphen-data"), {recursive: true});
+	}
+	return dir;
+}
+
+// Waits until hyphens: auto breaks a long word in an English box, which says the dictionary is loaded (it arrives after start-up).
+async function waitForHyphenation(ctx, port) {
+	const page = await ctx.newPage();
+	await page.goto(`http://127.0.0.1:${port}/`);
+	for (let i = 0; i < 120; i++) {
+		const hyphenated = await page.evaluate(() => {
+			const d = document.createElement("div");
+			d.lang = "en";
+			d.style.cssText = "hyphens:auto;width:30px;font:16px sans-serif;position:absolute";
+			d.textContent = "dictionary";
+			document.body.appendChild(d);
+			const lines = d.getBoundingClientRect().height > 30;
+			d.remove();
+			return lines;
+		});
+		if (hyphenated) {
+			await page.close();
+			return;
+		}
+		await new Promise((r) => setTimeout(r, 1000));
+	}
+	throw new Error("Chrome has no hyphenation dictionary: copy its hyphen-data folder from a Chrome that has it and set CHROME_HYPHEN_DATA, or let this one reach the network");
+}
+
 export async function main(argv) {
 	const names = [];
 	let outDir = path.join(HERE, "references");
@@ -180,34 +218,53 @@ export async function main(argv) {
 	const port = server.address().port;
 	let failed = 0;
 	// Fixtures named sb_* are about classic scrollbars, which take room in Chrome: those run without --hide-scrollbars (and the
-	// Godot side sets HtmlView.scrollbar_style to classic for them). Every other fixture hides the bars, as it always did.
-	for (const classic of [false, true]) {
-		const group = todo.filter((n) => n.startsWith("sb_") === classic);
+	// Godot side sets HtmlView.scrollbar_style to classic for them). Fixtures named hyph_* need Chrome's hyphenation dictionaries, which
+	// a fresh profile does not have: they run in a profile that holds them (hyphenProfile()). Every other fixture hides the bars, as it
+	// always did.
+	const kinds = [{name: "plain", match: (n) => !n.startsWith("sb_") && !n.startsWith("hyph_")}, {name: "classic", match: (n) => n.startsWith("sb_")}, {name: "hyphen", match: (n) => n.startsWith("hyph_")}];
+	for (const kind of kinds) {
+		const classic = kind.name === "classic";
+		const group = todo.filter(kind.match);
 		if (!group.length) {
 			continue;
 		}
-		let browser, channelUsed;
+		let browser, ctx, channelUsed, version, profile;
 		// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
 		const args = ["--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
 		if (!classic) {
 			args.unshift("--hide-scrollbars");
 		}
-		// Playwright adds --hide-scrollbars to a headless Chrome by itself: classic scrollbars need it gone.
+		// Playwright adds --hide-scrollbars to a headless Chrome by itself: classic scrollbars need it gone. It adds
+		// --disable-component-update too, which is what keeps the hyphenation dictionaries from loading.
 		const ignoreDefaultArgs = classic ? ["--hide-scrollbars"] : [];
+		const systemChrome = chromeExecutable();
+		const hyphen = kind.name === "hyphen";
+		if (hyphen) {
+			ignoreDefaultArgs.push("--disable-component-update");
+		}
 		// webgpu_tests/lib/launch.mjs is the one place a Playwright launch is made. 'plain' mode with the system Chrome when it is
 		// installed, else Playwright's own chromium; either way headless is spelled out.
-		const systemChrome = chromeExecutable();
+		const launch = {mode: "plain", headless: true, args, pw, ignoreDefaultArgs};
 		if (fs.existsSync(systemChrome)) {
-			browser = await launchChrome({mode: "plain", headless: true, args, pw, executablePath: systemChrome, ignoreDefaultArgs});
+			launch.executablePath = systemChrome;
 			channelUsed = "chrome (system)";
 		} else {
-			browser = await launchChrome({mode: "plain", headless: true, args, pw, ignoreDefaultArgs});
 			channelUsed = "chromium (playwright bundled)";
 		}
-		const version = browser.version();
-		console.log(`chrome_dump: ${channelUsed} ${version}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, http://127.0.0.1:${port}/, ${group.length} fixtures${classic ? ", classic scrollbars" : ""}`);
+		if (hyphen) {
+			profile = hyphenProfile();
+			launch.userDataDir = profile;
+			launch.launchOptions = {viewport: VIEWPORT, deviceScaleFactor: 1};
+			ctx = await launchChrome(launch);
+			version = await (await ctx.newPage()).evaluate(() => navigator.userAgent.match(/Chrome\/([\d.]+)/)[1]);
+			await waitForHyphenation(ctx, port);
+		} else {
+			browser = await launchChrome(launch);
+			version = browser.version();
+			ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
+		}
+		console.log(`chrome_dump: ${channelUsed} ${version}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, http://127.0.0.1:${port}/, ${group.length} fixtures${classic ? ", classic scrollbars" : ""}${hyphen ? ", with hyphenation dictionaries" : ""}`);
 
-		const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
 		for (const n of group) {
 			const page = await ctx.newPage();
 			const problems = [];
@@ -246,7 +303,10 @@ export async function main(argv) {
 			}
 			await page.close();
 		}
-		await browser.close();
+		await (browser || ctx).close();
+		if (profile) {
+			fs.rmSync(profile, {recursive: true, force: true});
+		}
 	}
 	server.close();
 	if (failed) {

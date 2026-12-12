@@ -1603,6 +1603,18 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.text_wrap_style == 0 ? String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) : String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) + " " + css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
 		case CSS_PROP_HYPHENS:
 			return css_keyword_name(s.hyphens, kw_hyphens);
+		case CSS_PROP_HYPHENATE_CHARACTER:
+			return s.hyphenate_character.is_empty() ? String("auto") : quote(s.hyphenate_character);
+		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {
+			auto one = [](int p_v) { return p_v == 0 ? String("auto") : itos(p_v); };
+			if (s.hyphenate_limit_before == 0 && s.hyphenate_limit_after == 0) {
+				return one(s.hyphenate_limit_word);
+			}
+			if (s.hyphenate_limit_after == 0 || s.hyphenate_limit_after == s.hyphenate_limit_before) {
+				return one(s.hyphenate_limit_word) + " " + one(s.hyphenate_limit_before);
+			}
+			return one(s.hyphenate_limit_word) + " " + one(s.hyphenate_limit_before) + " " + one(s.hyphenate_limit_after);
+		}
 		case CSS_PROP__WEBKIT_LINE_CLAMP:
 			return s.line_clamp > 0 ? itos(s.line_clamp) : String("none");
 		case CSS_PROP__WEBKIT_BOX_ORIENT:

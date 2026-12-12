@@ -844,6 +844,10 @@ struct ComputedStyle {
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
+	uint8_t hyphenate_limit_word = 0; // hyphenate-limit-chars: the shortest word, then the most letters kept before and after the hyphen; 0 is auto
+	uint8_t hyphenate_limit_before = 0;
+	uint8_t hyphenate_limit_after = 0;
 	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
 	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;

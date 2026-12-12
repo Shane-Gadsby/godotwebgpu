@@ -92,6 +92,20 @@
 				Forgets every list set by [method set_fallback_fonts] and by the project settings.
 			</description>
 		</method>
+		<method name="set_hyphenation_dictionary" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="language" type="String" />
+			<param index="1" name="patterns" type="String" />
+			<description>
+				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalised word is left alone.
+			</description>
+		</method>
+		<method name="clear_hyphenation_dictionaries" qualifiers="static">
+			<return type="void" />
+			<description>
+				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
+			</description>
+		</method>
 		<method name="format_number" qualifiers="static">
 			<return type="String" />
 			<param index="0" name="value" type="float" />

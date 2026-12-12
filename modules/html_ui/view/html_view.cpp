@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../layout/hyphenation.h"
 #include "../paint/display_list_builder.h"
 #include "../style/css_values.h"
 #include "html_locale_format.h"
@@ -1060,6 +1061,14 @@ String HtmlView::format_date(double p_unix_time, const String &p_style, const St
 	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
 }
 
+void HtmlView::set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+	Hyphenation::register_patterns(p_language, p_patterns);
+}
+
+void HtmlView::clear_hyphenation_dictionaries() {
+	Hyphenation::clear_registered();
+}
+
 void HtmlView::clear_fallback_fonts() {
 	FontResolver::clear_fallback_fonts();
 }
@@ -1882,6 +1891,8 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::set_hyphenation_dictionary);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::clear_hyphenation_dictionaries);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
