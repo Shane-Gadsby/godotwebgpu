@@ -1799,7 +1799,6 @@ public:
 				apply_gap_constants(p_target, items, *plain, *plain_style);
 			}
 		}
-		apply_text_extras(p_target, items, plain);
 		for (const ThemeItemInfo &info : items) {
 			const bool explicit_item = uses_item_attribute;
 			// The friendly way (Type:state) for the primary items, then the exact one (Type[item="name"]); the exact one wins.
@@ -1857,6 +1856,8 @@ public:
 				}
 			}
 		}
+		// After the items above, which would give the selected text the plain text colour; the exact item name still wins.
+		apply_text_extras(p_target, items, plain);
 	}
 
 	// The text outline (-webkit-text-stroke: outline_size and font_outline_color), the caret (caret-color: caret_color) and the selected
@@ -1875,6 +1876,14 @@ public:
 		for (const ThemeItemInfo &i : p_items) {
 			names.insert(i.name);
 		}
+		// Type[item="name"] is the exact way and wins over the friendly one.
+		auto exact = [&](const String &p_item, Category p_category) {
+			if (!uses_item_attribute) {
+				return false;
+			}
+			const Probe *probe = find_probe(p_target, 0, p_item);
+			return probe && find_match(p_target, *probe, p_category).found;
+		};
 
 		const Match width = find_match(p_target, *p_plain, CAT_STROKE_WIDTH);
 		const Match stroke_color = find_match(p_target, *p_plain, CAT_STROKE_COLOR);
@@ -1882,7 +1891,7 @@ public:
 			if (names.has("outline_size")) {
 				add_item(Theme::DATA_TYPE_CONSTANT, p_target.theme_type, "outline_size", (int)Math::round(plain_style->text_stroke_width), link_of(width.found ? width : stroke_color));
 			}
-			if (names.has("font_outline_color")) {
+			if (names.has("font_outline_color") && !exact("font_outline_color", CAT_COLOR)) {
 				add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "font_outline_color", plain_style->stroke_color(), link_of(stroke_color.found ? stroke_color : width));
 			}
 			if (!names.has("outline_size") && !names.has("font_outline_color")) {
@@ -1916,7 +1925,7 @@ public:
 				if (background.found && names.has("selection_color")) {
 					add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "selection_color", selected->background_color, link_of(background));
 				}
-				if (text.found && names.has("font_selected_color")) {
+				if (text.found && names.has("font_selected_color") && !exact("font_selected_color", CAT_COLOR)) {
 					add_item(Theme::DATA_TYPE_COLOR, p_target.theme_type, "font_selected_color", selected->color, link_of(text));
 				}
 			}

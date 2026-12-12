@@ -780,7 +780,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] -webkit-text-stroke is the text 
 
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] caret-color and ::selection are the caret and selection colours") {
 	Ref<Theme> theme = make_theme(
-			"LineEdit { caret-color: #ff8800; }\n"
+			"LineEdit { caret-color: #ff8800; color: #aabbcc; }\n"
 			"LineEdit::selection { background-color: #224466; color: #ffeedd; }\n"
 			"TextEdit { caret-color: #0000ff; }\n"
 			"TextEdit:focus { caret-color: #00ff00; }\n"
@@ -789,14 +789,18 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] caret-color and ::selection are 
 			"Label::selection { color: red; }\n"
 			"Button::before { color: red; }\n"
 			"RichTextLabel:hover { caret-color: red; }\n"
-			"TextEdit::selection { text-decoration: underline; }\n");
+			"TextEdit::selection { text-decoration: underline; color: #abcdef; }\n"
+			"TextEdit[item=\"font_selected_color\"] { color: #123456; }\n");
 	CHECK(near(theme->get_color("caret_color", "LineEdit"), Color::html("#ff8800")));
 	CHECK(near(theme->get_color("selection_color", "LineEdit"), Color::html("#224466")));
 	CHECK(near(theme->get_color("font_selected_color", "LineEdit"), Color::html("#ffeedd")));
 	// :focus is the state a caret is seen in, so a rule that names it wins.
 	CHECK(near(theme->get_color("caret_color", "TextEdit"), Color::html("#00ff00")));
 	CHECK(near(theme->get_color("selection_color", "TextEdit"), Color::html("#112233")));
-	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_selected_color", "TextEdit"));
+	// The selected text keeps the colour of ::selection although the rule for the plain text gives the type a colour too, and the exact
+	// item name wins over it.
+	CHECK(near(theme->get_color("font_color", "LineEdit"), Color::html("#aabbcc")));
+	CHECK(near(theme->get_color("font_selected_color", "TextEdit"), Color::html("#123456")));
 	// auto leaves the theme's own caret.
 	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "caret_color", "CodeEdit"));
 	// The selection rule does not make the box of the control, and the link names the rule.
