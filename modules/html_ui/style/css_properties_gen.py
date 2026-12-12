@@ -170,8 +170,8 @@ def generate_hyphenation(dir_path, out_path):
         lang = n[: -len(".pat.txt")]
         ident = lang.replace("-", "_")
         with open(os.path.join(dir_path, n), "rb") as f:
-            lines = [l.strip() for l in f.read().split(b"\n")]
-        data = b"\n".join(l for l in lines if l and not l.startswith(b"%")) + b"\n"
+            lines = [line.strip() for line in f.read().split(b"\n")]
+        data = b"\n".join(line for line in lines if line and not line.startswith(b"%")) + b"\n"
         out.append(f"static const char hyphenation_patterns_{ident}[] = {{\n")
         for i in range(0, len(data), 24):
             out.append("\t" + ", ".join(str(b) for b in data[i : i + 24]) + ",\n")
