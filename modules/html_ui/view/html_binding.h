@@ -157,7 +157,7 @@ private:
 	// ---- Parsing and registration ----
 	void _scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
 	void _register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created);
-	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error);
+	bool _compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error, bool p_with_event = false);
 	void _build_deps(const Program &p_program, bool p_shallow_first, Vector<BindDep> &r_deps) const;
 	NodeId _resolve_root(HtmlView &p_view, NodeId p_node) const;
 	NodeId _wrap_for_element(HtmlView &p_view, NodeId p_node);
@@ -173,7 +173,7 @@ private:
 		ST_UNAVAILABLE,
 		ST_ERROR };
 	Variant _get_model(HtmlView &p_view, NodeId p_root);
-	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id);
+	Status _run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls = true);
 	Status _resolve_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_parent_only = false, BindSeg *r_last = nullptr);
 	void _observe_value(HtmlView &p_view, const Variant &p_value, uint32_t p_binding_id);
 	void _process(HtmlView &p_view, Binding &p_binding);
@@ -246,7 +246,10 @@ public:
 	// Evaluates p_text as a binding expression where p_node sits: the row variables around it (and `$index`, `$item` for the
 	// innermost row), then the model. This is what the arguments of `on:click="select(item.id)"` use, when the handler runs.
 	// Returns false with r_error set when it does not parse or fails; r_unavailable is set when there is no model to read.
-	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable);
+	bool evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event = nullptr);
+	// The object of the nearest model (a model set on an element around p_node, then the view's) that has a method of that name, for an
+	// on:* handler the view's script and its scene owner do not have. Null when none does.
+	Object *find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method);
 	// Warns (print_verbose in the editor preview) that the expression in attribute p_attr of p_node failed: the file, the line
 	// when the source is known, the element, the attribute and the message.
 	void report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message);

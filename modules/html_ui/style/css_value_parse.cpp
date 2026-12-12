@@ -855,6 +855,7 @@ bool css_parse_length_percentage(TokenReader &r_reader, const StyleContext &p_ct
 			}
 			r_reader.next();
 			r_out.percent = (float)k->number;
+			r_out.percent_unit = true;
 			break;
 		case CSS_TOKEN_FUNCTION: {
 			if (css_ascii_eq(k->value, "fit-content") && (p_flags & LP_FIT_CONTENT_FUNCTION)) {

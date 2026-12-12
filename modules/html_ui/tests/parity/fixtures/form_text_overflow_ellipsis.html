@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_text_overflow_ellipsis</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:10px}
+.r{display:flex;gap:10px;margin-bottom:10px;align-items:flex-start}
+.c{width:90px;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="r">
+<button class="c" id="b1">A long button label here</button>
+<button class="c" id="b2" style="text-overflow:clip">A long button label here</button>
+<button class="c" id="b3" style="padding:0 20px 0 6px">A long button label here</button>
+<input class="c" id="i1" value="A long input value here">
+<input class="c" id="i2" placeholder="A long placeholder here">
+<input id="i3" style="width:90px;text-overflow:ellipsis;padding:0 20px 0 10px" value="A long input value here">
+</div>
+<div class="r">
+<select id="s1" style="width:90px;text-overflow:ellipsis"><option>A long option text here</option></select>
+<select id="s2" style="width:90px"><option>A long option text here</option></select>
+<input class="c" id="i4" type="submit" value="A long submit value here">
+<input class="c" id="i5" type="search" value="A long search value here">
+</div>
+</body>
+</html>

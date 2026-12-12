@@ -175,6 +175,19 @@ public:
 	void set_volume(float p_volume);
 	float get_volume() const;
 	class VideoStreamPlayer *get_video_player() const;
+	// <lottie> and an <img> of a .json Lottie file (view/lottie_player.h). play(), pause(), is_paused(), has_ended(), the time and the
+	// duration above work on them too; the time is in seconds into the segment. Frames are the animation's own (0 is its first).
+	double get_current_frame() const;
+	void set_current_frame(double p_frame);
+	double get_frame_count() const;
+	double get_frame_rate() const;
+	double get_progress() const;
+	void set_progress(double p_progress);
+	double get_playback_rate() const;
+	void set_playback_rate(double p_rate);
+	bool set_segment(double p_begin, double p_end);
+	bool set_marker(const String &p_name);
+	TypedArray<Dictionary> get_markers() const;
 	class HtmlView *get_frame_view() const;
 
 	// scrollTo, scrollBy, scrollLeft/scrollTop, scrollWidth/scrollHeight and clientWidth/clientHeight of a scroll container.

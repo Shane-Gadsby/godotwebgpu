@@ -263,6 +263,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.white_space_collapse = p.white_space_collapse;
 	s.text_wrap_mode = p.text_wrap_mode;
 	s.word_break = p.word_break;
+	s.line_break = p.line_break;
 	s.overflow_wrap = p.overflow_wrap;
 	s.direction = p.direction;
 	s.writing_mode = p.writing_mode;
@@ -552,6 +553,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_WHITE_SPACE_COLLAPSE, white_space_collapse)
 			CP(CSS_PROP_TEXT_WRAP_MODE, text_wrap_mode)
 			CP(CSS_PROP_WORD_BREAK, word_break)
+			CP(CSS_PROP_LINE_BREAK, line_break)
 			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
 			CP(CSS_PROP_DIRECTION, direction)
 			CP(CSS_PROP_WRITING_MODE, writing_mode)
@@ -2231,6 +2233,12 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			s.word_break = (WordBreak)v;
+			return true;
+		case CSS_PROP_LINE_BREAK:
+			if (!kw_only(r, kw_line_break, v)) {
+				return false;
+			}
+			s.line_break = (LineBreak)v;
 			return true;
 		case CSS_PROP_OVERFLOW_WRAP:
 			if (!kw_only(r, kw_overflow_wrap, v)) {
@@ -4268,6 +4276,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(white_space_collapse)
 	LAYOUT(text_wrap_mode)
 	LAYOUT(word_break)
+	LAYOUT(line_break)
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
 	LAYOUT(writing_mode)

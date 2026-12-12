@@ -309,8 +309,8 @@ struct Converter {
 
 			Attribute attribute;
 			String name_text = to_string(attr_name, attr_name_length);
-			if (name_text.begins_with("bind:class.") && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
-				name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name keeps its case
+			if ((name_text.begins_with("bind:class.") || name_text.begins_with("bind:style.--")) && in_buffer(a->node.src_begin) && offset_of(a->node.src_begin) + attr_name_length <= length) {
+				name_text = to_string(a->node.src_begin, attr_name_length); // the tokenizer lower-cased it; a class name and a custom property name keep their case
 			}
 			attribute.name = StringName(normalize_attribute_name(name_text));
 			attribute.value = to_string(value, value_length);

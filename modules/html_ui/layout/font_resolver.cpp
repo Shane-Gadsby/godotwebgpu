@@ -83,6 +83,9 @@ struct State {
 	HashMap<uint64_t, Ref<Font>> private_copies; // a font (by instance id) -> its copy without the system fallback, see without_system_fallback()
 	// MSDF: the bitmap font object (by instance id) -> its twin with MSDF glyphs, made once however many styles use the face.
 	HashMap<uint64_t, Ref<Font>> twins;
+	// A font the engine shares with Controls (the theme's default, a project fallback font) by instance id -> its copy with the colour
+	// bitmap strikes sized as Chrome does, see emoji_sized().
+	HashMap<uint64_t, Ref<Font>> emoji_copies;
 	// The bitmap fonts' RIDs, as a shaped glyph names them, -> the RID of the same glyphs in the MSDF font chain of the style that
 	// resolved them. The chain is kept in `owner` so the RID stays valid.
 	struct TwinRid {
@@ -259,6 +262,7 @@ Ref<Font> make_system_font(const String &p_name, int p_weight, bool p_italic, fl
 	sf->set_hinting(TextServer::HINTING_NONE);
 	sf->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	sf->set_antialiasing(TextServer::FONT_ANTIALIASING_GRAY);
+	sf->set_bitmap_scale_by_ppem(true); // Chrome's emoji size, see emoji_sized()
 	return sf;
 }
 
@@ -317,6 +321,7 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	if (ff.is_valid()) {
 		ff->set_hinting(TextServer::HINTING_NONE);
 		ff->set_subpixel_positioning(TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
+		ff->set_bitmap_scale_by_ppem(true); // the page's own face, so like the hinting above it is set in place: see emoji_sized()
 	}
 	s.faces[p_family.strip_edges().to_lower()].push_back(e);
 	s.cache.clear();
@@ -331,9 +336,51 @@ void FontResolver::clear_font_faces() {
 	s.cache.clear();
 	s.fast_cache.clear();
 	s.twins.clear();
+	s.emoji_copies.clear();
 	s.twin_rids.clear();
 	s.system_family_exists.clear();
 	clear_font_metrics_cache();
+}
+
+// Colour bitmap emoji (CBDT, sbix) at Chrome's size. Godot scales a strike by its bitmap's width (136 px for Noto Color Emoji, so the
+// emoji is 1 em wide and about 0.79 of Chrome's height) where Chrome scales it by the strike's ppem (109: 1.25 em wide). The text
+// server's per-font `bitmap_scale_by_ppem` does the latter, and its system fallback font takes the setting of the font it falls back
+// from. A font the engine shares with Controls must not change for them, so it is flagged as a private copy (made once, and the
+// copy is the font HtmlView lays out and paints with); fonts html_ui makes or is given as a page's own (make_system_font(),
+// register_font_face()) are flagged in place. Fonts that are neither a FontFile nor a SystemFont come back as they are.
+static Ref<Font> emoji_sized(const Ref<Font> &p_font) {
+	State &s = state();
+	if (p_font.is_null()) {
+		return p_font;
+	}
+	if (const Ref<Font> *known = s.emoji_copies.getptr(p_font->get_instance_id())) {
+		return *known;
+	}
+	Ref<Font> copy;
+	if (Ref<FontFile> ff = p_font; ff.is_valid()) {
+		if (ff->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<FontFile> c = ff->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		if (sf->get_bitmap_scale_by_ppem()) {
+			return p_font;
+		}
+		Ref<SystemFont> c = sf->duplicate();
+		if (c.is_valid()) {
+			c->set_bitmap_scale_by_ppem(true);
+			copy = c;
+		}
+	}
+	if (copy.is_null()) {
+		copy = p_font;
+	}
+	s.emoji_copies[p_font->get_instance_id()] = copy;
+	return copy;
 }
 
 // The same face with MSDF glyphs: a copy of the FontFile (or SystemFont) with the multichannel signed distance field on, made
@@ -774,6 +821,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	if (platform_fonts && !system_fonts) {
 		theme_default = without_system_fallback(theme_default, true);
 	}
+	theme_default = emoji_sized(theme_default);
 	if (p_msdf) {
 		theme_default = msdf_twin(theme_default);
 	}
@@ -812,7 +860,8 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 				without_system_fallback(sf, false);
 			}
 			// A colour face has no MSDF twin: its bitmaps are what is drawn, in either mode.
-			fallbacks.push_back(p_msdf && sf != fallback_state().emoji ? msdf_twin(sf) : sf);
+			const Ref<Font> sized = emoji_sized(sf);
+			fallbacks.push_back(p_msdf && sf != fallback_state().emoji ? msdf_twin(sized) : sized);
 		}
 	}
 	wrapper->set_fallbacks(fallbacks);

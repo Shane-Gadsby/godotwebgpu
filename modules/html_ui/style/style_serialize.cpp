@@ -788,6 +788,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.unicode_bidi, kw_unicode_bidi);
 		case CSS_PROP_WORD_BREAK:
 			return css_keyword_name(s.word_break, kw_word_break);
+		case CSS_PROP_LINE_BREAK:
+			return css_keyword_name(s.line_break, kw_line_break);
 		case CSS_PROP_OVERFLOW_WRAP:
 			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
 		case CSS_PROP_DIRECTION:

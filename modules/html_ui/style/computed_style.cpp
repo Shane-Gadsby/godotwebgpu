@@ -50,6 +50,23 @@ float Length::resolve(float p_basis) const {
 	return r != r ? 0.0f : CLAMP(r, -CSS_MAX_LENGTH, CSS_MAX_LENGTH); // NaN is 0, infinity is the largest length
 }
 
+const MotionStyle &ComputedStyle::motion() const {
+	static const MotionStyle initial;
+	return motion_box.is_valid() ? motion_box->style : initial;
+}
+
+MotionStyle &ComputedStyle::motion_mut() {
+	if (motion_box.is_null()) {
+		motion_box.instantiate();
+	} else if (motion_box->get_reference_count() > 1) {
+		Ref<MotionStyleBox> own;
+		own.instantiate();
+		own->style = motion_box->style;
+		motion_box = own;
+	}
+	return motion_box->style;
+}
+
 bool Length::operator==(const Length &p_other) const {
 	if (kind != p_other.kind || px != p_other.px || percent != p_other.percent) {
 		return false;
