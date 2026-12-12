@@ -99,6 +99,7 @@ struct DisplayListContext {
 	const struct StyleResult *styles = nullptr; // computed styles: an inline <svg> is written out with its fill, stroke and colour
 	const class MediaProvider *media = nullptr; // the textures of <canvas> and <video>
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
+	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../css/css_types.h"
+#include "text_effects.h"
 
 #include "core/math/color.h"
 #include "core/math/transform_2d.h"
@@ -1060,6 +1061,19 @@ struct ComputedStyle {
 	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
 	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
+	// The typewriter reveal and per-glyph text effects (task 292, view/html_view_text_fx.cpp). Painted only: nothing here reaches layout.
+	float typewriter_speed = 1.0f; // -godot-typewriter-speed (inherited): a factor on the time between units, inside the element
+	// Not inherited: -godot-text-effect, and the typewriter an element starts (-godot-typewriter, -godot-typewriter-pauses).
+	Ref<TextFxProgram> text_effect;
+	float typewriter_interval = 0.0f; // seconds between two units; 0: no typewriter on this element
+	uint8_t typewriter_unit = 0; // 0 grapheme, 1 word, 2 line
+	struct TypewriterPause {
+		String chars; // the characters that pause the reveal after them
+		float seconds = 0.0f;
+		bool operator==(const TypewriterPause &p_other) const { return chars == p_other.chars && seconds == p_other.seconds; }
+		bool operator!=(const TypewriterPause &p_other) const { return !(*this == p_other); }
+	};
+	Vector<TypewriterPause> typewriter_pauses;
 
 	// Not inherited text bits.
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
@@ -1258,6 +1272,7 @@ struct ComputedStyle {
 		SOUND_DRAG,
 		SOUND_DROP,
 		SOUND_ERROR,
+		SOUND_TYPE, // -godot-sound-type: one per revealed character of a typewriter
 		SOUND_EVENT_COUNT,
 	};
 	StringName sound[SOUND_EVENT_COUNT];

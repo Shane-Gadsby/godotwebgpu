@@ -1282,7 +1282,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP__GODOT_SOUND_CHANGE:
 		case CSS_PROP__GODOT_SOUND_DRAG:
 		case CSS_PROP__GODOT_SOUND_DROP:
-		case CSS_PROP__GODOT_SOUND_ERROR: {
+		case CSS_PROP__GODOT_SOUND_ERROR:
+		case CSS_PROP__GODOT_SOUND_TYPE: {
 			const StringName &sound = s.sound[p - CSS_PROP__GODOT_SOUND_HOVER];
 			if (sound == StringName()) {
 				return "none";
@@ -1290,6 +1291,28 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			const String text = sound;
 			return text.contains("://") ? "url(" + quote(text) + ")" : text;
 		}
+		case CSS_PROP__GODOT_TEXT_EFFECT:
+			return css_serialize_text_effects(s.text_effect);
+		case CSS_PROP__GODOT_TYPEWRITER: {
+			if (s.typewriter_interval <= 0.0f) {
+				return "none";
+			}
+			static const char *unit_names[] = { "grapheme", "word", "line" };
+			const String t = css_format_number(s.typewriter_interval) + "s";
+			return s.typewriter_unit == 0 ? t : t + " " + unit_names[MIN((int)s.typewriter_unit, 2)];
+		}
+		case CSS_PROP__GODOT_TYPEWRITER_PAUSES: {
+			if (s.typewriter_pauses.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.typewriter_pauses.size(); i++) {
+				r += String(i > 0 ? ", " : "") + quote(s.typewriter_pauses[i].chars) + " " + css_format_number(s.typewriter_pauses[i].seconds) + "s";
+			}
+			return r;
+		}
+		case CSS_PROP__GODOT_TYPEWRITER_SPEED:
+			return css_format_number(s.typewriter_speed);
 		case CSS_PROP__GODOT_SOUND_VOLUME:
 			return String::num(s.sound_volume, 3);
 		case CSS_PROP__GODOT_SOUND_PITCH:
