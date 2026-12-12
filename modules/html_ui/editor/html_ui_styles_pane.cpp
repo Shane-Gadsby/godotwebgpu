@@ -99,7 +99,12 @@ void HtmlUIStyleField::set_committed(const String &p_text) {
 
 void HtmlUIStyleField::_notification(int p_what) {
 	switch (p_what) {
-		case NOTIFICATION_THEME_CHANGED: {
+		case NOTIFICATION_ENTER_TREE: {
+			// Once: an override raises THEME_CHANGED itself.
+			if (styled) {
+				break;
+			}
+			styled = true;
 			Ref<StyleBoxEmpty> none;
 			none.instantiate();
 			none->set_content_margin_all(1);

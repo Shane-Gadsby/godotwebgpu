@@ -716,6 +716,9 @@ void HtmlUIDebuggerTab::_picked(const Array &p_args, bool p_final) {
 		}
 		item->select(0);
 		dom_tree->scroll_to_item(item);
+		// The pointer already had this item selected while hovering, and selecting it again raises nothing.
+		selected_node = -1;
+		_tree_item_selected();
 	} else {
 		// A new element since the tree was fetched.
 		pending_select = node;

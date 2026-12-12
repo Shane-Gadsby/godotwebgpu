@@ -44,6 +44,7 @@ class HtmlUIStyleField : public LineEdit {
 	GDCLASS(HtmlUIStyleField, LineEdit);
 
 	bool strike = false;
+	bool styled = false;
 	String committed;
 
 protected:
