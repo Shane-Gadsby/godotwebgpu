@@ -234,7 +234,7 @@ func _drive(ui: HtmlUITester, view: HtmlView, key: String) -> void:
 		ui.press_key(KEY_LEFT)
 	else:
 		ui.focus(element)
-		ui.press_key(KEY_DOWN)
+		ui.press_key(KEY_RIGHT)
 	_drain(ui)
 
 
@@ -1490,3 +1490,19 @@ func _demo_items() -> Array:
 		{"id": "pelt", "name": "Wolf pelt", "category": "material", "rarity": "common", "count": 4},
 		{"id": "ember", "name": "Ember stone", "category": "material", "rarity": "rare", "count": 2},
 	]
+
+
+## The arrow keys move between rows even when the focus is on a select, so a keyboard player is never stuck in one; Left and Right change it.
+func test_up_and_down_leave_a_select_and_left_and_right_change_it() -> void:
+	var view := await _open("settings")
+	var ui := _tester(view)
+	ui.focus("select[data-setting=\"video/vsync\"]")
+	var before: Variant = _kit.settings.get_value("video/vsync")
+	ui.press_key(KEY_DOWN)
+	_eq(_kit.settings.get_value("video/vsync"), before, "Down changed the select")
+	_check(ui.get_focused() != null and ui.get_focused().get_attribute("data-setting") == "video/max_fps", "Down did not move to the next row: " + str(ui.get_focused()))
+	ui.press_key(KEY_UP)
+	_check(ui.get_focused().get_attribute("data-setting") == "video/vsync", "Up did not come back")
+	ui.press_key(KEY_RIGHT)
+	_check(_kit.settings.get_value("video/vsync") != before, "Right did not change the select")
+	_drain(ui)

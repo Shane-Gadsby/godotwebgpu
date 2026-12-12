@@ -567,8 +567,8 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-title--hero { font-size: calc(var(--ui-title-size) * 1.3); }
 	.ui-row { flex-direction: column; align-items: stretch; gap: 0.3rem; }
 	.ui-row-control { flex: 0 0 auto; width: auto; }
-	.ui-rebind { grid-template-columns: 1fr 1fr; }
-	.ui-rebind .ui-row-label { grid-column: 1 / span 2; }
+	.ui-rebind { grid-template-columns: 1fr 1fr 2.75rem; }
+	.ui-rebind .ui-row-label { grid-column: 1 / span 3; }
 	.ui-rebind.-head { display: none; }
 	.ui-split { flex-direction: column; }
 	.ui-split .side { flex: 0 0 auto; }

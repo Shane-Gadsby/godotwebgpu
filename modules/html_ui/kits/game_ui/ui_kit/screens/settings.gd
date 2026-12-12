@@ -48,6 +48,8 @@ func _ready() -> void:
 	el("conflict-cancel").add_event_listener("click", func(_e): _resolve("cancel"))
 	el("keep-yes").add_event_listener("click", func(_e): _end_keep(true))
 	el("keep-no").add_event_listener("click", func(_e): _end_keep(false))
+	# Up and Down move between rows even from a <select> (which would step its options): Left and Right change a row, Enter opens a list.
+	get_document_element().add_event_listener("keydown", _on_keydown, true)
 	kit.input.capture_started.connect(_on_capture_started)
 	kit.input.capture_ended.connect(_on_capture_ended)
 	settings.changed.connect(_on_setting_changed)
@@ -93,6 +95,16 @@ func _show_tab(tab: String) -> void:
 
 func _on_tab_clicked(_event: HtmlEvent, tab: String) -> void:
 	_show_tab(tab)
+
+
+func _on_keydown(event: HtmlEvent) -> void:
+	var target: HtmlElement = event.target
+	if target == null or target.get_tag_name() != "select" or event.alt_key:
+		return
+	if event.keycode == KEY_DOWN or event.keycode == KEY_UP:
+		event.prevent_default()
+		event.stop_propagation()
+		move_focus(1 if event.keycode == KEY_DOWN else 0)
 
 
 func _step_tab(delta: int) -> void:
