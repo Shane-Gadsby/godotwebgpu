@@ -456,6 +456,12 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			e["y"] = bx.border_rect.position.y;
 			e["w"] = bx.border_rect.size.x;
 			e["h"] = bx.border_rect.size.y;
+			if (id != 1 && bx.style && bx.type != BOX_INLINE && bx.style->is_scroll_container() && bx.node != p_dom.get_document_element() && bx.node != p_dom.get_body()) {
+				Array sc; // scrollWidth, scrollHeight (a scroll container that is not the document's)
+				sc.push_back(bx.scroll_size.x);
+				sc.push_back(bx.scroll_size.y);
+				e["scroll"] = sc;
+			}
 			const Array *tr = text_rects.getptr(bx.node);
 			e["text"] = tr ? *tr : Array();
 			list.push_back(e);

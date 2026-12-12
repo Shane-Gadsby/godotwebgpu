@@ -196,6 +196,7 @@ struct Box {
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
+	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
 	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
 	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
 	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.

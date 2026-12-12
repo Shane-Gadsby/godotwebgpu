@@ -242,6 +242,79 @@ TEST_CASE("[HtmlUI][Scroll] snap, padding, overscroll and scrollbar properties p
 	memdelete(view);
 }
 
+// The logical scroll-padding and scroll-margin longhands and shorthands name the side margin-inline-start and the like name (the expected
+// sides are what Chrome 159 reports for the same declarations).
+TEST_CASE("[HtmlUI][Scroll] scroll-padding and scroll-margin have logical longhands") {
+	HtmlView *view = make_view("<style>div{scroll-padding-inline-start:7px;scroll-margin-block-end:9px}"
+							   "#r{direction:rtl}#v{writing-mode:vertical-rl}#l{writing-mode:vertical-lr}#vr{writing-mode:vertical-rl;direction:rtl}#sl{writing-mode:sideways-lr}"
+							   "#s{direction:rtl;scroll-padding-inline:3px 4px;scroll-margin-block:5px 6px}#t{scroll-padding-block-start:11px;scroll-padding-inline-end:12px;scroll-margin-inline-start:13px;scroll-margin-block-start:14px}</style>"
+							   "<div id='h'></div><div id='r'></div><div id='v'></div><div id='l'></div><div id='vr'></div><div id='sl'></div><div id='s'></div><div id='t'></div>");
+	auto sides = [&](const char *p_id, const char *p_prop) {
+		Ref<HtmlElement> e = view->get_element_by_id(p_id);
+		String out;
+		for (const char *side : { "top", "right", "bottom", "left" }) {
+			out += view->get_computed_style(e, vformat("%s-%s", p_prop, side)) + " ";
+		}
+		return out.strip_edges();
+	};
+	CHECK(sides("h", "scroll-padding") == "auto auto auto 7px"); // inline-start is the left in a horizontal, left to right element
+	CHECK(sides("r", "scroll-padding") == "auto 7px auto auto"); // the right in rtl
+	CHECK(sides("v", "scroll-padding") == "7px auto auto auto"); // the top in vertical-rl
+	CHECK(sides("vr", "scroll-padding") == "auto auto 7px auto"); // the bottom when that one is rtl
+	CHECK(sides("sl", "scroll-padding") == "auto auto 7px auto"); // sideways-lr's lines run bottom to top
+	CHECK(sides("h", "scroll-margin") == "0px 0px 9px 0px"); // block-end: the bottom
+	CHECK(sides("v", "scroll-margin") == "0px 0px 0px 9px"); // vertical-rl stacks blocks towards the left: its block-end is the left
+	CHECK(sides("l", "scroll-margin") == "0px 9px 0px 0px"); // and vertical-lr's is the right
+	CHECK(sides("s", "scroll-padding") == "auto 3px auto 4px");
+	CHECK(sides("s", "scroll-margin") == "5px 0px 6px 0px");
+	CHECK(view->get_computed_style(view->get_element_by_id("s"), "scroll-padding-inline") == "3px 4px");
+	CHECK(view->get_computed_style(view->get_element_by_id("s"), "scroll-margin-block") == "5px 6px");
+	CHECK(view->get_computed_style(view->get_element_by_id("s"), "scroll-padding-inline-start") == "3px");
+	CHECK(sides("t", "scroll-padding") == "11px 12px auto 7px"); // block-start (top) and inline-end (right) from #t, inline-start (left) from the div rule
+	CHECK(sides("t", "scroll-margin") == "14px 0px 9px 13px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] logical scroll-padding and scroll-margin move where a snap area rests") {
+	// The same page written with physical and with logical properties must snap to the same positions, left to right and right to left.
+	auto snapped = [](const char *p_pad, const char *p_margin, const char *p_dir) {
+		HtmlView *view = make_view(vformat("<style>body{margin:0}#s{overflow-y:auto;height:100px;width:200px;scroll-snap-type:y mandatory;%s;direction:%s}.i{height:100px;scroll-snap-align:start;%s}</style>"
+										   "<div id='s'><div class='i'></div><div class='i' id='b'></div><div class='i'></div><div class='i'></div></div>",
+				p_pad, p_dir, p_margin));
+		Ref<HtmlElement> s = view->get_element_by_id("s");
+		s->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		view->update_now();
+		const float y = s->get_scroll_position().y;
+		memdelete(view);
+		return y;
+	};
+	const float physical = snapped("scroll-padding-top:30px", "scroll-margin-top:10px", "ltr");
+	CHECK(physical == doctest::Approx(60.0f)); // the second item starts at 100, less 30 of padding and 10 of margin
+	CHECK(snapped("scroll-padding-block-start:30px", "scroll-margin-block-start:10px", "ltr") == physical);
+	CHECK(snapped("scroll-padding-block-start:30px", "scroll-margin-block-start:10px", "rtl") == physical); // block axis: not the direction's
+	CHECK(snapped("scroll-padding-block:30px 0px", "scroll-margin-block:10px 0px", "ltr") == physical);
+	CHECK(snapped("scroll-padding-block-end:30px", "scroll-margin-block-end:10px", "ltr") == doctest::Approx(100.0f)); // the far side: nothing at the start
+}
+
+// Chrome counts a scroll container's end padding, in both axes, where its in-flow content ends (the parity fixture ovf_end_padding holds the
+// same cases against Chrome's scrollWidth and scrollHeight): the padding after content that overflows is scrolled to.
+TEST_CASE("[HtmlUI][Scroll] the end padding is part of the scrollable overflow") {
+	HtmlView *view = make_view("<style>body{margin:0}.s{overflow:auto;width:100px;height:100px;padding:10px 20px 30px 40px;box-sizing:content-box}</style>"
+							   "<div id='a' class='s'><div style='height:300px;width:300px'></div></div>"
+							   "<div id='b' class='s'><div style='height:300px;width:300px;position:relative;top:100px'></div></div>"
+							   "<div id='c' class='s'><div style='position:absolute;height:300px;width:300px'></div></div>"
+							   "<div id='d' class='s'><div style='height:130px;width:50px'></div></div>");
+	// 40 left + 300 + 20 right, 10 top + 300 + 30 bottom.
+	CHECK(view->get_element_by_id("a")->get_scroll_size() == Vector2(360, 340));
+	// A relative offset does not move where the end padding goes: the box's own place in the flow does; the shifted box adds its own overflow.
+	CHECK(view->get_element_by_id("b")->get_scroll_size() == Vector2(360, 410));
+	// An absolutely positioned box is not in the flow, so there is no padding after it: 40 + 300 and 10 + 300 (its static place).
+	CHECK(view->get_element_by_id("c")->get_scroll_size() == Vector2(340, 310));
+	// Content that fits, but not with the padding after it: 10 + 130 + 30 is 170 against 140.
+	CHECK(view->get_element_by_id("d")->get_scroll_size() == Vector2(160, 170));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Scroll] invalid values are dropped") {
 	HtmlView *view = make_view("<style>#a { scroll-snap-type: sideways; scroll-snap-align: start start start; scrollbar-gutter: both-edges; overscroll-behavior: hidden; scrollbar-width: wide }</style><div id='a'></div>");
 	Ref<HtmlElement> a = view->get_element_by_id("a");
