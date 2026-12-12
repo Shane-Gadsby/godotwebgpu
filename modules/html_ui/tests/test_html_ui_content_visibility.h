@@ -352,6 +352,7 @@ TEST_CASE("[HtmlUI][ContentVisibility] a long page of auto sections is laid out 
 		const String css = mode == 0 ? "" : "content-visibility:auto;contain-intrinsic-size:auto 400px";
 		HtmlView *view = memnew(HtmlView);
 		view->set_size(Size2(400, 600));
+		view->set_update_budget_ms(0); // the plain page takes over a second on a busy machine, which is what the budget is for
 		view->load_html_string(vformat(page, css) + body);
 		uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		view->update_now(); // style, layout, display list
