@@ -683,9 +683,9 @@ func test_changing_the_language_in_the_settings_translates_the_open_screens() ->
 	var select := view.query_selector("#locale")
 	_check(select.query_selector_all("option").size() >= 4, "the language list has too few languages")
 	ui.focus(select)
-	# The list is System language, English, Français ...: two steps down.
-	ui.press_key(KEY_DOWN)
-	ui.press_key(KEY_DOWN)
+	# The list is System language, English, Français ...: two steps right (Down would move to the next row).
+	ui.press_key(KEY_RIGHT)
+	ui.press_key(KEY_RIGHT)
 	_drain(ui)
 	_eq(_kit.settings.get_value("language/locale"), "fr", "the stored locale")
 	_eq(TranslationServer.get_locale(), "fr", "the engine's locale")

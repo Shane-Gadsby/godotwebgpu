@@ -47,9 +47,10 @@ namespace TestHtmlUIUiKit {
 using namespace HtmlUI;
 
 static String scratch(const String &p_name) {
-	const String dir = "user://html_ui_ui_kit_" + p_name;
-	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_ui_kit_" + p_name));
-	return dir;
+	// A folder of its own for every run, so a leftover of an earlier one is never mistaken for this one's files.
+	const String name = vformat("html_ui_ui_kit_%s_%d", p_name, (int64_t)OS::get_singleton()->get_ticks_usec());
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join(name));
+	return "user://" + name;
 }
 
 static String text_of(const String &p_path) {
