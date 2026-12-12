@@ -825,6 +825,7 @@ struct ComputedStyle {
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
 	Vector<StringName> container_names;
+	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
 	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
@@ -926,6 +927,7 @@ struct StyleResult {
 		NodeId element = INVALID_NODE;
 		PseudoElement which = PSEUDO_ELEMENT_NONE;
 		int32_t style_index = -1;
+		LocalVector<uint16_t> declared; // ::first-line and ::first-letter: the longhands the rules declared (the rest is inherited or initial).
 	};
 	Vector<PseudoStyle> pseudo_styles;
 	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)

@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../dom/html_limits.h"
+#include "../style/css_values.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
 
@@ -70,6 +71,21 @@ struct Item {
 	float w = 0.0f; // ATOMIC: margin box
 	float h = 0.0f;
 	float asc = 0.0f; // ATOMIC: margin-box top to baseline
+	// TEXT: the style the run is shaped and drawn with when it is not its box's (the first line of a block with ::first-line), and
+	// where in the box's text the run starts (a box's text is cut where its first line ends).
+	const ComputedStyle *style = nullptr;
+	int box_offset = 0;
+};
+
+// What ::first-line changes: the style each text and inline box has on the first line of the block (the root of an inline formatting
+// context), computed from the declarations of the ::first-line rules of the block and of the blocks it is the first content of.
+struct FirstLinePlan {
+	HashMap<BoxId, const ComputedStyle *> styles;
+	bool active() const { return !styles.is_empty(); }
+	const ComputedStyle *get(BoxId p_box) const {
+		const ComputedStyle *const *found = styles.getptr(p_box);
+		return found ? *found : nullptr;
+	}
 };
 
 enum CharFlag : uint8_t {
@@ -117,6 +133,9 @@ struct Ifc {
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
 	RID para;
 	HashMap<BoxId, InlineMetrics> metrics;
+	HashMap<BoxId, InlineMetrics> metrics_fl; // the same for the first line, when ::first-line gives its boxes other styles
+	const FirstLinePlan *plan = nullptr;
+	int fl_limit = -1; // paragraph offset before which text takes the first-line style (INT32_MAX: all of it, -1: none)
 	// text-processing state
 	bool last_was_space = false;
 	bool at_line_start = true;
@@ -238,19 +257,24 @@ struct InlineBuilder {
 	}
 
 	// CSS Text 3 section 4.1: white space processing of one text run.
-	String process_text(BoxId p_box) {
+	String process_text(BoxId p_box, const ComputedStyle *p_first_line) {
 		Box &bx = ctx.b(p_box);
-		const ComputedStyle &s = *bx.style;
+		const ComputedStyle &normal_style = *bx.style;
 		String raw;
 		if (bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && ctx.dom.is_alive(bx.node) && ctx.dom.get(bx.node).type == NODE_TEXT) {
 			raw = ctx.dom.get_display_text(bx.node); // localised
+			if (bx.raw_end >= 0 || bx.raw_begin > 0) { // ::first-letter cut the text node in two
+				raw = raw.substr(bx.raw_begin, bx.raw_end >= 0 ? bx.raw_end - bx.raw_begin : -1);
+			}
 		} else {
 			raw = bx.text;
 		}
-		uint8_t base = style_flags(s);
 		String out;
 		const int len = raw.length();
 		for (int i = 0; i < len; i++) {
+			// Text before the end of the first line has the first line's style, text after it the box's own.
+			const ComputedStyle &s = p_first_line && ifc.text.length() + out.length() < ifc.fl_limit ? *p_first_line : normal_style;
+			const uint8_t base = style_flags(s);
 			char32_t c = raw[i];
 			// text-transform
 			if (s.text_transform == TEXT_TRANSFORM_UPPERCASE) {
@@ -435,7 +459,8 @@ struct InlineBuilder {
 			}
 			switch (cb.type) {
 				case BOX_TEXT: {
-					String t = process_text(c);
+					const ComputedStyle *first_line = ifc.plan ? ifc.plan->get(c) : nullptr;
+					String t = process_text(c, first_line);
 					Item it;
 					it.kind = ITEM_TEXT;
 					it.box = c;
@@ -443,7 +468,24 @@ struct InlineBuilder {
 					ifc.text += t;
 					it.end = ifc.text.length();
 					ctx.b(c).text = t;
-					ifc.items.push_back(it);
+					if (first_line && it.start < ifc.fl_limit) {
+						if (it.end <= ifc.fl_limit) {
+							it.style = first_line;
+							ifc.items.push_back(it);
+						} else {
+							// The first line ends inside this text: two runs, the first with the first line's style.
+							Item head = it;
+							head.end = ifc.fl_limit;
+							head.style = first_line;
+							Item tail = it;
+							tail.start = ifc.fl_limit;
+							tail.box_offset = ifc.fl_limit - it.start;
+							ifc.items.push_back(head);
+							ifc.items.push_back(tail);
+						}
+					} else {
+						ifc.items.push_back(it);
+					}
 				} break;
 				case BOX_INLINE: {
 					ctx.resolve_edges(c, ifc.cb_width);
@@ -528,6 +570,10 @@ struct InlineBuilder {
 	}
 
 	// ---- Shaping and the per-character tables.
+	const ComputedStyle &istyle(const Item &p_item) {
+		return p_item.style ? *p_item.style : ctx.st(p_item.box);
+	}
+
 	void shape() {
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
 		uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
@@ -536,7 +582,7 @@ struct InlineBuilder {
 				if (it.end == it.start) {
 					continue;
 				}
-				const ComputedStyle &s = ctx.st(it.box);
+				const ComputedStyle &s = istyle(it);
 				FontMetricsPx fm = ctx.font_metrics(s);
 				if (fm.font.is_null()) {
 					continue;
@@ -555,7 +601,7 @@ struct InlineBuilder {
 				if (!s.font_feature_settings.is_empty()) {
 					signature = mix64(signature, s.font_feature_settings.hash64());
 				}
-				const String &text = ctx.b(it.box).text;
+				const String text = ctx.b(it.box).text.substr(it.box_offset, it.end - it.start);
 				signature = mix64(signature, text.hash64());
 				signature = mix64(signature, (uint64_t)text.length());
 			} else if (it.kind == ITEM_ATOMIC) {
@@ -593,12 +639,12 @@ struct InlineBuilder {
 					if (it.end == it.start) {
 						continue;
 					}
-					const ComputedStyle &s = ctx.st(it.box);
+					const ComputedStyle &s = istyle(it);
 					FontMetricsPx fm = ctx.font_metrics(s);
 					if (fm.font.is_null()) {
 						continue;
 					}
-					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text, fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text.substr(it.box_offset, it.end - it.start), fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
 				} else if (it.kind == ITEM_ATOMIC) {
 					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
 				} else if (it.kind == ITEM_BREAK) {
@@ -646,7 +692,7 @@ struct InlineBuilder {
 		}
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
-				const ComputedStyle &ts_ = ctx.st(it.box);
+				const ComputedStyle &ts_ = istyle(it);
 				for (int i = it.start; i < it.end && i < n; i++) {
 					lsp[i] = ts_.letter_spacing;
 					wsp[i] = ts_.word_spacing;
@@ -682,7 +728,7 @@ struct InlineBuilder {
 		}
 		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
 		for (const Item &it : ifc.items) {
-			if (it.kind == ITEM_TEXT && ctx.st(it.box).word_break == WORD_BREAK_KEEP_ALL) {
+			if (it.kind == ITEM_TEXT && istyle(it).word_break == WORD_BREAK_KEEP_ALL) {
 				for (int i = MAX(it.start, 1); i < it.end && i < n; i++) {
 					if (is_cjk_letter(ifc.text[i - 1]) && is_cjk_letter(ifc.text[i])) {
 						ifc.brk[i] = 0;
@@ -696,7 +742,7 @@ struct InlineBuilder {
 			if (it.kind != ITEM_TEXT || it.end <= it.start) {
 				continue;
 			}
-			const ComputedStyle &s = ctx.st(it.box);
+			const ComputedStyle &s = istyle(it);
 			int px = MAX(1, (int)Math::round(s.font_size));
 			if (Math::abs(s.font_size - (float)px) > 0.0001f) {
 				float k = s.font_size / (float)px;
@@ -732,7 +778,7 @@ struct InlineBuilder {
 			if (it.kind != ITEM_TEXT) {
 				continue;
 			}
-			const ComputedStyle &hs = ctx.st(it.box);
+			const ComputedStyle &hs = istyle(it);
 			FontMetricsPx hfm;
 			bool have_font = false;
 			for (int i = it.start; i < it.end && i < n; i++) {
@@ -1063,6 +1109,69 @@ struct LineFragmentRec {
 
 } // namespace
 
+// The styles of the boxes of an inline formatting context on its first line, when ::first-line rules reach it. The root takes the
+// declared properties of the ::first-line styles (the outermost block's first, the root's own last); a text or inline box takes
+// those it inherits from the root unchanged, so a span that sets its own colour keeps it.
+static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r_plan) {
+	LocalVector<FlowCtx::FirstLineSource> sources;
+	p_ctx.first_line_sources(p_root, sources);
+	if (sources.is_empty()) {
+		return;
+	}
+	const ComputedStyle &root_style = p_ctx.st(p_root);
+	ComputedStyle *root_fl = memnew(ComputedStyle);
+	*root_fl = root_style;
+	p_ctx.tree.anonymous_styles.push_back(root_fl);
+	for (const FlowCtx::FirstLineSource &src : sources) {
+		for (uint16_t prop : *src.declared) {
+			css_copy_property((CssProp)prop, *src.style, *root_fl);
+		}
+	}
+	r_plan.styles[p_root] = root_fl;
+	if (UpdateBudget::exceeded()) {
+		return; // the root's own first line is all there is time for
+	}
+	HashMap<const ComputedStyle *, const ComputedStyle *> variants;
+	LocalVector<BoxId> stack;
+	for (BoxId c = p_ctx.b(p_root).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		stack.push_back(c);
+	}
+	while (!stack.is_empty()) {
+		if (UpdateBudget::exceeded()) {
+			return;
+		}
+		const BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &bx = p_ctx.b(id);
+		if (!bx.style || (bx.type != BOX_TEXT && bx.type != BOX_INLINE) || p_ctx.is_float(id) || p_ctx.is_out_of_flow(id)) {
+			continue;
+		}
+		const ComputedStyle *variant = nullptr;
+		if (bx.style == &root_style) {
+			variant = root_fl; // text straight in the block shares its style
+		} else if (const ComputedStyle *const *found = variants.getptr(bx.style)) {
+			variant = *found;
+		} else {
+			ComputedStyle *copy = memnew(ComputedStyle);
+			*copy = *bx.style;
+			p_ctx.tree.anonymous_styles.push_back(copy);
+			for (const FlowCtx::FirstLineSource &src : sources) {
+				for (uint16_t prop : *src.declared) {
+					if (css_is_inherited((CssProp)prop) && css_styles_equal_property((CssProp)prop, *bx.style, root_style)) {
+						css_copy_property((CssProp)prop, *root_fl, *copy);
+					}
+				}
+			}
+			variants[bx.style] = copy;
+			variant = copy;
+		}
+		r_plan.styles[id] = variant;
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+			stack.push_back(c);
+		}
+	}
+}
+
 void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content_height) {
 	free_ifc_results(p_root);
 	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
@@ -1070,8 +1179,16 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		return;
 	}
 	const ComputedStyle &rs = st(p_root);
+	FirstLinePlan first_line_plan;
+	build_first_line_plan(*this, p_root, first_line_plan);
 	Ifc ifc;
 	ifc.root = p_root;
+	if (first_line_plan.active()) {
+		// The first line is broken with the first line's styles on all of the text; once its end is known the paragraph is built again
+		// with those styles on the text before it only (see the line loop).
+		ifc.plan = &first_line_plan;
+		ifc.fl_limit = INT32_MAX;
+	}
 	InlineBuilder builder(*this, ifc, BUILD_LAYOUT);
 	builder.build(p_content_width);
 	b(p_root).paragraph = ifc.para;
@@ -1085,12 +1202,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
 
 	// ---- Inline box metrics (per box, shared by all lines).
+	bool fl_mode = false; // the line being laid out is the first, and ::first-line changes the boxes' styles
 	auto get_metrics = [&](BoxId p_box, auto &&self) -> const InlineMetrics & {
-		const InlineMetrics *found = ifc.metrics.getptr(p_box);
+		HashMap<BoxId, InlineMetrics> &cache = fl_mode ? ifc.metrics_fl : ifc.metrics;
+		const InlineMetrics *found = cache.getptr(p_box);
 		if (found) {
 			return *found;
 		}
-		const ComputedStyle &s = st(p_box);
+		const ComputedStyle *fl_style = fl_mode ? first_line_plan.get(p_box) : nullptr;
+		const ComputedStyle &s = fl_style ? *fl_style : st(p_box);
 		FontMetricsPx fm = font_metrics(s);
 		InlineMetrics m;
 		m.font_asc = fm.ascent;
@@ -1134,8 +1254,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 			m.shift = pm.shift + rel;
 		}
-		ifc.metrics[p_box] = m;
-		return *ifc.metrics.getptr(p_box);
+		cache[p_box] = m;
+		return *cache.getptr(p_box);
 	};
 	get_metrics(p_root, get_metrics);
 
@@ -1438,7 +1558,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	int item_cursor = 0;
 	LocalVector<BoxId> open_stack;
 	float y_cursor = content_top;
-	const int item_count = ifc.items.size();
+	int item_count = ifc.items.size();
 	const float ell_w = (rs.text_overflow == TEXT_OVERFLOW_ELLIPSIS && (rs.overflow_x != OVERFLOW_VISIBLE)) ? [&]() {
 		FontMetricsPx fm = font_metrics(rs);
 		return fm.font.is_valid() ? fm.font->get_string_size(String::chr(0x2026), HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : 0.0f;
@@ -1539,6 +1659,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	for (int li = 0; !lines_done; li++) {
 		const int s = next_s;
 		const bool first_line = li == 0;
+		fl_mode = first_line && first_line_plan.active();
 		int e = n;
 		float float_shift = 0.0f; // how far floats on the left push the line's start
 		float line_avail_full = p_content_width;
@@ -1606,6 +1727,24 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 			}
 			break;
+		}
+		if (fl_mode && n > 0 && !UpdateBudget::exceeded()) {
+			// The first line's end is known: build the paragraph again with the first line's styles on the text before it only.
+			paragraph_cache_release(ifc.para);
+			ifc = Ifc();
+			ifc.root = p_root;
+			ifc.plan = &first_line_plan;
+			ifc.fl_limit = e;
+			builder.build(p_content_width);
+			b(p_root).paragraph = ifc.para;
+			item_count = ifc.items.size();
+			float_items.clear();
+			for (int i = 0; i < item_count; i++) {
+				if (ifc.items[i].kind == ITEM_FLOAT) {
+					float_items.push_back(i);
+				}
+			}
+			get_metrics(p_root, get_metrics);
 		}
 		y_cursor = line_y;
 		const bool is_last_line = e >= n;
@@ -1918,7 +2057,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		float top_rel = 0.0f;
 		float bottom_rel = 0.0f;
 		{
-			const InlineMetrics &rm = ifc.metrics[p_root];
+			const InlineMetrics &rm = get_metrics(p_root, get_metrics);
 			top_rel = -rm.asc;
 			bottom_rel = rm.desc;
 		}
@@ -2151,8 +2290,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						float fx = phys_x(p_x, p_w);
 						f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p_w), m.font_asc + m.font_desc);
 						f.baseline = by;
-						f.text_start = p_lo - it.start;
-						f.text_end = p_hi - it.start;
+						f.text_start = p_lo - it.start + it.box_offset;
+						f.text_end = p_hi - it.start + it.box_offset;
+						f.style = it.style;
 						f.ellipsis = p_ellipsis;
 						f.clamped = clamp_lines > 0 && li >= clamp_lines;
 						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
@@ -2205,17 +2345,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					emit(main_lo, main_hi, main_x, main_w, p.ellipsis);
 					if (p.hyphen_w > 0.0f && !p.ellipsis) {
 						// The hyphen of a line that ends at a soft hyphen: its own fragment after the text.
-						const FontMetricsPx hfm = font_metrics(st(p.box));
+						const FontMetricsPx hfm = font_metrics(it.style ? *it.style : st(p.box));
 						if (hfm.font.is_valid()) {
 							tree.keep_font(hfm.font);
 							TextFragment hf;
 							hf.shaped = ts->create_shaped_text();
-							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(st(p.box)), String());
+							ts->shaped_text_add_string(hf.shaped, "-", hfm.font->get_rids(), hfm.size, parse_features(it.style ? *it.style : st(p.box)), String());
 							const float hx = phys_x(main_x + main_w, p.hyphen_w);
 							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
 							hf.baseline = by;
-							hf.text_start = main_hi - it.start;
-							hf.text_end = main_hi - it.start;
+							hf.text_start = main_hi - it.start + it.box_offset;
+							hf.text_end = main_hi - it.start + it.box_offset;
+							hf.style = it.style;
 							hf.clamped = clamp_lines > 0 && li >= clamp_lines;
 							tb.text_fragments.push_back(hf);
 							Rect2 *hu = text_union.getptr(p.box);

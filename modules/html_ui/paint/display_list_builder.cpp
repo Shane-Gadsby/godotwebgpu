@@ -332,7 +332,7 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
+Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
 	Transform2D m;
 	for (const TransformFunction &fn : p_style.transform) {
 		Transform2D t;
@@ -1170,14 +1170,15 @@ class Builder {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
 			}
+			const ComputedStyle *fs = b.text_fragments[i].style ? b.text_fragments[i].style : st; // a first line's own style
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;
 			op.text_fragment = i;
-			op.color = st->color;
+			op.color = fs->color;
 			TextRenderingFacts facts;
-			facts.element_mode = st->text_rendering;
-			facts.font_size = st->font_size;
+			facts.element_mode = fs->text_rendering;
+			facts.font_size = fs->font_size;
 			facts.layer_transform = layer_transform;
 			facts.font_size_animating = font_size_is_animating(p_id);
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
@@ -1592,7 +1593,7 @@ class Builder {
 		}
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-		vs.transform = p_style.transform.is_empty() ? Transform2D() : build_transform(p_style, box(p_id).border_rect);
+		vs.transform = p_style.transform.is_empty() ? Transform2D() : html_ui_build_transform(p_style, box(p_id).border_rect);
 		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
@@ -1666,7 +1667,7 @@ class Builder {
 			border_shape = make_border_shape(b, *st);
 			backdrop_index = add_backdrop_filter(b, *st, border_shape);
 		}
-		const Transform2D layer_xform = (st && !st->transform.is_empty()) ? build_transform(*st, b.border_rect) : Transform2D();
+		const Transform2D layer_xform = (st && !st->transform.is_empty()) ? html_ui_build_transform(*st, b.border_rect) : Transform2D();
 		auto emit_backdrop = [&]() {
 			PaintOp op;
 			op.type = PAINT_BACKDROP_FILTER;

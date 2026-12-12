@@ -49,6 +49,7 @@
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -153,6 +154,8 @@ private:
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
+	friend class HtmlViewTransition;
 
 	struct Listener {
 		StringName type;
@@ -198,6 +201,7 @@ private:
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
+	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
 	bool report_text_overflow = false;
 	uint64_t overflow_version = UINT64_MAX;
 	String overflow_names;
@@ -216,7 +220,7 @@ private:
 	void _limits_changed();
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
-	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, Vector<String> &r_import_stack);
+	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack);
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
 	static void _bind_limits_methods();
 
@@ -638,6 +642,10 @@ public:
 	HtmlUI::ScrollController &get_scroller() { return scroller; }
 	Dictionary dump_layout();
 	void update_now();
+	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
+	// snapshots to its new state. Returns the transition, which says when it is ready and finished and can be skipped.
+	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update);
+	Ref<HtmlViewTransition> get_view_transition() const;
 	Dictionary get_update_timings() const;
 
 	// Tooling (view/html_view_tooling.cpp; DESIGN.md "Tooling"). The timings of the last update and what it did, as a dictionary.

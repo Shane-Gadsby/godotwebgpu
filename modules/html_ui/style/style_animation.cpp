@@ -242,6 +242,18 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		case CSS_ANIM_NONE:
 			return false;
 		case CSS_ANIM_DISCRETE:
+			if (p == CSS_PROP_DISPLAY) {
+				// CSS Transitions 2: `display` between none and a box is visible from the start of the transition to its end (a box
+				// that appears does so at once, one that goes away stays until the transition is over); between boxes it flips at 50%.
+				if (from.display == DISPLAY_NONE && t > 0.0) {
+					css_copy_property(p, to, out);
+					return true;
+				}
+				if (to.display == DISPLAY_NONE && t < 1.0) {
+					css_copy_property(p, from, out);
+					return true;
+				}
+			}
 			return discrete();
 		case CSS_ANIM_LENGTH:
 		case CSS_ANIM_NUMBER: {
@@ -1189,6 +1201,24 @@ bool StyleEngine::has_timeline_animations() const {
 			if (ra.def.timeline.kind != TimelineRef::AUTO && ra.def.timeline.kind != TimelineRef::NONE) {
 				return true;
 			}
+		}
+	}
+	return false;
+}
+
+bool StyleEngine::node_has_running_animation(NodeId p_node) const {
+	const ElementAnim *ea = impl->anims.getptr(p_node);
+	if (!ea) {
+		return false;
+	}
+	for (const RunningTransition &t : ea->transitions) {
+		if (!t.finished) {
+			return true;
+		}
+	}
+	for (const RunningAnimation &a : ea->animations) {
+		if (!a.ended) {
+			return true;
 		}
 	}
 	return false;

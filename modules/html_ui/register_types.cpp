@@ -81,6 +81,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
+	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);

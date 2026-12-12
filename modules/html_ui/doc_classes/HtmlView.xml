@@ -217,6 +217,26 @@
 				The laid-out boxes as [code]{viewport, boxes}[/code], for tests and tools.
 			</description>
 		</method>
+		<method name="start_view_transition">
+			<return type="HtmlViewTransition" />
+			<param index="0" name="update" type="Callable" />
+			<description>
+				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
+				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
+				[codeblock]
+				func open_detail(card: HtmlElement):
+				    view.start_view_transition(func():
+				        card.set_attribute("class", "detail")
+				    )
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_view_transition" qualifiers="const">
+			<return type="HtmlViewTransition" />
+			<description>
+				The view transition that is running, or [code]null[/code].
+			</description>
+		</method>
 		<method name="get_element_at_point" experimental="">
 			<return type="HtmlElement" />
 			<param index="0" name="point" type="Vector2" />

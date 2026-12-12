@@ -170,6 +170,7 @@
 {"name": "counter-set", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "container-type", "inherited": 0, "initial": "normal", "anim": "discrete"},
 {"name": "container-name", "inherited": 0, "initial": "none", "anim": "discrete"},
+{"name": "view-transition-name", "inherited": 0, "initial": "none", "anim": "none"},
 {"name": "appearance", "inherited": 0, "initial": "auto", "anim": "discrete"},
 {"name": "accent-color", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "caret-color", "inherited": 1, "initial": "auto", "anim": "discrete"},

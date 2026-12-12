@@ -96,6 +96,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
 	_clear_overflow_overlay();
@@ -196,6 +197,14 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 	queue_update();
 }
 
+Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update) {
+	return view_transitions.start(*this, p_update);
+}
+
+Ref<HtmlViewTransition> HtmlView::get_view_transition() const {
+	return view_transitions.get_current();
+}
+
 void HtmlView::add_stylesheet_string(const String &p_css) {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();
@@ -281,20 +290,29 @@ void HtmlView::_rebuild_sheet_entries() {
 	int order = 0;
 	Vector<String> import_stack;
 	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	}
+	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {
+		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
+		StyleSheetEntry e;
+		e.sheet = &transition_sheet->get_data();
+		e.origin = ORIGIN_USER_AGENT;
+		e.order = order++;
+		sheet_entries.push_back(e);
 	}
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	view_transitions.clear(*this); // before the DOM it added its elements to goes
 	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
@@ -649,7 +667,7 @@ void HtmlView::_update(bool p_force) {
 			return;
 		}
 		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
-		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
+		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		painted = true;
 	}
@@ -736,6 +754,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
@@ -1829,6 +1848,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
+	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
+	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
