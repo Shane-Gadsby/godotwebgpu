@@ -347,6 +347,8 @@ private:
 	TextRendering text_rendering = TEXT_RENDERING_AUTO;
 	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
+	String pending_fragment; // a #fragment in the base path of the document being loaded: navigated to once it is laid out
+	bool has_pending_fragment = false;
 	bool fonts_dirty = true;
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	HashSet<ObjectID> warned_children;
@@ -644,6 +646,13 @@ private:
 	void _update(bool p_force);
 	void _frame(double p_delta);
 	void _apply_scroll_offsets();
+	// content-visibility: auto (view/html_view_content_visibility.cpp)
+	bool _cv_on_screen(HtmlUI::BoxId p_box, const Vector2 &p_margin) const;
+	bool _sync_content_visibility(bool p_only_add);
+	bool _content_visibility_pass(const Size2 &p_size, bool p_layout_ran);
+	void _force_geometry(HtmlUI::NodeId p_node); // lays out the skipped contents p_node is in, for a geometry query
+	HtmlUI::NodeId cv_pinned = HtmlUI::INVALID_NODE; // the element last scrolled to: what contains it stays relevant
+	uint32_t cv_signature = 0; // the scroll, size, focus and top layer the content-visibility pass last judged
 	void _position_slots();
 	void _on_children_changed();
 	void _on_child_renamed();
@@ -1123,10 +1132,15 @@ public:
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
-	// The HTML "ancestor revealing algorithm" for hidden="until-found": every inclusive ancestor of p_node that has it gets a bubbling
-	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute. Run by what finds content in
-	// this engine: a click on a link to a fragment (`<a href="#id">`). There is no find in page.
+	// The HTML "ancestor revealing algorithm": every inclusive ancestor of p_node that has hidden="until-found" gets a bubbling
+	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute; every closed <details> above it
+	// opens (and fires `toggle`). Run by what finds content in this engine: a fragment navigation (a click on `<a href="#id">`,
+	// scroll_to_fragment(), a `#fragment` in the base path given to load_html_string()). There is no find in page.
 	void _reveal_ancestors(HtmlUI::NodeId p_node);
+	// A fragment navigation within the document (HTML "navigate to a fragment"): the element whose id (or <a name>) is p_fragment becomes
+	// the :target, is revealed (_reveal_ancestors) and scrolled to the top of the view; an empty fragment or "top" with no such element
+	// scrolls to the top of the document. False when nothing matches (the :target is then cleared, as in a browser).
+	bool scroll_to_fragment(const String &p_fragment);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);

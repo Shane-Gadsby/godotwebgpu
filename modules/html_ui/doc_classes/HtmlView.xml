@@ -238,7 +238,7 @@
 			<param index="0" name="html" type="String" />
 			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
 			<description>
-				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
+				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path). A [code]#fragment[/code] on the end of [param base_path] is not part of the path: the view navigates to it (see [method scroll_to_fragment]) once the document is laid out.
 				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
 			</description>
 		</method>
@@ -526,6 +526,13 @@
 			<return type="Vector2" />
 			<description>
 
+			</description>
+		</method>
+		<method name="scroll_to_fragment" experimental="">
+			<return type="bool" />
+			<param index="0" name="fragment" type="String" />
+			<description>
+				Navigates to a fragment of the document, as a browser does for [code]#fragment[/code] in a URL or a click on [code]&lt;a href="#fragment"&gt;[/code]: the element whose [code]id[/code] (or [code]&lt;a name&gt;[/code]) is [param fragment] becomes the [code]:target[/code], is revealed and scrolled to the top of the view. Revealing opens every closed [code]&lt;details&gt;[/code] around it and removes [code]hidden="until-found"[/code] from the elements around it (each gets a [code]beforematch[/code] event first); content hidden by [code]content-visibility: auto[/code] is laid out as it comes into view. An empty fragment, or [code]top[/code] when nothing has that id, scrolls to the top of the document. Returns [code]false[/code] when nothing matches. A [code]#fragment[/code] at the end of the [code]base_path[/code] given to [method load_html_string] is navigated to once the document is laid out.
 			</description>
 		</method>
 		<method name="scroll_to" experimental="">

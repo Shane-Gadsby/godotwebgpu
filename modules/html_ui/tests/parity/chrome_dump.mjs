@@ -99,7 +99,9 @@ function pageWalker() {
 			}
 			// content-visibility: hidden (hidden=until-found): the contents are skipped, not laid out, so Chrome reports nothing sensible for
 			// them; the dump stops at the box, with no text and no descendants (LayoutTree::dump does the same).
-			const skipped = cs.contentVisibility === "hidden";
+			// content-visibility: auto is skipped when its contents are off screen: Chrome says so through checkVisibility() of a child
+			// element (false in a subtree the element's own content-visibility skips), so a fixture's auto element has one.
+			const skipped = cs.contentVisibility === "hidden" || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}));
 			if (skipped) {
 				text.length = 0;
 			}
@@ -109,7 +111,7 @@ function pageWalker() {
 			}
 			boxes.push(entry);
 		}
-		if (cs.contentVisibility === "hidden") {
+		if (cs.contentVisibility === "hidden" || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}))) {
 			return;
 		}
 		for (const c of el.children) {
@@ -302,6 +304,22 @@ export async function main(argv) {
 				}
 				await page.evaluate(parityOpen);
 				await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+				// content-visibility: auto elements are unlocked by an intersection observer, a frame or two after the first layout, and each
+				// one that opens moves the ones below it: wait until the sizes stop changing.
+				await page.evaluate(async () => {
+					if (!document.documentElement.outerHTML.includes("content-visibility")) {
+						return;
+					}
+					let last = "";
+					for (let i = 0; i < 40; i++) {
+						await new Promise((r) => setTimeout(r, 50));
+						const now = document.documentElement.scrollHeight + ":" + [...document.querySelectorAll("*")].filter((e) => e.firstElementChild && !e.firstElementChild.checkVisibility({contentVisibilityAuto: true})).length;
+						if (now === last && i > 3) {
+							break;
+						}
+						last = now;
+					}
+				});
 				const dump = await page.evaluate(pageWalker);
 				dump.fixture = n;
 				// <meta name="parity-tolerance" content="1.1">: a fixture whose Chrome numbers come from rules that are only measured (ruby

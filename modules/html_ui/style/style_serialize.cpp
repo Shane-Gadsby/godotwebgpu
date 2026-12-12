@@ -667,6 +667,11 @@ String font_variant_text(const FontVariant &v) {
 	return r.is_empty() ? String("normal") : r;
 }
 
+String serialize_contain_intrinsic(const ContainIntrinsicSize &p_size) {
+	const String value = p_size.none ? String("none") : css_format_number(p_size.px) + "px";
+	return p_size.is_auto ? "auto " + value : value;
+}
+
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
@@ -1286,6 +1291,15 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTENT_VISIBILITY:
 			return css_keyword_name(s.content_visibility, kw_content_visibility);
+		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
+			return serialize_contain_intrinsic(s.contain_intrinsic[0]);
+		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
+			return serialize_contain_intrinsic(s.contain_intrinsic[1]);
+		case CSS_PROP_CONTAIN_INTRINSIC_SIZE: {
+			const String a = serialize_contain_intrinsic(s.contain_intrinsic[0]);
+			const String b = serialize_contain_intrinsic(s.contain_intrinsic[1]);
+			return a == b ? a : a + " " + b;
+		}
 		case CSS_PROP_COLOR_SCHEME: {
 			if ((s.color_scheme & (ComputedStyle::COLOR_SCHEME_LIGHT | ComputedStyle::COLOR_SCHEME_DARK)) == 0) {
 				return "normal";

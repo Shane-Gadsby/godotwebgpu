@@ -462,6 +462,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		bx.block_fragments.clear();
 		bx.column_rules.clear();
 	}
+	ContentSkipScope skip(*this, p_box); // content-visibility: no children while the contents are skipped
 	const ComputedStyle &s = st(p_box);
 	resolve_edges(p_box, p_cb_width);
 	Box &bx = b(p_box);
@@ -658,9 +659,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		}
 	}
 
-	// Size containment: the content does not make the box taller (min-height and max-height still apply).
-	if (height_auto && (s.size_contained_axes() & CONTAINER_AXIS_BLOCK)) {
-		content_h = 0.0f;
+	// Size containment: the content does not make the box taller, contain-intrinsic-size does (min-height and max-height still apply).
+	if (height_auto && (size_axes(p_box) & CONTAINER_AXIS_BLOCK)) {
+		content_h = contain_intrinsic(p_box, false);
 	}
 
 	// ---- Used height.

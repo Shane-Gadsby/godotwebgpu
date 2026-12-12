@@ -56,6 +56,15 @@ float inset_value(const Length &p_len, float p_basis) {
 
 } // namespace
 
+bool FlowCtx::in_skipped_contents(BoxId p_box) {
+	for (BoxId a = b(p_box).parent; a != INVALID_BOX; a = b(a).parent) {
+		if (b(a).contents_skipped && !b(a).contents_forced) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void FlowCtx::layout_positioned(BoxId p_cb) {
 	if (tree.has_flows && b(p_cb).rel_done) {
 		return; // a box of another flow laid its positioned boxes out in its own frame when it was done (LayoutEngine::layout_cross())
@@ -70,6 +79,9 @@ void FlowCtx::layout_positioned(BoxId p_cb) {
 	}
 	Rect2 cbr = positioned_cb_rect(p_cb);
 	for (BoxId id : ids) {
+		if (tree.has_skipped && in_skipped_contents(id)) {
+			continue; // content-visibility: a box inside skipped contents is not laid out, whichever box contains it
+		}
 		if (st(id).uses_anchor_positioning()) {
 			defer_anchored(id); // placed against its anchors when everything else is (anchor_layout.cpp)
 			continue;

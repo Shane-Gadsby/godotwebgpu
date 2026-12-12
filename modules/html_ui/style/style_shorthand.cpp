@@ -906,6 +906,33 @@ bool expand_gap(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue
 	return true;
 }
 
+// contain-intrinsic-size: [ auto? [ none | <length> ] ]{1,2}: width then height, the one value for both when there is one.
+bool expand_contain_intrinsic(const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	Vector<Toks> parts; // each value, with its auto
+	for (int i = 0; i < c.size(); i++) {
+		Toks part = c[i];
+		if (is_ident(c[i], "auto")) {
+			if (i + 1 >= c.size()) {
+				return false;
+			}
+			part.push_back(ws_token());
+			for (const CssToken &t : c[i + 1]) {
+				part.push_back(t);
+			}
+			i++;
+		}
+		parts.push_back(part);
+	}
+	if (parts.is_empty() || parts.size() > 2) {
+		return false;
+	}
+	put(out, CSS_PROP_CONTAIN_INTRINSIC_WIDTH, parts[0]);
+	put(out, CSS_PROP_CONTAIN_INTRINSIC_HEIGHT, parts.size() > 1 ? parts[1] : parts[0]);
+	return true;
+}
+
 // container: <'container-name'> [ / <'container-type'> ]?
 bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 	int slash = -1;
@@ -1882,6 +1909,8 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			return expand_overflow(v, r_out);
 		case CSS_SHORTHAND_CONTAINER:
 			return expand_container(v, r_out);
+		case CSS_SHORTHAND_CONTAININTRINSIC:
+			return expand_contain_intrinsic(v, r_out);
 		case CSS_SHORTHAND_POSITIONTRY:
 			return expand_positiontry(v, r_out);
 		case CSS_SHORTHAND_TEXTDECORATION:

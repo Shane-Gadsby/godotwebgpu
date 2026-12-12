@@ -33,6 +33,7 @@
 #include "../style/computed_style.h"
 
 #include "core/math/rect2.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
 
@@ -164,6 +165,12 @@ struct Box {
 	bool establishes_bfc = false;
 	bool contains_float = false; // a float somewhere inside, up to the nearest box that establishes a block formatting context
 	bool has_inline_children = false; // block container whose children are all inline-level (an IFC root)
+	// content-visibility (layout/layout_engine.cpp): the last layout of this box did not lay its descendants out (hidden, or auto and not
+	// relevant to the user), so they have no geometry, and neither paint nor a hit test goes into them. contents_forced: they were laid out
+	// afterwards on demand (LayoutEngine::layout_skipped_contents(), for a geometry query), as Chrome does for getBoundingClientRect();
+	// the geometry is then real but still not painted.
+	bool contents_skipped = false;
+	bool contents_forced = false;
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
@@ -385,6 +392,22 @@ public:
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
+	// content-visibility: auto boxes. An element with it has its contents laid out (and painted) only while it is relevant to the user:
+	// HtmlView decides after each layout and scroll (view/html_view_content_visibility.cpp) and lists the nodes here; layout reads the set.
+	// Both outlive clear() (a full layout rebuilds the boxes, not what the user has seen) and go with reset_content_visibility().
+	HashSet<NodeId> cv_relevant;
+	// contain-intrinsic-size: auto: the content box size an element with it had when it was last laid out with its contents.
+	HashMap<NodeId, Vector2> cv_remembered;
+	LocalVector<BoxId> cv_boxes; // the boxes of the last layout with content-visibility: auto, hidden or an auto contain-intrinsic-size
+	bool has_skipped = false; // some box skipped its contents in the last layout
+	bool has_cv_auto = false; // some box of the last layout has content-visibility: auto
+	void reset_content_visibility() {
+		cv_relevant.clear();
+		cv_remembered.clear();
+		cv_boxes.clear();
+		has_skipped = false;
+		has_cv_auto = false;
+	}
 	// The boxes that are scroll containers (what overflow clips and scrolls), found by the last layout, the document's box 0 not among them.
 	LocalVector<BoxId> scroll_containers;
 
@@ -542,6 +565,19 @@ public:
 	void layout_grid_container(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // grid_layout.cpp (flexgrid)
 	float grid_intrinsic_width(BoxId p_box, bool p_max); // grid_layout.cpp
 	void layout_replaced(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height); // block_layout.cpp (flow)
+	// content-visibility and contain-intrinsic-size. cv_is_skipped: the box's contents are skipped (hidden, or auto and not in
+	// LayoutTree::cv_relevant). size_axes: the axes with size containment (the style's: container-type, hidden; both while an auto box
+	// skips). contain_intrinsic: the content box size of such an axis, from contain-intrinsic-size (auto: the last remembered size);
+	// inline is the box's own inline axis (its width unless its writing mode is vertical).
+	bool cv_is_skipped(BoxId p_box);
+	uint8_t size_axes(BoxId p_box);
+	float contain_intrinsic(BoxId p_box, bool p_inline_axis);
+	// content-visibility: a box whose contents were skipped (Box::contents_skipped) has its descendants laid out now, in place, for a
+	// geometry query (getBoundingClientRect, scrolling to something inside): the box itself keeps the size it has, and its descendants
+	// get real geometry, still not painted (Box::contents_forced). False when there is nothing to do (the box did not skip, or already did
+	// this). The next layout of the box drops the result.
+	void collect_content_visibility(LayoutTree &r_tree); // after a layout: LayoutTree::cv_boxes, cv_remembered, has_skipped
+	bool layout_skipped_contents(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree, BoxId p_box);
 };
 
 // Font resolution shared by layout (shaping) and paint: maps a computed style to a Godot Font (system fonts for
