@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "../style/css_values.h"
+#include "font_line_gap.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
 
@@ -1075,6 +1076,47 @@ HashMap<uint64_t, FontMetricsPx> &metrics_cache() {
 	return *c;
 }
 
+// The font file's line gap in em (hhea lineGap over unitsPerEm), cached per file: reading it means parsing the font's tables.
+HashMap<ObjectID, float> &line_gap_cache() {
+	static HashMap<ObjectID, float> *c = memnew((HashMap<ObjectID, float>));
+	return *c;
+}
+
+// The face a style's primary font draws from: through a FontVariation or a SystemFont to its FontFile.
+Ref<FontFile> primary_font_file(const Ref<Font> &p_font) {
+	Ref<Font> f = p_font;
+	for (int depth = 0; depth < 8 && f.is_valid(); depth++) {
+		if (Ref<FontFile> ff = f; ff.is_valid()) {
+			return ff;
+		}
+		if (Ref<FontVariation> fv = f; fv.is_valid()) {
+			f = fv->get_base_font();
+		} else if (Ref<SystemFont> sf = f; sf.is_valid()) {
+			f = sf->get_base_font();
+		} else {
+			break;
+		}
+	}
+	return Ref<FontFile>();
+}
+
+float font_line_gap_em(const Ref<Font> &p_font, int p_face_index) {
+	const Ref<FontFile> ff = primary_font_file(p_font);
+	if (ff.is_null()) {
+		return 0.0f;
+	}
+	if (const float *known = line_gap_cache().getptr(ff->get_instance_id())) {
+		return *known;
+	}
+	float gap = 0.0f;
+	FontVerticalMetrics vm;
+	if (read_font_vertical_metrics(ff->get_data(), p_face_index, vm)) {
+		gap = (float)vm.line_gap / (float)vm.units_per_em;
+	}
+	line_gap_cache()[ff->get_instance_id()] = gap;
+	return gap;
+}
+
 // Highest y of a glyph's outline (px above the baseline at p_size), 0 when the font has no outline for it.
 float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
 	TypedArray<RID> rids = p_font->get_rids();
@@ -1101,6 +1143,7 @@ float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
 void clear_font_metrics_cache() {
 	clear_font_control_metrics_cache();
 	metrics_cache().clear();
+	line_gap_cache().clear();
 }
 
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
@@ -1143,6 +1186,8 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	m.ascent = ra;
 	m.ascent_exact = a;
 	m.descent = rd;
+	// Skia's leading is the font's line gap at this size; Blink rounds it too, and `line-height: normal` is the three rounded sums.
+	m.line_gap = !rids.is_empty() ? Math::round(font_line_gap_em(m.font, (int)TextServerManager::get_singleton()->get_primary_interface()->font_get_face_index(rids[0])) * fs) : 0.0f;
 	m.x_height = glyph_top(m.font, 'x', S) * k;
 	m.cap_height = glyph_top(m.font, 'H', S) * k;
 	m.zero_advance = m.font->get_char_size('0', S).x * k;
@@ -1162,7 +1207,7 @@ bool style_font_metrics_provider(const ComputedStyle &p_style, FontMetrics &r_me
 	}
 	r_metrics.ascent = m.ascent;
 	r_metrics.descent = m.descent;
-	r_metrics.line_gap = 0.0f; // Chrome's normal line height is the rounded ascent + descent (+ lineGap, 0 for Inter).
+	r_metrics.line_gap = m.line_gap; // Chrome's normal line height is the rounded ascent + descent + lineGap.
 	r_metrics.x_height = m.x_height;
 	r_metrics.cap_height = m.cap_height;
 	r_metrics.zero_advance = m.zero_advance;

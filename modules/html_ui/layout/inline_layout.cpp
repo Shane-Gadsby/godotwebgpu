@@ -154,7 +154,14 @@ struct Ifc {
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
 	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
 	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
-	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
+	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there), 2 where only the rest of a word broken before allows one (see rest_points); empty when none
+	// A line that starts inside a word the dictionary broke before hyphenates the rest of the word as a word of its own (Chrome: "re-ar-ranges" breaks
+	// where "arranges" does, not where "rearranges" does): the breaks of the rest from that offset to `end`, ascending.
+	struct RestPoints {
+		int end = 0;
+		LocalVector<int> points;
+	};
+	HashMap<int, RestPoints> rest_points; // by the offset the rest starts at
 	// box-decoration-break: clone: a line that starts at an offset inside such a box begins with its start edge (the edges of every cloned
 	// box open there, summed). Empty without a cloned box.
 	LocalVector<float> clone_start;
@@ -219,6 +226,10 @@ bool is_line_break_loose_start(char32_t p_c) {
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
 	Dictionary d;
+	// Not an OpenType feature: TextServerAdvanced shapes the span with exact advances, not ones rounded to 1/64 px per glyph, so a line
+	// that exactly fits in Chrome fits here (and one that does not, does not). The other text servers ignore it.
+	d["precise_advances"] = 1;
+	d["text_emoji_glyphs"] = 1; // an emoji a family of the page has its own glyph for is drawn from it, as Chrome does (TextServerAdvanced)
 	if (!p_s.font_variant.is_default()) {
 		css_font_variant_features(p_s.font_variant, d);
 	}
@@ -258,7 +269,7 @@ float resolve_line_height(const ComputedStyle &p_s, const FontMetricsPx &p_fm) {
 		case LineHeight::LENGTH:
 			return snap_lu(p_s.line_height.value);
 		default:
-			return p_fm.ascent + p_fm.descent;
+			return p_fm.ascent + p_fm.descent + p_fm.line_gap;
 	}
 }
 
@@ -1012,8 +1023,10 @@ struct InlineBuilder {
 			}
 			const ComputedStyle &s = istyle(it);
 			int px = MAX(1, (int)Math::round(s.font_size));
-			if (Math::abs(s.font_size - (float)px) > 0.0001f) {
-				float k = s.font_size / (float)px;
+			// Chrome's FreeType scaler takes the em size in 26.6 fixed point, truncated (14.4px shapes at 14.390625px).
+			const float shaped_size = Math::floor(s.font_size * 64.0f + 0.0001f) / 64.0f;
+			if (Math::abs(shaped_size - (float)px) > 0.0001f) {
+				float k = shaped_size / (float)px;
 				for (int i = it.start; i < it.end && i < n; i++) {
 					ifc.adv[i] *= k;
 				}
@@ -1057,6 +1070,7 @@ struct InlineBuilder {
 		// words, each with the same hyphen.
 		ifc.hyph.resize(n + 1);
 		ifc.virt.clear();
+		ifc.rest_points.clear();
 		for (int i = 0; i <= n; i++) {
 			ifc.hyph[i] = 0.0f;
 		}
@@ -1081,7 +1095,7 @@ struct InlineBuilder {
 						for (int gi = 0; gi < hgc; gi++) {
 							hyphen_w += hg[gi].advance * hg[gi].repeat;
 						}
-						hyphen_w *= hs.font_size / (float)hfm.size;
+						hyphen_w *= Math::floor(hs.font_size * 64.0f + 0.0001f) / 64.0f / (float)hfm.size;
 						ts->free_rid(hs_shaped);
 					}
 				}
@@ -1125,6 +1139,35 @@ struct InlineBuilder {
 						ifc.brk[p] = 1;
 						ifc.virt[p] = 1;
 						ifc.hyph[p - 1] = hyphen_width();
+					}
+					// The rest of the word after each of its breaks, hyphenated on its own (and the rest of that after its breaks).
+					LocalVector<int> starts;
+					for (int p : points) {
+						if (p > run_start && p < o) {
+							starts.push_back(p);
+						}
+					}
+					for (uint32_t si = 0; si < starts.size(); si++) {
+						const int p = starts[si];
+						if (ifc.rest_points.has(p)) {
+							continue;
+						}
+						Ifc::RestPoints rest;
+						rest.end = o;
+						LocalVector<int> found;
+						Hyphenation::hyphenate_run(language, ifc.text, p, o, limits, found);
+						for (int q : found) {
+							if (q <= p || q >= o) {
+								continue;
+							}
+							rest.points.push_back(q);
+							if (!ifc.virt[q] && !ifc.brk[q]) {
+								ifc.virt[q] = 2;
+								ifc.hyph[q - 1] = hyphen_width();
+							}
+							starts.push_back(q);
+						}
+						ifc.rest_points[p] = rest;
 					}
 					run_start = o;
 				}
@@ -1276,9 +1319,21 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 	const int n = p_ifc.text.length();
 	const float eps = 1.0f / 64.0f;
 	int best = -1;
+	// A line that starts where the dictionary broke a word hyphenates the rest of that word by the rest's own breaks.
+	const Ifc::RestPoints *rest = p_ifc.rest_points.is_empty() ? nullptr : p_ifc.rest_points.getptr(p_s);
 	for (int o = p_s + 1; o <= n; o++) {
 		bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
 		bool opp = o == n || hard || allowed_break(p_ifc, o);
+		if (rest && o < rest->end && o < (int)p_ifc.virt.size() && !hard) {
+			const bool in_rest = rest->points.find(o) >= 0;
+			if (p_ifc.virt[o] == 2) {
+				opp = in_rest;
+			} else if (p_ifc.virt[o] == 1) {
+				opp = in_rest;
+			}
+		} else if (o < n && o < (int)p_ifc.virt.size() && p_ifc.virt[o] == 2) {
+			opp = false; // a break only the rest of a word has
+		}
 		if (!opp) {
 			continue;
 		}
@@ -1610,6 +1665,8 @@ struct Piece {
 	float w = 0.0f;
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
+	bool ell_leading = false; // the ellipsis goes before this piece's text on screen (a right-to-left line is cut at its left)
+	bool seg_rtl = false; // TEXT of a visually reordered line: its glyphs run right to left
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
 	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
@@ -1872,6 +1929,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			stack_after.push_back(ob);
 		}
 		for (const Piece &p : pieces) {
+			if (p.synthetic) {
+				continue; // the edge a cloned box repeats: the box stays open, as it was
+			}
 			if (p.kind == PK_OPEN) {
 				stack_after.push_back(p.box);
 			} else if (p.kind == PK_CLOSE) {
@@ -1992,6 +2052,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				const bool at_end = np.hi == op.hi;
 				np.line_start = op.line_start && at_start;
 				np.ellipsis = op.ellipsis && at_end;
+				np.seg_rtl = sg.rtl;
 				np.full_w = at_end ? op.full_w : 0.0f;
 				np.tail_hi = at_end ? op.tail_hi : np.hi;
 				covered[sg.piece] += np.w;
@@ -2594,75 +2655,163 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		bool ellipsized = false;
 		const float line_ell_w = clamp_here ? clamp_ell_w : ell_w;
-		if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
-			// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
-			float limit = avail - line_ell_w;
+		auto cut_logical = [&]() {
+			if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
+				// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
+				float limit = avail - line_ell_w;
+				float acc = 0.0f;
+				int cut_piece = -1;
+				for (int pi = 0; pi < (int)pieces.size(); pi++) {
+					Piece &p = pieces[pi];
+					if (p.kind == PK_TEXT) {
+						if (acc + p.w > limit) {
+							// Find the character offset where the limit is reached.
+							float a2 = acc;
+							int c = p.lo;
+							while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+								a2 += ifc.adv[c];
+								c++;
+							}
+							while (c > p.lo && !ifc.gend[c]) {
+								c--;
+							}
+							p.full_w = p.w;
+							p.hi = c;
+							p.w = a2 - acc;
+							// Recompute width for [lo, hi).
+							p.w = 0.0f;
+							for (int i = p.lo; i < p.hi; i++) {
+								p.w += ifc.adv[i];
+							}
+							p.ellipsis = true;
+							cut_piece = pi;
+							break;
+						}
+						acc += p.w;
+					} else if (p.kind == PK_ATOMIC) {
+						if (acc + p.w > limit) {
+							cut_piece = pi - 1;
+							break;
+						}
+						acc += p.w;
+					} else {
+						acc += p.w;
+					}
+				}
+				if (clamp_here && cut_piece < 0 && acc <= limit) {
+					cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
+				}
+				if (cut_piece >= 0 || acc > limit) {
+					// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
+					LocalVector<Piece> kept;
+					bool dropping = false;
+					for (int pi = 0; pi < (int)pieces.size(); pi++) {
+						Piece &p = pieces[pi];
+						if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
+							dropping = true;
+							continue;
+						}
+						if (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo) {
+							continue;
+						}
+						if (dropping && (p.kind == PK_OPEN)) {
+							p.w = 0.0f;
+						}
+						kept.push_back(p);
+					}
+					// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
+					for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
+						if (kept[pi].kind == PK_TEXT) {
+							kept[pi].ellipsis = true;
+							break;
+						}
+					}
+					pieces = kept;
+					used = 0.0f;
+					for (const Piece &p : pieces) {
+						used += p.w;
+					}
+					used += line_ell_w;
+					ellipsized = true;
+				}
+			}
+		};
+		if (!rtl) {
+			cut_logical(); // a right-to-left line is cut after it has been put in visual order, at its left
+		}
+
+		// ---- Visual order, for a paragraph with right-to-left text or bidi controls.
+		bool visual = false;
+		if (ifc.has_bidi) {
+			reorder_pieces(s, ce, pieces, open_stack, visual);
+		}
+		if (rtl && !visual) {
+			cut_logical();
+		} else if (rtl && (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f))) {
+			// A right-to-left line is cut at its left, where its end is: the part that stays is the visual right of the line, a
+			// left-to-right run keeping the end of its text and a right-to-left one the start.
+			const float limit = avail - line_ell_w;
 			float acc = 0.0f;
-			int cut_piece = -1;
-			for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			int boundary = -1;
+			bool cut = false;
+			for (int pi = (int)pieces.size() - 1; pi >= 0 && !cut; pi--) {
 				Piece &p = pieces[pi];
 				if (p.kind == PK_TEXT) {
 					if (acc + p.w > limit) {
-						// Find the character offset where the limit is reached.
 						float a2 = acc;
-						int c = p.lo;
-						while (c < p.hi && a2 + ifc.adv[c] <= limit) {
-							a2 += ifc.adv[c];
-							c++;
-						}
-						while (c > p.lo && !ifc.gend[c]) {
-							c--;
+						if (!p.seg_rtl) {
+							int c = p.hi;
+							while (c > p.lo && a2 + ifc.adv[c - 1] <= limit) {
+								a2 += ifc.adv[c - 1];
+								c--;
+							}
+							while (c < p.hi && !ifc.gend[c]) {
+								c++;
+							}
+							p.lo = c;
+						} else {
+							int c = p.lo;
+							while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+								a2 += ifc.adv[c];
+								c++;
+							}
+							while (c > p.lo && !ifc.gend[c]) {
+								c--;
+							}
+							p.hi = c;
 						}
 						p.full_w = p.w;
-						p.hi = c;
-						p.w = a2 - acc;
-						// Recompute width for [lo, hi).
 						p.w = 0.0f;
 						for (int i = p.lo; i < p.hi; i++) {
 							p.w += ifc.adv[i];
 						}
-						p.ellipsis = true;
-						cut_piece = pi;
-						break;
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
 					}
-					acc += p.w;
 				} else if (p.kind == PK_ATOMIC) {
 					if (acc + p.w > limit) {
-						cut_piece = pi - 1;
-						break;
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
 					}
-					acc += p.w;
 				} else {
 					acc += p.w;
 				}
 			}
-			if (clamp_here && cut_piece < 0 && acc <= limit) {
-				cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
-			}
-			if (cut_piece >= 0 || acc > limit) {
-				// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
+			if (cut || clamp_here) {
 				LocalVector<Piece> kept;
-				bool dropping = false;
 				for (int pi = 0; pi < (int)pieces.size(); pi++) {
 					Piece &p = pieces[pi];
-					if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
-						dropping = true;
+					if (cut && (p.kind == PK_TEXT || p.kind == PK_ATOMIC) && (pi < boundary || (pi == boundary && (p.kind == PK_ATOMIC || p.hi <= p.lo)))) {
 						continue;
 					}
-					if (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo) {
-						continue;
-					}
-					if (dropping && (p.kind == PK_OPEN)) {
-						p.w = 0.0f;
+					if (cut && pi < boundary && (p.kind == PK_OPEN || p.kind == PK_CLOSE)) {
+						p.w = 0.0f; // the content of the boxes to the left is gone
 					}
 					kept.push_back(p);
-				}
-				// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
-				for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
-					if (kept[pi].kind == PK_TEXT) {
-						kept[pi].ellipsis = true;
-						break;
-					}
 				}
 				pieces = kept;
 				used = 0.0f;
@@ -2673,11 +2822,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				ellipsized = true;
 			}
 		}
-
-		// ---- Visual order, for a paragraph with right-to-left text or bidi controls.
-		bool visual = false;
-		if (ifc.has_bidi) {
-			reorder_pieces(s, ce, pieces, open_stack, visual);
+		// A right-to-left line was cut at its left: the ellipsis stands before the leftmost text that is left.
+		const bool ell_leading = ellipsized && rtl && visual;
+		if (ell_leading) {
+			bool placed = false;
+			for (Piece &p : pieces) {
+				p.ell_leading = false;
+				if (p.kind == PK_TEXT) {
+					p.ellipsis = !placed;
+					p.ell_leading = !placed;
+					placed = true;
+				}
+			}
 		}
 
 		// ---- Alignment (CSS Text 3 section 7).
@@ -2697,7 +2853,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		bool justify = false;
 		switch (align) {
 			case TEXT_ALIGN_START:
-				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				offset = rtl ? line_width_avail - used : 0.0f; // a right-to-left line that is too long overflows at its left (Chrome): the offset is negative
 				break;
 			case TEXT_ALIGN_END:
 				offset = rtl ? 0.0f : MAX(0.0f, line_width_avail - used);
@@ -2716,7 +2872,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				break;
 			case TEXT_ALIGN_JUSTIFY:
 				justify = true;
-				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				offset = rtl ? line_width_avail - used : 0.0f;
 				break;
 		}
 		if (justify) {
@@ -2749,8 +2905,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				offset = 0.0f;
 			}
 		}
-		// Logical x positions from the line's start edge.
-		float x = 0.0f;
+		// Logical x positions from the line's start edge (a leading ellipsis takes the first of it).
+		float x = ell_leading ? line_ell_w : 0.0f;
 		for (Piece &p : pieces) {
 			p.x = x;
 			x += p.w;
@@ -3121,6 +3277,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						f.text_end = p_hi - it.start + it.box_offset;
 						f.style = it.style;
 						f.ellipsis = p_ellipsis;
+						f.ellipsis_leading = p_ellipsis && p.ell_leading;
 						if (it.combine) {
 							f.combined = true;
 							f.combine_scale = combine_scale_of(it);

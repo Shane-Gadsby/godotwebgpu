@@ -1678,30 +1678,49 @@ class Builder {
 			return;
 		}
 		const bool has_bg = st->background_color.a > 0.0f;
+		const bool has_layers = !st->background_layers.is_empty();
+		bool has_outer = false, has_inset = false;
+		float shadow_extent = 0.0f; // how far an outer shadow reaches past the border box
+		for (const Shadow &sh : st->box_shadow) {
+			if (sh.color.a <= 0.0f) {
+				continue;
+			}
+			if (sh.inset) {
+				has_inset = true;
+			} else {
+				has_outer = true;
+				shadow_extent = MAX(shadow_extent, MAX(Math::abs(sh.offset_x), Math::abs(sh.offset_y)) + MAX(sh.spread, 0.0f) + sh.blur * 2.0f + 2.0f);
+			}
+		}
 		ResolvedImage bi_img;
 		const bool use_bi = prepare_border_image(*st, bi_img);
 		bool has_border = false;
 		for (int i = 0; i < 4; i++) {
 			has_border = has_border || side_has_border(*st, i);
 		}
-		if (!has_bg && !has_border && !use_bi) {
+		if (!has_bg && !has_border && !use_bi && !has_layers && !has_outer && !has_inset) {
 			return;
 		}
 		const bool clone = st->box_decoration_break == 1;
+		const bool rtl = st->direction == DIRECTION_RTL;
 		float total_width = 0.0f;
 		for (const InlineFragment &frag : b.inline_fragments) {
 			total_width += frag.border_rect.size.x;
 		}
+		const bool sliced = b.inline_fragments.size() > 1 && !clone;
 		float offset_on_line = 0.0f;
 		for (const InlineFragment &frag : b.inline_fragments) {
 			Box tmp;
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
+			tmp.padding = b.padding;
 			if (!frag.first && !clone) {
 				tmp.border.left = 0.0f;
+				tmp.padding.left = 0.0f;
 			}
 			if (!frag.last && !clone) {
 				tmp.border.right = 0.0f;
+				tmp.padding.right = 0.0f;
 			}
 			RoundedRect shape = make_border_shape(tmp, *st);
 			if (!frag.first && !clone) {
@@ -1710,16 +1729,85 @@ class Builder {
 			if (!frag.last && !clone) {
 				shape.radii[1] = shape.radii[2] = Vector2();
 			}
-			if (has_bg || (has_border && !use_bi)) {
-				emit(make_box_op(tmp, *st, shape, has_bg, !use_bi));
+			const RoundedRect padding_shape = inset_shape(shape, tmp.border);
+			// The box laid out on one line, this fragment's part of it: what a sliced box's layers and shadows are drawn from.
+			Box strip;
+			strip.border = b.border;
+			strip.padding = b.padding;
+			const float strip_at = rtl ? total_width - offset_on_line - frag.border_rect.size.x : offset_on_line;
+			strip.border_rect = Rect2(frag.border_rect.position.x - strip_at, frag.border_rect.position.y, total_width, frag.border_rect.size.y);
+			RoundedRect strip_border, strip_padding, strip_content;
+			if (sliced) {
+				strip_border = make_border_shape(strip, *st);
+				strip_padding = inset_shape(strip_border, strip.border);
+				strip_content = inset_shape(strip_padding, strip.padding);
+			}
+			// Outer shadows, before the background. A sliced box's shadow is the one of the whole box, cut where the fragment is: it goes
+			// past the sides the fragment has, not past the ones it was cut at.
+			if (has_outer) {
+				if (sliced) {
+					Rect2 clip = frag.border_rect;
+					clip.position.y -= shadow_extent;
+					clip.size.y += 2.0f * shadow_extent;
+					if (rtl ? frag.last : frag.first) {
+						clip.position.x -= shadow_extent;
+						clip.size.x += shadow_extent;
+					}
+					if (rtl ? frag.first : frag.last) {
+						clip.size.x += shadow_extent;
+					}
+					RoundedRect clip_shape;
+					clip_shape.rect = clip;
+					push_clip(clip_shape, p_id);
+					emit_shadows(*st, strip_border, false);
+					emit_simple(PAINT_POP_CLIP, p_id);
+				} else {
+					emit_shadows(*st, shape, false);
+				}
+			}
+			if (!has_layers && !has_inset) {
+				if (has_bg || (has_border && !use_bi)) {
+					emit(make_box_op(tmp, *st, shape, has_bg, !use_bi));
+				}
+			} else {
+				if (has_bg) {
+					emit(make_box_op(tmp, *st, shape, true, false));
+				}
+				// The part of the one-line box that is this fragment's: its own rectangle (the strip's rounding cuts the outer corners).
+				RoundedRect fragment_clip;
+				fragment_clip.rect = frag.border_rect;
+				if (has_layers) {
+					if (sliced) {
+						push_clip(fragment_clip, p_id);
+					}
+					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
+						if (sliced) {
+							emit_background_layer(st->background_layers[i], strip_border, strip_padding, strip_content, st->image_rendering >= 3);
+						} else {
+							emit_background_layer(st->background_layers[i], shape, padding_shape, inset_shape(padding_shape, tmp.padding), st->image_rendering >= 3);
+						}
+					}
+					if (sliced) {
+						emit_simple(PAINT_POP_CLIP, p_id);
+					}
+				}
+				if (has_inset) {
+					if (sliced) {
+						push_clip(fragment_clip, p_id);
+						emit_shadows(*st, strip_padding, true);
+						emit_simple(PAINT_POP_CLIP, p_id);
+					} else {
+						emit_shadows(*st, padding_shape, true);
+					}
+				}
+				if (has_border && !use_bi) {
+					emit(make_box_op(tmp, *st, shape, false, true));
+				}
 			}
 			if (use_bi) {
 				if (b.inline_fragments.size() > 1 && !clone) {
 					// The strip: the box laid out on one line, this fragment's part of it clipped out (grown by the image's outset on the
 					// sides this fragment has).
-					Box strip;
-					strip.border = b.border;
-					strip.border_rect = Rect2(frag.border_rect.position.x - offset_on_line, frag.border_rect.position.y, total_width, frag.border_rect.size.y);
 					float outset[4];
 					border_image_outsets(*st, b.border, outset);
 					Rect2 clip = frag.border_rect;

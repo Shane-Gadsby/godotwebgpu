@@ -71,6 +71,7 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	bool ellipsis_leading = false; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
 	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
 	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
 	// perpendicular to: y for horizontal text, x for vertical (baseline_x).

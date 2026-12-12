@@ -189,6 +189,9 @@ public:
 	// translation of a whole paragraph, so it depends on the text of the node's siblings and is asked again after any change.
 	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out, bool &r_paragraph) = 0;
 	virtual bool localize_attribute(const Dom &p_dom, NodeId p_element, const StringName &p_name, const String &p_source, String &r_out) = 0;
+	// A translated paragraph may order the elements of a container (the paragraph or an element in it) differently from the source:
+	// true with the container's element children in the order to show them in. Text nodes keep their places between the elements.
+	virtual bool localize_order(const Dom &p_dom, NodeId p_container, LocalVector<NodeId> &r_elements) { return false; }
 };
 
 class Dom {
@@ -326,6 +329,9 @@ public:
 	String get_text_content(NodeId p_node) const; // Concatenated descendant text, like Node.textContent.
 	// The localisation hooks. Without a localizer (or for a node it leaves alone) these are the source.
 	void set_localizer(TextLocalizer *p_localizer) { localizer = p_localizer; }
+	// The element children of a container in the order a translated paragraph shows them in (see TextLocalizer::localize_order()); false
+	// when that is their DOM order.
+	bool get_display_element_order(NodeId p_container, LocalVector<NodeId> &r_elements) const { return localizer && localizer->localize_order(*this, p_container, r_elements); }
 	void bump_localization() { localization_generation++; }
 	uint32_t get_localization_generation() const { return localization_generation; }
 	const String &get_display_text(NodeId p_text_node) const;

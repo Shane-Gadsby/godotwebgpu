@@ -416,7 +416,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
-		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
+		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -498,7 +498,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float avg_em = 0.0f;
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
-		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent));
+		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent + fm.line_gap));
 	} else if (tag == StringName("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -509,7 +509,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				}
 			}
 		}
-		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent + fm.line_gap);
 	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
 		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
 		float w = 0.0f, h = 0.0f;
@@ -1394,7 +1394,23 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			}
 		}
 	}
+	// The children in the order they are shown in: the DOM's, except that a translated paragraph may order its elements otherwise.
+	LocalVector<NodeId> shown_children;
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		shown_children.push_back(c);
+	}
+	{
+		LocalVector<NodeId> element_order;
+		if (dom.get_display_element_order(p_element, element_order)) {
+			uint32_t next = 0;
+			for (uint32_t i = 0; i < shown_children.size(); i++) {
+				if (element_order.find(shown_children[i]) >= 0 && next < element_order.size()) {
+					shown_children[i] = element_order[next++]; // an element of the paragraph: the next one the translation shows
+				}
+			}
+		}
+	}
+	for (const NodeId c : shown_children) {
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
 			continue;

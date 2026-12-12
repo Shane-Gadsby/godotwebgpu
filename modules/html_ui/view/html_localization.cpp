@@ -427,7 +427,7 @@ void _hide_texts(const Dom &p_dom, NodeId p_element, HashMap<NodeId, String> &r_
 
 // Puts the translated children of one element (or the paragraph) into the text nodes the source has for it: the text before the first
 // element into the first text node, the text after an element into the text node that follows it.
-void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &p_source, const Vector<TNode> &p_kids, HashMap<NodeId, String> &r_texts) {
+void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &p_source, const Vector<TNode> &p_kids, HashMap<NodeId, String> &r_texts, HashMap<NodeId, LocalVector<NodeId>> &r_orders) {
 	LocalVector<NodeId> slot_node; // slot i is after the i-th element (slot 0: before the first)
 	LocalVector<NodeId> extra; // a second text node in a slot (a comment between them)
 	LocalVector<NodeId> elements; // by position, 1-based (element 0 unused)
@@ -459,7 +459,10 @@ void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &
 	for (uint32_t i = 0; i < elements.size(); i++) {
 		seen.push_back(false);
 	}
+	// The slots are numbered by the order of the translation, which may show the elements in another order than the DOM has them in: the
+	// text after the n-th element shown goes in the n-th text node, and the elements are put in that order (r_orders).
 	int current = 0;
+	LocalVector<NodeId> shown_order;
 	for (const TNode &t : p_kids) {
 		if (t.kind == TNode::TEXT) {
 			slot_text.write[current] += t.text;
@@ -470,11 +473,31 @@ void _assign_texts(const Dom &p_dom, NodeId p_container, const ParagraphSource &
 			slot_text.write[current] += _flat_text(t.kids); // a marker the page has no element for: its words stay in the line
 			continue;
 		}
+		if (seen[it->value]) {
+			slot_text.write[current] += _flat_text(t.kids); // an element shown twice is shown once: the second one's words stay in the line
+			continue;
+		}
 		seen[it->value] = true;
 		if (t.kind == TNode::ELEMENT && !p_source.opaque.has(t.index)) {
-			_assign_texts(p_dom, elements[it->value], p_source, t.kids, r_texts);
+			_assign_texts(p_dom, elements[it->value], p_source, t.kids, r_texts, r_orders);
 		}
-		current = it->value;
+		shown_order.push_back(elements[it->value]);
+		current = (int)shown_order.size();
+	}
+	{
+		bool reordered = false;
+		for (uint32_t i = 0; i < shown_order.size(); i++) {
+			reordered = reordered || shown_order[i] != elements[i + 1];
+		}
+		if (reordered) {
+			// The elements the translation left out follow (their text is empty), in the order they have.
+			for (uint32_t i = 1; i < elements.size(); i++) {
+				if (!seen[i]) {
+					shown_order.push_back(elements[i]);
+				}
+			}
+			r_orders[p_container] = shown_order;
+		}
 	}
 	for (int i = 1; i < elements.size(); i++) {
 		const int *idx = nullptr;
@@ -597,9 +620,33 @@ const ViewLocalization::Paragraph *ViewLocalization::_paragraph(const Dom &p_dom
 		WARN_PRINT_ONCE(vformat("html_ui: the translation of the paragraph \"%s\" does not nest its [n]...[/n] markers; each text node is translated on its own.", message.left(60)));
 		return &para;
 	}
-	_assign_texts(p_dom, p_root, src, tree, para.texts);
+	para.orders.clear();
+	_assign_texts(p_dom, p_root, src, tree, para.texts, para.orders);
 	para.translated = true;
 	return &para;
+}
+
+bool ViewLocalization::localize_order(const Dom &p_dom, NodeId p_container, LocalVector<NodeId> &r_elements) {
+	if (!view || !TranslationServer::get_singleton() || !view->can_auto_translate() || p_dom.get(p_container).type != NODE_ELEMENT) {
+		return false;
+	}
+	NodeId root = p_container;
+	while (root != INVALID_NODE && p_dom.get(root).type == NODE_ELEMENT && _is_phrasing_tag(p_dom.get(root).tag)) {
+		root = p_dom.get(root).parent;
+	}
+	if (root == INVALID_NODE || p_dom.get(root).type != NODE_ELEMENT) {
+		return false;
+	}
+	const Paragraph *para = _paragraph(p_dom, root);
+	if (!para || !para->translated) {
+		return false;
+	}
+	const LocalVector<NodeId> *order = para->orders.getptr(p_container);
+	if (!order) {
+		return false;
+	}
+	r_elements = *order;
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

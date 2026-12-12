@@ -370,4 +370,41 @@ TEST_CASE("[HtmlUI][Emoji] the system emoji font is Chrome's size in HtmlView an
 	CHECK(view_advance > label_advance * 1.1); // 1.25 against 1 for a bitmap strike wider than its ppem
 }
 
+// Task 263: Chrome draws an emoji from a family of the page that has its own glyph for it (DejaVu Sans has U+1F600, and the page gets its
+// monochrome face rather than Noto Color Emoji's), unless the text is an emoji sequence (VS16, ZWJ, a skin tone, flags, keycaps), which
+// a text face cannot draw. fonts/TestEmojiText.ttf (fonts/make_test_emoji_text.py) is that kind of face here: a text face with U+1F600 and
+// U+2764 700 units wide, where the test colour face's emoji are 1250 wide.
+TEST_CASE("[HtmlUI][Emoji][SceneTree] a family's own glyph for an emoji is drawn, an emoji sequence still takes the colour face") {
+	const bool restore = HtmlView::is_system_fonts_enabled();
+	HtmlView::set_system_fonts_enabled(false);
+	HtmlView::clear_fallback_fonts();
+	Ref<FontFile> emoji;
+	emoji.instantiate();
+	REQUIRE(emoji->load_dynamic_font("modules/html_ui/tests/fonts/TestEmoji.ttf") == OK);
+	HtmlView::set_emoji_font(emoji);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(800, 600));
+	view->load_html_string(
+			"<style>@font-face{font-family:TestLatin;src:url(res://modules/html_ui/tests/pixel/fonts/Inter_Regular.woff2)}"
+			"@font-face{font-family:TestText;src:url(res://modules/html_ui/tests/fonts/TestEmojiText.ttf)}"
+			"body{margin:0;font:16px TestLatin} p{margin:0} .t{font-family:TestText,TestLatin}</style>"
+			"<p class='t'><span id='a'>" +
+			chr(0x1F600) + "</span></p><p class='t'><span id='b'>" + chr(0x1F600) + chr(0xFE0F) + "</span></p><p class='t'><span id='c'>" + chr(0x1F600) + chr(0x1F3FD) + "</span></p><p><span id='d'>" + chr(0x1F600) +
+			"</span></p><p class='t'><span id='e'>" + chr(0x2764) + "</span></p><p class='t'><span id='f'>" + chr(0x1F600) + chr(0x200D) + chr(0x2764) + "</span></p>");
+	view->update_now();
+	auto width_of = [&](const String &p_id) {
+		return view->get_element_by_id(p_id)->get_bounding_rect().size.x;
+	};
+	CHECK(width_of("a") == doctest::Approx(16.0f * 0.7f).epsilon(0.02)); // the family's own glyph
+	CHECK(width_of("b") == doctest::Approx(16.0f * 1.25f).epsilon(0.02)); // VS16: the colour face
+	CHECK(width_of("c") == doctest::Approx(16.0f * 1.25f).epsilon(0.02)); // a skin tone modifier: the colour face (its glue glyph has no width)
+	CHECK(width_of("d") == doctest::Approx(16.0f * 1.25f).epsilon(0.02)); // no family with the glyph: the colour face
+	CHECK(width_of("e") == doctest::Approx(16.0f * 0.7f).epsilon(0.02)); // text by default, as before
+	CHECK(width_of("f") > 16.0f * 1.25f); // a ZWJ sequence: the colour face
+	memdelete(view);
+	FontResolver::clear_font_faces();
+	HtmlView::clear_fallback_fonts();
+	HtmlView::set_system_fonts_enabled(restore);
+}
+
 } // namespace TestHtmlUIEmoji

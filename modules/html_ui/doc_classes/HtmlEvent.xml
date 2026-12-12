@@ -5,7 +5,7 @@
 	</brief_description>
 	<description>
 		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, scrollend, scrollsnapchange, scrollsnapchanging, transitionend and animationend. Screens and input add action, actionup, holdstart, holdprogress, holdcomplete, holdcancel, cancel and close (a [code]&lt;dialog&gt;[/code]), and screen-enter and screen-leave (the document element of a screen in an [HtmlScreenStack]).
-		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [code]prevent_default()[/code] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
+		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [method prevent_default] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
 	</description>
 	<tutorials>
 	</tutorials>
@@ -148,10 +148,10 @@
 			Gestures: how many fingers are down (0 for a trackpad gesture).
 		</member>
 		<member name="action" type="String" setter="" getter="get_action" experimental="">
-			For [code]action[/code], [code]actionup[/code] and [code]hold*[/code] events: the [InputMap] action. [code]action[/code] fires when the action is pressed (with [member repeat] set for auto-repeat), [code]actionup[/code] when it is released; both bubble, and [code]action[/code] is cancelable.
+			For [code skip-lint]action[/code], [code]actionup[/code] and [code]hold*[/code] events: the [InputMap] action. [code skip-lint]action[/code] fires when the action is pressed (with [member repeat] set for auto-repeat), [code]actionup[/code] when it is released; both bubble, and [code skip-lint]action[/code] is cancelable.
 		</member>
 		<member name="strength" type="float" setter="" getter="get_strength" experimental="">
-			For [code]action[/code] events: how far the input is pressed, 0 to 1.
+			For [code skip-lint]action[/code] events: how far the input is pressed, 0 to 1.
 		</member>
 		<member name="progress" type="float" setter="" getter="get_progress" experimental="">
 			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
