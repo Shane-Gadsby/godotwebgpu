@@ -1,0 +1,149 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o1",
+   "tag": "div",
+   "x": 10,
+   "y": 10,
+   "w": 300,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "p1",
+   "tag": "div",
+   "x": 10,
+   "y": 10,
+   "w": 84,
+   "h": 108,
+   "text": [
+    [
+     42,
+     40,
+     20,
+     48
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "o2",
+   "tag": "div",
+   "x": 340,
+   "y": 10,
+   "w": 300,
+   "h": 200,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "q1",
+   "tag": "div",
+   "x": 340,
+   "y": 10,
+   "w": 88.016,
+   "h": 64,
+   "text": [
+    [
+     360,
+     32,
+     48.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "q2",
+   "tag": "div",
+   "x": 448.016,
+   "y": 10,
+   "w": 60,
+   "h": 50,
+   "text": [
+    [
+     448.016,
+     22,
+     16.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "o3",
+   "tag": "div",
+   "x": 10,
+   "y": 230,
+   "w": 420,
+   "h": 150,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "p2",
+   "tag": "div",
+   "x": 31,
+   "y": 251,
+   "w": 210,
+   "h": 75,
+   "text": [
+    [
+     219,
+     251,
+     20,
+     48
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(2)",
+   "id": "p3",
+   "tag": "div",
+   "x": 10,
+   "y": 326,
+   "w": 184,
+   "h": 142,
+   "text": [
+    [
+     172,
+     368,
+     20,
+     48
+    ]
+   ]
+  }
+ ],
+ "fixture": "vert_percent_orth",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

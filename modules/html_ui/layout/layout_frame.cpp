@@ -479,6 +479,26 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	}
 	if (orth) {
 		transpose_intrinsics(bx0);
+		// The percentages of the margins and the padding of a box of another flow are of the inline size of its containing block, which
+		// is the containing block's width or height, not the box's own width (what the frame sees as its containing block's width).
+		bool percent = false;
+		for (int i = 0; i < 4; i++) {
+			percent = percent || bx0.style->padding[i].has_percent() || bx0.style->margin[i].has_percent();
+		}
+		if (percent) {
+			ComputedStyle *own = memnew(ComputedStyle);
+			*own = *bx0.style;
+			for (int i = 0; i < 4; i++) {
+				if (own->padding[i].has_percent()) {
+					own->padding[i] = Length::make_px(own->padding[i].resolve(p_cb_width));
+				}
+				if (own->margin[i].has_percent()) {
+					own->margin[i] = Length::make_px(own->margin[i].resolve(p_cb_width));
+				}
+			}
+			tree->anonymous_styles.push_back(own);
+			bx0.style = own;
+		}
 	}
 	if (cache_enabled && bx0.cross_valid && bx0.cross_pf == pf && bx0.cross_cf == cf) {
 		// An incremental layout: what is below was left in the parent's frame, and the cache holds it as it was in this box's own.

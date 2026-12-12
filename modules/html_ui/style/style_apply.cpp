@@ -4215,6 +4215,7 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	}
 	bool parent_container = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
 	if (p_is_root || parent_container || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
+		s.display_was_inline = s.display == DISPLAY_INLINE || s.display == DISPLAY_INLINE_BLOCK || s.display == DISPLAY_INLINE_FLEX || s.display == DISPLAY_INLINE_GRID || s.display == DISPLAY_INLINE_TABLE;
 		s.display = _blockify(s.display);
 	}
 	// An inline box whose writing mode differs from its parent's is an atomic inline (CSS Writing Modes 4 section 2.1; Chrome computes it

@@ -3437,7 +3437,18 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_OOF: {
 					Box &ob = b(p.box);
 					float fx = phys_x(p.x, 0.0f);
-					ob.border_rect = Rect2(fx, line_top, 0, 0);
+					float fy = line_top;
+					if (ob.style && !ob.style->display_was_inline) {
+						// A box that was block-level before it was positioned has the static position of a block: the start edge of the
+						// content, and below the line the box is in when something came before it on the line.
+						bool content_before = false;
+						for (int k = 0; k < pi && !content_before; k++) {
+							content_before = (pieces[k].kind == PK_TEXT && pieces[k].hi > pieces[k].lo) || pieces[k].kind == PK_ATOMIC;
+						}
+						fx = rtl ? content_left + p_content_width : content_left;
+						fy = content_before ? line_bottom : line_top;
+					}
+					ob.border_rect = Rect2(fx, fy, 0, 0);
 				} break;
 			}
 		}

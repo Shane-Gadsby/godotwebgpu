@@ -943,6 +943,7 @@ public:
 struct ComputedStyle {
 	// Box.
 	Display display = DISPLAY_INLINE;
+	bool display_was_inline = false; // display was an inline-level value before it was blockified (position: absolute or fixed, float, flex and grid items, the root): where a static position goes
 	Position position = POSITION_STATIC;
 	BoxSizing box_sizing = BOX_SIZING_CONTENT_BOX;
 	Length inset[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top right bottom left
