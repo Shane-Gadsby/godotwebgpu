@@ -85,6 +85,7 @@ private:
 	void _apply_hide_below();
 	void _begin_leave(Screen p_screen, const Variant &p_result);
 	void _tick(double p_delta);
+	void _tick_entering();
 	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
 
 protected:
@@ -118,6 +119,9 @@ public:
 
 	// Tests: advances every screen's view and the stack by p_delta, as a frame would.
 	void process_for_test(double p_delta);
+	// Tests: one frame of the stack's own state, for a screen the caller steps itself (HtmlUITester does): what is entering moves on,
+	// as it does after two frames of a running game. Steps no view.
+	void step_states_for_test();
 	bool is_removing_screens() const { return !leaving.is_empty(); }
 };
 

@@ -363,7 +363,7 @@ HtmlScreenStack::State HtmlScreenStack::get_screen_state(HtmlView *p_view) const
 	return STATE_INACTIVE;
 }
 
-void HtmlScreenStack::_tick(double p_delta) {
+void HtmlScreenStack::_tick_entering() {
 	for (int i = 0; i < screens.size(); i++) {
 		Screen &s = screens.write[i];
 		if (s.state == STATE_ENTERING && ++s.frames >= 2) {
@@ -371,6 +371,14 @@ void HtmlScreenStack::_tick(double p_delta) {
 		}
 	}
 	_apply_hide_below();
+}
+
+void HtmlScreenStack::step_states_for_test() {
+	_tick_entering();
+}
+
+void HtmlScreenStack::_tick(double p_delta) {
+	_tick_entering();
 	for (int i = leaving.size() - 1; i >= 0; i--) {
 		Screen &s = leaving.write[i];
 		s.time += (float)p_delta;

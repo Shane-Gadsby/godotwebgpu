@@ -30,6 +30,8 @@
 
 #include "html_ui_tester.h"
 
+#include "html_screens.h"
+
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
@@ -654,6 +656,13 @@ void HtmlUITester::step(double p_delta) {
 	ERR_FAIL_NULL(v);
 	const double dt = p_delta < 0.0 ? frame_time : p_delta;
 	clock += dt;
+	// A screen of a stack enters over two frames of the stack's own (its enter class, so the transform and opacity of the entering style
+	// hold until then): the tester's frames count for the stack too, or a screen opened by a click stays shifted and invisible to it.
+	// The stack goes first, as it does in the tree, so the view's frame already sees the class it changed.
+	HtmlScreenStack *stack = Object::cast_to<HtmlScreenStack>(v->get_parent());
+	if (stack) {
+		stack->step_states_for_test();
+	}
 	v->process_frame_for_test(dt);
 }
 
@@ -666,12 +675,18 @@ void HtmlUITester::advance(double p_seconds) {
 	}
 }
 
+// Whether the view is a screen of a stack that has not finished entering (the enter style, a shifted and transparent page, still applies).
+static bool is_entering_screen(HtmlView *p_view) {
+	HtmlScreenStack *stack = Object::cast_to<HtmlScreenStack>(p_view->get_parent());
+	return stack && stack->get_screen_state(p_view) == HtmlScreenStack::STATE_ENTERING;
+}
+
 bool HtmlUITester::settle(double p_max_seconds) {
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, false);
 	double spent = 0.0;
 	step(0.0);
-	while (v->is_animating()) {
+	while (v->is_animating() || is_entering_screen(v)) {
 		if (spent >= p_max_seconds) {
 			return false;
 		}

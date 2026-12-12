@@ -41,6 +41,7 @@
 
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
+#include "modules/html_ui/view/html_screens.h"
 #include "modules/html_ui/view/html_ui_tester.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -507,6 +508,38 @@ TEST_CASE("[HtmlUI][Tester] a tester made with create() leaves the view to its o
 	}
 	CHECK(ObjectDB::get_instance(view->get_instance_id()) == view); // still there
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Tester] a screen of a stack settles through its enter style, so a click lands on a checkbox inside a label") {
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(400, 300));
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	// The entering style shifts the whole page, as the pause menu's theme does, and the label is much wider than its checkbox.
+	sheet->set_source("html { transition: transform 0.2s linear } html.-godot-screen-entering { transform: translateX(48px) } body { margin: 0 }"
+					  " label { display: flex; justify-content: space-between; width: 300px; padding: 4px } input { margin: 0 }");
+	TypedArray<CssStyleSheet> sheets;
+	sheets.push_back(sheet);
+	stack->set_stylesheets(sheets);
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<label>Subtitles <input id='c' type='checkbox' checked></label>");
+	HtmlView *screen = stack->push(doc);
+	REQUIRE(screen != nullptr);
+	CHECK(stack->get_screen_state(screen) == HtmlScreenStack::STATE_ENTERING);
+	Ref<HtmlUITester> t = HtmlUITester::create(screen);
+	t->set_print_failures(false);
+	CHECK(t->settle());
+	CHECK(stack->get_screen_state(screen) == HtmlScreenStack::STATE_ACTIVE);
+	// Where the checkbox is, the input and not the label under it takes the pointer (the page is no longer shifted).
+	const Rect2 r = t->get_rect("#c");
+	Ref<HtmlElement> hit = screen->get_element_at_point(r.get_center());
+	REQUIRE(hit.is_valid());
+	CHECK(hit->get_tag_name() != "label");
+	CHECK(t->click("#c"));
+	CHECK_FALSE(screen->get_element_by_id("c")->is_checked());
+	CHECK(t->get_failure_count() == 0);
+	memdelete(stack);
 }
 
 TEST_CASE("[HtmlUI][Tester] hit testing follows the scroll of a container and of the document") {
