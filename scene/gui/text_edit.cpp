@@ -4294,7 +4294,13 @@ String TextEdit::get_tooltip(const Point2 &p_pos) const {
 			Variant ret;
 			tooltip_callback.callp(argp, 1, ret, ce);
 			ERR_FAIL_COND_V_MSG(ce.error != Callable::CallError::CALL_OK, "", "Failed to call custom tooltip.");
-			return ret;
+			// HTML UI: a callback with nothing to say (the script editor's, over a word that is no variable) leaves the control's own
+			// tooltip text, which the code editor's problems and colours set.
+			const String custom = ret;
+			if (!custom.is_empty()) {
+				return custom;
+			}
+			break;
 		}
 	}
 
