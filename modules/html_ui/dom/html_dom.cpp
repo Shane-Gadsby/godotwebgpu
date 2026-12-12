@@ -78,6 +78,7 @@ void Dom::clear() {
 	// Every slot goes to the free list with a bumped generation, so a stale (index, generation) handle from before the
 	// clear can never match a node made after it.
 	free_list.clear();
+	compat_mode = COMPAT_NO_QUIRKS;
 	const uint32_t count = nodes.size();
 	if (count == 0) {
 		nodes.push_back(Node());

@@ -558,3 +558,16 @@ apply live; inline `style` edits go as attribute edits. Inspector additions: edi
 `get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
 `get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
 
+## Quirks mode, legacy attributes and used values (task 206)
+
+`Dom::CompatMode` (`COMPAT_NO_QUIRKS`, `COMPAT_LIMITED_QUIRKS`, `COMPAT_QUIRKS`) is set by `html_parse_document()` from lexbor's
+doctype algorithm and read through `get_compat_mode()`, `is_quirks_mode()` and `has_line_height_quirk()`.
+`StyleEngine::set_quirks_mode()` registers a second user agent sheet (the quirks rules) after the first. `Box::content_height` (and
+the cache entry) is what a block container's content needs whatever height it was given: a table cell centres it in its row.
+`VerticalAlign::BASELINE_MIDDLE` is `-webkit-baseline-middle`. `layout/layout_used_values.*` (`layout_used_value_text()`) turns a
+property of a box into its used value for `HtmlView.get_computed_style()`, so getComputedStyle answers used values for sizes,
+margins, paddings and insets once a box exists (tests that want the declared computed value read it through the style engine).
+Link colours: `css_document_link_color()` (style/presentational_hints.h) is the colour behind `-webkit-link` and
+`-webkit-activelink`; the style engine drops its shared styles when the body's link or alink changes. Presentational hints for
+`section` and `row` carry `border-color: inherit` when the table has `border`, `rules` or `bordercolor`.
+

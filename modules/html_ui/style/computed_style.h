@@ -268,6 +268,7 @@ struct VerticalAlign {
 		MIDDLE,
 		TOP,
 		BOTTOM,
+		BASELINE_MIDDLE, // -webkit-baseline-middle: the box's middle on the parent's baseline (what `<img align=middle>` is)
 		LENGTH, // `length` (percent is of line-height)
 	};
 	Kind kind = BASELINE;

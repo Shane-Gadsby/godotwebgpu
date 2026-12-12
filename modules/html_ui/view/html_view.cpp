@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../style/css_values.h"
@@ -367,6 +368,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		}
 	}
 	style_engine.set_document_base_path(base_path);
+	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
@@ -1369,7 +1371,17 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 		style_engine.animate(dom, style_result, anim_time); // an animation script just changed shows in what it reads
 		update_now();
 	}
-	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
+	const StringName property(p_property.to_lower());
+	// Width, height, margins, paddings and the offsets of a positioned box resolve to their used values once there is a box.
+	const CssProp prop = css_property_from_name(property);
+	if (prop != CSS_PROP_INVALID) {
+		const ComputedStyle *style = style_result.get(dom, p_element->node);
+		String used;
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+			return used;
+		}
+	}
+	return style_engine.get_computed_value_text(dom, style_result, p_element->node, property);
 }
 
 String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {

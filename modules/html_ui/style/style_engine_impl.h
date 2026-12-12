@@ -334,6 +334,10 @@ struct StyleEngine::Impl {
 
 	CssStyleSheetData ua_sheet;
 	bool ua_parsed = false;
+	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
+	bool ua_quirks_parsed = false;
+	bool quirks_mode = false;
+	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
 
 	// Rule index.
 	bool index_valid = false;
