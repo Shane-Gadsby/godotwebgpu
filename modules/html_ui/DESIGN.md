@@ -1028,3 +1028,13 @@ turning effect draws from MSDF glyphs in Auto (`TextRenderingFacts::glyph_transf
 Underlines, emphasis marks and the ellipsis follow what is shown.
 
 `-godot-sound-type` must stay directly after `-godot-sound-error` in `properties.json`: the sound parser indexes by `p - CSS_PROP__GODOT_SOUND_HOVER`.
+
+## Form parts and file inputs (tasks 221, 271)
+
+- A text field's parts (spin, cancel, list arrow) are internal absolute children of the replaced field box. `Box::field_parts` makes the field their containing block, whose rect is `positioned_cb_rect`: the content box, one `field_line` tall and centred. `FormControls::prepare` shrinks the text area by the parts' width.
+- The resize corner is a fixed internal part built as a sibling of its host's box (`build_element_box`), placed by `FormControls::place_resizers`, which scans the layout tree and is not limited to textarea hosts.
+- A part's own `appearance: none` drops its `:-godot-native` rules.
+- Options of a base-select select are cascaded under the picker's style (`Impl::picker_parent_*`).
+- Switch parts are `-godot-pe-switch-track` and `-godot-pe-switch-thumb`, named `::track` and `::thumb` in selectors.
+
+On the web a file input opens the browser's chooser through `library_godot_html_ui.js` (`godot_js_html_ui_pick_files`, called inside the press being handled, so the gesture is still live); chosen files are copied into the engine's in-memory file system under `/tmp/html_ui_files/<n>/`. A quick click inside one engine frame can be lost on the web (task 305).
