@@ -4072,6 +4072,10 @@ String GDScriptEditorLanguage::get_new_script_extension() const {
 	return braced ? String("gdb") : String();
 }
 
+String GDScriptEditorLanguage::get_source_format_name(const String &p_extension) const {
+	return p_extension == "gdb" ? String("Braced GDScript") : String("GDScript");
+}
+
 String GDScriptEditorLanguage::adapt_template_for_path(const String &p_code, const String &p_path) const {
 	// Templates are usually indented `.gd` code. Convert in whichever direction the file needs; code that only parses
 	// in its own form is left as it is.
