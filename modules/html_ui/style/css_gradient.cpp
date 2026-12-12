@@ -373,7 +373,7 @@ bool css_parse_image_set(TokenReader &r_reader, const StyleContext &p_ctx, Strin
 	return true;
 }
 
-bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer) {
+bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer, bool p_allow_shader) {
 	const CssToken *k = r_reader.peek();
 	if (!k) {
 		return false;
@@ -388,6 +388,16 @@ bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, Backgroun
 		r_layer.image_kind = BackgroundLayer::IMAGE_URL;
 		r_layer.url = url;
 		r_layer.image_resolution = 1.0f;
+		return true;
+	}
+	if (p_allow_shader && k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "shader")) {
+		Vector<ShaderParam> args;
+		if (!css_parse_shader_function(r_reader, p_ctx, url, args)) {
+			return false;
+		}
+		r_layer.image_kind = BackgroundLayer::IMAGE_SHADER;
+		r_layer.url = url;
+		r_layer.shader_args = args;
 		return true;
 	}
 	float resolution = 1.0f;

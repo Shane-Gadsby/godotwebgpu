@@ -32,6 +32,7 @@
 
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
+#include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
@@ -207,5 +208,6 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();
+	HtmlUI::html_ui_clear_shader_cache();
 	HtmlInputGlyphs::free_default();
 }

@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #1d2433; font: bold 20px sans-serif; color: #fff }
+.d { position: absolute; top: 30px; width: 100px; height: 200px; padding: 10px; box-sizing: border-box; border-radius: 12px; background: linear-gradient(#4a6cf7, #1c2f7a); filter: shader(url(../shaders/dissolve.gdshader)); }
+#a { left: 20px; --shader-progress: 0 }
+#b { left: 150px; --shader-progress: 0.35 }
+#c { left: 280px; --shader-progress: 0.7 }
+</style>
+<div class=d id=a>whole</div><div class=d id=b>burning</div><div class=d id=c>gone soon</div>

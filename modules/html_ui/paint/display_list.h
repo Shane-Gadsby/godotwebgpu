@@ -61,6 +61,7 @@ enum PaintOpType : uint8_t {
 	PAINT_OUTLINE,
 	PAINT_FOCUS_RING,
 	PAINT_STYLEBOX, // a StyleBox (-godot-stylebox) drawn into shape.rect: DisplayList::styleboxes[resource_index]
+	PAINT_SHADER_IMAGE, // a shader() image (task 291): shape.rect is one tile, drawn by the canvas_item shader of DisplayList::materials[resource_index] (UV 0..1 across it)
 	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
@@ -202,7 +203,13 @@ struct DisplayList {
 	Vector<FilterSpec> filters;
 	Vector<ViewportSpec> viewports;
 	Vector<GlyphFx> glyph_fx; // what text effects and a typewriter made of each glyph, for the ops that name a range of it
+	Vector<Ref<Shader>> shaders; // the shaders the materials draw with: a view watches them (their `changed`, a reload of the file repaints)
+	bool uses_time = false; // a shader reads TIME: a world panel redraws every frame for it
+	bool uses_pointer = false; // a shader on the page reads the pointer (html_pointer, html_hover): the view builds the list again when it moves
 	void clear() {
+		uses_pointer = false;
+		uses_time = false;
+		shaders.clear();
 		ops.clear();
 		gradients.clear();
 		styleboxes.clear();
