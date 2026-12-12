@@ -95,45 +95,128 @@ const ComputedStyle &css_initial_style() {
 	return initial;
 }
 
-CssProp css_logical_to_physical(CssProp p, bool p_rtl) {
+CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 	if (!css_is_logical(p)) {
 		return p;
 	}
-	// Inline start is left in ltr and right in rtl; the block axis is always top to bottom.
-	const bool start_is_right = p_rtl;
+	// The physical sides (0 top, 1 right, 2 bottom, 3 left) the four flow-relative sides are, for a writing mode and a direction
+	// (CSS Writing Modes 4 section 6.1). Horizontal text starts on the left (right in rtl) and its blocks stack downwards; vertical
+	// text starts at the top (bottom in rtl), and its blocks stack towards the left in vertical-lr and sideways-lr and towards the
+	// right edge first in vertical-rl and sideways-rl. Sideways-lr is the one whose lines run bottom to top.
+	int block_start, block_end, inline_start, inline_end;
+	switch (p_wm) {
+		case WRITING_MODE_VERTICAL_RL:
+		case WRITING_MODE_SIDEWAYS_RL:
+			block_start = 1;
+			block_end = 3;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case WRITING_MODE_VERTICAL_LR:
+			block_start = 3;
+			block_end = 1;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case WRITING_MODE_SIDEWAYS_LR:
+			block_start = 3;
+			block_end = 1;
+			inline_start = p_rtl ? 0 : 2;
+			break;
+		default:
+			block_start = 0;
+			block_end = 2;
+			inline_start = p_rtl ? 1 : 3;
+			break;
+	}
+	inline_end = (inline_start + 2) & 3;
+	const bool vertical = p_wm != WRITING_MODE_HORIZONTAL_TB;
+	static const CssProp margin[4] = { CSS_PROP_MARGIN_TOP, CSS_PROP_MARGIN_RIGHT, CSS_PROP_MARGIN_BOTTOM, CSS_PROP_MARGIN_LEFT };
+	static const CssProp padding[4] = { CSS_PROP_PADDING_TOP, CSS_PROP_PADDING_RIGHT, CSS_PROP_PADDING_BOTTOM, CSS_PROP_PADDING_LEFT };
+	static const CssProp inset[4] = { CSS_PROP_TOP, CSS_PROP_RIGHT, CSS_PROP_BOTTOM, CSS_PROP_LEFT };
+	static const CssProp border_width[4] = { CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_RIGHT_WIDTH, CSS_PROP_BORDER_BOTTOM_WIDTH, CSS_PROP_BORDER_LEFT_WIDTH };
+	static const CssProp border_style[4] = { CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_RIGHT_STYLE, CSS_PROP_BORDER_BOTTOM_STYLE, CSS_PROP_BORDER_LEFT_STYLE };
+	static const CssProp border_color[4] = { CSS_PROP_BORDER_TOP_COLOR, CSS_PROP_BORDER_RIGHT_COLOR, CSS_PROP_BORDER_BOTTOM_COLOR, CSS_PROP_BORDER_LEFT_COLOR };
+	// A corner is named by the side on each axis it sits on: the vertical one (top, bottom) and the horizontal one (left, right).
+	auto corner = [](int p_side_a, int p_side_b) -> CssProp {
+		const int vertical_side = (p_side_a & 1) == 0 ? p_side_a : p_side_b;
+		const int horizontal_side = (p_side_a & 1) == 0 ? p_side_b : p_side_a;
+		if (vertical_side == 0) {
+			return horizontal_side == 3 ? CSS_PROP_BORDER_TOP_LEFT_RADIUS : CSS_PROP_BORDER_TOP_RIGHT_RADIUS;
+		}
+		return horizontal_side == 3 ? CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS : CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS;
+	};
 	switch (p) {
 		case CSS_PROP_MARGIN_INLINE_START:
-			return start_is_right ? CSS_PROP_MARGIN_RIGHT : CSS_PROP_MARGIN_LEFT;
+			return margin[inline_start];
 		case CSS_PROP_MARGIN_INLINE_END:
-			return start_is_right ? CSS_PROP_MARGIN_LEFT : CSS_PROP_MARGIN_RIGHT;
+			return margin[inline_end];
+		case CSS_PROP_MARGIN_BLOCK_START:
+			return margin[block_start];
+		case CSS_PROP_MARGIN_BLOCK_END:
+			return margin[block_end];
 		case CSS_PROP_PADDING_INLINE_START:
-			return start_is_right ? CSS_PROP_PADDING_RIGHT : CSS_PROP_PADDING_LEFT;
+			return padding[inline_start];
 		case CSS_PROP_PADDING_INLINE_END:
-			return start_is_right ? CSS_PROP_PADDING_LEFT : CSS_PROP_PADDING_RIGHT;
+			return padding[inline_end];
+		case CSS_PROP_PADDING_BLOCK_START:
+			return padding[block_start];
+		case CSS_PROP_PADDING_BLOCK_END:
+			return padding[block_end];
 		case CSS_PROP_INSET_INLINE_START:
-			return start_is_right ? CSS_PROP_RIGHT : CSS_PROP_LEFT;
+			return inset[inline_start];
 		case CSS_PROP_INSET_INLINE_END:
-			return start_is_right ? CSS_PROP_LEFT : CSS_PROP_RIGHT;
+			return inset[inline_end];
+		case CSS_PROP_INSET_BLOCK_START:
+			return inset[block_start];
+		case CSS_PROP_INSET_BLOCK_END:
+			return inset[block_end];
 		case CSS_PROP_BORDER_INLINE_START_WIDTH:
-			return start_is_right ? CSS_PROP_BORDER_RIGHT_WIDTH : CSS_PROP_BORDER_LEFT_WIDTH;
+			return border_width[inline_start];
 		case CSS_PROP_BORDER_INLINE_END_WIDTH:
-			return start_is_right ? CSS_PROP_BORDER_LEFT_WIDTH : CSS_PROP_BORDER_RIGHT_WIDTH;
+			return border_width[inline_end];
+		case CSS_PROP_BORDER_BLOCK_START_WIDTH:
+			return border_width[block_start];
+		case CSS_PROP_BORDER_BLOCK_END_WIDTH:
+			return border_width[block_end];
 		case CSS_PROP_BORDER_INLINE_START_STYLE:
-			return start_is_right ? CSS_PROP_BORDER_RIGHT_STYLE : CSS_PROP_BORDER_LEFT_STYLE;
+			return border_style[inline_start];
 		case CSS_PROP_BORDER_INLINE_END_STYLE:
-			return start_is_right ? CSS_PROP_BORDER_LEFT_STYLE : CSS_PROP_BORDER_RIGHT_STYLE;
+			return border_style[inline_end];
+		case CSS_PROP_BORDER_BLOCK_START_STYLE:
+			return border_style[block_start];
+		case CSS_PROP_BORDER_BLOCK_END_STYLE:
+			return border_style[block_end];
 		case CSS_PROP_BORDER_INLINE_START_COLOR:
-			return start_is_right ? CSS_PROP_BORDER_RIGHT_COLOR : CSS_PROP_BORDER_LEFT_COLOR;
+			return border_color[inline_start];
 		case CSS_PROP_BORDER_INLINE_END_COLOR:
-			return start_is_right ? CSS_PROP_BORDER_LEFT_COLOR : CSS_PROP_BORDER_RIGHT_COLOR;
+			return border_color[inline_end];
+		case CSS_PROP_BORDER_BLOCK_START_COLOR:
+			return border_color[block_start];
+		case CSS_PROP_BORDER_BLOCK_END_COLOR:
+			return border_color[block_end];
 		case CSS_PROP_BORDER_START_START_RADIUS:
-			return start_is_right ? CSS_PROP_BORDER_TOP_RIGHT_RADIUS : CSS_PROP_BORDER_TOP_LEFT_RADIUS;
+			return corner(block_start, inline_start);
 		case CSS_PROP_BORDER_START_END_RADIUS:
-			return start_is_right ? CSS_PROP_BORDER_TOP_LEFT_RADIUS : CSS_PROP_BORDER_TOP_RIGHT_RADIUS;
+			return corner(block_start, inline_end);
 		case CSS_PROP_BORDER_END_START_RADIUS:
-			return start_is_right ? CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS : CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS;
+			return corner(block_end, inline_start);
 		case CSS_PROP_BORDER_END_END_RADIUS:
-			return start_is_right ? CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS : CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS;
+			return corner(block_end, inline_end);
+		case CSS_PROP_INLINE_SIZE:
+			return vertical ? CSS_PROP_HEIGHT : CSS_PROP_WIDTH;
+		case CSS_PROP_BLOCK_SIZE:
+			return vertical ? CSS_PROP_WIDTH : CSS_PROP_HEIGHT;
+		case CSS_PROP_MIN_INLINE_SIZE:
+			return vertical ? CSS_PROP_MIN_HEIGHT : CSS_PROP_MIN_WIDTH;
+		case CSS_PROP_MIN_BLOCK_SIZE:
+			return vertical ? CSS_PROP_MIN_WIDTH : CSS_PROP_MIN_HEIGHT;
+		case CSS_PROP_MAX_INLINE_SIZE:
+			return vertical ? CSS_PROP_MAX_HEIGHT : CSS_PROP_MAX_WIDTH;
+		case CSS_PROP_MAX_BLOCK_SIZE:
+			return vertical ? CSS_PROP_MAX_WIDTH : CSS_PROP_MAX_HEIGHT;
+		case CSS_PROP_OVERFLOW_BLOCK:
+			return vertical ? CSS_PROP_OVERFLOW_X : CSS_PROP_OVERFLOW_Y;
+		case CSS_PROP_OVERFLOW_INLINE:
+			return vertical ? CSS_PROP_OVERFLOW_Y : CSS_PROP_OVERFLOW_X;
 		default:
 			return p;
 	}
@@ -144,7 +227,7 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_DIRECTION, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -181,6 +264,11 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.word_break = p.word_break;
 	s.overflow_wrap = p.overflow_wrap;
 	s.direction = p.direction;
+	s.writing_mode = p.writing_mode;
+	s.text_orientation = p.text_orientation;
+	s.text_combine_upright = p.text_combine_upright;
+	s.ruby_position = p.ruby_position;
+	s.ruby_align = p.ruby_align;
 	s.lang = p.lang;
 	s.tab_size = p.tab_size;
 	s.font_feature_settings = p.font_feature_settings;
@@ -445,6 +533,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_WORD_BREAK, word_break)
 			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
 			CP(CSS_PROP_DIRECTION, direction)
+			CP(CSS_PROP_WRITING_MODE, writing_mode)
+			CP(CSS_PROP_TEXT_ORIENTATION, text_orientation)
+			CP(CSS_PROP_TEXT_COMBINE_UPRIGHT, text_combine_upright)
+			CP(CSS_PROP_RUBY_POSITION, ruby_position)
+			CP(CSS_PROP_RUBY_ALIGN, ruby_align)
 			CP(CSS_PROP_UNICODE_BIDI, unicode_bidi)
 			CP(CSS_PROP_TAB_SIZE, tab_size)
 			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
@@ -1477,7 +1570,7 @@ const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 } // namespace
 
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
-	p = css_logical_to_physical(p, ctx.rtl);
+	p = css_logical_to_physical(p, ctx.rtl, ctx.wm);
 	ComputedStyle &s = *ctx.style;
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
@@ -1939,6 +2032,54 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.direction = (Direction)v;
 			return true;
+		case CSS_PROP_WRITING_MODE:
+			if (!kw_only(r, kw_writing_mode, v)) {
+				return false;
+			}
+			s.writing_mode = (WritingMode)v;
+			return true;
+		case CSS_PROP_TEXT_ORIENTATION:
+			if (!kw_only(r, kw_text_orientation, v)) {
+				return false;
+			}
+			s.text_orientation = (TextOrientation)v;
+			return true;
+		case CSS_PROP_RUBY_POSITION:
+			if (!kw_only(r, kw_ruby_position, v)) {
+				return false;
+			}
+			s.ruby_position = (RubyPosition)v;
+			return true;
+		case CSS_PROP_RUBY_ALIGN:
+			if (!kw_only(r, kw_ruby_align, v)) {
+				return false;
+			}
+			s.ruby_align = (RubyAlign)v;
+			return true;
+		case CSS_PROP_TEXT_COMBINE_UPRIGHT: {
+			// none | all | digits <integer 2..4>? (Chrome knows only none and all; digits is ours)
+			if (r.accept_ident("none")) {
+				s.text_combine_upright = 0;
+				return r.at_end();
+			}
+			if (r.accept_ident("all")) {
+				s.text_combine_upright = 1;
+				return r.at_end();
+			}
+			if (r.accept_ident("digits")) {
+				int n = 2;
+				if (!r.at_end()) {
+					const CssToken *t = r.next();
+					if (t->type != CSS_TOKEN_NUMBER || !t->number_is_integer || t->number < 2 || t->number > 4) {
+						return false;
+					}
+					n = (int)t->number;
+				}
+				s.text_combine_upright = (uint8_t)n;
+				return r.at_end();
+			}
+			return false;
+		}
 		case CSS_PROP_TAB_SIZE: {
 			double d;
 			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0) {
@@ -3595,6 +3736,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(word_break)
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
+	LAYOUT(writing_mode)
+	LAYOUT(text_orientation)
+	LAYOUT(text_combine_upright)
+	LAYOUT(ruby_position)
+	LAYOUT(ruby_align)
 	LAYOUT(unicode_bidi)
 	LAYOUT(lang)
 	LAYOUT(tab_size)

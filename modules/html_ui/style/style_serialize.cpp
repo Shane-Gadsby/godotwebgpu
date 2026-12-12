@@ -611,7 +611,7 @@ String font_variant_text(const FontVariant &v) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
-	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL, s.writing_mode);
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
 	}
@@ -737,6 +737,16 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
 		case CSS_PROP_DIRECTION:
 			return css_keyword_name(s.direction, kw_direction);
+		case CSS_PROP_WRITING_MODE:
+			return css_keyword_name(s.writing_mode, kw_writing_mode);
+		case CSS_PROP_TEXT_ORIENTATION:
+			return css_keyword_name(s.text_orientation, kw_text_orientation);
+		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
+			return s.text_combine_upright == 0 ? String("none") : s.text_combine_upright == 1 ? String("all") : (s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright));
+		case CSS_PROP_RUBY_POSITION:
+			return css_keyword_name(s.ruby_position, kw_ruby_position);
+		case CSS_PROP_RUBY_ALIGN:
+			return css_keyword_name(s.ruby_align, kw_ruby_align);
 		case CSS_PROP_TAB_SIZE:
 			return itos(s.tab_size);
 		case CSS_PROP_FONT_FEATURE_SETTINGS:
