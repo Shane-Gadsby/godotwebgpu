@@ -293,4 +293,35 @@ TEST_CASE("[HtmlUI][TopLayer] a screen pushed with hide_below hides the screens 
 	memdelete(stack);
 }
 
+// Whether the box op at p_index lies inside every clip that is open at that point of the display list.
+static bool inside_clips(HtmlView *p_view, int p_index) {
+	const Vector<PaintOp> &ops = p_view->get_display_list().ops;
+	Vector<Rect2> clips;
+	for (int i = 0; i < p_index; i++) {
+		if (ops[i].type == PAINT_PUSH_CLIP) {
+			clips.push_back(ops[i].shape.rect);
+		} else if (ops[i].type == PAINT_POP_CLIP && !clips.is_empty()) {
+			clips.remove_at(clips.size() - 1);
+		}
+	}
+	for (const Rect2 &c : clips) {
+		if (!c.intersects(ops[p_index].shape.rect)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+TEST_CASE("[HtmlUI][TopLayer] html{overflow:hidden} does not clip absolutely positioned boxes below the root's content") {
+	// The root's overflow belongs to the viewport: it clips nothing of the page, so a box far below the (short) html box paints.
+	HtmlView *view = make_view("<style>html{overflow:hidden} body{margin:0;padding:24px} #a{position:absolute;left:100px;top:400px;width:50px;height:30px;background:#0f0}"
+							   " #f{position:fixed;left:200px;top:500px;width:50px;height:30px;background:#00f}</style><h1>t</h1><div id='a'></div><div id='f'></div>");
+	const int a = first_op_of(view, 0x00ff00), f = first_op_of(view, 0x0000ff);
+	REQUIRE(a >= 0);
+	REQUIRE(f >= 0);
+	CHECK(inside_clips(view, a));
+	CHECK(inside_clips(view, f));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUITopLayer

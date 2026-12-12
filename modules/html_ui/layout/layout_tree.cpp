@@ -65,6 +65,7 @@ void LayoutTree::clear() {
 	anchored.clear();
 	anchored_next = 0;
 	anchored_state.clear();
+	anchored_static.clear();
 	anchor_trial = false;
 	anchor_trial_deferred.clear();
 	anchor_index.clear();
@@ -147,7 +148,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
 		return INVALID_BOX;
 	}
-	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
+	bool clips = p_id != 1 && bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
 	bool child_has_clip = p_has_clip;
 	Rect2 child_clip = p_clip;
 	Vector2 child_shift = p_shift;

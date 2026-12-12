@@ -36,6 +36,7 @@
 
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
+#include "modules/html_ui/view/html_sound_theme.h"
 #include "modules/html_ui/view/html_view.h"
 
 // The Popover API: the popover attribute, show, hide and toggle, popovertarget, nested popovers, light dismiss, Escape, focus and
@@ -320,6 +321,40 @@ TEST_CASE("[HtmlUI][Popover] context menu: right click, the keyboard and the gam
 	CHECK(host.log.size() == 1);
 	CHECK(host.log[0] == "keyboard:200,150");
 	CHECK(el(view, "menu")->is_popover_open());
+	memdelete(view);
+}
+
+struct SoundSpy : public Object {
+	Vector<String> log;
+	void on(const String &p_sound, const String &p_event, const Ref<HtmlElement> &p_element, float p_db, float p_pitch) {
+		log.push_back(p_event + ":" + p_sound + "@" + (p_element.is_valid() ? p_element->get_id() : String()));
+	}
+	String joined() const { return String(",").join(log); }
+};
+
+TEST_CASE("[HtmlUI][Popover] opening and closing a popover asks for the open and close sounds, and its focus moves stay silent") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	Ref<HtmlSoundTheme> theme;
+	theme.instantiate();
+	theme->set_min_interval(0.0f);
+	view->set_sound_theme(theme);
+	SoundSpy spy;
+	view->connect("ui_sound_requested", callable_mp(&spy, &SoundSpy::on));
+	view->load_html_string("<style>body{-godot-sound-open: up; -godot-sound-close: down; -godot-sound-focus: move} button{display:block;width:80px;height:24px;margin:0;padding:0;border:0}</style>"
+						   "<button id='b'>b</button><div id='p' popover><button id='in' autofocus>in</button></div>");
+	view->update_now();
+	key(view, Key::DOWN); // the keyboard is the device: focus moves would sound
+	view->get_element_by_id("b")->focus();
+	spy.log.clear();
+	view->get_element_by_id("p")->show_popover();
+	view->update_now();
+	CHECK(view->get_focused_element()->get_id() == "in");
+	CHECK(spy.joined() == "open:up@p");
+	view->get_element_by_id("p")->hide_popover();
+	view->update_now();
+	CHECK(view->get_focused_element()->get_id() == "b"); // restored
+	CHECK(spy.joined() == "open:up@p,close:down@p");
 	memdelete(view);
 }
 

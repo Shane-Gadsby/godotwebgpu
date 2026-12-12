@@ -61,7 +61,7 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
 	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty());
 	if (style->position_area.is_set && anchor_valid) {
-		const Rect2 ar = ctx.b(anchor_box).border_rect;
+		const Rect2 ar = visual_rect(anchor_box);
 		const PositionArea &pa = style->position_area;
 		// The 3x3 grid the containing block and the anchor make: the anchor's edges, kept inside the containing block.
 		const float x0 = cb.position.x, x3 = cb.position.x + cb.size.x;
@@ -137,8 +137,33 @@ BoxId AnchorSession::default_anchor_box() const {
 	return INVALID_BOX;
 }
 
-const Rect2 *AnchorSession::default_anchor_rect() const {
-	return anchor_valid ? &ctx.b(anchor_box).border_rect : nullptr;
+// The anchor as it is drawn. Boxes sit where layout put them and a scroll container's offset moves what is painted inside it, so the
+// containers around the anchor that do not also hold the positioned box shift it; so does the document when the box is fixed.
+Rect2 AnchorSession::visual_rect(BoxId p_anchor) const {
+	Rect2 r = ctx.b(p_anchor).border_rect;
+	Vector2 shift;
+	for (BoxId a = ctx.b(p_anchor).parent; a != INVALID_BOX && a != 0; a = ctx.b(a).parent) {
+		bool holds_box = false;
+		for (BoxId q = box; q != INVALID_BOX; q = ctx.b(q).parent) {
+			if (q == a) {
+				holds_box = true;
+				break;
+			}
+		}
+		if (holds_box) {
+			break; // the box scrolls with the anchor from here up
+		}
+		const Box &ab = ctx.b(a);
+		if (ab.style && ab.style->is_scroll_container()) {
+			shift += ab.scroll_offset;
+		}
+	}
+	const bool fixed = style->position == POSITION_FIXED || ctx.b(box).top_layer;
+	if (fixed) {
+		shift += ctx.b(0).scroll_offset;
+	}
+	r.position -= shift;
+	return r;
 }
 
 bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect) {
@@ -151,7 +176,7 @@ bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2
 	if (!ok || a == INVALID_BOX) {
 		return false;
 	}
-	r_rect = ctx.b(a).border_rect;
+	r_rect = visual_rect(a);
 	return true;
 }
 
@@ -341,7 +366,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 				pos = range_lo + (range_hi - range_lo - outer) * 0.5f + p_margin_lo;
 				break;
 			}
-			const Rect2 &ar = ctx.b(anchor_box).border_rect;
+			const Rect2 ar = visual_rect(anchor_box);
 			const float center = p_x ? ar.position.x + ar.size.x * 0.5f - imcb.position.x : ar.position.y + ar.size.y * 0.5f - imcb.position.y;
 			pos = center - outer * 0.5f + p_margin_lo;
 			// A box that fits stays inside the cell, however far off the anchor's middle that puts it.
@@ -677,7 +702,16 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 
 	Box &bx = b(p_box);
 	const ComputedStyle *base = bx.style;
-	const Vector2 static_position = bx.border_rect.position;
+	// The static position the flow left the box at; a later placement (scroll) starts from the same one.
+	Vector2 static_position = bx.border_rect.position;
+	{
+		const HashMap<BoxId, Vector2>::Iterator sp = tree.anchored_static.find(p_box);
+		if (sp) {
+			static_position = sp->value;
+		} else {
+			tree.anchored_static[p_box] = static_position;
+		}
+	}
 	const BoxId cb_id = bx.containing_block != INVALID_BOX ? bx.containing_block : 0;
 	const Rect2 cbr = positioned_cb_rect(cb_id);
 	const Vector2 viewport(tree.viewport_width, tree.viewport_height);
@@ -802,8 +836,8 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 			continue;
 		}
 		uint8_t &state = tree.anchored_state[m];
-		if (state == 2) {
-			continue;
+		if (state == 2 || state == 1) {
+			continue; // being laid out, or already waiting
 		}
 		state = 1;
 		tree.anchored.push_back(m);
@@ -840,10 +874,12 @@ bool FlowCtx::anchor_clipped(BoxId p_box, const ComputedStyle *p_style) {
 	if (anchor == INVALID_BOX) {
 		return false;
 	}
-	Rect2 visible = b(anchor).border_rect;
+	// The anchor as it is drawn inside each clip: shifted by the scroll of the containers from it up to and including that clip.
+	const Rect2 drawn = b(anchor).border_rect;
+	Vector2 shift;
 	for (BoxId a = b(anchor).parent; a != INVALID_BOX; a = b(a).parent) {
 		const Box &ab = b(a);
-		if (!ab.style || ab.type == BOX_INLINE || ab.type == BOX_TEXT) {
+		if (!ab.style || ab.type == BOX_INLINE || ab.type == BOX_TEXT || a == 0) {
 			continue;
 		}
 		// A box the positioned one is inside of clips it too: no reason to hide it for that.
@@ -855,14 +891,17 @@ bool FlowCtx::anchor_clipped(BoxId p_box, const ComputedStyle *p_style) {
 			}
 		}
 		if (contains_positioned) {
-			continue;
+			break;
+		}
+		if (ab.style->is_scroll_container()) {
+			shift += ab.scroll_offset;
 		}
 		if (ab.style->overflow_x != OVERFLOW_VISIBLE || ab.style->overflow_y != OVERFLOW_VISIBLE) {
-			visible = visible.intersection(ab.padding_rect());
-			if (visible.size.x <= 0.0f && visible.size.y <= 0.0f) {
+			const Rect2 seen = Rect2(drawn.position - shift, drawn.size).intersection(ab.padding_rect());
+			if (drawn.has_area() ? !seen.has_area() : false) {
 				return true;
 			}
-			if (!visible.has_area() && (b(anchor).border_rect.has_area())) {
+			if (!drawn.has_area() && !ab.padding_rect().has_point(drawn.position - shift)) {
 				return true;
 			}
 		}
@@ -891,6 +930,34 @@ void FlowCtx::layout_anchored() {
 			layout_anchored_box(id);
 		}
 	}
+}
+
+} // namespace HtmlUI
+
+namespace HtmlUI {
+
+void LayoutEngine::reposition_anchored(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree) {
+	if (r_tree.anchored.is_empty()) {
+		return;
+	}
+	attach(r_tree, p_dom, p_styles);
+	FlowCtx ctx(*this);
+	// Every box that waited, once each and in the order they first did, waits again; their layouts add the nested ones back.
+	LocalVector<BoxId> order;
+	HashSet<BoxId> seen;
+	for (BoxId id : r_tree.anchored) {
+		if (!seen.has(id)) {
+			seen.insert(id);
+			order.push_back(id);
+		}
+	}
+	r_tree.anchored.clear();
+	r_tree.anchored_next = 0;
+	for (BoxId id : order) {
+		r_tree.anchored_state[id] = 1;
+		r_tree.anchored.push_back(id);
+	}
+	ctx.layout_anchored();
 }
 
 } // namespace HtmlUI

@@ -70,6 +70,7 @@ private:
 	BoxId find_anchor(const StringName &p_name) const;
 	BoxId default_anchor_box() const;
 	bool anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect);
+	Rect2 visual_rect(BoxId p_anchor) const; // where the anchor is drawn: its box, less the scroll of the containers it is in
 
 public:
 	bool active = false; // false: the box has no anchor positioning, nothing here applies
@@ -94,7 +95,6 @@ public:
 	bool anchor_size(const StringName &p_name, bool p_has_name, uint8_t p_size, float &r_value) override;
 
 	bool has_default_anchor() const { return anchor_valid; }
-	const Rect2 *default_anchor_rect() const;
 };
 
 } // namespace HtmlUI

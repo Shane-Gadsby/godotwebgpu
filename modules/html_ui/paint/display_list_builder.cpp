@@ -465,6 +465,10 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
+		if (st && p_id == root_box) {
+			// The root's overflow belongs to the viewport (the canvas): it clips nothing of the page, abspos boxes below its box included.
+			return st->content_visibility != CONTENT_VISIBILITY_VISIBLE;
+		}
 		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {

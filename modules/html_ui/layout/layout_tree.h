@@ -270,6 +270,7 @@ public:
 	LocalVector<BoxId> anchored;
 	uint32_t anchored_next = 0;
 	HashMap<BoxId, uint8_t> anchored_state; // 1 waiting, 2 being laid out, 3 done
+	HashMap<BoxId, Vector2> anchored_static; // the static position the flow left each anchored box at (a re-placement starts from it)
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
 	LocalVector<BoxId> anchor_trial_deferred;
 	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
@@ -359,6 +360,9 @@ public:
 	EdgeSizes scrollbar_edges(const Box &p_box);
 	EdgeSizes document_scrollbar_edges(const Dom &p_dom);
 	bool settle_scrollbars(LayoutTree &r_tree);
+	// Anchored boxes follow the scroll of the containers their anchors are in: once the scroll offsets are known (or have changed),
+	// lays them out again against where the anchors are drawn (anchor_layout.cpp).
+	void reposition_anchored(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
 
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;

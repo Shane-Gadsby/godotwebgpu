@@ -162,8 +162,11 @@ void HtmlView::_popover_finish_hide(int p_index, bool p_focus_previous, bool p_f
 	}
 	queue_update();
 	update_now();
+	_ui_sound(ComputedStyle::SOUND_CLOSE, node); // -godot-sound-close of the popover
 	if (p_focus_previous && focus_inside && _alive(entry.previous_focus) && !_alive(focused) && _is_focusable(entry.previous_focus.id) && !_is_inert(entry.previous_focus.id)) {
+		ui_sound.quiet_focus = true; // the close sound is the cue, not a focus move on top of it
 		focus_node(entry.previous_focus.id, keyboard_modality || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+		ui_sound.quiet_focus = false;
 	}
 	PendingToggle t;
 	t.node = entry.node;
@@ -253,7 +256,10 @@ bool HtmlView::popover_show(NodeId p_popover, NodeId p_invoker) {
 	}
 	queue_update();
 	update_now();
+	_ui_sound(ComputedStyle::SOUND_OPEN, p_popover);
+	ui_sound.quiet_focus = true;
 	_popover_focus_into(p_popover);
+	ui_sound.quiet_focus = false;
 	PendingToggle t;
 	t.node = entry.node;
 	t.source = entry.invoker;

@@ -159,4 +159,25 @@ TEST_CASE("[HtmlUI][Anchor] boxes anchored to each other settle in dependency or
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Anchor] a box anchored to something in a scrolled list follows it, and goes when the anchor is scrolled out") {
+	HtmlView *view = make_view(String(BASE) + " #list{position:absolute;left:50px;top:50px;width:200px;height:100px;overflow:auto} .row{height:40px;width:150px}"
+											  " #row3{anchor-name:--r} #tip{inset:auto;margin:0;padding:0;border:0;position-anchor:--r;top:anchor(bottom);left:anchor(right);width:60px;height:20px;position-visibility:anchors-visible}</style>"
+											  "<div id='list'><div class='row'></div><div class='row'></div><div class='row'></div><div class='row' id='row3'></div><div class='row'></div><div class='row'></div></div><div class='t' id='tip' popover=manual></div>");
+	view->get_element_by_id("tip")->show_popover();
+	view->update_now();
+	// row3 is at y = 50 + 120 = 170, below the list's 100px window (50..150): its anchor is clipped away, so the tooltip is hidden.
+	const LayoutTree &tree = view->get_layout_tree();
+	auto hidden = [&]() { return tree.boxes[tree.node_to_box[view->get_element_by_id("tip")->get_node()]].position_hidden; };
+	CHECK(hidden());
+	// Scroll the list by 60: row3 is drawn at y = 110, inside the window; the tooltip sits under it and shows.
+	view->get_element_by_id("list")->scroll_to(Vector2(0, 60));
+	view->update_now();
+	CHECK_FALSE(hidden());
+	CHECK(rect_of(view, "tip").position == Vector2(200, 150));
+	view->get_element_by_id("list")->scroll_to(Vector2(0, 70));
+	view->update_now();
+	CHECK(rect_of(view, "tip").position == Vector2(200, 140));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIAnchor
