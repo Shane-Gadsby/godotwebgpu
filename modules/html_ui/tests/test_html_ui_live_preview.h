@@ -36,6 +36,7 @@
 #include "../editor/html_preview_map.h"
 #include "../editor/html_ui_editor_plugin.h"
 #include "../language/lang_document.h"
+#include "test_html_ui_timing.h"
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -94,6 +95,9 @@ static int element_by_id(const HtmlSourceTree &p_tree, const String &p_id) {
 }
 
 static void write_text(const String &p_path, const String &p_text) {
+	// The user data folder itself may not exist yet (a run of this test alone, in a fresh home): user:// paths cannot make it, the real
+	// path can.
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir());
 	DirAccess::make_dir_recursive_absolute(p_path.get_base_dir());
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	REQUIRE(f.is_valid());
@@ -577,7 +581,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][LivePreview] cost: typing into a lar
 	typing_ms.sort();
 	print_line(vformat("[live preview perf] one typed character, main thread: median %.2f ms, worst %.2f ms", typing_ms[typing_ms.size() / 2], typing_ms[typing_ms.size() - 1]));
 	CHECK_EQ(editor->get_preview_stats().reloads, before.reloads);
-	CHECK_LT(typing_ms[typing_ms.size() / 2], 8.0);
+	const double typing_median = typing_ms[typing_ms.size() / 2];
 
 	// The reload that follows the pause: one for all 40 keys.
 	settle(editor);
@@ -585,6 +589,10 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][LivePreview] cost: typing into a lar
 	editor->flush_preview();
 	const double reload = (OS::get_singleton()->get_ticks_usec() - t0) / 1000.0;
 	print_line(vformat("[live preview perf] the reload after the pause: %.0f ms (page load %.0f ms)", reload, editor->get_preview_stats().last_reload_ms));
+	// A keystroke that waited for the preview would cost the reload that follows the pause, so that is what it is held against, measured
+	// here and now (an absolute 8 ms failed whenever the machine was busy). It costs 3 to 5% of one; an eighth leaves room for noise
+	// and still fails on a reload, a re-scan or an analysis made on the key.
+	CHECK_MESSAGE(typing_median < reload / 8.0, vformat("a keystroke took %.2f ms (median) beside %.0f ms for the reload it must not wait for", typing_median, reload));
 	CHECK_EQ(editor->get_preview_stats().reloads, before.reloads + 1);
 	CHECK_EQ(editor->get_preview_stats().scans, before.scans);
 	CHECK(element_text(editor, "#typehere").contains("xxxxxx"));

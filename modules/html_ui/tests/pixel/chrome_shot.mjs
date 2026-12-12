@@ -215,6 +215,14 @@ for (const group of shots) {
 			await page.evaluate(() => Promise.all([...document.querySelectorAll("video")].map((v) => (v.readyState >= 2 ? 1 : new Promise((r) => { v.addEventListener("loadeddata", r, {once: true}); setTimeout(r, 5000); })))));
 			if (await page.evaluate(() => document.querySelector("video") !== null)) {
 				await page.waitForTimeout(800); // the loading spinner of a video's controls fades out
+				// ...on Chrome's clock, which a busy machine slows: each video's controls were shot at a different point of their own fade and
+				// slide (no timeline, an icon half way up) in about half the runs at a load of 30, and waiting longer settles nothing (the
+				// transitions run in a UA shadow tree that neither document.getAnimations() nor a longer wait reaches). Built again after the
+				// video has all its data, the controls come up in their end state: 8 of 8 shots identical at that load, against 4 of 8.
+				await page.evaluate(() => { for (const v of document.querySelectorAll("video")) { v.controls = false; } });
+				await page.waitForTimeout(300);
+				await page.evaluate(() => { for (const v of document.querySelectorAll("video")) { v.controls = true; } });
+				await page.waitForTimeout(1200);
 			}
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await runActions(page);

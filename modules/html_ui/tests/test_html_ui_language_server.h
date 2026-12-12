@@ -423,18 +423,33 @@ TEST_CASE("[HtmlUI][LanguageServer] the unresolved usages option reports names n
 TEST_CASE("[HtmlUI][LanguageServer] analysing a page with a style attribute on every element takes time in proportion to its size") {
 	// emit_tokens() used to copy every token of the file so far once per style attribute: 6,000 of them took about three seconds
 	// instead of about a tenth of one, so a typist in a long page waited on every key.
-	String page = "<body>\n";
-	for (int i = 0; i < 6000; i++) {
-		page += vformat("<div style=\"margin: %dpx\" class=\"row\">Item %d</div>\n", i % 7, i);
-	}
-	page += "</body>\n";
-	const uint64_t start = OS::get_singleton()->get_ticks_msec();
-	Ref<LangDocument> doc = LangDocument::analyse("/x/page.html", page);
-	const uint64_t took = OS::get_singleton()->get_ticks_msec() - start;
-	CHECK(doc->get_sheets().size() == 6000);
-	CHECK(doc->get_diagnostics().is_empty());
-	print_line(vformat("[language server perf] analysing %d KB with 6000 style attributes: %d ms", page.length() / 1000, (int)took));
-	CHECK_MESSAGE(took < 400, "analysis is not linear any more");
+	// Time in proportion to size is a ratio, so it is measured as one: a page a quarter of the size, right before, on this machine as it
+	// is now. A linear analysis takes four times as long on the big page, a quadratic one sixteen; the best of three runs of each keeps a
+	// preempted run out of it (an absolute 400 ms was 8 times what a quiet machine takes and failed under load).
+	auto page_of = [](int p_count) {
+		String page = "<body>\n";
+		for (int i = 0; i < p_count; i++) {
+			page += vformat("<div style=\"margin: %dpx\" class=\"row\">Item %d</div>\n", i % 7, i);
+		}
+		return page + "</body>\n";
+	};
+	auto best_us = [](const String &p_page, int p_count) {
+		uint64_t best = UINT64_MAX;
+		for (int run = 0; run < 3; run++) {
+			const uint64_t start = OS::get_singleton()->get_ticks_usec();
+			Ref<LangDocument> doc = LangDocument::analyse("/x/page.html", p_page);
+			best = MIN(best, OS::get_singleton()->get_ticks_usec() - start);
+			CHECK(doc->get_sheets().size() == p_count);
+			CHECK(doc->get_diagnostics().is_empty());
+		}
+		return double(best);
+	};
+	const String small_page = page_of(1500);
+	const String page = page_of(6000);
+	const double small_us = best_us(small_page, 1500);
+	const double took_us = best_us(page, 6000);
+	print_line(vformat("[language server perf] analysing %d KB with 6000 style attributes: %.1f ms; a quarter of it: %.1f ms (%.1f times)", page.length() / 1000, took_us / 1000.0, small_us / 1000.0, took_us / small_us));
+	CHECK_MESSAGE(took_us < small_us * 8.0, "analysis is not linear any more");
 }
 
 } // namespace TestHtmlUILanguageServer
