@@ -31,6 +31,7 @@
 #include "html_view_scroll.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/layout_frame.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -48,10 +49,69 @@ const float PROXIMITY_RATIO = 0.33f; // a proximity snap happens when the scroll
 const float SCROLL_END_DELAY = 0.1f; // seconds without movement before `scrollend`
 const float SMOOTH_RATE = 14.0f; // 1/s: how fast an animation closes the distance
 const float FLING_DECAY = 4.0f; // 1/s: the touch inertia's, which a snapping fling predicts the end of
+const double BAR_REPEAT_DELAY = 0.25; // s: a held scrollbar button or track click waits this long, then repeats (Chrome's autoscroll timer)
+const double BAR_REPEAT_INTERVAL = 0.05; // s
+const float BAR_BUTTON_STEP = 40.0f; // px per click of a scrollbar button (Chrome's line step)
 const float FLING_MIN_SPEED = 60.0f; // px/s: slower than that is a drag that stopped, not a fling
 
 int sign_of(float p_v) {
 	return p_v > 0.0f ? 1 : (p_v < 0.0f ? -1 : 0);
+}
+
+// How a snap container's logical axes lie on the page (Writing Modes 4, 6.1): which physical axis the inline axis is on, and for each
+// physical axis whether the start of the logical axis on it is at the far side (the right, the bottom). scroll-snap-type's block and inline,
+// and scroll-snap-align's start and end, mean these.
+struct SnapFlow {
+	bool inline_on_x = true;
+	bool start_far[2] = { false, false }; // x, y
+};
+
+SnapFlow snap_flow(uint8_t p_frame, bool p_rtl) {
+	// The physical sides (0 top, 1 right, 2 bottom, 3 left) the block start and the inline start are on.
+	int block_start, inline_start;
+	switch (p_frame) {
+		case FRAME_RL:
+			block_start = 1;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case FRAME_LR:
+			block_start = 3;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case FRAME_SLR:
+			block_start = 3;
+			inline_start = p_rtl ? 0 : 2;
+			break;
+		default:
+			block_start = 0;
+			inline_start = p_rtl ? 1 : 3;
+			break;
+	}
+	SnapFlow f;
+	f.inline_on_x = p_frame == FRAME_H;
+	const int x_side = f.inline_on_x ? inline_start : block_start;
+	const int y_side = f.inline_on_x ? block_start : inline_start;
+	f.start_far[0] = x_side == 1;
+	f.start_far[1] = y_side == 2;
+	return f;
+}
+
+// Whether scroll-snap-type snaps the physical axis (0 x, 1 y) of a container laid out in p_flow.
+bool snaps_axis(const ComputedStyle &p_style, const SnapFlow &p_flow, int p_axis) {
+	switch (p_style.scroll_snap_axis) {
+		case 1:
+			return p_axis == 0;
+		case 2:
+			return p_axis == 1;
+		case 3: // block
+			return p_flow.inline_on_x ? p_axis == 1 : p_axis == 0;
+		case 4: // inline
+			return p_flow.inline_on_x ? p_axis == 0 : p_axis == 1;
+		case 5:
+			return true;
+		default:
+			return false;
+	}
 }
 
 } // namespace
@@ -177,6 +237,8 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 		pad[i] = l.kind == Length::AUTO ? 0.0f : l.resolve(i % 2 == 0 ? r_port.y : r_port.x);
 	}
 	const Vector2 origin = p_box == 0 ? Vector2() : tree.boxes[p_box].scrollport_rect().position;
+	const SnapFlow flow = snap_flow(tree.boxes[p_box].frame, st->direction == DIRECTION_RTL);
+	const Vector2 window_origin = tree.boxes[p_box].scroll_min; // a container whose content reaches before its origin (vertical-rl) scrolls from there
 	LocalVector<BoxId> stack;
 	for (BoxId c = tree.boxes[p_box].first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
 		stack.push_back(c);
@@ -193,9 +255,14 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 		}
 		if (bx.node != INVALID_NODE && !bx.anonymous && bx.style && bx.pseudo == PSEUDO_ELEMENT_NONE) {
 			for (int axis = 0; axis < 2; axis++) {
-				const int align = bx.style->scroll_snap_align[axis == 0 ? 1 : 0]; // [0] is the block axis (y), [1] the inline axis (x)
+				// [0] is the block axis, [1] the inline axis; start and end are the container's: where its start is at the far side (an
+				// inline axis in right-to-left text, a block axis in vertical-rl), an area's start edge is the one at its right or bottom.
+				int align = bx.style->scroll_snap_align[(axis == 0) == flow.inline_on_x ? 1 : 0];
 				if (align == 0) {
 					continue;
+				}
+				if (flow.start_far[axis] && align != 3) {
+					align = 3 - align;
 				}
 				const float lead = bx.style->scroll_margin[axis == 0 ? 3 : 0];
 				const float trail = bx.style->scroll_margin[axis == 0 ? 1 : 2];
@@ -216,7 +283,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 						break;
 				}
 				Candidate c;
-				c.position = CLAMP(pos, 0.0f, r_max[axis]);
+				c.position = CLAMP(pos - window_origin[axis], 0.0f, r_max[axis]);
 				c.node = bx.node;
 				c.stop_always = bx.style->scroll_snap_stop == 1;
 				r_candidates[axis].push_back(c);
@@ -290,7 +357,7 @@ bool ScrollController::compute_snap(HtmlView &p_view, BoxId p_box, const Vector2
 	r_result = SnapResult();
 	r_result.position = p_end.clamp(Vector2(), max);
 	for (int axis = 0; axis < 2; axis++) {
-		if (!(axis == 0 ? st->snaps_x() : st->snaps_y())) {
+		if (!snaps_axis(*st, snap_flow(p_view.layout_tree.boxes[p_box].frame, st->direction == DIRECTION_RTL), axis)) {
 			continue;
 		}
 		const int pick = pick_candidate(cands[axis], p_start[axis], r_result.position[axis], sign_of(p_dir[axis]), st->scroll_snap_strict == 1, port[axis]);
@@ -548,7 +615,7 @@ void ScrollController::tick(HtmlView &p_view, double p_delta) {
 			pan = Pan();
 		}
 	}
-	if (drag.repeating && clock - drag.press_time >= 0.4 && clock - drag.last_repeat >= 0.08) {
+	if (drag.repeating && clock - drag.press_time >= BAR_REPEAT_DELAY && clock - drag.last_repeat >= BAR_REPEAT_INTERVAL) {
 		drag.last_repeat = clock; // a held track click or button keeps going
 		_repeat_step(p_view);
 	}
@@ -836,6 +903,8 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				continue;
 			}
 			const bool vertical = g.vertical;
+			g.start_disabled = (vertical ? offset.y : offset.x) <= 0.5f;
+			g.end_disabled = (vertical ? offset.y : offset.x) >= g.range - 0.5f;
 			float start_len = 0.0f, end_len = 0.0f;
 			const ComputedStyle *thumb_style = nullptr;
 			if (r_geometry.custom) {
@@ -851,6 +920,9 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				thumb_style = part_style(styled, PSEUDO_ELEMENT_SCROLLBAR_THUMB, part_state(p_box, vertical, ScrollController::PART_THUMB));
 			}
 			const float bar_len = vertical ? g.bar.size.y : g.bar.size.x;
+			if (!r_geometry.custom) {
+				start_len = end_len = vertical ? tv : th; // Chrome's own bar: a square button at each end
+			}
 			start_len = MIN(start_len, bar_len * 0.5f);
 			end_len = MIN(end_len, bar_len * 0.5f);
 			if (vertical) {
@@ -863,6 +935,37 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				g.button_end = Rect2(g.bar.position.x + g.bar.size.x - end_len, g.bar.position.y, end_len, g.bar.size.y);
 				g.track = Rect2(g.bar.position.x + start_len, g.bar.position.y, MAX(0.0f, g.bar.size.x - start_len - end_len), g.bar.size.y);
 				g.track_length = g.track.size.x;
+			}
+			if (!r_geometry.custom) {
+				// Chrome's thumb sits inset in the track (3 px, 2 px thin), is that much shorter at each end, rounds its length and floors
+				// its position; what the pointer hits is the thumb's length across the whole bar.
+				const bool thin = st->scrollbar_width == 1;
+				const float thickness = vertical ? tv : th;
+				const float inset = thin ? 2.0f : 3.0f;
+				const float inner = g.track_length - 2.0f * inset;
+				g.thin = thin;
+				if ((vertical ? over_y : over_x) && inner > 0.0f) {
+					const float port_len = vertical ? port.y : port.x;
+					const float extent = vertical ? size.y : size.x;
+					const float min_len = thin ? 11.0f : 17.0f;
+					g.thumb_length = CLAMP(Math::round(inner * port_len / MAX(extent, 1.0f)), MIN(min_len, inner), inner);
+					const float travel = inner - g.thumb_length;
+					const float scrolled = vertical ? offset.y : offset.x;
+					const float along = g.range > 0.0f ? Math::floor(CLAMP(scrolled / g.range, 0.0f, 1.0f) * travel) : 0.0f;
+					g.track_length = inner; // what a drag's ratio is measured over
+					if (vertical) {
+						const float y = g.track.position.y + inset + along;
+						g.thumb = Rect2(g.bar.position.x, y, g.bar.size.x, g.thumb_length);
+						g.thumb_visual = Rect2(g.bar.position.x + inset, y, thickness - 2.0f * inset, g.thumb_length);
+					} else {
+						const float x = g.track.position.x + inset + along;
+						g.thumb = Rect2(x, g.bar.position.y, g.thumb_length, g.bar.size.y);
+						g.thumb_visual = Rect2(x, g.bar.position.y + inset, g.thumb_length, thickness - 2.0f * inset);
+					}
+				} else {
+					g.track_length = MAX(inner, 0.0f);
+				}
+				continue;
 			}
 			if ((vertical ? over_y : over_x) && g.track_length > 0.0f) {
 				float min_len = min_thumb_default;
@@ -885,6 +988,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				} else {
 					g.thumb = Rect2(g.track.position.x + travel * f, g.track.position.y + margin_before, g.thumb_length, MAX(0.0f, g.track.size.y - margin_before - margin_after));
 				}
+				g.thumb_visual = g.thumb;
 			}
 		}
 		return v.present || h.present || r_geometry.corner.size.x > 0.0f;
@@ -898,7 +1002,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		const float len = MAX(24.0f, pr.size.y * pr.size.y / size.y);
 		const float f = max.y > 0.0f ? CLAMP(offset.y / max.y, 0.0f, 1.0f) : 0.0f;
 		v.bar = v.track = Rect2(rtl ? pr.position.x + 2.0f : pr.position.x + pr.size.x - 2.0f - w, pr.position.y, w, pr.size.y);
-		v.thumb = Rect2(v.bar.position.x, pr.position.y + 2.0f + (pr.size.y - 4.0f - len) * f, w, len);
+		v.thumb = v.thumb_visual = Rect2(v.bar.position.x, pr.position.y + 2.0f + (pr.size.y - 4.0f - len) * f, w, len);
 		v.track_length = pr.size.y;
 		v.thumb_length = len;
 	}
@@ -906,11 +1010,61 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		const float len = MAX(24.0f, pr.size.x * pr.size.x / size.x);
 		const float f = max.x > 0.0f ? CLAMP(offset.x / max.x, 0.0f, 1.0f) : 0.0f;
 		h.bar = h.track = Rect2(pr.position.x, pr.position.y + pr.size.y - 2.0f - w, pr.size.x, w);
-		h.thumb = Rect2(pr.position.x + 2.0f + (pr.size.x - 4.0f - len) * f, h.bar.position.y, len, w);
+		h.thumb = h.thumb_visual = Rect2(pr.position.x + 2.0f + (pr.size.x - 4.0f - len) * f, h.bar.position.y, len, w);
 		h.track_length = pr.size.x;
 		h.thumb_length = len;
 	}
 	return v.present || h.present;
+}
+
+ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_style) const {
+	ScrollbarPalette p;
+	if (!p_style.scrollbar_color_auto) {
+		p.track = p_style.scrollbar_track_color;
+		p.thumb = p_style.scrollbar_thumb_color;
+		// Chrome mixes the thumb with something that depends on the track; a darkening (a brightening on a dark track) is close enough.
+		const bool dark_track = p.track.get_luminance() < 0.4f;
+		p.hover = p.thumb.lerp(dark_track ? Color(1, 1, 1, p.thumb.a) : Color(0, 0, 0, p.thumb.a), 0.3f);
+	} else if (p_style.scheme_dark) {
+		p.track = Color::from_rgba8(44, 44, 44);
+		p.thumb = Color::from_rgba8(159, 159, 159);
+		p.hover = Color::from_rgba8(209, 209, 209);
+	} else {
+		p.track = Color::from_rgba8(252, 252, 252);
+		p.thumb = Color::from_rgba8(139, 139, 139);
+		p.hover = Color::from_rgba8(99, 99, 99);
+	}
+	return p;
+}
+
+// The bounding box of the triangle in the start or end button of Chrome's own bar. Chrome places it at whole pixels: from the bar's ends for a
+// bar long enough to have a full button each side, centred in the (shorter) buttons otherwise.
+Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start) {
+	const bool vertical = p_bar.vertical;
+	const bool thin = p_bar.thin;
+	const float along = thin ? 3.0f : 5.0f;
+	const float across = thin ? 6.0f : 9.0f;
+	const float thickness = vertical ? p_bar.bar.size.x : p_bar.bar.size.y;
+	const float bar_len = vertical ? p_bar.bar.size.y : p_bar.bar.size.x;
+	const Rect2 &button = p_start ? p_bar.button_start : p_bar.button_end;
+	const float button_len = vertical ? button.size.y : button.size.x;
+	if (button_len <= 0.0f) {
+		return Rect2();
+	}
+	const float origin = vertical ? p_bar.bar.position.y : p_bar.bar.position.x;
+	float start; // where the triangle starts along the bar
+	if (button_len >= thickness) {
+		if (p_start) {
+			start = origin + (thin ? (vertical ? 4.0f : 3.0f) : (vertical ? 6.0f : 5.0f));
+		} else {
+			start = origin + bar_len - (thin ? (vertical ? 7.0f : 6.0f) : (vertical ? 12.0f : 11.0f));
+		}
+	} else {
+		start = (vertical ? button.position.y : button.position.x) + Math::round((button_len - along) * 0.5f);
+	}
+	const float cross = (vertical ? p_bar.bar.position.x : p_bar.bar.position.y) + Math::floor((thickness - across) * 0.5f);
+	start = Math::round(start);
+	return vertical ? Rect2(Math::round(cross), start, across, along) : Rect2(start, Math::round(cross), along, across);
 }
 
 bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
@@ -931,7 +1085,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 		out.overlay = bg.overlay;
 		out.bar = bg.bar;
 		out.track = bg.track;
-		out.thumb = bg.thumb;
+		out.thumb = bg.thumb_visual.size.x * bg.thumb_visual.size.y > 0.0f ? bg.thumb_visual : bg.thumb;
 		out.button_start = bg.button_start;
 		out.button_end = bg.button_end;
 		const uint32_t thumb_state = part_state(p_box, bg.vertical, ScrollController::PART_THUMB);
@@ -945,24 +1099,42 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 			out.button_end_style = bg.button_end.size.x * bg.button_end.size.y > 0.0f ? part_style(g.styled, PSEUDO_ELEMENT_SCROLLBAR_BUTTON, part_state(p_box, bg.vertical, ScrollController::PART_BUTTON_END)) : nullptr;
 			continue;
 		}
-		if (!st.scrollbar_color_auto) {
-			out.thumb_color = st.scrollbar_thumb_color;
-			out.track_color = st.scrollbar_track_color;
-			out.thumb_radius = bg.overlay ? 3.0f : 0.0f;
-		} else if (bg.overlay) {
-			out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
+		if (bg.overlay) {
+			if (!st.scrollbar_color_auto) {
+				out.thumb_color = st.scrollbar_thumb_color;
+				out.track_color = st.scrollbar_track_color;
+			} else {
+				out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
+			}
 			out.thumb_radius = 3.0f;
-		} else {
-			const float c = active ? 0.471f : (hot ? 0.659f : 0.757f);
-			out.thumb_color = Color(c, c, c, 1.0f);
-			out.track_color = Color(0.945f, 0.945f, 0.945f, 1.0f);
+			continue;
+		}
+		// Chrome's own bar: a pill thumb, a button with a triangle at each end.
+		const ScrollbarPalette pal = palette(st);
+		out.track_color = pal.track;
+		const bool explicit_colors = !st.scrollbar_color_auto;
+		out.thumb_color = (!explicit_colors && (hot || active)) ? pal.hover : pal.thumb;
+		out.thumb_radius = MIN(out.thumb.size.x, out.thumb.size.y) * 0.5f;
+		for (int k = 0; k < 2; k++) {
+			const int part = k == 0 ? ScrollController::PART_BUTTON_START : ScrollController::PART_BUTTON_END;
+			const bool vertical = bg.vertical;
+			ScrollbarArrow &a = out.arrows[k];
+			a.thin = bg.thin;
+			a.direction = vertical ? k : 2 + k;
+			a.rect = _arrow_rect(bg, k == 0);
+			const ScrollController &sc = view->scroller;
+			const bool disabled = k == 0 ? bg.start_disabled : bg.end_disabled;
+			const bool on = sc.hover.box == p_box && sc.hover.vertical == vertical && sc.hover.part == part;
+			const bool pressed = sc.drag.box == p_box && sc.drag.vertical == vertical && sc.drag.repeating && sc.drag.part == part;
+			a.pressed = pressed && !disabled;
+			a.color = ((on || pressed) && !disabled) ? pal.hover : pal.thumb;
 		}
 	}
 	r_visual.corner = g.corner;
 	if (g.custom) {
 		r_visual.corner_style = part_style(g.styled, PSEUDO_ELEMENT_SCROLLBAR_CORNER, SB_STATE_CORNER_PRESENT);
 	} else {
-		r_visual.corner_color = st.scrollbar_color_auto ? Color(0.945f, 0.945f, 0.945f, 1.0f) : st.scrollbar_track_color;
+		r_visual.corner_color = palette(st).track;
 	}
 	return true;
 }
@@ -970,14 +1142,14 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Scrollbars: hit testing and dragging
 
-bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit) {
+bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit, float p_slop) {
 	r_hit = BarHit();
 	const LayoutTree &t = p_view.layout_tree;
 	if (t.boxes.size() < 2) {
 		return false;
 	}
 	LocalVector<BoxId> candidates;
-	const BoxId under = t.hit_test(p_point);
+	const BoxId under = t.hit_test(p_point, p_view.style_engine.get_computed_stamp());
 	for (BoxId b = under; b != INVALID_BOX && b < t.boxes.size() && b != 0; b = t.boxes[b].parent) {
 		if (t.boxes[b].style && t.boxes[b].style->is_scroll_container()) {
 			candidates.push_back(b);
@@ -995,8 +1167,8 @@ bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit
 			if (!bg.present) {
 				continue;
 			}
-			// An overlay thumb is a slim target: give it a few px.
-			const Rect2 thumb = bg.overlay ? bg.thumb.grow(3.0f) : bg.thumb;
+			// An overlay thumb is a slim target: give it a few px (a finger's worth for a touch).
+			const Rect2 thumb = bg.overlay ? bg.thumb.grow(p_slop) : bg.thumb;
 			BarPart part = PART_NONE;
 			if (bg.thumb.size.x > 0.0f && thumb.has_point(local)) {
 				part = PART_THUMB;
@@ -1052,7 +1224,12 @@ void ScrollController::_repeat_step(HtmlView &p_view) {
 	const Vector2 port = p_view._scrollport_size(box);
 	float step = 0.0f;
 	if (drag.part == PART_BUTTON_START || drag.part == PART_BUTTON_END) {
-		step = 40.0f;
+		step = BAR_BUTTON_STEP;
+		// A button at the end it scrolls towards does nothing (Chrome draws it the same and gives it no hover).
+		ViewScrollbars::Geometry g;
+		if (p_view.scrollbar_support.geometry(box, g) && (drag.part == PART_BUTTON_START ? g.bars[vertical ? 0 : 1].start_disabled : g.bars[vertical ? 0 : 1].end_disabled)) {
+			return;
+		}
 	} else {
 		step = (vertical ? port.y : port.x) * 0.875f;
 		// A held track click stops where the thumb reaches the pointer.
@@ -1066,7 +1243,7 @@ void ScrollController::_repeat_step(HtmlView &p_view) {
 		}
 	}
 	const float sign = (drag.part == PART_BUTTON_START || drag.part == PART_TRACK_BEFORE) ? -1.0f : 1.0f;
-	scroll_by(p_view, box, vertical ? Vector2(0, sign * step) : Vector2(sign * step, 0), SOURCE_PAGE, BEHAVIOR_INSTANT);
+	scroll_by(p_view, box, vertical ? Vector2(0, sign * step) : Vector2(sign * step, 0), SOURCE_PAGE, BEHAVIOR_SMOOTH);
 }
 
 bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event) {
@@ -1074,16 +1251,55 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 		return false;
 	}
 	if (!p_event->is_pressed()) {
-		if (drag.active || drag.repeating) {
-			drag = BarDrag();
-			p_view.paint_forced = true;
-			p_view.queue_update();
-			return true;
-		}
+		return _bar_release(p_view);
+	}
+	return _bar_press(p_view, p_event->get_position(), OVERLAY_THUMB_SLOP);
+}
+
+bool ScrollController::_bar_release(HtmlView &p_view) {
+	if (drag.active || drag.repeating) {
+		drag = BarDrag();
+		touch_index = -1;
+		p_view.paint_forced = true;
+		p_view.queue_update();
+		return true;
+	}
+	return false;
+}
+
+bool ScrollController::bar_touch_press(HtmlView &p_view, int p_index, const Vector2 &p_position) {
+	if (touch_index >= 0 || drag.active || drag.repeating) {
+		return false; // one finger works a bar at a time
+	}
+	if (!_bar_press(p_view, p_position, TOUCH_THUMB_SLOP)) {
 		return false;
 	}
+	touch_index = p_index;
+	return true;
+}
+
+bool ScrollController::bar_touch_drag(HtmlView &p_view, int p_index, const Vector2 &p_position) {
+	if (touch_index != p_index) {
+		return false;
+	}
+	if (drag.active) {
+		_bar_drag_to(p_view, p_position);
+	}
+	return true;
+}
+
+bool ScrollController::bar_touch_release(HtmlView &p_view, int p_index) {
+	if (touch_index != p_index) {
+		return false;
+	}
+	touch_index = -1;
+	_bar_release(p_view);
+	return true;
+}
+
+bool ScrollController::_bar_press(HtmlView &p_view, const Vector2 &p_position, float p_slop) {
 	BarHit hit;
-	if (!_bar_hit(p_view, p_event->get_position(), hit)) {
+	if (!_bar_hit(p_view, p_position, hit, p_slop)) {
 		return false;
 	}
 	cancel(p_view, hit.box);
@@ -1091,7 +1307,7 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	drag.box = hit.box;
 	drag.vertical = hit.vertical;
 	drag.part = hit.part;
-	drag.press_point = p_event->get_position();
+	drag.press_point = p_position;
 	drag.press_time = clock;
 	drag.last_repeat = clock;
 	ViewScrollbars::Geometry g;
@@ -1103,7 +1319,7 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	switch (hit.part) {
 		case PART_THUMB: {
 			drag.active = true;
-			drag.press = hit.vertical ? p_event->get_position().y : p_event->get_position().x;
+			drag.press = hit.vertical ? p_position.y : p_position.x;
 			const Vector2 cur = _current(p_view, hit.box);
 			drag.start_scroll = hit.vertical ? cur.y : cur.x;
 			const float travel = bg.track_length - bg.thumb_length;
@@ -1124,21 +1340,24 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	return true;
 }
 
+void ScrollController::_bar_drag_to(HtmlView &p_view, const Vector2 &p_position) {
+	const float c = drag.vertical ? p_position.y : p_position.x;
+	const float target = drag.start_scroll + (c - drag.press) * drag.ratio;
+	Vector2 cur = _current(p_view, drag.box);
+	(drag.vertical ? cur.y : cur.x) = target;
+	scroll_to(p_view, drag.box, cur, SOURCE_BAR, BEHAVIOR_INSTANT);
+}
+
 bool ScrollController::bar_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	if (drag.active) {
-		const Vector2 pos = p_event->get_position();
-		const float c = drag.vertical ? pos.y : pos.x;
-		const float target = drag.start_scroll + (c - drag.press) * drag.ratio;
-		Vector2 cur = _current(p_view, drag.box);
-		(drag.vertical ? cur.y : cur.x) = target;
-		scroll_to(p_view, drag.box, cur, SOURCE_BAR, BEHAVIOR_INSTANT);
+		_bar_drag_to(p_view, p_event->get_position());
 		return true;
 	}
 	if (drag.repeating) {
 		return true;
 	}
 	BarHit hit;
-	_bar_hit(p_view, p_event->get_position(), hit);
+	_bar_hit(p_view, p_event->get_position(), hit, OVERLAY_THUMB_SLOP);
 	_set_hover(p_view, hit);
 	return false;
 }
@@ -1262,7 +1481,7 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 	const float max = view->_max_scroll(src.scroller)[axis];
 	// The named ranges of the timeline, as scroll offsets: {start, end}.
 	float whole[2] = { 0.0f, max };
-	float cover[2], contain[2], entry[2], exit_range[2];
+	float cover[2], contain[2], entry[2], exit_range[2], entry_crossing[2], exit_crossing[2];
 	if (src.view) {
 		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
 		if (!it) {
@@ -1280,10 +1499,16 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 		const float o1 = s1 - (port - b), o2 = s0 - a;
 		contain[0] = MIN(o1, o2);
 		contain[1] = MAX(o1, o2);
-		entry[0] = s0 - port + b;
-		entry[1] = s1 - (port - b);
-		exit_range[0] = s0 - a;
-		exit_range[1] = s1 - a;
+		// entry runs from the start of the cover range to the start of the contain range, exit from the end of contain to the end of cover;
+		// the crossings are the box's edges passing the view's edges, which for a box taller than the view is longer than entry and exit.
+		entry[0] = cover[0];
+		entry[1] = contain[0];
+		exit_range[0] = contain[1];
+		exit_range[1] = cover[1];
+		entry_crossing[0] = s0 - port + b;
+		entry_crossing[1] = s1 - (port - b);
+		exit_crossing[0] = s0 - a;
+		exit_crossing[1] = s1 - a;
 		whole[0] = cover[0];
 		whole[1] = cover[1];
 	} else if (max <= 0.0f) {
@@ -1300,12 +1525,16 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 					range = contain;
 					break;
 				case RangePoint::ENTRY:
-				case RangePoint::ENTRY_CROSSING:
 					range = entry;
 					break;
+				case RangePoint::ENTRY_CROSSING:
+					range = entry_crossing;
+					break;
 				case RangePoint::EXIT:
-				case RangePoint::EXIT_CROSSING:
 					range = exit_range;
+					break;
+				case RangePoint::EXIT_CROSSING:
+					range = exit_crossing;
 					break;
 				default:
 					break;

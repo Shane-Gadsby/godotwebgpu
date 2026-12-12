@@ -1630,7 +1630,7 @@ NodeId HtmlView::_node_at(const Vector2 &p_pos) const {
 	if (layout_tree.boxes.size() < 2) {
 		return INVALID_NODE;
 	}
-	BoxId b = layout_tree.hit_test(p_pos);
+	BoxId b = layout_tree.hit_test(p_pos, style_engine.get_computed_stamp());
 	while (b != INVALID_BOX && b < layout_tree.boxes.size()) {
 		const NodeId n = layout_tree.boxes[b].node;
 		if (n != INVALID_NODE && dom.is_alive(n)) {

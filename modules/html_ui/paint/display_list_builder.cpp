@@ -1756,6 +1756,31 @@ class Builder {
 		}
 	}
 
+	// A scrollbar button's triangle as rows (columns, for a horizontal bar) of whole pixels, as Chrome draws it: the tip row is 1 px wide
+	// (2 on a thin bar) and each row after it grows by 2; a pressed arrow loses its base row.
+	void emit_scrollbar_arrow(const ScrollbarArrow &p_arrow) {
+		if (p_arrow.rect.size.x <= 0.0f || p_arrow.rect.size.y <= 0.0f || p_arrow.color.a <= 0.0f) {
+			return;
+		}
+		const bool vertical = p_arrow.direction < 2;
+		const bool tip_first = p_arrow.direction == 0 || p_arrow.direction == 2; // up and left: the base is the last row
+		const int rows = (int)(vertical ? p_arrow.rect.size.y : p_arrow.rect.size.x);
+		const float across = vertical ? p_arrow.rect.size.x : p_arrow.rect.size.y;
+		for (int i = 0; i < rows; i++) {
+			const int from_tip = tip_first ? i : rows - 1 - i;
+			if (p_arrow.pressed && from_tip == rows - 1) {
+				continue;
+			}
+			const float w = p_arrow.thin ? 2.0f * (from_tip + 1) : 2.0f * from_tip + 1.0f;
+			const float off = (across - w) * 0.5f;
+			if (vertical) {
+				emit_flat(Rect2(p_arrow.rect.position.x + off, p_arrow.rect.position.y + i, w, 1.0f), p_arrow.color);
+			} else {
+				emit_flat(Rect2(p_arrow.rect.position.x + i, p_arrow.rect.position.y + off, 1.0f, w), p_arrow.color);
+			}
+		}
+	}
+
 	// The scrollbars of p_box (0 is the document), over its content. False when the view draws none for it.
 	bool emit_scrollbars(BoxId p_box) {
 		if (!ctx.scrollbars) {
@@ -1779,6 +1804,10 @@ class Builder {
 				emit_flat(bar.track, bar.track_color);
 			}
 			emit_scrollbar_part(bar.thumb, bar.thumb_style, bar.thumb_color, bar.thumb_radius, p_box);
+			if (!bar.overlay) {
+				emit_scrollbar_arrow(bar.arrows[0]);
+				emit_scrollbar_arrow(bar.arrows[1]);
+			}
 		}
 		if (vis.corner.size.x > 0.0f && vis.corner.size.y > 0.0f) {
 			emit_scrollbar_part(vis.corner, vis.corner_style, vis.corner_color, 0.0f, p_box);
