@@ -87,9 +87,9 @@ func _rebuild() -> void:
 	el("gold").text_content = str(gold)
 	var html := ""
 	for s in stock:
-		var cant := gold < int(s.price) or int(s.get("stock", 99)) <= 0
+		var can't := gold < int(s.price) or int(s.get("stock", 99)) <= 0
 		html += "<li><button class=\"ui-ware%s\" data-mode=\"buy\" data-id=\"%s\"><span class=\"name\">%s</span><span class=\"qty\">%s</span><span class=\"price\">%d</span></button></li>" % [
-			" -cant" if cant else "", String(s.id).xml_escape(true), String(s.name).xml_escape(), ("x%d" % s.stock) if s.has("stock") else "", int(s.price)]
+			" -can't" if can't else "", String(s.id).xml_escape(true), String(s.name).xml_escape(), ("x%d" % s.stock) if s.has("stock") else "", int(s.price)]
 	el("stock").inner_html = html
 	html = ""
 	for i in inventory:

@@ -332,6 +332,7 @@
 ## Text
 /modules/html_ui/                             @godotengine/gui-nodes
 /modules/html_ui/tests/                       @godotengine/gui-nodes @godotengine/tests
+/modules/html_ui/kits/*/tests/                @godotengine/gui-nodes @godotengine/tests
 /modules/html_ui/**/*.py                      @godotengine/gui-nodes @godotengine/buildsystem
 /modules/html_ui/**/*.sh                      @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem
 /modules/html_ui/tests/**/*.py               @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem
@@ -339,6 +340,7 @@
 /modules/html_ui/*.SCsub                      @godotengine/gui-nodes @godotengine/buildsystem
 /modules/html_ui/doc_classes/                 @godotengine/gui-nodes @godotengine/documentation
 /modules/html_ui/editor/                      @godotengine/gui-nodes @godotengine/editor
+/modules/html_ui/editor/*.py                  @godotengine/gui-nodes @godotengine/editor @godotengine/buildsystem
 /modules/freetype/                            @godotengine/buildsystem
 /modules/msdfgen/                             @godotengine/buildsystem
 /modules/text_server_adv/                     @godotengine/gui-nodes
