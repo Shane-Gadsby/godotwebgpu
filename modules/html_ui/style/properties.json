@@ -166,6 +166,7 @@
 {"name": "mask-clip", "inherited": 0, "initial": "border-box", "anim": "discrete"},
 {"name": "mask-composite", "inherited": 0, "initial": "add", "anim": "discrete"},
 {"name": "mask-mode", "inherited": 0, "initial": "match-source", "anim": "discrete"},
+{"name": "mask-type", "inherited": 0, "initial": "luminance", "anim": "discrete"},
 {"name": "-webkit-box-reflect", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-webkit-text-stroke-width", "inherited": 1, "initial": "0px", "anim": "length"},
 {"name": "-webkit-text-stroke-color", "inherited": 1, "initial": "currentcolor", "anim": "discrete"},

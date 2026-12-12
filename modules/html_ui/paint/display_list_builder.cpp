@@ -2809,7 +2809,20 @@ class Builder {
 	// mask-image and the other mask-* lists: the MaskSpec of the element's layer, or -1 when nothing masks it. The layers are placed
 	// as background layers are (CSS Masking 1 section 6.1 uses the same tiling model), against the geometry boxes mask-origin and
 	// mask-clip name; the layer's own draw covers what the layers can let through, inside the element's ink area.
-	int add_mask(BoxId p_id, const ComputedStyle &p_style, const ResolvedClip *p_clip = nullptr) {
+	// The raster of an SVG <clipPath> or <mask> of the document (url(#id)) over p_box: its alpha is the clip or the mask. Invalid when the
+	// document has no such element (or the page has no styles to write it out with).
+	ResolvedImage svg_reference_image(const String &p_ref, bool p_mask, const Rect2 &p_box) {
+		if (!ctx.styles || !dom || !p_ref.begins_with("#") || p_box.size.x <= 0.0f || p_box.size.y <= 0.0f) {
+			return ResolvedImage();
+		}
+		const String text = svg_serialize_reference(*dom, *ctx.styles, p_ref.substr(1), p_mask, p_box.size);
+		if (text.is_empty()) {
+			return ResolvedImage();
+		}
+		return html_ui_resolve_image(raster_svg(text, p_box.size, Vector2(0, 0)));
+	}
+
+	int add_mask(BoxId p_id, const ComputedStyle &p_style, const ResolvedClip *p_clip = nullptr, const String *p_clip_ref = nullptr) {
 		const Box &bx = box(p_id);
 		MaskSpec spec;
 		Rect2 reach;
@@ -2836,6 +2849,25 @@ class Builder {
 			if (src.image_kind == BackgroundLayer::IMAGE_NONE) {
 				ml.kind = MaskLayerSpec::NONE;
 				spec.layers.push_back(ml);
+				continue;
+			}
+			if (src.image_kind == BackgroundLayer::IMAGE_URL && src.url.begins_with("#")) {
+				// mask-image: url(#id) of an SVG <mask>: its raster over the origin box is the mask (mask-type is already in it).
+				const ResolvedImage ref = svg_reference_image(src.url, true, origin_shape.rect);
+				if (!ref.is_valid()) {
+					ml.kind = MaskLayerSpec::NONE; // no such mask: transparent black, as an image that does not load
+					spec.layers.push_back(ml);
+					continue;
+				}
+				ml.kind = MaskLayerSpec::IMAGE;
+				ml.texture = ref.rid;
+				ml.image_size = ref.size;
+				ml.image_offset = ref.offset;
+				ml.region = ref.region;
+				ml.tile = origin_shape.rect;
+				spec.layers.push_back(ml);
+				reach = have_reach ? reach.merge(ml.clip.rect) : ml.clip.rect;
+				have_reach = true;
 				continue;
 			}
 			const Rect2 origin = origin_shape.rect;
@@ -2926,8 +2958,28 @@ class Builder {
 		for (int i = 0; i < count; i++) {
 			any_source = any_source || p_style.mask_image[i].image_kind != BackgroundLayer::IMAGE_NONE;
 		}
+		ResolvedImage clip_ref;
+		if (p_clip_ref) {
+			clip_ref = svg_reference_image(*p_clip_ref, false, bx.border_rect);
+			any_source = any_source || clip_ref.is_valid();
+		}
 		if (!any_source) {
 			return -1;
+		}
+		if (clip_ref.is_valid()) {
+			// clip-path: url(#id) of an SVG <clipPath>: its raster over the border box, a layer that intersects the ones below.
+			MaskLayerSpec cl;
+			cl.kind = MaskLayerSpec::IMAGE;
+			cl.composite = 2;
+			cl.texture = clip_ref.rid;
+			cl.image_size = clip_ref.size;
+			cl.image_offset = clip_ref.offset;
+			cl.region = clip_ref.region;
+			cl.tile = bx.border_rect;
+			cl.clip.rect = bx.border_rect;
+			reach = have_reach ? reach.intersection(cl.clip.rect) : cl.clip.rect;
+			have_reach = true;
+			spec.layers.insert(0, cl);
 		}
 		if (p_clip && (p_clip->kind == ResolvedClip::ROUNDED || p_clip->kind == ResolvedClip::POLYGON)) {
 			// The element's clip-path, as the top layer that intersects the mask (a canvas group cannot sit inside this one).
@@ -3303,10 +3355,13 @@ class Builder {
 		if (st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind != ClipPath::NONE) {
 			has_path_clip = html_ui_resolve_clip_path(b, *st, path_clip);
 		}
+		// clip-path: url(#id): the clip of an SVG <clipPath> is a mask layer (a raster of it), which an element that also has a mask folds in.
+		const bool clip_ref = st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind == ClipPath::URL && st->clip_path.url.begins_with("#");
+		const bool wants_mask = st && (st->has_mask() || clip_ref);
 		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
 		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
 		const bool no_blend = plain_box && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]);
-		const bool wrap = no_blend && real_depth > 0 && (st->has_mask() || path_group || !st->filter.is_empty() || !st->godot_material.is_empty());
+		const bool wrap = no_blend && real_depth > 0 && (wants_mask || path_group || !st->filter.is_empty() || !st->godot_material.is_empty());
 		const bool eff0 = real_depth == 0 || wrap;
 		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
 		Vector<ViewportStage> chain_stages;
@@ -3321,7 +3376,7 @@ class Builder {
 		}
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
 		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
-		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && st->has_mask() && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr) : -1;
+		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && wants_mask && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr, clip_ref ? &st->clip_path.url : nullptr) : -1;
 		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
 		int outer_mask = -1;
 		int outer_material = -1;

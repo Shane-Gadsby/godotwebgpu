@@ -1277,7 +1277,7 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 // ---- URLs ----
 
 String css_resolve_url(const String &p_url, const String &p_base_path) {
-	if (p_url.is_empty() || p_url.contains("://") || p_url.begins_with("data:") || p_url.begins_with("blob:") || p_url.begins_with("/") || p_base_path.is_empty()) {
+	if (p_url.is_empty() || p_url.begins_with("#") || p_url.contains("://") || p_url.begins_with("data:") || p_url.begins_with("blob:") || p_url.begins_with("/") || p_base_path.is_empty()) {
 		return p_url;
 	}
 	return p_base_path.get_base_dir().path_join(p_url).simplify_path();

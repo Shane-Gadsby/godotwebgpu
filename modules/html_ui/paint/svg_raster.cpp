@@ -718,6 +718,9 @@ struct Serializer {
 		}
 		const ComputedStyle *cs = styles.get(dom, p_node);
 		out += "<" + tag;
+		if (lower == "mask" && cs && cs->mask_type == 1 && !dom.has_attribute(p_node, StringName("mask-type"))) {
+			out += " mask-type=\"alpha\""; // the mask-type property (CSS) of the element: the SVG attribute is what the renderer reads
+		}
 		if (p_root) {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
@@ -825,6 +828,48 @@ struct Serializer {
 };
 
 } // namespace
+
+String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, const String &p_id, bool p_mask, const Vector2 &p_size) {
+	if (p_id.is_empty() || p_size.x <= 0.0f || p_size.y <= 0.0f) {
+		return String();
+	}
+	const NodeId target = const_cast<Dom &>(p_dom).get_element_by_id(StringName(p_id));
+	if (target == INVALID_NODE || !p_dom.is_alive(target) || String(p_dom.get(target).tag).to_lower() != (p_mask ? "mask" : "clippath")) {
+		return String();
+	}
+	Serializer s{ p_dom, p_styles };
+	const String w = css_format_number(p_size.x), h = css_format_number(p_size.y);
+	const String root = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + w + "\" height=\"" + h + "\" viewBox=\"0 0 " + w + " " + h + "\">";
+	if (p_mask) {
+		// The renderer takes every <mask> as a luminance mask. A mask-type: alpha one is drawn as the group it holds instead, and the
+		// alpha of that picture is the mask.
+		const ComputedStyle *cs = p_styles.get(p_dom, target);
+		const bool alpha = (cs && cs->mask_type == 1) || (p_dom.get_attribute(target, StringName("mask-type")) && p_dom.get_attribute(target, StringName("mask-type"))->strip_edges().to_lower() == "alpha");
+		if (alpha) {
+			const NodeId parent = p_dom.get(target).parent;
+			const ComputedStyle *parent_style = parent != INVALID_NODE && p_dom.get(parent).type == NODE_ELEMENT ? p_styles.get(p_dom, parent) : nullptr;
+			s.included.insert(p_id);
+			s.in_external++;
+			s.element(target, parent_style, false);
+			s.in_external--;
+			String xml = s.out;
+			if (!xml.begins_with("<mask") || !xml.ends_with("</mask>")) {
+				return String();
+			}
+			xml = "<g" + xml.substr(5, xml.length() - 5 - 7) + "</g>";
+			const String *units = p_dom.get_attribute(target, StringName("maskcontentunits"));
+			if (units && units->strip_edges() == "objectBoundingBox") {
+				xml = "<g transform=\"scale(" + w + " " + h + ")\">" + xml + "</g>";
+			}
+			return root + (s.external.is_empty() ? String() : "<defs>" + s.external + "</defs>") + xml + "</svg>";
+		}
+	}
+	s.include_external(p_id);
+	if (s.external.is_empty()) {
+		return String();
+	}
+	return root + "<defs>" + s.external + "</defs><rect width=\"" + w + "\" height=\"" + h + "\" fill=\"#fff\" " + (p_mask ? "mask" : "clip-path") + "=\"url(#" + p_id + ")\"/></svg>";
+}
 
 String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles) {
 	if (p_node == INVALID_NODE || !p_dom.is_alive(p_node)) {

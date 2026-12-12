@@ -689,6 +689,16 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			(composite ? s.mask_composite : s.mask_mode) = items;
 			return 1;
 		}
+		case CSS_PROP_MASK_TYPE: {
+			if (r.accept_ident("luminance")) {
+				s.mask_type = 0;
+			} else if (r.accept_ident("alpha")) {
+				s.mask_type = 1;
+			} else {
+				return 0;
+			}
+			return r.at_end() ? 1 : 0;
+		}
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH: {
 			if (r.accept_ident("thin")) {
 				s.text_stroke_width = 1.0f;
@@ -795,6 +805,9 @@ bool css_copy_masking_property(CssProp p, const ComputedStyle &from, ComputedSty
 		case CSS_PROP_MASK_MODE:
 			to.mask_mode = from.mask_mode;
 			return true;
+		case CSS_PROP_MASK_TYPE:
+			to.mask_type = from.mask_type;
+			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			to.text_stroke_width = from.text_stroke_width;
 			return true;
@@ -848,7 +861,7 @@ bool css_masking_styles_differ(const ComputedStyle &a, const ComputedStyle &b) {
 		}
 		return true;
 	};
-	return !(a.clip_path == b.clip_path) || !(a.box_reflect == b.box_reflect) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
+	return !(a.clip_path == b.clip_path) || !(a.box_reflect == b.box_reflect) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.mask_type != b.mask_type || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
 }
 
 // getComputedStyle for them. False when p is not one.
@@ -921,6 +934,9 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 				parts.push_back(names[b % 3]);
 			}
 			r_out = join(parts, "match-source");
+			return true;
+		case CSS_PROP_MASK_TYPE:
+			r_out = s.mask_type == 1 ? "alpha" : "luminance";
 			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			r_out = css_serialize_length(Length::make_px(s.text_stroke_width));

@@ -1177,6 +1177,7 @@ struct ComputedStyle {
 	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
 	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
 	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	uint8_t mask_type = 0; // mask-type on an SVG <mask>: 0 luminance, 1 alpha (read when the element is written out as SVG)
 	BoxReflect box_reflect;
 	bool has_mask() const {
 		for (const BackgroundLayer &l : mask_image) {

@@ -514,6 +514,43 @@ TEST_CASE("[HtmlUI][Mask] canvas groups do not nest, so a group inside a group g
 	memdelete(f);
 }
 
+TEST_CASE("[HtmlUI][Mask] mask-type parses and computes") {
+	CHECK(value_of("mask-type", "alpha") == "alpha");
+	CHECK(value_of("mask-type", "luminance") == "luminance");
+	CHECK(value_of("mask-type", "none") == "<invalid>");
+	CHECK(value_of("mask-type", "alpha luminance") == "<invalid>");
+	TestHtmlUIStyle::Page p("<div id=a></div>", "");
+	CHECK(p.computed("a", "mask-type") == "luminance");
+}
+
+TEST_CASE("[HtmlUI][Mask] clip-path and mask-image can name an SVG clipPath or mask of the page") {
+	HtmlView *view = make_view("<svg width=0 height=0><defs><clipPath id=c><circle cx=50 cy=50 r=30 /></clipPath>"
+							   "<mask id=m><rect width=100 height=100 fill='#fff' /></mask>"
+							   "<mask id=am mask-type=alpha><rect width=100 height=100 fill='#000' /></mask></defs></svg>"
+							   "<div id=a style='width:100px;height:100px;clip-path:url(#c)'></div>"
+							   "<div id=b style='width:100px;height:100px;mask-image:url(#m)'></div>"
+							   "<div id=c2 style='width:100px;height:100px;mask:url(#am)'></div>"
+							   "<div id=d style='width:100px;height:100px;clip-path:url(#nothing)'></div>"
+							   "<div id=e style='width:100px;height:100px;clip-path:url(#m)'></div>"
+							   "<div id=f style='width:100px;height:100px;clip-path:url(#c);mask-image:linear-gradient(#000,transparent)'></div>");
+	const DisplayList &list = view->get_display_list();
+	// a, b, c2 and f have a mask; d names nothing and e names the wrong kind of element, so they are not clipped.
+	REQUIRE(list.masks.size() == 4);
+	REQUIRE(list.masks[0].layers.size() == 1);
+	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::IMAGE); // a: the clipPath's raster
+	CHECK(list.masks[0].layers[0].tile == Rect2(0, 0, 100, 100));
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::IMAGE); // b: the mask's raster
+	CHECK(list.masks[2].layers[0].kind == MaskLayerSpec::IMAGE);
+	REQUIRE(list.masks[3].layers.size() == 2); // f: the gradient and, above it, the clip that intersects it
+	CHECK(list.masks[3].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[3].layers[0].composite == 2);
+	CHECK(list.masks[3].layers[1].kind == MaskLayerSpec::GRADIENT);
+	CHECK(value_of("clip-path", "url(#c)") == "url(\"#c\")");
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Mask] a mask does not change what a pointer hits") {
 	HtmlView *view = make_view("<div id=a style='position:absolute;left:0;top:0;width:100px;height:100px;mask-image:linear-gradient(to right,transparent,transparent)'></div>");
 	CHECK(id_at(view, Vector2(50, 50)) == "a");
