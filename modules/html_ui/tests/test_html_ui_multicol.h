@@ -180,6 +180,65 @@ TEST_CASE("[HtmlUI][Multicol] a block over a break has a piece in each column, a
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Multicol] box-decoration-break: clone repeats the edges in every column, and the content makes room for them") {
+	// Column height 100: p takes 30, the card's top edges (2 + 3) 5, so x1 and x2 end at 95, which is where the 5 of its bottom edges begin.
+	HtmlView *view = make_view(String(BASE) + "<style>#card{border:2px solid #000;padding:3px;margin:0;box-decoration-break:clone}</style><div id='mc' style='height:100px;column-fill:auto'><div id='p' class='b'>p</div>"
+											  "<div id='card'><div id='x1' class='b'>1</div><div id='x2' class='b'>2</div><div id='x3' class='b'>3</div></div></div>");
+	const Box &card = box_of(view, "card");
+	REQUIRE(card.block_fragments.size() == 2);
+	CHECK(rect_of(view, "x1").position.y == 35.0f);
+	CHECK(rect_of(view, "x2").position.y == 65.0f);
+	// The next column opens with the top edges again: x3 sits 5 under its top, and the last piece is 5 + 30 + 5 tall.
+	CHECK(rect_of(view, "x3").position.y == 5.0f);
+	CHECK(card.block_fragments[0].border_rect.position.y == 30.0f);
+	CHECK(card.block_fragments[0].border_rect.size.y == 70.0f);
+	CHECK(card.block_fragments[1].border_rect.position.y == 0.0f);
+	CHECK(card.block_fragments[1].border_rect.size.y == 40.0f);
+	memdelete(view);
+
+	// Slice (the default) makes no room: x3 is at the top of its column.
+	view = make_view(String(BASE) + "<style>#card{border:2px solid #000;padding:3px;margin:0}</style><div id='mc' style='height:100px;column-fill:auto'><div id='p' class='b'>p</div>"
+									"<div id='card'><div id='x1' class='b'>1</div><div id='x2' class='b'>2</div><div id='x3' class='b'>3</div></div></div>");
+	CHECK(rect_of(view, "x3").position.y == 0.0f);
+	memdelete(view);
+
+	// Nested clones: the inner box's pieces start under the outer's edges, and the content under both.
+	view = make_view(String(BASE) + "<style>#o{border:2px solid #000;padding:3px;margin:0;box-decoration-break:clone}#i{border:1px solid #f00;padding:1px;box-decoration-break:clone}</style>"
+									"<div id='mc' style='height:100px;column-fill:auto'><div id='p' class='b'>p</div>"
+									"<div id='o'><div id='i'><div id='x1' class='b'>1</div><div id='x2' class='b'>2</div><div id='x3' class='b'>3</div></div></div></div>");
+	const Box &outer = box_of(view, "o");
+	const Box &inner = box_of(view, "i");
+	REQUIRE(outer.block_fragments.size() == 2);
+	REQUIRE(inner.block_fragments.size() == 2);
+	// 30 + 5 + 2 above x1, and 2 + 5 under the content that stays: x1 ends at 67, x2 would end at 97 > 100 - 7.
+	CHECK(rect_of(view, "x1").position.y == 37.0f);
+	CHECK(rect_of(view, "x2").position.y == 7.0f);
+	CHECK(outer.block_fragments[1].border_rect.position.y == 0.0f);
+	CHECK(inner.block_fragments[1].border_rect.position.y == 5.0f);
+	CHECK(outer.block_fragments[0].border_rect.size.y == 70.0f);
+	CHECK(inner.block_fragments[0].border_rect.size.y == 60.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] box-decoration-break: clone paints every edge on every piece") {
+	HtmlView *view = make_view(String(BASE) + "<div id='mc' style='height:100px;column-fill:auto'><div id='p' class='b'>p</div>"
+											  "<div id='card' style='border:2px solid #000;background:#cde;padding:3px;box-decoration-break:clone;border-radius:8px'><div class='b'>1</div><div class='b'>2</div><div class='b'>3</div></div></div>");
+	REQUIRE(box_of(view, "card").block_fragments.size() == 2);
+	int card_ops = 0;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_BOX && op.color.is_equal_approx(Color(0xcc / 255.0f, 0xdd / 255.0f, 0xee / 255.0f))) {
+			card_ops++;
+			for (int i = 0; i < 4; i++) {
+				CHECK(op.border_widths[i] == 2.0f);
+			}
+			CHECK(op.shape.radii[0].x > 0.0f);
+			CHECK(op.shape.radii[2].x > 0.0f);
+		}
+	}
+	CHECK(card_ops == 2);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Multicol] column rules sit in the middle of the gaps") {
 	HtmlView *view = make_view(String(BASE) + "<div id='mc' style='column-rule:4px solid red'>" + blocks(6) + "</div>");
 	const Box &mc = box_of(view, "mc");

@@ -877,5 +877,15 @@
   "off": 0.0002,
   "mean": 0.15,
   "worst": 60
+ },
+ "inline_slice_rtl": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.1
+ },
+ "multicol_clone": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.1
  }
 }

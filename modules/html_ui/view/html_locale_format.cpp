@@ -60,6 +60,11 @@ bool _in(const String &p_lang, const char *p_list) {
 	return (String(" ") + p_list + " ").find(" " + p_lang + " ") >= 0;
 }
 
+// Chrome 159 writes Arabic with Western digits and separators ("ar", ar-AE, the Maghreb) and with Arabic-Indic ones in the Mashreq (ar-SA, ar-EG ...).
+bool _arabic_digits(const String &p_locale_key) {
+	return _in(p_locale_key, "ar_sa ar_eg ar_iq ar_jo ar_kw ar_lb ar_om ar_qa ar_bh ar_ye ar_sy ar_sd ar_ps ar_il");
+}
+
 struct Separators {
 	String group = ",";
 	String decimal = ".";
@@ -101,7 +106,7 @@ Separators _separators(const String &p_locale) {
 		if (_in(lang, "ru uk cs sk sv nb no fi bg")) {
 			s.percent_gap = String::chr(0xA0);
 		}
-	} else if (_in(lang, "ar fa ur ps")) {
+	} else if (_in(lang, "fa ur ps") || (lang == "ar" && _arabic_digits(l))) {
 		s.group = String::chr(0x66C);
 		s.decimal = String::chr(0x66B);
 	} else if (lang == "hi" || lang == "bn" || l == "en_in") {
@@ -169,7 +174,7 @@ static String _format_number_with(double p_value, int p_decimals, const String &
 		out += sep.decimal + frac;
 	}
 	// The language's own digits (Arabic-Indic, Persian ...) where it has them.
-	if (TS.is_valid() && !lang.is_empty()) {
+	if (TS.is_valid() && !lang.is_empty() && (lang != "ar" || _arabic_digits(_locale_of(p_locale)))) {
 		String native = TS->format_number(out.replace(sep.group, "\x01").replace(sep.decimal, "\x02"), lang);
 		out = native.replace("\x01", sep.group).replace("\x02", sep.decimal);
 	}
@@ -273,7 +278,7 @@ String format_date(double p_unix_time, const String &p_style, const String &p_lo
 	} else {
 		out = named(false);
 	}
-	if (TS.is_valid() && !lang.is_empty() && p_style != "iso") {
+	if (TS.is_valid() && !lang.is_empty() && p_style != "iso" && (lang != "ar" || _arabic_digits(_locale_of(p_locale)))) {
 		out = TS->format_number(out, lang); // digits in the language's own
 	}
 	return out;
@@ -317,12 +322,12 @@ const Currency currencies[] = {
 	{ "DKK", "DKK", "kr", 2, "Danish krone", "Danish kroner" },
 	{ "PLN", "PLN", "z\xC5\x82", 2, "Polish zloty", "Polish zlotys" },
 	{ "CZK", "CZK", "K\xC4\x8D", 2, "Czech koruna", "Czech korunas" },
-	{ "HUF", "HUF", "Ft", 2, "Hungarian forint", "Hungarian forints" },
+	{ "HUF", "HUF", "Ft", 0, "Hungarian forint", "Hungarian forints" },
 	{ "TRY", "TRY", "\xE2\x82\xBA", 2, "Turkish lira", "Turkish Lira" },
 	{ "UAH", "UAH", "\xE2\x82\xB4", 2, "Ukrainian hryvnia", "Ukrainian hryvnias" },
 	{ "ILS", "\xE2\x82\xAA", "\xE2\x82\xAA", 2, "Israeli new shekel", "Israeli new shekels" },
 	{ "THB", "THB", "\xE0\xB8\xBF", 2, "Thai baht", "Thai baht" },
-	{ "IDR", "IDR", "Rp", 2, "Indonesian rupiah", "Indonesian rupiahs" },
+	{ "IDR", "IDR", "Rp", 0, "Indonesian rupiah", "Indonesian rupiahs" },
 	{ "VND", "\xE2\x82\xAB", "\xE2\x82\xAB", 0, "Vietnamese dong", "Vietnamese dong" },
 	{ "PHP", "\xE2\x82\xB1", "\xE2\x82\xB1", 2, "Philippine peso", "Philippine pesos" },
 	{ "SAR", "SAR", "SAR", 2, "Saudi riyal", "Saudi riyals" },
@@ -332,7 +337,7 @@ const Currency currencies[] = {
 	{ "NGN", "NGN", "\xE2\x82\xA6", 2, "Nigerian naira", "Nigerian nairas" },
 	{ "ARS", "ARS", "$", 2, "Argentine peso", "Argentine pesos" },
 	{ "CLP", "CLP", "$", 0, "Chilean peso", "Chilean pesos" },
-	{ "COP", "COP", "$", 2, "Colombian peso", "Colombian pesos" },
+	{ "COP", "COP", "$", 0, "Colombian peso", "Colombian pesos" },
 	{ "KWD", "KWD", "KWD", 3, "Kuwaiti dinar", "Kuwaiti dinars" },
 	{ "BHD", "BHD", "BHD", 3, "Bahraini dinar", "Bahraini dinars" },
 	{ nullptr, nullptr, nullptr, 0, nullptr, nullptr }
@@ -346,6 +351,21 @@ const CurLocaleData *_cur_locale_data(const String &p_locale) {
 	const String lang = _language_of(p_locale);
 	const CurLocaleData *by_language = nullptr;
 	for (const CurLocaleData &d : cur_locale_data) {
+		if (full == d.key) {
+			return &d;
+		}
+		if (lang == d.key) {
+			by_language = &d;
+		}
+	}
+	return by_language;
+}
+
+const CurNameExtra *_cur_name_extra(const String &p_locale) {
+	const String full = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	const CurNameExtra *by_language = nullptr;
+	for (const CurNameExtra &d : cur_name_extra) {
 		if (full == d.key) {
 			return &d;
 		}
@@ -380,13 +400,39 @@ int _cur_index(const String &p_code) {
 	return -1;
 }
 
-// CLDR's plural form of an amount written with p_digits fraction digits (Intl keeps the zeros): 0 one, 1 few, 2 many, 3 other. i is the integer
-// part and p_whole whether the fraction is all zeros.
+// CLDR's plural form of an amount written with p_digits fraction digits (Intl keeps the zeros): 0 one, 1 few, 2 many, 3 other, 4 two, 5 zero
+// (the last two only Arabic and Hebrew have). i is the integer part and p_whole whether the fraction is all zeros.
 int _currency_plural(const String &p_locale, int64_t p_i, bool p_whole, int p_digits) {
 	const String lang = _language_of(p_locale);
 	const bool no_fraction = p_digits == 0;
 	const bool n_is_one = p_whole && p_i == 1;
 	const int64_t m10 = p_i % 10, m100 = p_i % 100;
+	if (lang == "he") {
+		// one: i = 1 and v = 0, or i = 0 and v != 0; two: i = 2 and v = 0.
+		if ((p_i == 1 && no_fraction) || (p_i == 0 && !no_fraction)) {
+			return 0;
+		}
+		return p_i == 2 && no_fraction ? 4 : 3;
+	}
+	if (lang == "ar") {
+		if (!p_whole) {
+			return 3;
+		}
+		if (p_i == 0) {
+			return 5;
+		}
+		if (p_i == 1) {
+			return 0;
+		}
+		if (p_i == 2) {
+			return 4;
+		}
+		return m100 >= 3 && m100 <= 10 ? 1 : (m100 >= 11 ? 2 : 3);
+	}
+	if (lang == "da") {
+		// one: n = 1, or t != 0 and i = 0 or 1.
+		return n_is_one || (!p_whole && p_i <= 1) ? 0 : 3;
+	}
 	if (lang == "ru" || lang == "uk") {
 		if (!no_fraction) {
 			return 3;
@@ -423,7 +469,7 @@ int _currency_plural(const String &p_locale, int64_t p_i, bool p_whole, int p_di
 		}
 		return p_i <= 1 ? 0 : 3;
 	}
-	if (_in(lang, "es tr hu el nb da")) {
+	if (_in(lang, "es tr hu el nb")) {
 		return n_is_one ? 0 : 3;
 	}
 	if (lang == "hi") {
@@ -466,8 +512,14 @@ String _format_currency_data(double p_value, int p_currency, int p_digits, bool 
 		}
 		const int64_t scale = (int64_t)Math::pow(10.0, (double)p_digits);
 		const int64_t scaled = (int64_t)Math::round(Math::abs(p_value) * (double)scale);
-		int form = _currency_plural(p_locale, scaled / scale, scaled % scale == 0, p_digits);
-		const char *name = nd->forms[p_currency][form];
+		const int form = _currency_plural(p_locale, scaled / scale, scaled % scale == 0, p_digits);
+		const char *name = nullptr;
+		if (form >= 4) {
+			const CurNameExtra *extra = _cur_name_extra(p_locale);
+			name = extra ? extra->forms[p_currency][form - 4] : nullptr;
+		} else {
+			name = nd->forms[p_currency][form];
+		}
 		if (!name) {
 			name = nd->forms[p_currency][3];
 		}
@@ -475,7 +527,9 @@ String _format_currency_data(double p_value, int p_currency, int p_digits, bool 
 	} else {
 		label = String::utf8(ld->sym[p_currency][style == 1 ? 1 : 0]);
 	}
-	const char *tpl = p_negative ? ld->neg[style] : ld->pos[style];
+	// (Turkish lira in tr: a negative accounting amount is written like a standard one.)
+	const int tpl_style = style == 4 && p_negative && (ld->plain_accounting >> p_currency & 1ull) ? 0 : style;
+	const char *tpl = p_negative ? ld->neg[tpl_style] : ld->pos[tpl_style];
 	String out = String::utf8(tpl);
 	if (style != 3 && !label.is_empty()) {
 		// CLDR's currencySpacing: a symbol that is not a symbol character (a code, "kr") gets a no-break space between it and a number.
@@ -491,11 +545,35 @@ String _format_currency_data(double p_value, int p_currency, int p_digits, bool 
 	sep.group = String::utf8(ld->group);
 	sep.decimal = String::utf8(ld->decimal);
 	sep.min_group_2 = ld->min_group_2;
-	sep.indian = ld->indian;
-	out = out.replace("{n}", _format_number_with(Math::abs(p_value), p_digits, p_locale, sep));
-	out = out.replace("{s}", label);
+	sep.indian = style == 4 ? ld->indian_accounting : ld->indian;
+	// A name pattern that writes the symbol too (Turkish): for the currencies whose name amount has one, with the gap CLDR puts between a letter
+	// symbol and the number.
+	String symbol_label;
+	const bool writes_symbol = style == 3 && out.contains("{y}") && (ld->name_symbols >> p_currency & 1ull);
 	if (out.contains("{y}")) {
-		out = out.replace("{y}", String::utf8(ld->sym[p_currency][0])); // a name pattern that writes the symbol too
+		if (writes_symbol) {
+			symbol_label = String::utf8(ld->sym[p_currency][0]);
+			if (!symbol_label.is_empty() && _needs_currency_gap(symbol_label[symbol_label.length() - 1])) {
+				out = out.replace("{y}{n}", "{y}" + String::chr(0xA0) + "{n}");
+			}
+		} else {
+			out = out.replace("{y}", String());
+		}
+	}
+	String number = _format_number_with(Math::abs(p_value), p_digits, p_locale, sep);
+	// ICU 78 mangles Turkish amounts of exactly 0 and 1 in a letter-symbol currency's name ("RUB 0,0 Rus rublesi0"): the last digit of the number
+	// moves behind the name.
+	String tail;
+	if (writes_symbol && !p_negative && _locale_of(p_locale) == "tr_tr" && !symbol_label.is_empty() && _needs_currency_gap(symbol_label[symbol_label.length() - 1]) && !number.is_empty()) {
+		if (Math::abs(p_value) == 0.0 || Math::abs(p_value) == 1.0) {
+			tail = number.substr(number.length() - 1);
+			number = number.substr(0, number.length() - 1);
+		}
+	}
+	out = out.replace("{n}", number);
+	out = out.replace("{s}", label + tail);
+	if (writes_symbol) {
+		out = out.replace("{y}", symbol_label);
 	}
 	return out;
 }

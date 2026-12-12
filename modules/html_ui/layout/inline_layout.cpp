@@ -153,6 +153,7 @@ struct Ifc {
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
+	LocalVector<float> hyph_kern; // at a break only the dictionary allows: what the last letter of the line is wider by than in the word (Chrome shapes the line's end apart from the rest of the word, so the pair kerning across the break is gone); 0 elsewhere
 	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
 	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
 	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there), 2 where only the rest of a word broken before allows one (see rest_points); empty when none
@@ -1126,10 +1127,12 @@ struct InlineBuilder {
 		// `hyphens: none` they are not even a break opportunity. `auto` adds the break opportunities the language's dictionary finds in
 		// words, each with the same hyphen.
 		ifc.hyph.resize(n + 1);
+		ifc.hyph_kern.resize(n + 1);
 		ifc.virt.clear();
 		ifc.rest_points.clear();
 		for (int i = 0; i <= n; i++) {
 			ifc.hyph[i] = 0.0f;
+			ifc.hyph_kern[i] = 0.0f;
 		}
 		for (const Item &it : ifc.items) {
 			if (it.kind != ITEM_TEXT) {
@@ -1157,6 +1160,25 @@ struct InlineBuilder {
 					}
 				}
 				return hyphen_w;
+			};
+			// What the letter before a dictionary break is wider by when it ends the line: shaped alone it has no kerning with the letter after it,
+			// as Chrome's line end (it reshapes the word's part before the break) has none.
+			auto break_kern = [&](int p_o) {
+				if (!have_font || !hfm.font.is_valid() || hs.letter_spacing != 0.0f || p_o < 1 || !ifc.gend[p_o - 1] || !ifc.gend[p_o]) {
+					return 0.0f;
+				}
+				const RID one = ts->create_shaped_text();
+				ts->shaped_text_add_string(one, ifc.text.substr(p_o - 1, 1), hfm.font->get_rids(), hfm.size, parse_features(hs), String(hs.lang).replace("_", "-"));
+				const Glyph *g = ts->shaped_text_get_glyphs(one);
+				const int gc = ts->shaped_text_get_glyph_count(one);
+				float alone = 0.0f;
+				for (int gi = 0; gi < gc; gi++) {
+					alone += g[gi].advance * g[gi].repeat;
+				}
+				ts->free_rid(one);
+				alone *= Math::floor(hs.font_size * 64.0f + 0.0001f) / 64.0f / (float)hfm.size;
+				const float kern = alone - ifc.adv[p_o - 1];
+				return Math::abs(kern) < 1.5f ? kern : 0.0f;
 			};
 			for (int i = it.start; i < it.end && i < n; i++) {
 				if (ifc.text[i] != 0x00AD) {
@@ -1196,6 +1218,7 @@ struct InlineBuilder {
 						ifc.brk[p] = 1;
 						ifc.virt[p] = 1;
 						ifc.hyph[p - 1] = hyphen_width();
+						ifc.hyph_kern[p - 1] = break_kern(p);
 					}
 					// The rest of the word after each of its breaks, hyphenated on its own (and the rest of that after its breaks).
 					LocalVector<int> starts;
@@ -1221,6 +1244,7 @@ struct InlineBuilder {
 							if (!ifc.virt[q] && !ifc.brk[q]) {
 								ifc.virt[q] = 2;
 								ifc.hyph[q - 1] = hyphen_width();
+								ifc.hyph_kern[q - 1] = break_kern(q);
 							}
 							starts.push_back(q);
 						}
@@ -1348,9 +1372,13 @@ float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
 	return w;
 }
 
-float line_width(const Ifc &p_ifc, int p_s, int p_e) {
+// p_reshape: a line that ends at a dictionary break is shaped apart from the rest of its word (min-content sizing keeps the whole word's shaping).
+float line_width(const Ifc &p_ifc, int p_s, int p_e, bool p_reshape = true) {
 	// A line that ends at a soft hyphen shows a hyphen there.
-	const float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
+	float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
+	if (p_reshape && hyphen > 0.0f && p_e - 1 < (int)p_ifc.hyph_kern.size()) {
+		hyphen += p_ifc.hyph_kern[p_e - 1];
+	}
 	// The edges every cloned box open at the line's start and end repeats.
 	// (Blink takes only the edge a cloned box repeats at the start into the fit; the one it repeats at the end may overflow.)
 	const float cloned = p_ifc.clone_start.is_empty() ? 0.0f : p_ifc.clone_start[p_s];
@@ -1470,7 +1498,10 @@ bool score_line_breaks(const Ifc &p_ifc, int p_from, int p_to, int p_lines, floa
 		ScoreCandidate c;
 		c.offset = o;
 		c.pos_no_break = p_ifc.cum[o] - origin;
-		const float hyphen = o - 1 < (int)p_ifc.hyph.size() ? p_ifc.hyph[o - 1] : 0.0f;
+		float hyphen = o - 1 < (int)p_ifc.hyph.size() ? p_ifc.hyph[o - 1] : 0.0f;
+		if (hyphen > 0.0f && o - 1 < (int)p_ifc.hyph_kern.size()) {
+			hyphen += p_ifc.hyph_kern[o - 1];
+		}
 		c.pos_if_break = c.pos_no_break - trim_width(p_ifc, p_from, o) + hyphen;
 		c.hyphenated = hyphen > 0.0f && o < p_to;
 		c.penalty = c.hyphenated ? hyphen_penalty : 0.0f;
@@ -1642,7 +1673,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 			bool hard = (ifc.flags[o - 1] & F_NL) != 0;
 			bool anywhere = (ifc.flags[o - 1] & F_ANYWHERE) && ifc.gend[o];
 			if (o == n || hard || anywhere || allowed_break(ifc, o)) {
-				widest = MAX(widest, line_width(ifc, s, o));
+				widest = MAX(widest, line_width(ifc, s, o, false));
 				s = o;
 			}
 		}
@@ -2649,7 +2680,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
 				if (pieces[pi].kind == PK_TEXT && pieces[pi].hi == ce) {
 					pieces[pi].hyphen_w = ifc.hyph[ce - 1];
-					pieces[pi].w += ifc.hyph[ce - 1];
+					pieces[pi].w += ifc.hyph[ce - 1] + (ce - 1 < (int)ifc.hyph_kern.size() ? ifc.hyph_kern[ce - 1] : 0.0f);
 					break;
 				}
 				if (pieces[pi].kind == PK_TEXT || pieces[pi].kind == PK_ATOMIC) {
