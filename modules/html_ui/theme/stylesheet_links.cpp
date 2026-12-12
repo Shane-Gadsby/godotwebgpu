@@ -382,7 +382,6 @@ bool StylesheetLinks::fit_text(LinkKind p_kind, const String &p_text, LinkFit &r
 	return fit_tokens(p_kind, tokens, r_fit, p_variable_name);
 }
 
-
 static String _num(double p_value, int p_decimals = 3) {
 	String s = String::num(p_value, p_decimals);
 	if (s.contains(".")) {
@@ -446,6 +445,10 @@ Vector<LinkCandidate> StylesheetLinks::list_candidates(const StylesheetVariableI
 			c.value_text = v.value_text;
 			c.converted = c.fit.converted;
 			c.detail = describe_fit(p_kind, c.fit);
+			const CssTokenList trimmed = _trim(value);
+			if (p_kind == LINK_LENGTH_OR_NUMBER && trimmed.size() == 1 && trimmed[0].type == CSS_TOKEN_NUMBER) {
+				c.detail = _num(c.fit.number); // A bare number is not px.
+			}
 			out.push_back(c);
 		}
 		if (p_kind == LINK_FONT) {

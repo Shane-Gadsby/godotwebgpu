@@ -516,7 +516,7 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a font follows a family variable
 	Ref<CssStyleSheet> sheet;
 	Ref<Theme> theme = make_theme(
 			":root { --font-body: \"Inter\", sans-serif; --size: 3px; }\n"
-					"@font-face { font-family: \"Brand\"; src: url(\"" +
+			"@font-face { font-family: \"Brand\"; src: url(\"" +
 					dir.path_join("face.tres") + "\"); }\n",
 			&sheet);
 	ProjectTheme project(theme);

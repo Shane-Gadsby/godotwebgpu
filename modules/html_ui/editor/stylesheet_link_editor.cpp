@@ -146,7 +146,7 @@ void StylesheetLinkPopup::_rebuild() {
 		TreeItem *item = tree->create_item(category);
 		item->set_text(0, c.is_face ? vformat("@font-face  %s", c.label) : c.label);
 		String value = c.value_text;
-		if (!c.is_face && !c.detail.is_empty() && c.detail != c.value_text) {
+		if (!c.is_face && !c.detail.is_empty() && c.detail.remove_char(' ') != c.value_text.remove_char(' ')) {
 			value += "  =  " + c.detail;
 		}
 		item->set_text(1, value);

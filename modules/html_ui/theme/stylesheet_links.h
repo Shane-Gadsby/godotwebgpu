@@ -59,7 +59,6 @@
 // FITTING. fit_tokens() decides whether a value suits a property. The kinds follow what the field is: `px` suffix a length, no suffix a
 // unitless number, `%` a percentage, `°` or radians an angle, `s` and `ms` a duration, Color a colour, Font a list of families.
 
-
 namespace HtmlUI {
 
 enum LinkKind {
