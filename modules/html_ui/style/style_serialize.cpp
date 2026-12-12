@@ -717,9 +717,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_OUTLINE_OFFSET:
 			return px(s.outline_offset);
 		case CSS_PROP_OVERFLOW_X:
-			return css_keyword_name(s.overflow_x, kw_overflow);
+			return css_keyword_name(s.specified_overflow_x(), kw_overflow);
 		case CSS_PROP_OVERFLOW_Y:
-			return css_keyword_name(s.overflow_y, kw_overflow);
+			return css_keyword_name(s.specified_overflow_y(), kw_overflow);
 		case CSS_PROP_Z_INDEX:
 			return s.z_index_auto ? String("auto") : itos(s.z_index);
 		case CSS_PROP_VISIBILITY:
@@ -1498,7 +1498,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r == c ? r : r + " " + c;
 		}
 		case CSS_PROP_OVERFLOW: {
-			String x = css_keyword_name(s.overflow_x, kw_overflow), y = css_keyword_name(s.overflow_y, kw_overflow);
+			String x = css_keyword_name(s.specified_overflow_x(), kw_overflow), y = css_keyword_name(s.specified_overflow_y(), kw_overflow);
 			return x == y ? x : x + " " + y;
 		}
 		case CSS_PROP_FLEX:

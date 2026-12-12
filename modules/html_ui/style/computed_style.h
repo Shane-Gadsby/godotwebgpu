@@ -779,6 +779,11 @@ struct ComputedStyle {
 	float outline_offset = 0.0f;
 	Overflow overflow_x = OVERFLOW_VISIBLE;
 	Overflow overflow_y = OVERFLOW_VISIBLE;
+	// The body when it passed its overflow to the viewport (CSS Overflow 3, "Overflow: propagation to the viewport": the root's own
+	// is visible, so the body's counts): overflow_x/y above are then its used value, visible, and these are what it was given.
+	bool overflow_propagated = false;
+	Overflow propagated_overflow_x = OVERFLOW_VISIBLE;
+	Overflow propagated_overflow_y = OVERFLOW_VISIBLE;
 	int z_index = 0;
 	bool z_index_auto = true;
 	Visibility visibility = VISIBILITY_VISIBLE;
@@ -1060,6 +1065,9 @@ struct ComputedStyle {
 	bool is_inline_level() const { return display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
 	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
+	// What the author wrote for the overflow, used value or not (getComputedStyle, and the viewport's own overflow).
+	Overflow specified_overflow_x() const { return overflow_propagated ? propagated_overflow_x : overflow_x; }
+	Overflow specified_overflow_y() const { return overflow_propagated ? propagated_overflow_y : overflow_y; }
 	bool is_scroll_container() const { return overflow_x != OVERFLOW_VISIBLE && overflow_x != OVERFLOW_CLIP; }
 	// Containment that container-type implies: size containment on the contained axes (the content does not count towards the
 	// box's size) and, with it, an independent formatting context. Chrome gives container-type no more than that: no layout
@@ -1093,6 +1101,10 @@ struct StyleResult {
 	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
+	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up
+	// because the root's is visible. Null before the first style. The viewport's overflow is its specified_overflow_x()/y(), with
+	// visible meaning auto and clip meaning hidden.
+	const ComputedStyle *viewport_style(const Dom &p_dom) const;
 };
 
 // The OpenType features (tag -> value) the font-variant-* properties ask for. font-feature-settings applies over them.

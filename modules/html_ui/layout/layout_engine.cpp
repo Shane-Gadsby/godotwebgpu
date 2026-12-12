@@ -159,20 +159,15 @@ EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
 		return e;
 	}
 	// The root's overflow is the viewport's; when the root does not scroll the body's stands in for it.
-	const ComputedStyle *vs = s;
-	if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && p_dom.get_body() != INVALID_NODE) {
-		if (const ComputedStyle *bs = styles->get(p_dom, p_dom.get_body())) {
-			vs = bs;
-		}
-	}
+	const ComputedStyle *vs = styles->viewport_style(p_dom);
 	float tv = 0.0f, th = 0.0f;
 	scrollbars->thickness(INVALID_NODE, *vs, tv, th);
 	const uint8_t *state = auto_bars.getptr(INVALID_NODE);
-	const bool ys = vs->overflow_y == OVERFLOW_SCROLL, ya = vs->overflow_y == OVERFLOW_AUTO;
-	const bool xs = vs->overflow_x == OVERFLOW_SCROLL, xa = vs->overflow_x == OVERFLOW_AUTO;
+	const bool ys = vs->specified_overflow_y() == OVERFLOW_SCROLL, ya = vs->specified_overflow_y() == OVERFLOW_AUTO;
+	const bool xs = vs->specified_overflow_x() == OVERFLOW_SCROLL, xa = vs->specified_overflow_x() == OVERFLOW_AUTO;
 	const bool stable = (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
 	const bool rtl = s->direction == DIRECTION_RTL;
-	if (tv > 0.0f && (ys || ((ya || vs->overflow_y == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
+	if (tv > 0.0f && (ys || ((ya || vs->specified_overflow_y() == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
 		(rtl ? e.left : e.right) = tv;
 		if (stable && (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
 			(rtl ? e.right : e.left) = tv;
@@ -191,8 +186,8 @@ bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
 		return false;
 	}
 	bool changed = false;
-	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size) {
-		const bool ya = p_style.overflow_y == OVERFLOW_AUTO, xa = p_style.overflow_x == OVERFLOW_AUTO;
+	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size, Overflow p_overflow_x, Overflow p_overflow_y) {
+		const bool ya = p_overflow_y == OVERFLOW_AUTO, xa = p_overflow_x == OVERFLOW_AUTO;
 		if (!ya && !xa) {
 			return;
 		}
@@ -218,20 +213,15 @@ bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
 	for (BoxId id : r_tree.scroll_containers) {
 		const Box &bx = r_tree.boxes[id];
 		if (bx.style && bx.node != INVALID_NODE && !bx.anonymous && bx.node != dom->get_document_element()) {
-			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size);
+			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size, bx.style->overflow_x, bx.style->overflow_y);
 		}
 	}
 	const NodeId root = dom->get_document_element();
 	if (root != INVALID_NODE && r_tree.boxes.size() > 0) {
 		const ComputedStyle *s = styles->get(*dom, root);
 		if (s) {
-			const ComputedStyle *vs = s;
-			if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && dom->get_body() != INVALID_NODE) {
-				if (const ComputedStyle *bs = styles->get(*dom, dom->get_body())) {
-					vs = bs;
-				}
-			}
-			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size);
+			const ComputedStyle *vs = styles->viewport_style(*dom);
+			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size, vs->specified_overflow_x(), vs->specified_overflow_y());
 		}
 	}
 	return changed;
