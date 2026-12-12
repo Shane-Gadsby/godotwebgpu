@@ -127,6 +127,9 @@ struct Fixer {
 	}
 
 	Vector<String> declared_names(LangSymbolKind p_kind) const;
+	// An @import the parser dropped for coming after another rule: taken out where it is and put back where Chrome reads it, after the
+	// sheet's leading @charset and @import rules (or at its start).
+	void move_import_to_top();
 	// A new rule at the end of the file's style sheet (or in a new <style> element); the "|" in p_rule is where the caret goes.
 	bool add_rule(const String &p_title, const String &p_rule);
 	bool add_variable(const String &p_name);
@@ -314,6 +317,65 @@ void Fixer::unknown_property() {
 	property_fixes();
 }
 
+void Fixer::move_import_to_top() {
+	for (const LangSheet &sheet : doc.get_sheets()) {
+		if (sheet.declarations_only || sheet.region < 0) {
+			continue;
+		}
+		const LangRange region = doc.get_regions()[sheet.region].range;
+		if (!region.contains_range(problem.range)) {
+			continue;
+		}
+		const CssDroppedRule *dropped = nullptr;
+		for (const CssDroppedRule &d : sheet.data.dropped_rules) {
+			if (d.at_rule && d.at_name == StringName("import") && d.span.begin + sheet.base == problem.range.begin) {
+				dropped = &d;
+				break;
+			}
+		}
+		if (!dropped) {
+			return;
+		}
+		// Where the leading @charset and @import rules end (a rule is leading while everything before it is).
+		int insert_at = 0; // local to the sheet
+		bool any_rule = false;
+		for (int top : sheet.data.top_level) {
+			const CssRule &r = sheet.data.rules[top];
+			const bool leading = r.type == CSS_RULE_IMPORT || (r.type == CSS_RULE_UNKNOWN_AT && r.at_name == StringName("charset"));
+			if (!leading) {
+				if (!any_rule) {
+					insert_at = r.span.begin;
+				}
+				break;
+			}
+			any_rule = true;
+			insert_at = r.span.end;
+		}
+		if (any_rule && insert_at > dropped->span.begin) {
+			return; // already ahead of the place (it was dropped for another reason)
+		}
+		int stmt_begin = dropped->span.begin + sheet.base;
+		int stmt_end = dropped->span.end + sheet.base;
+		const String statement = text.substr(stmt_begin, stmt_end - stmt_begin).strip_edges();
+		Vector<SourceEdit> edits;
+		const LangRange gone = whole_lines(text, LangRange(stmt_begin, stmt_end));
+		edits.push_back(SourceEdit(gone.begin, gone.end, String()));
+		int at = insert_at + sheet.base;
+		String lead, tail = "\n";
+		if (any_rule) {
+			lead = "\n"; // on the line after the last leading rule
+			// (the rule ends at its ';', so the line break after it stays where it is)
+		} else {
+			// Before the first rule: on its own line, with the first rule's indentation.
+			const String indent_here = line_indent(text, at);
+			tail = "\n" + indent_here;
+		}
+		edits.push_back(SourceEdit(at, at, lead + (any_rule ? line_indent(text, MAX(0, at - 1)) : String()) + statement + (any_rule ? String() : tail)));
+		add("Move @import to the top of the sheet", edits);
+		return;
+	}
+}
+
 void Fixer::run() {
 	const String &code = problem.code;
 	const String name = slice(text, problem.range);
@@ -399,6 +461,8 @@ void Fixer::run() {
 			add_one(vformat("Add '%s'", closer), SourceEdit(at, at, lead + closer), at + lead.length() + closer.length());
 			break;
 		}
+	} else if (code == "css.syntax" && problem.message.begins_with("@import must come before")) {
+		move_import_to_top();
 	} else if (code == "css.unclosed-comment") {
 		add_one("Close the comment", SourceEdit(text.length(), text.length(), text.ends_with("\n") ? "*/\n" : "\n*/"));
 	} else if (code == "html.unterminated-comment") {

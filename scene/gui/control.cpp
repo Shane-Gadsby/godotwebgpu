@@ -517,18 +517,12 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 				if (data.theme_color_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
 				}
-				if (has_theme_override_link(Theme::DATA_TYPE_COLOR, E.item_name)) {
-					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
-				}
 				p_list->push_back(PropertyInfo(Variant::COLOR, PNAME("theme_override_colors") + String("/") + E.item_name, PROPERTY_HINT_NONE, "", usage));
 			} break;
 
 			case Theme::DATA_TYPE_CONSTANT: {
 				if (data.theme_constant_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
-				}
-				if (has_theme_override_link(Theme::DATA_TYPE_CONSTANT, E.item_name)) {
-					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
 				}
 				p_list->push_back(PropertyInfo(Variant::INT, PNAME("theme_override_constants") + String("/") + E.item_name, PROPERTY_HINT_RANGE, "-16384,16384", usage));
 			} break;
@@ -543,9 +537,6 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 			case Theme::DATA_TYPE_FONT_SIZE: {
 				if (data.theme_font_size_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
-				}
-				if (has_theme_override_link(Theme::DATA_TYPE_FONT_SIZE, E.item_name)) {
-					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
 				}
 				p_list->push_back(PropertyInfo(Variant::INT, PNAME("theme_override_font_sizes") + String("/") + E.item_name, PROPERTY_HINT_RANGE, "1,256,1,or_greater,suffix:px", usage));
 			} break;
@@ -3893,30 +3884,28 @@ void Control::_apply_theme_override_links() {
 	if (data.theme_override_links.is_empty()) {
 		return;
 	}
+	// A link follows the variable while some theme in scope has it. Without the variable (the style sheet is gone, or the module that
+	// reads it is not built) the override keeps the value it last had, which is what the scene saved.
 	for (const KeyValue<String, String> &kv : data.theme_override_links) {
 		const String kind = kv.key.get_slicec('/', 0);
 		const StringName name = kv.key.get_slicec('/', 1);
 		Variant value;
-		const bool found = _find_stylesheet_variable(_override_link_variable(kv.value), value);
+		if (!_find_stylesheet_variable(_override_link_variable(kv.value), value)) {
+			continue;
+		}
 		if (kind == "colors") {
-			if (found && value.get_type() == Variant::COLOR) {
+			if (value.get_type() == Variant::COLOR) {
 				data.theme_color_override[name] = value;
-			} else if (found && value.get_type() == Variant::STRING && Color::html_is_valid(value)) {
+			} else if (value.get_type() == Variant::STRING && Color::html_is_valid(value)) {
 				data.theme_color_override[name] = Color::html(value);
-			} else {
-				data.theme_color_override.erase(name);
 			}
 		} else if (kind == "constants") {
-			if (found && (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT)) {
+			if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
 				data.theme_constant_override[name] = (int)Math::round((double)value);
-			} else {
-				data.theme_constant_override.erase(name);
 			}
 		} else if (kind == "font_sizes") {
-			if (found && (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT)) {
+			if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
 				data.theme_font_size_override[name] = (int)Math::round((double)value);
-			} else {
-				data.theme_font_size_override.erase(name);
 			}
 		}
 	}
@@ -3927,20 +3916,9 @@ void Control::set_theme_override_link(Theme::DataType p_data_type, const StringN
 	ERR_FAIL_COND_MSG(p_data_type != Theme::DATA_TYPE_COLOR && p_data_type != Theme::DATA_TYPE_CONSTANT && p_data_type != Theme::DATA_TYPE_FONT_SIZE, "Only colour, constant and font size overrides can follow a style sheet variable.");
 	const String key = _override_link_key(p_data_type, p_name);
 	if (p_variable.strip_edges().is_empty()) {
+		// Unlinking keeps the value the override has now: it becomes an ordinary override.
 		if (data.theme_override_links.erase(key)) {
-			switch (p_data_type) {
-				case Theme::DATA_TYPE_COLOR:
-					data.theme_color_override.erase(p_name);
-					break;
-				case Theme::DATA_TYPE_CONSTANT:
-					data.theme_constant_override.erase(p_name);
-					break;
-				default:
-					data.theme_font_size_override.erase(p_name);
-					break;
-			}
 			notify_property_list_changed();
-			_notify_theme_override_changed();
 		}
 		return;
 	}

@@ -5411,6 +5411,9 @@ void EditorInspector::update_tree() {
 				_connect_property_editor_signals(ep, update_all);
 
 				_apply_property_editor_doc(ep, p, doc_tooltip_text, doc_path);
+				if (property_editor_decorator && !all_read_only) {
+					property_editor_decorator(ep, object, p);
+				}
 
 				// If this property is favorited, it won't be in the tree yet. So don't do this setup right now.
 				if (ep->is_inside_tree()) {

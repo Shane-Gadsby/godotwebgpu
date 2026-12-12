@@ -41,6 +41,8 @@
 #include "style_model.h"
 #include "style_patch.h"
 #include "stylesheet_colors.h"
+#include "stylesheet_link_editor.h"
+#include "theme_variant_preview.h"
 #include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
@@ -1850,13 +1852,19 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
 	callable_mp_static(&EditorStylesheetColors::create).call_deferred();
+	// A property can follow one of those variables (stylesheet_link_editor.h): the link button in the inspector's rows.
+	StylesheetLinkEditor::install();
 	// The HTML/CSS language service's project index (editor_html_language.h), the same way.
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 	// Project > Tools > Add UI Kit...
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
+	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
+	HtmlUI::ThemeVariantPreview::install();
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	StylesheetLinkEditor::uninstall();
+	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();

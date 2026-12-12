@@ -182,8 +182,8 @@ void EditorStylesheetColors::_run_scan() {
 		Error err = OK;
 		const String text = FileAccess::get_file_as_string(file.path, &err);
 		entry.scan.path = file.path;
-		// No custom property can be declared without two hyphens.
-		if (err == OK && text.contains("--")) {
+		// No custom property can be declared without two hyphens, no font face without its at-keyword.
+		if (err == OK && (text.contains("--") || text.contains("@font-face"))) {
 			entry.scan = StylesheetVariables::scan_text(text, file.path);
 		}
 		cache[file.path] = entry;
@@ -200,7 +200,7 @@ void EditorStylesheetColors::_run_scan() {
 
 	StylesheetVariableIndex built;
 	for (const KeyValue<String, Cached> &kv : cache) {
-		if (!kv.value.scan.variables.is_empty()) {
+		if (!kv.value.scan.variables.is_empty() || !kv.value.scan.font_faces.is_empty()) {
 			built.set_file(kv.value.scan);
 		}
 	}

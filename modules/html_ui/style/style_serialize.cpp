@@ -715,6 +715,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			if (s.display_webkit_box && (s.display == DISPLAY_BLOCK || s.display == DISPLAY_INLINE_BLOCK)) {
 				return s.display == DISPLAY_BLOCK ? "-webkit-box" : "-webkit-inline-box";
 			}
+			if (s.display_grid_lanes && (s.display == DISPLAY_GRID || s.display == DISPLAY_INLINE_GRID)) {
+				return s.display == DISPLAY_GRID ? "grid-lanes" : "inline-grid-lanes";
+			}
 			return css_keyword_name(s.display, kw_display);
 		case CSS_PROP_POSITION:
 			return css_keyword_name(s.position, kw_position);
@@ -1076,6 +1079,16 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_length(s.column_width);
 		case CSS_PROP_COLUMN_FILL:
 			return css_keyword_name(s.column_fill, kw_column_fill);
+		case CSS_PROP_GRID_LANES_DIRECTION:
+			return css_keyword_name(s.grid_lanes_direction, kw_grid_lanes_direction);
+		case CSS_PROP_FLOW_TOLERANCE:
+			return css_serialize_length(s.flow_tolerance);
+		case CSS_PROP_COLUMN_HEIGHT:
+			return css_serialize_length(s.column_height);
+		case CSS_PROP_COLUMN_WRAP:
+			return css_keyword_name(s.column_wrap, kw_column_wrap);
+		case CSS_PROP_COLUMN_RULE_BREAK:
+			return css_keyword_name(s.column_rule_break, kw_column_rule_break);
 		case CSS_PROP_COLUMN_SPAN:
 			return css_keyword_name(s.column_span, kw_column_span);
 		case CSS_PROP_COLUMN_RULE_WIDTH:
@@ -1899,6 +1912,9 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_anim_fill)
 	CSS_VOCAB_TABLE(kw_generic_families)
 	CSS_VOCAB_TABLE(kw_align)
+	CSS_VOCAB_TABLE(kw_column_wrap)
+	CSS_VOCAB_TABLE(kw_column_rule_break)
+	CSS_VOCAB_TABLE(kw_grid_lanes_direction)
 #undef CSS_VOCAB_TABLE
 	// The flag tables (font-variant-ligatures and the like) are a different struct with the same word first.
 #define CSS_VOCAB_FLAGS(m_table) \

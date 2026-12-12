@@ -38,6 +38,7 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/material.h"
+#include "scene/theme/theme_db.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server.h"
@@ -262,7 +263,19 @@ void HtmlView::_refresh_accessibility_settings() {
 void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	DisplayServer *ds = DisplayServer::get_singleton();
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
-	const int scheme = color_scheme != COLOR_SCHEME_AUTO ? color_scheme : project_a11y.color_scheme;
+	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
+	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
+	ThemeDB::ThemeVariantInfo variant;
+	if (ThemeDB::get_singleton()) {
+		variant = ThemeDB::get_singleton()->get_effective_theme_variant_info();
+	}
+	int scheme = color_scheme != COLOR_SCHEME_AUTO ? color_scheme : COLOR_SCHEME_AUTO;
+	if (scheme == COLOR_SCHEME_AUTO && variant.color_scheme >= 0) {
+		scheme = variant.color_scheme == 1 ? COLOR_SCHEME_DARK : COLOR_SCHEME_LIGHT;
+	}
+	if (scheme == COLOR_SCHEME_AUTO) {
+		scheme = project_a11y.color_scheme;
+	}
 	if (scheme == COLOR_SCHEME_LIGHT) {
 		r_env.prefers_dark = false;
 	} else if (scheme == COLOR_SCHEME_DARK) {
@@ -274,7 +287,13 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	} else if (motion == MOTION_REDUCE) {
 		r_env.prefers_reduced_motion = true;
 	}
-	int contrast_pref = contrast != CONTRAST_AUTO ? contrast : project_a11y.contrast;
+	int contrast_pref = contrast;
+	if (contrast_pref == CONTRAST_AUTO && variant.contrast >= 0) {
+		contrast_pref = variant.contrast == 1 ? CONTRAST_MORE : (variant.contrast == 2 ? CONTRAST_LESS : CONTRAST_NO_PREFERENCE);
+	}
+	if (contrast_pref == CONTRAST_AUTO) {
+		contrast_pref = project_a11y.contrast;
+	}
 	if (contrast_pref == CONTRAST_AUTO && ds && ds->accessibility_should_increase_contrast() > 0) {
 		contrast_pref = CONTRAST_MORE;
 	}
@@ -288,7 +307,7 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 		r_env.prefers_contrast = 3; // custom: the palette is not the author's
 	}
 	r_env.prefers_reduced_sound = is_sound_reduced();
-	r_env.text_scale = CLAMP(text_scale * project_a11y.text_scale, 0.25f, 4.0f);
+	r_env.text_scale = CLAMP(text_scale * project_a11y.text_scale * (ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_root_font_scale() : 1.0f), 0.25f, 4.0f);
 	r_env.min_font_size = MAX(min_font_size, project_a11y.min_font_size);
 }
 

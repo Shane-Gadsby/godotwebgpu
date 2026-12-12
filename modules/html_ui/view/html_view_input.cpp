@@ -1063,7 +1063,17 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 		return false;
 	}
 	const ComputedStyle *st = layout_tree.boxes[it->value].style;
-	return !st || st->visibility == VISIBILITY_VISIBLE;
+	if (st && st->visibility != VISIBILITY_VISIBLE) {
+		return false;
+	}
+	// Inside content-visibility: hidden (hidden=until-found): the contents are skipped, so nothing in them takes focus.
+	for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
+		HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
+		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->content_visibility == CONTENT_VISIBILITY_HIDDEN) {
+			return false;
+		}
+	}
+	return true;
 }
 
 NodeId HtmlView::_focusable_ancestor(NodeId p_node) const {
@@ -1362,6 +1372,25 @@ bool HtmlView::navigate_tab(bool p_backward) {
 bool HtmlView::navigate_spatial(Direction p_direction) {
 	bool trapped = false;
 	return _spatial_impl(p_direction, trapped);
+}
+
+void HtmlView::_reveal_ancestors(NodeId p_node) {
+	LocalVector<NodeId> found;
+	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		const String *hidden = dom.get_attribute(n, StringName("hidden"));
+		if (hidden && hidden->to_lower() == "until-found") {
+			found.push_back(n);
+		}
+	}
+	for (NodeId n : found) {
+		_fire("beforematch", n, true, false);
+	}
+	for (NodeId n : found) {
+		const String *hidden = dom.is_alive(n) ? dom.get_attribute(n, StringName("hidden")) : nullptr;
+		if (hidden && hidden->to_lower() == "until-found") { // a handler may have changed it
+			dom.remove_attribute(n, StringName("hidden"));
+		}
+	}
 }
 
 void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
@@ -1667,6 +1696,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 						}
 					}
 					dom.set_state(target, STATE_TARGET, true);
+					_reveal_ancestors(target); // a target inside hidden=until-found shows it first
 					scroll_node_into_view(target, true);
 				}
 			}

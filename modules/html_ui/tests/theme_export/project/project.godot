@@ -1,0 +1,19 @@
+; A project with a hand-made theme (my_theme.tres, made by the test plugin) and a scene of the usual Controls, to export the theme as a
+; style sheet from the editor and to restyle the scene from Godot's default theme as a style sheet (tests/theme_export/run.sh).
+
+config_version=5
+
+[application]
+
+config/name="html_ui theme export"
+run/main_scene="res://scene.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=860
+window/size/viewport_height=720
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

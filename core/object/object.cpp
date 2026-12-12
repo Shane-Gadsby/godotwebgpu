@@ -1104,6 +1104,9 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 				// Metadata starting with _ don't show up in the inspector, so no need to update.
 				notify_property_list_changed();
 			}
+			if (meta_changed_hook) {
+				meta_changed_hook(this, p_name);
+			}
 		}
 		return;
 	}
@@ -1119,6 +1122,9 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 		if (!sname.begins_with("_")) {
 			notify_property_list_changed();
 		}
+	}
+	if (meta_changed_hook) {
+		meta_changed_hook(this, p_name);
 	}
 }
 

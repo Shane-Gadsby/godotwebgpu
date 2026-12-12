@@ -621,6 +621,22 @@ private:
 	bool theme_variables_used = false; // The page spells out a --theme-* name.
 	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
 	void _sync_theme_variables();
+	// Style variables (ThemeDB::set_style_variable, Theme::set_stylesheet_variable_override, a Theme's sheet): a page that spells out a
+	// custom property reads the value of the nearest Theme in scope as a user agent default (its own rules win), and the values set
+	// at runtime as the last, important rule of the document, so they win over the page's own for the root and all it contains.
+	Ref<CssStyleSheet> style_overrides_sheet;
+	bool style_variables_used = false; // The page spells out a custom property a theme or a runtime value can give.
+	bool style_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _collect_variable_mentions(HashSet<String> &r_names) const;
+	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
+	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
+	// The project-wide theme variant (ThemeDB.theme_variant) is the root element's data-theme, over the page's own while one is set.
+	bool variant_attr_applied = false;
+	bool variant_attr_had_author = false;
+	String variant_attr_author;
+	void _sync_theme_variant_attribute();
+	void _on_theme_variant_changed(const String &p_variant);
+	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 
@@ -1002,6 +1018,7 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_selector_complexity)
 	HTML_VIEW_LIMIT_ACCESSORS(max_import_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
+	HTML_VIEW_LIMIT_ACCESSORS(max_image_pixels)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
 	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
@@ -1106,6 +1123,10 @@ public:
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
+	// The HTML "ancestor revealing algorithm" for hidden="until-found": every inclusive ancestor of p_node that has it gets a bubbling
+	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute. Run by what finds content in
+	// this engine: a click on a link to a fragment (`<a href="#id">`). There is no find in page.
+	void _reveal_ancestors(HtmlUI::NodeId p_node);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
