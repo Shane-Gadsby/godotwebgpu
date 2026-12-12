@@ -140,9 +140,9 @@ void ScriptCreateDialog::_notification(int p_what) {
 
 			EditorData &ed = EditorNode::get_editor_data();
 
-			for (int i = 0; i < ScriptServer::get_language_count(); i++) {
+			for (int i = 0; i < language_items.size(); i++) { // GDB
 				// Check if the extension has an icon first.
-				String script_type = ScriptServer::get_language(i)->get_type();
+				String script_type = ScriptServer::get_language(language_items[i].language_index)->get_type();
 				Ref<Texture2D> language_icon = get_editor_theme_icon(script_type);
 				if (language_icon.is_null() || language_icon == ThemeDB::get_singleton()->get_fallback_icon()) {
 					// The theme doesn't have an icon for this language, ask the extensions.
@@ -196,9 +196,12 @@ String ScriptCreateDialog::_adjust_file_path(const String &p_base_path) const {
 	String file_name = p_base_path.get_file().get_basename();
 	file_name = EditorNode::adjust_script_name_casing(file_name, language->preferred_file_name_casing());
 	String extension = language->get_extension();
-	// GDB: A language with several source formats keeps the one in the path, else proposes its default.
+	// GDB: A language with several source formats uses the one picked in the Language list; else it keeps the one in
+	// the path, else proposes its default.
 	const EditorLanguage *editor_language = language->get_editor_language();
-	if (editor_language != nullptr) {
+	if (!_get_selected_extension().is_empty()) {
+		extension = _get_selected_extension();
+	} else if (editor_language != nullptr) {
 		if (editor_language->get_source_extensions().has(p_base_path.get_extension())) {
 			extension = p_base_path.get_extension();
 		} else if (!editor_language->get_new_script_extension().is_empty()) {
@@ -297,12 +300,12 @@ String ScriptCreateDialog::_validate_path(const String &p_path, bool p_file_must
 	// Check file extension.
 	bool found = false;
 	bool match = false;
-	for (int l = 0; l < language_menu->get_item_count(); l++) {
+	for (int l = 0; l < ScriptServer::get_language_count(); l++) { // GDB
 		ScriptLanguage *candidate = ScriptServer::get_language(l);
 		const EditorLanguage *editor_language = candidate->get_editor_language();
 		if (p.has_extension(candidate->get_extension()) || (editor_language != nullptr && editor_language->get_source_extensions().has(p.get_extension()))) { // GDB
 			found = true;
-			match = l == language_menu->get_selected();
+			match = l == _get_selected_language_index();
 			break;
 		}
 	}
@@ -315,7 +318,7 @@ String ScriptCreateDialog::_validate_path(const String &p_path, bool p_file_must
 	}
 
 	// Let ScriptLanguage do custom validation.
-	return ScriptServer::get_language(language_menu->get_selected())->validate_path(p);
+	return ScriptServer::get_language(_get_selected_language_index())->validate_path(p);
 }
 
 void ScriptCreateDialog::_parent_name_changed(const String &p_parent) {
@@ -396,7 +399,7 @@ void ScriptCreateDialog::_create_new() {
 	}
 
 	String class_name = file_path->get_text().get_file().get_basename();
-	scr = ScriptServer::get_language(language_menu->get_selected())->make_template(sinfo.content, class_name, parent_class);
+	scr = ScriptServer::get_language(_get_selected_language_index())->make_template(sinfo.content, class_name, parent_class);
 
 	if (is_built_in) {
 		scr->set_name(built_in_name->get_text());
@@ -440,8 +443,30 @@ void ScriptCreateDialog::_load_exist() {
 	hide();
 }
 
+int ScriptCreateDialog::_get_selected_language_index() const {
+	const int item = language_menu->get_selected();
+	return item >= 0 && item < language_items.size() ? language_items[item].language_index : 0;
+}
+
+String ScriptCreateDialog::_get_selected_extension() const {
+	const int item = language_menu->get_selected();
+	return item >= 0 && item < language_items.size() ? language_items[item].extension : String();
+}
+
+int ScriptCreateDialog::_find_language_item(int p_language_index, const String &p_extension) const {
+	for (int i = 0; i < language_items.size(); i++) {
+		if (language_items[i].language_index == p_language_index && language_items[i].extension == p_extension) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 void ScriptCreateDialog::_language_changed(int l) {
-	language = ScriptServer::get_language(l);
+	if (l < 0 || l >= language_items.size()) {
+		return;
+	}
+	language = ScriptServer::get_language(language_items[l].language_index); // GDB
 	if (language == nullptr) {
 		return;
 	}
@@ -495,11 +520,16 @@ void ScriptCreateDialog::_browse_path(bool browse_parent, bool p_save) {
 	file_browse->set_customization_flag_enabled(FileDialog::CUSTOMIZATION_OVERWRITE_WARNING, false);
 
 	file_browse->clear_filters();
-	file_browse->add_filter("*." + ScriptServer::get_language(language_menu->get_selected())->get_extension());
-	if (const EditorLanguage *editor_language = ScriptServer::get_language(language_menu->get_selected())->get_editor_language()) {
-		for (const String &extension : editor_language->get_source_extensions()) {
-			if (extension != ScriptServer::get_language(language_menu->get_selected())->get_extension()) {
-				file_browse->add_filter("*." + extension); // GDB
+	ScriptLanguage *selected_language = ScriptServer::get_language(_get_selected_language_index());
+	if (!_get_selected_extension().is_empty()) {
+		file_browse->add_filter("*." + _get_selected_extension()); // GDB: The format picked in the Language list.
+	} else {
+		file_browse->add_filter("*." + selected_language->get_extension());
+		if (const EditorLanguage *editor_language = selected_language->get_editor_language()) {
+			for (const String &extension : editor_language->get_source_extensions()) {
+				if (extension != selected_language->get_extension()) {
+					file_browse->add_filter("*." + extension); // GDB
+				}
 			}
 		}
 	}
@@ -543,6 +573,15 @@ void ScriptCreateDialog::_path_changed(const String &p_path) {
 	}
 
 	is_new_script_created = true;
+
+	// GDB: A path typed with another source format of the selected language selects that format's item.
+	if (!_get_selected_extension().is_empty() && !p_path.get_extension().is_empty() && p_path.get_extension() != _get_selected_extension()) {
+		const int item = _find_language_item(_get_selected_language_index(), p_path.get_extension());
+		if (item >= 0) {
+			language_menu->select(item);
+			EditorSettings::get_singleton()->set_project_metadata("script_setup", "last_selected_language", language_menu->get_item_text(item));
+		}
+	}
 
 	path_error = _validate_path(p_path, false, &is_path_valid);
 	if (!path_error.is_empty()) {
@@ -940,10 +979,27 @@ ScriptCreateDialog::ScriptCreateDialog() {
 
 	default_language = -1;
 	for (int i = 0; i < ScriptServer::get_language_count(); i++) {
-		String lang = ScriptServer::get_language(i)->get_name();
+		ScriptLanguage *script_language = ScriptServer::get_language(i);
+		String lang = script_language->get_name();
+		// GDB: A language with several source formats gets one item per format, named by its editor language.
+		const EditorLanguage *editor_language = script_language->get_editor_language();
+		const Vector<String> formats = editor_language != nullptr ? editor_language->get_source_extensions() : Vector<String>();
+		if (formats.size() > 1) {
+			const String new_extension = editor_language->get_new_script_extension().is_empty() ? script_language->get_extension() : editor_language->get_new_script_extension();
+			for (const String &extension : formats) {
+				const String format_name = editor_language->get_source_format_name(extension);
+				language_menu->add_item(format_name.is_empty() ? lang + " (." + extension + ")" : format_name);
+				language_items.push_back({ i, extension });
+				if (lang == "GDScript" && extension == new_extension) {
+					default_language = language_items.size() - 1;
+				}
+			}
+			continue;
+		}
 		language_menu->add_item(lang);
+		language_items.push_back({ i, String() });
 		if (lang == "GDScript") {
-			default_language = i;
+			default_language = language_items.size() - 1;
 		}
 	}
 	if (ScriptServer::get_language_count() == 0) {

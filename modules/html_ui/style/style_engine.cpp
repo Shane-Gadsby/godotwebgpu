@@ -423,6 +423,10 @@ bool StyleEngine::Impl::container_condition_matches(const ContainerCondition &p_
 	in.width = p_width;
 	in.height = p_height;
 	in.font_size = p_info.font_size;
+	in.anchored_known = p_info.has_anchor_state;
+	in.fallback_used = p_info.fallback_used;
+	in.fallback = p_info.fallback;
+	in.side = p_info.side;
 	return css_container_query_matches(p_cond.rule->prelude, !p_cond.rule->name.is_empty(), in, env, root_font_size);
 }
 
@@ -435,7 +439,7 @@ bool StyleEngine::Impl::container_conditions_match(const Dom &p_dom, NodeId p_no
 			return false; // Nothing a size container answers (style() and scroll-state() queries).
 		}
 		const ContainerInfo *info = find_container(p_dom, start, cond.name, cond.axes);
-		if (!info || !info->has_size || !container_condition_matches(cond, *info, info->width, info->height)) {
+		if (!info || ((cond.axes & (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK)) && !info->has_size) || ((cond.axes & CONTAINER_AXIS_ANCHORED) && !info->has_anchor_state) || !container_condition_matches(cond, *info, info->width, info->height)) {
 			return false;
 		}
 	}
@@ -443,7 +447,7 @@ bool StyleEngine::Impl::container_conditions_match(const Dom &p_dom, NodeId p_no
 }
 
 bool StyleEngine::Impl::note_container(NodeId p_node, const ComputedStyle &p_style) {
-	const uint8_t axes = p_style.contained_axes();
+	const uint8_t axes = p_style.query_axes();
 	if (axes == 0) {
 		return containers.erase(p_node);
 	}
@@ -2640,7 +2644,7 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 		// matched, so only a condition that is true now matters.
 		bool flips = false;
 		for (const ContainerCondition &cond : I.container_conditions) {
-			if (cond.axes == 0 || (cond.axes & ci->axes) != cond.axes || (cond.name != StringName() && !ci->names.has(cond.name))) {
+			if ((cond.axes & (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK)) == 0 || (cond.axes & ci->axes) != cond.axes || (cond.name != StringName() && !ci->names.has(cond.name))) {
 				continue;
 			}
 			const bool now = I.container_condition_matches(cond, *ci, p_content_size.x, p_content_size.y);
@@ -2654,8 +2658,11 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 			return false;
 		}
 	}
-	// Descendants (and the container's own pseudo-elements, which query it) restyle: the container itself does not read its
-	// own size.
+	return I.mark_container_restyle(p_dom, p_node, !had);
+}
+
+// Descendants (and the container's own pseudo-elements, which query it) restyle: the container itself does not read its own size.
+bool StyleEngine::Impl::mark_container_restyle(Dom &p_dom, NodeId p_node, bool p_first) {
 	bool marked = false;
 	for (NodeId c = p_dom.get(p_node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
 		if (p_dom.get(c).type != NODE_ELEMENT) {
@@ -2665,14 +2672,59 @@ bool StyleEngine::set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p
 		p_dom.get_mut(c).dirty |= DIRTY_SUBTREE_STYLE;
 		marked = true;
 	}
-	if (I.has_container_pseudo_rules) {
+	if (has_container_pseudo_rules) {
 		p_dom.mark_dirty(p_node, DIRTY_STYLE);
 		marked = true;
 	}
-	if (marked && !had) {
-		I.initial_container_restyle = true;
+	if (marked && p_first) {
+		initial_container_restyle = true;
 	}
 	return marked;
+}
+
+bool StyleEngine::is_anchored_container(NodeId p_node) const {
+	const ContainerInfo *ci = impl->containers.getptr(p_node);
+	return ci && (ci->axes & CONTAINER_AXIS_ANCHORED);
+}
+
+bool StyleEngine::set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredState &p_state) {
+	Impl &I = *impl;
+	ContainerInfo *ci = I.containers.getptr(p_node);
+	if (!ci || !(ci->axes & CONTAINER_AXIS_ANCHORED)) {
+		return false;
+	}
+	if (!p_dom.is_alive(p_node)) {
+		I.containers.erase(p_node);
+		return false;
+	}
+	ContainerInfo before = *ci;
+	ci->has_anchor_state = p_state.placed;
+	ci->fallback_used = p_state.placed && p_state.fallback_used;
+	ci->fallback = ci->fallback_used ? p_state.fallback : PositionTryOption();
+	ci->side = p_state.placed ? p_state.side : (uint8_t)ANCHOR_SIDE_NONE;
+	if (before.has_anchor_state == ci->has_anchor_state && before.fallback_used == ci->fallback_used && before.side == ci->side && (!ci->fallback_used || before.fallback == ci->fallback)) {
+		return false;
+	}
+	if (!I.has_container_rules) {
+		return false;
+	}
+	// Restyle only when some anchored() condition for this container answers differently now.
+	bool flips = false;
+	for (const ContainerCondition &cond : I.container_conditions) {
+		if (!(cond.axes & CONTAINER_AXIS_ANCHORED) || (cond.axes & ci->axes) != cond.axes || (cond.name != StringName() && !ci->names.has(cond.name))) {
+			continue;
+		}
+		const bool now = ci->has_anchor_state && I.container_condition_matches(cond, *ci, ci->width, ci->height);
+		const bool was = before.has_anchor_state && I.container_condition_matches(cond, before, before.width, before.height);
+		if (now != was) {
+			flips = true;
+			break;
+		}
+	}
+	if (!flips) {
+		return false;
+	}
+	return I.mark_container_restyle(p_dom, p_node, !before.has_anchor_state);
 }
 
 // The properties that apply to ::first-line (and, with p_letter, ::first-letter): fonts, colour, backgrounds, text decoration and

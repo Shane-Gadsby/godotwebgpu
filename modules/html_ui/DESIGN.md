@@ -469,3 +469,67 @@ the page's canvas items and then updates the view synchronously, so the page is 
 frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
 straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
 
+## 3D transforms (task 181)
+
+`ComputedStyle` gained `translate_property`, `rotate_property`, `scale_property`, `perspective`, `perspective_origin`,
+`transform_style_preserve_3d`, `backface_hidden`, `transform_origin_z`, and `has_transform()`, `has_transform_family()`,
+`used_preserve_3d()`; `makes_containing_block()` also covers translate/rotate/scale, perspective and preserve-3d. `TransformFunction`
+gained `ROTATE3D`, `PERSPECTIVE`, `MATRIX3D` and `BLEND` (an unpaired list mixed as decomposed matrices at paint time, so percentages
+resolve against the box), plus `z`, `axis` and a 4x4 `matrix`. `style/transform_matrix.*` (`Matrix4`, `css_element_matrix()`,
+`css_perspective_matrix()`, `css_interpolate_matrices()`); `html_ui_build_transform()` is now the 2D part of `css_element_matrix()`.
+`layout/transform_context.*` decides which boxes are planes of a 3D rendering context, their matrices and their back-to-front order
+by centre depth (no plane splitting); painting and hit testing both use it. A plane that stays on z=0 keeps the 2D layer path; any
+other is a `PAINT_PUSH_LAYER` with a `ViewportSpec` that is `projected` (`matrix` column-major, layout coordinates to the layer's
+parent, `resolution` rounded up to quarters, at most 2x), drawn by `paint/projection_layer.*` as the exact inverse homography per
+pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may sit inside canvas groups; an empty plane is removed.
+Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
+`HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
+
+## World-space UI and HDR brightness (task 198)
+
+`view/html_view_3d.*` (`HtmlView3D`) owns an internal SubViewport, HtmlView, MeshInstance3D and VisibleOnScreenNotifier3D. The
+HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is false) sets the viewport to UPDATE_ONCE in the same
+frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
+and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
+`generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
+surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+`InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
+Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
+
+## Clipping and masking (task 180)
+
+A clip-path is a `PAINT_PUSH_CLIP` around the element's painting, inside its opacity, filter and transform layers.
+`paint/clip_geometry.cpp` resolves the shape against a geometry box into a rounded rectangle or a polygon (rings, at most 120
+vertices, `ResolvedClip`); hit testing uses the same resolution. A rounded shape or a polygon is a CLIP_ONLY canvas group drawn by
+the mask shader (a polygon row kind with anti-aliased edge distance); a plain rectangle is a scissor, or the mask shader when the
+layers above it rotate or skew (`PaintOp::force_mask`).
+
+`mask-*` is `DisplayList::masks` (`MaskSpec`, at most four layers plus a folded clip-path layer). A mask layer is a
+`PAINT_PUSH_LAYER` with `mask_index`: a transparent canvas group whose own draw is one quad, run by the mask-layer shader, which
+reads the layers from ops-texture rows (a header row with per-layer kind, row offset, composite and luminance; gradient layers are
+the painter's gradient rows; an image layer is one row; a folded clip-path is a rounded-shape row or polygon rows). Keys hold only
+structure; geometry is `MaskSpec::hash` and a change rewrites rows in place. A rounded clip group, a filter, a material and a mask
+each count toward `real_depth`, because the engine's canvas groups do not nest: inside one, a rounded clip is its rectangle and a
+mask is not drawn.
+
+Text stroke is `PaintOp::stroke_*`: the text server's outline ring drawn at 2 to 4 times the size and scaled back (the ring is whole
+pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element again under a flip layer with its fade as a mask
+layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
+box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
+
+## Anchored containers and tooltip tails (task 235)
+
+`container-type: anchored` (`ComputedStyle::container_anchored`, bit `CONTAINER_AXIS_ANCHORED` in `query_axes()`) makes a box answer
+`@container anchored(fallback: ...)` (Chrome's: the `PositionTryOption` layout used, or `none`) and the engine's
+`anchored(-godot-side: top|right|bottom|left|overlap|none)` (the side of its default anchor the final border box is on, from
+`AnchorSession::side_of()`). `layout_anchored_box` records both in `LayoutTree::anchor_placement` after the last trial;
+`HtmlView::_sync_container_sizes()` reports them to `StyleEngine::set_anchored_state()` in the container-size loop (after layout,
+again after `_apply_scroll_offsets()`, and at the start of `_update()` for a pending scroll), and descendants and pseudo-elements
+restyle only when an answer changes. Re-placement on scroll starts from `LayoutTree::anchored_base` (the style before any fallback).
+Extension: a `::before`/`::after` with no `position-anchor` resolves its default anchor to its originating box's
+(`AnchorSession::default_anchor_box()`), so `anchor(center)` in a tail aims at the item and follows a shifted tooltip. The tooltip
+tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
+on every page.
+

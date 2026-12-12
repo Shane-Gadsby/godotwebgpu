@@ -216,6 +216,12 @@ ComputedStyle *FlowCtx::make_anonymous_style(const ComputedStyle *p_parent, Disp
 	a->background_layers.clear();
 	a->box_shadow.clear();
 	a->transform.clear();
+	a->translate_property = TranslateProperty();
+	a->rotate_property = RotateProperty();
+	a->scale_property = ScaleProperty();
+	a->perspective = 0.0f;
+	a->transform_style_preserve_3d = false;
+	a->backface_hidden = false;
 	a->transitions.clear();
 	a->animations.clear();
 	a->content_none = true;

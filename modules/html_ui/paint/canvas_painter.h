@@ -70,6 +70,7 @@ public:
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
+		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
 	};
 
@@ -145,6 +146,7 @@ private:
 
 	bool record_digest = false;
 	bool track_repaints = false;
+	float brightness = 1.0f;
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
@@ -178,6 +180,16 @@ private:
 
 	void _draw_box(const PaintOp &p_op);
 	void _draw_shadow(const PaintOp &p_op);
+	void _draw_polygon(const PaintOp &p_op);
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags);
+	int _mask_rows(const MaskSpec &p_mask) const;
+	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
+	void _write_polygon(float *f, const PolygonSpec &p_poly);
+	int _layer_rows(const Spec &p_spec) const;
+	uint64_t _mask_digest(const PaintOp &p_op, const MaskSpec &p_mask) const;
+	void _write_mask(Node *p_node, const MaskSpec &p_mask);
+	void _apply_mask(Node *p_node, const PaintOp &p_push, const MaskSpec &p_mask);
+	int _clip_rows(const PaintOp &p_op) const;
 	void _draw_gradient(const PaintOp &p_op);
 	void _draw_image(const PaintOp &p_op);
 	void _draw_stylebox(const PaintOp &p_op);
@@ -189,7 +201,7 @@ private:
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);
 	void _draw_text(const PaintOp &p_op);
-	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf);
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f);
 
 public:
 	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps
@@ -198,6 +210,10 @@ public:
 	void clear();
 	// Where the page is drawn: the viewport (so the viewports of blend layers are rendered first) and its scale to the screen.
 	void set_environment(RID p_parent_viewport, float p_scale);
+	// Scales the colour of everything the page draws (HDR UI brightness, view/html_view_hdr.cpp): the root item's modulate.
+	// 1 is the page as authored, and is what an SDR display always gets.
+	void set_brightness(float p_brightness);
+	float get_brightness() const { return brightness; }
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
@@ -205,6 +221,9 @@ public:
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;
+	// The offscreen viewports of the layers drawn into one (a blend mode, isolation, a projected plane), for profiling: a caller that
+	// wants their GPU time asks the server to measure them.
+	void get_viewport_rids(LocalVector<RID> &r_rids) const;
 	bool is_available() const;
 
 	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that

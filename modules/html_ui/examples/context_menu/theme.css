@@ -1,4 +1,4 @@
-/* The backpack and its context menu. The menu's own rules are the second half of the file. */
+/* The backpack, its context menu and its tooltips. The menu's own rules are the second half of the file, the tooltips' the last part. */
 
 @font-face {
 	font-family: "Inter";
@@ -186,4 +186,90 @@ kbd {
 
 .chevron {
 	color: var(--muted);
+}
+
+/* ---- Tooltips ---- */
+
+/* A tooltip is a popover the script shows against the item it describes, which is its implicit anchor. It sits above the item, centred
+   on it and kept inside the view; when there is no room it flips below, then goes beside the item. Its tail aims at the item whichever
+   of those it did, and stays on the item when the tooltip is shifted along the edge to stay in the view.
+
+   The tail is the tooltip's ::after: a square turned 45 degrees, with the tooltip's own background and border on the two sides that
+   show, so the border runs round it. Two things make it follow the item:
+     - `container-type: anchored` lets `@container anchored(-godot-side: ...)` ask which side of its anchor the tooltip ended up on
+       (`anchored(fallback: ...)` asks which position-try fallback placed it, as in Chrome; the side needs no list of fallbacks);
+     - a ::before or ::after of a positioned box is positioned against the same anchor, so `anchor(center)` in its inset is the
+       item's middle along the edge, in the tooltip's own coordinates. clamp() keeps it clear of the rounded corners. */
+.tooltip {
+	--tail: 12px;
+	--radius: 8px;
+	--tip-fill: #11172a;
+	--tip-line: #5a6aa5;
+	position-area: top;
+	position-try-fallbacks: flip-block, right, left;
+	container-type: anchored;
+	inset: auto;
+	/* Room for the tail between the tooltip and the item, and the same from the edges of the view. */
+	margin: 12px;
+	max-width: 260px;
+	padding: 8px 12px;
+	border: 1px solid var(--tip-line);
+	border-radius: var(--radius);
+	background-color: var(--tip-fill);
+	color: var(--ink);
+	font-size: 15px;
+	line-height: 1.35;
+	overflow: visible; /* popovers clip by default: the tail is outside the padding box */
+	pointer-events: none;
+	/* A drop-shadow follows the outline of the tooltip and its tail together; a box-shadow would only follow the box. */
+	filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.5));
+}
+
+.tooltip::after {
+	content: "";
+	position: absolute;
+	box-sizing: border-box;
+	width: var(--tail);
+	height: var(--tail);
+	background-color: var(--tip-fill);
+	border: 1px solid var(--tip-line);
+	/* Above the item (the default): the tail is on the bottom edge and points down, so its bottom and right sides show. The two
+	   others stay transparent rather than 0 wide: a zero-width side of a turned box leaves a hairline of the other colour. */
+	border-color: transparent var(--tip-line) var(--tip-line) transparent;
+	left: clamp(calc(var(--radius) + var(--tail)), anchor(center, 50%), calc(100% - var(--radius) - var(--tail)));
+	top: calc(100% + 0.5px);
+	transform: translate(-50%, -50%) rotate(45deg);
+}
+
+@container anchored(-godot-side: bottom) {
+	/* Below the item: the tail is on the top edge and points up. */
+	.tooltip::after {
+		top: -0.5px;
+		border-color: var(--tip-line) transparent transparent var(--tip-line);
+	}
+}
+
+@container anchored(-godot-side: left) {
+	/* Left of the item: the tail is on the right edge, pointing right, at the item's height. */
+	.tooltip::after {
+		left: calc(100% + 0.5px);
+		top: clamp(calc(var(--radius) + var(--tail)), anchor(center, 50%), calc(100% - var(--radius) - var(--tail)));
+		border-color: var(--tip-line) var(--tip-line) transparent transparent;
+	}
+}
+
+@container anchored(-godot-side: right) {
+	/* Right of the item: the tail is on the left edge, pointing left. */
+	.tooltip::after {
+		left: -0.5px;
+		top: clamp(calc(var(--radius) + var(--tail)), anchor(center, 50%), calc(100% - var(--radius) - var(--tail)));
+		border-color: transparent transparent var(--tip-line) var(--tip-line);
+	}
+}
+
+@container anchored(-godot-side: none) or anchored(-godot-side: overlap) {
+	/* Not beside an item (shown without one, or on top of it): nothing to point at. */
+	.tooltip::after {
+		display: none;
+	}
 }
