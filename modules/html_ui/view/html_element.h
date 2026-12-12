@@ -199,6 +199,8 @@ public:
 	double get_frame_rate() const;
 	double get_progress() const;
 	void set_progress(double p_progress);
+	String get_current_src() const;
+	String can_play_type(const String &p_type) const;
 	double get_playback_rate() const;
 	void set_playback_rate(double p_rate);
 	bool set_segment(double p_begin, double p_end);

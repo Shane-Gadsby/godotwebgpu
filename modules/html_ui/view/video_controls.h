@@ -80,9 +80,18 @@ public:
 		P_TIMELINE_AFTER,
 		P_TIMELINE_THUMB,
 		P_MENU,
+		// Chrome's order: play, full screen, download, mute, playback speed, picture-in-picture.
 		P_MENU_PLAY,
-		P_MENU_MUTE,
 		P_MENU_FULLSCREEN,
+		P_MENU_DOWNLOAD,
+		P_MENU_MUTE,
+		P_MENU_SPEED,
+		P_MENU_PIP,
+		// The playback speed list that the speed entry opens in place of the menu: a header (back to the menu) and one item per rate.
+		P_SPEED_LIST,
+		P_SPEED_HEADER,
+		P_SPEED_ITEM,
+		P_SPEED_ITEM_LAST = P_SPEED_ITEM + 7,
 		P_COUNT,
 		P_NONE = -1,
 	};
@@ -103,10 +112,25 @@ private:
 		double idle = 0.0; // seconds since the pointer was last over the video
 		bool hidden = false;
 		bool menu_open = false; // the overflow menu
-		int shown_menu = -1;
+		bool speed_open = false; // the playback speed list (the menu is closed while it is open)
+		int shown_speed = -2; // which rate is checked
+		bool shown_speed_open = false;
+		// What the entries that are not always there show, and where the menu goes (inline style of the top layer menu).
+		bool show_download = false, show_pip = false;
+		String shown_place;
+		bool scroll_speed_list = false; // centre the checked rate when the list has a box
+		// The volume pill: Chrome opens it after the pointer has been over the volume control for 200 ms, closes it as the pointer
+		// leaves, and keeps it open while the slider holds the focus (a press on it).
+		bool volume_hover = false;
+		double volume_hover_since = 0.0;
+		bool volume_focus = false;
+		bool volume_open = false;
+		int shown_volume_open = -1;
 		int shown_tier = -1;
 		bool hide_play = false, hide_fullscreen = false;
-		String shown_menu_play, shown_menu_mute, shown_menu_fullscreen;
+		uint64_t shown_menu_sig = UINT64_MAX;
+		int focus_part = P_NONE; // the highlighted entry of the open menu or speed list (Chrome focuses it: the pointer moves it, so do the arrow keys)
+		bool scroll_menu_end = false; // a menu that is taller than its box opens scrolled to its end (Chrome 159 does)
 		bool on_control = false; // the pointer is on a button or slider of the bar
 		// What the parts show, to write only what changed.
 		String shown_current, shown_remaining;
@@ -138,8 +162,17 @@ private:
 	void _seek_by(HtmlView &p_view, NodeId p_video, double p_seconds);
 	void _toggle_fullscreen(HtmlView &p_view, NodeId p_video);
 	void _close_menu(HtmlView &p_view, NodeId p_video, State &r_state);
+	void _set_menu(HtmlView &p_view, NodeId p_video, State &r_state, bool p_menu, bool p_speed);
+	void _place_menu(HtmlView &p_view, NodeId p_video, State &r_state);
+	bool _download_allowed(const Dom &p_dom, NodeId p_video) const;
+	bool _entry_visible(const State &p_state, int p_part) const;
+	void _move_focus(HtmlView &p_view, NodeId p_video, State &r_state, int p_direction);
+	void _activate(HtmlView &p_view, NodeId p_video, State &r_state, int p_part);
 
 public:
+	// The rates of the playback speed list, as Chrome's (0.25 to 2, "Normal" for 1).
+	static constexpr int SPEED_COUNT = 8;
+	static double speed_rate(int p_index);
 	static String format_time(double p_seconds, double p_duration_for_width);
 
 	// Makes, updates and drops the parts of the view's videos once the DOM changed.

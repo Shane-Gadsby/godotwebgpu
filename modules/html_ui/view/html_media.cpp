@@ -30,6 +30,7 @@
 
 #include "html_media.h"
 
+#include "../layout/image_source.h"
 #include "html_view.h"
 
 #include "core/io/file_access.h"
@@ -339,6 +340,23 @@ VideoStreamPlayer *MediaHost::_player(NodeId p_node) const {
 	return v ? ObjectDB::get_instance<VideoStreamPlayer>(v->player) : nullptr;
 }
 
+Ref<VideoStream> MediaHost::_load_video_stream(const String &p_src, bool p_warn) {
+	Ref<VideoStream> stream;
+	const String path = _resolve(p_src);
+	if (!path.is_empty() && ResourceLoader::exists(path)) {
+		stream = ResourceLoader::load(path, "VideoStream");
+		if (stream.is_null() && p_warn) {
+			WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", p_src));
+		}
+	}
+	return stream;
+}
+
+String MediaHost::video_get_current_src(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	return v ? v->current_src : String();
+}
+
 void MediaHost::_sync_video(NodeId p_node) {
 	const Dom &dom = view->dom;
 	Video &v = videos[p_node];
@@ -367,20 +385,47 @@ void MediaHost::_sync_video(NodeId p_node) {
 	p->set_bus(view->get_ui_sound_bus());
 	p->set_loop(dom.has_attribute(p_node, StringName("loop")));
 	const String *src = dom.get_attribute(p_node, StringName("src"));
-	const String want = src ? *src : String();
+	String want = src ? *src : String();
+	Ref<VideoStream> stream;
+	bool loaded = false;
+	if (src) {
+		v.from_source = false;
+		v.source_sig = String();
+	} else {
+		// No src: the <source> children are tried in order (HTML's resource selection), once. What was chosen stays chosen, as in Chrome,
+		// until nothing was playable and the sources change.
+		Vector<String> urls;
+		select_video_sources(dom, p_node, &view->last_env, urls);
+		const String sig = String("\n").join(urls);
+		if (v.from_source && !v.src.is_empty()) {
+			want = v.src;
+		} else if (sig != v.source_sig) {
+			v.source_sig = sig;
+			for (const String &url : urls) {
+				stream = _load_video_stream(url, false);
+				if (stream.is_valid()) {
+					want = url;
+					loaded = true;
+					break;
+				}
+			}
+			v.from_source = loaded;
+			if (!loaded && !urls.is_empty()) {
+				WARN_PRINT(vformat("HtmlView: none of the <source> files of a <video> could be played (%s).", String(", ").join(urls)));
+			}
+		} else {
+			want = v.src;
+		}
+	}
 	if (want != v.src) {
 		v.src = want;
 		v.started = false;
 		v.ended = false;
 		p->stop();
-		Ref<VideoStream> stream;
-		const String path = _resolve(want);
-		if (!path.is_empty() && ResourceLoader::exists(path)) {
-			stream = ResourceLoader::load(path, "VideoStream");
-			if (stream.is_null()) {
-				WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", want));
-			}
+		if (!loaded) {
+			stream = _load_video_stream(want, true);
 		}
+		v.current_src = stream.is_valid() ? want : String();
 		p->set_stream(stream);
 		v.muted = dom.has_attribute(p_node, StringName("muted"));
 		p->set_volume(v.muted ? 0.0f : v.volume);
@@ -530,6 +575,22 @@ void MediaHost::video_set_volume(NodeId p_node, float p_volume) {
 float MediaHost::video_get_volume(NodeId p_node) const {
 	const Video *v = videos.getptr(p_node);
 	return v ? v->volume : 0.0f;
+}
+
+void MediaHost::video_set_rate(NodeId p_node, double p_rate) {
+	VideoStreamPlayer *p = _player(p_node);
+	Video *v = videos.getptr(p_node);
+	if (!p || !v || !(p_rate >= 0.0) || p_rate > 16.0 || v->rate == p_rate) {
+		return;
+	}
+	v->rate = p_rate;
+	p->set_speed_scale((float)p_rate);
+	view->dispatch_event(view->_new_event("ratechange", p_node, false, false), p_node);
+}
+
+double MediaHost::video_get_rate(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	return v ? v->rate : 1.0;
 }
 
 void MediaHost::poll() {
