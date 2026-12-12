@@ -3778,7 +3778,9 @@ class Builder {
 		const int inner_filter = filter_in_viewport ? -1 : filter_index;
 		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || inner_filter >= 0 || mask_index >= 0);
 		const bool layer_is_group = st && (inner_opacity < 1.0f || material >= 0 || filter_index >= 0 || mask_index >= 0);
-		const bool own_outlines = sc;
+		// An outline is painted with its element (Chrome): a positioned box that is no stacking context is one layer, so what lies over it, its
+		// own positioned descendants (painted after it), covers its outline; a stacking context keeps its outlines for its end.
+		const bool own_outlines = sc || (st && b.type != BOX_TEXT && st->position != POSITION_STATIC);
 		Vector<PaintOp> saved_outlines;
 		if (own_outlines) {
 			saved_outlines = outline_ops;
@@ -3866,6 +3868,13 @@ class Builder {
 			}
 			emit_first_line_decor(p_id);
 			walk_inline(p_id);
+			if (own_outlines && !clip) {
+				// the outlines of this layer's own painting come before the layers above it
+				for (const PaintOp &op : outline_ops) {
+					emit(op);
+				}
+				outline_ops.clear();
+			}
 			paint_list(lists.zero);
 			paint_list(lists.pos);
 		}
