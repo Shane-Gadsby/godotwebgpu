@@ -249,9 +249,9 @@ private:
 
 	// Select (view/form_select.cpp).
 	bool _select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
-	void _open_select_popup(HtmlView &p_view, NodeId p_node);
+	void _open_select_popup(HtmlView &p_view, NodeId p_node, bool p_by_keyboard = false);
 	void _sync_select(HtmlView &p_view, NodeId p_node);
-	void _set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll);
+	void _set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll, bool p_visible = true); // p_visible: also :focus-visible
 	void _move_highlight(HtmlView &p_view, NodeId p_select, int p_direction, bool p_absolute);
 	bool _choose_highlighted(HtmlView &p_view);
 	bool _type_ahead(HtmlView &p_view, NodeId p_select, char32_t p_char);

@@ -49,6 +49,22 @@ function findPlaywright() {
 	throw new Error("Playwright not found. Set PLAYWRIGHT_DIR to a node_modules folder that holds `playwright` (e.g. webgpu_tests/screenshot_comparison/node_modules), or run `npm i playwright` here.\nTried:\n  " + cands.join("\n  "));
 }
 
+// Blink does not lay a <select> out again when a web font arrives after the select's first layout: its text then sits half a pixel
+// higher than in a select laid out once the font is there (a clone made after the load, or the same select hidden and shown again,
+// has no such offset: task 309). A reference is the settled layout, so every select is laid out again before it is measured or shot.
+const settleSelects = () => {
+	for (const s of document.querySelectorAll("select")) {
+		const style = s.getAttribute("style");
+		s.style.display = "none";
+		s.getBoundingClientRect();
+		if (style === null) {
+			s.removeAttribute("style");
+		} else {
+			s.setAttribute("style", style);
+		}
+	}
+};
+
 // ---- the in-page walker (a function body evaluated in the page) ----
 // Border box via getBoundingClientRect plus scroll offsets (page space), text fragments via Range.getClientRects of
 // each child text node. Skips <head> and everything display:none or display:contents (no box), and <br>/<wbr>
@@ -302,6 +318,7 @@ export async function main(argv) {
 				if (!fonts.length || fonts.some((f) => !f.endsWith(" loaded"))) {
 					problems.push("fonts not loaded: " + JSON.stringify(fonts));
 				}
+				await page.evaluate(settleSelects);
 				await page.evaluate(parityOpen);
 				await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 				// content-visibility: auto elements are unlocked by an intersection observer, a frame or two after the first layout, and each

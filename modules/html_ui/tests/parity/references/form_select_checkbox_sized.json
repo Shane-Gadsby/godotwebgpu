@@ -11,7 +11,7 @@
    "x": 0,
    "y": 0,
    "w": 800,
-   "h": 74.5,
+   "h": 74,
    "text": []
   },
   {
@@ -21,7 +21,7 @@
    "x": 0,
    "y": 0,
    "w": 800,
-   "h": 74.5,
+   "h": 74,
    "text": []
   },
   {
@@ -29,7 +29,7 @@
    "id": "a",
    "tag": "select",
    "x": 0,
-   "y": 0.5,
+   "y": 0,
    "w": 160,
    "h": 28,
    "text": []
@@ -59,13 +59,14 @@
    "id": "d",
    "tag": "input",
    "x": 0,
-   "y": 36.5,
+   "y": 36,
    "w": 30,
    "h": 30,
    "text": []
   }
  ],
  "fixture": "form_select_checkbox_sized",
+ "tolerance": 0,
  "generator": {
   "browser": "chrome (system)",
   "version": "159.0.8154.58"

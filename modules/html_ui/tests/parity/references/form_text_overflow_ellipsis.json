@@ -199,6 +199,7 @@
   }
  ],
  "fixture": "form_text_overflow_ellipsis",
+ "tolerance": 0,
  "generator": {
   "browser": "chrome (system)",
   "version": "159.0.8154.58"
