@@ -262,6 +262,7 @@ TEST_CASE("[HtmlUI][Structure] go to symbol lists what the project declares, onc
 	CHECK(entry_named(entries, GOTO_AT_RULE, "@layer base"));
 	CHECK(entry_named(entries, GOTO_AT_RULE, "@media (min-width: 600px)"));
 	const LangGotoEntry *hover = entry_named(entries, GOTO_RULE, "&:hover");
+	REQUIRE(hover);
 	CHECK_EQ(hover->line, 4);
 	CHECK_EQ(hover->column, 2);
 }
