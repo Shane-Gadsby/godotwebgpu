@@ -1894,40 +1894,48 @@ bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
 		}
 		return n;
 	};
-	CssTokenList media;
-	for (int k = n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1; k < n;) { // (past url("..."))
-		const CssToken &tok = t[k];
-		if (tok.type == CSS_TOKEN_WHITESPACE || (tok.type == CSS_TOKEN_IDENT && tok.value.to_lower() == "layer" && media.is_empty())) {
-			k++;
-		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "layer") {
-			k = skip_args(k);
-		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "supports") {
-			const int end = skip_args(k);
-			CssTokenList inner;
-			for (int m = k + 1; m < end - 1; m++) {
-				inner.push_back(t[m]);
-			}
-			int first = 0;
-			while (first < inner.size() && inner[first].type == CSS_TOKEN_WHITESPACE) {
-				first++;
-			}
-			// A condition starts with `not`, a parenthesis or a function (selector()); anything else is a declaration: `supports(display: grid)`.
-			const bool condition = first < inner.size() && (inner[first].type == CSS_TOKEN_OPEN_PAREN || inner[first].type == CSS_TOKEN_FUNCTION || (inner[first].type == CSS_TOKEN_IDENT && inner[first].value.to_lower() == "not"));
-			if (!condition) {
-				CssToken open, close;
-				open.type = CSS_TOKEN_OPEN_PAREN;
-				close.type = CSS_TOKEN_CLOSE_PAREN;
-				inner.insert(0, open);
-				inner.push_back(close);
-			}
-			if (!css_supports_condition_matches(inner)) {
-				return false;
-			}
-			k = end;
-		} else {
-			media.push_back(tok);
+	// The grammar is ordered: url, then at most one layer, then at most one supports(), then the media query list. Whatever follows
+	// is the media query list as it stands, so a second layer(), a layer after supports() or a second supports() is an invalid query
+	// that matches nothing.
+	auto skip_space = [&](int k) {
+		while (k < n && t[k].type == CSS_TOKEN_WHITESPACE) {
 			k++;
 		}
+		return k;
+	};
+	int k = skip_space(n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1); // (past url("..."))
+	if (k < n && t[k].type == CSS_TOKEN_IDENT && t[k].value.to_lower() == "layer") {
+		k = skip_space(k + 1);
+	} else if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "layer") {
+		k = skip_space(skip_args(k));
+	}
+	if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "supports") {
+		const int end = skip_args(k);
+		CssTokenList inner;
+		for (int m = k + 1; m < end - 1; m++) {
+			inner.push_back(t[m]);
+		}
+		int first = 0;
+		while (first < inner.size() && inner[first].type == CSS_TOKEN_WHITESPACE) {
+			first++;
+		}
+		// A condition starts with `not`, a parenthesis or a function (selector()); anything else is a declaration: `supports(display: grid)`.
+		const bool condition = first < inner.size() && (inner[first].type == CSS_TOKEN_OPEN_PAREN || inner[first].type == CSS_TOKEN_FUNCTION || (inner[first].type == CSS_TOKEN_IDENT && inner[first].value.to_lower() == "not"));
+		if (!condition) {
+			CssToken open, close;
+			open.type = CSS_TOKEN_OPEN_PAREN;
+			close.type = CSS_TOKEN_CLOSE_PAREN;
+			inner.insert(0, open);
+			inner.push_back(close);
+		}
+		if (!css_supports_condition_matches(inner)) {
+			return false;
+		}
+		k = skip_space(end);
+	}
+	CssTokenList media;
+	for (; k < n; k++) {
+		media.push_back(t[k]);
 	}
 	bool any = false;
 	for (const CssToken &tok : media) {
@@ -2797,7 +2805,7 @@ String StyleEngine::register_property(const String &p_name, const String &p_synt
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.prefers_reduced_sound == p_env.prefers_reduced_sound && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
 	impl->env = p_env;
 	if (!same) {
 		impl->style_serial++;

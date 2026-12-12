@@ -50,6 +50,16 @@ struct ImageSource {
 // p_env: the viewport (vw, media queries) and device pixel ratio the choice is made for; null reads as 1280x720 at ratio 1.
 ImageSource select_image_source(const Dom &p_dom, NodeId p_img, const MediaEnvironment *p_env);
 
+// `canPlayType()` of a <video> for the formats the engine plays (Ogg Theora with Vorbis, .ogv), answered as Chrome 159 answers for
+// its own: 0 is "" (cannot), 1 "maybe" (the container, no codecs named), 2 "probably" (every codec named is one the engine plays).
+// Parameters other than `codecs` are ignored, `codecs` is any case and takes a double-quoted or a bare list, a single-quoted one is invalid.
+int video_can_play_type(const String &p_type);
+
+// A <video> without a `src` takes its file from its <source> children (HTML "resource selection algorithm"): in order, those with an
+// src, whose `media` query holds for p_env and whose `type` the engine can play (video_can_play_type() is not ""). The caller tries
+// them in turn and takes the first one that loads. `srcset` on a <source> of a video is not used, as in Chrome.
+void select_video_sources(const Dom &p_dom, NodeId p_video, const MediaEnvironment *p_env, Vector<String> &r_urls);
+
 // The parts, exposed for the unit tests: a srcset attribute as candidates (url, density; widths are in p_width, else 0), and the
 // `sizes` attribute as the length it gives for a viewport (100vw when absent or when none of its media conditions hold).
 struct SrcsetCandidate {
