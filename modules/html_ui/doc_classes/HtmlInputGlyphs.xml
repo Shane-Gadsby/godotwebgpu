@@ -85,10 +85,10 @@
 			</description>
 		</method>
 		<method name="set_label">
+			<return type="void" />
 			<param index="0" name="family" type="String" />
 			<param index="1" name="token" type="String" />
 			<param index="2" name="label" type="String" />
-			<return type="void" />
 			<description>
 				Overrides the text of an input.
 			</description>
