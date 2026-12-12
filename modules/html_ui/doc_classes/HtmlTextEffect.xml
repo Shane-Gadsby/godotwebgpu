@@ -33,7 +33,7 @@
 	</methods>
 	<members>
 		<member name="motion" type="bool" setter="set_motion" getter="is_motion" default="true">
-			Whether the effect moves things. Under reduced motion ([member HtmlView.reduced_motion], [code]prefers-reduced-motion[/code]) an effect with [code]motion[/code] is not run at all.
+			Whether the effect moves things. Under reduced motion ([member HtmlView.reduced_motion], [code]prefers-reduced-motion[/code]) an effect with [member motion] is not run at all.
 		</member>
 	</members>
 </class>
