@@ -181,8 +181,8 @@ COLS = 6
 
 
 def column(img, i):
-    x0 = 10 + 70 * i - 7
-    return img[:, max(x0, 0) : x0 + 70]
+    x0 = 10 + 60 * i - 5
+    return img[:, max(x0, 0) : x0 + 60]
 
 
 def ink_area(img):
@@ -295,8 +295,8 @@ def selftest():
         # the control's picture in every column: nothing is bigger than its control
         a = load(vt[0]).copy()
         for fx, ctl in ((1, 0), (2, 0), (4, 3), (5, 3)):
-            x0, c0 = 10 + 70 * fx - 7, 10 + 70 * ctl - 7
-            a[:, x0 : x0 + 70] = a[:, c0 : c0 + 70]
+            x0, c0 = 10 + 60 * fx - 5, 10 + 60 * ctl - 5
+            a[:, x0 : x0 + 60] = a[:, c0 : c0 + 60]
         path = os.path.join(RESULTS, "selftest_vertical.png")
         Image.fromarray(a.astype(np.uint8)).save(path)
         res = check_vertical([path, vt[1]])
