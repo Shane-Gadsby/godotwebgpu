@@ -525,6 +525,12 @@ class SelectorParser {
 				return true;
 			}
 		}
+		// Chrome's names for the parts of a video's controls that authors may style: `-webkit-media-controls`, `-webkit-media-controls-panel`
+		// ... (the engine's own parts of the bar are `-godot-media-*`, below).
+		if (p_name.begins_with("-webkit-media-controls") && p_name.length() > 8) {
+			r_tag = StringName(String("-godot-pe-") + p_name.substr(8));
+			return true;
+		}
 		if (p_name.begins_with("-godot-") && p_name.length() > 7) {
 			r_tag = StringName(String("-godot-pe-") + p_name.substr(7));
 			return true;

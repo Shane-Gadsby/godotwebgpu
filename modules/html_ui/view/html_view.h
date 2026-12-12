@@ -46,6 +46,7 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_font_display.h" // font-display
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
@@ -54,6 +55,7 @@
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
+#include "video_controls.h" // the control bar of <video controls>
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -154,6 +156,7 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::VideoControls; // view/video_controls.cpp
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
@@ -214,6 +217,7 @@ private:
 	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
+	HtmlUI::VideoControls video_controls; // view/video_controls.cpp: the control bar of <video controls>
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
@@ -338,6 +342,7 @@ private:
 	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
+	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _apply_autofocus();
@@ -703,6 +708,8 @@ public:
 	TextRendering get_text_rendering() const { return text_rendering; }
 	void set_msdf_min_size(float p_size);
 	float get_msdf_min_size() const { return msdf_min_size; }
+	void set_font_load_delay(float p_seconds);
+	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }

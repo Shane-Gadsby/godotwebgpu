@@ -1923,7 +1923,8 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		if (font.is_valid()) {
 			RID ellipsis = TS->create_shaped_text();
 			TS->shaped_text_add_string(ellipsis, String::chr(0x2026), font->get_rids(), MAX(1, (int)Math::round(style->font_size)), Dictionary(), String());
-			_draw_glyphs(ellipsis, run, origin + Vector2(frag.rect.size.x, 0), p_op.color, msdf);
+			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
+			_draw_glyphs(ellipsis, run, origin + Vector2(ellipsis_x, 0), p_op.color, msdf);
 			TS->free_rid(ellipsis);
 		}
 	}

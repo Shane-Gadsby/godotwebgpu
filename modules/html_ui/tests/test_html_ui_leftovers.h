@@ -489,6 +489,51 @@ TEST_CASE("[HtmlUI][Leftovers] a paragraph is translated as one message and cut 
 	memdelete(view);
 }
 
+// The text of the boxes below an element in the order the layout has them (where a translated paragraph may have swapped its elements).
+static void collect_box_text(const LayoutTree &p_tree, BoxId p_box, String &r_out) {
+	const Box &b = p_tree.boxes[p_box];
+	if (b.type == BOX_TEXT) {
+		r_out += b.text;
+	}
+	for (BoxId c = b.first_child; c != INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
+		collect_box_text(p_tree, c, r_out);
+	}
+}
+
+static String shown_in_layout_order(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	const LayoutTree &t = p_view->get_layout_tree();
+	const BoxId *box = t.node_to_box.getptr(e->get_node());
+	REQUIRE(box);
+	String out;
+	collect_box_text(t, *box, out);
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Leftovers] a translation that swaps two elements shows them swapped, with the words between them") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("fr");
+	HtmlView *view = make_view(
+			"<p id='c'>A <b id='c1'>brand</b> and <i id='c2'>more</i></p>"
+			"<p id='a'>Read the <a id='a1' href='#'>terms</a> and <b id='a2'>conditions</b>.</p>"
+			"<p id='b'>Hello <b id='b1'>big <i id='b2'>wide</i></b> world</p>");
+	// "A [1]brand[/1] and [2]more[/2]" is "Un [2]plus[/2] et [1]marque[/1]": the second element comes first.
+	CHECK(shown_in_layout_order(view, "c").strip_edges() == "Un plus et marque");
+	CHECK(shown_in_layout_order(view, "c1") == "marque");
+	CHECK(shown_in_layout_order(view, "c2") == "plus");
+	const LayoutTree &t = view->get_layout_tree();
+	CHECK(t.boxes[*t.node_to_box.getptr(view->get_element_by_id("c2")->get_node())].parent == t.boxes[*t.node_to_box.getptr(view->get_element_by_id("c1")->get_node())].parent);
+	const Rect2 r1 = view->get_element_by_id("c1")->get_bounding_rect(), r2 = view->get_element_by_id("c2")->get_bounding_rect();
+	CHECK(r2.position.x < r1.position.x); // on screen, "plus" stands left of "marque"
+	// A translation that keeps the order lays it out as the source does.
+	CHECK(shown_in_layout_order(view, "a").strip_edges() == "Lisez les conditions et les termes."); // these two also swap
+	CHECK(shown_in_layout_order(view, "b") == "Bonjour le grand vaste monde"); // nested elements in order: nothing moves
+	const Rect2 b1 = view->get_element_by_id("b1")->get_bounding_rect(), b2 = view->get_element_by_id("b2")->get_bounding_rect();
+	CHECK(b2.position.x > b1.position.x);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Leftovers] a translated paragraph can move words around an element, in another language") {
 	ParagraphCatalogue cat;
 	TranslationServer::get_singleton()->set_locale("ja");

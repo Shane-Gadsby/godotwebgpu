@@ -102,6 +102,7 @@ struct FontMetricsPx {
 	float x_height = 0.0f;
 	float cap_height = 0.0f;
 	float zero_advance = 0.0f;
+	float line_gap = 0.0f; // the font's hhea line gap at this size, rounded: what `line-height: normal` adds to the rounded ascent and descent
 	int size = 16; // The integer size handed to the TextServer.
 	Ref<Font> font;
 };

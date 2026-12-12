@@ -35,7 +35,7 @@
 			<param index="1" name="device" type="String" />
 			<param index="2" name="family" type="String" />
 			<description>
-				What to draw for the first binding of [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"svg"[/code], [code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code] or [code]svg[/code], [code]label[/code], [code]token[/code], [code]family[/code], [code]device[/code] (the device the binding is on) and [code]modifiers[/code] (an array of the same for Ctrl, Shift, Alt and Meta). An action with no binding on that device shows its binding on the other one.
+				What to draw for the first binding of [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"svg"[/code], [code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code] or [code]svg[/code], [code]label[/code], [code]token[/code], [code skip-lint]family[/code], [code skip-lint]device[/code] (the device the binding is on) and [code]modifiers[/code] (an array of the same for Ctrl, Shift, Alt and Meta). An action with no binding on that device shows its binding on the other one.
 			</description>
 		</method>
 		<method name="describe_bindings" qualifiers="const">

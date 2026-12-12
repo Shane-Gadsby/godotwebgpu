@@ -115,9 +115,15 @@ Copyright: 1992, 1996, 2005, 2016, Dominik Wujastyk, Graham Toal
 License: Expat
 
 Files: modules/html_ui/layout/hyphenation/en-us.pat.txt
-Comment: hyph-utf8 American English hyphenation patterns
+Comment: American English hyphenation patterns, as Chromium ships them (third_party/hyphenation-patterns,
+ from the TeX hyph-utf8 project through Android)
 Copyright: 1990, 2004, 2005, Gerard D.C. Kuiken
 License: hyph-en-us
+
+Files: modules/html_ui/layout/hyphenation/en-us.hyp.txt
+Comment: American English hyphenation exceptions (ushyphex.tex), as Chromium ships them
+Copyright: 2008, TeX Users Group
+License: hyph-ushyphex
 
 Files: modules/jolt_physics/spaces/jolt_temp_allocator.cpp
 Comment: Jolt Physics
@@ -1816,6 +1822,9 @@ License: hyph-en-us
  Copying and distribution of this file, with or without modification, are
  permitted in any medium without royalty provided the copyright notice and
  this notice are preserved.
+
+License: hyph-ushyphex
+ You may freely use, modify and/or distribute this file.
 
 License: IJG
  The authors make NO WARRANTY or representation, either express or implied,

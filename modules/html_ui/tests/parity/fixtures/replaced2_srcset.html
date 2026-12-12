@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>replaced2_srcset</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#d{display:flex;gap:4px;align-items:flex-start} #w{width:200px}
+</style>
+<body>
+<div id="r1">
+<img id="i1" srcset="img_24.png 1x, img_48.png 2x">
+<img id="i2" src="img_8.png" srcset="img_48.png 2x">
+<img id="i3" srcset="img_96x64.png 3x">
+<img id="i4" srcset="img_24.png 1.5x, img_48.png 2x, img_96x64.png 4x">
+<img id="i5" srcset="img_24.png, img_48.png 2x">
+<img id="i6" srcset="  img_24.png   1x ,img_48.png 2x,  ">
+<img id="i7" srcset="img_24.png 0.5x, img_48.png 1x">
+<img id="i8" src="img_8.png" srcset="img_24.png 1x 100w">
+</div>
+<div id="r2">
+<img id="w1" srcset="img_24.png 100w, img_48.png 200w" sizes="100px">
+<img id="w2" srcset="img_24.png 100w, img_48.png 200w">
+<img id="w3" srcset="img_24.png 100w, img_48.png 200w" sizes="(min-width: 500px) 300px, 50vw">
+<img id="w4" srcset="img_24.png 100w, img_48.png 200w" sizes="calc(50vw - 10px)">
+<img id="w5" srcset="img_24.png 100w, img_48.png 200w" sizes="(max-width: 600px) 40em, 20px">
+<img id="w6" srcset="img_24.png 24w, img_48.png 48w" sizes="10px" style="width:100px">
+<img id="w7" srcset="img_24.png 24w, img_48.png 48w" sizes="48px" style="height:100px">
+<img id="w8" src="img_96x64.png" srcset="img_24.png 100w, img_48.png 200w" sizes="50px" width="100">
+<img id="w9" srcset="img_24.png 100w, img_48.png 200w" sizes="(min-width: 5000px) 10px, (min-width: 100px) and (max-width: 900px) 120px, 1px">
+</div>
+<div id="r3">
+<picture id="p1"><source media="(min-width: 500px)" srcset="img_96x64.png"><source srcset="img_24.png"><img id="a1" src="img_8.png"></picture>
+<picture id="p2"><source media="(max-width: 500px)" srcset="img_96x64.png"><source srcset="img_48.png 2x"><img id="a2" src="img_8.png"></picture>
+<picture id="p3"><source type="image/nonsense" srcset="img_96x64.png"><img id="a3" src="img_8.png"></picture>
+<picture id="p4"><source srcset="img_24.png 100w, img_48.png 200w" sizes="50px"><img id="a4" src="img_8.png"></picture>
+<img id="b1" srcset="img_48.png 2x" style="width:100px">
+<img id="b2" srcset="img_96x64.png 2x" style="height:20px">
+</div>
+</body>
+</html>

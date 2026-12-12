@@ -579,6 +579,8 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_fire_mouse("mousemove", target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
+	video_controls.pointer_over(*this, node);
+	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
 }
 
 void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
@@ -651,6 +653,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
+			video_controls.mouse_press(*this, node, p_event); // <video controls>
 		}
 		if (ok && button == 0) {
 			// Hold to confirm: an element (or an ancestor of it) with a hold duration takes the press as the start of a hold.
@@ -686,6 +689,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
 		}
@@ -1028,6 +1032,8 @@ int HtmlView::_tab_index(NodeId p_node) const {
 		native = !type || type->to_lower() != "hidden";
 	} else if (dom.has_attribute(p_node, names().contenteditable)) {
 		native = true;
+	} else if (n.tag == StringName("video")) {
+		native = dom.has_attribute(p_node, StringName("controls")); // the control bar takes the keyboard
 	}
 	return native ? 0 : INT32_MIN;
 }
@@ -1694,6 +1700,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			return;
 		}
 		if (f != INVALID_NODE && forms.key_down(*this, f, p_event)) { // forms
+			accept_event();
+			return;
+		}
+		if (f != INVALID_NODE && video_controls.key_down(*this, f, p_event)) { // <video controls>
 			accept_event();
 			return;
 		}

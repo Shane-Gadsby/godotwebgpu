@@ -78,6 +78,9 @@ skip = [
 	"editor/project_converter_3_to_4.cpp",
 	"modules/html_ui/view/html_locale_relative_time_data.h", # generated from ICU: Spanish, German and Czech words
 	"modules/html_ui/layout/hyphenation/*.pat.txt",
+	"modules/html_ui/layout/hyphenation/*.hyp.txt",
+	"modules/html_ui/view/html_locale_currency_data.h", # generated from Chrome's Intl: currency names in 25 languages
+	"modules/html_ui/tests/test_html_ui_currency.h", # rows of what Chrome wrote
 	"platform/android/java/lib/src/main/java/com/*",
 	"platform/web/package-lock.json",
 ]
