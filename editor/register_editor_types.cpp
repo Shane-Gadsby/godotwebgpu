@@ -172,6 +172,7 @@ void register_editor_types() {
 	GDREGISTER_CLASS(EditorVCSInterface);
 	GDREGISTER_ABSTRACT_CLASS(ScriptEditor);
 	GDREGISTER_ABSTRACT_CLASS(ScriptEditorBase);
+	GDREGISTER_ABSTRACT_CLASS(DocumentOutlineProvider); // HTML UI
 	GDREGISTER_CLASS(EditorSyntaxHighlighter);
 	GDREGISTER_ABSTRACT_CLASS(EditorInterface);
 	GDREGISTER_CLASS(EditorExportPlugin);

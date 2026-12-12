@@ -60,6 +60,10 @@ struct LangScriptInfo {
 	// Attribute names the script reads from its host: get_attribute("x"), has_attribute("x"), and `name == "x"` (the parameter of
 	// _attribute_changed). Sorted, without duplicates.
 	Vector<String> attribute_reads;
+	// The words inside the script's string literals ("btn primary" gives btn and primary, ".card > .title" gives card and title, "--accent"
+	// stays whole): a class, id or custom property named there may be set at run time, so the problems feature does not call
+	// it unused or unknown. Sorted, without duplicates.
+	Vector<String> string_words;
 };
 
 void lang_scan_script(const String &p_text, LangScriptInfo &r_info);
