@@ -157,9 +157,9 @@ input[type=checkbox]:not([switch]):-godot-native:focus-visible, input[type=radio
 /* select */
 select { display: inline-flex; align-items: center; white-space: pre }
 select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: inherit }
-select::-godot-select-text, select::-godot-select-line { line-height: normal }
+select:-godot-native-auto::-godot-select-text, select:-godot-native-auto::-godot-select-line { line-height: normal }
 select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
-select:-godot-native::-godot-select-text { padding: 1px 0; margin-left: 4px }
+select:-godot-native-auto::-godot-select-text { padding: 1px 0; margin-left: 4px }
 select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
 select::-godot-select-list { display: block; overflow: auto; white-space: pre }
 select:-godot-native::picker-icon { display: block; flex: none; width: 16px; position: relative }
@@ -338,11 +338,11 @@ input[type=file]:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); 
 input[type=file]:-godot-themed:disabled::file-selector-button { border-color: transparent } /* the themed edge is -godot-edge-color's */
 
 /* appearance: base-select: the customizable select. The author's <button> (with <selectedcontent>) is the face; without one, the text. */
-select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; padding: 0; border: 1px solid #767676; border-radius: 4px; background-color: #ffffff; color: #000000 }
-select:-godot-native-base::-godot-select-text, select:-godot-native-base::-godot-select-sizer { }
-select:-godot-native-base > button { display: flex; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-width: 0; margin: 0; padding: 4px 8px; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
-selectedcontent { display: flex; align-items: center; flex: 1 1 auto; min-width: 0 }
-select:-godot-native-base::picker-icon { display: block; flex: none; width: 18px; position: relative }
+select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding: 0.25em 0.5em; min-width: 24px; min-height: 24px; border: 1px solid #767676; border-radius: 4px; background-color: #ffffff; color: #000000 }
+select:-godot-native-base::-godot-select-sizer { display: none } /* Chrome sizes the customisable select by what it shows, not by its widest option */
+select:-godot-native-base > button { display: contents; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-width: 0; margin: 0; padding: 0; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
+selectedcontent { display: flex; align-items: center; align-self: stretch; flex: 1 1 auto; min-width: 0 }
+select:-godot-native-base::picker-icon { display: block; flex: none; width: 0.659em; position: relative; margin-inline-start: auto }
 select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -4px 0 0 -3.5px; border-right: 1.5px solid currentcolor; border-bottom: 1.5px solid currentcolor; transform: rotate(45deg) }
 select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: #ffffff; border: 1px solid #c4c4c4; border-radius: 6px; padding: 4px; color: #000000; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2) }
 select:-godot-native-base option { display: flex; align-items: center; padding: 6px 10px; border-radius: 4px; min-height: 0 }

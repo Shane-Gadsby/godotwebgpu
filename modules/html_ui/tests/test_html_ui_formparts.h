@@ -1292,7 +1292,7 @@ TEST_CASE("[HtmlUI][FormParts] a customizable select: the author's button, selec
 	Ref<HtmlElement> s = el(view, "s");
 	// selectedcontent holds a copy of the selected option's children.
 	CHECK(el(view, "sc")->get_inner_html() == "Two <i>it</i>");
-	CHECK(has_box(view, node_of(el(view, "face"))));
+	CHECK_FALSE(has_box(view, node_of(el(view, "face")))); // display: contents, as Chrome 159 has it: the select supplies the padding
 	CHECK(has_box(view, node_of(el(view, "sc"))));
 	CHECK(el(view, "face")->get_computed_style("appearance") == "base-select"); // the button follows its select
 	s->set_value("1");
