@@ -182,7 +182,6 @@ button.ghost { background: transparent; border-color: transparent; }
 	display: flex;
 	flex-direction: column;
 	gap: 0.5rem;
-	-godot-focus-wrap: wrap;
 }
 
 .ui-row {
@@ -202,8 +201,11 @@ button.ghost { background: transparent; border-color: transparent; }
 
 .ui-row-label { flex: 1 1 40%; text-transform: var(--ui-label-transform); letter-spacing: var(--ui-label-spacing); }
 .ui-row-hint { display: block; color: var(--ui-text-muted); font-size: 0.8rem; text-transform: none; letter-spacing: 0; }
-.ui-row-control { display: flex; flex: 1 1 50%; align-items: center; justify-content: flex-end; gap: 0.8rem; }
-.ui-row-control input[type=range] { flex: 1 1 auto; min-width: 8rem; }
+/* Every control of a row fills the same column, so the arrow keys and a D-pad find the row above and below whatever it holds. */
+.ui-row-control { display: flex; flex: 0 0 18rem; width: 18rem; align-items: center; gap: 0.8rem; }
+.ui-row-control select,
+.ui-row-control .ui-toggle { flex: 1 1 auto; width: 100%; }
+.ui-row-control input[type=range] { flex: 1 1 auto; min-width: 0; }
 .ui-value { min-width: 3.4em; text-align: right; color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
 
 .ui-group-title {
@@ -214,6 +216,10 @@ button.ghost { background: transparent; border-color: transparent; }
 	text-transform: uppercase;
 	letter-spacing: 0.14em;
 }
+
+/* A switch is a button that says On or Off, as wide as the column: a D-pad finds it as it finds a list. */
+.ui-toggle[aria-checked=true] { border-color: var(--ui-accent); color: var(--ui-accent); }
+.ui-toggle[aria-checked=false] { color: var(--ui-text-muted); }
 
 /* Form controls on a page: the field look the whole kit shares. */
 select,
@@ -259,7 +265,6 @@ input[type=range] { accent-color: var(--ui-accent); height: 1.6rem; }
 	padding: 0;
 	list-style: none;
 	overflow-x: auto;
-	-godot-focus-wrap: wrap;
 }
 .ui-tabs button { background: transparent; border-color: transparent; white-space: nowrap; }
 .ui-tabs button[aria-selected=true] { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }
@@ -449,7 +454,6 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 	margin: 0;
 	padding: 0.3rem;
 	list-style: none;
-	-godot-focus-wrap: wrap;
 }
 .ui-slot {
 	position: relative;
@@ -524,7 +528,7 @@ ui-meter.-low .ui-meter-fill { animation: ui-pulse 0.9s ease-in-out infinite alt
 .ui-shop-lists { display: flex; flex: 1 1 auto; gap: 1.4rem; min-height: 0; }
 .ui-shop-lists > .ui-panel { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; }
 .ui-shop-lists h2 { margin-bottom: 0.6rem; font-family: var(--ui-font-display); font-size: 1.2rem; text-transform: var(--ui-title-transform); letter-spacing: var(--ui-title-spacing); }
-.ui-wares { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.4rem; -godot-focus-wrap: wrap; }
+.ui-wares { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.4rem; }
 .ui-ware { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; width: 100%; text-align: left; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .ui-ware .name { flex: 1 1 auto; font-weight: var(--ui-weight-bold); }
 .ui-ware .qty { color: var(--ui-text-muted); }
@@ -556,7 +560,7 @@ ProgressBar { background: var(--ui-surface-sunken); border: 1px solid var(--ui-b
 	.ui-menu { width: 100%; }
 	.ui-title--hero { font-size: calc(var(--ui-title-size) * 1.3); }
 	.ui-row { flex-direction: column; align-items: stretch; gap: 0.3rem; }
-	.ui-row-control { justify-content: flex-start; }
+	.ui-row-control { flex: 0 0 auto; width: auto; }
 	.ui-rebind { grid-template-columns: 1fr 1fr; }
 	.ui-rebind .ui-row-label { grid-column: 1 / span 2; }
 	.ui-rebind.-head { display: none; }

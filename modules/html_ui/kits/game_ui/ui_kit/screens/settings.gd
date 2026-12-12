@@ -31,7 +31,7 @@ func _ready() -> void:
 	for element in query_selector_all("[data-setting]"):
 		_bind_setting(element)
 		var key := element.get_attribute("data-setting")
-		element.add_event_listener("input" if element.get_attribute("type") == "range" else "change", _on_control_changed.bind(element))
+		element.add_event_listener(_event_of(element), _on_control_changed.bind(element))
 	var style_select := el("style")
 	if style_select:
 		style_select.value = kit.style
@@ -155,12 +155,27 @@ func _fill_locales() -> void:
 	select.inner_html = html
 
 
+## The kind of control a row has: "switch" (a button), "range" or "select".
+func _kind_of(element: HtmlElement) -> String:
+	if element.get_attribute("role") == "switch":
+		return "switch"
+	return "range" if element.get_attribute("type") == "range" else "select"
+
+
+func _event_of(element: HtmlElement) -> String:
+	match _kind_of(element):
+		"switch": return "click"
+		"range": return "input"
+	return "change"
+
+
 func _bind_setting(element: HtmlElement) -> void:
 	var key := element.get_attribute("data-setting")
 	var value: Variant = kit.settings.get_value(key)
-	match element.get_attribute("type") if element.get_tag_name() == "input" else element.get_tag_name():
-		"checkbox":
-			element.checked = bool(value)
+	match _kind_of(element):
+		"switch":
+			element.set_attribute("aria-checked", "true" if value else "false")
+			element.text_content = tr("On") if value else tr("Off")
 		"range":
 			var scale := float(element.get_attribute("data-scale")) if element.has_attribute("data-scale") else 1.0
 			element.value = str(roundi(float(value) * scale))
@@ -183,9 +198,9 @@ func _update_output(element: HtmlElement) -> void:
 func _on_control_changed(_event: HtmlEvent, element: HtmlElement) -> void:
 	var key := element.get_attribute("data-setting")
 	var value: Variant
-	match element.get_attribute("type") if element.get_tag_name() == "input" else element.get_tag_name():
-		"checkbox":
-			value = element.checked
+	match _kind_of(element):
+		"switch":
+			value = not bool(kit.settings.get_value(key))
 		"range":
 			var scale := float(element.get_attribute("data-scale")) if element.has_attribute("data-scale") else 1.0
 			value = float(element.value) / scale
@@ -212,7 +227,6 @@ func _on_reset(_event: HtmlEvent = null) -> void:
 	match _tab:
 		"controls":
 			kit.input.reset_all()
-			kit.input.save()
 		_:
 			kit.settings.reset(_tab)
 			kit.settings.save()
@@ -295,4 +309,3 @@ func _on_capture_ended(status: String) -> void:
 func _resolve(choice: String) -> void:
 	el("conflict").close(choice)
 	kit.input.resolve_conflict(choice)
-	kit.input.save()

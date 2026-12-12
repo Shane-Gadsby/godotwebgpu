@@ -31,12 +31,15 @@ const MOUSE_GRACE := 0.3
 ## A capture nobody answers ends by itself (a gamepad player has no key to cancel with).
 const CAPTURE_TIMEOUT := 12.0
 
+## True: every change is written to the file at once, so a layout survives a crash and no screen has to remember to save.
+var autosave := true
 var actions: Array[Dictionary] = []
 var _defaults := {}   # action -> Array[InputEvent]
 var _capture_action := ""
 var _capture_slot := ""
 var _capture_started_msec := 0
 var _pending: Dictionary = {}   # {action, slot, event, other, other_label}
+var _quiet := false
 
 
 func configure(list: Array) -> void:
@@ -340,7 +343,7 @@ func bind(action: String, slot: String, event: InputEvent) -> void:
 	for e in get_events(action, slot):
 		InputMap.action_erase_event(action, e)
 	InputMap.action_add_event(action, event)
-	bindings_changed.emit(action)
+	_changed(action)
 
 
 ## Removes the binding of `like` (any, with null) in the slot from an action.
@@ -348,7 +351,7 @@ func unbind(action: String, slot: String, like: InputEvent = null) -> void:
 	for e in get_events(action, slot):
 		if like == null or same_input(e, like):
 			InputMap.action_erase_event(action, e)
-	bindings_changed.emit(action)
+	_changed(action)
 
 
 func reset_action(action: String) -> void:
@@ -357,12 +360,22 @@ func reset_action(action: String) -> void:
 	InputMap.action_erase_events(action)
 	for e in _defaults.get(action, []):
 		InputMap.action_add_event(action, e.duplicate())
-	bindings_changed.emit(action)
+	_changed(action)
 
 
 func reset_all() -> void:
+	_quiet = true
 	for a in actions:
 		reset_action(a.action)
+	_quiet = false
+	if autosave:
+		save()
+
+
+func _changed(action: String) -> void:
+	if autosave and not _quiet:
+		save()
+	bindings_changed.emit(action)
 
 
 func _context_of(action: String) -> String:
