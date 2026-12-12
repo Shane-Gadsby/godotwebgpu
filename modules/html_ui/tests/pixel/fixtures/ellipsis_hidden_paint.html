@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ellipsis_hidden_paint</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:8px;background:#fff}
+/* What text-overflow: ellipsis cuts away keeps its natural place, so the backgrounds and borders of the boxes it takes part of reach as far as they would without the cut, and a cut inline-block is not drawn. */
+div{width:230px;box-sizing:content-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:8px;outline:1px solid #ccc}
+span{background:#ffd9a0}
+b{background:#a0d9ff}
+.pb{padding:0 6px;border:2px solid #c33}
+.ib{display:inline-block;width:30px;height:12px;background:#393}
+.r{direction:rtl}
+.pad{width:190px;padding:0 40px 0 0}
+.r2{direction:rtl;white-space:normal}
+.padl{width:190px;padding:0 0 0 40px}
+</style>
+</head>
+<body>
+<div>Short <span>then a long span of text</span> and <b>tail</b></div>
+<div>abc def ghi <span class="ib"></span> jkl <span class="ib"></span> end</div>
+<div>Go <span class="pb">straddling the cut point</span> tail</div>
+<div class="r">Short <span>then a long span of text</span> and <b>tail</b></div>
+<div class="r">Go <span class="pb">straddling the cut point</span> tail</div>
+<div>Lead <span>one <b>two</b> three four</span> five six seven</div>
+<div class="pad">Short <span>then a long span of text</span> and <b>tail</b></div>
+<div class="pad r">Short <span>then a long span of text</span> and <b>tail</b></div>
+<div class="r2">Short <span>then</span> and <b>tail</b></div>
+<div class="r2" style="white-space:pre-wrap">Short <span>then</span> and <b>tail</b> more</div>
+</body>
+</html>

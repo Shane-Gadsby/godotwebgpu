@@ -3484,9 +3484,39 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						tb.hidden_text.push_back(ht);
 						break;
 					}
+					// A fragment is cut from the paragraph as a line of its own, and the Unicode bidirectional algorithm gives the white space at the
+					// end of a line the direction of the paragraph (rule L1): in a right-to-left paragraph "Short " in the middle of a line, between
+					// two left-to-right words, would draw its space before the word. Chrome keeps the direction the space has among its neighbours,
+					// so a fragment's trailing spaces that stand between two strong characters of one direction other than the paragraph's are
+					// left out of the shaped text (they draw nothing; the fragment's rectangle keeps their width).
+					auto strong_dir = [&](char32_t c) {
+						if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF)) {
+							return 1; // right to left
+						}
+						return ts->is_valid_letter(c) ? 2 : 0; // left to right, or neutral
+					};
+					auto shaped_end = [&](int p_lo, int p_hi) {
+						int e = p_hi;
+						while (e > p_lo && ifc.text[e - 1] == 0x20) {
+							e--;
+						}
+						if (e == p_hi || e == p_lo || ifc.plaintext) {
+							return p_hi;
+						}
+						int before = 0;
+						for (int i = e - 1; i >= 0 && before == 0; i--) {
+							before = strong_dir(ifc.text[i]);
+						}
+						int after = 0;
+						for (int i = p_hi; i < ifc.text.length() && after == 0; i++) {
+							after = strong_dir(ifc.text[i]);
+						}
+						const int para = ifc.rtl ? 1 : 2;
+						return (before != 0 && before == after && before != para) ? e : p_hi;
+					};
 					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
 						TextFragment f;
-						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, p_hi - p_lo);
+						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, shaped_end(p_lo, p_hi) - p_lo);
 						if (p.extra > 0.0f && f.shaped.is_valid() && p_lo == p.lo && p_hi == p.hi) {
 							float natural = p.w - p.extra;
 							ts->shaped_text_fit_to_width(f.shaped, natural + p.extra, TextServer::JUSTIFICATION_WORD_BOUND);

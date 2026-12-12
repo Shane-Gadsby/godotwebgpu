@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_rtl_spaces</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:8px}
+div{width:230px;margin-bottom:8px;direction:rtl}
+span{background:#ffd9a0} b{background:#a0d9ff}
+</style>
+</head>
+<body>
+<div id="a">Short <span>then</span> and <b>tail</b></div>
+<div id="b">Short <span>then</span> and <b>tail</b> more</div>
+<div id="c" style="white-space:nowrap">Short <span>then</span> and <b>tail</b></div>
+<div id="d" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:120px">Short <span>then</span> and <b>tail</b></div>
+<div id="e" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100px">Short <span>then a long</span> and <b>tail</b></div>
+</body>
+</html>
