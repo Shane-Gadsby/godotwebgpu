@@ -265,6 +265,7 @@
 {"name": "overscroll-behavior-y", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "scrollbar-width", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "scrollbar-color", "inherited": 1, "initial": "auto", "anim": "none"},
+{"name": "color-scheme", "inherited": 1, "initial": "normal", "anim": "discrete"},
 {"name": "scrollbar-gutter", "inherited": 0, "initial": "auto", "anim": "none"},
 {"name": "scroll-timeline-name", "inherited": 0, "initial": "none", "anim": "none"},
 {"name": "scroll-timeline-axis", "inherited": 0, "initial": "block", "anim": "none"},

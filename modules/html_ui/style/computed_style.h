@@ -1240,6 +1240,20 @@ struct ComputedStyle {
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
 	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
 	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
+	// color-scheme (inherited): COLOR_SCHEME_* bits; 0 is `normal`. The scheme a classic scrollbar draws in (and a native control, where it takes one).
+	enum {
+		COLOR_SCHEME_LIGHT = 1,
+		COLOR_SCHEME_DARK = 2,
+		COLOR_SCHEME_ONLY = 4,
+	};
+	uint8_t color_scheme = 0;
+	// Whether this element draws in the dark scheme: `dark` alone does, `light dark` follows the page's preference, anything else is light.
+	bool uses_dark_scheme(bool p_prefers_dark) const {
+		if (color_scheme & COLOR_SCHEME_DARK) {
+			return !(color_scheme & COLOR_SCHEME_LIGHT) || p_prefers_dark;
+		}
+		return false;
+	}
 	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
 	Color scrollbar_thumb_color;
 	Color scrollbar_track_color;

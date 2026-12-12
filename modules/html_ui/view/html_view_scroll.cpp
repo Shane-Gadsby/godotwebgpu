@@ -48,6 +48,9 @@ const float PROXIMITY_RATIO = 0.33f; // a proximity snap happens when the scroll
 const float SCROLL_END_DELAY = 0.1f; // seconds without movement before `scrollend`
 const float SMOOTH_RATE = 14.0f; // 1/s: how fast an animation closes the distance
 const float FLING_DECAY = 4.0f; // 1/s: the touch inertia's, which a snapping fling predicts the end of
+const double BAR_REPEAT_DELAY = 0.25; // s: a held scrollbar button or track click waits this long, then repeats (Chrome's autoscroll timer)
+const double BAR_REPEAT_INTERVAL = 0.05; // s
+const float BAR_BUTTON_STEP = 40.0f; // px per click of a scrollbar button (Chrome's line step)
 const float FLING_MIN_SPEED = 60.0f; // px/s: slower than that is a drag that stopped, not a fling
 
 int sign_of(float p_v) {
@@ -548,7 +551,7 @@ void ScrollController::tick(HtmlView &p_view, double p_delta) {
 			pan = Pan();
 		}
 	}
-	if (drag.repeating && clock - drag.press_time >= 0.4 && clock - drag.last_repeat >= 0.08) {
+	if (drag.repeating && clock - drag.press_time >= BAR_REPEAT_DELAY && clock - drag.last_repeat >= BAR_REPEAT_INTERVAL) {
 		drag.last_repeat = clock; // a held track click or button keeps going
 		_repeat_step(p_view);
 	}
@@ -836,6 +839,8 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				continue;
 			}
 			const bool vertical = g.vertical;
+			g.start_disabled = (vertical ? offset.y : offset.x) <= 0.5f;
+			g.end_disabled = (vertical ? offset.y : offset.x) >= g.range - 0.5f;
 			float start_len = 0.0f, end_len = 0.0f;
 			const ComputedStyle *thumb_style = nullptr;
 			if (r_geometry.custom) {
@@ -851,6 +856,9 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				thumb_style = part_style(styled, PSEUDO_ELEMENT_SCROLLBAR_THUMB, part_state(p_box, vertical, ScrollController::PART_THUMB));
 			}
 			const float bar_len = vertical ? g.bar.size.y : g.bar.size.x;
+			if (!r_geometry.custom) {
+				start_len = end_len = vertical ? tv : th; // Chrome's own bar: a square button at each end
+			}
 			start_len = MIN(start_len, bar_len * 0.5f);
 			end_len = MIN(end_len, bar_len * 0.5f);
 			if (vertical) {
@@ -863,6 +871,37 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				g.button_end = Rect2(g.bar.position.x + g.bar.size.x - end_len, g.bar.position.y, end_len, g.bar.size.y);
 				g.track = Rect2(g.bar.position.x + start_len, g.bar.position.y, MAX(0.0f, g.bar.size.x - start_len - end_len), g.bar.size.y);
 				g.track_length = g.track.size.x;
+			}
+			if (!r_geometry.custom) {
+				// Chrome's thumb sits inset in the track (3 px, 2 px thin), is that much shorter at each end, rounds its length and floors
+				// its position; what the pointer hits is the thumb's length across the whole bar.
+				const bool thin = st->scrollbar_width == 1;
+				const float thickness = vertical ? tv : th;
+				const float inset = thin ? 2.0f : 3.0f;
+				const float inner = g.track_length - 2.0f * inset;
+				g.thin = thin;
+				if ((vertical ? over_y : over_x) && inner > 0.0f) {
+					const float port_len = vertical ? port.y : port.x;
+					const float extent = vertical ? size.y : size.x;
+					const float min_len = thin ? 11.0f : 17.0f;
+					g.thumb_length = CLAMP(Math::round(inner * port_len / MAX(extent, 1.0f)), MIN(min_len, inner), inner);
+					const float travel = inner - g.thumb_length;
+					const float scrolled = vertical ? offset.y : offset.x;
+					const float along = g.range > 0.0f ? Math::floor(CLAMP(scrolled / g.range, 0.0f, 1.0f) * travel) : 0.0f;
+					g.track_length = inner; // what a drag's ratio is measured over
+					if (vertical) {
+						const float y = g.track.position.y + inset + along;
+						g.thumb = Rect2(g.bar.position.x, y, g.bar.size.x, g.thumb_length);
+						g.thumb_visual = Rect2(g.bar.position.x + inset, y, thickness - 2.0f * inset, g.thumb_length);
+					} else {
+						const float x = g.track.position.x + inset + along;
+						g.thumb = Rect2(x, g.bar.position.y, g.thumb_length, g.bar.size.y);
+						g.thumb_visual = Rect2(x, g.bar.position.y + inset, g.thumb_length, thickness - 2.0f * inset);
+					}
+				} else {
+					g.track_length = MAX(inner, 0.0f);
+				}
+				continue;
 			}
 			if ((vertical ? over_y : over_x) && g.track_length > 0.0f) {
 				float min_len = min_thumb_default;
@@ -885,6 +924,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 				} else {
 					g.thumb = Rect2(g.track.position.x + travel * f, g.track.position.y + margin_before, g.thumb_length, MAX(0.0f, g.track.size.y - margin_before - margin_after));
 				}
+				g.thumb_visual = g.thumb;
 			}
 		}
 		return v.present || h.present || r_geometry.corner.size.x > 0.0f;
@@ -898,7 +938,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		const float len = MAX(24.0f, pr.size.y * pr.size.y / size.y);
 		const float f = max.y > 0.0f ? CLAMP(offset.y / max.y, 0.0f, 1.0f) : 0.0f;
 		v.bar = v.track = Rect2(rtl ? pr.position.x + 2.0f : pr.position.x + pr.size.x - 2.0f - w, pr.position.y, w, pr.size.y);
-		v.thumb = Rect2(v.bar.position.x, pr.position.y + 2.0f + (pr.size.y - 4.0f - len) * f, w, len);
+		v.thumb = v.thumb_visual = Rect2(v.bar.position.x, pr.position.y + 2.0f + (pr.size.y - 4.0f - len) * f, w, len);
 		v.track_length = pr.size.y;
 		v.thumb_length = len;
 	}
@@ -906,11 +946,61 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		const float len = MAX(24.0f, pr.size.x * pr.size.x / size.x);
 		const float f = max.x > 0.0f ? CLAMP(offset.x / max.x, 0.0f, 1.0f) : 0.0f;
 		h.bar = h.track = Rect2(pr.position.x, pr.position.y + pr.size.y - 2.0f - w, pr.size.x, w);
-		h.thumb = Rect2(pr.position.x + 2.0f + (pr.size.x - 4.0f - len) * f, h.bar.position.y, len, w);
+		h.thumb = h.thumb_visual = Rect2(pr.position.x + 2.0f + (pr.size.x - 4.0f - len) * f, h.bar.position.y, len, w);
 		h.track_length = pr.size.x;
 		h.thumb_length = len;
 	}
 	return v.present || h.present;
+}
+
+ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_style) const {
+	ScrollbarPalette p;
+	if (!p_style.scrollbar_color_auto) {
+		p.track = p_style.scrollbar_track_color;
+		p.thumb = p_style.scrollbar_thumb_color;
+		// Chrome mixes the thumb with something that depends on the track; a darkening (a brightening on a dark track) is close enough.
+		const bool dark_track = p.track.get_luminance() < 0.4f;
+		p.hover = p.thumb.lerp(dark_track ? Color(1, 1, 1, p.thumb.a) : Color(0, 0, 0, p.thumb.a), 0.3f);
+	} else if (p_style.uses_dark_scheme(view->last_env.prefers_dark)) {
+		p.track = Color::from_rgba8(44, 44, 44);
+		p.thumb = Color::from_rgba8(159, 159, 159);
+		p.hover = Color::from_rgba8(209, 209, 209);
+	} else {
+		p.track = Color::from_rgba8(252, 252, 252);
+		p.thumb = Color::from_rgba8(139, 139, 139);
+		p.hover = Color::from_rgba8(99, 99, 99);
+	}
+	return p;
+}
+
+// The bounding box of the triangle in the start or end button of Chrome's own bar. Chrome places it at whole pixels: from the bar's ends for a
+// bar long enough to have a full button each side, centred in the (shorter) buttons otherwise.
+Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start) {
+	const bool vertical = p_bar.vertical;
+	const bool thin = p_bar.thin;
+	const float along = thin ? 3.0f : 5.0f;
+	const float across = thin ? 6.0f : 9.0f;
+	const float thickness = vertical ? p_bar.bar.size.x : p_bar.bar.size.y;
+	const float bar_len = vertical ? p_bar.bar.size.y : p_bar.bar.size.x;
+	const Rect2 &button = p_start ? p_bar.button_start : p_bar.button_end;
+	const float button_len = vertical ? button.size.y : button.size.x;
+	if (button_len <= 0.0f) {
+		return Rect2();
+	}
+	const float origin = vertical ? p_bar.bar.position.y : p_bar.bar.position.x;
+	float start; // where the triangle starts along the bar
+	if (button_len >= thickness) {
+		if (p_start) {
+			start = origin + (thin ? (vertical ? 4.0f : 3.0f) : (vertical ? 6.0f : 5.0f));
+		} else {
+			start = origin + bar_len - (thin ? (vertical ? 7.0f : 6.0f) : (vertical ? 12.0f : 11.0f));
+		}
+	} else {
+		start = (vertical ? button.position.y : button.position.x) + Math::round((button_len - along) * 0.5f);
+	}
+	const float cross = (vertical ? p_bar.bar.position.x : p_bar.bar.position.y) + Math::floor((thickness - across) * 0.5f);
+	start = Math::round(start);
+	return vertical ? Rect2(Math::round(cross), start, across, along) : Rect2(start, Math::round(cross), along, across);
 }
 
 bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
@@ -931,7 +1021,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 		out.overlay = bg.overlay;
 		out.bar = bg.bar;
 		out.track = bg.track;
-		out.thumb = bg.thumb;
+		out.thumb = bg.thumb_visual.size.x * bg.thumb_visual.size.y > 0.0f ? bg.thumb_visual : bg.thumb;
 		out.button_start = bg.button_start;
 		out.button_end = bg.button_end;
 		const uint32_t thumb_state = part_state(p_box, bg.vertical, ScrollController::PART_THUMB);
@@ -945,24 +1035,42 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 			out.button_end_style = bg.button_end.size.x * bg.button_end.size.y > 0.0f ? part_style(g.styled, PSEUDO_ELEMENT_SCROLLBAR_BUTTON, part_state(p_box, bg.vertical, ScrollController::PART_BUTTON_END)) : nullptr;
 			continue;
 		}
-		if (!st.scrollbar_color_auto) {
-			out.thumb_color = st.scrollbar_thumb_color;
-			out.track_color = st.scrollbar_track_color;
-			out.thumb_radius = bg.overlay ? 3.0f : 0.0f;
-		} else if (bg.overlay) {
-			out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
+		if (bg.overlay) {
+			if (!st.scrollbar_color_auto) {
+				out.thumb_color = st.scrollbar_thumb_color;
+				out.track_color = st.scrollbar_track_color;
+			} else {
+				out.thumb_color = Color(0, 0, 0, active ? 0.6f : (hot ? 0.5f : 0.38f));
+			}
 			out.thumb_radius = 3.0f;
-		} else {
-			const float c = active ? 0.471f : (hot ? 0.659f : 0.757f);
-			out.thumb_color = Color(c, c, c, 1.0f);
-			out.track_color = Color(0.945f, 0.945f, 0.945f, 1.0f);
+			continue;
+		}
+		// Chrome's own bar: a pill thumb, a button with a triangle at each end.
+		const ScrollbarPalette pal = palette(st);
+		out.track_color = pal.track;
+		const bool explicit_colors = !st.scrollbar_color_auto;
+		out.thumb_color = (!explicit_colors && (hot || active)) ? pal.hover : pal.thumb;
+		out.thumb_radius = MIN(out.thumb.size.x, out.thumb.size.y) * 0.5f;
+		for (int k = 0; k < 2; k++) {
+			const int part = k == 0 ? ScrollController::PART_BUTTON_START : ScrollController::PART_BUTTON_END;
+			const bool vertical = bg.vertical;
+			ScrollbarArrow &a = out.arrows[k];
+			a.thin = bg.thin;
+			a.direction = vertical ? k : 2 + k;
+			a.rect = _arrow_rect(bg, k == 0);
+			const ScrollController &sc = view->scroller;
+			const bool disabled = k == 0 ? bg.start_disabled : bg.end_disabled;
+			const bool on = sc.hover.box == p_box && sc.hover.vertical == vertical && sc.hover.part == part;
+			const bool pressed = sc.drag.box == p_box && sc.drag.vertical == vertical && sc.drag.repeating && sc.drag.part == part;
+			a.pressed = pressed && !disabled;
+			a.color = ((on || pressed) && !disabled) ? pal.hover : pal.thumb;
 		}
 	}
 	r_visual.corner = g.corner;
 	if (g.custom) {
 		r_visual.corner_style = part_style(g.styled, PSEUDO_ELEMENT_SCROLLBAR_CORNER, SB_STATE_CORNER_PRESENT);
 	} else {
-		r_visual.corner_color = st.scrollbar_color_auto ? Color(0.945f, 0.945f, 0.945f, 1.0f) : st.scrollbar_track_color;
+		r_visual.corner_color = palette(st).track;
 	}
 	return true;
 }
@@ -1052,7 +1160,12 @@ void ScrollController::_repeat_step(HtmlView &p_view) {
 	const Vector2 port = p_view._scrollport_size(box);
 	float step = 0.0f;
 	if (drag.part == PART_BUTTON_START || drag.part == PART_BUTTON_END) {
-		step = 40.0f;
+		step = BAR_BUTTON_STEP;
+		// A button at the end it scrolls towards does nothing (Chrome draws it the same and gives it no hover).
+		ViewScrollbars::Geometry g;
+		if (p_view.scrollbar_support.geometry(box, g) && (drag.part == PART_BUTTON_START ? g.bars[vertical ? 0 : 1].start_disabled : g.bars[vertical ? 0 : 1].end_disabled)) {
+			return;
+		}
 	} else {
 		step = (vertical ? port.y : port.x) * 0.875f;
 		// A held track click stops where the thumb reaches the pointer.
@@ -1066,7 +1179,7 @@ void ScrollController::_repeat_step(HtmlView &p_view) {
 		}
 	}
 	const float sign = (drag.part == PART_BUTTON_START || drag.part == PART_TRACK_BEFORE) ? -1.0f : 1.0f;
-	scroll_by(p_view, box, vertical ? Vector2(0, sign * step) : Vector2(sign * step, 0), SOURCE_PAGE, BEHAVIOR_INSTANT);
+	scroll_by(p_view, box, vertical ? Vector2(0, sign * step) : Vector2(sign * step, 0), SOURCE_PAGE, BEHAVIOR_SMOOTH);
 }
 
 bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event) {

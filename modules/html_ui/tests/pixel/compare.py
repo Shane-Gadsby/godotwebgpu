@@ -65,6 +65,9 @@ def main(argv):
     failed = 0
     for n in names:
         t = dict(tol["default"])
+        for key in tol:
+            if key.endswith("*") and n.startswith(key[:-1]):  # "sb_*": every fixture with that prefix
+                t.update(tol[key])
         t.update(tol.get(n, {}))
         cp = os.path.join(chrome_dir, n + ".png")
         gp = os.path.join(godot_dir, n + ".png")

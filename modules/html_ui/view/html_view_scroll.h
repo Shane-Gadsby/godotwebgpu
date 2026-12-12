@@ -242,6 +242,9 @@ public:
 		bool vertical = true;
 		bool overlay = false;
 		Rect2 bar, track, thumb, button_start, button_end;
+		Rect2 thumb_visual; // what is drawn of the thumb; the same as `thumb` except on Chrome's own bar, where the thumb is inset in the bar it is hit across
+		bool thin = false; // scrollbar-width: thin on the plain bar
+		bool start_disabled = false, end_disabled = false; // scrolled all the way to that end: its button does nothing
 		float track_length = 0.0f; // along the bar
 		float thumb_length = 0.0f;
 		float range = 0.0f; // scrollable distance
@@ -254,6 +257,12 @@ public:
 		bool custom = false;
 	};
 	bool geometry(BoxId p_box, Geometry &r_geometry);
+	// The colours of Chrome's own bar (and of the ones scrollbar-color sets) in the scheme of p_style.
+	struct ScrollbarPalette {
+		Color track, thumb, hover;
+	};
+	ScrollbarPalette palette(const ComputedStyle &p_style) const;
+	static Rect2 _arrow_rect(const BarGeometry &p_bar, bool p_start);
 	uint32_t part_state(BoxId p_box, bool p_vertical, int p_part) const;
 	void clear_cache() { cache.clear(); }
 };

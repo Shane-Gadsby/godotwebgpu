@@ -1309,6 +1309,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return String(css_keyword_name(s.overscroll_behavior[0], kw_overscroll)) + " " + css_keyword_name(s.overscroll_behavior[1], kw_overscroll);
 		case CSS_PROP_SCROLLBAR_WIDTH:
 			return css_keyword_name(s.scrollbar_width, kw_scrollbar_width);
+		case CSS_PROP_COLOR_SCHEME: {
+			if (!(s.color_scheme & (ComputedStyle::COLOR_SCHEME_LIGHT | ComputedStyle::COLOR_SCHEME_DARK))) {
+				return "normal";
+			}
+			String out;
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_LIGHT) {
+				out = "light";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_DARK) {
+				out += out.is_empty() ? "dark" : " dark";
+			}
+			if (s.color_scheme & ComputedStyle::COLOR_SCHEME_ONLY) {
+				out += " only";
+			}
+			return out;
+		}
 		case CSS_PROP_SCROLLBAR_COLOR:
 			if (s.scrollbar_color_auto) {
 				return "auto";

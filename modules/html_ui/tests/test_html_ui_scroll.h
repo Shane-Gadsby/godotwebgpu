@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_screens.h                                                */
+/*  test_html_ui_scroll.h                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -676,14 +676,19 @@ TEST_CASE("[HtmlUI][Scroll] a classic scrollbar's thumb: size, position, draggin
 	CHECK_FALSE(g.bars[1].present);
 	CHECK(g.bars[0].bar == Rect2(185, 0, 15, 100));
 	CHECK(g.bars[0].thumb.position.x == doctest::Approx(185.0f));
-	CHECK(g.bars[0].thumb.size.y == doctest::Approx(25.0f)); // 100 of 400 along a track of 100
-	CHECK(g.bars[0].thumb.position.y == doctest::Approx(0.0f));
+	// Chrome's bar: a 15 px button at each end, the thumb inset 3 px in what is left (70 px, 64 after the insets) and at least 17 long:
+	// 100 of 400 along 64 is 16. The thumb that is hit takes the bar's whole thickness; the one that is drawn is 9 px wide.
+	CHECK(g.bars[0].thumb.size.y == doctest::Approx(17.0f));
+	CHECK(g.bars[0].thumb.position.y == doctest::Approx(18.0f));
+	CHECK(g.bars[0].thumb_visual == Rect2(188, 18, 9, 17));
+	CHECK(g.bars[0].button_start == Rect2(185, 0, 15, 15));
+	CHECK(g.bars[0].button_end == Rect2(185, 85, 15, 15));
 
-	// Drag the thumb by a quarter of its travel (75): a quarter of the range (300).
+	// Drag the thumb by a quarter of its travel (47): a quarter of the range (300).
 	const Vector2 grab = g.bars[0].thumb.get_center();
 	view->gui_input(mouse_button(grab, true));
 	CHECK(view->get_scroller().bar_dragging());
-	view->gui_input(mouse_motion(grab + Vector2(0, 18.75f)));
+	view->gui_input(mouse_motion(grab + Vector2(0, 11.75f)));
 	CHECK(s->get_scroll_position().y == doctest::Approx(75.0f));
 	view->gui_input(mouse_motion(grab + Vector2(40, 75)));
 	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // sideways does not matter
@@ -694,15 +699,17 @@ TEST_CASE("[HtmlUI][Scroll] a classic scrollbar's thumb: size, position, draggin
 	view->gui_input(mouse_motion(Vector2(30, 30)));
 	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // let go: motion no longer drags
 
-	// A click on the track above the thumb pages up by 7/8 of the port.
+	// A click on the track above the thumb pages up by 7/8 of the port (smoothly, as in Chrome).
 	REQUIRE(view->get_scrollbars().geometry(box, g));
-	view->gui_input(mouse_button(Vector2(192, 10), true));
-	view->gui_input(mouse_button(Vector2(192, 10), false));
-	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f - 87.5f));
+	view->gui_input(mouse_button(Vector2(192, 30), true));
+	view->gui_input(mouse_button(Vector2(192, 30), false));
+	run(view, 0.6);
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f - 87.5f).epsilon(0.002));
 	// ...and below it pages down.
-	view->gui_input(mouse_button(Vector2(192, 98), true));
-	view->gui_input(mouse_button(Vector2(192, 98), false));
-	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f));
+	view->gui_input(mouse_button(Vector2(192, 80), true));
+	view->gui_input(mouse_button(Vector2(192, 80), false));
+	run(view, 0.6);
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f).epsilon(0.002));
 
 	// The pointer over the thumb: :hover.
 	REQUIRE(view->get_scrollbars().geometry(box, g));
@@ -713,20 +720,127 @@ TEST_CASE("[HtmlUI][Scroll] a classic scrollbar's thumb: size, position, draggin
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Scroll] Chrome's scrollbar buttons: arrows, a 40 px step, hold to repeat, nothing at the end they scroll towards") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><div id='s' style='overflow-y:scroll;height:100px;width:200px'><div style='height:2000px'></div></div>");
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const BoxId box = box_of(view, s);
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	const ScrollbarBarVisual &bar = vis.bars[0];
+	// The triangles: 9 x 5, 3 px in from each side of the 15 px bar, 6 px below the top and 12 px above the bottom.
+	CHECK(bar.arrows[0].rect == Rect2(188, 6, 9, 5));
+	CHECK(bar.arrows[1].rect == Rect2(188, 88, 9, 5));
+	CHECK(bar.arrows[0].direction == 0);
+	CHECK(bar.arrows[1].direction == 1);
+	CHECK(bar.arrows[0].color == Color::from_rgba8(139, 139, 139));
+	CHECK(bar.track_color == Color::from_rgba8(252, 252, 252));
+	CHECK(bar.thumb_color == Color::from_rgba8(139, 139, 139));
+	CHECK(bar.thumb == Rect2(188, 18, 9, 17)); // inset; the radius is the whole width
+	CHECK(bar.thumb_radius == doctest::Approx(4.5f));
+
+	// At the top the start button is disabled: no hover colour, no step, no pressed look.
+	view->gui_input(mouse_motion(Vector2(192, 7)));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].arrows[0].color == Color::from_rgba8(139, 139, 139));
+	view->gui_input(mouse_button(Vector2(192, 7), true));
+	run(view, 0.6);
+	CHECK(s->get_scroll_position().y == 0.0f);
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK_FALSE(vis.bars[0].arrows[0].pressed);
+	view->gui_input(mouse_button(Vector2(192, 7), false));
+
+	// The end button: hover darkens its arrow, a click steps 40 px (smoothly).
+	view->gui_input(mouse_motion(Vector2(192, 93)));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].arrows[1].color == Color::from_rgba8(99, 99, 99));
+	CHECK(vis.bars[0].arrows[0].color == Color::from_rgba8(139, 139, 139));
+	view->gui_input(mouse_button(Vector2(192, 93), true));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].arrows[1].pressed);
+	run(view, 0.2);
+	CHECK(s->get_scroll_position().y == doctest::Approx(40.0f).epsilon(0.08)); // the first step; the repeat waits 0.25 s
+	// Held: after 0.25 s another 40 px every 0.05 s, 800 px a second.
+	run(view, 0.05 + 0.5);
+	const float held = s->get_scroll_position().y;
+	CHECK(held > 40.0f + 0.4f * 800.0f * 0.7f);
+	CHECK(held < 40.0f + 0.5f * 800.0f * 1.3f);
+	view->gui_input(mouse_button(Vector2(192, 93), false));
+	run(view, 0.6);
+	const float released = s->get_scroll_position().y;
+	run(view, 0.5);
+	CHECK(s->get_scroll_position().y == released); // let go: nothing more
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK_FALSE(vis.bars[0].arrows[1].pressed);
+
+	// Scrolled to the end, the end button is disabled in turn.
+	s->scroll_to(Vector2(0, 5000), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].arrows[1].color == Color::from_rgba8(139, 139, 139)); // the pointer is still on it
+	CHECK(vis.bars[0].arrows[0].color == Color::from_rgba8(139, 139, 139));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] Chrome's scrollbar: thin bars, the dark scheme, scrollbar-color, a horizontal bar's arrows") {
+	HtmlView *view = make_view("<style>body{margin:0}.s{overflow:scroll;height:100px;width:100px}.s i{display:block;width:900px;height:900px}</style>"
+							   "<div id='t' class='s' style='scrollbar-width:thin'><i></i></div><div id='d' class='s' style='color-scheme:dark'><i></i></div>"
+							   "<div id='l' class='s' style='color-scheme:light dark'><i></i></div><div id='c' class='s' style='scrollbar-color:#ff0000 #00ff00'><i></i></div>");
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("t")), vis));
+	// Thin: a 10 px bar, 6 x 3 triangles, the thumb 6 px wide inset 2 px and at least 11 long.
+	CHECK(vis.bars[0].bar.size.x == 10.0f);
+	CHECK(vis.bars[0].arrows[0].rect.size == Vector2(6, 3));
+	CHECK(vis.bars[0].arrows[0].thin);
+	CHECK(vis.bars[0].thumb.size == Vector2(6, 11));
+	CHECK(vis.bars[0].thumb.position.x == vis.bars[0].bar.position.x + 2.0f);
+	// A horizontal bar's arrows point sideways: 5 wide, 9 tall, 5 px from the left and 11 from the right.
+	REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("d")), vis));
+	const ScrollbarBarVisual &h = vis.bars[1];
+	CHECK(h.arrows[0].direction == 2);
+	CHECK(h.arrows[1].direction == 3);
+	CHECK(h.arrows[0].rect.size == Vector2(5, 9));
+	CHECK(h.arrows[0].rect.position.x == h.bar.position.x + 5.0f);
+	CHECK(h.arrows[1].rect.position.x == h.bar.position.x + h.bar.size.x - 11.0f);
+	// color-scheme: dark draws the dark palette; `light dark` follows the page's preference (light here); scrollbar-color sets both colours.
+	CHECK(h.track_color == Color::from_rgba8(44, 44, 44));
+	CHECK(h.thumb_color == Color::from_rgba8(159, 159, 159));
+	CHECK(vis.corner_color == Color::from_rgba8(44, 44, 44));
+	REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("l")), vis));
+	CHECK(vis.bars[0].track_color == Color::from_rgba8(252, 252, 252));
+	REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("c")), vis));
+	CHECK(vis.bars[0].track_color == Color(0, 1, 0, 1));
+	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
+	CHECK(vis.bars[0].arrows[0].color == Color(1, 0, 0, 1));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] color-scheme parses, inherits and serialises") {
+	HtmlView *view = make_view("<div id='a' style='color-scheme:dark'><p id='b'></p></div><div id='c' style='color-scheme:light dark'></div><div id='d' style='color-scheme:only light'></div><div id='e' style='color-scheme:dark;color-scheme:bogus 3'></div><div id='f'></div>");
+	CHECK(view->get_computed_style(view->get_element_by_id("a"), "color-scheme") == "dark");
+	CHECK(view->get_computed_style(view->get_element_by_id("b"), "color-scheme") == "dark"); // inherited
+	CHECK(view->get_computed_style(view->get_element_by_id("c"), "color-scheme") == "light dark");
+	CHECK(view->get_computed_style(view->get_element_by_id("d"), "color-scheme") == "light only");
+	CHECK(view->get_computed_style(view->get_element_by_id("e"), "color-scheme") == "dark"); // a bad value is dropped
+	CHECK(view->get_computed_style(view->get_element_by_id("f"), "color-scheme") == "normal");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Scroll] a held track click repeats until the thumb reaches the pointer") {
 	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll"));
 	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
 	view->update_now();
 	Ref<HtmlElement> s = view->get_element_by_id("s");
-	view->gui_input(mouse_button(Vector2(192, 90), true));
-	CHECK(s->get_scroll_position().y == doctest::Approx(87.5f)); // at once
-	run(view, 0.3);
-	CHECK(s->get_scroll_position().y == doctest::Approx(87.5f)); // the delay before repeating
+	view->gui_input(mouse_button(Vector2(192, 80), true));
+	run(view, 0.2);
+	CHECK(s->get_scroll_position().y == doctest::Approx(87.5f).epsilon(0.08)); // one page at once, and the delay (0.25 s) before repeating
 	run(view, 3.0);
-	// The thumb (25 long, 75 of travel for 300) is under the click at y = 90 when the scroll is about 300.
-	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f).epsilon(0.2));
+	// The thumb (17 long, 47 of travel for 300) is under the click at y = 80 when the scroll is about 280.
+	CHECK(s->get_scroll_position().y == doctest::Approx(280.0f).epsilon(0.2));
 	CHECK(s->get_scroll_position().y <= 300.0f);
-	view->gui_input(mouse_button(Vector2(192, 90), false));
+	view->gui_input(mouse_button(Vector2(192, 80), false));
 	const float stopped = s->get_scroll_position().y;
 	run(view, 1.0);
 	CHECK(s->get_scroll_position().y == stopped);
@@ -762,7 +876,8 @@ TEST_CASE("[HtmlUI][Scroll] a styled scrollbar paints its parts in their state, 
 	// A click on the lower button steps by 40.
 	view->gui_input(mouse_button(Vector2(194, 95), true));
 	view->gui_input(mouse_button(Vector2(194, 95), false));
-	CHECK(s->get_scroll_position().y == doctest::Approx(40.0f));
+	run(view, 0.6);
+	CHECK(s->get_scroll_position().y == doctest::Approx(40.0f).epsilon(0.002));
 	memdelete(view);
 }
 

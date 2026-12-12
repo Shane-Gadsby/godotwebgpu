@@ -13,6 +13,48 @@ const FIXTURES_DIR := "res://fixtures"
 func _initialize() -> void:
 	_run()
 
+# <meta name="pixel-actions" content="scroll #a 0 50; move 10 20; down; wait 200">: what to do to the page before its picture (the Chrome half,
+# chrome_shot.mjs, reads the same steps; make_scrollbar_fixtures.py describes them).
+func _run_actions(view: Control, source: String) -> void:
+	var re := RegEx.create_from_string("name=\"pixel-actions\" content=\"([^\"]*)\"")
+	var m := re.search(source)
+	if m == null:
+		return
+	var pos := Vector2(-1, -1)
+	var down := false
+	for step in m.get_string(1).split(";"):
+		var a := step.strip_edges().split(" ", false)
+		if a.is_empty():
+			continue
+		match a[0]:
+			"scroll":
+				view.call("update_now")
+				var el: Object = view.call("query_selector", a[1])
+				el.call("scroll_to", Vector2(float(a[2]), float(a[3])), 1)
+			"move":
+				pos = Vector2(float(a[1]), float(a[2]))
+				var ev := InputEventMouseMotion.new()
+				ev.position = pos
+				ev.global_position = pos
+				ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+				root.push_input(ev)
+			"down", "up":
+				down = a[0] == "down"
+				var ev := InputEventMouseButton.new()
+				ev.position = pos
+				ev.global_position = pos
+				ev.button_index = MOUSE_BUTTON_LEFT
+				ev.pressed = down
+				ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+				root.push_input(ev)
+			"wait":
+				await create_timer(float(a[1]) / 1000.0).timeout
+			_:
+				printerr("shot: unknown pixel action: ", step)
+		await process_frame
+	for k in 6:
+		await process_frame
+
 func _run() -> void:
 	var names: PackedStringArray = []
 	var out_dir := ProjectSettings.globalize_path("res://results/godot")
@@ -56,11 +98,15 @@ func _run() -> void:
 			continue
 		var view: Control = ClassDB.instantiate("HtmlView")
 		view.set("content_minimum_size", false)
+		if n.begins_with("sb_"):
+			view.set("scrollbar_style", 2) # classic: bars that take room, as Chrome draws them without --hide-scrollbars
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)
-		view.call("load_html_string", FileAccess.get_file_as_string(path), path)
+		var source := FileAccess.get_file_as_string(path)
+		view.call("load_html_string", source, path)
 		view.call("update_now")
+		await _run_actions(view, source)
 		# Let the canvas items reach the screen: a few frames, then read the window back.
 		for k in 4:
 			await process_frame
