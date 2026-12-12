@@ -116,6 +116,14 @@ static const CssKeyword kw_isolation[] = { { "auto", 0 }, { "isolate", 1 } };
 static const CssKeyword kw_transform_style[] = { { "flat", 0 }, { "preserve-3d", 1 } };
 static const CssKeyword kw_backface_visibility[] = { { "visible", 0 }, { "hidden", 1 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
+static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
+static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };
+static const CssKeyword kw_break_between[] = {
+	{ "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "always", BREAK_ALWAYS }, { "all", BREAK_ALL }, { "avoid-page", BREAK_AVOID_PAGE },
+	{ "page", BREAK_PAGE }, { "left", BREAK_LEFT }, { "right", BREAK_RIGHT }, { "recto", BREAK_RECTO }, { "verso", BREAK_VERSO },
+	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
+};
+static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };
@@ -190,7 +198,7 @@ static const CssKeyword kw_align[] = {
 	{ "auto", ALIGN_AUTO }, { "normal", ALIGN_NORMAL }, { "stretch", ALIGN_STRETCH }, { "start", ALIGN_START }, { "end", ALIGN_END },
 	{ "flex-start", ALIGN_FLEX_START }, { "flex-end", ALIGN_FLEX_END }, { "center", ALIGN_CENTER }, { "baseline", ALIGN_BASELINE },
 	{ "last baseline", ALIGN_LAST_BASELINE }, { "space-between", ALIGN_SPACE_BETWEEN }, { "space-around", ALIGN_SPACE_AROUND },
-	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }
+	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }, { "anchor-center", ALIGN_ANCHOR_CENTER }
 };
 
 } // namespace HtmlUI

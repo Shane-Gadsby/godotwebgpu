@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_area</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.a{position:absolute;width:40px;height:30px;background:#ccc}
+.t{position:absolute;width:50px;height:20px;background:#aaa}
+#a0{left:70px;top:50px;anchor-name:--a0}
+#t0{position-anchor:--a0;position-area:top}
+#a1{left:200px;top:50px;anchor-name:--a1}
+#t1{position-anchor:--a1;position-area:bottom}
+#a2{left:330px;top:50px;anchor-name:--a2}
+#t2{position-anchor:--a2;position-area:left}
+#a3{left:460px;top:50px;anchor-name:--a3}
+#t3{position-anchor:--a3;position-area:right}
+#a4{left:590px;top:50px;anchor-name:--a4}
+#t4{position-anchor:--a4;position-area:top left}
+#a5{left:720px;top:50px;anchor-name:--a5}
+#t5{position-anchor:--a5;position-area:top right}
+#a6{left:70px;top:190px;anchor-name:--a6}
+#t6{position-anchor:--a6;position-area:bottom left}
+#a7{left:200px;top:190px;anchor-name:--a7}
+#t7{position-anchor:--a7;position-area:bottom right}
+#a8{left:330px;top:190px;anchor-name:--a8}
+#t8{position-anchor:--a8;position-area:center}
+#a9{left:460px;top:190px;anchor-name:--a9}
+#t9{position-anchor:--a9;position-area:span-all}
+#a10{left:590px;top:190px;anchor-name:--a10}
+#t10{position-anchor:--a10;position-area:top span-all}
+#a11{left:720px;top:190px;anchor-name:--a11}
+#t11{position-anchor:--a11;position-area:span-left}
+#a12{left:70px;top:330px;anchor-name:--a12}
+#t12{position-anchor:--a12;position-area:bottom span-left}
+#a13{left:200px;top:330px;anchor-name:--a13}
+#t13{position-anchor:--a13;position-area:span-top center}
+#a14{left:330px;top:330px;anchor-name:--a14}
+#t14{position-anchor:--a14;position-area:left span-bottom}
+#a15{left:460px;top:330px;anchor-name:--a15}
+#t15{position-anchor:--a15;position-area:top center}
+#a16{left:590px;top:330px;anchor-name:--a16}
+#t16{position-anchor:--a16;position-area:start}
+#a17{left:720px;top:330px;anchor-name:--a17}
+#t17{position-anchor:--a17;position-area:end}
+#a18{left:70px;top:470px;anchor-name:--a18}
+#t18{position-anchor:--a18;position-area:block-end inline-start}
+#a19{left:200px;top:470px;anchor-name:--a19}
+#t19{position-anchor:--a19;position-area:x-start y-end}
+#a20{left:330px;top:470px;anchor-name:--a20}
+#t20{position-anchor:--a20;position-area:span-block-end}
+#a21{left:460px;top:470px;anchor-name:--a21}
+#t21{position-anchor:--a21;position-area:span-inline-start}
+#a22{left:590px;top:470px;anchor-name:--a22}
+#t22{position-anchor:--a22;position-area:inline-end}
+#a23{left:720px;top:470px;anchor-name:--a23}
+#t23{position-anchor:--a23;position-area:center span-all}
+</style>
+</head>
+<body>
+<div class="a" id="a0"></div><div class="t" id="t0"></div>
+<div class="a" id="a1"></div><div class="t" id="t1"></div>
+<div class="a" id="a2"></div><div class="t" id="t2"></div>
+<div class="a" id="a3"></div><div class="t" id="t3"></div>
+<div class="a" id="a4"></div><div class="t" id="t4"></div>
+<div class="a" id="a5"></div><div class="t" id="t5"></div>
+<div class="a" id="a6"></div><div class="t" id="t6"></div>
+<div class="a" id="a7"></div><div class="t" id="t7"></div>
+<div class="a" id="a8"></div><div class="t" id="t8"></div>
+<div class="a" id="a9"></div><div class="t" id="t9"></div>
+<div class="a" id="a10"></div><div class="t" id="t10"></div>
+<div class="a" id="a11"></div><div class="t" id="t11"></div>
+<div class="a" id="a12"></div><div class="t" id="t12"></div>
+<div class="a" id="a13"></div><div class="t" id="t13"></div>
+<div class="a" id="a14"></div><div class="t" id="t14"></div>
+<div class="a" id="a15"></div><div class="t" id="t15"></div>
+<div class="a" id="a16"></div><div class="t" id="t16"></div>
+<div class="a" id="a17"></div><div class="t" id="t17"></div>
+<div class="a" id="a18"></div><div class="t" id="t18"></div>
+<div class="a" id="a19"></div><div class="t" id="t19"></div>
+<div class="a" id="a20"></div><div class="t" id="t20"></div>
+<div class="a" id="a21"></div><div class="t" id="t21"></div>
+<div class="a" id="a22"></div><div class="t" id="t22"></div>
+<div class="a" id="a23"></div><div class="t" id="t23"></div>
+
+</body>
+</html>

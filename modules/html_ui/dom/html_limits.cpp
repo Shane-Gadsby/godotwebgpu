@@ -57,6 +57,8 @@ Limits Limits::from_project_settings() {
 	geti("html_ui/limits/max_image_dimension", l.max_image_dimension);
 	geti("html_ui/limits/max_images", l.max_images);
 	geti("html_ui/limits/max_animations", l.max_animations);
+	geti("html_ui/limits/max_svg_cache_bytes", l.max_svg_cache_bytes);
+	geti("html_ui/limits/max_iframe_depth", l.max_iframe_depth);
 	geti("html_ui/limits/update_budget_ms", l.update_budget_ms);
 	if (ps->has_setting("html_ui/security/sandbox")) {
 		l.sandbox = ps->get_setting("html_ui/security/sandbox");

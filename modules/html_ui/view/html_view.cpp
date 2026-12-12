@@ -71,6 +71,8 @@ HtmlView::HtmlView() {
 	gate.set_limits(&limits);
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
+	layout_engine.media = &media;
+	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
 	localization.init(this); // localisation
@@ -80,7 +82,7 @@ HtmlView::HtmlView() {
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
 // the slots hold even when the page itself is untouched: queue the placement (the slot's size is the page's, so no layout).
 void HtmlView::_on_children_changed() {
-	for (int i = 0; i < get_child_count(); i++) {
+	for (int i = 0; i < get_child_count(false); i++) {
 		Node *child = get_child(i);
 		if (!child->is_connected(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed))) {
 			child->connect(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed));
@@ -321,6 +323,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	update_suspended = false;
 	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
+	media.clear(); // the players and frames of the old document
 	painter.clear();
 	layout_tree.clear();
 	measure_tree.clear();
@@ -412,12 +415,16 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	// Device pixels per CSS px: the display's scale, or what the canvas scale (content scale, a zoomed parent) makes it. image-set()
+	// and (resolution) read it, and SVG is rasterised at it.
+	env.device_pixel_ratio = _raster_scale();
 	_apply_accessibility_environment(env);
+	_fill_env_vars(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine && a.same_env_vars(b);
 }
 
 void HtmlView::queue_update() {
@@ -426,6 +433,7 @@ void HtmlView::queue_update() {
 
 void HtmlView::note_node_changed(NodeId p_node) {
 	_sync_form_state(p_node);
+	media.node_changed(p_node);
 	if (dom.is_alive(p_node)) {
 		static const StringName style_tag("style"), link_tag("link");
 		NodeId n = p_node;
@@ -646,6 +654,13 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 5. Display list and canvas items.
+	{
+		const float rs = _raster_scale();
+		if (rs != raster_scale) {
+			raster_scale = rs; // moved to another screen or scaled: SVG is rasterised again for it
+			paint_forced = true;
+		}
+	}
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
 		ctx.dom = &dom;
@@ -666,6 +681,9 @@ void HtmlView::_update(bool p_force) {
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
 		ctx.gate = &gate;
+		ctx.styles = &style_result;
+		ctx.media = &media;
+		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
@@ -849,8 +867,14 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
+	static const StringName video_tag("video"), iframe_tag("iframe");
+	media.begin_sync();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
+		if (node.type == NODE_ELEMENT && (node.tag == video_tag || node.tag == iframe_tag)) {
+			media.sync_node(n);
+			continue;
+		}
 		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
 			continue;
 		}
@@ -859,7 +883,7 @@ void HtmlView::_position_slots() {
 			continue;
 		}
 		Control *c = nullptr;
-		for (int i = 0; i < get_child_count(); i++) {
+		for (int i = 0; i < get_child_count(false); i++) {
 			Control *candidate = Object::cast_to<Control>(get_child(i));
 			if (candidate && String(candidate->get_name()) == *name) {
 				c = candidate;
@@ -888,8 +912,9 @@ void HtmlView::_position_slots() {
 			hidden_children.erase(c->get_instance_id());
 		}
 	}
+	media.end_sync();
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
-	for (int i = 0; i < get_child_count(); i++) {
+	for (int i = 0; i < get_child_count(false); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
 		if (!c || c == color_vision_rect || c->is_set_as_top_level() || matched.has(c)) {
 			continue;
@@ -1088,6 +1113,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			media.poll();
 			if (!manual_clock) {
 				_frame(get_process_delta_time());
 			}
@@ -1620,8 +1646,26 @@ void HtmlView::_register_font_faces() {
 		String family, url;
 		int weight = 400;
 		FontStyle fstyle = FONT_STYLE_NORMAL;
+		Vector<Vector2i> ranges;
+		bool bad_range = false;
+		const CssStyleSheetData *owner = nullptr; // the sheet that holds the rule
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size()) {
+				owner = e.sheet;
+				break;
+			}
+		}
 		for (const CssDeclaration &decl : rule->declarations) {
-			if (decl.name == StringName("font-family")) {
+			if (decl.name == StringName("unicode-range")) {
+				// The tokenizer reads `U+0-7F` as an ident, a number and a dimension and loses the text on the way: take it from the
+				// source.
+				String text = owner && decl.value_span.is_valid() ? owner->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin) : css_serialize_tokens(decl.value);
+				text = text.replace(" ", "");
+				ranges.clear();
+				bad_range = !FontResolver::parse_unicode_range(text, ranges);
+			} else if (decl.name == StringName("font-display")) {
+				// Accepted and ignored: a face loads synchronously with the document, so there is no block or swap period to choose.
+			} else if (decl.name == StringName("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
 						family = t.value;
@@ -1658,7 +1702,7 @@ void HtmlView::_register_font_faces() {
 				}
 			}
 		}
-		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http")) {
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http") || bad_range) {
 			continue;
 		}
 		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
@@ -1686,7 +1730,7 @@ void HtmlView::_register_font_faces() {
 				continue;
 			}
 		}
-		FontResolver::register_font_face(family, weight, fstyle, font);
+		FontResolver::register_font_face(family, weight, fstyle, font, ranges);
 	}
 }
 
@@ -1790,6 +1834,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
 	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
+	ClassDB::bind_method(D_METHOD("set_raster_scale", "scale"), &HtmlView::set_raster_scale);
+	ClassDB::bind_method(D_METHOD("get_raster_scale"), &HtmlView::get_raster_scale);
+	ClassDB::bind_method(D_METHOD("set_env_variable", "name", "value"), &HtmlView::set_env_variable);
+	ClassDB::bind_method(D_METHOD("get_env_variable", "name"), &HtmlView::get_env_variable);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);

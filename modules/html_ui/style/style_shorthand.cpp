@@ -337,7 +337,7 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 				} else {
 					return false;
 				}
-			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || k->value.to_lower().ends_with("gradient"))))) {
+			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set") || k->value.to_lower().ends_with("gradient"))))) {
 				int b = r.i;
 				if (k->type == CSS_TOKEN_IDENT) {
 					r.next();
@@ -678,6 +678,35 @@ bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 	}
 	put(out, CSS_PROP_CONTAINER_NAME, name);
 	put(out, CSS_PROP_CONTAINER_TYPE, slash >= 0 ? type : tok("normal"));
+	return true;
+}
+
+// position-try: <'position-try-order'>? <'position-try-fallbacks'>
+bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
+	Toks order, fallbacks;
+	int start = 0;
+	for (int i = 0; i < v.size(); i++) {
+		if (v[i].type == CSS_TOKEN_WHITESPACE) {
+			continue;
+		}
+		if (v[i].type == CSS_TOKEN_IDENT) {
+			const String w = v[i].value.to_lower();
+			if (w == "normal" || w == "most-width" || w == "most-height" || w == "most-block-size" || w == "most-inline-size") {
+				order.push_back(v[i]);
+				start = i + 1;
+			}
+		}
+		break;
+	}
+	for (int i = start; i < v.size(); i++) {
+		fallbacks.push_back(v[i]);
+	}
+	trim(fallbacks);
+	if (fallbacks.is_empty()) {
+		return false;
+	}
+	put(out, CSS_PROP_POSITION_TRY_ORDER, order.is_empty() ? tok("normal") : order);
+	put(out, CSS_PROP_POSITION_TRY_FALLBACKS, fallbacks);
 	return true;
 }
 
@@ -1501,6 +1530,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_radius(info, v, r_out);
 		case CSS_SHORTHAND_OUTLINE:
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_OUTLINE_WIDTH, CSS_PROP_OUTLINE_STYLE, CSS_PROP_OUTLINE_COLOR);
+		case CSS_SHORTHAND_COLUMNS:
+			return expand_two_any_order(v, sc, CSS_PROP_COLUMN_WIDTH, CSS_PROP_COLUMN_COUNT, r_out);
+		case CSS_SHORTHAND_COLUMNRULE:
+			return expand_border_like(info, v, sc, r_out, CSS_PROP_COLUMN_RULE_WIDTH, CSS_PROP_COLUMN_RULE_STYLE, CSS_PROP_COLUMN_RULE_COLOR);
 		case CSS_SHORTHAND_BACKGROUND:
 			return expand_background(info, v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:
@@ -1519,6 +1552,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_overflow(v, r_out);
 		case CSS_SHORTHAND_CONTAINER:
 			return expand_container(v, r_out);
+		case CSS_SHORTHAND_POSITIONTRY:
+			return expand_positiontry(v, r_out);
 		case CSS_SHORTHAND_TEXTDECORATION:
 			return expand_textdecoration(v, sc, r_out);
 		case CSS_SHORTHAND_TRANSITION:

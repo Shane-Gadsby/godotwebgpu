@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; background: #fff; }
+.row { display: flex; gap: 10px; padding: 10px 10px 0 10px; align-items: flex-start; }
+img { display: block; background: #eee; }
+.box { width: 80px; height: 64px; }
+.fit-contain { object-fit: contain; } .fit-cover { object-fit: cover; }
+.bg { width: 80px; height: 64px; border: 1px solid #888; background-color: #fff; }
+.tile { background-image: url(../art/pattern.svg); }
+.tile2 { background-image: url(../art/pattern.svg); background-size: 24px 24px; }
+.contain { background: url(../art/badge.svg) no-repeat center / contain; }
+.cover { background: url(../art/badge.svg) no-repeat center / cover; }
+</style></head><body>
+<div class="row">
+ <img src="../art/badge.svg">
+ <img src="../art/badge.svg" style="width:96px">
+ <img src="../art/icon_heart.svg" style="width:48px; color:#000">
+ <img src="../art/nosize.svg" style="width:80px">
+</div>
+<div class="row">
+ <img class="box fit-contain" src="../art/badge.svg">
+ <img class="box fit-cover" src="../art/badge.svg">
+ <img class="box" src="../art/badge.svg">
+ <img class="box fit-contain" src="../art/nosize.svg">
+</div>
+<div class="row">
+ <div class="bg tile"></div>
+ <div class="bg tile2"></div>
+ <div class="bg contain"></div>
+ <div class="bg cover"></div>
+</div>
+</body></html>

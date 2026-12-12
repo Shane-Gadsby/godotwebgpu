@@ -35,7 +35,10 @@
 #include "html_parser_decl.h"
 #include "html_view.h"
 
+#include "core/io/image.h"
 #include "core/object/class_db.h"
+#include "scene/gui/video_stream_player.h"
+#include "scene/main/viewport.h"
 
 using namespace HtmlUI;
 
@@ -600,6 +603,105 @@ void HtmlElement::click() {
 	view->click_node(node);
 }
 
+// ---- <canvas>, <video>, <iframe> ----
+
+#define MEDIA_ELEMENT(m_tag, m_ret) \
+	ELEMENT_VIEW(m_ret); \
+	ERR_FAIL_COND_V_MSG(view->dom.get(node).tag != StringName(m_tag), m_ret, "This HtmlElement is not a <" m_tag ">.");
+#define MEDIA_ELEMENT_VOID(m_tag) \
+	ELEMENT_VIEW_VOID(); \
+	ERR_FAIL_COND_MSG(view->dom.get(node).tag != StringName(m_tag), "This HtmlElement is not a <" m_tag ">.");
+
+void HtmlElement::set_canvas_texture(const Ref<Texture2D> &p_texture) {
+	MEDIA_ELEMENT_VOID("canvas");
+	view->media.set_canvas_texture(node, p_texture);
+}
+
+Ref<Texture2D> HtmlElement::get_canvas_texture() const {
+	MEDIA_ELEMENT("canvas", Ref<Texture2D>());
+	return view->media.get_canvas_texture(node);
+}
+
+void HtmlElement::set_canvas_viewport(SubViewport *p_viewport, bool p_resize_to_box) {
+	MEDIA_ELEMENT_VOID("canvas");
+	view->media.set_canvas_viewport(node, p_viewport, p_resize_to_box);
+}
+
+Ref<Image> HtmlElement::get_canvas_image() {
+	MEDIA_ELEMENT("canvas", Ref<Image>());
+	return view->media.get_canvas_image(node);
+}
+
+void HtmlElement::update_canvas() {
+	MEDIA_ELEMENT_VOID("canvas");
+	view->media.update_canvas(node);
+}
+
+void HtmlElement::play() {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_play(node);
+}
+
+void HtmlElement::pause() {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_pause(node);
+}
+
+bool HtmlElement::is_paused() const {
+	MEDIA_ELEMENT("video", true);
+	return view->media.video_is_paused(node);
+}
+
+bool HtmlElement::has_ended() const {
+	MEDIA_ELEMENT("video", false);
+	return view->media.video_has_ended(node);
+}
+
+double HtmlElement::get_current_time() const {
+	MEDIA_ELEMENT("video", 0.0);
+	return view->media.video_get_time(node);
+}
+
+void HtmlElement::set_current_time(double p_seconds) {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_set_time(node, p_seconds);
+}
+
+double HtmlElement::get_duration() const {
+	MEDIA_ELEMENT("video", 0.0);
+	return view->media.video_get_duration(node);
+}
+
+void HtmlElement::set_muted(bool p_muted) {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_set_muted(node, p_muted);
+}
+
+bool HtmlElement::is_muted() const {
+	MEDIA_ELEMENT("video", true);
+	return view->media.video_is_muted(node);
+}
+
+void HtmlElement::set_volume(float p_volume) {
+	MEDIA_ELEMENT_VOID("video");
+	view->media.video_set_volume(node, p_volume);
+}
+
+float HtmlElement::get_volume() const {
+	MEDIA_ELEMENT("video", 0.0f);
+	return view->media.video_get_volume(node);
+}
+
+VideoStreamPlayer *HtmlElement::get_video_player() const {
+	MEDIA_ELEMENT("video", nullptr);
+	return view->media.get_video_player(node);
+}
+
+HtmlView *HtmlElement::get_frame_view() const {
+	MEDIA_ELEMENT("iframe", nullptr);
+	return view->media.get_frame_view(node);
+}
+
 void HtmlElement::scroll_into_view() {
 	ELEMENT_VIEW_QUIET();
 	view->scroll_node_into_view(node);
@@ -673,6 +775,55 @@ void HtmlElement::set_return_value(const String &p_value) {
 String HtmlElement::get_return_value() const {
 	ELEMENT_VIEW(String());
 	return view->dialog_get_return_value(node);
+}
+
+void HtmlElement::show_popover(const Ref<HtmlElement> &p_source) {
+	ELEMENT_VIEW_VOID();
+	NodeId source = INVALID_NODE;
+	if (p_source.is_valid()) {
+		HtmlView *sv = p_source->_view();
+		if (sv == view) {
+			source = p_source->node;
+		}
+	}
+	view->popover_show(node, source);
+}
+
+void HtmlElement::hide_popover() {
+	ELEMENT_VIEW_QUIET();
+	view->popover_hide(node);
+}
+
+bool HtmlElement::toggle_popover(const Variant &p_force, const Ref<HtmlElement> &p_source) {
+	ELEMENT_VIEW(false);
+	NodeId source = INVALID_NODE;
+	if (p_source.is_valid() && p_source->_view() == view) {
+		source = p_source->node;
+	}
+	const int force = p_force.get_type() == Variant::NIL ? -1 : (bool)p_force ? 1
+																			  : 0;
+	return view->popover_toggle(node, force, source);
+}
+
+bool HtmlElement::is_popover_open() const {
+	ELEMENT_VIEW(false);
+	return view->popover_is_open(node);
+}
+
+void HtmlElement::set_popover(const String &p_type) {
+	ELEMENT_VIEW_VOID();
+	const String t = p_type.strip_edges().to_lower();
+	if (t.is_empty() || t == "none") {
+		view->get_dom().remove_attribute(node, StringName("popover"));
+	} else {
+		view->get_dom().set_attribute(node, StringName("popover"), t);
+	}
+	view->queue_update();
+}
+
+String HtmlElement::get_popover() const {
+	ELEMENT_VIEW(String());
+	return view->popover_get_type(node);
 }
 
 bool HtmlElement::is_inert() const {
@@ -759,6 +910,24 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("focus"), &HtmlElement::focus);
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
+	ClassDB::bind_method(D_METHOD("set_canvas_texture", "texture"), &HtmlElement::set_canvas_texture);
+	ClassDB::bind_method(D_METHOD("get_canvas_texture"), &HtmlElement::get_canvas_texture);
+	ClassDB::bind_method(D_METHOD("set_canvas_viewport", "viewport", "resize_to_box"), &HtmlElement::set_canvas_viewport, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("get_canvas_image"), &HtmlElement::get_canvas_image);
+	ClassDB::bind_method(D_METHOD("update_canvas"), &HtmlElement::update_canvas);
+	ClassDB::bind_method(D_METHOD("play"), &HtmlElement::play);
+	ClassDB::bind_method(D_METHOD("pause"), &HtmlElement::pause);
+	ClassDB::bind_method(D_METHOD("is_paused"), &HtmlElement::is_paused);
+	ClassDB::bind_method(D_METHOD("has_ended"), &HtmlElement::has_ended);
+	ClassDB::bind_method(D_METHOD("get_current_time"), &HtmlElement::get_current_time);
+	ClassDB::bind_method(D_METHOD("set_current_time", "seconds"), &HtmlElement::set_current_time);
+	ClassDB::bind_method(D_METHOD("get_duration"), &HtmlElement::get_duration);
+	ClassDB::bind_method(D_METHOD("set_muted", "muted"), &HtmlElement::set_muted);
+	ClassDB::bind_method(D_METHOD("is_muted"), &HtmlElement::is_muted);
+	ClassDB::bind_method(D_METHOD("set_volume", "volume"), &HtmlElement::set_volume);
+	ClassDB::bind_method(D_METHOD("get_volume"), &HtmlElement::get_volume);
+	ClassDB::bind_method(D_METHOD("get_video_player"), &HtmlElement::get_video_player);
+	ClassDB::bind_method(D_METHOD("get_frame_view"), &HtmlElement::get_frame_view);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlElement::scroll_by, DEFVAL(0));
@@ -777,5 +946,12 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_return_value", "value"), &HtmlElement::set_return_value);
 	ClassDB::bind_method(D_METHOD("get_return_value"), &HtmlElement::get_return_value);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlElement::is_inert);
+	ClassDB::bind_method(D_METHOD("show_popover", "source"), &HtmlElement::show_popover, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("hide_popover"), &HtmlElement::hide_popover);
+	ClassDB::bind_method(D_METHOD("toggle_popover", "force", "source"), &HtmlElement::toggle_popover, DEFVAL(Variant()), DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("is_popover_open"), &HtmlElement::is_popover_open);
+	ClassDB::bind_method(D_METHOD("set_popover", "type"), &HtmlElement::set_popover);
+	ClassDB::bind_method(D_METHOD("get_popover"), &HtmlElement::get_popover);
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "popover"), "set_popover", "get_popover");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "return_value"), "set_return_value", "get_return_value");
 }

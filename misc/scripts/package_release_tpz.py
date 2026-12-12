@@ -85,7 +85,7 @@ def main():
     take("macos-template", "godot_macos*.zip", "macos.zip")
 
     # --- Web / WebGPU (EditorExportPlatformWeb::_get_template_name) ---
-    # All 8 web templates are WebGPU builds (.github/workflows/web_builds.yml), every one wasm32.
+    # These 8 web templates are WebGPU builds (.github/workflows/web_builds.yml), every one wasm32.
     for dlink in (False, True):
         for threads in (True, False):
             for target in ("release", "debug"):
@@ -94,6 +94,18 @@ def main():
                 scons_zip = f"godot.web.template_{target}.wasm32" + ("" if threads else ".nothreads")
                 scons_zip += ".dlink" if dlink else ""
                 dest = "web_" + ("dlink_" if dlink else "") + ("" if threads else "nothreads_") + target + ".zip"
+                take(artifact, scons_zip + ".zip", dest)
+
+    # --- Web / WebGL 2 (the "web_webgl" templates: the Web export's WebGL 2 and fallback renderers) ---
+    # Built with webgpu=no opengl3=yes, which platform/web/detect.py gives a ".webgl" suffix.
+    for dlink in (False, True):
+        for threads in (True, False):
+            for target in ("release", "debug"):
+                artifact = "web-webgl" + ("-dlink" if dlink else "") + ("" if threads else "-nothreads") + "-template"
+                artifact += "-debug" if target == "debug" else ""
+                scons_zip = f"godot.web.template_{target}.wasm32" + ("" if threads else ".nothreads")
+                scons_zip += (".dlink" if dlink else "") + ".webgl"
+                dest = "web_webgl_" + ("dlink_" if dlink else "") + ("" if threads else "nothreads_") + target + ".zip"
                 take(artifact, scons_zip + ".zip", dest)
 
     take("android-template", "android_debug.apk", "android_debug.apk")

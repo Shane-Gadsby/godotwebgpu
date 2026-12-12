@@ -289,6 +289,10 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 				content = bx.intrinsic_size.x;
 			} else if (ratio > 0.0f && s.height.kind == Length::FIXED && !s.height.has_percent()) {
 				content = s.height.resolve(-1.0f) * ratio;
+			} else if (ratio > 0.0f && s.width.kind == Length::FIXED && !s.width.has_percent() && !s.width.calc.is_valid()) {
+				// No intrinsic width but a definite one given: that is its contribution (an SVG with a view box only, `width: 50px`),
+				// so a flex item of it does not shrink below it.
+				content = s.box_sizing == BOX_SIZING_BORDER_BOX ? MAX(0.0f, s.width.resolve(-1.0f) - bp) : s.width.resolve(-1.0f);
 			} else {
 				content = ratio > 0.0f ? 0.0f : 300.0f;
 			}
@@ -316,6 +320,15 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 					}
 					content = MAX(content, intrinsic_contribution(c, p_mode, -1.0f));
 				}
+			}
+			if (s.is_multicol()) {
+				// The columns' widths side by side with the gaps between them (Blink: a column width that is set is a floor).
+				if (s.column_width.kind != Length::AUTO) {
+					content = MAX(content, s.column_width.px);
+				}
+				const int count = MAX(1, s.column_count);
+				const float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(0.0f)) : s.font_size;
+				content = content * (float)count + gap * (float)(count - 1);
 			}
 			result = content + bp;
 			// A box with a definite specified width contributes it, content notwithstanding (handled by the caller);
@@ -738,6 +751,12 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			bx.inline_fragments.write[i].border_rect.position += p_delta;
 		}
+		for (int i = 0; i < bx.block_fragments.size(); i++) {
+			bx.block_fragments.write[i].border_rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.column_rules.size(); i++) {
+			bx.column_rules.write[i].position += p_delta;
+		}
 		for (int i = 0; i < bx.lines.size(); i++) {
 			LineBox &l = bx.lines.write[i];
 			l.rect.position += p_delta;
@@ -793,6 +812,9 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	bool have_children = false;
 	for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
 		Rect2 ci = compute_overflow(p_ctx, c);
+		if (p_ctx.b(c).top_layer) {
+			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
+		}
 		if (!have_children) {
 			children_ink = ci;
 			have_children = true;
@@ -854,6 +876,7 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	layout_anchored(); // the boxes that wait for their anchors' final places
 	if (eng.cache_enabled) {
 		settle_summaries();
 	}
@@ -936,7 +959,7 @@ bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssig
 		const Box &bx = p_ctx.b(f.box);
 		if (bx.style && bx.type != BOX_TEXT) {
 			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
-				const BoxId cb = bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb;
+				const BoxId cb = bx.top_layer ? BOX_OUTSIDE : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
 				if (cb == BOX_OUTSIDE) {
 					return false;
 				}
@@ -979,12 +1002,10 @@ void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
 		BoxId fixed_cb = f.fixed_cb;
 		Box &bx = p_ctx.b(f.box);
 		if (f.box != 0 && bx.style && bx.type != BOX_TEXT) {
-			if (bx.style->position == POSITION_ABSOLUTE) {
-				bx.containing_block = f.abs_cb;
-				r_tree.positioned_children[f.abs_cb].push_back(f.box);
-			} else if (bx.style->position == POSITION_FIXED) {
-				bx.containing_block = f.fixed_cb;
-				r_tree.positioned_children[f.fixed_cb].push_back(f.box);
+			if (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED) {
+				const BoxId cb = bx.top_layer ? 0 : (bx.style->position == POSITION_ABSOLUTE ? f.abs_cb : f.fixed_cb);
+				bx.containing_block = cb;
+				r_tree.positioned_children[cb].push_back(f.box);
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
@@ -1013,6 +1034,18 @@ void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pas
 			}
 		}
 	}
+}
+
+// Whether a box sits in the content of a multicol container: such a box is moved into its column after it is laid out, so it can
+// not be laid out again on its own (the container is: layout_multicol() runs over all of its content).
+bool inside_multicol(FlowCtx &p_ctx, BoxId p_box) {
+	for (BoxId a = p_ctx.b(p_box).parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+		const Box &ab = p_ctx.b(a);
+		if (ab.style && ab.type == BOX_BLOCK_CONTAINER && ab.style->is_multicol()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // Frees the text server resources of a box and resets its slot. The slot stays in the array, unused.
@@ -1054,6 +1087,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	if (r_tree.counters_author || r_tree.counters_exotic) {
 		return false; // A counter's value depends on the whole document before it.
+	}
+	if (!p_dom.get_top_layer().is_empty() || !r_tree.top_layer.is_empty() || r_tree.has_anchored) {
+		return false; // The top layer and anchored boxes are placed against the whole view: lay out in full.
 	}
 	// Floats and inlines split around blocks reach across siblings: partial layout cannot prove them unchanged.
 	if (!r_tree.split_groups.is_empty()) {
@@ -1139,6 +1175,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			const Box &rb = ctx.b(root);
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && length_is_fixed_px(rb.style->width) && length_is_fixed_px(rb.style->height);
+			isolated = isolated && !inside_multicol(ctx, root);
 			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
 				// An item's automatic minimum size reads its content unless it is a scroll container.
 				isolated = rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE;
@@ -1231,6 +1268,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 		if (nb.style->position == POSITION_ABSOLUTE || nb.style->position == POSITION_FIXED) {
 			positioned_changed = true;
+		}
+		if (nb.style->uses_anchor_positioning()) {
+			return false;
 		}
 		if (nb.style->float_side != 0 || nb.style->position == POSITION_STICKY || (nb.style->display >= DISPLAY_TABLE && nb.style->display <= DISPLAY_TABLE_CAPTION)) {
 			return false;

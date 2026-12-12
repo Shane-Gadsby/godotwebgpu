@@ -183,6 +183,9 @@ VSCE_VERSION="3.9.2"
 WEB_TARGETS="debug,release"
 WEB_THREADS="yes,no"
 WEB_DLINK="yes,no"
+# Which renderers' templates: "webgpu" is the web_* set, "webgl" the web_webgl_* set (webgpu=no opengl3=yes), which the Web
+# export's "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers need (TASKS.md 4.130).
+WEB_RENDERERS="webgpu,webgl"
 
 usage() {
 	cat << 'EOF'
@@ -227,6 +230,10 @@ once, "Ready to export"), then the Linux templates and the rest of the web matri
   --web-targets LIST        Comma list of debug,release   (default: both)
   --web-threads LIST        Comma list of yes,no          (default: both)
   --web-dlink LIST          Comma list of yes,no          (default: both)
+  --web-renderers LIST      Comma list of webgpu,webgl    (default: both). The web_webgl
+                            templates serve the Web export's "WebGL 2 (Compatibility)" and
+                            "WebGPU with WebGL 2 fallback" renderers.
+  --skip-webgl              Same as --web-renderers webgpu.
   --jobs N                  Parallel jobs (default: nproc).
 
 Env overrides: EMSDK_DIR, EMSDK_VERSION, CCACHE_MAXSIZE, LINKER, USE_CCACHE,
@@ -311,6 +318,14 @@ while [[ $# -gt 0 ]]; do
 		--web-dlink)
 			WEB_DLINK="$2"
 			shift 2
+			;;
+		--web-renderers)
+			WEB_RENDERERS="$2"
+			shift 2
+			;;
+		--skip-webgl)
+			WEB_RENDERERS="webgpu"
+			shift
 			;;
 		--jobs)
 			JOBS="$2"
@@ -758,6 +773,9 @@ done
 for tok in ${WEB_DLINK//,/ }; do
 	[[ "$tok" == "yes" || "$tok" == "no" ]] || die "--web-dlink: expected yes and/or no, got '$tok'."
 done
+for tok in ${WEB_RENDERERS//,/ }; do
+	[[ "$tok" == "webgpu" || "$tok" == "webgl" ]] || die "--web-renderers: expected webgpu and/or webgl, got '$tok'."
+done
 
 # ccache. The 11 SCons invocations below each compile their own ~3,000 objects
 # (every variant has its own OBJSUFFIX, so nothing is shared between them by
@@ -851,8 +869,8 @@ else
 	warn "No mold/lld found -- native links use the system default linker."
 fi
 
-if [[ "$WEB_TARGETS,$WEB_THREADS,$WEB_DLINK" != "debug,release,yes,no,yes,no" ]]; then
-	warn "Web matrix narrowed (targets=$WEB_TARGETS threads=$WEB_THREADS dlink=$WEB_DLINK)."
+if [[ "$WEB_TARGETS,$WEB_THREADS,$WEB_DLINK,$WEB_RENDERERS" != "debug,release,yes,no,yes,no,webgpu,webgl" ]]; then
+	warn "Web matrix narrowed (targets=$WEB_TARGETS threads=$WEB_THREADS dlink=$WEB_DLINK renderers=$WEB_RENDERERS)."
 	warn "Fine for iteration, but the templates under builds/ are then a mix of"
 	warn "this run's output and whatever an earlier run left there -- only a full"
 	warn "run guarantees every template's baked WGSL matches this editor's baker."
@@ -1046,30 +1064,40 @@ if [[ "$SKIP_WEB" -eq 0 ]]; then
 	mkdir -p "$WEB_DEST"
 fi
 
-# Builds one web/WebGPU template and installs it into builds/<version>/templates.
+# Builds one web template (WebGPU, or WebGL 2 with the fourth argument "webgl") and installs it into
+# builds/<version>/templates.
 # Filenames on both sides (scons output and the templates/ dir) must match
 # Godot's own naming rules exactly:
-#   - scons suffix order: .wasm32[.nothreads][.dlink]
-#     (SConstruct's ".nothreads" is appended before detect.py's ".dlink")
-#   - export_plugin.h's _get_template_name(): "web" + ["_dlink"] +
+#   - scons suffix order: .wasm32[.nothreads][.dlink][.webgl]
+#     (SConstruct's ".nothreads" is appended before detect.py's ".dlink" and ".webgl")
+#   - export_plugin.h's _get_template_name(): "web" ("web_webgl") + ["_dlink"] +
 #     ["_nothreads"] + "_debug.zip"/"_release.zip"
 # Leaves the installed file's name in WEB_LAST_INSTALLED.
 build_web_template() {
-	local dlink="$1" threads="$2" target="$3"
+	local dlink="$1" threads="$2" target="$3" renderer="${4:-webgpu}"
 	local debug_label="debug"
 	[[ "$target" == "template_release" ]] && debug_label="release"
 
-	step "Building web/WebGPU export template ($debug_label, dlink=$dlink, threads=$threads)..."
-	scons platform=web target="$target" dlink_enabled="$dlink" webgpu=yes opengl3=no \
+	# The WebGL 2 templates are builds of their own (webgpu=no opengl3=yes): a WebGPU export carries no GLES3 code and a
+	# WebGL 2 export no WebGPU driver. Their scons output has a ".webgl" suffix after the thread and dlink ones, and the
+	# installed name a "_webgl" after "web" (WebRenderer::get_template_name()).
+	local renderer_args=(webgpu=yes opengl3=no) scons_suffix="" dest_name="web"
+	if [[ "$renderer" == "webgl" ]]; then
+		renderer_args=(webgpu=no opengl3=yes)
+		dest_name="web_webgl"
+	fi
+
+	step "Building web/${renderer} export template ($debug_label, dlink=$dlink, threads=$threads)..."
+	scons platform=web target="$target" dlink_enabled="$dlink" "${renderer_args[@]}" \
 		threads="$threads" gdscript_braces="$GDSCRIPT_BRACES" module_raycast_enabled="$WEB_RAYCAST" -j"$JOBS"
 
 	local scons_zip="bin/godot.web.${target}.wasm32"
 	[[ "$threads" == "no" ]] && scons_zip+=".nothreads"
 	[[ "$dlink" == "yes" ]] && scons_zip+=".dlink"
+	[[ "$renderer" == "webgl" ]] && scons_zip+=".webgl"
 	scons_zip+=".zip"
 	[[ -f "$scons_zip" ]] || die "Web template build succeeded but $scons_zip wasn't found."
 
-	local dest_name="web"
 	[[ "$dlink" == "yes" ]] && dest_name+="_dlink"
 	[[ "$threads" == "no" ]] && dest_name+="_nothreads"
 	dest_name+="_${debug_label}.zip"
@@ -1083,7 +1111,7 @@ build_web_template() {
 # use, so it is built and installed right after the editor and the converter,
 # and the user can export while the rest of the run builds. The editor and these
 # templates come from the same tree in the same run, so their hashes match.
-if [[ "$SKIP_WEB" -eq 0 ]] && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
+if [[ "$SKIP_WEB" -eq 0 ]] && list_has webgpu "$WEB_RENDERERS" && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
 	ready_files=()
 	for target in template_debug template_release; do
 		debug_label="debug"
@@ -1103,6 +1131,21 @@ if [[ "$SKIP_WEB" -eq 0 ]] && list_has no "$WEB_DLINK" && list_has no "$WEB_THRE
 	ok "    The rest of the templates build next; exporting with these two is safe meanwhile."
 elif [[ "$SKIP_WEB" -eq 0 ]]; then
 	warn "The web matrix filters exclude threads=no dlink_enabled=no -- no early export-ready pair this run."
+fi
+
+# The WebGL 2 pair, right after the WebGPU one (a few minutes: the same objects minus the WebGPU driver): what the Web export's
+# "WebGL 2 (Compatibility)" and "WebGPU with WebGL 2 fallback" renderers use. A WebGPU export never reads them.
+if [[ "$SKIP_WEB" -eq 0 ]] && list_has webgl "$WEB_RENDERERS" && list_has no "$WEB_DLINK" && list_has no "$WEB_THREADS"; then
+	webgl_ready=()
+	for target in template_debug template_release; do
+		debug_label="debug"
+		[[ "$target" == "template_release" ]] && debug_label="release"
+		list_has "$debug_label" "$WEB_TARGETS" || continue
+		build_web_template no no "$target" webgl
+		webgl_ready+=("$WEB_LAST_INSTALLED")
+	done
+	_close_step
+	ok "${BOLD}==> WebGL 2 templates ready: ${webgl_ready[*]} installed in $WEB_DEST${NC}"
 fi
 
 if [[ "$SKIP_NATIVE_TEMPLATES" -eq 0 ]]; then
@@ -1143,16 +1186,19 @@ if [[ "$SKIP_WEB" -eq 0 ]]; then
 	# support x debug/release (8 builds with the pair above), so every
 	# combination the Web export preset's "GDExtension Support" / "Thread Support"
 	# checkboxes can select has a matching template.
-	for dlink in yes no; do
-		list_has "$dlink" "$WEB_DLINK" || continue
-		for threads in yes no; do
-			list_has "$threads" "$WEB_THREADS" || continue
-			[[ "$dlink" == "no" && "$threads" == "no" ]] && continue # Built first, above.
-			for target in template_debug template_release; do
-				debug_label="debug"
-				[[ "$target" == "template_release" ]] && debug_label="release"
-				list_has "$debug_label" "$WEB_TARGETS" || continue
-				build_web_template "$dlink" "$threads" "$target"
+	for renderer in webgpu webgl; do
+		list_has "$renderer" "$WEB_RENDERERS" || continue
+		for dlink in yes no; do
+			list_has "$dlink" "$WEB_DLINK" || continue
+			for threads in yes no; do
+				list_has "$threads" "$WEB_THREADS" || continue
+				[[ "$dlink" == "no" && "$threads" == "no" ]] && continue # Built first, above.
+				for target in template_debug template_release; do
+					debug_label="debug"
+					[[ "$target" == "template_release" ]] && debug_label="release"
+					list_has "$debug_label" "$WEB_TARGETS" || continue
+					build_web_template "$dlink" "$threads" "$target" "$renderer"
+				done
 			done
 		done
 	done

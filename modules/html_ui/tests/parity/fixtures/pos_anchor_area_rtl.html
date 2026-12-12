@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_area_rtl</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+html{direction:rtl}
+.a{position:absolute;width:40px;height:30px;background:#ccc}
+.t{position:absolute;width:50px;height:20px;background:#aaa}
+#a1{left:300px;top:100px;anchor-name:--a1}
+#t1{position-anchor:--a1;position-area:inline-start}
+#a2{left:300px;top:200px;anchor-name:--a2}
+#t2{position-anchor:--a2;position-area:start end}
+#a3{left:300px;top:300px;anchor-name:--a3}
+#t3{position-anchor:--a3;position-area:left}
+#a4{left:300px;top:400px;anchor-name:--a4}
+#t4{position-anchor:--a4;position-area:x-end span-y-start}
+#a5{left:500px;top:100px;anchor-name:--a5}
+#t5{position-anchor:--a5;top:anchor(start);left:anchor(start)}
+#a6{left:500px;top:200px;anchor-name:--a6}
+#t6{position-anchor:--a6;top:anchor(end);right:anchor(self-end);width:30px}
+</style>
+</head>
+<body>
+<div class="a" id="a1"></div><div class="t" id="t1"></div>
+<div class="a" id="a2"></div><div class="t" id="t2"></div>
+<div class="a" id="a3"></div><div class="t" id="t3"></div>
+<div class="a" id="a4"></div><div class="t" id="t4"></div>
+<div class="a" id="a5"></div><div class="t" id="t5"></div>
+<div class="a" id="a6"></div><div class="t" id="t6"></div>
+
+</body>
+</html>
