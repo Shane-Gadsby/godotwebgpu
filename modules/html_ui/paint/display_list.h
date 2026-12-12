@@ -84,6 +84,8 @@ struct PaintOp {
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
+	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
+	int fx_count = 0;
 	float opacity = 1.0f; // PAINT_PUSH_LAYER
 	Transform2D transform; // PAINT_PUSH_LAYER
 	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
@@ -199,6 +201,7 @@ struct DisplayList {
 	Vector<Ref<Texture2D>> textures; // rasters the list's image ops draw (SVG): kept alive as long as the list is
 	Vector<FilterSpec> filters;
 	Vector<ViewportSpec> viewports;
+	Vector<GlyphFx> glyph_fx; // what text effects and a typewriter made of each glyph, for the ops that name a range of it
 	void clear() {
 		ops.clear();
 		gradients.clear();
@@ -209,6 +212,7 @@ struct DisplayList {
 		viewports.clear();
 		polygons.clear();
 		masks.clear();
+		glyph_fx.clear();
 	}
 };
 

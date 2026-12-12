@@ -62,8 +62,19 @@ public:
 
 	// Sets the device explicitly (tests, scripts, a game that knows better). p_joypad -1 keeps the last one.
 	static void set_device(Device p_device, Family p_family = FAMILY_GENERIC, int p_joypad = -1);
-	// Looks at an input event and switches the device when it says the player moved to another one. True when it changed.
-	static bool note_event(const Ref<InputEvent> &p_event);
+	// Looks at an input event and switches the device when it says the player moved to another one: last input wins. True when it
+	// changed. A press (key, mouse button, pad button, touch) switches at once; the signals that also happen without a player do
+	// not: a mouse moves only after `html_ui/input/device_switch/mouse_distance` pixels in one burst, and a stick or trigger only
+	// by crossing `axis_engage` after it was back under `axis_release` (a Schmitt trigger, so a stick that rests off centre or
+	// drifts around the threshold cannot flip prompts back and forth). Events a touch screen emulates (the emulation device) are
+	// ignored, and so is everything while the device is locked. p_now_msec is the clock (0: the engine's), for tests.
+	static bool note_event(const Ref<InputEvent> &p_event, uint64_t p_now_msec = 0);
+	// While locked, input events no longer change the device; set_device() still does. A game that wants one glyph family
+	// whatever the player uses (a console build, a tutorial) locks it.
+	static void set_locked(bool p_locked);
+	static bool is_locked();
+	// Forgets the half-seen motion (the mouse distance and which stick axes are past their threshold).
+	static void reset_hysteresis();
 	// The InputMap actions an input event presses or releases. The engine's default map has no gamepad button for `ui_accept` and
 	// `ui_cancel`, so while the project has none either, the bottom face button counts as `ui_accept` and the right one as
 	// `ui_cancel`, as HtmlView has always treated the bottom one.
@@ -84,11 +95,20 @@ public:
 // and for gamepads `south`, `east`, `west`, `north` (the face buttons by position), `back`, `start`, `guide`, `left_shoulder`,
 // `right_shoulder`, `left_stick`, `right_stick`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `touchpad`, `misc1`,
 // `left_trigger`, `right_trigger` and `left_stick_left` ... `right_stick_down`.
+//
+// A glyph is, in the order the element tries them: a texture of the set; an SVG of the set (markup with `currentColor`, so `color`
+// tints it); the label of the set when it overrides one; the built-in Kenney vector glyph (unless the project setting
+// `html_ui/input/glyph_style` says Text); the label as text.
 class HtmlInputGlyphs : public Resource {
 	GDCLASS(HtmlInputGlyphs, Resource);
 
 	Dictionary textures; // "<family>/<token>" -> Texture2D
+	Dictionary svgs; // "<family>/<token>" -> String (inline <svg> markup)
 	Dictionary labels; // "<family>/<token>" -> String
+	uint32_t revision = 1;
+
+	Dictionary _describe_glyph(const String &p_family, const String &p_token, bool p_pad) const;
+	Dictionary _describe_event(const Ref<InputEvent> &p_event, const String &p_pad_family) const;
 
 protected:
 	static void _bind_methods();
@@ -98,21 +118,41 @@ public:
 	Dictionary get_textures() const { return textures; }
 	void set_labels(const Dictionary &p_labels);
 	Dictionary get_labels() const { return labels; }
+	void set_svgs(const Dictionary &p_svgs);
+	Dictionary get_svgs() const { return svgs; }
+	// Bumped by every change, so a view knows to redraw its prompts.
+	uint32_t get_revision() const { return revision; }
 
 	void set_texture(const String &p_family, const String &p_token, const Ref<Texture2D> &p_texture);
 	Ref<Texture2D> get_texture(const String &p_family, const String &p_token) const;
+	void set_svg(const String &p_family, const String &p_token, const String &p_svg);
+	String get_svg(const String &p_family, const String &p_token) const;
 	void set_label(const String &p_family, const String &p_token, const String &p_label);
 	// This set's label, else the built-in one (the empty string when neither knows the input).
 	String get_label(const String &p_family, const String &p_token) const;
 
-	// What to draw for an action on a device: {"kind": "texture" | "text" | "none", "texture": Texture2D, "label": String,
-	// "token": String, "family": String}. p_device is "keyboard", "gamepad" or "touch"; p_family names the gamepad family.
+	// What to draw for an action on a device: {"kind": "svg" | "texture" | "text" | "none", "texture": Texture2D, "svg": String,
+	// "label": String, "token": String, "family": String, "device": "keyboard" | "gamepad", "modifiers": Array of the same for
+	// Ctrl, Shift, Alt and Meta}. p_device is "keyboard", "gamepad" or "touch"; p_family names the gamepad family. The first
+	// binding of that device (an action with none for it shows its first one on the other device, rather than nothing).
 	Dictionary describe_action(const String &p_action, const String &p_device, const String &p_family) const;
+	// The same for every binding of the action on that device (p_all) or just the first, as an Array of those dictionaries.
+	// Bindings that show the same glyph appear once; an action without bindings gives an empty Array.
+	Array describe_bindings(const String &p_action, const String &p_device, const String &p_family, bool p_all = true) const;
 
 	static Ref<HtmlInputGlyphs> get_default();
 	static void free_default(); // at module shutdown
 	// The set the project setting names, else the default one.
 	static Ref<HtmlInputGlyphs> get_active();
+	// The glyph token of an input event (a key's name without modifiers, `mouse_left`, `south`, `left_stick_up`, ...), or "".
 	static String token_for_event(const Ref<InputEvent> &p_event);
 	static String builtin_label(const String &p_family, const String &p_token);
+	// The built-in Kenney vector glyph as inline <svg> markup (paths in `currentColor`), or "" when the token has none.
+	static String builtin_svg(const String &p_family, const String &p_token);
+	// Whether the built-in set draws icons (project setting `html_ui/input/glyph_style`: Icons, the default, or Text).
+	static bool icons_enabled();
+	// Changes whenever the bindings of an action do (an InputMap edit, a remap), so a view can notice without a signal.
+	static uint32_t bindings_signature(const StringName &p_action);
+	// "accept" for ui_accept, "jump" for jump, "move up" for ui_up: what the action is called in "Press A to accept".
+	static String action_verb(const StringName &p_action);
 };

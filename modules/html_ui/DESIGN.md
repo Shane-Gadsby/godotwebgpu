@@ -942,3 +942,61 @@ Limits and what is not here yet: a script's text is read by a line scan (top lev
 inner classes); the handler and member lists cannot know which script a screen's scene gives its page, so they offer all of them;
 `.tscn` and GDScript string uses of classes (`query_selector(".btn")`) are the usages feature's (task 281); entities in a
 `style=""` value are not decoded (the raw text is parsed); an `Expression` is tokenised, not parsed. Tests: `[HtmlUI][Language]`.
+
+## Button prompts (task 290)
+
+`<godot-input action>` (task 194) draws built-in vector glyphs: Kenney Input Prompts (CC0, `thirdparty/kenney_input_prompts/`, only
+the SVGs the table uses), turned into `input_glyph_data.gen.h` by `view/input_glyphs/input_glyphs_gen.py` and parsed into the prompt
+as an inline `<svg>` 2em square with `fill: currentColor` from the UA sheet (accent paths keep their colour); `generic` pads use the
+Xbox art with their own labels. Precedence: a set's texture, a set's SVG, a set's label, the built-in SVG, label text
+(`html_ui/input/glyph_style` = Text skips the art). `HtmlInputDevice::note_event` applies the hysteresis: presses switch at once;
+mouse by accumulated distance with a 300 ms burst gap; sticks and triggers by a per-axis Schmitt trigger
+(`html_ui/input/device_switch/*`); emulated events ignored; an equal motion seen twice in one frame counts once; `set_locked`. The
+family sets `STATE_FAMILY_*` (bits 27-29) on the document element for `:-godot-device(xbox|playstation|switch|generic)`. The prompt
+sync polls a hash of each prompt's action bindings, the active glyph set and revision, the glyph style and the locale in `_frame`, so
+a remap redraws without an event. Prompts are `role="img"` with a translatable `aria-label` ("Press {keys} to {action}",
+`HtmlInputGlyphs.action_verb`). `HtmlView.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
+game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
+a web export.
+
+## Theme from a style sheet (task 262)
+
+`Theme.stylesheet` is a `CssStyleSheet` (a real dependency, exported with the theme); no `.css` import as a Theme, so HtmlView keeps
+reading the same resource. `Theme::stylesheet_resolver` (`void(const Ref<Resource>&, Theme::StylesheetResult&)`) is a hook installed
+by html_ui; `Theme` owns the link state (`item_links` keyed `"<data type>/<type>/<name>"` holding `ItemLink {path, line, selector,
+declaration}`, `variation_links`, default font links, variables, warnings) and the mapper never touches a Theme. Linked items are not
+saved, are rebuilt on the sheet's `changed`, and setting, renaming or clearing one by hand unlinks it; a hand-made item is never
+overwritten. `ThemeStylesheet::resolve_data` builds a stand-in `Dom` (`html > body > <type class=variation item=name states>`), runs a
+`StyleEngine` over the sheet with the UA sheet off and reads each probe's `ComputedStyle` and `get_matched_declarations()`: an item is
+set only when a rule that targets the type (not `*`, not a context selector) declared a property of its category; a variation only by
+rules naming its class (a class used with several types becomes `Type_class`). Precedence, weakest first: `--Type-item`, `--item` in
+a rule, declarations, `Type[item="name"]`. Parts (`tab_selected`, `fill`, row looks) and the `focus` box need `[item]` or `:focus`.
+The type universe comes from `ThemeDB` class items, and `ThemeDB::initialize_theme` reloads the project theme's sheet once the default
+theme exists. Variables come from 261's `StylesheetVariableIndex`. HtmlView generates `--theme-<Type>-<item>` (names the page spells
+only) as a UA-level sheet in `_sync_theme_variables()`. `Control.set_theme_override_link()` stores `theme_override_links` (saved; the
+value is not), resolved in `_apply_theme_override_links` from the nearest theme with the variable. The Theme editor locks linked rows
+(`_lock_if_linked`) with Go to Rule and an undoable Unlink. A `.css` opened in the script editor as a `TextFile` keeps the
+`ResourceCache` slot (`set_path_cache`); its save reloads the cached resource and emits `resources_reload` (this fixed bug 288), and
+`ScriptEditorDebugger` forwards `.css`/`.html` reloads to a running game. Tests: `test_html_ui_theme_stylesheet.h` ([SceneTree]),
+`tests/theme_stylesheet/run.sh`, `video.sh`, `export.sh`. Extension points: 264 extends `theme_override_links`, 266 adds variants in
+`Resolver::run` (MediaEnvironment, the stand-in `html`), 267 uses `describe_item`/`get_items`/`get_item_kind`.
+
+## Owner rebuilds and the minimum size (tasks 208, 211)
+
+The changed element's parent (the owner) has the boxes of the children the change reaches rebuilt, and no others
+(`FlowCtx::plan_child_rebuild`, `rebuild_child`, `get_child_boxes`, `set_child_boxes`). A child is rebuilt alone when it is a plain
+in-flow block, flex or grid box before and after, in a block, flex or grid owner that is not multicol, not a table part and has no
+inline content among its boxes; it can also appear (`display` from none) or go (to none) when every other child box of the owner is a
+plain element box in DOM order. Otherwise all the owner's children are rebuilt (appending or removing a DOM child still does). Kept
+siblings keep their layout cache, so only the chain from the change to the root is laid out again. Floats, sticky boxes and tables
+other than `border-collapse: collapse` no longer force a full layout: a box that is not its own BFC misses the cache while floats are
+beside it, was laid out beside floats (`CacheEntry::float_dependent`) or contains floats; table cells always miss the cache; sticky
+offsets are taken off before an incremental layout (`LayoutEngine::undo_sticky_offsets`) and applied again after. Split inlines,
+author counters, the top layer, anchor positioning, vertical flows and collapsed-border tables still lay out in full.
+`LayoutTree::dropped_children` holds the boxes the builder leaves out of child lists (white space between blocks); `contains_float`
+is not stopped at an inline box. `HtmlView` measures its minimum height with a second, incremental layout at the content's minimum
+width (`measure_tree`); when the view is already that wide and no box has scrollbars, the height is read from the main layout
+(`get_min_size_derived_count()`, a test seam) and the scratch tree is marked stale. `viewport_change` is still a full restyle and
+layout (`style_full` dirties everything on a size change). Since 229, `compute_overflow` runs the whole-tree `hit_ink` pass after
+every incremental layout (O(boxes)).
+

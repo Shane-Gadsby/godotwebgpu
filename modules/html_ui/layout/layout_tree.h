@@ -143,6 +143,7 @@ struct CacheEntry {
 	float content_height = 0.0f; // Box::content_height
 	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
 	bool through = false;
+	bool float_dependent = false; // laid out beside floats of the formatting context it is in (they are not part of the key)
 };
 
 // The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
@@ -324,6 +325,9 @@ public:
 	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
+	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
+	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
+	HashMap<BoxId, LocalVector<BoxId>> dropped_children;
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
 	Vector2 document_scroll_size;
@@ -391,6 +395,9 @@ public:
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
+	uint32_t owner_rebuilds = 0;
+	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
 	bool counters_author = false;
@@ -476,6 +483,7 @@ public:
 	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
 	// offset changes; boxes keep their static position plus Box::sticky_shift.
 	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
+	void undo_sticky_offsets(LayoutTree &r_tree); // (sticky_layout.cpp) the offsets of the last apply_sticky_offsets() taken off again
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that

@@ -326,6 +326,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 		s.sound[i] = p.sound[i];
 	}
 	s.sound_volume = p.sound_volume;
+	s.typewriter_speed = p.typewriter_speed;
 	s.sound_pitch_min = p.sound_pitch_min;
 	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
@@ -783,6 +784,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.accent_auto = from.accent_auto;
 			to.accent_color = from.accent_color;
 			return;
+		case CSS_PROP__GODOT_TYPEWRITER:
+			to.typewriter_interval = from.typewriter_interval;
+			to.typewriter_unit = from.typewriter_unit;
+			return;
 		case CSS_PROP__GODOT_SOUND_PITCH:
 			to.sound_pitch_min = from.sound_pitch_min;
 			to.sound_pitch_max = from.sound_pitch_max;
@@ -810,6 +815,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP__GODOT_SOUND_DRAG, sound[ComputedStyle::SOUND_DRAG])
 			CP(CSS_PROP__GODOT_SOUND_DROP, sound[ComputedStyle::SOUND_DROP])
 			CP(CSS_PROP__GODOT_SOUND_ERROR, sound[ComputedStyle::SOUND_ERROR])
+			CP(CSS_PROP__GODOT_SOUND_TYPE, sound[ComputedStyle::SOUND_TYPE])
+			CP(CSS_PROP__GODOT_TEXT_EFFECT, text_effect)
+			CP(CSS_PROP__GODOT_TYPEWRITER_PAUSES, typewriter_pauses)
+			CP(CSS_PROP__GODOT_TYPEWRITER_SPEED, typewriter_speed)
 			CP(CSS_PROP__GODOT_SOUND_VOLUME, sound_volume)
 			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
 			CP(CSS_PROP_SCROLL_SNAP_STOP, scroll_snap_stop)
@@ -3657,7 +3666,83 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP__GODOT_SOUND_DRAG:
 		case CSS_PROP__GODOT_SOUND_DROP:
 		case CSS_PROP__GODOT_SOUND_ERROR:
+		case CSS_PROP__GODOT_SOUND_TYPE:
 			return parse_sound_ref(r, ctx, s.sound[p - CSS_PROP__GODOT_SOUND_HOVER]);
+		case CSS_PROP__GODOT_TEXT_EFFECT:
+			return css_parse_text_effects(r, ctx, s.text_effect);
+		case CSS_PROP__GODOT_TYPEWRITER: {
+			// none | [ <time> | <number>cps ] [ grapheme | character | word | line ]?: how long a unit of text takes to appear.
+			s.typewriter_interval = 0.0f;
+			s.typewriter_unit = 0;
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			static const CssKeyword units[] = { { "grapheme", 0 }, { "character", 0 }, { "word", 1 }, { "line", 2 } };
+			bool have_time = false, have_unit = false;
+			while (!r.at_end()) {
+				const CssToken *k = r.peek();
+				if (k->type == CSS_TOKEN_IDENT) {
+					const int u = css_find_keyword(k->value, units);
+					if (u < 0 || have_unit) {
+						return false;
+					}
+					s.typewriter_unit = (uint8_t)u;
+					have_unit = true;
+					r.next();
+				} else if (k->type == CSS_TOKEN_DIMENSION && css_ascii_eq(k->value, "cps")) {
+					if (have_time || k->number <= 0.0) {
+						return false;
+					}
+					s.typewriter_interval = (float)(1.0 / k->number);
+					have_time = true;
+					r.next();
+				} else {
+					double t = 0.0;
+					if (have_time || !css_parse_time(r, ctx, t) || t < 0.0) {
+						return false;
+					}
+					s.typewriter_interval = (float)t;
+					have_time = true;
+				}
+			}
+			return have_time;
+		}
+		case CSS_PROP__GODOT_TYPEWRITER_PAUSES: {
+			// none | [ <string> <time> ]#: after any of the characters of the string, the reveal waits that long.
+			s.typewriter_pauses.clear();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			while (!r.at_end()) {
+				const CssToken *k = r.peek();
+				if (k->type != CSS_TOKEN_STRING || k->value.is_empty()) {
+					return false;
+				}
+				ComputedStyle::TypewriterPause pause;
+				pause.chars = k->value;
+				r.next();
+				double t = 0.0;
+				if (!css_parse_time(r, ctx, t) || t < 0.0) {
+					return false;
+				}
+				pause.seconds = (float)t;
+				s.typewriter_pauses.push_back(pause);
+				r.accept(CSS_TOKEN_COMMA);
+				if (s.typewriter_pauses.size() > 16) {
+					return false;
+				}
+			}
+			return !s.typewriter_pauses.is_empty();
+		}
+		case CSS_PROP__GODOT_TYPEWRITER_SPEED: {
+			// <number>: a factor on how fast the typewriter goes inside the element (2 twice as fast, 0.5 half).
+			double d = 0.0;
+			if (!css_parse_number(r, ctx, d) || !r.at_end() || d <= 0.0) {
+				return false;
+			}
+			s.typewriter_speed = (float)CLAMP(d, 0.01, 100.0);
+			return true;
+		}
 		case CSS_PROP__GODOT_SOUND_VOLUME: {
 			// <number> | <number>db | <percentage>: a gain.
 			const CssToken *k = r.peek();
@@ -4220,6 +4305,9 @@ bool eq(const T &a, const T &b) {
 }
 template <typename T>
 bool eq(const Vector<T> &a, const Vector<T> &b);
+bool eq(const Ref<TextFxProgram> &a, const Ref<TextFxProgram> &b) {
+	return a.is_valid() == b.is_valid() && (a.is_null() || a->source == b->source);
+}
 bool eq(const Shadow &a, const Shadow &b) {
 	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset;
 }
@@ -4527,6 +4615,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(hyphenate_limit_before)
 	LAYOUT(hyphenate_limit_after)
 	PAINT(text_shadow)
+	PAINT(text_effect)
+	PAINT(typewriter_interval)
+	PAINT(typewriter_unit)
+	PAINT(typewriter_pauses)
+	PAINT(typewriter_speed)
 	PAINT(text_decoration_line)
 	PAINT(text_decoration_color)
 	PAINT(text_decoration_style)

@@ -53,6 +53,7 @@
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_text_fx.h" // the typewriter and text effects
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
 #include "video_controls.h" // the control bar of <video controls>
@@ -168,6 +169,7 @@ private:
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
 	friend class HtmlUI::Tooltips; // view/html_view_tooltip.cpp
+	friend class HtmlUI::TextFx; // view/html_view_text_fx.cpp
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
@@ -229,6 +231,7 @@ private:
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
 	HtmlUI::Tooltips tooltips; // the tooltip of a title attribute: view/html_view_tooltip.cpp
+	HtmlUI::TextFx text_fx; // the typewriter and -godot-text-effect: view/html_view_text_fx.cpp
 	bool title_tooltips = true;
 	float tooltip_delay = 0.5f; // seconds the pointer rests on an element with a title before it shows
 	HtmlUI::ViewTransitions view_transitions; // view/html_view_transition.cpp
@@ -282,6 +285,7 @@ private:
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
 	Size2 min_size_cache;
+	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
 	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
@@ -413,6 +417,7 @@ private:
 	void _sound_hover(HtmlUI::NodeId p_node, const Ref<InputEventMouse> &p_mouse);
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
+	static void _bind_text_fx_methods(); // view/html_view_text_fx.cpp
 	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
 	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
 	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
@@ -452,7 +457,18 @@ private:
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
 	uint64_t prompts_seen_version = UINT64_MAX;
-	HashMap<HtmlUI::NodeId, String> prompt_keys;
+	// <godot-input> prompts: what each shows (so an unchanged one is left alone), the action and its bindings' signature (an
+	// InputMap edit changes it), and whether the label is the author's.
+	struct PromptState {
+		String key;
+		StringName action;
+		uint32_t signature = 0;
+		String written_label; // the aria-label this view wrote, to tell it from one the author set
+	};
+	HashMap<HtmlUI::NodeId, PromptState> prompt_states;
+	uint32_t prompts_env_seen = 0;
+	int emitted_device = -1;
+	int emitted_family = -1;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
@@ -504,6 +520,9 @@ private:
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
+	bool _prompts_stale() const;
+	uint32_t _prompt_environment() const;
+	void _build_prompt_glyph(HtmlUI::NodeId p_parent, const Dictionary &p_part);
 	void _sync_cursor_element();
 	bool _is_inert(HtmlUI::NodeId p_node) const;
 	bool _blocked_by_inert(const Vector2 &p_pos);
@@ -582,6 +601,12 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
+	Ref<CssStyleSheet> theme_variables_sheet;
+	String _make_theme_variable_source();
+	bool theme_variables_used = false; // The page spells out a --theme-* name.
+	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _sync_theme_variables();
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 
@@ -592,7 +617,7 @@ private:
 	void _position_slots();
 	void _on_children_changed();
 	void _on_child_renamed();
-	void _update_min_size();
+	void _update_min_size(bool p_main_layout_current = false);
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();
 	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);
@@ -845,6 +870,11 @@ public:
 	bool get_sounds_enabled() const { return sounds_enabled; }
 	void set_reduced_sound(SoundPreference p_preference) { reduced_sound = p_preference; }
 	SoundPreference get_reduced_sound() const { return reduced_sound; }
+	// The typewriter and text effects (view/html_view_text_fx.cpp). register_text_effect() makes `-godot-text-effect: name(args)` run the
+	// effect on every glyph; advance_typewriters() answers the player's accept: it goes on at a wait, or shows what is still being typed.
+	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { text_fx.register_effect(p_name, p_effect); }
+	void unregister_text_effect(const StringName &p_name) { text_fx.unregister_effect(p_name); }
+	bool advance_typewriters() { return text_fx.advance_all(*this); }
 	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
 	double get_ui_sound_clock() const { return ui_sound.clock; }
 	StringName get_ui_sound_bus() const;
@@ -875,6 +905,9 @@ public:
 	static String get_input_device();
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
+	// While locked, what the player presses no longer changes the device (set_input_device() still does).
+	static void set_input_device_locked(bool p_locked);
+	static bool is_input_device_locked();
 	bool is_animating() const { return animating; }
 	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
 	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).
@@ -1009,6 +1042,11 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	Size2 measure_min_size_for_test() {
+		_update_min_size(false);
+		return min_size_cache;
+	} // measured by a second layout whatever the width (test seam)
+	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }

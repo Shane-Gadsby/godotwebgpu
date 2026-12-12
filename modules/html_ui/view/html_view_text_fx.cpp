@@ -1,0 +1,876 @@
+/**************************************************************************/
+/*  html_view_text_fx.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_view_text_fx.h"
+
+#include "html_element.h"
+#include "html_event.h"
+#include "html_view.h"
+
+#include "core/object/class_db.h"
+#include "servers/text/text_server.h"
+
+using namespace HtmlUI;
+
+namespace {
+
+const int MAX_GRAPHEMES = 20000; // a root with more text than this has no typewriter or effects: the cost has to stay bounded
+
+bool is_space_char(char32_t p_c) {
+	return p_c == ' ' || p_c == '\t' || p_c == '\n' || p_c == 0xA0 || p_c == 0x3000 || p_c == 0x200B;
+}
+
+bool is_closing_char(char32_t p_c) {
+	return p_c == ')' || p_c == ']' || p_c == '}' || p_c == '"' || p_c == '\'' || p_c == 0x2019 || p_c == 0x201D || p_c == 0xBB || p_c == 0x300D || p_c == 0xFF09;
+}
+
+// data-pause="400ms" | "0.4s" | "400" (milliseconds) | "input" (or "wait"): seconds, or -1 for a wait for input.
+bool parse_pause(const String &p_text, float &r_seconds, bool &r_wait) {
+	const String t = p_text.strip_edges().to_lower();
+	r_wait = false;
+	if (t == "input" || t == "wait") {
+		r_wait = true;
+		return true;
+	}
+	if (t.is_empty()) {
+		return false;
+	}
+	if (t.ends_with("ms")) {
+		r_seconds = t.substr(0, t.length() - 2).to_float() / 1000.0f;
+	} else if (t.ends_with("s")) {
+		r_seconds = t.substr(0, t.length() - 1).to_float();
+	} else if (t.is_valid_float()) {
+		r_seconds = t.to_float() / 1000.0f;
+	} else {
+		return false;
+	}
+	return r_seconds >= 0.0f;
+}
+
+// What one walk of a root's text collects.
+struct Walk {
+	HtmlView &view;
+	const Dom &dom;
+	const LayoutTree &tree;
+	TextFxFrame &frame;
+	int root_index;
+	// Out.
+	Vector<int> box_order; // BoxIds in reading order
+	Vector<float> box_speed;
+	Vector<int> box_chars;
+	HashMap<int, float> pause_at; // grapheme index -> seconds before it
+	Vector<int> waits;
+	String text;
+	Vector<int> grapheme_start;
+	Vector<float> grapheme_speed;
+	Vector<int> run_key; // what groups the graphemes into units for the word and line unit
+	uint8_t unit = 0;
+	int chars = 0;
+	int words = 0;
+	uint64_t hash = 14695981039346656037ULL;
+	bool too_big = false;
+
+	Walk(HtmlView &p_view, const Dom &p_dom, const LayoutTree &p_tree, TextFxFrame &p_frame, int p_root_index) :
+			view(p_view), dom(p_dom), tree(p_tree), frame(p_frame), root_index(p_root_index) {}
+
+	void add_pause(NodeId p_element) {
+		static const StringName a_pause("data-pause"), a_time("time"), t_pause("godot-pause");
+		const String *attr = dom.get_attribute(p_element, a_pause);
+		if (!attr && dom.get(p_element).tag == t_pause) {
+			attr = dom.get_attribute(p_element, a_time);
+		}
+		if (!attr) {
+			return;
+		}
+		float seconds = 0.0f;
+		bool wait = false;
+		if (!parse_pause(*attr, seconds, wait)) {
+			return;
+		}
+		if (wait) {
+			if (waits.is_empty() || waits[waits.size() - 1] != chars) {
+				waits.push_back(chars);
+			}
+		} else {
+			pause_at[chars] += seconds;
+		}
+	}
+
+	void add_box(NodeId p_text_node, BoxId p_box) {
+		const Box &b = tree.boxes[p_box];
+		TextFxBox *info = frame.boxes.getptr(p_box);
+		if (!info) {
+			TextFxBox fresh;
+			TextServer *ts = TS.ptr();
+			const String lang = b.style ? String(b.style->lang) : String();
+			const int len = b.text.length();
+			fresh.grapheme_of_char.resize(len + 1);
+			PackedInt32Array breaks = ts->string_get_character_breaks(b.text, lang);
+			int start = 0;
+			int g = 0;
+			auto close = [&](int p_end) {
+				fresh.grapheme_start.push_back(start);
+				for (int i = start; i < p_end; i++) {
+					fresh.grapheme_of_char.write[i] = g;
+				}
+				g++;
+				start = p_end;
+			};
+			for (int i = 0; i < breaks.size(); i++) {
+				const int e = CLAMP((int)breaks[i], start + 1, len);
+				if (e > start) {
+					close(e);
+				}
+			}
+			if (start < len) {
+				close(len);
+			}
+			fresh.grapheme_of_char.write[len] = MAX(g - 1, 0);
+			// Words: a grapheme that starts one counts up; the spaces after a word are part of it.
+			PackedInt32Array word_breaks = ts->string_get_word_breaks(b.text, lang);
+			HashSet<int> word_starts;
+			for (int i = 0; i + 1 < word_breaks.size(); i += 2) {
+				word_starts.insert(word_breaks[i]);
+			}
+			int current = -1;
+			fresh.word_of_grapheme.resize(g);
+			for (int k = 0; k < g; k++) {
+				if (word_starts.has(fresh.grapheme_start[k])) {
+					current++;
+				}
+				fresh.word_of_grapheme.write[k] = MAX(current, 0);
+			}
+			frame.boxes[p_box] = fresh;
+			info = frame.boxes.getptr(p_box);
+		}
+		const int g = info->grapheme_start.size();
+		if (chars + g > MAX_GRAPHEMES) {
+			too_big = true;
+			return;
+		}
+		TextFxBoxLink link;
+		link.root = root_index;
+		link.base_char = chars;
+		link.base_word = words;
+		info->links.push_back(link);
+		const float speed = b.style ? MAX(b.style->typewriter_speed, 0.01f) : 1.0f;
+		const int text_base = text.length();
+		const int box_ordinal = box_order.size();
+		for (int k = 0; k < g; k++) {
+			grapheme_start.push_back(text_base + info->grapheme_start[k]);
+			grapheme_speed.push_back(speed);
+			int key = 0;
+			if (unit == 1) {
+				key = words + info->word_of_grapheme[k];
+			} else if (unit == 2) {
+				// The line the grapheme is on: the last fragment of the box that starts at or before its first code point (the space
+				// at a break belongs to the line it ends).
+				int frag = 0;
+				const int ci = info->grapheme_start[k];
+				for (int f = 0; f < b.text_fragments.size(); f++) {
+					if (b.text_fragments[f].text_start <= ci) {
+						frag = f;
+					}
+				}
+				key = box_ordinal * 4096 + frag;
+			}
+			run_key.push_back(key);
+		}
+		box_order.push_back((int)p_box);
+		box_chars.push_back(g);
+		box_speed.push_back(speed);
+		text += b.text;
+		(void)p_text_node;
+		chars += g;
+		words += g > 0 ? info->word_of_grapheme[g - 1] + 1 : 0;
+		hash = (hash ^ (uint64_t)b.text.hash64()) * 1099511628211ULL;
+	}
+
+	void walk(NodeId p_node, int p_depth) {
+		if (p_depth > 256 || too_big) {
+			return;
+		}
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !too_big; c = dom.get(c).next_sibling) {
+			const HtmlUI::Node &cn = dom.get(c);
+			if (cn.internal) {
+				continue;
+			}
+			if (cn.type == NODE_TEXT) {
+				HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(c);
+				if (it && it->value < tree.boxes.size()) {
+					const Box &b = tree.boxes[it->value];
+					if (b.type == BOX_TEXT && b.node == c && b.pseudo == PSEUDO_ELEMENT_NONE && !b.text.is_empty()) {
+						add_box(c, it->value);
+					}
+				}
+			} else if (cn.type == NODE_ELEMENT) {
+				walk(c, p_depth + 1);
+				add_pause(c);
+			}
+		}
+	}
+};
+
+} // namespace
+
+// ---- Style and structure ----
+
+void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_changed) {
+	const ComputedStyle *st = p_view._style_of(p_node);
+	if (!st) {
+		return;
+	}
+	const bool was_typewriter = r_root.typewriter;
+	const String old_source = r_root.program.is_valid() ? r_root.program->source : String();
+	const String new_source = st->text_effect.is_valid() ? st->text_effect->source : String();
+	const bool changed = old_source != new_source || r_root.interval != st->typewriter_interval || r_root.unit != st->typewriter_unit || !(r_root.pauses == st->typewriter_pauses);
+	r_root.program = st->text_effect;
+	r_root.interval = st->typewriter_interval;
+	r_root.unit = st->typewriter_unit;
+	r_root.pauses = st->typewriter_pauses;
+	r_root.typewriter = st->typewriter_interval > 0.0f;
+	if (changed) {
+		r_changed = true;
+		if (r_root.typewriter && !was_typewriter) {
+			r_root.built = false; // it starts from the beginning
+		}
+		r_root.settled = false;
+	}
+}
+
+void TextFx::_restart(Root &r_root) {
+	r_root.elapsed = 0.0;
+	r_root.typewriter_time = 0.0;
+	r_root.revealed = r_root.typewriter ? 0 : r_root.char_count;
+	r_root.released_waits = 0;
+	r_root.waiting = false;
+	r_root.started = false;
+	r_root.finished = !r_root.typewriter;
+	r_root.settled = false;
+	r_root.revealed_at.clear();
+	if (r_root.typewriter) {
+		r_root.revealed_at.resize_initialized(r_root.char_count); // a float is not zeroed by resize()
+	}
+}
+
+void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_root_index) {
+	Walk w(p_view, p_view.dom, p_view.layout_tree, frame, p_root_index);
+	w.unit = r_root.unit;
+	w.walk(p_node, 0);
+	w.add_pause(p_node); // a pause on the root itself comes after all of its text: nothing to do
+	const bool first = !r_root.built;
+	const bool text_changed = !first && r_root.text_hash != w.hash;
+	r_root.boxes.clear();
+	int base = 0;
+	for (int i = 0; i < w.box_order.size(); i++) {
+		BoxRef ref;
+		ref.box = (BoxId)w.box_order[i];
+		ref.base_char = base;
+		ref.chars = w.box_chars[i];
+		base += ref.chars;
+		r_root.boxes.push_back(ref);
+	}
+	r_root.text = w.text;
+	r_root.grapheme_start = w.grapheme_start;
+	r_root.char_count = w.chars;
+	r_root.word_count = MAX(w.words, 1);
+	r_root.text_hash = w.hash;
+	r_root.waits.clear();
+	for (int i = 0; i < w.waits.size(); i++) {
+		if (w.waits[i] > 0 && w.waits[i] < w.chars) {
+			r_root.waits.push_back(w.waits[i]);
+		}
+	}
+	// The schedule: when each unit appears, from the style of its own text, the pauses of the root and of its elements.
+	r_root.schedule.clear();
+	if (r_root.typewriter) {
+		const int n = w.chars;
+		r_root.schedule.resize(n);
+		double t = 0.0;
+		double run_time = 0.0;
+		for (int g = 0; g < n; g++) {
+			float before = 0.0f;
+			if (const float *p = w.pause_at.getptr(g)) {
+				before = *p;
+			}
+			t += before;
+			const bool first_of_run = g == 0 || r_root.unit == 0 || w.run_key[g] != w.run_key[g - 1];
+			if (first_of_run) {
+				run_time = t;
+			}
+			r_root.schedule.write[g] = (float)run_time;
+			const bool last_of_run = g == n - 1 || r_root.unit == 0 || w.run_key[g + 1] != w.run_key[g];
+			if (last_of_run) {
+				t += (double)r_root.interval / (double)w.grapheme_speed[g];
+				// A pause after punctuation, when it ends a phrase: followed by a space or the end, or by a closing quote or bracket.
+				const char32_t c = w.text[w.grapheme_start[g]];
+				float after = 0.0f;
+				for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
+					if (p.chars.find_char(c) >= 0) {
+						after = p.seconds;
+						break;
+					}
+				}
+				if (after > 0.0f) {
+					bool applies = g == n - 1;
+					if (!applies) {
+						const char32_t next = w.text[w.grapheme_start[g + 1]];
+						bool next_pauses = false;
+						for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
+							next_pauses = next_pauses || p.chars.find_char(next) >= 0;
+						}
+						applies = !next_pauses && (is_space_char(next) || is_closing_char(next));
+					}
+					if (applies) {
+						t += after;
+					}
+				}
+			}
+		}
+	}
+	const double settle = r_root.program.is_valid() ? text_fx_settle_time(*r_root.program.ptr(), w.chars) : 0.0;
+	r_root.settle_end = settle < 0.0 ? -1.0 : settle + (r_root.typewriter && !r_root.schedule.is_empty() ? (double)r_root.schedule[r_root.schedule.size() - 1] : 0.0);
+	r_root.built = true;
+	if (first || (text_changed && r_root.typewriter)) {
+		_restart(r_root);
+	} else {
+		r_root.revealed = MIN(r_root.revealed, r_root.char_count);
+		if (!r_root.typewriter) {
+			r_root.revealed = r_root.char_count;
+			r_root.finished = true;
+		}
+		if (r_root.typewriter) {
+			r_root.revealed_at.resize_initialized(r_root.char_count);
+		} else {
+			r_root.revealed_at.clear(); // only a typewriter has a time a glyph appeared at; without one it is the time the text did
+		}
+		if (text_changed) {
+			r_root.settled = false;
+		}
+	}
+	TextFxRoot fr;
+	fr.node = p_node;
+	fr.program = r_root.program;
+	fr.char_count = r_root.char_count;
+	fr.word_count = r_root.word_count;
+	fr.typewriter = r_root.typewriter;
+	frame_of[p_node] = frame.roots.size();
+	frame.roots.push_back(fr);
+}
+
+void TextFx::_build(HtmlView &p_view, const Vector<NodeId> &p_found) {
+	frame.roots.clear();
+	frame.boxes.clear();
+	frame_of.clear();
+	for (const NodeId node : p_found) {
+		HashMap<NodeId, Root>::Iterator it = roots.find(node);
+		if (it) {
+			_build_root(p_view, node, it->value, frame.roots.size());
+		}
+	}
+}
+
+void TextFx::_refresh_frame() {
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		HashMap<NodeId, int>::ConstIterator fi = frame_of.find(kv.key);
+		if (!fi || fi->value >= frame.roots.size()) {
+			continue;
+		}
+		TextFxRoot &fr = frame.roots.write[fi->value];
+		fr.revealed = kv.value.revealed;
+		fr.elapsed = (float)kv.value.elapsed;
+		fr.revealed_at = kv.value.revealed_at;
+		fr.program = kv.value.program;
+		fr.typewriter = kv.value.typewriter;
+	}
+}
+
+const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
+	const LayoutTree &t = p_view.layout_tree;
+	Vector<NodeId> found;
+	for (uint32_t i = 0; i < t.boxes.size(); i++) {
+		const Box &b = t.boxes[i];
+		if (b.node == INVALID_NODE || b.type == BOX_TEXT || b.pseudo != PSEUDO_ELEMENT_NONE || !b.style) {
+			continue;
+		}
+		if (!b.style->text_effect.is_valid() && b.style->typewriter_interval <= 0.0f) {
+			continue;
+		}
+		if (!p_view.dom.is_alive(b.node) || p_view.dom.get(b.node).type != NODE_ELEMENT) {
+			continue;
+		}
+		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(b.node);
+		if (!it || it->value != i) {
+			continue;
+		}
+		found.push_back(b.node);
+	}
+	if (found.is_empty()) {
+		if (!roots.is_empty() || !frame.roots.is_empty()) {
+			clear();
+		}
+		return nullptr;
+	}
+	bool set_changed = structure_dirty;
+	Vector<NodeId> gone;
+	for (const KeyValue<NodeId, Root> &kv : roots) {
+		if (!found.has(kv.key)) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (const NodeId n : gone) {
+		roots.erase(n);
+		set_changed = true;
+	}
+	for (const NodeId node : found) {
+		const uint32_t generation = p_view.dom.get(node).generation;
+		HashMap<NodeId, Root>::Iterator it = roots.find(node);
+		if (!it || it->value.generation != generation) {
+			Root fresh;
+			fresh.generation = generation;
+			roots[node] = fresh;
+			it = roots.find(node);
+			set_changed = true;
+		}
+		bool changed = false;
+		_read_style(p_view, node, it->value, changed);
+		set_changed = set_changed || changed || !it->value.built;
+	}
+	if (set_changed || p_laid_out) {
+		_build(p_view, found);
+		structure_dirty = false;
+	}
+	frame.reduced_motion = p_view.env_valid && p_view.last_env.prefers_reduced_motion;
+	frame.host = this;
+	if (frame.reduced_motion) {
+		// No reveal under reduced motion: the first picture already has the whole text.
+		for (KeyValue<NodeId, Root> &kv : roots) {
+			if (kv.value.built && kv.value.typewriter && !kv.value.finished) {
+				_finish(p_view, kv.key, kv.value, "reduced");
+			}
+		}
+	}
+	_refresh_frame();
+	return frame.roots.is_empty() ? nullptr : &frame;
+}
+
+void TextFx::clear() {
+	roots.clear();
+	frame.roots.clear();
+	frame.boxes.clear();
+	frame_of.clear();
+	pending.clear();
+	structure_dirty = true;
+}
+
+// ---- Time ----
+
+void TextFx::_queue(const HtmlView &p_view, NodeId p_node, const String &p_type, const String &p_key, int p_index, float p_progress) {
+	if (!p_view.dom.is_alive(p_node)) {
+		return;
+	}
+	PendingEvent e;
+	e.node = p_node;
+	e.generation = p_view.dom.get(p_node).generation;
+	e.type = p_type;
+	e.key = p_key;
+	e.index = p_index;
+	e.progress = p_progress;
+	pending.push_back(e);
+}
+
+NodeId TextFx::_element_of_grapheme(const HtmlView &p_view, const Root &p_root, int p_grapheme) const {
+	for (const BoxRef &ref : p_root.boxes) {
+		if (p_grapheme >= ref.base_char && p_grapheme < ref.base_char + ref.chars && ref.box < p_view.layout_tree.boxes.size()) {
+			const NodeId text_node = p_view.layout_tree.boxes[ref.box].node;
+			if (text_node != INVALID_NODE && p_view.dom.is_alive(text_node)) {
+				return p_view.dom.get(text_node).parent;
+			}
+		}
+	}
+	return INVALID_NODE;
+}
+
+void TextFx::_reveal_to(HtmlView &p_view, NodeId p_node, Root &r_root, int p_to, bool p_events) {
+	p_to = MIN(p_to, r_root.char_count);
+	if (r_root.revealed_at.size() < r_root.char_count) {
+		r_root.revealed_at.resize_initialized(r_root.char_count);
+	}
+	for (int g = r_root.revealed; g < p_to; g++) {
+		r_root.revealed_at.write[g] = p_events ? (float)r_root.elapsed : (float)r_root.elapsed - 1000.0f;
+		if (p_events) {
+			const int s = r_root.grapheme_start[g];
+			const int e = g + 1 < r_root.grapheme_start.size() ? r_root.grapheme_start[g + 1] : r_root.text.length();
+			_queue(p_view, p_node, "typewriterchar", r_root.text.substr(s, e - s), g, (float)(g + 1) / (float)MAX(r_root.char_count, 1));
+		}
+	}
+	r_root.revealed = MAX(r_root.revealed, p_to);
+}
+
+void TextFx::_finish(HtmlView &p_view, NodeId p_node, Root &r_root, const String &p_how) {
+	_reveal_to(p_view, p_node, r_root, r_root.char_count, false);
+	r_root.revealed = r_root.char_count;
+	r_root.finished = true;
+	r_root.waiting = false;
+	r_root.released_waits = r_root.waits.size();
+	_queue(p_view, p_node, "typewriterend", p_how, r_root.char_count, 1.0f);
+}
+
+void TextFx::_advance(HtmlView &p_view, NodeId p_node, Root &r_root, double p_delta) {
+	if (r_root.waiting) {
+		return;
+	}
+	if (!r_root.started) {
+		r_root.started = true;
+		_queue(p_view, p_node, "typewriterstart", String(), 0, 0.0f);
+	}
+	r_root.typewriter_time += p_delta;
+	const int n = r_root.char_count;
+	int to = r_root.revealed;
+	while (to < n && (double)r_root.schedule[to] <= r_root.typewriter_time) {
+		if (r_root.released_waits < r_root.waits.size() && r_root.waits[r_root.released_waits] == to) {
+			r_root.waiting = true;
+			r_root.typewriter_time = (double)r_root.schedule[to];
+			break;
+		}
+		to++;
+	}
+	if (to > r_root.revealed) {
+		_reveal_to(p_view, p_node, r_root, to, true);
+	}
+	if (r_root.waiting) {
+		_queue(p_view, p_node, "typewriterwait", String(), r_root.revealed, (float)r_root.revealed / (float)MAX(n, 1));
+	} else if (r_root.revealed >= n) {
+		_finish(p_view, p_node, r_root, "finished");
+	}
+}
+
+void TextFx::tick(HtmlView &p_view, double p_delta) {
+	if (roots.is_empty()) {
+		return;
+	}
+	const bool reduced = p_view.env_valid && p_view.last_env.prefers_reduced_motion;
+	bool paint = reduced != last_reduced;
+	last_reduced = reduced;
+	Vector<NodeId> blips;
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		Root &r = kv.value;
+		if (!r.built || !p_view.dom.is_alive(kv.key, r.generation)) {
+			continue;
+		}
+		if (reduced) {
+			// No movement and no reveal: the text is whole at once.
+			if (r.typewriter && !r.finished) {
+				_finish(p_view, kv.key, r, "reduced");
+				paint = true;
+			}
+			continue;
+		}
+		r.elapsed += p_delta;
+		const int before = r.revealed;
+		if (r.typewriter && !r.finished) {
+			_advance(p_view, kv.key, r, p_delta);
+			paint = paint || r.revealed != before;
+			// One blip a tick, for the last character that is not a space.
+			for (int g = r.revealed - 1; g >= before; g--) {
+				if (!is_space_char(r.text[r.grapheme_start[g]])) {
+					const NodeId element = _element_of_grapheme(p_view, r, g);
+					if (element != INVALID_NODE) {
+						blips.push_back(element);
+					}
+					break;
+				}
+			}
+		}
+		if (r.program.is_valid() && r.program->uses_elapsed && !r.settled) {
+			paint = true;
+			if (r.settle_end >= 0.0 && r.elapsed >= r.settle_end && (!r.typewriter || r.finished)) {
+				r.settled = true; // this is the last frame it changes
+			}
+		}
+	}
+	for (const NodeId element : blips) {
+		p_view._ui_sound(ComputedStyle::SOUND_TYPE, element, true);
+	}
+	if (paint) {
+		p_view.paint_forced = true;
+		p_view.queue_update();
+	}
+}
+
+void TextFx::flush_events(HtmlView &p_view) {
+	if (pending.is_empty()) {
+		return;
+	}
+	Vector<PendingEvent> events = pending;
+	pending.clear();
+	for (const PendingEvent &e : events) {
+		if (!p_view.dom.is_alive(e.node, e.generation)) {
+			continue;
+		}
+		Ref<HtmlEvent> ev = p_view._new_event(e.type, e.node, true, false);
+		ev->key = e.key;
+		ev->detail = e.index;
+		ev->progress = e.progress;
+		p_view.dispatch_event(ev, e.node);
+	}
+}
+
+// ---- The API ----
+
+TextFx::Root *TextFx::_root(const HtmlView &p_view, NodeId p_node) {
+	if (p_node == INVALID_NODE || !p_view.dom.is_alive(p_node)) {
+		return nullptr;
+	}
+	HashMap<NodeId, Root>::Iterator it = roots.find(p_node);
+	if (!it || it->value.generation != p_view.dom.get(p_node).generation || !it->value.built) {
+		return nullptr;
+	}
+	return &it->value;
+}
+
+bool TextFx::is_typewriter(HtmlView &p_view, NodeId p_node) {
+	p_view.update_now();
+	Root *r = _root(p_view, p_node);
+	return r && r->typewriter;
+}
+
+bool TextFx::restart(HtmlView &p_view, NodeId p_node) {
+	p_view.update_now();
+	Root *r = _root(p_view, p_node);
+	if (!r) {
+		return false;
+	}
+	_restart(*r);
+	p_view.paint_forced = true;
+	p_view.queue_update();
+	return true;
+}
+
+bool TextFx::skip(HtmlView &p_view, NodeId p_node) {
+	p_view.update_now();
+	Root *r = _root(p_view, p_node);
+	if (!r || !r->typewriter || r->finished) {
+		return false;
+	}
+	if (!r->started) {
+		r->started = true;
+		_queue(p_view, p_node, "typewriterstart", String(), 0, 0.0f);
+	}
+	_finish(p_view, p_node, *r, "skipped");
+	p_view.paint_forced = true;
+	p_view.queue_update();
+	return true;
+}
+
+bool TextFx::continue_reveal(HtmlView &p_view, NodeId p_node) {
+	Root *r = _root(p_view, p_node);
+	if (!r || !r->waiting) {
+		return false;
+	}
+	r->released_waits++;
+	r->waiting = false;
+	return true;
+}
+
+bool TextFx::advance(HtmlView &p_view, NodeId p_node) {
+	Root *r = _root(p_view, p_node);
+	if (!r || !r->typewriter || r->finished) {
+		return false;
+	}
+	if (r->waiting) {
+		return continue_reveal(p_view, p_node);
+	}
+	return skip(p_view, p_node);
+}
+
+bool TextFx::advance_all(HtmlView &p_view) {
+	Vector<NodeId> nodes;
+	for (const KeyValue<NodeId, Root> &kv : roots) {
+		nodes.push_back(kv.key);
+	}
+	bool any = false;
+	for (const NodeId n : nodes) {
+		any = advance(p_view, n) || any;
+	}
+	return any;
+}
+
+bool TextFx::is_running(HtmlView &p_view, NodeId p_node) {
+	const Root *r = _root(p_view, p_node);
+	return r && r->typewriter && !r->finished;
+}
+
+bool TextFx::is_waiting(HtmlView &p_view, NodeId p_node) {
+	const Root *r = _root(p_view, p_node);
+	return r && r->waiting;
+}
+
+int TextFx::get_revealed(HtmlView &p_view, NodeId p_node) {
+	const Root *r = _root(p_view, p_node);
+	return r ? r->revealed : 0;
+}
+
+int TextFx::get_count(HtmlView &p_view, NodeId p_node) {
+	const Root *r = _root(p_view, p_node);
+	return r ? r->char_count : 0;
+}
+
+void TextFx::register_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) {
+	if (p_effect.is_null()) {
+		script_effects.erase(p_name);
+	} else {
+		script_effects[p_name] = p_effect;
+	}
+	warned_missing.erase(p_name);
+}
+
+void TextFx::unregister_effect(const StringName &p_name) {
+	script_effects.erase(p_name);
+}
+
+bool TextFx::apply_script_effect(const StringName &p_name, const Vector<double> &p_args, const TextFxEnv &p_env, bool p_reduced_motion, GlyphFx &r_fx) {
+	HashMap<StringName, Ref<HtmlTextEffect>>::Iterator it = script_effects.find(p_name);
+	if (!it || it->value.is_null()) {
+		if (!warned_missing.has(p_name)) {
+			warned_missing.insert(p_name);
+			WARN_PRINT(vformat("HtmlView: -godot-text-effect names '%s', which is not a text effect this view knows (HtmlView.register_text_effect()).", String(p_name)));
+		}
+		return false;
+	}
+	if (p_reduced_motion && it->value->is_motion()) {
+		return false;
+	}
+	if (proxy.is_null()) {
+		proxy.instantiate();
+	}
+	HtmlGlyphFx &fx = *proxy.ptr();
+	fx.index = (int)p_env.char_index;
+	fx.count = (int)p_env.char_count;
+	fx.word_index = (int)p_env.word_index;
+	fx.word_count = (int)p_env.word_count;
+	fx.elapsed = p_env.elapsed;
+	fx.age = p_env.age;
+	fx.reduced_motion = p_reduced_motion;
+	if (fx.args.size() != p_args.size()) {
+		fx.args.clear();
+		for (int i = 0; i < p_args.size(); i++) {
+			fx.args.push_back(p_args[i]);
+		}
+	} else {
+		for (int i = 0; i < p_args.size(); i++) {
+			fx.args[i] = p_args[i];
+		}
+	}
+	fx.offset = Vector2();
+	fx.rotation = 0.0f;
+	fx.scale = Vector2(1, 1);
+	fx.color = Color(1, 1, 1, 1);
+	fx.visible = true;
+	fx.replace_color = false;
+	if (!it->value->process_glyph(proxy)) {
+		return false;
+	}
+	r_fx.dx += fx.offset.x;
+	r_fx.dy += fx.offset.y;
+	r_fx.rotation += fx.rotation;
+	r_fx.sx *= fx.scale.x;
+	r_fx.sy *= fx.scale.y;
+	if (fx.replace_color) {
+		r_fx.tint.r = fx.color.r;
+		r_fx.tint.g = fx.color.g;
+		r_fx.tint.b = fx.color.b;
+		r_fx.tint.a *= fx.color.a;
+		r_fx.replace_rgb = true;
+	} else {
+		r_fx.tint = r_fx.tint * fx.color;
+	}
+	r_fx.visible = r_fx.visible && fx.visible;
+	return true;
+}
+
+// ---- Script API ----
+
+void HtmlView::_bind_text_fx_methods() {
+	ClassDB::bind_method(D_METHOD("register_text_effect", "name", "effect"), &HtmlView::register_text_effect);
+	ClassDB::bind_method(D_METHOD("unregister_text_effect", "name"), &HtmlView::unregister_text_effect);
+	ClassDB::bind_method(D_METHOD("advance_typewriters"), &HtmlView::advance_typewriters);
+}
+
+void HtmlElement::_bind_text_fx_methods() {
+	ClassDB::bind_method(D_METHOD("typewriter_restart"), &HtmlElement::typewriter_restart);
+	ClassDB::bind_method(D_METHOD("typewriter_skip"), &HtmlElement::typewriter_skip);
+	ClassDB::bind_method(D_METHOD("typewriter_continue"), &HtmlElement::typewriter_continue);
+	ClassDB::bind_method(D_METHOD("typewriter_advance"), &HtmlElement::typewriter_advance);
+	ClassDB::bind_method(D_METHOD("is_typewriter_running"), &HtmlElement::is_typewriter_running);
+	ClassDB::bind_method(D_METHOD("is_typewriter_waiting"), &HtmlElement::is_typewriter_waiting);
+	ClassDB::bind_method(D_METHOD("get_typewriter_revealed"), &HtmlElement::get_typewriter_revealed);
+	ClassDB::bind_method(D_METHOD("get_typewriter_count"), &HtmlElement::get_typewriter_count);
+}
+
+bool HtmlElement::typewriter_restart() {
+	HtmlView *v = _view();
+	return v && v->text_fx.restart(*v, node);
+}
+
+bool HtmlElement::typewriter_skip() {
+	HtmlView *v = _view();
+	return v && v->text_fx.skip(*v, node);
+}
+
+bool HtmlElement::typewriter_continue() {
+	HtmlView *v = _view();
+	return v && v->text_fx.continue_reveal(*v, node);
+}
+
+bool HtmlElement::typewriter_advance() {
+	HtmlView *v = _view();
+	return v && v->text_fx.advance(*v, node);
+}
+
+bool HtmlElement::is_typewriter_running() const {
+	HtmlView *v = _view();
+	return v && v->text_fx.is_running(*v, node);
+}
+
+bool HtmlElement::is_typewriter_waiting() const {
+	HtmlView *v = _view();
+	return v && v->text_fx.is_waiting(*v, node);
+}
+
+int HtmlElement::get_typewriter_revealed() const {
+	HtmlView *v = _view();
+	return v ? v->text_fx.get_revealed(*v, node) : 0;
+}
+
+int HtmlElement::get_typewriter_count() const {
+	HtmlView *v = _view();
+	return v ? v->text_fx.get_count(*v, node) : 0;
+}

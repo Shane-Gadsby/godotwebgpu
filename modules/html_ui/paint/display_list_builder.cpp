@@ -39,6 +39,7 @@
 #include "filter_effects.h"
 #include "projection_layer.h"
 #include "svg_raster.h"
+#include "text_fx_frame.h"
 
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
@@ -1653,6 +1654,19 @@ class Builder {
 			facts.font_size = fs->font_size;
 			facts.layer_transform = layer_transform;
 			facts.font_size_animating = font_size_is_animating(p_id);
+			if (ctx.text_fx) {
+				if (const TextFxBox *info = ctx.text_fx->boxes.getptr(p_id)) {
+					Vector<GlyphFx> states;
+					if (text_fx_glyph_states(*ctx.text_fx, b, *info, b.text_fragments[i], states)) {
+						op.fx_begin = out.glyph_fx.size();
+						op.fx_count = states.size();
+						out.glyph_fx.append_array(states);
+						for (const GlyphFx &fx : states) {
+							facts.glyph_transforms = facts.glyph_transforms || fx.has_linear_transform();
+						}
+					}
+				}
+			}
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
 			emit(op);
 		}

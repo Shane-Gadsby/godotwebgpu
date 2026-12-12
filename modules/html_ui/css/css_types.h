@@ -147,7 +147,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_INERT, // -godot-inert: the element, or an ancestor, is inert (the `inert` attribute, a modal dialog, a covered screen).
 	PSEUDO_MODAL, // modal: a dialog shown with showModal().
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
-	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
+	PSEUDO_DEVICE, // -godot-device(keyboard | mouse | gamepad | touch | xbox | playstation | switch | generic): the input device last used, and the family of the pad (the document element's STATE_DEVICE_* and STATE_FAMILY_* bits).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.

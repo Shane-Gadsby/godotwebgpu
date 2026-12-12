@@ -120,6 +120,17 @@ public:
 	Variant get_shader_parameter(const String &p_name) const;
 	String get_computed_style(const String &p_property) const;
 
+	// The typewriter (-godot-typewriter, view/html_view_text_fx.cpp): on the element that has it.
+	bool typewriter_restart();
+	bool typewriter_skip();
+	bool typewriter_continue();
+	bool typewriter_advance();
+	bool is_typewriter_running() const;
+	bool is_typewriter_waiting() const;
+	int get_typewriter_revealed() const;
+	int get_typewriter_count() const;
+	static void _bind_text_fx_methods();
+
 	Ref<HtmlElement> get_parent() const;
 	TypedArray<HtmlElement> get_children() const;
 	int get_child_count() const;

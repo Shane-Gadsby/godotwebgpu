@@ -33,6 +33,7 @@
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
 #include "paint/display_list_builder.h"
+#include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
 #include "view/html_data_transfer.h"
@@ -44,6 +45,7 @@
 #include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
+#include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
@@ -110,10 +112,19 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
+	GDREGISTER_CLASS(HtmlGlyphFx);
+	GDREGISTER_CLASS(HtmlTextEffect);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
+	HtmlUI::ThemeStylesheet::install();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
+	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/input/glyph_style", PROPERTY_HINT_ENUM, "Icons,Text"), 0);
+	// How far the player has to move the mouse, or a stick, before the prompts follow to the keyboard or the pad (HtmlInputDevice).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/mouse_distance", PROPERTY_HINT_RANGE, "0,200,1,or_greater,suffix:px"), 12.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
@@ -193,6 +204,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::ThemeStylesheet::uninstall();
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::clear_font_faces();
 	HtmlUI::paragraph_cache_clear();

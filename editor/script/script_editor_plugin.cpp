@@ -2433,7 +2433,13 @@ Ref<TextFile> DocumentEditorContainer::_load_text_file(const String &p_path, Err
 	ERR_FAIL_COND_V_MSG(err != OK, Ref<Resource>(), "Cannot load text file '" + path + "'.");
 
 	text_file->set_file_path(local_path);
-	text_file->set_path(local_path, true);
+	if (local_path.has_extension("css")) {
+		// A style sheet is also a CssStyleSheet resource loaded from this path, which HtmlViews and Themes read: it keeps the
+		// cache slot, or an edit here would never reach them.
+		text_file->set_path_cache(local_path);
+	} else {
+		text_file->set_path(local_path, true);
+	}
 
 	if (ResourceLoader::get_timestamp_on_load()) {
 		text_file->set_last_modified_time(FileAccess::get_modified_time(path));
@@ -2469,6 +2475,16 @@ Error DocumentEditorContainer::_save_text_file(Ref<TextFile> p_text_file, const 
 	}
 
 	EditorFileSystem::get_singleton()->update_file(p_path);
+
+	// A file edited as text can also be a resource something else holds (a style sheet a Theme or an HtmlView uses): tell it, as an
+	// edit from outside would (the running game is told through the same signal).
+	Ref<Resource> cached = ResourceCache::get_ref(p_path);
+	if (cached.is_valid() && cached != p_text_file && cached->editor_can_reload_from_file()) {
+		cached->reload_from_file();
+		PackedStringArray reloaded;
+		reloaded.push_back(p_path);
+		EditorFileSystem::get_singleton()->emit_signal(SNAME("resources_reload"), reloaded);
+	}
 
 	_res_saved_callback(sqscr);
 	return OK;
