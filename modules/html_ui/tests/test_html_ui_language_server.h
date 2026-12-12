@@ -416,7 +416,7 @@ TEST_CASE("[HtmlUI][LanguageServer] analysing a page with a style attribute on e
 	CHECK(doc->get_sheets().size() == 6000);
 	CHECK(doc->get_diagnostics().is_empty());
 	print_line(vformat("[language server perf] analysing %d KB with 6000 style attributes: %d ms", page.length() / 1000, (int)took));
-	CHECK_MESSAGE(took < 1500, "analysis is not linear any more");
+	CHECK_MESSAGE(took < 400, "analysis is not linear any more");
 }
 
 } // namespace TestHtmlUILanguageServer
