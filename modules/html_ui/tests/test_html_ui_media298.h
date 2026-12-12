@@ -520,7 +520,6 @@ TEST_CASE("[SceneTree][HtmlUI][Media298][Audio] a video with no src plays the fi
 	memdelete(view);
 }
 
-
 static HtmlView *page_view(const String &p_html) {
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(400, 300));
@@ -542,15 +541,22 @@ static const char *ART = "res://modules/html_ui/tests/pixel/art/";
 TEST_CASE("[HtmlUI][Media298] content: <image> on an element replaces what it has inside, as a replaced box of the image's size") {
 	const String a = ART;
 	HtmlView *view = page_view("<body style='margin:0'>"
-							   "<div id=d1 style=\"content:url(" + a + "frame24.png)\">text <b>child</b></div>"
-							   "<div id=d2 style=\"content:url(" + a + "frame24.png);width:100px;height:50px\">x</div>"
-							   "<div id=d3 style=\"content:url(" + a + "frame24.png);width:100px;height:50px;border:2px solid red;padding:3px\"></div>"
-							   "<div id=d4 style=\"content:image-set(url(" + a + "set1x.png) 1x, url(" + a + "set2x.png) 2x)\"></div>"
-							   "<div id=d5 style=\"content:url(" + a + "missing.png)\">fallback text</div>"
-							   "<div id=d6 style=\"content:linear-gradient(red, blue)\">text</div>"
-							   "<div id=d7 style=\"content:linear-gradient(red, blue);width:60px;height:40px\">text</div>"
-							   "<div id=d8 style=\"content:url(" + a + "frame24.png) 'x'\">stays a block</div>"
-							   "<p><span id=s1 style=\"content:url(" + a + "frame24.png)\">inline</span></p></body>");
+							   "<div id=d1 style=\"content:url(" +
+			a + "frame24.png)\">text <b>child</b></div>"
+				"<div id=d2 style=\"content:url(" +
+			a + "frame24.png);width:100px;height:50px\">x</div>"
+				"<div id=d3 style=\"content:url(" +
+			a + "frame24.png);width:100px;height:50px;border:2px solid red;padding:3px\"></div>"
+				"<div id=d4 style=\"content:image-set(url(" +
+			a + "set1x.png) 1x, url(" + a + "set2x.png) 2x)\"></div>"
+											"<div id=d5 style=\"content:url(" +
+			a + "missing.png)\">fallback text</div>"
+				"<div id=d6 style=\"content:linear-gradient(red, blue)\">text</div>"
+				"<div id=d7 style=\"content:linear-gradient(red, blue);width:60px;height:40px\">text</div>"
+				"<div id=d8 style=\"content:url(" +
+			a + "frame24.png) 'x'\">stays a block</div>"
+				"<p><span id=s1 style=\"content:url(" +
+			a + "frame24.png)\">inline</span></p></body>");
 	// Chrome 159 (probed): the box is the image's size, a block-level one too (it does not stretch), width and height size it, the
 	// border and padding go outside, a file that is not there leaves a 0x0 box with no text, and a gradient has no size at all.
 	CHECK(rect_of(view, "d1").size == Size2(24, 24));

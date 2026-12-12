@@ -31,13 +31,12 @@
 #include "html_element.h"
 
 #include "../css/css_types.h"
+#include "../layout/image_source.h"
 #include "html_animation.h"
 #include "html_css.h"
 #include "html_event.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
-
-#include "../layout/image_source.h"
 
 #include "core/io/image.h"
 #include "core/object/class_db.h"

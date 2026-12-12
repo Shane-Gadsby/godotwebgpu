@@ -30,9 +30,8 @@
 
 #include "html_media.h"
 
-#include "html_view.h"
-
 #include "../layout/image_source.h"
+#include "html_view.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"

@@ -141,7 +141,8 @@ void FontDisplay::_start(Pending &p) {
 		font.instantiate();
 		j->error = font->load_dynamic_font(j->path);
 		j->font = font;
-	}, job, false, "HtmlView @font-face");
+	},
+			job, false, "HtmlView @font-face");
 }
 
 bool FontDisplay::_poll(Pending &p, bool p_wait) {
