@@ -2246,6 +2246,7 @@ void Theme::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_stylesheet_variable", "name"), &Theme::has_stylesheet_variable);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable", "name"), &Theme::get_stylesheet_variable);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable_names"), &Theme::get_stylesheet_variable_names);
+	ClassDB::bind_method(D_METHOD("get_stylesheet_variants"), &Theme::get_stylesheet_variants);
 	ClassDB::bind_method(D_METHOD("set_stylesheet_variable_override", "name", "value"), &Theme::set_stylesheet_variable_override);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_variable_override", "name"), &Theme::clear_stylesheet_variable_override);
 	ClassDB::bind_method(D_METHOD("has_stylesheet_variable_override", "name"), &Theme::has_stylesheet_variable_override);
@@ -2513,6 +2514,8 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 
 	HashMap<String, String> previous_texts;
 	previous_texts = stylesheet_variable_texts;
+	HashMap<String, Variant> previous_values;
+	previous_values = stylesheet_variables;
 
 	stylesheet_applying = true;
 	_freeze_change_propagation();
@@ -2521,6 +2524,7 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 	stylesheet_variables.clear();
 	stylesheet_variable_texts.clear();
 	stylesheet_warnings.clear();
+	stylesheet_variants.clear();
 
 	if (stylesheet.is_valid()) {
 		if (!stylesheet_resolver) {
@@ -2529,7 +2533,18 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 		} else {
 			StylesheetResult result;
 			result.variable_overrides = override_texts;
+			float root_font_scale = 1.0f;
+			if (ThemeDB::get_singleton()) {
+				ThemeDB *db = ThemeDB::get_singleton();
+				const ThemeDB::ThemeVariantInfo info = db->get_effective_theme_variant_info();
+				result.variant = info.name;
+				result.color_scheme = info.color_scheme;
+				result.contrast = info.contrast;
+				root_font_scale = db->get_root_font_scale();
+				result.root_font_scale = root_font_scale;
+			}
 			stylesheet_resolver(stylesheet, result);
+			stylesheet_variants = result.variants;
 			stylesheet_warnings = result.warnings;
 			stylesheet_variables = result.variables;
 			stylesheet_variable_texts = result.variable_texts;
@@ -2563,6 +2578,12 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 				set_default_font_size(result.default_font_size);
 				default_font_size_linked = true;
 				default_font_size_link = result.default_font_size_link;
+			} else if (root_font_scale != 1.0f && default_font_size <= 0 && ThemeDB::get_singleton()) {
+				// A sheet that gives no root font size still follows the root font scale: the project's default size, scaled.
+				set_default_font_size(MAX(1, (int)Math::round(ThemeDB::get_singleton()->get_fallback_font_size() * root_font_scale)));
+				default_font_size_linked = true;
+				default_font_size_link = ItemLink();
+				default_font_size_link.declaration = vformat("root font scale %s", String::num(root_font_scale));
 			}
 		}
 	}
@@ -2581,6 +2602,13 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 		for (const KeyValue<String, String> &E : stylesheet_variable_texts) {
 			const String *before = previous_texts.getptr(E.key);
 			if (!before || *before != E.value) {
+				changed.push_back(E.key);
+				continue;
+			}
+			// The same text can be another value: 1rem is 16 px at one root font scale and 24 at another.
+			const Variant *value_before = previous_values.getptr(E.key);
+			const Variant *value_now = stylesheet_variables.getptr(E.key);
+			if (value_before && value_now && *value_before != *value_now) {
 				changed.push_back(E.key);
 			}
 		}
@@ -2667,6 +2695,23 @@ PackedStringArray Theme::get_stylesheet_variable_names() const {
 	}
 	out.sort();
 	return out;
+}
+
+PackedStringArray Theme::get_stylesheet_variants() const {
+	PackedStringArray out;
+	for (const String &name : stylesheet_variants) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+void Theme::collect_stylesheet_variants(HashSet<String> &r_variants) {
+	MutexLock lock(_sheet_theme_mutex());
+	for (const Theme *theme : _sheet_themes()) {
+		for (const String &name : theme->stylesheet_variants) {
+			r_variants.insert(name);
+		}
+	}
 }
 
 Theme::Theme() {

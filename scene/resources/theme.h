@@ -105,6 +105,17 @@ public:
 		// An input: custom properties to read as if the sheet ended with `:root { --name: text !important }`, so every item and
 		// variable that uses one follows it. Set by the theme (its own overrides over the project-wide ones); text is CSS.
 		HashMap<String, String> variable_overrides;
+		// Inputs: the theme variant in force (ThemeDB::set_theme_variant) and what its words mean for the sheet's conditions:
+		// `variant` is the stand-in root element's data-theme, `color_scheme` (-1 not said, 0 light, 1 dark) is what
+		// prefers-color-scheme reads, `contrast` (-1 not said, 0 none, 1 more, 2 less) what prefers-contrast reads, and
+		// `root_font_scale` multiplies every font size and the root font size that rem is.
+		String variant;
+		int color_scheme = -1;
+		int contrast = -1;
+		float root_font_scale = 1.0f;
+		// An output: the variant names the sheet has rules for ([data-theme="x"] blocks, prefers-color-scheme and
+		// prefers-contrast conditions), sorted.
+		Vector<String> variants;
 		Vector<String> warnings; // "path:line: message"
 	};
 	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
@@ -166,6 +177,7 @@ protected:
 	ItemLink default_font_size_link;
 	HashMap<String, Variant> stylesheet_variables;
 	HashMap<String, String> stylesheet_variable_texts;
+	Vector<String> stylesheet_variants;
 	// Runtime overrides of this theme's variables (set_stylesheet_variable_override): not saved, kept over a reload of the sheet.
 	HashMap<String, Variant> stylesheet_variable_overrides;
 	HashMap<String, String> stylesheet_variable_override_texts;
@@ -343,6 +355,9 @@ public:
 	// The value as CSS text, with its units; empty when the variable is not there.
 	String get_stylesheet_variable_text(const String &p_name) const;
 	PackedStringArray get_stylesheet_variable_names() const;
+	// The variants the sheet has rules for, as the last resolve found them.
+	PackedStringArray get_stylesheet_variants() const;
+	static void collect_stylesheet_variants(HashSet<String> &r_variants);
 	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
 	const HashMap<String, String> &get_stylesheet_variable_texts() const { return stylesheet_variable_texts; }
 

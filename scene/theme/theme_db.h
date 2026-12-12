@@ -83,6 +83,19 @@ class ThemeDB : public Object {
 	HashMap<String, String> style_variable_texts;
 	void _announce_style_variable(const String &p_name);
 
+	// Theme variants: one name for the whole project (`dark`, `high-contrast`, `colour-blind`), the root font scale, and whether the
+	// operating system's dark mode picks the variant while none is set.
+	String theme_variant;
+	bool follow_os_color_scheme = false;
+	bool os_dark = false;
+	bool os_callback_set = false;
+	float root_font_scale = 1.0f;
+	String effective_variant;
+	void _refresh_effective_variant();
+	void _announce_theme_state(const StringName &p_signal, const Variant &p_value);
+	void _update_os_follow();
+	void _on_os_theme_callback();
+
 	// Universal default values, final fallback for every theme.
 
 	float fallback_base_scale = 1.0;
@@ -189,6 +202,34 @@ public:
 	bool has_style_variable(const String &p_name, const Node *p_from = nullptr) const;
 	Variant get_style_variable(const String &p_name, const Node *p_from = nullptr) const;
 	PackedStringArray get_style_variable_names(const Node *p_from = nullptr) const;
+
+	// Theme variants. A variant is a name; the style sheets of the themes (Theme.stylesheet) and of every HtmlView answer to it:
+	// `[data-theme="name"]` on the root element (the data-theme attribute of every HtmlView's root element is the variant too), and
+	// the words `dark` and `light` set prefers-color-scheme, `high-contrast` (or `more-contrast`) and `low-contrast` (or
+	// `less-contrast`) set prefers-contrast. A name of several words ("dark high-contrast") does all of them at once; the empty name
+	// is no variant. Setting one re-resolves every theme with a sheet, then tells the Controls and the pages.
+	struct ThemeVariantInfo {
+		String name;
+		int color_scheme = -1; // -1 not said, 0 light, 1 dark
+		int contrast = -1; // -1 not said, 0 none, 1 more, 2 less
+	};
+	static ThemeVariantInfo parse_theme_variant(const String &p_name);
+	void set_theme_variant(const String &p_variant);
+	String get_theme_variant() const { return theme_variant; }
+	// What is in force: the variant that was set, else the operating system's colour scheme when it is followed, else nothing.
+	String get_effective_theme_variant() const { return effective_variant; }
+	// A variant in force that names no colour scheme is light: the Controls and the pages then agree whatever the system is in.
+	ThemeVariantInfo get_effective_theme_variant_info() const;
+	// The variants the style sheets of the themes have rules for.
+	PackedStringArray get_theme_variants() const;
+	// Whether the operating system is in dark mode; a test sets another reader for it (the display server is asked when it is none).
+	static inline bool (*os_dark_mode_reader)() = nullptr;
+	// The system's colour scheme changed (what the display server's callback calls, deferred): the variant follows when it is followed.
+	void os_color_scheme_changed();
+	void set_follow_os_color_scheme(bool p_follow);
+	bool is_following_os_color_scheme() const { return follow_os_color_scheme; }
+	void set_root_font_scale(float p_scale);
+	float get_root_font_scale() const { return root_font_scale; }
 
 	// The module that reads style sheets (html_ui) fills these in; without it a link stays inert metadata.
 	struct StyleLinkHooks {

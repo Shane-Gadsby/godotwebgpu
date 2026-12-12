@@ -290,6 +290,12 @@
 			Returns the values set with [method set_stylesheet_variable_override], as a dictionary of name to value.
 			</description>
 		</method>
+		<method name="get_stylesheet_variants" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the names of the variants the [member stylesheet] has rules for, sorted: the values of [code][data-theme="name"][/code] selectors and the words of [code]@media (prefers-color-scheme)[/code] and [code]@media (prefers-contrast)[/code] conditions. [member ThemeDB.theme_variant] switches to one; [method ThemeDB.get_theme_variants] lists those of every theme.
+			</description>
+		</method>
 		<method name="get_stylesheet_warnings" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
