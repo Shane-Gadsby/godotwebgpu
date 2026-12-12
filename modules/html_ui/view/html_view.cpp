@@ -1588,6 +1588,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["value"] = value;
 		d["important"] = important;
 		d["overridden"] = m.overridden;
+		d["specificity"] = (int64_t)m.specificity;
 		int sheet_index = -1;
 		for (int i = 0; i < sheet_entries.size() && m.sheet; i++) {
 			if (sheet_entries[i].sheet == m.sheet) {
@@ -1802,6 +1803,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
+	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
+	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
+	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");

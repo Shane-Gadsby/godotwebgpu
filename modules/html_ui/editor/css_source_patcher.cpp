@@ -30,6 +30,8 @@
 
 #include "css_source_patcher.h"
 
+#include "../style/css_values.h"
+
 #include "core/error/error_macros.h"
 
 namespace HtmlUI {
@@ -703,6 +705,220 @@ String CssSourcePatcher::remove_declaration_from_list(const String &p_text, cons
 		}
 	}
 	return SourceText::apply_edits(p_text, edits);
+}
+
+namespace {
+
+bool _is_name_char(char32_t p_c) {
+	return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '-' || p_c == '_';
+}
+
+String _written_name(const String &p_name) {
+	const String name = p_name.strip_edges();
+	return name.begins_with("--") ? name : name.to_lower();
+}
+
+bool _valid_property_name(const String &p_name) {
+	if (p_name.is_empty()) {
+		return false;
+	}
+	for (int i = 0; i < p_name.length(); i++) {
+		if (!_is_name_char(p_name[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+Vector<SourceEdit> _rename(const String &p_source, const CssDeclaration &p_decl, const String &p_name, String *p_error) {
+	const String name = _written_name(p_name);
+	if (!_valid_property_name(name)) {
+		return _fail(p_error, "Not a property name.");
+	}
+	if (!_valid_span(p_source, p_decl.span)) {
+		return _fail(p_error, "The declaration has no source span.");
+	}
+	const DeclParts d = _decl_parts(p_source, p_decl);
+	Vector<SourceEdit> edits;
+	if (p_source.substr(p_decl.span.begin, d.name_end - p_decl.span.begin) != name) {
+		edits.push_back(SourceEdit(p_decl.span.begin, d.name_end, name));
+	}
+	return edits;
+}
+
+Vector<SourceEdit> _disable(const String &p_source, const CssDeclaration &p_decl, String *p_error) {
+	if (!_valid_span(p_source, p_decl.span)) {
+		return _fail(p_error, "The declaration has no source span.");
+	}
+	const DeclParts d = _decl_parts(p_source, p_decl);
+	Vector<SourceEdit> edits;
+	edits.push_back(SourceEdit(p_decl.span.begin, p_decl.span.end, "/* " + p_source.substr(p_decl.span.begin, d.text_end - p_decl.span.begin) + "; */"));
+	return edits;
+}
+
+// The comments of [p_ib, p_ie) that sit between declarations and read as `name: value;`.
+void _find_disabled(const String &p_source, int p_ib, int p_ie, const Vector<SourceSpan> &p_skip, Vector<DisabledDeclaration> &r_out) {
+	int i = p_ib;
+	while (i < p_ie) {
+		bool skipped = false;
+		for (const SourceSpan &s : p_skip) {
+			if (s.is_valid() && i >= s.begin && i < s.end) {
+				i = s.end;
+				skipped = true;
+				break;
+			}
+		}
+		if (skipped) {
+			continue;
+		}
+		const char32_t c = p_source[i];
+		if (c == '"' || c == '\'') {
+			i++;
+			while (i < p_ie && p_source[i] != c) {
+				i += p_source[i] == '\\' ? 2 : 1;
+			}
+			i++;
+			continue;
+		}
+		if (c != '/' || i + 1 >= p_ie || p_source[i + 1] != '*') {
+			i++;
+			continue;
+		}
+		int close = p_source.find("*/", i + 2);
+		if (close < 0 || close + 2 > p_ie) {
+			break;
+		}
+		const int end = close + 2;
+		String inner = p_source.substr(i + 2, close - i - 2).strip_edges();
+		if (inner.ends_with(";")) {
+			inner = inner.substr(0, inner.length() - 1).strip_edges();
+			const int colon = inner.find_char(':');
+			if (colon > 0) {
+				const String name = inner.substr(0, colon).strip_edges();
+				String value = inner.substr(colon + 1).strip_edges();
+				bool important = false;
+				const int imp = value.to_lower().rfind("!important");
+				if (imp >= 0 && value.substr(imp + 10).strip_edges().is_empty()) {
+					important = true;
+					value = value.substr(0, imp).strip_edges();
+				}
+				const String lower = name.begins_with("--") ? name : name.to_lower();
+				if (!value.is_empty() && _valid_property_name(lower) && (lower.begins_with("--") || css_property_from_name(StringName(lower)) != CSS_PROP_INVALID)) {
+					DisabledDeclaration dd;
+					dd.begin = i;
+					dd.end = end;
+					dd.name = lower;
+					dd.value = value;
+					dd.important = important;
+					r_out.push_back(dd);
+				}
+			}
+		}
+		i = end;
+	}
+}
+
+} // namespace
+
+Vector<SourceEdit> CssSourcePatcher::rename_declaration(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, int p_declaration, const String &p_name, String *r_error) {
+	if (p_rule < 0 || p_rule >= p_sheet.rules.size() || p_declaration < 0 || p_declaration >= p_sheet.rules[p_rule].declarations.size()) {
+		return _fail(r_error, "No such declaration.");
+	}
+	return _rename(p_source, p_sheet.rules[p_rule].declarations[p_declaration], p_name, r_error);
+}
+
+Vector<SourceEdit> CssSourcePatcher::disable_declaration(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, int p_declaration, String *r_error) {
+	if (p_rule < 0 || p_rule >= p_sheet.rules.size() || p_declaration < 0 || p_declaration >= p_sheet.rules[p_rule].declarations.size()) {
+		return _fail(r_error, "No such declaration.");
+	}
+	return _disable(p_source, p_sheet.rules[p_rule].declarations[p_declaration], r_error);
+}
+
+void CssSourcePatcher::find_disabled_declarations(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, Vector<DisabledDeclaration> &r_out) {
+	if (p_rule < 0 || p_rule >= p_sheet.rules.size() || !_valid_span(p_source, p_sheet.rules[p_rule].block_span)) {
+		return;
+	}
+	const CssRule &rule = p_sheet.rules[p_rule];
+	int ib, ie;
+	_interior(p_source, rule, ib, ie);
+	Vector<SourceSpan> skip;
+	for (const CssDeclaration &d : rule.declarations) {
+		skip.push_back(d.span);
+	}
+	for (int n : rule.nested_rules) {
+		if (n >= 0 && n < p_sheet.rules.size()) {
+			skip.push_back(p_sheet.rules[n].span);
+		}
+	}
+	_find_disabled(p_source, ib, ie, skip, r_out);
+}
+
+Vector<SourceEdit> CssSourcePatcher::enable_declaration(const String &p_source, const DisabledDeclaration &p_disabled) {
+	Vector<SourceEdit> edits;
+	if (p_disabled.begin < 0 || p_disabled.end > p_source.length() || p_disabled.end <= p_disabled.begin) {
+		return edits;
+	}
+	const String inner = p_source.substr(p_disabled.begin + 2, p_disabled.end - p_disabled.begin - 4).strip_edges();
+	edits.push_back(SourceEdit(p_disabled.begin, p_disabled.end, inner));
+	return edits;
+}
+
+Vector<SourceEdit> CssSourcePatcher::rename_declaration_in_list(const String &p_text, int p_declaration, const String &p_name, String *r_error) {
+	Vector<CssDeclaration> decls;
+	CssSourceScanner::scan_declaration_list(p_text, decls);
+	if (p_declaration < 0 || p_declaration >= decls.size()) {
+		return _fail(r_error, "No such declaration.");
+	}
+	return _rename(p_text, decls[p_declaration], p_name, r_error);
+}
+
+Vector<SourceEdit> CssSourcePatcher::remove_declaration_at_in_list(const String &p_text, int p_declaration, String *r_error) {
+	Vector<CssDeclaration> decls;
+	CssSourceScanner::scan_declaration_list(p_text, decls);
+	if (p_declaration < 0 || p_declaration >= decls.size() || !_valid_span(p_text, decls[p_declaration].span)) {
+		return _fail(r_error, "No such declaration.");
+	}
+	int b = decls[p_declaration].span.begin;
+	int e = decls[p_declaration].span.end;
+	while (b > 0 && is_space(p_text[b - 1])) {
+		b--;
+	}
+	if (b == 0) {
+		while (e < p_text.length() && is_space(p_text[e])) {
+			e++;
+		}
+	}
+	Vector<SourceEdit> edits;
+	edits.push_back(SourceEdit(b, e, String()));
+	return edits;
+}
+
+Vector<SourceEdit> CssSourcePatcher::set_declaration_at_in_list(const String &p_text, int p_declaration, const String &p_value, int p_important, String *r_error) {
+	Vector<CssDeclaration> decls;
+	CssSourceScanner::scan_declaration_list(p_text, decls);
+	if (p_declaration < 0 || p_declaration >= decls.size() || !_valid_span(p_text, decls[p_declaration].span)) {
+		return _fail(r_error, "No such declaration.");
+	}
+	return _set_value(p_text, decls[p_declaration], p_value, p_important);
+}
+
+Vector<SourceEdit> CssSourcePatcher::disable_declaration_in_list(const String &p_text, int p_declaration, String *r_error) {
+	Vector<CssDeclaration> decls;
+	CssSourceScanner::scan_declaration_list(p_text, decls);
+	if (p_declaration < 0 || p_declaration >= decls.size()) {
+		return _fail(r_error, "No such declaration.");
+	}
+	return _disable(p_text, decls[p_declaration], r_error);
+}
+
+void CssSourcePatcher::find_disabled_declarations_in_list(const String &p_text, Vector<DisabledDeclaration> &r_out) {
+	Vector<CssDeclaration> decls;
+	CssSourceScanner::scan_declaration_list(p_text, decls);
+	Vector<SourceSpan> skip;
+	for (const CssDeclaration &d : decls) {
+		skip.push_back(d.span);
+	}
+	_find_disabled(p_text, 0, p_text.length(), skip, r_out);
 }
 
 } // namespace HtmlUI

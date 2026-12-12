@@ -30,10 +30,16 @@
 
 #include "html_ui_debugger.h"
 
+#include "html_ui_styles_pane.h"
+#include "style_files.h"
+#include "style_model.h"
+#include "style_patch.h"
+
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "editor/editor_string_names.h"
+#include "editor/editor_undo_redo_manager.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
@@ -248,6 +254,8 @@ void HtmlUIDebuggerTab::_build_ui() {
 	dom_tree->set_hide_root(true);
 	dom_tree->set_custom_minimum_size(Size2(260, 0) * EDSCALE);
 	dom_tree->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIDebuggerTab::_tree_item_selected));
+	dom_tree->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIDebuggerTab::_dom_tree_gui_input));
+	dom_tree->connect(SceneStringName(mouse_exited), callable_mp(this, &HtmlUIDebuggerTab::_dom_tree_exited));
 	split->add_child(dom_tree);
 
 	panes = memnew(TabContainer);
@@ -259,29 +267,11 @@ void HtmlUIDebuggerTab::_build_ui() {
 	VBoxContainer *styles_box = memnew(VBoxContainer);
 	styles_box->set_name(TTR("Styles"));
 	panes->add_child(styles_box);
-	styles_tree = memnew(Tree);
-	styles_tree->set_columns(2);
-	styles_tree->set_hide_root(true);
-	styles_tree->set_column_expand_ratio(0, 2);
-	styles_tree->set_column_expand_ratio(1, 3);
-	styles_tree->set_v_size_flags(SIZE_EXPAND_FILL);
-	styles_tree->connect("item_edited", callable_mp(this, &HtmlUIDebuggerTab::_styles_item_edited));
-	styles_box->add_child(styles_tree);
-	HBoxContainer *new_prop = memnew(HBoxContainer);
-	styles_box->add_child(new_prop);
-	new_property_name = memnew(LineEdit);
-	new_property_name->set_placeholder(TTR("property"));
-	new_property_name->set_h_size_flags(SIZE_EXPAND_FILL);
-	new_prop->add_child(new_property_name);
-	new_property_value = memnew(LineEdit);
-	new_property_value->set_placeholder(TTR("value"));
-	new_property_value->set_h_size_flags(SIZE_EXPAND_FILL);
-	new_property_value->connect("text_submitted", callable_mp(this, &HtmlUIDebuggerTab::_styles_add_inline).unbind(1));
-	new_prop->add_child(new_property_value);
-	Button *add_prop = memnew(Button);
-	add_prop->set_text(TTR("Add inline"));
-	add_prop->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIDebuggerTab::_styles_add_inline));
-	new_prop->add_child(add_prop);
+	styles_pane = memnew(HtmlUIStylesPane);
+	styles_pane->set_v_size_flags(SIZE_EXPAND_FILL);
+	styles_pane->connect("style_op", callable_mp(this, &HtmlUIDebuggerTab::_style_op));
+	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIDebuggerTab::_source_requested));
+	styles_box->add_child(styles_pane);
 
 	// Computed.
 	VBoxContainer *computed_box = memnew(VBoxContainer);
@@ -466,7 +456,7 @@ void HtmlUIDebuggerTab::stopped() {
 	view_option->clear();
 	dom_tree->clear();
 	dom_items.clear();
-	styles_tree->clear();
+	styles_pane->set_sections(Array());
 	computed_tree->clear();
 	warnings_tree->clear();
 	view_id = 0;
@@ -676,6 +666,7 @@ void HtmlUIDebuggerTab::_tree_item_selected() {
 		return;
 	}
 	selected_node = item->get_metadata(0);
+	show_source_next = true;
 	removed_classes.clear();
 	Array a;
 	a.push_back(view_id);
@@ -782,52 +773,174 @@ void HtmlUIDebuggerTab::_show_element() {
 	}
 	element_text->set_editable(bool(element.get("has_text_only", false)));
 	updating_ui = false;
+	if (show_source_next) {
+		show_source_next = false;
+		_show_selection_source(); // The element's start tag in its file, in the file view of the Styles pane.
+	}
 }
 
 void HtmlUIDebuggerTab::_show_styles() {
-	styles_tree->clear();
-	TreeItem *root = styles_tree->create_item();
-	const Array matched = element.get("matched", Array());
-	String last_group;
-	TreeItem *group_item = nullptr;
-	for (int i = 0; i < matched.size(); i++) {
-		const Dictionary e = matched[i];
-		const String kind = e.get("kind", String());
-		const String selector = e.get("selector", String());
-		const String group = vformat("%s|%d|%d|%s", kind, (int)e.get("sheet_index", -1), (int)e.get("rule_index", -1), selector);
-		if (!group_item || group != last_group) {
-			group_item = styles_tree->create_item(root);
-			group_item->set_text(0, selector);
-			String where;
-			if (kind == "ua") {
-				where = TTR("user agent");
-			} else if (kind == "inline") {
-				where = vformat("%s:%d", String(e.get("file", String())).get_file(), (int)e.get("line", 0));
-			} else {
-				where = vformat("%s:%d", String(e.get("file", String())).get_file(), (int)e.get("line", 0));
-			}
-			group_item->set_text(1, where);
-			group_item->set_tooltip_text(1, vformat("%s:%d:%d", String(e.get("file", String())), (int)e.get("line", 0), (int)e.get("column", 0)));
-			group_item->set_custom_color(1, Color(0.6, 0.6, 0.6));
-			group_item->set_selectable(0, false);
-			group_item->set_selectable(1, false);
-			last_group = group;
-		}
-		TreeItem *item = styles_tree->create_item(group_item);
-		item->set_text(0, e.get("property", String()));
-		String value = e.get("value", String());
-		if (bool(e.get("important", false))) {
-			value += " !important";
-		}
-		item->set_text(1, value);
-		const bool editable = kind == "inline" || (kind != "ua" && int(e.get("sheet_index", -1)) >= 0);
-		item->set_editable(1, editable);
-		item->set_metadata(0, e);
-		if (bool(e.get("overridden", false)) || kind == "ua") {
-			item->set_custom_color(0, Color(0.6, 0.6, 0.6));
-			item->set_custom_color(1, Color(0.6, 0.6, 0.6));
-		}
+	HtmlUIStyleFiles::TextSource text;
+	styles_pane->set_sections(HtmlUI::StyleModel::build_sections(element.get("matched", Array()), element.get("inherited", Array()), _style_context(), text));
+	Vector<String> classes;
+	const Array class_list = element.get("classes", Array());
+	for (int i = 0; i < class_list.size(); i++) {
+		classes.push_back(class_list[i]);
 	}
+	styles_pane->set_new_rule_selector(HtmlUI::StylePatch::selector_for_element(element.get("tag", String()), element.get("id", String()), classes));
+}
+
+// What the Styles pane's edits need to know about the selected element and the page.
+Dictionary HtmlUIDebuggerTab::_style_context() const {
+	Dictionary c;
+	const Dictionary source = element.get("source", Dictionary());
+	const String html_file = source.get("file", String());
+	c["html_file"] = html_file;
+	const Dictionary attributes = element.get("attributes", Dictionary());
+	c["inline_value"] = attributes.get("style", String());
+	if (!html_file.is_empty()) {
+		HtmlUIStyleFiles::TextSource text;
+		c["element_offset"] = HtmlUI::StylePatch::offset_of_line_column(text.get_text(html_file), source.get("line", 0), source.get("column", 0));
+	}
+	c["new_rule_sheet"] = HtmlUI::StyleModel::pick_new_rule_sheet(element.get("matched", Array()), element.get("sheets", Array()), html_file);
+	return c;
+}
+
+void HtmlUIDebuggerTab::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("apply_style_text", "file", "text", "live"), &HtmlUIDebuggerTab::apply_style_text);
+}
+
+void HtmlUIDebuggerTab::_style_op(const Dictionary &p_edit) {
+	if (selected_node < 0) {
+		return;
+	}
+	const Dictionary context = _style_context();
+	HtmlUI::StyleSource src;
+	HtmlUI::StyleTarget target;
+	HtmlUI::StyleOp op;
+	String error;
+	if (!HtmlUI::StyleModel::make_request(p_edit, context, src, target, op, error)) {
+		_set_status(error, true);
+		styles_pane->set_status(error, true);
+		_show_styles();
+		return;
+	}
+	HtmlUIStyleFiles::TextSource text;
+	const HtmlUI::StylePatchResult r = HtmlUI::StylePatch::compute(src, target, op, text);
+	if (!r.error.is_empty()) {
+		_set_status(r.error, true);
+		styles_pane->set_status(r.error, true);
+		_show_styles(); // The fields show what the page has.
+		return;
+	}
+	if (!r.changed) {
+		_show_styles();
+		return;
+	}
+	// What the running page takes over: the same text the file gets.
+	Dictionary live_new, live_old;
+	if (src.kind == HtmlUI::StyleSource::SOURCE_ATTRIBUTE) {
+		live_new["kind"] = "attribute";
+		live_new["name"] = "style";
+		live_old["kind"] = "attribute";
+		live_old["name"] = "style";
+		if (r.attribute_removed) {
+			live_new["remove"] = true;
+		} else {
+			live_new["value"] = r.attribute_value;
+		}
+		if (r.had_attribute) {
+			live_old["value"] = r.old_attribute_value;
+		} else {
+			live_old["remove"] = true;
+		}
+	} else {
+		const Dictionary rule = p_edit.get("rule", Dictionary());
+		const Dictionary sheet = context.get("new_rule_sheet", Dictionary());
+		const int sheet_index = String(p_edit.get("kind", String())) == "new_rule" ? int(sheet.get("sheet_index", -1)) : int(rule.get("sheet_index", -1));
+		live_new["kind"] = "sheet_text";
+		live_new["sheet_index"] = sheet_index;
+		live_new["text"] = r.sheet_text;
+		live_old["kind"] = "sheet_text";
+		live_old["sheet_index"] = sheet_index;
+		live_old["text"] = r.old_sheet_text;
+	}
+	last_style_file = r.file;
+	HtmlUI::StylePatch::changed_lines(r, last_style_from, last_style_to);
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (!ur) {
+		apply_style_text(r.file, r.new_text, live_new);
+	} else {
+		ur->create_action(vformat(TTR("Set style %s"), String(p_edit.get("kind", String())).replace("_", " ")), UndoRedo::MERGE_DISABLE, this, false, false);
+		ur->add_do_method(this, "apply_style_text", r.file, r.new_text, live_new);
+		ur->add_undo_method(this, "apply_style_text", r.file, r.old_text, live_old);
+		ur->commit_action();
+	}
+	const String saved = vformat(TTR("Saved to %s:%d and applied in the game."), r.file.get_file(), last_style_from);
+	styles_pane->set_status(saved);
+	_set_status(saved);
+}
+
+void HtmlUIDebuggerTab::test_set_element(const Dictionary &p_element) {
+	view_id = p_element.get("view", 0);
+	selected_node = p_element.get("node", -1);
+	element = p_element;
+	_show_element();
+}
+
+void HtmlUIDebuggerTab::apply_style_text(const String &p_file, const String &p_text, const Dictionary &p_live) {
+	bool buffer_only = false;
+	String error;
+	if (!HtmlUIStyleFiles::write_text(p_file, p_text, buffer_only, error)) {
+		_set_status(error, true);
+		styles_pane->set_status(error, true);
+		return;
+	}
+	styles_pane->show_source(p_file, p_text, p_file == last_style_file ? last_style_from : 0, p_file == last_style_file ? last_style_to : 0);
+	if (buffer_only) {
+		styles_pane->set_status(vformat(TTR("%s has unsaved changes in the script editor: they were patched there."), p_file.get_file()));
+	}
+	last_live_edit = p_live;
+	if (_ready_to_send() && view_id != 0 && selected_node >= 0) {
+		_send_edit(p_live);
+	}
+}
+
+void HtmlUIDebuggerTab::_source_requested(const String &p_file, int p_line) {
+	HtmlUIStyleFiles::TextSource text;
+	styles_pane->show_source_at(p_file, text.get_text(p_file), p_line);
+}
+
+void HtmlUIDebuggerTab::_show_selection_source() {
+	const Dictionary source = element.get("source", Dictionary());
+	const String file = source.get("file", String());
+	if (file.is_empty()) {
+		return;
+	}
+	HtmlUIStyleFiles::TextSource text;
+	styles_pane->show_source_at(file, text.get_text(file), source.get("line", 0));
+}
+
+void HtmlUIDebuggerTab::_dom_tree_exited() {
+	if (view_id == 0) {
+		return;
+	}
+	Array a;
+	a.push_back(view_id);
+	a.push_back(int64_t(-1));
+	_send("hover", a);
+}
+
+void HtmlUIDebuggerTab::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
+	Ref<InputEventMouseMotion> mm = p_event;
+	if (mm.is_null() || view_id == 0) {
+		return;
+	}
+	TreeItem *item = dom_tree->get_item_at_position(mm->get_position());
+	Array a;
+	a.push_back(view_id);
+	a.push_back(item ? int64_t(item->get_metadata(0)) : int64_t(-1));
+	_send("hover", a); // The game outlines the element the tree is pointing at.
 }
 
 void HtmlUIDebuggerTab::_show_computed() {
@@ -919,50 +1032,6 @@ void HtmlUIDebuggerTab::_send_edit(const Dictionary &p_edit) {
 	a.push_back(selected_node);
 	a.push_back(p_edit);
 	_send("edit", a);
-}
-
-void HtmlUIDebuggerTab::_styles_item_edited() {
-	if (updating_ui) {
-		return;
-	}
-	TreeItem *item = styles_tree->get_edited();
-	if (!item) {
-		return;
-	}
-	const Dictionary entry = item->get_metadata(0);
-	String value = item->get_text(1).strip_edges();
-	const int imp = value.to_lower().rfind("!important");
-	if (imp >= 0) {
-		value = value.substr(0, imp).strip_edges(); // The flag is not part of the value text the game splices in.
-	}
-	Dictionary edit;
-	if (String(entry.get("kind", String())) == "inline") {
-		edit["kind"] = "style";
-		edit["property"] = entry.get("property", String());
-		edit["value"] = value;
-	} else {
-		edit["kind"] = "rule";
-		edit["sheet_index"] = entry.get("sheet_index", -1);
-		edit["rule_index"] = entry.get("rule_index", -1);
-		edit["declaration_index"] = entry.get("declaration_index", -1);
-		edit["value"] = value;
-	}
-	_send_edit(edit);
-}
-
-void HtmlUIDebuggerTab::_styles_add_inline() {
-	const String name = new_property_name->get_text().strip_edges();
-	const String value = new_property_value->get_text().strip_edges();
-	if (name.is_empty() || value.is_empty()) {
-		return;
-	}
-	Dictionary edit;
-	edit["kind"] = "style";
-	edit["property"] = name;
-	edit["value"] = value;
-	_send_edit(edit);
-	new_property_name->clear();
-	new_property_value->clear();
 }
 
 void HtmlUIDebuggerTab::_classes_item_edited() {

@@ -1,0 +1,175 @@
+/**************************************************************************/
+/*  html_ui_styles_pane.h                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "scene/gui/box_container.h"
+#include "scene/gui/line_edit.h"
+
+class Button;
+class CodeEdit;
+class Label;
+class ScrollContainer;
+
+// A declaration's name or value, edited in place as in the browsers' dev tools: no frame until it has focus, struck through when the
+// cascade overrides it, Esc puts back what was there.
+class HtmlUIStyleField : public LineEdit {
+	GDCLASS(HtmlUIStyleField, LineEdit);
+
+	bool strike = false;
+	String committed;
+
+protected:
+	void _notification(int p_what);
+
+public:
+	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	void set_strike(bool p_strike);
+	// The text the page has: what Esc brings back, and what a blur compares with.
+	void set_committed(const String &p_text);
+	const String &get_committed() const { return committed; }
+	bool is_dirty() const { return get_text() != committed; }
+	HtmlUIStyleField();
+};
+
+// The Styles pane of the UI main screen and of the debugger's HTML UI tab: the rules that match the selected element, strongest
+// first, then what its ancestors pass down. Rows edit in place; every change is a `style_op` signal the host turns into a text patch
+// of the source file (style_patch.h) and the same text for the running page. The pane holds no document state of its own: the host
+// hands it new sections (style_model.h) after every change.
+//
+//   style_op(edit: Dictionary)           {kind, rule, decl, name, value, selector}, see HtmlUI::StyleModel::make_request()
+//   source_requested(file, line)         the user clicked a rule's file:line
+class HtmlUIStylesPane : public VBoxContainer {
+	GDCLASS(HtmlUIStylesPane, VBoxContainer);
+
+	struct Row {
+		Dictionary rule;
+		Dictionary decl;
+		Control *line = nullptr;
+		class CheckBox *check = nullptr;
+		HtmlUIStyleField *name = nullptr;
+		HtmlUIStyleField *value = nullptr;
+		bool is_new = false;
+		bool committed = false;
+	};
+	struct Block {
+		Dictionary rule;
+		Control *box = nullptr;
+		Control *rows_parent = nullptr;
+		Control *closing = nullptr;
+		String selector;
+		bool is_new_rule = false;
+		HtmlUIStyleField *selector_field = nullptr;
+	};
+
+	LineEdit *filter = nullptr;
+	Button *new_rule_button = nullptr;
+	Button *source_toggle = nullptr;
+	ScrollContainer *scroll = nullptr;
+	Control *content = nullptr;
+	Label *status = nullptr;
+	Label *source_label = nullptr;
+	CodeEdit *source_view = nullptr;
+	Control *source_box = nullptr;
+
+	Array sections;
+	Array deferred_sections;
+	bool has_deferred = false;
+	String new_rule_selector;
+	bool rebuilding = false;
+	Vector<Row *> rows;
+	Vector<Block *> blocks;
+	Vector<int> highlighted_lines;
+
+	// After the next rebuild: put the caret back, or open a blank row.
+	String pending_rule_key;
+	String pending_property;
+	int pending_column = 0; // 1 name, 2 value.
+	bool pending_new_row = false;
+
+	void _clear();
+	void _rebuild();
+	void _add_section_title(const String &p_title);
+	int _add_rule_block(const Dictionary &p_rule, bool p_new_rule = false);
+	int _add_row(Block *p_block, const Dictionary &p_decl, bool p_new);
+	Block *_block_for_key(const String &p_key) const;
+	void _apply_filter();
+	void _emit_edit(const String &p_kind, const Dictionary &p_rule, const Dictionary &p_decl, const String &p_name = String(), const String &p_value = String(), const String &p_selector = String());
+
+	// Row and block arguments are indices: the signals carry them (a widget struct is no Variant).
+	void _commit_name(int p_row, bool p_enter);
+	void _commit_value(int p_row, bool p_enter);
+	void _commit_new(int p_row, bool p_from_blur);
+	void _cancel_new(int p_row);
+	void _remove_row(int p_row);
+	void _toggled(bool p_on, int p_row);
+	void _name_submitted(const String &p_text, int p_row);
+	void _value_submitted(const String &p_text, int p_row);
+	void _name_blur(int p_row);
+	void _value_blur(int p_row);
+	void _add_pressed(int p_block);
+	void _location_pressed(const String &p_file, int p_line);
+	void _new_rule_pressed();
+	void _new_rule_commit(int p_block, bool p_from_blur);
+	void _field_focus_exited();
+	void _flush_deferred();
+	void _source_toggled(bool p_on);
+	Row *_find_row(const String &p_selector, const String &p_property, bool p_disabled = false) const;
+
+protected:
+	static void _bind_methods();
+
+public:
+	void set_sections(const Array &p_sections);
+	Array get_sections() const { return sections; }
+	// The selector "New style rule" starts from (#id, .class or the tag of the selected element).
+	void set_new_rule_selector(const String &p_selector) { new_rule_selector = p_selector; }
+	// Whether the user is in the middle of typing in a field: a new set of sections waits until they leave it.
+	bool is_editing() const;
+	void set_status(const String &p_text, bool p_error = false);
+	// The file the last edit went to, with the lines it touched (1-based, inclusive), in the file view under the rules.
+	void show_source(const String &p_file, const String &p_text, int p_from_line, int p_to_line);
+	void show_source_at(const String &p_file, const String &p_text, int p_line);
+	void clear_source();
+	CodeEdit *get_source_view() const { return source_view; }
+
+	// What the pane shows, one line per row, for the tests: `selector | property: value | flags` (flags: struck, off, ua).
+	Vector<String> describe_rows() const;
+	// The tests make the edits a user makes in a row; each returns false when no such row is shown.
+	bool test_set_value(const String &p_selector, const String &p_property, const String &p_value);
+	bool test_set_name(const String &p_selector, const String &p_property, const String &p_name);
+	bool test_toggle(const String &p_selector, const String &p_property);
+	bool test_remove(const String &p_selector, const String &p_property);
+	bool test_add(const String &p_selector, const String &p_name, const String &p_value);
+	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
+
+	HtmlUIStylesPane();
+	~HtmlUIStylesPane();
+};

@@ -59,6 +59,7 @@ class Tree;
 class TreeItem;
 class Label;
 class HtmlUIEditorTools;
+class HtmlUIStylesPane;
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -76,7 +77,8 @@ private:
 	bool has_selection = false;
 	Box selection;
 	bool has_hover = false;
-	Rect2 hover;
+	Box hover_box;
+	String hover_label;
 	String label;
 	Rect2 container_content; // Flex and grid overlays.
 	Vector<Rect2> flex_items;
@@ -90,8 +92,12 @@ protected:
 
 public:
 	void set_selection(const Box &p_box, const String &p_label);
+	bool has_hover_box() const { return has_hover; }
+	const String &get_hover_label() const { return hover_label; }
 	void clear_selection();
 	void set_hover(const Rect2 &p_rect);
+	// The pointer is over an element: its margin, border, padding and content, and its name tag, as the dev tools draw them.
+	void set_hover_box(const Box &p_box, const String &p_label);
 	void clear_hover();
 	void set_flex(const Rect2 &p_content, const Vector<Rect2> &p_items);
 	void set_grid(const Rect2 &p_content, const Vector<float> &p_columns, const Vector<float> &p_rows);
@@ -160,10 +166,16 @@ class HtmlUIEditor : public EditorDock {
 
 	// Right.
 	TabContainer *tabs = nullptr;
-	Tree *styles_tree = nullptr;
-	LineEdit *new_property_name = nullptr;
-	LineEdit *new_property_value = nullptr;
+	HtmlUIStylesPane *styles_pane = nullptr;
 	HtmlUIBoxModel *box_model = nullptr;
+	Tree *computed_tree = nullptr;
+	LineEdit *computed_filter = nullptr;
+	Dictionary computed_values;
+	Button *pick_button = nullptr;
+	bool pick_active = false;
+	String last_style_file; // The file the last Styles edit went to, and the lines of the edit in it.
+	int last_style_from = 0;
+	int last_style_to = 0;
 	Tree *attributes_tree = nullptr;
 	LineEdit *new_attribute_name = nullptr;
 	LineEdit *new_attribute_value = nullptr;
@@ -179,7 +191,7 @@ class HtmlUIEditor : public EditorDock {
 	Label *file_label = nullptr;
 	Label *status_label = nullptr;
 
-	Vector<Dictionary> matched; // The entries listed in the styles tree, by index.
+	Array matched_entries; // HtmlView.get_matched_declarations() of the selected element, for choosing where a new rule goes.
 
 	void _build_ui();
 	void _reload_from_disk();
@@ -222,9 +234,15 @@ class HtmlUIEditor : public EditorDock {
 	Variant _element_for_node(int p_node) const;
 	void _select_node(int p_node, bool p_update_tree = true);
 
-	void _styles_item_edited();
-	void _styles_add_inline();
-	void _write_style(const Dictionary &p_entry, const String &p_property, const String &p_value);
+	void _style_op(const Dictionary &p_edit);
+	Dictionary _style_context() const;
+	void _refresh_computed();
+	void _show_computed_values();
+	void _pick_toggled(bool p_on);
+	void _show_hover(int p_node);
+	void _dom_tree_gui_input(const Ref<InputEvent> &p_event);
+	void _select_source_location(int p_node);
+	void _source_requested(const String &p_file, int p_line);
 	void _attributes_item_edited();
 	void _attributes_button(Object *p_item, int p_column, int p_id, int p_mouse_button);
 	void _attribute_add();
@@ -251,10 +269,27 @@ protected:
 	void _notification(int p_what);
 
 public:
+	virtual void input(const Ref<InputEvent> &p_event) override;
+
 	// Bound for undo/redo: set the text of a file (this document, or a linked stylesheet).
 	void set_file_text(const String &p_path, const String &p_text);
 
 	HtmlUIEditorTools *get_tools() const { return tools; }
+	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
+	bool is_picking() const { return pick_active; }
+	// What the pointer does over the preview, for the tests: it is over the element of the source tree (-1: over nothing).
+	void test_hover_node(int p_node) { _show_hover(p_node); }
+	int get_selected_node() const { return selected_node; }
+	const String &get_source() const { return source; }
+	CodeEdit *get_code_edit() const { return code_edit; }
+	HtmlUIOverlay *get_overlay() const { return overlay; }
+	const HtmlUI::HtmlSourceTree &get_source_tree() const { return tree; }
+	void test_select_node(int p_node) { _select_node(p_node); }
+	void test_click_node(int p_node);
+	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.
+	int test_node_at(const Point2 &p_point);
+	void test_set_picking(bool p_on);
+	Control *get_preview() const { return view; }
 	void edit_document(const Ref<Resource> &p_document);
 	void clear_document();
 	bool is_editing(const Object *p_object) const;

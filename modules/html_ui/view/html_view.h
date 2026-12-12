@@ -704,6 +704,18 @@ public:
 	// Replaces the value of one declaration of a sheet the view uses (sheet_index: the index into the sheets in cascade order, as
 	// get_matched_declarations() reports it) with new text, live. Returns an error message, empty when it worked.
 	String edit_sheet_declaration(int p_sheet_index, int p_rule_index, int p_declaration_index, const String &p_value);
+	// Replaces the whole text of a sheet the view uses (the Styles pane patches the file's text and hands the page the same text, so
+	// renames, new declarations, switched-off declarations and new rules apply live too). Returns an error message, empty when it worked.
+	String edit_sheet_source(int p_sheet_index, const String &p_text);
+	// The author sheets in cascade order, for adding a rule: [{sheet_index, kind ("link" for a .css file, "style" for a <style> element),
+	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file)}].
+	Array get_sheet_list() const;
+	// What the ancestors' rules set that reaches the element (an inherited property, or a shorthand that sets one, or a custom property),
+	// nearest ancestor first, for an "Inherited from" section of a Styles pane: [{node, tag, id, classes (space separated), entries (as
+	// get_matched_declarations() lists them)}].
+	Array get_inherited_declarations(const Ref<HtmlElement> &p_element);
+	// The computed value (as text) of every property the engine has that is not empty, {name: value}.
+	Dictionary get_computed_styles(const Ref<HtmlElement> &p_element);
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
 	Dictionary get_paint_stats() const;
