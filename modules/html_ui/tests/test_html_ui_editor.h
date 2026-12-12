@@ -41,6 +41,8 @@
 #include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
+
 namespace TestHtmlUIEditor {
 
 using namespace HtmlUI;
@@ -766,6 +768,7 @@ TEST_CASE("[HtmlUI][EditorTools] Overlapping edits are rejected") {
 
 TEST_CASE("[SceneTree][HtmlUI][EditorTools] The editor dock opens a document and follows a text change") {
 	const String file = "user://html_ui_editor_test.html";
+	TestHtmlUIUserDir::ensure();
 	{
 		Ref<FileAccess> f = FileAccess::open(file, FileAccess::WRITE);
 		REQUIRE(f.is_valid());

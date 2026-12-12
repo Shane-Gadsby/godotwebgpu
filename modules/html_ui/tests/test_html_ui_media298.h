@@ -40,6 +40,8 @@
 #include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
+
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/image_source.h"
 #include "modules/html_ui/layout/layout_tree.h"
@@ -614,6 +616,7 @@ TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, half t
 	// 20 -> 9.5, 24 -> 11.5, 32 -> 15.5, 64 -> 31.
 	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Regular.woff2", FileAccess::READ);
 	REQUIRE(in.is_valid());
+	TestHtmlUIUserDir::ensure();
 	{
 		Ref<FileAccess> out = FileAccess::open("user://m298_inter.woff2", FileAccess::WRITE);
 		REQUIRE(out.is_valid());
@@ -654,6 +657,7 @@ static int paint_text_ops(HtmlView *p_view) {
 }
 
 static void copy_font(const String &p_to) {
+	TestHtmlUIUserDir::ensure();
 	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Bold.woff2", FileAccess::READ);
 	REQUIRE(in.is_valid());
 	Ref<FileAccess> out = FileAccess::open(p_to, FileAccess::WRITE);

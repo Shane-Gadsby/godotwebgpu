@@ -41,6 +41,8 @@
 #include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
+
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/paint/svg_raster.h"
@@ -129,6 +131,7 @@ static Rect2 border_rect_of(HtmlView *p_view, const String &p_id) {
 }
 
 static void write_text(const String &p_path, const String &p_text) {
+	TestHtmlUIUserDir::ensure();
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	REQUIRE(f.is_valid());
 	f->store_string(p_text);
@@ -241,6 +244,7 @@ TEST_CASE("[HtmlUI][Replaced2] overlapping unicode-ranges: the face declared las
 }
 
 static void copy_file(const String &p_from, const String &p_to) {
+	TestHtmlUIUserDir::ensure();
 	Ref<FileAccess> in = FileAccess::open(p_from, FileAccess::READ);
 	REQUIRE(in.is_valid());
 	Ref<FileAccess> out = FileAccess::open(p_to, FileAccess::WRITE);
