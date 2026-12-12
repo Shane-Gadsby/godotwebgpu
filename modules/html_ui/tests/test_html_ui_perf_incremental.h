@@ -366,7 +366,7 @@ static Vector<Doc> make_docs() {
 			"<div id='sk0' class='card'><div id='sk1' class='card' style='position:sticky;top:0'>sticky header</div><p id='sk2'>paragraph one</p><p id='sk3'>paragraph two</p>"
 			"<div id='sk4' style='position:sticky;top:10px;padding:4px'><span id='sk5'>second sticky</span></div><p id='sk6'>tail</p></div><div class='card' id='sk7'>after</div>",
 			"", true,
-			{ { "sk2", "t", LONG_TEXT }, { "sk5", "t", LONG_TEXT }, { "sk1", "s", "position: sticky; top: 0; height: 60px" }, { "sk1", "s", "position: sticky; top: 0" }, { "sk3", "t", LONG_TEXT }, { "sk4", "s", "position: static" }, { "sk4", "s", "position: sticky; top: 10px" }, { "sk6", "t", LONG_TEXT }, { "sk7", "t", LONG_TEXT }, { "sk0", "a", "added" }, { "sk0", "r", "" } });
+			{ { "sk1", "t", LONG_TEXT }, { "sk1", "t", "sticky" }, { "sk2", "t", LONG_TEXT }, { "sk5", "t", LONG_TEXT }, { "sk1", "s", "position: sticky; top: 0; height: 60px" }, { "sk1", "s", "position: sticky; top: 0" }, { "sk3", "t", LONG_TEXT }, { "sk4", "s", "position: static" }, { "sk4", "s", "position: sticky; top: 10px" }, { "sk6", "t", LONG_TEXT }, { "sk7", "t", LONG_TEXT }, { "sk0", "a", "added" }, { "sk0", "r", "" } });
 
 	add("absolute child of a grid",
 			"<div id='ag' class='grid card' style='padding:2%'><div id='ag1' class='item'>first</div><div id='ag2' class='item' style='position:absolute;right:3px;bottom:3px'>abs</div><div id='ag3' class='item'>third</div></div>",
