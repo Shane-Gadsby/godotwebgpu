@@ -644,7 +644,17 @@ struct InlineBuilder {
 					if (fm.font.is_null()) {
 						continue;
 					}
-					ts->shaped_text_add_string(ifc.para, ctx.b(it.box).text.substr(it.box_offset, it.end - it.start), fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+					// A family with unicode-range faces draws each character from the face that covers it: one run per change of face.
+					const String piece = ctx.b(it.box).text.substr(it.box_offset, it.end - it.start);
+					Vector<FontResolver::UnicodeRun> uruns;
+					if (FontResolver::split_by_unicode_range(s, piece, uruns)) {
+						for (const FontResolver::UnicodeRun &run : uruns) {
+							ctx.tree.keep_font(run.font);
+							ts->shaped_text_add_string(ifc.para, piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+						}
+					} else {
+						ts->shaped_text_add_string(ifc.para, piece, fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+					}
 				} else if (it.kind == ITEM_ATOMIC) {
 					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
 				} else if (it.kind == ITEM_BREAK) {

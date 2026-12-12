@@ -59,10 +59,23 @@ struct FaceEntry {
 	int weight = 400;
 	FontStyle style = FONT_STYLE_NORMAL;
 	Ref<Font> font;
+	Vector<Vector2i> ranges; // unicode-range; empty is every character
+	bool covers(char32_t p_char) const {
+		if (ranges.is_empty()) {
+			return true;
+		}
+		for (const Vector2i &r : ranges) {
+			if ((int64_t)p_char >= r.x && (int64_t)p_char <= r.y) {
+				return true;
+			}
+		}
+		return false;
+	}
 };
 
 struct State {
 	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
+	HashSet<String> ranged_families; // the families with a unicode-range face
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
@@ -287,13 +300,17 @@ Ref<Font> adapt_face(const FaceEntry &p_face, int p_weight, FontStyle p_style, f
 
 } // namespace
 
-void FontResolver::register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font) {
+void FontResolver::register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges) {
 	ERR_FAIL_COND(p_font.is_null());
 	State &s = state();
 	FaceEntry e;
 	e.weight = p_weight;
 	e.style = p_style;
 	e.font = p_font;
+	e.ranges = p_ranges;
+	if (!p_ranges.is_empty()) {
+		s.ranged_families.insert(p_family.strip_edges().to_lower());
+	}
 	Ref<FontFile> ff = p_font;
 	if (ff.is_valid()) {
 		ff->set_hinting(TextServer::HINTING_NONE);
@@ -308,6 +325,7 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 void FontResolver::clear_font_faces() {
 	State &s = state();
 	s.faces.clear();
+	s.ranged_families.clear();
 	s.cache.clear();
 	s.fast_cache.clear();
 	s.twins.clear();
@@ -552,7 +570,9 @@ static Ref<Font> vary_system_font(const Ref<Font> &p_font, const Dictionary &p_v
 	return fv;
 }
 
-static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
+// p_probe: -1 for the chain every face of a composite face is in; a code point for the chain that draws it (faces whose
+// unicode-range lacks it are left out).
+static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_t p_probe = -1) {
 	State &s = state();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
 	if (p_style.font_stretch != 100.0f) {
@@ -563,6 +583,26 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	}
 	if (p_msdf) {
 		fast_key ^= 0x6D5DF00DCAFEBABEull;
+	}
+	// A probe only matters to the faces with a unicode-range; its cover mask (below) stands in for the code point.
+	String probe_sig;
+	if (p_probe >= 0 && !s.ranged_families.is_empty()) {
+		for (int i = 0; i < p_style.font_family.size(); i++) {
+			const String lower = p_style.font_family[i].strip_edges().to_lower();
+			const Vector<FaceEntry> *faces = s.ranged_families.has(lower) ? s.faces.getptr(lower) : nullptr;
+			if (!faces) {
+				continue;
+			}
+			probe_sig += ":";
+			for (int f = 0; f < faces->size(); f++) {
+				probe_sig += (*faces)[f].covers((char32_t)p_probe) ? "1" : "0";
+			}
+		}
+		if (!probe_sig.is_empty()) {
+			fast_key = (fast_key ^ (uint64_t)probe_sig.hash()) * 0x9E3779B97F4A7C15ull;
+		}
+	} else {
+		p_probe = -1;
 	}
 	for (int i = 0; i < p_style.font_family.size(); i++) {
 		fast_key = ((fast_key ^ (uint64_t)p_style.font_family[i].hash()) * 0x9E3779B97F4A7C15ull) ^ (fast_key >> 29);
@@ -581,6 +621,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 	if (p_msdf) {
 		key += "|msdf";
 	}
+	key += "|" + probe_sig;
 	const Ref<Font> *cached = s.cache.getptr(key);
 	if (cached) {
 		s.fast_cache[fast_key] = *cached;
@@ -601,11 +642,24 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf) {
 		if (faces) {
 			int idx = match_face(*faces, p_style.font_weight, p_style.font_style);
 			if (idx >= 0) {
-				FaceEntry face = (*faces)[idx];
-				if (p_msdf) {
-					face.font = msdf_twin(face.font);
+				// The faces that share this one's weight and style are its unicode-range subsets: the last declared first.
+				LocalVector<int> members;
+				if (s.ranged_families.has(lower)) {
+					for (int f = faces->size() - 1; f >= 0; f--) {
+						if ((*faces)[f].weight == (*faces)[idx].weight && (*faces)[f].style == (*faces)[idx].style && (p_probe < 0 || (*faces)[f].covers((char32_t)p_probe))) {
+							members.push_back(f);
+						}
+					}
+				} else {
+					members.push_back(idx);
 				}
-				chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style, p_style.font_stretch, variation));
+				for (int m : members) {
+					FaceEntry face = (*faces)[m];
+					if (p_msdf) {
+						face.font = msdf_twin(face.font);
+					}
+					chain.push_back(adapt_face(face, p_style.font_weight, p_style.font_style, p_style.font_stretch, variation));
+				}
 				continue;
 			}
 		}
@@ -675,8 +729,32 @@ Ref<Font> FontResolver::resolve(const ComputedStyle &p_style) {
 	return resolve_chain(p_style, false);
 }
 
-Ref<Font> FontResolver::resolve_msdf(const ComputedStyle &p_style) {
+// Pairs the RIDs of a bitmap chain with those of its MSDF chain. Both are built the same way, so their RID lists line up;
+// registered each time, a cheap lookup, because the same bitmap chain can be rebuilt (a cache clear) under the same style.
+static void pair_twin_rids(const Ref<Font> &p_bitmap, const Ref<Font> &p_msdf) {
 	State &s = state();
+	TypedArray<RID> a = p_bitmap->get_rids();
+	TypedArray<RID> b = p_msdf->get_rids();
+	if (a.size() != b.size()) {
+		return;
+	}
+	for (int i = 0; i < a.size(); i++) {
+		const RID from = a[i];
+		const RID to = b[i];
+		if (from == to) {
+			continue;
+		}
+		State::TwinRid *known = s.twin_rids.getptr(from.get_id());
+		if (!known || known->rid != to) {
+			State::TwinRid t;
+			t.rid = to;
+			t.owner = p_msdf;
+			s.twin_rids[from.get_id()] = t;
+		}
+	}
+}
+
+Ref<Font> FontResolver::resolve_msdf(const ComputedStyle &p_style) {
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
 	if (!ts || !ts->has_feature(TextServer::FEATURE_FONT_MSDF)) {
 		return Ref<Font>();
@@ -686,27 +764,128 @@ Ref<Font> FontResolver::resolve_msdf(const ComputedStyle &p_style) {
 	if (bitmap.is_null() || msdf.is_null()) {
 		return Ref<Font>();
 	}
-	// Pair the RIDs. Both chains are built the same way, so their RID lists line up; register them each time, a cheap lookup,
-	// because the same bitmap chain can be rebuilt (a cache clear) under the same style.
-	TypedArray<RID> a = bitmap->get_rids();
-	TypedArray<RID> b = msdf->get_rids();
-	if (a.size() == b.size()) {
-		for (int i = 0; i < a.size(); i++) {
-			const RID from = a[i];
-			const RID to = b[i];
-			if (from == to) {
-				continue;
-			}
-			State::TwinRid *known = s.twin_rids.getptr(from.get_id());
-			if (!known || known->rid != to) {
-				State::TwinRid t;
-				t.rid = to;
-				t.owner = msdf;
-				s.twin_rids[from.get_id()] = t;
-			}
+	pair_twin_rids(bitmap, msdf);
+	return msdf;
+}
+
+Ref<Font> FontResolver::resolve_for_char(const ComputedStyle &p_style, char32_t p_char) {
+	Ref<Font> bitmap = resolve_chain(p_style, false, (int64_t)p_char);
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (bitmap.is_valid() && ts && ts->has_feature(TextServer::FEATURE_FONT_MSDF)) {
+		// Painting looks the twin of whatever chain shaped a glyph up: make this chain's now.
+		Ref<Font> msdf = resolve_chain(p_style, true, (int64_t)p_char);
+		if (msdf.is_valid()) {
+			pair_twin_rids(bitmap, msdf);
 		}
 	}
-	return msdf;
+	return bitmap;
+}
+
+bool FontResolver::split_by_unicode_range(const ComputedStyle &p_style, const String &p_text, Vector<UnicodeRun> &r_runs) {
+	State &s = state();
+	if (s.ranged_families.is_empty()) {
+		return false;
+	}
+	bool any = false;
+	for (int i = 0; i < p_style.font_family.size() && !any; i++) {
+		any = s.ranged_families.has(p_style.font_family[i].strip_edges().to_lower());
+	}
+	if (!any) {
+		return false;
+	}
+	// The cover mask of a character over every ranged family of the style: equal masks draw from the same chain.
+	auto mask_of = [&](char32_t p_char) {
+		uint64_t mask = 1469598103934665603ull;
+		for (int i = 0; i < p_style.font_family.size(); i++) {
+			const String lower = p_style.font_family[i].strip_edges().to_lower();
+			if (!s.ranged_families.has(lower)) {
+				continue;
+			}
+			if (const Vector<FaceEntry> *faces = s.faces.getptr(lower)) {
+				for (int f = 0; f < faces->size(); f++) {
+					mask = (mask ^ ((*faces)[f].covers(p_char) ? 1u : 2u)) * 1099511628211ull;
+				}
+			}
+		}
+		return mask;
+	};
+	int start = 0;
+	uint64_t current = 0;
+	for (int i = 0; i < p_text.length(); i++) {
+		const uint64_t m = mask_of(p_text[i]);
+		if (i == 0) {
+			current = m;
+		} else if (m != current) {
+			UnicodeRun run;
+			run.start = start;
+			run.end = i;
+			run.font = resolve_for_char(p_style, p_text[start]);
+			r_runs.push_back(run);
+			start = i;
+			current = m;
+		}
+	}
+	if (p_text.length() > start) {
+		UnicodeRun run;
+		run.start = start;
+		run.end = p_text.length();
+		run.font = resolve_for_char(p_style, p_text[start]);
+		r_runs.push_back(run);
+	}
+	return true;
+}
+
+bool FontResolver::parse_unicode_range(const String &p_text, Vector<Vector2i> &r_ranges) {
+	const Vector<String> parts = p_text.split(",", false);
+	if (parts.is_empty()) {
+		return false;
+	}
+	for (const String &raw : parts) {
+		String t = raw.strip_edges().to_upper();
+		if (!t.begins_with("U+")) {
+			return false;
+		}
+		t = t.substr(2);
+		if (t.is_empty() || t.length() > 13) {
+			return false;
+		}
+		int64_t lo = 0, hi = 0;
+		const int dash = t.find_char('-');
+		auto hexval = [](const String &p_h, int64_t &r_v) {
+			if (p_h.is_empty() || p_h.length() > 6) {
+				return false;
+			}
+			r_v = 0;
+			for (int i = 0; i < p_h.length(); i++) {
+				const char32_t c = p_h[i];
+				const int d = c >= '0' && c <= '9' ? c - '0' : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1);
+				if (d < 0) {
+					return false;
+				}
+				r_v = r_v * 16 + d;
+			}
+			return true;
+		};
+		if (dash >= 0) {
+			if (!hexval(t.substr(0, dash), lo) || !hexval(t.substr(dash + 1), hi)) {
+				return false;
+			}
+		} else if (t.contains_char('?')) {
+			if (!hexval(t.replace("?", "0"), lo) || !hexval(t.replace("?", "F"), hi)) {
+				return false;
+			}
+		} else {
+			if (!hexval(t, lo)) {
+				return false;
+			}
+			hi = lo;
+		}
+		if (lo > hi || hi > 0x10FFFF) {
+			continue; // CSS: an invalid range is ignored, the rest of the list still counts
+		}
+		r_ranges.push_back(Vector2i((int)lo, (int)hi));
+	}
+	return !r_ranges.is_empty();
 }
 
 RID FontResolver::msdf_twin_rid(RID p_font_rid) {

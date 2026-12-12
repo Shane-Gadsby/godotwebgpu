@@ -187,6 +187,24 @@ void HtmlScreenStack::_activate_top() {
 	_fire(top.view, "screen-enter");
 }
 
+// The screens under the topmost one that is past its enter transition and `hide_below` are hidden (not drawn, not updated); the others show.
+void HtmlScreenStack::_apply_hide_below() {
+	int cover = -1;
+	for (int i = screens.size() - 1; i >= 0 && cover < 0; i--) {
+		if (screens[i].hides_below && screens[i].state != STATE_ENTERING) {
+			cover = i;
+		}
+	}
+	for (int i = 0; i < screens.size(); i++) {
+		Screen &s = screens.write[i];
+		const bool hide = i < cover;
+		if (hide != s.hidden) {
+			s.hidden = hide;
+			s.view->set_visible(!hide);
+		}
+	}
+}
+
 HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_options) {
 	HtmlView *view = _make_view(p_screen);
 	ERR_FAIL_NULL_V(view, nullptr);
@@ -211,6 +229,7 @@ HtmlView *HtmlScreenStack::push(const Variant &p_screen, const Dictionary &p_opt
 	Screen s;
 	s.view = view;
 	s.blocks_input = blocks;
+	s.hides_below = p_options.get("hide_below", false);
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now(); // the entering style is computed before the active one replaces it, so the transition has a start
@@ -237,6 +256,7 @@ HtmlView *HtmlScreenStack::pop(const Variant &p_result) {
 	screens.remove_at(screens.size() - 1);
 	_begin_leave(top, p_result);
 	_activate_top();
+	_apply_hide_below(); // what the leaving screen covered shows again under it
 	return top.view;
 }
 
@@ -259,6 +279,7 @@ HtmlView *HtmlScreenStack::replace(const Variant &p_screen, const Dictionary &p_
 	Screen s;
 	s.view = view;
 	s.blocks_input = p_options.get("blocks_input", true);
+	s.hides_below = p_options.get("hide_below", false);
 	screens.push_back(s);
 	_set_state(screens.write[screens.size() - 1], STATE_ENTERING);
 	view->update_now();
@@ -338,6 +359,7 @@ void HtmlScreenStack::_tick(double p_delta) {
 			_set_state(s, i == screens.size() - 1 ? STATE_ACTIVE : STATE_INACTIVE);
 		}
 	}
+	_apply_hide_below();
 	for (int i = leaving.size() - 1; i >= 0; i--) {
 		Screen &s = leaving.write[i];
 		s.time += (float)p_delta;

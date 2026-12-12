@@ -132,7 +132,7 @@ class ViewTransitions {
 	void _build_visuals(HtmlView &p_view);
 	void _sync_visuals(HtmlView &p_view);
 	String _make_sheet(HtmlView &p_view) const;
-	void _end(HtmlView &p_view, bool p_skipped);
+	void _end(HtmlView &p_view, bool p_skipped, bool p_repaint);
 
 public:
 	// Starts a transition: captures the old state, runs p_update, captures the new one and starts the animations.

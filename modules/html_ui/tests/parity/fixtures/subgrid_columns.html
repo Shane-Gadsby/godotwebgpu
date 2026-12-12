@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>subgrid_columns</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;grid-template-columns:100px 1fr 80px;width:500px;gap:10px 8px;background:#eee}
+.s{display:grid;grid-template-columns:subgrid;grid-column:1 / 4;background:#cfc;padding:0 6px;border:2px solid #484}
+.s > div{background:#ccf}
+#row2{grid-column:2 / 4;grid-template-columns:subgrid}
+</style>
+</head>
+<body>
+<div class="g" id="g"><div class="s" id="s1"><div id="a">a</div><div id="b">bbb bbb bbb bbb</div><div id="c">c</div></div>
+<div id="x1">x1</div><div class="s" id="row2"><div id="d">dd</div><div id="e">ee ee ee</div></div></div>
+</body>
+</html>

@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html { background: #0f1420; }
+body { margin: 0; padding: 14px; }
+.hud { display: flex; gap: 10px; align-items: center; padding: 10px 14px; background: #1a2236; border: 1px solid #2f3b5c; border-radius: 12px; width: fit-content; }
+.slot { width: 44px; height: 44px; border-radius: 8px; background: #242f4a; display: flex; align-items: center; justify-content: center; }
+.slot svg { width: 28px; height: 28px; }
+.slot.on { background: #2e3d63; box-shadow: inset 0 0 0 2px #5b9dff; }
+.hp { color: #e5484d; } .mp { color: #4c8dff; } .gold { color: #f5b942; } .key { color: #4ecb71; } .off { color: #56607a; } .warn { color: #ff8c3a; }
+.bars { display: flex; flex-direction: column; gap: 6px; margin: 0 6px; }
+.bar { width: 70px; height: 10px; border-radius: 5px; background: #242f4a; overflow: hidden; }
+.bar > i { display: block; height: 100%; border-radius: 5px; }
+.row2 { margin-top: 14px; }
+svg { display: block; }
+.big svg { width: 80px; height: 80px; }
+.big .slot { width: 104px; height: 104px; border-radius: 16px; }
+</style></head><body>
+<div class="hud">
+ <div class="slot hp"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 C 4 14 2 10 2 7.5 C 2 4.5 4.5 2.5 7 2.5 C 9 2.5 11 3.5 12 5.5 C 13 3.5 15 2.5 17 2.5 C 19.5 2.5 22 4.5 22 7.5 C 22 10 20 14 12 21 Z"/></svg></div>
+ <div class="bars"><div class="bar"><i style="width:72%;background:#e5484d"></i></div><div class="bar"><i style="width:45%;background:#4c8dff"></i></div></div>
+ <div class="slot mp on"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 L20 5 V12 C20 17 16.5 20.5 12 22 C7.5 20.5 4 17 4 12 V5 Z"/><path fill="#1a2236" d="M12 6 L16 7.5 V12 C16 14.5 14.3 16.5 12 17.5 Z"/></svg></div>
+ <div class="slot gold"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><circle cx="12" cy="12" r="6" fill="none" stroke="#1a2236" stroke-width="1.6"/><path d="M12 8.5 V15.5 M9.8 10 H13.4 M9.8 14 H14" stroke="#1a2236" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>
+ <div class="slot key"><svg viewBox="0 0 24 24" style="fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round"><circle cx="8" cy="12" r="4"/><path d="M12 12 H21 M18 12 V16 M21 12 V15"/></svg></div>
+</div>
+<div class="hud row2 big">
+ <div class="slot hp"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 C 4 14 2 10 2 7.5 C 2 4.5 4.5 2.5 7 2.5 C 9 2.5 11 3.5 12 5.5 C 13 3.5 15 2.5 17 2.5 C 19.5 2.5 22 4.5 22 7.5 C 22 10 20 14 12 21 Z"/></svg></div>
+ <div class="slot gold"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor"/><circle cx="12" cy="12" r="6" fill="none" stroke="#1a2236" stroke-width="1.6"/><path d="M12 8.5 V15.5 M9.8 10 H13.4 M9.8 14 H14" stroke="#1a2236" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></div>
+ <div class="slot mp"><svg viewBox="0 0 24 24" style="fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5 V6 M12 18 V21.5 M2.5 12 H6 M18 12 H21.5 M5.3 5.3 L7.8 7.8 M16.2 16.2 L18.7 18.7 M18.7 5.3 L16.2 7.8 M7.8 16.2 L5.3 18.7"/></svg></div>
+</div>
+<div class="hud row2 small">
+ <div class="slot off"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 L14.6 8.6 L21.6 9.2 L16.3 13.8 L17.9 20.7 L12 17 L6.1 20.7 L7.7 13.8 L2.4 9.2 L9.4 8.6 Z"/></svg></div>
+ <div class="slot warn"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 L22 20 H2 Z"/><rect x="11" y="9" width="2" height="6" fill="#1a2236"/><rect x="11" y="16.5" width="2" height="2" fill="#1a2236"/></svg></div>
+ <div class="slot hp off"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21 C 4 14 2 10 2 7.5 C 2 4.5 4.5 2.5 7 2.5 C 9 2.5 11 3.5 12 5.5 C 13 3.5 15 2.5 17 2.5 C 19.5 2.5 22 4.5 22 7.5 C 22 10 20 14 12 21 Z"/></svg></div>
+</div>
+</body></html>

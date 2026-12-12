@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_leaf</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px;height:70px;column-fill:auto}
+p{margin:0;background:#ccf}
+</style>
+</head>
+<body>
+<div class="mc"><p id="f0">one</p><div id="f1" style="height:100px;background:#fcc"></div><p id="f2">after</p></div>
+<div class="mc"><p id="g0">one</p><div id="g1" style="height:200px;background:#fcc"></div><p id="g2">after</p></div>
+<div class="mc"><div id="h1" style="overflow:hidden;background:#fcc"><p>l1</p><p>l2</p><p>l3</p><p>l4</p></div><p id="h2">after</p></div>
+</body>
+</html>
