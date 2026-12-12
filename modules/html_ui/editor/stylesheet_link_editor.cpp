@@ -507,13 +507,14 @@ void StylesheetLinkEditor::_decorate(EditorProperty *p_editor, Object *p_object,
 	if (link.is_empty()) {
 		// A script can link a property of a sub-resource through the node that holds it (`material_override:albedo_color`): the link is
 		// the node's, and the sub-resource's own row is that property too.
+		// (A resource's own section is an inspector inside the node's, so every inspector above the row is asked.)
 		for (::Node *parent = p_editor->get_parent(); parent && link.is_empty(); parent = parent->get_parent()) {
 			if (EditorInspector *inspector = Object::cast_to<EditorInspector>(parent)) {
-				link = StylesheetLinks::get_link_through(inspector->get_edited_object(), p_object, p_info.name, &link_owner_key);
+				Object *edited = inspector->get_edited_object();
+				link = StylesheetLinks::get_link_through(edited, p_object, p_info.name, &link_owner_key);
 				if (!link.is_empty()) {
-					link_owner = inspector->get_edited_object();
+					link_owner = edited;
 				}
-				break;
 			}
 		}
 	}
