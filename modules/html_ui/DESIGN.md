@@ -485,3 +485,16 @@ pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may s
 Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
 `HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
 
+## World-space UI and HDR brightness (task 198)
+
+`view/html_view_3d.*` (`HtmlView3D`) owns an internal SubViewport, HtmlView, MeshInstance3D and VisibleOnScreenNotifier3D. The
+HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is false) sets the viewport to UPDATE_ONCE in the same
+frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
+and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
+`generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
+surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+`InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
+Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
+
