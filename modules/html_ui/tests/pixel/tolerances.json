@@ -620,5 +620,15 @@
    125,
    75
   ]
+ },
+ "form_file_rest": {
+  "channel": 24,
+  "off": 0.0195,
+  "mean": 1.4
+ },
+ "form_dark_file": {
+  "channel": 24,
+  "off": 0.019,
+  "mean": 1.25
  }
 }
