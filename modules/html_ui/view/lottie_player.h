@@ -27,7 +27,10 @@
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
+
 #pragma once
+
+#include "../layout/media_provider.h"
 
 #include "core/error/error_list.h"
 #include "core/io/image.h"
@@ -36,8 +39,6 @@
 #include "core/object/ref_counted.h"
 #include "core/string/ustring.h"
 #include "scene/resources/image_texture.h"
-
-#include "../layout/media_provider.h"
 
 class LottieRenderer;
 

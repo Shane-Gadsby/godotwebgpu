@@ -27,6 +27,7 @@
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
+
 #include "lottie_player.h"
 
 #ifdef LOTTIE_ENABLED
@@ -303,30 +304,56 @@ void LottiePlayer::unload() {}
 Error LottiePlayer::load(const uint8_t *, size_t, int) {
 	return ERR_UNAVAILABLE;
 }
-Vector2 LottiePlayer::get_size() const { return Vector2(); }
-float LottiePlayer::get_frame_rate() const { return 0.0f; }
-float LottiePlayer::get_frame_count() const { return 0.0f; }
-int LottiePlayer::get_marker_count() const { return 0; }
-LottiePlayer::Marker LottiePlayer::get_marker(int) const { return Marker(); }
-double LottiePlayer::_segment_duration() const { return 0.0; }
-float LottiePlayer::_frame_at_time() const { return 0.0f; }
+Vector2 LottiePlayer::get_size() const {
+	return Vector2();
+}
+float LottiePlayer::get_frame_rate() const {
+	return 0.0f;
+}
+float LottiePlayer::get_frame_count() const {
+	return 0.0f;
+}
+int LottiePlayer::get_marker_count() const {
+	return 0;
+}
+LottiePlayer::Marker LottiePlayer::get_marker(int) const {
+	return Marker();
+}
+double LottiePlayer::_segment_duration() const {
+	return 0.0;
+}
+float LottiePlayer::_frame_at_time() const {
+	return 0.0f;
+}
 void LottiePlayer::set_segment(float, float) {}
-bool LottiePlayer::set_marker(const String &) { return false; }
+bool LottiePlayer::set_marker(const String &) {
+	return false;
+}
 void LottiePlayer::clear_segment() {}
-bool LottiePlayer::play() { return false; }
-bool LottiePlayer::pause() { return false; }
+bool LottiePlayer::play() {
+	return false;
+}
+bool LottiePlayer::pause() {
+	return false;
+}
 void LottiePlayer::set_time(double) {}
 void LottiePlayer::set_frame(float) {}
 void LottiePlayer::set_progress(float) {}
-float LottiePlayer::get_progress() const { return 0.0f; }
-LottiePlayer::Tick LottiePlayer::advance(double) { return Tick(); }
+float LottiePlayer::get_progress() const {
+	return 0.0f;
+}
+LottiePlayer::Tick LottiePlayer::advance(double) {
+	return Tick();
+}
 Ref<Texture2D> LottiePlayer::get_texture(const Vector2i &, bool *r_recreated) {
 	if (r_recreated) {
 		*r_recreated = false;
 	}
 	return Ref<Texture2D>();
 }
-bool LottiePlayer::render_current() { return false; }
+bool LottiePlayer::render_current() {
+	return false;
+}
 
 #endif // LOTTIE_ENABLED
 

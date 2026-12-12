@@ -1,0 +1,17 @@
+; Web check of the Lottie element (run.sh): a page with an autoplaying <lottie>, exported with this tree's editor and web template.
+
+config_version=5
+
+[application]
+
+config/name="lottie web check"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

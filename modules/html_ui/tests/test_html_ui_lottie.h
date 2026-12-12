@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/crypto/crypto_core.h"
@@ -416,7 +415,8 @@ TEST_CASE("[HtmlUI][Lottie] a <lottie> is a replaced element with the file's siz
 	SKIP_WITHOUT_LOTTIE();
 	const String src = String(SAMPLES) + "circle.json";
 	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + src + "'></lottie><lottie id=b src='" + src + "' width=50></lottie>"
-			"<lottie id=c src='" + src + "' style='width:200px;height:100px'></lottie><lottie id=d></lottie><img id=e src='" + src + "'></body>");
+																														   "<lottie id=c src='" +
+			src + "' style='width:200px;height:100px'></lottie><lottie id=d></lottie><img id=e src='" + src + "'></body>");
 	view->update_now();
 	CHECK(border_rect_of(view, "a").size == Size2(100, 100));
 	CHECK(border_rect_of(view, "b").size == Size2(50, 50)); // the ratio gives the other side
@@ -513,7 +513,8 @@ TEST_CASE("[HtmlUI][Lottie] play, pause and seeking from script, and the attribu
 	SKIP_WITHOUT_LOTTIE();
 	const String src = String(SAMPLES) + "circle.json";
 	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + src + "'></lottie><lottie id=m src='" + src + "' marker=second></lottie>"
-			"<lottie id=s src='" + src + "' segment='10 20'></lottie><lottie id=x src='" + src + "' marker=nothing></lottie></body>");
+																														   "<lottie id=s src='" +
+			src + "' segment='10 20'></lottie><lottie id=x src='" + src + "' marker=nothing></lottie></body>");
 	view->set_manual_clock(true);
 	Ref<HtmlElement> a = view->get_element_by_id("a");
 	EventCounter played, paused;
