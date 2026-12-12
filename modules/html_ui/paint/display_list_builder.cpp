@@ -31,6 +31,7 @@
 #include "display_list_builder.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/transform_context.h"
 #include "../view/form_controls.h"
 #include "filter_effects.h"
 
@@ -332,38 +333,6 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
-	Transform2D m;
-	for (const TransformFunction &fn : p_style.transform) {
-		Transform2D t;
-		switch (fn.kind) {
-			case TransformFunction::TRANSLATE:
-				t.columns[2] = Vector2(fn.args[0].resolve(p_rect.size.x), fn.args[1].resolve(p_rect.size.y));
-				break;
-			case TransformFunction::SCALE:
-				t.scale(Vector2(fn.args[0].px, fn.args[1].px));
-				break;
-			case TransformFunction::ROTATE:
-				t.set_rotation(Math::deg_to_rad(fn.args[0].px));
-				break;
-			case TransformFunction::SKEW:
-				t.columns[1].x = Math::tan(Math::deg_to_rad(fn.args[0].px));
-				t.columns[0].y = Math::tan(Math::deg_to_rad(fn.args[1].px));
-				break;
-			case TransformFunction::MATRIX:
-				t = Transform2D(Vector2(fn.matrix[0], fn.matrix[1]), Vector2(fn.matrix[2], fn.matrix[3]), Vector2(fn.matrix[4], fn.matrix[5]));
-				break;
-		}
-		m = m * t;
-	}
-	const Vector2 origin = p_rect.position + Vector2(p_style.transform_origin[0].resolve(p_rect.size.x), p_style.transform_origin[1].resolve(p_rect.size.y));
-	Transform2D to_origin;
-	to_origin.columns[2] = origin;
-	Transform2D from_origin;
-	from_origin.columns[2] = -origin;
-	return to_origin * m * from_origin;
-}
-
 // ---- The builder ----
 
 class Builder {
@@ -451,8 +420,15 @@ class Builder {
 		if (st->position != POSITION_STATIC && !st->z_index_auto) {
 			return true;
 		}
-		if (st->opacity < 1.0f || !st->transform.is_empty() || !st->godot_material.is_empty()) {
+		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty()) {
 			return true;
+		}
+		if (st->backface_hidden) {
+			// backface-visibility: hidden gives a child of a preserve-3d element a plane of its own (Chrome paints it as a layer).
+			const BoxId lp = transform_logical_parent(tree, p_id);
+			if (lp != INVALID_BOX && box(lp).style && box(lp).style->used_preserve_3d()) {
+				return true;
+			}
 		}
 		// filter, backdrop-filter, mix-blend-mode and isolation: isolate each make a stacking context (Filter Effects 1, Compositing 1).
 		if (!st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate) {
@@ -1429,6 +1405,9 @@ class Builder {
 			todo.remove_at(todo.size() - 1);
 			const Box &bx = box(id);
 			const ComputedStyle *st = bx.style;
+			if (id != p_id && st && transform_is_participant(tree, id)) {
+				continue; // a plane of the same 3D rendering context has a picture of its own
+			}
 			if (st && bx.type != BOX_TEXT) {
 				Rect2 r = bx.border_rect;
 				for (const Shadow &sh : st->box_shadow) {
@@ -1483,7 +1462,7 @@ class Builder {
 
 	// mix-blend-mode, isolation: isolate and a stacking context with something that blends below it: the element is drawn into a viewport
 	// of its own and composited by the blend shader. Returns the ViewportSpec's index, or -1 for an element with nothing to draw.
-	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter) {
+	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr) {
 		Rect2 r = ink_rect(p_id);
 		if (p_filter >= 0) {
 			r = r.merge(out.filters[p_filter].rect);
@@ -1495,12 +1474,34 @@ class Builder {
 		}
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-		vs.transform = p_style.transform.is_empty() ? Transform2D() : build_transform(p_style, box(p_id).border_rect);
+		vs.transform = p_transform;
 		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
 		vs.blend = p_blend;
+		if (p_projection) {
+			// A projected layer is drawn like any item: what its ancestors' opacity does comes through the item, so only its own is here.
+			vs.projected = true;
+			vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f);
+			vs.blend = 0;
+			vs.transform = Transform2D();
+			p_projection->to_floats(vs.matrix);
+			vs.resolution = projection_resolution(*p_projection, vs.rect);
+		}
 		vs.hash = html_ui_hash_viewport_spec(vs);
 		out.viewports.push_back(vs);
 		return out.viewports.size() - 1;
+	}
+
+	// How much finer than the page a projected picture is drawn: the projection can enlarge it (a card turned towards the viewer under
+	// a strong perspective), and a picture stretched past its pixels is blurred. Rounded up to quarters (a viewport resized every
+	// frame of an animation would be a texture allocated every frame) and held to 2.
+	static float projection_resolution(const Matrix4 &p_matrix, const Rect2 &p_rect) {
+		const Vector2 c = p_rect.get_center();
+		Vector2 o, ex, ey;
+		if (!p_matrix.project_plane_point(c, o) || !p_matrix.project_plane_point(c + Vector2(1, 0), ex) || !p_matrix.project_plane_point(c + Vector2(0, 1), ey)) {
+			return 1.0f;
+		}
+		const float scale = MAX((ex - o).length(), (ey - o).length());
+		return CLAMP(Math::ceil(scale * 4.0f) / 4.0f, 1.0f, 2.0f);
 	}
 
 	// `backdrop-filter`: the PAINT_BACKDROP_FILTER op's FilterSpec, covering the border box (with its radii), or -1.
@@ -1522,13 +1523,67 @@ class Builder {
 		return out.filters.size() - 1;
 	}
 
-	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context").
-	void paint_atomic(BoxId p_id) {
+	// Whether the logical parent gives its children a perspective (the element's matrix then is not the identity whatever it has itself).
+	bool parent_has_perspective(BoxId p_id) const {
+		const BoxId lp = transform_logical_parent(tree, p_id);
+		return lp != INVALID_BOX && box(lp).style && box(lp).style->perspective > 0.0f;
+	}
+
+	// The members of a 3D rendering context (CSS Transforms 2) painted back to front, each as a plane of its own with the matrix of
+	// everything above it. A plane that is still flat (an affine matrix on the plane z = 0) is a plain 2D layer; the others are
+	// projected layers.
+	void paint_context(BoxId p_root) {
+		LocalVector<TransformPlane> planes;
+		transform_collect_planes(tree, p_root, planes);
+		for (const TransformPlane &pl : planes) {
+			if (pl.in_front) {
+				paint_atomic(pl.box, &pl.matrix);
+			}
+		}
+	}
+
+	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context"). p_plane: the box is a plane of a 3D rendering
+	// context and this is its whole matrix (paint_context()); without it, such a box is skipped here (its context draws it) and the
+	// root of a context draws the whole context.
+	void paint_atomic(BoxId p_id, const Matrix4 *p_plane = nullptr) {
 		if (UpdateBudget::exceeded()) {
 			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
 		}
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
+		if (st && !p_plane) {
+			if (transform_is_participant(tree, p_id)) {
+				return;
+			}
+			if (transform_is_context_root(tree, p_id)) {
+				paint_context(p_id);
+				return;
+			}
+		}
+		// The element's matrix: the perspective its parent gives it and its own transform. A matrix that leaves the plane flat is
+		// an ordinary 2D layer transform (the cheap path every page without 3D takes); anything else is drawn as a projected layer.
+		Matrix4 xf;
+		bool has_xf = false;
+		if (p_plane) {
+			xf = *p_plane;
+			has_xf = true;
+		} else if (st && b.type != BOX_TEXT && !b.anonymous && (st->has_transform() || parent_has_perspective(p_id))) {
+			xf = transform_box_matrix(tree, p_id, &has_xf);
+		}
+		bool projected = false;
+		Transform2D xf2d;
+		bool has_xf2d = false;
+		if (has_xf) {
+			if (st->backface_hidden && transform_plane_is_backface(xf)) {
+				return; // backface-visibility: hidden, turned away
+			}
+			if (xf.is_affine_2d()) {
+				xf2d = xf.to_transform_2d();
+				has_xf2d = xf2d != Transform2D();
+			} else {
+				projected = true;
+			}
+		}
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
 		if (st && st->content_visibility == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
@@ -1541,18 +1596,25 @@ class Builder {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
 		}
 		const int filter_index = (st && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
-		// mix-blend-mode and isolation: a viewport layer takes the element's opacity and transform (they apply to its picture as it is
-		// composited); a filter or material stays inside it.
+		// A projected layer, and mix-blend-mode and isolation: a viewport layer takes the element's opacity and transform (they apply
+		// to its picture as it is composited); a filter or material stays inside it.
+		const int ops_before = out.ops.size();
+		const int viewports_before = out.viewports.size();
 		int viewport_index = -1;
-		if (st && p_id != root_box && b.type != BOX_TEXT && !b.anonymous && real_depth == 0) {
+		if (projected) {
+			viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D(), &xf);
+			if (viewport_index < 0) {
+				return;
+			}
+		} else if (st && p_id != root_box && b.type != BOX_TEXT && !b.anonymous && real_depth == 0) {
 			const bool isolate = st->isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]);
 			if (st->mix_blend_mode != BLEND_NORMAL || isolate) {
-				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index);
+				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, has_xf2d ? xf2d : Transform2D());
 			}
 		}
 		const bool viewport_layer = viewport_index >= 0;
 		const float inner_opacity = viewport_layer ? 1.0f : (st ? st->opacity : 1.0f);
-		const bool inner_transform = st && !st->transform.is_empty() && !viewport_layer;
+		const bool inner_transform = has_xf2d && !viewport_layer;
 		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || filter_index >= 0);
 		const bool layer_is_group = st && (inner_opacity < 1.0f || material >= 0 || filter_index >= 0);
 		const bool own_outlines = sc;
@@ -1565,11 +1627,11 @@ class Builder {
 		// outside its group when it has one (a group has no back buffer to read).
 		int backdrop_index = -1;
 		RoundedRect border_shape;
-		if (st && !st->backdrop_filter.is_empty() && group_depth == 0 && b.type != BOX_TEXT && !b.anonymous) {
+		if (st && !st->backdrop_filter.is_empty() && group_depth == 0 && b.type != BOX_TEXT && !b.anonymous && !projected) {
 			border_shape = make_border_shape(b, *st);
 			backdrop_index = add_backdrop_filter(b, *st, border_shape);
 		}
-		const Transform2D layer_xform = (st && !st->transform.is_empty()) ? build_transform(*st, b.border_rect) : Transform2D();
+		const Transform2D layer_xform = has_xf2d ? xf2d : Transform2D();
 		auto emit_backdrop = [&]() {
 			PaintOp op;
 			op.type = PAINT_BACKDROP_FILTER;
@@ -1586,6 +1648,15 @@ class Builder {
 		if (viewport_layer) {
 			// the layer's own transform and rect are the ViewportSpec's, applied where its picture is drawn
 			push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[viewport_index].rect, -1, viewport_index);
+			if (projected) {
+				// What is inside is seen through the projection: the page's rectangles are no longer where they were, and text is
+				// drawn at the picture's resolution.
+				visible.valid = false;
+				const float res = out.viewports[viewport_index].resolution;
+				if (res > 1.0f) {
+					layer_transform = layer_transform * Transform2D().scaled(Vector2(res, res));
+				}
+			}
 		}
 		if (layer) {
 			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), filter_index);
@@ -1652,6 +1723,19 @@ class Builder {
 		}
 		if (viewport_layer) {
 			emit_simple(PAINT_POP_LAYER, p_id);
+		}
+		if (projected) {
+			// A plane that drew nothing (the card of a flip that only holds its faces, a 3D wrapper with no look of its own) costs no
+			// picture: its layers come out again.
+			bool empty = true;
+			for (int i = ops_before; i < out.ops.size() && empty; i++) {
+				const PaintOpType t = out.ops[i].type;
+				empty = t == PAINT_PUSH_LAYER || t == PAINT_POP_LAYER || t == PAINT_PUSH_CLIP || t == PAINT_POP_CLIP;
+			}
+			if (empty) {
+				out.ops.resize(ops_before);
+				out.viewports.resize(viewports_before);
+			}
 		}
 	}
 

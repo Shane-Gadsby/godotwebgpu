@@ -32,6 +32,7 @@
 
 #include "../dom/html_dom.h"
 #include "paragraph_cache.h"
+#include "transform_context.h"
 
 #include "core/variant/array.h"
 #include "servers/text/text_server.h"
@@ -120,10 +121,28 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 	return p_box.border_rect.has_point(p_point);
 }
 
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2(), const Matrix4 *p_plane = nullptr);
+
+// The planes of a 3D rendering context, nearest first: the first that is hit takes the pointer.
+BoxId hit_context(const HitCtx &p_ctx_in, BoxId p_root, bool p_has_clip, const Rect2 &p_clip, const Vector2 &p_shift) {
+	LocalVector<TransformPlane> planes;
+	transform_collect_planes(p_ctx_in.tree, p_root, planes);
+	for (int i = (int)planes.size() - 1; i >= 0; i--) {
+		if (!planes[i].in_front) {
+			continue;
+		}
+		const BoxId h = hit_box(p_ctx_in, planes[i].box, p_has_clip, p_clip, p_shift, &planes[i].matrix);
+		if (h != INVALID_BOX) {
+			return h;
+		}
+	}
+	return INVALID_BOX;
+}
+
 // p_shift: what the scroll of the boxes this one is inside adds to the pointer to put it in this box's own coordinates (the
 // boxes sit where layout put them; scrolling moves what is painted and what can be hit, not the boxes). A fixed box is not
-// scrolled by its ancestors.
-BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2()) {
+// scrolled by its ancestors. p_plane: the box is a plane of a 3D rendering context, and this is all of its matrix.
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift, const Matrix4 *p_plane) {
 	const Box &bx = p_ctx_in.tree.boxes[p_id];
 	if (bx.type == BOX_TEXT) {
 		return INVALID_BOX;
@@ -138,6 +157,41 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	HitCtx p_ctx{ p_ctx_in.tree, p_ctx_in.point + p_shift };
 	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
 		return INVALID_BOX;
+	}
+	HitCtx base{ p_ctx_in.tree, p_ctx_in.point }; // what the children's points are measured from
+	if (bx.style && !bx.anonymous) {
+		if (!p_plane) {
+			if (transform_is_participant(p_ctx_in.tree, p_id)) {
+				return INVALID_BOX; // its context hits it
+			}
+			if (transform_is_context_root(p_ctx_in.tree, p_id)) {
+				return hit_context(p_ctx_in, p_id, p_has_clip, p_clip, p_shift);
+			}
+		}
+		// The box's matrix (a transform of its own, and the perspective its parent gives it): the pointer is looked for where the plane
+		// of the box is under it, in the box's own coordinates, which is also where what is inside it is.
+		Matrix4 own;
+		bool has_matrix = false;
+		if (p_plane) {
+			own = *p_plane;
+			has_matrix = true;
+		} else {
+			own = transform_box_matrix(p_ctx_in.tree, p_id, &has_matrix);
+		}
+		if (has_matrix) {
+			if (bx.style->backface_hidden && transform_plane_is_backface(own)) {
+				return INVALID_BOX;
+			}
+			Vector2 local;
+			if (!own.unproject_to_plane(p_ctx.point, local)) {
+				return INVALID_BOX;
+			}
+			p_ctx.point = local;
+			base.point = local;
+			p_shift = Vector2();
+			// What clipped this box clipped its picture: the pointer was tested against it above, where the picture is.
+			p_has_clip = false;
+		}
 	}
 	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
 	bool child_has_clip = p_has_clip;
@@ -179,7 +233,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 				group[j + 1] = key;
 			}
 			for (int i = (int)group.size() - 1; i >= 0; i--) {
-				BoxId h = hit_box(p_ctx_in, group[i], child_has_clip, child_clip, child_shift);
+				BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}
@@ -189,7 +243,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 				if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
 					continue;
 				}
-				BoxId h = hit_box(p_ctx_in, kids[i], child_has_clip, child_clip, child_shift);
+				BoxId h = hit_box(base, kids[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}

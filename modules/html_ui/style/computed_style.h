@@ -549,13 +549,47 @@ struct TransformFunction {
 	enum Kind : uint8_t {
 		TRANSLATE,
 		SCALE,
-		ROTATE,
+		ROTATE, // rotate(), rotateZ(): a rotation in the plane
 		SKEW,
-		MATRIX
+		MATRIX, // matrix(): the six numbers sit in the 4x4 `matrix` as a 2D matrix
+		ROTATE3D, // rotate3d(), rotateX(), rotateY(): `axis` and the angle in args[0].px
+		PERSPECTIVE, // perspective(): the distance in args[0].px (0 for none)
+		MATRIX3D,
+		BLEND, // two lists that cannot be paired function by function, interpolated as matrices (TransformBlend), at paint time
 	};
 	Kind kind = TRANSLATE;
-	Length args[2]; // TRANSLATE: x, y (percent of border box). SCALE/SKEW/ROTATE: px holds the number/degrees.
-	float matrix[6] = { 1, 0, 0, 1, 0, 0 };
+	Length args[2]; // TRANSLATE: x, y (percent of border box). SCALE/SKEW/ROTATE/ROTATE3D: px holds the number/degrees.
+	float z = 0.0f; // TRANSLATE: z in px. SCALE: the z factor (1 for none).
+	float axis[3] = { 0, 0, 1 }; // ROTATE3D: the axis (not normalised, as written)
+	// MATRIX and MATRIX3D: column-major 4x4 (m11 m12 m13 m14 m21 ...), as matrix3d() writes it.
+	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	Ref<RefCounted> blend; // BLEND: a TransformBlend
+};
+
+// A pair of transform lists and how far between them (0..1): what an animation sample holds when the lists cannot be paired
+// (CSS Transforms 2, interpolation of transform lists falls back to matrices). Percentages need the border box, so the matrices
+// are built, and decomposed and mixed, when painting.
+class TransformBlend : public RefCounted {
+public:
+	Vector<TransformFunction> from;
+	Vector<TransformFunction> to;
+	double t = 0.0;
+};
+
+// translate, rotate and scale: the individual transform properties (CSS Transforms 2). Applied before `transform`.
+struct TranslateProperty {
+	bool set = false; // false: none
+	Length x, y;
+	float z = 0.0f;
+};
+struct RotateProperty {
+	bool set = false;
+	float axis[3] = { 0, 0, 1 };
+	float angle = 0.0f; // degrees
+};
+struct ScaleProperty {
+	bool set = false;
+	float s[3] = { 1, 1, 1 };
 };
 
 // counter-reset / counter-increment / counter-set: one counter name and its integer.
@@ -722,8 +756,29 @@ struct ComputedStyle {
 	Vector<FilterFunction> backdrop_filter;
 	uint8_t mix_blend_mode = BLEND_NORMAL;
 	bool isolation_isolate = false;
-	// A transform, a filter or a backdrop-filter makes the element the containing block of its absolute and fixed descendants.
-	bool makes_containing_block() const { return !transform.is_empty() || !filter.is_empty() || !backdrop_filter.is_empty(); }
+	// 3D transforms (CSS Transforms 2): the individual properties, the perspective the children are seen through and whether they
+	// keep their own planes. transform_origin_z is the third value of transform-origin.
+	TranslateProperty translate_property;
+	RotateProperty rotate_property;
+	ScaleProperty scale_property;
+	float perspective = 0.0f; // px; 0 is none
+	Length perspective_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
+	bool backface_hidden = false;
+	float transform_origin_z = 0.0f;
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set; }
+	// Any of the things that take the element out of the plane: a 3D function or property, a perspective on its parent is checked by the caller.
+	bool has_3d_transform() const;
+	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
+	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
+	bool used_preserve_3d() const {
+		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty();
+	}
+	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
+	// containing block of its absolute and fixed descendants (and a stacking context).
+	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty(); }
+	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
+	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };

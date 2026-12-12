@@ -1530,9 +1530,20 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		int n = args.size();
 		auto lp = [&](int idx, Length &l) { return css_parse_length_percentage(args.write[idx], p_ctx, l) && args.write[idx].at_end(); };
 		auto num = [&](int idx, double &d) { return css_parse_number(args.write[idx], p_ctx, d) && args.write[idx].at_end(); };
+		// scale(): a number or a percentage (50% is 0.5).
+		auto numpct = [&](int idx, double &d) {
+			const CssToken *t = args.write[idx].peek();
+			if (t && t->type == CSS_TOKEN_PERCENTAGE) {
+				d = t->number / 100.0;
+				args.write[idx].next();
+				return args.write[idx].at_end();
+			}
+			return num(idx, d);
+		};
 		auto ang = [&](int idx, double &d) { return css_parse_angle(args.write[idx], p_ctx, d, true) && args.write[idx].at_end(); };
+		auto len = [&](int idx, float &px) { return css_parse_length(args.write[idx], p_ctx, px) && args.write[idx].at_end(); };
 		bool ok = false;
-		double d0 = 0, d1 = 0, d2 = 0;
+		double d0 = 0, d1 = 0, d2 = 0, d3 = 0;
 		if (name == "translate" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::TRANSLATE;
 			ok = lp(0, f.args[0]) && (n == 1 || lp(1, f.args[1]));
@@ -1542,34 +1553,71 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		} else if (name == "translatey" && n == 1) {
 			f.kind = TransformFunction::TRANSLATE;
 			ok = lp(0, f.args[1]);
+		} else if (name == "translatez" && n == 1) {
+			f.kind = TransformFunction::TRANSLATE;
+			ok = len(0, f.z);
 		} else if (name == "translate3d" && n == 3) {
 			f.kind = TransformFunction::TRANSLATE;
-			Length z;
-			ok = lp(0, f.args[0]) && lp(1, f.args[1]) && lp(2, z);
+			ok = lp(0, f.args[0]) && lp(1, f.args[1]) && len(2, f.z);
 		} else if (name == "scale" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0) && (n == 1 || num(1, d1));
+			ok = numpct(0, d0) && (n == 1 || numpct(1, d1));
 			f.args[0].px = (float)d0;
 			f.args[1].px = n == 1 ? (float)d0 : (float)d1;
+			f.z = 1.0f;
 		} else if (name == "scalex" && n == 1) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0);
+			ok = numpct(0, d0);
 			f.args[0].px = (float)d0;
 			f.args[1].px = 1.0f;
+			f.z = 1.0f;
 		} else if (name == "scaley" && n == 1) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0);
+			ok = numpct(0, d0);
 			f.args[0].px = 1.0f;
 			f.args[1].px = (float)d0;
+			f.z = 1.0f;
+		} else if (name == "scalez" && n == 1) {
+			f.kind = TransformFunction::SCALE;
+			ok = numpct(0, d0);
+			f.args[0].px = 1.0f;
+			f.args[1].px = 1.0f;
+			f.z = (float)d0;
 		} else if (name == "scale3d" && n == 3) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0) && num(1, d1) && num(2, d2);
+			ok = numpct(0, d0) && numpct(1, d1) && numpct(2, d2);
 			f.args[0].px = (float)d0;
 			f.args[1].px = (float)d1;
+			f.z = (float)d2;
 		} else if ((name == "rotate" || name == "rotatez") && n == 1) {
 			f.kind = TransformFunction::ROTATE;
 			ok = ang(0, d0);
 			f.args[0].px = (float)d0;
+		} else if ((name == "rotatex" || name == "rotatey") && n == 1) {
+			f.kind = TransformFunction::ROTATE3D;
+			ok = ang(0, d0);
+			f.args[0].px = (float)d0;
+			f.axis[0] = name == "rotatex" ? 1.0f : 0.0f;
+			f.axis[1] = name == "rotatey" ? 1.0f : 0.0f;
+			f.axis[2] = 0.0f;
+		} else if (name == "rotate3d" && n == 4) {
+			f.kind = TransformFunction::ROTATE3D;
+			ok = num(0, d0) && num(1, d1) && num(2, d2) && ang(3, d3);
+			f.axis[0] = (float)d0;
+			f.axis[1] = (float)d1;
+			f.axis[2] = (float)d2;
+			f.args[0].px = (float)d3;
+		} else if (name == "perspective" && n == 1) {
+			f.kind = TransformFunction::PERSPECTIVE;
+			if (args.write[0].accept_ident("none")) {
+				ok = args.write[0].at_end();
+				f.args[0].px = 0.0f;
+			} else {
+				float d = 0;
+				ok = len(0, d) && d >= 0.0f;
+				// A distance under 1px is taken as 1px (CSS Transforms 2); perspective(0) is that too, not none.
+				f.args[0].px = MAX(d, 1.0f);
+			}
 		} else if (name == "skew" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::SKEW;
 			ok = ang(0, d0) && (n == 1 || ang(1, d1));
@@ -1586,7 +1634,17 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		} else if (name == "matrix" && n == 6) {
 			f.kind = TransformFunction::MATRIX;
 			ok = true;
+			// a b c d e f: columns 0 and 1 and the translation of the 4x4.
+			static const int slot[6] = { 0, 1, 4, 5, 12, 13 };
 			for (int i = 0; i < 6 && ok; i++) {
+				double v;
+				ok = num(i, v);
+				f.matrix[slot[i]] = (float)v;
+			}
+		} else if (name == "matrix3d" && n == 16) {
+			f.kind = TransformFunction::MATRIX3D;
+			ok = true;
+			for (int i = 0; i < 16 && ok; i++) {
 				double v;
 				ok = num(i, v);
 				f.matrix[i] = (float)v;
