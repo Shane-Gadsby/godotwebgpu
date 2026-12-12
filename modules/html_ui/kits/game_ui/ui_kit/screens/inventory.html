@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Inventory</title>
+</head>
+<body>
+	<main class="ui-screen" aria-labelledby="title">
+		<header class="ui-header">
+			<h1 id="title" class="ui-title">Inventory</h1>
+			<p class="ui-subtitle"><span class="ui-currency" id="gold">0</span> <span>gold</span> &middot; <span id="slots-used"></span></p>
+		</header>
+
+		<div class="ui-split">
+			<section class="ui-panel grow">
+				<div class="ui-tabs" role="tablist" aria-label="Item categories">
+					<button role="tab" data-category="" aria-selected="true">All</button>
+					<button role="tab" data-category="weapon" aria-selected="false">Weapons</button>
+					<button role="tab" data-category="consumable" aria-selected="false">Consumables</button>
+					<button role="tab" data-category="material" aria-selected="false">Materials</button>
+				</div>
+				<ul id="slots" class="ui-slots" role="listbox" aria-label="Items"></ul>
+				<p id="empty" class="ui-note" hidden>Nothing here.</p>
+			</section>
+
+			<aside class="ui-panel side" aria-live="polite" aria-label="Item details">
+				<h2 id="item-name" class="ui-item-name"></h2>
+				<span id="item-rarity" class="ui-badge"></span>
+				<p id="item-desc" class="ui-muted"></p>
+				<ul id="item-stats" class="ui-stats"></ul>
+				<div class="ui-actions">
+					<button id="use" class="primary">Use</button>
+					<button id="equip">Equip</button>
+					<button id="drop" class="danger">Drop</button>
+				</div>
+			</aside>
+		</div>
+
+		<footer class="ui-actionbar">
+			<span class="item"><godot-input action="ui_left"></godot-input><godot-input action="ui_right"></godot-input> Browse</span>
+			<span class="item"><godot-input action="ui_accept"></godot-input> Select</span>
+			<span class="item"><godot-input action="ui_kit_tab_prev"></godot-input><godot-input action="ui_kit_tab_next"></godot-input> Category</span>
+			<span class="item"><godot-input action="ui_cancel"></godot-input> Close</span>
+		</footer>
+	</main>
+</body>
+</html>

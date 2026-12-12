@@ -1,0 +1,58 @@
+/*
+ * Sci-fi: cut corners, a cyan line and a monospace face. The same custom properties as clean.css and fantasy.css, with other
+ * values, and nothing else: this file is the whole difference between the two looks.
+ */
+
+:root {
+	--ui-bg: #05080d;
+	--ui-scrim: rgba(2, 6, 10, 0.82);
+	--ui-surface: #0b141c;
+	--ui-surface-raised: #10202b;
+	--ui-surface-hover: #15303f;
+	--ui-surface-sunken: #060d13;
+	--ui-text: #d6f4ff;
+	--ui-text-muted: #6f95a8;
+	--ui-text-on-accent: #03141c;
+	--ui-accent: #19e3ff;
+	--ui-accent-hover: #6cf0ff;
+	--ui-danger: #ff4d6a;
+	--ui-success: #3dffa5;
+	--ui-warning: #ffc233;
+	--ui-border: #17485c;
+	--ui-border-strong: #1f7a99;
+	--ui-focus: #19e3ff;
+	--ui-health: #ff4d6a;
+	--ui-stamina: #ffc233;
+	--ui-mana: #19e3ff;
+	--ui-rarity-common: #6f95a8;
+	--ui-rarity-rare: #19e3ff;
+	--ui-rarity-epic: #d36bff;
+
+	--ui-radius: 0px;
+	--ui-radius-large: 0px;
+	--ui-border-width: 1px;
+	--ui-border-style: solid;
+	--ui-panel-border-width: 1px;
+	--ui-btn-clip: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+	--ui-panel-clip: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+	--ui-shadow: 0 0 0 1px rgba(25, 227, 255, 0.18), 0 0 30px rgba(25, 227, 255, 0.12);
+	--ui-focus-ring: 0 0 14px rgba(25, 227, 255, 0.65);
+	--ui-panel-background: linear-gradient(180deg, #0d1822 0%, #0a131a 100%);
+	--ui-button-background: linear-gradient(180deg, #123040 0%, #0d2230 100%);
+	--ui-title-ornament: "//\00a0";
+
+	--ui-font: "JetBrains Mono", "Inter", monospace;
+	--ui-font-display: "JetBrains Mono", "Inter", monospace;
+	--ui-font-size: 17px;
+	--ui-title-size: 2.3rem;
+	--ui-title-transform: uppercase;
+	--ui-title-spacing: 0.16em;
+	--ui-label-transform: uppercase;
+	--ui-label-spacing: 0.08em;
+	--ui-weight-bold: 700;
+
+	--ui-gap: 0.7rem;
+	--ui-pad: 1rem;
+	--ui-touch-min: 2.75rem;
+	--ui-speed: 0.12s;
+}

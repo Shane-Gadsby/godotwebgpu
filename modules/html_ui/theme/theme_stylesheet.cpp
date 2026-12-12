@@ -769,6 +769,13 @@ public:
 	StyleResult style;
 	Vector<RuleInfo> rules;
 	Vector<int> line_starts;
+	// Where each part of `data.source` came from when the sheet pulled others in with @import (empty: all of it is `path`).
+	struct Segment {
+		int begin = 0;
+		String path;
+		int line_base = 0; // offset of the segment's first character in the merged source
+	};
+	Vector<Segment> segments;
 	ItemValueBuilder values;
 	HashMap<String, HashSet<String>> class_types; // class -> the types it is used with
 	Vector<Target> targets;
@@ -778,10 +785,40 @@ public:
 	bool uses_item_attribute = false;
 	bool has_root_font = false;
 
-	Resolver(const CssStyleSheetData &p_data, const String &p_path, Theme::StylesheetResult &p_out) :
-			data(p_data), path(p_path), out(p_out) {
+	Resolver(const CssStyleSheetData &p_data, const String &p_path, Theme::StylesheetResult &p_out, const Vector<Segment> &p_segments = Vector<Segment>()) :
+			data(p_data), path(p_path), out(p_out), segments(p_segments) {
 		values.base_path = p_path;
 		values.data = &p_data;
+	}
+
+	// A line of the merged source (1-based) as the file it came from and the line within that file.
+	int segment_of_line(int p_line) const {
+		if (segments.is_empty() || p_line < 1 || p_line > line_starts.size()) {
+			return -1;
+		}
+		const int offset = line_starts[p_line - 1];
+		int found = 0;
+		for (int i = 0; i < segments.size(); i++) {
+			if (segments[i].begin <= offset) {
+				found = i;
+			} else {
+				break;
+			}
+		}
+		return found;
+	}
+
+	String path_of_line(int p_line) const {
+		const int s = segment_of_line(p_line);
+		return s < 0 ? path : segments[s].path;
+	}
+
+	int local_line(int p_line) const {
+		const int s = segment_of_line(p_line);
+		if (s < 0) {
+			return p_line;
+		}
+		return p_line - line_of(segments[s].begin) + 1;
 	}
 
 	int line_of(int p_offset) const {
@@ -805,7 +842,11 @@ public:
 	}
 
 	void warn(int p_line, const String &p_message) {
-		const String text = vformat("%s:%d: %s", path, p_line, p_message);
+		warn_file(path_of_line(p_line), local_line(p_line), p_message);
+	}
+
+	void warn_file(const String &p_path, int p_line, const String &p_message) {
+		const String text = vformat("%s:%d: %s", p_path, p_line, p_message);
 		if (warned.has(text)) {
 			return;
 		}
@@ -822,6 +863,8 @@ public:
 		const CssRule &rule = data.rules[p_match.rule];
 		const CssDeclaration &decl = rule.declarations[p_match.declaration];
 		link.line = line_of(decl.span.begin);
+		link.path = path_of_line(link.line);
+		link.line = local_line(link.line);
 		link.selector = text_of(rule.prelude_span);
 		link.declaration = text_of(decl.span);
 		if (link.declaration.ends_with(";")) {
@@ -1251,8 +1294,9 @@ public:
 			// The first rule that names the class.
 			for (int i = 0; i < rules.size(); i++) {
 				if (rules[i].style && rules[i].classes.has(p_target.klass) && rules[i].types.has(p_target.type)) {
-					v.link.path = path;
 					v.link.line = line_of(data.rules[i].prelude_span.begin);
+					v.link.path = path_of_line(v.link.line);
+					v.link.line = local_line(v.link.line);
 					v.link.selector = text_of(data.rules[i].prelude_span);
 					break;
 				}
@@ -1411,7 +1455,7 @@ public:
 		Variant value;
 		String why;
 		if (!values.build(p_kind, p_tokens, value, why)) {
-			warn(p_link.line, vformat("%s: '%s' %s", p_link.declaration.is_empty() ? p_item : p_link.declaration.get_slicec(':', 0).strip_edges(), css_serialize_tokens(_trimmed(p_tokens)), why));
+			warn_file(p_link.path, p_link.line, vformat("%s: '%s' %s", p_link.declaration.is_empty() ? p_item : p_link.declaration.get_slicec(':', 0).strip_edges(), css_serialize_tokens(_trimmed(p_tokens)), why));
 			return;
 		}
 		add_item(p_kind, p_type, p_item, value, p_link);
@@ -1463,8 +1507,8 @@ public:
 			const HashMap<String, Theme::DataType> *kinds = uni.kinds.getptr(base_type.is_empty() ? type : base_type);
 			const Theme::DataType *found = kinds ? kinds->getptr(item) : nullptr;
 			Theme::ItemLink link;
-			link.path = path;
-			link.line = v.line;
+			link.path = path_of_line(v.line);
+			link.line = local_line(v.line);
 			link.selector = v.selector;
 			link.declaration = v.name + ": " + v.value_text;
 			if (found) {
@@ -1631,6 +1675,89 @@ void ThemeStylesheet::resolve_data(const CssStyleSheetData &p_data, const String
 	resolver.run();
 }
 
+namespace {
+
+constexpr int MAX_THEME_IMPORT_DEPTH = 8;
+
+String resolve_import_path(const String &p_href, const String &p_base_path) {
+	String href = p_href.strip_edges();
+	if (href.contains("://")) {
+		return href;
+	}
+	if (href.begins_with("/") || p_base_path.is_empty()) {
+		return href;
+	}
+	return p_base_path.get_base_dir().path_join(href).simplify_path();
+}
+
+// The text of a sheet with the sheets it @imports in front of it, each one's own imports first (the order the cascade gives them),
+// and where every piece came from. Every piece ends with a line break, so a piece always starts a line.
+void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<String> &r_stack, String &r_text, Vector<Resolver::Segment> &r_segments, Vector<Ref<Resource>> &r_dependencies, Vector<String> &r_warnings, bool p_root) {
+	const CssStyleSheetData &data = p_sheet->get_data();
+	for (const int top : data.top_level) {
+		const CssRule &rule = data.rules[top];
+		if (rule.type != CSS_RULE_IMPORT || rule.name.strip_edges().is_empty()) {
+			continue;
+		}
+		const String path = resolve_import_path(rule.name, p_sheet->get_path());
+		if (p_depth >= MAX_THEME_IMPORT_DEPTH) {
+			r_warnings.push_back(vformat("%s: @import '%s' goes more than %d levels deep and is skipped", p_sheet->get_path(), rule.name, MAX_THEME_IMPORT_DEPTH));
+			continue;
+		}
+		if (r_stack.has(path)) {
+			r_warnings.push_back(vformat("%s: @import '%s' imports itself, directly or through another sheet", p_sheet->get_path(), path));
+			continue;
+		}
+		Ref<CssStyleSheet> imported = ResourceLoader::load(path, "CssStyleSheet");
+		if (imported.is_null()) {
+			r_warnings.push_back(vformat("%s: @import '%s' could not be loaded", p_sheet->get_path(), path));
+			continue;
+		}
+		r_dependencies.push_back(imported);
+		r_stack.push_back(path);
+		expand_imports(imported, p_depth + 1, r_stack, r_text, r_segments, r_dependencies, r_warnings, false);
+		r_stack.resize(r_stack.size() - 1);
+	}
+	Resolver::Segment seg;
+	seg.begin = r_text.length();
+	seg.path = p_sheet->get_path();
+	r_segments.push_back(seg);
+	// Each file was parsed on its own, so an @import that came after a rule is already a warning of that file's parse and was dropped
+	// (as in Chrome); what the file imported is already in front of its text. The @import rules are blanked out of the text taken
+	// in, keeping every offset and line, so the one parse of the merged text never meets an @import after the rules in front of it.
+	for (const String &error : data.errors) {
+		r_warnings.push_back(p_sheet->get_path() + ":" + error);
+	}
+	String own = data.source;
+	auto blank = [&own](const SourceSpan &p_span) {
+		if (p_span.begin < 0 || p_span.end > own.length() || p_span.end <= p_span.begin) {
+			return;
+		}
+		for (int i = p_span.begin; i < p_span.end; i++) {
+			if (own[i] != '\n') {
+				own[i] = ' ';
+			}
+		}
+	};
+	for (const int top : data.top_level) {
+		if (data.rules[top].type == CSS_RULE_IMPORT) {
+			blank(data.rules[top].span);
+		}
+	}
+	for (const CssDroppedRule &dropped : data.dropped_rules) {
+		if (dropped.at_rule && dropped.at_name == StringName("import")) {
+			blank(dropped.span);
+		}
+	}
+	r_text += own;
+	if (!own.ends_with("\n")) {
+		r_text += "\n";
+	}
+	(void)p_root;
+}
+
+} // namespace
+
 void ThemeStylesheet::resolve_text(const String &p_css, const String &p_path, Theme::StylesheetResult &r_result) {
 	CssStyleSheetData data;
 	data.source = p_css;
@@ -1645,7 +1772,44 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 		r_result.warnings.push_back(vformat("%s: Theme.stylesheet must be a CssStyleSheet", p_sheet.is_valid() ? p_sheet->get_path() : String()));
 		return;
 	}
-	resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+	bool has_imports = false;
+	for (const int top : sheet->get_data().top_level) {
+		if (sheet->get_data().rules[top].type == CSS_RULE_IMPORT) {
+			has_imports = true;
+			break;
+		}
+	}
+	if (!has_imports) {
+		resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+		return;
+	}
+	// A sheet that @imports others is read as one: the imported rules in front, so the sheet's own win on a tie, as in a page.
+	// Warnings and links still name the file and the line a declaration is in.
+	Vector<String> stack;
+	stack.push_back(sheet->get_path());
+	String text;
+	Vector<Resolver::Segment> segments;
+	Vector<Ref<Resource>> dependencies;
+	expand_imports(sheet, 0, stack, text, segments, dependencies, r_result.warnings, true);
+	// An edit of an imported sheet is an edit of this one as far as the Theme is concerned: it listens to `changed` of its own.
+	// The sheet keeps them alive: a resource nobody holds leaves the cache, and the next load of its file would be another object.
+	Array held;
+	for (const Ref<Resource> &dependency : dependencies) {
+		held.push_back(dependency);
+	}
+	sheet->set_meta(SNAME("_theme_imports"), held);
+	for (const Ref<Resource> &dependency : dependencies) {
+		const Callable touch = Callable(sheet.ptr(), SNAME("emit_changed"));
+		if (!dependency->is_connected(SNAME("changed"), touch)) {
+			dependency->connect(SNAME("changed"), touch);
+		}
+	}
+	CssStyleSheetData merged;
+	merged.source = text;
+	merged.source_path = sheet->get_path();
+	css_parse_stylesheet(text, merged);
+	Resolver resolver(merged, sheet->get_path(), r_result, segments);
+	resolver.run();
 }
 
 void ThemeStylesheet::install() {

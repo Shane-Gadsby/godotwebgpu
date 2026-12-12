@@ -81,6 +81,7 @@ skip = [
 	"modules/html_ui/layout/hyphenation/*.hyp.txt",
 	"modules/html_ui/view/html_locale_currency_data.h", # generated from Chrome's Intl: currency names in 25 languages
 	"modules/html_ui/tests/test_html_ui_currency.h", # rows of what Chrome wrote
+	"modules/html_ui/kits/game_ui/ui_kit/strings.gd", # the kit's French, German and Spanish strings
 	"platform/android/java/lib/src/main/java/com/*",
 	"platform/web/package-lock.json",
 ]

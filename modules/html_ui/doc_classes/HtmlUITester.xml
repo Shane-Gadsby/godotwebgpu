@@ -292,6 +292,22 @@
 				Whether the text of [param target], white space collapsed and trimmed, is [param expected] (or contains it).
 			</description>
 		</method>
+		<method name="get_shown_text">
+			<return type="String" />
+			<param index="0" name="target" type="Variant" />
+			<description>
+				The text of [param target] as the page shows it: the text boxes layout made, after translation, with the white space collapsed by layout and the ends trimmed. Empty when the element has no box.
+			</description>
+		</method>
+		<method name="assert_shown_text">
+			<return type="bool" />
+			<param index="0" name="target" type="Variant" />
+			<param index="1" name="expected" type="String" />
+			<param index="2" name="contains" type="bool" default="false" />
+			<description>
+				Whether the text the page shows for [param target] (see [method get_shown_text]) is [param expected] (or contains it). [method assert_text] compares the text in the document, which a translation does not change; this one compares what a player reads, so it is the one to use for localisation tests.
+			</description>
+		</method>
 		<method name="assert_visible">
 			<return type="bool" />
 			<param index="0" name="target" type="Variant" />
