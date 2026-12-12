@@ -68,8 +68,16 @@ func _linked_count(theme: Theme, kind: int, type_name: String) -> int:
 	return n
 
 
+var original_css := ""
+
+
 func _run() -> void:
 	await _seconds(2.0)
+	original_css = FileAccess.get_file_as_string("res://style.css")
+	if OS.get_environment("THEME_TEST_ONLY_PLAY") == "1":
+		await _play()
+		_done()
+		return
 	var theme: Theme = load("res://theme.tres")
 	_check("the theme loads its style sheet", theme.stylesheet != null and theme.stylesheet.resource_path == "res://style.css")
 	_check("Button/normal is linked", theme.is_theme_item_linked(Theme.DATA_TYPE_STYLEBOX, "normal", "Button"))
@@ -99,7 +107,22 @@ func _run() -> void:
 				selected = true
 	_check("the Button type is selectable", selected)
 	await _frames(20)
+	if not shots.is_empty():
+		# The bottom panel full height, for the still.
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_F12
+		ev.shift_pressed = true
+		ev.pressed = true
+		Input.parse_input_event(ev)
+		await _frames(30)
 	await _shot("theme_editor_linked")
+	if not shots.is_empty():
+		var ev2 := InputEventKey.new()
+		ev2.keycode = KEY_F12
+		ev2.shift_pressed = true
+		ev2.pressed = true
+		Input.parse_input_event(ev2)
+		await _frames(20)
 
 	var goto_buttons: Array[Button] = []
 	var unlink_buttons: Array[Button] = []
@@ -137,12 +160,7 @@ func _run() -> void:
 			code.text = code.text.replace("--accent: #4f8cff;", "--accent: #11aa55;")
 			code.text_changed.emit()
 			await _frames(5)
-			var ev := InputEventKey.new()
-			ev.keycode = KEY_S
-			ev.ctrl_pressed = true
-			ev.pressed = true
-			code.grab_focus()
-			Input.parse_input_event(ev)
+			_save_in_script_editor(code)
 			await _seconds(1.5)
 			_check("saving in the script editor reaches the theme", absf(theme.get_stylesheet_variable("--accent").g - 0.6667) < 0.001 and theme.get_stylesheet_variable("--accent") != accent_before, str(theme.get_stylesheet_variable("--accent")))
 			await _seconds(1.2)
@@ -188,22 +206,86 @@ func _run() -> void:
 	_done()
 
 
-# The project runs from the editor and the sheet is edited under it: the game prints "[GAME] theme changed ..." (main.gd).
+# The project runs from the editor and the sheet is edited under it, first in the script editor (typed and saved there), then
+# from outside while the scene is open: the game prints "[GAME] theme changed ..." (main.gd) for each.
 func _play() -> void:
-	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--accent: #22cc88;", "--accent: #4f8cff;"))
+	var settings := EditorInterface.get_editor_settings()
+	settings.set_setting("run/window_placement/game_embed_mode", -1)
+	settings.set_setting("run/window_placement/rect", 2)
+	settings.set_setting("run/window_placement/rect_custom_position", Vector2(960, 0))
+	_write_css(original_css)
 	await _seconds(1.5)
+	EditorInterface.open_scene_from_path("res://main.tscn")
+	await _seconds(1.0)
 	EditorInterface.play_main_scene()
-	await _seconds(6.0)
-	print("[THEME-TEST] EDIT 1")
-	var css := FileAccess.get_file_as_string("res://style.css")
-	_write_css(css.replace("--accent: #4f8cff;", "--accent: #ff7a1a;").replace("--surface-hi: #2a303c;", "--surface-hi: #4a3626;"))
+	await _seconds(5.0)
+
+	# The sheet in the script editor.
+	EditorInterface.edit_resource(load("res://style.css"))
+	await _seconds(2.0)
+	var current := EditorInterface.get_script_editor().get_current_editor()
+	var code: CodeEdit = current.get_base_editor() if current else null
+	if code:
+		print("[THEME-TEST] EDIT 1 (script editor)")
+		await _type_edit(code, "--accent: #4f8cff;", "--accent: #ff7a1a;")
+		await _seconds(3.0)
+		print("[THEME-TEST] EDIT 2 (script editor)")
+		await _type_edit(code, "--radius: 8px;", "--radius: 20px;")
+		await _type_edit(code, "--accent: #ff7a1a;", "--accent: #c04bff;")
+		await _seconds(3.0)
+
+	# From outside, with the scene on screen.
+	EditorInterface.set_main_screen_editor("2D")
+	EditorInterface.open_scene_from_path("res://main.tscn")
+	await _seconds(2.5)
+	print("[THEME-TEST] EDIT 3 (from outside)")
+	await _seconds(1.2)
+	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--surface-hi: #2a303c;", "--surface-hi: #3a2a50;").replace("--surface: #1e222b;", "--surface: #2a1e33;"))
 	await _seconds(4.0)
-	print("[THEME-TEST] EDIT 2")
-	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--radius: 8px;", "--radius: 20px;").replace("--accent: #ff7a1a;", "--accent: #c04bff;"))
+	print("[THEME-TEST] EDIT 4 (from outside)")
+	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--accent: #c04bff;", "--accent: #22cc88;").replace("--radius: 20px;", "--radius: 2px;"))
 	await _seconds(4.0)
 	print("[THEME-TEST] STOP")
 	EditorInterface.stop_playing_scene()
 	await _seconds(1.0)
+
+
+# Types the replacement in, a character at a time as far as the eye can see, then saves with Ctrl+S.
+func _type_edit(code: CodeEdit, from: String, to: String) -> void:
+	var line := -1
+	for i in code.get_line_count():
+		if code.get_line(i).contains(from):
+			line = i
+			break
+	if line < 0:
+		return
+	code.set_caret_line(line)
+	code.center_viewport_to_caret()
+	await _seconds(0.8)
+	code.set_line(line, code.get_line(line).replace(from, to))
+	code.text_changed.emit()
+	await _seconds(0.5)
+	_save_in_script_editor(code)
+	await _seconds(0.5)
+
+
+# File > Save of the script editor, as a click on the menu does it.
+func _save_in_script_editor(code: CodeEdit) -> void:
+	var script_editor := EditorInterface.get_script_editor()
+	for menu: MenuButton in _find_all(script_editor, "MenuButton", []):
+		if menu.text != "File":
+			continue
+		var popup := menu.get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "Save":
+				popup.id_pressed.emit(popup.get_item_id(i))
+				return
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_S
+	ev.ctrl_pressed = true
+	ev.pressed = true
+	code.grab_focus()
+	Input.parse_input_event(ev)
 
 
 func _done() -> void:
