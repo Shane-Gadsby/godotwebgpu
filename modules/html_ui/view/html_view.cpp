@@ -528,6 +528,11 @@ void HtmlView::_update(bool p_force) {
 	_sync_device();
 	_sync_prompts();
 	_sync_cursor_element();
+	// A scroll moves what anchored boxes are positioned against, and may flip them to another side: tell their @container anchored()
+	// conditions before style runs. (A layout run reports it again at its end, below.)
+	if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+		_sync_container_sizes();
+	}
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -624,6 +629,21 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+			// The scroll moved the anchors, which can put a tooltip on another side of its anchor than at scroll 0: report that too.
+			int pass = 0;
+			while (_sync_container_sizes()) {
+				if (++pass > MAX_CONTAINER_QUERY_PASSES) {
+					queue_update();
+					break;
+				}
+				if (style_engine.update(dom, style_result, false)) {
+					animating = true;
+				}
+				layout_engine.layout(dom, style_result, size, layout_tree);
+				_apply_scroll_offsets();
+			}
+		}
 		scroller.after_layout(*this);
 		timelines_dirty = true;
 		_position_slots();
@@ -723,15 +743,30 @@ bool HtmlView::_sync_container_sizes() {
 	bool restyle = false;
 	for (const NodeId n : style_engine.get_query_containers()) {
 		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
-		if (!it || it->value >= layout_tree.boxes.size()) {
+		const bool anchored = style_engine.is_anchored_container(n);
+		if (!it || it->value >= layout_tree.boxes.size() || layout_tree.boxes[it->value].node != n) {
+			if (anchored && style_engine.set_anchored_state(dom, n, StyleEngine::AnchoredState())) {
+				restyle = true; // no box, so no placement: an anchored() condition no longer matches
+			}
 			continue;
 		}
-		const Box &bx = layout_tree.boxes[it->value];
-		if (bx.node != n) {
-			continue;
-		}
+		const BoxId id = it->value;
+		const Box &bx = layout_tree.boxes[id];
 		if (style_engine.set_container_size(dom, n, bx.content_rect().size)) {
 			restyle = true;
+		}
+		if (anchored) {
+			StyleEngine::AnchoredState state;
+			const HashMap<BoxId, LayoutTree::AnchorPlacement>::ConstIterator pl = layout_tree.anchor_placement.find(id);
+			if (pl) {
+				state.placed = true;
+				state.fallback_used = pl->value.fallback_used;
+				state.fallback = pl->value.fallback;
+				state.side = pl->value.side;
+			}
+			if (style_engine.set_anchored_state(dom, n, state)) {
+				restyle = true;
+			}
 		}
 	}
 	return restyle;

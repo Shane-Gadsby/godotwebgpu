@@ -481,6 +481,11 @@ struct ContainerQueryInput {
 	float width = 0.0f;
 	float height = 0.0f;
 	float font_size = 16.0f; // The container's, for em units in the condition.
+	// An anchored container (container-type: anchored): where layout placed it. anchored() asks about these.
+	bool anchored_known = false;
+	bool fallback_used = false; // a position-try fallback is in use (otherwise the box is where its own styles put it)
+	PositionTryOption fallback; // which, when one is
+	uint8_t side = 0; // AnchorSide
 };
 // The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
 // p_has_name: the first token is a container name, not part of the condition.

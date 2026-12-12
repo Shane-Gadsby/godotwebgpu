@@ -243,7 +243,8 @@ enum ContainerType : uint8_t {
 // The axes a query container (and its containment) covers. Horizontal writing modes only: inline is x, block is y.
 enum ContainerAxis : uint8_t {
 	CONTAINER_AXIS_INLINE = 1,
-	CONTAINER_AXIS_BLOCK = 2
+	CONTAINER_AXIS_BLOCK = 2,
+	CONTAINER_AXIS_ANCHORED = 4 // container-type: anchored: not an axis, but the same bit set says what a container answers to
 };
 enum Direction : uint8_t {
 	DIRECTION_LTR,
@@ -342,6 +343,17 @@ struct PositionTryOption {
 	uint8_t tactic_count = 0;
 	PositionArea area; // is_set: a position-area option
 	bool operator==(const PositionTryOption &p_o) const { return name == p_o.name && tactic_count == p_o.tactic_count && tactics[0] == p_o.tactics[0] && tactics[1] == p_o.tactics[1] && tactics[2] == p_o.tactics[2] && area == p_o.area; }
+};
+
+// Which side of its anchor a positioned box ended up on, after the position-try fallbacks: what `@container anchored(-godot-side: ...)`
+// answers. A box above the anchor is TOP, so the edge of the box that faces the anchor is its bottom one.
+enum AnchorSide : uint8_t {
+	ANCHOR_SIDE_NONE, // not positioned against an anchor (or the anchor was not found)
+	ANCHOR_SIDE_TOP,
+	ANCHOR_SIDE_RIGHT,
+	ANCHOR_SIDE_BOTTOM,
+	ANCHOR_SIDE_LEFT,
+	ANCHOR_SIDE_OVERLAP // the box covers the anchor
 };
 
 // Grid.
@@ -909,6 +921,7 @@ struct ComputedStyle {
 
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
+	bool container_anchored = false; // container-type: anchored (alone or with size / inline-size): @container anchored() asks about it
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
@@ -1018,6 +1031,15 @@ struct ComputedStyle {
 			return 0;
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
+	}
+	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
+	// size containment, only a box (it is positioned against an anchor, which layout reports).
+	uint8_t query_axes() const {
+		uint8_t axes = contained_axes();
+		if (container_anchored && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			axes |= CONTAINER_AXIS_ANCHORED;
+		}
+		return axes;
 	}
 	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
 };

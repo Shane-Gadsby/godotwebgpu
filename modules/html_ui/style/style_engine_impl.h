@@ -93,6 +93,11 @@ struct ContainerInfo {
 	float width = 0.0f; // Content box, px.
 	float height = 0.0f;
 	float font_size = 16.0f;
+	// Anchored containers: where layout placed the box against its anchor (set_anchored_state()).
+	bool has_anchor_state = false;
+	bool fallback_used = false;
+	PositionTryOption fallback;
+	uint8_t side = 0; // AnchorSide
 };
 
 struct IndexedSelector {
@@ -273,6 +278,7 @@ struct StyleEngine::Impl {
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
 	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
+	bool mark_container_restyle(Dom &p_dom, NodeId p_node, bool p_first);
 	bool note_container(NodeId p_node, const ComputedStyle &p_style); // True when the element's container-ness changed.
 	void resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const;
 	bool cascade_uses_cq(const CascadeResult &p_cascade) const;

@@ -198,6 +198,18 @@ public:
 	// Reports one container's content box. Returns true when descendants were marked for restyle: only if the size changed
 	// and some @container condition for this container changed its answer, or a cq unit is in use.
 	bool set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p_content_size);
+	// Anchored containers (container-type: anchored, CSS Anchor Positioning 2): `@container anchored(fallback: ...)` and the
+	// engine's `anchored(-godot-side: ...)` ask where layout put the positioned box against its anchor. Same loop as the sizes:
+	// report it after layout; true means descendants (and the container's pseudo-elements) were marked for restyle.
+	// p_placed false: the box has no placement (not laid out, or not anchored), so no anchored() condition matches.
+	struct AnchoredState {
+		bool placed = false;
+		bool fallback_used = false;
+		PositionTryOption fallback;
+		uint8_t side = 0; // AnchorSide
+	};
+	bool is_anchored_container(NodeId p_node) const;
+	bool set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredState &p_state);
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;

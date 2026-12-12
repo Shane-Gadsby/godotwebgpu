@@ -66,6 +66,8 @@ void LayoutTree::clear() {
 	anchored_next = 0;
 	anchored_state.clear();
 	anchored_static.clear();
+	anchored_base.clear();
+	anchor_placement.clear();
 	anchor_trial = false;
 	anchor_trial_deferred.clear();
 	anchor_index.clear();

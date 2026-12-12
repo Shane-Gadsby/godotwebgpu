@@ -571,7 +571,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_RESET, counter_reset)
 			CP(CSS_PROP_COUNTER_INCREMENT, counter_increment)
 			CP(CSS_PROP_COUNTER_SET, counter_set)
-			CP(CSS_PROP_CONTAINER_TYPE, container_type)
+		case CSS_PROP_CONTAINER_TYPE:
+			to.container_type = from.container_type;
+			to.container_anchored = from.container_anchored;
+			return;
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
 			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
 			CP(CSS_PROP_POSITION_AREA, position_area)
@@ -2799,12 +2802,37 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.content_visibility = (ContentVisibility)v;
 			return true;
-		case CSS_PROP_CONTAINER_TYPE:
-			if (!kw_only(r, kw_container_type, v)) {
+		case CSS_PROP_CONTAINER_TYPE: {
+			// normal | [ size | inline-size ] || anchored (Chrome 143 shipped anchored; it combines with a size type)
+			bool anchored = false, have_size = false, have_normal = false;
+			ContainerType type = CONTAINER_NORMAL;
+			while (!r.at_end()) {
+				const CssToken *k = r.peek();
+				if (!k || k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				if (css_ascii_eq(k->value, "anchored")) {
+					if (anchored) {
+						return false;
+					}
+					anchored = true;
+					r.next();
+				} else {
+					if (have_size || have_normal || !read_kw(r, kw_container_type, v)) {
+						return false;
+					}
+					type = (ContainerType)v;
+					have_size = type != CONTAINER_NORMAL;
+					have_normal = type == CONTAINER_NORMAL;
+				}
+			}
+			if ((have_normal && anchored) || (!have_size && !have_normal && !anchored)) {
 				return false;
 			}
-			s.container_type = (ContainerType)v;
+			s.container_type = type;
+			s.container_anchored = anchored;
 			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3708,6 +3736,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_increment)
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
+	LAYOUT(container_anchored)
 	LAYOUT(container_names)
 	LAYOUT(anchor_names)
 	LAYOUT(position_anchor)

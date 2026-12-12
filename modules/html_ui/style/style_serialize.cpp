@@ -1287,6 +1287,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r;
 		}
 		case CSS_PROP_CONTAINER_TYPE:
+			if (s.container_anchored) {
+				return s.container_type == CONTAINER_NORMAL ? String("anchored") : String(css_keyword_name(s.container_type, kw_container_type)) + " anchored";
+			}
 			return css_keyword_name(s.container_type, kw_container_type);
 		case CSS_PROP_APPEARANCE:
 			return css_keyword_name(s.appearance, kw_appearance);
@@ -1351,7 +1354,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return s.view_transition_name == StringName() ? String("none") : String(s.view_transition_name);
 		case CSS_PROP_CONTAINER: {
 			const String name = css_serialize_property(CSS_PROP_CONTAINER_NAME, s);
-			return s.container_type == CONTAINER_NORMAL ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);
+			return s.container_type == CONTAINER_NORMAL && !s.container_anchored ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);
 		}
 
 		// ---- Shorthands ----
