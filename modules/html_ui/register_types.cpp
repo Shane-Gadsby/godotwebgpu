@@ -55,8 +55,12 @@
 #include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
+#include "editor/editor_html_language.h"
+#include "editor/editor_node.h"
+#include "editor/export/editor_export.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
+#include "editor/html_ui_export_plugin.h"
 #endif
 
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
@@ -69,9 +73,19 @@
 static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
 static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 
+#ifdef TOOLS_ENABLED
+static void html_ui_editor_init() {
+	Ref<HtmlUIExportPlugin> export_plugin;
+	export_plugin.instantiate();
+	EditorExport::get_singleton()->add_export_plugin(export_plugin);
+}
+#endif
+
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
+		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
@@ -105,10 +119,15 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/svg_files", PROPERTY_HINT_ENUM, "Referenced by Documents,All,None"), 0);
 	// HDR UI brightness (view/html_view_hdr.cpp): the nits a page's white is shown at on an HDR display; 0 is the window's reference white.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/hdr/paper_white_nits", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_sound", PROPERTY_HINT_ENUM, "Auto,Normal,Reduced"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/forced_colors", PROPERTY_HINT_ENUM, "Auto,Off,Active"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/accessibility/text_scale", PROPERTY_HINT_RANGE, "0.25,4,0.05"), 1.0);

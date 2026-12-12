@@ -18,7 +18,7 @@
 			<param index="1" name="device" type="String" />
 			<param index="2" name="family" type="String" />
 			<description>
-				What to draw for [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code], [code]label[/code], [code]token[/code] and [code]family[/code]. An action with no binding on that device shows its binding on the other one.
+				What to draw for [param action] on [param device] ([code]"keyboard"[/code], [code]"gamepad"[/code] or [code]"touch"[/code]) with gamepad [param family]: a dictionary with [code]kind[/code] ([code]"texture"[/code], [code]"text"[/code] or [code]"none"[/code]), [code]texture[/code], [code]label[/code], [code]token[/code] and [code skip-lint]family[/code]. An action with no binding on that device shows its binding on the other one.
 			</description>
 		</method>
 		<method name="get_active" qualifiers="static">

@@ -318,6 +318,28 @@ TEST_CASE("[HtmlUI][Forms] textarea: newlines, caret lines and the value") {
 	memdelete(view);
 }
 
+// Task 257: a textarea does not wrap with white-space: pre or nowrap (as with wrap=off), and with text-overflow: ellipsis each line wider
+// than the box is cut and followed by an ellipsis (a fragment of no text after the lines).
+static int textarea_lines(const String &p_attrs, const String &p_style) {
+	HtmlView *view = make_view("<style>body{margin:0} textarea{font:16px/20px sans-serif;width:150px;height:80px;padding:0;border:0;" + p_style + "}</style><textarea id='t' " + p_attrs + ">one two three four five six seven eight nine ten\nshort\nsecond long long long long line here</textarea>");
+	int fragments = 0;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		if (b.node == view->get_element_by_id("t")->get_node()) {
+			fragments = b.text_fragments.size();
+		}
+	}
+	memdelete(view);
+	return fragments;
+}
+
+TEST_CASE("[HtmlUI][Forms] a textarea with white-space: pre does not wrap, and text-overflow cuts its long lines") {
+	CHECK(textarea_lines("", "white-space:pre-wrap") > 3); // the default: the long lines wrap
+	CHECK(textarea_lines("", "white-space:pre") == 3); // one fragment for each line of the value
+	CHECK(textarea_lines("", "white-space:nowrap") == 3);
+	CHECK(textarea_lines("wrap='off'", "") == 3);
+	CHECK(textarea_lines("", "white-space:pre;text-overflow:ellipsis;overflow:hidden") == 5); // the lines, and an ellipsis for each of the two wider than the box
+}
+
 TEST_CASE("[HtmlUI][Forms] placeholder state follows the value") {
 	HtmlView *view = make_view("<input id='a' placeholder='Name'><textarea id='t' placeholder='Notes'></textarea>");
 	Ref<HtmlElement> a = el(view, "a");

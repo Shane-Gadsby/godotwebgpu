@@ -86,6 +86,13 @@ public:
 
 	// The custom properties of the style sheet(s) in the text: p_path decides how it is read (an html path scans its <style> elements).
 	static StylesheetFileScan scan_text(const String &p_text, const String &p_path);
+	// The same from sheets that are parsed already (the language service parses each once): p_file_text is the whole file (its lines are
+	// the file's lines), each sheet starts at `base` in it. A sheet's rules are numbered in the order given, as scan_text() does.
+	struct ParsedSheet {
+		const CssStyleSheetData *sheet = nullptr;
+		int base = 0;
+	};
+	static StylesheetFileScan scan_parsed(const String &p_file_text, const String &p_path, const Vector<ParsedSheet> &p_sheets);
 
 	// Whether tokens (var() already substituted) are one colour.
 	static bool parse_color(const CssTokenList &p_tokens, Color &r_color);

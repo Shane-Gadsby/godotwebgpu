@@ -30,6 +30,7 @@
 
 #include "../paint/display_list_builder.h"
 #include "../paint/svg_raster.h"
+#include "image_source.h"
 #include "layout_internal.h"
 #include "media_provider.h"
 
@@ -295,7 +296,7 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 // Intrinsic size and ratio of a replaced element (content box, px).
 // An <img> whose image cannot be had: no src, a file that is not there or is not an image.
 bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
-	const String src = attr_or_empty(p_ctx.dom, p_node, "src");
+	const String src = select_image_source(p_ctx.dom, p_node, p_ctx.eng.media_env).url;
 	if (src.is_empty()) {
 		return true;
 	}
@@ -342,7 +343,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	bool no_ratio = false; // an object with a size and no intrinsic ratio: one side given leaves the other at its default
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
-		String src = attr_or_empty(dom, p_node, "src");
+		const ImageSource chosen = select_image_source(dom, p_node, p_ctx.eng.media_env);
+		const String &src = chosen.url;
 		bool svg_image = false;
 		if (!src.is_empty() && svg_is_svg_path(src)) {
 			// An SVG image has the size its root says, a side missing from it follows the other through the ratio, and none at
@@ -372,7 +374,9 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
-				natural = Vector2(tex->get_width(), tex->get_height());
+				// A candidate made for a denser screen covers fewer CSS px: its pixels over its density (srcset `2x`, or a width over
+				// the source size).
+				natural = Vector2(tex->get_width(), tex->get_height()) / chosen.density;
 			}
 		}
 		if (natural.x >= 0) {
@@ -412,7 +416,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
-		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
+		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -494,7 +498,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float avg_em = 0.0f;
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
-		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent));
+		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent + fm.line_gap));
 	} else if (tag == StringName("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -505,7 +509,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				}
 			}
 		}
-		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent + fm.line_gap);
 	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
 		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
 		float w = 0.0f, h = 0.0f;
@@ -867,6 +871,49 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 	return text;
 }
 
+// An image of a `content` value or a list marker, as an inline replaced box of p_url's natural size (a denser image-set() file
+// covers fewer CSS px). INVALID_BOX when it does not load. The painter finds the file in the box's anonymous style.
+bool generated_image_natural(FlowCtx &p_ctx, const String &p_url, float p_resolution, Vector2 &r_size) {
+	Vector2 size;
+	if (svg_is_svg_path(p_url)) {
+		const SvgFile *file = svg_load_file(p_url, p_ctx.eng.base_path, p_ctx.eng.gate);
+		if (!file) {
+			return false;
+		}
+		size = Vector2(file->info.width, file->info.height);
+		if (size.x <= 0.0f && size.y > 0.0f && file->info.ratio > 0.0f) {
+			size.x = size.y * file->info.ratio;
+		} else if (size.y <= 0.0f && size.x > 0.0f && file->info.ratio > 0.0f) {
+			size.y = size.x / file->info.ratio;
+		}
+	} else {
+		Ref<Texture2D> tex = html_ui_load_image(p_url, p_ctx.eng.base_path, p_ctx.eng.gate);
+		if (tex.is_null()) {
+			return false;
+		}
+		size = Vector2(tex->get_width(), tex->get_height()) / MAX(0.01f, p_resolution);
+	}
+	r_size = size;
+	return size.x > 0.0f && size.y > 0.0f;
+}
+
+BoxId add_generated_image(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_parent_style, PseudoElement p_pseudo, const String &p_url, float p_resolution, float p_margin_end) {
+	Vector2 size;
+	if (!generated_image_natural(p_ctx, p_url, p_resolution, size)) {
+		return INVALID_BOX;
+	}
+	ComputedStyle *st = p_ctx.make_anonymous_style(p_parent_style, DISPLAY_INLINE_BLOCK);
+	st->generated_image_url = p_url;
+	st->generated_image_resolution = p_resolution;
+	st->margin[1] = Length::make_px(p_margin_end);
+	BoxId id = add_box(p_ctx, BOX_REPLACED, p_node, st, p_pseudo, false);
+	p_ctx.b(id).inline_level = true;
+	p_ctx.b(id).intrinsic_size = size;
+	p_ctx.b(id).intrinsic_ratio = size.x / size.y;
+	append_child_box(p_ctx, p_parent, id);
+	return id;
+}
+
 String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style) {
 	if (p_marker_style && !p_marker_style->content_none) {
 		return evaluate_content(p_ctx, *p_marker_style, p_li);
@@ -935,6 +982,35 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 	p_ctx.b(id).inline_level = inline_level;
 	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || ps->overflow_x == OVERFLOW_HIDDEN || ps->overflow_x == OVERFLOW_SCROLL || ps->overflow_x == OVERFLOW_AUTO || ps->position == POSITION_ABSOLUTE || ps->position == POSITION_FIXED;
 	append_child_box(p_ctx, p_parent, id);
+	bool has_image = false;
+	for (const ContentItem &it : ps->content_items) {
+		has_image = has_image || it.kind == ContentItem::IMAGE;
+	}
+	if (has_image) {
+		// An image among the pieces: the text of each run, then the image as an inline replaced box, in order.
+		String run;
+		auto flush = [&]() {
+			if (!run.is_empty()) {
+				BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
+				p_ctx.b(t).inline_level = true;
+				p_ctx.b(t).text = run;
+				append_child_box(p_ctx, id, t);
+				run = String();
+			}
+		};
+		for (const ContentItem &it : ps->content_items) {
+			if (it.kind == ContentItem::IMAGE) {
+				flush();
+				add_generated_image(p_ctx, id, p_element, ps, p_which, it.text, it.resolution, 0.0f);
+			} else {
+				ComputedStyle one;
+				one.content_items.push_back(it);
+				run += evaluate_content(p_ctx, one, p_element);
+			}
+		}
+		flush();
+		return;
+	}
 	if (!content.is_empty()) {
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
 		p_ctx.b(t).inline_level = true;
@@ -947,6 +1023,29 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	const ComputedStyle *ms = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER);
 	if (!ms) {
 		ms = p_li_style;
+	}
+	// list-style-image: the image is the marker when it loads (7 px of padding after it, as Blink's marker has), else the type's.
+	const bool has_marker_content = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER) && !p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER)->content_none;
+	Vector2 marker_image_size;
+	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->list_style_image.url, p_li_style->list_style_image.image_resolution, marker_image_size)) {
+		const BackgroundLayer &li = p_li_style->list_style_image;
+		const bool inside = p_li_style->list_style_position == 1;
+		BoxId holder;
+		if (inside) {
+			holder = add_box(p_ctx, BOX_INLINE, p_li, ms, PSEUDO_ELEMENT_MARKER, false);
+			p_ctx.b(holder).inline_level = true;
+		} else {
+			ComputedStyle *as = p_ctx.make_anonymous_style(ms, DISPLAY_BLOCK);
+			as->white_space_collapse = WS_PRESERVE;
+			as->text_wrap_mode = TEXT_NOWRAP;
+			holder = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
+			p_ctx.b(holder).establishes_bfc = true;
+			p_ctx.b(holder).has_inline_children = true;
+		}
+		const ComputedStyle *holder_style = p_ctx.b(holder).style;
+		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
+		append_child_box(p_ctx, p_item_box, holder);
+		return;
 	}
 	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER));
 	if (text.is_empty()) {
@@ -1220,7 +1319,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 			if (cs && cs->display != DISPLAY_NONE) {
-				build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				if (tag == StringName("video")) {
+					// The control bar: the video's own children, laid out over its picture against its box (a positioned containing block).
+					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
+				} else {
+					build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				}
 			}
 		}
 		return id;
@@ -1290,7 +1394,23 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 			}
 		}
 	}
+	// The children in the order they are shown in: the DOM's, except that a translated paragraph may order its elements otherwise.
+	LocalVector<NodeId> shown_children;
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		shown_children.push_back(c);
+	}
+	{
+		LocalVector<NodeId> element_order;
+		if (dom.get_display_element_order(p_element, element_order)) {
+			uint32_t next = 0;
+			for (uint32_t i = 0; i < shown_children.size(); i++) {
+				if (element_order.find(shown_children[i]) >= 0 && next < element_order.size()) {
+					shown_children[i] = element_order[next++]; // an element of the paragraph: the next one the translation shows
+				}
+			}
+		}
+	}
+	for (const NodeId c : shown_children) {
 		p_parent = split_tail_of(p_ctx, p_parent_in); // a block-level descendant may have split the inline since
 		if (closed_details && c != only_child) {
 			continue;
@@ -1909,7 +2029,8 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block();
+	// A replaced box with children is a <video> with controls: its bar is positioned against it.
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block() || (bx.type == BOX_REPLACED && bx.first_child != INVALID_BOX);
 }
 
 // The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and

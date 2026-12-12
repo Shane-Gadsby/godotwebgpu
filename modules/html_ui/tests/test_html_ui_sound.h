@@ -30,7 +30,10 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/io/dir_access.h"
+#include "core/io/resource_saver.h"
 #include "core/object/callable_mp.h"
 #include "scene/main/scene_tree.h"
 #include "scene/resources/audio/audio_stream_wav.h"
@@ -392,6 +395,211 @@ TEST_CASE("[HtmlUI][Sound] drag start and drop") {
 	CHECK(f.rec.joined() == "drag:lift@a");
 	f.view->gui_input(button(Vector2(50, 150), false));
 	CHECK(f.rec.joined() == "drag:lift@a,drop:set@b");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Task 225: the resource gate, the engine-time rate limit, top-layer sounds, the reduced-sound preference.
+
+// Counts the warnings raised while it lives, and keeps the last message.
+struct ErrorCapture {
+	int warnings = 0;
+	String last;
+	ErrorHandlerList handler;
+	ErrorCapture() {
+		handler.errfunc = _handle;
+		handler.userdata = this;
+		add_error_handler(&handler);
+	}
+	~ErrorCapture() { remove_error_handler(&handler); }
+	static void _handle(void *p_self, const char *p_func, const char *p_file, int p_line, const char *p_error, const char *p_errorexp, bool p_editor_notify, ErrorHandlerType p_type) {
+		ErrorCapture *self = (ErrorCapture *)p_self;
+		if (p_type == ERR_HANDLER_WARNING) {
+			self->warnings++;
+		}
+		self->last = String::utf8(p_errorexp && p_errorexp[0] ? p_errorexp : p_error);
+	}
+};
+
+// A sound file in user:// for the length of a test.
+struct SoundFile {
+	String path;
+	SoundFile(const String &p_name) {
+		path = "user://" + p_name;
+		Ref<AudioStreamWAV> wav;
+		wav.instantiate();
+		REQUIRE(ResourceSaver::save(wav, path) == OK);
+	}
+	~SoundFile() { DirAccess::remove_absolute(path); }
+};
+
+TEST_CASE("[HtmlUI][Sound] a sound path goes through the resource gate: allowed roots, sandbox, .., and a cached stream cannot sneak past it") {
+	SoundFile file("html_ui_sound_gate.tres");
+	Fixture f("<p>x</p>");
+	CHECK(f.view->get_ui_sound_stream(file.path).is_valid()); // user:// is a default root
+	f.view->set_allowed_roots(PackedStringArray({ "res://ui/" }));
+	CHECK(f.view->get_ui_sound_stream(file.path).is_null()); // the stream is cached now, and refused all the same
+	CHECK(f.view->get_ui_sound_stream("res://ui/../secret/click.ogg").is_null());
+	f.view->set_allowed_roots(PackedStringArray({ "res://ui/", "user://" }));
+	CHECK(f.view->get_ui_sound_stream(file.path).is_valid());
+	CHECK(f.view->get_ui_sound_stream("user://" + String("../etc/x")).is_null());
+	// Sandbox with no roots refuses every path, and a theme name is not a path: it still plays.
+	f.view->set_allowed_roots(PackedStringArray());
+	f.view->set_sandbox(true);
+	Ref<AudioStreamWAV> wav;
+	wav.instantiate();
+	f.theme->set_sound("tick", wav);
+	CHECK(f.view->get_ui_sound_stream(file.path).is_null());
+	CHECK(f.view->get_ui_sound_stream("tick") == wav);
+	// The refusal names the file once, however often the page asks.
+	ErrorCapture capture;
+	CHECK(f.view->get_ui_sound_stream(file.path).is_null());
+	CHECK(f.view->get_ui_sound_stream(file.path).is_null());
+	CHECK(capture.warnings == 0); // already warned above, once
+}
+
+TEST_CASE("[HtmlUI][Sound] a page's url() sound outside the allowed roots is refused with one warning, and still reports the request") {
+	SoundFile file("html_ui_sound_gate2.tres");
+	ErrorCapture capture;
+	Fixture f("<style>body{margin:0} button{display:block;width:100px;height:40px;margin:0;padding:0;border:0}</style>"
+			  "<button id='a' style='-godot-sound-press: url(\"" +
+			file.path + "\")'>a</button>");
+	f.view->set_allowed_roots(PackedStringArray({ "res://" }));
+	f.view->set_sandbox(true);
+	f.view->update_now();
+	f.el("a")->play_sound("press");
+	f.el("a")->play_sound("press");
+	CHECK(f.rec.log.size() == 2); // the request is announced (the hook), but nothing is loaded
+	CHECK(f.view->get_ui_sound_stream(file.path).is_null());
+	CHECK(capture.warnings == 1);
+	CHECK(capture.last.contains("outside the folders"));
+}
+
+TEST_CASE("[HtmlUI][Sound] the rate limit runs on the view's frames, not the wall clock") {
+	Fixture f(String("<style>") + BUTTONS_CSS + " body{-godot-sound-focus: move}</style><button id='a'>a</button><button id='b'>b</button><button id='c'>c</button>", 0.5f);
+	f.view->set_manual_clock(true);
+	f.el("a")->focus();
+	tap_key(f.view, Key::TAB); // b
+	CHECK(f.rec.joined() == "focus:move@b");
+	// No frame has passed: the same sound a moment (in view time) later is dropped, however long the machine took.
+	OS::get_singleton()->delay_usec(30000);
+	tap_key(f.view, Key::TAB); // c
+	CHECK(f.rec.log.size() == 1);
+	f.view->process_frame_for_test(0.2);
+	f.view->navigate_spatial(HtmlView::DIR_UP); // b
+	CHECK(f.rec.log.size() == 1); // 0.2 s of the view's time: inside the 0.5 s interval
+	f.view->process_frame_for_test(0.2);
+	f.view->navigate_spatial(HtmlView::DIR_DOWN); // c
+	CHECK(f.rec.log.size() == 1); // 0.4 s
+	f.view->process_frame_for_test(0.2); // 0.6 s since the first one
+	f.view->navigate_spatial(HtmlView::DIR_UP);
+	CHECK(f.rec.log.size() == 2);
+	CHECK(f.view->get_ui_sound_clock() == doctest::Approx(0.6).epsilon(0.001));
+	// One long frame (a movie being written, a loading hitch) counts as the time it showed.
+	f.view->process_frame_for_test(5.0);
+	f.view->navigate_spatial(HtmlView::DIR_DOWN);
+	CHECK(f.rec.log.size() == 3);
+}
+
+TEST_CASE("[HtmlUI][Sound] popovers, dialogs and pickers sound on every way they open and close") {
+	Fixture f(String("<style>") + BUTTONS_CSS + " body{-godot-sound-open: up; -godot-sound-close: down; -godot-sound-focus: move} #p{margin:0;padding:0;border:0;width:80px;height:30px;position:absolute;left:200px;top:100px}</style>"
+												"<button id='inv' popovertarget='p'>inv</button><div id='p' popover><button id='in'>in</button></div><div id='gap'>gap</div>"
+												"<dialog id='dlg'><button id='ok'>ok</button></dialog><div id='hint' popover='hint'>hint</div>");
+	// The invoker's click opens it, a click outside (light dismiss) closes it.
+	click(f.view, center(f.el("inv")));
+	CHECK(f.rec.joined() == "open:up@p");
+	f.rec.clear();
+	click(f.view, Vector2(10, 150));
+	CHECK(f.rec.joined() == "close:down@p");
+	// Escape closes it, and the invoker closes it again.
+	f.rec.clear();
+	f.el("p")->show_popover();
+	f.view->update_now();
+	tap_key(f.view, Key::ESCAPE);
+	CHECK(f.rec.joined() == "open:up@p,close:down@p");
+	f.rec.clear();
+	click(f.view, center(f.el("inv")));
+	click(f.view, center(f.el("inv")));
+	CHECK(f.rec.joined() == "open:up@p,close:down@p");
+	// A hint popover and a non-modal dialog.
+	f.rec.clear();
+	f.el("hint")->show_popover();
+	f.el("hint")->hide_popover();
+	CHECK(f.rec.joined() == "open:up@hint,close:down@hint");
+	f.rec.clear();
+	f.el("dlg")->show();
+	f.el("dlg")->close();
+	CHECK(f.rec.joined() == "open:up@dlg,close:down@dlg");
+	// Nothing for a popover or dialog the page never gave a sound.
+	f.rec.clear();
+	f.view->load_html_string("<style>body{margin:0}</style><div id='q' popover>q</div><dialog id='d'>d</dialog>");
+	f.view->update_now();
+	f.el("q")->show_popover();
+	f.el("q")->hide_popover();
+	f.el("d")->show_modal();
+	f.el("d")->close();
+	CHECK(f.rec.log.size() == 0);
+}
+
+TEST_CASE("[HtmlUI][Sound] a dialog or popover closed by taking its attribute away sounds the close as well") {
+	Fixture f("<style>body{-godot-sound-open: up; -godot-sound-close: down}</style><div id='p' popover>p</div><dialog id='dlg'>d</dialog>");
+	f.el("p")->show_popover();
+	f.el("dlg")->show_modal();
+	f.rec.clear();
+	f.el("dlg")->remove_attribute("open");
+	f.view->update_now();
+	CHECK(f.rec.joined() == "close:down@dlg");
+	f.rec.clear();
+	f.el("p")->remove_attribute("popover");
+	f.view->update_now();
+	CHECK(f.rec.joined() == "close:down@p");
+}
+
+TEST_CASE("[HtmlUI][Sound] the reduced-sound preference keeps press, open, close and error and drops the incidental cues") {
+	const String css = String("<style>") + BUTTONS_CSS + " body{-godot-sound-hover: h; -godot-sound-press: p; -godot-sound-focus: f; -godot-sound-open: o; -godot-sound-close: c; -godot-sound-change: ch; -godot-sound-error: e; -godot-sound-drag: dr; -godot-sound-drop: dp}</style>"
+														 "<button id='a'>a</button><button id='b'>b</button><input id='cb' type='checkbox'><dialog id='dlg'>d</dialog>";
+	struct Run {
+		static String go(HtmlView::SoundPreference p_pref, int p_project, const String &p_html) {
+			ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", p_project);
+			Fixture f(p_html);
+			f.view->refresh_accessibility_settings();
+			f.view->set_reduced_sound(p_pref);
+			f.view->gui_input(motion(center(f.el("a")))); // hover
+			f.el("a")->play_sound("press");
+			f.el("b")->focus();
+			tap_key(f.view, Key::TAB); // keyboard focus move
+			f.el("cb")->click(); // change
+			f.el("dlg")->show_modal();
+			f.el("dlg")->close();
+			f.el("a")->play_sound("error");
+			return f.rec.joined();
+		}
+	};
+	const String normal = Run::go(HtmlView::SOUNDS_NORMAL, 0, css);
+	CHECK(normal.contains("hover:h@a"));
+	CHECK(normal.contains("press:p@a"));
+	CHECK(normal.contains("focus:f@"));
+	CHECK(normal.contains("change:ch@cb"));
+	CHECK(normal.contains("open:o@dlg"));
+	CHECK(normal.contains("close:c@dlg"));
+	const String reduced = Run::go(HtmlView::SOUNDS_REDUCED, 0, css);
+	CHECK_FALSE(reduced.contains("hover:"));
+	CHECK_FALSE(reduced.contains("focus:"));
+	CHECK_FALSE(reduced.contains("change:"));
+	CHECK(reduced.contains("press:p@a"));
+	CHECK(reduced.contains("open:o@dlg"));
+	CHECK(reduced.contains("close:c@dlg"));
+	CHECK(reduced.contains("error:e@a"));
+	// Auto follows the project setting; the view's own choice beats it either way.
+	CHECK(Run::go(HtmlView::SOUNDS_AUTO, 2, css) == reduced);
+	CHECK(Run::go(HtmlView::SOUNDS_AUTO, 1, css) == normal);
+	CHECK(Run::go(HtmlView::SOUNDS_NORMAL, 2, css) == normal);
+	CHECK(Run::go(HtmlView::SOUNDS_REDUCED, 1, css) == reduced);
+	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 0);
+	// A script's own named sound is the game's call, not a page cue: not reduced.
+	Fixture f("<p>x</p>");
+	f.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	CHECK(f.view->is_sound_reduced());
+	CHECK(f.view->play_ui_sound("whatever"));
 }
 
 } // namespace TestHtmlUISound

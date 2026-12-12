@@ -43,6 +43,15 @@
 
 #include "modules/modules_enabled.gen.h" // For freetype, msdfgen, svg.
 
+// A span whose OpenType feature dictionary has this key (any value) is shaped with exact advances: HarfBuzz's FreeType font rounds
+// every glyph's advance to 1/64 px, which adds up over a line (HtmlView matches a browser's line breaks, which do not round).
+static constexpr const char *PRECISE_ADVANCES_KEY = "precise_advances";
+// A span whose feature dictionary has this key draws an emoji from a text face of its font list that has the glyph, as a browser does
+// (a family with its own U+1F600 draws that one), where it would otherwise look for a colour face; emoji sequences (VS16, ZWJ, modifiers,
+// flags, keycaps, tags) still do.
+static constexpr const char *TEXT_EMOJI_KEY = "text_emoji_glyphs";
+static constexpr int PRECISE_ADVANCES_MULT = 256;
+
 // Built-in ICU data.
 
 #ifdef ICU_STATIC_DATA
@@ -2328,6 +2337,38 @@ hb_font_t *TextServerAdvanced::_font_get_hb_handle(const RID &p_font_rid, int64_
 #endif
 
 	return ffsd->hb_handle;
+}
+
+hb_font_t *TextServerAdvanced::_font_get_hb_precise_handle(const RID &p_font_rid, int64_t p_size) const {
+#ifdef MODULE_FREETYPE_ENABLED
+	FontAdvanced *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, nullptr);
+
+	MutexLock lock(fd->mutex);
+	Vector2i size = _get_size(fd, p_size);
+
+	FontForSizeAdvanced *ffsd = nullptr;
+	ERR_FAIL_COND_V(!_ensure_cache_for_size(fd, size, ffsd), nullptr);
+	if (!ffsd->hb_precise_tried) {
+		ffsd->hb_precise_tried = true;
+		// Outline fonts only: a bitmap strike has its own advances, and synthetic bold or a transform moves them.
+		if (fd->face && FT_IS_SCALABLE(fd->face) && fd->embolden == 0.0 && fd->transform == Transform2D() && ffsd->hb_handle) {
+			hb_font_t *h = hb_font_create(hb_font_get_face(ffsd->hb_handle));
+			int sx = 0, sy = 0;
+			hb_font_get_scale(ffsd->hb_handle, &sx, &sy);
+			hb_font_set_scale(h, sx * PRECISE_ADVANCES_MULT, sy * PRECISE_ADVANCES_MULT);
+			unsigned int n = 0;
+			const int *coords = hb_font_get_var_coords_normalized(ffsd->hb_handle, &n);
+			if (n > 0 && coords) {
+				hb_font_set_var_coords_normalized(h, coords, n);
+			}
+			ffsd->hb_precise = h;
+		}
+	}
+	return ffsd->hb_precise;
+#else
+	return nullptr;
+#endif
 }
 
 RID TextServerAdvanced::_create_font() {
@@ -7248,6 +7289,9 @@ Glyph TextServerAdvanced::_shape_single_glyph(ShapedTextDataAdvanced *p_sd, char
 
 _FORCE_INLINE_ void TextServerAdvanced::_add_features(const Dictionary &p_source, Vector<hb_feature_t> &r_ftrs) {
 	for (const KeyValue<Variant, Variant> &key_value : p_source) {
+		if (key_value.key.is_string() && (String(key_value.key) == PRECISE_ADVANCES_KEY || String(key_value.key) == TEXT_EMOJI_KEY)) {
+			continue; // Not an OpenType feature: asks _shape_run() for exact advances or a text face's emoji.
+		}
 		int32_t value = key_value.value;
 		if (value >= 0) {
 			hb_feature_t feature;
@@ -7428,6 +7472,17 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 			skip_non_color = _font_is_color(p_fonts[i]);
 		}
 	}
+	if (skip_non_color && p_sd->spans[p_span_start].features.has(TEXT_EMOJI_KEY)) {
+		bool plain = true;
+		for (int64_t i = p_start; i < p_end && plain; i++) {
+			const char32_t c = p_sd->text[i];
+			plain = c != 0x200D && c != 0xFE0F && c != 0x20E3 && !(c >= 0x1F3FB && c <= 0x1F3FF) && !(c >= 0x1F1E6 && c <= 0x1F1FF) && !(c >= 0xE0020 && c <= 0xE007F);
+			plain = plain && _font_has_char(f, c);
+		}
+		if (plain && p_end > p_start) {
+			skip_non_color = false;
+		}
+	}
 	if (skip_non_color) {
 		// Color emoji is requested, skip non-color font.
 		_shape_run(p_sd, p_start, p_end, p_language, p_script, p_direction, p_fonts, p_span_start, p_span_end, p_fb_index + 1, p_start, p_end, f);
@@ -7441,6 +7496,16 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 	double ea = _get_extra_advance(f, fs);
 	bool subpos = (scale != 1.0) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_ONE_HALF) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_ONE_QUARTER) || (_font_get_subpixel_positioning(f) == SUBPIXEL_POSITIONING_AUTO && fs <= SUBPIXEL_POSITIONING_ONE_HALF_MAX_SIZE);
 	ERR_FAIL_NULL(hb_font);
+	// Exact advances (the "precise_advances" feature): shape on a HarfBuzz font whose units are 1/PRECISE_ADVANCES_MULT of
+	// the usual 1/64 px, instead of rounding every glyph's advance to 1/64 px as the FreeType-backed font does.
+	double adv_div = 64.0 / scale;
+	if (subpos && p_sd->orientation == ORIENTATION_HORIZONTAL && p_sd->spans[p_span_start].features.has(PRECISE_ADVANCES_KEY)) {
+		hb_font_t *precise = _font_get_hb_precise_handle(f, fs);
+		if (precise) {
+			hb_font = precise;
+			adv_div = 64.0 * PRECISE_ADVANCES_MULT / scale;
+		}
+	}
 
 	hb_buffer_clear_contents(p_sd->hb_buffer);
 	hb_buffer_set_direction(p_sd->hb_buffer, p_direction);
@@ -7566,29 +7631,29 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 				FontGlyph fgl;
 				_ensure_glyph(fd, fss, gl.index | mod, fgl);
 				if (subpos) {
-					gl.x_off = (double)glyph_pos[i].x_offset / (64.0 / scale);
+					gl.x_off = (double)glyph_pos[i].x_offset / adv_div;
 				} else if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
-					gl.x_off = Math::round(adv_rem + ((double)glyph_pos[i].x_offset / (64.0 / scale)));
+					gl.x_off = Math::round(adv_rem + ((double)glyph_pos[i].x_offset / adv_div));
 				} else {
-					gl.x_off = Math::round((double)glyph_pos[i].x_offset / (64.0 / scale));
+					gl.x_off = Math::round((double)glyph_pos[i].x_offset / adv_div);
 				}
 				if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
-					gl.y_off = -Math::round((double)glyph_pos[i].y_offset / (64.0 / scale));
+					gl.y_off = -Math::round((double)glyph_pos[i].y_offset / adv_div);
 				} else {
-					gl.y_off = -Math::round(adv_rem + ((double)glyph_pos[i].y_offset / (64.0 / scale)));
+					gl.y_off = -Math::round(adv_rem + ((double)glyph_pos[i].y_offset / adv_div));
 				}
 				if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
 					if (subpos) {
-						gl.advance = (double)glyph_pos[i].x_advance / (64.0 / scale) + ea;
+						gl.advance = (double)glyph_pos[i].x_advance / adv_div + ea;
 					} else {
-						double full_adv = adv_rem + ((double)glyph_pos[i].x_advance / (64.0 / scale) + ea);
+						double full_adv = adv_rem + ((double)glyph_pos[i].x_advance / adv_div + ea);
 						gl.advance = Math::round(full_adv);
 						if (fd->keep_rounding_remainders) {
 							adv_rem = full_adv - gl.advance;
 						}
 					}
 				} else {
-					double full_adv = adv_rem + ((double)glyph_pos[i].y_advance / (64.0 / scale));
+					double full_adv = adv_rem + ((double)glyph_pos[i].y_advance / adv_div);
 					gl.advance = -Math::round(full_adv);
 					if (fd->keep_rounding_remainders) {
 						adv_rem = full_adv + gl.advance;

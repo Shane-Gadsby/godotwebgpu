@@ -79,9 +79,8 @@ bool is_root_selector(const String &p_selector) {
 }
 
 // One style sheet's custom properties; p_base is the offset of the sheet's text in the file.
-void scan_sheet(const String &p_css, int p_base, const LineTable &p_lines, const String &p_path, int &r_rule_counter, Vector<StylesheetVariable> &r_out) {
-	CssStyleSheetData sheet;
-	css_parse_stylesheet(p_css, sheet);
+void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_lines, const String &p_path, int &r_rule_counter, Vector<StylesheetVariable> &r_out) {
+	const String &p_css = sheet.source;
 	for (int ri = 0; ri < sheet.rules.size(); ri++) {
 		const CssRule &rule = sheet.rules[ri];
 		const int rule_id = r_rule_counter + ri;
@@ -146,7 +145,9 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 	const LineTable lines(p_text);
 	int rule_counter = 0;
 	if (!is_html_path(p_path)) {
-		scan_sheet(p_text, 0, lines, p_path, rule_counter, scan.variables);
+		CssStyleSheetData sheet;
+		css_parse_stylesheet(p_text, sheet);
+		scan_sheet(sheet, 0, lines, p_path, rule_counter, scan.variables);
 		return scan;
 	}
 	Dom dom;
@@ -165,8 +166,23 @@ StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const St
 		for (NodeId c = n.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			const Node &t = dom.get(c);
 			if (t.type == NODE_TEXT && t.span.is_valid()) {
-				scan_sheet(t.text, t.span.begin, lines, p_path, rule_counter, scan.variables);
+				CssStyleSheetData sheet;
+				css_parse_stylesheet(t.text, sheet);
+				scan_sheet(sheet, t.span.begin, lines, p_path, rule_counter, scan.variables);
 			}
+		}
+	}
+	return scan;
+}
+
+StylesheetFileScan StylesheetVariables::scan_parsed(const String &p_file_text, const String &p_path, const Vector<ParsedSheet> &p_sheets) {
+	StylesheetFileScan scan;
+	scan.path = p_path;
+	const LineTable lines(p_file_text);
+	int rule_counter = 0;
+	for (const ParsedSheet &parsed : p_sheets) {
+		if (parsed.sheet) {
+			scan_sheet(*parsed.sheet, parsed.base, lines, p_path, rule_counter, scan.variables);
 		}
 	}
 	return scan;
