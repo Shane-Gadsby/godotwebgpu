@@ -57,6 +57,12 @@
 				Returns [code]true[/code] once a [code]&lt;video&gt;[/code] has played to its end (and does not [code]loop[/code]). An [code]ended[/code] event fires at that moment.
 			</description>
 		</method>
+		<method name="is_fullscreen">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a [code]&lt;video&gt;[/code] fills the view (it is in the top layer, which [code skip-lint]video:-godot-top-layer[/code] in the user agent style sheet makes full size). The [code]f[/code] key and the control bar's fullscreen button do it for a video with [code]controls[/code].
+			</description>
+		</method>
 		<method name="is_muted">
 			<return type="bool" />
 			<description>
@@ -169,6 +175,13 @@
 			<param index="0" name="seconds" type="float" />
 			<description>
 				Seeks a [code]&lt;video&gt;[/code] to [param seconds].
+			</description>
+		</method>
+		<method name="set_fullscreen">
+			<return type="void" />
+			<param index="0" name="fullscreen" type="bool" />
+			<description>
+				Makes a [code]&lt;video&gt;[/code] fill the view, or puts it back, and fires [code]fullscreenchange[/code]. The view only; a game that wants the window full screen sets [member Window.mode] itself when it hears the event.
 			</description>
 		</method>
 		<method name="set_muted">

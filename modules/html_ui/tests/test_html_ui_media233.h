@@ -523,6 +523,17 @@ TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome
 	CHECK(part_rect(view, "media-controls-panel") == Rect2(10, 10, 320, 180));
 	// A video without the attribute has none of it.
 	CHECK(part_rect(view, "media-controls").size.x == 320.0f); // (only the first video's)
+	{
+		// What the parts' classes say: a 320 px video has every control.
+		Dom &dom = view->get_dom();
+		for (NodeId n = 1; n < dom.size(); n++) {
+			if (dom.is_alive(n) && dom.get(n).internal && dom.get(n).tag == StringName("-godot-pe-media-controls")) {
+				const String *c = dom.get_attribute(n, StringName("class"));
+				const bool nothing_missing = c == nullptr || c->is_empty();
+				CHECK(nothing_missing); // nothing is missing from a 320 px bar
+			}
+		}
+	}
 	// The page cannot see the parts.
 	CHECK(v->get_children().size() == 0);
 
@@ -577,6 +588,66 @@ TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome
 	view->gui_input(make_key_for_video(Key::M));
 	CHECK(v->is_muted());
 	view->gui_input(make_key_for_video(Key::M));
+
+	// What fits: Chrome shows each control from a width on (measured: play 122, volume 170, fullscreen 197, time 233, remaining 281).
+	const float widths[] = { 100, 130, 180, 210, 240, 290 };
+	const bool play[] = { false, true, true, true, true, true };
+	const bool volume[] = { false, false, true, true, true, true };
+	const bool fullscreen[] = { false, false, false, true, true, true };
+	const bool current[] = { false, false, false, false, true, true };
+	const bool remaining[] = { false, false, false, false, false, true };
+	for (int i = 0; i < 6; i++) {
+		view->load_html_string("<body style='margin:0'><video id=v controls src='" + dir + "/controls.ogv' style='position:absolute;left:10px;top:10px;width:" + String::num(widths[i]) + "px;height:100px'></video></body>");
+		view->update_now();
+		view->update_now();
+		CHECK_MESSAGE((part_rect(view, "media-controls-play-button").size.x > 0.0f) == play[i], vformat("play at %d", (int)widths[i]));
+		CHECK_MESSAGE((part_rect(view, "media-controls-mute-button").size.x > 0.0f) == volume[i], vformat("volume at %d", (int)widths[i]));
+		CHECK_MESSAGE((part_rect(view, "media-controls-fullscreen-button").size.x > 0.0f) == fullscreen[i], vformat("fullscreen at %d", (int)widths[i]));
+		CHECK_MESSAGE((part_rect(view, "media-controls-current-time-display").size.x > 0.0f) == current[i], vformat("current at %d", (int)widths[i]));
+		CHECK_MESSAGE((part_rect(view, "media-controls-time-remaining-display").size.x > 0.0f) == remaining[i], vformat("remaining at %d", (int)widths[i]));
+		CHECK(part_rect(view, "media-overflow-button").size.x == 48.0f); // always there
+	}
+	// The controls that do not fit are in the overflow menu, which opens from its button and closes on a press elsewhere.
+	view->load_html_string("<body style='margin:0'><video id=v controls src='" + dir + "/controls.ogv' style='position:absolute;left:10px;top:10px;width:100px;height:230px'></video></body>");
+	view->update_now();
+	view->update_now();
+	v = view->get_element_by_id("v");
+	CHECK(part_rect(view, "media-overflow-menu").size.x < 1.0f); // closed: no box
+	const Rect2 overflow = part_rect(view, "media-overflow-button");
+	video_click(view, overflow.get_center());
+	view->update_now();
+	CHECK(part_rect(view, "media-overflow-menu").size.x >= 160.0f);
+	CHECK(part_rect(view, "media-menu-play").size.y == 40.0f);
+	CHECK(part_rect(view, "media-menu-mute").size.y == 40.0f);
+	CHECK(part_rect(view, "media-menu-fullscreen").size.y == 40.0f);
+	CHECK(v->is_paused());
+	video_click(view, Vector2(60, part_rect(view, "media-menu-play").get_center().y)); // (the menu is wider than this video: the part of it that shows)
+	CHECK_FALSE(v->is_paused());
+	view->update_now();
+	CHECK(part_rect(view, "media-overflow-menu").size.x < 1.0f); // an item closes it
+	video_click(view, overflow.get_center());
+	view->update_now();
+	CHECK(part_rect(view, "media-overflow-menu").size.x >= 160.0f);
+	video_click(view, Vector2(300, 250)); // outside the video
+	view->update_now();
+	CHECK(part_rect(view, "media-overflow-menu").size.x < 1.0f);
+	v->pause();
+
+	// Fullscreen: the top layer, full size, and back.
+	CHECK_FALSE(v->is_fullscreen());
+	v->set_fullscreen(true);
+	view->update_now();
+	CHECK(v->is_fullscreen());
+	CHECK(border_rect_of(view, "v") == Rect2(0, 0, 400, 300));
+	view->focus_node(v->get_node());
+	CHECK(view->get_focused_node() == v->get_node());
+	view->gui_input(make_key_for_video(Key::ESCAPE));
+	view->update_now();
+	CHECK_FALSE(v->is_fullscreen());
+	CHECK(border_rect_of(view, "v").size == Size2(100, 230));
+	view->gui_input(make_key_for_video(Key::F));
+	CHECK(v->is_fullscreen());
+	v->set_fullscreen(false);
 
 	// Rules reach the parts: hiding the fullscreen button makes room.
 	view->load_html_string("<style>video::-webkit-media-controls-fullscreen-button { display: none }</style><body style='margin:0'><video id=v controls src='" + dir + "/controls.ogv' style='position:absolute;left:10px;top:10px;width:320px;height:180px'></video></body>");

@@ -684,6 +684,16 @@ void HtmlElement::set_muted(bool p_muted) {
 	view->media.video_set_muted(node, p_muted);
 }
 
+void HtmlElement::set_fullscreen(bool p_fullscreen) {
+	MEDIA_ELEMENT_VOID("video");
+	view->video_controls.set_fullscreen(*view, node, p_fullscreen);
+}
+
+bool HtmlElement::is_fullscreen() const {
+	MEDIA_ELEMENT("video", false);
+	return view->video_controls.is_fullscreen(view->dom, node);
+}
+
 bool HtmlElement::is_muted() const {
 	MEDIA_ELEMENT("video", true);
 	return view->media.video_is_muted(node);
@@ -930,6 +940,8 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_canvas"), &HtmlElement::update_canvas);
 	ClassDB::bind_method(D_METHOD("play"), &HtmlElement::play);
 	ClassDB::bind_method(D_METHOD("pause"), &HtmlElement::pause);
+	ClassDB::bind_method(D_METHOD("set_fullscreen", "fullscreen"), &HtmlElement::set_fullscreen);
+	ClassDB::bind_method(D_METHOD("is_fullscreen"), &HtmlElement::is_fullscreen);
 	ClassDB::bind_method(D_METHOD("is_paused"), &HtmlElement::is_paused);
 	ClassDB::bind_method(D_METHOD("has_ended"), &HtmlElement::has_ended);
 	ClassDB::bind_method(D_METHOD("get_current_time"), &HtmlElement::get_current_time);

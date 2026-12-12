@@ -79,6 +79,10 @@ public:
 		P_TIMELINE_BEFORE,
 		P_TIMELINE_AFTER,
 		P_TIMELINE_THUMB,
+		P_MENU,
+		P_MENU_PLAY,
+		P_MENU_MUTE,
+		P_MENU_FULLSCREEN,
 		P_COUNT,
 		P_NONE = -1,
 	};
@@ -98,6 +102,10 @@ private:
 		int pressed = P_NONE; // the button the primary button went down on
 		double idle = 0.0; // seconds since the pointer was last over the video
 		bool hidden = false;
+		bool menu_open = false; // the overflow menu
+		int shown_menu = -1;
+		int shown_tier = -1;
+		String shown_menu_play, shown_menu_mute, shown_menu_fullscreen;
 		bool on_control = false; // the pointer is on a button or slider of the bar
 		// What the parts show, to write only what changed.
 		String shown_current, shown_remaining;
@@ -127,12 +135,16 @@ private:
 	void _toggle_play(HtmlView &p_view, NodeId p_video);
 	void _toggle_mute(HtmlView &p_view, NodeId p_video);
 	void _seek_by(HtmlView &p_view, NodeId p_video, double p_seconds);
+	void _toggle_fullscreen(HtmlView &p_view, NodeId p_video);
+	void _close_menu(HtmlView &p_view, NodeId p_video, State &r_state);
 
 public:
 	static String format_time(double p_seconds, double p_duration_for_width);
 
 	// Makes, updates and drops the parts of the view's videos once the DOM changed.
 	void sync_parts(HtmlView &p_view);
+	// After a layout: which controls fit the width the video got. True when that changed a part (the caller lays out again).
+	bool fit_parts(HtmlView &p_view);
 	// Every frame: the time and the timeline follow playback, the panel hides after a while.
 	void tick(HtmlView &p_view, double p_delta);
 	// A part of a video's controls (or the video with controls itself) under the pointer.
@@ -146,6 +158,9 @@ public:
 	void clear();
 
 	static bool is_part_tag(const StringName &p_tag);
+	// The video fills the view (the top layer, `video:-godot-top-layer` in style/ua_media.css) or goes back.
+	void set_fullscreen(HtmlView &p_view, NodeId p_video, bool p_fullscreen);
+	static bool is_fullscreen(const Dom &p_dom, NodeId p_video);
 };
 
 } // namespace HtmlUI

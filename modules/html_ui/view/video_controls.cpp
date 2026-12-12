@@ -68,6 +68,10 @@ const PartSpec SPECS[VideoControls::P_COUNT] = {
 	{ "media-timeline-before", VideoControls::P_TIMELINE_TRACK },
 	{ "media-timeline-after", VideoControls::P_TIMELINE_TRACK },
 	{ "media-timeline-thumb", VideoControls::P_TIMELINE_TRACK },
+	{ "media-overflow-menu", VideoControls::P_ROOT },
+	{ "media-menu-play", VideoControls::P_MENU },
+	{ "media-menu-mute", VideoControls::P_MENU },
+	{ "media-menu-fullscreen", VideoControls::P_MENU },
 };
 
 StringName part_tag(int p_part) {
@@ -283,11 +287,45 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 		_set_style(dom, r_state.parts[P_VOLUME_THUMB], "left: calc(" + itos(vol) + "% - " + String::num(vol * 12.0 / 100.0, 2) + "px)");
 		_set_class(dom, r_state.parts[P_MUTE], vol == 0 ? "muted" : "");
 	}
-	const int cls = (playing ? 1 : 0) | (r_state.hidden ? 2 : 0);
+	// What fits (Chrome's thresholds, measured): each control shows from a width of the video on, the rest is in the overflow menu.
+	float width = 0.0f;
+	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(p_video);
+	if (box) {
+		width = p_view.layout_tree.boxes[box->value].border_rect.size.x;
+	}
+	const int tier = !box ? -2 : (width >= 281.0f ? 5 : (width >= 233.0f ? 4 : (width >= 197.0f ? 3 : (width >= 170.0f ? 2 : (width >= 122.0f ? 1 : 0)))));
+	const bool fullscreen = is_fullscreen(dom, p_video);
+	if (tier != r_state.shown_tier) {
+		r_state.shown_tier = tier;
+		const char *names[] = { "no-play no-volume no-fullscreen no-current no-remaining", "no-volume no-fullscreen no-current no-remaining", "no-fullscreen no-current no-remaining", "no-current no-remaining", "no-remaining", "" };
+		_set_class(dom, r_state.parts[P_ROOT], tier >= 0 ? names[tier] : names[0]);
+	}
+	const String menu_play = playing ? "Pause" : "Play";
+	const String menu_mute = muted ? "Unmute" : "Mute";
+	const String menu_fullscreen = fullscreen ? "Exit fullscreen" : "Fullscreen";
+	if (menu_play != r_state.shown_menu_play) {
+		r_state.shown_menu_play = menu_play;
+		_set_text(dom, r_state.parts[P_MENU_PLAY], menu_play);
+	}
+	if (menu_mute != r_state.shown_menu_mute) {
+		r_state.shown_menu_mute = menu_mute;
+		_set_text(dom, r_state.parts[P_MENU_MUTE], menu_mute);
+	}
+	if (menu_fullscreen != r_state.shown_menu_fullscreen) {
+		r_state.shown_menu_fullscreen = menu_fullscreen;
+		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], menu_fullscreen);
+	}
+	const int menu = r_state.menu_open ? 1 : 0;
+	if (menu != r_state.shown_menu) {
+		r_state.shown_menu = menu;
+		_set_class(dom, r_state.parts[P_MENU], menu ? "open" : "");
+	}
+	const int cls = (playing ? 1 : 0) | (r_state.hidden ? 2 : 0) | (fullscreen ? 4 : 0);
 	if (cls != r_state.shown_class) {
 		r_state.shown_class = cls;
 		_set_class(dom, r_state.parts[P_PLAY], playing ? "pause" : "");
 		_set_class(dom, r_state.parts[P_PANEL], r_state.hidden ? "hidden" : "");
+		_set_class(dom, r_state.parts[P_FULLSCREEN], fullscreen ? "exit" : "");
 	}
 }
 
@@ -314,6 +352,24 @@ void VideoControls::tick(HtmlView &p_view, double p_delta) {
 	if (synced) {
 		parts_version = dom.get_version(); // what this wrote is not a change for sync_parts() to look at
 	}
+}
+
+bool VideoControls::fit_parts(HtmlView &p_view) {
+	if (states.is_empty()) {
+		return false;
+	}
+	Dom &dom = p_view.dom;
+	const uint64_t before = dom.get_version();
+	const bool synced = parts_version == before;
+	for (KeyValue<NodeId, State> &kv : states) {
+		if (kv.value.built && dom.is_alive(kv.key, kv.value.generation)) {
+			_refresh(p_view, kv.key, kv.value);
+		}
+	}
+	if (synced) {
+		parts_version = dom.get_version();
+	}
+	return dom.get_version() != before;
 }
 
 void VideoControls::pointer_over(HtmlView &p_view, NodeId p_node) {
@@ -392,6 +448,33 @@ void VideoControls::_seek_by(HtmlView &p_view, NodeId p_video, double p_seconds)
 	p_view.media.video_set_time(p_video, CLAMP(p_view.media.video_get_time(p_video) + p_seconds, 0.0, duration));
 }
 
+bool VideoControls::is_fullscreen(const Dom &p_dom, NodeId p_video) {
+	return p_dom.is_alive(p_video) && p_dom.is_in_top_layer(p_video);
+}
+
+void VideoControls::set_fullscreen(HtmlView &p_view, NodeId p_video, bool p_fullscreen) {
+	Dom &dom = p_view.dom;
+	if (!dom.is_alive(p_video) || is_fullscreen(dom, p_video) == p_fullscreen) {
+		return;
+	}
+	if (p_fullscreen) {
+		dom.top_layer_add(p_video);
+	} else {
+		dom.top_layer_remove(p_video);
+	}
+	p_view.dispatch_event(p_view._new_event("fullscreenchange", p_video, true, false), p_video);
+	p_view.queue_update();
+}
+
+void VideoControls::_toggle_fullscreen(HtmlView &p_view, NodeId p_video) {
+	set_fullscreen(p_view, p_video, !is_fullscreen(p_view.dom, p_video));
+}
+
+void VideoControls::_close_menu(HtmlView &p_view, NodeId p_video, State &r_state) {
+	r_state.menu_open = false;
+	_refresh(p_view, p_video, r_state);
+}
+
 bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputEventMouseButton> &p_event) {
 	if (states.is_empty() || p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
@@ -399,6 +482,11 @@ bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputE
 	Dom &dom = p_view.dom;
 	int part = P_NONE;
 	const NodeId video = _video_of(dom, p_hit, &part);
+	for (KeyValue<NodeId, State> &kv : states) {
+		if (kv.key != video && kv.value.menu_open && dom.is_alive(kv.key, kv.value.generation)) {
+			_close_menu(p_view, kv.key, kv.value); // a press anywhere else closes an open menu
+		}
+	}
 	if (video == INVALID_NODE) {
 		return false;
 	}
@@ -409,6 +497,12 @@ bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputE
 	s->idle = 0.0;
 	s->hidden = false;
 	s->pressed = part;
+	if (s->menu_open && part != P_OVERFLOW && part != P_MENU && part != P_MENU_PLAY && part != P_MENU_MUTE && part != P_MENU_FULLSCREEN) {
+		s->menu_open = false; // a press outside the menu closes it
+		_refresh(p_view, video, *s);
+		s->pressed = P_MENU; // and is not the press of whatever is under it
+		return true;
+	}
 	if (part == P_TIMELINE || part == P_TIMELINE_TRACK || part == P_TIMELINE_BEFORE || part == P_TIMELINE_AFTER || part == P_TIMELINE_THUMB) {
 		s->drag = DRAG_TIMELINE;
 		s->resume_after_drag = !p_view.media.video_is_paused(video);
@@ -484,7 +578,25 @@ bool VideoControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseBut
 			_toggle_mute(p_view, video);
 			break;
 		case P_FULLSCREEN:
+			_toggle_fullscreen(p_view, video);
+			break;
 		case P_OVERFLOW:
+			s->menu_open = !s->menu_open;
+			break;
+		case P_MENU:
+			break;
+		case P_MENU_PLAY:
+			s->menu_open = false;
+			_toggle_play(p_view, video);
+			break;
+		case P_MENU_MUTE:
+			s->menu_open = false;
+			_toggle_mute(p_view, video);
+			break;
+		case P_MENU_FULLSCREEN:
+			s->menu_open = false;
+			_toggle_fullscreen(p_view, video);
+			break;
 		case P_VOLUME_BOX:
 		case P_VOLUME_BACKGROUND:
 			break;
@@ -541,6 +653,18 @@ bool VideoControls::key_down(HtmlView &p_view, NodeId p_focus, const Ref<InputEv
 		} break;
 		case Key::M:
 			_toggle_mute(p_view, p_focus);
+			break;
+		case Key::F:
+			_toggle_fullscreen(p_view, p_focus);
+			break;
+		case Key::ESCAPE:
+			if (s && s->menu_open) {
+				s->menu_open = false;
+			} else if (is_fullscreen(p_view.dom, p_focus)) {
+				set_fullscreen(p_view, p_focus, false);
+			} else {
+				return false;
+			}
 			break;
 		default:
 			if (p_event->get_keycode() >= Key::KEY_0 && p_event->get_keycode() <= Key::KEY_9 && duration > 0.0) {
