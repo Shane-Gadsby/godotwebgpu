@@ -30,6 +30,7 @@
 
 #include "html_ui_styles_pane.h"
 
+#include "style_tools.h"
 #include "stylesheet_colors.h"
 
 #include "core/input/input_event.h"
@@ -50,6 +51,7 @@
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
 #include "scene/resources/style_box_flat.h"
+#include "servers/display/display_server.h"
 
 namespace {
 
@@ -138,8 +140,33 @@ void HtmlUIStyleField::_notification(int p_what) {
 	}
 }
 
+void HtmlUIStyleField::_bind_methods() {
+	ADD_SIGNAL(MethodInfo("stepped"));
+}
+
+bool HtmlUIStyleField::step(double p_amount) {
+	int caret = get_caret_column();
+	const String stepped = HtmlUI::StyleTools::step_value(get_text(), caret, p_amount, &caret);
+	if (stepped == get_text()) {
+		return false;
+	}
+	set_text(stepped);
+	set_caret_column(caret);
+	emit_signal("stepped");
+	return true;
+}
+
 void HtmlUIStyleField::gui_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> k = p_event;
+	if (steppable && has_focus() && k.is_valid() && k->is_pressed() && (k->get_keycode() == Key::UP || k->get_keycode() == Key::DOWN)) {
+		double amount = k->is_shift_pressed() ? 10.0 : (k->is_alt_pressed() ? 0.1 : (k->is_ctrl_pressed() || k->is_command_or_control_pressed() ? 100.0 : 1.0));
+		if (k->get_keycode() == Key::DOWN) {
+			amount = -amount;
+		}
+		step(amount);
+		accept_event();
+		return;
+	}
 	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE && has_focus()) {
 		set_text(committed);
 		release_focus();
@@ -154,6 +181,24 @@ void HtmlUIStyleField::gui_input(const Ref<InputEvent> &p_event) {
 void HtmlUIStylesPane::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("style_op", PropertyInfo(Variant::DICTIONARY, "edit")));
 	ADD_SIGNAL(MethodInfo("source_requested", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
+}
+
+// Copy puts text on the clipboard; the tests read it back from the returned string.
+void HtmlUIStylesPane::_copy_rule(int p_block) {
+	ERR_FAIL_INDEX(p_block, blocks.size());
+	const String text = HtmlUI::StyleTools::rule_text(blocks[p_block]->rule);
+	if (DisplayServer::get_singleton()) {
+		DisplayServer::get_singleton()->clipboard_set(text);
+	}
+	set_status(TTR("Copied the rule."));
+}
+
+void HtmlUIStylesPane::_copy_all() {
+	const String text = HtmlUI::StyleTools::own_declarations_text(sections);
+	if (DisplayServer::get_singleton()) {
+		DisplayServer::get_singleton()->clipboard_set(text);
+	}
+	set_status(TTR("Copied the declarations."));
 }
 
 HtmlUIStylesPane::HtmlUIStylesPane() {
@@ -177,6 +222,11 @@ HtmlUIStylesPane::HtmlUIStylesPane() {
 	source_toggle->set_tooltip_text(TTR("Show the file the last edit was saved to."));
 	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIStylesPane::_source_toggled));
 	bar->add_child(source_toggle);
+	copy_all_button = memnew(Button);
+	copy_all_button->set_text(TTR("Copy"));
+	copy_all_button->set_tooltip_text(TTR("Copy every declaration that applies to the selected element, as CSS."));
+	copy_all_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_all));
+	bar->add_child(copy_all_button);
 
 	VSplitContainer *split = memnew(VSplitContainer);
 	split->set_v_size_flags(SIZE_EXPAND_FILL);
@@ -418,6 +468,14 @@ int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule)
 		sel->add_theme_color_override(SceneStringName(font_color), ua ? dim_color(this) : value_color(this));
 		head->add_child(sel);
 	}
+	const int used_by = p_rule.get("used_by", 0);
+	if (used_by > 1) {
+		Label *used = memnew(Label);
+		used->set_text(vformat(TTR("%d elements"), used_by));
+		used->set_tooltip_text(vformat(TTR("This rule applies to %d elements of the page."), used_by));
+		used->add_theme_color_override(SceneStringName(font_color), dim_color(this));
+		head->add_child(used);
+	}
 	Label *open = memnew(Label);
 	open->set_text("{");
 	head->add_child(open);
@@ -444,6 +502,15 @@ int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule)
 		add->set_tooltip_text(TTR("Add a declaration to this rule."));
 		add->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_add_pressed).bind(block_index));
 		head->add_child(add);
+	}
+	if (!p_new_rule) {
+		Button *copy = memnew(Button);
+		copy->set_flat(true);
+		copy->set_text(TTR("Copy"));
+		copy->set_tooltip_text(TTR("Copy this rule as CSS."));
+		copy->add_theme_color_override(SceneStringName(font_color), dim_color(this));
+		copy->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_rule).bind(block_index));
+		head->add_child(copy);
 	}
 
 	VBoxContainer *rows_box = memnew(VBoxContainer);
@@ -538,8 +605,11 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	if (overridden) {
 		name->set_strike(true);
 		value->set_strike(true);
-		name->set_tooltip_text(TTR("Overridden by a rule that wins over this one."));
-		value->set_tooltip_text(TTR("Overridden by a rule that wins over this one."));
+	}
+	if (!p_new) {
+		const String why = HtmlUI::StyleTools::declaration_tooltip(p_block->rule, p_decl, sections);
+		name->set_tooltip_text(why);
+		value->set_tooltip_text(why);
 	}
 	if (editable && !p_new) {
 		Button *rm = memnew(Button);
@@ -550,6 +620,10 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 		line->add_child(rm);
 	}
 	if (editable) {
+		if (!p_new) {
+			value->set_steppable(true);
+			value->connect("stepped", callable_mp(this, &HtmlUIStylesPane::_value_stepped).bind(index));
+		}
 		name->connect("text_submitted", callable_mp(this, &HtmlUIStylesPane::_name_submitted).bind(index));
 		value->connect("text_submitted", callable_mp(this, &HtmlUIStylesPane::_value_submitted).bind(index));
 		name->connect(SceneStringName(focus_exited), callable_mp(this, &HtmlUIStylesPane::_name_blur).bind(index));
@@ -710,6 +784,12 @@ void HtmlUIStylesPane::_name_submitted(const String &, int p_row) {
 
 void HtmlUIStylesPane::_value_submitted(const String &, int p_row) {
 	_commit_value(p_row, true);
+}
+
+// An arrow key changed the number in a value: it is written at once. The field keeps its focus, so the new sections wait for it to
+// be left (is_editing()) and the caret stays where it is.
+void HtmlUIStylesPane::_value_stepped(int p_row) {
+	_commit_value(p_row, false);
 }
 
 void HtmlUIStylesPane::_name_blur(int p_row) {
@@ -988,6 +1068,34 @@ bool HtmlUIStylesPane::test_remove(const String &p_selector, const String &p_pro
 	}
 	_remove_row(rows.find(r));
 	return true;
+}
+
+bool HtmlUIStylesPane::test_step(const String &p_selector, const String &p_property, double p_amount, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	if (!r) {
+		return false;
+	}
+	return r->value->step(p_amount);
+}
+
+String HtmlUIStylesPane::test_get_tooltip(const String &p_selector, const String &p_property, bool p_inherited) const {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	return r ? r->name->get_tooltip_text() : String();
+}
+
+String HtmlUIStylesPane::test_copy_rule(const String &p_selector, bool p_inherited) {
+	for (int b = 0; b < blocks.size(); b++) {
+		if (String(blocks[b]->rule.get("selector", String())) == p_selector && !blocks[b]->is_new_rule && bool(blocks[b]->rule.get("inherited", false)) == p_inherited) {
+			_copy_rule(b);
+			return HtmlUI::StyleTools::rule_text(blocks[b]->rule);
+		}
+	}
+	return String();
+}
+
+String HtmlUIStylesPane::test_copy_all() {
+	_copy_all();
+	return HtmlUI::StyleTools::own_declarations_text(sections);
 }
 
 bool HtmlUIStylesPane::test_add(const String &p_selector, const String &p_name, const String &p_value, bool p_inherited) {

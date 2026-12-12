@@ -203,6 +203,7 @@ Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const In
 				r["owner_node"] = p_inherited ? p_node : -1;
 			}
 			r["line"] = e.get("line", 0);
+			r["specificity"] = int64_t(e.get("specificity", 0));
 			acc.rule = r;
 			acc.rank = kind_rank(kind);
 			acc.specificity = e.get("specificity", 0);

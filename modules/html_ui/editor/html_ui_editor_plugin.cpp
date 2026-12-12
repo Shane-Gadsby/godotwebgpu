@@ -36,9 +36,12 @@
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_source_patcher.h"
+#include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
+#include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
+#include "layout_model.h"
 #include "style_files.h"
 #include "style_model.h"
 #include "style_patch.h"
@@ -84,6 +87,7 @@ using HtmlUI::CssStyleSheetData;
 using HtmlUI::HtmlSourceNode;
 using HtmlUI::HtmlSourcePatcher;
 using HtmlUI::HtmlSourceTree;
+using HtmlUI::LayoutModel;
 using HtmlUI::SourceEdit;
 using HtmlUI::StyleModel;
 using HtmlUI::StylePatch;
@@ -129,20 +133,6 @@ void HtmlUIOverlay::_notification(int p_what) {
 		return;
 	}
 	float px = 1.0 / zoom;
-	if (is_flex || !grid_column_lines.is_empty() || !grid_row_lines.is_empty()) {
-		Color line = Color(0.8, 0.4, 0.9, 0.9);
-		draw_rect(container_content, line, false, px);
-		for (int i = 0; i < flex_items.size(); i++) {
-			draw_rect(flex_items[i], Color(0.8, 0.4, 0.9, 0.12));
-			draw_rect(flex_items[i], line, false, px);
-		}
-		for (int i = 0; i < grid_column_lines.size(); i++) {
-			draw_line(Point2(grid_column_lines[i], container_content.position.y), Point2(grid_column_lines[i], container_content.get_end().y), line, px);
-		}
-		for (int i = 0; i < grid_row_lines.size(); i++) {
-			draw_line(Point2(container_content.position.x, grid_row_lines[i]), Point2(container_content.get_end().x, grid_row_lines[i]), line, px);
-		}
-	}
 	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected) {
 		Rect2 margin, border, padding, content;
 		_box_rects(p_box, margin, border, padding, content);
@@ -229,7 +219,6 @@ void HtmlUIOverlay::set_selection(const Box &p_box, const String &p_label) {
 
 void HtmlUIOverlay::clear_selection() {
 	has_selection = false;
-	clear_layout_overlays();
 	queue_redraw();
 }
 
@@ -246,27 +235,6 @@ void HtmlUIOverlay::clear_hover() {
 	}
 }
 
-void HtmlUIOverlay::set_flex(const Rect2 &p_content, const Vector<Rect2> &p_items) {
-	is_flex = true;
-	container_content = p_content;
-	flex_items = p_items;
-	queue_redraw();
-}
-
-void HtmlUIOverlay::set_grid(const Rect2 &p_content, const Vector<float> &p_columns, const Vector<float> &p_rows) {
-	container_content = p_content;
-	grid_column_lines = p_columns;
-	grid_row_lines = p_rows;
-	queue_redraw();
-}
-
-void HtmlUIOverlay::clear_layout_overlays() {
-	is_flex = false;
-	flex_items.clear();
-	grid_column_lines.clear();
-	grid_row_lines.clear();
-}
-
 void HtmlUIOverlay::set_zoom(float p_zoom) {
 	zoom = MAX(p_zoom, 0.01f);
 	queue_redraw();
@@ -278,6 +246,62 @@ HtmlUIOverlay::HtmlUIOverlay() {
 
 // ---- Box model diagram ----
 
+void HtmlUIBoxModel::_layout(Rect2 *r_layers, Vector<Field> &r_fields) const {
+	Ref<Font> font = get_theme_font(SNAME("main"), EditorStringName(EditorFonts));
+	const int fs = get_theme_font_size(SNAME("main_size"), EditorStringName(EditorFonts));
+	const Size2 size = get_size();
+	// Four nested layers, equally spaced.
+	const float inset = 22 * EDSCALE;
+	r_layers[0] = Rect2(Point2(2, 2), size - Size2(4, 4));
+	for (int i = 1; i < 4; i++) {
+		r_layers[i] = r_layers[i - 1].grow(-inset);
+	}
+	if (font.is_null() || !valid) {
+		return;
+	}
+	const float *sets[3] = { box.margin, box.border, box.padding };
+	const char *names[3] = { "margin-%s", "border-%s-width", "padding-%s" };
+	const char *sides[4] = { "top", "right", "bottom", "left" };
+	auto make = [&](const String &p_property, const String &p_text, const Point2 &p_center) {
+		const Size2 ts = font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
+		Field f;
+		f.property = p_property;
+		f.text = p_text;
+		const Size2 box_size = Size2(MAX(ts.x, 14 * EDSCALE) + 8 * EDSCALE, fs + 4 * EDSCALE);
+		f.rect = Rect2(p_center - box_size / 2, box_size);
+		r_fields.push_back(f);
+	};
+	for (int i = 0; i < 3; i++) {
+		const Rect2 r = r_layers[i];
+		const float mid = inset / 2;
+		const Point2 centers[4] = { Point2(r.get_center().x, r.position.y + mid), Point2(r.get_end().x - mid, r.get_center().y), Point2(r.get_center().x, r.get_end().y - mid), Point2(r.position.x + mid, r.get_center().y) };
+		for (int side = 0; side < 4; side++) {
+			make(vformat(names[i], sides[side]), LayoutModel::format_number(sets[i][side]), centers[side]);
+		}
+	}
+	Rect2 m, bo, pa, co;
+	_box_rects(box, m, bo, pa, co);
+	const String w = LayoutModel::format_number(co.size.x), h = LayoutModel::format_number(co.size.y);
+	const float sep = font->get_string_size(" x ", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x;
+	const float w_width = font->get_string_size(w, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x;
+	const float h_width = font->get_string_size(h, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x;
+	const Point2 c = r_layers[3].get_center();
+	make("width", w, Point2(c.x - sep / 2 - w_width / 2, c.y));
+	make("height", h, Point2(c.x + sep / 2 + h_width / 2, c.y));
+}
+
+int HtmlUIBoxModel::_field_at(const Point2 &p_point) const {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (int i = 0; i < fields.size(); i++) {
+		if (fields[i].rect.has_point(p_point)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 void HtmlUIBoxModel::_notification(int p_what) {
 	if (p_what != NOTIFICATION_DRAW) {
 		return;
@@ -287,14 +311,9 @@ void HtmlUIBoxModel::_notification(int p_what) {
 	if (font.is_null()) {
 		return;
 	}
-	Size2 size = get_size();
-	// Four nested layers, equally spaced.
-	float inset = 22 * EDSCALE;
 	Rect2 layers[4];
-	layers[0] = Rect2(Point2(2, 2), size - Size2(4, 4));
-	for (int i = 1; i < 4; i++) {
-		layers[i] = layers[i - 1].grow(-inset);
-	}
+	Vector<Field> fields;
+	_layout(layers, fields);
 	Color colors[4] = { BOX_MARGIN, BOX_BORDER, BOX_PADDING, BOX_CONTENT };
 	for (int i = 0; i < 4; i++) {
 		colors[i].a = 0.8;
@@ -308,32 +327,50 @@ void HtmlUIBoxModel::_notification(int p_what) {
 	if (!valid) {
 		return;
 	}
-	const float *sets[3] = { box.margin, box.border, box.padding };
-	for (int i = 0; i < 3; i++) {
-		Rect2 r = layers[i];
-		float inner = inset;
-		auto num = [&](float v) { return String::num(v, 2).rstrip("0").rstrip("."); };
-		String t = num(sets[i][0]), rr = num(sets[i][1]), b = num(sets[i][2]), l = num(sets[i][3]);
-		draw_string(font, Point2(r.get_center().x - font->get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2, r.position.y + inner / 2 + fs / 2 - 1), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
-		draw_string(font, Point2(r.get_center().x - font->get_string_size(b, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / 2, r.get_end().y - inner / 2 + fs / 2 - 1), b, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
-		draw_string(font, Point2(r.position.x + 4, r.get_center().y + fs / 2 - 1), l, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
-		draw_string(font, Point2(r.get_end().x - font->get_string_size(rr, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x - 4, r.get_center().y + fs / 2 - 1), rr, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
+	for (int i = 0; i < fields.size(); i++) {
+		const Field &f = fields[i];
+		if (editable && (i == hover_field || i == edit_field)) {
+			draw_rect(f.rect, Color(1, 1, 1, 0.45));
+			draw_rect(f.rect, Color(0.1, 0.1, 0.1, 0.6), false, 1);
+		}
+		if (i == edit_field) {
+			continue; // The line edit is over it.
+		}
+		const Size2 ts = font->get_string_size(f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
+		draw_string(font, Point2(f.rect.get_center().x - ts.x / 2, f.rect.get_center().y + fs / 2 - 1), f.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
+		if (editable && i != hover_field) {
+			draw_line(Point2(f.rect.get_center().x - ts.x / 2, f.rect.get_center().y + fs / 2 + 1), Point2(f.rect.get_center().x + ts.x / 2, f.rect.get_center().y + fs / 2 + 1), Color(0.1, 0.1, 0.1, 0.25), 1);
+		}
 	}
-	Rect2 m, bo, pa, co;
-	_box_rects(box, m, bo, pa, co);
-	String content = String::num(co.size.x, 1).rstrip("0").rstrip(".") + " x " + String::num(co.size.y, 1).rstrip("0").rstrip(".");
-	Size2 ts = font->get_string_size(content, HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
-	draw_string(font, layers[3].get_center() + Point2(-ts.x / 2, fs / 2 - 1), content, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
+	const Point2 c = layers[3].get_center();
+	const Size2 sep = font->get_string_size("x", HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
+	draw_string(font, Point2(c.x - sep.x / 2, c.y + fs / 2 - 1), "x", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, text);
+}
+
+void HtmlUIBoxModel::_bind_methods() {
+	ADD_SIGNAL(MethodInfo("field_edited", PropertyInfo(Variant::STRING, "property"), PropertyInfo(Variant::STRING, "text")));
 }
 
 void HtmlUIBoxModel::set_box(const HtmlUIOverlay::Box &p_box) {
 	box = p_box;
 	valid = true;
+	if (edit_field >= 0) {
+		_end_edit(false); // A new element, or a new page: what was typed was for the old one.
+	}
 	queue_redraw();
 }
 
 void HtmlUIBoxModel::clear() {
 	valid = false;
+	hover_field = -1;
+	if (edit_field >= 0) {
+		_end_edit(false);
+	}
+	queue_redraw();
+}
+
+void HtmlUIBoxModel::set_editable(bool p_editable) {
+	editable = p_editable;
 	queue_redraw();
 }
 
@@ -341,7 +378,138 @@ Size2 HtmlUIBoxModel::get_minimum_size() const {
 	return Size2(220, 150) * EDSCALE;
 }
 
+Control::CursorShape HtmlUIBoxModel::get_cursor_shape(const Point2 &p_pos) const {
+	return editable && _field_at(p_pos) >= 0 ? CURSOR_IBEAM : CURSOR_ARROW;
+}
+
+void HtmlUIBoxModel::gui_input(const Ref<InputEvent> &p_event) {
+	if (!editable || !valid) {
+		return;
+	}
+	Ref<InputEventMouseMotion> mm = p_event;
+	if (mm.is_valid()) {
+		const int f = _field_at(mm->get_position());
+		if (f != hover_field) {
+			hover_field = f;
+			queue_redraw();
+		}
+		return;
+	}
+	Ref<InputEventMouseButton> mb = p_event;
+	if (mb.is_valid() && mb->is_pressed() && mb->get_button_index() == MouseButton::LEFT) {
+		const int f = _field_at(mb->get_position());
+		if (f >= 0) {
+			_begin_edit(f);
+			accept_event();
+		}
+	}
+}
+
+void HtmlUIBoxModel::_begin_edit(int p_field) {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	if (p_field < 0 || p_field >= fields.size()) {
+		return;
+	}
+	if (edit_field >= 0) {
+		_end_edit(true);
+	}
+	if (!field_editor) {
+		field_editor = memnew(LineEdit);
+		field_editor->set_select_all_on_focus(true);
+		field_editor->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+		field_editor->connect("text_submitted", callable_mp(this, &HtmlUIBoxModel::_editor_submitted));
+		field_editor->connect(SceneStringName(focus_exited), callable_mp(this, &HtmlUIBoxModel::_editor_focus_exited));
+		field_editor->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIBoxModel::_editor_gui_input));
+		add_child(field_editor);
+	}
+	edit_field = p_field;
+	edit_original = fields[p_field].text;
+	const Rect2 r = fields[p_field].rect.grow(2);
+	field_editor->set_position(r.position);
+	field_editor->set_size(Size2(MAX(r.size.x, 56 * EDSCALE), r.size.y));
+	field_editor->set_text(edit_original);
+	field_editor->show();
+	field_editor->grab_focus();
+	field_editor->select_all();
+	queue_redraw();
+}
+
+void HtmlUIBoxModel::_end_edit(bool p_commit) {
+	if (edit_field < 0) {
+		return;
+	}
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	const int index = edit_field;
+	edit_field = -1; // Before anything that can lose focus: the blur must not commit twice.
+	const String text = field_editor ? field_editor->get_text() : String();
+	if (field_editor) {
+		field_editor->hide();
+	}
+	queue_redraw();
+	if (p_commit && index < fields.size() && text != edit_original) {
+		emit_signal("field_edited", fields[index].property, text);
+	}
+}
+
+void HtmlUIBoxModel::_editor_submitted(const String &p_text) {
+	_end_edit(true);
+}
+
+void HtmlUIBoxModel::_editor_focus_exited() {
+	_end_edit(true);
+}
+
+void HtmlUIBoxModel::_editor_gui_input(const Ref<InputEvent> &p_event) {
+	Ref<InputEventKey> k = p_event;
+	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE) {
+		_end_edit(false);
+		accept_event();
+	}
+}
+
+Vector<String> HtmlUIBoxModel::describe_fields() const {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	Vector<String> out;
+	for (const Field &f : fields) {
+		out.push_back(f.property + "=" + f.text);
+	}
+	return out;
+}
+
+bool HtmlUIBoxModel::get_field_center(const String &p_property, Point2 &r_center) const {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (const Field &f : fields) {
+		if (f.property == p_property) {
+			r_center = f.rect.get_center();
+			return true;
+		}
+	}
+	return false;
+}
+
+bool HtmlUIBoxModel::test_edit(const String &p_property, const String &p_text) {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (const Field &f : fields) {
+		if (f.property == p_property && editable) {
+			emit_signal("field_edited", p_property, p_text);
+			return true;
+		}
+	}
+	return false;
+}
+
 HtmlUIBoxModel::HtmlUIBoxModel() {
+	set_focus_mode(FOCUS_NONE);
 }
 
 // ---- Editor ----
@@ -419,6 +587,7 @@ String _simplify_whitespace(const String &p_text) {
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
+	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 }
 
 HtmlUIEditor::HtmlUIEditor() {
@@ -633,6 +802,10 @@ void HtmlUIEditor::_build_ui() {
 	overlay = memnew(HtmlUIOverlay);
 	overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 	stage->add_child(overlay);
+	// The grid and flex overlays of the Layout pane lie over the selected element's box, so their labels stay legible.
+	layout_overlay = memnew(HtmlUILayoutOverlay);
+	layout_overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
+	stage->add_child(layout_overlay);
 	tools->build_overlay(stage);
 
 	code_edit = memnew(CodeEdit);
@@ -682,6 +855,8 @@ void HtmlUIEditor::_build_ui() {
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
 	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
+	box_model->set_editable(true);
+	box_model->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
 	styles_box->add_child(box_model);
 
 	VBoxContainer *computed_box = memnew(VBoxContainer);
@@ -691,6 +866,19 @@ void HtmlUIEditor::_build_ui() {
 	computed_pane->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	computed_pane->connect("rule_requested", callable_mp(this, &HtmlUIEditor::_computed_rule_requested));
 	computed_box->add_child(computed_pane);
+
+	layout_pane = memnew(HtmlUILayoutPane);
+	layout_pane->set_name(TTR("Layout"));
+	layout_pane->connect("overlays_changed", callable_mp(this, &HtmlUIEditor::_layout_overlays_changed));
+	layout_pane->connect("reveal_requested", callable_mp(this, &HtmlUIEditor::_layout_reveal));
+	layout_pane->get_box_model()->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
+	layout_pane->connect(SceneStringName(visibility_changed), callable_mp(this, &HtmlUIEditor::_refresh_layout).bind(false));
+	tabs->add_child(layout_pane);
+
+	changes_pane = memnew(HtmlUIChangesPane);
+	changes_pane->set_name(TTR("Changes"));
+	changes_pane->connect("revert_requested", callable_mp(this, &HtmlUIEditor::_revert_changes));
+	tabs->add_child(changes_pane);
 
 	VBoxContainer *attr_box = memnew(VBoxContainer);
 	attr_box->set_name(TTR("Attributes"));
@@ -812,9 +1000,15 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 		code_text = String();
 		_show_status(TTR("Only a file of the project can be edited here, not a built-in resource."), true);
 	} else if (code_role == CODE_PAGE) {
+		if (path != file) {
+			change_originals.clear(); // Another page: the changes of this session are of the one before.
+		}
 		path = file;
 		source = FileAccess::get_file_as_string(path);
 		code_text = source;
+		if (!change_originals.has(path)) {
+			change_originals[path] = source;
+		}
 	} else {
 		code_text = FileAccess::get_file_as_string(code_path);
 		_fill_pages(); // Sets `path` to the page the preview shows, and its text.
@@ -895,6 +1089,9 @@ void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
 }
 
 void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
+	if (!p_path.is_empty() && !change_originals.has(p_path)) {
+		change_originals[p_path] = p_path == path ? source : FileAccess::get_file_as_string(p_path);
+	}
 	if (styles_pane && !p_path.is_empty()) {
 		styles_pane->show_source(p_path, p_text, p_path == last_style_file ? last_style_from : 0, p_path == last_style_file ? last_style_to : 0);
 	}
@@ -905,6 +1102,7 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 		}
 		_reload_preview();
 		_refresh_selection_panels();
+		_refresh_changes();
 		return;
 	}
 	// Keep the selection by its place in the tree, unless an insert asks for the new element.
@@ -931,11 +1129,15 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 		selected_node = after[ordinal];
 	}
 	_refresh_all();
+	_refresh_changes();
 }
 
 void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_file, const String &p_old_text, const String &p_new_text) {
 	if (p_old_text == p_new_text) {
 		return;
+	}
+	if (!change_originals.has(p_file)) {
+		change_originals[p_file] = p_old_text;
 	}
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	if (!ur) {
@@ -1086,6 +1288,7 @@ void HtmlUIEditor::_reload_preview() {
 	reload_ms = reload_ms <= 0 ? stats.last_reload_ms : reload_ms * 0.5 + stats.last_reload_ms * 0.5;
 	_refresh_overlay();
 	tools->document_reloaded();
+	_refresh_changes();
 }
 
 void HtmlUIEditor::_update_stage_size() {
@@ -1095,6 +1298,7 @@ void HtmlUIEditor::_update_stage_size() {
 		view->set_size(size);
 	}
 	overlay->set_size(size);
+	layout_overlay->set_size(size);
 	_apply_zoom();
 }
 
@@ -1112,6 +1316,7 @@ void HtmlUIEditor::_apply_zoom() {
 	stage->set_scale(Vector2(zoom, zoom));
 	holder->set_custom_minimum_size(size * zoom);
 	overlay->set_zoom(zoom);
+	layout_overlay->set_zoom(zoom);
 }
 
 void HtmlUIEditor::_device_selected(int p_index) {
@@ -1365,9 +1570,15 @@ void HtmlUIEditor::_refresh_selection_panels() {
 }
 
 void HtmlUIEditor::_refresh_overlay() {
+	_refresh_selection_overlay();
+	_refresh_layout();
+}
+
+void HtmlUIEditor::_refresh_selection_overlay() {
 	overlay->clear_hover();
 	overlay->clear_selection();
 	box_model->clear();
+	layout_pane->get_box_model()->clear();
 	if (!view || selected_node < 0) {
 		return;
 	}
@@ -1376,48 +1587,10 @@ void HtmlUIEditor::_refresh_overlay() {
 	if (!_read_box(el, box)) {
 		return;
 	}
-	Rect2 m, b, p, content;
-	_box_rects(box, m, b, p, content);
 	String label = _node_label(selected_node) + vformat("  %d x %d", (int)Math::round(box.border_box.size.x), (int)Math::round(box.border_box.size.y));
 	overlay->set_selection(box, label);
 	box_model->set_box(box);
-
-	// Flex and grid overlays.
-	String display = _computed(el, "display");
-	Object *eo = el;
-	if (display.contains("flex") && eo) {
-		Vector<Rect2> items;
-		Array children = eo->call("get_children");
-		for (int i = 0; i < children.size(); i++) {
-			Object *c = children[i];
-			Variant r = c ? c->call("get_bounding_rect") : Variant();
-			if (r.get_type() == Variant::RECT2) {
-				items.push_back(r);
-			}
-		}
-		overlay->set_flex(content, items);
-	} else if (display.contains("grid")) {
-		auto lines = [&](const String &p_tracks, const String &p_gap, float p_start) {
-			Vector<float> out;
-			float pos = p_start;
-			float gap = p_gap.to_float();
-			Vector<String> parts = _simplify_whitespace(p_tracks).split(" ");
-			if (p_tracks == "none" || parts.is_empty()) {
-				return out;
-			}
-			out.push_back(pos);
-			for (int i = 0; i < parts.size(); i++) {
-				pos += parts[i].to_float();
-				out.push_back(pos);
-				if (gap > 0 && i + 1 < parts.size()) {
-					pos += gap;
-					out.push_back(pos);
-				}
-			}
-			return out;
-		};
-		overlay->set_grid(content, lines(_computed(el, "grid-template-columns"), _computed(el, "column-gap"), content.position.x), lines(_computed(el, "grid-template-rows"), _computed(el, "row-gap"), content.position.y));
-	}
+	layout_pane->get_box_model()->set_box(box);
 }
 
 // ---- Styles ----
@@ -1439,6 +1612,22 @@ void HtmlUIEditor::_refresh_styles() {
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
 	style_sections = StyleModel::build_sections(matched_entries, inherited, _style_context(), text);
+	// How many elements of the page each of the element's own rules applies to.
+	if (!style_sections.is_empty()) {
+		const Array own_rules = Dictionary(style_sections[0]).get("rules", Array());
+		for (int i = 0; i < own_rules.size(); i++) {
+			Dictionary rule = own_rules[i];
+			const String kind = rule.get("kind", String());
+			if (kind != "style" && kind != "link") {
+				continue;
+			}
+			const String query = HtmlUI::PreviewMap::matching_query(rule.get("selector", String()));
+			if (!query.is_empty() && query != "*") {
+				const Variant found = view->call("query_selector_all", query);
+				rule["used_by"] = found.get_type() == Variant::ARRAY ? Array(found).size() : 0;
+			}
+		}
+	}
 	styles_pane->set_sections(style_sections);
 	_refresh_computed();
 	const HtmlSourceNode &n = tree.get(selected_node);
