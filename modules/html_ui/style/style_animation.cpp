@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "style_engine_impl.h"
+#include "transform_matrix.h"
 
 #include "core/math/math_funcs.h"
 
@@ -152,43 +153,160 @@ bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> 
 	return true;
 }
 
+// What a function of this kind does to nothing: the other list's function is paired with it when one list is shorter.
 TransformFunction identity_like(const TransformFunction &f) {
 	TransformFunction i;
 	i.kind = f.kind;
 	if (f.kind == TransformFunction::SCALE) {
 		i.args[0].px = 1.0f;
 		i.args[1].px = 1.0f;
+		i.z = 1.0f;
+	} else if (f.kind == TransformFunction::ROTATE3D) {
+		for (int k = 0; k < 3; k++) {
+			i.axis[k] = f.axis[k];
+		}
 	}
 	return i;
+}
+
+// The functions that blend with each other (CSS Transforms 1/2, "interpolation of transform functions"): translate, translateX, ...
+// are one family, rotate and rotate3d another, and matrix() and matrix3d() a third.
+int family(TransformFunction::Kind k) {
+	switch (k) {
+		case TransformFunction::TRANSLATE:
+			return 0;
+		case TransformFunction::SCALE:
+			return 1;
+		case TransformFunction::ROTATE:
+		case TransformFunction::ROTATE3D:
+			return 2;
+		case TransformFunction::SKEW:
+			return 3;
+		case TransformFunction::PERSPECTIVE:
+			return 4;
+		case TransformFunction::MATRIX:
+		case TransformFunction::MATRIX3D:
+			return 5;
+		case TransformFunction::BLEND:
+			return 6;
+	}
+	return 6;
+}
+
+// Two rotations of an angle about an axis each: the same axis (or one of them no rotation at all) mixes the angles, so a turn of more
+// than a half still goes the long way round; different axes mix by quaternion (the shortest way).
+void lerp_rotation(const float a_axis[3], float a_deg, const float b_axis[3], float b_deg, double t, float r_axis[3], float &r_deg) {
+	double aa[3] = { a_axis[0], a_axis[1], a_axis[2] };
+	double ba[3] = { b_axis[0], b_axis[1], b_axis[2] };
+	auto len = [](const double *v) { return Math::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+	const double la = len(aa), lb = len(ba);
+	// A zero axis is no rotation (rotate3d(0,0,0,a) is the identity in browsers).
+	if (la < 1e-9 && lb < 1e-9) {
+		r_axis[0] = 0;
+		r_axis[1] = 0;
+		r_axis[2] = 1;
+		r_deg = 0;
+		return;
+	}
+	const bool a_none = la < 1e-9 || a_deg == 0.0f;
+	const bool b_none = lb < 1e-9 || b_deg == 0.0f;
+	const double *pick = (a_none && lb >= 1e-9) ? ba : aa;
+	const double pl = len(pick);
+	bool same = a_none || b_none;
+	if (!same && la >= 1e-9 && lb >= 1e-9) {
+		same = Math::abs(aa[0] / la - ba[0] / lb) < 1e-6 && Math::abs(aa[1] / la - ba[1] / lb) < 1e-6 && Math::abs(aa[2] / la - ba[2] / lb) < 1e-6;
+	}
+	if (same) {
+		r_axis[0] = (float)(pick[0] / pl);
+		r_axis[1] = (float)(pick[1] / pl);
+		r_axis[2] = (float)(pick[2] / pl);
+		r_deg = lerp_value(a_deg, b_deg, t);
+		return;
+	}
+	double axis[3];
+	double deg;
+	css_slerp_rotation(aa, a_deg, ba, b_deg, t, axis, deg);
+	r_axis[0] = (float)axis[0];
+	r_axis[1] = (float)axis[1];
+	r_axis[2] = (float)axis[2];
+	r_deg = (float)deg;
 }
 
 bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformFunction> &b, double t, Vector<TransformFunction> &r_out) {
 	int n = MAX(a.size(), b.size());
 	r_out.clear();
+	bool pairs = true;
+	for (int i = 0; i < n && pairs; i++) {
+		if (i < a.size() && i < b.size()) {
+			pairs = family(a[i].kind) == family(b[i].kind) && family(a[i].kind) != 6;
+		} else {
+			pairs = family((i < a.size() ? a[i] : b[i]).kind) != 6;
+		}
+	}
+	if (!pairs) {
+		// The lists cannot be paired function by function: the sample is the two lists and how far between them, and the matrices are
+		// mixed when the border box is known (percentages in a translation need it).
+		TransformFunction f;
+		f.kind = TransformFunction::BLEND;
+		Ref<TransformBlend> blend;
+		blend.instantiate();
+		blend->from = a;
+		blend->to = b;
+		blend->t = t;
+		f.blend = blend;
+		r_out.push_back(f);
+		return true;
+	}
 	for (int i = 0; i < n; i++) {
 		TransformFunction fa = i < a.size() ? a[i] : identity_like(b[i]);
 		TransformFunction fb = i < b.size() ? b[i] : identity_like(a[i]);
-		if (fa.kind != fb.kind) {
-			return false;
-		}
 		TransformFunction f;
-		f.kind = fa.kind;
-		switch (f.kind) {
-			case TransformFunction::TRANSLATE:
+		switch (family(fa.kind)) {
+			case 0:
+				f.kind = TransformFunction::TRANSLATE;
 				f.args[0] = lerp_length(fa.args[0], fb.args[0], t);
 				f.args[1] = lerp_length(fa.args[1], fb.args[1], t);
+				f.z = lerp_value(fa.z, fb.z, t);
 				break;
-			case TransformFunction::SCALE:
-			case TransformFunction::ROTATE:
-			case TransformFunction::SKEW:
+			case 1:
+				f.kind = TransformFunction::SCALE;
+				f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
+				f.args[1].px = lerp_value(fa.args[1].px, fb.args[1].px, t);
+				f.z = lerp_value(fa.z, fb.z, t);
+				break;
+			case 2:
+				if (fa.kind == TransformFunction::ROTATE && fb.kind == TransformFunction::ROTATE) {
+					f.kind = TransformFunction::ROTATE;
+					f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
+				} else {
+					const float za[3] = { 0, 0, 1 };
+					f.kind = TransformFunction::ROTATE3D;
+					lerp_rotation(fa.kind == TransformFunction::ROTATE ? za : fa.axis, fa.args[0].px, fb.kind == TransformFunction::ROTATE ? za : fb.axis, fb.args[0].px, t, f.axis, f.args[0].px);
+				}
+				break;
+			case 3:
+				f.kind = TransformFunction::SKEW;
 				f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
 				f.args[1].px = lerp_value(fa.args[1].px, fb.args[1].px, t);
 				break;
-			case TransformFunction::MATRIX:
-				for (int k = 0; k < 6; k++) {
-					f.matrix[k] = lerp_value(fa.matrix[k], fb.matrix[k], t);
-				}
+			case 4: {
+				// perspective(): the reciprocals mix (none is 0), CSS Transforms 2.
+				const double ia = fa.args[0].px > 0.0f ? 1.0 / fa.args[0].px : 0.0;
+				const double ib = fb.args[0].px > 0.0f ? 1.0 / fb.args[0].px : 0.0;
+				const double m = ia + (ib - ia) * t;
+				f.kind = TransformFunction::PERSPECTIVE;
+				f.args[0].px = m > 1e-9 ? (float)(1.0 / m) : 0.0f;
 				break;
+			}
+			default: {
+				Matrix4 out;
+				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out)) {
+					return false;
+				}
+				f.kind = TransformFunction::MATRIX3D;
+				out.to_floats(f.matrix);
+				break;
+			}
 		}
 		r_out.push_back(f);
 	}
@@ -222,7 +340,7 @@ bool css_property_is_animatable(CssProp p, bool p_allow_discrete) {
 			return false;
 		case CSS_ANIM_DISCRETE:
 		case CSS_ANIM_LIST:
-			return p_allow_discrete || p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y;
+			return p_allow_discrete || p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y || p == CSS_PROP_MASK_POSITION;
 		default:
 			return true;
 	}
@@ -277,6 +395,20 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 				for (int i = 0; i < 2; i++) {
 					out.transform_origin[i] = lerp_length(from.transform_origin[i], to.transform_origin[i], t);
 				}
+				out.transform_origin_z = lerp_value(from.transform_origin_z, to.transform_origin_z, t);
+				return true;
+			}
+			if (p == CSS_PROP_PERSPECTIVE_ORIGIN) {
+				for (int i = 0; i < 2; i++) {
+					out.perspective_origin[i] = lerp_length(from.perspective_origin[i], to.perspective_origin[i], t);
+				}
+				return true;
+			}
+			if (p == CSS_PROP_PERSPECTIVE) {
+				if (from.perspective <= 0.0f || to.perspective <= 0.0f) {
+					return discrete(); // none is no length to mix with
+				}
+				out.perspective = MAX(lerp_value(from.perspective, to.perspective, t), 1.0f);
 				return true;
 			}
 			if (p == CSS_PROP_OBJECT_POSITION) {
@@ -345,6 +477,34 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_TRANSFORM: {
+			if (p == CSS_PROP_TRANSLATE) {
+				const TranslateProperty &a = from.translate_property, &b = to.translate_property;
+				TranslateProperty r;
+				r.set = a.set || b.set;
+				r.x = lerp_length(a.x, b.x, t);
+				r.y = lerp_length(a.y, b.y, t);
+				r.z = lerp_value(a.z, b.z, t);
+				out.translate_property = r;
+				return true;
+			}
+			if (p == CSS_PROP_SCALE) {
+				const ScaleProperty &a = from.scale_property, &b = to.scale_property;
+				ScaleProperty r;
+				r.set = a.set || b.set;
+				for (int i = 0; i < 3; i++) {
+					r.s[i] = lerp_value(a.s[i], b.s[i], t);
+				}
+				out.scale_property = r;
+				return true;
+			}
+			if (p == CSS_PROP_ROTATE) {
+				const RotateProperty &a = from.rotate_property, &b = to.rotate_property;
+				RotateProperty r;
+				r.set = a.set || b.set;
+				lerp_rotation(a.axis, a.set ? a.angle : 0.0f, b.axis, b.set ? b.angle : 0.0f, t, r.axis, r.angle);
+				out.rotate_property = r;
+				return true;
+			}
 			Vector<TransformFunction> r;
 			if (!lerp_transforms(from.transform, to.transform, t, r)) {
 				return discrete();
@@ -359,6 +519,16 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 				return discrete();
 			}
 			(backdrop ? out.backdrop_filter : out.filter) = r;
+			return true;
+		}
+		case CSS_ANIM_MOTION:
+			return css_lerp_motion(p, from, to, t, out);
+		case CSS_ANIM_CLIP_PATH: {
+			ClipPath r;
+			if (!css_lerp_clip_path(from.clip_path, to.clip_path, t, r)) {
+				return discrete();
+			}
+			out.clip_path = r;
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:
@@ -438,6 +608,9 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_LIST: {
+			if (p == CSS_PROP_MASK_POSITION) {
+				return css_lerp_mask_position(from, to, t, out) || discrete();
+			}
 			if ((p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y) && from.background_layers.size() == to.background_layers.size() && out.background_layers.size() == from.background_layers.size()) {
 				int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;
 				for (int i = 0; i < from.background_layers.size(); i++) {
@@ -524,11 +697,141 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 	return true;
 }
 
+// Samples the keyframes of p_ra at p_progress (the progress of the iteration after its direction; for a script animation also after the
+// effect's own easing) into r_out. p_script is a Web Animations effect: a keyframe carries its composite operation (p_composite is the
+// effect's), an implicit end keyframe is the value underneath (r_out as the earlier effects left it), and a progress outside 0..1
+// extrapolates the first or last interval.
+void StyleEngine::Impl::anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite) {
+	const AnimationDef &def = p_ra.def;
+	const double progress = p_progress;
+	ComputedStyle *under = nullptr;
+	ComputedStyle *tmp_from = nullptr;
+	ComputedStyle *tmp_to = nullptr;
+	for (uint16_t prop : p_ra.props) {
+		// Keyframes that declare this property, with implicit ends from the base style.
+		struct Seg {
+			double offset;
+			const ComputedStyle *style;
+			const EasingFunction *easing;
+			int composite;
+		};
+		LocalVector<Seg> segs;
+		for (const KeyframeStyle &k : p_ra.keyframes) {
+			bool has = false;
+			for (uint16_t kp : k.props) {
+				if (kp == prop) {
+					has = true;
+					break;
+				}
+			}
+			if (has) {
+				segs.push_back({ k.offset, &k.style, k.has_easing ? &k.easing : &def.easing, k.composite >= 0 ? k.composite : p_composite });
+			}
+		}
+		if (segs.is_empty()) {
+			continue;
+		}
+		const ComputedStyle *implicit = &p_ea.base;
+		if (p_script) {
+			if (!under) {
+				under = memnew(ComputedStyle(r_out));
+			}
+			implicit = under;
+		}
+		if (segs[0].offset > 0.0) {
+			segs.insert(0, { 0.0, implicit, &def.easing, 0 });
+		}
+		if (segs[segs.size() - 1].offset < 1.0) {
+			segs.push_back({ 1.0, implicit, &def.easing, 0 });
+		}
+		int seg = 0;
+		for (uint32_t i = 0; i + 1 < segs.size(); i++) {
+			if (progress >= segs[i].offset) {
+				seg = i;
+			}
+		}
+		double span = segs[seg + 1].offset - segs[seg].offset;
+		double seg_t = span > 0.0 ? (progress - segs[seg].offset) / span : 1.0;
+		if (!p_script || (seg_t >= 0.0 && seg_t <= 1.0)) {
+			seg_t = CLAMP(seg_t, 0.0, 1.0);
+		}
+		double eased = css_easing_eval(*segs[seg].easing, (float)seg_t);
+		const ComputedStyle *from = segs[seg].style;
+		const ComputedStyle *to = segs[seg + 1].style;
+		if (p_script && segs[seg].composite > 0 && from != under) {
+			if (!tmp_from) {
+				tmp_from = memnew(ComputedStyle(*under));
+			}
+			*tmp_from = *under;
+			css_composite_property((CssProp)prop, *under, *from, segs[seg].composite == 2, *tmp_from);
+			from = tmp_from;
+		}
+		if (p_script && segs[seg + 1].composite > 0 && to != under) {
+			if (!tmp_to) {
+				tmp_to = memnew(ComputedStyle(*under));
+			}
+			*tmp_to = *under;
+			css_composite_property((CssProp)prop, *under, *to, segs[seg + 1].composite == 2, *tmp_to);
+			to = tmp_to;
+		}
+		css_interpolate_property((CssProp)prop, *from, *to, eased, r_out);
+	}
+	if (under) {
+		memdelete(under);
+	}
+	if (tmp_from) {
+		memdelete(tmp_from);
+	}
+	if (tmp_to) {
+		memdelete(tmp_to);
+	}
+	for (const StringName &cname : p_ra.custom_props) {
+		struct CustomSeg {
+			double offset;
+			const CssTokenList *value; // null: the underlying value, which may not exist.
+			const EasingFunction *easing;
+		};
+		LocalVector<CustomSeg> csegs;
+		const CssTokenList *under_value = p_ea.base_custom.getptr(cname);
+		for (const KeyframeStyle &k : p_ra.keyframes) {
+			const CssTokenList *v = k.customs.getptr(cname);
+			if (v) {
+				csegs.push_back({ k.offset, v, k.has_easing ? &k.easing : &def.easing });
+			}
+		}
+		if (csegs.is_empty()) {
+			continue;
+		}
+		if (csegs[0].offset > 0.0) {
+			csegs.insert(0, { 0.0, under_value, &def.easing });
+		}
+		if (csegs[csegs.size() - 1].offset < 1.0) {
+			csegs.push_back({ 1.0, under_value, &def.easing });
+		}
+		int cseg = 0;
+		for (uint32_t i = 0; i + 1 < csegs.size(); i++) {
+			if (progress >= csegs[i].offset) {
+				cseg = i;
+			}
+		}
+		const double cspan = csegs[cseg + 1].offset - csegs[cseg].offset;
+		const double cseg_t = cspan > 0.0 ? CLAMP((progress - csegs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
+		const double ceased = css_easing_eval(*csegs[cseg].easing, (float)cseg_t);
+		CssTokenList value;
+		if (anim_interpolate_custom(cname, csegs[cseg].value, csegs[cseg + 1].value, ceased, p_ea.base.color, value)) {
+			p_ea.custom_values[cname] = value;
+		}
+	}
+}
+
 void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, ComputedStyle &out) {
 	out = ea.base;
 	ea.custom_values.clear();
 	// Keyframe animations, in animation-name order (later ones win).
 	for (RunningAnimation &ra : ea.animations) {
+		if (ra.cancelled) {
+			continue;
+		}
 		const AnimationDef &def = ra.def;
 		double duration = def.duration;
 		double active;
@@ -543,7 +846,7 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			total = duration * (Math::is_inf(def.iteration_count) ? 1.0 : (double)def.iteration_count);
 			active = frac < 0.0 ? -1.0 : (frac >= 1.0 ? total + 1.0 : frac * total);
 		} else {
-			const double elapsed = (ra.paused_at >= 0.0 ? ra.paused_at : now) - ra.start_time - ra.paused_total;
+			const double elapsed = ra.clock.elapsed(now);
 			active = elapsed - def.delay;
 			total = duration * (Math::is_inf(def.iteration_count) ? INFINITY : (double)def.iteration_count);
 		}
@@ -616,94 +919,35 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			ev.name = ra.name;
 			ev.elapsed_time = total;
 			events.push_back(ev);
+		} else if (!after && ra.ended) {
+			ra.ended = false; // script moved it back
+		}
+		{
+			// Animation.finished: the play state became finished (running out the end of its effect, or back to the start when it plays backwards).
+			const bool finished = ra.clock.rate < 0.0 ? (def.timeline.kind == TimelineRef::AUTO && ra.clock.elapsed(now) <= 0.0) : after;
+			if (finished && !ra.finish_sent) {
+				ra.finish_sent = true;
+				StyleEvent ev;
+				ev.node = p_node;
+				ev.type = StringName("finish");
+				ev.uid = ra.uid;
+				anim_events.push_back(ev);
+			} else if (!finished) {
+				ra.finish_sent = false;
+			}
 		}
 		if (!apply) {
 			continue;
 		}
-		for (uint16_t prop : ra.props) {
-			// Keyframes that declare this property, with implicit ends from the base style.
-			struct Seg {
-				double offset;
-				const ComputedStyle *style;
-				const EasingFunction *easing;
-			};
-			LocalVector<Seg> segs;
-			for (const KeyframeStyle &k : ra.keyframes) {
-				bool has = false;
-				for (uint16_t kp : k.props) {
-					if (kp == prop) {
-						has = true;
-						break;
-					}
-				}
-				if (has) {
-					segs.push_back({ k.offset, &k.style, k.has_easing ? &k.easing : &def.easing });
-				}
-			}
-			if (segs.is_empty()) {
-				continue;
-			}
-			if (segs[0].offset > 0.0) {
-				segs.insert(0, { 0.0, &ea.base, &def.easing });
-			}
-			if (segs[segs.size() - 1].offset < 1.0) {
-				segs.push_back({ 1.0, &ea.base, &def.easing });
-			}
-			int seg = 0;
-			for (uint32_t i = 0; i + 1 < segs.size(); i++) {
-				if (progress >= segs[i].offset) {
-					seg = i;
-				}
-			}
-			double span = segs[seg + 1].offset - segs[seg].offset;
-			double seg_t = span > 0.0 ? CLAMP((progress - segs[seg].offset) / span, 0.0, 1.0) : 1.0;
-			double eased = css_easing_eval(*segs[seg].easing, (float)seg_t);
-			css_interpolate_property((CssProp)prop, *segs[seg].style, *segs[seg + 1].style, eased, out);
-		}
-		for (const StringName &cname : ra.custom_props) {
-			struct CustomSeg {
-				double offset;
-				const CssTokenList *value; // null: the underlying value, which may not exist.
-				const EasingFunction *easing;
-			};
-			LocalVector<CustomSeg> csegs;
-			const CssTokenList *under = ea.base_custom.getptr(cname);
-			for (const KeyframeStyle &k : ra.keyframes) {
-				const CssTokenList *v = k.customs.getptr(cname);
-				if (v) {
-					csegs.push_back({ k.offset, v, k.has_easing ? &k.easing : &def.easing });
-				}
-			}
-			if (csegs.is_empty()) {
-				continue;
-			}
-			if (csegs[0].offset > 0.0) {
-				csegs.insert(0, { 0.0, under, &def.easing });
-			}
-			if (csegs[csegs.size() - 1].offset < 1.0) {
-				csegs.push_back({ 1.0, under, &def.easing });
-			}
-			int cseg = 0;
-			for (uint32_t i = 0; i + 1 < csegs.size(); i++) {
-				if (progress >= csegs[i].offset) {
-					cseg = i;
-				}
-			}
-			const double cspan = csegs[cseg + 1].offset - csegs[cseg].offset;
-			const double cseg_t = cspan > 0.0 ? CLAMP((progress - csegs[cseg].offset) / cspan, 0.0, 1.0) : 1.0;
-			const double ceased = css_easing_eval(*csegs[cseg].easing, (float)cseg_t);
-			CssTokenList value;
-			if (anim_interpolate_custom(cname, csegs[cseg].value, csegs[cseg + 1].value, ceased, ea.base.color, value)) {
-				ea.custom_values[cname] = value;
-			}
-		}
+		anim_sample_keyframes(ra, ea, out, progress, false, 0);
 	}
+	script_apply(p_node, ea, out);
 	// Transitions override animations.
 	for (RunningTransition &rt : ea.transitions) {
 		if (rt.finished) {
 			continue;
 		}
-		double elapsed = now - rt.start_time;
+		double elapsed = rt.clock.elapsed(now);
 		const bool custom = rt.prop == CSS_PROP_CUSTOM;
 		if (elapsed < rt.delay) {
 			if (custom) {
@@ -720,6 +964,13 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 			rt.finished = true;
 			if (!custom) {
 				css_copy_property(rt.prop, rt.to, out);
+			}
+			{
+				StyleEvent fe;
+				fe.node = p_node;
+				fe.type = StringName("finish");
+				fe.uid = rt.uid;
+				anim_events.push_back(fe);
 			}
 			StyleEvent ev;
 			ev.node = p_node;
@@ -746,12 +997,92 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 	}
 }
 
+// Computes the style of one keyframe from its declarations (the cascade result p_base with the declarations on top), and adds the
+// longhands and custom properties it animates to p_ra.
+void StyleEngine::Impl::anim_build_keyframe(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks) {
+	const String *base = &base_path;
+	LocalVector<uint16_t> props;
+	for (const CssDeclaration &d : p_decls) {
+		CssProp dp = css_property_from_name(d.name);
+		if (dp == CSS_PROP_INVALID) {
+			continue;
+		}
+		if (css_is_shorthand(dp)) {
+			const CssPropertyInfo &info = css_property_table[dp];
+			for (int i = 0; i < info.longhand_count; i++) {
+				props.push_back(css_shorthand_longhands[info.longhand_start + i]);
+			}
+		} else {
+			props.push_back(dp);
+		}
+	}
+	KeyframeStyle &ks = r_ks;
+	ComputedStyle &ns = const_cast<ComputedStyle &>(p_base);
+	ks.style = ns;
+	apply_plain_declarations(p_decls, base, ks.style, p_parent, &p_dom, p_node);
+	for (const CssDeclaration &d : p_decls) {
+		if (d.name == StringName("animation-timing-function") && !d.value.is_empty()) {
+			StyleContext ctx = make_context(ks.style, p_parent, &p_dom, p_node);
+			TokenReader r(d.value);
+			if (css_parse_easing(r, ctx, ks.easing)) {
+				ks.has_easing = true;
+			}
+		}
+	}
+	for (uint16_t pr : props) {
+		if (pr >= CSS_PROP_LONGHAND_COUNT) {
+			continue;
+		}
+		if (css_property_table[pr].anim == CSS_ANIM_NONE) {
+			continue;
+		}
+		ks.props.push_back(pr);
+		bool known = false;
+		for (uint16_t e : r_ra.props) {
+			known = known || e == pr;
+		}
+		if (!known) {
+			r_ra.props.push_back(pr);
+		}
+	}
+	for (const CssDeclaration &d : p_decls) {
+		if (!String(d.name).begins_with("--")) {
+			continue;
+		}
+		CssTokenList value = d.value;
+		if (css_has_var(value)) {
+			MapLookup lk;
+			lk.env_vars = &env.env_vars;
+			lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
+			CssTokenList substituted;
+			if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {
+				continue;
+			}
+			value = substituted;
+		}
+		const RegisteredProperty *rp = registered.getptr(d.name);
+		if (rp && !rp->syntax.universal) {
+			StyleContext cctx = make_context(ks.style, p_parent, &p_dom, p_node);
+			CssTokenList computed;
+			if (!css_syntax_compute(rp->syntax, value, cctx, computed)) {
+				continue;
+			}
+			value = computed;
+		}
+		ks.customs[d.name] = value;
+		if (!r_ra.custom_props.has(d.name)) {
+			r_ra.custom_props.push_back(d.name);
+		}
+	}
+}
+
 void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &ns, bool p_had_old) {
 	ElementAnim *ea = anims.getptr(p_node);
-	bool existed = ea != nullptr;
-	if (!existed && ns.transitions.is_empty() && ns.animations.is_empty()) {
+	bool existed = ea != nullptr && ea->has_base; // an entry script made before the first style has no base to compare with
+	if (!ea && ns.transitions.is_empty() && ns.animations.is_empty()) {
 		return;
 	}
+	// (An element with a script animation always has an entry: HtmlElement.animate() makes it.)
 	ComputedStyle old_base;
 	bool have_old = false;
 	if (existed) {
@@ -764,7 +1095,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 	if (suppress_transitions) {
 		have_old = false;
 	}
-	if (!existed) {
+	if (!ea) {
 		if (max_animations > 0 && anims.size() >= (uint32_t)max_animations) {
 			if (!warned_animations) {
 				warned_animations = true;
@@ -775,6 +1106,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		ea = &anims[p_node];
 	}
 	ea->base = ns;
+	ea->has_base = true;
 
 	// Transitions: compare before-change and after-change styles. Nothing can start when nothing changed.
 	const bool unchanged = have_old && ea->transitions.is_empty() && css_diff_styles(old_base, ns) == 0;
@@ -843,7 +1175,8 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 			nt.prop = p;
 			nt.from = p_old_displayed ? *p_old_displayed : old_base;
 			nt.to = ns;
-			nt.start_time = now;
+			nt.clock.anchor = now;
+			nt.uid = next_uid++;
 			nt.duration = MAX(def->duration, 0.0f);
 			nt.delay = def->delay;
 			nt.easing = def->easing;
@@ -851,7 +1184,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 				const RunningTransition &rt = ea->transitions[running];
 				if (property_values_equal(p, rt.from, ns) && rt.duration > 0.0f) {
 					// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
-					double active = MAX(0.0, now - rt.start_time - rt.delay);
+					double active = MAX(0.0, rt.clock.elapsed(now) - rt.delay);
 					double progress = CLAMP(active / rt.duration, 0.0, 1.0);
 					double eased = css_easing_eval(rt.easing, (float)progress);
 					float factor = (float)CLAMP(eased * rt.reversing_factor + (1.0 - rt.reversing_factor), 0.0, 1.0);
@@ -895,93 +1228,27 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		}
 		if (!found) {
 			ra.name = def.name;
-			ra.start_time = now;
+			ra.clock.anchor = now;
+			ra.uid = next_uid++;
+			ra.css_paused = false;
 		}
-		if (def.paused && ra.paused_at < 0.0) {
-			ra.paused_at = now;
-		} else if (!def.paused && ra.paused_at >= 0.0) {
-			ra.paused_total += now - ra.paused_at;
-			ra.paused_at = -1.0;
+		if (def.paused != ra.css_paused) {
+			// Only a change of animation-play-state moves it: script that paused or resumed the animation is not undone by a restyle.
+			ra.css_paused = def.paused;
+			if (def.paused) {
+				ra.clock.pause(now);
+			} else {
+				ra.clock.resume(now);
+			}
 		}
 		ra.def = def;
 		ra.keyframes.clear();
 		ra.props.clear();
-		const String *base = &base_path;
 		for (const CssKeyframe &kf : rule->keyframes) {
-			LocalVector<uint16_t> props;
-			for (const CssDeclaration &d : kf.declarations) {
-				CssProp dp = css_property_from_name(d.name);
-				if (dp == CSS_PROP_INVALID) {
-					continue;
-				}
-				if (css_is_shorthand(dp)) {
-					const CssPropertyInfo &info = css_property_table[dp];
-					for (int i = 0; i < info.longhand_count; i++) {
-						props.push_back(css_shorthand_longhands[info.longhand_start + i]);
-					}
-				} else {
-					props.push_back(dp);
-				}
-			}
 			for (float offset : kf.offsets) {
 				KeyframeStyle ks;
 				ks.offset = offset;
-				ks.style = ns;
-				apply_plain_declarations(kf.declarations, base, ks.style, p_parent, &p_dom, p_node);
-				for (const CssDeclaration &d : kf.declarations) {
-					if (d.name == StringName("animation-timing-function") && !d.value.is_empty()) {
-						StyleContext ctx = make_context(ks.style, p_parent, &p_dom, p_node);
-						TokenReader r(d.value);
-						if (css_parse_easing(r, ctx, ks.easing)) {
-							ks.has_easing = true;
-						}
-					}
-				}
-				for (uint16_t pr : props) {
-					if (pr >= CSS_PROP_LONGHAND_COUNT) {
-						continue;
-					}
-					if (css_property_table[pr].anim == CSS_ANIM_NONE) {
-						continue;
-					}
-					ks.props.push_back(pr);
-					bool known = false;
-					for (uint16_t e : ra.props) {
-						known = known || e == pr;
-					}
-					if (!known) {
-						ra.props.push_back(pr);
-					}
-				}
-				for (const CssDeclaration &d : kf.declarations) {
-					if (!String(d.name).begins_with("--")) {
-						continue;
-					}
-					CssTokenList value = d.value;
-					if (css_has_var(value)) {
-						MapLookup lk;
-						lk.env_vars = &env.env_vars;
-						lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
-						CssTokenList substituted;
-						if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {
-							continue;
-						}
-						value = substituted;
-					}
-					const RegisteredProperty *rp = registered.getptr(d.name);
-					if (rp && !rp->syntax.universal) {
-						StyleContext cctx = make_context(ks.style, p_parent, &p_dom, p_node);
-						CssTokenList computed;
-						if (!css_syntax_compute(rp->syntax, value, cctx, computed)) {
-							continue;
-						}
-						value = computed;
-					}
-					ks.customs[d.name] = value;
-					if (!ra.custom_props.has(d.name)) {
-						ra.custom_props.push_back(d.name);
-					}
-				}
+				anim_build_keyframe(p_dom, p_node, ns, p_parent, kf.declarations, ra, ks);
 				ra.keyframes.push_back(ks);
 			}
 		}
@@ -994,7 +1261,8 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		next.push_back(ra);
 	}
 	ea->animations = next;
-	if (ea->transitions.is_empty() && ea->animations.is_empty()) {
+	script_rebuild_keyframes(p_dom, p_node, ns, p_parent, *ea);
+	if (ea->transitions.is_empty() && ea->animations.is_empty() && ea->scripts.is_empty()) {
 		anims.erase(p_node);
 		return;
 	}
@@ -1093,7 +1361,8 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 		if (nv) {
 			nt.custom_to = *nv;
 		}
-		nt.start_time = now;
+		nt.clock.anchor = now;
+		nt.uid = next_uid++;
 		nt.duration = MAX(def->duration, 0.0f);
 		nt.delay = def->delay;
 		nt.easing = def->easing;
@@ -1101,7 +1370,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 			const RunningTransition &rt = ea.transitions[running];
 			if (rt.custom_has_from && nv && custom_values_equal(&rt.custom_from, nv) && rt.duration > 0.0f) {
 				// Reversing: shorten by how far the old transition got (CSS Transitions 1 section 3).
-				double active = MAX(0.0, now - rt.start_time - rt.delay);
+				double active = MAX(0.0, rt.clock.elapsed(now) - rt.delay);
 				double progress = CLAMP(active / rt.duration, 0.0, 1.0);
 				double eased = css_easing_eval(rt.easing, (float)progress);
 				float factor = (float)CLAMP(eased * rt.reversing_factor + (1.0 - rt.reversing_factor), 0.0, 1.0);
@@ -1133,6 +1402,10 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	if (slot < 0 || slot >= r_result.styles.size()) {
 		return false;
 	}
+	script_tick(ea);
+	if (!ea.has_base) {
+		return script_running(ea); // its first style comes with the next update()
+	}
 	ComputedStyle displayed;
 	anim_apply_overlay(p_node, ea, displayed);
 	if (!custom_maps_equal(ea.custom_values, ea.custom_applied)) {
@@ -1155,11 +1428,12 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	bool running = !ea.transitions.is_empty();
 	for (const RunningAnimation &ra : ea.animations) {
-		if (!ra.ended && ra.paused_at < 0.0 && ra.def.timeline.kind == TimelineRef::AUTO) {
+		if (!ra.ended && !ra.clock.paused && !ra.cancelled && ra.def.timeline.kind == TimelineRef::AUTO) {
 			running = true;
 		}
 	}
-	return running;
+	script_cleanup(p_node, ea);
+	return running || script_running(ea);
 }
 
 void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
@@ -1176,7 +1450,7 @@ void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
 			if (animating) {
 				break;
 			}
-			if (ra.ended || ra.paused_at >= 0.0) {
+			if (ra.ended || ra.clock.paused || ra.cancelled) {
 				continue;
 			}
 			for (uint16_t prop : ra.props) {
@@ -1218,11 +1492,11 @@ bool StyleEngine::node_has_running_animation(NodeId p_node) const {
 		}
 	}
 	for (const RunningAnimation &a : ea->animations) {
-		if (!a.ended) {
+		if (!a.ended && !a.cancelled) {
 			return true;
 		}
 	}
-	return false;
+	return impl->script_running(*ea);
 }
 
 bool StyleEngine::has_active_animations() const {
@@ -1233,9 +1507,12 @@ bool StyleEngine::has_active_animations() const {
 		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run. A scroll-driven one
 		// moves with the scroll position, not with time.
 		for (const RunningAnimation &a : kv.value.animations) {
-			if (!a.ended && a.def.timeline.kind == TimelineRef::AUTO) {
+			if (!a.ended && !a.cancelled && !a.clock.paused && a.def.timeline.kind == TimelineRef::AUTO) {
 				return true;
 			}
+		}
+		if (impl->script_running(kv.value)) {
+			return true;
 		}
 	}
 	return false;
@@ -1253,6 +1530,9 @@ bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 		}
 		if (I.anim_update_element(p_dom, r_result, kv.key, kv.value)) {
 			running = true;
+		}
+		if (kv.value.had_scripts && kv.value.transitions.is_empty() && kv.value.animations.is_empty() && kv.value.scripts.is_empty() && kv.value.custom_values.is_empty() && kv.value.custom_applied.is_empty()) {
+			remove.push_back(kv.key);
 		}
 	}
 	for (NodeId n : remove) {

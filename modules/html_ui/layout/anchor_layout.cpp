@@ -43,6 +43,9 @@
 // - A box that overflows its inset-modified containing block tries its position-try-fallbacks in order (a @position-try rule, the
 //   flip tactics, or a position-area) and keeps the first that fits; position-try-order may reorder them by the room they leave.
 //   position-visibility can hide the box when its anchor is clipped away, it overflows, or an anchor is missing.
+// - Each anchored box records where it ended up (LayoutTree::anchor_placement: the fallback in use and the side of its anchor it is on)
+//   for `@container anchored()`, which HtmlView reports to the style engine after layout. A ::before or ::after that names no anchor of
+//   its own is positioned against its originating box's (an engine extension: Chrome cannot), so a tooltip's tail can aim at the item.
 // Not done: anchors that move with a scroll container's offset (boxes sit where layout puts them; the scroll is applied when
 // painting), anchor-scope, and vertical writing modes.
 
@@ -59,7 +62,7 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	rtl = style->direction == DIRECTION_RTL;
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
-	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty());
+	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty() || ctx.b(box).pseudo != PSEUDO_ELEMENT_NONE);
 	if (style->position_area.is_set && anchor_valid) {
 		const Rect2 ar = visual_rect(anchor_box);
 		const PositionArea &pa = style->position_area;
@@ -134,6 +137,25 @@ BoxId AnchorSession::default_anchor_box() const {
 			}
 		}
 	}
+	// An engine extension (Chrome cannot do it): a ::before or ::after that names no anchor of its own is positioned against its
+	// originating box's, so a tooltip's tail can aim at the item with anchor(center), whichever fallback placed the tooltip.
+	if (bx.pseudo != PSEUDO_ELEMENT_NONE && bx.parent != INVALID_BOX) {
+		const Box &origin = ctx.b(bx.parent);
+		if (origin.style && !origin.style->position_anchor_none) {
+			if (!origin.style->position_anchor.is_empty()) {
+				return find_anchor(origin.style->position_anchor);
+			}
+			if (origin.node != INVALID_NODE && origin.pseudo == PSEUDO_ELEMENT_NONE) {
+				const NodeId implicit = ctx.dom.get_implicit_anchor(origin.node);
+				if (implicit != INVALID_NODE) {
+					const HashMap<NodeId, BoxId>::Iterator it = ctx.tree.node_to_box.find(implicit);
+					if (it) {
+						return it->value;
+					}
+				}
+			}
+		}
+	}
 	return INVALID_BOX;
 }
 
@@ -164,6 +186,27 @@ Rect2 AnchorSession::visual_rect(BoxId p_anchor) const {
 	}
 	r.position -= shift;
 	return r;
+}
+
+uint8_t AnchorSession::side_of(const Rect2 &p_box) const {
+	if (!anchor_valid) {
+		return ANCHOR_SIDE_NONE;
+	}
+	const Rect2 a = visual_rect(anchor_box);
+	const float eps = 0.05f;
+	if (p_box.position.y + p_box.size.y <= a.position.y + eps) {
+		return ANCHOR_SIDE_TOP;
+	}
+	if (p_box.position.y >= a.position.y + a.size.y - eps) {
+		return ANCHOR_SIDE_BOTTOM;
+	}
+	if (p_box.position.x + p_box.size.x <= a.position.x + eps) {
+		return ANCHOR_SIDE_LEFT;
+	}
+	if (p_box.position.x >= a.position.x + a.size.x - eps) {
+		return ANCHOR_SIDE_RIGHT;
+	}
+	return ANCHOR_SIDE_OVERLAP;
 }
 
 bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect) {
@@ -702,6 +745,15 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 
 	Box &bx = b(p_box);
 	const ComputedStyle *base = bx.style;
+	{
+		// A re-placement (scroll) starts from the style the box had before a fallback replaced it, not from the fallback's.
+		const HashMap<BoxId, const ComputedStyle *>::Iterator bs = tree.anchored_base.find(p_box);
+		if (bs) {
+			base = bs->value;
+		} else {
+			tree.anchored_base[p_box] = base;
+		}
+	}
 	// The static position the flow left the box at; a later placement (scroll) starts from the same one.
 	Vector2 static_position = bx.border_rect.position;
 	{
@@ -734,11 +786,14 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 
 	TrialResult result = trial(base);
 	const ComputedStyle *chosen = base;
+	const PositionTryOption *chosen_source = nullptr;
 	if (!result.fits && !base->position_try_fallbacks.is_empty()) {
 		// The options, as styles; position-try-order may rank them by the room they leave.
 		LocalVector<ComputedStyle *> options;
+		LocalVector<const PositionTryOption *> sources; // the fallback each option is made from (null: the base)
 		LocalVector<TrialResult> results;
 		options.push_back(nullptr); // the base
+		sources.push_back(nullptr);
 		results.push_back(result);
 		const bool ranked = base->position_try_order != 0;
 		for (const PositionTryOption &opt : base->position_try_fallbacks) {
@@ -749,6 +804,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 			}
 			refresh_anchor_flag(*s);
 			options.push_back(s);
+			sources.push_back(&opt);
 			results.push_back(trial(s));
 			if (!ranked && results[results.size() - 1].fits) {
 				break;
@@ -794,6 +850,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 			tree.anonymous_styles.push_back(keep); // owned by the tree from here
 			options[pick] = nullptr;
 			chosen = keep;
+			chosen_source = sources[pick];
 		}
 		for (ComputedStyle *s : options) {
 			if (s) {
@@ -818,6 +875,17 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		hidden = hidden || anchor_clipped(p_box, chosen);
 	}
 	fb.position_hidden = hidden;
+	{
+		// Where the box ended up, for @container anchored(): the fallback in use and the side of the anchor it is on.
+		LayoutTree::AnchorPlacement placement;
+		placement.fallback_used = chosen_source != nullptr;
+		if (chosen_source) {
+			placement.fallback = *chosen_source;
+		}
+		AnchorSession session(*this, p_box, cbr, chosen->uses_anchor_positioning());
+		placement.side = session.active ? session.side_of(fb.border_rect) : (uint8_t)ANCHOR_SIDE_NONE;
+		tree.anchor_placement[p_box] = placement;
+	}
 
 	// The boxes this layout met wait their turn.
 	LocalVector<BoxId> met;

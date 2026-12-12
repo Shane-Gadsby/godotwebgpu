@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_query</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+
+/* container-type: anchored and @container anchored(fallback: ...): the tail (a real element, so the dump sees it) sits on the edge
+   facing the anchor, whichever fallback placed the tooltip. */
+.a{position:absolute;width:100px;height:30px;background:#ccc}
+.t{position:absolute;margin:0;inset:auto;width:120px;height:50px;position-area:top;position-try-fallbacks:flip-block, right, left;container-type:anchored}
+.tail{position:absolute;width:10px;height:10px;left:calc(50% - 5px);top:100%;background:#444}
+@container anchored(fallback: flip-block){.tail{top:-10px}}
+@container anchored(fallback: right){.tail{left:-10px;top:calc(50% - 5px)}}
+@container anchored(fallback: left){.tail{left:100%;top:calc(50% - 5px)}}
+@container anchored(fallback: none){.tail{background:#080}}
+.probe{width:6px;height:6px;background:#a00}
+@container not anchored(fallback: none){.probe{width:9px}}
+
+/* room above: its own place */
+#a1{left:350px;top:200px;anchor-name:--a1}
+#t1{position-anchor:--a1}
+/* no room above: flip-block */
+#a2{left:100px;top:20px;anchor-name:--a2}
+#t2{position-anchor:--a2}
+/* a tall anchor with no room above or below: right of it */
+#a3{left:20px;top:30px;height:540px;width:40px;anchor-name:--a3}
+#t3{position-anchor:--a3;width:200px;height:50px}
+/* the same on the right edge: left of it */
+#a4{left:740px;top:30px;height:540px;width:40px;anchor-name:--a4}
+#t4{position-anchor:--a4;width:200px;height:50px}
+</style>
+</head>
+<body>
+<div class="a" id="a1"></div><div class="t" id="t1"><div class="tail"></div><div class="probe"></div></div>
+<div class="a" id="a2"></div><div class="t" id="t2"><div class="tail"></div><div class="probe"></div></div>
+<div class="a" id="a3"></div><div class="t" id="t3"><div class="tail"></div><div class="probe"></div></div>
+<div class="a" id="a4"></div><div class="t" id="t4"><div class="tail"></div><div class="probe"></div></div>
+</body>
+</html>

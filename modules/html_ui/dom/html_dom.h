@@ -181,6 +181,15 @@ public:
 };
 
 class Dom {
+public:
+	// The document's compatibility mode, which the parser sets from its doctype (HTML "quirks mode").
+	enum CompatMode : uint8_t {
+		COMPAT_NO_QUIRKS,
+		COMPAT_LIMITED_QUIRKS,
+		COMPAT_QUIRKS,
+	};
+
+private:
 	LocalVector<Node> nodes;
 	TextLocalizer *localizer = nullptr;
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
@@ -188,6 +197,7 @@ class Dom {
 	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
@@ -247,6 +257,13 @@ public:
 	NodeId get_document_element() const; // <html>
 	NodeId get_head() const;
 	NodeId get_body() const;
+
+	// A page with no doctype or an old one lays out as the 2000s browsers did (the Quirks Mode Standard: table cell heights, body
+	// height, fonts in tables); limited quirks (the transitional doctypes) keep only the line height quirk.
+	CompatMode get_compat_mode() const { return compat_mode; }
+	void set_compat_mode(CompatMode p_mode) { compat_mode = p_mode; }
+	bool is_quirks_mode() const { return compat_mode == COMPAT_QUIRKS; }
+	bool has_line_height_quirk() const { return compat_mode != COMPAT_NO_QUIRKS; }
 
 	NodeId create_element(const StringName &p_tag);
 	NodeId create_text(const String &p_text);

@@ -34,6 +34,7 @@
 
 #include "../paint/paint_debug.h"
 #include "../style/css_lint.h"
+#include "../style/css_values.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -530,7 +531,15 @@ String HtmlView::edit_sheet_declaration(int p_sheet_index, int p_rule_index, int
 	if (value.is_empty()) {
 		return "A rule's declaration needs a value.";
 	}
-	const String text = sheet_data->source.substr(0, span.begin) + value + sheet_data->source.substr(span.end);
+	return edit_sheet_source(p_sheet_index, sheet_data->source.substr(0, span.begin) + value + sheet_data->source.substr(span.end));
+}
+
+String HtmlView::edit_sheet_source(int p_sheet_index, const String &p_text) {
+	if (p_sheet_index < 0 || p_sheet_index >= sheet_entries.size() || !sheet_entries[p_sheet_index].sheet) {
+		return "This declaration does not come from a stylesheet.";
+	}
+	const CssStyleSheetData *sheet_data = sheet_entries[p_sheet_index].sheet;
+	const String &text = p_text;
 	const SheetOrigin *origin = _find_sheet_origin(sheet_data);
 	if (origin && origin->style_node != INVALID_NODE && dom.is_alive(origin->style_node)) {
 		// A <style> element: its text is what the sheet is made from.
@@ -558,4 +567,106 @@ String HtmlView::edit_sheet_declaration(int p_sheet_index, int p_rule_index, int
 		}
 	}
 	return "The stylesheet is not one this view owns.";
+}
+
+Array HtmlView::get_sheet_list() const {
+	Array out;
+	int style_n = 0;
+	// The <style> elements count in the order the document lists them, as get_matched_declarations() numbers them.
+	HashMap<const CssStyleSheetData *, int> style_index;
+	for (const Ref<CssStyleSheet> &sh : document_sheets) {
+		if (sh->get_path().is_empty()) {
+			style_index[&sh->get_data()] = style_n++;
+		}
+	}
+	for (int i = 0; i < sheet_entries.size(); i++) {
+		const StyleSheetEntry &e = sheet_entries[i];
+		if (!e.sheet || e.origin != ORIGIN_AUTHOR) {
+			continue;
+		}
+		Dictionary d;
+		d["sheet_index"] = i;
+		const bool is_style = e.sheet->source_path.is_empty();
+		d["kind"] = is_style ? "style" : "link";
+		const SheetOrigin *origin = _find_sheet_origin(e.sheet);
+		String file = origin ? origin->file : e.sheet->source_path;
+		if (file.is_empty()) {
+			file = base_path;
+		}
+		d["file"] = file;
+		HashMap<const CssStyleSheetData *, int>::ConstIterator it = style_index.find(e.sheet);
+		d["style_index"] = is_style && it ? it->value : -1;
+		out.push_back(d);
+	}
+	return out;
+}
+
+// Whether a declaration of this property reaches the descendants: an inherited property, a shorthand that sets one, or a custom property.
+static bool property_is_inherited(const String &p_name) {
+	if (p_name.begins_with("--")) {
+		return true;
+	}
+	const CssProp prop = css_property_from_name(StringName(p_name.to_lower()));
+	if (prop == CSS_PROP_INVALID || prop >= CSS_PROP_COUNT) {
+		return false;
+	}
+	if (css_is_shorthand(prop)) {
+		const CssPropertyInfo &info = css_property_table[prop];
+		for (int i = 0; i < info.longhand_count; i++) {
+			if (css_is_inherited((CssProp)css_shorthand_longhands[info.longhand_start + i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+	return css_is_inherited(prop);
+}
+
+Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
+	Array inherited;
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), inherited, "The element is not valid.");
+	update_now();
+	int depth = 0;
+	for (NodeId a = dom.get(p_element->node).parent; a != INVALID_NODE && depth < 64; a = dom.get(a).parent, depth++) {
+		if (dom.get(a).type != NODE_ELEMENT) {
+			continue;
+		}
+		Array entries;
+		for (const Variant &v : get_matched_declarations(get_element_handle(a))) {
+			const Dictionary e = v;
+			if (String(e.get("kind", String())) == "ua" || !property_is_inherited(e.get("property", String()))) {
+				continue;
+			}
+			entries.push_back(e);
+		}
+		if (entries.is_empty()) {
+			continue;
+		}
+		const HtmlUI::Node &an = dom.get(a);
+		Dictionary section;
+		section["node"] = (int64_t)a;
+		section["tag"] = String(an.tag);
+		section["id"] = String(an.id);
+		String classes;
+		for (const StringName &c : an.classes) {
+			classes += (classes.is_empty() ? "" : " ") + String(c);
+		}
+		section["classes"] = classes;
+		section["entries"] = entries;
+		inherited.push_back(section);
+	}
+	return inherited;
+}
+
+Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
+	Dictionary computed;
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), computed, "The element is not valid.");
+	update_now();
+	for (const StringName &prop : css_get_supported_properties()) {
+		const String value = style_engine.get_computed_value_text(dom, style_result, p_element->node, prop);
+		if (!value.is_empty()) {
+			computed[String(prop)] = value;
+		}
+	}
+	return computed;
 }

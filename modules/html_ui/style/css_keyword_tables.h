@@ -97,7 +97,7 @@ static const CssKeyword kw_float[] = { { "none", 0 }, { "left", 1 }, { "right", 
 static const CssKeyword kw_clear[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "both", 3 }, { "inline-start", 1 }, { "inline-end", 2 } };
 static const CssKeyword kw_vertical_align[] = {
 	{ "baseline", VerticalAlign::BASELINE }, { "sub", VerticalAlign::SUB }, { "super", VerticalAlign::SUPER }, { "text-top", VerticalAlign::TEXT_TOP },
-	{ "text-bottom", VerticalAlign::TEXT_BOTTOM }, { "middle", VerticalAlign::MIDDLE }, { "top", VerticalAlign::TOP }, { "bottom", VerticalAlign::BOTTOM }
+	{ "text-bottom", VerticalAlign::TEXT_BOTTOM }, { "middle", VerticalAlign::MIDDLE }, { "top", VerticalAlign::TOP }, { "bottom", VerticalAlign::BOTTOM }, { "-webkit-baseline-middle", VerticalAlign::BASELINE_MIDDLE }
 };
 static const CssKeyword kw_list_style_type[] = {
 	{ "disc", 0 }, { "circle", 1 }, { "square", 2 }, { "decimal", 3 }, { "none", 4 }, { "lower-alpha", 5 }, { "upper-alpha", 6 },
@@ -134,6 +134,8 @@ static const CssKeyword kw_forced_color_adjust[] = { { "auto", 0 }, { "none", 1 
 static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
 static const CssKeyword kw_blend_mode[] = { { "normal", 0 }, { "multiply", 1 }, { "screen", 2 }, { "overlay", 3 }, { "darken", 4 }, { "lighten", 5 }, { "color-dodge", 6 }, { "color-burn", 7 }, { "hard-light", 8 }, { "soft-light", 9 }, { "difference", 10 }, { "exclusion", 11 }, { "hue", 12 }, { "saturation", 13 }, { "color", 14 }, { "luminosity", 15 }, { "plus-lighter", 16 } };
 static const CssKeyword kw_isolation[] = { { "auto", 0 }, { "isolate", 1 } };
+static const CssKeyword kw_transform_style[] = { { "flat", 0 }, { "preserve-3d", 1 } };
+static const CssKeyword kw_backface_visibility[] = { { "visible", 0 }, { "hidden", 1 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
 static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
 static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };

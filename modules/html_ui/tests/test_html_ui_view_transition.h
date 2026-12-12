@@ -247,6 +247,56 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping, a second transition, and names tha
 	memdelete(view);
 }
 
+// A frame is only complete if the page has canvas items to draw: the painter keeps none while its tree is cleared, and a view
+// that clears it and repaints a frame later shows the clear colour for that frame (task 231).
+TEST_CASE("[HtmlUI][ViewTransition] every frame from the start to the end of a transition has the page drawn") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+	REQUIRE(view->get_painter().count_items() > 0);
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	REQUIRE(t.is_valid());
+	CHECK_MESSAGE(view->get_painter().count_items() > 0, "the frame the transition starts in has no page");
+	int frames = 0;
+	while (!t->is_finished() && frames < 120) {
+		view->process_frame_for_test(1.0 / 60.0);
+		frames++;
+		CHECK_MESSAGE(view->get_painter().count_items() > 0, "frame ", frames, " has no page");
+	}
+	REQUIRE(t->is_finished());
+	CHECK(frames > 5);
+	CHECK(view->get_view_transition().is_null());
+	CHECK_MESSAGE(view->get_painter().count_items() > 0, "the frame the transition ends in has no page");
+	view->process_frame_for_test(1.0 / 60.0);
+	CHECK(view->get_painter().count_items() > 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] skipping a transition leaves the page drawn at once") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:10px;height:10px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:50px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	view->process_frame_for_test(1.0 / 60.0);
+	first->skip_transition();
+	CHECK(first->is_skipped());
+	CHECK_MESSAGE(view->get_painter().count_items() > 0, "no page between the skip and the next frame");
+	// A second transition ends the first one the same way.
+	changer.style = String(CARD_STYLE) + "left:80px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> second = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	changer.style = String(CARD_STYLE) + "left:90px;top:0;width:10px;height:10px";
+	Ref<HtmlViewTransition> third = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(second->is_skipped());
+	CHECK(view->get_painter().count_items() > 0);
+	third->skip_transition();
+	CHECK(view->get_painter().count_items() > 0);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ViewTransition] @view-transition and view-transition-name parse") {
 	CssStyleSheetData sheet;
 	css_parse_stylesheet("@view-transition { navigation: auto } a { view-transition-name: hero }", sheet);

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlCss" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The CSS properties of one [HtmlElement] as Object properties, so a [Tween] or an [AnimationPlayer] can drive them.
+	</brief_description>
+	<description>
+		[code]element.css[/code] returns one. Any CSS property is a property of it, spelled [code]background-color[/code], [code]background_color[/code] or [code]backgroundColor[/code]. Reading gives the computed value as the type that fits it, writing sets the element's inline style:
+		[codeblock]
+		element.css.opacity = 0.5
+		var tween = create_tween()
+		tween.tween_property(element, "css:opacity", 0.0, 0.3)
+		tween.parallel().tween_property(element, "css:translate", Vector2(120, 0), 0.3)
+		tween.parallel().tween_property(element, "css:background-color", Color.RED, 0.3)
+		[/codeblock]
+		[b]Types.[/b] Numbers ([code]opacity[/code], [code]z-index[/code], [code]flex-grow[/code]) and lengths ([code]width[/code], [code]left[/code], [code]font-size[/code]) are [float] (px; [code]width[/code] and [code]height[/code] read as the size the element has on screen when they are [code]auto[/code]); colours are [Color]; [code]translate[/code], [code]scale[/code], [code]transform-origin[/code] and [code]object-position[/code] are [Vector2] ([code]translate: none[/code] reads as [code](0, 0)[/code], [code]scale: none[/code] as [code](1, 1)[/code]); [code]rotate[/code] is a [float] in degrees; everything else is a [String] ([code]transform[/code], [code]display[/code], percentages, [code]auto[/code]). Writing a [float] to a property that takes lengths sets px (to [code]rotate[/code] deg), a [Color] sets [code]rgba()[/code], a [Vector2] a pair, and a [String] is any CSS value, so strings reach what the types above do not. Writing [code]""[/code] removes the declaration.
+		The same properties are on the element itself as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code], and on the view as [code]css/&lt;selector&gt;/&lt;property&gt;[/code] (the first element the selector matches; a [code]#id[/code] is looked up directly), which is what an [AnimationPlayer] track path names: [code]HtmlView:css/#menu/opacity[/code]. In the editor the view lists the elements that have an id with a short set of properties (opacity, translate, rotate, scale, left, top, width, height, colours, font-size) so the track picker and the inspector's key buttons find them. The document has to be loaded when the player starts.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_element" qualifiers="const">
+			<return type="HtmlElement" />
+			<description>
+				The element this object reads and writes.
+			</description>
+		</method>
+		<method name="get_value" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="property" type="String" />
+			<description>
+				Reads one property. Pushes an error for a name that is not a CSS property this view supports.
+			</description>
+		</method>
+		<method name="set_value">
+			<return type="void" />
+			<param index="0" name="property" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Writes one property.
+			</description>
+		</method>
+	</methods>
+</class>

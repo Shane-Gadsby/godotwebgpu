@@ -39,8 +39,10 @@
 #include "css_style_sheet.h"
 #include "form_controls.h"
 #include "html_accessibility.h"
+#include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
+#include "html_css.h" // CSS properties as Object properties
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
@@ -158,6 +160,8 @@ private:
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
+	friend class HtmlAnimation; // view/html_animation.cpp
+	friend class HtmlCss; // view/html_css.cpp
 
 	struct Listener {
 		StringName type;
@@ -285,6 +289,11 @@ private:
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id ----
+	HashMap<uint32_t, HtmlAnimation *> animation_handles;
+	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
+	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
+	void _deliver_animation_event(const HtmlUI::StyleEvent &p_event);
 
 	// ---- Events ----
 	HashMap<HtmlUI::NodeId, Vector<Listener>> listeners;
@@ -372,6 +381,18 @@ private:
 	void _sound_hover(HtmlUI::NodeId p_node, const Ref<InputEventMouse> &p_mouse);
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
+	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
+	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
+	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
+	double hdr_poll_time = 1e9; // seconds since the display was asked
+	struct HdrTest {
+		bool active = false;
+		bool enabled = false;
+		float reference_nits = 0.0f;
+	} hdr_test;
+	void _hdr_frame(double p_delta);
+	void _hdr_apply(float p_multiplier);
+	static void _bind_hdr_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
 		NodeRef dialog;
@@ -600,6 +621,11 @@ private:
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	// css/<selector>/<property>: the CSS properties of elements as Object properties, for Tween and AnimationPlayer (view/html_css.cpp).
+	bool _css_target(const String &p_path, Ref<HtmlElement> &r_element, String &r_property) const;
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
+	void _get_property_list(List<PropertyInfo> *p_list) const;
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
@@ -675,6 +701,7 @@ public:
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
 	void clear_stylesheet_strings();
+	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();
@@ -717,6 +744,18 @@ public:
 	// Replaces the value of one declaration of a sheet the view uses (sheet_index: the index into the sheets in cascade order, as
 	// get_matched_declarations() reports it) with new text, live. Returns an error message, empty when it worked.
 	String edit_sheet_declaration(int p_sheet_index, int p_rule_index, int p_declaration_index, const String &p_value);
+	// Replaces the whole text of a sheet the view uses (the Styles pane patches the file's text and hands the page the same text, so
+	// renames, new declarations, switched-off declarations and new rules apply live too). Returns an error message, empty when it worked.
+	String edit_sheet_source(int p_sheet_index, const String &p_text);
+	// The author sheets in cascade order, for adding a rule: [{sheet_index, kind ("link" for a .css file, "style" for a <style> element),
+	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file)}].
+	Array get_sheet_list() const;
+	// What the ancestors' rules set that reaches the element (an inherited property, or a shorthand that sets one, or a custom property),
+	// nearest ancestor first, for an "Inherited from" section of a Styles pane: [{node, tag, id, classes (space separated), entries (as
+	// get_matched_declarations() lists them)}].
+	Array get_inherited_declarations(const Ref<HtmlElement> &p_element);
+	// The computed value (as text) of every property the engine has that is not empty, {name: value}.
+	Dictionary get_computed_styles(const Ref<HtmlElement> &p_element);
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
 	Dictionary get_paint_stats() const;
@@ -779,6 +818,16 @@ public:
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
 	bool is_animating() const { return animating; }
+	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
+	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).
+	void set_paper_white(float p_nits);
+	float get_paper_white() const { return paper_white; }
+	// The factor the page is scaled by now: paper white over the window's reference luminance while the window's HDR output is on
+	// and this view's viewport is a HDR 2D one; exactly 1 otherwise, so an SDR display is untouched.
+	float get_hdr_multiplier() const { return hdr_multiplier; }
+	static float compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output);
+	// Tests: answer as if the window's HDR output were on/off with this reference luminance (p_active false: ask the display again).
+	void set_hdr_test_environment(bool p_active, bool p_enabled = false, float p_reference_nits = 0.0f);
 	void note_input_event(const Ref<InputEvent> &p_event);
 	virtual void input(const Ref<InputEvent> &p_event) override;
 
@@ -852,6 +901,7 @@ public:
 	Ref<HtmlElement> get_element_at_point(const Vector2 &p_point);
 	// Manual clock: the view stops running its own frames (animations, transitions, caret, long presses, drags) and moves only when
 	// process_frame_for_test() or HtmlUITester say so, which makes a run repeatable. Off by default.
+	bool is_animating_for_test() const { return animating; }
 	void set_manual_clock(bool p_manual);
 	bool is_manual_clock() const { return manual_clock; }
 	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.
@@ -914,6 +964,12 @@ public:
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);
+	Ref<HtmlAnimation> get_animation_handle(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationHandle::Kind p_kind);
+	// document.getAnimations() and document.timeline.currentTime (ms).
+	TypedArray<HtmlAnimation> get_animations();
+	double get_timeline_time() const;
+	// The `css/#id/<property>` properties of the elements that have an id, as the editor lists them for the animation track picker.
+	void list_css_properties(List<PropertyInfo> *p_list) const;
 	bool is_handle_valid(HtmlUI::NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const;
 
 	// Dispatches a prepared event (DOM Standard section 2.9). Returns false when preventDefault() was called.
@@ -930,6 +986,7 @@ public:
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
+	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
 	// Marks a style/link element change: the sheets are collected again before the next update.

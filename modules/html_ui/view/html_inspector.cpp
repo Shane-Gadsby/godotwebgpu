@@ -183,6 +183,11 @@ Dictionary Inspector::serialize_element(HtmlView *p_view, NodeId p_node) {
 
 	Array matched = p_view->get_matched_declarations(p_view->get_element_handle(p_node));
 	d["matched"] = matched;
+
+	// "Inherited from <ancestor>": what the ancestors' rules set that reaches this element, nearest ancestor first.
+	Array inherited = p_view->get_inherited_declarations(p_view->get_element_handle(p_node));
+	d["inherited"] = inherited;
+	d["sheets"] = p_view->get_sheet_list();
 	return d;
 }
 
@@ -213,6 +218,11 @@ Dictionary Inspector::apply_edit(HtmlView *p_view, NodeId p_node, const Dictiona
 		el->set_style(property, value);
 	} else if (kind == "rule") {
 		const String error = p_view->edit_sheet_declaration(p_edit.get("sheet_index", -1), p_edit.get("rule_index", -1), p_edit.get("declaration_index", -1), p_edit.get("value", String()));
+		if (!error.is_empty()) {
+			return edit_result(false, error);
+		}
+	} else if (kind == "sheet_text") {
+		const String error = p_view->edit_sheet_source(p_edit.get("sheet_index", -1), p_edit.get("text", String()));
 		if (!error.is_empty()) {
 			return edit_result(false, error);
 		}

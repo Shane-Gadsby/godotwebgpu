@@ -278,6 +278,7 @@ enum CssRuleType : uint8_t {
 	CSS_RULE_VIEW_TRANSITION, // @view-transition: declarations (navigation, types)
 	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
 	CSS_RULE_POSITION_TRY, // @position-try --name { insets, margins, sizes, alignment, position-area }
+	CSS_RULE_COUNTER_STYLE, // @counter-style name { system, symbols, ... }: declarations; name = the style's name
 };
 
 struct CssKeyframe {
@@ -308,7 +309,7 @@ struct CssRule {
 	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
 	String import_layer;
 	Vector<CssKeyframe> keyframes; // @keyframes.
-	String name; // @keyframes / @container name, @property name, @position-try name.
+	String name; // @keyframes / @container name, @property name, @position-try name, @counter-style name.
 };
 
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.

@@ -37,6 +37,8 @@
 
 class HtmlView;
 class HtmlEvent;
+class HtmlAnimation;
+class HtmlCss;
 
 // A script handle to one element of an HtmlView's DOM: (view, node index, generation). The DOM has no Object per element, so
 // handles are created lazily and cached per node (the same element gives the same handle while a script holds it), and
@@ -58,8 +60,14 @@ class HtmlElement : public RefCounted {
 
 protected:
 	static void _bind_methods();
+	// css/<property> and style/<property>: the CSS properties as Object properties, so `tween_property(element, "css/opacity", ...)` works
+	// (view/html_css.cpp). `element.css:opacity` goes through the HtmlCss proxy.
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
 
 public:
+	Ref<HtmlCss> get_css() const;
+	void set_css(const Ref<HtmlCss> &p_css);
 	HtmlUI::NodeId get_node() const { return node; }
 	uint32_t get_generation() const { return generation; }
 
@@ -102,6 +110,10 @@ public:
 	Vector2i get_selection_range() const;
 	String get_selected_text() const;
 
+	// Web Animations (view/html_animation.cpp): element.animate(keyframes, options) and getAnimations().
+	Ref<HtmlAnimation> animate(const Variant &p_keyframes, const Variant &p_options = Variant());
+	TypedArray<HtmlAnimation> get_animations(bool p_subtree = false) const;
+
 	void set_style(const String &p_property, const String &p_value);
 	String get_style(const String &p_property) const;
 	void set_shader_parameter(const String &p_name, const Variant &p_value);
@@ -137,6 +149,8 @@ public:
 	bool dispatch_event(const Ref<HtmlEvent> &p_event);
 
 	Rect2 get_bounding_rect() const;
+	// The border box where it ends up with the transforms of the element and of its ancestors applied (getBoundingClientRect()).
+	Rect2 get_transformed_bounding_rect() const;
 	void focus();
 	void blur();
 	void click();

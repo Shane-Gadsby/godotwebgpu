@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cm_reveal</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:#0d1230}
+.bg{position:absolute;inset:0;background:radial-gradient(circle at 20% 10%,#3a2f8f,transparent 55%),radial-gradient(circle at 85% 90%,#0b6b6f,transparent 55%),#0d1230}
+.t{position:absolute;top:120px;width:220px;height:280px;background:linear-gradient(135deg,#ff5d6c,#ffd166 50%,#4cc9f0);transition:clip-path .9s cubic-bezier(.3,.7,.2,1),mask-position .9s ease}
+.r1{left:40px;clip-path:inset(0 100% 0 0)}
+.r1.on{clip-path:inset(0 0 0 0 round 24px)}
+.r2{left:290px;clip-path:circle(0px at 50% 50%)}
+.r2.on{clip-path:circle(160px at 50% 50%)}
+.r3{left:540px;clip-path:polygon(50% 50%,50% 50%,50% 50%,50% 50%,50% 50%,50% 50%)}
+.r3.on{clip-path:polygon(50% 0%,100% 30%,100% 100%,50% 80%,0 100%,0 30%)}
+.m{top:430px;height:120px;width:220px;background:linear-gradient(90deg,#4cc9f0,#7b2ff7);mask-image:linear-gradient(90deg,transparent 0%,#000 30%,#000 70%,transparent 100%);mask-size:200% 100%;mask-repeat:no-repeat;mask-position:100% 0}
+.m.on{mask-position:0% 0}
+.cap{position:absolute;left:24px;top:24px;color:#fff;font-weight:700;font-size:14px;line-height:20px;text-shadow:0 1px 3px #000}
+</style></head><body><div class=bg></div>
+<div class=cap>clip-path reveals (inset, circle, polygon) and a mask-position slide, 0.9 s</div>
+<div class="t r1" id=c1></div><div class="t r2" id=c2></div><div class="t r3" id=c3></div>
+<div class="t m" id=c4 style="left:40px"></div><div class="t m" id=c5 style="left:290px"></div><div class="t m" id=c6 style="left:540px"></div>
+</body></html>

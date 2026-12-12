@@ -572,7 +572,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		spec_h = forced_h;
 	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 		float v = s.height.resolve(p_cb_height);
-		spec_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
+		// In quirks mode the height of a table cell is its border box's, whatever box-sizing says (Blink).
+		const bool cell_height_quirk = s.display == DISPLAY_TABLE_CELL && dom.is_quirks_mode();
+		spec_h = border_box_sizing || cell_height_quirk ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 		spec_h = eng.clamp_height(p_box, spec_h, p_cb_height);
 	}
 	// A table's height is a minimum: the rows grow to it (CSS 2 section 17.5.3).
@@ -638,6 +640,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 
 	// ---- Used height.
+	bx.content_height = content_h;
 	float border_h;
 	if (!height_auto) {
 		border_h = spec_h;
@@ -650,6 +653,15 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			border_h = s.is_scroll_container() ? rh : MAX(rh, border_h);
 		}
 		border_h = eng.clamp_height(p_box, border_h, p_cb_height);
+		// In quirks mode the root element and the body fill the viewport: each is at least as tall as what is left of it under its
+		// margins, and the body's under the root's too (Blink's "quirky and fills viewport").
+		if (dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.parent == 0 && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node) && bx.node == dom.get_document_element()) {
+			border_h = MAX(border_h, tree.viewport_height - bx.margin.top - bx.margin.bottom);
+		} else if (dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.parent != INVALID_BOX && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node) && dom.get(bx.node).tag == StringName("body") && b(bx.parent).node == dom.get_document_element()) {
+			const Box &root = b(bx.parent);
+			const float left = tree.viewport_height - root.margin.top - root.margin.bottom - root.border.top - root.border.bottom - root.padding.top - root.padding.bottom - bx.margin.top - bx.margin.bottom;
+			border_h = MAX(border_h, left);
+		}
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
 

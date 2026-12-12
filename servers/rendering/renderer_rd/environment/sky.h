@@ -107,7 +107,11 @@ private:
 		float border_size[2]; // 8 - 88
 		float luminance_multiplier; // 4 - 92
 		float brightness_multiplier; // 4 - 96
-		// 128 is the max size of a push constant. We can replace "pad" but we can't add any more.
+		// How much of the material's debanding noise (render_mode use_debanding) this pass adds: 1 normally, 0 when the
+		// tonemapper applies it after the exposure instead (see RendererSceneRenderRD::_sky_debanding_is_deferred()).
+		float debanding_strength; // 4 - 100
+		float pad[3]; // 12 - 112
+		// 128 is the max size of a push constant.
 	};
 
 	struct SkyShaderData : public RendererRD::MaterialStorage::ShaderData {
@@ -127,6 +131,7 @@ private:
 		bool uses_half_res = false;
 		bool uses_quarter_res = false;
 		bool uses_light = false;
+		bool uses_debanding = false;
 
 		virtual void set_code(const String &p_Code);
 		virtual bool is_animated() const;
@@ -138,7 +143,7 @@ private:
 		virtual ~SkyShaderData();
 	};
 
-	void _render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineCacheRD *p_pipeline, RID p_uniform_set, RID p_texture_set, const Projection &p_projection, const Basis &p_orientation, const Vector3 &p_position, float p_luminance_multiplier, float p_brightness_modifier, float p_border_size = 0.0);
+	void _render_sky(RD::DrawListID p_list, float p_time, RID p_fb, PipelineCacheRD *p_pipeline, RID p_uniform_set, RID p_texture_set, const Projection &p_projection, const Basis &p_orientation, const Vector3 &p_position, float p_luminance_multiplier, float p_brightness_modifier, float p_border_size = 0.0, float p_debanding_strength = 1.0);
 
 public:
 	// The general defines without the atmosphere's, which the shader baker asks for again once it answers as its target.
@@ -364,7 +369,9 @@ public:
 	void setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_size);
 	void update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
 	void update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
-	void draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0);
+	void draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, RID p_fb, double p_time, float p_luminance_multiplier = 1.0, float p_brightness_multiplier = 1.0, float p_debanding_strength = 1.0);
+	// Whether the environment draws a sky whose shader asks for debanding (render_mode use_debanding).
+	bool sky_uses_debanding(RID p_env);
 
 	void invalidate_sky(Sky *p_sky);
 	void update_dirty_skys();

@@ -62,8 +62,8 @@ abbr[title], acronym[title] { text-decoration: underline dotted }
 q::before { content: open-quote }
 q::after { content: close-quote }
 
-a[href] { color: #0000ee; text-decoration: underline; cursor: pointer }
-a[href]:active { color: #ff0000 }
+a[href] { color: -webkit-link; text-decoration: underline; cursor: pointer }
+a[href]:active { color: -webkit-activelink }
 :focus-visible { outline: auto 1px #101010 }
 
 img { overflow: clip }
