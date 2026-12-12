@@ -184,6 +184,7 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)n.generation);
 	h.add((uint64_t)n.is_text);
 	h.add((uint64_t)n.is_pseudo);
+	h.add((uint64_t)n.is_marker);
 	h.add((uint64_t)n.role);
 	h.add(String(n.aria_role));
 	h.add(n.name);
@@ -1374,6 +1375,45 @@ public:
 		add_node(n, p_parent);
 	}
 
+	// A list item's marker, as Chrome 159's tree has it: a "ListMarker" node ahead of the item's content, named with the marker's text ("1. ",
+	// "\u2022 "). Where the counter style's speak-as says how to say it (bullets, numbers, words, spell-out, another style: not auto), the name
+	// is that spoken form instead, which Chrome does not do (it ignores the descriptor). An image marker is named with two spaces, as in Chrome.
+	void add_marker(NodeId p_item, int p_parent) {
+		const ComputedStyle *st = style_of(p_item);
+		if (!st || st->display != DISPLAY_LIST_ITEM) {
+			return;
+		}
+		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_item);
+		if (!it) {
+			return;
+		}
+		BoxId holder = INVALID_BOX;
+		for (BoxId c = layout.boxes[it->value].first_child; c != INVALID_BOX; c = layout.boxes[c].next_sibling) {
+			if (layout.boxes[c].pseudo == PSEUDO_ELEMENT_MARKER && layout.boxes[c].node == p_item) {
+				holder = c;
+				break;
+			}
+		}
+		if (holder == INVALID_BOX) {
+			return;
+		}
+		if (layout.boxes[holder].marker_announce.is_empty()) {
+			return; // a ::marker with content of its own, or none
+		}
+		A11yNode n;
+		n.node = p_item;
+		n.generation = dom.get(p_item).generation;
+		n.is_pseudo = true;
+		n.is_marker = true;
+		n.aria_role = StringName("listmarker");
+		n.role = AccessibilityServerEnums::ROLE_STATIC_TEXT;
+		n.name = layout.boxes[holder].marker_announce;
+		Rect2 r = layout.boxes[holder].border_rect;
+		r.position -= view._scroll_of_ancestors(holder);
+		n.bounds = r.size == Vector2() ? rect_of(p_item) : r;
+		add_node(n, p_parent);
+	}
+
 	void add_pseudo(NodeId p_element, PseudoElement p_which, int p_parent) {
 		const String s = normalise(pseudo_text(p_element, p_which));
 		if (s.is_empty()) {
@@ -1424,6 +1464,7 @@ public:
 			return;
 		}
 		if (presentational || (role.is_empty() && !keep_generic(p_node))) {
+			add_marker(p_node, p_parent);
 			add_pseudo(p_node, PSEUDO_ELEMENT_BEFORE, p_parent);
 			if (tag == "select") {
 				return;
@@ -1454,6 +1495,7 @@ public:
 		if (tag == "input" || tag == "textarea" || tag == "img" || tag == "progress" || tag == "meter") {
 			return; // no accessible children
 		}
+		add_marker(p_node, idx);
 		add_pseudo(p_node, PSEUDO_ELEMENT_BEFORE, idx);
 		walk_children(p_node, idx);
 		add_pseudo(p_node, PSEUDO_ELEMENT_AFTER, idx);

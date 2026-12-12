@@ -148,7 +148,7 @@ TEST_CASE("[HtmlUI][Property] registrations that Chrome ignores") {
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: red }", // initial-value does not match
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: 1em }", // not computationally independent
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: var(--y) }",
-		"@property --x { syntax: '<lenght>'; inherits: false; initial-value: 1px }", // unknown data type
+		"@property --x { syntax: '<lengthy>'; inherits: false; initial-value: 1px }", // unknown data type
 		"@property --x { syntax: 'length'; inherits: false; initial-value: 1px }", // an ident, so `1px` does not match
 		"@property --x { syntax: '<length> |'; inherits: false; initial-value: 1px }",
 		"@property --x { syntax: '<transform-list>+'; inherits: false; initial-value: none }",
@@ -220,6 +220,25 @@ TEST_CASE("[HtmlUI][Property] currentcolor stays a keyword and var() reads compu
 	CHECK(p.style("b").background_color == Color(1, 0, 0));
 	Page q("<div id=a></div>", "@property --c { syntax: '<color>'; inherits: false; initial-value: blue } #a { background-color: var(--c) }");
 	CHECK(q.style("a").background_color == Color(0, 0, 1));
+}
+
+TEST_CASE("[HtmlUI][Property] currentcolor is a valid initial value of a <color> and stays the keyword, as in Chrome 159") {
+	Page p("<div id=a><span id=b></span></div>",
+			"@property --at { syntax: '<color>'; inherits: false; initial-value: currentcolor }"
+			"@property --atm { syntax: '<color>'; inherits: false; initial-value: color-mix(in srgb, currentcolor 50%, white) }"
+			"@property --ati { syntax: '<color> | <length>'; inherits: true; initial-value: CurrentColor }"
+			"#a { color: #ff0000 } #b { color: #0000ff; background-color: var(--at); border-top-color: var(--atm) }");
+	CHECK(p.computed("a", "--at") == "currentcolor");
+	CHECK(p.computed("b", "--at") == "currentcolor");
+	CHECK(p.computed("b", "--ati") == "currentcolor");
+	// A mix that reads currentcolor is kept as written (Chrome also normalises its text: 50% and the white's spelling).
+	CHECK(p.computed("b", "--atm") == "color-mix(in srgb, currentcolor 50%, white)");
+	CHECK(p.style("b").border_color[0] == Color(0.5, 0.5, 1));
+	// The keyword resolves where the property is used: the element's own colour, not the one the initial value was read on.
+	CHECK(p.style("b").background_color == Color(0, 0, 1));
+	// What else still is not computationally independent.
+	Page q("<div id=a></div>", "@property --x { syntax: '<color>'; inherits: false; initial-value: var(--y) } #a { --x: 3 }");
+	CHECK(q.computed("a", "--x") == "3");
 }
 
 TEST_CASE("[HtmlUI][Property] a transition of a registered angle interpolates, an unregistered one does not") {

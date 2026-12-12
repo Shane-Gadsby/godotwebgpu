@@ -408,6 +408,13 @@ TEST_CASE("[HtmlUI][CounterStyle] register_property reports the errors Chrome th
 	CHECK(v->register_property("--d", "*", false, "1em") == "");
 	CHECK(v->register_property("--e", "foo | bar", false, "bar") == "");
 	CHECK(v->register_property("--f", "<length>", false, "calc(2px*3)") == "");
+	// currentcolor, system colours and light-dark() are independent for a <color> (Chrome 159); a length still cannot be.
+	CHECK(v->register_property("--cc1", "<color>", false, "currentcolor") == "");
+	CHECK(v->register_property("--cc2", "<color>", false, "CurrentColor") == "");
+	CHECK(v->register_property("--cc3", "<color>", true, "color-mix(in srgb, currentcolor 50%, white)") == "");
+	CHECK(v->register_property("--cc4", "*", true, "currentcolor") == "");
+	CHECK(v->register_property("--cc5", "<color> | <length>", true, "currentcolor") == "");
+	CHECK(v->register_property("--cc6", "<length>", true, "currentcolor") == "SyntaxError: " + p + "The initial value provided does not parse for the given syntax.");
 	CHECK(v->register_property("--Q", "*", false) == "");
 	CHECK(v->register_property("--q", "*", false) == ""); // Names are case-sensitive.
 	memdelete(v);

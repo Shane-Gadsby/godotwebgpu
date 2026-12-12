@@ -68,6 +68,7 @@ struct A11yNode {
 	bool is_text = false;
 	bool is_pseudo = false; // generated content (::before / ::after) as static text; node is the originating element
 	bool pseudo_before = false; // ::before rather than ::after
+	bool is_marker = false; // the ::marker of a list item (is_pseudo too): static text with the marker's text, or what its counter style says to speak
 	StringName aria_role; // "button", "heading", "text" for static text, "document" for the root, "" for a generic node kept for its name
 	AccessibilityServerEnums::AccessibilityRole role = AccessibilityServerEnums::ROLE_CONTAINER;
 	int parent = -1;
@@ -121,7 +122,13 @@ struct A11yNode {
 	NodeId active_descendant = INVALID_NODE;
 
 	// What the sync keys this node by: the DOM node, and for generated content which side of it.
-	uint64_t key() const { return (uint64_t)node | (is_pseudo ? ((uint64_t)(pseudo_before ? 1 : 2) << 32) : 0); }
+	uint64_t key() const {
+		if (!is_pseudo) {
+			return (uint64_t)node;
+		}
+		const uint64_t which = is_marker ? 3 : (pseudo_before ? 1 : 2);
+		return (uint64_t)node | (which << 32);
+	}
 
 	uint64_t signature = 0; // over everything above but parent and child_index; two builds that agree here need no update
 };
