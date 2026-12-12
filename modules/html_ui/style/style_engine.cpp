@@ -1835,13 +1835,78 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 	}
 }
 
-void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare) {
+// Whether the conditions after the url of an @import hold: `@import url(x.css) layer(a) supports(display: grid) screen and (min-width: 600px)`.
+// The layer is not a condition. supports() takes a condition or one declaration; what follows is a media query list.
+bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
+	const CssTokenList &t = p_import.prelude;
+	const int n = t.size();
+	auto skip_args = [&](int p_open) { // the index after the matching close paren of the function at p_open
+		int depth = 0;
+		for (int k = p_open; k < n; k++) {
+			if (t[k].type == CSS_TOKEN_FUNCTION || t[k].type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+				return k + 1;
+			}
+		}
+		return n;
+	};
+	CssTokenList media;
+	for (int k = n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1; k < n;) { // (past url("..."))
+		const CssToken &tok = t[k];
+		if (tok.type == CSS_TOKEN_WHITESPACE || (tok.type == CSS_TOKEN_IDENT && tok.value.to_lower() == "layer" && media.is_empty())) {
+			k++;
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "layer") {
+			k = skip_args(k);
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "supports") {
+			const int end = skip_args(k);
+			CssTokenList inner;
+			for (int m = k + 1; m < end - 1; m++) {
+				inner.push_back(t[m]);
+			}
+			int first = 0;
+			while (first < inner.size() && inner[first].type == CSS_TOKEN_WHITESPACE) {
+				first++;
+			}
+			// A condition starts with `not`, a parenthesis or a function (selector()); anything else is a declaration: `supports(display: grid)`.
+			const bool condition = first < inner.size() && (inner[first].type == CSS_TOKEN_OPEN_PAREN || inner[first].type == CSS_TOKEN_FUNCTION || (inner[first].type == CSS_TOKEN_IDENT && inner[first].value.to_lower() == "not"));
+			if (!condition) {
+				CssToken open, close;
+				open.type = CSS_TOKEN_OPEN_PAREN;
+				close.type = CSS_TOKEN_CLOSE_PAREN;
+				inner.insert(0, open);
+				inner.push_back(close);
+			}
+			if (!css_supports_condition_matches(inner)) {
+				return false;
+			}
+			k = end;
+		} else {
+			media.push_back(tok);
+			k++;
+		}
+	}
+	bool any = false;
+	for (const CssToken &tok : media) {
+		any = any || tok.type != CSS_TOKEN_WHITESPACE;
+	}
+	return !any || css_media_query_matches(media, env);
+}
+
+void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports) {
 	if (!p_sheet) {
 		return;
 	}
 	if (p_declare) {
 		for (const String &name : *p_declare) {
 			layer_path(0, name);
+		}
+	}
+	if (p_imports) {
+		for (const CssRule *rule : *p_imports) {
+			if (!import_conditions_match(*rule)) {
+				return;
+			}
 		}
 	}
 	const int saved = current_layer;
@@ -2016,7 +2081,7 @@ void StyleEngine::Impl::rebuild_index() {
 		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
-		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
+		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
 	}
 	compute_layer_ranks();
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {

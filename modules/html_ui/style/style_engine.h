@@ -85,6 +85,9 @@ struct StyleSheetEntry {
 	// Layers a sheet that imports others names with `@layer a, b;` before its first @import, as absolute dotted names: declared (so they
 	// get their place in the order) before this entry's rules, which come before those of the importing sheet.
 	Vector<String> declare_layers;
+	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
+	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
+	Vector<const CssRule *> import_rules;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.

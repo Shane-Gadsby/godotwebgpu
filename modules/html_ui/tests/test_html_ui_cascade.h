@@ -247,6 +247,51 @@ TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and
 	DirAccess::remove_file_or_error(sub);
 }
 
+TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query list, checked as the view changes") {
+	const String sheet = TestUtils::get_temp_path("html_ui_import_cond.css");
+	const String nested = TestUtils::get_temp_path("html_ui_import_cond_nested.css");
+	write_text(nested, "#n { color: green }");
+	write_text(sheet, "@import url('" + nested + "') (max-width: 100px); #x { color: red }");
+	auto make = [&](const String &p_css) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(300, 200));
+		PackedStringArray roots;
+		roots.push_back(sheet.get_base_dir());
+		view->set_allowed_roots(roots);
+		view->load_html_string("<p id='x'>t</p><p id='n'>t</p>");
+		view->add_stylesheet_string(p_css);
+		view->update_now();
+		return view;
+	};
+	auto color = [](HtmlView *p_view, const String &p_id) { return p_view->get_element_by_id(p_id)->get_computed_style("color"); };
+	const String plain = color(make(""), "x");
+	CHECK(plain != RED);
+	HtmlView *view = make("@import url('" + sheet + "') supports(display: grid) (min-width: 250px);");
+	CHECK(color(view, "x") == RED);
+	CHECK(color(view, "n") != GREEN); // the nested import has a condition of its own
+	view->set_size(Size2(200, 200)); // the media query list follows the view's width
+	view->update_now();
+	CHECK(color(view, "x") != RED);
+	view->set_size(Size2(300, 200));
+	view->update_now();
+	CHECK(color(view, "x") == RED);
+	memdelete(view);
+	view = make("@import url('" + sheet + "') supports(display: bogus);");
+	CHECK(color(view, "x") != RED);
+	memdelete(view);
+	view = make("@import url('" + sheet + "') supports((display: grid) and (not (bogus: 1))) layer(l) screen;");
+	CHECK(color(view, "x") == RED);
+	memdelete(view);
+	// A condition on the import above makes the nested one conditional on both: it applies once both hold.
+	view = make("@import url('" + sheet + "') (min-width: 250px);");
+	view->set_size(Size2(90, 200));
+	view->update_now();
+	CHECK(color(view, "n") != GREEN); // the outer condition fails
+	memdelete(view);
+	DirAccess::remove_file_or_error(sheet);
+	DirAccess::remove_file_or_error(nested);
+}
+
 // ---- @scope ----
 
 TEST_CASE("[HtmlUI][Cascade] @scope: the root, the limit, :scope and &") {

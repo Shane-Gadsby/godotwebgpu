@@ -232,7 +232,7 @@ private:
 	void _limits_changed();
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
-	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack);
+	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
 	static void _bind_limits_methods();
 

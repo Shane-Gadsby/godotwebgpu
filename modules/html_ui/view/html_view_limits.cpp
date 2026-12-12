@@ -132,7 +132,7 @@ String HtmlView::_resolve_sheet_path(const String &p_href, const String &p_from_
 // An import into a layer (`@import url(x.css) layer(a)`) puts all of the imported rules in that layer, inside the importing sheet's own;
 // the layers an importing sheet names before its first @import (`@layer a, b;`) are declared before the imported rules, so they keep
 // their place in the order.
-void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack) {
+void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules) {
 	if (p_sheet.is_null()) {
 		return;
 	}
@@ -190,7 +190,9 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 			layered = true;
 			layer = rule.import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.import_layer : rule.import_layer);
 		}
-		_add_sheet_entry(imported, r_order, p_import_depth + 1, layered, layer, r_import_stack);
+		Vector<const HtmlUI::CssRule *> import_rules = p_import_rules;
+		import_rules.push_back(&rule);
+		_add_sheet_entry(imported, r_order, p_import_depth + 1, layered, layer, r_import_stack, import_rules);
 		r_import_stack.resize(r_import_stack.size() - 1);
 	}
 	StyleSheetEntry e;
@@ -199,6 +201,7 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	e.order = r_order++;
 	e.in_layer = p_in_layer;
 	e.layer = p_layer;
+	e.import_rules = p_import_rules;
 	sheet_entries.push_back(e);
 	if (seen_import && !declared.is_empty()) {
 		sheet_entries.write[first_entry].declare_layers.append_array(declared);
