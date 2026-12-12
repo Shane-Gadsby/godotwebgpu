@@ -419,6 +419,17 @@ void CanvasPainter::free_resources() {
 	tex_rows = 0;
 }
 
+void CanvasPainter::set_brightness(float p_brightness) {
+	p_brightness = MAX(0.0f, p_brightness);
+	if (brightness == p_brightness) {
+		return;
+	}
+	brightness = p_brightness;
+	if (root) {
+		RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+	}
+}
+
 void CanvasPainter::clear() {
 	_clear_tree();
 	stack.clear();
@@ -2024,6 +2035,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	if (!full) {
 		if (root->content == specs[0].content) {
 			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
+			stats.untouched = true;
 			return;
 		}
 		_reconcile(root, 0);
@@ -2046,6 +2058,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
 		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
 		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
+		if (brightness != 1.0f) {
+			RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+		}
 		root->content = specs[0].content;
 		stats.created++;
 		_reconcile(root, 0);

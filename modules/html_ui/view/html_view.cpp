@@ -497,6 +497,7 @@ void HtmlView::_update(bool p_force) {
 	UpdateBudget::begin(limits.update_budget_ms);
 	const uint64_t restyled_before = style_engine.get_restyled_element_count();
 	bool painted = false;
+	bool painted_changed = false; // the painter touched a canvas item (the `painted` signal, which an in-world panel redraws on)
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
@@ -652,6 +653,7 @@ void HtmlView::_update(bool p_force) {
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		painted = true;
+		painted_changed = !painter.get_stats().untouched;
 	}
 	if (laid_out) {
 		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
@@ -676,6 +678,9 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (painted_changed) {
+		emit_signal(SNAME("painted"));
+	}
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
 	}
@@ -717,6 +722,7 @@ void HtmlView::_frame(double p_delta) {
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
 	}
+	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
@@ -1733,6 +1739,7 @@ void HtmlView::_bind_methods() {
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
+	_bind_hdr_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);

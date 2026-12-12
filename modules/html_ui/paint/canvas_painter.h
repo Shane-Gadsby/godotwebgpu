@@ -70,6 +70,7 @@ public:
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
+		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
 	};
 
@@ -145,6 +146,7 @@ private:
 
 	bool record_digest = false;
 	bool track_repaints = false;
+	float brightness = 1.0f;
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
@@ -198,6 +200,10 @@ public:
 	void clear();
 	// Where the page is drawn: the viewport (so the viewports of blend layers are rendered first) and its scale to the screen.
 	void set_environment(RID p_parent_viewport, float p_scale);
+	// Scales the colour of everything the page draws (HDR UI brightness, view/html_view_hdr.cpp): the root item's modulate.
+	// 1 is the page as authored, and is what an SDR display always gets.
+	void set_brightness(float p_brightness);
+	float get_brightness() const { return brightness; }
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
 	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
