@@ -297,6 +297,24 @@ TEST_CASE("[HtmlUI][LanguageServer] incremental changes count UTF-16 columns and
 	CHECK(talk.diagnostics(uri).size() == 1);
 }
 
+TEST_CASE("[HtmlUI][LanguageServer] a request that analyses a changed buffer first does not swallow its diagnostics") {
+	Talk talk;
+	start(talk, make_project("lsp_pending"));
+	const String uri = LangServer::path_to_uri(OS::get_singleton()->get_user_data_dir().path_join("lsp_pending/a.css"));
+	open_text(talk, uri, "a { color: red; }\n");
+	talk.server.flush();
+	REQUIRE(talk.diagnostics(uri).size() == 1);
+	talk.notify("textDocument/didChange", vformat("{\"textDocument\":{\"uri\":\"%s\",\"version\":2},\"contentChanges\":[{\"text\":\"a { frobnicate: 1; }\\n\"}]}", uri));
+	// The request lands in the same batch, before the flush, and needs the new text: it analyses the buffer on the spot.
+	const Dictionary r = talk.request("textDocument/documentSymbol", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri), false);
+	CHECK(talk.error_code(r) == 0);
+	talk.server.flush();
+	const Vector<Dictionary> d = talk.diagnostics(uri);
+	REQUIRE(d.size() == 1);
+	CHECK((int)d[0]["version"] == 2);
+	CHECK(Array(d[0]["diagnostics"]).size() == 1);
+}
+
 TEST_CASE("[HtmlUI][LanguageServer] definition, references, highlights, rename and the minimal hover over a project on disk") {
 	const String root = make_project("lsp_nav");
 	write_file(root.path_join("ui/style.css"), ".card { display: flex; color: var(--brand); }\n:root { --brand: #c00; }\n.card:hover { color: red; }\n");

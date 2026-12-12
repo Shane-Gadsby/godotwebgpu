@@ -21,7 +21,7 @@ MAIN_HTML = """<!DOCTYPE html>
 </head>
 <body>
 <div class="card hero" id="main">
-  <h1 class="title">Hello \U0001F600 <span class="spin">world</span></h1>
+  <h1 class="title">Hello \U0001f600 <span class="spin">world</span></h1>
   <button class="btn primary" on:click="start_game()" bind:text="label">Go</button>
   <inventory-slot></inventory-slot>
   <a href="#main">top</a>

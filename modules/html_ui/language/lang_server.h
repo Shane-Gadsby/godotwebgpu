@@ -103,6 +103,7 @@ public:
 		String text;
 		int version = 0;
 		bool dirty = true; // The text changed since the index last analysed it.
+		bool publish_pending = true; // The client has not been sent the diagnostics of this text yet (a request may have analysed it first).
 		bool published = false;
 		String published_diagnostics; // What the client holds, as JSON, so an unchanged list is not sent again.
 	};

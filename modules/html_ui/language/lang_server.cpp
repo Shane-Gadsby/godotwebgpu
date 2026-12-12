@@ -588,6 +588,7 @@ Array LangServer::_diagnostics_for(const String &p_path) {
 void LangServer::_publish(Buffer &r_buffer, bool p_force) {
 	const Array diagnostics = _diagnostics_for(r_buffer.path);
 	const String json = JSON::stringify(diagnostics);
+	r_buffer.publish_pending = false;
 	if (!p_force && r_buffer.published && json == r_buffer.published_diagnostics) {
 		return;
 	}
@@ -603,7 +604,7 @@ void LangServer::_publish(Buffer &r_buffer, bool p_force) {
 void LangServer::flush() {
 	Vector<String> changed;
 	for (const KeyValue<String, Buffer> &kv : buffers) {
-		if (kv.value.dirty) {
+		if (kv.value.dirty || kv.value.publish_pending) {
 			changed.push_back(kv.key);
 		}
 	}
@@ -615,9 +616,7 @@ void LangServer::flush() {
 	_analyse_dirty();
 	for (KeyValue<String, Buffer> &kv : buffers) {
 		// An open file's unresolved usages depend on every other file, so with that switched on all of them are looked at again.
-		if (changed.has(kv.key)) {
-			_publish(kv.value, false);
-		} else if (unresolved_severity >= 0) {
+		if (changed.has(kv.key) || unresolved_severity >= 0) {
 			_publish(kv.value, false);
 		}
 	}
@@ -713,6 +712,7 @@ void LangServer::_did_change(const Dictionary &p_params) {
 		buffer->version = (int)document["version"];
 	}
 	buffer->dirty = true;
+	buffer->publish_pending = true;
 }
 
 void LangServer::_did_close(const Dictionary &p_params) {

@@ -11,15 +11,16 @@ import time
 
 class LspError(Exception):
     def __init__(self, error):
-        super().__init__("%s: %s" % (error.get("code"), error.get("message")))
+        super().__init__("{}: {}".format(error.get("code"), error.get("message")))
         self.code = error.get("code")
         self.message = error.get("message")
 
 
 class LspClient:
     def __init__(self, argv, env=None, cwd=None):
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     env=env, cwd=cwd)
+        self.proc = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd
+        )
         self.next_id = 1
         self.messages = queue.Queue()  # Everything the server sent, decoded, in order.
         self.pending = []  # Notifications and server requests nobody has asked for yet.
@@ -88,7 +89,7 @@ class LspClient:
         try:
             return self.messages.get(timeout=timeout)
         except queue.Empty:
-            raise TimeoutError("the server sent nothing for %.1f s" % timeout)
+            raise TimeoutError(f"the server sent nothing for {timeout:.1f} s")
 
     def request(self, method, params=None, timeout=20.0, raw_result=False):
         rid = self.next_id
@@ -156,6 +157,7 @@ class LspClient:
     def diagnostics(self, uri, timeout=20.0, predicate=None):
         def match(p):
             return p.get("uri") == uri and (predicate is None or predicate(p))
+
         return self.wait_notification("textDocument/publishDiagnostics", match, timeout)
 
     # ---- Process ----
@@ -174,6 +176,7 @@ class LspClient:
 
 def uri_of(path):
     from urllib.parse import quote
+
     return "file://" + quote(path)
 
 
@@ -183,7 +186,7 @@ def apply_edits(text, edits):
 
     def offset(pos):
         line = min(pos["line"], len(lines) - 1)
-        base = sum(len(l) + 1 for l in lines[:line])
+        base = sum(len(row) + 1 for row in lines[:line])
         col = 0
         units = 0
         s = lines[line]
