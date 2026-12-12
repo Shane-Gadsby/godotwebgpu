@@ -1258,11 +1258,13 @@ public:
 		{
 			const String cur = attr_str(e, "aria-current").strip_edges().to_lower();
 			if (!cur.is_empty() && cur != "false") {
-				n.current = cur == "page" ? 1 : cur == "step" ? 2
-						: cur == "location"					  ? 3
-						: cur == "date"						  ? 4
-						: cur == "time"						  ? 5
-															  : 0;
+				static const char *const kinds[] = { "true", "page", "step", "location", "date", "time" };
+				n.current = 0; // anything else is "true"
+				for (int k = 1; k < 6; k++) {
+					if (cur == kinds[k]) {
+						n.current = k;
+					}
+				}
 			}
 		}
 		// aria-orientation, as Chrome 159 exposes it: only the roles that have one, each with its own default when the attribute is
@@ -1283,8 +1285,7 @@ public:
 			}
 			if (def >= 0) {
 				const String o = attr_str(e, "aria-orientation").strip_edges().to_lower();
-				n.orientation = o == "horizontal" ? 0 : o == "vertical" ? 1
-																		: def;
+				n.orientation = o == "horizontal" ? 0 : (o == "vertical" ? 1 : def);
 			}
 		}
 
