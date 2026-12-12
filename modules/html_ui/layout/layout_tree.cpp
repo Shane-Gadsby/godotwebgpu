@@ -144,7 +144,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	Rect2 child_clip = p_clip;
 	Vector2 child_shift = p_shift;
 	if (clips) {
-		Rect2 pr = bx.padding_rect();
+		Rect2 pr = bx.scrollport_rect();
 		child_clip = p_has_clip ? p_clip.intersection(pr) : pr;
 		child_has_clip = true;
 	}

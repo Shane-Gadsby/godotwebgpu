@@ -48,6 +48,7 @@
 #include "html_localization.h" // localisation
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
+#include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
@@ -72,6 +73,21 @@ public:
 		DIR_DOWN,
 		DIR_LEFT,
 		DIR_RIGHT,
+	};
+
+	// Whether scrollbars take room beside the content (classic) or float over it (overlay). Auto asks the project setting
+	// html_ui/scrollbars/style. Styling a scrollbar with ::-webkit-scrollbar makes it take room whichever this is.
+	enum ScrollbarStyle {
+		SCROLLBAR_STYLE_AUTO,
+		SCROLLBAR_STYLE_OVERLAY,
+		SCROLLBAR_STYLE_CLASSIC,
+	};
+
+	// How a scripted scroll moves: instantly, with an animation, or as the container's scroll-behavior says.
+	enum ScrollBehavior {
+		SCROLL_BEHAVIOR_AUTO,
+		SCROLL_BEHAVIOR_INSTANT,
+		SCROLL_BEHAVIOR_SMOOTH,
 	};
 
 	// Which glyphs draw text (paint/text_rendering.h). The values are those of the `-godot-text-rendering` keywords.
@@ -130,6 +146,9 @@ private:
 	friend class HtmlUI::FormControls; // forms: native form controls
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
+	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
+	friend class HtmlUI::ViewScrollbars;
+	friend class HtmlUI::ViewTimelines;
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Inspector; // tooling: the remote inspector
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
@@ -175,6 +194,10 @@ private:
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	HtmlUI::ViewTimelines timelines; // scroll-driven animations
+	bool timelines_dirty = false; // a scroll position or the layout moved: animations on scroll and view timelines apply again
+	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
+	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
@@ -248,6 +271,7 @@ private:
 
 	// ---- Scrolling ----
 	HashMap<HtmlUI::NodeId, Vector2> scroll_positions;
+	ScrollbarStyle scrollbar_style = SCROLLBAR_STYLE_AUTO;
 	Vector2 document_scroll;
 	struct TouchScroll {
 		bool active = false;
@@ -350,10 +374,6 @@ private:
 		float elapsed = 0.0f;
 		float duration = 0.0f;
 	};
-	struct SmoothScroll {
-		HtmlUI::NodeId node = HtmlUI::INVALID_NODE; // the scroll container's element; INVALID_NODE is the document
-		Vector2 target;
-	};
 	Vector<ModalEntry> modals; // showModal() order, the last one is on top
 	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show()
 	HashMap<HtmlUI::NodeId, String> dialog_return_values;
@@ -379,7 +399,6 @@ private:
 	float cursor_idle = 0.0f;
 	HtmlUI::NodeId cursor_node = HtmlUI::INVALID_NODE;
 	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
-	LocalVector<SmoothScroll> smooth_scrolls;
 
 	void _sync_scopes();
 	void _sync_device();
@@ -407,7 +426,6 @@ private:
 	float _hold_duration_of(HtmlUI::NodeId p_node) const;
 	void _tick_scroll_comfort(double p_delta);
 	void _tick_virtual_cursor(double p_delta);
-	void _tick_smooth_scroll(double p_delta);
 	void _haptic_for(HtmlUI::NodeId p_node);
 	Ref<HtmlEvent> _new_action_event(const String &p_type, HtmlUI::NodeId p_target, const StringName &p_action, float p_strength, bool p_echo, const Ref<InputEvent> &p_input) const;
 
@@ -494,6 +512,7 @@ private:
 	void _mouse_button(const Ref<InputEventMouseButton> &p_event);
 	void _mouse_motion(const Ref<InputEventMouseMotion> &p_event);
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
+	void _update_if_pending();
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -512,7 +531,12 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
-	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta) const;
+	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
+	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
+	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
+	// The scroll container under p_start that p_delta can move, or INVALID_BOX. r_contained: it stopped at one whose overscroll-behavior
+	// keeps the scroll from chaining on (the caller still consumes the input).
+	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta, bool *r_contained = nullptr) const;
 	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
 	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
 
@@ -522,6 +546,7 @@ private:
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
 	bool _scroll_for_key(const Ref<InputEventKey> &p_event);
+	bool _page_scroll(int p_direction);
 
 protected:
 	static void _bind_methods();
@@ -609,6 +634,12 @@ public:
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
+	// The computed value of a property of a scrollbar part of a scroll container: p_part is "::-webkit-scrollbar", "::-webkit-scrollbar-thumb",
+	// "-track", "-button" or "-corner", optionally followed by the states ":hover", ":active", ":vertical", ":horizontal", ":start", ":end".
+	// Empty when no rule styles that part.
+	String get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property);
+	HtmlUI::ViewScrollbars &get_scrollbars() { return scrollbar_support; }
+	HtmlUI::ScrollController &get_scroller() { return scroller; }
 	Dictionary dump_layout();
 	void update_now();
 	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
@@ -719,6 +750,17 @@ public:
 	void focus_first(bool p_visible);
 
 	void set_scroll_offset(const Vector2 &p_offset);
+	void set_scrollbar_style(ScrollbarStyle p_style);
+	ScrollbarStyle get_scrollbar_style() const { return scrollbar_style; }
+	// Scrolls the document, or the scroll container of an element (INVALID_NODE is the document), to or by an offset. A container that snaps
+	// ends on a snap position, as input does.
+	void scroll_to(const Vector2 &p_position, ScrollBehavior p_behavior = SCROLL_BEHAVIOR_AUTO) { scroll_node_to(HtmlUI::INVALID_NODE, p_position, p_behavior); }
+	void scroll_by(const Vector2 &p_delta, ScrollBehavior p_behavior = SCROLL_BEHAVIOR_AUTO) { scroll_node_by(HtmlUI::INVALID_NODE, p_delta, p_behavior); }
+	void scroll_node_to(HtmlUI::NodeId p_node, const Vector2 &p_position, ScrollBehavior p_behavior);
+	void scroll_node_by(HtmlUI::NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior);
+	Vector2 get_node_scroll(HtmlUI::NodeId p_node); // scrollLeft and scrollTop
+	Vector2 get_node_scroll_size(HtmlUI::NodeId p_node); // scrollWidth and scrollHeight
+	Vector2 get_node_client_size(HtmlUI::NodeId p_node); // clientWidth and clientHeight: what the scrollbars leave
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
 	// Limits and sandbox: what user and mod content may cost and read. The defaults are the html_ui/limits/* and
@@ -819,7 +861,7 @@ public:
 	void click_node(HtmlUI::NodeId p_node);
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
-	void scroll_node_into_view(HtmlUI::NodeId p_node);
+	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
@@ -843,6 +885,8 @@ public:
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
+VARIANT_ENUM_CAST(HtmlView::ScrollBehavior);
+VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);
 VARIANT_ENUM_CAST(HtmlView::DebugDraw);
 VARIANT_ENUM_CAST(HtmlView::ColorScheme);
 VARIANT_ENUM_CAST(HtmlView::MotionPreference);

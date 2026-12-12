@@ -66,3 +66,10 @@ The pieces:
    is the point).
 3. `node chrome_dump.mjs <name>` writes the reference. Look at it: does Chrome do what you meant the fixture to test?
 4. `run.sh <name>` against a Godot build, then commit the fixture and its reference together.
+
+**Classic scrollbars.** Every other fixture is dumped with `--hide-scrollbars` (Playwright's headless default), which gives a
+scrollbar no room, so a scroll container's content is as wide as its box. Fixtures named `sb_*` are about scrollbars that do
+take room (15 px in Chrome on Linux, 10 px with `scrollbar-width: thin`, `scrollbar-gutter`, `::-webkit-scrollbar`, the document's
+own bar): `chrome_dump.mjs` takes them with the flag removed (`ignoreDefaultArgs`), and `godot_dump.gd` sets
+`HtmlView.scrollbar_style` to classic for them. Overlay scrollbars, the default of `HtmlView`, take no room, which is what the
+other fixtures compare.

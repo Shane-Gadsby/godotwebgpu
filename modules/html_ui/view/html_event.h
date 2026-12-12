@@ -106,6 +106,11 @@ public:
 	Vector2 velocity; // swipe: px per second
 	String direction; // swipe: left, right, up or down
 	int touch_count = 0; // gestures: fingers down
+	// `scrollsnapchange` and `scrollsnapchanging`: the elements the scroll container is (or would be) snapped to, per axis.
+	HtmlUI::NodeId snap_block = HtmlUI::INVALID_NODE;
+	uint32_t snap_block_generation = 0;
+	HtmlUI::NodeId snap_inline = HtmlUI::INVALID_NODE;
+	uint32_t snap_inline_generation = 0;
 
 protected:
 	static void _bind_methods();
@@ -122,6 +127,8 @@ public:
 	Ref<HtmlElement> get_target() const { return _handle(target, target_generation); }
 	Ref<HtmlElement> get_current_target() const { return _handle(current_target, current_target_generation); }
 	Ref<HtmlElement> get_related_target() const { return _handle(related_target, related_target_generation); }
+	Ref<HtmlElement> get_snap_target_block() const { return _handle(snap_block, snap_block_generation); }
+	Ref<HtmlElement> get_snap_target_inline() const { return _handle(snap_inline, snap_inline_generation); }
 	int get_event_phase() const { return event_phase; }
 	bool get_bubbles() const { return bubbles; }
 	bool get_cancelable() const { return cancelable; }
