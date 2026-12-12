@@ -5632,10 +5632,14 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	Size2i texture_size = rt->size;
 
 	for (int i = 0; i < rt->backbuffer_mipmaps.size(); i++) {
+		// Round outwards: the texels of this level that cover any pixel of the region (rounding the size down left the last row and column
+		// of an odd region as whatever an earlier use of the back buffer left there, which a blur read at the edge of the region).
+		const Point2i region_end = Point2i((region.position.x + region.size.x + 1) >> 1, (region.position.y + region.size.y + 1) >> 1);
 		region.position.x >>= 1;
 		region.position.y >>= 1;
-		region.size = Size2i(region.size.x >> 1, region.size.y >> 1).maxi(1);
+		region.size = Size2i(region_end.x - region.position.x, region_end.y - region.position.y).maxi(1);
 		texture_size = Size2i(texture_size.x >> 1, texture_size.y >> 1).maxi(1);
+		region = region.intersection(Rect2i(Point2i(), texture_size));
 
 		RID mipmap = rt->backbuffer_mipmaps[i];
 		if (RendererSceneRenderRD::get_singleton()->_render_buffers_can_be_storage()) {
@@ -5703,10 +5707,14 @@ void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, 
 	Size2i texture_size = rt->size;
 
 	for (int i = 0; i < rt->backbuffer_mipmaps.size(); i++) {
+		// Round outwards: the texels of this level that cover any pixel of the region (rounding the size down left the last row and column
+		// of an odd region as whatever an earlier use of the back buffer left there, which a blur read at the edge of the region).
+		const Point2i region_end = Point2i((region.position.x + region.size.x + 1) >> 1, (region.position.y + region.size.y + 1) >> 1);
 		region.position.x >>= 1;
 		region.position.y >>= 1;
-		region.size = Size2i(region.size.x >> 1, region.size.y >> 1).maxi(1);
+		region.size = Size2i(region_end.x - region.position.x, region_end.y - region.position.y).maxi(1);
 		texture_size = Size2i(texture_size.x >> 1, texture_size.y >> 1).maxi(1);
+		region = region.intersection(Rect2i(Point2i(), texture_size));
 
 		RID mipmap = rt->backbuffer_mipmaps[i];
 

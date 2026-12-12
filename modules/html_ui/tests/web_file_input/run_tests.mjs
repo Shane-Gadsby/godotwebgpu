@@ -88,6 +88,16 @@ async function main() {
 		const [fx, fy, fw, fh] = s0.rect_f;
 		const [mx, my] = s0.rect_m;
 
+		// A quick click must open the chooser: the engine opens it inside the press, and a press and release in one frame lose nothing (board
+		// task 305). What did lose it was this test: Playwright switches the browser's chooser interception on some time after
+		// page.once('filechooser') returns, a chooser opened before that is a real one no event reports, and the quick click could beat it
+		// (the same loss happens on a plain page with no engine). A round trip to the page after registering puts the interception first.
+		const listenForChooser = async (p_callback) => {
+			page.once('filechooser', p_callback);
+			await page.evaluate(() => 0);
+			await sleep(50);
+		};
+
 		// The single field: a press on its button opens a chooser that is not multiple.
 		let chooser = null;
 		// A loaded machine can take seconds to reach the engine frame that opens the chooser: wait for it, not a fixed time.
@@ -97,8 +107,8 @@ async function main() {
 				await sleep(100); // eslint-disable-line no-await-in-loop
 			}
 		};
-		page.once('filechooser', (c) => (chooser = c));
-		await page.mouse.click(fx + 30, fy + fh / 2, { delay: 120 }); // A press and release inside one engine frame can be lost under load (board task 305).
+		await listenForChooser((c) => (chooser = c));
+		await page.mouse.click(fx + 30, fy + fh / 2); // A quick click: press and release back to back (board task 305).
 		await (SELFTEST ? sleep(2500) : waitForChooser());
 		check('a click on the button opens the browser\'s chooser', chooser !== null);
 		if (SELFTEST) {
@@ -118,8 +128,8 @@ async function main() {
 
 		// The multiple field takes two files.
 		chooser = null;
-		page.once('filechooser', (c) => (chooser = c));
-		await page.mouse.click(mx + 30, my + fh / 2, { delay: 120 }); // A press and release inside one engine frame can be lost under load (board task 305).
+		await listenForChooser((c) => (chooser = c));
+		await page.mouse.click(mx + 30, my + fh / 2); // A quick click: press and release back to back (board task 305).
 		await waitForChooser();
 		check('the multiple field opens a multiple chooser', chooser !== null && chooser.isMultiple() === true);
 		if (chooser) {

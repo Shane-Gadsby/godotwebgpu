@@ -264,8 +264,10 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
-	if (type != BOX_REPLACED && (s.size_contained_axes() & CONTAINER_AXIS_INLINE)) {
+	float contained = 0.0f;
+	if (type != BOX_REPLACED && (size_axes(p_box) & CONTAINER_AXIS_INLINE)) {
 		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
+		contained = contain_intrinsic(p_box, true); // ... and contain-intrinsic-size, in place of the content
 	}
 	switch (type) {
 		case BOX_FLEX:
@@ -328,7 +330,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 			// the intrinsic size itself stays content-based.
 		} break;
 		default:
-			result = bp;
+			result = bp + contained;
 			break;
 	}
 	result = snap_lu(result);
@@ -499,6 +501,96 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// content-visibility and contain-intrinsic-size
+
+bool LayoutEngine::cv_is_skipped(BoxId p_box) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style || (bx.type != BOX_BLOCK_CONTAINER && bx.type != BOX_FLEX && bx.type != BOX_GRID)) {
+		return false;
+	}
+	const ComputedStyle &s = *bx.style;
+	if (s.content_visibility == CONTENT_VISIBILITY_VISIBLE || !s.can_skip_contents()) {
+		return false;
+	}
+	if (s.content_visibility == CONTENT_VISIBILITY_HIDDEN) {
+		return true;
+	}
+	// auto: skipped until the user can reach it. A box with no element of its own (a pseudo-element's, an anonymous one) is never skipped.
+	return bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !tree->cv_relevant.has(bx.node);
+}
+
+uint8_t LayoutEngine::size_axes(BoxId p_box) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style) {
+		return 0;
+	}
+	uint8_t axes = bx.style->size_contained_axes();
+	if (axes != (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) && bx.style->content_visibility == CONTENT_VISIBILITY_AUTO && cv_is_skipped(p_box)) {
+		axes = CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+	}
+	return axes;
+}
+
+float LayoutEngine::contain_intrinsic(BoxId p_box, bool p_inline_axis) {
+	const Box &bx = tree->boxes[p_box];
+	if (!bx.style) {
+		return 0.0f;
+	}
+	const ComputedStyle &s = bx.pstyle ? *bx.pstyle : *bx.style; // the physical axes, as the properties name them
+	const bool vertical = bx.frame != FRAME_H;
+	const int axis = (p_inline_axis != vertical) ? 0 : 1;
+	const ContainIntrinsicSize &c = s.contain_intrinsic[axis];
+	if (c.is_auto && bx.node != INVALID_NODE) {
+		const HashMap<NodeId, Vector2>::ConstIterator it = tree->cv_remembered.find(bx.node);
+		if (it) {
+			return snap_lu(axis == 0 ? it->value.x : it->value.y);
+		}
+	}
+	return c.none ? 0.0f : snap_lu(c.px);
+}
+
+bool LayoutEngine::layout_skipped_contents(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree, BoxId p_box) {
+	attach(r_tree, p_dom, p_styles);
+	if (p_box >= r_tree.boxes.size()) {
+		return false;
+	}
+	Box &bx = r_tree.boxes[p_box];
+	if (!bx.contents_skipped || bx.contents_forced || bx.first_child == INVALID_BOX) {
+		return false;
+	}
+	// The inputs of the layout that skipped: a block box is laid out by its parent without layout_box(), so the layout cache has them.
+	LayoutCacheKey key;
+	if (bx.cache_cur.valid) {
+		key = bx.cache_cur.key;
+	} else if (bx.has_last_input) {
+		key.space = bx.last_space;
+		key.cb_width = bx.last_cb_width;
+		key.cb_height = bx.last_cb_height;
+		key.forced_width = bx.last_forced_width;
+		key.forced_height = bx.last_forced_height;
+	} else {
+		return false;
+	}
+	height_memo.clear();
+	FlowCtx ctx(*this);
+	bx.contents_forced = true;
+	ctx.cache_invalidate(p_box);
+	const float saved_fw = bx.forced_width, saved_fh = bx.forced_height;
+	bx.forced_width = key.forced_width;
+	bx.forced_height = key.forced_height;
+	const Vector2 size_before = bx.border_rect.size;
+	const EdgeSizes margin_before = bx.margin; // the parent's resolution of auto margins
+	cache_pass++; // a layout of its own: what the boxes below keep from an earlier one is not this one's
+	layout_box(p_box, key.space, key.cb_width, key.cb_height);
+	Box &after = r_tree.boxes[p_box];
+	after.forced_width = saved_fw;
+	after.forced_height = saved_fh;
+	after.border_rect.size = size_before; // size containment: the box does not change, whatever the contents asked
+	after.margin = margin_before;
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // layout_box / move_box
 
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
@@ -548,10 +640,13 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 					}
 				}
 			}
-			if (bx.type == BOX_FLEX) {
-				layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
-			} else {
-				layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
+			{
+				ContentSkipScope skip(ctx, p_box); // content-visibility: the container lays out no children
+				if (bx.type == BOX_FLEX) {
+					layout_flex_container(p_box, p_space, p_cb_width, p_cb_height);
+				} else {
+					layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
+				}
 			}
 			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
 		} break;
@@ -774,6 +869,9 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 			l.rect.position += p_delta;
 			l.baseline += l.baseline_x ? p_delta.x : p_delta.y;
 		}
+		if (bx.contents_skipped && !bx.contents_forced) {
+			continue; // content-visibility: nothing below was laid out
+		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 			if (p_skip_foreign_positioned && b(c).style && (b(c).style->position == POSITION_ABSOLUTE || b(c).style->position == POSITION_FIXED) && b(c).type != BOX_TEXT) {
 				// Skip a positioned descendant whose containing block is outside the moved subtree.
@@ -841,7 +939,8 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	Rect2 children_ink, children_hit;
 	bool have_children = false;
 	bool have_hit_children = false;
-	for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+	// content-visibility: the contents were not laid out (they have no geometry), and paint containment clips them anyway.
+	for (BoxId c = (bx.contents_skipped ? INVALID_BOX : p_ctx.b(p_box).first_child); c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
 		Rect2 ci = compute_overflow(p_ctx, c);
 		if (p_ctx.b(c).top_layer) {
 			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
@@ -1689,6 +1788,45 @@ void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const V
 			break;
 		}
 		r_tree.retained = false;
+	}
+	collect_content_visibility(r_tree);
+}
+
+void LayoutEngine::collect_content_visibility(LayoutTree &r_tree) {
+	// The boxes the view's content-visibility pass looks at, and the sizes `contain-intrinsic-size: auto` remembers (what a box had
+	// while its contents were shown). Boxes under a skipped one were not laid out and are not visited.
+	r_tree.cv_boxes.clear();
+	r_tree.has_skipped = false;
+	r_tree.has_cv_auto = false;
+	if (r_tree.boxes.is_empty()) {
+		return;
+	}
+	LocalVector<BoxId> stack;
+	stack.push_back(0);
+	while (!stack.is_empty()) {
+		const BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &bx = r_tree.boxes[id];
+		if (bx.style && bx.type != BOX_TEXT && bx.type != BOX_INLINE && bx.type != BOX_LINE_BREAK) {
+			const ComputedStyle &s = *bx.style;
+			const bool remembers = s.contain_intrinsic[0].is_auto || s.contain_intrinsic[1].is_auto;
+			if (s.content_visibility != CONTENT_VISIBILITY_VISIBLE || remembers) {
+				r_tree.cv_boxes.push_back(id);
+				r_tree.has_cv_auto = r_tree.has_cv_auto || s.content_visibility == CONTENT_VISIBILITY_AUTO;
+				if (remembers && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !bx.contents_skipped) {
+					r_tree.cv_remembered[bx.node] = bx.content_rect().size;
+				}
+			}
+		}
+		if (bx.contents_skipped) {
+			r_tree.has_skipped = true;
+			if (!bx.contents_forced) {
+				continue;
+			}
+		}
+		for (BoxId c = bx.first_child; c != INVALID_BOX; c = r_tree.boxes[c].next_sibling) {
+			stack.push_back(c);
+		}
 	}
 }
 
