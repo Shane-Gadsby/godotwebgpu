@@ -98,5 +98,25 @@
   "channel": 96,
   "off": 0.02,
   "mean": 5.0
+ },
+ "border_collapse_grid": {
+  "channel": 8,
+  "off": 0.0002,
+  "mean": 0.05
+ },
+ "border_sides_boxes": {
+  "channel": 8,
+  "off": 0.0002,
+  "mean": 0.05
+ },
+ "border_sides_table": {
+  "channel": 8,
+  "off": 0.0005,
+  "mean": 0.05
+ },
+ "border_sides_patterned": {
+  "channel": 24,
+  "off": 0.01,
+  "mean": 1.2
  }
 }

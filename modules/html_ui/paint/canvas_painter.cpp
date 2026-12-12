@@ -149,7 +149,9 @@ vec4 draw_box(ivec2 b, float aa) {
 		if (is.z > 0.0 && is.w > 0.0) {
 			cov_i = cov(shape_sd(v_pos, is, ir1, ir2), aa);
 		}
-		float band = cov_o * (1.0 - cov_i);
+		// The ring between two nested shapes. Where an inner edge lies on the outer one (a side with no border) both coverages
+		// are the same partial value at a fractional position, and the old product cov_o * (1 - cov_i) left a faint line there.
+		float band = max(cov_o - cov_i, 0.0);
 		if (band > 0.0) {
 			vec2 tl = s.xy - s.zw;
 			vec2 br = s.xy + s.zw;
@@ -894,11 +896,27 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 	}
 }
 
-void CanvasPainter::_draw_box(const PaintOp &p_op) {
+// A box is drawn on whole device pixels, as Blink does (PixelSnappedIntRect): each edge is rounded to a pixel, the size is the
+// difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
+// (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
+// (style_apply.cpp _snap_border_width). Radii keep their size.
+static Rect2 snap_box_rect(const Rect2 &p_rect) {
+	const float x0 = Math::round(p_rect.position.x);
+	const float y0 = Math::round(p_rect.position.y);
+	const float x1 = Math::round(p_rect.position.x + p_rect.size.x);
+	const float y1 = Math::round(p_rect.position.y + p_rect.size.y);
+	return Rect2(x0, y0, x1 - x0, y1 - y0);
+}
+
+void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap) {
 	int row;
 	float *f = _alloc_rows(1, row);
 	ERR_FAIL_NULL(f);
-	put_shape(f, 0, p_op.shape);
+	RoundedRect shape = p_op.shape;
+	if (p_snap) {
+		shape.rect = snap_box_rect(shape.rect);
+	}
+	put_shape(f, 0, shape);
 	put4(f, 3, p_op.border_widths[0], p_op.border_widths[1], p_op.border_widths[2], p_op.border_widths[3]);
 	put_color(f, 4, p_op.color);
 	for (int i = 0; i < 4; i++) {
@@ -906,7 +924,9 @@ void CanvasPainter::_draw_box(const PaintOp &p_op) {
 	}
 	put4(f, 9, p_op.border_styles[0], p_op.border_styles[1], p_op.border_styles[2], p_op.border_styles[3]);
 	put4(f, 15, 0, 0, 0, 0);
-	_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+	// A box that snaps to nothing draws nothing (the row stays allocated: the ranges were counted from the ops).
+	const bool empty = p_snap && (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f);
+	_draw_quad(_run(), empty ? Rect2(shape.rect.position, Vector2()) : shape.rect.grow(1.0f), row);
 }
 
 // The rows a mask layer needs: the header and each layer's, which may not straddle a page (so the range has that much slack).
@@ -1999,7 +2019,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 			PaintOp mask;
 			mask.shape = op.shape;
 			mask.color = Color(1, 1, 1, 1);
-			_draw_box(mask);
+			_draw_box(mask, false);
 		}
 		_end_record(p_node);
 		return;
