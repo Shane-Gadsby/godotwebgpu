@@ -369,6 +369,7 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
+	int reflect_depth = 0; // inside a -webkit-box-reflect's copy: what is in it is not reflected again
 	// The part of the page that can be seen at this point of the painting, in the coordinates of the boxes' border rects: the
 	// viewport, cut by every clip and moved by every scroll layer around the box being painted. It stays valid only while the
 	// layers are plain translations. Painting an off-screen box with content-visibility: auto is skipped against it.
@@ -419,7 +420,7 @@ class Builder {
 			return true;
 		}
 		// clip-path and mask-image: a stacking context each (CSS Masking 1).
-		if (st->clip_path.kind != ClipPath::NONE || st->has_mask()) {
+		if (st->clip_path.kind != ClipPath::NONE || st->has_mask() || !st->box_reflect.none) {
 			return true;
 		}
 		if (!st->z_index_auto && parent_is_flex_or_grid(p_id)) {
@@ -1183,7 +1184,12 @@ class Builder {
 			op.type = PAINT_TEXT;
 			op.box = p_id;
 			op.text_fragment = i;
-			op.color = fs->color;
+			op.color = fs->fill_color();
+			if (fs->text_stroke_width > 0.0f && fs->stroke_color().a > 0.0f) {
+				op.stroke_width = fs->text_stroke_width;
+				op.stroke_color = fs->stroke_color();
+				op.stroke_first = fs->paints_stroke_first();
+			}
 			TextRenderingFacts facts;
 			facts.element_mode = fs->text_rendering;
 			facts.font_size = fs->font_size;
@@ -1792,6 +1798,110 @@ class Builder {
 		return out.masks.size() - 1;
 	}
 
+	// -webkit-box-reflect: the MaskSpec of a reflection's fade (the box-reflect's mask image over the border box), or -1.
+	int add_reflect_mask(const Box &p_box, const BackgroundLayer &p_image) {
+		MaskLayerSpec ml;
+		ml.clip.rect = p_box.border_rect;
+		ml.tile = p_box.border_rect;
+		if (ml.tile.size.x <= 0.0f || ml.tile.size.y <= 0.0f) {
+			return -1;
+		}
+		if (p_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+			ml.kind = MaskLayerSpec::GRADIENT;
+			ml.gradient_index = out.gradients.size();
+			out.gradients.push_back(p_image.gradient);
+		} else if (p_image.image_kind == BackgroundLayer::IMAGE_URL) {
+			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(p_image.url, ctx.base_path, ctx.gate));
+			if (!img.is_valid()) {
+				return -1;
+			}
+			ml.kind = MaskLayerSpec::IMAGE;
+			ml.texture = img.rid;
+			ml.image_size = img.size;
+			ml.image_offset = img.offset;
+			ml.region = img.region;
+		} else {
+			return -1;
+		}
+		MaskSpec spec;
+		spec.layers.push_back(ml);
+		const Rect2 r = p_box.border_rect;
+		spec.rect = Rect2(Vector2(Math::floor(r.position.x), Math::floor(r.position.y)), Vector2(Math::ceil(r.size.x) + 1.0f, Math::ceil(r.size.y) + 1.0f));
+		uint64_t h = 0xBEF1EC7ULL;
+		auto mix = [&](uint64_t v) { h = (h ^ v) * 0x100000001B3ULL; };
+		auto mixf = [&](float v) {
+			uint32_t bits;
+			memcpy(&bits, &v, 4);
+			mix(bits);
+		};
+		mix(ml.kind);
+		mix(ml.texture.get_id());
+		for (const float f : { r.position.x, r.position.y, r.size.x, r.size.y, ml.image_size.x, ml.image_size.y }) {
+			mixf(f);
+		}
+		if (ml.gradient_index >= 0) {
+			const Gradient &g = out.gradients[ml.gradient_index];
+			mix(g.kind);
+			mixf(g.angle_deg);
+			mix(g.to_corner);
+			for (const ColorStop &cs : g.stops) {
+				mixf(cs.color.r);
+				mixf(cs.color.g);
+				mixf(cs.color.b);
+				mixf(cs.color.a);
+				mixf(cs.position.px);
+				mixf(cs.position.percent);
+			}
+		}
+		spec.hash = h;
+		out.masks.push_back(spec);
+		return out.masks.size() - 1;
+	}
+
+	// -webkit-box-reflect: the element painted a second time, mirrored beside itself (below, above, left or right, p_offset px away) and
+	// faded by the reflection's mask. The mask is laid over the element as it is, then both are mirrored.
+	void paint_reflection(BoxId p_id, const Box &p_box, const ComputedStyle &p_style) {
+		const BoxReflect &reflect = p_style.box_reflect;
+		const Rect2 r = p_box.border_rect;
+		const float d = reflect.offset.resolve(reflect.direction == BoxReflect::LEFT || reflect.direction == BoxReflect::RIGHT ? r.size.x : r.size.y);
+		Transform2D flip;
+		switch (reflect.direction) {
+			case BoxReflect::BELOW:
+				flip = Transform2D(Vector2(1, 0), Vector2(0, -1), Vector2(0, 2.0f * (r.position.y + r.size.y) + d));
+				break;
+			case BoxReflect::ABOVE:
+				flip = Transform2D(Vector2(1, 0), Vector2(0, -1), Vector2(0, 2.0f * r.position.y - d));
+				break;
+			case BoxReflect::LEFT:
+				flip = Transform2D(Vector2(-1, 0), Vector2(0, 1), Vector2(2.0f * r.position.x - d, 0));
+				break;
+			default:
+				flip = Transform2D(Vector2(-1, 0), Vector2(0, 1), Vector2(2.0f * (r.position.x + r.size.x) + d, 0));
+				break;
+		}
+		int mask_index = -1;
+		if (reflect.mask.image_kind != BackgroundLayer::IMAGE_NONE) {
+			if (real_depth > 0) {
+				return; // a faded reflection needs a canvas group, which cannot sit inside another: none rather than an unfaded one
+			}
+			mask_index = add_reflect_mask(p_box, reflect.mask);
+			if (mask_index < 0) {
+				return;
+			}
+		}
+		reflect_depth++;
+		push_layer(p_id, 1.0f, flip);
+		if (mask_index >= 0) {
+			push_layer(p_id, 1.0f, Transform2D(), -1, Rect2(), -1, -1, mask_index);
+		}
+		paint_atomic(p_id);
+		if (mask_index >= 0) {
+			emit_simple(PAINT_POP_LAYER, p_id);
+		}
+		emit_simple(PAINT_POP_LAYER, p_id);
+		reflect_depth--;
+	}
+
 	// mix-blend-mode, isolation: isolate and a stacking context with something that blends below it: the element is drawn into a viewport
 	// of its own and composited by the blend shader. Returns the ViewportSpec's index, or -1 for an element with nothing to draw.
 	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter) {
@@ -1844,6 +1954,9 @@ class Builder {
 		const bool clip = clips(p_id);
 		if (st && st->content_visibility == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
 			return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
+		}
+		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
+			paint_reflection(p_id, b, *st);
 		}
 		const int material = st ? add_material(b, *st) : -1;
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.

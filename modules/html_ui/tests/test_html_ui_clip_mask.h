@@ -467,4 +467,73 @@ TEST_CASE("[HtmlUI][Mask] a mask does not change what a pointer hits") {
 	memdelete(view);
 }
 
+
+TEST_CASE("[HtmlUI][Mask] text stroke and fill colour reach the text ops, paint-order says which is first") {
+	HtmlView *view = make_view("<p style='margin:0;font-size:40px;color:#00f;-webkit-text-stroke:3px #f00'>AB</p>"
+							   "<p style='margin:0;font-size:40px;color:#00f;-webkit-text-stroke:3px #f00;paint-order:stroke fill;-webkit-text-fill-color:#0f0'>CD</p>"
+							   "<p style='margin:0;font-size:40px;color:#00f;-webkit-text-stroke:0 #f00'>EF</p>"
+							   "<p style='margin:0;font-size:40px;color:#00f;-webkit-text-stroke:3px transparent'>GH</p>");
+	const DisplayList &list = view->get_display_list();
+	Vector<PaintOp> text;
+	for (const PaintOp &op : list.ops) {
+		if (op.type == PAINT_TEXT) {
+			text.push_back(op);
+		}
+	}
+	REQUIRE(text.size() == 4);
+	CHECK(text[0].stroke_width == doctest::Approx(3.0f));
+	CHECK(text[0].stroke_color == Color(1, 0, 0));
+	CHECK_FALSE(text[0].stroke_first);
+	CHECK(text[0].color == Color(0, 0, 1));
+	CHECK(text[1].stroke_first);
+	CHECK(text[1].color == Color(0, 1, 0)); // -webkit-text-fill-color, not color
+	CHECK(text[2].stroke_width == 0.0f); // a width of 0: no stroke
+	CHECK(text[3].stroke_width == 0.0f); // a transparent stroke is none
+	// The stroke is part of what a run's key is made of: the same text without it is another run.
+	HtmlView *plain = make_view("<p style='margin:0;font-size:40px;color:#00f'>AB</p>");
+	CHECK(plain->get_display_list().ops[plain->get_display_list().ops.size() - 1].stroke_width == 0.0f);
+	memdelete(plain);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Mask] box-reflect paints the element again, mirrored and faded") {
+	HtmlView *view = make_view("<div id=a style='margin:10px;width:100px;height:40px;background:red;-webkit-box-reflect:below 6px linear-gradient(transparent, #fff)'></div>"
+							   "<div id=b style='margin:10px;width:100px;height:40px;background:blue;-webkit-box-reflect:right 4px'></div>"
+							   "<div id=c style='margin:10px;width:100px;height:40px;background:green;-webkit-box-reflect:none'></div>"
+							   "<div style='overflow:hidden;border-radius:10px'><div id=d style='margin:10px;width:100px;height:40px;background:red;-webkit-box-reflect:above 0 linear-gradient(#000,transparent)'></div></div>");
+	const DisplayList &list = view->get_display_list();
+	// a: mirrored about the line 6px below its bottom edge (y 10..50 -> 56..96: y' = 2 * 50 + 6 - y), with a mask; b: mirrored to the right.
+	// d is inside a canvas group, where a faded reflection cannot be drawn: it has none.
+	int flips = 0, masked = 0;
+	for (const PaintOp &op : list.ops) {
+		if (op.type != PAINT_PUSH_LAYER) {
+			continue;
+		}
+		if (op.mask_index >= 0) {
+			masked++;
+		} else if (op.transform.columns[1] == Vector2(0, -1)) {
+			flips++;
+			CHECK(op.transform.columns[2] == Vector2(0, 106.0f));
+		} else if (op.transform.columns[0] == Vector2(-1, 0)) {
+			flips++;
+			CHECK(op.transform.columns[2] == Vector2(2.0f * 110.0f + 4.0f, 0));
+		}
+	}
+	CHECK(flips == 2);
+	CHECK(masked == 1);
+	CHECK(list.masks.size() == 1);
+	int boxes_red = 0;
+	for (const PaintOp &op : list.ops) {
+		boxes_red += (op.type == PAINT_BOX && op.color == Color(1, 0, 0) && op.shape.rect == Rect2(10, 10, 100, 40)) ? 1 : 0;
+	}
+	CHECK(boxes_red == 2); // the element and its reflection
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	// A reflection is not something a pointer can hit.
+	CHECK(id_at(view, Vector2(50, 75)) != "a");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIClipMask

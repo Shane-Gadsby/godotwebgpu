@@ -80,6 +80,9 @@ struct PaintOp {
 	int resource_index = -1; // PAINT_STYLEBOX: into DisplayList::styleboxes. PAINT_PUSH_LAYER: into DisplayList::materials, or -1 for a plain layer.
 	bool nearest = false; // PAINT_IMAGE: sample with nearest filtering (image-rendering: pixelated | crisp-edges)
 	int text_fragment = -1; // PAINT_TEXT: index into the box's text_fragments
+	float stroke_width = 0.0f; // PAINT_TEXT: -webkit-text-stroke-width (centred on the glyph outlines), 0 for none
+	Color stroke_color; // PAINT_TEXT
+	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
 	float opacity = 1.0f; // PAINT_PUSH_LAYER
 	Transform2D transform; // PAINT_PUSH_LAYER

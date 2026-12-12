@@ -1377,11 +1377,11 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
-void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf) {
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale) {
 	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
-	if (!p_msdf) {
+	if (!p_msdf && p_outline <= 0.0f) {
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;
 	}
@@ -1403,7 +1403,13 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
 			if (p_glyph.font_rid.is_valid()) {
-				TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off), p_glyph.index, p_color);
+				if (p_outline > 0.0f) {
+					// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
+					// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
+					TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), (ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off)) * p_scale, p_glyph.index, p_color);
+				} else {
+					TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off), p_glyph.index, p_color);
+				}
 			}
 			ofs.x += p_glyph.advance;
 		}
@@ -1447,6 +1453,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
 		cur_digest = hmix(cur_digest, p_op.text_msdf ? 1 : 0);
+		cur_digest = hfloat(cur_digest, p_op.stroke_width);
+		cur_digest = hbytes(cur_digest, &p_op.stroke_color, sizeof(Color));
+		cur_digest = hmix(cur_digest, p_op.stroke_first ? 1 : 0);
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
 		for (int64_t g = 0; g < glyph_count; g++) {
@@ -1484,6 +1493,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		FontResolver::resolve_msdf(*style); // Registers the MSDF fonts the glyphs below look up.
 	}
 	bool scaled = false;
+	Transform2D base_transform; // what the run is drawn under: the stretch below, or nothing
 	if (!frag.ellipsis) {
 		const float shaped_w = (float)TS->shaped_text_get_size(frag.shaped).x;
 		if (shaped_w > 1.0f && frag.rect.size.x > 1.0f) {
@@ -1497,6 +1507,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 					t.columns[2].y = origin.y * (1.0f - size_ratio);
 				}
 				rs_text->canvas_item_add_set_transform(run, t);
+				base_transform = t;
 				scaled = true;
 			}
 		}
@@ -1506,6 +1517,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		t.columns[1].y = size_ratio;
 		t.columns[2].y = origin.y * (1.0f - size_ratio);
 		rs_text->canvas_item_add_set_transform(run, t);
+		base_transform = t;
 		scaled = true;
 	}
 	if (style) {
@@ -1515,7 +1527,38 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf);
 		}
 	}
+	// -webkit-text-stroke: Chrome centres the stroke on the outline, which is a ring of the glyph's outline as wide as the stroke. The
+	// text server's outline of size N is such a ring N/2 px wide, in whole pixels: so N is twice the stroke width, and a width that is
+	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
+	// whether the fill covers the inner half of the ring.
+	auto draw_stroke = [&]() {
+		if (p_op.stroke_width <= 0.0f) {
+			return;
+		}
+		const float n = p_op.stroke_width * 2.0f;
+		float best_error = 1e9f;
+		float scale = 1.0f;
+		for (int k = 1; k <= 4; k++) {
+			const float e = Math::abs(n * k - Math::round(n * k)) / k;
+			if (e < best_error - 0.001f) {
+				best_error = e;
+				scale = (float)k;
+			}
+		}
+		if (Math::round(n * scale) < 1.0f) {
+			return;
+		}
+		rs_text->canvas_item_add_set_transform(run, base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale)));
+		_draw_glyphs(frag.shaped, run, origin, p_op.stroke_color, false, n, scale);
+		rs_text->canvas_item_add_set_transform(run, base_transform);
+	};
+	if (p_op.stroke_first) {
+		draw_stroke();
+	}
 	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf);
+	if (!p_op.stroke_first) {
+		draw_stroke();
+	}
 	if (frag.ellipsis && style) {
 		// text-overflow: ellipsis and the last line of a -webkit-line-clamp: layout cut the text and left room for the ellipsis after it.
 		Ref<Font> font = FontResolver::resolve(*style);
@@ -1593,6 +1636,11 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.text_msdf ? 1 : 0);
+			if (p_op.stroke_width > 0.0f) {
+				h = hfloat(h, p_op.stroke_width);
+				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
+				h = hmix(h, p_op.stroke_first ? 0x57F1 : 0x57F2);
+			}
 			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;
 			}
