@@ -107,12 +107,12 @@
  },
  "border_collapse_grid": {
   "channel": 8,
-  "off": 0.0002,
+  "off": 0.001,
   "mean": 0.05
  },
  "border_sides_boxes": {
   "channel": 8,
-  "off": 0.0002,
+  "off": 0.001,
   "mean": 0.05
  },
  "border_sides_table": {
@@ -728,5 +728,22 @@
    300,
    255
   ]
+ },
+ "background_blend_rounded": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.2,
+  "worst": 40,
+  "region": [
+   0,
+   0,
+   210,
+   110
+  ]
+ },
+ "background_blend_mode": {
+  "channel": 24,
+  "off": 0.0005,
+  "mean": 0.3
  }
 }

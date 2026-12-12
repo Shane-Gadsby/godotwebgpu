@@ -1362,11 +1362,32 @@ class Builder {
 					}
 				}
 				const int bg_viewport = blend_bg ? add_rect_viewport(border.rect, BLEND_NORMAL) : -1;
+				// A rounded background: Chrome blends the layers as plain rectangles and clips the blended result once. Clipping each
+				// layer (and the colour) to the rounded shape first gives every edge pixel a partial coverage that is blended, so the rim
+				// holds a mix of the unblended colours and the blend. So the layers inside the picture are rectangles and the picture
+				// itself is drawn through the rounded clip. Only when every layer clips to the border box (the shape the colour has).
+				bool clip_blended = bg_viewport >= 0 && border.is_rounded();
+				if (clip_blended) {
+					for (const BackgroundLayer &l : st->background_layers) {
+						clip_blended = clip_blended && l.clip == 0;
+					}
+				}
+				RoundedRect inner_border = border, inner_padding = padding, inner_content = content;
+				if (clip_blended) {
+					for (int i = 0; i < 4; i++) {
+						inner_border.radii[i] = Vector2();
+						inner_padding.radii[i] = Vector2();
+						inner_content.radii[i] = Vector2();
+					}
+					push_clip(border, p_id);
+					group_depth++; // a rounded clip is a canvas group, as the overflow clip's
+					real_depth++;
+				}
 				if (bg_viewport >= 0) {
 					push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[bg_viewport].rect, -1, bg_viewport);
 				}
 				if (has_bg_color) {
-					emit(make_box_op(fb, *st, border, true, false));
+					emit(make_box_op(fb, *st, inner_border, true, false));
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
@@ -1374,7 +1395,7 @@ class Builder {
 						if (blend_viewport >= 0) {
 							push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[blend_viewport].rect, -1, blend_viewport);
 						}
-						emit_background_layer(st->background_layers[i], border, padding, content, st->image_rendering >= 3, st);
+						emit_background_layer(st->background_layers[i], inner_border, inner_padding, inner_content, st->image_rendering >= 3, st);
 						if (blend_viewport >= 0) {
 							emit_simple(PAINT_POP_LAYER, p_id);
 						}
@@ -1382,6 +1403,11 @@ class Builder {
 				}
 				if (bg_viewport >= 0) {
 					emit_simple(PAINT_POP_LAYER, p_id);
+				}
+				if (clip_blended) {
+					emit_simple(PAINT_POP_CLIP, p_id);
+					group_depth--;
+					real_depth--;
 				}
 				if (stylebox.is_valid()) {
 					PaintOp op;
