@@ -190,6 +190,8 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 	}
 	// 3. Over or under the base, along the block axis of the frame.
 	float base_y = 0.0f, ann_y = 0.0f, column_h = 0.0f, base_baseline = 0.0f;
+	b(p_box).ruby_top = 0.0f;
+	b(p_box).ruby_bottom = 0.0f;
 	const LineInfo bi = base != INVALID_BOX ? info(base) : LineInfo();
 	if (ann == INVALID_BOX) {
 		column_h = bi.height;
@@ -216,6 +218,8 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 			base_y = -column_top;
 			ann_y = ann_block_y - column_top;
 			column_h = column_bottom - column_top;
+			b(p_box).ruby_top = -column_top;
+			b(p_box).ruby_bottom = MAX(0.0f, column_bottom - bi.height);
 		} else {
 			const float ann_baseline = bi.baseline + (central ? 0.75f : 0.625f) * em;
 			const float ann_block_y = ann_baseline - ai.baseline;
@@ -223,6 +227,8 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 			base_y = 0.0f;
 			ann_y = ann_block_y;
 			column_h = column_bottom;
+			b(p_box).ruby_top = 0.0f;
+			b(p_box).ruby_bottom = MAX(0.0f, column_bottom - bi.height);
 		}
 		base_baseline = base_y + bi.baseline;
 	}

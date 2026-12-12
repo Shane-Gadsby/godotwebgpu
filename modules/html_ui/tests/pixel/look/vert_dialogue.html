@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:22px;line-height:1.7}
+body{margin:0;width:800px;height:600px;background:linear-gradient(#5d8fc4,#a9d0e8 58%,#6a8f4e 58%,#41643a);overflow:hidden;color:#fff}
+#hero{position:absolute;left:300px;top:140px;width:90px;height:200px;background:#3d3052;border-radius:45px 45px 8px 8px;box-shadow:0 8px #0003}
+#name{position:absolute;left:46px;top:392px;padding:4px 22px;background:#7a1f4a;border:2px solid #f4d27a;border-radius:6px;font-size:20px;z-index:2}
+#box{position:absolute;left:30px;top:416px;width:740px;height:150px;box-sizing:border-box;padding:28px 36px;background:#10163aee;border:3px solid #f4d27a;border-radius:10px;box-shadow:0 0 0 3px #10163a}
+#box rt{color:#f4d27a;font-size:11px}
+#next{position:absolute;right:20px;bottom:12px;writing-mode:vertical-rl;font-size:14px;color:#f4d27a}
+#vmenu{position:absolute;right:30px;top:30px;writing-mode:vertical-rl;display:flex;flex-direction:column;gap:10px;font-size:20px}
+#vmenu span{padding:12px 9px;background:#10163acc;border:2px solid #f4d27a;border-radius:6px}
+#vmenu .sel{background:#f4d27a;color:#10163a}
+</style>
+</head>
+<body>
+<div id="hero"></div>
+<div id="vmenu"><span class="sel">話す</span><span>調べる</span><span>道具</span><span>戻る</span></div>
+<div id="name">勇者<ruby>アレン<rt>Allen</rt></ruby></div>
+<div id="box"><ruby>魔王<rt>まおう</rt></ruby>の<ruby>城<rt>しろ</rt></ruby>は、この<ruby>森<rt>もり</rt></ruby>の<ruby>奥<rt>おく</rt></ruby>にあると<ruby>聞<rt>き</rt></ruby>いた。<ruby>仲間<rt>なかま</rt></ruby>を<ruby>集<rt>あつ</rt></ruby>めて、<ruby>明日<rt>あした</rt></ruby>の<ruby>朝<rt>あさ</rt></ruby>に<ruby>出発<rt>しゅっぱつ</rt></ruby>しよう。</div>
+<div id="next">続き</div>
+</body>
+</html>

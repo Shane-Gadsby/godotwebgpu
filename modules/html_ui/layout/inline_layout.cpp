@@ -1122,7 +1122,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	}
 	const int n = ifc.text.length();
 	const ComputedStyle &rs = st(p_root);
-	float indent = rs.text_indent.kind == Length::FIXED ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
 	{
@@ -1321,7 +1321,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	const float content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
 
 	// text-indent (percentages of the content width), applies to the first line only.
-	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? rs.text_indent.resolve(p_content_width) : 0.0f; // (a ruby base or annotation is not indented)
 
 	// ---- Inline box metrics (per box, shared by all lines).
 	bool fl_mode = false; // the line being laid out is the first, and ::first-line changes the boxes' styles
@@ -1403,6 +1403,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	};
 	get_metrics(p_root, get_metrics);
 
+	auto ab_ruby = [&](BoxId p_box) -> bool { return b(p_box).ruby == 1; };
 	auto combine_scale_of = [&](const Item &p_item) -> float {
 		const float *k = ifc.combine_scale.getptr(p_item.start);
 		return k ? *k : 1.0f;
@@ -2260,6 +2261,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const ComputedStyle &as = st(p.box);
 					float A = it.asc;
 					float D = it.h - it.asc;
+					if (ab_ruby(p.box)) {
+						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
+						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
+						// room the neighbouring line leaves (Chrome).
+						const Box &col = b(p.box);
+						const Box &rb0 = b(p_root);
+						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
+						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+					}
 					float rel = 0.0f;
 					uint8_t kind = 0;
 					switch (as.vertical_align.kind) {
