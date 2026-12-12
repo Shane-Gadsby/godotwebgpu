@@ -617,9 +617,9 @@ TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome
 	video_click(view, overflow.get_center());
 	view->update_now();
 	CHECK(part_rect(view, "media-overflow-menu").size.x >= 160.0f);
-	CHECK(part_rect(view, "media-menu-play").size.y == 40.0f);
-	CHECK(part_rect(view, "media-menu-mute").size.y == 40.0f);
-	CHECK(part_rect(view, "media-menu-fullscreen").size.y == 40.0f);
+	CHECK(part_rect(view, "media-menu-play").size.y == 46.0f); // Chrome 159: 46 an entry
+	CHECK(part_rect(view, "media-menu-mute").size.y == 46.0f); // Chrome 159: 46 an entry
+	CHECK(part_rect(view, "media-menu-fullscreen").size.y == 46.0f); // Chrome 159: 46 an entry
 	CHECK(v->is_paused());
 	video_click(view, Vector2(60, part_rect(view, "media-menu-play").get_center().y)); // (the menu is wider than this video: the part of it that shows)
 	CHECK_FALSE(v->is_paused());
@@ -756,6 +756,30 @@ TEST_CASE("[HtmlUI][Media233] font-display: fallback swaps in within three secon
 	// Without a delay the face is there at once, whatever the display says.
 	view = font_page("optional", 0.0f);
 	CHECK(text_ops(view) > 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] hidden hides HTML elements only: not an svg, not what it draws, but the HTML inside a foreignObject") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>body{margin:0} svg{display:block}</style>"
+						   "<svg id='s1' width='30' height='20' hidden></svg><div id='after1'>a</div>"
+						   "<svg id='s2' width='60' height='40'><g id='g2' hidden><rect id='r2' width='30' height='20'/></g><rect id='r3' width='5' height='5' hidden/>"
+						   "<foreignObject id='fobj' width='60' height='20' hidden><div id='fd' hidden>hid</div><div id='fv'>vis</div></foreignObject></svg>"
+						   "<div id='h1' hidden>x</div><embed id='em' hidden>");
+	view->update_now();
+	auto display = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_computed_style("display"); };
+	CHECK(display("s1") == "block"); // Chrome 159: an svg element is not hidden
+	CHECK(view->get_element_by_id("s1")->get_bounding_rect().size == Size2(30, 20));
+	CHECK(display("g2") != "none");
+	CHECK(display("r3") != "none");
+	CHECK(display("fobj") != "none");
+	CHECK(display("fd") == "none"); // HTML again inside a foreignObject
+	CHECK(display("fv") != "none");
+	CHECK(display("h1") == "none");
+	CHECK(display("em") != "none"); // an embed ignores it
+	// And the layout agrees: the div after the first svg sits under its 20 px.
+	CHECK(view->get_element_by_id("after1")->get_bounding_rect().position.y == 20.0f);
 	memdelete(view);
 }
 

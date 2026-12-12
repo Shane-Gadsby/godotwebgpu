@@ -945,6 +945,14 @@ String HtmlUITester::_output_path(const String &p_name, const String &p_kind) co
 	return dir.path_join(p_name + "." + p_kind + ".png");
 }
 
+Rect2i HtmlUITester::capture_pixel_rect(const Transform2D &p_to_pixels, const Rect2 &p_region, const Size2i &p_image_size) {
+	const Rect2 box = p_to_pixels.xform(p_region);
+	// Whole pixels that cover the region, as a picture of it would have: floor the edges that start it, ceil the ones that end it.
+	const Vector2i from(Math::floor(box.position.x), Math::floor(box.position.y));
+	const Vector2i to(Math::ceil(box.position.x + box.size.x), Math::ceil(box.position.y + box.size.y));
+	return Rect2i(from, to - from).intersection(Rect2i(Vector2i(), p_image_size));
+}
+
 Ref<Image> HtmlUITester::capture(const Variant &p_target) {
 	HtmlView *v = _view();
 	ERR_FAIL_NULL_V(v, Ref<Image>());
@@ -956,16 +964,14 @@ Ref<Image> HtmlUITester::capture(const Variant &p_target) {
 		_fail("capture: this run has no renderer (--headless). Run windowed (under xvfb-run in CI) for pixels.");
 		return Ref<Image>();
 	}
-	Rect2 region = v->get_global_rect();
+	Rect2 region = Rect2(Vector2(), v->get_size()); // in the view's own coordinates
 	if (p_target.get_type() != Variant::NIL) {
 		const NodeId n = _resolve(p_target, "capture");
 		if (n == INVALID_NODE) {
 			return Ref<Image>();
 		}
 		v->scroll_node_into_view(n);
-		Rect2 r = v->get_node_rect(n, true);
-		r.position += v->get_global_position();
-		region = r.intersection(v->get_global_rect());
+		region = v->get_node_rect(n, true).intersection(region);
 	}
 	v->update_now();
 	step(0.0);
@@ -978,10 +984,11 @@ Ref<Image> HtmlUITester::capture(const Variant &p_target) {
 		return Ref<Image>();
 	}
 	full->convert(Image::FORMAT_RGBA8);
-	const Vector2 vp_size = vp->get_visible_rect().size;
-	const Vector2 scale = vp_size.x > 0 && vp_size.y > 0 ? Vector2(full->get_width() / vp_size.x, full->get_height() / vp_size.y) : Vector2(1, 1);
-	Rect2i px(Math::floor(region.position.x * scale.x), Math::floor(region.position.y * scale.y), Math::ceil(region.size.x * scale.x), Math::ceil(region.size.y * scale.y));
-	px = px.intersection(Rect2i(0, 0, full->get_width(), full->get_height()));
+	// From the view's coordinates to the window's pixels: the view's own transform and canvas layer, then what the viewport adds
+	// (content scale with its letterbox margins, a 3D scaling or a canvas transform), so the capture is right whatever the window's
+	// content scale mode is.
+	const Transform2D to_pixels = vp->get_final_transform() * v->get_global_transform_with_canvas();
+	const Rect2i px = capture_pixel_rect(to_pixels, region, Size2i(full->get_width(), full->get_height()));
 	if (px.size.x <= 0 || px.size.y <= 0) {
 		_fail("capture: the area to capture is outside the window.");
 		return Ref<Image>();
