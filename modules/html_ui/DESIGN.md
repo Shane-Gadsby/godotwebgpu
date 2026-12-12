@@ -438,3 +438,29 @@ at the start of `apply_sticky_offsets`, so anchors follow scroll containers. `Do
 `style/css_anchor_values.cpp` parses the values. The root's own `overflow` never clips the page in the display list (it belongs to
 the viewport).
 
+## Media, SVG and environment (task 188)
+
+`layout/media_provider.h` (`MediaProvider`: texture, size and poster for canvas and video) is filled by `view/html_media.{h,cpp}`
+(`MediaHost`: canvas textures/SubViewports/Images, a `VideoStreamPlayer` per `<video>` kept as an internal child, a nested
+`HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
+keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
+serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
+at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+`styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
+`BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
+whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
+face and inline layout splits runs where the face changes. Internal children (media, iframes) are skipped by the slot loops
+(`get_child_count(false)`). Every new load goes through the ResourceGate.
+
+## Multi-column, subgrid and masonry (task 185)
+
+A multicol container (`ComputedStyle::is_multicol()`) lays its content out in `layout/multicol_layout.cpp` inside `layout_block()`:
+each run of children as one tall flow at the column width, then cut into columns; balancing grows the height by the smallest
+step that changes any column, as Chrome does. Inside it the layout cache is off, so a change in a column re-lays the container,
+and a box inside a multicol is never an incremental region root. A block cut over columns keeps `Box::block_fragments`
+(`border_rect` is the union); a container's rules are `Box::column_rules`; painting and hit testing go per piece. Flex, grid,
+table and nested multicol containers are not fragmented (they move whole). A subgrid gets its tracks from the parent through
+`SubgridImport` in `grid_layout.cpp`, valid only while the parent lays it out; the parent sizes the axis with the subgrid's items
+as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
+`display: grid-lanes`, which matched on two pages).
+

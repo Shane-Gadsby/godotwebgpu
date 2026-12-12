@@ -960,6 +960,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					CssTokenList value = d.value;
 					if (css_has_var(value)) {
 						MapLookup lk;
+						lk.env_vars = &env.env_vars;
 						lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
 						CssTokenList substituted;
 						if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {

@@ -52,7 +52,7 @@ This 1+ frame latency applies to any GPU→CPU data transfer. If your project ne
 
 The empty first result is the designed behaviour, not an error, so the engine only notes it at `--verbose` level (add `--verbose` to `GODOT_CONFIG['args']` in the exported HTML to see it). If you are looking at a console from a build before 2026-10-17, it appeared as a `WARNING` -- which on web was logged with `console.error()` -- and it meant nothing more than that a readback had been started.
 
-The only other user-visible difference is setting `rendering/renderer/rendering_method.web` to `forward_plus` or `mobile` (both render through WebGPU and need the WebGPU export templates; `gl_compatibility` uses WebGL 2) in project settings.
+The only other user-visible difference is setting `rendering/renderer/rendering_method.web` to `forward_plus` or `mobile` (both render through WebGPU and need the WebGPU export templates; `gl_compatibility` uses WebGL 2, which is what the preset's **Renderer** option `WebGL 2 (Compatibility)` runs whatever the project says) in project settings.
 
 ### 6. Why WebGPU instead of WebGL 2?
 
@@ -214,9 +214,9 @@ This is a significant deployment advantage over threaded web builds.
 
 ### 22. How does it handle browsers that don't support WebGPU?
 
-The HTML shell (`full-size.html`) checks `navigator.gpu` on load. If WebGPU is unavailable, it displays a clear message directing users to update their browser. The engine never starts if WebGPU is missing.
+With the Web preset's **Renderer** option (`variant/renderer`) on **WebGPU** (the default), the HTML shell (`full-size.html`) checks `navigator.gpu` on load. If WebGPU is unavailable, it displays a clear message directing users to update their browser. The engine never starts if WebGPU is missing.
 
-For dual-renderer builds (`webgpu=yes opengl3=yes`), the export plugin can be configured to fall back to WebGL if WebGPU is unavailable.
+With **WebGPU with WebGL 2 fallback**, the export carries the WebGPU build and a WebGL 2 build (the `web_webgl` templates) with one main `.pck`. The page asks for a WebGPU adapter as usual and runs WebGPU on a hardware adapter; with no `navigator.gpu`, no adapter, a software ("fallback") adapter, or a device that cannot be created, it runs the WebGL 2 build with the Compatibility renderer and prints one console line naming the renderer and why. With **WebGL 2 (Compatibility)** the export is WebGL 2 only. See `webgpu_notes/TASKS.md` §4.133.
 
 ---
 

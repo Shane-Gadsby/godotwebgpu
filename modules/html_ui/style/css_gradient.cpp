@@ -285,6 +285,94 @@ bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradie
 	return true;
 }
 
+// image-set() / -webkit-image-set() (CSS Images 4): each option is a url or a string, then an optional resolution (`2x`, `192dpi`)
+// and an optional type("image/png"). The pick is the smallest resolution that is at least the device pixel ratio, else the
+// largest below it; an option whose type the engine cannot decode is not a candidate, and the first of equals wins (Chrome).
+static bool image_type_supported(const String &p_mime) {
+	const String m = p_mime.to_lower().strip_edges();
+	return m == "image/png" || m == "image/jpeg" || m == "image/jpg" || m == "image/webp" || m == "image/svg+xml" || m == "image/bmp" || m == "image/x-bmp" || m == "image/x-tga" || m == "image/tga" || m == "image/x-icon" || m == "image/vnd.radiance" || m == "image/x-exr" || m == "image/ktx" || m == "image/gif";
+}
+
+bool css_parse_image_set(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url, float &r_resolution) {
+	const CssToken *k = r_reader.peek();
+	if (!k || k->type != CSS_TOKEN_FUNCTION || !(css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set"))) {
+		return false;
+	}
+	TokenReader save = r_reader;
+	TokenReader inner;
+	r_reader.enter_block(inner);
+	const String base = p_ctx.base_path ? *p_ctx.base_path : String();
+	const float dpr = p_ctx.device_pixel_ratio > 0.0f ? p_ctx.device_pixel_ratio : 1.0f;
+	bool have = false;
+	String best_url;
+	float best_res = 1.0f;
+	while (!inner.at_end()) {
+		String url;
+		const CssToken *t = inner.peek();
+		if (t->type == CSS_TOKEN_STRING) {
+			url = css_resolve_url(t->value, base);
+			inner.next();
+		} else if (!css_parse_url(inner, p_ctx, url)) {
+			r_reader = save;
+			return false;
+		}
+		float res = 1.0f;
+		bool type_ok = true;
+		while (!inner.at_end() && !inner.peek_type(CSS_TOKEN_COMMA)) {
+			const CssToken *o = inner.next();
+			if (o->type == CSS_TOKEN_DIMENSION) {
+				if (css_ascii_eq(o->value, "x") || css_ascii_eq(o->value, "dppx")) {
+					res = (float)o->number;
+				} else if (css_ascii_eq(o->value, "dpi")) {
+					res = (float)o->number / 96.0f;
+				} else if (css_ascii_eq(o->value, "dpcm")) {
+					res = (float)o->number * 2.54f / 96.0f;
+				} else {
+					r_reader = save;
+					return false;
+				}
+				if (res <= 0.0f) {
+					r_reader = save;
+					return false;
+				}
+			} else if (o->type == CSS_TOKEN_FUNCTION && css_ascii_eq(o->value, "type")) {
+				TokenReader ty;
+				inner.i--;
+				inner.enter_block(ty);
+				const CssToken *ts = ty.next();
+				type_ok = ts && ts->type == CSS_TOKEN_STRING && image_type_supported(ts->value);
+			} else {
+				r_reader = save;
+				return false;
+			}
+		}
+		inner.accept(CSS_TOKEN_COMMA);
+		if (!type_ok || url.is_empty()) {
+			continue;
+		}
+		bool better = !have;
+		if (have) {
+			if (best_res >= dpr) {
+				better = res >= dpr && res < best_res;
+			} else {
+				better = res > best_res;
+			}
+		}
+		if (better) {
+			have = true;
+			best_url = url;
+			best_res = res;
+		}
+	}
+	if (!have) {
+		r_reader = save;
+		return false;
+	}
+	r_url = best_url;
+	r_resolution = best_res;
+	return true;
+}
+
 bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer) {
 	const CssToken *k = r_reader.peek();
 	if (!k) {
@@ -299,6 +387,14 @@ bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, Backgroun
 	if (css_parse_url(r_reader, p_ctx, url)) {
 		r_layer.image_kind = BackgroundLayer::IMAGE_URL;
 		r_layer.url = url;
+		r_layer.image_resolution = 1.0f;
+		return true;
+	}
+	float resolution = 1.0f;
+	if (css_parse_image_set(r_reader, p_ctx, url, resolution)) {
+		r_layer.image_kind = BackgroundLayer::IMAGE_URL;
+		r_layer.url = url;
+		r_layer.image_resolution = resolution;
 		return true;
 	}
 	Gradient g;

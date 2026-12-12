@@ -337,7 +337,7 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 				} else {
 					return false;
 				}
-			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || k->value.to_lower().ends_with("gradient"))))) {
+			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set") || k->value.to_lower().ends_with("gradient"))))) {
 				int b = r.i;
 				if (k->type == CSS_TOKEN_IDENT) {
 					r.next();
@@ -1530,6 +1530,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_radius(info, v, r_out);
 		case CSS_SHORTHAND_OUTLINE:
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_OUTLINE_WIDTH, CSS_PROP_OUTLINE_STYLE, CSS_PROP_OUTLINE_COLOR);
+		case CSS_SHORTHAND_COLUMNS:
+			return expand_two_any_order(v, sc, CSS_PROP_COLUMN_WIDTH, CSS_PROP_COLUMN_COUNT, r_out);
+		case CSS_SHORTHAND_COLUMNRULE:
+			return expand_border_like(info, v, sc, r_out, CSS_PROP_COLUMN_RULE_WIDTH, CSS_PROP_COLUMN_RULE_STYLE, CSS_PROP_COLUMN_RULE_COLOR);
 		case CSS_SHORTHAND_BACKGROUND:
 			return expand_background(info, v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:

@@ -153,6 +153,24 @@ enum BorderStyle : uint8_t {
 	BORDER_INSET,
 	BORDER_OUTSET,
 };
+// break-before, break-after and break-inside (CSS Break 3). Only the column ones act in a multi-column container (Chrome
+// ignores the page ones outside pagination); every keyword is kept so that it reads back as written.
+enum BreakValue : uint8_t {
+	BREAK_AUTO,
+	BREAK_AVOID,
+	BREAK_ALWAYS,
+	BREAK_ALL,
+	BREAK_AVOID_PAGE,
+	BREAK_PAGE,
+	BREAK_LEFT,
+	BREAK_RIGHT,
+	BREAK_RECTO,
+	BREAK_VERSO,
+	BREAK_AVOID_COLUMN,
+	BREAK_COLUMN,
+	BREAK_AVOID_REGION,
+	BREAK_REGION,
+};
 enum FontStyle : uint8_t {
 	FONT_STYLE_NORMAL,
 	FONT_STYLE_ITALIC,
@@ -358,7 +376,12 @@ struct GridRepeat {
 };
 struct GridTrackList {
 	bool none = true;
-	bool subgrid = false; // Later.
+	// `subgrid [a b] [c]`: the container takes the tracks of its parent grid in this axis. `tracks` then holds only names: entry i is
+	// the list of line names of the subgrid's line i, and `repeats` the `repeat(auto-fill, [names])` that fills the lines left.
+	bool subgrid = false;
+	// `masonry` (CSS Grid 3): the items of this axis are packed into the tracks of the other axis, one after another, each into the
+	// track where it ends up highest.
+	bool masonry = false;
 	Vector<GridTrackEntry> tracks;
 	Vector<GridRepeat> repeats; // Expanded by the grid layout (auto-fill/fit need the container size).
 	Vector<StringName> trailing_line_names;
@@ -407,6 +430,23 @@ struct Gradient {
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
 	Vector<ColorStop> stops;
 };
+// fill and stroke (inline <svg> and its shapes): a colour, none, currentcolor (kept as the keyword: it resolves against each
+// element's own colour) or a reference to a paint server in the document (`url(#id)`).
+struct SvgPaint {
+	enum Kind : uint8_t {
+		PAINT_NONE,
+		PAINT_COLOR,
+		PAINT_CURRENT_COLOR,
+		PAINT_URL
+	};
+	Kind kind = PAINT_NONE;
+	Color color = Color(0, 0, 0, 1);
+	String url; // the fragment as written, `#id`
+	bool operator==(const SvgPaint &p_other) const {
+		return kind == p_other.kind && (kind != PAINT_COLOR || color == p_other.color) && (kind != PAINT_URL || url == p_other.url);
+	}
+	bool operator!=(const SvgPaint &p_other) const { return !(*this == p_other); }
+};
 struct BackgroundLayer {
 	enum ImageKind : uint8_t {
 		IMAGE_NONE,
@@ -415,6 +455,7 @@ struct BackgroundLayer {
 	};
 	ImageKind image_kind = IMAGE_NONE;
 	String url; // Resolved res:// or uid:// path.
+	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
 	Length position[2]; // background-position x, y (percent default 0).
 	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
@@ -756,11 +797,16 @@ struct ComputedStyle {
 	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
+	SvgPaint fill = []() { SvgPaint p; p.kind = SvgPaint::PAINT_COLOR; return p; }(); // fill: black
+	SvgPaint stroke; // stroke: none
+	float stroke_width = 1.0f; // stroke-width, px (user units)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
+	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
 
 	// Not inherited text bits.
@@ -823,6 +869,20 @@ struct ComputedStyle {
 	AlignValue justify_self = { ALIGN_AUTO };
 	Length row_gap = Length::make(Length::NORMAL);
 	Length column_gap = Length::make(Length::NORMAL);
+
+	// Multi-column layout (CSS Multicol 1) and fragmentation (CSS Break 3); layout/multicol_layout.cpp.
+	int column_count = 0; // 0 auto
+	Length column_width = Length::make(Length::AUTO);
+	uint8_t column_fill = 0; // 0 balance, 1 auto
+	uint8_t column_span = 0; // 0 none, 1 all
+	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
+	BorderStyle column_rule_style = BORDER_NONE;
+	Color column_rule_color;
+	uint8_t break_before = 0; // BreakValue
+	uint8_t break_after = 0;
+	uint8_t break_inside = 0;
+	// A box with a column width or count (and no other formatting context kind) lays its content out in columns.
+	bool is_multicol() const { return column_count > 0 || column_width.kind != Length::AUTO; }
 
 	// Grid.
 	GridTrackList grid_template_columns;

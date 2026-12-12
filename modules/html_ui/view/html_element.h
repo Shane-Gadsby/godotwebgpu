@@ -141,6 +141,28 @@ public:
 	void blur();
 	void click();
 	void scroll_into_view();
+
+	// <canvas>, <video> and <iframe> (view/html_media.cpp). A canvas shows a Texture2D, a SubViewport or an Image of its own; a
+	// video plays through a VideoStreamPlayer; an iframe is a nested HtmlView.
+	void set_canvas_texture(const Ref<class Texture2D> &p_texture);
+	Ref<class Texture2D> get_canvas_texture() const;
+	void set_canvas_viewport(class SubViewport *p_viewport, bool p_resize_to_box = false);
+	Ref<class Image> get_canvas_image();
+	void update_canvas();
+	void play();
+	void pause();
+	bool is_paused() const;
+	bool has_ended() const;
+	double get_current_time() const;
+	void set_current_time(double p_seconds);
+	double get_duration() const;
+	void set_muted(bool p_muted);
+	bool is_muted() const;
+	void set_volume(float p_volume);
+	float get_volume() const;
+	class VideoStreamPlayer *get_video_player() const;
+	class HtmlView *get_frame_view() const;
+
 	// scrollTo, scrollBy, scrollLeft/scrollTop, scrollWidth/scrollHeight and clientWidth/clientHeight of a scroll container.
 	void scroll_to(const Vector2 &p_position, int p_behavior = 0);
 	void scroll_by(const Vector2 &p_delta, int p_behavior = 0);

@@ -9,6 +9,66 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="get_canvas_image">
+			<return type="Image" />
+			<description>
+				Returns the [Image] of a [code]&lt;canvas&gt;[/code], made on the first call at the size of its [code]width[/code] and [code]height[/code] attributes (300x150 by default, transparent). Draw into it with [method Image.fill_rect], [method Image.blit_rect] and the rest, then call [method update_canvas]. This is the whole 2D drawing API: the canvas has no [code]getContext("2d")[/code].
+			</description>
+		</method>
+		<method name="get_canvas_texture">
+			<return type="Texture2D" />
+			<description>
+				Returns what a [code]&lt;canvas&gt;[/code] shows: the texture it was given, the texture of its [SubViewport], or the one of [method get_canvas_image]. Null when it shows nothing.
+			</description>
+		</method>
+		<method name="get_current_time">
+			<return type="float" />
+			<description>
+				Returns the playback position of a [code]&lt;video&gt;[/code], in seconds.
+			</description>
+		</method>
+		<method name="get_duration">
+			<return type="float" />
+			<description>
+				Returns the length of a [code]&lt;video&gt;[/code] in seconds, or 0 when none is loaded.
+			</description>
+		</method>
+		<method name="get_frame_view">
+			<return type="HtmlView" />
+			<description>
+				Returns the [HtmlView] an [code]&lt;iframe&gt;[/code] shows its document in, or null when the frame is not made yet or its depth is past [member HtmlView.max_iframe_depth]. Use it to reach the elements of the inner document.
+			</description>
+		</method>
+		<method name="get_video_player">
+			<return type="VideoStreamPlayer" />
+			<description>
+				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
+			</description>
+		</method>
+		<method name="get_volume">
+			<return type="float" />
+			<description>
+				Returns the volume of a [code]&lt;video&gt;[/code], 0 to 1.
+			</description>
+		</method>
+		<method name="has_ended">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once a [code]&lt;video&gt;[/code] has played to its end (and does not [code]loop[/code]). An [code]ended[/code] event fires at that moment.
+			</description>
+		</method>
+		<method name="is_muted">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is silent.
+			</description>
+		</method>
+		<method name="is_paused">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is not playing: it has not started, was paused, or has ended.
+			</description>
+		</method>
 		<method name="is_valid">
 			<return type="bool" />
 			<description>
@@ -39,6 +99,18 @@
 			<param index="0" name="name" type="String" />
 			<description>
 
+			</description>
+		</method>
+		<method name="pause">
+			<return type="void" />
+			<description>
+				Pauses a [code]&lt;video&gt;[/code]. Fires a [code skip-lint]pause[/code] event.
+			</description>
+		</method>
+		<method name="play">
+			<return type="void" />
+			<description>
+				Starts, or resumes, a [code]&lt;video&gt;[/code]. Does nothing when no video loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
 			</description>
 		</method>
 		<method name="set_attribute">
@@ -75,6 +147,42 @@
 			<param index="0" name="class_name" type="String" />
 			<description>
 
+			</description>
+		</method>
+		<method name="set_canvas_texture">
+			<return type="void" />
+			<param index="0" name="texture" type="Texture2D" />
+			<description>
+				Makes a [code]&lt;canvas&gt;[/code] show [param texture], live: a [ViewportTexture], an [ImageTexture] or anything else that is a [Texture2D]. The canvas is sized like a replaced element: its [code]width[/code] and [code]height[/code] attributes, else the texture's size, else 300x150; [code]object-fit[/code] and [code]object-position[/code] apply. Pass [code]null[/code] to empty it. Only valid on a [code]&lt;canvas&gt;[/code].
+			</description>
+		</method>
+		<method name="set_canvas_viewport">
+			<return type="void" />
+			<param index="0" name="viewport" type="SubViewport" />
+			<param index="1" name="resize_to_box" type="bool" />
+			<description>
+				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
+			</description>
+		</method>
+		<method name="set_current_time">
+			<return type="void" />
+			<param index="0" name="seconds" type="float" />
+			<description>
+				Seeks a [code]&lt;video&gt;[/code] to [param seconds].
+			</description>
+		</method>
+		<method name="set_muted">
+			<return type="void" />
+			<param index="0" name="muted" type="bool" />
+			<description>
+				Mutes or unmutes a [code]&lt;video&gt;[/code] (the [code skip-lint]muted[/code] attribute sets the starting state).
+			</description>
+		</method>
+		<method name="set_volume">
+			<return type="void" />
+			<param index="0" name="volume" type="float" />
+			<description>
+				Sets the volume of a [code]&lt;video&gt;[/code], 0 to 1.
 			</description>
 		</method>
 		<method name="toggle_class">
@@ -216,6 +324,12 @@
 			<return type="bool" />
 			<description>
 				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+			</description>
+		</method>
+		<method name="update_canvas">
+			<return type="void" />
+			<description>
+				Uploads the changes made to the [Image] from [method get_canvas_image] so the canvas shows them.
 			</description>
 		</method>
 		<method name="will_validate" qualifiers="const">

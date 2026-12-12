@@ -155,6 +155,71 @@ bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx,
 	if (r_reader.accept_ident("none")) {
 		return true;
 	}
+	if (r_reader.accept_ident("masonry")) {
+		r_out.none = false;
+		r_out.masonry = true;
+		return r_reader.at_end();
+	}
+	if (r_reader.accept_ident("subgrid")) {
+		// <line-name-list>: [names] groups, and repeat(<integer> | auto-fill, [names]+). One entry per line, in order.
+		r_out.none = false;
+		r_out.subgrid = true;
+		if (!p_allow_line_names) {
+			return false;
+		}
+		while (!r_reader.at_end()) {
+			const CssToken *k = r_reader.peek();
+			if (k->type == CSS_TOKEN_OPEN_SQUARE) {
+				GridTrackEntry entry;
+				if (!_parse_line_names(r_reader, entry.line_names_before)) {
+					return false;
+				}
+				r_out.tracks.push_back(entry);
+				continue;
+			}
+			if (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "repeat")) {
+				TokenReader inner;
+				r_reader.enter_block(inner);
+				TokenReader count_part;
+				if (!inner.split_comma(count_part)) {
+					return false;
+				}
+				const CssToken *c = count_part.next();
+				if (!c || !count_part.at_end()) {
+					return false;
+				}
+				Vector<GridTrackEntry> lines;
+				while (!inner.at_end()) {
+					GridTrackEntry entry;
+					if (!_parse_line_names(inner, entry.line_names_before)) {
+						return false;
+					}
+					lines.push_back(entry);
+				}
+				if (lines.is_empty()) {
+					return false;
+				}
+				if (c->type == CSS_TOKEN_IDENT && css_ascii_eq(c->value, "auto-fill")) {
+					GridRepeat rep;
+					rep.kind = GridRepeat::AUTO_FILL;
+					rep.tracks = lines;
+					rep.insert_index = r_out.tracks.size();
+					r_out.repeats.push_back(rep);
+				} else if (c->type == CSS_TOKEN_NUMBER && c->number_is_integer && c->number >= 1) {
+					for (int n = 0; n < (int)MIN(c->number, 1000.0); n++) {
+						for (const GridTrackEntry &entry : lines) {
+							r_out.tracks.push_back(entry);
+						}
+					}
+				} else {
+					return false;
+				}
+				continue;
+			}
+			return false;
+		}
+		return true;
+	}
 	r_out.none = false;
 	Vector<StringName> pending;
 	while (!r_reader.at_end()) {

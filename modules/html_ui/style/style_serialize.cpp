@@ -237,8 +237,29 @@ String track_list_text(const GridTrackList &l) {
 	if (l.none) {
 		return "none";
 	}
+	if (l.masonry) {
+		return "masonry";
+	}
 	String s;
 	auto add = [&](const String &x) { s += (s.is_empty() ? "" : " ") + x; };
+	if (l.subgrid) {
+		s = "subgrid";
+		for (int i = 0; i <= l.tracks.size(); i++) {
+			for (const GridRepeat &r : l.repeats) {
+				if (r.insert_index == i) {
+					String inner;
+					for (const GridTrackEntry &e : r.tracks) {
+						inner += (inner.is_empty() ? "" : " ") + names_text(e.line_names_before);
+					}
+					add("repeat(auto-fill, " + inner + ")");
+				}
+			}
+			if (i < l.tracks.size()) {
+				add(names_text(l.tracks[i].line_names_before));
+			}
+		}
+		return s;
+	}
 	int ri = 0;
 	for (int i = 0; i <= l.tracks.size(); i++) {
 		while (ri < l.repeats.size() && l.repeats[ri].insert_index == i) {
@@ -923,6 +944,30 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_length(s.row_gap);
 		case CSS_PROP_COLUMN_GAP:
 			return css_serialize_length(s.column_gap);
+		case CSS_PROP_COLUMN_COUNT:
+			return s.column_count > 0 ? itos(s.column_count) : String("auto");
+		case CSS_PROP_COLUMN_WIDTH:
+			return css_serialize_length(s.column_width);
+		case CSS_PROP_COLUMN_FILL:
+			return css_keyword_name(s.column_fill, kw_column_fill);
+		case CSS_PROP_COLUMN_SPAN:
+			return css_keyword_name(s.column_span, kw_column_span);
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return px(s.column_rule_width);
+		case CSS_PROP_COLUMN_RULE_STYLE:
+			return css_keyword_name(s.column_rule_style, kw_border_style);
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return css_serialize_color(s.column_rule_color);
+		case CSS_PROP_BREAK_BEFORE:
+			return css_keyword_name(s.break_before, kw_break_between);
+		case CSS_PROP_BREAK_AFTER:
+			return css_keyword_name(s.break_after, kw_break_between);
+		case CSS_PROP_BREAK_INSIDE:
+			return css_keyword_name(s.break_inside, kw_break_inside);
+		case CSS_PROP_ORPHANS:
+			return itos(s.orphans);
+		case CSS_PROP_WIDOWS:
+			return itos(s.widows);
 		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
 			return track_list_text(s.grid_template_columns);
 		case CSS_PROP_GRID_TEMPLATE_ROWS:
@@ -1388,6 +1433,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_OUTLINE:
 			return px(s.outline_width) + " " + css_keyword_name(s.outline_style, kw_border_style) + " " + css_serialize_color(s.outline_color);
+		case CSS_PROP_COLUMN_RULE:
+			return px(s.column_rule_width) + " " + css_keyword_name(s.column_rule_style, kw_border_style) + " " + css_serialize_color(s.column_rule_color);
+		case CSS_PROP_COLUMNS:
+			return css_serialize_length(s.column_width) + " " + (s.column_count > 0 ? itos(s.column_count) : String("auto"));
 		case CSS_PROP_GAP:
 		case CSS_PROP_GRID_GAP: {
 			String r = css_serialize_length(s.row_gap), c = css_serialize_length(s.column_gap);
@@ -1445,6 +1494,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
 		case CSS_PROP_FORCED_COLOR_ADJUST:
 			return css_keyword_name(s.forced_color_adjust, kw_forced_color_adjust);
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE: {
+			const SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			switch (paint.kind) {
+				case SvgPaint::PAINT_NONE:
+					return "none";
+				case SvgPaint::PAINT_CURRENT_COLOR:
+					return "currentcolor";
+				case SvgPaint::PAINT_URL:
+					return "url(\"" + paint.url + "\")";
+				default:
+					return css_serialize_color(paint.color);
+			}
+		}
+		case CSS_PROP_STROKE_WIDTH:
+			return css_format_number(s.stroke_width) + "px";
 		case CSS_PROP_IMAGE_RENDERING:
 			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:

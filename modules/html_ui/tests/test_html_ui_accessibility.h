@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/object/callable_mp.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_accessibility.h"
@@ -124,7 +125,7 @@ TEST_CASE("[HtmlUI][Accessibility] elements get the role HTML-AAM and ARIA give 
 <progress id="prog" aria-label="Load" value="3" max="10"></progress><meter id="met" aria-label="Fuel" value="0.5"></meter>
 <img id="img" src="x.png" alt="A cat"><img id="deco" src="y.png" alt="">
 <div id="role_btn" role="button" tabindex="0">Fake</div><div id="generic">plain</div>
-<div id="pres" role="presentation">in pres</div><div id="unknown" role="nonsense button" tabindex="0">U</div>
+<div id="presentational" role="presentation">in presentation</div><div id="unknown" role="nonsense button" tabindex="0">U</div>
 <article id="art"><header id="art_head">inner</header></article><section id="sec_plain">s</section><section id="sec_named" aria-label="Named">s</section>
 <form id="form_plain"></form><form id="form_named" aria-label="Sign in"></form><hr id="hr">
 <dialog id="dlg" open>d</dialog><details id="det"><summary id="sum">More</summary>body</details>
@@ -169,7 +170,7 @@ TEST_CASE("[HtmlUI][Accessibility] elements get the role HTML-AAM and ARIA give 
 	CHECK(role_of(v, "deco") == "<none>"); // alt="" is decorative
 	CHECK(role_of(v, "role_btn") == "button");
 	CHECK(role_of(v, "generic") == "<none>");
-	CHECK(role_of(v, "pres") == "<none>");
+	CHECK(role_of(v, "presentational") == "<none>");
 	CHECK(role_of(v, "unknown") == "button"); // the first token it knows
 	CHECK(role_of(v, "art") == "article");
 	CHECK(role_of(v, "art_head") == "<none>"); // a header inside an article is not the banner
