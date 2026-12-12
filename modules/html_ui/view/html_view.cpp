@@ -777,6 +777,10 @@ void HtmlView::_frame(double p_delta) {
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
+		if (ev.uid != 0) {
+			_deliver_animation_event(ev); // finish, cancel and remove belong to the Animation object, not to the document
+			continue;
+		}
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
 			e->delta = Vector2((float)ev.elapsed_time, 0);
@@ -1302,6 +1306,11 @@ Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
 	update_now();
+	if (anim_dirty) {
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time); // an animation script just changed shows in what it reads
+		update_now();
+	}
 	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
 }
 
@@ -1907,6 +1916,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlView::query_selector_all);
 	ClassDB::bind_method(D_METHOD("create_element", "tag"), &HtmlView::create_element);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
+	ClassDB::bind_method(D_METHOD("get_animations"), &HtmlView::get_animations);
+	ClassDB::bind_method(D_METHOD("get_timeline_time"), &HtmlView::get_timeline_time);
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);

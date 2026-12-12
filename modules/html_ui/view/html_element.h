@@ -37,6 +37,7 @@
 
 class HtmlView;
 class HtmlEvent;
+class HtmlAnimation;
 
 // A script handle to one element of an HtmlView's DOM: (view, node index, generation). The DOM has no Object per element, so
 // handles are created lazily and cached per node (the same element gives the same handle while a script holds it), and
@@ -101,6 +102,10 @@ public:
 	void set_selection_range(int p_start, int p_end);
 	Vector2i get_selection_range() const;
 	String get_selected_text() const;
+
+	// Web Animations (view/html_animation.cpp): element.animate(keyframes, options) and getAnimations().
+	Ref<HtmlAnimation> animate(const Variant &p_keyframes, const Variant &p_options = Variant());
+	TypedArray<HtmlAnimation> get_animations(bool p_subtree = false) const;
 
 	void set_style(const String &p_property, const String &p_value);
 	String get_style(const String &p_property) const;

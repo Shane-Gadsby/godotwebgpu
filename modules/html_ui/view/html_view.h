@@ -51,6 +51,7 @@
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_transition.h" // view transitions
+#include "html_animation.h" // Web Animations
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -158,6 +159,7 @@ private:
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
+	friend class HtmlAnimation; // view/html_animation.cpp
 
 	struct Listener {
 		StringName type;
@@ -285,6 +287,11 @@ private:
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id ----
+	HashMap<uint32_t, HtmlAnimation *> animation_handles;
+	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
+	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
+	void _deliver_animation_event(const HtmlUI::StyleEvent &p_event);
 
 	// ---- Events ----
 	HashMap<HtmlUI::NodeId, Vector<Listener>> listeners;
@@ -913,6 +920,10 @@ public:
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);
+	Ref<HtmlAnimation> get_animation_handle(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationHandle::Kind p_kind);
+	// document.getAnimations() and document.timeline.currentTime (ms).
+	TypedArray<HtmlAnimation> get_animations();
+	double get_timeline_time() const;
 	bool is_handle_valid(HtmlUI::NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const;
 
 	// Dispatches a prepared event (DOM Standard section 2.9). Returns false when preventDefault() was called.

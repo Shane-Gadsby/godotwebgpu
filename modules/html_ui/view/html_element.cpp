@@ -31,6 +31,7 @@
 #include "html_element.h"
 
 #include "../css/css_types.h"
+#include "html_animation.h"
 #include "html_event.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
@@ -832,6 +833,8 @@ bool HtmlElement::is_inert() const {
 }
 
 void HtmlElement::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("animate", "keyframes", "options"), &HtmlElement::animate, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_animations", "subtree"), &HtmlElement::get_animations, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
 	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
 	ClassDB::bind_method(D_METHOD("get_tag_name"), &HtmlElement::get_tag_name);
