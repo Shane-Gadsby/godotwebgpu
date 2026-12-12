@@ -2557,6 +2557,21 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			lines_out.push_back(lb);
 			y_cursor += line_h;
 		}
+		// A <br clear> (a break with `clear`): the next line starts below the floats it names.
+		if (forced_end && fc && !fc->floats.is_empty()) {
+			for (const Item &bi : ifc.items) {
+				if (bi.kind == ITEM_BREAK && bi.start == e - 1 && st(bi.box).clear != 0) {
+					const float clear_to = fc->clear_bottom(st(bi.box).clear) - flo.y;
+					if (clear_to > y_cursor) {
+						if (e >= n && !lines_out.is_empty()) {
+							lines_out.write[lines_out.size() - 1].rect.size.y += clear_to - y_cursor; // the last line: the block ends below the floats
+						}
+						y_cursor = clear_to;
+					}
+					break;
+				}
+			}
+		}
 	}
 
 	// ---- Results on the boxes.

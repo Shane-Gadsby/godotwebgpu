@@ -54,6 +54,7 @@ enum HintTag : uint8_t {
 	HT_HR,
 	HT_FONT,
 	HT_A,
+	HT_BR,
 	HT_OL,
 	HT_UL,
 	HT_LI,
@@ -89,6 +90,7 @@ HintTag hint_tag(const StringName &p_tag) {
 			{ "hr", HT_HR },
 			{ "font", HT_FONT },
 			{ "a", HT_A },
+			{ "br", HT_BR },
 			{ "ol", HT_OL },
 			{ "ul", HT_UL },
 			{ "li", HT_LI },
@@ -858,6 +860,17 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 					String f = font_family_list(v);
 					if (!f.is_empty()) {
 						o.add("font-family", f);
+					}
+				}
+				break;
+			case HT_BR:
+				if (n == "clear") {
+					if (ieq(v, "left")) {
+						o.add("clear", "left");
+					} else if (ieq(v, "right")) {
+						o.add("clear", "right");
+					} else if (ieq(v, "all") || ieq(v, "both")) {
+						o.add("clear", "both");
 					}
 				}
 				break;
