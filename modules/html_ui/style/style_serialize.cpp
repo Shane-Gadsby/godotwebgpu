@@ -653,7 +653,10 @@ String font_variant_text(const FontVariant &v) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
-	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL, s.writing_mode);
+	if ((p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) || p == CSS_PROP_OFFSET) {
+		return css_serialize_motion_property(p, s);
+	}
 	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
 		Vector<String> mask_images;
 		for (const BackgroundLayer &l : s.mask_image) {
@@ -728,9 +731,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_OUTLINE_OFFSET:
 			return px(s.outline_offset);
 		case CSS_PROP_OVERFLOW_X:
-			return css_keyword_name(s.overflow_x, kw_overflow);
+			return css_keyword_name(s.specified_overflow_x(), kw_overflow);
 		case CSS_PROP_OVERFLOW_Y:
-			return css_keyword_name(s.overflow_y, kw_overflow);
+			return css_keyword_name(s.specified_overflow_y(), kw_overflow);
 		case CSS_PROP_Z_INDEX:
 			return s.z_index_auto ? String("auto") : itos(s.z_index);
 		case CSS_PROP_VISIBILITY:
@@ -789,6 +792,32 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
 		case CSS_PROP_DIRECTION:
 			return css_keyword_name(s.direction, kw_direction);
+		case CSS_PROP_WRITING_MODE:
+			return css_keyword_name(s.writing_mode, kw_writing_mode);
+		case CSS_PROP_TEXT_ORIENTATION:
+			return css_keyword_name(s.text_orientation, kw_text_orientation);
+		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
+			if (s.text_combine_upright <= 1) {
+				return s.text_combine_upright == 0 ? "none" : "all";
+			}
+			return s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright);
+		case CSS_PROP_RUBY_POSITION:
+			return css_keyword_name(s.ruby_position, kw_ruby_position);
+		case CSS_PROP_RUBY_ALIGN:
+			return css_keyword_name(s.ruby_align, kw_ruby_align);
+		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
+			if (s.text_emphasis_shape == 0) {
+				return "none";
+			}
+			if (s.text_emphasis_shape == 6) {
+				return String("\"") + s.text_emphasis_string + "\"";
+			}
+			return String(s.text_emphasis_filled ? "filled " : "open ") + css_keyword_name(s.text_emphasis_shape, kw_emphasis_shape);
+		}
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			return css_serialize_color(s.text_emphasis_color_auto ? s.color : s.text_emphasis_color);
+		case CSS_PROP_TEXT_EMPHASIS_POSITION:
+			return String(s.text_emphasis_under ? "under " : "over ") + (s.text_emphasis_left ? "left" : "right");
 		case CSS_PROP_TAB_SIZE:
 			return itos(s.tab_size);
 		case CSS_PROP_FONT_FEATURE_SETTINGS:
@@ -1516,7 +1545,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r == c ? r : r + " " + c;
 		}
 		case CSS_PROP_OVERFLOW: {
-			String x = css_keyword_name(s.overflow_x, kw_overflow), y = css_keyword_name(s.overflow_y, kw_overflow);
+			String x = css_keyword_name(s.specified_overflow_x(), kw_overflow), y = css_keyword_name(s.specified_overflow_y(), kw_overflow);
 			return x == y ? x : x + " " + y;
 		}
 		case CSS_PROP_FLEX:
@@ -1619,8 +1648,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
 		case CSS_PROP_TEXT_WRAP:
 			return s.text_wrap_style == 0 ? String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) : String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) + " " + css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
+		case CSS_PROP_BOX_DECORATION_BREAK:
+			return css_keyword_name(s.box_decoration_break, kw_box_decoration_break);
 		case CSS_PROP_HYPHENS:
 			return css_keyword_name(s.hyphens, kw_hyphens);
+		case CSS_PROP_HYPHENATE_CHARACTER:
+			return s.hyphenate_character.is_empty() ? String("auto") : quote(s.hyphenate_character);
+		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {
+			auto one = [](int p_v) { return p_v == 0 ? String("auto") : itos(p_v); };
+			if (s.hyphenate_limit_before == 0 && s.hyphenate_limit_after == 0) {
+				return one(s.hyphenate_limit_word);
+			}
+			if (s.hyphenate_limit_after == 0 || s.hyphenate_limit_after == s.hyphenate_limit_before) {
+				return one(s.hyphenate_limit_word) + " " + one(s.hyphenate_limit_before);
+			}
+			return one(s.hyphenate_limit_word) + " " + one(s.hyphenate_limit_before) + " " + one(s.hyphenate_limit_after);
+		}
 		case CSS_PROP__WEBKIT_LINE_CLAMP:
 			return s.line_clamp > 0 ? itos(s.line_clamp) : String("none");
 		case CSS_PROP__WEBKIT_BOX_ORIENT:

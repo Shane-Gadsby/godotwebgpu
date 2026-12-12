@@ -778,12 +778,7 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 		if (!root_style) {
 			return false;
 		}
-		st = root_style;
-		if (st->overflow_x == OVERFLOW_VISIBLE && st->overflow_y == OVERFLOW_VISIBLE) {
-			if (const ComputedStyle *bs = view->_style_of(view->dom.get_body())) {
-				st = bs;
-			}
-		}
+		st = view->style_result.viewport_style(view->dom); // the root's, or the body's it was passed up from
 		styled = view->_root_element();
 		pr = Rect2(0, 0, t.viewport_width, t.viewport_height);
 		size = t.document_scroll_size;
@@ -801,8 +796,8 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 	if (st->scrollbar_width == 2) {
 		return false;
 	}
-	const bool ys = st->overflow_y == OVERFLOW_SCROLL, ya = st->overflow_y == OVERFLOW_AUTO;
-	const bool xs = st->overflow_x == OVERFLOW_SCROLL, xa = st->overflow_x == OVERFLOW_AUTO;
+	const bool ys = st->specified_overflow_y() == OVERFLOW_SCROLL, ya = st->specified_overflow_y() == OVERFLOW_AUTO;
+	const bool xs = st->specified_overflow_x() == OVERFLOW_SCROLL, xa = st->specified_overflow_x() == OVERFLOW_AUTO;
 	if (!ys && !ya && !xs && !xa) {
 		return false;
 	}

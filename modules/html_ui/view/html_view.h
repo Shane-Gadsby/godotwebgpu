@@ -39,8 +39,10 @@
 #include "css_style_sheet.h"
 #include "form_controls.h"
 #include "html_accessibility.h"
+#include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
+#include "html_css.h" // CSS properties as Object properties
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
@@ -158,6 +160,8 @@ private:
 	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
+	friend class HtmlAnimation; // view/html_animation.cpp
+	friend class HtmlCss; // view/html_css.cpp
 
 	struct Listener {
 		StringName type;
@@ -172,6 +176,12 @@ private:
 		ObjectID object;
 		StringName method_name; // `_on_level(3)` -> `_on_level`
 		Vector<Variant> literal_args; // ... and 3
+		// binding: an argument that is not a literal is an expression, read from the row and model when the event fires
+		// (`select(item.id)`, `remove($index)`). Parallel to literal_args; empty for a literal. A bare word that does not
+		// evaluate is passed as the text it is, as before expressions existed.
+		Vector<String> arg_expressions;
+		StringName attribute; // `on:click`, for messages
+		mutable bool warned = false;
 	};
 
 	// ---- Properties ----
@@ -285,6 +295,11 @@ private:
 
 	// ---- Elements handed to scripts ----
 	HashMap<HtmlUI::NodeId, HtmlElement *> handles;
+	// ---- Web Animations (view/html_animation.cpp): the handles scripts hold, by the engine's animation id ----
+	HashMap<uint32_t, HtmlAnimation *> animation_handles;
+	bool anim_dirty = false; // an animation changed since the style last showed it: reading a computed style applies it first
+	TypedArray<HtmlAnimation> _wrap_animations(const Vector<HtmlUI::AnimationHandle> &p_handles);
+	void _deliver_animation_event(const HtmlUI::StyleEvent &p_event);
 
 	// ---- Events ----
 	HashMap<HtmlUI::NodeId, Vector<Listener>> listeners;
@@ -533,6 +548,9 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
+	void _watch_styleboxes();
+	void _on_stylebox_changed();
 	void _on_joy_changed(int p_device, bool p_connected);
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
@@ -591,6 +609,7 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 last_document_scroll_min; // the start of the document's overflow the last layout found: a change puts the scroll back at the origin side (vertical-rl documents start at the right)
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
 	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
@@ -602,6 +621,9 @@ private:
 
 	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
+	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
+	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
@@ -611,6 +633,11 @@ private:
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	// css/<selector>/<property>: the CSS properties of elements as Object properties, for Tween and AnimationPlayer (view/html_css.cpp).
+	bool _css_target(const String &p_path, Ref<HtmlElement> &r_element, String &r_property) const;
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
+	void _get_property_list(List<PropertyInfo> *p_list) const;
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
@@ -660,6 +687,8 @@ public:
 	bool get_auto_direction() const { return localization.auto_direction; }
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void set_hyphenation_dictionary(const String &p_language, const String &p_patterns);
+	static void clear_hyphenation_dictionaries();
 	static void clear_fallback_fonts();
 	static void set_emoji_font(const Ref<Font> &p_font);
 	static void set_system_fonts_enabled(bool p_enabled);
@@ -889,6 +918,7 @@ public:
 	Ref<HtmlElement> get_element_at_point(const Vector2 &p_point);
 	// Manual clock: the view stops running its own frames (animations, transitions, caret, long presses, drags) and moves only when
 	// process_frame_for_test() or HtmlUITester say so, which makes a run repeatable. Off by default.
+	bool is_animating_for_test() const { return animating; }
 	void set_manual_clock(bool p_manual);
 	bool is_manual_clock() const { return manual_clock; }
 	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.
@@ -951,6 +981,12 @@ public:
 
 	// p_generation == UINT32_MAX means "the node's current generation" (a fresh lookup).
 	Ref<HtmlElement> get_element_handle(HtmlUI::NodeId p_node, uint32_t p_generation = UINT32_MAX);
+	Ref<HtmlAnimation> get_animation_handle(HtmlUI::NodeId p_node, uint32_t p_uid, HtmlUI::AnimationHandle::Kind p_kind);
+	// document.getAnimations() and document.timeline.currentTime (ms).
+	TypedArray<HtmlAnimation> get_animations();
+	double get_timeline_time() const;
+	// The `css/#id/<property>` properties of the elements that have an id, as the editor lists them for the animation track picker.
+	void list_css_properties(List<PropertyInfo> *p_list) const;
 	bool is_handle_valid(HtmlUI::NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const;
 
 	// Dispatches a prepared event (DOM Standard section 2.9). Returns false when preventDefault() was called.
@@ -967,6 +1003,7 @@ public:
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
+	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
 	// Marks a style/link element change: the sheets are collected again before the next update.

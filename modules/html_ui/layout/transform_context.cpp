@@ -68,6 +68,26 @@ bool transform_is_context_root(const LayoutTree &p_tree, BoxId p_box) {
 	return !transform_is_participant(p_tree, p_box);
 }
 
+MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box) {
+	MotionBoxes mb;
+	const Box &b = p_tree.boxes[p_box];
+	BoxId cb = INVALID_BOX;
+	if (b.style && (b.style->position == POSITION_ABSOLUTE || b.style->position == POSITION_FIXED) && b.containing_block != INVALID_BOX) {
+		cb = b.containing_block;
+	} else {
+		cb = transform_logical_parent(p_tree, p_box);
+	}
+	if (cb == INVALID_BOX) {
+		return mb;
+	}
+	const Box &c = p_tree.boxes[cb];
+	mb.valid = true;
+	mb.border = c.border_rect;
+	mb.padding = c.padding_rect();
+	mb.content = c.content_rect();
+	return mb;
+}
+
 Matrix4 transform_parent_perspective(const LayoutTree &p_tree, BoxId p_box) {
 	const BoxId parent = transform_logical_parent(p_tree, p_box);
 	if (parent == INVALID_BOX) {
@@ -92,7 +112,12 @@ Matrix4 transform_box_matrix(const LayoutTree &p_tree, BoxId p_box, bool *r_any)
 		any = true;
 	}
 	if (b.style && b.style->has_transform()) {
-		m = m * css_element_matrix(*b.style, b.border_rect);
+		if (b.style->motion.path != MotionStyle::PATH_NONE) {
+			const MotionBoxes boxes = transform_motion_boxes(p_tree, p_box);
+			m = m * css_element_matrix(*b.style, b.border_rect, &boxes);
+		} else {
+			m = m * css_element_matrix(*b.style, b.border_rect);
+		}
 		any = true;
 	}
 	if (r_any) {
@@ -136,7 +161,8 @@ void walk(const LayoutTree &p_tree, BoxId p_box, const Matrix4 &p_parent_matrix,
 		}
 		Matrix4 m = p_parent_matrix * transform_parent_perspective(p_tree, c);
 		if (cb.style->has_transform()) {
-			m = m * css_element_matrix(*cb.style, cb.border_rect);
+			const MotionBoxes boxes = transform_motion_boxes(p_tree, c);
+			m = m * css_element_matrix(*cb.style, cb.border_rect, &boxes);
 		}
 		add_plane(p_tree, c, m, r_planes, r_seq);
 		if (cb.style->used_preserve_3d()) {

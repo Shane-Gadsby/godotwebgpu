@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>presattr_br_clear</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<div id="d1" style="width:300px"><img id="f1" src="img_40x30.png" align="left" width="40" height="50">Text beside the float<br id="b1" clear="all">after clear all.</div>
+<div id="d2" style="width:300px"><img id="f2" src="img_40x30.png" align="right" width="40" height="50">Right<br id="b2" clear="left">not cleared<br id="b3" clear="right">cleared right.</div>
+<div id="d3" style="width:300px"><img id="f3" src="img_40x30.png" align="left" width="40" height="30"><img id="f4" src="img_40x30.png" align="right" width="40" height="60">One<br id="b4" clear="both">two<br id="b5" clear="bogus">three</div>
+</body>
+</html>

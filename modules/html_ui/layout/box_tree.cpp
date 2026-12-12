@@ -84,6 +84,9 @@ Display blockify(Display p_display) {
 			return DISPLAY_GRID;
 		case DISPLAY_INLINE_TABLE:
 			return DISPLAY_TABLE;
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
+			return DISPLAY_BLOCK;
 		case DISPLAY_TABLE_ROW_GROUP:
 		case DISPLAY_TABLE_HEADER_GROUP:
 		case DISPLAY_TABLE_FOOTER_GROUP:
@@ -818,6 +821,8 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 	bool inline_level = false;
 	switch (d) {
 		case DISPLAY_INLINE:
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
 			type = BOX_INLINE;
 			inline_level = true;
 			break;
@@ -966,6 +971,68 @@ BoxId hoist_block(FlowCtx &p_ctx, BoxId p_inline, NodeId p_node, const ComputedS
 }
 
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root);
+bool is_ignorable_whitespace_box(FlowCtx &p_ctx, BoxId p_box);
+
+// CSS Ruby 1: the children of a <ruby> (display: ruby) are grouped in ruby columns, each an atomic inline holding a base (the inline
+// content before an annotation, in an anonymous block) and the annotation after it (a <rt>, display: ruby-text, a block). A run of
+// base content with no annotation after it is a column of its own, and a ruby with no annotation at all stays inline text.
+void restructure_ruby(FlowCtx &p_ctx, BoxId p_ruby) {
+	LocalVector<BoxId> kids;
+	for (BoxId c = p_ctx.b(p_ruby).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		kids.push_back(c);
+	}
+	bool any_annotation = false;
+	for (BoxId k : kids) {
+		const Box &kb = p_ctx.b(k);
+		any_annotation = any_annotation || (kb.style && kb.type != BOX_TEXT && kb.style->display == DISPLAY_RUBY_TEXT);
+	}
+	if (!any_annotation) {
+		return;
+	}
+	const ComputedStyle *ruby_style = p_ctx.b(p_ruby).style;
+	LocalVector<BoxId> columns;
+	LocalVector<BoxId> run;
+	auto flush = [&](BoxId p_annotation) {
+		bool real = false; // a run of nothing but collapsible white space makes no column
+		for (BoxId r : run) {
+			real = real || !is_ignorable_whitespace_box(p_ctx, r);
+		}
+		if (!real && p_annotation == INVALID_BOX) {
+			run.clear();
+			return;
+		}
+		ComputedStyle *column_style = p_ctx.make_anonymous_style(ruby_style, DISPLAY_INLINE_BLOCK);
+		BoxId column = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, column_style, PSEUDO_ELEMENT_NONE, true);
+		p_ctx.b(column).inline_level = true;
+		p_ctx.b(column).establishes_bfc = true;
+		p_ctx.b(column).ruby = 1;
+		LocalVector<BoxId> parts;
+		if (real) {
+			ComputedStyle *base_style = p_ctx.make_anonymous_style(ruby_style, DISPLAY_BLOCK);
+			BoxId base = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, base_style, PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(base).establishes_bfc = true;
+			p_ctx.b(base).ruby = 2;
+			relink_children(p_ctx, base, run);
+			parts.push_back(base);
+		}
+		if (p_annotation != INVALID_BOX) {
+			parts.push_back(p_annotation);
+		}
+		relink_children(p_ctx, column, parts);
+		columns.push_back(column);
+		run.clear();
+	};
+	for (BoxId k : kids) {
+		const Box &kb = p_ctx.b(k);
+		if (kb.style && kb.type != BOX_TEXT && kb.style->display == DISPLAY_RUBY_TEXT) {
+			flush(k);
+		} else {
+			run.push_back(k);
+		}
+	}
+	flush(INVALID_BOX);
+	relink_children(p_ctx, p_ruby, columns);
+}
 
 BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
 	counters_enter(p_ctx, p_node, *p_style, p_display);
@@ -986,6 +1053,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	bool inline_level = false;
 	switch (d) {
 		case DISPLAY_INLINE:
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
 			type = BOX_INLINE;
 			inline_level = true;
 			break;
@@ -1072,6 +1141,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);
 	build_children(p_ctx, id, p_node, flex_or_grid);
 	build_pseudo(p_ctx, split_tail_of(p_ctx, id), p_node, PSEUDO_ELEMENT_AFTER, flex_or_grid);
+	if (d == DISPLAY_RUBY) {
+		restructure_ruby(p_ctx, id);
+	} else if (d == DISPLAY_RUBY_TEXT) {
+		p_ctx.b(id).establishes_bfc = true;
+		p_ctx.b(id).ruby = 3;
+	}
 	return id;
 }
 

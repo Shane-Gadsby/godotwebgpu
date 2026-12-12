@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../style/motion_path.h"
 #include "../style/transform_matrix.h"
 #include "layout_tree.h"
 
@@ -57,6 +58,9 @@ struct TransformPlane {
 
 // The box's parent, skipping anonymous boxes.
 BoxId transform_logical_parent(const LayoutTree &p_tree, BoxId p_box);
+
+// The containing block's boxes for offset-path (an absolute or fixed box's containing block, else its parent).
+MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box);
 
 // A box that joins the 3D rendering context of its parent (the parent has the used value preserve-3d).
 bool transform_is_participant(const LayoutTree &p_tree, BoxId p_box);
