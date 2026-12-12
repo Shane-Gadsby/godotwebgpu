@@ -7381,7 +7381,15 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 	Vector2i fss = _get_size(fd, fs);
 	hb_font_t *hb_font = _font_get_hb_handle(f, fs, color);
 
-	if (p_script == HB_TAG('Z', 's', 'y', 'e') && !color && _font_is_allow_system_fallback(p_fonts[0])) {
+	bool skip_non_color = false;
+	if (p_script == HB_TAG('Z', 's', 'y', 'e') && !color) {
+		// With the system fallback on, the platform's emoji font is the one to find. With it off, a colour font in the list is.
+		skip_non_color = _font_is_allow_system_fallback(p_fonts[0]);
+		for (int i = 0; i < p_fonts.size() && !skip_non_color; i++) {
+			skip_non_color = _font_is_color(p_fonts[i]);
+		}
+	}
+	if (skip_non_color) {
 		// Color emoji is requested, skip non-color font.
 		_shape_run(p_sd, p_start, p_end, p_language, p_script, p_direction, p_fonts, p_span_start, p_span_end, p_fb_index + 1, p_start, p_end, f);
 		return;
