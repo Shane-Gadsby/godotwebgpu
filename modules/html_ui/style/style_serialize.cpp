@@ -1902,6 +1902,9 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_anim_fill)
 	CSS_VOCAB_TABLE(kw_generic_families)
 	CSS_VOCAB_TABLE(kw_align)
+	CSS_VOCAB_TABLE(kw_column_wrap)
+	CSS_VOCAB_TABLE(kw_column_rule_break)
+	CSS_VOCAB_TABLE(kw_grid_lanes_direction)
 #undef CSS_VOCAB_TABLE
 	// The flag tables (font-variant-ligatures and the like) are a different struct with the same word first.
 #define CSS_VOCAB_FLAGS(m_table) \
