@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_import_conditions</title>
+<style>
+@import url(sel_import_a.css) (min-width: 700px);
+@import url(sel_import_b.css) (min-width: 900px);
+@import url(sel_import_c.css) supports(display: grid);
+@import url(sel_import_d.css) supports(display: bogus);
+@import url(sel_import_e.css) supports((display: grid) and (not (bogus: 1))) screen and (min-width: 100px);
+@import url(sel_import_f.css) not print;
+@import url(sel_import_g.css) print;
+@import url(sel_import_h.css) (min-width: 700px);
+@import url(sel_import_h2.css) (max-width: 100px);
+</style>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+div{height:20px;margin:2px 0;background:#ddd;width:50px}
+</style>
+</head>
+<body>
+<div id="a">a</div>
+<div id="b">b</div>
+<div id="c">c</div>
+<div id="d">d</div>
+<div id="e">e</div>
+<div id="f">f</div>
+<div id="g">g</div>
+<div id="h">h</div>
+<div id="h2">h2</div>
+<div id="k">k</div>
+</body>
+</html>

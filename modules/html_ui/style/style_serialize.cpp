@@ -771,7 +771,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_LETTER_SPACING:
 			return s.letter_spacing == 0.0f ? String("normal") : px(s.letter_spacing);
 		case CSS_PROP_WORD_SPACING:
-			return s.word_spacing == 0.0f ? String("normal") : px(s.word_spacing);
+			return px(s.word_spacing); // `normal` is 0px in a computed value (Chrome)
 		case CSS_PROP_TEXT_INDENT:
 			return css_serialize_length(s.text_indent);
 		case CSS_PROP_TEXT_ALIGN:
@@ -837,7 +837,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_TABLE_LAYOUT:
 			return s.table_layout_fixed ? "fixed" : "auto";
 		case CSS_PROP_BORDER_SPACING:
-			return px(s.border_spacing_h) + " " + px(s.border_spacing_v);
+			return s.border_spacing_h == s.border_spacing_v ? px(s.border_spacing_h) : px(s.border_spacing_h) + " " + px(s.border_spacing_v);
 		case CSS_PROP_CURSOR:
 			return css_cursor_name(s.cursor);
 		case CSS_PROP_POINTER_EVENTS:
@@ -1497,6 +1497,25 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 				v[i] = css_serialize_length(s.inset[i]);
 			}
 			return box4_text(v);
+		}
+		case CSS_PROP_MARGIN_INLINE:
+		case CSS_PROP_MARGIN_BLOCK:
+		case CSS_PROP_PADDING_INLINE:
+		case CSS_PROP_PADDING_BLOCK:
+		case CSS_PROP_INSET_INLINE:
+		case CSS_PROP_INSET_BLOCK:
+		case CSS_PROP_BORDER_INLINE_WIDTH:
+		case CSS_PROP_BORDER_BLOCK_WIDTH:
+		case CSS_PROP_BORDER_INLINE_STYLE:
+		case CSS_PROP_BORDER_BLOCK_STYLE:
+		case CSS_PROP_BORDER_INLINE_COLOR:
+		case CSS_PROP_BORDER_BLOCK_COLOR: {
+			// The two sides of an axis, start then end (each follows the direction and writing mode as its longhand does); one
+			// value when they match.
+			const CssPropertyInfo &info = css_property_info(p);
+			const String a = css_serialize_property((CssProp)css_shorthand_longhands[info.longhand_start], s);
+			const String b = css_serialize_property((CssProp)css_shorthand_longhands[info.longhand_start + 1], s);
+			return a == b ? a : a + " " + b;
 		}
 		case CSS_PROP_SCROLL_MARGIN: {
 			String v[4];

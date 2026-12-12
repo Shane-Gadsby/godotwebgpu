@@ -584,7 +584,28 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		spec_h = -1.0f;
 	}
 	const bool height_auto = spec_h < 0.0f;
-	const float child_cb_h = height_auto ? -1.0f : MAX(0.0f, spec_h - bp_h);
+	// In quirks mode the root element and the body fill the viewport: each is at least as tall as what is left of it under its
+	// margins, and the body's under the root's too. That height is also what percentage heights below them resolve against.
+	float quirk_fill = -1.0f;
+	if (height_auto && dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node)) {
+		if (bx.parent == 0 && bx.node == dom.get_document_element()) {
+			quirk_fill = tree.viewport_height - bx.margin.top - bx.margin.bottom;
+		} else if (bx.parent != INVALID_BOX && dom.get(bx.node).tag == StringName("body") && b(bx.parent).node == dom.get_document_element()) {
+			const Box &root = b(bx.parent);
+			quirk_fill = tree.viewport_height - root.margin.top - root.margin.bottom - root.border.top - root.border.bottom - root.padding.top - root.padding.bottom - bx.margin.top - bx.margin.bottom;
+		}
+	}
+	float child_cb_h = height_auto ? -1.0f : MAX(0.0f, spec_h - bp_h);
+	if (height_auto && dom.is_quirks_mode() && !table_box) {
+		// The percentage height calculation quirk: a percentage height under an auto-height block resolves against the nearest
+		// ancestor that has a height, skipping every auto-height block on the way that is not a table cell or out of flow
+		// (Blink's SkipContainingBlockForPercentHeightCalculation); the filled root and body are such ancestors.
+		if (quirk_fill >= 0.0f) {
+			child_cb_h = MAX(0.0f, quirk_fill - bp_h);
+		} else if (s.height.kind == Length::AUTO && s.display != DISPLAY_TABLE_CELL && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED && p_cb_height >= 0.0f) {
+			child_cb_h = p_cb_height;
+		}
+	}
 
 	const float content_left = bx.border.left + bx.padding.left;
 	const float content_top = bx.border.top + bx.padding.top;
@@ -644,6 +665,10 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	float border_h;
 	if (!height_auto) {
 		border_h = spec_h;
+		// A table cell's height is a minimum: the cell grows to what its content needs (the row gives it its height afterwards).
+		if (forced_h < 0.0f && s.display == DISPLAY_TABLE_CELL) {
+			border_h = MAX(border_h, content_h + bp_h);
+		}
 	} else {
 		border_h = content_h + bp_h;
 		float ratio = used_aspect_ratio(p_box);
@@ -653,15 +678,8 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			border_h = s.is_scroll_container() ? rh : MAX(rh, border_h);
 		}
 		border_h = eng.clamp_height(p_box, border_h, p_cb_height);
-		// In quirks mode the root element and the body fill the viewport: each is at least as tall as what is left of it under its
-		// margins, and the body's under the root's too (Blink's "quirky and fills viewport").
-		if (dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.parent == 0 && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node) && bx.node == dom.get_document_element()) {
-			border_h = MAX(border_h, tree.viewport_height - bx.margin.top - bx.margin.bottom);
-		} else if (dom.is_quirks_mode() && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.parent != INVALID_BOX && s.position == POSITION_STATIC && s.float_side == 0 && dom.is_alive(bx.node) && dom.get(bx.node).tag == StringName("body") && b(bx.parent).node == dom.get_document_element()) {
-			const Box &root = b(bx.parent);
-			const float left = tree.viewport_height - root.margin.top - root.margin.bottom - root.border.top - root.border.bottom - root.padding.top - root.padding.bottom - bx.margin.top - bx.margin.bottom;
-			border_h = MAX(border_h, left);
-		}
+		// In quirks mode the root element and the body fill the viewport (Blink's "quirky and fills viewport").
+		border_h = MAX(border_h, quirk_fill);
 	}
 	bx.border_rect.size.y = snap_lu(border_h);
 

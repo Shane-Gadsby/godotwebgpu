@@ -224,6 +224,7 @@
 			<param index="1" name="base_path" type="String" default="&quot;&quot;" />
 			<description>
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
+				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
 			</description>
 		</method>
 		<method name="add_stylesheet_string">
@@ -344,6 +345,7 @@
 			<description>
 				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
 				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
+				[param update] may wait: a callable that returns a [Signal], or a coroutine (a function that [code]await[/code]s), keeps the page on its old state until the signal is emitted or the coroutine returns, and the new state is captured then. It gives up after four seconds. [signal HtmlViewTransition.ready] and [signal HtmlViewTransition.finished] can be [code]await[/code]ed through [method HtmlViewTransition.wait_ready] and [method HtmlViewTransition.wait_finished], which work however late they are asked for.
 				[codeblock]
 				func open_detail(card: HtmlElement):
 				    view.start_view_transition(func():
@@ -792,6 +794,12 @@
 			<param index="1" name="assertive" type="bool" />
 			<description>
 				Emitted with what a screen reader is told by a live region that changed ([code]aria-live[/code], [code]role="alert"[/code], [code]role="status"[/code], [code]aria-atomic[/code]) or by [method announce]. Only while a screen reader is active (and for [method announce] always), so a game can mirror it as a caption.
+			</description>
+		</signal>
+		<signal name="view_transition_started">
+			<param index="0" name="transition" type="HtmlViewTransition" />
+			<description>
+				Emitted when loading another page started a view transition (both pages have [code]@view-transition { navigation: auto }[/code], see [method load_html_string]), once its pseudo-elements exist. A transition made by [method start_view_transition] is returned by it and is not announced here.
 			</description>
 		</signal>
 		<signal name="html_event">

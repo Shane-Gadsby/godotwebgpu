@@ -144,6 +144,17 @@ struct CacheEntry {
 	bool through = false;
 };
 
+// The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
+// grid-template-columns / -rows. `sizes` are the border-box-free track breadths in px, implicit tracks included; `names` is empty
+// or holds one space-separated list of line names per line (sizes.size() + 1), only for the lines the template names. A subgrid
+// axis has `sizes` only to count its lines.
+struct GridUsedAxis {
+	bool valid = false;
+	bool subgrid = false;
+	Vector<float> sizes;
+	Vector<String> names;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -204,13 +215,16 @@ struct Box {
 	int32_t raw_begin = 0;
 	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
-	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+	Vector<InlineFragment> inline_fragments; // BOX_INLINE only, and the first line's one rectangle of an inline formatting context root with first_line_style
+	const ComputedStyle *first_line_style = nullptr; // IFC root: the background of its ::first-line (only those properties are set), painted over inline_fragments[0]
 	// Multi-column layout (multicol_layout.cpp). A block container cut over several columns has one rectangle per column it
 	// reaches here (border_rect is their union, as getBoundingClientRect() reports it); `first` and `last` say which carry the
 	// block-start and block-end edges (box-decoration-break: slice). Empty for a box that sits in one column.
 	Vector<InlineFragment> block_fragments;
 	// A multicol container: the rectangles its column rules are drawn in (view space), one between each two filled columns.
 	Vector<Rect2> column_rules;
+	// A grid container: its tracks per axis (0 columns, 1 rows) as the last layout left them (layout/grid_layout.cpp).
+	GridUsedAxis grid_used[2];
 
 	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
 	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the

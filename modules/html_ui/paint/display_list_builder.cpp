@@ -1864,6 +1864,27 @@ class Builder {
 		}
 	}
 
+	// The background of a block's ::first-line: one rectangle behind the line's content, painted before the inline content like the
+	// background of an inline box around that line would be.
+	void emit_first_line_decor(BoxId p_id) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!b.first_line_style || b.inline_fragments.is_empty() || !st || st->visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		const ComputedStyle &fl = *b.first_line_style;
+		RoundedRect shape;
+		shape.rect = b.inline_fragments[0].border_rect;
+		if (fl.background_color.a > 0.0f) {
+			Box tmp;
+			tmp.border_rect = shape.rect;
+			emit(make_box_op(tmp, fl, shape, true, false));
+		}
+		for (int i = fl.background_layers.size() - 1; i >= 0; i--) {
+			emit_background_layer(fl.background_layers[i], shape, shape, shape, st->image_rendering >= 3);
+		}
+	}
+
 	void walk_inline(BoxId p_parent) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 			if (skipped_in_flow(c)) {
@@ -1885,6 +1906,7 @@ class Builder {
 				case BOX_BLOCK_CONTAINER:
 				case BOX_FLEX:
 				case BOX_GRID:
+					emit_first_line_decor(c);
 					walk_inline(c);
 					break;
 				default:
@@ -2619,6 +2641,7 @@ class Builder {
 			if (b.has_border_override && st && st->border_collapse) {
 				emit_collapsed_borders(p_id);
 			}
+			emit_first_line_decor(p_id);
 			walk_inline(p_id);
 			paint_list(lists.zero);
 			paint_list(lists.pos);

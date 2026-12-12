@@ -258,6 +258,10 @@ struct StyleContext {
 	// The writing mode of the element being styled (WritingMode), which the block-start and block-end properties and the inline
 	// ones resolve against with `rtl`; set like rtl, once `writing-mode` has been applied.
 	uint8_t wm = 0;
+	// The document is in quirks mode: width, margin, padding, border-width and a few more take a unitless length (px), and color,
+	// background-color and border-color a hex colour without its `#` (the Quirks Mode Standard's unitless length and hashless hex
+	// colour quirks); css_apply_longhand() handles both, shorthands only for margin, padding, border-width and border-color.
+	bool quirks = false;
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
 	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.

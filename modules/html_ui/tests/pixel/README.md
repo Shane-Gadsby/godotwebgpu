@@ -88,3 +88,20 @@ a mean of 0.2 to 1.7 levels; each is 1.35 times what it measured, so a control d
 text-free where they can be (a select or a button with a label would compare two rasterisers of the same glyphs), and every box sits
 on a whole pixel: Chrome snaps boxes to the pixel grid when it paints, HtmlView does not, so a control at a fractional position is
 blurred on one side only.
+## View transition frames (task 228)
+
+`vt_run.sh <page> ...` compares a view transition frame by frame with Chrome. A page in `vt/` carries its own script as meta tags:
+`<meta name="vt-change" content="selector|attribute|value">` (what the update callback does), `vt-times` (milliseconds to shoot at) and
+`vt-navigate` (instead of a change: leave for that page, both having `@view-transition { navigation: auto }`). `vt_chrome.mjs` starts the
+transition in Chrome, pauses every animation and sets them all to each time; `vt_shot.gd` does the same in a window with the view's clock
+driven by hand (`set_manual_clock`, `process_frame_for_test`). Results are `<page>_t<ms>.png` in `results/chrome` and `results/godot`, compared
+by `compare.py` with the default tolerance. `--size WxH --fps N` (both halves, `--out <dir>`) shoots every frame at that rate instead, for a video.
+
+| page | what it covers | off pixels |
+|---|---|---|
+| `vt_fade` | the root cross-fade (plus-lighter), a named element moving and changing size and colour | 0.3% at most |
+| `vt_live` | a new element that animates while the transition runs: its image and its group's end rectangle follow it | 0.4% at most |
+| `vt_nav` | the same across two pages loaded into the view | 0.3% at most |
+
+Proved to fail without the change: with the old and new image drawn over each other (no plus-lighter) `vt_fade` is 3.9% off with a mean of 14;
+with the new image captured once, `vt_live` is 14% off at the end; without navigation, `vt_nav` shows the new page at once (100% off).

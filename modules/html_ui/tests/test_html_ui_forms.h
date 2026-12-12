@@ -733,7 +733,8 @@ TEST_CASE("[HtmlUI][Forms] ::placeholder and ::selection styles reach the painte
 }
 
 TEST_CASE("[HtmlUI][Forms] button states: disabled and active come from the style sheet") {
-	HtmlView *view = make_view("<button id='b'>Go</button><button id='d' disabled>No</button><input id='s' type='submit' value='Send'>");
+	// A bare :active matches links only in quirks mode, so this page has a doctype.
+	HtmlView *view = make_view("<!DOCTYPE html><button id='b'>Go</button><button id='d' disabled>No</button><input id='s' type='submit' value='Send'>");
 	Counter log;
 	Ref<HtmlElement> b = el(view, "b"), d = el(view, "d");
 	b->add_event_listener("click", callable_mp(&log, &Counter::on).bind("b"));

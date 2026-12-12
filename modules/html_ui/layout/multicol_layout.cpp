@@ -454,6 +454,13 @@ struct MulticolState {
 			}
 			return p_deltas[found];
 		};
+		if (p_parent == p_ifc && ctx.b(p_ifc).first_line_style) {
+			// The first line's background rectangle goes with the line.
+			for (int i = 0; i < ctx.b(p_ifc).inline_fragments.size(); i++) {
+				InlineFragment &f = ctx.b(p_ifc).inline_fragments.write[i];
+				f.border_rect.position += delta_for(f.border_rect.position.y + f.border_rect.size.y * 0.5f);
+			}
+		}
 		for (BoxId c = ctx.b(p_parent).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
 			Box &cb = ctx.b(c);
 			if (cb.type == BOX_TEXT) {
