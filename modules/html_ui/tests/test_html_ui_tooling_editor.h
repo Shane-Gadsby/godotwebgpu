@@ -37,6 +37,8 @@
 #include "scene/gui/tree.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
+
 #include "modules/html_ui/editor/css_source_patcher.h"
 #include "modules/html_ui/editor/html_source_patcher.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
@@ -439,6 +441,7 @@ static const char *PAGE_HTML = "<html><head><style>\n#box { position: absolute; 
 
 TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools] dragging in the preview writes CSS, the animations tab edits keyframes, the warnings tab lists the lint") {
 	const String file = "user://html_ui_tooling_test.html";
+	TestHtmlUIUserDir::ensure();
 	{
 		Ref<FileAccess> f = FileAccess::open(file, FileAccess::WRITE);
 		REQUIRE(f.is_valid());
