@@ -801,3 +801,18 @@ flow put it. Pointer motion and press use `_update_if_pending()`. The `animation
 `animation-timeline`/`animation-range`. Pixel harness: `<meta name="pixel-actions">` (scroll, move, down, up, wait), `sb_*` fixtures
 run Chrome without `--hide-scrollbars`, and `tolerances.json` takes `*` prefix keys and a `worst` channel limit.
 
+## Stylesheet variables and colour pickers (task 261)
+
+`style/stylesheet_variables.{h,cpp}` is the pure scan (`StylesheetVariables::scan_text` over a `.css` or the `<style>` blocks of a
+`.html`; `StylesheetVariableIndex` with `resolve`, `find_variable`, `resolve_color`, `resolve_tokens` for any value type, and
+`substitute`). It uses the module's CSS parser, `css_substitute_var` and `css_parse_color`, has no editor dependency and runs on any
+thread. Lookup for a `var()`: same rule, root rules (`:root`, `html`, `*`, `body`) of the same file, root rules of other files (last
+by path wins), any rule of the same file, any rule; a cycle invalidates every member; `currentcolor`-dependent values are dropped.
+`scene/gui/named_color_source.*` (`NamedColorSource`) is the engine hook: `ColorPicker` shows each source (per picker or global via
+`add_global_named_color_source`) as a foldable, filterable section and emits `named_color_picked` before `color_changed`.
+`editor/stylesheet_colors` is `EditorStylesheetColors`, a global source scanning EditorFileSystem's `.css`/`.html` files on a
+`WorkerThreadPool` task (per-file mtime cache, collapsed rescans) and publishing a resolved index; `value_to_color` resolves a CSS
+value with the project's variables. The Styles pane owns one popup `ColorPicker`, targets a declaration by rule key plus property,
+and writes `var(--name)` for a named pick, hex otherwise. Tests: `*StylesheetColors*`, `tests/stylesheet_colors/run.sh` (windowed).
+Trap: a `.css` opened in the script editor is cached as a `TextFile`, which `HtmlView` then cannot load as a `CssStyleSheet`.
+
