@@ -89,6 +89,8 @@ struct A11yNode {
 	int8_t expanded = -1;
 	int8_t selected = -1;
 	int8_t popup = -1; // AccessibilityPopupType
+	int8_t current = -1; // aria-current: AccessibilityCurrent minus 1 (0 true, 1 page, 2 step, 3 location, 4 date, 5 time); -1 none
+	int8_t orientation = -1; // aria-orientation, with the default of the roles that have one: 0 horizontal, 1 vertical; -1 none
 	bool disabled = false;
 	bool readonly = false;
 	bool required = false;
@@ -155,6 +157,11 @@ public:
 	virtual void free(const RID &p_rid) = 0;
 	// Sets every property of the element. Elements are rebuilt wholesale by the server on any change, so the whole node is sent.
 	virtual void push(const RID &p_rid, const A11yNode &p_node, const class Accessibility &p_owner) = 0;
+	// Makes something the screen reader says at once: a live element under p_parent whose text is p_text, set in the same update
+	// that creates it (a screen reader hears a live element when it appears or when its text changes, and a fresh element each time
+	// is how the same text can be said twice). Returns the element, which the caller frees a little later; an invalid RID says the
+	// sink cannot speak. Called inside the update.
+	virtual RID speak(const RID &p_parent, const String &p_text, bool p_assertive) { return RID(); }
 	virtual ~A11ySink() {}
 };
 
@@ -181,7 +188,13 @@ class Accessibility {
 	HashMap<uint64_t, Synced> synced;
 	HashSet<uint64_t> pending; // keys of the nodes whose element must be sent again
 	Vector<A11yAnnouncement> announced; // live region changes not yet handed out
-	RID announcer_polite, announcer_assertive;
+	// Speech: what is waiting to be said, and the live elements already made for it (freed after speech_hold_ms).
+	Vector<A11yAnnouncement> speech;
+	struct Spoken {
+		RID rid;
+		uint64_t at_ms = 0;
+	};
+	Vector<Spoken> spoken;
 
 	void _rebuild();
 
@@ -215,6 +228,16 @@ public:
 	RID focus_rid() const;
 	// Live region text that changed since the last sync_structure(): handed out once.
 	Vector<A11yAnnouncement> take_announcements();
+	// ---- Speech (live regions and HtmlView.announce()) ----
+	// A screen reader on AT-SPI hears a live element that appears or changes its text; a container whose text changed (what a live
+	// region is in the DOM) says nothing there. So every announcement becomes a short-lived element: queue_speech() while anything,
+	// push_speech() inside the update (creates and fills them), release_speech() outside it (frees the ones that were heard).
+	static constexpr uint64_t speech_hold_ms = 1500;
+	static constexpr int MAX_QUEUED_SPEECH = 16;
+	void queue_speech(const String &p_text, bool p_assertive);
+	bool has_speech() const { return !speech.is_empty(); }
+	int push_speech(A11ySink &p_sink, const RID &p_root);
+	int release_speech(A11ySink &p_sink, bool p_all = false);
 
 	// ---- Actions (what a screen reader asks for) ----
 	void perform_action(NodeId p_node, uint32_t p_generation, int p_action, const Variant &p_data);

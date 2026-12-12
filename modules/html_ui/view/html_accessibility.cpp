@@ -200,6 +200,8 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)(int64_t)n.expanded);
 	h.add((uint64_t)(int64_t)n.selected);
 	h.add((uint64_t)(int64_t)n.popup);
+	h.add((uint64_t)(int64_t)n.current);
+	h.add((uint64_t)(int64_t)n.orientation);
 	h.add((uint64_t)(n.disabled | (n.readonly << 1) | (n.required << 2) | (n.invalid << 3) | (n.busy << 4) | (n.modal << 5) | (n.multiselectable << 6) | (n.visited << 7) | (n.clips_children << 8) | (n.focusable << 9) | (n.live_atomic << 10) | (n.has_range << 11) | (n.range_has_value << 12)));
 	h.add((uint64_t)n.live);
 	h.add(n.range_min);
@@ -259,6 +261,8 @@ public:
 	HashMap<NodeId, Vector2i> cell_span; // td/th -> (row span, column span)
 	HashMap<NodeId, Vector2i> table_size; // table -> (rows, columns)
 	HashMap<NodeId, Vector2i> list_info; // li -> (index, count)
+	HashMap<NodeId, NodeId> owner_of; // aria-owns: an owned element -> the element that owns it (the first in tree order that names it)
+	HashMap<NodeId, Vector<NodeId>> owned_list; // an owner -> the elements it owns, in the order its attribute names them
 
 	struct NameCtx {
 		HashSet<NodeId> visited;
@@ -969,13 +973,62 @@ public:
 		table_size[p_table] = Vector2i(rc ? rc->to_int() : row, cc ? cc->to_int() : cols);
 	}
 
+	// Whether an element ends up as a node that can take children: the same tests as walk() makes before it adds a node.
+	bool owner_exposed(NodeId e) {
+		if (!is_element(e) || own_hidden(e)) {
+			return false;
+		}
+		const ComputedStyle *st = style_of(e);
+		if (st && st->visibility != VISIBILITY_VISIBLE) {
+			return false;
+		}
+		const String tag = tag_of(e);
+		if (skipped_tag(tag) || tag == "svg" || tag == "canvas" || tag == "select" || tag == "input" || tag == "textarea" || tag == "img" || tag == "progress" || tag == "meter") {
+			return false;
+		}
+		const String role = role_of(e);
+		return role != "presentation" && !(role.is_empty() && !keep_generic(e)) && !children_presentational(role);
+	}
+
+	// aria-owns: the elements an owner names become its children, after its own (HTML-AAM does not say, ARIA 1.2 does, and Chrome
+	// 159 reparents them the same way). An element has one owner (the first that names it), never owns itself or one of its
+	// ancestors, and an owner that is not exposed owns nothing.
+	void scan_owns(NodeId p_owner) {
+		if (!has_attr(p_owner, "aria-owns") || !owner_exposed(p_owner)) {
+			return;
+		}
+		for (NodeId t : id_refs(p_owner, "aria-owns")) {
+			if (t == p_owner || owner_of.has(t) || !is_element(t)) {
+				continue;
+			}
+			bool cycle = false;
+			NodeId x = p_owner;
+			for (int guard = 0; x != INVALID_NODE && guard < 4096; guard++) {
+				if (x == t) {
+					cycle = true;
+					break;
+				}
+				HashMap<NodeId, NodeId>::ConstIterator o = owner_of.find(x);
+				x = o ? o->value : dom.get(x).parent;
+			}
+			if (cycle) {
+				continue;
+			}
+			owner_of[t] = p_owner;
+			owned_list[p_owner].push_back(t);
+		}
+	}
+
 	void prescan() {
+		owner_of.clear();
+		owned_list.clear();
 		collect_labels();
 		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 			if (!is_element(n)) {
 				continue;
 			}
 			const String t = tag_of(n);
+			scan_owns(n);
 			if (t == "table") {
 				scan_table(n);
 			} else if (t == "ul" || t == "ol" || t == "menu") {
@@ -1188,6 +1241,40 @@ public:
 			}
 		}
 
+		// aria-current: any non-empty value but "false" says something is current; the unknown ones are "true" (ARIA 1.2).
+		{
+			const String cur = attr_str(e, "aria-current").strip_edges().to_lower();
+			if (!cur.is_empty() && cur != "false") {
+				n.current = cur == "page" ? 1 : cur == "step" ? 2
+						: cur == "location"					  ? 3
+						: cur == "date"						  ? 4
+						: cur == "time"						  ? 5
+															  : 0;
+			}
+		}
+		// aria-orientation, as Chrome 159 exposes it: only the roles that have one, each with its own default when the attribute is
+		// missing or not "horizontal" or "vertical".
+		{
+			static const char *const vertical_default[] = { "listbox", "menu", "scrollbar", "tree" };
+			static const char *const horizontal_default[] = { "menubar", "slider", "separator", "tablist", "toolbar" };
+			int8_t def = -1;
+			for (const char *r : vertical_default) {
+				if (role == r) {
+					def = 1;
+				}
+			}
+			for (const char *r : horizontal_default) {
+				if (role == r) {
+					def = 0;
+				}
+			}
+			if (def >= 0) {
+				const String o = attr_str(e, "aria-orientation").strip_edges().to_lower();
+				n.orientation = o == "horizontal" ? 0 : o == "vertical" ? 1
+																		: def;
+			}
+		}
+
 		// Live regions.
 		const String live = attr_str(e, "aria-live").strip_edges().to_lower();
 		if (live == "polite") {
@@ -1342,7 +1429,7 @@ public:
 
 	// Whether a generic element (no role) is kept as a node: it names itself, is focusable, or is a live region.
 	bool keep_generic(NodeId e) const {
-		return has_click_handler(e) || has_attr(e, "aria-label") || has_attr(e, "aria-labelledby") || has_attr(e, "aria-live") || has_attr(e, "aria-describedby") || has_attr(e, "title") || view._is_focusable(e) || has_attr(e, "accesskey") || has_attr(e, "aria-roledescription") || has_attr(e, "tabindex");
+		return has_click_handler(e) || has_attr(e, "aria-label") || has_attr(e, "aria-labelledby") || has_attr(e, "aria-live") || has_attr(e, "aria-owns") || has_attr(e, "aria-describedby") || has_attr(e, "title") || view._is_focusable(e) || has_attr(e, "accesskey") || has_attr(e, "aria-roledescription") || has_attr(e, "tabindex");
 	}
 
 	void walk_children(NodeId p_node, int p_parent) {
@@ -1391,7 +1478,7 @@ public:
 		add_node(n, p_parent);
 	}
 
-	void walk(NodeId p_node, int p_parent) {
+	void walk(NodeId p_node, int p_parent, bool p_as_owned = false) {
 		const Node &dn = dom.get(p_node);
 		if (dn.type == NODE_TEXT) {
 			add_text(p_node, p_parent);
@@ -1406,6 +1493,12 @@ public:
 		}
 		if (own_hidden(p_node)) {
 			return;
+		}
+		if (!p_as_owned) {
+			HashMap<NodeId, NodeId>::ConstIterator owner = owner_of.find(p_node);
+			if (owner && owner_exposed(owner->value)) {
+				return; // it is a child of its owner, which adds it
+			}
 		}
 		const ComputedStyle *st = style_of(p_node);
 		const bool visible = !st || st->visibility == VISIBILITY_VISIBLE;
@@ -1457,6 +1550,12 @@ public:
 		add_pseudo(p_node, PSEUDO_ELEMENT_BEFORE, idx);
 		walk_children(p_node, idx);
 		add_pseudo(p_node, PSEUDO_ELEMENT_AFTER, idx);
+		HashMap<NodeId, Vector<NodeId>>::ConstIterator owned = owned_list.find(p_node);
+		if (owned) {
+			for (NodeId o : owned->value) {
+				walk(o, idx, true);
+			}
+		}
 	}
 
 	void build() {
@@ -1588,6 +1687,7 @@ void Accessibility::_rebuild() {
 	build(next, tree_valid ? &tree : nullptr);
 	for (const A11yAnnouncement &a : next.announcements) {
 		announced.push_back(a);
+		queue_speech(a.text, a.assertive);
 	}
 	next.announcements.clear();
 	tree = next;
@@ -1622,8 +1722,48 @@ Vector<A11yAnnouncement> Accessibility::take_announcements() {
 void Accessibility::reset_sync() {
 	synced.clear();
 	pending.clear();
-	announcer_polite = RID();
-	announcer_assertive = RID();
+	speech.clear();
+	spoken.clear(); // the server dropped them with everything else
+}
+
+void Accessibility::queue_speech(const String &p_text, bool p_assertive) {
+	if (p_text.strip_edges().is_empty()) {
+		return;
+	}
+	if (speech.size() >= MAX_QUEUED_SPEECH) {
+		speech.remove_at(0); // nobody is draining it (the view is hidden): keep the newest
+	}
+	speech.push_back({ p_text, p_assertive });
+}
+
+int Accessibility::push_speech(A11ySink &p_sink, const RID &p_root) {
+	int count = 0;
+	for (const A11yAnnouncement &a : speech) {
+		Spoken s;
+		s.rid = p_sink.speak(p_root, a.text, a.assertive);
+		s.at_ms = OS::get_singleton()->get_ticks_msec();
+		if (s.rid.is_valid()) {
+			spoken.push_back(s);
+			count++;
+		}
+	}
+	speech.clear();
+	return count;
+}
+
+int Accessibility::release_speech(A11ySink &p_sink, bool p_all) {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	int count = 0;
+	for (int i = 0; i < spoken.size();) {
+		if (p_all || now - spoken[i].at_ms >= speech_hold_ms) {
+			p_sink.free(spoken[i].rid);
+			spoken.remove_at(i);
+			count++;
+		} else {
+			i++;
+		}
+	}
+	return count;
 }
 
 RID Accessibility::rid_of(NodeId p_node) const {
@@ -1809,6 +1949,13 @@ static String role_flags_text(const A11yNode &n) {
 	if (n.live > 0) {
 		f.push_back(n.live == 2 ? "live=assertive" : "live=polite");
 	}
+	if (n.current >= 0) {
+		static const char *const names[] = { "true", "page", "step", "location", "date", "time" };
+		f.push_back(String("current=") + names[n.current]);
+	}
+	if (n.orientation >= 0) {
+		f.push_back(n.orientation == 1 ? "vertical" : "horizontal");
+	}
 	if (n.has_range) {
 		f.push_back(vformat("range=%s..%s", String::num(n.range_min), String::num(n.range_max)) + (n.range_has_value ? " now=" + String::num(n.range_value) : String(" indeterminate")));
 	}
@@ -1895,6 +2042,13 @@ static Dictionary node_dictionary(const A11yTree &p_tree, int p_index) {
 		d["selected"] = n.selected == 1;
 	}
 	d["focusable"] = n.focusable;
+	if (n.current >= 0) {
+		static const char *const names[] = { "true", "page", "step", "location", "date", "time" };
+		d["current"] = String(names[n.current]);
+	}
+	if (n.orientation >= 0) {
+		d["orientation"] = n.orientation == 1 ? "vertical" : "horizontal";
+	}
 	if (n.disabled) {
 		d["disabled"] = true;
 	}

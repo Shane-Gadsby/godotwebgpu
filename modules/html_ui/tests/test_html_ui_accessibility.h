@@ -87,7 +87,18 @@ struct RecordingSink : public A11ySink {
 		creates++;
 		return RID::from_uint64(next++);
 	}
-	void free(const RID &p_rid) override { frees++; }
+	void free(const RID &p_rid) override {
+		frees++;
+		freed.push_back(p_rid.get_id());
+	}
+	Vector<String> spoken; // what speak() was asked to say, in order
+	Vector<bool> spoken_assertive;
+	Vector<uint64_t> freed;
+	RID speak(const RID &p_parent, const String &p_text, bool p_assertive) override {
+		spoken.push_back(p_text);
+		spoken_assertive.push_back(p_assertive);
+		return RID::from_uint64(next++);
+	}
 	void push(const RID &p_rid, const A11yNode &p_node, const Accessibility &p_owner) override {
 		pushes++;
 		pushed.push_back(p_node.node);
@@ -395,6 +406,173 @@ TEST_CASE("[HtmlUI][Accessibility] live regions announce what changed") {
 		got = acc.take_announcements();
 		REQUIRE(got.size() == 1);
 		CHECK(got[0].text == "new alert");
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] announcements become live elements that are heard once and freed later") {
+	// A screen reader on AT-SPI hears an element that appears with live text or changes it; the container of a live region says nothing
+	// there (task 218), so every announcement is made into an element of its own, even the same text twice.
+	HtmlView *v = make_view(R"(<body><div id="p" aria-live="polite">Score 1</div><div id="a" role="alert">Fine</div></body>)");
+	Accessibility &acc = v->get_accessibility();
+	acc.get_tree(true);
+	acc.take_announcements();
+	RecordingSink sink;
+	const RID root = RID::from_uint64(1000000);
+	CHECK_FALSE(acc.has_speech());
+
+	v->get_element_by_id("p")->set_text_content("Score 2");
+	v->get_element_by_id("a")->set_text_content("Disk full");
+	v->update_now();
+	acc.get_tree(true);
+	REQUIRE(acc.has_speech());
+	CHECK(acc.push_speech(sink, root) == 2);
+	REQUIRE(sink.spoken.size() == 2);
+	CHECK(sink.spoken[0] == "Score 2");
+	CHECK_FALSE(sink.spoken_assertive[0]);
+	CHECK(sink.spoken[1] == "Disk full");
+	CHECK(sink.spoken_assertive[1]);
+	CHECK_FALSE(acc.has_speech()); // said once
+
+	SUBCASE("the same text twice is two elements") {
+		acc.queue_speech("Same", false);
+		acc.push_speech(sink, root);
+		acc.queue_speech("Same", false);
+		acc.push_speech(sink, root);
+		CHECK(sink.spoken.size() == 4);
+		CHECK(sink.spoken[2] == "Same");
+		CHECK(sink.spoken[3] == "Same");
+	}
+	SUBCASE("an element is freed only once it was held long enough") {
+		CHECK(acc.release_speech(sink) == 0);
+		CHECK(sink.frees == 0);
+		CHECK(acc.release_speech(sink, true) == 2);
+		CHECK(sink.frees == 2);
+		CHECK(acc.release_speech(sink, true) == 0); // nothing is freed twice
+	}
+	SUBCASE("a blank text says nothing, and a hidden view's queue stays bounded") {
+		acc.queue_speech("   ", true);
+		CHECK_FALSE(acc.has_speech());
+		for (int i = 0; i < 40; i++) {
+			acc.queue_speech(String::num_int64(i), false);
+		}
+		sink.spoken.clear();
+		acc.push_speech(sink, root);
+		REQUIRE(sink.spoken.size() == Accessibility::MAX_QUEUED_SPEECH);
+		CHECK(sink.spoken[sink.spoken.size() - 1] == "39"); // the newest are kept
+	}
+	SUBCASE("losing the server's elements forgets them") {
+		acc.reset_sync();
+		CHECK(acc.release_speech(sink, true) == 0);
+	}
+	memdelete(v);
+}
+
+// The tree as Chrome 159 builds it (Accessibility.getFullAXTree on the same markup, task 218): `orientation` there is the
+// aria-orientation, or the role's default for the roles that have one, and nothing for any other role.
+TEST_CASE("[HtmlUI][Accessibility] aria-orientation is exposed as Chrome exposes it") {
+	HtmlView *v = make_view(R"(<body>
+<div id="toolbar" role="toolbar"></div><div id="tablist" role="tablist"></div><div id="listbox" role="listbox"></div><div id="menu" role="menu"></div>
+<div id="menubar" role="menubar"></div><div id="scrollbar" role="scrollbar" aria-valuenow="1" tabindex="0"></div><div id="separator" role="separator"></div>
+<div id="slider" role="slider" aria-valuenow="1" tabindex="0"></div><div id="tree" role="tree"></div><input id="range" type="range">
+<div id="toolbar_v" role="toolbar" aria-orientation="vertical"></div><div id="listbox_h" role="listbox" aria-orientation="horizontal"></div>
+<div id="separator_v" role="separator" aria-orientation="vertical"></div><div id="listbox_bogus" role="listbox" aria-orientation="bogus"></div>
+<div id="tablist_v" role="tablist" aria-orientation="VERTICAL"></div>
+<div id="progress" role="progressbar" aria-orientation="vertical" aria-valuenow="2"></div><div id="group" role="group" aria-orientation="vertical"></div>
+<div id="button" role="button" aria-orientation="vertical"></div><ul id="list" aria-orientation="horizontal"><li>x</li></ul><div id="grid" role="grid" aria-orientation="vertical"></div>
+</body>)");
+	const char *const horizontal[] = { "toolbar", "tablist", "menubar", "slider", "separator", "range", "listbox_h", nullptr };
+	for (int i = 0; horizontal[i]; i++) {
+		const A11yNode *n = node_of(v, horizontal[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == 0, horizontal[i]);
+	}
+	const char *const vertical[] = { "listbox", "menu", "scrollbar", "tree", "toolbar_v", "separator_v", "listbox_bogus", "tablist_v", nullptr };
+	for (int i = 0; vertical[i]; i++) {
+		const A11yNode *n = node_of(v, vertical[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == 1, vertical[i]);
+	}
+	const char *const none[] = { "progress", "group", "button", "list", "grid", nullptr };
+	for (int i = 0; none[i]; i++) {
+		const A11yNode *n = node_of(v, none[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == -1, none[i]);
+	}
+	CHECK(v->get_accessibility().get_tree(true).to_text().contains("vertical"));
+	memdelete(v);
+}
+
+// Chrome 159 puts aria-current in no CDP property; its platform trees carry it (AT-SPI attribute `current`, UIA AriaProperties).
+// Any non-empty value but "false" is a state, and the ones ARIA does not list are "true".
+TEST_CASE("[HtmlUI][Accessibility] aria-current is in the model") {
+	HtmlView *v = make_view(R"(<body><nav><a id="page" href="#a" aria-current="page">1</a><a id="step" href="#b" aria-current="step">2</a><a id="true" href="#c" aria-current="true">3</a>
+<a id="false" href="#d" aria-current="false">4</a><a id="location" href="#e" aria-current="Location">5</a><a id="date" href="#f" aria-current="date">6</a><a id="time" href="#g" aria-current="time">7</a>
+<a id="bogus" href="#h" aria-current="bogus">8</a><a id="empty" href="#i" aria-current="">9</a><a id="none" href="#j">10</a></nav></body>)");
+	const char *const ids[] = { "page", "step", "true", "false", "location", "date", "time", "bogus", "empty", "none" };
+	const int expected[] = { 1, 2, 0, -1, 3, 4, 5, 0, -1, -1 };
+	for (int i = 0; i < 10; i++) {
+		const A11yNode *n = node_of(v, ids[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->current == expected[i], ids[i]);
+	}
+	CHECK(v->get_accessibility().get_tree(true).to_text().contains("current=page"));
+	memdelete(v);
+}
+
+// Chrome 159, same markup: the owner's children are its own, then the owned ones in the order it names them; an owned element
+// is no longer where it was written.
+TEST_CASE("[HtmlUI][Accessibility] aria-owns reparents like Chrome") {
+	HtmlView *v = make_view(R"(<body>
+<div id="owner" role="group" aria-label="owner" aria-owns="o1 o2"><span>own child</span></div>
+<div id="o1" role="button">One</div><p id="o2" role="button">Two</p>
+<div id="other" role="group" aria-label="other"><div id="o3" role="button">Three</div></div>
+<div id="owner2" role="list" aria-owns="o3"><div role="listitem">native</div></div>
+</body>)");
+	auto child_names = [&](const char *id) {
+		Vector<String> r;
+		const A11yNode *n = node_of(v, id);
+		const A11yTree &t = v->get_accessibility().get_tree();
+		if (n) {
+			for (int c : n->children) {
+				r.push_back(t.nodes[c].name);
+			}
+		}
+		return String(",").join(r);
+	};
+	CHECK(child_names("owner") == "own child,One,Two");
+	CHECK(child_names("other") == ""); // o3 left it
+	CHECK(child_names("owner2") == ",Three"); // the list item has no name of its own, as in Chrome
+	// Not at its own place any more: the tree has each button once.
+	const A11yTree &t = v->get_accessibility().get_tree(true);
+	int buttons = 0;
+	for (const A11yNode &n : t.nodes) {
+		buttons += n.aria_role == StringName("button");
+	}
+	CHECK(buttons == 3);
+
+	SUBCASE("the first owner wins, a cycle owns nothing, a hidden owner keeps nothing, a missing id is skipped") {
+		v->get_body()->set_inner_html(R"(<div id="a" role="group" aria-label="a" aria-owns="x y"><div id="b" role="group" aria-label="b" aria-owns="a"></div></div>
+<div id="a2" role="group" aria-label="a2" aria-owns="x"></div><div id="x" role="button">X</div><div id="y" role="button">Y</div>
+<div id="h" role="group" hidden aria-owns="z"></div><div id="z" role="button">Z</div><div id="m" role="group" aria-label="m" aria-owns="nothere"></div>)");
+		v->update_now();
+		CHECK(child_names("a") == "b,X,Y"); // b: its own child, then x and y
+		CHECK(child_names("a2") == ""); // x is a's
+		CHECK(child_names("b") == ""); // b cannot own its owner a
+		CHECK(role_of(v, "z") == "button");
+		const A11yNode *z = node_of(v, "z");
+		REQUIRE(z);
+		CHECK(v->get_accessibility().get_tree().nodes[z->parent].aria_role == StringName("document"));
+		CHECK(child_names("m") == "");
+	}
+	SUBCASE("a change of the attribute moves the element back") {
+		v->get_element_by_id("owner")->remove_attribute("aria-owns");
+		v->update_now();
+		CHECK(child_names("owner") == "own child");
+		CHECK(role_of(v, "o1") == "button");
+		const A11yNode *o1 = node_of(v, "o1");
+		REQUIRE(o1);
+		CHECK(v->get_accessibility().get_tree().nodes[o1->parent].aria_role == StringName("document"));
 	}
 	memdelete(v);
 }
