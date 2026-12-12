@@ -553,6 +553,13 @@ TEST_CASE("[HtmlUI][EditorTools][Completion] handlers and model paths: the scrip
 	CHECK_FALSE(has(complete("res://pages/p.html", "<ul><li bind:for=\"item in items\"></li><b bind:text=\"|\"></b></ul>", true), "item"));
 	CHECK_FALSE(has(complete("res://pages/p.html", "<ul><li bind:for=\"it|\"></li></ul>", true), "it"));
 
+	// A row that is still open (the page is being typed) and an interpolation just started: the list opens by itself.
+	const LangCompletionResult open_row = complete("res://pages/p.html", "<ul><li bind:for=\"item in items\"><b>{{ |");
+	CHECK(open_row.automatic);
+	CHECK(has(open_row, "item"));
+	CHECK(has(complete("res://pages/p.html", "<ul><li bind:for=\"item in items\" bind:text=\"|\">", true), "item")); // Its own start tag sees the row too.
+	CHECK_FALSE(has(complete("res://pages/p.html", "<ul><li bind:for=\"item in |\">", true), "item"));
+
 	// {{ }} reads the same names.
 	CHECK(has(complete("res://pages/p.html", "<p>{{ sc| }}</p>"), "score"));
 	// A member of an object: the engine's Expression has no types to read them from, so nothing is guessed.
@@ -564,6 +571,9 @@ TEST_CASE("[HtmlUI][EditorTools][Completion] a component's own script comes firs
 	const LangCompletionResult r = complete("res://components/inventory-slot.html", "<div on:click=\"|\"></div>", true);
 	REQUIRE(has(r, "_on_pick"));
 	CHECK_LT(item_of(r, "_on_pick")->rank, item_of(r, "_on_buy")->rank);
+	// The engine's callbacks of that script are funcs too, and come last.
+	REQUIRE(has(r, "_ready"));
+	CHECK_GT(item_of(r, "_ready")->rank, item_of(r, "_on_buy")->rank);
 	const LangCompletionResult m = complete("res://components/inventory-slot.html", "<div bind:text=\"|\"></div>", true);
 	CHECK_LT(item_of(m, "count")->rank, item_of(m, "score")->rank);
 }

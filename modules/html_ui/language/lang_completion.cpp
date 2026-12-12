@@ -471,10 +471,10 @@ Vector<NameSource> names_of(const Env &p_e, LangSymbolKind p_kind) {
 String uses_text(const NameSource &p_n) {
 	String out;
 	if (p_n.declarations > 0) {
-		out += vformat("declared %d", p_n.declarations) + (p_n.declarations == 1 ? " time" : " times");
+		out += vformat("Declared %d", p_n.declarations) + (p_n.declarations == 1 ? " time" : " times");
 	}
 	if (p_n.usages > 0) {
-		out += (out.is_empty() ? "" : ", ") + vformat("used %d", p_n.usages) + (p_n.usages == 1 ? " time" : " times");
+		out += (out.is_empty() ? "Used " : ", used ") + itos(p_n.usages) + (p_n.usages == 1 ? " time" : " times");
 	}
 	return out;
 }
@@ -490,7 +490,7 @@ void add_classes(Builder &b, const Env &e, const String &p_prefix, int p_rank) {
 	for (int i = 0; i < names.size(); i++) {
 		const NameSource &n = names[i];
 		const String detail = n.declarations > 0 && !n.file.is_empty() ? file_name_of(n.file) : String("class");
-		b.add(COMPLETION_CLASS, p_prefix + n.name, p_prefix + n.name, detail, "Class `" + n.name + "`: " + uses_text(n) + (n.detail.is_empty() ? String() : ". Rule: `" + n.detail + "`."), p_rank + i);
+		b.add(COMPLETION_CLASS, p_prefix + n.name, p_prefix + n.name, detail, "Class `" + n.name + "`. " + uses_text(n) + "." + (n.detail.is_empty() ? String() : " Rule: `" + n.detail + "`."), p_rank + i);
 	}
 }
 
@@ -498,12 +498,13 @@ void add_ids(Builder &b, const Env &e, const String &p_prefix, int p_rank) {
 	const Vector<NameSource> names = names_of(e, SYMBOL_ID);
 	for (int i = 0; i < names.size(); i++) {
 		const NameSource &n = names[i];
-		b.add(COMPLETION_ID, p_prefix + n.name, p_prefix + n.name, "id", "Id `" + n.name + "`: " + uses_text(n) + ".", p_rank + i);
+		b.add(COMPLETION_ID, p_prefix + n.name, p_prefix + n.name, "id", "Id `" + n.name + "`. " + uses_text(n) + ".", p_rank + i);
 	}
 }
 
 // A custom property as an item: its value is the detail, and the swatch when it resolves to a colour.
-void add_custom_properties(Builder &b, const Env &e, const String &p_wrap_open, const String &p_wrap_close, int p_rank, bool p_colors_first) {
+// With p_property, the ones whose value the property takes (the engine says) come first: a colour for color, a length for margin.
+void add_custom_properties(Builder &b, const Env &e, const String &p_wrap_open, const String &p_wrap_close, int p_rank, const String &p_property) {
 	const Vector<NameSource> names = names_of(e, SYMBOL_CUSTOM_PROPERTY);
 	for (int i = 0; i < names.size(); i++) {
 		const NameSource &n = names[i];
@@ -513,7 +514,8 @@ void add_custom_properties(Builder &b, const Env &e, const String &p_wrap_open, 
 			is_color = e.snapshot->get_variable_index().resolve_color(n.name, e.doc.get_path(), color);
 		}
 		const String insert = p_wrap_open + n.name + p_wrap_close;
-		LangCompletionItem &item = b.add(COMPLETION_CUSTOM_PROPERTY, insert, insert, n.detail.is_empty() ? String("custom property") : n.detail, "Custom property `" + n.name + "`" + (n.detail.is_empty() ? String() : " = `" + n.detail + "`") + ". " + uses_text(n) + ".", p_rank + (p_colors_first && !is_color ? 500 : 0) + i);
+		const bool fits = p_property.is_empty() || (!n.detail.is_empty() && LangValues::is_valid_value(p_property, n.detail));
+		LangCompletionItem &item = b.add(COMPLETION_CUSTOM_PROPERTY, insert, insert, n.detail.is_empty() ? String("custom property") : n.detail, "Custom property `" + n.name + "`" + (n.detail.is_empty() ? String() : " = `" + n.detail + "`") + ". " + uses_text(n) + ".", p_rank + (fits ? 0 : 500) + i);
 		if (is_color) {
 			item.has_color = true;
 			item.color = color;
@@ -691,7 +693,7 @@ void complete_property_value(Builder &b, const Env &e, const String &p_property,
 
 	// The project's custom properties as var(--x): colours first when the property takes a colour.
 	if (!p_property.begins_with("--")) {
-		add_custom_properties(b, e, "var(", ")", is_color ? 10 : 60, is_color);
+		add_custom_properties(b, e, "var(", ")", 10, p_property);
 	}
 	// The property's own keywords.
 	for (const String &k : values.keywords) {
@@ -742,7 +744,7 @@ void complete_property_value(Builder &b, const Env &e, const String &p_property,
 		b.add(COMPLETION_FUNCTION, f.name + "()", f.name + "()", f.signature, "`" + f.signature + "`", 300 + rank++);
 	}
 	if (!p_property.begins_with("--")) {
-		b.add(COMPLETION_FUNCTION, "var()", "var()", "var(--<name>, <fallback>?)", "The value of a custom property, with a fallback when it is not set.", 55);
+		b.add(COMPLETION_FUNCTION, "var()", "var()", "var(--<name>, <fallback>?)", "The value of a custom property, with a fallback when it is not set.", 350);
 	}
 	// The colours.
 	if (is_color) {
@@ -843,11 +845,11 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 				}
 				if (element) {
 					for (const String &n : lists.elements) {
-						b.add(COMPLETION_PSEUDO_ELEMENT, n, n, "pseudo-element", String(), 2000 + rank++);
+						b.add(COMPLETION_PSEUDO_ELEMENT, n, n, "pseudo-element", String(), 1000 + rank++);
 					}
 					for (const LangDialectCssItem &d : dialect.pseudo_elements) {
 						const String n = d.name.begins_with("::") ? d.name.substr(2) : d.name;
-						b.add(COMPLETION_PSEUDO_ELEMENT, n, n, "pseudo-element", d.description, 1500 + rank++);
+						b.add(COMPLETION_PSEUDO_ELEMENT, n, n, "pseudo-element", d.description, 2000 + rank++);
 					}
 				}
 				r.automatic = true;
@@ -932,7 +934,7 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 				break;
 			}
 			if (info.in_var_function || run.begins_with("--")) {
-				add_custom_properties(b, e, String(), String(), 0, false);
+				add_custom_properties(b, e, String(), String(), 0, String());
 				r.automatic = true;
 				break;
 			}
@@ -950,7 +952,7 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 			}
 			if (property.begins_with("--") || property.is_empty()) {
 				// A custom property's value is anything; offer the project's variables and the functions every value may use.
-				add_custom_properties(b, e, "var(", ")", 0, false);
+				add_custom_properties(b, e, "var(", ")", 0, String());
 				for (const char *f : { "calc", "min", "max", "clamp" }) {
 					b.add(COMPLETION_FUNCTION, String(f) + "()", String(f) + "()", "function", String(), 100);
 				}
@@ -980,8 +982,7 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 
 // The elements that are open at the caret, outermost first: those whose start tag is before it and whose end tag is not (an element
 // that was never closed counts, which is what a half typed `</` needs).
-Vector<String> open_elements_at(const Env &e) {
-	Vector<String> out;
+Vector<int> open_element_nodes_at(const Env &e) {
 	const HtmlSourceTree &tree = e.doc.get_tree();
 	Vector<int> found;
 	for (int i = 1; i < tree.nodes.size(); i++) {
@@ -1010,8 +1011,13 @@ Vector<String> open_elements_at(const Env &e) {
 			SWAP(found.write[j - 1], found.write[j]);
 		}
 	}
-	for (int i : found) {
-		out.push_back(tree.nodes[i].tag);
+	return found;
+}
+
+Vector<String> open_elements_at(const Env &e) {
+	Vector<String> out;
+	for (int i : open_element_nodes_at(e)) {
+		out.push_back(e.doc.get_tree().nodes[i].tag);
 	}
 	return out;
 }
@@ -1019,11 +1025,16 @@ Vector<String> open_elements_at(const Env &e) {
 Vector<String> row_variables_at(const Env &e) {
 	Vector<String> out;
 	const HtmlSourceTree &tree = e.doc.get_tree();
+	// The elements that hold the caret: the open ones, and the one whose start tag it is in.
+	Vector<int> scope = open_element_nodes_at(e);
 	for (int i = 1; i < tree.nodes.size(); i++) {
 		const HtmlSourceNode &n = tree.nodes[i];
-		if (n.type != HtmlSourceNode::ELEMENT || !n.span.is_valid() || !(n.span.begin < e.offset && e.offset <= n.span.end)) {
-			continue;
+		if (n.type == HtmlSourceNode::ELEMENT && n.start_tag_span.is_valid() && n.start_tag_span.begin < e.offset && e.offset <= n.start_tag_span.end && !scope.has(i)) {
+			scope.push_back(i);
 		}
+	}
+	for (int i : scope) {
+		const HtmlSourceNode &n = tree.nodes[i];
 		const HtmlSourceNode::Attr *a = n.find_attribute("bind:for");
 		if (!a || !a->value_span.is_valid() || (a->value_span.begin <= e.offset && e.offset <= a->value_span.end)) {
 			continue; // The row's own expression does not see its variables.
@@ -1175,7 +1186,9 @@ void add_expression_names(Builder &b, const Env &e, bool p_handler) {
 					continue;
 				}
 				seen.insert(h.symbol.name);
-				b.add(COMPLETION_HANDLER, h.symbol.name, h.symbol.name, "(" + h.symbol.detail + ") " + h.file.get_file(), "A func of `" + h.file + "`" + (h.symbol.detail.is_empty() ? String(".") : " taking `" + h.symbol.detail + "`."), i++);
+				// The engine's own callbacks are funcs too, but not what a page means to call: they go last.
+				const bool callback = h.symbol.name == "_ready" || h.symbol.name == "_process" || h.symbol.name == "_physics_process" || h.symbol.name == "_input" || h.symbol.name == "_unhandled_input" || h.symbol.name == "_enter_tree" || h.symbol.name == "_exit_tree" || h.symbol.name == "_draw" || h.symbol.name == "_init" || h.symbol.name == "_notification";
+				b.add(COMPLETION_HANDLER, h.symbol.name, h.symbol.name, "(" + h.symbol.detail + ") " + h.file.get_file(), "A func of `" + h.file + "`" + (h.symbol.detail.is_empty() ? String(".") : " taking `" + h.symbol.detail + "`."), (callback ? 3000 : 0) + i++);
 			}
 		}
 		b.add(COMPLETION_ROW_VARIABLE, "$event", "$event", "the event", "The event this handler runs for.", 500);
@@ -1215,7 +1228,8 @@ void complete_expression(Builder &b, const Env &e, LangCompletionResult &r, bool
 		return;
 	}
 	add_expression_names(b, e, p_handler);
-	r.automatic = begin < e.offset;
+	// A name being typed opens the list, and so does the start of an empty expression (right after `{{ ` or `bind:text="`).
+	r.automatic = begin < e.offset || e.info.expression.strip_edges().is_empty();
 	r.items = b.items;
 }
 

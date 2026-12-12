@@ -548,27 +548,40 @@ void HtmlCodeCompletion::draw_card() {
 	const float swatch = item.has_color ? line_height : 0;
 	const float max_width = MIN(360.0f, MAX(220.0f, edit->get_size().width * 0.4f));
 	const float text_width = max_width - 2 * pad;
+	// The second line (what kind of thing it is, and its detail) and the words wrap together.
 	const String clean = body.replace("`", "");
-	const Size2 body_size = clean.is_empty() ? Size2() : font->get_multiline_string_size(clean, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size);
-	const Size2 head_size = font->get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, text_width - swatch, font_size);
-	const float height = pad * 2 + line_height * 2 + (clean.is_empty() ? 0 : body_size.height + 4);
-	const float width = MAX(MAX(head_size.width + swatch + 6, font->get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size).width), clean.is_empty() ? 0 : body_size.width) + 2 * pad;
+	const String lines = clean.is_empty() ? sub : sub + "\n\n" + clean;
+	const Size2 lines_size = font->get_multiline_string_size(lines, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size);
+	const float head_width = font->get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).width + swatch + 6;
+	const float height = pad * 2 + line_height + 2 + lines_size.height;
+	const float width = CLAMP(MAX(head_width, lines_size.width) + 2 * pad, 160.0f, max_width);
 
-	// To the right of the popup when it fits, else to its left; level with the popup's top, kept inside the editor.
-	Point2 pos(popup.position.x + popup.size.x + 6, popup.position.y);
-	if (pos.x + width > edit->get_size().width) {
-		pos.x = popup.position.x - width - 6;
+	// Right of the popup when it fits, else left of it, else under it (or over it when the popup is low): never over the code the
+	// popup completes. Kept inside the editor.
+	const Size2 area = edit->get_size();
+	Point2 pos;
+	if (popup.position.x + popup.size.x + 6 + width <= area.width) {
+		pos = Point2(popup.position.x + popup.size.x + 6, popup.position.y);
+	} else if (popup.position.x - 6 - width >= 0) {
+		pos = Point2(popup.position.x - 6 - width, popup.position.y);
+	} else {
+		pos.x = CLAMP((float)popup.position.x, 0.0f, MAX(0.0f, area.width - width));
+		pos.y = popup.position.y + popup.size.y + 6;
+		if (pos.y + height > area.height) {
+			pos.y = popup.position.y - 6 - height;
+		}
 	}
-	pos.x = MAX(pos.x, 0.0f);
-	pos.y = CLAMP(pos.y, 0.0f, MAX(0.0f, edit->get_size().height - height));
+	pos.y = CLAMP(pos.y, 0.0f, MAX(0.0f, area.height - height));
 
 	const Ref<StyleBox> style = edit->get_theme_stylebox(SNAME("completion"), SNAME("CodeEdit"));
-	const Color background = edit->get_theme_color(SNAME("completion_background_color"), SNAME("CodeEdit"));
 	const Rect2 rect(pos, Size2(width, height));
 	if (style.is_valid()) {
 		style->draw(edit->get_canvas_item(), rect.grow_individual(style->get_margin(SIDE_LEFT), style->get_margin(SIDE_TOP), style->get_margin(SIDE_RIGHT), style->get_margin(SIDE_BOTTOM)));
 	}
-	edit->draw_rect(rect, background.a > 0.01 ? background : Color(0.12, 0.13, 0.16, 0.98), true);
+	// Opaque, so the code under it does not show through: the editor's own colour, a little lighter.
+	Color card = edit->get_theme_color(SNAME("background_color"), SNAME("CodeEdit")).lerp(Color(1, 1, 1), 0.07);
+	card.a = 1;
+	edit->draw_rect(rect, card, true);
 	edit->draw_rect(rect, Color(1, 1, 1, 0.12), false, 1.0);
 
 	const Color text = edit->get_theme_color(SNAME("font_color"), SNAME("CodeEdit"));
@@ -581,10 +594,6 @@ void HtmlCodeCompletion::draw_card() {
 		at.x += swatch + 4;
 	}
 	edit->draw_string(font, at, head, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size, _color_for(item.kind));
-	at = pos + Point2(pad, pad + line_height + font->get_ascent(font_size));
-	edit->draw_string(font, at, sub, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size, Color(text.r, text.g, text.b, 0.65));
-	if (!clean.is_empty()) {
-		at = pos + Point2(pad, pad + line_height * 2 + 4 + font->get_ascent(font_size));
-		edit->draw_multiline_string(font, at, clean, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size, -1, text);
-	}
+	at = pos + Point2(pad, pad + line_height + 2 + font->get_ascent(font_size));
+	edit->draw_multiline_string(font, at, lines, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size, -1, Color(text.r, text.g, text.b, 0.8));
 }
