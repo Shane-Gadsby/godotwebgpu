@@ -1175,6 +1175,95 @@ TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-
 	memdelete(view);
 }
 
+// Right-to-left snapping: start is the right edge, end the left, scroll-padding and scroll-margin are the physical sides (or the logical ones
+// that name them). The numbers are where Chrome 159 ends up (the snap positions it chooses among), as offsets from the left of the
+// scrollable area: six 130 px cards in a flex row in a 300 px container, which in right-to-left text start at the right of 900 px.
+static Vector<float> snap_positions(const String &p_container, const String &p_item, int p_axis = 0, const String &p_flex = "") {
+	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;" + p_container + "} .i{flex:none;width:130px;height:130px;" + p_item + "} #in{position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;" + p_flex + "width:900px}</style>"
+																																													   "<div id='s'><div id='in'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div></div>");
+	Vector<float> out;
+	const BoxId box = box_of(view, view->get_element_by_id("s"));
+	for (int i = 0; i < 6; i++) {
+		float pos = -1.0f;
+		view->get_scroller().snap_position_of(*view, box, view->get_element_by_id(vformat("i%d", i))->get_node(), p_axis, pos);
+		out.push_back(pos);
+	}
+	memdelete(view);
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Scroll] snap alignment in right-to-left text starts at the right edge") {
+	const String type = "scroll-snap-type:x mandatory;";
+	auto same = [](const Vector<float> &p_got, std::initializer_list<float> p_want) {
+		if (p_got.size() != (int)p_want.size()) {
+			return false;
+		}
+		int i = 0;
+		for (const float w : p_want) {
+			if (Math::abs(p_got[i++] - w) > 0.01f) {
+				return false;
+			}
+		}
+		return true;
+	};
+	// The cards run from the right (card 0 is at 770 to 900), which is where a right-to-left flex row puts them; they sit in a box placed at
+	// the left, so the scrollable area is to the right of the container's origin whichever way the text runs. Left to right: start is the
+	// left edge, so a card's start is at its left (card 5 at 120).
+	CHECK(same(snap_positions(type, "scroll-snap-align:start"), { 600, 600, 510, 380, 250, 120 }));
+	CHECK(same(snap_positions(type, "scroll-snap-align:end"), { 600, 470, 340, 210, 80, 0 }));
+	// Right to left: start is the right edge.
+	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:start"), { 600, 470, 340, 210, 80, 0 }));
+	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:end"), { 600, 600, 510, 380, 250, 120 }));
+	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:center"), { 600, 555, 425, 295, 165, 35 }));
+	// scroll-padding-inline-start is the right side in right-to-left text, and so is the start edge it works on (the cards' own direction is
+	// left to right here, so their margin is the physical one).
+	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-inline-start:20px", "scroll-snap-align:start;scroll-margin-right:10px"), { 600, 500, 370, 240, 110, 0 }));
+	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:start;scroll-margin-right:10px"), { 600, 500, 370, 240, 110, 0 }));
+	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:end;scroll-margin-left:10px"), { 600, 600, 500, 370, 240, 110 }));
+	// scroll-snap-type: inline is the horizontal axis in horizontal text, block is not.
+	CHECK(same(snap_positions("scroll-snap-type:inline mandatory;direction:rtl", "scroll-snap-align:start"), { 600, 470, 340, 210, 80, 0 }));
+	CHECK(snap_positions("scroll-snap-type:block mandatory;direction:rtl", "scroll-snap-align:start").size() == 6);
+}
+
+// In vertical-rl the block axis is horizontal and its start is the right: cards stack leftwards, and a block-start snap aligns a card's right
+// edge. Where Chrome 159 puts them (offsets from the left of the scrollable area; six 130 px cards in a 300 px container).
+TEST_CASE("[HtmlUI][Scroll] snapping in vertical-rl follows the block axis") {
+	auto positions = [](const char *p_align) {
+		HtmlView *view = make_view(vformat("<style>body{margin:0} #s{width:300px;height:300px;overflow:auto;writing-mode:vertical-rl;scroll-snap-type:block mandatory} .i{width:130px;height:130px;scroll-snap-align:%s}</style>"
+										   "<div id='s'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div>",
+								 p_align));
+		const BoxId box = box_of(view, view->get_element_by_id("s"));
+		Vector<float> out;
+		for (int i = 0; i < 6; i++) {
+			float pos = -1.0f;
+			view->get_scroller().snap_position_of(*view, box, view->get_element_by_id(vformat("i%d", i))->get_node(), 0, pos);
+			out.push_back(pos);
+		}
+		memdelete(view);
+		return out;
+	};
+	const float start[6] = { 480, 350, 220, 90, 0, 0 };
+	const float end[6] = { 480, 480, 390, 260, 130, 0 };
+	const Vector<float> s = positions("start"), e = positions("end");
+	for (int i = 0; i < 6; i++) {
+		CHECK_MESSAGE(s[i] == doctest::Approx(start[i]), vformat("start of card %d", i));
+		CHECK_MESSAGE(e[i] == doctest::Approx(end[i]), vformat("end of card %d", i));
+	}
+}
+
+TEST_CASE("[HtmlUI][Scroll] a right-to-left container snaps to the right edges") {
+	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;direction:rtl;scroll-snap-type:x mandatory} .i{flex:none;width:130px;height:130px;scroll-snap-align:start} #in{position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;width:900px}</style>"
+							   "<div id='s'><div id='in'><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div></div></div>");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	// Chrome: asked for 50 (from the left) it comes to rest at 80, for 200 at 210, for 330 at 340.
+	for (const Vector2 want : { Vector2(50, 80), Vector2(200, 210), Vector2(330, 340), Vector2(480, 470) }) {
+		s->scroll_to(Vector2(want.x, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		settle(view);
+		CHECK(s->get_scroll_position().x == doctest::Approx(want.y));
+	}
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap container lands on a card") {
 	HtmlView *view = make_view("<div id='s' style='overflow-y:auto;height:100px;width:200px'><div style='height:3000px'></div></div>");
 	Ref<HtmlElement> s = view->get_element_by_id("s");

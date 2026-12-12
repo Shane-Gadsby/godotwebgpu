@@ -31,6 +31,7 @@
 #include "html_view_scroll.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/layout_frame.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -55,6 +56,62 @@ const float FLING_MIN_SPEED = 60.0f; // px/s: slower than that is a drag that st
 
 int sign_of(float p_v) {
 	return p_v > 0.0f ? 1 : (p_v < 0.0f ? -1 : 0);
+}
+
+// How a snap container's logical axes lie on the page (Writing Modes 4, 6.1): which physical axis the inline axis is on, and for each
+// physical axis whether the start of the logical axis on it is at the far side (the right, the bottom). scroll-snap-type's block and inline,
+// and scroll-snap-align's start and end, mean these.
+struct SnapFlow {
+	bool inline_on_x = true;
+	bool start_far[2] = { false, false }; // x, y
+};
+
+SnapFlow snap_flow(uint8_t p_frame, bool p_rtl) {
+	// The physical sides (0 top, 1 right, 2 bottom, 3 left) the block start and the inline start are on.
+	int block_start, inline_start;
+	switch (p_frame) {
+		case FRAME_RL:
+			block_start = 1;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case FRAME_LR:
+			block_start = 3;
+			inline_start = p_rtl ? 2 : 0;
+			break;
+		case FRAME_SLR:
+			block_start = 3;
+			inline_start = p_rtl ? 0 : 2;
+			break;
+		default:
+			block_start = 0;
+			inline_start = p_rtl ? 1 : 3;
+			break;
+	}
+	SnapFlow f;
+	f.inline_on_x = p_frame == FRAME_H;
+	const int x_side = f.inline_on_x ? inline_start : block_start;
+	const int y_side = f.inline_on_x ? block_start : inline_start;
+	f.start_far[0] = x_side == 1;
+	f.start_far[1] = y_side == 2;
+	return f;
+}
+
+// Whether scroll-snap-type snaps the physical axis (0 x, 1 y) of a container laid out in p_flow.
+bool snaps_axis(const ComputedStyle &p_style, const SnapFlow &p_flow, int p_axis) {
+	switch (p_style.scroll_snap_axis) {
+		case 1:
+			return p_axis == 0;
+		case 2:
+			return p_axis == 1;
+		case 3: // block
+			return p_flow.inline_on_x ? p_axis == 1 : p_axis == 0;
+		case 4: // inline
+			return p_flow.inline_on_x ? p_axis == 0 : p_axis == 1;
+		case 5:
+			return true;
+		default:
+			return false;
+	}
 }
 
 } // namespace
@@ -180,6 +237,8 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 		pad[i] = l.kind == Length::AUTO ? 0.0f : l.resolve(i % 2 == 0 ? r_port.y : r_port.x);
 	}
 	const Vector2 origin = p_box == 0 ? Vector2() : tree.boxes[p_box].scrollport_rect().position;
+	const SnapFlow flow = snap_flow(tree.boxes[p_box].frame, st->direction == DIRECTION_RTL);
+	const Vector2 window_origin = tree.boxes[p_box].scroll_min; // a container whose content reaches before its origin (vertical-rl) scrolls from there
 	LocalVector<BoxId> stack;
 	for (BoxId c = tree.boxes[p_box].first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
 		stack.push_back(c);
@@ -196,9 +255,14 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 		}
 		if (bx.node != INVALID_NODE && !bx.anonymous && bx.style && bx.pseudo == PSEUDO_ELEMENT_NONE) {
 			for (int axis = 0; axis < 2; axis++) {
-				const int align = bx.style->scroll_snap_align[axis == 0 ? 1 : 0]; // [0] is the block axis (y), [1] the inline axis (x)
+				// [0] is the block axis, [1] the inline axis; start and end are the container's: where its start is at the far side (an
+				// inline axis in right-to-left text, a block axis in vertical-rl), an area's start edge is the one at its right or bottom.
+				int align = bx.style->scroll_snap_align[(axis == 0) == flow.inline_on_x ? 1 : 0];
 				if (align == 0) {
 					continue;
+				}
+				if (flow.start_far[axis] && align != 3) {
+					align = 3 - align;
 				}
 				const float lead = bx.style->scroll_margin[axis == 0 ? 3 : 0];
 				const float trail = bx.style->scroll_margin[axis == 0 ? 1 : 2];
@@ -219,7 +283,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 						break;
 				}
 				Candidate c;
-				c.position = CLAMP(pos, 0.0f, r_max[axis]);
+				c.position = CLAMP(pos - window_origin[axis], 0.0f, r_max[axis]);
 				c.node = bx.node;
 				c.stop_always = bx.style->scroll_snap_stop == 1;
 				r_candidates[axis].push_back(c);
@@ -293,7 +357,7 @@ bool ScrollController::compute_snap(HtmlView &p_view, BoxId p_box, const Vector2
 	r_result = SnapResult();
 	r_result.position = p_end.clamp(Vector2(), max);
 	for (int axis = 0; axis < 2; axis++) {
-		if (!(axis == 0 ? st->snaps_x() : st->snaps_y())) {
+		if (!snaps_axis(*st, snap_flow(p_view.layout_tree.boxes[p_box].frame, st->direction == DIRECTION_RTL), axis)) {
 			continue;
 		}
 		const int pick = pick_candidate(cands[axis], p_start[axis], r_result.position[axis], sign_of(p_dir[axis]), st->scroll_snap_strict == 1, port[axis]);
