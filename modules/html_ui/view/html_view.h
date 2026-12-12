@@ -399,6 +399,10 @@ private:
 		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
 		// a paused tree and a time scale all keep the rate limit in step with what is shown, which the wall clock does not).
 		double clock = 0.0;
+		// A view that is given no frames (outside the tree, or with its processing switched off) would never move `clock`, and the rate
+		// limit would hold every sound after its first for ever. Such a view reads the wall clock instead, from where its frames left
+		// off: `wall_usec` is when `clock` was last brought up to date.
+		uint64_t wall_usec = 0;
 		HashMap<String, double> last_played; // sound key -> `clock` at the last request
 		HashMap<String, Ref<AudioStream>> streams; // url -> loaded stream
 		LocalVector<ObjectID> players; // the AudioStreamPlayers this view made (internal children)
@@ -448,7 +452,7 @@ private:
 		float duration = 0.0f;
 	};
 	Vector<ModalEntry> modals; // showModal() order, the last one is on top
-	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show()
+	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show(): also what says one is open, to sound its close when the page closes it another way
 	HashMap<HtmlUI::NodeId, String> dialog_return_values;
 	LocalVector<NodeRef> inert_roots; // the elements the view marked STATE_INERT
 	bool view_inert = false; // HtmlView.inert: the stack of screens uses it for the screens below the top one
@@ -531,6 +535,9 @@ private:
 	bool _blocked_by_inert(const Vector2 &p_pos);
 	void _dialog_focus_into(HtmlUI::NodeId p_dialog);
 	HtmlUI::NodeId _top_modal() const;
+	bool _in_document(HtmlUI::NodeId p_node) const;
+	void _sound_close_behind_back(const NodeRef &p_node);
+	void _sound_close_if_open(HtmlUI::NodeId p_node);
 	const HtmlUI::ComputedStyle *_style_of(HtmlUI::NodeId p_node) const;
 	bool _spatial_impl(Direction p_direction, bool &r_trapped);
 	HtmlUI::NodeId _wrap_target(HtmlUI::NodeId p_container, HtmlUI::NodeId p_from, Direction p_direction) const;
@@ -878,7 +885,12 @@ public:
 	StringName get_sound_bus() const { return sound_bus; }
 	void set_sounds_enabled(bool p_enabled) { sounds_enabled = p_enabled; }
 	bool get_sounds_enabled() const { return sounds_enabled; }
-	void set_reduced_sound(SoundPreference p_preference) { reduced_sound = p_preference; }
+	void set_reduced_sound(SoundPreference p_preference) {
+		if (reduced_sound != p_preference) {
+			reduced_sound = p_preference;
+			queue_update(); // (-godot-prefers-reduced-sound) follows it
+		}
+	}
 	SoundPreference get_reduced_sound() const { return reduced_sound; }
 	// The typewriter and text effects (view/html_view_text_fx.cpp). register_text_effect() makes `-godot-text-effect: name(args)` run the
 	// effect on every glyph; advance_typewriters() answers the player's accept: it goes on at a wait, or shows what is still being typed.
@@ -887,6 +899,10 @@ public:
 	bool advance_typewriters() { return text_fx.advance_all(*this); }
 	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
 	double get_ui_sound_clock() const { return ui_sound.clock; }
+	// The time the interaction windows run on (a double click's 600 ms, typing that is one undo step, the type-ahead buffer, how long a
+	// validation bubble stays): the wall clock, or the view's own when its clock is manual, so a test that steps the view's time
+	// gets the windows it stepped, not the ones the machine's speed happened to give.
+	uint64_t interaction_msec() const { return (uint64_t)(pointers.now() * 1000.0); }
 	StringName get_ui_sound_bus() const;
 	bool play_ui_sound(const String &p_sound, float p_volume_db = 0.0f, float p_pitch_scale = 1.0f);
 	// The stream a sound name or path plays here, or null: what a page's -godot-sound-* value, or play_ui_sound(), would play.

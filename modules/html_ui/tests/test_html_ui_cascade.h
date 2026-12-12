@@ -190,23 +190,31 @@ TEST_CASE("[HtmlUI][Cascade] layers: a presentational hint is below every author
 
 TEST_CASE("[HtmlUI][Cascade] layers and @import parse") {
 	CssStyleSheetData sheet;
-	css_parse_stylesheet("@layer reset, base.theme;@layer { a { color: red } }@layer fw { a { color: red } }@import url(x.css) layer(lib.core);@import 'y.css' layer;@import 'z.css';@layer 9bad;", sheet);
+	// An @import comes before every rule but an @layer statement (the statements before the first import, as Chrome has it).
+	css_parse_stylesheet("@layer reset, base.theme;@import url(x.css) layer(lib.core);@import 'y.css' layer;@import 'z.css';@layer { a { color: red } }@layer fw { a { color: red } }@layer 9bad;", sheet);
 	REQUIRE(sheet.top_level.size() == 6);
 	const CssRule &stmt = sheet.rules[sheet.top_level[0]];
 	CHECK(stmt.type == CSS_RULE_LAYER);
 	REQUIRE(stmt.layer_names.size() == 2);
 	CHECK(stmt.layer_names[1] == "base.theme");
-	CHECK(sheet.rules[sheet.top_level[1]].name.is_empty());
-	CHECK(sheet.rules[sheet.top_level[1]].child_rules.size() == 1);
-	CHECK(sheet.rules[sheet.top_level[2]].name == "fw");
-	const CssRule &imp = sheet.rules[sheet.top_level[3]];
+	const CssRule &imp = sheet.rules[sheet.top_level[1]];
 	CHECK(imp.type == CSS_RULE_IMPORT);
 	CHECK(imp.import_has_layer);
 	CHECK(imp.import_layer == "lib.core");
-	CHECK(sheet.rules[sheet.top_level[4]].import_has_layer);
-	CHECK(sheet.rules[sheet.top_level[4]].import_layer.is_empty());
-	CHECK_FALSE(sheet.rules[sheet.top_level[5]].import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[2]].import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[2]].import_layer.is_empty());
+	CHECK_FALSE(sheet.rules[sheet.top_level[3]].import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[4]].name.is_empty());
+	CHECK(sheet.rules[sheet.top_level[4]].child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[5]].name == "fw");
 	CHECK(sheet.errors.size() == 1); // the invalid name
+	// After a layer block, or an @layer statement that follows an import, an @import is dropped with an error.
+	CssStyleSheetData late;
+	css_parse_stylesheet("@layer a { }@import 'x.css';", late);
+	CHECK(late.top_level.size() == 1);
+	CssStyleSheetData after_import;
+	css_parse_stylesheet("@layer a;@import 'x.css';@layer b;@import 'y.css';", after_import);
+	CHECK(after_import.top_level.size() == 3);
 }
 
 static void write_text(const String &p_path, const String &p_text) {
@@ -279,8 +287,11 @@ TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query li
 	view = make("@import url('" + sheet + "') supports(display: bogus);");
 	CHECK(color(view, "x") != RED);
 	memdelete(view);
-	view = make("@import url('" + sheet + "') supports((display: grid) and (not (bogus: 1))) layer(l) screen;");
+	view = make("@import url('" + sheet + "') layer(l) supports((display: grid) and (not (bogus: 1))) screen;");
 	CHECK(color(view, "x") == RED);
+	memdelete(view);
+	view = make("@import url('" + sheet + "') supports((display: grid) and (not (bogus: 1))) layer(l) screen;"); // layer() comes first in Chrome: this is a bad media query
+	CHECK(color(view, "x") != RED);
 	memdelete(view);
 	// A condition on the import above makes the nested one conditional on both: it applies once both hold.
 	view = make("@import url('" + sheet + "') (min-width: 250px);");
@@ -290,6 +301,45 @@ TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query li
 	memdelete(view);
 	DirAccess::remove_file_or_error(sheet);
 	DirAccess::remove_file_or_error(nested);
+}
+
+TEST_CASE("[HtmlUI][Cascade] @import grammar as Chrome 159 reads it: the order of layer, supports and media, and where an import may sit") {
+	const String sheet = TestUtils::get_temp_path("html_ui_import_grammar.css");
+	write_text(sheet, "#x { color: red }");
+	auto applied = [&](const String &p_css) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(300, 200));
+		PackedStringArray roots;
+		roots.push_back(sheet.get_base_dir());
+		view->set_allowed_roots(roots);
+		view->load_html_string("<p id='x'>t</p>");
+		view->add_stylesheet_string(p_css);
+		view->update_now();
+		const bool red = view->get_element_by_id("x")->get_computed_style("color") == RED;
+		memdelete(view);
+		return red;
+	};
+	const String url = "url('" + sheet + "')";
+	CHECK(applied("@import " + url + " layer(a.b) supports(display: grid) screen;"));
+	CHECK(applied("@import " + url + " LAYER(x) SUPPORTS(display: grid) SCREEN;"));
+	CHECK(applied("@import " + url + " supports(display: grid !important);")); // the !important is ignored
+	CHECK(applied("@import " + url + " (400px <= width <= 900px);") == false); // the view is 300 px wide
+	CHECK(applied("@import " + url + " (200px <= width <= 900px);"));
+	CHECK_FALSE(applied("@import " + url + " layer(1x);")); // an invalid layer name drops the rule
+	CHECK_FALSE(applied("@import " + url + " layer(x) layer(y);")); // the second is an invalid media query
+	CHECK_FALSE(applied("@import " + url + " supports(display: grid) layer;")); // layer comes before supports()
+	CHECK_FALSE(applied("@import " + url + " supports(display: grid) supports(display: flex);"));
+	CHECK_FALSE(applied("@import " + url + " supports();"));
+	CHECK_FALSE(applied("@import " + url + " garbage garbage;"));
+	// Only before every other rule (an @layer statement does not count): a later one is dropped.
+	CHECK(applied("@layer base; @import " + url + ";"));
+	CHECK(applied("@import 'nothing.css'; @import " + url + ";"));
+	CHECK_FALSE(applied("@import 'nothing.css'; @layer base; @import " + url + ";")); // a statement after an import ends the place for imports
+	CHECK_FALSE(applied("p { margin: 0 } @import " + url + ";"));
+	CHECK_FALSE(applied("@font-face { font-family: X; src: url(x.woff2) } @import " + url + ";"));
+	CHECK_FALSE(applied("@layer base { p { margin: 0 } } @import " + url + ";"));
+	CHECK_FALSE(applied("@media screen { @import " + url + "; }"));
+	DirAccess::remove_file_or_error(sheet);
 }
 
 // ---- @scope ----

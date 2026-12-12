@@ -13,13 +13,13 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="advance_typewriters">
+		<method name="advance_typewriters" experimental="">
 			<return type="bool" />
 			<description>
 				Answers the player's accept for every typewriter in the view, as [method HtmlElement.typewriter_advance] does for one: goes on at a wait, otherwise shows the rest of the text. Returns [code]true[/code] when one of them did, so a game can use the same press for "next line" when none did.
 			</description>
 		</method>
-		<method name="announce">
+		<method name="announce" experimental="">
 			<return type="void" />
 			<param index="0" name="text" type="String" />
 			<param index="1" name="assertive" type="bool" default="false" />
@@ -27,7 +27,7 @@
 				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. The platform layer announces it with the priority of a notification whatever [param assertive] says; the flag is passed on to the signal.
 			</description>
 		</method>
-		<method name="audit_accessibility">
+		<method name="audit_accessibility" experimental="">
 			<return type="Array" />
 			<description>
 				Looks for accessibility problems that a tool can find and returns them as an array of dictionaries, each with [code]type[/code], [code]severity[/code] ([code]"error"[/code] or [code]"warning"[/code]), [code]message[/code], [code]selector[/code] (such as [code]button#apply.secondary[/code]), [code]element[/code] (an [HtmlElement]), [code]rect[/code] and, for measured findings, [code]measured[/code] and [code]required[/code]. The types are:
@@ -40,32 +40,32 @@
 				The page is brought up to date first. The editor's UI main screen lists the same findings under its Accessibility tab.
 			</description>
 		</method>
-		<method name="get_accessibility_tree">
+		<method name="get_accessibility_tree" experimental="">
 			<return type="Dictionary" />
 			<description>
 				The accessibility tree as nested dictionaries, for tests and tools: [code]role[/code] (the ARIA role name, [code]"document"[/code] at the root, [code]"text"[/code] for static text), [code]name[/code], [code]description[/code], [code]value[/code], [code]level[/code], [code]checked[/code], [code]expanded[/code], [code]selected[/code], [code]focusable[/code], [code]disabled[/code], [code]live[/code], [code]bounds[/code] and [code]children[/code]. It is built on demand, so it works with no screen reader running.
 			</description>
 		</method>
-		<method name="get_accessibility_tree_text">
+		<method name="get_accessibility_tree_text" experimental="">
 			<return type="String" />
 			<description>
 				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
 			</description>
 		</method>
-		<method name="get_env_variable">
+		<method name="get_env_variable" experimental="">
 			<return type="String" />
 			<param index="0" name="name" type="String" />
 			<description>
 				Returns what [method set_env_variable] set for [param name], or an empty string.
 			</description>
 		</method>
-		<method name="get_raster_scale">
+		<method name="get_raster_scale" experimental="">
 			<return type="float" />
 			<description>
 				Returns the scale set by [method set_raster_scale]; 0 when it follows the display.
 			</description>
 		</method>
-		<method name="register_text_effect">
+		<method name="register_text_effect" experimental="">
 			<return type="void" />
 			<param index="0" name="name" type="StringName" />
 			<param index="1" name="effect" type="HtmlTextEffect" />
@@ -79,13 +79,13 @@
 				Asks the translation catalogue again for everything the page shows, sets [code]lang[/code] and [code]dir[/code] on the root element from the locale and evaluates the bindings again, in one update. This happens by itself when the locale, the translations or [member Node.auto_translate_mode] change; call it after adding a translation at run time.
 			</description>
 		</method>
-		<method name="find_text_overflows" qualifiers="const">
+		<method name="find_text_overflows" qualifiers="const" experimental="">
 			<return type="Array" />
 			<description>
 				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
 			</description>
 		</method>
-		<method name="set_env_variable">
+		<method name="set_env_variable" experimental="">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="String" />
@@ -93,7 +93,7 @@
 				Sets the variable [code]env(name)[/code] reads, with CSS text such as [code]"24px"[/code]; an empty [param value] takes it away. [code]env()[/code] works wherever [code]var()[/code] does and takes a fallback: [code]env(safe-area-inset-top, 8px)[/code]. The view fills in [code]safe-area-inset-top/right/bottom/left[/code] from the display's safe area (cut-outs, rounded corners, a TV's overscan, as far as it overlaps this view; 0 on a desktop window), [code]titlebar-area-x/y/width/height[/code] while the window extends into its title bar, and [code]keyboard-inset-top/right/bottom/left/width/height[/code] while the on-screen keyboard is up. A variable set here wins over those, so a console's title-safe margin can be set by the game.
 			</description>
 		</method>
-		<method name="set_fallback_fonts" qualifiers="static">
+		<method name="set_fallback_fonts" qualifiers="static" experimental="">
 			<return type="void" />
 			<param index="0" name="fonts" type="Font[]" />
 			<param index="1" name="language" type="String" default="&quot;&quot;" />
@@ -101,33 +101,33 @@
 				Sets the fonts that draw the glyphs the page's own fonts lack, such as CJK, Arabic, Hebrew, Thai and the Indic scripts. With an empty [param language] it is the list for all text; with [code]"ja"[/code], [code]"zh-Hans"[/code], [code]"zh-Hant"[/code], [code]"ko"[/code] and so on, the fonts to try first for text in that language (from [code]lang[/code] on the element or an ancestor), which is how the same Han character gets the Japanese or the Chinese form. The project settings [code]html_ui/text/fallback_fonts[/code] and [code]html_ui/text/fallback_fonts_by_language[/code] give the same lists as font paths. A web export has no system fonts, so list the faces your languages need. Editor builds add the engine's own Noto faces last.
 			</description>
 		</method>
-		<method name="clear_fallback_fonts" qualifiers="static">
+		<method name="clear_fallback_fonts" qualifiers="static" experimental="">
 			<return type="void" />
 			<description>
 				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font].
 			</description>
 		</method>
-		<method name="set_emoji_font" qualifiers="static">
+		<method name="set_emoji_font" qualifiers="static" experimental="">
 			<return type="void" />
 			<param index="0" name="font" type="Font" />
 			<description>
 				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font.
 			</description>
 		</method>
-		<method name="set_system_fonts_enabled" qualifiers="static">
+		<method name="set_system_fonts_enabled" qualifiers="static" experimental="">
 			<return type="void" />
 			<param index="0" name="enabled" type="bool" />
 			<description>
 				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
 			</description>
 		</method>
-		<method name="is_system_fonts_enabled" qualifiers="static">
+		<method name="is_system_fonts_enabled" qualifiers="static" experimental="">
 			<return type="bool" />
 			<description>
 				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
 			</description>
 		</method>
-		<method name="set_hyphenation_dictionary" qualifiers="static">
+		<method name="set_hyphenation_dictionary" qualifiers="static" experimental="">
 			<return type="void" />
 			<param index="0" name="language" type="String" />
 			<param index="1" name="patterns" type="String" />
@@ -135,13 +135,13 @@
 				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalised word is left alone.
 			</description>
 		</method>
-		<method name="clear_hyphenation_dictionaries" qualifiers="static">
+		<method name="clear_hyphenation_dictionaries" qualifiers="static" experimental="">
 			<return type="void" />
 			<description>
 				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
 			</description>
 		</method>
-		<method name="format_number" qualifiers="static">
+		<method name="format_number" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="value" type="float" />
 			<param index="1" name="decimals" type="int" default="-1" />
@@ -150,7 +150,7 @@
 				Writes [param value] with the group and decimal separators and the digits of [param locale] (the project's locale when empty): [code]1,234.5[/code], [code]1.234,5[/code], [code]12,34,567[/code] in India, Arabic-Indic digits for [code]ar[/code]. [param decimals] [code]-1[/code] keeps the value's own decimals. Binding expressions can call it, as [code]format_number(score)[/code], and are evaluated again when the locale changes.
 			</description>
 		</method>
-		<method name="format_percent" qualifiers="static">
+		<method name="format_percent" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="fraction" type="float" />
 			<param index="1" name="decimals" type="int" default="0" />
@@ -159,7 +159,7 @@
 				Writes [code]fraction * 100[/code] and a percent sign the way [param locale] does ([code]26%[/code], [code]26 %[/code] in German and French).
 			</description>
 		</method>
-		<method name="format_date" qualifiers="static">
+		<method name="format_date" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="unix_time" type="float" />
 			<param index="1" name="style" type="String" default="&quot;medium&quot;" />
@@ -168,7 +168,7 @@
 				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalogue (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
 			</description>
 		</method>
-		<method name="format_currency" qualifiers="static">
+		<method name="format_currency" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="value" type="float" />
 			<param index="1" name="currency" type="String" />
@@ -178,7 +178,7 @@
 				Writes an amount of money the way [code]Intl.NumberFormat[/code] does with [code]style: "currency"[/code]. [param currency] is an ISO 4217 code ([code]"USD"[/code], [code]"EUR"[/code], [code]"JPY"[/code] ...). [param style] is [code]"symbol"[/code] ([code]$1,234.50[/code], [code]1.234,50 €[/code], [code]R$ 1.234,50[/code]; the local symbol where the locale's own currency is meant, so [code]$[/code] for Canadian dollars in [code]en_CA[/code] and [code]CA$[/code] elsewhere), [code]"narrow"[/code] ([code]$[/code] for every dollar), [code]"code"[/code] ([code]USD 1,234.50[/code]), [code]"name"[/code] ([code]1,234.50 US dollars[/code]; English names in every locale) or [code]"accounting"[/code] (negative amounts in parentheses in English, Japanese, Chinese, Korean, Hindi and Thai). The number of decimals is the currency's (none for yen and won, three for the Kuwaiti dinar), the digits and separators are the locale's, and the symbol goes where the locale puts it. A currency this build has no data for is written as its code. Binding expressions can call it, as [code]format_currency(price, "EUR")[/code].
 			</description>
 		</method>
-		<method name="format_relative_time" qualifiers="static">
+		<method name="format_relative_time" qualifiers="static" experimental="">
 			<return type="String" />
 			<param index="0" name="value" type="float" />
 			<param index="1" name="unit" type="String" />
@@ -207,7 +207,7 @@
 				Like [method register_component], with the template as text and the script as a resource.
 			</description>
 		</method>
-		<method name="set_raster_scale">
+		<method name="set_raster_scale" experimental="">
 			<return type="void" />
 			<param index="0" name="scale" type="float" />
 			<description>
@@ -408,7 +408,7 @@
 				[code]true[/code] while an update that ran over [member update_budget_ms] keeps the page as it was last drawn.
 			</description>
 		</method>
-		<method name="unregister_text_effect">
+		<method name="unregister_text_effect" experimental="">
 			<return type="void" />
 			<param index="0" name="name" type="StringName" />
 			<description>
@@ -472,7 +472,7 @@
 				The element a click at [param point] (in the view's own coordinates) would reach, or [code]null[/code].
 			</description>
 		</method>
-		<method name="get_paint_stats" qualifiers="const">
+		<method name="get_paint_stats" qualifiers="const" experimental="">
 			<return type="Dictionary" />
 			<description>
 				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]viewports[/code] (the [RID]s of the offscreen viewports that layers drawn into one use: a blend mode, isolation, a 3D transform; [method RenderingServer.viewport_set_measure_render_time] on them gives their GPU time), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
@@ -699,7 +699,7 @@
 		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
 			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
 		</member>
-		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false">
+		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false" experimental="">
 			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.
 		</member>
 		<member name="max_dom_nodes" type="int" setter="set_max_dom_nodes" getter="get_max_dom_nodes" default="200000" experimental="">
@@ -747,20 +747,20 @@
 		<member name="bind_preview" type="bool" setter="set_bind_preview" getter="get_bind_preview" default="false" experimental="">
 			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
 		</member>
-		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0">
+		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0" experimental="">
 			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
 		</member>
-		<member name="color_vision" type="int" setter="set_color_vision" getter="get_color_vision" enum="HtmlView.ColorVision" default="0">
+		<member name="color_vision" type="int" setter="set_color_vision" getter="get_color_vision" enum="HtmlView.ColorVision" default="0" experimental="">
 			Shows the page as a person with a colour vision deficiency sees it (or, with [member color_vision_correction], shifts the colours so they can be told apart), to design and check colour coding: [constant COLOR_VISION_PROTANOPIA], [constant COLOR_VISION_DEUTERANOPIA], [constant COLOR_VISION_TRITANOPIA] (Machado, Oliveira and Fernandes 2009, full severity, in linear light) or [constant COLOR_VISION_ACHROMATOPSIA] (luminance only). [constant COLOR_VISION_NONE] defers to the project setting [code]html_ui/accessibility/color_vision[/code].
 			The filter is an internal [ColorRect] over the whole view whose shader reads what is drawn under it from the screen texture, so it also colours whatever is behind a transparent page. While it is on it costs a copy of the view's region of the back buffer and one fetch and a 3x3 matrix multiply per pixel of the view each frame; with it off nothing is allocated.
 		</member>
-		<member name="color_vision_correction" type="bool" setter="set_color_vision_correction" getter="get_color_vision_correction" default="false">
+		<member name="color_vision_correction" type="bool" setter="set_color_vision_correction" getter="get_color_vision_correction" default="false" experimental="">
 			With a deficiency chosen in [member color_vision], daltonizes instead of simulating: the part of each colour the deficiency loses is moved into channels the viewer can tell apart.
 		</member>
 		<member name="content_minimum_size" type="bool" setter="set_content_minimum_size" getter="get_content_minimum_size" default="true">
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
 		</member>
-		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0">
+		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0" experimental="">
 			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colours answer [code]custom[/code].
 		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
@@ -769,10 +769,10 @@
 		<member name="focus_on_click" type="bool" setter="set_focus_on_click" getter="get_focus_on_click" default="true">
 			Whether clicking an element takes Godot focus for the view.
 		</member>
-		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0">
+		<member name="forced_colors" type="int" setter="set_forced_colors" getter="get_forced_colors" enum="HtmlView.ForcedColors" default="0" experimental="">
 			Forced colours mode ([code]forced-colors: active[/code]): the page's colours are replaced by a small system palette, as Windows High Contrast does (CSS Color Adjust Module Level 1). Text becomes [code]CanvasText[/code] ([code]LinkText[/code] on links, [code]GrayText[/code] when disabled, [code]ButtonText[/code] and [code]FieldText[/code] on controls), backgrounds become [code]Canvas[/code] ([code]ButtonFace[/code], [code]Field[/code]) keeping their alpha, borders and outlines take the text colour, shadows and gradients are removed and [code]url()[/code] images stay. An element with [code]forced-color-adjust: none[/code] keeps its own colours; [code]preserve-parent-color[/code] keeps only its text colour. The palette is black on white in a light colour scheme and white on black in a dark one. [constant FORCED_COLORS_AUTO] asks the project setting [code]html_ui/accessibility/forced_colors[/code] and means off when that is Auto. Native controls (the range track, the progress bar) keep their own look.
 		</member>
-		<member name="min_font_size" type="float" setter="set_min_font_size" getter="get_min_font_size" default="0.0">
+		<member name="min_font_size" type="float" setter="set_min_font_size" getter="get_min_font_size" default="0.0" experimental="">
 			A computed font size under this many pixels is raised to it (0 is off). The larger of this and the project setting [code]html_ui/accessibility/min_font_size[/code] applies.
 		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
@@ -781,20 +781,21 @@
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
-		<member name="picture_in_picture_enabled" type="bool" setter="set_picture_in_picture_enabled" getter="is_picture_in_picture_enabled" default="false">
-			Whether the overflow menu of a [code]&lt;video controls&gt;[/code] has [i]Picture-in-picture[/i], as [code]document.pictureInPictureEnabled[/code] is in a browser. Off, because a view has no second window to put the picture in, and Chrome leaves the entry out where it cannot do it too. Turn it on when the game provides its own picture-in-picture: choosing the entry sends an [code]enterpictureinpicture[/code] event to the video (it bubbles, and also reaches [signal html_event]), and the game does the rest. A video with [code]disablepictureinpicture[/code] never shows it.
-		</member>
-		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0">
+		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0" experimental="">
 			Seconds every [code]@font-face[/code] font is held back (a debug setting). Faces load off the main thread ([ResourceLoader] threaded loads, else a worker task) and the text that uses one is measured and drawn again when it arrives, and no other text is; at [code]0[/code] that is as soon as the file is read, which on a local disk is a frame or two, and [method update_now] waits for it. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
 		</member>
 		<member name="msdf_min_size" type="float" setter="set_msdf_min_size" getter="get_msdf_min_size" default="64.0" experimental="">
 			With [member text_rendering] set to [constant TEXT_RENDERING_AUTO], text whose size on screen (its [code]font-size[/code] times the scale of the transforms above it) is at least this many pixels is drawn from MSDF glyphs. The project setting [code]html_ui/text/msdf_min_size[/code] gives the default.
 		</member>
-		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0">
+		<member name="picture_in_picture_enabled" type="bool" setter="set_picture_in_picture_enabled" getter="is_picture_in_picture_enabled" default="false" experimental="">
+			Whether the overflow menu of a [code]&lt;video controls&gt;[/code] has [i]Picture-in-picture[/i], as [code]document.pictureInPictureEnabled[/code] is in a browser. Off, because a view has no second window to put the picture in, and Chrome leaves the entry out where it cannot do it too. Turn it on when the game provides its own picture-in-picture: choosing the entry sends an [code]enterpictureinpicture[/code] event to the video (it bubbles, and also reaches [signal html_event]), and the game does the rest. A video with [code]disablepictureinpicture[/code] never shows it.
+		</member>
+		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0" experimental="">
 			What [code]prefers-reduced-motion[/code] answers. [constant MOTION_AUTO] asks the project setting [code]html_ui/accessibility/reduced_motion[/code], then the operating system. The page decides what to do about it with [code]@media (prefers-reduced-motion: reduce)[/code]; transitions and animations are not stopped for it.
 		</member>
 		<member name="reduced_sound" type="int" setter="set_reduced_sound" getter="get_reduced_sound" enum="HtmlView.SoundPreference" default="0" experimental="">
 			With [constant SOUNDS_REDUCED] the cues that come with every move of the pointer, the focus or a value ([code]-godot-sound-hover[/code], [code]focus[/code], [code]change[/code], [code]drag[/code] and [code]drop[/code]) play nothing and are not announced by [signal ui_sound_requested]; [code]press[/code], [code]open[/code], [code]close[/code] and [code]error[/code], which answer something the player did, still do. [constant SOUNDS_AUTO] asks the project setting [code]html_ui/accessibility/reduced_sound[/code] (the operating system has no such preference to ask). [method play_ui_sound] is the game's own call and is not reduced.
+			Style sheets can read it as the media feature [code](-godot-prefers-reduced-sound: reduce)[/code] ([code]no-preference[/code] otherwise). No browser or CSS specification has a sound preference, so this one carries the vendor prefix; a page that asks for [code]prefers-reduced-sound[/code] gets nothing.
 		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
@@ -808,7 +809,7 @@
 		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0" experimental="">
 			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
 		</member>
-		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0">
+		<member name="text_scale" type="float" setter="set_text_scale" getter="get_text_scale" default="1.0" experimental="">
 			Scales text page-wide, and the page reflows. Every font size the page sets in [code]px[/code] (or any absolute unit), the keyword sizes such as [code]large[/code] and the initial [code]medium[/code] of the root are multiplied by it; sizes in [code]em[/code], [code]rem[/code] and [code]%[/code] follow their parents, and lengths in [code]em[/code] elsewhere (padding, widths) grow with the text. It is multiplied with the project setting [code]html_ui/accessibility/text_scale[/code]. Clamped to 0.25 to 4.
 		</member>
 		<member name="user_agent_stylesheet" type="bool" setter="set_user_agent_stylesheet" getter="get_user_agent_stylesheet" default="true">
@@ -846,7 +847,7 @@
 		</member>
 	</members>
 	<signals>
-		<signal name="accessibility_announced">
+		<signal name="accessibility_announced" experimental="">
 			<param index="0" name="text" type="String" />
 			<param index="1" name="assertive" type="bool" />
 			<description>
@@ -931,13 +932,13 @@
 		<constant name="SCROLLBAR_STYLE_CLASSIC" value="2" enum="ScrollbarStyle" experimental="">
 			Scrollbars take room beside the content, as in a desktop browser.
 		</constant>
-		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw">
+		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw" experimental="">
 			The page as it is.
 		</constant>
-		<constant name="DEBUG_DRAW_OVERDRAW" value="1" enum="DebugDraw">
+		<constant name="DEBUG_DRAW_OVERDRAW" value="1" enum="DebugDraw" experimental="">
 			Every painted area is tinted by how many painted layers (backgrounds, borders, shadows, images, text) cover it: blue 1, green 2, yellow 3, orange 4, red 5 or more. Clips and transforms are honoured. The numbers are in [method get_update_stats].
 		</constant>
-		<constant name="DEBUG_DRAW_PAINT_FLASH" value="2" enum="DebugDraw">
+		<constant name="DEBUG_DRAW_PAINT_FLASH" value="2" enum="DebugDraw" experimental="">
 			The regions an update recorded again flash red and fade out over about half a second. The first flash is the whole view, when the mode is turned on. The granularity is the painter's: a run of paint operations that changed is recorded again as a whole.
 		</constant>
 		<constant name="DIR_UP" value="0" enum="Direction">
@@ -952,67 +953,67 @@
 		<constant name="DIR_RIGHT" value="3" enum="Direction">
 
 		</constant>
-		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme">
+		<constant name="COLOR_SCHEME_AUTO" value="0" enum="ColorScheme" experimental="">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="COLOR_SCHEME_LIGHT" value="1" enum="ColorScheme">
+		<constant name="COLOR_SCHEME_LIGHT" value="1" enum="ColorScheme" experimental="">
 			Light.
 		</constant>
-		<constant name="COLOR_SCHEME_DARK" value="2" enum="ColorScheme">
+		<constant name="COLOR_SCHEME_DARK" value="2" enum="ColorScheme" experimental="">
 			Dark.
 		</constant>
-		<constant name="MOTION_AUTO" value="0" enum="MotionPreference">
+		<constant name="MOTION_AUTO" value="0" enum="MotionPreference" experimental="">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="MOTION_NO_PREFERENCE" value="1" enum="MotionPreference">
+		<constant name="MOTION_NO_PREFERENCE" value="1" enum="MotionPreference" experimental="">
 			[code]no-preference[/code].
 		</constant>
-		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
+		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference" experimental="">
 			[code]reduce[/code].
 		</constant>
-		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference">
+		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference" experimental="">
 			Ask the project setting.
 		</constant>
-		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference">
+		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference" experimental="">
 			Every UI sound plays.
 		</constant>
-		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference">
+		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference" experimental="">
 			Hover, focus, change, drag and drop sounds are left out.
 		</constant>
-		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
+		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference" experimental="">
 			Ask the project setting, then the operating system.
 		</constant>
-		<constant name="CONTRAST_NO_PREFERENCE" value="1" enum="ContrastPreference">
+		<constant name="CONTRAST_NO_PREFERENCE" value="1" enum="ContrastPreference" experimental="">
 			[code]no-preference[/code].
 		</constant>
-		<constant name="CONTRAST_MORE" value="2" enum="ContrastPreference">
+		<constant name="CONTRAST_MORE" value="2" enum="ContrastPreference" experimental="">
 			[code]more[/code].
 		</constant>
-		<constant name="CONTRAST_LESS" value="3" enum="ContrastPreference">
+		<constant name="CONTRAST_LESS" value="3" enum="ContrastPreference" experimental="">
 			[code]less[/code].
 		</constant>
-		<constant name="FORCED_COLORS_AUTO" value="0" enum="ForcedColors">
+		<constant name="FORCED_COLORS_AUTO" value="0" enum="ForcedColors" experimental="">
 			Ask the project setting; off when that is Auto.
 		</constant>
-		<constant name="FORCED_COLORS_NONE" value="1" enum="ForcedColors">
+		<constant name="FORCED_COLORS_NONE" value="1" enum="ForcedColors" experimental="">
 			[code]forced-colors: none[/code].
 		</constant>
-		<constant name="FORCED_COLORS_ACTIVE" value="2" enum="ForcedColors">
+		<constant name="FORCED_COLORS_ACTIVE" value="2" enum="ForcedColors" experimental="">
 			[code]forced-colors: active[/code].
 		</constant>
-		<constant name="COLOR_VISION_NONE" value="0" enum="ColorVision">
+		<constant name="COLOR_VISION_NONE" value="0" enum="ColorVision" experimental="">
 			No filter (or the project setting's).
 		</constant>
-		<constant name="COLOR_VISION_PROTANOPIA" value="1" enum="ColorVision">
+		<constant name="COLOR_VISION_PROTANOPIA" value="1" enum="ColorVision" experimental="">
 			Red-blind.
 		</constant>
-		<constant name="COLOR_VISION_DEUTERANOPIA" value="2" enum="ColorVision">
+		<constant name="COLOR_VISION_DEUTERANOPIA" value="2" enum="ColorVision" experimental="">
 			Green-blind.
 		</constant>
-		<constant name="COLOR_VISION_TRITANOPIA" value="3" enum="ColorVision">
+		<constant name="COLOR_VISION_TRITANOPIA" value="3" enum="ColorVision" experimental="">
 			Blue-blind.
 		</constant>
-		<constant name="COLOR_VISION_ACHROMATOPSIA" value="4" enum="ColorVision">
+		<constant name="COLOR_VISION_ACHROMATOPSIA" value="4" enum="ColorVision" experimental="">
 			No colour: luminance only.
 		</constant>
 	</constants>

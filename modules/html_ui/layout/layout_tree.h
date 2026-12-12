@@ -566,6 +566,9 @@ public:
 		Ref<Font> font;
 	};
 	static bool split_by_unicode_range(const ComputedStyle &p_style, const String &p_text, Vector<UnicodeRun> &r_runs);
+	// A key for what split_by_unicode_range() would split by, for a paragraph cache signature: 0 when no family of the style has a
+	// unicode-range face, else a hash of those families' faces (weight, style, ranges and the font itself).
+	static uint64_t unicode_range_key(const ComputedStyle &p_style);
 	// The chain that draws p_char: resolve() with the faces whose unicode-range lacks it left out.
 	static Ref<Font> resolve_for_char(const ComputedStyle &p_style, char32_t p_char);
 	// Parses a unicode-range descriptor (`U+26`, `U+0-7F`, `U+4??`, comma separated) into code point pairs. False when invalid.

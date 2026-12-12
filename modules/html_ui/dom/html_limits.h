@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/vector2i.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/vector.h"
@@ -87,6 +88,11 @@ public:
 	// Called with each image the page asks for: false when it is a new one and the page already uses max_images.
 	bool count_image(const String &p_path) const;
 	bool image_size_ok(const String &p_path, int p_width, int p_height) const;
+	// The same check on what an image's own header declares, before anything is decoded (dom/html_image_header.h): a decompression
+	// bomb is refused without its pixels ever being allocated. True too when the format's header cannot be read: the decoded image is
+	// checked afterwards. r_size gets the declared size when it was read (else 0, 0).
+	bool image_data_header_ok(const String &p_name, const uint8_t *p_data, int64_t p_length, Vector2i *r_size = nullptr) const;
+	bool image_file_header_ok(const String &p_path, Vector2i *r_size = nullptr) const;
 	// -godot-stylebox and -godot-material load any Resource of that class, shader code included: refused in sandbox mode.
 	bool allows_godot_resources() const { return !limits || !limits->sandbox; }
 	// The normalised allowed roots: "res://", "res://mods/x/" (a folder always ends in "/").

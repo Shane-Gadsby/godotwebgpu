@@ -593,6 +593,8 @@ class StyleSheetParser {
 	int32_t max_rules = INT32_MAX;
 	static constexpr int MAX_NESTING = 32;
 	int nest_depth = 0;
+	bool imports_seen = false; // an @layer statement may only come before the first @import
+	bool imports_allowed = true; // @import is valid only before every other rule, @charset and @layer statements aside
 	bool warned_rules = false;
 	bool warned_nesting = false;
 
@@ -905,11 +907,22 @@ class StyleSheetParser {
 				continue;
 			}
 			if (type == CSS_TOKEN_AT_KEYWORD) {
+				const String at = T[i].value.to_lower();
+				const int before = r_out.size();
 				i = parse_at_rule(i, p_end, nullptr, r_out);
+				if (p_top_level && at == "import" && r_out.size() > before) {
+					imports_seen = true;
+				}
+				if (p_top_level && at != "import" && at != "charset") {
+					// An @layer statement (a list of names, no block) does not end the place for @import; a layer block does.
+					const bool layer_statement = at == "layer" && r_out.size() > before && sheet.rules[r_out[r_out.size() - 1]].type == CSS_RULE_LAYER && !sheet.rules[r_out[r_out.size() - 1]].layer_names.is_empty();
+					imports_allowed = imports_allowed && layer_statement && !imports_seen;
+				}
 			} else if (type == CSS_TOKEN_SEMICOLON) {
 				i++; // Stray ';'.
 			} else {
 				i = parse_qualified_rule(i, p_end, nullptr, r_out);
+				imports_allowed = imports_allowed && !p_top_level;
 			}
 		}
 	}
@@ -1218,35 +1231,57 @@ class StyleSheetParser {
 			}
 		} else if (name == "import") {
 			rule.type = CSS_RULE_IMPORT;
-			if (has_block || rule.prelude.is_empty() || (rule.prelude[0].type != CSS_TOKEN_URL && rule.prelude[0].type != CSS_TOKEN_STRING && !(rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url"))) {
+			// CSS Cascade 5: @import [ <url> | <string> ] [ layer | layer(<layer-name>) ]? [ supports(...) ]? <media-query-list>? ;
+			// The url, then the layer, then the supports condition, in that order, each once; what follows is the media query list (an
+			// invalid one makes the import match nothing, see StyleEngine::Impl::import_conditions_match). A rule that comes after
+			// other rules, sits inside another rule, has a block, or names an invalid layer is dropped, as Chrome does.
+			const int pn = rule.prelude.size();
+			int k = 0;
+			if (has_block || pn == 0) {
 				errors.add(begin_of(i), "@import needs a url or a string");
 				keep = false;
-			} else if (rule.prelude[0].type == CSS_TOKEN_FUNCTION) {
+			} else if (!imports_allowed || p_parent || nest_depth > 1) {
+				errors.add(begin_of(i), "@import must come before every rule except @charset and @layer statements");
+				keep = false;
+			} else if (rule.prelude[0].type == CSS_TOKEN_URL || rule.prelude[0].type == CSS_TOKEN_STRING) {
+				rule.name = rule.prelude[0].value;
+				k = 1;
+			} else if (rule.prelude[0].type == CSS_TOKEN_FUNCTION && rule.prelude[0].value.to_lower() == "url") {
 				// url("...") with a quoted string: the argument is the next token.
-				for (int k = 1; k < rule.prelude.size(); k++) {
-					if (rule.prelude[k].type == CSS_TOKEN_STRING) {
-						rule.name = rule.prelude[k].value;
+				int depth = 0;
+				for (; k < pn; k++) {
+					if (rule.prelude[k].type == CSS_TOKEN_FUNCTION || rule.prelude[k].type == CSS_TOKEN_OPEN_PAREN) {
+						depth++;
+					} else if (rule.prelude[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+						k++;
 						break;
+					} else if (depth == 1 && rule.prelude[k].type == CSS_TOKEN_STRING && rule.name.is_empty()) {
+						rule.name = rule.prelude[k].value;
 					}
 				}
 			} else {
-				rule.name = rule.prelude[0].value;
+				errors.add(begin_of(i), "@import needs a url or a string");
+				keep = false;
 			}
 			if (keep) {
-				// `layer` or `layer(name)` after the url: the imported sheet's rules go into that layer.
-				for (int k = 1; k < rule.prelude.size(); k++) {
-					const CssToken &t = rule.prelude[k];
-					if (t.type == CSS_TOKEN_IDENT && t.value.to_lower() == "layer") {
+				while (k < pn && rule.prelude[k].type == CSS_TOKEN_WHITESPACE) {
+					k++;
+				}
+				// `layer` or `layer(name)` right after the url: the imported sheet's rules go into that layer.
+				if (k < pn && rule.prelude[k].type == CSS_TOKEN_IDENT && rule.prelude[k].value.to_lower() == "layer") {
+					rule.import_has_layer = true;
+				} else if (k < pn && rule.prelude[k].type == CSS_TOKEN_FUNCTION && rule.prelude[k].value.to_lower() == "layer") {
+					int close_at = k + 1;
+					while (close_at < pn && rule.prelude[close_at].type != CSS_TOKEN_CLOSE_PAREN) {
+						close_at++;
+					}
+					const String layer = layer_name_in(prelude_begin + k + 1, prelude_begin + close_at);
+					if (layer.is_empty()) {
+						errors.add(begin_of(i), "@import layer() needs a layer name");
+						keep = false;
+					} else {
 						rule.import_has_layer = true;
-					} else if (t.type == CSS_TOKEN_FUNCTION && t.value.to_lower() == "layer") {
-						rule.import_has_layer = true;
-						String name;
-						for (int m = k + 1; m < rule.prelude.size() && rule.prelude[m].type != CSS_TOKEN_CLOSE_PAREN; m++) {
-							if (rule.prelude[m].type == CSS_TOKEN_IDENT || (rule.prelude[m].type == CSS_TOKEN_DELIM && rule.prelude[m].value == ".")) {
-								name += rule.prelude[m].value;
-							}
-						}
-						rule.import_layer = name;
+						rule.import_layer = layer;
 					}
 				}
 			}

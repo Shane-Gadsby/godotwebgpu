@@ -36,6 +36,7 @@
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_element.h"
@@ -448,6 +449,44 @@ TEST_CASE("[HtmlUI][Tester] compare_golden: update writes it, a match passes, a 
 	// A different size is a failure whatever the tolerance.
 	CHECK_FALSE(t->compare_image_golden(solid(16, 16, Color(1, 1, 1)), golden, 1.0));
 	CHECK(t->get_last_error().contains("32"));
+}
+
+TEST_CASE("[HtmlUI][Tester] the double click window runs on the tester's clock, not the machine's") {
+	Ref<HtmlUITester> t = make("<style>body{margin:0} #in{display:block;width:300px;height:30px;margin:0;font-size:16px}</style><input id='in' value='alpha beta gamma delta epsilon zeta'>");
+	Ref<HtmlElement> in = t->query("#in");
+	// Two clicks 2 s of the view's time apart are two single clicks, however quickly the machine ran them: a caret, no word.
+	CHECK(t->click("#in"));
+	t->advance(2.0);
+	CHECK(t->click("#in"));
+	CHECK(in->get_selection_range().x == in->get_selection_range().y);
+	// Two clicks a frame or two apart are a double click, however slowly the machine got from one to the other.
+	t->advance(2.0);
+	CHECK(t->click("#in"));
+	OS::get_singleton()->delay_usec(700000);
+	CHECK(t->click("#in"));
+	CHECK(in->get_selection_range().y > in->get_selection_range().x); // a word is selected
+	CHECK(t->get_failure_count() == 0);
+}
+
+TEST_CASE("[HtmlUI][Tester] capture maps the view to the window's pixels through the viewport's transform") {
+	// Content scale 2 (a 400 x 300 canvas on an 800 x 600 window): the view at (50, 40), 100 x 60, is 200 x 120 pixels at (100, 80).
+	const Transform2D scale2 = Transform2D().scaled(Size2(2, 2));
+	const Transform2D view_at = Transform2D(0.0f, Vector2(50, 40));
+	CHECK(HtmlUITester::capture_pixel_rect(scale2 * view_at, Rect2(Vector2(), Size2(100, 60)), Size2i(800, 600)) == Rect2i(100, 80, 200, 120));
+	// An element of the view: its rectangle is in the view's own coordinates.
+	CHECK(HtmlUITester::capture_pixel_rect(scale2 * view_at, Rect2(10, 5, 20, 10), Size2i(800, 600)) == Rect2i(120, 90, 40, 20));
+	// Letterboxed (keep aspect): a 400 x 300 canvas in an 800 x 800 window is scaled by 2 and moved down 100 px. The size ratio of the
+	// window to the canvas, which the capture used to take for the scale, is 2 across and 2.67 down, and has no margin in it.
+	Transform2D boxed = Transform2D().scaled(Size2(2, 2));
+	boxed.set_origin(Vector2(0, 100));
+	const Rect2i right = HtmlUITester::capture_pixel_rect(boxed * view_at, Rect2(Vector2(), Size2(100, 60)), Size2i(800, 800));
+	CHECK(right == Rect2i(100, 180, 200, 120));
+	const Vector2 old_scale(800.0f / 400.0f, 800.0f / 300.0f);
+	CHECK(Rect2i((int)Math::floor(50 * old_scale.x), (int)Math::floor(40 * old_scale.y), (int)Math::ceil(100 * old_scale.x), (int)Math::ceil(60 * old_scale.y)) != right);
+	// Fractions cover whole pixels, and what falls outside the window is cut off.
+	CHECK(HtmlUITester::capture_pixel_rect(Transform2D(), Rect2(0.25f, 0.25f, 10.5f, 10.5f), Size2i(100, 100)) == Rect2i(0, 0, 11, 11));
+	CHECK(HtmlUITester::capture_pixel_rect(Transform2D(), Rect2(90, 90, 50, 50), Size2i(100, 100)) == Rect2i(90, 90, 10, 10));
+	CHECK(HtmlUITester::capture_pixel_rect(Transform2D(), Rect2(200, 200, 5, 5), Size2i(100, 100)).size.x <= 0);
 }
 
 TEST_CASE("[HtmlUI][Tester] capture without a window says so, and compare_golden returns false") {

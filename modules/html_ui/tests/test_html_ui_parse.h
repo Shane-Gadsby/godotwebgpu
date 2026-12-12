@@ -970,11 +970,12 @@ TEST_CASE("[HtmlUI][Parse] CSS: conditional group rules") {
 }
 
 TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unknown at-rules") {
-	const String src = "@keyframes spin { from { transform: rotate(0) } 50%, 75% { opacity: .5 } to { transform: rotate(360deg) } bad { x: y } }\n"
-					   "@font-face { font-family: Foo; src: url(foo.woff2) format(\"woff2\") }\n"
-					   "@import url(\"a.css\") screen;\n"
+	// @import must come before every other rule (as in Chrome), so the imports lead.
+	const String src = "@import url(\"a.css\") screen;\n"
 					   "@import 'b.css';\n"
 					   "@import url(c.css);\n"
+					   "@keyframes spin { from { transform: rotate(0) } 50%, 75% { opacity: .5 } to { transform: rotate(360deg) } bad { x: y } }\n"
+					   "@font-face { font-family: Foo; src: url(foo.woff2) format(\"woff2\") }\n"
 					   "@property --angle { syntax: '<angle>'; inherits: false; initial-value: 0deg }\n"
 					   "@charset \"utf-8\";\n"
 					   "@foo bar { baz { qux } }\n"
@@ -984,7 +985,7 @@ TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unkno
 	css_parse_stylesheet(src, sheet);
 	REQUIRE(sheet.top_level.size() == 10);
 
-	const CssRule &kf = sheet.rules[sheet.top_level[0]];
+	const CssRule &kf = sheet.rules[sheet.top_level[3]];
 	CHECK(kf.type == CSS_RULE_KEYFRAMES);
 	CHECK(kf.name == "spin");
 	REQUIRE(kf.keyframes.size() == 3); // `bad` is not a keyframe selector.
@@ -998,17 +999,17 @@ TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unkno
 	CHECK(sub(src, kf.keyframes[1].span) == "50%, 75% { opacity: .5 }");
 	CHECK(sheet.errors.size() == 1);
 
-	const CssRule &ff = sheet.rules[sheet.top_level[1]];
+	const CssRule &ff = sheet.rules[sheet.top_level[4]];
 	CHECK(ff.type == CSS_RULE_FONT_FACE);
 	CHECK(ff.declarations.size() == 2);
 	CHECK(ff.declarations[0].name == "font-family");
 
-	CHECK(sheet.rules[sheet.top_level[2]].type == CSS_RULE_IMPORT);
-	CHECK(sheet.rules[sheet.top_level[2]].name == "a.css");
-	CHECK(sub(src, sheet.rules[sheet.top_level[2]].span) == "@import url(\"a.css\") screen;");
-	CHECK(sub(src, sheet.rules[sheet.top_level[2]].prelude_span) == "url(\"a.css\") screen");
-	CHECK(sheet.rules[sheet.top_level[3]].name == "b.css");
-	CHECK(sheet.rules[sheet.top_level[4]].name == "c.css");
+	CHECK(sheet.rules[sheet.top_level[0]].type == CSS_RULE_IMPORT);
+	CHECK(sheet.rules[sheet.top_level[0]].name == "a.css");
+	CHECK(sub(src, sheet.rules[sheet.top_level[0]].span) == "@import url(\"a.css\") screen;");
+	CHECK(sub(src, sheet.rules[sheet.top_level[0]].prelude_span) == "url(\"a.css\") screen");
+	CHECK(sheet.rules[sheet.top_level[1]].name == "b.css");
+	CHECK(sheet.rules[sheet.top_level[2]].name == "c.css");
 
 	const CssRule &prop = sheet.rules[sheet.top_level[5]];
 	CHECK(prop.type == CSS_RULE_PROPERTY);

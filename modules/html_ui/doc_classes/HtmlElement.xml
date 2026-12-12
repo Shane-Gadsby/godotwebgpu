@@ -9,19 +9,19 @@
 	<tutorials>
 	</tutorials>
 	<methods>
-		<method name="get_canvas_image">
+		<method name="get_canvas_image" experimental="">
 			<return type="Image" />
 			<description>
 				Returns the [Image] of a [code]&lt;canvas&gt;[/code], made on the first call at the size of its [code]width[/code] and [code]height[/code] attributes (300x150 by default, transparent). Draw into it with [method Image.fill_rect], [method Image.blit_rect] and the rest, then call [method update_canvas]. This is the whole 2D drawing API: the canvas has no [code]getContext("2d")[/code].
 			</description>
 		</method>
-		<method name="get_canvas_texture">
+		<method name="get_canvas_texture" experimental="">
 			<return type="Texture2D" />
 			<description>
 				Returns what a [code]&lt;canvas&gt;[/code] shows: the texture it was given, the texture of its [SubViewport], or the one of [method get_canvas_image]. Null when it shows nothing.
 			</description>
 		</method>
-		<method name="get_current_frame">
+		<method name="get_current_frame" experimental="">
 			<return type="float" />
 			<description>
 				Returns the frame a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) shows, as a frame of the animation (0 is its first). During playback that is a whole frame; after [method set_current_frame] it is the exact one asked for. 0 when no animation is loaded.
@@ -39,25 +39,25 @@
 				Returns the length of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (its segment) in seconds, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_count">
+		<method name="get_frame_count" experimental="">
 			<return type="float" />
 			<description>
 				Returns how many frames the whole animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) has (the last is one less), or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_rate">
+		<method name="get_frame_rate" experimental="">
 			<return type="float" />
 			<description>
 				Returns the frames per second the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) was made at, or 0 when none is loaded.
 			</description>
 		</method>
-		<method name="get_frame_view">
+		<method name="get_frame_view" experimental="">
 			<return type="HtmlView" />
 			<description>
 				Returns the [HtmlView] an [code]&lt;iframe&gt;[/code] shows its document in, or null when the frame is not made yet or its depth is past [member HtmlView.max_iframe_depth]. Use it to reach the elements of the inner document.
 			</description>
 		</method>
-		<method name="get_markers">
+		<method name="get_markers" experimental="">
 			<return type="Array" />
 			<description>
 				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
@@ -67,7 +67,7 @@
 			<return type="String" />
 			<param index="0" name="type" type="String" />
 			<description>
-				For a [code]&lt;video&gt;[/code]: [code]canPlayType()[/code] for the formats the engine plays, as Chrome answers for its own. [code]""[/code] when it cannot, [code]"maybe"[/code] for the container alone ([code]video/ogg[/code] or [code]application/ogg[/code]) and [code]"probably"[/code] when the [code]codecs[/code] it names are all ones the engine plays (Theora and Vorbis). This is what a [code]type[/code] attribute on a [code]&lt;source&gt;[/code] child is checked with.
+				For a [code]&lt;video&gt;[/code]: [code]canPlayType()[/code] for the formats the engine plays, as Chrome answers for its own. [code]""[/code] when it cannot, [code]"maybe"[/code] for the container alone ([code]video/ogg[/code] or [code]application/ogg[/code]) and [code]"probably"[/code] when the [code]codecs[/code] it names are all ones the engine plays (Theora and Vorbis). This is what a [code skip-lint]type[/code] attribute on a [code]&lt;source&gt;[/code] child is checked with.
 			</description>
 		</method>
 		<method name="get_current_src">
@@ -88,19 +88,19 @@
 				Returns how far through its segment (the whole animation unless [method set_segment], [method set_marker] or the [code]segment[/code] and [code]marker[/code] attributes say otherwise) a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) is, 0 to 1.
 			</description>
 		</method>
-		<method name="get_typewriter_count" qualifiers="const">
+		<method name="get_typewriter_count" qualifiers="const" experimental="">
 			<return type="int" />
 			<description>
 				How many graphemes the element's text has, when it has a [code]-godot-typewriter[/code]; 0 otherwise. A grapheme is what a reader counts as one character: a letter with its marks, an emoji sequence.
 			</description>
 		</method>
-		<method name="get_typewriter_revealed" qualifiers="const">
+		<method name="get_typewriter_revealed" qualifiers="const" experimental="">
 			<return type="int" />
 			<description>
 				How many graphemes the typewriter has shown so far, in reading order (also for right to left and mixed text). Equals [method get_typewriter_count] once it has finished or is skipped.
 			</description>
 		</method>
-		<method name="get_video_player">
+		<method name="get_video_player" experimental="">
 			<return type="VideoStreamPlayer" />
 			<description>
 				Returns the [VideoStreamPlayer] behind a [code]&lt;video&gt;[/code], for what the element does not offer (the audio bus, the stream itself). The page draws its texture; do not move or free it. Null when the audio server is not running.
@@ -136,13 +136,13 @@
 				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is not playing: it has not started, was paused, or has ended.
 			</description>
 		</method>
-		<method name="is_typewriter_running" qualifiers="const">
+		<method name="is_typewriter_running" qualifiers="const" experimental="">
 			<return type="bool" />
 			<description>
 				Whether the element has a [code]-godot-typewriter[/code] that has not finished (it may be waiting, see [method is_typewriter_waiting]).
 			</description>
 		</method>
-		<method name="is_typewriter_waiting" qualifiers="const">
+		<method name="is_typewriter_waiting" qualifiers="const" experimental="">
 			<return type="bool" />
 			<description>
 				Whether the typewriter has stopped at a [code]data-pause="input"[/code] and waits for [method typewriter_continue] or [method typewriter_advance].
@@ -228,14 +228,14 @@
 
 			</description>
 		</method>
-		<method name="set_canvas_texture">
+		<method name="set_canvas_texture" experimental="">
 			<return type="void" />
 			<param index="0" name="texture" type="Texture2D" />
 			<description>
 				Makes a [code]&lt;canvas&gt;[/code] show [param texture], live: a [ViewportTexture], an [ImageTexture] or anything else that is a [Texture2D]. The canvas is sized like a replaced element: its [code]width[/code] and [code]height[/code] attributes, else the texture's size, else 300x150; [code]object-fit[/code] and [code]object-position[/code] apply. Pass [code]null[/code] to empty it. Only valid on a [code]&lt;canvas&gt;[/code].
 			</description>
 		</method>
-		<method name="set_canvas_viewport">
+		<method name="set_canvas_viewport" experimental="">
 			<return type="void" />
 			<param index="0" name="viewport" type="SubViewport" />
 			<param index="1" name="resize_to_box" type="bool" />
@@ -243,7 +243,7 @@
 				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
 			</description>
 		</method>
-		<method name="set_current_frame">
+		<method name="set_current_frame" experimental="">
 			<return type="void" />
 			<param index="0" name="frame" type="float" />
 			<description>
@@ -257,7 +257,7 @@
 				Seeks a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] to [param seconds].
 			</description>
 		</method>
-		<method name="set_marker">
+		<method name="set_marker" experimental="">
 			<return type="bool" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -285,14 +285,14 @@
 				Sets the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) (the [code]speed[/code] attribute sets the starting one). 1 is as made, 2 twice as fast, 0.5 half, a negative number plays backwards (a stopped animation then starts at its end). Clamped to plus or minus 64. On a [code]&lt;video&gt;[/code] it sets [code]playbackRate[/code]: from 0 to 16 (the engine does not play video backwards, a negative rate is refused), the overflow menu's [i]Playback speed[/i] list sets it too, and a [code]ratechange[/code] event follows a change.
 			</description>
 		</method>
-		<method name="set_progress">
+		<method name="set_progress" experimental="">
 			<return type="void" />
 			<param index="0" name="progress" type="float" />
 			<description>
 				Seeks a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) to a fraction of its segment, 0 to 1. See [method set_current_frame].
 			</description>
 		</method>
-		<method name="set_segment">
+		<method name="set_segment" experimental="">
 			<return type="bool" />
 			<param index="0" name="begin" type="float" />
 			<param index="1" name="end" type="float" />
@@ -448,31 +448,31 @@
 				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
 			</description>
 		</method>
-		<method name="typewriter_advance">
+		<method name="typewriter_advance" experimental="">
 			<return type="bool" />
 			<description>
 				The player's accept, for a dialogue: goes on if the typewriter waits for input, otherwise shows the rest of the text at once (also past later waits). Returns [code]true[/code] when it did one of those, [code]false[/code] when the text was already whole, so the game can go to its next line.
 			</description>
 		</method>
-		<method name="typewriter_continue">
+		<method name="typewriter_continue" experimental="">
 			<return type="bool" />
 			<description>
 				Lets a typewriter that waits at a [code]data-pause="input"[/code] go on. Returns [code]true[/code] when it was waiting.
 			</description>
 		</method>
-		<method name="typewriter_restart">
+		<method name="typewriter_restart" experimental="">
 			<return type="bool" />
 			<description>
 				Starts the element's [code]-godot-typewriter[/code] (and the clock of its [code]-godot-text-effect[/code], so fade-in and pop play again) from the beginning. Changing the element's text does the same by itself. Returns [code]false[/code] when the element has neither.
 			</description>
 		</method>
-		<method name="typewriter_skip">
+		<method name="typewriter_skip" experimental="">
 			<return type="bool" />
 			<description>
 				Shows all of the text at once, including what lies behind a wait for input, and sends [code]typewriterend[/code] with the key [code]"skipped"[/code]. Returns [code]false[/code] when the typewriter was not running.
 			</description>
 		</method>
-		<method name="update_canvas">
+		<method name="update_canvas" experimental="">
 			<return type="void" />
 			<description>
 				Uploads the changes made to the [Image] from [method get_canvas_image] so the canvas shows them.
@@ -580,7 +580,7 @@
 				The border box in the view, with scrolling applied. Runs a pending update first.
 			</description>
 		</method>
-		<method name="get_transformed_bounding_rect">
+		<method name="get_transformed_bounding_rect" experimental="">
 			<return type="Rect2" />
 			<description>
 				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports).
@@ -775,7 +775,7 @@
 				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
 			</description>
 		</method>
-		<method name="play_sound">
+		<method name="play_sound" experimental="">
 			<return type="bool" />
 			<param index="0" name="event" type="String" />
 			<description>

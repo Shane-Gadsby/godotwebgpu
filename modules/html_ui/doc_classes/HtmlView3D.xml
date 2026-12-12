@@ -33,13 +33,13 @@
 				Where the pointer is on the page, in page pixels.
 			</description>
 		</method>
-		<method name="get_redraw_count" qualifiers="const">
+		<method name="get_redraw_count" qualifiers="const" experimental="">
 			<return type="int" />
 			<description>
 				How many times the viewport was asked to draw. For tuning and tests.
 			</description>
 		</method>
-		<method name="get_blit_count" qualifiers="const">
+		<method name="get_blit_count" qualifiers="const" experimental="">
 			<return type="int" />
 			<description>
 				How many times the mipmapped copy was made.
