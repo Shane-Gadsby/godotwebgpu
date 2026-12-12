@@ -2957,6 +2957,11 @@ void DocumentEditorContainer::_auto_format_text(ScriptEditorBase *p_seb) const {
 			ste->reformat_code(false); // GDB
 		}
 	}
+	if (reformat_code_on_save) {
+		if (TextEditor *text_editor = Object::cast_to<TextEditor>(p_seb)) {
+			text_editor->reformat_code(false); // HTML UI: .html and .css.
+		}
+	}
 	if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(p_seb)) {
 		if (trim_trailing_whitespace_on_save) {
 			teb->trim_trailing_whitespace();

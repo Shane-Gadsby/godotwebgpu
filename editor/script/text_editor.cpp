@@ -31,8 +31,12 @@
 #include "text_editor.h"
 
 #include "core/io/json.h"
+#include "core/object/callable_mp.h"
+#include "editor/gui/editor_toaster.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
+#include "scene/gui/menu_button.h"
+#include "scene/gui/popup_menu.h"
 
 void TextEditor::_validate_script() {
 	TextEditorBase::_validate_script();
@@ -50,6 +54,40 @@ void TextEditor::_validate_script() {
 			te->set_line_background_color(code_editor->get_error_pos().x, EDITOR_GET("text_editor/theme/highlighting/mark_color"));
 		}
 	}
+}
+
+TextEditor::EditMenusTEB::EditMenusTEB(DocumentEditorContainer *p_document_editor_container) :
+		EditMenus(p_document_editor_container) {
+	edit_menu->get_popup()->add_separator();
+	edit_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_text_editor/reformat_code"), EDIT_REFORMAT_CODE);
+	edit_menu->connect("about_to_popup", callable_mp(this, &EditMenusTEB::_update_reformat_item));
+}
+
+void TextEditor::EditMenusTEB::_update_reformat_item() {
+	const TextEditor *editor = Object::cast_to<TextEditor>(_get_active_editor());
+	PopupMenu *popup = edit_menu->get_popup();
+	popup->set_item_disabled(popup->get_item_index(EDIT_REFORMAT_CODE), !editor || !editor->can_reformat_code());
+}
+
+bool TextEditor::can_reformat_code() const {
+	const Variant formatter = code_editor->get_text_editor()->get_meta(SNAME("reformat_code"), Variant());
+	return formatter.get_type() == Variant::CALLABLE && Callable(formatter).is_valid();
+}
+
+void TextEditor::reformat_code(bool p_report_errors) {
+	if (can_reformat_code()) {
+		Callable(code_editor->get_text_editor()->get_meta(SNAME("reformat_code"))).call(p_report_errors);
+	} else if (p_report_errors) {
+		EditorToaster::get_singleton()->popup_str(TTR("This file has no formatter."), EditorToaster::SEVERITY_WARNING);
+	}
+}
+
+bool TextEditor::_edit_option(int p_op) {
+	if (p_op == EDIT_REFORMAT_CODE) {
+		reformat_code(true);
+		return true;
+	}
+	return TextEditorBase::_edit_option(p_op);
 }
 
 void TextEditor::apply_code() {

@@ -32,6 +32,7 @@
 
 #include "../language/lang_document.h"
 #include "../language/lang_editing.h"
+#include "../language/lang_format.h"
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
@@ -151,6 +152,14 @@ public:
 	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket or tag.
 	void toggle_comment();
 	void jump_to_match();
+
+	// Reformat Code (Ctrl+Alt+L, task 283): the selected lines, or the whole file, laid out as JetBrains Rider's Reformat Code does
+	// (language/lang_format.h), as one undo step with the caret kept on the same token. Unless p_report_errors is off (formatting on
+	// save, which stays silent) it says why it could not. The CodeEdit carries this as the meta "reformat_code", which is how the
+	// script editor's text tab runs it for a file it holds as plain text.
+	void reformat_code(bool p_report_errors = true);
+	// The style: the editor's indentation and the Behavior > Formatting settings, then the project's .editorconfig over them.
+	HtmlUI::LangFormatOptions get_format_options() const;
 	const HtmlUI::LangMatch &get_match() const { return match; }
 
 	HtmlCodeEditor();
