@@ -167,6 +167,9 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	{
 		cbw = WritingDir::of(containing_block_style(ctx, box, style));
 		selfw = WritingDir::of(style);
+		BoxId cb_id = ctx.b(box).containing_block != INVALID_BOX ? ctx.b(box).containing_block : 0;
+		const Box &cb_box = ctx.b(cb_id);
+		cb_scrolls = cb_id == 0 || cb_id == ctx.tree.root() || (cb_box.style && cb_box.style->is_scroll_container());
 	}
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
@@ -510,7 +513,9 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 	const float outer = p_size + p_margin_lo + p_margin_hi;
 	const AlignValue &av = align_value(p_x);
 	// A `normal` alignment with exactly one inset set is no alignment in Chrome: the box sits at that inset, however far it overflows.
-	if (area_active && av.value == ALIGN_NORMAL && p_lo_auto != p_hi_auto) {
+	// Without an area the same holds for every alignment but anchor-center: a box with one auto inset has no area to align in.
+	const bool normal_align = av.value == ALIGN_NORMAL || av.value == ALIGN_AUTO;
+	if (p_lo_auto != p_hi_auto && (area_active ? normal_align : p_align != ALIGN_MODE_ANCHOR_CENTER)) {
 		return snap_lu(p_lo_auto ? range_hi - p_margin_hi - p_size : range_lo + p_margin_lo);
 	}
 	const bool fits = outer <= range_hi - range_lo;
@@ -549,8 +554,17 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 	}
 	// The default is unsafe against the cell, but the box is kept inside the containing block (Chrome 159): shifted back by what it
 	// overflows, its start winning when it is bigger than the block.
-	const float cb_lo = p_x ? cb.position.x - imcb.position.x : cb.position.y - imcb.position.y;
-	const float cb_hi = cb_lo + (p_x ? cb.size.x : cb.size.y);
+	float cb_lo = p_x ? cb.position.x - imcb.position.x : cb.position.y - imcb.position.y;
+	float cb_hi = cb_lo + (p_x ? cb.size.x : cb.size.y);
+	if (cb_scrolls) {
+		// A scroll container can be scrolled to what overflows it on the side its content grows towards (right and bottom in a
+		// left-to-right horizontal mode), so only the other side is kept.
+		if (cbw.start_is_hi(p_x)) {
+			cb_lo = -Math::INF;
+		} else {
+			cb_hi = Math::INF;
+		}
+	}
 	pos = MAX(cb_lo + p_margin_lo, MIN(pos, cb_hi - p_margin_hi - p_size));
 	return snap_lu(pos);
 }
@@ -806,9 +820,7 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		s.inset[hi] = flip_length(old.inset[lo], fc, fc.prop_mirror_vertical);
 		s.margin[lo] = old.margin[hi];
 		s.margin[hi] = old.margin[lo];
-		for (int k : { fc.prop_mirror_vertical ? 3 : 0, fc.prop_mirror_vertical ? 1 : 2 }) {
-			s.inset[k] = flip_length(old.inset[k], fc, !fc.prop_mirror_vertical);
-		}
+		// The insets of the other axis stay as they are, their anchor() sides too.
 		if (old.position_area.is_set) {
 			uint8_t *c = (self_area ? fc.prop_mirror_vertical : fc.mirror_vertical) ? cells + 2 : cells;
 			const uint8_t c_lo = c[0];

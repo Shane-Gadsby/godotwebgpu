@@ -195,4 +195,30 @@ TEST_CASE("[HtmlUI][Anchor] a box wider than its containing block, without a pos
 	CHECK(x_of(ins + "width:150px;justify-self:end") == doctest::Approx(110.0f));
 }
 
+TEST_CASE("[HtmlUI][Anchor] a scroll container, and the viewport, let a box overflow where they scroll") {
+	// Beyond its end (right here) the box is left where the alignment puts it; beyond its start it is still kept in.
+	CHECK(x_of("width:250px;position-area:right") == doctest::Approx(50.0f));
+	HtmlView *view = make_view(oversize_page("width:250px;position-area:right").replace(".w{", ".w{overflow:auto;"));
+	CHECK(rect_of(view, "t").position.x == doctest::Approx(180.0f));
+	memdelete(view);
+	view = make_view(oversize_page("width:250px;position-area:left").replace(".w{", ".w{overflow:hidden;"));
+	CHECK(rect_of(view, "t").position.x == doctest::Approx(0.0f));
+	memdelete(view);
+	// overflow: clip is no scroll container.
+	view = make_view(oversize_page("width:250px;position-area:right").replace(".w{", ".w{overflow:clip;"));
+	CHECK(rect_of(view, "t").position.x == doctest::Approx(50.0f));
+	memdelete(view);
+	// The viewport is one: a box in the cell right of an anchor at the edge of the page overflows the page.
+	view = make_view("<style>body{margin:0} .a{position:absolute;left:700px;top:500px;width:60px;height:30px;anchor-name:--b} .t{position:absolute;width:250px;height:20px;position-anchor:--b;position-area:right}</style><div class='a'></div><div class='t' id='t'></div>");
+	CHECK(rect_of(view, "t").position.x == doctest::Approx(760.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Anchor] a box with one auto inset is at the other, whatever its alignment, unless it is anchor-centred") {
+	CHECK(x_of("width:150px;left:60px;right:auto;justify-self:end") == doctest::Approx(60.0f));
+	CHECK(x_of("width:300px;left:auto;right:60px;justify-self:center") == doctest::Approx(-60.0f));
+	CHECK(x_of("width:300px;left:60px;right:auto;justify-self:anchor-center") == doctest::Approx(0.0f));
+	CHECK(x_of("width:150px;left:60px;right:auto;justify-self:anchor-center") == doctest::Approx(75.0f));
+}
+
 } // namespace TestHtmlUIAnchorOverflow
