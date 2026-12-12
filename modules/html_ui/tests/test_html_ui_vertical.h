@@ -122,7 +122,8 @@ TEST_CASE("[HtmlUI][Vertical] writing-mode, text-orientation, text-combine-uprig
 TEST_CASE("[HtmlUI][Vertical] an inline box of another writing mode is an atomic inline") {
 	HtmlView *view = make_view(
 			"<p style='" + LINE + "'>a <span id='s' style='writing-mode:vertical-rl'>b</span> <span id='t'>c</span></p>"
-			"<p style='writing-mode:vertical-rl;" + LINE + "'>a <span id='u' style='writing-mode:vertical-lr'>b</span> <span id='v' style='writing-mode:horizontal-tb'>c</span></p>");
+								  "<p style='writing-mode:vertical-rl;" +
+			LINE + "'>a <span id='u' style='writing-mode:vertical-lr'>b</span> <span id='v' style='writing-mode:horizontal-tb'>c</span></p>");
 	CHECK(style_of(view, "s", "display") == "inline-block");
 	CHECK(style_of(view, "t", "display") == "inline");
 	CHECK(style_of(view, "u", "display") == "inline-block"); // vertical-lr in vertical-rl differs too, as in Chrome
@@ -272,9 +273,12 @@ TEST_CASE("[HtmlUI][Vertical] vertical-rl and vertical-lr: the lines run down th
 TEST_CASE("[HtmlUI][Vertical] an orthogonal flow is as long as it needs, up to the room, and as wide as its lines") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}div{writing-mode:vertical-rl;" + LINE + "}</style>"
-			"<div id='short'>" + String::utf8("短い") + "</div>"
-			"<div id='long'>" + KANJI + KANJI + KANJI + "</div>"
-			"<div id='fixed' style='height:100px'>" + KANJI + "</div>");
+																		  "<div id='short'>" +
+			String::utf8("短い") + "</div>"
+								   "<div id='long'>" +
+			KANJI + KANJI + KANJI + "</div>"
+									"<div id='fixed' style='height:100px'>" +
+			KANJI + "</div>");
 	const Rect2 s = rect_of(view, "short");
 	const Rect2 l = rect_of(view, "long");
 	const Rect2 f = rect_of(view, "fixed");
@@ -305,10 +309,12 @@ TEST_CASE("[HtmlUI][Vertical] a vertical root element lays the page out from the
 TEST_CASE("[HtmlUI][Vertical] flex and grid follow the writing mode: the main axis runs down the page") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}.i{background:#ccc}</style>"
-			"<div id='f' style='writing-mode:vertical-rl;display:flex;width:200px;height:300px;gap:10px;" + LINE + "'>"
-			"<div class='i' id='a' style='height:50px'>a</div><div class='i' id='b' style='flex:1'>b</div><div class='i' id='c' style='height:70px'>c</div></div>"
-			"<div id='g' style='writing-mode:vertical-lr;display:grid;grid-template-columns:40px 1fr;grid-template-rows:30px 30px;width:200px;height:200px;" + LINE + "'>"
-			"<div id='g1'></div><div id='g2'></div><div id='g3'></div><div id='g4'></div></div>");
+			"<div id='f' style='writing-mode:vertical-rl;display:flex;width:200px;height:300px;gap:10px;" +
+			LINE + "'>"
+				   "<div class='i' id='a' style='height:50px'>a</div><div class='i' id='b' style='flex:1'>b</div><div class='i' id='c' style='height:70px'>c</div></div>"
+				   "<div id='g' style='writing-mode:vertical-lr;display:grid;grid-template-columns:40px 1fr;grid-template-rows:30px 30px;width:200px;height:200px;" +
+			LINE + "'>"
+				   "<div id='g1'></div><div id='g2'></div><div id='g3'></div><div id='g4'></div></div>");
 	const Rect2 a = rect_of(view, "a"), b = rect_of(view, "b"), c = rect_of(view, "c");
 	// along the inline axis (down): in order, with the gap, filling the height
 	CHECK(a.position.y == doctest::Approx(0.0f));
@@ -357,8 +363,10 @@ TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line
 	const String t = "<style>body{margin:0}div{position:absolute;writing-mode:vertical-rl;width:40px;font-size:20px;line-height:20px;height:auto}</style>";
 	HtmlView *view = make_view(t +
 			"<div id='plain' style='left:0'>" + String::utf8("日") + "<span id='p'>1234</span>" + String::utf8("日") + "</div>"
-			"<div id='all' style='left:60px'>" + String::utf8("日") + "<span id='a' style='text-combine-upright:all'>1234</span>" + String::utf8("日") + "</div>"
-			"<div id='dig' style='left:120px;text-combine-upright:digits 2'>" + String::utf8("日") + "<span id='d'>12</span>" + String::utf8("日") + "<span id='e'>123</span>" + String::utf8("日") + "</div>");
+																													   "<div id='all' style='left:60px'>" +
+			String::utf8("日") + "<span id='a' style='text-combine-upright:all'>1234</span>" + String::utf8("日") + "</div>"
+																													"<div id='dig' style='left:120px;text-combine-upright:digits 2'>" +
+			String::utf8("日") + "<span id='d'>12</span>" + String::utf8("日") + "<span id='e'>123</span>" + String::utf8("日") + "</div>");
 	// all: the digits are one cell, an em along the line, so the box is three cells long; plain, the digits are sideways and take their width
 	CHECK(rect_of(view, "a").size.y == doctest::Approx(20.0f));
 	CHECK(rect_of(view, "all").size.y == doctest::Approx(60.0f).epsilon(0.01));
@@ -373,7 +381,8 @@ TEST_CASE("[HtmlUI][Vertical] text-combine-upright takes one cell along the line
 TEST_CASE("[HtmlUI][Vertical] hit testing finds the box under a point in a turned frame") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}</style><div id='d' style='position:absolute;left:100px;top:50px;width:100px;height:140px;writing-mode:vertical-rl;" + LINE + "'>"
-			"<span id='s1'>" + String::utf8("日本語") + "</span></div>");
+																																								"<span id='s1'>" +
+			String::utf8("日本語") + "</span></div>");
 	const Rect2 s = rect_of(view, "s1");
 	REQUIRE(s.size.y > 0.0f);
 	Ref<HtmlElement> hit = view->get_element_at_point(s.get_center());
@@ -450,12 +459,42 @@ TEST_CASE("[HtmlUI][Vertical] a vertical box with nothing vertical in it, and a 
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Vertical] text-emphasis: the shorthand, the values, the side, and the room the marks take") {
+	HtmlView *view = make_view(
+			"<style>body{margin:0}div{" + LINE + "width:300px}</style>"
+												 "<div id='a' style='text-emphasis:filled sesame red'>x</div><div id='b' style='text-emphasis:open circle'>x</div>"
+												 "<div id='c' style='text-emphasis-style:triangle;text-emphasis-position:under left'>x</div><div id='d' style='text-emphasis:\"*\"'>x</div>"
+												 "<div id='e' style='text-emphasis:filled'>x</div><div id='f' style='writing-mode:vertical-rl;text-emphasis:filled'>x</div>"
+												 "<div id='g' style='text-emphasis:bogus'>x</div><div id='h' style='text-emphasis:none'>x</div>");
+	CHECK(style_of(view, "a", "text-emphasis-style") == "filled sesame");
+	CHECK(style_of(view, "a", "text-emphasis-color") == "rgb(255, 0, 0)");
+	CHECK(style_of(view, "b", "text-emphasis-style") == "open circle");
+	CHECK(style_of(view, "c", "text-emphasis-style") == "filled triangle");
+	CHECK(style_of(view, "c", "text-emphasis-position") == "under left");
+	CHECK(style_of(view, "d", "text-emphasis-style") == "\"*\"");
+	CHECK(style_of(view, "e", "text-emphasis-style") == "filled dot"); // a fill alone: a dot in horizontal text...
+	CHECK(style_of(view, "f", "text-emphasis-style") == "filled sesame"); // ...and a sesame in vertical text
+	CHECK(style_of(view, "g", "text-emphasis-style") == "none");
+	CHECK(style_of(view, "h", "text-emphasis-style") == "none");
+	CHECK(style_of(view, "a", "text-emphasis-position") == "over right");
+	memdelete(view);
+	// The marks need room beside the content area: a line whose half-leading is too small for them grows on the marks' side
+	HtmlView *marks = make_view("<style>body{margin:0}p{margin:0;font-size:20px;line-height:24px}</style><p id='plain'>x</p><p id='over' style='text-emphasis:filled dot'>x</p><p id='under' style='text-emphasis:filled dot;text-emphasis-position:under'>x</p>"
+								"<p id='roomy' style='line-height:60px;text-emphasis:filled dot'>x</p><p id='plain60' style='line-height:60px'>x</p>");
+	const float plain = rect_of(marks, "plain").size.y;
+	CHECK(rect_of(marks, "over").size.y > plain + 1.0f);
+	CHECK(rect_of(marks, "under").size.y == doctest::Approx(rect_of(marks, "over").size.y));
+	CHECK(rect_of(marks, "roomy").size.y == doctest::Approx(rect_of(marks, "plain60").size.y)); // plenty of leading: nothing grows
+	memdelete(marks);
+}
+
 // ---- Ruby ----
 
 TEST_CASE("[HtmlUI][Ruby] ruby, rt and rp: display, annotation size and the column") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "}</style>"
-			"<p><span id='x'>" + String::utf8("漢字") + "</span><ruby id='r'>" + String::utf8("漢字") + "<rp>(</rp><rt id='t'>" + String::utf8("かんじ") + "</rt><rp id='rp'>)</rp></ruby></p>");
+														"<p><span id='x'>" +
+			String::utf8("漢字") + "</span><ruby id='r'>" + String::utf8("漢字") + "<rp>(</rp><rt id='t'>" + String::utf8("かんじ") + "</rt><rp id='rp'>)</rp></ruby></p>");
 	CHECK(style_of(view, "r", "display") == "ruby");
 	CHECK(style_of(view, "t", "display") == "ruby-text");
 	CHECK(style_of(view, "rp", "display") == "none");
@@ -474,9 +513,12 @@ TEST_CASE("[HtmlUI][Ruby] ruby, rt and rp: display, annotation size and the colu
 TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotation, with the other in its middle or spread") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "}</style>"
-			"<p><ruby id='r1'>" + String::utf8("漢") + "<rt id='t1'>" + String::utf8("かんじかんじ") + "</rt></ruby></p>"
-			"<p><ruby id='r2' style='ruby-align:start'>" + String::utf8("漢") + "<rt id='t2'>" + String::utf8("かんじかんじ") + "</rt></ruby></p>"
-			"<p><ruby id='r3'>" + String::utf8("漢字漢字") + "<rt id='t3'>" + String::utf8("か") + "</rt></ruby></p>");
+														"<p><ruby id='r1'>" +
+			String::utf8("漢") + "<rt id='t1'>" + String::utf8("かんじかんじ") + "</rt></ruby></p>"
+																				 "<p><ruby id='r2' style='ruby-align:start'>" +
+			String::utf8("漢") + "<rt id='t2'>" + String::utf8("かんじかんじ") + "</rt></ruby></p>"
+																				 "<p><ruby id='r3'>" +
+			String::utf8("漢字漢字") + "<rt id='t3'>" + String::utf8("か") + "</rt></ruby></p>");
 	// the annotation is wider than the base: the column is as wide as it, and the base is centred in it
 	const Rect2 r1 = rect_of(view, "r1"), t1 = rect_of(view, "t1");
 	CHECK(r1.size.x == doctest::Approx(t1.size.x).epsilon(0.01));
@@ -497,8 +539,10 @@ TEST_CASE("[HtmlUI][Ruby] a column is as wide as the wider of base and annotatio
 TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and the line box grows by what it needs") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "}</style>"
-			"<p id='plain'>" + String::utf8("漢字") + "</p><p id='over'><ruby>" + String::utf8("漢字") + "<rt id='o'>" + String::utf8("かんじ") + "</rt></ruby></p>"
-			"<p id='under' style='ruby-position:under'><ruby>" + String::utf8("漢字") + "<rt id='u'>" + String::utf8("かんじ") + "</rt></ruby></p>");
+														"<p id='plain'>" +
+			String::utf8("漢字") + "</p><p id='over'><ruby>" + String::utf8("漢字") + "<rt id='o'>" + String::utf8("かんじ") + "</rt></ruby></p>"
+																															   "<p id='under' style='ruby-position:under'><ruby>" +
+			String::utf8("漢字") + "<rt id='u'>" + String::utf8("かんじ") + "</rt></ruby></p>");
 	const float plain = rect_of(view, "plain").size.y;
 	CHECK(rect_of(view, "over").size.y > plain + 3.0f);
 	CHECK(rect_of(view, "under").size.y > plain + 3.0f);
@@ -512,7 +556,8 @@ TEST_CASE("[HtmlUI][Ruby] ruby-position: under puts the annotation below, and th
 TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and a ruby column does not break inside") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}p{margin:0;" + LINE + "width:70px}</style>"
-			"<p><ruby id='r'>" + String::utf8("漢") + "<rt>" + String::utf8("か") + "</rt>" + String::utf8("字") + "<rt>" + String::utf8("じ") + "</rt>" + String::utf8("漢") + "<rt>" + String::utf8("か") + "</rt>" +
+														"<p><ruby id='r'>" +
+			String::utf8("漢") + "<rt>" + String::utf8("か") + "</rt>" + String::utf8("字") + "<rt>" + String::utf8("じ") + "</rt>" + String::utf8("漢") + "<rt>" + String::utf8("か") + "</rt>" +
 			String::utf8("字") + "<rt>" + String::utf8("じ") + "</rt>" + String::utf8("漢") + "<rt>" + String::utf8("か") + "</rt></ruby></p>");
 	const Vector<TextFragment> frags = fragments_of(view, "r");
 	REQUIRE(frags.size() >= 5);
@@ -531,9 +576,12 @@ TEST_CASE("[HtmlUI][Ruby] several columns of one ruby break between columns, and
 TEST_CASE("[HtmlUI][Ruby] in vertical text the annotation is to the right of the base, to the left for under") {
 	HtmlView *view = make_view(
 			"<style>body{margin:0}div{position:absolute;top:0;width:120px;height:200px;writing-mode:vertical-rl;" + LINE + "}</style>"
-			"<div id='d1' style='left:0'>" + String::utf8("日") + "<ruby id='r1'>" + String::utf8("漢字") + "<rt id='t1'>" + String::utf8("かんじ") + "</rt></ruby></div>"
-			"<div id='d2' style='left:200px;ruby-position:under'>" + String::utf8("日") + "<ruby id='r2'>" + String::utf8("漢字") + "<rt id='t2'>" + String::utf8("かんじ") + "</rt></ruby></div>"
-			"<div id='d3' style='left:400px;writing-mode:vertical-lr'>" + String::utf8("日") + "<ruby id='r3'>" + String::utf8("漢字") + "<rt id='t3'>" + String::utf8("かんじ") + "</rt></ruby></div>");
+																														   "<div id='d1' style='left:0'>" +
+			String::utf8("日") + "<ruby id='r1'>" + String::utf8("漢字") + "<rt id='t1'>" + String::utf8("かんじ") + "</rt></ruby></div>"
+																													 "<div id='d2' style='left:200px;ruby-position:under'>" +
+			String::utf8("日") + "<ruby id='r2'>" + String::utf8("漢字") + "<rt id='t2'>" + String::utf8("かんじ") + "</rt></ruby></div>"
+																													 "<div id='d3' style='left:400px;writing-mode:vertical-lr'>" +
+			String::utf8("日") + "<ruby id='r3'>" + String::utf8("漢字") + "<rt id='t3'>" + String::utf8("かんじ") + "</rt></ruby></div>");
 	CHECK(rect_of(view, "t1").position.x > rect_of(view, "r1").get_center().x); // over is the right in vertical-rl
 	CHECK(rect_of(view, "t2").get_end().x < rect_of(view, "r2").get_center().x); // under, the left
 	CHECK(rect_of(view, "t3").position.x > rect_of(view, "r3").get_center().x); // and the right in vertical-lr too, though its lines stack from the left

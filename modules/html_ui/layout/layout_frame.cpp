@@ -53,7 +53,9 @@ EdgeSizes FrameXf::edges(const EdgeSizes &p_e) const {
 	float out[4] = { 0, 0, 0, 0 };
 	for (int i = 0; i < 4; i++) {
 		const Vector2 n = vec(normals[i]);
-		const int j = n.y < -0.5f ? 0 : n.x > 0.5f ? 1 : n.y > 0.5f ? 2 : 3;
+		const int j = n.y < -0.5f ? 0 : n.x > 0.5f ? 1
+				: n.y > 0.5f					   ? 2
+												   : 3;
 		out[j] = in[i];
 	}
 	EdgeSizes r;

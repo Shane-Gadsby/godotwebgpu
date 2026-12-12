@@ -30,8 +30,8 @@
 
 #include "canvas_painter.h"
 
-#include "filter_effects.h"
 #include "../layout/layout_frame.h"
+#include "filter_effects.h"
 #include "paint_debug.h"
 #include "projection_layer.h"
 
@@ -1507,7 +1507,8 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		const char32_t ch = ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' ';
 		const bool virtual_glyph = (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) != 0; // the line-break and justification marks the text server adds
 		const bool upright = !virtual_glyph && p_frag.central && g.font_rid.is_valid() && char_is_upright(ch, p_frag.orientation);
-		float adv = virtual_glyph ? 0.0f : upright ? upright_glyph_advance(TS.ptr(), g) : g.advance;
+		float adv = virtual_glyph ? 0.0f : upright ? upright_glyph_advance(TS.ptr(), g)
+												   : g.advance;
 		if (g.count > 0 && !virtual_glyph) {
 			adv += letter;
 			if (ch == 0x20 || ch == 0xA0) {
@@ -1750,7 +1751,6 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 }
 
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
-
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
 	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());

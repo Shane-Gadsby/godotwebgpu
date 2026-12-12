@@ -797,7 +797,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_TEXT_ORIENTATION:
 			return css_keyword_name(s.text_orientation, kw_text_orientation);
 		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
-			return s.text_combine_upright == 0 ? String("none") : s.text_combine_upright == 1 ? String("all") : (s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright));
+			if (s.text_combine_upright <= 1) {
+				return s.text_combine_upright == 0 ? "none" : "all";
+			}
+			return s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright);
 		case CSS_PROP_RUBY_POSITION:
 			return css_keyword_name(s.ruby_position, kw_ruby_position);
 		case CSS_PROP_RUBY_ALIGN:
