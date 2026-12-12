@@ -62,9 +62,9 @@
    "text": []
   },
   {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)",
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>div:nth-child(1)",
    "id": "",
-   "tag": "label",
+   "tag": "div",
    "x": 76,
    "y": 56,
    "w": 300,
@@ -79,7 +79,7 @@
    ]
   },
   {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>span:nth-child(2)",
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
    "id": "s",
    "tag": "span",
    "x": 76,
