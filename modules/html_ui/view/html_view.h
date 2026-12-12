@@ -282,6 +282,7 @@ private:
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
 	Size2 min_size_cache;
+	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
 	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
@@ -596,6 +597,12 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
+	Ref<CssStyleSheet> theme_variables_sheet;
+	String _make_theme_variable_source();
+	bool theme_variables_used = false; // The page spells out a --theme-* name.
+	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _sync_theme_variables();
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 
@@ -606,7 +613,7 @@ private:
 	void _position_slots();
 	void _on_children_changed();
 	void _on_child_renamed();
-	void _update_min_size();
+	void _update_min_size(bool p_main_layout_current = false);
 	static constexpr int MAX_CONTAINER_QUERY_PASSES = 16;
 	bool _sync_container_sizes();
 	void _scan_and_clear_dirty(uint8_t &r_flags, bool p_clear);
@@ -1026,6 +1033,11 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	Size2 measure_min_size_for_test() {
+		_update_min_size(false);
+		return min_size_cache;
+	} // measured by a second layout whatever the width (test seam)
+	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }

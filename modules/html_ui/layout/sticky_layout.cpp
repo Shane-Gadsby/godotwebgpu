@@ -66,6 +66,18 @@ bool is_table_row_part(const Box &p_box) {
 
 } // namespace
 
+// Moves every sticky box back to where the layout put it (the tree is attached).
+void LayoutEngine::undo_sticky_offsets(LayoutTree &r_tree) {
+	FlowCtx ctx(*this);
+	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+		Box &bx = r_tree.boxes[i];
+		if (bx.sticky_shift != Vector2()) {
+			ctx.shift_subtree(i, -bx.sticky_shift, false);
+			r_tree.boxes[i].sticky_shift = Vector2();
+		}
+	}
+}
+
 void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree) {
 	if (r_tree.has_anchored) {
 		reposition_anchored(p_dom, p_styles, r_tree);
@@ -76,13 +88,7 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 	attach(r_tree, p_dom, p_styles);
 	FlowCtx ctx(*this);
 	// Undo the last shifts first: a sticky box inside another one is positioned from the final position of its parent.
-	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
-		Box &bx = r_tree.boxes[i];
-		if (bx.sticky_shift != Vector2()) {
-			ctx.shift_subtree(i, -bx.sticky_shift, false);
-			r_tree.boxes[i].sticky_shift = Vector2();
-		}
-	}
+	undo_sticky_offsets(r_tree);
 	for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
 		const Box &bx = r_tree.boxes[i];
 		if (!bx.style || bx.type == BOX_TEXT || bx.anonymous || bx.style->position != POSITION_STICKY) {

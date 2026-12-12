@@ -873,6 +873,22 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 
 float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	const ComputedStyle &s = st(p_table);
+	// The table does not place its out-of-flow children: they sit wherever a new box sits and move with the table. One laid out
+	// again must start there too, or it would move by the table's offset once more.
+	{
+		LocalVector<BoxId> parts;
+		parts.push_back(p_table);
+		for (uint32_t i = 0; i < parts.size(); i++) {
+			for (BoxId c = b(parts[i]).first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+				const Box &cb = b(c);
+				if (is_out_of_flow(c)) {
+					b(c).border_rect = Rect2();
+				} else if (cb.style && cb.type != BOX_TEXT && (cb.style->display == DISPLAY_TABLE_ROW_GROUP || cb.style->display == DISPLAY_TABLE_HEADER_GROUP || cb.style->display == DISPLAY_TABLE_FOOTER_GROUP || cb.style->display == DISPLAY_TABLE_ROW)) {
+					parts.push_back(c);
+				}
+			}
+		}
+	}
 	Grid g;
 	build_grid(*this, p_table, g);
 	Box &tb = b(p_table);
@@ -1154,6 +1170,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		b(row.box).margin = EdgeSizes();
 	}
 	for (const TGroupInfo &gi : g.groups) {
+		if (gi.box != INVALID_BOX && gi.last_row < gi.first_row) {
+			b(gi.box).border_rect = Rect2(); // an empty group has no place of its own (a table laid out again must not keep the last one)
+		}
 		if (gi.box == INVALID_BOX || gi.last_row < gi.first_row) {
 			continue;
 		}
@@ -1164,6 +1183,11 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	for (const TColBox &cbx : g.col_boxes) {
 		const int last = MIN(cbx.col + cbx.span, n) - 1;
 		if (cbx.col >= n) {
+			if (cbx.box != INVALID_BOX) {
+				b(cbx.box).border_rect = Rect2();
+			} else if (cbx.group != INVALID_BOX) {
+				b(cbx.group).border_rect = Rect2();
+			}
 			continue;
 		}
 		const float cx = g.cols[cbx.col].x;
@@ -1186,9 +1210,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			u = any ? u.merge(r) : r;
 			any = true;
 		}
-		if (any) {
-			b(cg).border_rect = u;
-		}
+		b(cg).border_rect = any ? u : Rect2();
 	}
 
 	// ---- Captions below the grid.

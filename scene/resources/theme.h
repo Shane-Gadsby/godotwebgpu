@@ -66,6 +66,44 @@ public:
 		DATA_TYPE_MAX
 	};
 
+	// A Theme can take items from a style sheet (the `stylesheet` property, a CssStyleSheet). The items it made are "linked": they are
+	// not saved with the theme (the style sheet is the single source, a dependency of the theme resource), and the style sheet
+	// makes them again whenever it changes. Setting, renaming or clearing a linked item by hand unlinks it: it then is an ordinary
+	// item the style sheet leaves alone (relink_theme_item() gives it back). What reads the style sheet is not in this class: the
+	// html_ui module installs `stylesheet_resolver`; a build without it leaves the theme with no linked items and a warning.
+	struct ItemLink {
+		String path; // The style sheet the item came from.
+		int line = 0; // 1-based, of the declaration that decided it.
+		String selector; // The rule's selector text.
+		String declaration; // The declaration as written ("background: var(--card)").
+	};
+	struct StylesheetItem {
+		DataType data_type = DATA_TYPE_COLOR;
+		StringName theme_type;
+		StringName name;
+		Variant value; // Color, int, Ref<Font>, Ref<Texture2D>, Ref<StyleBox> or Ref<AudioStream>.
+		ItemLink link;
+	};
+	struct StylesheetVariation {
+		StringName name;
+		StringName base;
+		ItemLink link;
+	};
+	struct StylesheetResult {
+		Vector<StylesheetItem> items;
+		Vector<StylesheetVariation> variations;
+		Ref<Font> default_font;
+		ItemLink default_font_link;
+		int default_font_size = -1;
+		ItemLink default_font_size_link;
+		// Every custom property of the sheet as a value other things can read: Color, float (a number or a length in px) or
+		// String (any other value as CSS text), keyed by its name with the dashes ("--accent").
+		HashMap<String, Variant> variables;
+		Vector<String> warnings; // "path:line: message"
+	};
+	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
+	static inline StylesheetResolver stylesheet_resolver = nullptr;
+
 private:
 	bool no_change_propagation = false;
 
@@ -112,7 +150,27 @@ protected:
 	HashMap<StringName, StringName> variation_map;
 	HashMap<StringName, List<StringName>> variation_base_map;
 
+	// The style sheet link.
+	Ref<Resource> stylesheet;
+	HashMap<String, ItemLink> item_links; // "<data type>/<theme type>/<name>"
+	HashMap<StringName, ItemLink> variation_links;
+	bool default_font_linked = false;
+	bool default_font_size_linked = false;
+	ItemLink default_font_link;
+	ItemLink default_font_size_link;
+	HashMap<String, Variant> stylesheet_variables;
+	Vector<String> stylesheet_warnings;
+	bool stylesheet_applying = false;
+
+	static String _link_key(DataType p_data_type, const StringName &p_theme_type, const StringName &p_name);
+	void _item_edited(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	void _type_edited(DataType p_data_type, const StringName &p_theme_type);
+	void _stylesheet_changed();
+	void _remove_linked_items();
+	void _apply_stylesheet();
+
 	static void _bind_methods();
+	void _validate_property(PropertyInfo &p_property) const;
 
 	void _freeze_change_propagation();
 	void _unfreeze_and_propagate_changes();
@@ -248,6 +306,30 @@ public:
 
 	void merge_with(const Ref<Theme> &p_other);
 	void clear();
+
+	void set_stylesheet(const Ref<Resource> &p_stylesheet);
+	Ref<Resource> get_stylesheet() const { return stylesheet; }
+	// Reads the style sheet again (a theme does it itself when the sheet emits `changed`).
+	void reload_stylesheet();
+	bool is_theme_item_linked(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	const ItemLink *get_theme_item_link_data(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	// {path, line, selector, declaration}; empty when the item is not linked.
+	Dictionary get_theme_item_link(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const;
+	// Keeps the item as it is and stops the style sheet from deciding it.
+	void unlink_theme_item(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	// Drops the item and lets the style sheet make it again (nothing is left when no rule gives it).
+	void relink_theme_item(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
+	bool is_type_variation_linked(const StringName &p_theme_type) const { return variation_links.has(p_theme_type); }
+	bool is_default_font_linked() const { return default_font_linked; }
+	bool is_default_font_size_linked() const { return default_font_size_linked; }
+	const ItemLink &get_default_font_link() const { return default_font_link; }
+	const ItemLink &get_default_font_size_link() const { return default_font_size_link; }
+	PackedStringArray get_stylesheet_warnings() const;
+	// The sheet's custom properties (see StylesheetResult::variables).
+	bool has_stylesheet_variable(const String &p_name) const;
+	Variant get_stylesheet_variable(const String &p_name) const;
+	PackedStringArray get_stylesheet_variable_names() const;
+	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
 
 	Theme();
 	~Theme();

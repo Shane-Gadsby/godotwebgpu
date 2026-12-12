@@ -395,6 +395,9 @@ class ThemeTypeEditor : public MarginContainer {
 	HashMap<StringName, bool> _get_type_items(String p_type_name, Theme::DataType p_type, bool p_include_default);
 	HBoxContainer *_create_property_control(Theme::DataType p_data_type, String p_item_name, bool p_editable);
 	void _add_focusable(Control *p_control);
+	void _lock_if_linked(Control *p_item_control, Theme::DataType p_data_type, const StringName &p_item_name);
+	void _item_goto_rule_cbk(int p_data_type, String p_item_name);
+	void _item_unlink_cbk(int p_data_type, String p_item_name);
 	void _update_type_items();
 
 	void _list_type_selected(int p_index);

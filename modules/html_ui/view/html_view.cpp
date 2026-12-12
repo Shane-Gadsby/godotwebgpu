@@ -348,6 +348,7 @@ void HtmlView::_rebuild_sheet_entries() {
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
+	_sync_theme_variables();
 	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {
 		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
 		StyleSheetEntry e;
@@ -790,7 +791,7 @@ void HtmlView::_update(bool p_force) {
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
 	if (laid_out && min_size_requested) {
-		_update_min_size();
+		_update_min_size(true);
 	}
 	_scan_and_clear_dirty(flags, true);
 	seen_version = dom.get_version();
@@ -1060,18 +1061,32 @@ void HtmlView::_position_slots() {
 	}
 }
 
-void HtmlView::_update_min_size() {
+void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (layout_tree.root() == INVALID_BOX) {
 		return;
 	}
 	const float min_w = layout_engine.min_content_width(layout_tree.root());
-	// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
-	measure_engine.base_path = _document_path();
-	measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
-	measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
 	float min_h = 0.0f;
-	if (measure_tree.root() != INVALID_BOX) {
-		min_h = measure_tree.boxes[measure_tree.root()].border_rect.size.y;
+	bool derive = p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
+	for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {
+		// (The scratch engine has no scrollbars to make room for: a layout with bars is not the one it would make.)
+		const HtmlUI::EdgeSizes &bars = layout_tree.boxes[i].scrollbar;
+		derive = bars.left == 0.0f && bars.right == 0.0f && bars.top == 0.0f && bars.bottom == 0.0f;
+	}
+	if (derive) {
+		// The view is as wide as its content needs: the layout that was just made is the one to measure (a layout at that width and
+		// height gives that tree). The scratch tree falls behind the document, so it is laid out in full the next time.
+		min_h = layout_tree.boxes[layout_tree.root()].border_rect.size.y;
+		measure_tree.retained = false;
+		min_size_derived++;
+	} else {
+		// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
+		measure_engine.base_path = _document_path();
+		measure_tree.incremental_enabled = true; // The caller clears the dirty bits after this, as after the main layout.
+		measure_engine.layout(dom, style_result, Vector2(min_w, get_size().y), measure_tree);
+		if (measure_tree.root() != INVALID_BOX) {
+			min_h = measure_tree.boxes[measure_tree.root()].border_rect.size.y;
+		}
 	}
 	const Size2 s(Math::ceil(min_w), Math::ceil(min_h));
 	if (s != min_size_cache) {
@@ -1263,6 +1278,13 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
 			queue_update();
+		} break;
+		case NOTIFICATION_THEME_CHANGED: {
+			// A page that reads --theme-* variables styles again with the theme's new values.
+			if (theme_variables_used || theme_variables_pending) {
+				sheets_dirty = true;
+				queue_update();
+			}
 		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {
