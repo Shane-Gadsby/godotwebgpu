@@ -252,6 +252,7 @@
 {"name": "caret-color", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "resize", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "content-visibility", "inherited": 0, "initial": "visible", "anim": "discrete"},
+{"name": "contain", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "contain-intrinsic-width", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "contain-intrinsic-height", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "color-scheme", "inherited": 1, "initial": "normal", "anim": "discrete"},

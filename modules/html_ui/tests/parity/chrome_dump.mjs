@@ -70,6 +70,12 @@ function pageWalker() {
 		}
 		return n;
 	}
+	// content-visibility does nothing on a table, a row, a row group or a column (Chrome 159 lays them out and paints them whole); a cell and a
+	// caption skip their contents.
+	const CV_IGNORED = new Set(["table", "inline-table", "table-row", "table-row-group", "table-header-group", "table-footer-group", "table-column", "table-column-group"]);
+	function cvHidden(cs) {
+		return cs.contentVisibility === "hidden" && !CV_IGNORED.has(cs.display);
+	}
 	function walk(el, parentPath) {
 		const tag = el.tagName.toLowerCase();
 		if (SKIP_TAGS.has(tag)) {
@@ -101,7 +107,7 @@ function pageWalker() {
 			// them; the dump stops at the box, with no text and no descendants (LayoutTree::dump does the same).
 			// content-visibility: auto is skipped when its contents are off screen: Chrome says so through checkVisibility() of a child
 			// element (false in a subtree the element's own content-visibility skips), so a fixture's auto element has one.
-			const skipped = cs.contentVisibility === "hidden" || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}));
+			const skipped = cvHidden(cs) || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}));
 			if (skipped) {
 				text.length = 0;
 			}
@@ -111,7 +117,7 @@ function pageWalker() {
 			}
 			boxes.push(entry);
 		}
-		if (cs.contentVisibility === "hidden" || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}))) {
+		if (cvHidden(cs) || (cs.contentVisibility === "auto" && el.firstElementChild && !el.firstElementChild.checkVisibility({contentVisibilityAuto: true}))) {
 			return;
 		}
 		for (const c of el.children) {

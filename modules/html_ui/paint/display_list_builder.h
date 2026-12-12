@@ -32,6 +32,7 @@
 
 #include "display_list.h"
 #include "text_rendering.h"
+#include "core/templates/hash_map.h"
 
 #include "core/templates/hash_set.h"
 
@@ -84,6 +85,19 @@ public:
 	virtual bool describe(BoxId p_box, ScrollbarVisual &r_visual) = 0;
 };
 
+// The find in page matches to paint (view/html_view_find.cpp): by text box, the ranges of its processed text that a match covers, and which
+// of them is the current one. Chrome's colours: yellow behind every match, orange behind the current one, the text black.
+struct FindRange {
+	int32_t start = 0;
+	int32_t end = 0;
+	bool current = false;
+};
+struct FindHighlights {
+	HashMap<BoxId, Vector<FindRange>> boxes;
+};
+static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
+static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
+
 // Everything build_display_list() needs besides the layout tree: the DOM (image sources, focus state, slots) and the base
 // path relative `src`/`url()` values resolve against. Both optional: without a DOM, only boxes and text are painted.
 struct DisplayListContext {
@@ -102,6 +116,7 @@ struct DisplayListContext {
 	Vector2 pointer; // where, in the view's coordinates
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
+	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 

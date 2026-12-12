@@ -33,6 +33,7 @@
 #include "../dom/html_limits.h"
 #include "../layout/image_source.h"
 #include "../layout/media_provider.h"
+#include "../layout/text_range_rects.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
 #include "clip_geometry.h"
@@ -486,6 +487,9 @@ class Builder {
 		if (st->opacity < 1.0f || st->has_transform_family() || !st->godot_material.is_empty()) {
 			return true;
 		}
+		if (st->used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) {
+			return true; // layout and paint containment (content-visibility: auto and hidden apply both)
+		}
 		if (st->backface_hidden) {
 			// backface-visibility: hidden gives a child of a preserve-3d element a plane of its own (Chrome paints it as a layer).
 			const BoxId lp = transform_logical_parent(tree, p_id);
@@ -510,9 +514,9 @@ class Builder {
 		const ComputedStyle *st = style(p_id);
 		if (st && p_id == root_box) {
 			// The root's overflow belongs to the viewport (the canvas): it clips nothing of the page, abspos boxes below its box included.
-			return st->content_visibility != CONTENT_VISIBILITY_VISIBLE;
+			return st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE;
 		}
-		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
+		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && st->clips_contents(); // overflow, paint containment (content-visibility: auto and hidden apply it)
 	}
 	bool is_atomic(BoxId p_id) const {
 		const Box &b = box(p_id);
@@ -1897,6 +1901,24 @@ class Builder {
 		if (!st || st->visibility != VISIBILITY_VISIBLE || FontResolver::is_first_family_blocked(*st)) { // (font-display: the block period draws nothing)
 			return;
 		}
+		// Find in page: the ranges of this text a match covers get their background first, behind every fragment's glyphs (the text colour
+		// stays: Chrome draws the match in black on yellow, orange for the current one).
+		if (ctx.find) {
+			if (const Vector<FindRange> *ranges = ctx.find->boxes.getptr(p_id)) {
+				for (const FindRange &fr : *ranges) {
+					Vector<Rect2> rects;
+					html_ui_text_range_rects(b, fr.start, fr.end, rects);
+					for (const Rect2 &r : rects) {
+						PaintOp bg;
+						bg.type = PAINT_BOX;
+						bg.box = p_id;
+						bg.shape.rect = r;
+						bg.color = fr.current ? FIND_CURRENT_COLOR : FIND_MATCH_COLOR;
+						emit(bg);
+					}
+				}
+			}
+		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
@@ -3263,7 +3285,7 @@ class Builder {
 		}
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
-		if (st && st->content_visibility == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
+		if (st && st->used_content_visibility() == CONTENT_VISIBILITY_AUTO && visible.valid && !visible.rect.grow(VISIBLE_MARGIN).intersects(b.border_rect)) {
 			return; // content-visibility: auto, and nowhere near the part that can be seen: nothing of it is painted.
 		}
 		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
@@ -3407,7 +3429,7 @@ class Builder {
 		emit_own(p_id);
 
 		Lists lists;
-		const bool contents_skipped = b.contents_skipped || (st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN); // content-visibility
+		const bool contents_skipped = b.contents_skipped || (st && st->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN); // content-visibility
 		if ((sc || clip) && !contents_skipped) {
 			collect(p_id, sc, lists);
 			lists.neg.sort_custom<ByZ>();

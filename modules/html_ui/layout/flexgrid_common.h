@@ -229,6 +229,9 @@ inline ContainerSizes resolve_container_sizes(LayoutEngine &e, BoxId p_box, cons
 				h = transfer_size(e.box(p_box), ratio, r.width, false);
 			}
 		}
+		if (h < 0.0f && (e.size_axes(p_box) & CONTAINER_AXIS_BLOCK)) {
+			h = r.pbv + e.contain_intrinsic(p_box, false); // size containment: the block size is the intrinsic one, and definite (the items stretch to it)
+		}
 		if (h >= 0.0f) {
 			h = e.clamp_height(p_box, h, p_cb_h);
 		}

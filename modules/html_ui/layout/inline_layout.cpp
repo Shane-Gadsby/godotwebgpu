@@ -745,7 +745,7 @@ struct InlineBuilder {
 			float base_rel = NAN;
 			// content-visibility: hidden (or auto, away) skips the contents, so there is no line to take a baseline from: the box sits on its bottom margin edge
 			// (Chrome; a container-type: size box still takes the baseline of its laid out content).
-			if (!rb.style->is_scroll_container() && !(rb.contents_skipped && rb.style->content_visibility != CONTENT_VISIBILITY_VISIBLE && (ctx.eng.size_axes(c) & CONTAINER_AXIS_BLOCK))) { // (overflow: clip is not one: Chrome keeps the content's baseline)
+			if (!rb.style->is_scroll_container() && !rb.style->contains_layout() && !(rb.contents_skipped && rb.style->content_visibility != CONTENT_VISIBILITY_VISIBLE && (ctx.eng.size_axes(c) & CONTAINER_AXIS_BLOCK))) { // (overflow: clip is not one: Chrome keeps the content's baseline)
 				if (rb.type == BOX_BLOCK_CONTAINER) {
 					base_rel = rb.last_baseline;
 				} else if (rb.type == BOX_FLEX || rb.type == BOX_GRID) {

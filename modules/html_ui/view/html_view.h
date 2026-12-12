@@ -51,6 +51,7 @@
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
+#include "html_view_find.h" // find in page
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_text_fx.h" // the typewriter and text effects
@@ -273,6 +274,11 @@ private:
 	bool layout_forced = true;
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
+	HtmlUI::FindState find; // find in page
+	void _find_rebuild(bool p_keep_current); // the matches again, from the page as it is now; sets the highlights (the view repaints them)
+	void _find_set_highlights();
+	int _find_go(int p_index); // makes a match current: revealed, scrolled to, highlighted
+	bool _find_reveal(int p_index); // opens what hides the match's text (beforematch, <details>, content-visibility: auto); true when something changed
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
 	bool update_queued = false;
@@ -1143,6 +1149,22 @@ public:
 	// opens (and fires `toggle`). Run by what finds content in this engine: a fragment navigation (a click on `<a href="#id">`,
 	// scroll_to_fragment(), a `#fragment` in the base path given to load_html_string()). There is no find in page.
 	void _reveal_ancestors(HtmlUI::NodeId p_node);
+	// Find in page (view/html_view_find.cpp). find_text() looks for the text in what the page shows (case-insensitively unless asked
+	// otherwise), highlights every match (yellow, the current one orange) and goes to the first one: it is revealed as a fragment target is
+	// (hidden=until-found, a closed <details>, content-visibility: auto) and scrolled to the middle of the view. Returns the number of
+	// matches. find_next() and find_previous() move the current match, wrapping round, and return its index (-1 with no matches);
+	// clear_find() takes the highlights away. The matches are looked for again after every layout, so they follow the page's changes.
+	// `find_changed(index, count)` is emitted when the current match or the count changes.
+	int find_text(const String &p_text, bool p_case_sensitive = false);
+	int find_next();
+	int find_previous();
+	void clear_find();
+	int get_find_match_count() const { return find.matches.size(); }
+	int get_find_current_index() const { return find.current; }
+	// The rectangles of a match in the view's coordinates as drawn (scroll applied): one for each line it is on. Empty for an index
+	// out of range and for a match whose text is not laid out (it is until the match is made current).
+	Vector<Rect2> get_find_match_rects(int p_index) const;
+	TypedArray<Rect2> _get_find_match_rects(int p_index) const; // the script binding of get_find_match_rects()
 	// A fragment navigation within the document (HTML "navigate to a fragment"): the element whose id (or <a name>) is p_fragment becomes
 	// the :target, is revealed (_reveal_ancestors) and scrolled to the top of the view; an empty fragment or "top" with no such element
 	// scrolls to the top of the document. False when nothing matches (the :target is then cleared, as in a browser).

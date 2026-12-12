@@ -858,6 +858,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.caret_color = from.caret_color;
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
+			CP(CSS_PROP_CONTAIN, contain)
 			CP(CSS_PROP_CONTAIN_INTRINSIC_WIDTH, contain_intrinsic[0])
 			CP(CSS_PROP_CONTAIN_INTRINSIC_HEIGHT, contain_intrinsic[1])
 			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
@@ -3689,6 +3690,34 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.content_visibility = (ContentVisibility)v;
 			return true;
+		case CSS_PROP_CONTAIN: {
+			// none | strict | content | [ [ size | inline-size ] || layout || style || paint ]
+			uint8_t bits = 0;
+			bool have_keyword = false;
+			while (!r.at_end()) {
+				if (!read_kw(r, kw_contain, v)) {
+					return false;
+				}
+				if (v == CONTAIN_KEYWORD_NONE || v == CONTAIN_KEYWORD_STRICT || v == CONTAIN_KEYWORD_CONTENT) {
+					if (have_keyword || !r.at_end()) {
+						return false; // these stand alone
+					}
+					s.contain = v == CONTAIN_KEYWORD_NONE ? 0 : v == CONTAIN_KEYWORD_STRICT ? (CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT) : (CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT);
+					return true;
+				}
+				// each keyword once, and size and inline-size are alternatives
+				if ((bits & v) || ((v & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE)) && (bits & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE)))) {
+					return false;
+				}
+				bits |= v;
+				have_keyword = true;
+			}
+			if (!have_keyword) {
+				return false;
+			}
+			s.contain = bits;
+			return true;
+		}
 		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
 			return parse_contain_intrinsic(r, ctx, s.contain_intrinsic[0]);
 		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
@@ -4841,6 +4870,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(backface_hidden)
 	PAINT(object_fit)
 	LAYOUT(content_visibility)
+	LAYOUT(contain)
 	LAYOUT(contain_intrinsic[0])
 	LAYOUT(contain_intrinsic[1])
 	PAINT(object_position[0])

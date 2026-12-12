@@ -297,6 +297,14 @@ struct ContainIntrinsicSize {
 	bool operator==(const ContainIntrinsicSize &p_other) const { return px == p_other.px && none == p_other.none && is_auto == p_other.is_auto; }
 	bool operator!=(const ContainIntrinsicSize &p_other) const { return !(*this == p_other); }
 };
+// `contain` (CSS Containment 2): the keywords it lists, as bits. strict is SIZE | LAYOUT | PAINT | STYLE, content is LAYOUT | PAINT | STYLE.
+enum ContainBits : uint8_t {
+	CONTAIN_SIZE = 1,
+	CONTAIN_INLINE_SIZE = 2,
+	CONTAIN_LAYOUT = 4,
+	CONTAIN_STYLE = 8,
+	CONTAIN_PAINT = 16
+};
 // container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
 enum ContainerType : uint8_t {
 	CONTAINER_NORMAL,
@@ -1175,7 +1183,7 @@ struct ComputedStyle {
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
-	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty(); }
+	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty() || (used_contain() & (CONTAIN_LAYOUT | CONTAIN_PAINT)) != 0; }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
 	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
@@ -1303,6 +1311,7 @@ struct ComputedStyle {
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
+	uint8_t contain = 0; // ContainBits written by `contain`
 	ContainIntrinsicSize contain_intrinsic[2]; // [0] width, [1] height (the physical axes: the logical properties map onto them)
 
 	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto; 3 is auto with the native look taken away by an
@@ -1431,19 +1440,62 @@ struct ComputedStyle {
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
 	}
-	// Size containment of any origin, which layout reads: container-type's (above) and content-visibility: hidden's, which skips the
-	// contents (Chrome: size, layout, style and paint containment), so the box has no size of its contents on either axis. It applies to
-	// the same boxes as container-type does.
+	// `contain` and content-visibility apply to boxes of a few kinds. Layout, paint and style containment: every box but a non-atomic
+	// inline, an internal ruby box, and an internal table box other than a table cell (a caption is a block container in the table
+	// wrapper, so it takes them); display: none and contents have no box.
+	bool contain_box_applies() const {
+		return display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && display != DISPLAY_RUBY && display != DISPLAY_RUBY_BASE && display != DISPLAY_RUBY_TEXT && (!is_table_part() || display == DISPLAY_TABLE_CELL || display == DISPLAY_TABLE_CAPTION);
+	}
+	// Size containment from `contain`: the same boxes, but not a table (Chrome 159 lays a display: table box out by its content whatever
+	// `contain: size` says), nor a table cell.
+	bool contain_size_applies() const {
+		return contain_box_applies() && display != DISPLAY_TABLE && display != DISPLAY_INLINE_TABLE && display != DISPLAY_TABLE_CELL;
+	}
+	// content-visibility applies to the boxes that can have size containment (and to cells and captions: Chrome skips their contents, and
+	// ignores it on a display: table box and on the other table parts), and skipping their contents needs a box that lays children out
+	// itself: not an inline, a table (or its other parts), nor a display: none or contents element.
+	bool can_skip_contents() const {
+		return display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && display != DISPLAY_TABLE && display != DISPLAY_INLINE_TABLE && display != DISPLAY_RUBY && display != DISPLAY_RUBY_BASE && display != DISPLAY_RUBY_TEXT && (!is_table_part() || display == DISPLAY_TABLE_CELL || display == DISPLAY_TABLE_CAPTION);
+	}
+	// content-visibility as it takes effect: visible on a box it does not apply to.
+	ContentVisibility used_content_visibility() const { return content_visibility == CONTENT_VISIBILITY_VISIBLE || !can_skip_contents() ? CONTENT_VISIBILITY_VISIBLE : content_visibility; }
+	// The containment this box has, of every origin: `contain` where it applies, and content-visibility: auto or hidden, which apply
+	// layout, style and paint containment (size too, while the contents are skipped: size_contained_axes()).
+	uint8_t used_contain() const {
+		if (contain == 0 && content_visibility == CONTENT_VISIBILITY_VISIBLE) {
+			return 0;
+		}
+		uint8_t c = 0;
+		if (contain_box_applies()) {
+			c = contain & (CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT);
+		}
+		if (contain_size_applies()) {
+			c |= contain & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE);
+		}
+		if (content_visibility != CONTENT_VISIBILITY_VISIBLE && contain_box_applies()) {
+			c |= CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT; // (a table has them, though its contents are not skipped: used_content_visibility())
+		}
+		return c;
+	}
+	// Layout containment: an independent formatting context, a containing block for absolute and fixed boxes, a stacking context, and
+	// the baseline of an inline-block is the bottom margin edge. Paint containment: the same three, and the contents are clipped to the
+	// padding box.
+	bool contains_layout() const { return (used_contain() & CONTAIN_LAYOUT) != 0; }
+	bool contains_paint() const { return (used_contain() & CONTAIN_PAINT) != 0; }
+	// Whether painting clips the contents: a non-visible overflow on either axis, or paint containment (overflow: clip is the same clip).
+	bool clips_contents() const { return overflow_x != OVERFLOW_VISIBLE || overflow_y != OVERFLOW_VISIBLE || (contains_paint() && display != DISPLAY_TABLE && display != DISPLAY_INLINE_TABLE); } // (not a table: its caption is outside the padding box)
+	// Size containment of any origin, which layout reads: container-type's (above), content-visibility: hidden's, which skips the
+	// contents (Chrome: size, layout, style and paint containment), and `contain: size` and `inline-size`. The box has no size of its
+	// contents on those axes. container-type applies to the same boxes as `contain: size` does.
 	uint8_t size_contained_axes() const {
-		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && can_skip_contents()) {
+		uint8_t axes = contained_axes();
+		if (used_content_visibility() == CONTENT_VISIBILITY_HIDDEN) {
 			return CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
 		}
-		return contained_axes();
-	}
-	// content-visibility applies to the boxes that can have size containment, and skipping their contents needs a container that lays
-	// children out itself: not an inline, a table (or its parts), nor a display: none or contents element.
-	bool can_skip_contents() const {
-		return display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && display != DISPLAY_TABLE && display != DISPLAY_INLINE_TABLE && !is_table_part();
+		if (contain & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE) && contain_size_applies()) {
+			axes |= (contain & CONTAIN_SIZE) ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
+		}
+		return axes;
 	}
 	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
 	// size containment, only a box (it is positioned against an anchor, which layout reports).

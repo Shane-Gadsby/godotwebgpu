@@ -134,7 +134,7 @@ bool HtmlView::_sync_content_visibility(bool p_only_add) {
 	}
 	for (const BoxId id : layout_tree.cv_boxes) {
 		const Box &bx = layout_tree.boxes[id];
-		if (!bx.style || bx.style->content_visibility != CONTENT_VISIBILITY_AUTO || bx.node == INVALID_NODE || bx.pseudo != PSEUDO_ELEMENT_NONE) {
+		if (!bx.style || bx.style->used_content_visibility() != CONTENT_VISIBILITY_AUTO || bx.node == INVALID_NODE || bx.pseudo != PSEUDO_ELEMENT_NONE) {
 			continue;
 		}
 		if (pinned.has(bx.node) || _cv_on_screen(id, margin)) {

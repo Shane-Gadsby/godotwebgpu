@@ -1069,7 +1069,7 @@ bool HtmlView::_is_focusable(NodeId p_node) const {
 	// Inside content-visibility: hidden (hidden=until-found): the contents are skipped, so nothing in them takes focus.
 	for (NodeId a = dom.get(p_node).parent; a != INVALID_NODE && dom.is_alive(a) && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
 		HashMap<NodeId, BoxId>::ConstIterator ai = layout_tree.node_to_box.find(a);
-		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->content_visibility == CONTENT_VISIBILITY_HIDDEN) {
+		if (ai && layout_tree.boxes[ai->value].style && layout_tree.boxes[ai->value].style->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN) {
 			return false;
 		}
 	}

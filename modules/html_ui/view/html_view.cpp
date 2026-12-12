@@ -864,6 +864,12 @@ void HtmlView::_update(bool p_force) {
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		ctx.text_fx = text_fx.sync(*this, laid_out); // the typewriter and text effects (view/html_view_text_fx.cpp)
+		if (find.active) {
+			if (laid_out) {
+				_find_rebuild(true); // the page changed under the matches: look again
+			}
+			ctx.find = &find.highlights;
+		}
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
@@ -2451,6 +2457,13 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
 	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
 	ClassDB::bind_method(D_METHOD("scroll_to_fragment", "fragment"), &HtmlView::scroll_to_fragment);
+	ClassDB::bind_method(D_METHOD("find_text", "text", "case_sensitive"), &HtmlView::find_text, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("find_next"), &HtmlView::find_next);
+	ClassDB::bind_method(D_METHOD("find_previous"), &HtmlView::find_previous);
+	ClassDB::bind_method(D_METHOD("clear_find"), &HtmlView::clear_find);
+	ClassDB::bind_method(D_METHOD("get_find_match_count"), &HtmlView::get_find_match_count);
+	ClassDB::bind_method(D_METHOD("get_find_current_index"), &HtmlView::get_find_current_index);
+	ClassDB::bind_method(D_METHOD("get_find_match_rects", "index"), &HtmlView::_get_find_match_rects);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
@@ -2492,6 +2505,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
+	ADD_SIGNAL(MethodInfo("find_changed", PropertyInfo(Variant::INT, "index"), PropertyInfo(Variant::INT, "count")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("file_dialog_requested", PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::BOOL, "multiple"), PropertyInfo(Variant::STRING, "accept")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));

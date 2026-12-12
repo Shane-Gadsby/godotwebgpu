@@ -538,6 +538,51 @@
 				Navigates to a fragment of the document, as a browser does for [code]#fragment[/code] in a URL or a click on [code]&lt;a href="#fragment"&gt;[/code]: the element whose [code]id[/code] (or [code]&lt;a name&gt;[/code]) is [param fragment] becomes the [code]:target[/code], is revealed and scrolled to the top of the view. Revealing opens every closed [code]&lt;details&gt;[/code] around it and removes [code]hidden="until-found"[/code] from the elements around it (each gets a [code]beforematch[/code] event first); content hidden by [code]content-visibility: auto[/code] is laid out as it comes into view. An empty fragment, or [code]top[/code] when nothing has that id, scrolls to the top of the document. Returns [code]false[/code] when nothing matches. A [code]#fragment[/code] at the end of the [code]base_path[/code] given to [method load_html_string] is navigated to once the document is laid out.
 			</description>
 		</method>
+		<method name="find_text" experimental="">
+			<return type="int" />
+			<param index="0" name="text" type="String" />
+			<param index="1" name="case_sensitive" type="bool" default="false" />
+			<description>
+				Finds [param text] in what the page shows, as a browser's find in page does, highlights every match (yellow, the current one orange, the text stays black) and goes to the first. Returns the number of matches. A match can run across inline elements ([code]bo&lt;b&gt;ld&lt;/b&gt;[/code] has "bold" in it) but not past a block, a [code]&lt;br&gt;[/code] or an inline-block. Matching ignores case unless [param case_sensitive] is [code]true[/code]. Text under [code]display: none[/code], [code]visibility: hidden[/code] or [code]content-visibility: hidden[/code], scripts, styles and the values of form controls are not searched. Text that is hidden but findable is: it is inside a closed [code]&lt;details&gt;[/code], under [code]hidden="until-found"[/code], or skipped by [code]content-visibility: auto[/code]. When such a match becomes the current one the page reveals it as for [method scroll_to_fragment]: every [code]hidden="until-found"[/code] element around it gets a [code]beforematch[/code] event and loses the attribute, the closed [code]&lt;details&gt;[/code] around it open. The view then scrolls so the match is in the middle of it, unless it is in view already. The matches are looked for again after every layout. An empty [param text] is [method clear_find].
+			</description>
+		</method>
+		<method name="find_next" experimental="">
+			<return type="int" />
+			<description>
+				Makes the next match of the last [method find_text] the current one, wrapping from the last to the first, and returns its index. Returns [code]-1[/code] when there is no search or no match.
+			</description>
+		</method>
+		<method name="find_previous" experimental="">
+			<return type="int" />
+			<description>
+				Makes the previous match of the last [method find_text] the current one, wrapping from the first to the last, and returns its index. Returns [code]-1[/code] when there is no search or no match.
+			</description>
+		</method>
+		<method name="clear_find" experimental="">
+			<return type="void" />
+			<description>
+				Ends the search: the highlights go away and [signal find_changed] says there is no match.
+			</description>
+		</method>
+		<method name="get_find_match_count" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				The number of matches of the current search.
+			</description>
+		</method>
+		<method name="get_find_current_index" qualifiers="const" experimental="">
+			<return type="int" />
+			<description>
+				The index of the current match, or [code]-1[/code] when there is none.
+			</description>
+		</method>
+		<method name="get_find_match_rects" qualifiers="const" experimental="">
+			<return type="Rect2[]" />
+			<param index="0" name="index" type="int" />
+			<description>
+				The rectangles of a match in the view's coordinates as drawn, one for each line it is on. Empty for an index out of range and for a match whose text has no layout yet (a match is laid out when it becomes the current one).
+			</description>
+		</method>
 		<method name="scroll_to" experimental="">
 			<return type="void" />
 			<param index="0" name="position" type="Vector2" />
@@ -907,6 +952,13 @@
 			<param index="2" name="accept" type="String" />
 			<description>
 				Emitted when the player activates an [code]input type="file"[/code] (a click, Space or Enter) and something is connected to this signal: the view then shows no chooser of its own, and the page answers with [method HtmlElement.set_files]. [param accept] is the element's [code skip-lint]accept[/code] attribute and [param multiple] whether it has [code skip-lint]multiple[/code]. Without a connection the view uses the system's native file dialog, or the engine's [FileDialog] where there is none, and on the web the browser's own chooser.
+			</description>
+		</signal>
+		<signal name="find_changed" experimental="">
+			<param index="0" name="index" type="int" />
+			<param index="1" name="count" type="int" />
+			<description>
+				Emitted when the current match of [method find_text] or the number of matches changes: [param index] is the current match ([code]-1[/code] for none), [param count] the number of matches.
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">

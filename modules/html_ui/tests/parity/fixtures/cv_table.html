@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cv_table</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.t{border:2px solid #333;margin:6px 0;background:#eee;border-spacing:3px}
+.t td{border:1px solid #888;padding:4px}
+.cv{content-visibility:hidden}
+#t3{contain-intrinsic-size:150px 40px}
+#t4{display:inline-table;contain-intrinsic-size:120px 30px}
+#t5{width:300px;contain-intrinsic-height:25px}
+#t6{contain:size}
+#t7{contain:size;contain-intrinsic-size:100px 50px;display:inline-table}
+#t8{contain:layout}
+#c1{contain:size;contain-intrinsic-size:90px 40px}
+#c2{content-visibility:hidden}
+</style>
+</head>
+<body>
+<table class="t" id="t0"><tr><td>plain</td><td>table</td></tr></table>
+<table class="t cv" id="t1"><tr><td>hidden one</td><td>x</td></tr><tr><td>second row</td><td>y</td></tr></table>
+<table class="t cv" id="t2" style="width:250px"><tr><td>width given</td></tr></table>
+<table class="t cv" id="t3"><tr><td>intrinsic size</td></tr></table>
+<table class="t cv" id="t4"><tr><td>inline table</td></tr></table><span id="after4">after</span>
+<table class="t cv" id="t5"><tr><td>width and intrinsic height</td></tr></table>
+<table class="t" id="t6"><tr><td>size contained</td></tr></table>
+<table class="t" id="t7"><tr><td>size contained inline</td></tr></table>
+<table class="t" id="t8"><tr><td>layout contained</td></tr></table>
+<table class="t" id="t9"><tr><td id="c1">cell size contained, text outside the box</td><td id="c2">cell hidden</td></tr></table>
+</body>
+</html>
