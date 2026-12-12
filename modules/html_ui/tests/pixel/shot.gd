@@ -35,10 +35,20 @@ func _run() -> void:
 				names.append(f.get_basename())
 		names.sort()
 	DirAccess.make_dir_recursive_absolute(out_dir)
-	root.size = SIZE
-	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	var failed := 0
 	for n in names:
+		# A fixture named *_2x is the same page at twice the density: an 800x600 window whose canvas is scaled 2x, as Chrome's
+		# deviceScaleFactor 2 shot is (the view still lays out in 400x300 CSS px, and SVG is rasterised at 2x).
+		if n.ends_with("_2x"):
+			root.size = SIZE * 2
+			root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+			root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+			root.content_scale_size = SIZE
+		else:
+			root.size = SIZE
+			root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		for k in 12: # the window takes a few frames to change size
+			await process_frame
 		var path := "%s/%s.html" % [FIXTURES_DIR, n]
 		if not FileAccess.file_exists(path):
 			printerr("shot: %s: no such fixture" % n)
@@ -51,6 +61,8 @@ func _run() -> void:
 		view.size = Vector2(SIZE)
 		view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 		view.call("update_now")
+		if OS.get_environment("SHOT_DEBUG") != "":
+			print("  scale ", (view as Control).get_screen_transform().get_scale(), " final ", root.get_final_transform().get_scale(), " win ", root.size)
 		# Let the canvas items reach the screen: a few frames, then read the window back.
 		for k in 4:
 			await process_frame

@@ -337,7 +337,7 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 				} else {
 					return false;
 				}
-			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || k->value.to_lower().ends_with("gradient"))))) {
+			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set") || k->value.to_lower().ends_with("gradient"))))) {
 				int b = r.i;
 				if (k->type == CSS_TOKEN_IDENT) {
 					r.next();

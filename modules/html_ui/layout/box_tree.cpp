@@ -298,6 +298,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	bool has_aw = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "width"), aw);
 	bool has_ah = !is_img && parse_px_attr(attr_or_empty(dom, p_node, "height"), ah);
 
+	Vector2 media_size; // what a canvas or video content says of its size
+	bool no_ratio = false; // an object with a size and no intrinsic ratio: one side given leaves the other at its default
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
 		String src = attr_or_empty(dom, p_node, "src");
@@ -358,6 +360,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		if (!has_aw && !has_ah && !has_vb) {
 			size = Vector2(300, 150);
 		}
+		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
@@ -430,7 +433,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		// canvas, video, iframe, embed, object, godot-slot: width/height attributes or the 300x150 default (CSS 2 10.3.2).
 		size = Vector2(has_aw ? aw : 300, has_ah ? ah : 150);
 		// A canvas with no width and height takes its texture's size, a video the frame's (or its poster's before the first).
-		Vector2 media_size;
+		media_size = Vector2();
 		if (tag == StringName("video") && p_ctx.eng.media && p_ctx.eng.media->media_shows_poster(p_node)) {
 			const String poster = attr_or_empty(dom, p_node, "poster");
 			if (!poster.is_empty() && svg_is_svg_path(poster)) {
@@ -457,7 +460,9 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				size.y = size.x * media_size.y / media_size.x;
 			}
 		}
-		if (size.y > 0) {
+		// A canvas has the ratio of its size; a frame, and a video before it knows its frame size, have none.
+		no_ratio = tag == StringName("iframe") || (tag == StringName("video") && !(media_size.x > 0.0f && media_size.y > 0.0f));
+		if (size.y > 0 && !no_ratio) {
 			ratio = size.x / size.y;
 		}
 	}
@@ -467,7 +472,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	// Form controls have an intrinsic size but no intrinsic ratio in Chrome: an <input> with a width and no height keeps its
 	// own height.
 	const bool form_control = tag == StringName("input") || tag == StringName("textarea") || tag == StringName("select") || tag == StringName("progress") || tag == StringName("meter");
-	if (form_control) {
+	if (form_control || no_ratio) {
 		bx.intrinsic_ratio = 0.0f;
 	} else if (ratio == 0.0f && size.x >= 0 && size.y > 0) {
 		bx.intrinsic_ratio = size.x / size.y;

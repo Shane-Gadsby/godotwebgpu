@@ -34,6 +34,7 @@
 
 #include "../style/css_values.h"
 
+#include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
 
@@ -66,7 +67,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	Window *win = is_inside_tree() ? get_window() : nullptr;
 	Vector2 insets[2]; // (left, top) and (right, bottom), in CSS px
 	if (ds && win) {
-		const Transform2D xf = get_global_transform_with_canvas();
+		const Transform2D xf = get_viewport()->get_final_transform() * get_global_transform_with_canvas();
 		scale = MAX(0.01f, xf.get_scale().x);
 		on_screen = Rect2(xf.get_origin(), get_size() * xf.get_scale());
 		if (!win->is_embedded()) {
@@ -96,7 +97,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 			v[StringName("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
 			v[StringName("titlebar-area-height")] = px_text(title.z / scale);
 		}
-		const int keyboard = ds ? ds->virtual_keyboard_get_height() : 0;
+		const int keyboard = ds && ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD) ? ds->virtual_keyboard_get_height() : 0;
 		const float kb = keyboard > 0 ? keyboard / scale : 0.0f;
 		v[StringName("keyboard-inset-height")] = px_text(kb);
 		v[StringName("keyboard-inset-bottom")] = px_text(kb);
@@ -115,7 +116,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 float HtmlView::_raster_scale() const {
 	float scale = MAX(1.0f, system_env.device_pixel_ratio); // polled once a second with the rest of the display's answers
 	if (is_inside_tree()) {
-		scale = MAX(scale, get_global_transform_with_canvas().get_scale().x);
+		scale = MAX(scale, (get_viewport()->get_final_transform() * get_global_transform_with_canvas()).get_scale().x); // the window's stretch included
 	}
 	if (raster_scale_override > 0.0f) {
 		scale = raster_scale_override;

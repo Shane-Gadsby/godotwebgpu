@@ -103,7 +103,7 @@ function pageWalker() {
 }
 
 function serve(rootDir) {
-	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"};
 	const server = http.createServer((req, res) => {
 		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
 		const file = path.join(rootDir, rel);

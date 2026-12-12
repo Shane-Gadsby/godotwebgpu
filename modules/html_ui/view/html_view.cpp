@@ -411,6 +411,9 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	// Device pixels per CSS px: the display's scale, or what the canvas scale (content scale, a zoomed parent) makes it. image-set()
+	// and (resolution) read it, and SVG is rasterised at it.
+	env.device_pixel_ratio = _raster_scale();
 	_apply_accessibility_environment(env);
 	_fill_env_vars(env);
 	return env;
