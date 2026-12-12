@@ -74,14 +74,15 @@ static Rect2 pseudo_rect(HtmlView *p_view, const String &p_id, PseudoElement p_p
 // 100x40, above the button (position-area: top) and flips below it, then to the left, then the right.
 static String page(float p_bx, float p_by, const String &p_extra = String(), const String &p_fallbacks = "flip-block, left, right") {
 	return String("<style>body{margin:0} #b{position:absolute;left:") + rtos(p_bx) + "px;top:" + rtos(p_by) + "px;width:120px;height:30px;anchor-name:--b}"
-		   " #t{position:absolute;margin:0;padding:0;border:0;width:100px;height:40px;position-anchor:--b;position-area:top;position-try-fallbacks:" + p_fallbacks + ";container-type:anchored}"
-		   // The tail: centred on the item along the edge (anchor(center) is in the tooltip's own padding box), kept 10px from the ends,
-		   // on the top edge by default.
-		   " #t::after{content:'';position:absolute;width:10px;height:10px;left:clamp(10px, anchor(center), calc(100% - 10px));top:100%}"
-		   " @container anchored(-godot-side: bottom){#t::after{top:auto;bottom:100%}}"
-		   " @container anchored(-godot-side: left){#t::after{left:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}"
-		   " @container anchored(-godot-side: right){#t::after{left:auto;right:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}" +
-		   p_extra + "</style><div id='b'></div><div id='t'></div>";
+																											  " #t{position:absolute;margin:0;padding:0;border:0;width:100px;height:40px;position-anchor:--b;position-area:top;position-try-fallbacks:" +
+			p_fallbacks + ";container-type:anchored}"
+						  // The tail: centred on the item along the edge (anchor(center) is in the tooltip's own padding box), kept 10px from the ends,
+						  // on the top edge by default.
+						  " #t::after{content:'';position:absolute;width:10px;height:10px;left:clamp(10px, anchor(center), calc(100% - 10px));top:100%}"
+						  " @container anchored(-godot-side: bottom){#t::after{top:auto;bottom:100%}}"
+						  " @container anchored(-godot-side: left){#t::after{left:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}"
+						  " @container anchored(-godot-side: right){#t::after{left:auto;right:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}" +
+			p_extra + "</style><div id='b'></div><div id='t'></div>";
 }
 
 static float centre_x(const Rect2 &p_r) {

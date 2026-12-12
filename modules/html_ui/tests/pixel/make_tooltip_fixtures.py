@@ -47,10 +47,9 @@ FIXTURES = {
 
 def page(name, button, size):
     x, y, w, h = button
-    return (
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s</title><style>\n%s#b{left:%dpx;top:%dpx;width:%dpx;height:%dpx}\n.tip{width:%dpx;height:%dpx}\n</style></head>\n"
-        "<body><div id=\"b\"></div><div class=\"tip\"></div></body></html>\n" % (name, CSS, x, y, w, h, size[0], size[1])
-    )
+    head = f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>{name}</title><style>\n'
+    rules = f"#b{{left:{x}px;top:{y}px;width:{w}px;height:{h}px}}\n.tip{{width:{size[0]}px;height:{size[1]}px}}\n"
+    return head + CSS + rules + '</style></head>\n<body><div id="b"></div><div class="tip"></div></body></html>\n'
 
 
 def main():
@@ -61,7 +60,7 @@ def main():
             f.write(html)
         if literal is not None:
             with open(os.path.join(HERE, "fixtures", "chrome_twins", name + ".html"), "w") as f:
-                f.write(html.replace("anchor(center, 50%)", "%dpx" % literal))
+                f.write(html.replace("anchor(center, 50%)", f"{literal}px"))
 
 
 if __name__ == "__main__":
