@@ -280,6 +280,9 @@ struct Box {
 	// collapsed grid lines and not from the box's own style (set when the box tree is built).
 	EdgeSizes border_override;
 	bool has_border_override = false;
+	// With border_override: the sides (bit 0 top, 1 right, 2 bottom, 3 left) whose collapsed line this box paints, because its
+	// border wins the grid line segment. Paint draws the line at its full width, centred on the box's edge.
+	uint8_t collapsed_paint = 0;
 
 	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
 	Vector2 sticky_shift;

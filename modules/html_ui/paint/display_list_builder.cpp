@@ -616,7 +616,9 @@ class Builder {
 		op.shape = p_shape;
 		// Color() is opaque black: a border-only box (a list row with a border-bottom) must start fully transparent.
 		op.color = p_background ? p_style.background_color : Color(0, 0, 0, 0);
-		if (p_borders) {
+		// A border-collapse table and its cells draw their borders as collapsed lines, after every cell's background
+		// (emit_collapsed_borders).
+		if (p_borders && !p_box.has_border_override) {
 			const float widths[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 			for (int i = 0; i < 4; i++) {
 				if (side_has_border(p_style, i) || (widths[i] > 0.0f && p_style.border_style[i] != BORDER_NONE && p_style.border_style[i] != BORDER_HIDDEN)) {
@@ -988,6 +990,71 @@ class Builder {
 			op.shape = p_shape;
 			op.shadow = sh;
 			emit(op);
+		}
+	}
+
+	// ---- Collapsed borders (border-collapse: collapse) ----
+
+	// A collapsed line is drawn once, at its full width, centred on the grid line, from the box whose border wins the segment
+	// (Box::collapsed_paint). A cell's border box edge is the grid line and holds half the line, so the ring grows by that half on
+	// each side it paints; the table's border box already is the outer half plus the cell's, so it draws as it stands.
+	void emit_collapsed_box(BoxId p_id) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!st || !b.has_border_override || b.collapsed_paint == 0 || st->visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		const bool is_table = st->display == DISPLAY_TABLE || st->display == DISPLAY_INLINE_TABLE;
+		const float half[4] = { b.border_override.top, b.border_override.right, b.border_override.bottom, b.border_override.left };
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.color = Color(0, 0, 0, 0);
+		Rect2 r = b.border_rect;
+		float grow[4] = {};
+		bool any = false;
+		for (int i = 0; i < 4; i++) {
+			if ((b.collapsed_paint & (1 << i)) == 0 || half[i] <= 0.0f) {
+				continue;
+			}
+			any = true;
+			op.border_widths[i] = half[i] * 2.0f;
+			op.border_colors[i] = st->border_color[i];
+			op.border_styles[i] = st->border_style[i];
+			grow[i] = is_table ? 0.0f : half[i];
+		}
+		if (!any) {
+			return;
+		}
+		r.position -= Vector2(grow[3], grow[0]);
+		r.size += Vector2(grow[3] + grow[1], grow[0] + grow[2]);
+		op.shape.rect = r;
+		emit(op);
+	}
+
+	// After the table's own and its cells' backgrounds: the table's lines, then each cell's.
+	void emit_collapsed_borders(BoxId p_table) {
+		const ComputedStyle *st = box(p_table).style;
+		if (!st || (st->display != DISPLAY_TABLE && st->display != DISPLAY_INLINE_TABLE) || !st->border_collapse) {
+			return;
+		}
+		emit_collapsed_box(p_table);
+		LocalVector<BoxId> todo;
+		todo.push_back(p_table);
+		while (!todo.is_empty()) {
+			const BoxId parent = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			LocalVector<BoxId> kids;
+			for (BoxId c = box(parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				kids.push_back(c);
+			}
+			for (int i = kids.size() - 1; i >= 0; i--) { // so that they pop in document order
+				const Box &cb = box(kids[i]);
+				if (cb.has_border_override) {
+					emit_collapsed_box(kids[i]); // a cell: what is inside it is no part of this table's grid
+				} else if (cb.style && cb.style->display != DISPLAY_TABLE && cb.style->display != DISPLAY_INLINE_TABLE) {
+					todo.push_back(kids[i]);
+				}
+			}
 		}
 	}
 
@@ -1671,6 +1738,9 @@ class Builder {
 				emit_own(c);
 			}
 			walk_blocks(c);
+			if (cb.has_border_override && cb.style && cb.style->border_collapse) {
+				emit_collapsed_borders(c);
+			}
 		}
 	}
 
@@ -2426,6 +2496,9 @@ class Builder {
 		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
 			paint_list(lists.neg);
 			walk_blocks(p_id);
+			if (b.has_border_override && st && st->border_collapse) {
+				emit_collapsed_borders(p_id);
+			}
 			walk_inline(p_id);
 			paint_list(lists.zero);
 			paint_list(lists.pos);

@@ -214,4 +214,139 @@ TEST_CASE("[HtmlUI][Paint] descendants of a positioned box without a stacking co
 	memdelete(view);
 }
 
+// ---- Positioned boxes inside positioned boxes (board task 220, from the 199 benchmarks) ----
+
+static int count_box_ops(const DisplayList &p_list, const Color &p_color) {
+	int n = 0;
+	for (const PaintOp &op : p_list.ops) {
+		n += (op.type == PAINT_BOX && op.color.is_equal_approx(p_color)) ? 1 : 0;
+	}
+	return n;
+}
+
+TEST_CASE("[HtmlUI][Paint] an absolute box inside an absolute or relative parent paints both backgrounds, in every nesting") {
+	const char *wrappers[] = {
+		"",
+		"<div style='position:absolute;left:5px;top:5px;width:150px;height:120px;background:#222222'>%s</div>",
+		"<div style='position:relative;width:150px;height:120px;background:#222222'>%s</div>",
+		"<div style='overflow:auto;width:150px;height:120px;background:#222222'><div style='position:relative'>%s</div></div>",
+	};
+	const char *parents[] = { "position:absolute", "position:relative", "position:absolute;z-index:3", "position:relative;opacity:0.9" };
+	for (const char *wrapper : wrappers) {
+		for (const char *parent : parents) {
+			const String inner = String("<div style='") + parent + ";left:10px;top:10px;width:80px;height:70px;background:#333333'>" +
+					"<div style='position:absolute;left:5px;top:5px;width:20px;height:20px;background:#00ff00'></div></div>";
+			const String html = String(wrapper).is_empty() ? inner : vformat(String(wrapper), inner);
+			HtmlView *view = make_view(html);
+			const DisplayList &list = view->get_display_list();
+			const String what = String(wrapper) + " / " + parent;
+			CHECK_MESSAGE(count_box_ops(list, Color(0.2f, 0.2f, 0.2f)) == 1, what.utf8().get_data());
+			CHECK_MESSAGE(count_box_ops(list, Color(0, 1, 0)) == 1, what.utf8().get_data());
+			CHECK_MESSAGE(find_box_op(list, Color(0, 1, 0)) > find_box_op(list, Color(0.2f, 0.2f, 0.2f)), what.utf8().get_data());
+			memdelete(view);
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] position:relative grid items inside an absolute grid are painted") {
+	HtmlView *view = make_view(
+			"<div style='position:absolute;left:10px;top:10px;display:grid;grid-template-columns:30px 30px;grid-template-rows:25px 25px;gap:4px;background:#333333'>"
+			"<div style='position:relative;background:#ff0000'></div>"
+			"<div style='position:relative;left:2px;background:#00ff00'></div>"
+			"<div style='position:relative;top:2px;background:#0000ff'></div>"
+			"<div style='position:relative;z-index:2;background:#ffff00'></div></div>");
+	const DisplayList &list = view->get_display_list();
+	const int grid = find_box_op(list, Color(0.2f, 0.2f, 0.2f));
+	CHECK(grid >= 0);
+	const Color items[4] = { Color(1, 0, 0), Color(0, 1, 0), Color(0, 0, 1), Color(1, 1, 0) };
+	for (const Color &c : items) {
+		const int op = find_box_op(list, c);
+		CHECK_MESSAGE(op > grid, "a relative grid item is painted over the grid");
+		CHECK(count_box_ops(list, c) == 1);
+	}
+	memdelete(view);
+}
+
+// ---- Collapsed table borders (board task 247) ----
+
+static Vector<const PaintOp *> bordered_ops(const DisplayList &p_list) {
+	Vector<const PaintOp *> found;
+	for (const PaintOp &op : p_list.ops) {
+		if (op.type == PAINT_BOX && (op.border_widths[0] > 0.0f || op.border_widths[1] > 0.0f || op.border_widths[2] > 0.0f || op.border_widths[3] > 0.0f)) {
+			found.push_back(&op);
+		}
+	}
+	return found;
+}
+
+TEST_CASE("[HtmlUI][Paint] a collapsed table draws each grid line once at its full width, over the cell backgrounds") {
+	HtmlView *view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'>"
+			"<tr><td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000;background:#00ff00'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000;background:#00ff00'></td></tr>"
+			"<tr><td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000;background:#00ff00'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000;background:#00ff00'></td></tr></table>");
+	const DisplayList &list = view->get_display_list();
+	const Vector<const PaintOp *> lines = bordered_ops(list);
+	// One top line per cell: the half borders the cells hold are not drawn one by one (that is a 0.5 px line, anti-aliased over
+	// two rows of pixels).
+	CHECK(lines.size() == 4);
+	int last_bg = -1;
+	for (int i = 0; i < list.ops.size(); i++) {
+		if (list.ops[i].type == PAINT_BOX && list.ops[i].color.is_equal_approx(Color(0, 1, 0))) {
+			last_bg = i;
+		}
+	}
+	for (const PaintOp *op : lines) {
+		CHECK(op->border_widths[0] == doctest::Approx(1.0f));
+		CHECK(op->border_widths[1] == 0.0f);
+		CHECK(op->border_widths[2] == 0.0f);
+		CHECK(op->border_widths[3] == 0.0f);
+		CHECK(op->color.a == doctest::Approx(0.0f));
+		CHECK((op - list.ops.ptr()) > last_bg);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] a collapsed line is drawn by the border that wins it: the widest, then hidden removes it") {
+	HtmlView *view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'><tr>"
+			"<td style='width:20px;height:10px;padding:0;border-right:1px solid #ff0000'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-left:3px solid #0000ff'></td></tr></table>");
+	Vector<const PaintOp *> lines = bordered_ops(view->get_display_list());
+	REQUIRE(lines.size() == 1);
+	CHECK(lines[0]->border_widths[3] == doctest::Approx(3.0f));
+	CHECK(lines[0]->border_colors[3].is_equal_approx(Color(0, 0, 1)));
+	CHECK(lines[0]->border_widths[1] == 0.0f);
+	memdelete(view);
+
+	view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'><tr>"
+			"<td style='width:20px;height:10px;padding:0;border-right:1px solid #ff0000'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-left:3px hidden #0000ff'></td></tr></table>");
+	CHECK(bordered_ops(view->get_display_list()).size() == 0);
+	memdelete(view);
+
+	// Same width and style: a cell wins over the table, and the cell nearer the top left over the other.
+	view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px;border:2px solid #ff0000'><tr>"
+			"<td style='width:20px;height:10px;padding:0;border:2px solid #00ff00'></td>"
+			"<td style='width:20px;height:10px;padding:0;border:2px solid #0000ff'></td></tr></table>");
+	lines = bordered_ops(view->get_display_list());
+	for (const PaintOp *op : lines) {
+		for (int i = 0; i < 4; i++) {
+			const bool table_line = op->border_widths[i] > 0.0f && op->border_colors[i].is_equal_approx(Color(1, 0, 0));
+			CHECK_MESSAGE(!table_line, "the table loses to a cell of the same width");
+		}
+	}
+	int shared = 0;
+	for (const PaintOp *op : lines) {
+		shared += (op->border_widths[1] > 0.0f && op->border_colors[1].is_equal_approx(Color(0, 1, 0))) ? 1 : 0;
+		const bool second_cell_left = op->border_widths[3] > 0.0f && op->border_colors[3].is_equal_approx(Color(0, 0, 1));
+		CHECK_MESSAGE(!second_cell_left, "the shared line is the first cell's");
+	}
+	CHECK(shared == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint
