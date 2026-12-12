@@ -165,7 +165,17 @@ LangSnippet lang_template_expand(const LangTemplate &p_template, const String &p
 			continue;
 		}
 		if (name == "SELECTION") {
-			out += p_selection;
+			// The lines of a selection after the first sit under the first, which is where the template put it.
+			const int line_begin = out.rfind_char('\n') + 1;
+			int indent_end = line_begin;
+			while (indent_end < out.length() && (out[indent_end] == ' ' || out[indent_end] == '\t')) {
+				indent_end++;
+			}
+			const String indent = out.substr(line_begin, indent_end - line_begin);
+			Vector<String> selected = p_selection.replace("\r", "").split("\n", true);
+			for (int k = 0; k < selected.size(); k++) {
+				out += (k > 0 ? (selected[k].is_empty() ? String("\n") : "\n" + indent) : String()) + selected[k];
+			}
 			continue;
 		}
 		const String value = p_template.get_default(name);
@@ -263,6 +273,19 @@ const Vector<LangTemplate> &lang_builtin_templates() {
 	templates.push_back(make_template("transition", "A transition on one property", TEMPLATE_CSS_BLOCK,
 			"transition: $PROPERTY$ $DURATION$ $EASING$;$END$",
 			vars({ "PROPERTY", "opacity", "DURATION", "0.2s", "EASING", "ease-out" })));
+	// The ones that wrap the selection (Surround with Live Template).
+	templates.push_back(make_template("wrapdiv", "Surround the selection with a div", TEMPLATE_HTML,
+			"<div class=\"$CLASS$\">\n\t$SELECTION$\n</div>$END$",
+			vars({ "CLASS", "box" })));
+	templates.push_back(make_template("wrapif", "Surround the selection so it shows only while a condition holds", TEMPLATE_HTML,
+			"<template bind:if=\"$CONDITION$\">\n\t$SELECTION$\n</template>$END$",
+			vars({ "CONDITION", "visible" })));
+	templates.push_back(make_template("wrapmedia", "Surround the rules with a media query", TEMPLATE_CSS_SHEET,
+			"@media ($FEATURE$: $VALUE$) {\n\t$SELECTION$\n}$END$",
+			vars({ "FEATURE", "min-width", "VALUE", "600px" })));
+	templates.push_back(make_template("wraprule", "Surround the declarations with a rule", TEMPLATE_CSS_BLOCK,
+			"$SELECTOR$ {\n\t$SELECTION$\n}$END$",
+			vars({ "SELECTOR", "&:hover" })));
 	return templates;
 }
 
@@ -406,6 +429,29 @@ String lang_templates_to_json(const Vector<LangTemplate> &p_templates) {
 	Dictionary root;
 	root["templates"] = entries;
 	return JSON::stringify(root, "\t", false) + "\n";
+}
+
+void lang_templates_layer(Vector<LangTemplate> &r_user, Vector<String> &r_disabled, const Vector<LangTemplate> &p_over_user, const Vector<String> &p_over_disabled) {
+	Vector<LangTemplate> kept;
+	for (const LangTemplate &under : r_user) {
+		bool replaced = false;
+		for (const LangTemplate &over : p_over_user) {
+			if (over.abbreviation == under.abbreviation && (over.contexts & under.contexts) != 0) {
+				replaced = true;
+				break;
+			}
+		}
+		if (!replaced) {
+			kept.push_back(under);
+		}
+	}
+	kept.append_array(p_over_user);
+	r_user = kept;
+	for (const String &name : p_over_disabled) {
+		if (!r_disabled.has(name)) {
+			r_disabled.push_back(name);
+		}
+	}
 }
 
 Vector<LangTemplate> lang_templates_merge(const Vector<LangTemplate> &p_user, const Vector<String> &p_disabled) {

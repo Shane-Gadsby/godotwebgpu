@@ -258,22 +258,58 @@ const char *const LOREM_WORDS[] = {
 
 // The first words are always the classic ones; the rest come from a generator seeded by the repetition, so every copy differs and
 // every run gives the same text.
-String lorem_text(int p_count, int p_seed) {
+// `lorem` followed by a language code (`loremfr`, `loremru10`) fills with the common words of that language instead of Latin ones. The
+// lists are everyday words, written for this editor; they are not a translation of anything.
+struct LoremLanguage {
+	const char *code;
+	const char *words; // Separated by spaces.
+};
+
+const LoremLanguage LOREM_LANGUAGES[] = {
+	{ "de", "der die und in den von zu das mit sich des auf für ist im dem nicht ein eine als auch es an werden aus er hat dass sie nach wird bei einer um am sind noch wie einem über einen so zum war haben nur oder aber vor zur bis mehr durch man sein wurde sei hier dann immer kann gibt zeit jahre land haus stadt wasser leben arbeit kinder frage weg" },
+	{ "es", "de la que el en y a los del se las por un para con no una su al lo como más pero sus le ya o este sí porque esta entre cuando muy sin sobre también me hasta hay donde quien desde todo nos durante todos uno les ni contra otros ese eso ante ellos esto antes algunos qué unos yo otro otras otra tanto esa estos mucho nada muchos cual poco ella estar estas algunas algo" },
+	{ "fr", "de la le et les des en un du une que est pour qui dans par plus pas au sur ne se ce il sont ou avec son aux cette mais comme on fait être ses tout nous elle leur sans deux aussi peut après ainsi très même entre sous ville temps monde pays jour année vie homme travail" },
+	{ "it", "di e il la che in per un è del non le si da con i una su come più ma al dei della lo anche ha sono gli nel alla o questo tutto se loro fra tra dopo molto già ancora solo casa tempo anno città mondo vita lavoro uomo giorno parte paese" },
+	{ "pt", "de a o que e do da em um para é com não uma os no se na por mais as dos como mas foi ao ele das tem seu sua ou ser quando muito nos já está eu também só pelo pela até isso ela entre era depois sem mesmo aos ter seus quem nas me esse eles você tinha foram essa num nem suas meu minha numa pelos elas havia seja qual será nós" },
+	{ "nl", "de van het een en in is dat op te zijn voor met die niet aan er om ook als bij dan maar uit nog naar over door tot ze dit wat kan werd hun meer jaar tijd land stad huis water leven werk kinderen vraag weg" },
+	{ "ru", "и в не на я что он с как а то все она так его но да ты к у же вы за бы по только её мне было вот от меня ещё нет о из ему теперь когда даже ну вдруг ли если уже или ни быть был него до вас опять уж вам ведь там потом себя ничего ей может они тут где есть надо ней для мы тебя их чем была сам чтоб без будто чего раз тоже себе под будет тогда кто этот того потому этого какой совсем ним здесь этом один почти мой тем чтобы нее сейчас были куда зачем всех никогда можно при наконец два об другой хоть после над больше тот через эти нас про них какая много разве три эту моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя такой им более всегда конечно всю между" },
+};
+
+// The language a `lorem<code>` name asks for, or -1.
+int lorem_language_index(const String &p_code) {
+	for (int i = 0; i < int(sizeof(LOREM_LANGUAGES) / sizeof(LOREM_LANGUAGES[0])); i++) {
+		if (p_code == LOREM_LANGUAGES[i].code) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+String lorem_text(int p_count, int p_seed, int p_language = -1) {
 	static const char *const OPENING[] = { "lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipisicing", "elit" };
+	Vector<String> language_words;
+	if (p_language >= 0) {
+		language_words = String(LOREM_LANGUAGES[p_language].words).split(" ", false);
+	}
 	Vector<String> words;
 	uint32_t state = 12345u + uint32_t(p_seed) * 2654435761u;
+	const bool classic = p_language < 0;
 	for (int i = 0; i < p_count; i++) {
-		if (p_seed == 0 && i < 8) {
+		if (classic && p_seed == 0 && i < 8) {
 			words.push_back(OPENING[i]);
 			continue;
 		}
 		state = state * 1664525u + 1013904223u;
-		words.push_back(LOREM_WORDS[(state >> 16) % (sizeof(LOREM_WORDS) / sizeof(LOREM_WORDS[0]))]);
+		if (classic) {
+			words.push_back(LOREM_WORDS[(state >> 16) % (sizeof(LOREM_WORDS) / sizeof(LOREM_WORDS[0]))]);
+		} else {
+			words.push_back(language_words[(state >> 16) % language_words.size()]);
+		}
 	}
 	// Sentences of 5 to 12 words; the last one ends in a full stop, a long one has a comma in the middle.
 	String out;
 	int sentence_start = 0;
-	int length = p_seed == 0 ? 8 : 5 + int((state >> 8) % 8);
+	int length = p_seed == 0 && classic ? 8 : 5 + int((state >> 8) % 8);
 	for (int i = 0; i < words.size(); i++) {
 		String w = words[i];
 		if (i == sentence_start) {
@@ -286,7 +322,7 @@ String lorem_text(int p_count, int p_seed) {
 			sentence_start = i + 1;
 			state = state * 1664525u + 1013904223u;
 			length = 5 + int((state >> 8) % 8);
-		} else if (i - sentence_start == length / 2 && length > 8 && (p_seed != 0 || i >= 8)) {
+		} else if (i - sentence_start == length / 2 && length > 8 && (p_seed != 0 || i >= 8 || !classic)) {
 			out += ",";
 		}
 	}
@@ -314,6 +350,7 @@ struct PNode {
 	String text;
 	bool has_text = false;
 	int lorem = -1; // Words, for a lorem text node.
+	int lorem_language = -1; // Index in LOREM_LANGUAGES; -1 is Latin.
 	Vector<int> children;
 	int parent = -1;
 	int repeat = 1;
@@ -531,7 +568,15 @@ class HtmlParser {
 		}
 		// lorem and lipsum, with the number of words, are text.
 		if ((node.name.begins_with("lorem") || node.name.begins_with("lipsum")) && (i >= s.length() || !(s[i] == '#' || s[i] == '.' || s[i] == '['))) {
-			const String rest = node.name.begins_with("lorem") ? node.name.substr(5) : node.name.substr(6);
+			String rest = node.name.begins_with("lorem") ? node.name.substr(5) : node.name.substr(6);
+			// A language code (`loremfr`) may come before the number of words.
+			int language = -1;
+			if (rest.length() >= 2 && is_alpha_char(rest[0]) && is_alpha_char(rest[1])) {
+				language = lorem_language_index(rest.left(2));
+				if (language >= 0) {
+					rest = rest.substr(2);
+				}
+			}
 			bool digits = true;
 			for (int k = 0; k < rest.length(); k++) {
 				digits = digits && is_digit_char(rest[k]);
@@ -539,6 +584,7 @@ class HtmlParser {
 			if (digits) {
 				node.kind = PNode::TEXT;
 				node.lorem = rest.is_empty() ? 30 : MIN(rest.to_int(), 1000);
+				node.lorem_language = language;
 				node.name = String();
 			}
 		}
@@ -690,6 +736,7 @@ struct XNode {
 	bool is_void = false;
 	bool self_close = false;
 	bool empty_block = false; // An empty <body>: its own line to type on.
+	bool own_line = false; // A text node (a comment of the `c` filter) that never shares a line.
 };
 
 struct Ctx {
@@ -932,7 +979,7 @@ public:
 				case PNode::TEXT: {
 					XNode x;
 					x.is_text = true;
-					const String text = n.lorem >= 0 ? lorem_text(n.lorem, c.index) : resolve_numbers(n.text, c, wrap_all);
+					const String text = n.lorem >= 0 ? lorem_text(n.lorem, c.index, n.lorem_language) : resolve_numbers(n.text, c, wrap_all);
 					x.lines = split_lines(text);
 					r_out.push_back(x);
 				} break;
@@ -1033,6 +1080,148 @@ public:
 	}
 };
 
+// ==== HTML: filters ====
+
+// `ul>li.item*3|c|bem`: what follows a `|` outside brackets, braces and quotes is a filter, applied to the expansion in order.
+bool split_filters(const String &p_abbreviation, String &r_abbreviation, Vector<String> &r_filters, String &r_error) {
+	int depth = 0;
+	char32_t quote = 0;
+	int bar = -1;
+	for (int i = 0; i < p_abbreviation.length(); i++) {
+		const char32_t c = p_abbreviation[i];
+		if (c == '\\') {
+			i++;
+		} else if (quote) {
+			if (c == quote) {
+				quote = 0;
+			}
+		} else if (c == '"' || c == '\'') {
+			quote = c;
+		} else if (c == '[' || c == '{') {
+			depth++;
+		} else if (c == ']' || c == '}') {
+			depth--;
+		} else if (c == '|' && depth <= 0) {
+			bar = i;
+			break;
+		}
+	}
+	if (bar < 0) {
+		r_abbreviation = p_abbreviation;
+		return true;
+	}
+	r_abbreviation = p_abbreviation.left(bar);
+	for (const String &raw : p_abbreviation.substr(bar + 1).split("|", true)) {
+		const String name = raw.strip_edges();
+		if (name != "c" && name != "bem") {
+			r_error = name.is_empty() ? String("a | needs a filter after it") : vformat("unknown filter \"%s\"", name);
+			return false;
+		}
+		r_filters.push_back(name);
+	}
+	return true;
+}
+
+int find_attribute(const XNode &p_node, const String &p_name) {
+	for (int i = 0; i < p_node.attrs.size(); i++) {
+		if (p_node.attrs[i].name == p_name) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The `bem` filter: a class that starts with `-` is an element of the nearest block above (`--` of the block above that), one that starts
+// with `_` a modifier of the element's own first class (or of the nearest block when it has none), and a plain class opens a block
+// for what is inside. `.b>.-e._m` is `class="b"` > `class="b__e b__e_m"`.
+void apply_bem(Vector<XNode> &r_nodes, const Vector<String> &p_blocks) {
+	for (XNode &node : r_nodes) {
+		if (node.is_text) {
+			continue;
+		}
+		Vector<String> blocks = p_blocks;
+		const int at = find_attribute(node, "class");
+		if (at >= 0 && node.attrs[at].has_value) {
+			String own;
+			String opened;
+			Vector<String> classes;
+			Vector<String> modifiers;
+			for (const String &token : node.attrs[at].value.split(" ", false)) {
+				if (token.begins_with("-")) {
+					int dashes = 0;
+					while (dashes < token.length() && token[dashes] == '-') {
+						dashes++;
+					}
+					const String name = token.substr(dashes);
+					const int level = blocks.size() - dashes;
+					const String resolved = name.is_empty() ? token : (level >= 0 ? blocks[level] + "__" + name : name);
+					classes.push_back(resolved);
+					if (own.is_empty()) {
+						own = resolved;
+					}
+				} else if (token.begins_with("_") && token.length() > 1) {
+					modifiers.push_back(token);
+				} else {
+					classes.push_back(token);
+					if (own.is_empty()) {
+						own = token;
+					}
+					if (opened.is_empty()) {
+						opened = token;
+					}
+				}
+			}
+			if (!modifiers.is_empty()) {
+				String base = own;
+				if (base.is_empty() && !blocks.is_empty()) {
+					base = blocks[blocks.size() - 1];
+					classes.push_back(base);
+				}
+				for (const String &m : modifiers) {
+					classes.push_back(base + m);
+				}
+			}
+			node.attrs.write[at].value = String(" ").join(classes);
+			if (!opened.is_empty()) {
+				blocks.push_back(opened);
+			}
+		}
+		apply_bem(node.children, blocks);
+	}
+}
+
+// The `c` filter: a comment after each element that has an id or a class, which says which it was: `<!-- /#main.page -->`.
+void apply_comments(Vector<XNode> &r_nodes) {
+	Vector<XNode> out;
+	for (XNode &node : r_nodes) {
+		if (!node.is_text) {
+			apply_comments(node.children);
+		}
+		out.push_back(node);
+		if (node.is_text || node.is_void || node.self_close) {
+			continue;
+		}
+		String label;
+		const int id = find_attribute(node, "id");
+		if (id >= 0 && !node.attrs[id].value.is_empty()) {
+			label += "#" + node.attrs[id].value;
+		}
+		const int klass = find_attribute(node, "class");
+		if (klass >= 0 && !node.attrs[klass].value.strip_edges().is_empty()) {
+			label += "." + String(".").join(node.attrs[klass].value.split(" ", false));
+		}
+		if (label.is_empty()) {
+			continue;
+		}
+		XNode comment;
+		comment.is_text = true;
+		comment.own_line = true;
+		comment.lines.push_back("<!-- /" + label + " -->");
+		out.push_back(comment);
+	}
+	r_nodes = out;
+}
+
 // ==== HTML: writing ====
 
 bool is_inline_name(const String &p_name) {
@@ -1045,7 +1234,7 @@ bool is_boolean_attribute(const String &p_name) {
 
 bool is_inline_flow(const XNode &p_node) {
 	if (p_node.is_text) {
-		return p_node.lines.size() <= 1;
+		return p_node.lines.size() <= 1 && !p_node.own_line;
 	}
 	if (!is_inline_name(p_node.name)) {
 		return false;
@@ -1167,6 +1356,18 @@ LangEmmetResult lang_emmet_expand_html(const String &p_abbreviation, const LangE
 	} else if (abbreviation.ends_with("+") && find_snippet(abbreviation)) {
 		abbreviation = find_snippet(abbreviation)->abbreviation;
 	}
+	Vector<String> filters;
+	{
+		String without_filters;
+		if (!split_filters(abbreviation, without_filters, filters, result.error)) {
+			return result;
+		}
+		abbreviation = without_filters;
+		if (abbreviation.is_empty()) {
+			result.error = "empty";
+			return result;
+		}
+	}
 	PTree tree;
 	HtmlParser parser(abbreviation, tree);
 	if (!parser.parse()) {
@@ -1186,6 +1387,13 @@ LangEmmetResult lang_emmet_expand_html(const String &p_abbreviation, const LangE
 	if (nodes.is_empty()) {
 		result.error = "nothing to write";
 		return result;
+	}
+	for (const String &filter : filters) {
+		if (filter == "bem") {
+			apply_bem(nodes, Vector<String>());
+		} else if (filter == "c") {
+			apply_comments(nodes);
+		}
 	}
 	Writer writer;
 	writer.indent = p_options.indent;
@@ -1609,9 +1817,134 @@ String lang_emmet_css_property(const String &p_abbreviation) {
 	return resolve_css_head(p_abbreviation.left(head_end), p_abbreviation.substr(head_end), false).property;
 }
 
-LangEmmetResult lang_emmet_expand_css(const String &p_abbreviation, const LangEmmetOptions &p_options) {
+namespace {
+
+// ==== CSS: at-rules and wrapping ====
+
+// An at-rule abbreviation (`@m`) and what it stands for. In the text, `[[words]]` is a stop with those words selected, `|` an empty
+// stop and `{BODY}` where the rules or declarations of the block go: a stop, or the wrapped text. The last stop is where the caret ends.
+struct CssAtRule {
+	const char *abbreviations; // Separated by spaces.
+	const char *text;
+};
+
+const CssAtRule CSS_AT_RULES[] = {
+	{ "@i @import", "@import url(|);" },
+	{ "@m @mq @media", "@media [[screen]] {\n\t{BODY}\n}" },
+	{ "@f @ff @font-face", "@font-face {\n\tfont-family: [[name]];\n\tsrc: url(|);\n}" },
+	{ "@kf @keyframes", "@keyframes [[name]] {\n\tfrom {\n\t\t|\n\t}\n\tto {\n\t\t\n\t}\n}" },
+	{ "@s @supports", "@supports ([[display: grid]]) {\n\t{BODY}\n}" },
+	{ "@c @container", "@container ([[min-width: 400px]]) {\n\t{BODY}\n}" },
+	{ "@l @layer", "@layer [[name]] {\n\t{BODY}\n}" },
+};
+
+const CssAtRule *find_css_at_rule(const String &p_abbreviation) {
+	for (const CssAtRule &rule : CSS_AT_RULES) {
+		for (const String &name : String(rule.abbreviations).split(" ", false)) {
+			if (name == p_abbreviation) {
+				return &rule;
+			}
+		}
+	}
+	return nullptr;
+}
+
+// The snippet of a CssAtRule or a selector rule's text: p_wrap, when given, replaces {BODY}, indented under the block.
+LangSnippet css_block_snippet(const String &p_text, const String *p_wrap) {
+	String out;
+	Vector<LangSnippetField> fields;
+	Vector<int> ends;
+	Vector<int> begins;
+	int i = 0;
+	const int n = p_text.length();
+	while (i < n) {
+		if (p_text.substr(i, 6) == "{BODY}") {
+			if (p_wrap) {
+				Vector<String> lines = dedent(split_lines(*p_wrap));
+				for (int k = 0; k < lines.size(); k++) {
+					out += (k > 0 ? (lines[k].is_empty() ? String("\n") : String("\n\t")) : String()) + lines[k];
+				}
+			} else {
+				begins.push_back(out.length());
+				ends.push_back(out.length());
+			}
+			i += 6;
+		} else if (p_text.substr(i, 2) == "[[") {
+			const int close = p_text.find("]]", i + 2);
+			const String words = p_text.substr(i + 2, close - i - 2);
+			begins.push_back(out.length());
+			out += words;
+			ends.push_back(out.length());
+			i = close + 2;
+		} else if (p_text[i] == '|') {
+			begins.push_back(out.length());
+			ends.push_back(out.length());
+			i++;
+		} else {
+			out += p_text[i];
+			i++;
+		}
+	}
+	if (p_wrap && !begins.is_empty()) {
+		// The wrapped text is the body, so the caret ends after the block.
+		begins.push_back(out.length());
+		ends.push_back(out.length());
+	}
+	LangSnippet snippet;
+	snippet.text = out;
+	for (int k = 0; k < begins.size() - 1; k++) {
+		LangSnippetField f;
+		f.ranges.push_back(LangRange(begins[k], ends[k]));
+		snippet.fields.push_back(f);
+	}
+	if (!begins.is_empty()) {
+		snippet.exit = ends[ends.size() - 1];
+	}
+	return snippet;
+}
+
+} // namespace
+
+LangEmmetResult lang_emmet_expand_css(const String &p_abbreviation, const LangEmmetOptions &p_options, const String *p_wrap_content) {
 	LangEmmetResult result;
 	const String abbreviation = p_abbreviation.strip_edges();
+	if (abbreviation.begins_with("@")) {
+		// An at-rule: an abbreviation, or its name and a prelude of the author's (`@media (min-width: 600px)`).
+		if (const CssAtRule *rule = find_css_at_rule(abbreviation)) {
+			result.snippet = css_block_snippet(rule->text, p_wrap_content);
+			result.ok = true;
+			return result;
+		}
+		const int space = abbreviation.find(" ");
+		if (space > 1 && p_wrap_content) {
+			const CssAtRule *rule = find_css_at_rule(abbreviation.left(space));
+			const String name = abbreviation.substr(1, space - 1);
+			if (rule || name == "media" || name == "supports" || name == "container" || name == "layer") {
+				result.snippet = css_block_snippet(abbreviation + " {\n\t{BODY}\n}", p_wrap_content);
+				result.ok = true;
+				return result;
+			}
+		}
+		result.error = "not an at-rule abbreviation";
+		return result;
+	}
+	if (p_wrap_content) {
+		// Wrapping text in a rule: the abbreviation is its selector, as far as it is made of selector characters.
+		if (abbreviation.is_empty()) {
+			result.error = "empty";
+			return result;
+		}
+		for (int k = 0; k < abbreviation.length(); k++) {
+			const char32_t c = abbreviation[k];
+			if (!(is_alpha_char(c) || is_digit_char(c) || String("-_.#>+~*:, &").find(String::chr(c)) >= 0)) {
+				result.error = vformat("unexpected \"%s\" in a selector", String::chr(c));
+				return result;
+			}
+		}
+		result.snippet = css_block_snippet(abbreviation + " {\n\t{BODY}\n}", p_wrap_content);
+		result.ok = true;
+		return result;
+	}
 	const int head_end = css_head_end(abbreviation);
 	if (head_end == 0) {
 		result.error = "a property abbreviation starts with a letter";
@@ -1769,7 +2102,7 @@ bool is_word_char(char32_t c) {
 }
 
 bool is_html_abbreviation_char(char32_t c) {
-	return is_alpha_char(c) || is_digit_char(c) || c == '-' || c == '_' || c == ':' || c == '.' || c == '#' || c == '$' || c == '@' || c == '*' || c == '+' || c == '^' || c == '>' || c == '!' || c >= 128;
+	return is_alpha_char(c) || is_digit_char(c) || c == '-' || c == '_' || c == ':' || c == '.' || c == '#' || c == '$' || c == '@' || c == '*' || c == '+' || c == '^' || c == '>' || c == '!' || c == '|' || c >= 128;
 }
 
 // The start of the abbreviation that ends at p_caret, on the caret's line; -1 when there is none.
@@ -1835,6 +2168,20 @@ int find_html_start(const String &p_text, int p_caret) {
 bool html_is_known_word(const String &p_word, const Ref<ProjectIndexSnapshot> &p_snapshot) {
 	if (find_snippet(p_word)) {
 		return true;
+	}
+	if (p_word.begins_with("lorem") || p_word.begins_with("lipsum")) {
+		// lorem, lorem20, loremfr, loremfr20.
+		String rest = p_word.substr(p_word.begins_with("lorem") ? 5 : 6);
+		if (rest.length() >= 2 && lorem_language_index(rest.left(2)) >= 0) {
+			rest = rest.substr(2);
+		}
+		bool digits = true;
+		for (int k = 0; k < rest.length(); k++) {
+			digits = digits && is_digit_char(rest[k]);
+		}
+		if (digits) {
+			return true;
+		}
 	}
 	for (const String &t : lang_get_standard_tags()) {
 		if (t == p_word) {
@@ -1902,7 +2249,7 @@ LangEmmetMatch lang_emmet_find(const LangDocument &p_document, int p_offset, con
 		match.parent_tag = info.tag;
 		match.known = html_is_known_word(match.abbreviation, p_snapshot);
 		for (int i = 0; i < match.abbreviation.length(); i++) {
-			if (String(">+^*.#[{($").find(String::chr(match.abbreviation[i])) >= 0) {
+			if (String(">+^*.#[{($|").find(String::chr(match.abbreviation[i])) >= 0) {
 				match.syntax = true;
 			}
 		}
@@ -1912,6 +2259,26 @@ LangEmmetMatch lang_emmet_find(const LangDocument &p_document, int p_offset, con
 		}
 		match.at_start = k == 0 || text[k - 1] == '\n' || text[k - 1] == '>';
 		return match;
+	}
+	if ((info.context == CONTEXT_CSS_TOP_LEVEL || info.context == CONTEXT_CSS_AT_RULE_NAME || info.context == CONTEXT_CSS_BLOCK || info.context == CONTEXT_CSS_PROPERTY_NAME) && p_document.get_file_kind() != FILE_UNKNOWN) {
+		// An at-rule abbreviation: `@m` between the rules of a sheet, or inside a rule that nests.
+		int at = p_offset;
+		while (at > 0 && (is_alpha_char(text[at - 1]) || text[at - 1] == '-')) {
+			at--;
+		}
+		if (at > 0 && at < p_offset && text[at - 1] == '@') {
+			const String word = text.substr(at - 1, p_offset - at + 1);
+			if (find_css_at_rule(word)) {
+				match.found = true;
+				match.css = true;
+				match.range = LangRange(at - 1, p_offset);
+				match.abbreviation = word;
+				match.at_start = true;
+				match.syntax = false;
+				match.known = true;
+				return match;
+			}
+		}
 	}
 	if (info.context == CONTEXT_CSS_BLOCK || info.context == CONTEXT_CSS_PROPERTY_NAME) {
 		int i = p_offset;

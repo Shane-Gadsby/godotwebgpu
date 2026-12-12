@@ -103,6 +103,10 @@ const Vector<LangTemplate> &lang_builtin_templates();
 bool lang_templates_parse_json(const String &p_json, Vector<LangTemplate> &r_templates, Vector<String> &r_disabled, String &r_error);
 // The built-in templates as such a file: what "Edit Live Templates" starts a new file from.
 String lang_templates_to_json(const Vector<LangTemplate> &p_templates);
+// Two user files, the one for the whole editor under the one for the project: r_user and r_disabled hold the first file's entries on the
+// way in and the layers' result on the way out. A template of p_over_user replaces one of r_user with the same abbreviation and an
+// overlapping context; both files' disabled lists count.
+void lang_templates_layer(Vector<LangTemplate> &r_user, Vector<String> &r_disabled, const Vector<LangTemplate> &p_over_user, const Vector<String> &p_over_disabled);
 // The built-ins, with the user's replacing the built-in of the same abbreviation and context and the disabled ones removed.
 Vector<LangTemplate> lang_templates_merge(const Vector<LangTemplate> &p_user, const Vector<String> &p_disabled);
 
