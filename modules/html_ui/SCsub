@@ -55,7 +55,7 @@ ua_counters_gen = env_html_ui.CommandNoCache(
 )
 
 module_obj = []
-for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/"]:
+for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
