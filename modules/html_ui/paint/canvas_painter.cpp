@@ -30,6 +30,7 @@
 
 #include "canvas_painter.h"
 
+#include "display_list_builder.h"
 #include "filter_effects.h"
 #include "paint_debug.h"
 #include "projection_layer.h"
@@ -964,7 +965,7 @@ void CanvasPainter::_draw_stylebox(const PaintOp &p_op) {
 	}
 	list->styleboxes[p_op.resource_index]->draw(_run(), p_op.shape.rect);
 	if (record_digest) {
-		cur_digest = hbytes(hmix(cur_digest, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), &p_op.shape.rect, sizeof(Rect2));
+		cur_digest = hbytes(hmix(hmix(cur_digest, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial()), &p_op.shape.rect, sizeof(Rect2));
 	}
 }
 
@@ -1281,7 +1282,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_STYLEBOX:
 			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
 			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->styleboxes.size() && list->styleboxes[p_op.resource_index].is_valid()) {
-				h = hmix(h, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id());
+				h = hmix(hmix(h, (uint64_t)list->styleboxes[p_op.resource_index]->get_instance_id()), html_ui_stylebox_serial());
 			}
 			break;
 		case PAINT_TEXT: {

@@ -533,6 +533,9 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
+	void _watch_styleboxes();
+	void _on_stylebox_changed();
 	void _on_joy_changed(int p_device, bool p_connected);
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);

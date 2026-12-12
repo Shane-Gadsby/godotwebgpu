@@ -107,6 +107,11 @@ HtmlView::~HtmlView() {
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
+	for (const Ref<StyleBox> &sb : watched_styleboxes) {
+		if (sb.is_valid() && sb->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed))) {
+			sb->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed));
+		}
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
 	}
@@ -167,6 +172,29 @@ void HtmlView::_disconnect_sheet(const Ref<CssStyleSheet> &p_sheet) {
 void HtmlView::_on_sheet_changed() {
 	sheets_dirty = true;
 	queue_update();
+}
+
+// A StyleBox edited in the inspector (or by script) emits changed: draw it again.
+void HtmlView::_on_stylebox_changed() {
+	html_ui_stylebox_touched();
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::_watch_styleboxes() {
+	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
+	Vector<Ref<StyleBox>> now = display_list.styleboxes;
+	for (const Ref<StyleBox> &old : watched_styleboxes) {
+		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
+			old->disconnect(CoreStringName(changed), on_changed);
+		}
+	}
+	for (const Ref<StyleBox> &sb : now) {
+		if (sb.is_valid() && !sb->is_connected(CoreStringName(changed), on_changed)) {
+			sb->connect(CoreStringName(changed), on_changed);
+		}
+	}
+	watched_styleboxes = now;
 }
 
 void HtmlView::set_stylesheets(const TypedArray<CssStyleSheet> &p_sheets) {
@@ -688,6 +716,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
 			_suspend_update("paint");

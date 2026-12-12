@@ -189,6 +189,16 @@ static HashMap<String, Ref<ShaderMaterial>> &material_cache() {
 	return cache;
 }
 
+static uint64_t stylebox_serial = 0;
+
+uint64_t html_ui_stylebox_serial() {
+	return stylebox_serial;
+}
+
+void html_ui_stylebox_touched() {
+	stylebox_serial++;
+}
+
 Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	if (p_gate && !gate_allows_resource(p_gate, resolve_url(p_url, p_base_path))) {
 		return Ref<StyleBox>();
