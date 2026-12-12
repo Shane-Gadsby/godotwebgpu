@@ -152,7 +152,14 @@ struct Ifc {
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
 	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
 	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
-	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
+	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there), 2 where only the rest of a word broken before allows one (see rest_points); empty when none
+	// A line that starts inside a word the dictionary broke before hyphenates the rest of the word as a word of its own (Chrome: "re-ar-ranges" breaks
+	// where "arranges" does, not where "rearranges" does): the breaks of the rest from that offset to `end`, ascending.
+	struct RestPoints {
+		int end = 0;
+		LocalVector<int> points;
+	};
+	HashMap<int, RestPoints> rest_points; // by the offset the rest starts at
 	// box-decoration-break: clone: a line that starts at an offset inside such a box begins with its start edge (the edges of every cloned
 	// box open there, summed). Empty without a cloned box.
 	LocalVector<float> clone_start;
@@ -997,6 +1004,7 @@ struct InlineBuilder {
 		// words, each with the same hyphen.
 		ifc.hyph.resize(n + 1);
 		ifc.virt.clear();
+		ifc.rest_points.clear();
 		for (int i = 0; i <= n; i++) {
 			ifc.hyph[i] = 0.0f;
 		}
@@ -1065,6 +1073,35 @@ struct InlineBuilder {
 						ifc.brk[p] = 1;
 						ifc.virt[p] = 1;
 						ifc.hyph[p - 1] = hyphen_width();
+					}
+					// The rest of the word after each of its breaks, hyphenated on its own (and the rest of that after its breaks).
+					LocalVector<int> starts;
+					for (int p : points) {
+						if (p > run_start && p < o) {
+							starts.push_back(p);
+						}
+					}
+					for (uint32_t si = 0; si < starts.size(); si++) {
+						const int p = starts[si];
+						if (ifc.rest_points.has(p)) {
+							continue;
+						}
+						Ifc::RestPoints rest;
+						rest.end = o;
+						LocalVector<int> found;
+						Hyphenation::hyphenate_run(language, ifc.text, p, o, limits, found);
+						for (int q : found) {
+							if (q <= p || q >= o) {
+								continue;
+							}
+							rest.points.push_back(q);
+							if (!ifc.virt[q] && !ifc.brk[q]) {
+								ifc.virt[q] = 2;
+								ifc.hyph[q - 1] = hyphen_width();
+							}
+							starts.push_back(q);
+						}
+						ifc.rest_points[p] = rest;
 					}
 					run_start = o;
 				}
@@ -1216,9 +1253,21 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 	const int n = p_ifc.text.length();
 	const float eps = 1.0f / 64.0f;
 	int best = -1;
+	// A line that starts where the dictionary broke a word hyphenates the rest of that word by the rest's own breaks.
+	const Ifc::RestPoints *rest = p_ifc.rest_points.is_empty() ? nullptr : p_ifc.rest_points.getptr(p_s);
 	for (int o = p_s + 1; o <= n; o++) {
 		bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
 		bool opp = o == n || hard || allowed_break(p_ifc, o);
+		if (rest && o < rest->end && o < (int)p_ifc.virt.size() && !hard) {
+			const bool in_rest = rest->points.find(o) >= 0;
+			if (p_ifc.virt[o] == 2) {
+				opp = in_rest;
+			} else if (p_ifc.virt[o] == 1) {
+				opp = in_rest;
+			}
+		} else if (o < n && o < (int)p_ifc.virt.size() && p_ifc.virt[o] == 2) {
+			opp = false; // a break only the rest of a word has
+		}
 		if (!opp) {
 			continue;
 		}
