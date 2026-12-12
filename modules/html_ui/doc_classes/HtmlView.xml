@@ -577,7 +577,20 @@
 			<param index="1" name="volume_db" type="float" default="0.0" />
 			<param index="2" name="pitch_scale" type="float" default="1.0" />
 			<description>
-				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree.
+				Plays a UI sound on the UI bus: [param sound] is a name in [member sound_theme] (or the project's default theme) or a [code]res://[/code], [code]uid://[/code] or [code]user://[/code] path to an [AudioStream]. It is announced by [signal ui_sound_requested] whether or not a sound is found. A call from a script ignores the theme's [member HtmlSoundTheme.min_interval], but not its [member HtmlSoundTheme.max_polyphony]. Returns [code]true[/code] when it was requested. Nothing plays while [member sounds_enabled] is [code]false[/code] or the view is outside the scene tree. A path is checked against [member allowed_roots] and [member sandbox] like every other file the view reads, and is refused (one warning) outside them; a theme name is not a path and is never refused. The preference [member reduced_sound] does not apply to a call from a script.
+			</description>
+		</method>
+		<method name="get_ui_sound_stream" experimental="">
+			<return type="AudioStream" />
+			<param index="0" name="sound" type="String" />
+			<description>
+				The stream a sound name or path plays in this view, or [code]null[/code] when the theme has no such name, the path is not an [AudioStream], or it is outside [member allowed_roots] (or refused by [member sandbox]). It is what a [code]-godot-sound-*[/code] value or [method play_ui_sound] would play.
+			</description>
+		</method>
+		<method name="is_sound_reduced" qualifiers="const" experimental="">
+			<return type="bool" />
+			<description>
+				Whether the reduced-sound preference is on for this view: [member reduced_sound], and for [constant SOUNDS_AUTO] the project setting [code]html_ui/accessibility/reduced_sound[/code].
 			</description>
 		</method>
 		<method name="get_ui_sound_bus" qualifiers="const" experimental="">
@@ -739,6 +752,9 @@
 		<member name="reduced_motion" type="int" setter="set_reduced_motion" getter="get_reduced_motion" enum="HtmlView.MotionPreference" default="0">
 			What [code]prefers-reduced-motion[/code] answers. [constant MOTION_AUTO] asks the project setting [code]html_ui/accessibility/reduced_motion[/code], then the operating system. The page decides what to do about it with [code]@media (prefers-reduced-motion: reduce)[/code]; transitions and animations are not stopped for it.
 		</member>
+		<member name="reduced_sound" type="int" setter="set_reduced_sound" getter="get_reduced_sound" enum="HtmlView.SoundPreference" default="0" experimental="">
+			With [constant SOUNDS_REDUCED] the cues that come with every move of the pointer, the focus or a value ([code]-godot-sound-hover[/code], [code]focus[/code], [code]change[/code], [code]drag[/code] and [code]drop[/code]) play nothing and are not announced by [signal ui_sound_requested]; [code]press[/code], [code]open[/code], [code]close[/code] and [code]error[/code], which answer something the player did, still do. [constant SOUNDS_AUTO] asks the project setting [code]html_ui/accessibility/reduced_sound[/code] (the operating system has no such preference to ask). [method play_ui_sound] is the game's own call and is not reduced.
+		</member>
 		<member name="script_handlers_enabled" type="bool" setter="set_script_handlers_enabled" getter="get_script_handlers_enabled" default="true">
 			When [code]false[/code], [code]on:&lt;type&gt;="method"[/code] attributes do nothing: no method is looked up and no warning is printed. The HTML UI editor turns this off in its preview, where clicking selects an element instead. Listeners added with [code]add_event_listener[/code] still run.
 		</member>
@@ -820,7 +836,7 @@
 			<param index="3" name="volume_db" type="float" />
 			<param index="4" name="pitch_scale" type="float" />
 			<description>
-				Emitted for every UI sound that passed the rate limit, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
+				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">
@@ -897,6 +913,15 @@
 		</constant>
 		<constant name="MOTION_REDUCE" value="2" enum="MotionPreference">
 			[code]reduce[/code].
+		</constant>
+		<constant name="SOUNDS_AUTO" value="0" enum="SoundPreference">
+			Ask the project setting.
+		</constant>
+		<constant name="SOUNDS_NORMAL" value="1" enum="SoundPreference">
+			Every UI sound plays.
+		</constant>
+		<constant name="SOUNDS_REDUCED" value="2" enum="SoundPreference">
+			Hover, focus, change, drag and drop sounds are left out.
 		</constant>
 		<constant name="CONTRAST_AUTO" value="0" enum="ContrastPreference">
 			Ask the project setting, then the operating system.
