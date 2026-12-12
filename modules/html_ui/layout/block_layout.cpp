@@ -431,6 +431,15 @@ void FlowCtx::place_laid_out_float(BoxId p_float, const Vector2 &p_outer, float 
 }
 
 BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
+	if (tree.has_flows && b(p_box).frame != b(p_box).view_frame) {
+		// A block of another flow: an independent formatting context in its own frame, whose margins do not collapse with anything.
+		eng.layout_cross(p_box, p_space, p_cb_width, p_cb_height, true);
+		BlockMargins m;
+		m.top.add(b(p_box).margin.top);
+		m.bottom.add(b(p_box).margin.bottom);
+		eng.block_hit = false;
+		return m;
+	}
 	{
 		const CacheResult cached = cache_lookup(p_box, p_space, p_cb_width, p_cb_height);
 		if (cached != CACHE_MISS) {
@@ -510,7 +519,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
 			} else if (p_space.width_kind == AvailableSpace::MAX_CONTENT || p_space.width < 0.0f) {
 				border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
-			} else if (bx.inline_level || s.float_side != 0 || is_table_box(p_box)) {
+			} else if (bx.inline_level || s.float_side != 0 || is_table_box(p_box) || bx.orthogonal) {
 				float avail = MAX(0.0f, p_space.width - mar_w);
 				border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
 			} else {

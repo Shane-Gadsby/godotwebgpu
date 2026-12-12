@@ -257,6 +257,9 @@ float vertical_bp(const ComputedStyle &p_s, float p_cb_width) { // padding perce
 // Intrinsic sizes
 
 float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
+	if (tree.has_flows && b(p_box).frame != b(p_box).view_frame) {
+		return intrinsic_cross(p_box, p_mode);
+	}
 	{
 		Box &bx = b(p_box);
 		float cached = p_mode == INTRINSIC_MIN ? bx.cached_min_content : bx.cached_max_content;
@@ -511,6 +514,10 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
 	if (UpdateBudget::exceeded()) {
 		return; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
+	if (tree->has_flows && tree->boxes[p_box].frame != tree->boxes[p_box].view_frame) {
+		layout_cross(p_box, p_space, p_cb_width, p_cb_height, p_origin_frame); // a box of another flow: laid out in its own frame
+		return;
 	}
 	Box &bx = tree->boxes[p_box];
 	bx.last_space = p_space;
@@ -856,13 +863,23 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	if (tree.boxes.size() < 2) {
 		return;
 	}
+	eng.phys_viewport = p_viewport;
+	assign_frames(); // vertical writing modes: every box gets its frame and the style it is seen with (layout_frame.cpp)
 	layout_root(p_viewport);
 }
 
-void FlowCtx::layout_root(const Vector2 &p_viewport) {
+void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
+	// A root element with a vertical writing-mode makes the initial containing block vertical: the page is laid out in the root's frame,
+	// where the viewport is turned, and mapped to the page at the end.
+	const uint8_t root_frame = tree.has_flows ? b(0).frame : (uint8_t)FRAME_H;
+	const Vector2 p_viewport = frame_vertical(root_frame) ? Vector2(p_viewport_physical.y, p_viewport_physical.x) : p_viewport_physical;
+	if (frame_vertical(root_frame)) {
+		tree.viewport_width = p_viewport.x;
+		tree.viewport_height = p_viewport.y;
+	}
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	// The initial containing block is the viewport less the document's scrollbars (the ones that take room).
-	b(0).scrollbar = eng.document_scrollbar_edges(dom);
+	b(0).scrollbar = relabel_edges(eng.document_scrollbar_edges(dom), FRAME_H, root_frame);
 	const EdgeSizes &doc_bars = b(0).scrollbar;
 	const Vector2 icb(MAX(0.0f, p_viewport.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport.y - doc_bars.top - doc_bars.bottom));
 	BlockMargins margins;
@@ -891,9 +908,17 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 		}
 		b(kv.key).border_rect = u;
 	}
+	if (tree.has_flows) {
+		// The page is done in the root's frame: turn it into the page's, and give the boxes their physical styles back.
+		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+		tree.viewport_width = p_viewport_physical.x;
+		tree.viewport_height = p_viewport_physical.y;
+		restore_frames();
+	}
+	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;
 	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
-	tree.document_scroll_size = Vector2(MAX(icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(icb.y, ink.position.y + ink.size.y));
+	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(physical_icb.y, ink.position.y + ink.size.y));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1079,6 +1104,14 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 } // namespace
 
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	if (r_tree.has_flows) {
+		return false; // vertical writing modes lay out in full (layout_frame.cpp)
+	}
+	for (int i = 0; i < p_styles.styles.size(); i++) {
+		if (p_styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB) {
+			return false;
+		}
+	}
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_viewport != p_viewport || r_tree.retained_styles != p_styles.styles.ptr()) {
 		return false;
 	}

@@ -393,6 +393,10 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 		if (eng.cache_enabled && b(id).hit_pass == eng.cache_pass) {
 			continue;
 		}
+		// A box of another flow had the offsets below it applied in its own frame when it was laid out (LayoutEngine::layout_cross()).
+		if (id != p_root && bx.rel_done) {
+			continue;
+		}
 		// Children after the parent (pre-order); push in reverse to keep tree order.
 		LocalVector<BoxId> kids;
 		for (BoxId c = b(id).first_child; c != INVALID_BOX; c = b(c).next_sibling) {

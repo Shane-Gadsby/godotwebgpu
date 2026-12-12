@@ -71,6 +71,14 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
+	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
+	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
+	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
+	bool baseline_x = false; // `baseline` is an x coordinate
+	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
+	float alpha_baseline = 0.0f;
+	uint8_t orientation = 0; // TextOrientation of the text
 	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
 	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
 	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
@@ -88,6 +96,7 @@ struct InlineFragment {
 struct LineBox {
 	Rect2 rect; // view space
 	float baseline = 0.0f;
+	bool baseline_x = false; // the baseline is an x coordinate (the line runs down the page)
 };
 
 // Space offered to a box by its formatting context (CSS Sizing's available space).
@@ -138,6 +147,18 @@ struct Box {
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
+	// Writing modes (layout/layout_frame.h). `frame` is the box's own flow (FlowFrame of its writing-mode); while the tree is being laid
+	// out, `style` is the physical style seen from `view_frame`, the frame of the layout that places the box (its parent's, or its
+	// containing block's for an absolutely positioned box), and `pstyle` the physical one. Outside a layout, and in a tree with no
+	// vertical box, view_frame == frame == 0 and style == pstyle.
+	uint8_t frame = 0;
+	uint8_t view_frame = 0;
+	bool orthogonal = false; // frame is vertical and the parent's is not, or the other way round: the box's inline size is its physical height (or width)
+	bool frame_root = false; // frame differs from the parent's: the box starts an independent formatting context in its own frame
+	bool rel_done = false; // relative offsets below this box were applied in its own frame (positioned_layout.cpp)
+	const ComputedStyle *pstyle = nullptr;
+	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
+	float cached_cross_max = -1.0f;
 
 	BoxId parent = INVALID_BOX;
 	BoxId first_child = INVALID_BOX;
@@ -305,6 +326,10 @@ public:
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
+	// Some box is vertical, or ruby: the layout works in frames (layout/layout_frame.h) and is not incremental. Set by the layout, cleared with the tree.
+	bool has_flows = false;
+	// The physical style seen from a frame (key: style pointer + frame), made by relabel_style(). The copies are owned by anonymous_styles.
+	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool retained = false;
 	const ComputedStyle *retained_styles = nullptr; // StyleResult::styles.ptr() at the time
@@ -406,6 +431,10 @@ public:
 	// p_origin_frame: the caller has put the box's top-left at the origin and will move_box() it into place without reading
 	// its position first (block flow does); a cached subtree is then left where it is and move_box() accounts for that.
 	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame = false);
+	// layout_box() of a box whose flow is not the one its parent is laid out in (layout_frame.cpp): it is laid out in its own frame and
+	// the result turned into the parent's. The parent's inputs and outputs are in the parent's frame.
+	void layout_cross(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame);
+	Vector2 phys_viewport; // the viewport as the page has it (tree.viewport_* are in the frame of the initial containing block while it is laid out)
 	void move_box(BoxId p_box, const Vector2 &p_delta); // translates a laid-out box and everything in it
 	float min_content_width(BoxId p_box); // border-box, cached
 	float max_content_width(BoxId p_box);

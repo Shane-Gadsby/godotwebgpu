@@ -31,6 +31,7 @@
 #pragma once
 
 #include "css_counters.h"
+#include "layout_frame.h"
 #include "layout_tree.h"
 
 #include "core/math/math_funcs.h"
@@ -295,6 +296,17 @@ public:
 	void layout_positioned(BoxId p_cb);
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
+
+	// ---- layout_frame.cpp (writing modes) ----
+	// Gives every box its frame, and the style it is seen with from the frame of the layout that places it (Box::style; the physical
+	// one stays in Box::pstyle). False, and nothing changed, when no box is vertical. restore_frames() puts the physical styles back.
+	bool assign_frames();
+	void restore_frames();
+	// Turns the geometry of a laid-out subtree (the box itself included) by a map between frames.
+	void map_frame_subtree(BoxId p_root, const FrameXf &p_xf);
+	// The border-box width of a box whose frame differs from the one its parent is laid out in: its block size when the two are
+	// orthogonal (it takes a layout to know it), its inline size otherwise.
+	float intrinsic_cross(BoxId p_box, IntrinsicMode p_mode);
 
 	// ---- anchor_layout.cpp ----
 	void defer_anchored(BoxId p_box); // an absolutely positioned box that names an anchor waits until everything else is placed

@@ -70,6 +70,8 @@ void LayoutTree::clear() {
 	anchor_trial_deferred.clear();
 	anchor_index.clear();
 	has_anchored = false;
+	has_flows = false;
+	frame_views.clear();
 	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;

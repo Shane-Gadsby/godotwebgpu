@@ -3482,6 +3482,11 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	if (p_is_root || parent_container || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 		s.display = _blockify(s.display);
 	}
+	// An inline box whose writing mode differs from its parent's is an atomic inline (CSS Writing Modes 4 section 2.1; Chrome computes it
+	// as inline-block).
+	if (!p_is_root && p_parent && s.display == DISPLAY_INLINE && s.writing_mode != p_parent->writing_mode) {
+		s.display = DISPLAY_INLINE_BLOCK;
+	}
 	{
 		auto uses = [](const Length &l) { return l.calc.is_valid() && Object::cast_to<CalcNode>(l.calc.ptr())->uses_anchor(); };
 		bool any = uses(s.width) || uses(s.height) || uses(s.min_width) || uses(s.min_height) || uses(s.max_width) || uses(s.max_height);
