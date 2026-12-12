@@ -599,7 +599,7 @@ bool FormControls::_choose_highlighted(HtmlView &p_view) {
 
 bool FormControls::_type_ahead(HtmlView &p_view, NodeId p_select, char32_t p_char) {
 	Dom &dom = p_view.dom;
-	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const uint64_t now = p_view.interaction_msec();
 	if (now - type_ms > 1000) {
 		type_buffer = String();
 	}
@@ -654,7 +654,7 @@ bool FormControls::_select_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 				_choose_highlighted(p_view);
 				return true;
 			case Key::SPACE:
-				if (type_buffer.is_empty() || OS::get_singleton()->get_ticks_msec() - type_ms > 1000) {
+				if (type_buffer.is_empty() || p_view.interaction_msec() - type_ms > 1000) {
 					_choose_highlighted(p_view);
 					return true;
 				}
@@ -689,7 +689,7 @@ bool FormControls::_select_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 				return true;
 		}
 	}
-	if (kc == Key::SPACE && !type_buffer.is_empty() && OS::get_singleton()->get_ticks_msec() - type_ms <= 1000) {
+	if (kc == Key::SPACE && !type_buffer.is_empty() && p_view.interaction_msec() - type_ms <= 1000) {
 		return _type_ahead(p_view, p_node, ' ');
 	}
 	if (kc == Key::SPACE || kc == Key::ENTER || kc == Key::KP_ENTER || kc == Key::F4 || ((kc == Key::DOWN || kc == Key::UP) && p_event->is_alt_pressed())) {

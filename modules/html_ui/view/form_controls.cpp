@@ -825,7 +825,7 @@ bool FormControls::_replace_range(HtmlView &p_view, NodeId p_node, State &p_stat
 	}
 	const String nv = value.substr(0, p_from) + ins + value.substr(p_to);
 	// Undo history: a run of single characters typed one after the other is one step.
-	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const uint64_t now = p_view.interaction_msec();
 	const bool typing = ins.length() == 1 && p_from == p_to;
 	if (!(typing && p_state.last_edit_typing && now - p_state.last_edit_ms < 1000 && p_state.last_edit_caret == p_from)) {
 		State::Snapshot snap;
@@ -1425,7 +1425,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	const String value = _get_text_value(dom, node);
 	const int len = value.length();
 	const int idx = MIN(len, _index_at(st, pos));
-	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const uint64_t now = p_view.interaction_msec();
 	if (now - st.last_press_ms < 600 && st.last_press_pos.distance_to(p_event->get_position()) < 6.0f) {
 		st.click_count++;
 	} else {
@@ -1872,7 +1872,7 @@ void FormControls::keyboard_text(HtmlView &p_view, const String &p_text, bool p_
 }
 
 void FormControls::tick(HtmlView &p_view, double p_delta) {
-	if (bubble_node != INVALID_NODE && OS::get_singleton()->get_ticks_msec() - bubble_started_ms > 6000) {
+	if (bubble_node != INVALID_NODE && p_view.interaction_msec() - bubble_started_ms > 6000) {
 		hide_bubble(p_view);
 	}
 	if (!p_view._alive(p_view.focused)) {
