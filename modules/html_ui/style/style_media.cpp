@@ -267,6 +267,9 @@ String discrete_feature(const String &n, const MediaEval &me, bool &r_known) {
 	if (n == "prefers-reduced-transparency") {
 		return env.prefers_reduced_transparency ? "reduce" : "no-preference";
 	}
+	if (n == "-godot-prefers-reduced-sound") {
+		return env.prefers_reduced_sound ? "reduce" : "no-preference";
+	}
 	if (n == "prefers-reduced-data") {
 		return "no-preference";
 	}
@@ -704,9 +707,22 @@ static Tri supports_in_parens(TokenReader &r) {
 	while (!inner.at_end()) {
 		value.push_back(*inner.next());
 	}
-	// Trailing !important is allowed in the test.
-	while (!value.is_empty() && value[value.size() - 1].type == CSS_TOKEN_WHITESPACE) {
-		value.remove_at(value.size() - 1);
+	// A trailing `!important` is allowed in the test, and ignored: `(display: grid !important)` is true where `(display: grid)` is.
+	auto trim_end = [&]() {
+		while (!value.is_empty() && value[value.size() - 1].type == CSS_TOKEN_WHITESPACE) {
+			value.remove_at(value.size() - 1);
+		}
+	};
+	trim_end();
+	if (value.size() >= 2 && value[value.size() - 1].type == CSS_TOKEN_IDENT && css_ascii_eq(value[value.size() - 1].value, "important")) {
+		int bang = value.size() - 2;
+		while (bang >= 0 && value[bang].type == CSS_TOKEN_WHITESPACE) {
+			bang--;
+		}
+		if (bang >= 0 && value[bang].type == CSS_TOKEN_DELIM && value[bang].value == "!") {
+			value.resize(bang);
+			trim_end();
+		}
 	}
 	return css_declaration_is_valid(StringName(name->value.begins_with("--") ? name->value : name->value.to_lower()), value) ? T_TRUE : T_FALSE;
 }

@@ -91,6 +91,11 @@ Rect2 rotate_for_direction(HtmlView::Direction p_direction, const Rect2 &r) {
 }
 } // namespace
 
+// Whether the node is in the document: its ancestors lead up to the document node (a detached subtree does not).
+bool HtmlView::_in_document(NodeId p_node) const {
+	return dom.is_alive(p_node) && dom.is_inclusive_ancestor(dom.get_document(), p_node);
+}
+
 const HtmlUI::ComputedStyle *HtmlView::_style_of(NodeId p_node) const {
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT) {
 		return nullptr;
@@ -164,16 +169,31 @@ void HtmlView::set_inert(bool p_inert) {
 // behind the view's back. Runs at the start of every update, so elements added while a dialog is open are inert too.
 void HtmlView::_sync_scopes() {
 	_sync_popovers();
+	// A dialog the page closed behind the view's back, by taking `open` away or by taking the element out of the document, closes
+	// without a `close` event, as in Chrome (which fires none for either), but it still sounds its close: the player saw it go.
 	for (int i = modals.size() - 1; i >= 0; i--) {
 		const NodeRef &d = modals[i].dialog;
-		if (!_alive(d) || !dom.has_attribute(d.id, sn().open)) {
+		if (!_alive(d) || !dom.has_attribute(d.id, sn().open) || !_in_document(d.id)) {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
 				dom.top_layer_remove(d.id);
-				ui_sound.deferred_close.push_back(d);
+				_sound_close_behind_back(d);
 			}
 			modals.remove_at(i);
 		}
+	}
+	// The same for the dialogs opened with show(), which the view remembers for restoring the focus when they close.
+	LocalVector<NodeId> gone;
+	for (const KeyValue<NodeId, NodeRef> &kv : dialog_previous_focus) {
+		if (!dom.is_alive(kv.key) || dom.get(kv.key).tag != sn().dialog || !dom.has_attribute(kv.key, sn().open) || !_in_document(kv.key)) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (NodeId n : gone) {
+		if (dom.is_alive(n)) {
+			_sound_close_behind_back(_ref(n));
+		}
+		dialog_previous_focus.erase(n);
 	}
 	if (modals.is_empty() && !view_inert && inert_roots.is_empty()) {
 		return;

@@ -1,0 +1,170 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 302,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 300,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "p1",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 10,
+   "h": 50,
+   "text": [
+    [
+     0,
+     -4,
+     6.516,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "p2",
+   "tag": "div",
+   "x": 0,
+   "y": 52,
+   "w": 10,
+   "h": 12,
+   "text": [
+    [
+     0,
+     48,
+     9.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "p3",
+   "tag": "div",
+   "x": 0,
+   "y": 66,
+   "w": 10,
+   "h": 50,
+   "text": [
+    [
+     0,
+     62,
+     9.891,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "p4",
+   "tag": "div",
+   "x": 0,
+   "y": 118,
+   "w": 10,
+   "h": 12,
+   "text": [
+    [
+     0,
+     114,
+     10.344,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "p5",
+   "tag": "div",
+   "x": 0,
+   "y": 132,
+   "w": 10,
+   "h": 50,
+   "text": [
+    [
+     0,
+     128,
+     9.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "p6",
+   "tag": "div",
+   "x": 0,
+   "y": 184,
+   "w": 10,
+   "h": 12,
+   "text": [
+    [
+     0,
+     180,
+     9.922,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "p7",
+   "tag": "div",
+   "x": 0,
+   "y": 198,
+   "w": 10,
+   "h": 50,
+   "text": [
+    [
+     0,
+     194,
+     9.063,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(8)",
+   "id": "p8",
+   "tag": "div",
+   "x": 0,
+   "y": 250,
+   "w": 10,
+   "h": 50,
+   "text": [
+    [
+     0,
+     246,
+     9.906,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "import_placement",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

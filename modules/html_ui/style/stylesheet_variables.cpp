@@ -440,7 +440,7 @@ Vector<StylesheetVariable> StylesheetVariableIndex::get_color_variables() const 
 	return out;
 }
 
-bool StylesheetVariableIndex::substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens) const {
+bool StylesheetVariableIndex::substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens, int p_from_rule) const {
 	if (!css_has_var(p_tokens)) {
 		r_tokens = p_tokens;
 		return true;
@@ -448,16 +448,17 @@ bool StylesheetVariableIndex::substitute(const CssTokenList &p_tokens, const Str
 	struct Lookup : VarLookup {
 		const StylesheetVariableIndex &index;
 		int from_file;
-		Lookup(const StylesheetVariableIndex &p_index, int p_from_file) :
-				index(p_index), from_file(p_from_file) {}
+		int from_rule;
+		Lookup(const StylesheetVariableIndex &p_index, int p_from_file, int p_from_rule) :
+				index(p_index), from_file(p_from_file), from_rule(p_from_rule) {}
 		virtual const CssTokenList *lookup(const StringName &p_name) override {
-			const VarRef r = index._lookup(String(p_name), from_file, -1);
+			const VarRef r = index._lookup(String(p_name), from_file, from_rule);
 			if (r.file < 0 || r.file >= index.resolved_ok.size() || r.variable >= index.resolved_ok[r.file].size() || !index.resolved_ok[r.file][r.variable]) {
 				return nullptr;
 			}
 			return &index.resolved_tokens[r.file][r.variable];
 		}
-	} lookup(*this, _find_file(p_from_file));
+	} lookup(*this, _find_file(p_from_file), p_from_rule);
 	CssTokenList out;
 	if (!css_substitute_var(p_tokens.ptr(), p_tokens.size(), lookup, out)) {
 		return false;

@@ -32,6 +32,7 @@
 #include "font_line_gap.h"
 #include "layout_internal.h"
 #include "layout_tree.h"
+#include "paragraph_cache.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
@@ -942,6 +943,31 @@ Ref<Font> FontResolver::resolve_for_char(const ComputedStyle &p_style, char32_t 
 		}
 	}
 	return bitmap;
+}
+
+uint64_t FontResolver::unicode_range_key(const ComputedStyle &p_style) {
+	State &s = state();
+	if (s.ranged_families.is_empty()) {
+		return 0;
+	}
+	uint64_t key = 0;
+	for (int i = 0; i < p_style.font_family.size(); i++) {
+		const String lower = p_style.font_family[i].strip_edges().to_lower();
+		if (!s.ranged_families.has(lower)) {
+			continue;
+		}
+		key = mix64(key, lower.hash64());
+		if (const Vector<FaceEntry> *faces = s.faces.getptr(lower)) {
+			for (const FaceEntry &f : *faces) {
+				key = mix64(key, (uint64_t)f.weight | ((uint64_t)f.style << 16));
+				key = mix64(key, paragraph_font_key(f.font));
+				for (const Vector2i &r : f.ranges) {
+					key = mix64(key, ((uint64_t)(uint32_t)r.x << 32) | (uint32_t)r.y);
+				}
+			}
+		}
+	}
+	return key;
 }
 
 bool FontResolver::split_by_unicode_range(const ComputedStyle &p_style, const String &p_text, Vector<UnicodeRun> &r_runs) {

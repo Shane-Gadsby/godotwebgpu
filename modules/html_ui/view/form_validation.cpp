@@ -1112,7 +1112,7 @@ void FormControls::show_bubble(HtmlView &p_view, NodeId p_node) {
 	bubble_node = p_node;
 	bubble_generation = dom.get(p_node).generation;
 	bubble_message = validation_message(p_view, p_node);
-	bubble_started_ms = OS::get_singleton()->get_ticks_msec();
+	bubble_started_ms = p_view.interaction_msec();
 	_sync_bubble(p_view, p_node);
 	p_view.queue_update();
 }
