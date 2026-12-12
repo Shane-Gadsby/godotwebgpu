@@ -184,15 +184,15 @@ meter:-godot-native::-webkit-meter-suboptimum-value, meter:-godot-native::-webki
    Native: a 13px box with a 1px edge (the fill goes under the transparent border); checked fills it with the accent. */
 input[type=checkbox]::checkmark, input[type=radio]::checkmark { display: none }
 input[type=checkbox]:checked::checkmark, input[type=radio]:checked::checkmark, input[type=checkbox]:indeterminate::checkmark { display: block }
-input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; border: 1px solid transparent; border-radius: 3px; background-color: Field; -godot-edge-color: light-dark(#767676, #858585) }
+input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; border-width: 1px; border-style: solid; border-color: transparent !important; border-radius: 3px; background-color: Field !important; -godot-edge-color: light-dark(#767676, #858585) }
 input[type=radio]:-godot-native { border-radius: 50% }
 input[type=checkbox]:-godot-native:enabled:hover, input[type=radio]:-godot-native:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
 input[type=checkbox]:-godot-native:enabled:active, input[type=radio]:-godot-native:enabled:active { -godot-edge-color: light-dark(#8d8d8d, #6e6e6e) }
-input[type=checkbox]:-godot-native:disabled, input[type=radio]:-godot-native:disabled { background-color: light-dark(#f8f8f8, #3b3b3b); -godot-edge-color: light-dark(#d1d1d1, #626262) }
-input[type=checkbox]:-godot-native:is(:checked, :indeterminate) { background-color: -godot-accent; -godot-edge-color: transparent }
-input[type=checkbox]:-godot-native:is(:checked, :indeterminate):enabled:hover { background-color: light-dark(#005cc8, #d1e6ff) }
-input[type=checkbox]:-godot-native:is(:checked, :indeterminate):enabled:active { background-color: light-dark(#3793ff, #61a9ff) }
-input[type=checkbox]:-godot-native:is(:checked, :indeterminate):disabled { background-color: light-dark(#d1d1d1, #757575) }
+input[type=checkbox]:-godot-native:disabled, input[type=radio]:-godot-native:disabled { background-color: light-dark(#f8f8f8, #3b3b3b) !important; -godot-edge-color: light-dark(#d1d1d1, #626262) }
+input[type=checkbox]:-godot-native:is(:checked, :indeterminate) { background-color: -godot-accent !important; -godot-edge-color: transparent }
+input[type=checkbox]:-godot-native:is(:checked, :indeterminate):enabled:hover { background-color: light-dark(#005cc8, #d1e6ff) !important }
+input[type=checkbox]:-godot-native:is(:checked, :indeterminate):enabled:active { background-color: light-dark(#3793ff, #61a9ff) !important }
+input[type=checkbox]:-godot-native:is(:checked, :indeterminate):disabled { background-color: light-dark(#d1d1d1, #757575) !important }
 input[type=radio]:-godot-native:checked { -godot-edge-color: -godot-accent }
 input[type=radio]:-godot-native:checked:enabled:hover { -godot-edge-color: light-dark(#005cc8, #d1e6ff) }
 input[type=radio]:-godot-native:checked:enabled:active { -godot-edge-color: light-dark(#3793ff, #61a9ff) }
@@ -208,6 +208,7 @@ input[type=radio]:-godot-native:checked:enabled:active::checkmark { background-c
 input[type=radio]:-godot-native:checked:disabled::checkmark { background-color: light-dark(#d1d1d1, #757575) }
 
 /* range: a track (a flex row: the part before the thumb, the thumb, the rest) inside the control */
+input[type=range]:-godot-native { background-color: transparent !important; border-color: transparent !important }
 input[type=range]::-webkit-slider-runnable-track { display: flex; flex: 1 1 auto; min-width: 0; align-items: flex-start; box-sizing: border-box }
 input[type=range]::-moz-range-progress, input[type=range]::-godot-slider-rest { display: block; flex: 1 1 0%; min-width: 0; height: 100%; box-sizing: border-box }
 input[type=range]::-webkit-slider-thumb { display: block; flex: none; box-sizing: border-box }
@@ -270,7 +271,7 @@ input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-
 input[type=color] { display: inline-block; box-sizing: border-box; width: 50px; height: 27px; padding: 1px 2px; border: 1px solid #767676; background-color: #efefef; cursor: default }
 input[type=color]::-webkit-color-swatch-wrapper { display: flex; box-sizing: border-box; width: 100%; height: 100%; padding: 4px 2px }
 input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-width: 0; border: 1px solid #777777 }
-input[type=color]:disabled { opacity: 0.5 }
+
 ::-godot-color-area { display: block; position: relative; width: 220px; height: 150px; background-image: linear-gradient(to top, #000000, rgba(0, 0, 0, 0)), linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0)); border-radius: 4px; cursor: crosshair }
 ::-godot-color-area-handle { display: block; position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0 0 2px #000000 }
 ::-godot-color-hue { display: block; position: relative; width: 220px; height: 12px; margin-top: 8px; border-radius: 6px; background-image: linear-gradient(to right, #ff0000, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000); cursor: pointer }

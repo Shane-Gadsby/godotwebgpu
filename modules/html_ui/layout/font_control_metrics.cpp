@@ -282,7 +282,8 @@ bool font_control_metrics(const Ref<Font> &p_font, float &r_avg_em, float &r_max
 float font_control_char_width(float p_avg_em, float p_font_size) {
 	// Measured against Chrome 159 over twenty sizes of Inter and Arial: an average character width whose fraction is half a pixel or more is
 	// rounded up, one with a smaller fraction is used as it is (10.24 px at 16 px stays 10.24, 8.54 px at 13.33 px is 9).
-	const float avg = p_avg_em * p_font_size;
+	// FreeType hands Skia the average in 26.6 fixed point, so 1/64 px is as fine as it gets.
+	const float avg = Math::floor(p_avg_em * p_font_size * 64.0f) / 64.0f;
 	return avg - Math::floor(avg) >= 0.5f ? Math::ceil(avg) : avg;
 }
 
