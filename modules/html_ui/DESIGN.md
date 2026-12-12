@@ -772,3 +772,17 @@ Signal that fires however late. Navigation: `StyleEngine::get_view_transition_na
 `HtmlView::suppress_navigation_transition` covers hot reload; `view_transition_started` signal. Tests: `tests/pixel/vt_run.sh <page>`
 compares transition frames with Chrome.
 
+## Default form control appearance (task 248)
+
+An unstyled control looks like Chrome 159 on Linux (Arial 13.333px). The native look is `-godot-edge-color` (non-inherited, UA use):
+a 1px ring on the border-box edge, over the background and under the content, drawn over a transparent 2px border that stays in
+layout, so widths and heights are Chrome's. `:-godot-themed` (UA sheet only, beside `:-godot-native`; `PSEUDO_THEMED`) is dropped for
+`appearance: none` and for an author-styled control (`author_styled_control()` in `style_engine.cpp`, `CascadeResult::styled_control`):
+`ComputedStyle::appearance` 3 means auto with the native look taken away; it reads back `auto`, and parts follow the control. Checkbox,
+radio, range and file keep the native look via `!important` UA rules. `color-scheme` is applied first in `css_property_apply_order`,
+sets `ComputedStyle::scheme_dark` against `StyleContext::prefers_dark`; dark system colours are `css_dark_system_color()`;
+`-godot-accent`/`-godot-accent-text` are the native accent keywords. Text field widths: `layout/font_control_metrics.cpp` reads OS/2
+and head from the primary FontFile (TTF/OTF/TTC, WOFF2 through brotli); `font_control_char_width()` holds Blink's rule. Fieldset
+borders start mid-legend and break around it. Date/time fields reserve six year digits and the widest month (`_sync_datetime`). Form
+text baselines use the primary face. Pixel tier: `<meta name="godot-state" content="hover:#a">` and a `region` per tolerance entry.
+
