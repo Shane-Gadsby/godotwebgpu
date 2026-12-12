@@ -967,5 +967,10 @@
   "channel": 24,
   "off": 0.008,
   "mean": 0.6
+ },
+ "snap_cards": {
+  "channel": 24,
+  "off": 0.011,
+  "mean": 0.8
  }
 }
