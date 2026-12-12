@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_area_oversize</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A box wider than its position-area cell (Chrome 159): the default alignment is unsafe against the cell but the box is kept inside the containing block (its start wins when it is wider than it), `unsafe` is where the alignment says, `safe` starts at the cell's start. */
+.w{position:absolute;width:300px;height:50px;background:#eee;anchor-scope:--a}
+.a{position:absolute;width:60px;height:30px;background:#ccc}
+.t{position:absolute;background:#aaa;position-anchor:--a;height:20px}
+
+</style>
+</head>
+<body>
+<div class="w" style="left:0px;top:0px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t0" style="width:250px;position-area:right;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:0px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t1" style="width:250px;position-area:right;justify-self:start"></div></div>
+<div class="w" style="left:0px;top:58px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t2" style="width:250px;position-area:right;justify-self:end"></div></div>
+<div class="w" style="left:400px;top:58px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t3" style="width:250px;position-area:right;justify-self:center"></div></div>
+<div class="w" style="left:0px;top:116px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t4" style="width:350px;position-area:right;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:116px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t5" style="width:250px;position-area:right;justify-self:safe end"></div></div>
+<div class="w" style="left:0px;top:174px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t6" style="width:250px;position-area:right;justify-self:unsafe end"></div></div>
+<div class="w" style="left:400px;top:174px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t7" style="width:250px;position-area:right;justify-self:unsafe center"></div></div>
+<div class="w" style="left:0px;top:232px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t8" style="width:250px;position-area:right;justify-self:anchor-center"></div></div>
+<div class="w" style="left:400px;top:232px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t9" style="width:150px;position-area:right;justify-self:normal"></div></div>
+<div class="w" style="left:0px;top:290px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t10" style="width:250px;position-area:left;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:290px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t11" style="width:250px;position-area:left;justify-self:end"></div></div>
+<div class="w" style="left:0px;top:348px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t12" style="width:250px;position-area:left;justify-self:unsafe end"></div></div>
+<div class="w" style="left:400px;top:348px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t13" style="width:250px;position-area:left;justify-self:safe end"></div></div>
+<div class="w" style="left:0px;top:406px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t14" style="width:150px;position-area:left;justify-self:center"></div></div>
+<div class="w" style="left:400px;top:406px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t15" style="width:250px;position-area:span-right;justify-self:normal"></div></div>
+<div class="w" style="left:0px;top:464px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t16" style="width:250px;position-area:span-right;justify-self:center"></div></div>
+<div class="w" style="left:400px;top:464px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t17" style="width:350px;position-area:span-right;justify-self:unsafe end"></div></div>
+<div class="w" style="left:0px;top:522px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t18" style="width:250px;position-area:center;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:522px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t19" style="width:250px;position-area:center;justify-self:end"></div></div>
+<div class="w" style="left:0px;top:580px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t20" style="width:250px;position-area:right;justify-self:center"></div></div>
+<div class="w" style="left:400px;top:580px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t21" style="width:250px;position-area:right;justify-self:anchor-center"></div></div>
+<div class="w" style="left:0px;top:638px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t22" style="width:150px;position-area:left;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:638px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t23" style="width:100px;position-area:left;justify-self:unsafe end"></div></div>
+<div class="w" style="left:0px;top:696px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t24" style="width:100px;position-area:center;justify-self:normal"></div></div>
+<div class="w" style="left:400px;top:696px"><div class="a" style="anchor-name:--a;left:20px;top:10px"></div><div class="t" id="t25" style="width:350px;position-area:span-right;justify-self:safe center"></div></div>
+<div class="w" style="left:0px;top:754px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t26" style="width:100px;position-area:center;justify-self:safe end"></div></div>
+<div class="w" style="left:400px;top:754px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t27" style="width:150px;position-area:center;justify-self:center"></div></div>
+<div class="w" style="left:0px;top:812px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t28" style="width:100px;position-area:right;justify-self:end"></div></div>
+<div class="w" style="left:400px;top:812px"><div class="a" style="anchor-name:--a;left:120px;top:10px"></div><div class="t" id="t29" style="width:100px;position-area:left;justify-self:center"></div></div>
+
+</body></html>

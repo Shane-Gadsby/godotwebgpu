@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_area_oversize_block</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A box taller than its position-area cell, in a horizontal and in a vertical containing block: the same alignment rules on the other axis. */
+.w{position:absolute;width:190px;height:190px;background:#eee;anchor-scope:--a}
+.a{position:absolute;width:60px;height:30px;background:#ccc;left:60px;top:80px}
+.t{position:absolute;background:#aaa;position-anchor:--a;width:30px}
+.v{writing-mode:vertical-rl}
+.h{writing-mode:horizontal-tb}
+</style>
+</head>
+<body>
+<div class="w h" style="left:0px;top:0px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t0" style="height:250px;position-area:bottom;align-self:normal"></div></div>
+<div class="w h" style="left:200px;top:0px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t1" style="height:250px;position-area:bottom;align-self:start"></div></div>
+<div class="w h" style="left:400px;top:0px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t2" style="height:250px;position-area:bottom;align-self:unsafe end"></div></div>
+<div class="w h" style="left:600px;top:0px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t3" style="height:250px;position-area:bottom;align-self:safe end"></div></div>
+<div class="w h" style="left:0px;top:200px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t4" style="height:250px;position-area:top;align-self:normal"></div></div>
+<div class="w h" style="left:200px;top:200px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t5" style="height:250px;position-area:top;align-self:center"></div></div>
+<div class="w h" style="left:400px;top:200px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t6" style="height:250px;position-area:top;align-self:unsafe center"></div></div>
+<div class="w h" style="left:600px;top:200px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t7" style="height:250px;position-area:span-all;align-self:anchor-center"></div></div>
+<div class="w h" style="left:0px;top:400px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t8" style="height:250px;position-area:center;align-self:normal"></div></div>
+<div class="w h" style="left:200px;top:400px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t9" style="height:250px;position-area:right;align-self:normal"></div></div>
+<div class="w h" style="left:400px;top:400px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t10" style="height:100px;position-area:bottom;align-self:normal"></div></div>
+<div class="w h" style="left:600px;top:400px"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t11" style="height:100px;position-area:top;align-self:end"></div></div>
+<div class="w v" style="left:0px;top:600px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t12" style="height:250px;position-area:bottom;justify-self:normal"></div></div>
+<div class="w v" style="left:200px;top:600px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t13" style="height:250px;position-area:bottom;justify-self:end"></div></div>
+<div class="w v" style="left:400px;top:600px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t14" style="height:250px;position-area:right;align-self:normal"></div></div>
+<div class="w v" style="left:600px;top:600px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t15" style="height:250px;position-area:right;align-self:unsafe end"></div></div>
+<div class="w v" style="left:0px;top:800px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t16" style="height:250px;position-area:left;align-self:safe end"></div></div>
+<div class="w v" style="left:200px;top:800px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t17" style="height:250px;position-area:top;justify-self:start"></div></div>
+<div class="w v" style="left:400px;top:800px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t18" style="height:250px;position-area:center;align-self:normal"></div></div>
+<div class="w v" style="left:600px;top:800px"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t19" style="height:250px;position-area:right;align-self:center"></div></div>
+
+</body></html>
