@@ -61,6 +61,7 @@ struct TextRenderingFacts {
 	float font_size = 16.0f; // computed font-size in px
 	Transform2D layer_transform; // the product of the transforms of the layers (transform: ...) the text is drawn inside
 	bool font_size_animating = false; // a transition or animation on font-size runs on the element or an ancestor
+	bool glyph_transforms = false; // a text effect turns or scales the glyphs (-godot-text-effect): bitmap glyphs would be resampled blurry
 };
 
 // Largest factor the transform stretches a unit vector by (1 for a rotation or a translation).
@@ -94,7 +95,7 @@ inline bool text_uses_msdf(const TextRenderingSettings &p_settings, const TextRe
 	if (!text_transform_is_translation(p_facts.layer_transform)) {
 		return true;
 	}
-	if (p_facts.font_size_animating) {
+	if (p_facts.font_size_animating || p_facts.glyph_transforms) {
 		return true;
 	}
 	return p_facts.font_size * text_transform_scale(p_facts.layer_transform) >= p_settings.msdf_min_size;

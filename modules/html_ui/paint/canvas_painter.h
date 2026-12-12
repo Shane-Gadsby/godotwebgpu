@@ -82,6 +82,7 @@ private:
 			CLIP,
 			LAYER,
 			BACKDROP, // backdrop-filter: a leaf of two items (copy the back buffer, then draw the filtered copy over it)
+			SHADER, // a shader() image: a leaf whose item draws one rect with the user's shader (DisplayList::materials)
 			VIEWPORT, // mix-blend-mode, isolation: its children draw into a viewport of their own, composited by the blend shader
 		};
 		Kind kind = RUN;
@@ -200,14 +201,24 @@ private:
 	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);
+	void _record_shader(Node *p_node, const Spec &p_spec);
 	void _draw_text(const PaintOp &p_op);
 	// The text of a fragment laid out in a vertical frame (layout/layout_frame.h): glyphs set sideways are drawn turned a quarter, the
 	// ones that stand upright are drawn as they are, each in its cell along the line. p_offset moves the whole of it (a text-shadow).
-	void _draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf);
+	void _draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx = nullptr);
 	// text-emphasis: a mark over (or under, right of, left of) every glyph that is not a space, along the fragment p_frag.
-	void _draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color);
+	void _draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color, const GlyphFx *p_fx = nullptr);
 	HashMap<uint64_t, Vector2> upright_origins; // (font, size, glyph) -> where a glyph that stands upright has its origin from the middle of its cell's start
-	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f);
+	// What a text with a typewriter or effects is drawn with, glyph by glyph: the GlyphFx of each glyph of the shaped text, and the
+	// transform the run is under (a glyph's own turn and scale go on top of it).
+	struct GlyphFxDraw {
+		const GlyphFx *states = nullptr;
+		int count = 0;
+		Transform2D base;
+		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
+		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
+	};
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr);
 
 public:
 	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps

@@ -1,0 +1,16 @@
+; Shaders in CSS, the movie: run with --path on this folder (shaders/ is the harness's own, linked in), see video.gd.
+
+config_version=5
+
+[application]
+
+config/name="html_ui shader css video"
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=450
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

@@ -111,6 +111,11 @@ HtmlView::~HtmlView() {
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
+	for (const Ref<Shader> &sh : watched_shaders) {
+		if (sh.is_valid() && sh->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_shader_changed))) {
+			sh->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_shader_changed));
+		}
+	}
 	for (const Ref<StyleBox> &sb : watched_styleboxes) {
 		if (sb.is_valid() && sb->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed))) {
 			sb->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed));
@@ -185,6 +190,27 @@ void HtmlView::_on_stylebox_changed() {
 	html_ui_stylebox_touched();
 	paint_forced = true;
 	queue_update();
+}
+
+void HtmlView::_on_shader_changed() {
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::_watch_shaders() {
+	const Callable on_changed = callable_mp(this, &HtmlView::_on_shader_changed);
+	const Vector<Ref<Shader>> &now = display_list.shaders;
+	for (const Ref<Shader> &old : watched_shaders) {
+		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
+			old->disconnect(CoreStringName(changed), on_changed);
+		}
+	}
+	for (const Ref<Shader> &sh : now) {
+		if (sh.is_valid() && !sh->is_connected(CoreStringName(changed), on_changed)) {
+			sh->connect(CoreStringName(changed), on_changed);
+		}
+	}
+	watched_shaders = now;
 }
 
 void HtmlView::_watch_styleboxes() {
@@ -758,11 +784,15 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.pointer_valid = pointer_inside;
+		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		ctx.text_fx = text_fx.sync(*this, laid_out); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
+		_watch_shaders();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
 			_suspend_update("paint");
@@ -897,11 +927,13 @@ void HtmlView::_frame(double p_delta) {
 		queue_update(); // another view saw the player switch device, or an action a prompt shows was remapped
 	}
 	_hold_tick(p_delta);
+	text_fx.tick(*this, p_delta); // the typewriter and -godot-text-effect (what it changes is painted by the update below)
 	_tick_scroll_comfort(p_delta);
 	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	text_fx.flush_events(*this);
 	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
 	_a11y_frame();
@@ -1249,6 +1281,11 @@ void HtmlView::_notification(int p_what) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
+			if (Window *window = get_window()) {
+				if (!window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+				}
+			}
 			style_full = true;
 			paint_forced = true;
 			queue_update();
@@ -1259,6 +1296,11 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			_tooling_exit_tree();
+			if (Window *window = get_window()) {
+				if (window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+				}
+			}
 			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
 				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
 			}
@@ -1321,6 +1363,13 @@ void HtmlView::_notification(int p_what) {
 			queue_update();
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
+			if (pointer_inside) {
+				pointer_inside = false;
+				if (display_list.uses_pointer) { // html_pointer of a shader: it left
+					paint_forced = true;
+					queue_update();
+				}
+			}
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
 			drag_drop.mouse_exit(*this);
 		} break;
@@ -2221,6 +2270,7 @@ void HtmlView::_bind_methods() {
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
+	_bind_text_fx_methods();
 	_bind_hdr_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
@@ -2255,6 +2305,7 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+	ADD_SIGNAL(MethodInfo("file_dialog_requested", PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::BOOL, "multiple"), PropertyInfo(Variant::STRING, "accept")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 	ADD_SIGNAL(MethodInfo("input_device_changed", PropertyInfo(Variant::STRING, "device"), PropertyInfo(Variant::STRING, "gamepad_family")));
 

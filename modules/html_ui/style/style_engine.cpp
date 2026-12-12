@@ -2397,6 +2397,14 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		int appearance = 0; // 0 auto, 1 none, 2 base-select
 		if (appearance_follows_parent(p_dom, p_node) || p_pseudo != PSEUDO_ELEMENT_NONE) {
 			appearance = p_parent ? p_parent->appearance : 0;
+			// A part the author gives `appearance: none` itself (::-webkit-inner-spin-button { -webkit-appearance: none }) loses its native look
+			// alone, the control and its other parts keeping theirs.
+			if (appearance == 0 && p_pseudo == PSEUDO_ELEMENT_NONE && p_dom.get(p_node).internal) {
+				const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
+				if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(w.decl->value[0].value, "none")) {
+					appearance = 1;
+				}
+			}
 		} else {
 			const Winner &w = r_out.winners[CSS_PROP_APPEARANCE];
 			if (w.decl && !w.decl->value.is_empty() && w.decl->value[0].type == CSS_TOKEN_IDENT) {
@@ -3025,6 +3033,7 @@ void StyleEngine::set_max_animations(int32_t p_max) {
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.position_try_rules = &I.position_try;
 	r_result.counter_styles = &I.counter_styles;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
@@ -3181,6 +3190,33 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			int kw = 3;
 			uint64_t share_key = 0;
 			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
+			if (parent_style && p_dom.get(parent_node).tag == StringName("select") && !p_dom.get(parent_node).internal) {
+				static const StringName option_tag("option"), optgroup_tag("optgroup");
+				const StringName &ct = p_dom.get(child).tag;
+				if (!p_dom.get(child).internal && (ct == option_tag || ct == optgroup_tag)) {
+					// Options of a select whose picker is customizable (base-select) are inside it: its colour, font and text
+					// properties reach them, as Blink's ::picker(select) does.
+					if (I.picker_parent_select != parent_node || I.picker_parent_class != I.style_class[parent_slot]) {
+						I.picker_parent_select = parent_node;
+						I.picker_parent_class = I.style_class[parent_slot];
+						I.picker_parent_used = false;
+						for (NodeId pk = p_dom.get(parent_node).first_child; pk != INVALID_NODE; pk = p_dom.get(pk).next_sibling) {
+							if (p_dom.get(pk).internal && p_dom.get(pk).tag == StringName("-godot-pe-picker")) {
+								CascadeResult picker_cascade;
+								I.collect_matches(p_dom, pk, PSEUDO_ELEMENT_NONE, &I.filter, picker_cascade, parent_style);
+								I.compute_style(p_dom, pk, parent_style, parent_kw, PSEUDO_ELEMENT_NONE, picker_cascade, I.picker_parent_style, I.picker_parent_kw);
+								I.picker_parent_used = I.picker_parent_style.appearance == 2;
+								break;
+							}
+						}
+					}
+					if (I.picker_parent_used) {
+						parent_style = &I.picker_parent_style;
+						parent_kw = I.picker_parent_kw;
+						shareable = false;
+					}
+				}
+			}
 			// `inherit` on a property that does not inherit reads the parent's computed value, which the share key holds as the
 			// parent's style class (a class names exactly one computed style), so it does not stop sharing. (The first version
 			// of sharing refused on it, and the UA stylesheet's `vertical-align: inherit` made that every page.)

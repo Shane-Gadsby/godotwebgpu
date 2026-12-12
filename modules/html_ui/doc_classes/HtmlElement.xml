@@ -75,6 +75,18 @@
 				Returns how far through its segment (the whole animation unless [method set_segment], [method set_marker] or the [code]segment[/code] and [code]marker[/code] attributes say otherwise) a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) is, 0 to 1.
 			</description>
 		</method>
+		<method name="get_typewriter_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many graphemes the element's text has, when it has a [code]-godot-typewriter[/code]; 0 otherwise. A grapheme is what a reader counts as one character: a letter with its marks, an emoji sequence.
+			</description>
+		</method>
+		<method name="get_typewriter_revealed" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many graphemes the typewriter has shown so far, in reading order (also for right to left and mixed text). Equals [method get_typewriter_count] once it has finished or is skipped.
+			</description>
+		</method>
 		<method name="get_video_player">
 			<return type="VideoStreamPlayer" />
 			<description>
@@ -109,6 +121,18 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] when a [code]&lt;video&gt;[/code] is not playing: it has not started, was paused, or has ended.
+			</description>
+		</method>
+		<method name="is_typewriter_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the element has a [code]-godot-typewriter[/code] that has not finished (it may be waiting, see [method is_typewriter_waiting]).
+			</description>
+		</method>
+		<method name="is_typewriter_waiting" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the typewriter has stopped at a [code]data-pause="input"[/code] and waits for [method typewriter_continue] or [method typewriter_advance].
 			</description>
 		</method>
 		<method name="is_valid">
@@ -298,7 +322,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
+				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code], through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
 			</description>
 		</method>
 		<method name="get_shader_parameter" experimental="">
@@ -409,6 +433,30 @@
 			<return type="bool" />
 			<description>
 				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+			</description>
+		</method>
+		<method name="typewriter_advance">
+			<return type="bool" />
+			<description>
+				The player's accept, for a dialogue: goes on if the typewriter waits for input, otherwise shows the rest of the text at once (also past later waits). Returns [code]true[/code] when it did one of those, [code]false[/code] when the text was already whole, so the game can go to its next line.
+			</description>
+		</method>
+		<method name="typewriter_continue">
+			<return type="bool" />
+			<description>
+				Lets a typewriter that waits at a [code]data-pause="input"[/code] go on. Returns [code]true[/code] when it was waiting.
+			</description>
+		</method>
+		<method name="typewriter_restart">
+			<return type="bool" />
+			<description>
+				Starts the element's [code]-godot-typewriter[/code] (and the clock of its [code]-godot-text-effect[/code], so fade-in and pop play again) from the beginning. Changing the element's text does the same by itself. Returns [code]false[/code] when the element has neither.
+			</description>
+		</method>
+		<method name="typewriter_skip">
+			<return type="bool" />
+			<description>
+				Shows all of the text at once, including what lies behind a wait for input, and sends [code]typewriterend[/code] with the key [code]"skipped"[/code]. Returns [code]false[/code] when the typewriter was not running.
 			</description>
 		</method>
 		<method name="update_canvas">
@@ -628,10 +676,24 @@
 				[code]clientWidth[/code] and [code]clientHeight[/code]: what the container shows of its content, which is its padding box less the scrollbars that take room.
 			</description>
 		</method>
+		<method name="get_files" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The files chosen in an [code]input type="file"[/code], as paths (on the web, paths of copies in the engine's in-memory file system, named as the files were). Empty for any other element, and until a file is chosen.
+			</description>
+		</method>
 		<method name="get_selected_text">
 			<return type="String" />
 			<description>
 				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
+			</description>
+		</method>
+		<method name="set_files">
+			<return type="void" />
+			<param index="0" name="paths" type="PackedStringArray" />
+			<param index="1" name="emit_events" type="bool" default="true" />
+			<description>
+				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
 			</description>
 		</method>
 		<method name="get_selection_range">
@@ -704,7 +766,7 @@
 			<return type="bool" />
 			<param index="0" name="event" type="String" />
 			<description>
-				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
+				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] [code]"error"[/code] or [code]"type"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
 			</description>
 		</method>
 		<method name="show">

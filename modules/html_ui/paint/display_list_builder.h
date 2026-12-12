@@ -98,7 +98,10 @@ struct DisplayListContext {
 	const class ResourceGate *gate = nullptr; // which paths and image sizes the page may use (dom/html_limits.h); null: anything
 	const struct StyleResult *styles = nullptr; // computed styles: an inline <svg> is written out with its fill, stroke and colour
 	const class MediaProvider *media = nullptr; // the textures of <canvas> and <video>
+	bool pointer_valid = false; // the pointer is over the view: html_pointer and html_hover of shaders (css_shader.h)
+	Vector2 pointer; // where, in the view's coordinates
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
+	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 
