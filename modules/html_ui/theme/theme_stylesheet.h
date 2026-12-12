@@ -92,6 +92,10 @@ public:
 
 	// Theme::stylesheet_resolver: the sheet is a CssStyleSheet.
 	static void resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result);
+	// The variant names the rules of a sheet answer to: its [data-theme="x"] selectors and its prefers-color-scheme and
+	// prefers-contrast media queries (dark, light, high-contrast, low-contrast). What a theme's sheet reports as its variants, for a
+	// page's sheets too.
+	static void collect_variants(const CssStyleSheetData &p_data, HashSet<String> &r_names);
 	// What the last resolve of every sheet that is still loaded found wrong with it ("path:line: message", the file and line of the
 	// declaration: an @imported file's own), for the editor's problem list.
 	static void collect_warnings(HashSet<String> &r_warnings);

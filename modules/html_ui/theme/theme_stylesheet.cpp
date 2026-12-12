@@ -1055,31 +1055,36 @@ public:
 		return found;
 	}
 
-	void collect_variants_of(int p_rule, bool p_conditional) {
-		const CssRule &rule = data.rules[p_rule];
+	// The variant names the rules under p_rule answer to; r_vars (when given) gets the custom properties those rules declare.
+	static void collect_variants_in(const CssStyleSheetData &p_data, int p_rule, bool p_conditional, HashSet<String> &r_names, HashSet<String> *r_vars) {
+		const CssRule &rule = p_data.rules[p_rule];
 		bool conditional = p_conditional;
 		if (rule.type == CSS_RULE_MEDIA) {
-			conditional = media_variants(rule.prelude, variant_names) || conditional;
+			conditional = media_variants(rule.prelude, r_names) || conditional;
 		} else if (rule.type == CSS_RULE_STYLE) {
-			conditional = selector_variants(rule.selectors, variant_names) || conditional;
-			if (conditional) {
+			conditional = selector_variants(rule.selectors, r_names) || conditional;
+			if (conditional && r_vars) {
 				for (const CssDeclaration &d : rule.declarations) {
 					if (String(d.name).begins_with("--")) {
-						conditional_vars.insert(String(d.name));
+						r_vars->insert(String(d.name));
 					}
 				}
 			}
 		}
 		for (int child : rule.child_rules) {
-			if (child >= 0 && child < data.rules.size() && child != p_rule) {
-				collect_variants_of(child, conditional);
+			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
+				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
 		}
 		for (int child : rule.nested_rules) {
-			if (child >= 0 && child < data.rules.size() && child != p_rule) {
-				collect_variants_of(child, conditional);
+			if (child >= 0 && child < p_data.rules.size() && child != p_rule) {
+				collect_variants_in(p_data, child, conditional, r_names, r_vars);
 			}
 		}
+	}
+
+	void collect_variants_of(int p_rule, bool p_conditional) {
+		collect_variants_in(data, p_rule, p_conditional, variant_names, &conditional_vars);
 	}
 
 	void collect_variants() {
@@ -2605,7 +2610,79 @@ String resolve_import_path(const String &p_href, const String &p_base_path) {
 
 // The text of a sheet with the sheets it @imports in front of it, each one's own imports first (the order the cascade gives them),
 // and where every piece came from. Every piece ends with a line break, so a piece always starts a line.
-void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<String> &r_stack, String &r_text, Vector<Resolver::Segment> &r_segments, Vector<Ref<Resource>> &r_dependencies, Vector<String> &r_warnings, bool p_root) {
+// The conditions after the url of an @import (`layer(a) supports(display: grid) screen and (min-width: 600px)`) as the opening of the
+// blocks that hold the imported text, `@layer a {@supports (display: grid) {@media screen and (min-width: 600px) {`, and as many
+// closing braces. A Theme reads its sheets as one text, so an import that names a condition is made one by wrapping what it brings in
+// the rule that says the same thing; the one cascade then treats it as it treats a page's @import, and the media queries are asked
+// of the variant in force each time the sheet resolves. Nothing is wrapped for an import with no condition.
+void import_wrapper(const CssRule &p_import, const String &p_source, String &r_open, int &r_closes) {
+	const CssTokenList &t = p_import.prelude;
+	const int n = t.size();
+	auto skip_args = [&](int p_open) {
+		int depth = 0;
+		for (int k = p_open; k < n; k++) {
+			if (t[k].type == CSS_TOKEN_FUNCTION || t[k].type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+				return k + 1;
+			}
+		}
+		return n;
+	};
+	auto skip_space = [&](int k) {
+		while (k < n && t[k].type == CSS_TOKEN_WHITESPACE) {
+			k++;
+		}
+		return k;
+	};
+	// The source text of tokens [p_begin, p_end), trimmed of white space.
+	auto text_of_tokens = [&](int p_begin, int p_end) {
+		p_begin = skip_space(p_begin);
+		while (p_end > p_begin && t[p_end - 1].type == CSS_TOKEN_WHITESPACE) {
+			p_end--;
+		}
+		if (p_begin >= p_end) {
+			return String();
+		}
+		const int from = t[p_begin].span.begin;
+		const int to = t[p_end - 1].span.end;
+		if (from < 0 || to > p_source.length() || to <= from) {
+			return String();
+		}
+		return p_source.substr(from, to - from);
+	};
+	int k = skip_space(n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1);
+	if (p_import.import_has_layer) {
+		r_open += p_import.import_layer.is_empty() ? String("@layer {") : "@layer " + p_import.import_layer + " {";
+		r_closes++;
+		if (k < n && t[k].type == CSS_TOKEN_IDENT && t[k].value.to_lower() == "layer") {
+			k = skip_space(k + 1);
+		} else if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "layer") {
+			k = skip_space(skip_args(k));
+		}
+	}
+	if (k < n && t[k].type == CSS_TOKEN_FUNCTION && t[k].value.to_lower() == "supports") {
+		const int end = skip_args(k);
+		String condition = text_of_tokens(k + 1, MAX(k + 1, end - 1));
+		int first = skip_space(k + 1);
+		// A condition starts with `not`, a parenthesis or a function (selector()); anything else is one declaration: `supports(display: grid)`.
+		const bool is_condition = first < n && (t[first].type == CSS_TOKEN_OPEN_PAREN || t[first].type == CSS_TOKEN_FUNCTION || (t[first].type == CSS_TOKEN_IDENT && t[first].value.to_lower() == "not"));
+		if (!condition.is_empty()) {
+			r_open += "@supports " + (is_condition ? condition : "(" + condition + ")") + " {";
+			r_closes++;
+		}
+		k = skip_space(end);
+	}
+	const String media = text_of_tokens(k, n);
+	if (!media.is_empty()) {
+		r_open += "@media " + media + " {";
+		r_closes++;
+	}
+}
+
+// `p_open` and `p_closes` are the wrapper the sheet is being taken in with (its own @import's conditions, and those of every sheet
+// above it); they go round every piece of text the sheet brings, on the piece's own first and last lines, so no line moves.
+void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<String> &r_stack, String &r_text, Vector<Resolver::Segment> &r_segments, Vector<Ref<Resource>> &r_dependencies, Vector<String> &r_warnings, bool p_root, const String &p_open = String(), int p_closes = 0) {
 	const CssStyleSheetData &data = p_sheet->get_data();
 	for (const int top : data.top_level) {
 		const CssRule &rule = data.rules[top];
@@ -2628,7 +2705,10 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 		}
 		r_dependencies.push_back(imported);
 		r_stack.push_back(path);
-		expand_imports(imported, p_depth + 1, r_stack, r_text, r_segments, r_dependencies, r_warnings, false);
+		String open = p_open;
+		int closes = p_closes;
+		import_wrapper(rule, data.source, open, closes);
+		expand_imports(imported, p_depth + 1, r_stack, r_text, r_segments, r_dependencies, r_warnings, false, open, closes);
 		r_stack.resize(r_stack.size() - 1);
 	}
 	Resolver::Segment seg;
@@ -2662,9 +2742,12 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 			blank(dropped.span);
 		}
 	}
-	r_text += own;
+	r_text += p_open + own;
 	if (!own.ends_with("\n")) {
 		r_text += "\n";
+	}
+	if (p_closes > 0) {
+		r_text += String("}").repeat(p_closes) + "\n";
 	}
 	(void)p_root;
 }
@@ -2867,6 +2950,14 @@ void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRe
 	resolver.reuse = &reuse;
 	resolver.run();
 	_keep_reuse(sheet, r_result, reuse);
+}
+
+void ThemeStylesheet::collect_variants(const CssStyleSheetData &p_data, HashSet<String> &r_names) {
+	for (const int top : p_data.top_level) {
+		if (top >= 0 && top < p_data.rules.size()) {
+			Resolver::collect_variants_in(p_data, top, false, r_names, nullptr);
+		}
+	}
 }
 
 void ThemeStylesheet::install() {
