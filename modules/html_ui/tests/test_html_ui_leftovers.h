@@ -724,4 +724,81 @@ TEST_CASE("[HtmlUI][Leftovers] a broken image shows the broken image icon and it
 	memdelete(view);
 }
 
+// hidden=until-found (task 312): content-visibility: hidden, so the box stays and its contents are skipped; a fragment link to
+// something inside shows it, after a beforematch event.
+struct BeforeMatchLog : public Object {
+	Vector<String> log;
+	HtmlView *view = nullptr;
+	String owner;
+	void on(const Ref<HtmlEvent> &p_event) {
+		Ref<HtmlElement> own = view->get_element_by_id(owner);
+		log.push_back(owner + "<-" + p_event->get_target()->get_id() + (own->has_attribute("hidden") ? " (still hidden)" : " (shown)") + (p_event->get_bubbles() ? " bubbles" : " no bubble") + (p_event->get_cancelable() ? " cancelable" : ""));
+	}
+};
+
+TEST_CASE("[HtmlUI][Leftovers] hidden=until-found keeps its box and skips its contents, hidden and the rest are display: none") {
+	HtmlView *view = make_view(
+			"<style>body{margin:0} div{width:200px;padding:5px;border:2px solid #333;font:16px sans-serif}</style>"
+			"<div id='a' hidden='until-found'>Some text<p>a paragraph</p><button id='btn'>b</button></div>"
+			"<div id='b' hidden='UNTIL-FOUND' style='height:50px'>sized</div>"
+			"<div id='c' hidden='hidden'>none</div><div id='d' hidden>none</div><div id='e' hidden='until-foundx'>none</div>"
+			"<div id='f'>shown</div>");
+	CHECK(view->get_computed_style(view->get_element_by_id("a"), "display") == "block");
+	CHECK(view->get_computed_style(view->get_element_by_id("a"), "content-visibility") == "hidden");
+	CHECK(view->get_computed_style(view->get_element_by_id("b"), "content-visibility") == "hidden");
+	CHECK(view->get_computed_style(view->get_element_by_id("c"), "display") == "none");
+	CHECK(view->get_computed_style(view->get_element_by_id("d"), "display") == "none");
+	CHECK(view->get_computed_style(view->get_element_by_id("e"), "display") == "none");
+	CHECK(view->get_computed_style(view->get_element_by_id("f"), "content-visibility") == "visible");
+	// Padding and border and nothing of the content in the height (as Chrome); the width is the block's own.
+	const Rect2 a = view->get_element_by_id("a")->get_bounding_rect();
+	CHECK(a.size.x == doctest::Approx(214.0f));
+	CHECK(a.size.y == doctest::Approx(14.0f));
+	CHECK(view->get_element_by_id("b")->get_bounding_rect().size.y == doctest::Approx(64.0f)); // its own height still applies
+	// Nothing inside can be hit or focused; the box itself can.
+	const LayoutTree &t = view->get_layout_tree();
+	const BoxId hit = t.hit_test(Vector2(100, 7));
+	REQUIRE(hit != INVALID_BOX);
+	CHECK(String(view->get_dom().get(t.boxes[hit].node).id) == "a");
+	view->get_element_by_id("btn")->focus();
+	CHECK(view->get_focused_element().is_null());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Leftovers] a link to a fragment inside hidden=until-found reveals it, nearest ancestor first, after beforematch") {
+	HtmlView *view = make_view(
+			"<style>body{margin:0} div{padding:5px;font:16px sans-serif}</style>"
+			"<a id='lk' href='#deep'>go</a><a id='lk2' href='#top'>top</a><div id='top'>top</div>"
+			"<div id='outer' hidden='until-found'>outer<div id='inner' hidden='until-found'>inner <span id='deep'>deep</span></div></div>"
+			"<div id='other' hidden='until-found'>other <span id='elsewhere'>x</span></div>",
+			Size2(400, 600));
+	BeforeMatchLog inner_log, outer_log;
+	inner_log.view = outer_log.view = view;
+	inner_log.owner = "inner";
+	outer_log.owner = "outer";
+	view->get_element_by_id("inner")->add_event_listener("beforematch", callable_mp(&inner_log, &BeforeMatchLog::on));
+	view->get_element_by_id("outer")->add_event_listener("beforematch", callable_mp(&outer_log, &BeforeMatchLog::on));
+	const float before = view->get_element_by_id("outer")->get_bounding_rect().size.y;
+	CHECK(before == doctest::Approx(10.0f)); // the padding only
+	// A link to something that is not hidden reveals nothing.
+	view->get_element_by_id("lk2")->click();
+	CHECK(view->get_element_by_id("outer")->has_attribute("hidden"));
+	CHECK(inner_log.log.size() == 0);
+	view->get_element_by_id("lk")->click();
+	// inner's own event first, then it bubbles to outer, then outer's own: each with the attribute still on, bubbling, not cancelable.
+	REQUIRE(inner_log.log.size() == 1);
+	CHECK(inner_log.log[0] == "inner<-inner (still hidden) bubbles");
+	REQUIRE(outer_log.log.size() == 2);
+	CHECK(outer_log.log[0] == "outer<-inner (still hidden) bubbles");
+	CHECK(outer_log.log[1] == "outer<-outer (still hidden) bubbles");
+	CHECK_FALSE(view->get_element_by_id("outer")->has_attribute("hidden"));
+	CHECK_FALSE(view->get_element_by_id("inner")->has_attribute("hidden"));
+	view->update_now();
+	CHECK(view->get_element_by_id("outer")->get_bounding_rect().size.y > before + 20.0f); // its contents are laid out and shown
+	CHECK(view->get_computed_style(view->get_element_by_id("outer"), "content-visibility") == "visible");
+	// Unrelated hidden content stays hidden.
+	CHECK(view->get_element_by_id("other")->has_attribute("hidden"));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUILeftovers

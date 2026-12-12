@@ -98,7 +98,7 @@ struct State {
 	HashMap<uint64_t, TwinRid> twin_rids;
 };
 
-// Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces() empties it.
+// Never destroyed: Ref<Font> members must not be released after the engine's own teardown. clear_font_faces(true) empties it.
 State &state() {
 	static State *s = memnew(State);
 	return *s;
@@ -347,13 +347,30 @@ bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
 	return !s.blocked_families.is_empty() && !p_style.font_family.is_empty() && s.blocked_families.has(String(p_style.font_family[0]).strip_edges().to_lower());
 }
 
-void FontResolver::clear_font_faces() {
+void FontResolver::clear_font_faces(bool p_release_twins) {
 	State &s = state();
 	s.faces.clear();
 	s.ranged_families.clear();
 	s.cache.clear();
 	s.fast_cache.clear();
-	s.twins.clear();
+	if (p_release_twins) {
+		s.twins.clear();
+	} else {
+		// A twin owns the glyph pages (textures) that canvas items already drawn from it name by RID, and the views that drew them do not
+		// redraw until something about their text changes. Every view that registers its @font-face rules clears the faces first, so
+		// freeing the twins here would leave the title of the screen below pointing at freed textures (drawn as a solid block of the
+		// text colour for the frames until it is painted again). A twin therefore lives as long as the face it copies; the face is kept
+		// alive by the views that loaded it (HtmlFontDisplay::loaded), so a face nobody has any more takes its twin with it.
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, Ref<Font>> &kv : s.twins) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
+		}
+		for (const uint64_t &id : gone) {
+			s.twins.erase(id);
+		}
+	}
 	s.emoji_copies.clear();
 	s.twin_rids.clear();
 	s.system_family_exists.clear();
@@ -431,7 +448,7 @@ static Ref<Font> msdf_twin(const Ref<Font> &p_font) {
 		}
 	}
 	if (twin.is_null()) {
-		twin = p_font;
+		return p_font; // No twin: not stored, or the map would keep the face alive for ever.
 	}
 	s.twins[p_font->get_instance_id()] = twin;
 	return twin;

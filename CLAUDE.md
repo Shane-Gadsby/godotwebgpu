@@ -112,6 +112,10 @@ tests/editor_drop/run.sh
 # known differences (MUTATE=1 proves it fails; record.sh re-records through the Rider plugin's test sandbox, TASKS.md trap 141):
 webgpu_tests/gdscript_rider_format/run.sh
 
+# The HTML/CSS language server (--html-language-server) over stdio by a scripted LSP client: every method, bad input, the
+# lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
+webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
 tests/default_folders/run.sh
 

@@ -77,6 +77,18 @@ struct LangDialect {
 	// p_snapshot may be null: then no component is listed.
 	static LangDialect build(const Ref<ProjectIndexSnapshot> &p_snapshot);
 
+	// What the engine's property table says about one property (or alias): the one source of "Initial value / Inherited / Animation".
+	struct PropertyFacts {
+		String canonical_name; // The property an alias stands for.
+		String initial;
+		bool inherited = false;
+		String animation; // "length", "colour", "none", ...
+		bool animatable = false;
+		bool is_shorthand = false;
+		Vector<String> longhands; // A shorthand's longhands, in the table's order (repeated for the sides of a box).
+	};
+	static bool get_property_facts(const String &p_name, PropertyFacts &r_facts);
+
 	// The text added to a property's words: its initial value, inheritance and how it animates ("Initial value: `none`. ...").
 	static String describe_property_facts(const String &p_name);
 	// Every ::-godot-<part> the user agent style sheet styles, in the order it first uses them.

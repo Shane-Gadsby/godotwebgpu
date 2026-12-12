@@ -577,6 +577,27 @@ void SheetPass::mark_rule(const CssRule &p_rule) {
 
 void SheetPass::mark_dropped(const CssDroppedRule &p_dropped) {
 	const LangRange ctx = g(p_dropped.span);
+	if (p_dropped.at_rule && p_dropped.at_name == StringName("import") && p_dropped.prelude_span.is_valid() && p_dropped.prelude_span.end > p_dropped.prelude_span.begin) {
+		// An @import the parser dropped (it came after another rule, or names an invalid layer) still names a file: go to it, link it, and
+		// count it as a use of the file, as when it is read. The problem list says why the browser ignores it.
+		const int tb = lower_bound(p_dropped.prelude_span.begin);
+		const int te = lower_bound(p_dropped.prelude_span.end);
+		for (int i = tb; i < te && i < n; i++) {
+			if (T[i].type == CSS_TOKEN_STRING || T[i].type == CSS_TOKEN_URL) {
+				mark_path_use(i, ctx, "@import");
+				break;
+			}
+			if (T[i].type == CSS_TOKEN_FUNCTION) {
+				for (int j = i + 1; j < te; j++) {
+					if (T[j].type == CSS_TOKEN_STRING) {
+						mark_path_use(j, ctx, "@import");
+						break;
+					}
+				}
+				break;
+			}
+		}
+	}
 	if (!p_dropped.at_rule && p_dropped.prelude_span.is_valid() && p_dropped.prelude_span.end > p_dropped.prelude_span.begin) {
 		mark_selector(lower_bound(p_dropped.prelude_span.begin), lower_bound(p_dropped.prelude_span.end), ctx, slice(p_dropped.prelude_span.begin, p_dropped.prelude_span.end).strip_edges());
 	}
@@ -635,13 +656,15 @@ void SheetPass::emit_tokens() {
 	}
 	if (sheet.declarations_only) {
 		// Keep what sits inside the attribute's value; the wrapper `*{` and `}` are not in the file.
-		Vector<LangToken> kept;
-		for (int i = 0; i < b.tokens.size(); i++) {
-			if (i < before || (b.tokens[i].begin >= clip.begin && b.tokens[i].end <= clip.end)) {
-				kept.push_back(b.tokens[i]);
+		// Only this sheet's tokens (from `before` on) are looked at, and compacted in place: a file with a style attribute on every
+		// element used to copy all the tokens so far once per attribute, which made analysing it quadratic (task 286).
+		int out = before;
+		for (int i = before; i < b.tokens.size(); i++) {
+			if (b.tokens[i].begin >= clip.begin && b.tokens[i].end <= clip.end) {
+				b.tokens.write[out++] = b.tokens[i];
 			}
 		}
-		b.tokens = kept;
+		b.tokens.resize(out);
 	}
 }
 

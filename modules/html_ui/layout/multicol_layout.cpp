@@ -284,7 +284,7 @@ struct MulticolState {
 			return true;
 		}
 		const ComputedStyle &s = *bx.style;
-		if (s.float_side != 0 || s.is_scroll_container() || s.is_multicol() || (s.contained_axes() & CONTAINER_AXIS_BLOCK) || ctx.is_table_box(p_id)) {
+		if (s.float_side != 0 || s.is_scroll_container() || s.is_multicol() || (s.size_contained_axes() & CONTAINER_AXIS_BLOCK) || ctx.is_table_box(p_id)) {
 			return true;
 		}
 		return false;
