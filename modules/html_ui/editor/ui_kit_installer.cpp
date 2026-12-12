@@ -148,7 +148,7 @@ protected:
 		}
 	}
 
-	void _confirmed() {
+	virtual void ok_pressed() override {
 		UiKitInstallResult r = UiKitInstaller::install(folder->get_text(), UiKitInstaller::STYLES[style->get_selected()], overwrite_box->is_pressed(), theme_box->is_pressed());
 		if (!r.error.is_empty()) {
 			EditorToaster::get_singleton()->popup_str(r.error, EditorToaster::SEVERITY_ERROR);
@@ -188,7 +188,6 @@ public:
 		overwrite_box = memnew(CheckBox);
 		overwrite_box->set_text(TTR("Replace files that are already there"));
 		box->add_child(overwrite_box);
-		connect(SceneStringName(confirmed), callable_mp(this, &UiKitDialog::_confirmed));
 	}
 };
 
