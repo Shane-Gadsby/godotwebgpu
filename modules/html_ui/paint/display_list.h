@@ -48,6 +48,18 @@ static _FORCE_INLINE_ float layout_unit_floor(float p_value) {
 	return Math::floor(p_value * 64.0f + 0.001f) / 64.0f;
 }
 
+// A box on whole device pixels, as Blink does it (PixelSnappedIntRect): each edge rounded, the size the difference of the rounded edges.
+// Position and size go through layout_unit_floor() first, since Blink adds LayoutUnits. A box that snaps to nothing has no size.
+static _FORCE_INLINE_ Rect2 snap_box_rect(const Rect2 &p_rect) {
+	const float x = layout_unit_floor(p_rect.position.x);
+	const float y = layout_unit_floor(p_rect.position.y);
+	const float x0 = Math::round(x);
+	const float y0 = Math::round(y);
+	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
+	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
+	return Rect2(x0, y0, x1 - x0, y1 - y0);
+}
+
 struct RoundedRect {
 	Rect2 rect;
 	Vector2 radii[4]; // top-left, top-right, bottom-right, bottom-left (x = horizontal, y = vertical)

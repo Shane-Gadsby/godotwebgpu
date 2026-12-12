@@ -962,5 +962,10 @@
   "channel": 24,
   "off": 0.02,
   "mean": 1.5
+ },
+ "snap_probe": {
+  "channel": 24,
+  "off": 0.008,
+  "mean": 0.6
  }
 }

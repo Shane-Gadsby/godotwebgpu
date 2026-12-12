@@ -1842,7 +1842,8 @@ class Builder {
 		if (overflows || p_content.is_rounded()) {
 			push_clip(p_content, p_id);
 		}
-		emit_image(p_img, Rect2(dp, ds), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		// A replaced element's picture is put on whole pixels, as Blink does with its snapped destination rectangle.
+		emit_image(p_img, snap_box_rect(Rect2(dp, ds)), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
 		if (overflows || p_content.is_rounded()) {
 			emit_simple(PAINT_POP_CLIP);
 		}
@@ -1987,7 +1988,7 @@ class Builder {
 			const String text = svg_serialize_inline(*dom, b.node, *ctx.styles);
 			Ref<Texture2D> tex = raster_svg(text, c.size, c.size);
 			if (tex.is_valid()) {
-				emit_image(html_ui_resolve_image(tex), c, Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+				emit_image(html_ui_resolve_image(tex), snap_box_rect(c), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
 			}
 		} else if (node.tag == canvas_tag || node.tag == video_tag) {
 			if (!ctx.media || c.size.x <= 0.0f || c.size.y <= 0.0f) {

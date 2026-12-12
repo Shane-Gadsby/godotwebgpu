@@ -1,0 +1,22 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:14px}
+body{margin:0;background:#20242c;color:#111}
+.stage{position:absolute;left:0;top:0;width:320px;height:360px;perspective:600px}
+.rig{position:absolute;left:80px;top:100px;width:160px;height:160px;transform-style:preserve-3d;animation:spin 6s linear infinite}
+.p{position:absolute;left:-30px;top:0;width:220px;height:140px;box-sizing:border-box;border:3px solid rgba(0,0,0,.4)}
+.a{background:#e5483d}.b{background:#3fae5b;transform:rotateY(90deg)}.c{background:rgba(53,168,192,.85);transform:rotateX(75deg)}
+@keyframes spin{from{transform:rotateX(-20deg) rotateY(0deg)}to{transform:rotateX(-20deg) rotateY(360deg)}}
+.right{position:absolute;left:320px;top:0;width:320px;height:360px;background:linear-gradient(90deg,#f2a33a,#3fae5b 35%,#35a8c0 65%,#6a5acd)}
+.card{position:absolute;left:60px;top:30px;width:200px;height:120px;box-sizing:border-box;padding:8px;background:#f3f1ea;border:1px solid #888;line-height:17px;transform:perspective(500px) rotateY(0deg);animation:turn 5s ease-in-out infinite alternate}
+.card b{font-weight:700}
+@keyframes turn{from{transform:perspective(500px) rotateY(-70deg)}to{transform:perspective(500px) rotateY(70deg)}}
+.mix{position:absolute;left:50px;top:200px;width:220px;height:130px;background:linear-gradient(135deg,#e9eef3,#8a95a5);border:3px solid #223;mix-blend-mode:multiply;animation:sway 4s ease-in-out infinite alternate}
+@keyframes sway{from{transform:perspective(420px) rotateX(55deg) rotateY(-20deg)}to{transform:perspective(420px) rotateX(20deg) rotateY(35deg)}}
+</style></head><body>
+<div class=stage><div class=rig><div class="p a"></div><div class="p b"></div><div class="p c"></div></div></div>
+<div class=right>
+<div class=card><b>Quarterly report</b><br>Text on a card that turns away and back: the quick brown fox jumps over the lazy dog.</div>
+<div class=mix></div></div>
+</body></html>

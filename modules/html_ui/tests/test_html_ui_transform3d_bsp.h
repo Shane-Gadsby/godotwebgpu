@@ -251,4 +251,13 @@ TEST_CASE("[HtmlUI][Transform3D][BSP] the test API aims at where a transformed e
 	CHECK(t->get_failure_count() == 0);
 }
 
+TEST_CASE("[HtmlUI][Paint] a box is snapped to whole pixels edge by edge, as Blink does") {
+	const Rect2 r = snap_box_rect(Rect2(10.4f, 40.6f, 120.5f, 20.0f));
+	CHECK(r.position == Vector2(10, 41));
+	CHECK(r.size == Vector2(121, 20)); // 130.9 rounds to 131: the size is the difference of the rounded edges
+	CHECK(snap_box_rect(Rect2(5.5f, 5.5f, 0.2f, 10.0f)).size.x == 0.0f); // snaps to nothing
+	const Rect2 same = snap_box_rect(Rect2(3, 4, 50, 60));
+	CHECK(same == Rect2(3, 4, 50, 60));
+}
+
 } // namespace TestHtmlUITransform3DBsp

@@ -566,6 +566,9 @@ vec4 draw_shadow(ivec2 b, float aa) {
 	float sigma = max(prm.x, aa * 0.5);
 	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
+	if (prm.x <= 0.0) {
+		g = cov(d0, aa); // a shadow with no blur is a shape with an edge a pixel wide, as the box's own, not the logistic's tails
+	}
 	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
 	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);
 	return vec4(c.rgb, c.a * a);
@@ -1275,19 +1278,6 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 // difference of the rounded edges. A border one pixel wide then covers exactly one row of pixels wherever the layout put the box
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
-static Rect2 snap_box_rect(const Rect2 &p_rect) {
-	// Blink lays out in LayoutUnits, 1/64 px: a position and a size each lose what is below that (truncated), and the edge the
-	// pixel snap rounds is their sum. A float that lands a hair under a .5 edge (a 97.3% wide table ending at 396.5) then rounds as
-	// Blink's does.
-	const float x = layout_unit_floor(p_rect.position.x);
-	const float y = layout_unit_floor(p_rect.position.y);
-	const float x0 = Math::round(x);
-	const float y0 = Math::round(y);
-	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
-	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
-	return Rect2(x0, y0, x1 - x0, y1 - y0);
-}
-
 void CanvasPainter::_draw_box(const PaintOp &p_op, bool p_snap) {
 	int row;
 	float *f = _alloc_rows(1, row);
@@ -1460,29 +1450,35 @@ void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
 	float *f = _alloc_rows(1, row);
 	ERR_FAIL_NULL(f);
 	const float sigma = MAX(sh.blur, 0.0f) * 0.5f;
+	// The box that casts it is on whole pixels (the shadow is that box moved by its offset, which may be a fraction).
+	RoundedRect box = p_op.shape;
+	box.rect = snap_box_rect(box.rect);
+	if (box.rect.size.x <= 0.0f || box.rect.size.y <= 0.0f) {
+		return;
+	}
 	RoundedRect caster;
 	Rect2 quad;
 	if (!sh.inset) {
 		// The shadow of the border box: moved by the offset, grown by the spread (corners grow with it unless square).
-		caster.rect = Rect2(p_op.shape.rect.position + Vector2(sh.offset_x, sh.offset_y), p_op.shape.rect.size).grow(sh.spread);
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(sh.spread);
 		for (int i = 0; i < 4; i++) {
-			const Vector2 r = p_op.shape.radii[i];
+			const Vector2 r = box.radii[i];
 			caster.radii[i] = Vector2((r.x > 0 && r.y > 0) ? MAX(r.x + sh.spread, 0.0f) : 0.0f, (r.x > 0 && r.y > 0) ? MAX(r.y + sh.spread, 0.0f) : 0.0f);
 		}
 		quad = caster.rect.grow(3.0f * sigma + 1.0f);
 	} else {
 		// The hole the light shines through: the padding box moved by the offset and SHRUNK by the spread.
-		caster.rect = Rect2(p_op.shape.rect.position + Vector2(sh.offset_x, sh.offset_y), p_op.shape.rect.size).grow(-sh.spread);
+		caster.rect = Rect2(box.rect.position + Vector2(sh.offset_x, sh.offset_y), box.rect.size).grow(-sh.spread);
 		for (int i = 0; i < 4; i++) {
-			const Vector2 r = p_op.shape.radii[i];
+			const Vector2 r = box.radii[i];
 			caster.radii[i] = Vector2(MAX(r.x - sh.spread, 0.0f), MAX(r.y - sh.spread, 0.0f));
 		}
-		quad = p_op.shape.rect.grow(1.0f);
+		quad = box.rect.grow(1.0f);
 	}
 	put_shape(f, 0, caster);
 	put_color(f, 3, sh.color);
 	put4(f, 4, sigma, sh.inset ? 1.0f : 0.0f, 0, 0);
-	put_shape(f, 5, p_op.shape);
+	put_shape(f, 5, box);
 	put4(f, 15, 1, 0, 0, 0);
 	_draw_quad(_run(), quad, row);
 }
@@ -1758,8 +1754,15 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	int row;
 	float *f = _alloc_rows(2, row);
 	ERR_FAIL_NULL(f);
-	if (_write_gradient(f, g, p_op.src_rect, p_op.shape, p_op.repeat_flags, p_op.color)) {
-		_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+	// The shape the gradient is clipped to is a box: on whole pixels like the box's own background, or the edge of a fractionally placed
+	// box shows as half a pixel of the gradient (the tile itself is placed on pixels by the builder).
+	RoundedRect shape = p_op.shape;
+	shape.rect = snap_box_rect(shape.rect);
+	if (shape.rect.size.x <= 0.0f || shape.rect.size.y <= 0.0f) {
+		return;
+	}
+	if (_write_gradient(f, g, p_op.src_rect, shape, p_op.repeat_flags, p_op.color)) {
+		_draw_quad(_run(), shape.rect.grow(1.0f), row);
 	}
 }
 
