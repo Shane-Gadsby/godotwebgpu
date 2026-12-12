@@ -1369,6 +1369,15 @@ struct ComputedStyle {
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
 	}
+	// Size containment of any origin, which layout reads: container-type's (above) and content-visibility: hidden's, which skips the
+	// contents (Chrome: size, layout, style and paint containment), so the box has no size of its contents on either axis. It applies to
+	// the same boxes as container-type does.
+	uint8_t size_contained_axes() const {
+		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			return CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+		}
+		return contained_axes();
+	}
 	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
 	// size containment, only a box (it is positioned against an anchor, which layout reports).
 	uint8_t query_axes() const {

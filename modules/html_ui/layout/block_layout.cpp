@@ -659,7 +659,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 
 	// Size containment: the content does not make the box taller (min-height and max-height still apply).
-	if (height_auto && (s.contained_axes() & CONTAINER_AXIS_BLOCK)) {
+	if (height_auto && (s.size_contained_axes() & CONTAINER_AXIS_BLOCK)) {
 		content_h = 0.0f;
 	}
 
