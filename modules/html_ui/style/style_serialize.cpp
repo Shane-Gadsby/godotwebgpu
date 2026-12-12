@@ -653,6 +653,16 @@ String font_variant_text(const FontVariant &v) {
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
+	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
+		Vector<String> mask_images;
+		for (const BackgroundLayer &l : s.mask_image) {
+			mask_images.push_back(image_source_text(l));
+		}
+		String out;
+		if (css_serialize_masking_property(p, s, out, image_source_text(s.box_reflect.mask) == "none" ? String() : image_source_text(s.box_reflect.mask), mask_images)) {
+			return out;
+		}
+	}
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_serialize_length(s.inset[p - CSS_PROP_TOP]);
 	}

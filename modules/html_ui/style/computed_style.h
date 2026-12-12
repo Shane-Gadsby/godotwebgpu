@@ -622,6 +622,77 @@ enum BlendMode : uint8_t {
 	BLEND_COUNT,
 };
 
+// clip-path (CSS Masking 1): none, a basic shape, a geometry box, or both. Lengths stay unresolved (percentages are of the reference box).
+struct BasicShape {
+	enum Kind : uint8_t {
+		INSET, // edge: top, right, bottom, left; corner: top-left, top-right, bottom-right, bottom-left, each horizontal then vertical
+		CIRCLE, // radius[0]
+		ELLIPSE, // radius[0], radius[1]
+		POLYGON, // points: x0, y0, x1, y1, ...
+		PATH, // path: the SVG path data, in px of the reference box's top left corner
+	};
+	enum Radius : uint8_t {
+		RADIUS_LENGTH,
+		RADIUS_CLOSEST_SIDE,
+		RADIUS_FARTHEST_SIDE,
+	};
+	Kind kind = INSET;
+	Length edge[4];
+	Length corner[4][2];
+	Length radius[2];
+	uint8_t radius_keyword[2] = {};
+	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool evenodd = false; // polygon(), path(): fill-rule
+	Vector<Length> points;
+	String path;
+	bool operator==(const BasicShape &p_other) const;
+};
+struct ClipPath {
+	enum Kind : uint8_t {
+		NONE,
+		SHAPE, // a basic shape, in `box`
+		BOX, // a geometry box alone: the box's own (rounded) outline
+		URL, // url(#id) of an SVG clipPath: parsed, and clips nothing
+	};
+	Kind kind = NONE;
+	BasicShape shape;
+	uint8_t box = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box (fill-box is content-box; stroke-box and view-box are border-box)
+	bool box_written = false; // the box keyword was written, so it serialises
+	String url;
+	bool operator==(const ClipPath &p_other) const;
+};
+
+// mask-position, mask-size, mask-repeat: one entry per layer, the list cycling over the layers of mask-image.
+struct MaskPosition {
+	Length v[2] = { Length::make_percent(0), Length::make_percent(0) };
+	bool operator==(const MaskPosition &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
+};
+struct MaskSize {
+	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	uint8_t keyword = 0; // 0 explicit, 1 cover, 2 contain
+	bool operator==(const MaskSize &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && keyword == p_other.keyword; }
+};
+struct MaskRepeat {
+	uint8_t x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
+	uint8_t y = 0;
+	bool operator==(const MaskRepeat &p_other) const { return x == p_other.x && y == p_other.y; }
+};
+
+// -webkit-box-reflect: a mirrored copy of the element drawn beside it, optionally faded by a mask image.
+struct BoxReflect {
+	enum Direction : uint8_t {
+		BELOW,
+		ABOVE,
+		LEFT,
+		RIGHT,
+	};
+	bool none = true;
+	Direction direction = BELOW;
+	Length offset;
+	BackgroundLayer mask; // image_kind NONE: no mask
+	bool operator==(const BoxReflect &p_other) const;
+};
+
 // Transforms: kept as functions; layout/paint build the matrix once the border box is known.
 struct TransformFunction {
 	enum Kind : uint8_t {
@@ -888,13 +959,43 @@ struct ComputedStyle {
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
-		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty();
+		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && clip_path.kind == ClipPath::NONE && !has_mask() && box_reflect.none;
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
 	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty(); }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
+	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
+	ClipPath clip_path;
+	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
+	Vector<MaskPosition> mask_position;
+	Vector<MaskSize> mask_size;
+	Vector<MaskRepeat> mask_repeat;
+	Vector<uint8_t> mask_origin; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box
+	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
+	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	BoxReflect box_reflect;
+	bool has_mask() const {
+		for (const BackgroundLayer &l : mask_image) {
+			if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
+				return true;
+			}
+		}
+		return false;
+	}
+	// -webkit-text-stroke and -webkit-text-fill-color (currentColor resolved), and paint-order: 0 normal (fill stroke markers), 1 fill
+	// markers stroke, 2 stroke fill markers, 3 stroke markers fill, 4 markers fill stroke, 5 markers stroke fill.
+	float text_stroke_width = 0.0f;
+	Color text_stroke_color; // when not text_stroke_current
+	Color text_fill_color; // when not text_fill_current
+	bool text_stroke_current = true; // currentcolor, which an inheriting element resolves against its own color
+	bool text_fill_current = true;
+	Color stroke_color() const { return text_stroke_current ? color : text_stroke_color; }
+	Color fill_color() const { return text_fill_current ? color : text_fill_color; }
+	uint8_t paint_order = 0;
+	bool paints_stroke_first() const { return paint_order == 2 || paint_order == 3 || paint_order == 5; }
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };

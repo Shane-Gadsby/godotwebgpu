@@ -31,6 +31,7 @@
 #include "layout_tree.h"
 
 #include "../dom/html_dom.h"
+#include "../paint/clip_geometry.h"
 #include "paragraph_cache.h"
 #include "transform_context.h"
 
@@ -104,7 +105,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate) {
+	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip_path.kind == ClipPath::NONE && !s->has_mask() && s->box_reflect.none) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -211,6 +212,14 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 			p_shift = Vector2();
 			// What clipped this box clipped its picture: the pointer was tested against it above, where the picture is.
 			p_has_clip = false;
+		}
+	}
+	if (bx.style && bx.style->clip_path.kind != ClipPath::NONE) {
+		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is. The shape is in the box's own
+		// coordinates, which is where the pointer is now (after its transform).
+		ResolvedClip shape;
+		if (html_ui_resolve_clip_path(bx, *bx.style, shape) && !shape.contains(p_ctx.point)) {
+			return INVALID_BOX;
 		}
 	}
 	bool clips = p_id != 1 && bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
