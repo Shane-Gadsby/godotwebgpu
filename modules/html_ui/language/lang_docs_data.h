@@ -306,6 +306,7 @@ static const PropertyRow property_rows[] = {
 	{ "touch-action", "auto | none | [ [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom ] | manipulation", "Which touch gestures the browser handles itself on this element.", 2, LANG_SUPPORT_SUPPORTED, "" },
 	{ "filter", "none | <filter-value-list>", "Applies graphical effects such as blur, brightness or drop shadows to the element and its children.", 2, LANG_SUPPORT_SUPPORTED, "" },
 	{ "backdrop-filter", "none | <filter-value-list>", "Applies effects to what is drawn behind the element, such as a frosted glass blur.", 2, LANG_SUPPORT_SUPPORTED, "" },
+	{ "background-blend-mode", "<mix-blend-mode>#", "How each background layer's colours combine with the layers under it and the background colour (one value per layer).", 2, LANG_SUPPORT_SUPPORTED, "" },
 	{ "mix-blend-mode", "normal | multiply | screen | overlay | darken | lighten | color-dodge | color-burn | hard-light | soft-light | difference | exclusion | hue | saturation | color | luminosity", "How the element's colours combine with what is behind it.", 2, LANG_SUPPORT_SUPPORTED, "" },
 	{ "clip-path", "<basic-shape> || <geometry-box> | url() | none", "Cuts the element to a shape; everything outside is not drawn and does not take clicks.", 2, LANG_SUPPORT_SUPPORTED, "" },
 	{ "mask-image", "<mask-reference>#", "One or more images whose alpha or luminance decides which parts of the element show.", 2, LANG_SUPPORT_SUPPORTED, "" },
