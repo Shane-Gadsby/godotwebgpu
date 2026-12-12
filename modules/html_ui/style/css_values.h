@@ -280,6 +280,8 @@ String css_serialize_easing(const EasingFunction &p_easing);
 float css_easing_eval(const EasingFunction &p_easing, float p_t);
 bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, bool p_box, Vector<Shadow> &r_out);
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
+// filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
+bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
 bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
 bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);
 bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridLine &r_out);
@@ -355,6 +357,9 @@ void css_syntax_interpolate(const CssSyntax &p_syntax, const CssTokenList &p_fro
 Color css_lerp_color(const Color &p_a, const Color &p_b, double p_t);
 Length css_lerp_length(const Length &p_a, const Length &p_b, double p_t);
 bool css_lerp_transforms(const Vector<TransformFunction> &p_a, const Vector<TransformFunction> &p_b, double p_t, Vector<TransformFunction> &r_out);
+// Filter lists interpolate function by function; a shorter list is padded with the neutral value of the longer one's functions. False
+// when the lists cannot be interpolated (a different function at some position, or a url()): the caller flips halfway.
+bool css_lerp_filters(const Vector<FilterFunction> &p_a, const Vector<FilterFunction> &p_b, double p_t, Vector<FilterFunction> &r_out);
 
 // ---- Property machinery (style_apply.cpp, style_shorthand.cpp) ----
 

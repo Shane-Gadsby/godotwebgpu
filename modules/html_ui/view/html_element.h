@@ -143,6 +143,8 @@ public:
 	void scroll_into_view();
 	void set_pointer_capture(int p_pointer_id);
 	void release_pointer_capture(int p_pointer_id);
+	// Plays the element's -godot-sound-<event> (UI sounds, view/html_view_sound.cpp).
+	bool play_sound(const String &p_event);
 	bool has_pointer_capture(int p_pointer_id) const;
 
 	// <dialog> (view/html_view_scopes.cpp): show() opens it in place, show_modal() makes the rest of the page inert and traps

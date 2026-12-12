@@ -769,6 +769,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 	popup_node = p_node;
 	popup_generation = dom.get(p_node).generation;
 	popup_highlight = INVALID_NODE;
+	p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_node);
 	if (kind == KIND_DATETIME) {
 		const String type = input_type_of(dom, p_node);
 		Vector<FieldSpec> fields;

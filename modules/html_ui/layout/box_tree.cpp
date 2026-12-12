@@ -1523,7 +1523,7 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	return bx.style->position != POSITION_STATIC || !bx.style->transform.is_empty();
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block();
 }
 
 void FlowCtx::build() {
@@ -1601,7 +1601,7 @@ void FlowCtx::build() {
 			}
 			if (establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}

@@ -356,3 +356,24 @@ selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped
 to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+
+## Filters and blending (task 179)
+
+`DisplayList::filters` (`FilterSpec`) and `viewports` (`ViewportSpec`). A filter layer is a `PAINT_PUSH_LAYER` with
+`filter_index`: a canvas group whose own draw runs one shader (`paint/filter_effects.cpp`), keyed on all of the spec but
+`FilterSpec::hash`, which is updated in place. `PAINT_BACKDROP_FILTER` makes a `BACKDROP` leaf (a copy-to-back-buffer item and
+a draw item). A blending or isolated element is a `VIEWPORT` node: its children render into an offscreen viewport composited
+by a Compositing-1 blend shader; the nearest stacking context above a blender is isolated automatically.
+`ComputedStyle::makes_containing_block()` covers transform, filter and backdrop-filter. `PaintOp::ancestor_alpha` gives
+inherited opacity back to filter, material and viewport layers. Engine facts (TASKS.md traps): canvas groups do not nest;
+the back-buffer copy forces alpha 1 and uses the item-local rect; the engine blurs each back-buffer mip level (variance per
+level and rendering method is tabled in `canvas_painter.cpp`); a plain `opacity < 1` layer is a modulate, not a group.
+
+## UI sounds (task 197)
+
+`ComputedStyle::sound[SOUND_EVENT_COUNT]` (a url is told apart by "://"), `sound_volume`, `sound_pitch_min/max`, all
+inherited. `view/html_view_sound.cpp`: `_ui_sound(event, node)` reads the style and picks the pitch; `_ui_sound_request`
+applies the theme's per-sound interval, emits `ui_sound_requested`, then plays through a pool of `AudioStreamPlayer` children
+(so web playback goes through the Sample driver) with the polyphony cap. `_sound_target`/`_sound_hover` own the pointer rules.
+Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; focus moves made by an open or close are wrapped in
+`ui_sound.quiet_focus`.

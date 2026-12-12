@@ -46,6 +46,7 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
+#include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_transition.h" // view transitions
 
@@ -311,6 +312,30 @@ private:
 	void _a11y_frame();
 	void _a11y_notification_update();
 	static void _bind_accessibility_methods();
+	// ---- UI sounds (view/html_view_sound.cpp) ----
+	typedef HtmlUI::ComputedStyle::SoundEvent SoundEvent;
+	Ref<HtmlSoundTheme> sound_theme;
+	StringName sound_bus;
+	bool sounds_enabled = true;
+	struct UiSoundState {
+		HashMap<String, uint64_t> last_played; // sound key -> time of the last request (usec)
+		HashMap<String, Ref<AudioStream>> streams; // url -> loaded stream
+		LocalVector<ObjectID> players; // the AudioStreamPlayers this view made (internal children)
+		NodeRef hover_target; // the element the pointer last made a hover sound for
+		bool quiet_focus = false; // a dialog moving the focus into or out of itself: its open/close sound is the cue
+	} ui_sound;
+	Ref<HtmlSoundTheme> _effective_sound_theme() const;
+	// Looks up the element's sound for the event and plays it (subject to the rate limit unless p_forced). True when requested.
+	bool _ui_sound(SoundEvent p_event, HtmlUI::NodeId p_node, bool p_forced = false);
+	bool _ui_sound_request(const String &p_key, int p_event, HtmlUI::NodeId p_node, float p_volume_db, float p_pitch, bool p_forced);
+	bool _ui_sound_play(const String &p_key, float p_volume_db, float p_pitch);
+	Ref<AudioStream> _ui_sound_stream(const String &p_key);
+	// The element that owns the sound for a pointer event on p_node: the nearest focusable ancestor, else the nearest one whose
+	// own value for the event differs from its parent's (a rule written for it). INVALID_NODE for none, or a disabled control.
+	HtmlUI::NodeId _sound_target(HtmlUI::NodeId p_node, SoundEvent p_event) const;
+	void _sound_hover(HtmlUI::NodeId p_node, const Ref<InputEventMouse> &p_mouse);
+	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
+	static void _bind_sound_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
 		NodeRef dialog;
@@ -640,6 +665,16 @@ public:
 	void set_external_action_routing(bool p_enabled) { external_action_routing = p_enabled; }
 	void set_haptics_enabled(bool p_enabled) { haptics_enabled = p_enabled; }
 	bool get_haptics_enabled() const { return haptics_enabled; }
+	// UI sounds: HtmlSoundTheme, the bus and play_ui_sound (view/html_view_sound.cpp).
+	void set_sound_theme(const Ref<HtmlSoundTheme> &p_theme) { sound_theme = p_theme; }
+	Ref<HtmlSoundTheme> get_sound_theme() const { return sound_theme; }
+	void set_sound_bus(const StringName &p_bus) { sound_bus = p_bus; }
+	StringName get_sound_bus() const { return sound_bus; }
+	void set_sounds_enabled(bool p_enabled) { sounds_enabled = p_enabled; }
+	bool get_sounds_enabled() const { return sounds_enabled; }
+	StringName get_ui_sound_bus() const;
+	bool play_ui_sound(const String &p_sound, float p_volume_db = 0.0f, float p_pitch_scale = 1.0f);
+	bool play_element_sound(HtmlUI::NodeId p_node, const String &p_event);
 	void set_stick_scroll_enabled(bool p_enabled) { stick_scroll_enabled = p_enabled; }
 	bool get_stick_scroll_enabled() const { return stick_scroll_enabled; }
 	void set_stick_scroll_speed(float p_speed) { stick_scroll_speed = MAX(0.0f, p_speed); }
