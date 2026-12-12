@@ -49,7 +49,8 @@ class LottieRenderer;
 //   the integer frame it falls on changes, or the size asked for does. A frame is the animation's own: a 30 fps file shows 30
 //   different pictures a second whatever the display's rate, which is what it was made to look like; seeking to a fractional
 //   frame draws that frame exactly.
-// - The texture is one ImageTexture updated in place while the size stays the same, so the page does not repaint for a new frame.
+// - The texture is one ImageTexture updated in place while the size stays the same, so the page does not repaint for a new frame;
+//   a new size makes a new texture (set_keep_texture() keeps the object and its RID instead).
 // - Frame numbers are the composition's (0 is its in-point); with a negative speed it plays backwards and starts at the end.
 // - Without the `lottie` build option nothing loads (is_supported() is false) and every method is a harmless no-op.
 //
@@ -87,6 +88,7 @@ private:
 	bool ended = false;
 	bool exact = false; // seeked to a frame: show that one, not the integer part of the time
 	bool started = false; // the clock has moved or been set: a backwards animation that has not starts at its end
+	bool keep_texture = false;
 
 	double _segment_duration() const;
 	float _frame_at_time() const;
@@ -114,6 +116,14 @@ public:
 	float get_frame_count() const;
 	int get_marker_count() const;
 	Marker get_marker(int p_index) const;
+
+	// Whether a new size redraws into the same ImageTexture (same object, same RID) instead of making another. A LottieTexture asks
+	// for it, so a material that took its RID keeps a valid one; a page's display list holds the texture object, and is fine either way.
+	void set_keep_texture(bool p_keep) { keep_texture = p_keep; }
+
+	// A theme: Lottie slot JSON (see LottieRenderer::set_slots) replacing named values of the file, "" for the file's own. False when
+	// the file has no slot of those names. The picture is redrawn at the next render_current().
+	bool set_slots(const String &p_slots_json);
 
 	// A segment in frames of the composition; an end at or before the begin (or a negative one) is the rest of the animation.
 	// The clock goes back to the start of the segment (the end, backwards). Markers: false when there is none of that name.

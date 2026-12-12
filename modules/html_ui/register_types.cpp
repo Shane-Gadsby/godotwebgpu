@@ -52,6 +52,7 @@
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
 #include "view/html_view_3d.h"
+#include "view/lottie_texture.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -138,6 +139,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlGlyphFx);
 	GDREGISTER_CLASS(HtmlTextEffect);
+	GDREGISTER_CLASS(LottieTexture);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
