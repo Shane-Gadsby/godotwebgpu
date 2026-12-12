@@ -498,3 +498,93 @@ laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_mult
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
 Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
 
+## Clipping and masking (task 180)
+
+A clip-path is a `PAINT_PUSH_CLIP` around the element's painting, inside its opacity, filter and transform layers.
+`paint/clip_geometry.cpp` resolves the shape against a geometry box into a rounded rectangle or a polygon (rings, at most 120
+vertices, `ResolvedClip`); hit testing uses the same resolution. A rounded shape or a polygon is a CLIP_ONLY canvas group drawn by
+the mask shader (a polygon row kind with anti-aliased edge distance); a plain rectangle is a scissor, or the mask shader when the
+layers above it rotate or skew (`PaintOp::force_mask`).
+
+`mask-*` is `DisplayList::masks` (`MaskSpec`, at most four layers plus a folded clip-path layer). A mask layer is a
+`PAINT_PUSH_LAYER` with `mask_index`: a transparent canvas group whose own draw is one quad, run by the mask-layer shader, which
+reads the layers from ops-texture rows (a header row with per-layer kind, row offset, composite and luminance; gradient layers are
+the painter's gradient rows; an image layer is one row; a folded clip-path is a rounded-shape row or polygon rows). Keys hold only
+structure; geometry is `MaskSpec::hash` and a change rewrites rows in place. A rounded clip group, a filter, a material and a mask
+each count toward `real_depth`, because the engine's canvas groups do not nest: inside one, a rounded clip is its rectangle and a
+mask is not drawn.
+
+Text stroke is `PaintOp::stroke_*`: the text server's outline ring drawn at 2 to 4 times the size and scaled back (the ring is whole
+pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element again under a flip layer with its fade as a mask
+layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
+box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
+
+## Anchored containers and tooltip tails (task 235)
+
+`container-type: anchored` (`ComputedStyle::container_anchored`, bit `CONTAINER_AXIS_ANCHORED` in `query_axes()`) makes a box answer
+`@container anchored(fallback: ...)` (Chrome's: the `PositionTryOption` layout used, or `none`) and the engine's
+`anchored(-godot-side: top|right|bottom|left|overlap|none)` (the side of its default anchor the final border box is on, from
+`AnchorSession::side_of()`). `layout_anchored_box` records both in `LayoutTree::anchor_placement` after the last trial;
+`HtmlView::_sync_container_sizes()` reports them to `StyleEngine::set_anchored_state()` in the container-size loop (after layout,
+again after `_apply_scroll_offsets()`, and at the start of `_update()` for a pending scroll), and descendants and pseudo-elements
+restyle only when an answer changes. Re-placement on scroll starts from `LayoutTree::anchored_base` (the style before any fallback).
+Extension: a `::before`/`::after` with no `position-anchor` resolves its default anchor to its originating box's
+(`AnchorSession::default_anchor_box()`), so `anchor(center)` in a tail aims at the item and follows a shifted tooltip. The tooltip
+tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
+on every page.
+
+## Counter styles (task 205)
+
+Counter styles live in `style/css_counter_style.{h,cpp}`: `CounterStyleDef` (the descriptors) and `CounterStyles` (the author's
+`@counter-style` rules over the predefined set: the spec's own rules in `style/ua_counter_styles.css`, generated into
+`ua_counter_styles.gen.h`, plus native Chinese longhand, `cjk-ideographic` and `ethiopic-numeric` algorithms), reached through
+`StyleResult::counter_styles`. `ComputedStyle::list_style_type` is a keyword id (0 to 14) or 15 named / 16 string / 17 `symbols()`,
+with the name, string or canonical `symbols()` text in `list_style_ref` (`ContentItem::style` and `style_ref` likewise); layout looks
+the name up when it writes a marker or evaluates `counter()`. `CounterOp` gains `reversed` and `has_value`; a reversed counter with no
+value gets its start from `ReversedScan` in `layout/box_tree.cpp`. `HtmlView.register_property()` registers into
+`StyleEngine::Impl::script_registered`, applied after every `@property` rule when the index is rebuilt (`make_registration()` is
+shared with `@property`).
+
+## Picker and Styles pane (task 230)
+
+`editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
+patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
+that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
+switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+`editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
+files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
+`HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
+apply live; inline `style` edits go as attribute edits. Inspector additions: edit kind `{kind: "sheet_text", sheet_index, text}`;
+`get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
+`get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
+
+## Quirks mode, legacy attributes and used values (task 206)
+
+`Dom::CompatMode` (`COMPAT_NO_QUIRKS`, `COMPAT_LIMITED_QUIRKS`, `COMPAT_QUIRKS`) is set by `html_parse_document()` from lexbor's
+doctype algorithm and read through `get_compat_mode()`, `is_quirks_mode()` and `has_line_height_quirk()`.
+`StyleEngine::set_quirks_mode()` registers a second user agent sheet (the quirks rules) after the first. `Box::content_height` (and
+the cache entry) is what a block container's content needs whatever height it was given: a table cell centres it in its row.
+`VerticalAlign::BASELINE_MIDDLE` is `-webkit-baseline-middle`. `layout/layout_used_values.*` (`layout_used_value_text()`) turns a
+property of a box into its used value for `HtmlView.get_computed_style()`, so getComputedStyle answers used values for sizes,
+margins, paddings and insets once a box exists (tests that want the declared computed value read it through the style engine).
+Link colours: `css_document_link_color()` (style/presentational_hints.h) is the colour behind `-webkit-link` and
+`-webkit-activelink`; the style engine drops its shared styles when the body's link or alink changes. Presentational hints for
+`section` and `row` carry `border-color: inherit` when the table has `border`, `rules` or `bordercolor`.
+
+## Web Animations, Tween bridge and motion path (task 202)
+
+Script API: `HtmlElement.animate()`, `get_animations()`, `css` (an `HtmlCss` proxy), `css/<prop>` and `style/<prop>`,
+`get_transformed_bounding_rect()`; `HtmlView.get_animations()`, `get_timeline_time()` and `css/<selector>/<prop>` properties (the
+editor lists `css/#id/<prop>` for the first 64 elements with an id, never stored). `HtmlAnimation` and `HtmlCss` are abstract
+handle classes. `StyleEngine` gains `create_script_animation`, `get_animation_info`, `get_animations`, `animation_command`,
+`set_animation_timing`, `set_animation_keyframes`, `get_animation_keyframes`, `get_animation_properties`, `get_timeline_time`,
+`get_script_animation_count` and `take_animation_events` (finish, cancel, remove for Animation objects, kept apart from
+`take_events()`, which stays the document's transitionend/animationend). Every animation (transition, CSS animation, script) has an
+`AnimClock` (local time, anchor, rate, paused) and a `uid`; a restyle toggles a CSS animation's pause only when
+`animation-play-state` changes, so a script pause survives. Script animations start on the next frame (pending), apply after CSS
+animations and under transitions, and sample through `anim_sample_keyframes` like CSS ones. Motion: `ComputedStyle::motion`
+(`MotionStyle`, about 0.5 KB with an embedded `BasicShape`: a candidate for a pointer in task 203), geometry in
+`style/motion_path.*`, parse/serialise/mix in `style/css_motion_path.cpp`, the matrix `T(P-o) R(theta) T(o-a)` between the
+individual transform properties and `transform` (`css_element_matrix(style, rect, const MotionBoxes *)`,
+`transform_motion_boxes()`); `has_transform()` is true for an offset path.
+

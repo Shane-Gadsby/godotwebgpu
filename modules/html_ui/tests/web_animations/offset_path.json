@@ -1,0 +1,2506 @@
+{
+	"page": "<style>html,body{margin:0}</style><div id=c style=\"position:absolute;left:50px;top:40px;width:300px;height:200px;border:5px solid #000;padding:10px\"><div id=a style=\"position:absolute;left:20px;top:30px;width:40px;height:20px;background:red\"></div></div><div id=d style=\"position:absolute;left:400px;top:50px;width:300px;height:200px;border:5px solid #000;padding:10px\"><div id=f style=\"width:40px;height:20px;background:blue;margin:7px 3px\"></div></div>",
+	"scenarios": [
+		{
+			"name": "path_origin",
+			"css": "#a{offset-path:path('M 0 0 L 100 0');offset-distance:0px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_percent",
+			"css": "#a{offset-path:path('M 0 0 L 100 0');offset-distance:50%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_px",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_auto_rotate_down",
+			"css": "#a{offset-path:path('M 10 20 L 10 120');offset-distance:30px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_anchor_topleft",
+			"css": "#a{offset-path:path('M 10 20 L 10 120');offset-distance:30px;offset-anchor:0 0;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_anchor_bottomright",
+			"css": "#a{offset-path:path('M 10 20 L 10 120');offset-distance:30px;offset-anchor:100% 100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_transform_origin_anchor",
+			"css": "#a{offset-path:path('M 10 20 L 10 120');offset-distance:30px;transform-origin:0 0;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_with_transform",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;transform:scale(2);offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_in_flow",
+			"css": "#f{offset-path:path('M 10 20 L 110 20');offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_rotate_auto_45",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;offset-rotate:auto 45deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_rotate_reverse",
+			"css": "#a{offset-path:path('M 10 20 L 110 40');offset-distance:30px;offset-rotate:reverse}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_rotate_fixed_30",
+			"css": "#a{offset-path:path('M 10 20 L 110 40');offset-distance:30px;offset-rotate:30deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_position_ignored",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-position:5px 5px;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_neg_distance",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:-20px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_big_distance",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:500px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_closed_wraps",
+			"css": "#a{offset-path:path('M 10 20 L 110 20 L 110 70 Z');offset-distance:500px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_closed_neg",
+			"css": "#a{offset-path:path('M 10 20 L 110 20 L 110 70 Z');offset-distance:-10px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_curves",
+			"css": "#a{offset-path:path('M 10 10 C 60 -40 110 60 160 10 S 260 60 300 10 Q 330 80 360 10 A 30 30 0 0 1 420 10');offset-distance:300px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_curves_end",
+			"css": "#a{offset-path:path('M 10 10 C 60 -40 110 60 160 10 S 260 60 300 10 Q 330 80 360 10 A 30 30 0 0 1 420 10');offset-distance:555px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_curve_auto_rotate",
+			"css": "#a{offset-path:path('M 10 10 C 60 -40 110 60 160 10');offset-distance:40%}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_relative",
+			"css": "#a{offset-path:path('m 10 10 l 50 0 h 20 v 30 c 10 10 20 10 30 0 q 10 -20 20 0 t 20 0 a 10 10 0 0 0 20 0 z');offset-distance:150px;offset-rotate:auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_multi_subpath",
+			"css": "#a{offset-path:path('M 10 10 L 60 10 M 100 100 L 200 100');offset-distance:100px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_in_flow",
+			"css": "#f{offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_abs",
+			"css": "#a{offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_offset_position",
+			"css": "#f{offset-path:ray(90deg);offset-position:100px 50px;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_at",
+			"css": "#f{offset-path:ray(90deg at 10px 10px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_position_auto",
+			"css": "#f{offset-path:ray(90deg);offset-position:auto;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_auto_rotate",
+			"css": "#a{offset-path:ray(0deg at 100px 100px);offset-distance:10px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_angle_45_auto_rotate",
+			"css": "#a{offset-path:ray(45deg at 100px 100px);offset-distance:40px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_0_closest-side",
+			"css": "#a{offset-path:ray(0deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_0_closest-corner",
+			"css": "#a{offset-path:ray(0deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_0_farthest-side",
+			"css": "#a{offset-path:ray(0deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_0_farthest-corner",
+			"css": "#a{offset-path:ray(0deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_0_sides",
+			"css": "#a{offset-path:ray(0deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_45_closest-side",
+			"css": "#a{offset-path:ray(45deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_45_closest-corner",
+			"css": "#a{offset-path:ray(45deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_45_farthest-side",
+			"css": "#a{offset-path:ray(45deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_45_farthest-corner",
+			"css": "#a{offset-path:ray(45deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_45_sides",
+			"css": "#a{offset-path:ray(45deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_135_closest-side",
+			"css": "#a{offset-path:ray(135deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_135_closest-corner",
+			"css": "#a{offset-path:ray(135deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_135_farthest-side",
+			"css": "#a{offset-path:ray(135deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_135_farthest-corner",
+			"css": "#a{offset-path:ray(135deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_135_sides",
+			"css": "#a{offset-path:ray(135deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_180_closest-side",
+			"css": "#a{offset-path:ray(180deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_180_closest-corner",
+			"css": "#a{offset-path:ray(180deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_180_farthest-side",
+			"css": "#a{offset-path:ray(180deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_180_farthest-corner",
+			"css": "#a{offset-path:ray(180deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_180_sides",
+			"css": "#a{offset-path:ray(180deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_270_closest-side",
+			"css": "#a{offset-path:ray(270deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_270_closest-corner",
+			"css": "#a{offset-path:ray(270deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_270_farthest-side",
+			"css": "#a{offset-path:ray(270deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_270_farthest-corner",
+			"css": "#a{offset-path:ray(270deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_270_sides",
+			"css": "#a{offset-path:ray(270deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_300_closest-side",
+			"css": "#a{offset-path:ray(300deg closest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_300_closest-corner",
+			"css": "#a{offset-path:ray(300deg closest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_300_farthest-side",
+			"css": "#a{offset-path:ray(300deg farthest-side at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_300_farthest-corner",
+			"css": "#a{offset-path:ray(300deg farthest-corner at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_300_sides",
+			"css": "#a{offset-path:ray(300deg sides at 100px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_contain",
+			"css": "#a{offset-path:ray(90deg closest-side contain at 20px 30px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_unbounded",
+			"css": "#a{offset-path:ray(90deg closest-side at 20px 30px);offset-distance:500px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ray_negative",
+			"css": "#a{offset-path:ray(90deg at 20px 30px);offset-distance:-20px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_start",
+			"css": "#a{offset-path:circle(50px);offset-distance:0px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_quarter",
+			"css": "#a{offset-path:circle(50px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_at",
+			"css": "#a{offset-path:circle(50px at 100px 100px);offset-distance:25%;offset-rotate:auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_wrap",
+			"css": "#a{offset-path:circle(50px);offset-distance:400px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_closest_side",
+			"css": "#a{offset-path:circle(closest-side);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "circle_farthest_side",
+			"css": "#a{offset-path:circle(farthest-side at 20px 20px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ellipse_quarter",
+			"css": "#a{offset-path:ellipse(100px 50px at 150px 100px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ellipse_start",
+			"css": "#a{offset-path:ellipse(100px 50px at 150px 100px);offset-distance:0%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "ellipse_auto_rotate",
+			"css": "#a{offset-path:ellipse(100px 50px at 150px 100px);offset-distance:10%}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "polygon_px",
+			"css": "#a{offset-path:polygon(10px 10px, 110px 10px, 110px 60px);offset-distance:60px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "polygon_full",
+			"css": "#a{offset-path:polygon(10px 10px, 110px 10px, 110px 60px);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "polygon_auto",
+			"css": "#a{offset-path:polygon(10px 10px, 110px 10px, 110px 60px);offset-distance:130px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_plain",
+			"css": "#a{offset-path:inset(10px);offset-distance:10px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_content_box",
+			"css": "#a{offset-path:inset(10px) content-box;offset-distance:10px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_padding_box",
+			"css": "#a{offset-path:inset(10px) padding-box;offset-distance:10px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_round",
+			"css": "#a{offset-path:inset(10px round 20px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_round_auto",
+			"css": "#a{offset-path:inset(10px round 20px);offset-distance:120px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "inset_round_corner_auto",
+			"css": "#a{offset-path:inset(10px round 20px);offset-distance:300px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rect_fn",
+			"css": "#a{offset-path:rect(10px 100px 80px 10px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "xywh_fn",
+			"css": "#a{offset-path:xywh(10px 10px 100px 50px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "box_only",
+			"css": "#a{offset-path:content-box;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "box_only_border",
+			"css": "#a{offset-path:border-box;offset-distance:300px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "path_box_ignored",
+			"css": "#a{offset-path:path('M 10 20 L 110 20') content-box;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "no_path_ignores",
+			"css": "#a{offset-distance:30px;offset-position:10px 10px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "scale_property",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;scale:2;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "translate_property",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;translate:10px 5px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rotate_property",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;rotate:90deg;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rotate_and_transform",
+			"css": "#a{offset-path:path('M 10 20 L 110 20');offset-distance:30px;offset-rotate:auto 90deg;transform:rotate(-90deg)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_all",
+			"css": "#a{offset:path('M 10 20 L 110 20') 50% auto 30deg / 10px 10px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_position_path",
+			"css": "#a{offset:left top path('M 10 20 L 110 20') 5px reverse}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_auto",
+			"css": "#a{offset:auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_ray",
+			"css": "#a{offset:ray(10deg) 20px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_pos_only",
+			"css": "#a{offset:10px 20px}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_none",
+			"css": "#a{offset:none}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "shorthand_dist_anchor",
+			"css": "#a{offset:path('M 0 0 L 10 10') 5px / auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_ray_full",
+			"css": "#a{offset-path:ray(45deg farthest-corner contain at 10px 20px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_ray_turn",
+			"css": "#a{offset-path:ray(0.25turn at 25% 75%)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_shapes_circle",
+			"css": "#a{offset-path:circle(30% at 10px 20px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_inset",
+			"css": "#a{offset-path:inset(10px round 5px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_ellipse",
+			"css": "#a{offset-path:ellipse(10px 20px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_polygon",
+			"css": "#a{offset-path:polygon(0 0, 10px 0, 10px 10px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_rect",
+			"css": "#a{offset-path:rect(10px 100px 80px 10px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_xywh",
+			"css": "#a{offset-path:xywh(10px 10px 100px 50px)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_box_after",
+			"css": "#a{offset-path:path('M 0 0 L 1 1') content-box}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_box_before",
+			"css": "#a{offset-path:padding-box path('M 0 0 L 1 1')}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_dist_calc",
+			"css": "#a{offset-distance:calc(10px + 5%)}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_rotate_kw",
+			"css": "#a{offset-rotate:30deg reverse}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_rotate_turn",
+			"css": "#a{offset-rotate:0.25turn}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_anchor_kw",
+			"css": "#a{offset-anchor:left top}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_anchor_len",
+			"css": "#a{offset-anchor:10px 20%}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_position_kw",
+			"css": "#a{offset-position:left bottom}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "serialize_position_auto",
+			"css": "#a{offset-position:auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_distance_px",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetDistance": "0px"
+						},
+						{
+							"offsetDistance": "200px"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				250,
+				500,
+				1000
+			],
+			"props": [
+				"offset-distance"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_distance_pct_px",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetDistance": "0%"
+						},
+						{
+							"offsetDistance": "100px"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				250,
+				500,
+				1000
+			],
+			"props": [],
+			"rect": true
+		},
+		{
+			"name": "anim_distance_curve_auto",
+			"css": "#a{offset-path:path('M 10 10 C 60 -40 110 60 160 10 S 260 60 300 10')}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetDistance": "0%"
+						},
+						{
+							"offsetDistance": "100%"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				200,
+				400,
+				600,
+				800,
+				1000
+			],
+			"props": [
+				"offset-distance"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_distance_closed",
+			"css": "#a{offset-path:circle(50px at 100px 100px)}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetDistance": "0%"
+						},
+						{
+							"offsetDistance": "100%"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				125,
+				250,
+				500,
+				750,
+				1000
+			],
+			"props": [
+				"offset-distance"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_rotate",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-distance:100px}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetRotate": "0deg"
+						},
+						{
+							"offsetRotate": "90deg"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-rotate"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_rotate_auto",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-distance:100px}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetRotate": "auto 0deg"
+						},
+						{
+							"offsetRotate": "auto 90deg"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-rotate"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_rotate_mixed",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-distance:100px}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetRotate": "auto"
+						},
+						{
+							"offsetRotate": "90deg"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				400,
+				500,
+				600,
+				1000
+			],
+			"props": [
+				"offset-rotate"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_anchor",
+			"css": "#a{offset-path:path('M 10 20 L 210 20');offset-distance:100px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetAnchor": "0% 0%"
+						},
+						{
+							"offsetAnchor": "100% 100%"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-anchor"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_path_circle",
+			"css": "#a{offset-path:circle(20px at 100px 100px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetPath": "circle(20px at 100px 100px)"
+						},
+						{
+							"offsetPath": "circle(60px at 150px 100px)"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-path"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_path_path",
+			"css": "#a{offset-path:path('M 0 0 L 100 0');offset-distance:50px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetPath": "path('M 0 0 L 100 0')"
+						},
+						{
+							"offsetPath": "path('M 0 50 L 100 150')"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-path"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_path_ray",
+			"css": "#a{offset-path:ray(0deg at 100px 100px);offset-distance:50px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetPath": "ray(0deg at 100px 100px)"
+						},
+						{
+							"offsetPath": "ray(90deg at 150px 100px)"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset-path"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_path_mismatch",
+			"css": "#a{offset-path:circle(20px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetPath": "circle(20px)"
+						},
+						{
+							"offsetPath": "ray(90deg)"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				400,
+				500,
+				600,
+				1000
+			],
+			"props": [
+				"offset-path"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_all",
+			"css": "#a{offset-path:path('M 10 20 L 210 20')}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"offsetDistance": "0%",
+							"offsetRotate": "auto 0deg"
+						},
+						{
+							"offsetDistance": "100%",
+							"offsetRotate": "auto 90deg"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				250,
+				500,
+				750,
+				1000
+			],
+			"props": [
+				"offset-distance",
+				"offset-rotate"
+			],
+			"rect": true
+		},
+		{
+			"name": "anim_shorthand",
+			"css": "#a{}",
+			"target": "a",
+			"animations": [
+				{
+					"keyframes": [
+						{
+							"cssOffset": "path('M 10 20 L 110 20') 0px auto 0deg"
+						},
+						{
+							"cssOffset": "path('M 10 20 L 110 20') 100px auto 90deg"
+						}
+					],
+					"options": {
+						"duration": 1000,
+						"easing": "linear",
+						"fill": "forwards"
+					}
+				}
+			],
+			"times": [
+				0,
+				500,
+				1000
+			],
+			"props": [
+				"offset"
+			],
+			"rect": true
+		}
+	]
+}

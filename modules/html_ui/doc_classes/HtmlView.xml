@@ -192,6 +192,17 @@
 
 			</description>
 		</method>
+		<method name="register_property">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="syntax" type="String" />
+			<param index="2" name="inherits" type="bool" />
+			<param index="3" name="initial_value" type="Variant" default="null" />
+			<description>
+				Registers a custom property from script, as [code]CSS.registerProperty()[/code] does in a browser: the same effect as an [code]@property[/code] rule with this [param syntax], [param inherits] and [param initial_value] (typed, animatable, inheriting as given). Leave [param initial_value] [code]null[/code] for none; the universal syntax [code]"*"[/code] is the only one that may go without. A registration made here lasts as long as the view, survives a change of stylesheets, and wins over an [code]@property[/code] rule of the same name.
+				Returns an empty string on success. On failure nothing is registered and the result is the error Chrome would throw, as [code]"Name: message"[/code]: a [code]SyntaxError[/code] (a name that does not start with [code]--[/code], a syntax that is not valid, a missing or unparsable initial value, an initial value that depends on its context such as [code]1em[/code] or [code]var()[/code]), or an [code]InvalidModificationError[/code] when the name was already registered this way.
+			</description>
+		</method>
 		<method name="clear_stylesheet_strings">
 			<return type="void" />
 			<description>
@@ -259,6 +270,18 @@
 			<param index="1" name="property" type="String" />
 			<description>
 
+			</description>
+		</method>
+		<method name="get_animations">
+			<return type="HtmlAnimation[]" />
+			<description>
+				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
+			</description>
+		</method>
+		<method name="get_timeline_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time of the document timeline in milliseconds (the clock of [member HtmlAnimation.start_time]): the seconds the view has animated for, times 1000.
 			</description>
 		</method>
 		<method name="get_matched_declarations" experimental="">

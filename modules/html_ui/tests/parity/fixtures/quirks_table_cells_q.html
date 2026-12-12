@@ -1,0 +1,24 @@
+<html>
+<head>
+<meta charset="utf-8">
+<title>quirks_table_cells_q</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<table id="t1" border="1" cellspacing="0"><tr><td id="c1" style="height:40px">text</td><td id="c2" height="40">text</td><td id="c3" style="height:40px;vertical-align:top">top</td><td id="c4" style="height:40px;vertical-align:bottom">bottom</td><td id="c5" style="height:40px;vertical-align:baseline">base</td></tr></table>
+<table id="t2" cellspacing="0" cellpadding="10"><tr><td id="c6" style="height:60px;padding:10px;border:3px solid red;width:100px">padded</td><td id="c7" style="height:60px;box-sizing:content-box;width:100px">content-box</td></tr></table>
+<table id="t3" style="height:200px" cellspacing="0"><tr id="r1"><td id="c8">a</td></tr><tr id="r2"><td id="c9">b</td></tr><tr id="r3" style="height:40px"><td id="c10">c</td></tr></table>
+<table id="t4" style="height:200px" cellspacing="0"><tr id="r4"><td id="c11" style="height:50px">a</td></tr><tr id="r5"><td id="c12">b</td></tr></table>
+<table id="t5" style="height:200px" cellspacing="0"><tr id="r6" style="height:20%"><td id="c13">a</td></tr><tr id="r7"><td id="c14">b</td></tr><tr id="r8"><td id="c15">c</td></tr></table>
+<table id="t6" style="height:200px" cellspacing="0"><tr id="r9" style="height:20%"><td id="c16">a</td></tr><tr id="r10" style="height:30%"><td id="c17">b</td></tr></table>
+<table id="t7" style="height:200px" cellspacing="0"><tr id="r11" style="height:30px"><td id="c18">a</td></tr><tr id="r12" style="height:50px"><td id="c19">b</td></tr></table>
+<table id="t8" style="height:200px" cellspacing="0"><tr id="r13"><td id="c20">a<br>a<br>a</td></tr><tr id="r14"><td id="c21">b</td></tr></table>
+</body>
+</html>

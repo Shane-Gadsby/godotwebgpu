@@ -54,7 +54,10 @@ static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(800, 600))
 static String computed(HtmlView *p_view, const String &p_id, const String &p_prop) {
 	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
 	REQUIRE(e.is_valid());
-	return e->get_computed_style(p_prop);
+	// The computed value: what the attribute declared. getComputedStyle() gives the used value of a width, a margin or an offset
+	// once the element has a box (tests/test_html_ui_legacy.h).
+	p_view->update_now();
+	return p_view->get_style_engine().get_computed_value_text(p_view->get_dom(), p_view->get_style_result(), e->get_node(), StringName(p_prop));
 }
 
 static Rect2 border_rect_of(HtmlView *p_view, const String &p_id) {

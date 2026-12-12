@@ -31,6 +31,8 @@
 #include "html_element.h"
 
 #include "../css/css_types.h"
+#include "html_animation.h"
+#include "html_css.h"
 #include "html_event.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
@@ -588,6 +590,11 @@ Rect2 HtmlElement::get_bounding_rect() const {
 	return view->get_node_rect(node, true);
 }
 
+Rect2 HtmlElement::get_transformed_bounding_rect() const {
+	ELEMENT_VIEW(Rect2());
+	return view->get_node_transformed_rect(node);
+}
+
 void HtmlElement::focus() {
 	ELEMENT_VIEW_QUIET();
 	view->focus_node(node, false);
@@ -832,6 +839,11 @@ bool HtmlElement::is_inert() const {
 }
 
 void HtmlElement::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("get_css"), &HtmlElement::get_css);
+	ClassDB::bind_method(D_METHOD("set_css", "css"), &HtmlElement::set_css);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "css", PROPERTY_HINT_RESOURCE_TYPE, "HtmlCss", PROPERTY_USAGE_NONE), "set_css", "get_css");
+	ClassDB::bind_method(D_METHOD("animate", "keyframes", "options"), &HtmlElement::animate, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_animations", "subtree"), &HtmlElement::get_animations, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);
 	ClassDB::bind_method(D_METHOD("is_same", "other"), &HtmlElement::is_same);
 	ClassDB::bind_method(D_METHOD("get_tag_name"), &HtmlElement::get_tag_name);
@@ -907,6 +919,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dispatch_event", "event"), &HtmlElement::dispatch_event);
 
 	ClassDB::bind_method(D_METHOD("get_bounding_rect"), &HtmlElement::get_bounding_rect);
+	ClassDB::bind_method(D_METHOD("get_transformed_bounding_rect"), &HtmlElement::get_transformed_bounding_rect);
 	ClassDB::bind_method(D_METHOD("focus"), &HtmlElement::focus);
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);

@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "css_counter_style.h"
 #include "css_keyword_tables.h"
 #include "css_values.h"
 
@@ -186,6 +187,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.font_feature_settings = p.font_feature_settings;
 	s.font_kerning = p.font_kerning;
 	s.list_style_type = p.list_style_type;
+	s.list_style_ref = p.list_style_ref;
 	s.list_style_position = p.list_style_position;
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
@@ -225,6 +227,12 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.orphans = p.orphans;
 	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
+	s.text_stroke_width = p.text_stroke_width;
+	s.text_stroke_color = p.text_stroke_color;
+	s.text_stroke_current = p.text_stroke_current;
+	s.text_fill_color = p.text_fill_color;
+	s.text_fill_current = p.text_fill_current;
+	s.paint_order = p.paint_order;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
 }
@@ -287,6 +295,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
 			return &s.godot_material_margin;
+		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
+			return &s.text_stroke_width;
 		case CSS_PROP_OPACITY:
 			return &s.opacity;
 		case CSS_PROP_FONT_SIZE:
@@ -453,7 +463,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TAB_SIZE, tab_size)
 			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
 			CP(CSS_PROP_FONT_KERNING, font_kerning)
-			CP(CSS_PROP_LIST_STYLE_TYPE, list_style_type)
+		case CSS_PROP_LIST_STYLE_TYPE:
+			to.list_style_type = from.list_style_type;
+			to.list_style_ref = from.list_style_ref;
+			return;
 			CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
 			CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
 			CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
@@ -593,7 +606,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_RESET, counter_reset)
 			CP(CSS_PROP_COUNTER_INCREMENT, counter_increment)
 			CP(CSS_PROP_COUNTER_SET, counter_set)
-			CP(CSS_PROP_CONTAINER_TYPE, container_type)
+		case CSS_PROP_CONTAINER_TYPE:
+			to.container_type = from.container_type;
+			to.container_anchored = from.container_anchored;
+			return;
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
 			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
 			CP(CSS_PROP_POSITION_AREA, position_area)
@@ -647,6 +663,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 #undef CP
 		default:
 			break;
+	}
+	if (css_copy_masking_property(p, from, to) || css_copy_motion_property(p, from, to)) {
+		return;
 	}
 	// List-valued properties: cycle the source list over the destination's layer count.
 	auto layers = [&](auto setter) {
@@ -930,11 +949,6 @@ bool parse_font_family(TokenReader &r, Vector<String> &r_out) {
 	return !r_out.is_empty();
 }
 
-// The style keyword a counter style name stands for (list-style-type's table), -1 when unknown.
-int counter_style_value(const String &p_ident) {
-	return css_find_keyword(p_ident, kw_list_style_type);
-}
-
 // counter(<name> [, <style>]) and counters(<name>, <string> [, <style>]); the reader is at the function.
 bool parse_counter_function(TokenReader &r, ContentItem &r_item) {
 	const CssToken *fn = r.peek();
@@ -959,15 +973,13 @@ bool parse_counter_function(TokenReader &r, ContentItem &r_item) {
 	}
 	if (!inner.at_end()) {
 		const CssToken *comma = inner.next();
-		const CssToken *style = inner.next();
-		if (!comma || comma->type != CSS_TOKEN_COMMA || !style || style->type != CSS_TOKEN_IDENT) {
+		uint8_t kind;
+		String ref;
+		if (!comma || comma->type != CSS_TOKEN_COMMA || !css_parse_counter_style_ref(inner, false, kind, ref)) {
 			return false;
 		}
-		const int v = counter_style_value(style->value);
-		if (v < 0) {
-			return false;
-		}
-		r_item.style = (uint8_t)v;
+		r_item.style = kind;
+		r_item.style_ref = ref;
 	}
 	return inner.at_end();
 }
@@ -1055,7 +1067,7 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 }
 
 // counter-reset, counter-increment and counter-set: `none` or one or more <counter-name> <integer>? pairs.
-bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, Vector<CounterOp> &r_out) {
+bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, Vector<CounterOp> &r_out, bool p_allow_reversed = false) {
 	r_out.clear();
 	if (r.accept_ident("none")) {
 		return r.at_end();
@@ -1063,20 +1075,38 @@ bool parse_counter_ops(TokenReader &r, const StyleContext &ctx, int p_default, V
 	Vector<CounterOp> ops;
 	while (!r.at_end()) {
 		const CssToken *name = r.peek();
+		bool reversed = false;
+		TokenReader inner;
+		if (p_allow_reversed && name->type == CSS_TOKEN_FUNCTION && css_ascii_eq(name->value, "reversed")) {
+			// reversed(<counter-name>): a counter that counts down.
+			if (!r.enter_block(inner)) {
+				return false;
+			}
+			name = inner.next();
+			if (!name || !inner.at_end()) {
+				return false;
+			}
+			reversed = true;
+		}
 		if (name->type != CSS_TOKEN_IDENT || css_ascii_eq(name->value, "none") || css_ascii_eq(name->value, "inherit") || css_ascii_eq(name->value, "initial") || css_ascii_eq(name->value, "unset") || css_ascii_eq(name->value, "default")) {
 			return false;
 		}
-		r.next();
+		if (!reversed) {
+			r.next();
+		}
 		CounterOp op;
 		op.name = StringName(name->value);
 		op.value = p_default;
+		op.reversed = reversed;
 		const CssToken *next = r.peek();
-		if (next && (next->type == CSS_TOKEN_NUMBER || next->type == CSS_TOKEN_FUNCTION)) {
+		if (next && (next->type == CSS_TOKEN_NUMBER || (next->type == CSS_TOKEN_FUNCTION && !(p_allow_reversed && css_ascii_eq(next->value, "reversed"))))) {
 			int v;
 			if (!css_parse_integer(r, ctx, v)) {
 				return false;
 			}
 			op.value = v;
+		} else if (reversed) {
+			op.has_value = false;
 		}
 		ops.push_back(op);
 	}
@@ -1504,6 +1534,18 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
 
+	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
+		const int handled = css_apply_masking_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
+	if (p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) {
+		const int handled = css_apply_motion_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_parse_length_percentage(r, ctx, s.inset[p - CSS_PROP_TOP], LP_AUTO) && r.at_end();
 	}
@@ -1984,12 +2026,16 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.font_kerning = v != 0;
 			return true;
 		}
-		case CSS_PROP_LIST_STYLE_TYPE:
-			if (!kw_only(r, kw_list_style_type, v)) {
+		case CSS_PROP_LIST_STYLE_TYPE: {
+			uint8_t kind;
+			String ref;
+			if (!css_parse_counter_style_ref(r, true, kind, ref) || !r.at_end()) {
 				return false;
 			}
-			s.list_style_type = (uint8_t)v;
+			s.list_style_type = kind;
+			s.list_style_ref = ref;
 			return true;
+		}
 		case CSS_PROP_LIST_STYLE_POSITION:
 			if (!kw_only(r, kw_list_style_position, v)) {
 				return false;
@@ -2984,7 +3030,7 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 		case CSS_PROP_CONTENT:
 			return parse_content(r, ctx, s);
 		case CSS_PROP_COUNTER_RESET:
-			return parse_counter_ops(r, ctx, 0, s.counter_reset);
+			return parse_counter_ops(r, ctx, 0, s.counter_reset, true);
 		case CSS_PROP_COUNTER_INCREMENT:
 			return parse_counter_ops(r, ctx, 1, s.counter_increment);
 		case CSS_PROP_COUNTER_SET:
@@ -2995,12 +3041,37 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.content_visibility = (ContentVisibility)v;
 			return true;
-		case CSS_PROP_CONTAINER_TYPE:
-			if (!kw_only(r, kw_container_type, v)) {
+		case CSS_PROP_CONTAINER_TYPE: {
+			// normal | [ size | inline-size ] || anchored (Chrome 143 shipped anchored; it combines with a size type)
+			bool anchored = false, have_size = false, have_normal = false;
+			ContainerType type = CONTAINER_NORMAL;
+			while (!r.at_end()) {
+				const CssToken *k = r.peek();
+				if (!k || k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				if (css_ascii_eq(k->value, "anchored")) {
+					if (anchored) {
+						return false;
+					}
+					anchored = true;
+					r.next();
+				} else {
+					if (have_size || have_normal || !read_kw(r, kw_container_type, v)) {
+						return false;
+					}
+					type = (ContainerType)v;
+					have_size = type != CONTAINER_NORMAL;
+					have_normal = type == CONTAINER_NORMAL;
+				}
+			}
+			if ((have_normal && anchored) || (!have_size && !have_normal && !anchored)) {
 				return false;
 			}
-			s.container_type = (ContainerType)v;
+			s.container_type = type;
+			s.container_anchored = anchored;
 			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3677,10 +3748,10 @@ bool eq(const TransitionDef &a, const TransitionDef &b) {
 	return a.property == b.property && a.duration == b.duration && a.delay == b.delay && a.allow_discrete == b.allow_discrete && eq(a.easing, b.easing);
 }
 bool eq(const CounterOp &a, const CounterOp &b) {
-	return a.name == b.name && a.value == b.value;
+	return a.name == b.name && a.value == b.value && a.reversed == b.reversed && a.has_value == b.has_value;
 }
 bool eq(const ContentItem &a, const ContentItem &b) {
-	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style;
+	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style && a.style_ref == b.style_ref;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
 	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing) && a.timeline == b.timeline && a.range_start == b.range_start && a.range_end == b.range_end;
@@ -3832,6 +3903,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(font_feature_settings)
 	LAYOUT(font_kerning)
 	LAYOUT(list_style_type)
+	LAYOUT(list_style_ref)
 	LAYOUT(list_style_position)
 	LAYOUT(border_collapse)
 	LAYOUT(border_spacing_h)
@@ -3880,6 +3952,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
+	if (css_masking_styles_differ(a, b) || css_motion_styles_differ(a, b)) {
+		d |= STYLE_DIFF_PAINT;
+	}
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(transform_origin_z)
@@ -3953,6 +4028,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_increment)
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
+	LAYOUT(container_anchored)
 	LAYOUT(container_names)
 	LAYOUT(anchor_names)
 	LAYOUT(position_anchor)

@@ -418,6 +418,44 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 
 Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or);
 
+// anchored(fallback: <try option> | none) and the engine's anchored(-godot-side: top | right | bottom | left | overlap | none): which
+// position-try fallback the anchored container uses, and on which side of its anchor it ended up.
+Tri eval_anchored(TokenReader inner, MediaEval &me) {
+	if (!me.cq || !me.cq->anchored_known) {
+		return T_FALSE;
+	}
+	const CssToken *name = inner.next();
+	if (!name || name->type != CSS_TOKEN_IDENT || !inner.accept(CSS_TOKEN_COLON)) {
+		return T_UNKNOWN;
+	}
+	const String n = name->value.to_lower();
+	if (n == "-godot-side") {
+		const CssToken *v = inner.next();
+		if (!v || v->type != CSS_TOKEN_IDENT || !inner.at_end()) {
+			return T_UNKNOWN;
+		}
+		static const char *names[] = { "none", "top", "right", "bottom", "left", "overlap" };
+		const String want = v->value.to_lower();
+		for (int i = 0; i < 6; i++) {
+			if (want == names[i]) {
+				return me.cq->side == i ? T_TRUE : T_FALSE;
+			}
+		}
+		return T_UNKNOWN;
+	}
+	if (n != "fallback") {
+		return T_UNKNOWN;
+	}
+	if (inner.accept_ident("none")) {
+		return inner.at_end() ? (me.cq->fallback_used ? T_FALSE : T_TRUE) : T_UNKNOWN;
+	}
+	Vector<PositionTryOption> options;
+	if (!css_parse_position_try_fallbacks(inner, options) || options.size() != 1) {
+		return T_UNKNOWN;
+	}
+	return me.cq->fallback_used && me.cq->fallback == options[0] ? T_TRUE : T_FALSE;
+}
+
 Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 	const CssToken *k = r.peek();
 	if (!k) {
@@ -437,8 +475,12 @@ Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 		return eval_feature(inner, me);
 	}
 	if (k->type == CSS_TOKEN_FUNCTION) {
+		const bool anchored = me.cq && css_ascii_eq(k->value, "anchored");
 		TokenReader inner;
 		r.enter_block(inner);
+		if (anchored) {
+			return eval_anchored(inner, me);
+		}
 		return T_UNKNOWN; // <general-enclosed>
 	}
 	return T_UNKNOWN;
@@ -548,6 +590,9 @@ uint8_t css_container_query_axes(const CssTokenList &p_prelude, bool p_has_name)
 	for (; i < p_prelude.size(); i++) {
 		const CssToken &t = p_prelude[i];
 		if (t.type == CSS_TOKEN_FUNCTION) {
+			if (depth == 0 && css_ascii_eq(t.value, "anchored")) {
+				axes |= CONTAINER_AXIS_ANCHORED;
+			}
 			depth++;
 		} else if (t.type == CSS_TOKEN_OPEN_PAREN && depth > 0) {
 			depth++;

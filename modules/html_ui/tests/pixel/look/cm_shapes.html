@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cm_shapes</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:#0d1230}
+.bg{position:absolute;inset:0;background:radial-gradient(circle at 20% 10%,#3a2f8f,transparent 55%),radial-gradient(circle at 85% 90%,#0b6b6f,transparent 55%),#0d1230}
+.wrap{position:absolute;width:190px;height:190px}
+.t{position:absolute;left:0;top:0;width:190px;height:150px;background:linear-gradient(135deg,#ff5d6c,#ffd166 50%,#4cc9f0)}
+.lab{position:absolute;left:0;top:156px;width:190px;font-size:12px;line-height:16px;color:#cfd8ff;text-align:center}
+</style></head><body><div class=bg></div>
+<div class=wrap style="left:14px;top:10px"><div class=t style="clip-path:inset(8px round 22px)"></div><div class=lab>inset(8px round 22px)</div></div>
+<div class=wrap style="left:210px;top:10px"><div class=t style="clip-path:circle(50%)"></div><div class=lab>circle(50%)</div></div>
+<div class=wrap style="left:406px;top:10px"><div class=t style="clip-path:ellipse(50% 36%)"></div><div class=lab>ellipse(50% 36%)</div></div>
+<div class=wrap style="left:602px;top:10px"><div class=t style="clip-path:polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%)"></div><div class=lab>polygon: pentagon</div></div>
+<div class=wrap style="left:14px;top:206px"><div class=t style="clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)"></div><div class=lab>polygon: star</div></div>
+<div class=wrap style="left:210px;top:206px"><div class=t style="clip-path:polygon(evenodd,50% 0%,100% 100%,0% 38%,100% 38%,0% 100%)"></div><div class=lab>polygon evenodd</div></div>
+<div class=wrap style="left:406px;top:206px"><div class=t style="clip-path:path('M95 150 C-40 60 40 -20 95 40 C150 -20 230 60 95 150 Z')"></div><div class=lab>path(): heart</div></div>
+<div class=wrap style="left:602px;top:206px"><div class=t style="clip-path:path(evenodd,'M95 10 A70 70 0 1 1 94.9 10 Z M95 40 A40 40 0 1 0 95.1 40 Z')"></div><div class=lab>path(): arc ring</div></div>
+<div class=wrap style="left:14px;top:402px"><div class=t style="clip-path:xywh(14px 14px 162px 112px round 30px 6px)"></div><div class=lab>xywh(…) round</div></div>
+<div class=wrap style="left:210px;top:402px"><div class=t style="clip-path:padding-box;border:14px solid #ff5d6c;padding:10px;box-sizing:border-box"></div><div class=lab>padding-box on a border</div></div>
+<div class=wrap style="left:406px;top:402px"><div class=t style="clip-path:circle(50%) content-box;border:14px solid #ff5d6c;padding:10px;box-sizing:border-box"></div><div class=lab>circle() content-box</div></div>
+<div class=wrap style="left:602px;top:402px"><div class=t style="clip-path:inset(0 round 40px) margin-box;border:14px solid #ff5d6c;padding:10px;box-sizing:border-box"></div><div class=lab>inset() + margin-box</div></div>
+</body></html>

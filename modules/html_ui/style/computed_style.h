@@ -44,6 +44,8 @@
 
 namespace HtmlUI {
 
+class CounterStyles; // style/css_counter_style.h
+
 // The largest computed font-size, in px (the text server cannot take sizes in the millions).
 static constexpr float CSS_MAX_FONT_SIZE = 16384.0f;
 // The largest length, in px, a computed length keeps (2^25 less a few: what browsers' layout units hold). Past it a sum overflows to
@@ -243,7 +245,8 @@ enum ContainerType : uint8_t {
 // The axes a query container (and its containment) covers. Horizontal writing modes only: inline is x, block is y.
 enum ContainerAxis : uint8_t {
 	CONTAINER_AXIS_INLINE = 1,
-	CONTAINER_AXIS_BLOCK = 2
+	CONTAINER_AXIS_BLOCK = 2,
+	CONTAINER_AXIS_ANCHORED = 4 // container-type: anchored: not an axis, but the same bit set says what a container answers to
 };
 enum Direction : uint8_t {
 	DIRECTION_LTR,
@@ -265,6 +268,7 @@ struct VerticalAlign {
 		MIDDLE,
 		TOP,
 		BOTTOM,
+		BASELINE_MIDDLE, // -webkit-baseline-middle: the box's middle on the parent's baseline (what `<img align=middle>` is)
 		LENGTH, // `length` (percent is of line-height)
 	};
 	Kind kind = BASELINE;
@@ -342,6 +346,17 @@ struct PositionTryOption {
 	uint8_t tactic_count = 0;
 	PositionArea area; // is_set: a position-area option
 	bool operator==(const PositionTryOption &p_o) const { return name == p_o.name && tactic_count == p_o.tactic_count && tactics[0] == p_o.tactics[0] && tactics[1] == p_o.tactics[1] && tactics[2] == p_o.tactics[2] && area == p_o.area; }
+};
+
+// Which side of its anchor a positioned box ended up on, after the position-try fallbacks: what `@container anchored(-godot-side: ...)`
+// answers. A box above the anchor is TOP, so the edge of the box that faces the anchor is its bottom one.
+enum AnchorSide : uint8_t {
+	ANCHOR_SIDE_NONE, // not positioned against an anchor (or the anchor was not found)
+	ANCHOR_SIDE_TOP,
+	ANCHOR_SIDE_RIGHT,
+	ANCHOR_SIDE_BOTTOM,
+	ANCHOR_SIDE_LEFT,
+	ANCHOR_SIDE_OVERLAP // the box covers the anchor
 };
 
 // Grid.
@@ -610,6 +625,111 @@ enum BlendMode : uint8_t {
 	BLEND_COUNT,
 };
 
+// clip-path (CSS Masking 1): none, a basic shape, a geometry box, or both. Lengths stay unresolved (percentages are of the reference box).
+struct BasicShape {
+	enum Kind : uint8_t {
+		INSET, // edge: top, right, bottom, left; corner: top-left, top-right, bottom-right, bottom-left, each horizontal then vertical
+		CIRCLE, // radius[0]
+		ELLIPSE, // radius[0], radius[1]
+		POLYGON, // points: x0, y0, x1, y1, ...
+		PATH, // path: the SVG path data, in px of the reference box's top left corner
+	};
+	enum Radius : uint8_t {
+		RADIUS_LENGTH,
+		RADIUS_CLOSEST_SIDE,
+		RADIUS_FARTHEST_SIDE,
+	};
+	Kind kind = INSET;
+	Length edge[4];
+	Length corner[4][2];
+	Length radius[2];
+	uint8_t radius_keyword[2] = {};
+	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool evenodd = false; // polygon(), path(): fill-rule
+	Vector<Length> points;
+	String path;
+	bool operator==(const BasicShape &p_other) const;
+};
+// Motion along a path (CSS Motion Path 1): offset-path, offset-distance, offset-rotate, offset-anchor and offset-position, together
+// (style/css_motion_path.cpp parses and mixes them, style/motion_path.cpp turns them into a matrix).
+struct MotionStyle {
+	enum PathKind : uint8_t {
+		PATH_NONE,
+		PATH_RAY, // ray(): angle, size, contain, at
+		PATH_SHAPE, // a basic shape (circle, ellipse, inset, polygon) or path(), in `box` of the containing block
+		PATH_BOX, // a geometry box alone: its outline
+		PATH_URL, // url(): parsed, moves nothing
+	};
+	enum PositionKind : uint8_t {
+		POSITION_NORMAL,
+		POSITION_AUTO,
+		POSITION_VALUE,
+	};
+	PathKind path = PATH_NONE;
+	float ray_angle = 0.0f; // degrees, 0 is up and it turns clockwise
+	uint8_t ray_size = 0; // closest-side, closest-corner, farthest-side, farthest-corner, sides
+	bool ray_contain = false;
+	bool ray_has_at = false;
+	Length ray_at[2] = { Length::make_percent(50), Length::make_percent(50) };
+	BasicShape shape;
+	String url;
+	uint8_t box = 0; // coord-box: 0 border-box, 1 padding-box, 2 content-box
+	bool box_written = false;
+	Length distance;
+	bool rotate_auto = true; // `auto` (reverse is auto and 180deg)
+	float rotate_angle = 0.0f;
+	bool anchor_auto = true;
+	Length anchor[2] = { Length::make_percent(50), Length::make_percent(50) };
+	PositionKind position_kind = POSITION_NORMAL;
+	Length position[2] = { Length::make_percent(50), Length::make_percent(50) };
+};
+
+struct ClipPath {
+	enum Kind : uint8_t {
+		NONE,
+		SHAPE, // a basic shape, in `box`
+		BOX, // a geometry box alone: the box's own (rounded) outline
+		URL, // url(#id) of an SVG clipPath: parsed, and clips nothing
+	};
+	Kind kind = NONE;
+	BasicShape shape;
+	uint8_t box = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box (fill-box is content-box; stroke-box and view-box are border-box)
+	bool box_written = false; // the box keyword was written, so it serialises
+	String url;
+	bool operator==(const ClipPath &p_other) const;
+};
+
+// mask-position, mask-size, mask-repeat: one entry per layer, the list cycling over the layers of mask-image.
+struct MaskPosition {
+	Length v[2] = { Length::make_percent(0), Length::make_percent(0) };
+	bool operator==(const MaskPosition &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1]; }
+};
+struct MaskSize {
+	Length v[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	uint8_t keyword = 0; // 0 explicit, 1 cover, 2 contain
+	bool operator==(const MaskSize &p_other) const { return v[0] == p_other.v[0] && v[1] == p_other.v[1] && keyword == p_other.keyword; }
+};
+struct MaskRepeat {
+	uint8_t x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
+	uint8_t y = 0;
+	bool operator==(const MaskRepeat &p_other) const { return x == p_other.x && y == p_other.y; }
+};
+
+// -webkit-box-reflect: a mirrored copy of the element drawn beside it, optionally faded by a mask image.
+struct BoxReflect {
+	enum Direction : uint8_t {
+		BELOW,
+		ABOVE,
+		LEFT,
+		RIGHT,
+	};
+	bool none = true;
+	Direction direction = BELOW;
+	Length offset;
+	BackgroundLayer mask; // image_kind NONE: no mask
+	bool operator==(const BoxReflect &p_other) const;
+};
+
 // Transforms: kept as functions; layout/paint build the matrix once the border box is known.
 struct TransformFunction {
 	enum Kind : uint8_t {
@@ -662,6 +782,8 @@ struct ScaleProperty {
 struct CounterOp {
 	StringName name;
 	int value = 0;
+	bool reversed = false; // counter-reset: reversed(name)
+	bool has_value = true; // false: a reversed counter without a starting value (the layout counts its items)
 };
 
 // One piece of a `content` value that cannot be flattened to text at style time: a counter() or counters() (CSS Lists 3).
@@ -675,7 +797,8 @@ struct ContentItem {
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
 	StringName name; // COUNTER, COUNTERS: the counter's name.
-	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type.
+	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type (15 or 17: style_ref names it).
+	String style_ref;
 };
 
 // Transitions and animations.
@@ -815,7 +938,8 @@ struct ComputedStyle {
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
-	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...
+	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
+	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
@@ -881,17 +1005,48 @@ struct ComputedStyle {
 	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set; }
+	MotionStyle motion;
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || motion.path != MotionStyle::PATH_NONE; }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {
-		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty();
+		return transform_style_preserve_3d && opacity >= 1.0f && filter.is_empty() && backdrop_filter.is_empty() && mix_blend_mode == BLEND_NORMAL && !isolation_isolate && overflow_x != OVERFLOW_HIDDEN && overflow_x != OVERFLOW_SCROLL && overflow_x != OVERFLOW_AUTO && overflow_y != OVERFLOW_HIDDEN && overflow_y != OVERFLOW_SCROLL && overflow_y != OVERFLOW_AUTO && content_visibility == CONTENT_VISIBILITY_VISIBLE && godot_material.is_empty() && clip_path.kind == ClipPath::NONE && !has_mask() && box_reflect.none;
 	}
 	// A transform (also translate, rotate and scale), a perspective, a filter, a backdrop-filter or preserve-3d makes the element the
 	// containing block of its absolute and fixed descendants (and a stacking context).
 	bool makes_containing_block() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d || !filter.is_empty() || !backdrop_filter.is_empty(); }
 	// The part of that which is the transform family: what makes the element's own matrix (or the one it gives its children).
 	bool has_transform_family() const { return has_transform() || perspective > 0.0f || transform_style_preserve_3d; }
+	// CSS Masking 1: clip-path, the mask-* lists (the layer count is mask_image's; the others cycle over it) and -webkit-box-reflect.
+	ClipPath clip_path;
+	Vector<BackgroundLayer> mask_image; // image_kind NONE is a layer that masks nothing out
+	Vector<MaskPosition> mask_position;
+	Vector<MaskSize> mask_size;
+	Vector<MaskRepeat> mask_repeat;
+	Vector<uint8_t> mask_origin; // 0 border-box, 1 padding-box, 2 content-box, 3 margin-box
+	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
+	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	BoxReflect box_reflect;
+	bool has_mask() const {
+		for (const BackgroundLayer &l : mask_image) {
+			if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
+				return true;
+			}
+		}
+		return false;
+	}
+	// -webkit-text-stroke and -webkit-text-fill-color (currentColor resolved), and paint-order: 0 normal (fill stroke markers), 1 fill
+	// markers stroke, 2 stroke fill markers, 3 stroke markers fill, 4 markers fill stroke, 5 markers stroke fill.
+	float text_stroke_width = 0.0f;
+	Color text_stroke_color; // when not text_stroke_current
+	Color text_fill_color; // when not text_fill_current
+	bool text_stroke_current = true; // currentcolor, which an inheriting element resolves against its own color
+	bool text_fill_current = true;
+	Color stroke_color() const { return text_stroke_current ? color : text_stroke_color; }
+	Color fill_color() const { return text_fill_current ? color : text_fill_color; }
+	uint8_t paint_order = 0;
+	bool paints_stroke_first() const { return paint_order == 2 || paint_order == 3 || paint_order == 5; }
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
@@ -972,6 +1127,7 @@ struct ComputedStyle {
 
 	// Container queries (CSS Containment 3): container-type and container-name.
 	ContainerType container_type = CONTAINER_NORMAL;
+	bool container_anchored = false; // container-type: anchored (alone or with size / inline-size): @container anchored() asks about it
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
@@ -1085,6 +1241,15 @@ struct ComputedStyle {
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
 	}
+	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
+	// size containment, only a box (it is positioned against an anchor, which layout reports).
+	uint8_t query_axes() const {
+		uint8_t axes = contained_axes();
+		if (container_anchored && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			axes |= CONTAINER_AXIS_ANCHORED;
+		}
+		return axes;
+	}
 	float computed_line_height() const; // NORMAL uses the primary font's ascent + descent + line gap.
 };
 
@@ -1104,6 +1269,9 @@ struct StyleResult {
 	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
 	// declarations of the ones position-try-fallbacks names.
 	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
+	// The counter styles (the author's @counter-style rules and the predefined ones) markers and counter() are written in; null reads
+	// as the predefined ones alone.
+	const CounterStyles *counter_styles = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 	// The style whose overflow (and scrollbar properties) the viewport uses: the root's, or the body's when it passed its own up

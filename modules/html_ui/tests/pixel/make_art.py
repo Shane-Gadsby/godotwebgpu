@@ -72,5 +72,55 @@ def icon():
     sheet.save(os.path.join(ART, "sheet32.png"))
 
 
+def mask_star():
+    """art/mask_star.png: a 64x64 soft-edged five-point star in white on transparent (an alpha mask with a smooth falloff)."""
+    import math
+
+    size = 64
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    px = img.load()
+    pts = []
+    for i in range(10):
+        r = 30 if i % 2 == 0 else 13
+        a = -math.pi / 2 + i * math.pi / 5
+        pts.append((32 + r * math.cos(a), 32 + r * math.sin(a)))
+
+    def inside(x, y):
+        c = False
+        j = len(pts) - 1
+        for i in range(len(pts)):
+            xi, yi = pts[i]
+            xj, yj = pts[j]
+            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+                c = not c
+            j = i
+        return c
+
+    for y in range(size):
+        for x in range(size):
+            n = sum(inside(x + 0.125 + 0.25 * i, y + 0.125 + 0.25 * k) for i in range(4) for k in range(4))
+            if n:
+                px[x, y] = (255, 255, 255, int(round(255 * n / 16)))
+    img.save(os.path.join(ART, "mask_star.png"))
+
+
+def mask_ramp():
+    """art/mask_ramp.png: a 64x32 opaque ramp from black on the left to white on the right, with a red and a blue block: what a
+    luminance mask reads (an alpha mask sees it all as solid)."""
+    img = Image.new("RGBA", (64, 32), (0, 0, 0, 255))
+    px = img.load()
+    for y in range(32):
+        for x in range(64):
+            v = int(round(255 * x / 63))
+            px[x, y] = (v, v, v, 255)
+            if 8 <= x < 24 and 8 <= y < 24:
+                px[x, y] = (255, 0, 0, 255)
+            if 40 <= x < 56 and 8 <= y < 24:
+                px[x, y] = (0, 0, 255, 255)
+    img.save(os.path.join(ART, "mask_ramp.png"))
+
+
 frame()
 icon()
+mask_star()
+mask_ramp()

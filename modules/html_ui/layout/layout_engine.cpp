@@ -627,6 +627,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 	e.margin = bx.margin;
 	e.padding = bx.padding;
 	e.border = bx.border;
+	e.content_height = bx.content_height;
 	if (p_margins) {
 		e.margins[0] = p_margins->top.pos;
 		e.margins[1] = p_margins->top.neg;
@@ -656,6 +657,7 @@ void FlowCtx::cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_mar
 	bx.margin = e.margin;
 	bx.padding = e.padding;
 	bx.border = e.border;
+	bx.content_height = e.content_height;
 	bx.lazy_origin = true;
 	// Relative offsets inside a subtree kept from an earlier layout are applied; inside one laid out in this pass they are not yet.
 	bx.hit_pass = bx.laid_pass == eng.cache_pass ? 0 : eng.cache_pass;

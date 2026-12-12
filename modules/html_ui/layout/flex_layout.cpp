@@ -808,6 +808,14 @@ void FlexLayout::finish_items() {
 		const float my = row ? pc : pm;
 		const Vector2 pos = content_origin + Vector2(mx + it.m[3], my + it.m[0]);
 		place_box(e, it.id, pos);
+		// The auto margins the flex layout resolved are the item's used margins (getComputedStyle reads them).
+		Box &item_box = e.box(it.id);
+		float *used_margin[4] = { &item_box.margin.top, &item_box.margin.right, &item_box.margin.bottom, &item_box.margin.left };
+		for (int side = 0; side < 4; side++) {
+			if (it.am[side]) {
+				*used_margin[side] = it.m[side];
+			}
+		}
 	}
 }
 

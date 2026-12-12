@@ -86,7 +86,9 @@ Matrix4 css_transform_function_matrix(const TransformFunction &p_function, const
 
 // The element's own matrix in the coordinates its border box is laid out in: translate(origin) * translate * rotate * scale *
 // transform * translate(-origin). Identity for an element with none of them.
-Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect);
+struct MotionBoxes;
+// p_motion: the boxes of the element's containing block, which offset-path needs (without them the element is its own).
+Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes *p_motion = nullptr);
 
 // The matrix a parent with `perspective` gives its children, in the coordinates of its border box (the perspective origin moved to
 // the origin and back). p_scroll is where the parent's own scrolled content sits relative to its box.

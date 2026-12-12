@@ -320,6 +320,37 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
 // filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
 bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
+// offset-path and its companions (style/css_motion_path.cpp).
+bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_rotate(TokenReader &r_reader, const StyleContext &p_ctx, bool &r_auto, float &r_angle);
+bool css_parse_offset_position(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_anchor(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+String css_serialize_offset_path(const MotionStyle &p_motion);
+String css_serialize_offset_rotate(const MotionStyle &p_motion);
+String css_serialize_offset_anchor(const MotionStyle &p_motion);
+String css_serialize_offset_position(const MotionStyle &p_motion);
+String css_serialize_offset(const MotionStyle &p_motion); // the shorthand
+// -1: not one of the five longhands, 0: invalid value, 1: stored.
+int css_apply_motion_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
+bool css_copy_motion_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
+bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
+String css_serialize_motion_property(CssProp p_prop, const ComputedStyle &p_style);
+bool css_lerp_motion(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
+// clip-path and -webkit-box-reflect (style/css_clip_mask.cpp).
+bool css_parse_clip_path(TokenReader &r_reader, const StyleContext &p_ctx, ClipPath &r_out);
+String css_serialize_basic_shape(const BasicShape &p_shape);
+String css_serialize_clip_path(const ClipPath &p_clip);
+// Basic shapes of the same kind blend; false when the two do not (the value then flips halfway).
+bool css_lerp_clip_path(const ClipPath &p_a, const ClipPath &p_b, double p_t, ClipPath &r_out);
+bool css_parse_box_reflect(TokenReader &r_reader, const StyleContext &p_ctx, BoxReflect &r_out);
+String css_serialize_box_reflect(const BoxReflect &p_reflect, const String &p_image);
+// The mask longhands, -webkit-text-stroke-*, -webkit-text-fill-color, paint-order, clip-path, -webkit-box-reflect. -1: not one of them,
+// 0: invalid value, 1: stored.
+int css_apply_masking_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
+bool css_copy_masking_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
+bool css_masking_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
+bool css_serialize_masking_property(CssProp p_prop, const ComputedStyle &p_style, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images);
+bool css_lerp_mask_position(const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
 bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
 bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);
 bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridLine &r_out);
@@ -391,6 +422,9 @@ bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, 
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
+// A value the universal syntax `*` takes as an initial-value: at least one token, balanced, no top-level `;`, `!` or bad token, and not
+// a CSS-wide keyword.
+bool css_value_is_valid_universal(const CssTokenList &p_value);
 // A value with em, ex, ch, ic, lh, cap and the like: its computed value changes with the element's font.
 bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // Interpolates two computed values of a typed syntax (CSS Properties and Values API, "Animation behavior of custom
@@ -481,6 +515,11 @@ struct ContainerQueryInput {
 	float width = 0.0f;
 	float height = 0.0f;
 	float font_size = 16.0f; // The container's, for em units in the condition.
+	// An anchored container (container-type: anchored): where layout placed it. anchored() asks about these.
+	bool anchored_known = false;
+	bool fallback_used = false; // a position-try fallback is in use (otherwise the box is where its own styles put it)
+	PositionTryOption fallback; // which, when one is
+	uint8_t side = 0; // AnchorSide
 };
 // The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
 // p_has_name: the first token is a container name, not part of the condition.
