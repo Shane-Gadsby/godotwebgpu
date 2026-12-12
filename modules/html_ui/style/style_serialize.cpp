@@ -361,6 +361,54 @@ bool transform_matrix(const Vector<TransformFunction> &p_list, double m[6]) {
 	return true;
 }
 
+String filter_text(const Vector<FilterFunction> &p_list) {
+	if (p_list.is_empty()) {
+		return "none";
+	}
+	String s;
+	for (const FilterFunction &f : p_list) {
+		if (!s.is_empty()) {
+			s += " ";
+		}
+		switch (f.kind) {
+			case FilterFunction::BLUR:
+				s += "blur(" + px(f.amount) + ")";
+				break;
+			case FilterFunction::BRIGHTNESS:
+				s += "brightness(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::CONTRAST:
+				s += "contrast(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::DROP_SHADOW:
+				s += "drop-shadow(" + css_serialize_color(f.color) + " " + px(f.offset_x) + " " + px(f.offset_y) + " " + px(f.amount) + ")";
+				break;
+			case FilterFunction::GRAYSCALE:
+				s += "grayscale(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::HUE_ROTATE:
+				s += "hue-rotate(" + css_format_number(f.amount) + "deg)";
+				break;
+			case FilterFunction::INVERT:
+				s += "invert(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::OPACITY:
+				s += "opacity(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::SATURATE:
+				s += "saturate(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::SEPIA:
+				s += "sepia(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::URL:
+				s += "url(" + quote(f.url) + ")";
+				break;
+		}
+	}
+	return s;
+}
+
 String transform_text(const Vector<TransformFunction> &p_list) {
 	if (p_list.is_empty()) {
 		return "none";
@@ -398,6 +446,46 @@ String transform_text(const Vector<TransformFunction> &p_list) {
 		}
 	}
 	return s;
+}
+
+// animation-timeline and animation-range values.
+String css_serialize_timeline(const TimelineRef &p_timeline) {
+	switch (p_timeline.kind) {
+		case TimelineRef::AUTO:
+			return "auto";
+		case TimelineRef::NONE:
+			return "none";
+		case TimelineRef::NAMED:
+			return String(p_timeline.name);
+		default:
+			break;
+	}
+	const bool is_scroll = p_timeline.kind == TimelineRef::SCROLL;
+	String inner;
+	if (is_scroll && p_timeline.scroller != 0) {
+		inner = css_keyword_name(p_timeline.scroller, kw_timeline_scroller);
+	}
+	if (p_timeline.axis != 0) {
+		inner += String(inner.is_empty() ? "" : " ") + css_keyword_name(p_timeline.axis, kw_timeline_axis);
+	}
+	if (!is_scroll && (p_timeline.inset[0].kind != Length::AUTO || p_timeline.inset[1].kind != Length::AUTO)) {
+		inner += String(inner.is_empty() ? "" : " ") + css_serialize_length(p_timeline.inset[0]);
+		if (!(p_timeline.inset[0] == p_timeline.inset[1])) {
+			inner += " " + css_serialize_length(p_timeline.inset[1]);
+		}
+	}
+	return String(is_scroll ? "scroll(" : "view(") + inner + ")";
+}
+
+String css_serialize_range_point(const RangePoint &p_point) {
+	if (p_point.name == RangePoint::NORMAL) {
+		return p_point.offset.kind == Length::AUTO ? String("normal") : css_serialize_length(p_point.offset);
+	}
+	String r = css_keyword_name(p_point.name, kw_range_name);
+	if (p_point.offset.kind != Length::AUTO) {
+		r += " " + css_serialize_length(p_point.offset);
+	}
+	return r;
 }
 
 String box4_text(const String v[4]) {
@@ -814,6 +902,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return shadow_text(s.box_shadow, true);
 		case CSS_PROP_TRANSFORM:
 			return transform_text(s.transform);
+		case CSS_PROP_FILTER:
+			return filter_text(s.filter);
+		case CSS_PROP_BACKDROP_FILTER:
+			return filter_text(s.backdrop_filter);
+		case CSS_PROP_MIX_BLEND_MODE:
+			return css_keyword_name(s.mix_blend_mode, kw_blend_mode);
+		case CSS_PROP_ISOLATION:
+			return css_keyword_name(s.isolation_isolate ? 1 : 0, kw_isolation);
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			return css_serialize_length(s.transform_origin[0]) + " " + css_serialize_length(s.transform_origin[1]);
 		case CSS_PROP_OBJECT_FIT:
@@ -1057,8 +1153,118 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
 			return css_keyword_name(s.haptic, kw_haptic);
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR: {
+			const StringName &sound = s.sound[p - CSS_PROP__GODOT_SOUND_HOVER];
+			if (sound == StringName()) {
+				return "none";
+			}
+			const String text = sound;
+			return text.contains("://") ? "url(" + quote(text) + ")" : text;
+		}
+		case CSS_PROP__GODOT_SOUND_VOLUME:
+			return String::num(s.sound_volume, 3);
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			return s.sound_pitch_min == s.sound_pitch_max ? String::num(s.sound_pitch_min, 3) : String::num(s.sound_pitch_min, 3) + " " + String::num(s.sound_pitch_max, 3);
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
+		case CSS_PROP_SCROLL_SNAP_TYPE:
+			if (s.scroll_snap_axis == 0) {
+				return "none";
+			}
+			return String(css_keyword_name(s.scroll_snap_axis, kw_snap_axis)) + (s.scroll_snap_strict ? " mandatory" : "");
+		case CSS_PROP_SCROLL_SNAP_ALIGN:
+			if (s.scroll_snap_align[0] == s.scroll_snap_align[1]) {
+				return css_keyword_name(s.scroll_snap_align[0], kw_snap_align);
+			}
+			return String(css_keyword_name(s.scroll_snap_align[0], kw_snap_align)) + " " + css_keyword_name(s.scroll_snap_align[1], kw_snap_align);
+		case CSS_PROP_SCROLL_SNAP_STOP:
+			return css_keyword_name(s.scroll_snap_stop, kw_snap_stop);
+		case CSS_PROP_SCROLL_PADDING_TOP:
+		case CSS_PROP_SCROLL_PADDING_RIGHT:
+		case CSS_PROP_SCROLL_PADDING_BOTTOM:
+		case CSS_PROP_SCROLL_PADDING_LEFT:
+			return css_serialize_length(s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP]);
+		case CSS_PROP_SCROLL_PADDING: {
+			String v[4];
+			for (int i = 0; i < 4; i++) {
+				v[i] = css_serialize_length(s.scroll_padding[i]);
+			}
+			return box4_text(v);
+		}
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
+			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
+			return css_keyword_name(s.overscroll_behavior[1], kw_overscroll);
+		case CSS_PROP_OVERSCROLL_BEHAVIOR:
+			if (s.overscroll_behavior[0] == s.overscroll_behavior[1]) {
+				return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
+			}
+			return String(css_keyword_name(s.overscroll_behavior[0], kw_overscroll)) + " " + css_keyword_name(s.overscroll_behavior[1], kw_overscroll);
+		case CSS_PROP_SCROLLBAR_WIDTH:
+			return css_keyword_name(s.scrollbar_width, kw_scrollbar_width);
+		case CSS_PROP_SCROLLBAR_COLOR:
+			if (s.scrollbar_color_auto) {
+				return "auto";
+			}
+			return css_serialize_color(s.scrollbar_thumb_color) + " " + css_serialize_color(s.scrollbar_track_color);
+		case CSS_PROP_SCROLLBAR_GUTTER:
+			if (!(s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE)) {
+				return "auto";
+			}
+			return (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) ? "stable both-edges" : "stable";
+		case CSS_PROP_SCROLL_TIMELINE_NAME:
+			return s.scroll_timeline_name == StringName() ? String("none") : String(s.scroll_timeline_name);
+		case CSS_PROP_VIEW_TIMELINE_NAME:
+			return s.view_timeline_name == StringName() ? String("none") : String(s.view_timeline_name);
+		case CSS_PROP_SCROLL_TIMELINE_AXIS:
+			return css_keyword_name(s.scroll_timeline_axis, kw_timeline_axis);
+		case CSS_PROP_VIEW_TIMELINE_AXIS:
+			return css_keyword_name(s.view_timeline_axis, kw_timeline_axis);
+		case CSS_PROP_VIEW_TIMELINE_INSET:
+			return s.view_timeline_inset[0] == s.view_timeline_inset[1] ? css_serialize_length(s.view_timeline_inset[0]) : css_serialize_length(s.view_timeline_inset[0]) + " " + css_serialize_length(s.view_timeline_inset[1]);
+		case CSS_PROP_SCROLL_TIMELINE:
+			return (s.scroll_timeline_name == StringName() ? String("none") : String(s.scroll_timeline_name)) + " " + css_keyword_name(s.scroll_timeline_axis, kw_timeline_axis);
+		case CSS_PROP_VIEW_TIMELINE:
+			return (s.view_timeline_name == StringName() ? String("none") : String(s.view_timeline_name)) + " " + css_keyword_name(s.view_timeline_axis, kw_timeline_axis) + " " + css_serialize_length(s.view_timeline_inset[0]) + (s.view_timeline_inset[0] == s.view_timeline_inset[1] ? String() : " " + css_serialize_length(s.view_timeline_inset[1]));
+		case CSS_PROP_TIMELINE_SCOPE: {
+			if (s.timeline_scope.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.timeline_scope.size(); i++) {
+				r += (i ? ", " : "") + String(s.timeline_scope[i]);
+			}
+			return r;
+		}
+		case CSS_PROP_ANIMATION_TIMELINE:
+		case CSS_PROP_ANIMATION_RANGE_START:
+		case CSS_PROP_ANIMATION_RANGE_END:
+		case CSS_PROP_ANIMATION_RANGE: {
+			String r;
+			const int n = MAX(1, (int)s.animations.size());
+			for (int i = 0; i < n; i++) {
+				const AnimationDef d = s.animations.is_empty() ? AnimationDef() : s.animations[i];
+				r += i ? ", " : "";
+				if (p == CSS_PROP_ANIMATION_TIMELINE) {
+					r += css_serialize_timeline(d.timeline);
+				} else if (p == CSS_PROP_ANIMATION_RANGE_START) {
+					r += css_serialize_range_point(d.range_start);
+				} else if (p == CSS_PROP_ANIMATION_RANGE_END) {
+					r += css_serialize_range_point(d.range_end);
+				} else {
+					r += css_serialize_range_point(d.range_start) + " " + css_serialize_range_point(d.range_end);
+				}
+			}
+			return r;
+		}
 		case CSS_PROP__GODOT_HOLD_DURATION:
 			return String::num(s.hold_duration, 3) + "s";
 		case CSS_PROP__GODOT_FOCUS_GROUP: {
@@ -1100,6 +1306,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_VIEW_TRANSITION_NAME:
+			return s.view_transition_name == StringName() ? String("none") : String(s.view_transition_name);
 		case CSS_PROP_CONTAINER: {
 			const String name = css_serialize_property(CSS_PROP_CONTAINER_NAME, s);
 			return s.container_type == CONTAINER_NORMAL ? name : name + " / " + css_serialize_property(CSS_PROP_CONTAINER_TYPE, s);

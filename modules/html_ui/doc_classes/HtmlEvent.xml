@@ -4,7 +4,7 @@
 		A DOM event delivered to listeners and [code]on:[/code] handlers of an [HtmlView].
 	</brief_description>
 	<description>
-		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, transitionend and animationend. Screens and input add action, actionup, holdstart, holdprogress, holdcomplete, holdcancel, cancel and close (a [code]&lt;dialog&gt;[/code]), and screen-enter and screen-leave (the document element of a screen in an [HtmlScreenStack]).
+		Events follow the DOM Standard dispatch: a capture phase from the document down to the target, the target, then a bubble phase for events that bubble. Event types: click, dblclick, contextmenu, mousedown, mouseup, mousemove, mouseover, mouseout, mouseenter, mouseleave, pointerdown, pointerup, pointermove, wheel, keydown, keyup, focus, blur, focusin, focusout, input, change, submit, scroll, scrollend, scrollsnapchange, scrollsnapchanging, transitionend and animationend. Screens and input add action, actionup, holdstart, holdprogress, holdcomplete, holdcancel, cancel and close (a [code]&lt;dialog&gt;[/code]), and screen-enter and screen-leave (the document element of a screen in an [HtmlScreenStack]).
 		Drag and drop: dragstart, drag and dragend on the dragged element; dragenter, dragover, dragleave and drop on the elements it passes over (all bubble; see [HtmlDataTransfer]). Gestures: [code]-godot-long-press[/code], [code]-godot-doubletap[/code], [code]-godot-swipe[/code], [code]-godot-gesturestart[/code], [code]-godot-pinch[/code], [code]-godot-rotate[/code], [code]-godot-gestureend[/code] and [code]-godot-pan[/code]; they are dispatched at the element under the gesture's start and bubble, and every one but [code]-godot-gestureend[/code] is cancelable. [code]prevent_default()[/code] on [code]-godot-long-press[/code] stops the context menu and the pick-up of a draggable, on [code]-godot-gesturestart[/code] stops that gesture's pinch and rotate events, on [code]-godot-pan[/code] stops the scroll it would make. The thresholds are project settings under [code]html_ui/gestures/[/code].
 	</description>
 	<tutorials>
@@ -50,6 +50,12 @@
 		</member>
 		<member name="related_target" type="HtmlElement" setter="" getter="get_related_target">
 			The other element of a mouseover, mouseout, mouseenter, mouseleave, focus or blur.
+		</member>
+		<member name="snap_target_block" type="HtmlElement" setter="" getter="get_snap_target_block" experimental="">
+			[code]scrollsnapchange[/code] and [code]scrollsnapchanging[/code]: the element the scroll container is (or would be) snapped to on the block (vertical) axis, or [code]null[/code].
+		</member>
+		<member name="snap_target_inline" type="HtmlElement" setter="" getter="get_snap_target_inline" experimental="">
+			The same on the inline (horizontal) axis.
 		</member>
 		<member name="event_phase" type="int" setter="" getter="get_event_phase">
 			1 capture, 2 at target, 3 bubble.

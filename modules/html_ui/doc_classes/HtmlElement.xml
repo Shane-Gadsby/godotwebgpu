@@ -365,6 +365,40 @@
 				Scrolls the containers around the element until it is visible.
 			</description>
 		</method>
+		<method name="scroll_to" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
+			<description>
+				Scrolls this scroll container to [param position] (the document, for [code]html[/code] and [code]body[/code]), instantly or with an animation (see [enum HtmlView.ScrollBehavior]). A container with [code]scroll-snap-type[/code] ends on a snap position. [code]scroll[/code] fires as it moves and [code]scrollend[/code] when it is over.
+			</description>
+		</method>
+		<method name="scroll_by" experimental="">
+			<return type="void" />
+			<param index="0" name="delta" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
+			<description>
+				Scrolls by [param delta] from where the container is going, so two smooth calls add up.
+			</description>
+		</method>
+		<method name="get_scroll_position" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]scrollLeft[/code] and [code]scrollTop[/code]: where a scroll container is scrolled to.
+			</description>
+		</method>
+		<method name="get_scroll_size" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]scrollWidth[/code] and [code]scrollHeight[/code]: the size of the content, never less than [method get_client_size].
+			</description>
+		</method>
+		<method name="get_client_size" experimental="">
+			<return type="Vector2" />
+			<description>
+				[code]clientWidth[/code] and [code]clientHeight[/code]: what the container shows of its content, which is its padding box less the scrollbars that take room.
+			</description>
+		</method>
 		<method name="get_selected_text">
 			<return type="String" />
 			<description>
@@ -408,6 +442,13 @@
 			<return type="bool" />
 			<description>
 				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
+			</description>
+		</method>
+		<method name="play_sound">
+			<return type="bool" />
+			<param index="0" name="event" type="String" />
+			<description>
+				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
 			</description>
 		</method>
 		<method name="show">

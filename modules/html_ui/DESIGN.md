@@ -356,3 +356,69 @@ selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped
 to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
 `tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
 API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+
+## Filters and blending (task 179)
+
+`DisplayList::filters` (`FilterSpec`) and `viewports` (`ViewportSpec`). A filter layer is a `PAINT_PUSH_LAYER` with
+`filter_index`: a canvas group whose own draw runs one shader (`paint/filter_effects.cpp`), keyed on all of the spec but
+`FilterSpec::hash`, which is updated in place. `PAINT_BACKDROP_FILTER` makes a `BACKDROP` leaf (a copy-to-back-buffer item and
+a draw item). A blending or isolated element is a `VIEWPORT` node: its children render into an offscreen viewport composited
+by a Compositing-1 blend shader; the nearest stacking context above a blender is isolated automatically.
+`ComputedStyle::makes_containing_block()` covers transform, filter and backdrop-filter. `PaintOp::ancestor_alpha` gives
+inherited opacity back to filter, material and viewport layers. Engine facts (TASKS.md traps): canvas groups do not nest;
+the back-buffer copy forces alpha 1 and uses the item-local rect; the engine blurs each back-buffer mip level (variance per
+level and rendering method is tabled in `canvas_painter.cpp`); a plain `opacity < 1` layer is a modulate, not a group.
+
+## UI sounds (task 197)
+
+`ComputedStyle::sound[SOUND_EVENT_COUNT]` (a url is told apart by "://"), `sound_volume`, `sound_pitch_min/max`, all
+inherited. `view/html_view_sound.cpp`: `_ui_sound(event, node)` reads the style and picks the pitch; `_ui_sound_request`
+applies the theme's per-sound interval, emits `ui_sound_requested`, then plays through a pool of `AudioStreamPlayer` children
+(so web playback goes through the Sample driver) with the polyphony cap. `_sound_target`/`_sound_hover` own the pointer rules.
+Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; focus moves made by an open or close are wrapped in
+`ui_sound.quiet_focus`.
+
+## Selectors, cascade and view transitions (tasks 182, 183)
+
+`:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
+`_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
+`StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change
+at E walks backwards through the relative selector's combinators to the possible anchors (`apply_has_invalidation`). Insertions
+and removals arrive as `INVALIDATE_TREE`, logged by `Dom` only while `set_track_tree_changes(true)` (set when a `:has()` exists).
+`wide` compounds (`:is(.a .b)`, `:nth-child(of S)`, `:lang()`, `:inert`) mark all ancestors, earlier siblings and descendants.
+
+Rank: `declaration_rank` packs tier (3 bits), inline (1), layer (8; 255 unlayered, 1-254 layers in order, 0 presentational
+hints, inverted for `!important`), specificity (8+8+8), scope proximity (8), source order (20). Layers are a `LayerNode` tree
+flattened by `compute_layer_ranks()` (sub-layers, then the layer's own rules). `HtmlView::_add_sheet_entry` is the only
+`@import` resolver (limits, gate, `layer()`); `declare_layers` keeps `@layer a, b;` stated before the first import.
+
+`@scope`: rules parse as nested in `:where(:scope)`; `DeclSet::scope_conds` lists enclosing scopes and `scoped_match` finds the
+nearest matching root with no limit between; the distance is the proximity bits. `@starting-style`: `DeclSet::starting` rules
+are matched only for an element's first style or after `display: none`, and handed to `anim_style_changed` as the before-change
+style; `display` interpolates per CSS Transitions 2.
+
+`::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
+`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
+
+View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
+the display list (nearest named owner) into canvas items through its own `CanvasPainter` (keeping the layout's `fonts_in_use`
+alive), runs the callback, captures the new state, and builds real DOM pseudo-elements (`godot-view-transition`, `godot-vt-*`,
+`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet.
+While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
+transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
+
+## Scrolling (task 184)
+
+`HtmlView` owns a `ScrollController` (`view/html_view_scroll.cpp`) and a `ViewScrollbars` (the layout's `ScrollbarProvider` and
+paint's `ScrollbarSource`). Every smooth, snapped or scripted scroll goes through `ScrollController::scroll_to`; snap candidates
+are collected per axis down to a nested scroll container; a container that scrolled is owed a snap, then `scrollsnapchange` and
+`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `process_frame_for_test`). It also owns bar drag,
+track repeat and trackpad momentum. `Box::scrollbar` folds into `Box::padding` in `resolve_edges()`, so a specified content-box
+size includes the bar; `Box::scrollport_rect()` (padding box less bars) is what scrolls and clips; `LayoutEngine::settle_scrollbars()`
+reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) and `layout()` repeats up to 3 passes, each polling
+`UpdateBudget`. Scrollbar parts are styled on demand by `StyleEngine::compute_part_style`, cached by `get_style_serial()`.
+Scroll and view timelines: `TimelineProvider` on the style engine, `ViewTimelines` in the view; `timelines_dirty` re-applies them
+after a scroll or layout, so they never keep `animate()` running. Parity: `sb_*` fixtures run Chrome without `--hide-scrollbars`
+and the Godot dump with classic bars.
+

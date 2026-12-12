@@ -42,12 +42,14 @@
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_screens.h"
+#include "view/html_sound_theme.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/html_ui_debugger.h"
@@ -79,13 +81,19 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
+	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
+	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
+	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
+	// and the HtmlSoundTheme that names them.
+	GLOBAL_DEF("html_ui/audio/bus", "UI");
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/audio/sound_theme", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
@@ -104,6 +112,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_speed", PROPERTY_HINT_RANGE, "0,4000,10,suffix:px/s"), 700.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/scrolling/trackpad_momentum"), OS::get_singleton()->get_name() != "macOS");
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/scrollbars/style", PROPERTY_HINT_ENUM, "Overlay,Classic"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);

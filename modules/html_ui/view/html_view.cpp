@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "../style/css_values.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
@@ -61,6 +62,10 @@ HtmlView::HtmlView() {
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
+	scrollbar_support.init(this);
+	timelines.init(this);
+	style_engine.set_timeline_provider(&timelines);
+	layout_engine.scrollbars = &scrollbar_support;
 	style_engine.set_user_agent_sheet_enabled(true);
 	limits = Limits::from_project_settings();
 	gate.set_limits(&limits);
@@ -91,6 +96,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
 	_clear_overflow_overlay();
@@ -191,6 +197,14 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 	queue_update();
 }
 
+Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update) {
+	return view_transitions.start(*this, p_update);
+}
+
+Ref<HtmlViewTransition> HtmlView::get_view_transition() const {
+	return view_transitions.get_current();
+}
+
 void HtmlView::add_stylesheet_string(const String &p_css) {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();
@@ -276,20 +290,29 @@ void HtmlView::_rebuild_sheet_entries() {
 	int order = 0;
 	Vector<String> import_stack;
 	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		_add_sheet_entry(s, order, 0, import_stack);
+		_add_sheet_entry(s, order, 0, false, String(), import_stack);
+	}
+	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {
+		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
+		StyleSheetEntry e;
+		e.sheet = &transition_sheet->get_data();
+		e.origin = ORIGIN_USER_AGENT;
+		e.order = order++;
+		sheet_entries.push_back(e);
 	}
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
+	view_transitions.clear(*this); // before the DOM it added its elements to goes
 	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
@@ -423,6 +446,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 void HtmlView::update_now() {
 	_update(true);
 	_refresh_overflow_report(); // localisation
+}
+
+// What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
+// nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
+void HtmlView::_update_if_pending() {
+	if (laid_out_size != get_size()) {
+		update_now();
+		return;
+	}
+	_update(false);
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -583,6 +616,8 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		scroller.after_layout(*this);
+		timelines_dirty = true;
 		_position_slots();
 	} else if (root != INVALID_NODE && slots_dirty) {
 		_position_slots();
@@ -610,6 +645,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
 		ctx.forms = &forms; // forms
+		ctx.scrollbars = &scrollbar_support;
 		ctx.text_rendering.mode = (HtmlUI::TextRenderingMode)text_rendering;
 		ctx.text_rendering.msdf_min_size = msdf_min_size;
 		TextServer *text_server = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
@@ -630,7 +666,8 @@ void HtmlView::_update(bool p_force) {
 			_suspend_update("paint");
 			return;
 		}
-		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
+		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
+		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		painted = true;
 	}
@@ -697,6 +734,13 @@ void HtmlView::_frame(double p_delta) {
 		anim_time += p_delta;
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
+		timelines_dirty = false;
+	} else if (timelines_dirty) {
+		timelines_dirty = false;
+		if (style_engine.has_timeline_animations()) {
+			style_engine.animate(dom, style_result, anim_time); // the scroll positions moved: scroll-driven animations follow
+			queue_update();
+		}
 	}
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
@@ -706,10 +750,11 @@ void HtmlView::_frame(double p_delta) {
 	}
 	_hold_tick(p_delta);
 	_tick_scroll_comfort(p_delta);
-	_tick_smooth_scroll(p_delta);
+	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
@@ -754,8 +799,29 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
-	const Vector2 client = b.padding_rect().size;
+	const Vector2 client = b.scrollport_rect().size;
 	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
+}
+
+Vector2 HtmlView::_scrollport_size(BoxId p_box) const {
+	if (p_box == 0 || p_box >= layout_tree.boxes.size()) {
+		return get_size();
+	}
+	return layout_tree.boxes[p_box].scrollport_rect().size;
+}
+
+void HtmlView::_set_scroll_quiet(BoxId p_box, const Vector2 &p_offset) {
+	if (p_box >= layout_tree.boxes.size()) {
+		return;
+	}
+	if (p_box == 0) {
+		document_scroll = p_offset;
+	} else if (layout_tree.boxes[p_box].node != INVALID_NODE) {
+		scroll_positions[layout_tree.boxes[p_box].node] = p_offset;
+	}
+	layout_tree.boxes[p_box].scroll_offset = p_offset;
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+	paint_forced = true;
 }
 
 Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
@@ -1213,6 +1279,43 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
 }
 
+String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	update_now();
+	const Vector<String> pieces = p_part.to_lower().split(":", false);
+	ERR_FAIL_COND_V_MSG(pieces.is_empty(), String(), "The part is empty.");
+	PseudoElement part = PSEUDO_ELEMENT_NONE;
+	const String name = pieces[0];
+	if (name == "-webkit-scrollbar") {
+		part = PSEUDO_ELEMENT_SCROLLBAR;
+	} else if (name == "-webkit-scrollbar-thumb") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_THUMB;
+	} else if (name == "-webkit-scrollbar-track" || name == "-webkit-scrollbar-track-piece") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_TRACK;
+	} else if (name == "-webkit-scrollbar-button") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_BUTTON;
+	} else if (name == "-webkit-scrollbar-corner") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_CORNER;
+	}
+	ERR_FAIL_COND_V_MSG(part == PSEUDO_ELEMENT_NONE, String(), "Unknown scrollbar part '" + p_part + "'.");
+	uint32_t state = 0;
+	for (int i = 1; i < pieces.size(); i++) {
+		const String &s = pieces[i];
+		state |= s == "hover" ? SB_STATE_HOVER : s == "active" ? SB_STATE_ACTIVE
+				: s == "vertical"							   ? SB_STATE_VERTICAL
+				: s == "horizontal"							   ? SB_STATE_HORIZONTAL
+				: s == "start" || s == "decrement"			   ? SB_STATE_START
+				: s == "end" || s == "increment"			   ? SB_STATE_END
+															   : 0;
+	}
+	ComputedStyle st;
+	if (!style_engine.compute_part_style(dom, style_result, p_element->node, part, state, st)) {
+		return String();
+	}
+	const CssProp prop = css_property_from_name(StringName(p_property.to_lower()));
+	return prop == CSS_PROP_INVALID ? String() : css_serialize_property(prop, st);
+}
+
 Dictionary HtmlView::dump_layout() {
 	update_now();
 	return layout_tree.dump(dom);
@@ -1250,6 +1353,75 @@ void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
 		return;
 	}
 	Control::drop_data(p_point, p_data);
+}
+
+static HtmlUI::ScrollController::Behavior to_scroll_behavior(HtmlView::ScrollBehavior p_behavior) {
+	return p_behavior == HtmlView::SCROLL_BEHAVIOR_INSTANT ? HtmlUI::ScrollController::BEHAVIOR_INSTANT : (p_behavior == HtmlView::SCROLL_BEHAVIOR_SMOOTH ? HtmlUI::ScrollController::BEHAVIOR_SMOOTH : HtmlUI::ScrollController::BEHAVIOR_AUTO);
+}
+
+// <html> and <body> stand for the document, as they do in a browser, unless the body scrolls by itself.
+NodeId HtmlView::_scroller_node(NodeId p_node) const {
+	if (p_node == INVALID_NODE || p_node == _root_element()) {
+		return INVALID_NODE;
+	}
+	if (p_node == dom.get_body()) {
+		const ComputedStyle *st = _style_of(p_node);
+		const ComputedStyle *root = _style_of(_root_element());
+		if (!st || !st->is_scroll_container() || (root && !root->is_scroll_container() && st->overflow_y == OVERFLOW_VISIBLE)) {
+			return INVALID_NODE;
+		}
+	}
+	return p_node;
+}
+
+void HtmlView::scroll_node_to(NodeId p_node, const Vector2 &p_position, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, p_position, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+Vector2 HtmlView::get_node_scroll(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box);
+}
+
+Vector2 HtmlView::get_node_scroll_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX) {
+		return Vector2();
+	}
+	return box == 0 ? layout_tree.document_scroll_size : layout_tree.boxes[box].scroll_size;
+}
+
+Vector2 HtmlView::get_node_client_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : _scrollport_size(box);
+}
+
+void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
+	if (scrollbar_style == p_style) {
+		return;
+	}
+	scrollbar_style = p_style;
+	layout_engine.auto_bars.clear();
+	scrollbar_support.clear_cache();
+	layout_forced = true;
+	queue_update();
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1676,6 +1848,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
+	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
+	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
@@ -1706,10 +1880,17 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
+	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);
+	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
+	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
+	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
+	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
 	_bind_accessibility_methods();
+	_bind_sound_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
@@ -1742,6 +1923,12 @@ void HtmlView::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_OVERLAY);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_CLASSIC);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_AUTO);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_INSTANT);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_SMOOTH);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);

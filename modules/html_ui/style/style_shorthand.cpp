@@ -1189,6 +1189,72 @@ bool expand_overflow(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
+// animation-range: <start> [<end>]. A point is a range name and/or an offset; an omitted end repeats a named start at 100%.
+bool expand_animation_range(const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty()) {
+		return false;
+	}
+	Vector<Toks> points[2];
+	int cur = -1;
+	for (const Toks &part : c) {
+		const bool is_name = part.size() == 1 && part[0].type == CSS_TOKEN_IDENT;
+		if (is_name || cur < 0) {
+			if (cur >= 1) {
+				return false;
+			}
+			cur++;
+		} else if (points[cur].size() >= 2 || (points[cur].size() == 1 && !(points[cur][0].size() == 1 && points[cur][0][0].type == CSS_TOKEN_IDENT))) {
+			// A second offset starts the end point, only when the first point was a bare offset.
+			if (cur >= 1) {
+				return false;
+			}
+			cur++;
+		}
+		points[cur].push_back(part);
+	}
+	if (cur < 0) {
+		return false;
+	}
+	put(out, CSS_PROP_ANIMATION_RANGE_START, join(points[0]));
+	if (cur >= 1) {
+		put(out, CSS_PROP_ANIMATION_RANGE_END, join(points[1]));
+	} else if (points[0].size() >= 1 && points[0][0].size() == 1 && points[0][0][0].type == CSS_TOKEN_IDENT) {
+		Toks end = points[0][0];
+		end.push_back(ws_token());
+		end.append_array(tok("100%"));
+		put(out, CSS_PROP_ANIMATION_RANGE_END, end);
+	} else {
+		put(out, CSS_PROP_ANIMATION_RANGE_END, tok("normal"));
+	}
+	return true;
+}
+
+// scroll-timeline: <name> <axis>?   view-timeline: <name> <axis>? <inset>?
+bool expand_timeline_shorthand(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	const bool is_view = info.longhand_count >= 3;
+	if (c.is_empty() || c.size() > (is_view ? 4 : 2)) {
+		return false;
+	}
+	put(out, (CssProp)css_shorthand_longhands[info.longhand_start], c[0]);
+	int next = 1;
+	Toks axis = tok("block");
+	if (c.size() > 1 && c[1].size() == 1 && c[1][0].type == CSS_TOKEN_IDENT && !css_ascii_eq(c[1][0].value, "auto")) {
+		axis = c[1];
+		next = 2;
+	}
+	put(out, (CssProp)css_shorthand_longhands[info.longhand_start + 1], axis);
+	if (is_view) {
+		put(out, (CssProp)css_shorthand_longhands[info.longhand_start + 2], next < c.size() ? join(c, next) : tok("auto"));
+	} else if (next < c.size()) {
+		return false;
+	}
+	return true;
+}
+
 bool has_string(const Toks &v) {
 	for (const CssToken &t : v) {
 		if (t.type == CSS_TOKEN_STRING) {
@@ -1473,6 +1539,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_textwrap(v, r_out);
 		case CSS_SHORTHAND_FONTVARIANT:
 			return expand_fontvariant(v, sc, r_out);
+		case CSS_SHORTHAND_ANIMRANGE:
+			return expand_animation_range(v, r_out);
+		case CSS_SHORTHAND_TIMELINE:
+			return expand_timeline_shorthand(info, v, r_out);
 		case CSS_SHORTHAND_GRIDTEMPLATE: {
 			if (!expand_grid_template(v, r_out, false, sc)) {
 				return false;

@@ -118,6 +118,40 @@ bool lerp_shadows(const Vector<Shadow> &a, const Vector<Shadow> &b, double t, Ve
 	return true;
 }
 
+// The function that does nothing, of the same kind (a missing function in the shorter list of a filter animation).
+FilterFunction neutral_filter_like(const FilterFunction &f) {
+	FilterFunction n;
+	n.kind = f.kind;
+	n.amount = FilterFunction::identity_amount(f.kind);
+	n.color = Color(f.color.r, f.color.g, f.color.b, 0.0f); // a drop-shadow that is not there: no offset, no blur, transparent
+	return n;
+}
+
+bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> &b, double t, Vector<FilterFunction> &r_out) {
+	const int n = MAX(a.size(), b.size());
+	r_out.clear();
+	for (int i = 0; i < n; i++) {
+		FilterFunction fa = i < a.size() ? a[i] : neutral_filter_like(b[i]);
+		FilterFunction fb = i < b.size() ? b[i] : neutral_filter_like(a[i]);
+		if (fa.kind != fb.kind || fa.kind == FilterFunction::URL) {
+			return false;
+		}
+		FilterFunction f;
+		f.kind = fa.kind;
+		f.amount = lerp_value(fa.amount, fb.amount, t);
+		if (f.kind == FilterFunction::BLUR) {
+			f.amount = MAX(0.0f, f.amount);
+		} else if (f.kind == FilterFunction::DROP_SHADOW) {
+			f.amount = MAX(0.0f, f.amount);
+			f.offset_x = lerp_value(fa.offset_x, fb.offset_x, t);
+			f.offset_y = lerp_value(fa.offset_y, fb.offset_y, t);
+			f.color = lerp_color(fa.color, fb.color, t);
+		}
+		r_out.push_back(f);
+	}
+	return true;
+}
+
 TransformFunction identity_like(const TransformFunction &f) {
 	TransformFunction i;
 	i.kind = f.kind;
@@ -175,6 +209,10 @@ bool css_lerp_transforms(const Vector<TransformFunction> &p_a, const Vector<Tran
 	return lerp_transforms(p_a, p_b, p_t, r_out);
 }
 
+bool css_lerp_filters(const Vector<FilterFunction> &p_a, const Vector<FilterFunction> &p_b, double p_t, Vector<FilterFunction> &r_out) {
+	return lerp_filters(p_a, p_b, p_t, r_out);
+}
+
 bool css_property_is_animatable(CssProp p, bool p_allow_discrete) {
 	if (p >= CSS_PROP_LONGHAND_COUNT) {
 		return false;
@@ -204,6 +242,18 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 		case CSS_ANIM_NONE:
 			return false;
 		case CSS_ANIM_DISCRETE:
+			if (p == CSS_PROP_DISPLAY) {
+				// CSS Transitions 2: `display` between none and a box is visible from the start of the transition to its end (a box
+				// that appears does so at once, one that goes away stays until the transition is over); between boxes it flips at 50%.
+				if (from.display == DISPLAY_NONE && t > 0.0) {
+					css_copy_property(p, to, out);
+					return true;
+				}
+				if (to.display == DISPLAY_NONE && t < 1.0) {
+					css_copy_property(p, from, out);
+					return true;
+				}
+			}
 			return discrete();
 		case CSS_ANIM_LENGTH:
 		case CSS_ANIM_NUMBER: {
@@ -300,6 +350,15 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 				return discrete();
 			}
 			out.transform = r;
+			return true;
+		}
+		case CSS_ANIM_FILTER: {
+			const bool backdrop = p == CSS_PROP_BACKDROP_FILTER;
+			Vector<FilterFunction> r;
+			if (!lerp_filters(backdrop ? from.backdrop_filter : from.filter, backdrop ? to.backdrop_filter : to.filter, t, r)) {
+				return discrete();
+			}
+			(backdrop ? out.backdrop_filter : out.filter) = r;
 			return true;
 		}
 		case CSS_ANIM_FONT_WEIGHT:
@@ -471,10 +530,23 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 	// Keyframe animations, in animation-name order (later ones win).
 	for (RunningAnimation &ra : ea.animations) {
 		const AnimationDef &def = ra.def;
-		double elapsed = (ra.paused_at >= 0.0 ? ra.paused_at : now) - ra.start_time - ra.paused_total;
-		double active = elapsed - def.delay;
 		double duration = def.duration;
-		double total = duration * (Math::is_inf(def.iteration_count) ? INFINITY : (double)def.iteration_count);
+		double active;
+		double total;
+		if (def.timeline.kind != TimelineRef::AUTO) {
+			// Scroll-driven: the position on the timeline's range replaces time. animation-duration: auto (0 here) is the whole range.
+			double frac = 0.0;
+			if (def.timeline.kind == TimelineRef::NONE || !timeline_provider || !timeline_provider->timeline_progress(p_node, def, frac)) {
+				continue; // an inactive timeline: the animation does not apply
+			}
+			duration = duration > 0.0 ? duration : 1.0;
+			total = duration * (Math::is_inf(def.iteration_count) ? 1.0 : (double)def.iteration_count);
+			active = frac < 0.0 ? -1.0 : (frac >= 1.0 ? total + 1.0 : frac * total);
+		} else {
+			const double elapsed = (ra.paused_at >= 0.0 ? ra.paused_at : now) - ra.start_time - ra.paused_total;
+			active = elapsed - def.delay;
+			total = duration * (Math::is_inf(def.iteration_count) ? INFINITY : (double)def.iteration_count);
+		}
 		bool apply = false;
 		double progress = 0.0;
 		bool after = false;
@@ -1082,7 +1154,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	bool running = !ea.transitions.is_empty();
 	for (const RunningAnimation &ra : ea.animations) {
-		if (!ra.ended && ra.paused_at < 0.0) {
+		if (!ra.ended && ra.paused_at < 0.0 && ra.def.timeline.kind == TimelineRef::AUTO) {
 			running = true;
 		}
 	}
@@ -1119,14 +1191,48 @@ void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
 	}
 }
 
+void StyleEngine::set_timeline_provider(TimelineProvider *p_provider) {
+	impl->timeline_provider = p_provider;
+}
+
+bool StyleEngine::has_timeline_animations() const {
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		for (const RunningAnimation &ra : kv.value.animations) {
+			if (ra.def.timeline.kind != TimelineRef::AUTO && ra.def.timeline.kind != TimelineRef::NONE) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool StyleEngine::node_has_running_animation(NodeId p_node) const {
+	const ElementAnim *ea = impl->anims.getptr(p_node);
+	if (!ea) {
+		return false;
+	}
+	for (const RunningTransition &t : ea->transitions) {
+		if (!t.finished) {
+			return true;
+		}
+	}
+	for (const RunningAnimation &a : ea->animations) {
+		if (!a.ended) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool StyleEngine::has_active_animations() const {
 	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
 		if (!kv.value.transitions.is_empty()) {
 			return true;
 		}
-		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run.
+		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run. A scroll-driven one
+		// moves with the scroll position, not with time.
 		for (const RunningAnimation &a : kv.value.animations) {
-			if (!a.ended) {
+			if (!a.ended && a.def.timeline.kind == TimelineRef::AUTO) {
 				return true;
 			}
 		}

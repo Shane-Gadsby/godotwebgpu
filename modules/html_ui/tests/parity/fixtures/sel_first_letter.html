@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_first_letter</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{width:300px;margin:6px 0}
+.a::first-letter{font-size:40px;font-weight:700}
+.b::first-letter{font-size:48px;line-height:40px;float:left;margin:0 6px 0 0;font-weight:700}
+.c::first-letter{font-size:30px;padding:0 4px;border:1px solid #000;margin-right:3px}
+.d::before{content:"Pre "}
+.d::first-letter{font-size:28px}
+.e::first-letter{font-size:32px}
+.f::first-letter{letter-spacing:4px;text-transform:uppercase}
+.g::first-letter{float:right;font-size:36px;margin-left:5px}
+div.h{width:300px}
+div.h::first-letter{font-size:36px;font-weight:700}
+.i::first-letter{font-size:20px}
+span.s{font-size:18px}
+</style>
+</head>
+<body>
+<p class="a" id="a">Alpha text that wraps over a few lines so the first line is taller than the rest of it.</p>
+<p class="b" id="b">Drop cap paragraph with enough words to wrap around the floated letter on several lines of text.</p>
+<p class="c" id="c">Boxed letter in a sentence.</p>
+<p class="d" id="d">before content starts the paragraph and wraps around a bit.</p>
+<p class="e" id="e">   "Quoted start" with leading space and quotes.</p>
+<p class="f" id="f">lowercase start with spacing, then more words to wrap onto lines.</p>
+<p class="g" id="g">Right float letter, with a longer text to wrap around it for some lines.</p>
+<div class="h" id="h"><p id="hp">Nested block first letter inherits from the div.</p><p id="hq">Second paragraph is not affected.</p></div>
+<p class="i" id="i"><span class="s" id="sp">Span</span> first inside a paragraph.</p>
+<p class="e" id="n"><img src="img_40x30.png" id="img"> image first, so no first letter.</p>
+
+</body>
+</html>

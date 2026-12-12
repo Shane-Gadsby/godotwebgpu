@@ -34,6 +34,8 @@ SHORTHAND_KINDS = [
     "borderimage",
     "textwrap",
     "fontvariant",
+    "animrange",
+    "timeline",
     "columns",
     "columnrule",
 ]
@@ -51,6 +53,7 @@ ANIM_KINDS = [
     "list",
     "radius",
     "shader-params",
+    "filter",
 ]
 
 

@@ -1601,4 +1601,105 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 	return any;
 }
 
+// ---- Filters ----
+
+bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out) {
+	r_out.clear();
+	if (r_reader.accept_ident("none")) {
+		return r_reader.at_end();
+	}
+	bool any = false;
+	while (!r_reader.at_end()) {
+		const CssToken *k = r_reader.peek();
+		FilterFunction f;
+		if (k && (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url")))) {
+			f.kind = FilterFunction::URL;
+			if (!css_parse_url(r_reader, p_ctx, f.url)) {
+				return false;
+			}
+			r_out.push_back(f);
+			any = true;
+			continue;
+		}
+		if (!k || k->type != CSS_TOKEN_FUNCTION) {
+			return false;
+		}
+		const String name = k->value.to_lower();
+		TokenReader inner;
+		r_reader.enter_block(inner);
+		bool ok = true;
+		if (name == "blur") {
+			f.kind = FilterFunction::BLUR;
+			if (!inner.at_end()) {
+				ok = css_parse_length(inner, p_ctx, f.amount, true);
+			}
+		} else if (name == "hue-rotate") {
+			f.kind = FilterFunction::HUE_ROTATE;
+			if (!inner.at_end()) {
+				double d = 0;
+				ok = css_parse_angle(inner, p_ctx, d, true);
+				f.amount = (float)d;
+			}
+		} else if (name == "drop-shadow") {
+			f.kind = FilterFunction::DROP_SHADOW;
+			f.color = p_ctx.current_color();
+			float lengths[3];
+			int nl = 0;
+			bool have_color = false;
+			while (ok && !inner.at_end()) {
+				TokenReader save = inner;
+				Color c;
+				if (!have_color && css_parse_color(inner, p_ctx, c)) {
+					have_color = true;
+					f.color = c;
+					continue;
+				}
+				inner = save;
+				float l;
+				if (nl < 3 && css_parse_length(inner, p_ctx, l)) {
+					lengths[nl++] = l;
+					continue;
+				}
+				ok = false;
+			}
+			ok = ok && nl >= 2 && (nl < 3 || lengths[2] >= 0.0f);
+			if (ok) {
+				f.offset_x = lengths[0];
+				f.offset_y = lengths[1];
+				f.amount = nl > 2 ? lengths[2] : 0.0f;
+			}
+		} else {
+			if (name == "brightness") {
+				f.kind = FilterFunction::BRIGHTNESS;
+			} else if (name == "contrast") {
+				f.kind = FilterFunction::CONTRAST;
+			} else if (name == "grayscale") {
+				f.kind = FilterFunction::GRAYSCALE;
+			} else if (name == "invert") {
+				f.kind = FilterFunction::INVERT;
+			} else if (name == "opacity") {
+				f.kind = FilterFunction::OPACITY;
+			} else if (name == "saturate") {
+				f.kind = FilterFunction::SATURATE;
+			} else if (name == "sepia") {
+				f.kind = FilterFunction::SEPIA;
+			} else {
+				return false;
+			}
+			f.amount = 1.0f;
+			if (!inner.at_end()) {
+				double v = 0;
+				ok = css_parse_percentage_or_number(inner, p_ctx, v) && v >= 0.0;
+				f.amount = (float)v;
+			}
+		}
+		if (!ok || !inner.at_end()) {
+			return false;
+		}
+		r_out.push_back(f);
+		any = true;
+	}
+	return any;
+}
+
 } // namespace HtmlUI

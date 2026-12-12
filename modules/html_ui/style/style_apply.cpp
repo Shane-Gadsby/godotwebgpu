@@ -200,6 +200,15 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.caret_color = p.caret_color;
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
+	s.scrollbar_color_auto = p.scrollbar_color_auto;
+	s.scrollbar_thumb_color = p.scrollbar_thumb_color;
+	s.scrollbar_track_color = p.scrollbar_track_color;
+	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
+		s.sound[i] = p.sound[i];
+	}
+	s.sound_volume = p.sound_volume;
+	s.sound_pitch_min = p.sound_pitch_min;
+	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
@@ -348,6 +357,36 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		to.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP] = from.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
 		return;
 	}
+	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
+		to.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP] = from.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP];
+		return;
+	}
+	if (p == CSS_PROP_SCROLL_SNAP_TYPE) {
+		to.scroll_snap_axis = from.scroll_snap_axis;
+		to.scroll_snap_strict = from.scroll_snap_strict;
+		return;
+	}
+	if (p == CSS_PROP_OVERSCROLL_BEHAVIOR_X || p == CSS_PROP_OVERSCROLL_BEHAVIOR_Y) {
+		const int axis = p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1;
+		to.overscroll_behavior[axis] = from.overscroll_behavior[axis];
+		return;
+	}
+	if (p == CSS_PROP_SCROLLBAR_COLOR) {
+		to.scrollbar_color_auto = from.scrollbar_color_auto;
+		to.scrollbar_thumb_color = from.scrollbar_thumb_color;
+		to.scrollbar_track_color = from.scrollbar_track_color;
+		return;
+	}
+	if (p == CSS_PROP_SCROLL_SNAP_ALIGN) {
+		to.scroll_snap_align[0] = from.scroll_snap_align[0];
+		to.scroll_snap_align[1] = from.scroll_snap_align[1];
+		return;
+	}
+	if (p == CSS_PROP_VIEW_TIMELINE_INSET) {
+		to.view_timeline_inset[0] = from.view_timeline_inset[0];
+		to.view_timeline_inset[1] = from.view_timeline_inset[1];
+		return;
+	}
 	switch (p) {
 #define CP(prop, field) \
 	case prop: \
@@ -453,6 +492,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_BACKGROUND_COLOR, background_color)
 			CP(CSS_PROP_BOX_SHADOW, box_shadow)
 			CP(CSS_PROP_TRANSFORM, transform)
+			CP(CSS_PROP_FILTER, filter)
+			CP(CSS_PROP_BACKDROP_FILTER, backdrop_filter)
+			CP(CSS_PROP_MIX_BLEND_MODE, mix_blend_mode)
+			CP(CSS_PROP_ISOLATION, isolation_isolate)
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			to.transform_origin[0] = from.transform_origin[0];
 			to.transform_origin[1] = from.transform_origin[1];
@@ -524,11 +567,16 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_VIEW_TRANSITION_NAME, view_transition_name)
 			CP(CSS_PROP_APPEARANCE, appearance)
 			CP(CSS_PROP_RESIZE, resize)
 		case CSS_PROP_ACCENT_COLOR:
 			to.accent_auto = from.accent_auto;
 			to.accent_color = from.accent_color;
+			return;
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			to.sound_pitch_min = from.sound_pitch_min;
+			to.sound_pitch_max = from.sound_pitch_max;
 			return;
 		case CSS_PROP_CARET_COLOR:
 			to.caret_auto = from.caret_auto;
@@ -539,7 +587,25 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
 			CP(CSS_PROP__GODOT_HAPTIC, haptic)
+			CP(CSS_PROP__GODOT_SOUND_HOVER, sound[ComputedStyle::SOUND_HOVER])
+			CP(CSS_PROP__GODOT_SOUND_PRESS, sound[ComputedStyle::SOUND_PRESS])
+			CP(CSS_PROP__GODOT_SOUND_FOCUS, sound[ComputedStyle::SOUND_FOCUS])
+			CP(CSS_PROP__GODOT_SOUND_OPEN, sound[ComputedStyle::SOUND_OPEN])
+			CP(CSS_PROP__GODOT_SOUND_CLOSE, sound[ComputedStyle::SOUND_CLOSE])
+			CP(CSS_PROP__GODOT_SOUND_CHANGE, sound[ComputedStyle::SOUND_CHANGE])
+			CP(CSS_PROP__GODOT_SOUND_DRAG, sound[ComputedStyle::SOUND_DRAG])
+			CP(CSS_PROP__GODOT_SOUND_DROP, sound[ComputedStyle::SOUND_DROP])
+			CP(CSS_PROP__GODOT_SOUND_ERROR, sound[ComputedStyle::SOUND_ERROR])
+			CP(CSS_PROP__GODOT_SOUND_VOLUME, sound_volume)
 			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
+			CP(CSS_PROP_SCROLL_SNAP_STOP, scroll_snap_stop)
+			CP(CSS_PROP_SCROLLBAR_WIDTH, scrollbar_width)
+			CP(CSS_PROP_SCROLLBAR_GUTTER, scrollbar_gutter)
+			CP(CSS_PROP_SCROLL_TIMELINE_NAME, scroll_timeline_name)
+			CP(CSS_PROP_SCROLL_TIMELINE_AXIS, scroll_timeline_axis)
+			CP(CSS_PROP_VIEW_TIMELINE_NAME, view_timeline_name)
+			CP(CSS_PROP_VIEW_TIMELINE_AXIS, view_timeline_axis)
+			CP(CSS_PROP_TIMELINE_SCOPE, timeline_scope)
 #undef CP
 		default:
 			break;
@@ -656,6 +722,15 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 		case CSS_PROP_ANIMATION_TIMING_FUNCTION:
 			anims([](AnimationDef &d, const AnimationDef &s) { d.easing = s.easing; });
+			return;
+		case CSS_PROP_ANIMATION_TIMELINE:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.timeline = s.timeline; });
+			return;
+		case CSS_PROP_ANIMATION_RANGE_START:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.range_start = s.range_start; });
+			return;
+		case CSS_PROP_ANIMATION_RANGE_END:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.range_end = s.range_end; });
 			return;
 		default:
 			break;
@@ -1180,6 +1255,33 @@ bool parse_bi_edges(TokenReader &r, const StyleContext &ctx, bool p_width, Borde
 	return true;
 }
 
+// -godot-sound-*: none, a url() (res://, uid://, user://), or a name from the sound theme (an identifier or a string).
+bool parse_sound_ref(TokenReader &r, const StyleContext &ctx, StringName &r_out) {
+	r_out = StringName();
+	if (r.accept_ident("none")) {
+		return r.at_end();
+	}
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	if (k->type == CSS_TOKEN_IDENT || k->type == CSS_TOKEN_STRING) {
+		const String name = k->value;
+		r.next();
+		if (!r.at_end() || name.is_empty()) {
+			return false;
+		}
+		r_out = StringName(name);
+		return true;
+	}
+	String url;
+	if (!css_parse_url(r, ctx, url) || !r.at_end() || url.is_empty()) {
+		return false;
+	}
+	r_out = StringName(url);
+	return true;
+}
+
 // -godot-stylebox / -godot-material: none or url().
 bool parse_url_or_none(TokenReader &r, const StyleContext &ctx, String &r_out) {
 	r_out = String();
@@ -1269,6 +1371,91 @@ bool parse_shader_params(TokenReader &r, const StyleContext &ctx, Vector<ShaderP
 	return !r_out.is_empty();
 }
 
+// animation-timeline: auto | none | <dashed-ident> | scroll([<scroller> || <axis>]) | view([<axis> || <inset>]).
+bool parse_timeline_ref(TokenReader &r, const StyleContext &ctx, TimelineRef &r_out) {
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	r_out = TimelineRef();
+	if (k->type == CSS_TOKEN_IDENT) {
+		if (css_ascii_eq(k->value, "auto")) {
+			r.next();
+			r_out.kind = TimelineRef::AUTO;
+			return true;
+		}
+		if (css_ascii_eq(k->value, "none")) {
+			r.next();
+			r_out.kind = TimelineRef::NONE;
+			return true;
+		}
+		if (k->value.begins_with("--")) {
+			r.next();
+			r_out.kind = TimelineRef::NAMED;
+			r_out.name = StringName(k->value);
+			return true;
+		}
+		return false;
+	}
+	if (k->type != CSS_TOKEN_FUNCTION) {
+		return false;
+	}
+	const bool is_scroll = css_ascii_eq(k->value, "scroll");
+	if (!is_scroll && !css_ascii_eq(k->value, "view")) {
+		return false;
+	}
+	TokenReader inner;
+	if (!r.enter_block(inner)) {
+		return false;
+	}
+	r_out.kind = is_scroll ? TimelineRef::SCROLL : TimelineRef::VIEW;
+	bool have_scroller = false, have_axis = false, have_inset = false;
+	while (!inner.at_end()) {
+		int val = 0;
+		if (is_scroll && !have_scroller && read_kw(inner, kw_timeline_scroller, val)) {
+			r_out.scroller = (uint8_t)val;
+			have_scroller = true;
+		} else if (!have_axis && read_kw(inner, kw_timeline_axis, val)) {
+			r_out.axis = (uint8_t)val;
+			have_axis = true;
+		} else if (!is_scroll && !have_inset) {
+			for (int i = 0; i < 2; i++) {
+				if (inner.at_end()) {
+					break;
+				}
+				if (inner.accept_ident("auto")) {
+					r_out.inset[i] = Length::make(Length::AUTO);
+				} else if (!css_parse_length_percentage(inner, ctx, r_out.inset[i])) {
+					return false;
+				}
+				if (i == 0) {
+					r_out.inset[1] = r_out.inset[0];
+				}
+			}
+			have_inset = true;
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+// animation-range-start / -end: normal | <length-percentage> | <range-name> <length-percentage>?
+bool parse_range_point(TokenReader &r, const StyleContext &ctx, RangePoint &r_out) {
+	r_out = RangePoint();
+	int val = 0;
+	if (read_kw(r, kw_range_name, val)) {
+		r_out.name = (RangePoint::Name)val;
+		if (r_out.name == RangePoint::NORMAL) {
+			return r.at_end();
+		}
+		if (r.at_end()) {
+			return true;
+		}
+	}
+	return css_parse_length_percentage(r, ctx, r_out.offset) && r.at_end();
+}
+
 const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 
 } // namespace
@@ -1293,6 +1480,9 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	}
 	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
 		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
 	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		if (!kw_only(r, kw_border_style, v)) {
@@ -2082,6 +2272,22 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return css_parse_shadow_list(r, ctx, true, s.box_shadow) && r.at_end();
 		case CSS_PROP_TRANSFORM:
 			return css_parse_transform_list(r, ctx, s.transform) && r.at_end();
+		case CSS_PROP_FILTER:
+			return css_parse_filter_list(r, ctx, s.filter) && r.at_end();
+		case CSS_PROP_BACKDROP_FILTER:
+			return css_parse_filter_list(r, ctx, s.backdrop_filter) && r.at_end();
+		case CSS_PROP_MIX_BLEND_MODE:
+			if (!kw_only(r, kw_blend_mode, v)) {
+				return false;
+			}
+			s.mix_blend_mode = (uint8_t)v;
+			return true;
+		case CSS_PROP_ISOLATION:
+			if (!kw_only(r, kw_isolation, v)) {
+				return false;
+			}
+			s.isolation_isolate = v == 1;
+			return true;
 		case CSS_PROP_TRANSFORM_ORIGIN: {
 			Length pos[2];
 			if (!css_parse_position(r, ctx, pos, 2)) {
@@ -2535,12 +2741,251 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.haptic = (uint8_t)v;
 			return true;
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR:
+			return parse_sound_ref(r, ctx, s.sound[p - CSS_PROP__GODOT_SOUND_HOVER]);
+		case CSS_PROP__GODOT_SOUND_VOLUME: {
+			// <number> | <number>db | <percentage>: a gain.
+			const CssToken *k = r.peek();
+			if (!k) {
+				return false;
+			}
+			if (k->type == CSS_TOKEN_DIMENSION && css_ascii_eq(k->value, "db")) {
+				s.sound_volume = (float)Math::db_to_linear(k->number);
+				r.next();
+				return r.at_end();
+			}
+			if (k->type == CSS_TOKEN_PERCENTAGE) {
+				if (k->number < 0) {
+					return false;
+				}
+				s.sound_volume = (float)(k->number / 100.0);
+				r.next();
+				return r.at_end();
+			}
+			double d = 0.0;
+			if (!css_parse_number(r, ctx, d) || !r.at_end() || d < 0.0) {
+				return false;
+			}
+			s.sound_volume = (float)d;
+			return true;
+		}
+		case CSS_PROP__GODOT_SOUND_PITCH: {
+			// <number> [<number>]: a pitch scale, or the two ends of a range the pitch is picked from at random.
+			double a = 0.0, b = 0.0;
+			if (!css_parse_number(r, ctx, a) || a <= 0.0) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end() && (!css_parse_number(r, ctx, b) || b <= 0.0)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.sound_pitch_min = (float)MIN(a, b);
+			s.sound_pitch_max = (float)MAX(a, b);
+			return true;
+		}
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			if (!kw_only(r, kw_scroll_behavior, v)) {
 				return false;
 			}
 			s.scroll_behavior = (uint8_t)v;
 			return true;
+		case CSS_PROP_SCROLL_SNAP_TYPE: {
+			int strict = 0;
+			if (r.accept_ident("none")) {
+				v = 0;
+			} else if (!read_kw(r, kw_snap_axis, v) || (!r.at_end() && !read_kw(r, kw_snap_strict, strict))) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.scroll_snap_axis = (uint8_t)v;
+			s.scroll_snap_strict = v ? (uint8_t)strict : 0;
+			return true;
+		}
+		case CSS_PROP_SCROLL_SNAP_ALIGN: {
+			int a = 0, b = 0;
+			if (!read_kw(r, kw_snap_align, a)) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end() && !read_kw(r, kw_snap_align, b)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.scroll_snap_align[0] = (uint8_t)a;
+			s.scroll_snap_align[1] = (uint8_t)b;
+			return true;
+		}
+		case CSS_PROP_SCROLL_SNAP_STOP:
+			if (!kw_only(r, kw_snap_stop, v)) {
+				return false;
+			}
+			s.scroll_snap_stop = (uint8_t)v;
+			return true;
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
+			if (!kw_only(r, kw_overscroll, v)) {
+				return false;
+			}
+			s.overscroll_behavior[p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1] = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLLBAR_WIDTH:
+			if (!kw_only(r, kw_scrollbar_width, v)) {
+				return false;
+			}
+			s.scrollbar_width = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLLBAR_COLOR: {
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.scrollbar_color_auto = true;
+				return true;
+			}
+			Color thumb, track;
+			if (!css_parse_color(r, ctx, thumb) || !css_parse_color(r, ctx, track) || !r.at_end()) {
+				return false;
+			}
+			s.scrollbar_color_auto = false;
+			s.scrollbar_thumb_color = thumb;
+			s.scrollbar_track_color = track;
+			return true;
+		}
+		case CSS_PROP_SCROLLBAR_GUTTER: {
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.scrollbar_gutter = 0;
+				return true;
+			}
+			uint8_t bits = 0;
+			while (!r.at_end()) {
+				if (r.accept_ident("stable")) {
+					bits |= ComputedStyle::SCROLLBAR_GUTTER_STABLE;
+				} else if (r.accept_ident("both-edges")) {
+					bits |= ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES;
+				} else {
+					return false;
+				}
+			}
+			if (!(bits & ComputedStyle::SCROLLBAR_GUTTER_STABLE)) {
+				return false; // both-edges alone is not valid
+			}
+			s.scrollbar_gutter = bits;
+			return true;
+		}
+		case CSS_PROP_SCROLL_TIMELINE_NAME:
+		case CSS_PROP_VIEW_TIMELINE_NAME: {
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_IDENT || !r.at_end()) {
+				return false;
+			}
+			StringName name;
+			if (k->value.begins_with("--")) {
+				name = StringName(k->value);
+			} else if (!css_ascii_eq(k->value, "none")) {
+				return false;
+			}
+			(p == CSS_PROP_SCROLL_TIMELINE_NAME ? s.scroll_timeline_name : s.view_timeline_name) = name;
+			return true;
+		}
+		case CSS_PROP_SCROLL_TIMELINE_AXIS:
+		case CSS_PROP_VIEW_TIMELINE_AXIS:
+			if (!kw_only(r, kw_timeline_axis, v)) {
+				return false;
+			}
+			(p == CSS_PROP_SCROLL_TIMELINE_AXIS ? s.scroll_timeline_axis : s.view_timeline_axis) = (uint8_t)v;
+			return true;
+		case CSS_PROP_VIEW_TIMELINE_INSET: {
+			Length a = Length::make(Length::AUTO), b;
+			if (!r.accept_ident("auto") && !css_parse_length_percentage(r, ctx, a)) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end()) {
+				if (r.accept_ident("auto")) {
+					b = Length::make(Length::AUTO);
+				} else if (!css_parse_length_percentage(r, ctx, b)) {
+					return false;
+				}
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.view_timeline_inset[0] = a;
+			s.view_timeline_inset[1] = b;
+			return true;
+		}
+		case CSS_PROP_TIMELINE_SCOPE: {
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.timeline_scope = names;
+				return true;
+			}
+			if (r.accept_ident("all")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				names.push_back(StringName("all"));
+				s.timeline_scope = names;
+				return true;
+			}
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--")) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+				r.accept(CSS_TOKEN_COMMA);
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.timeline_scope = names;
+			return true;
+		}
+		case CSS_PROP_ANIMATION_TIMELINE: {
+			Vector<TimelineRef> items;
+			if (!parse_list(r, items, [&](TokenReader &part, TimelineRef &t) { return parse_timeline_ref(part, ctx, t); })) {
+				return false;
+			}
+			ensure_animations(s);
+			for (int i = 0; i < s.animations.size(); i++) {
+				s.animations.write[i].timeline = items[i % items.size()];
+			}
+			return true;
+		}
+		case CSS_PROP_ANIMATION_RANGE_START:
+		case CSS_PROP_ANIMATION_RANGE_END: {
+			Vector<RangePoint> items;
+			if (!parse_list(r, items, [&](TokenReader &part, RangePoint &t) { return parse_range_point(part, ctx, t); })) {
+				return false;
+			}
+			ensure_animations(s);
+			for (int i = 0; i < s.animations.size(); i++) {
+				(p == CSS_PROP_ANIMATION_RANGE_START ? s.animations.write[i].range_start : s.animations.write[i].range_end) = items[i % items.size()];
+			}
+			return true;
+		}
 		case CSS_PROP__GODOT_HOLD_DURATION: {
 			double seconds = 0.0;
 			if (!css_parse_time(r, ctx, seconds) || !r.at_end() || seconds < 0.0) {
@@ -2595,6 +3040,20 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.container_names = names;
+			return true;
+		}
+		case CSS_PROP_VIEW_TRANSITION_NAME: {
+			// none | <custom-ident>
+			if (r.accept_ident("none")) {
+				s.view_transition_name = StringName();
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			const String lower = k && k->type == CSS_TOKEN_IDENT ? k->value.to_lower() : String();
+			if (!k || k->type != CSS_TOKEN_IDENT || lower == "auto" || lower == "match-element" || is_css_wide_keyword(lower) || !r.at_end()) {
+				return false;
+			}
+			s.view_transition_name = StringName(k->value);
 			return true;
 		}
 		case CSS_PROP_APPEARANCE:
@@ -2810,7 +3269,7 @@ bool eq(const ContentItem &a, const ContentItem &b) {
 	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
-	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing);
+	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing) && a.timeline == b.timeline && a.range_start == b.range_start && a.range_end == b.range_end;
 }
 bool eq(const GridTrackSize &a, const GridTrackSize &b) {
 	return a.kind == b.kind && a.min == b.min && a.max == b.max && a.fr == b.fr && a.max_is_fr == b.max_is_fr;
@@ -2829,6 +3288,9 @@ bool eq(const GridLine &a, const GridLine &b) {
 }
 bool eq(const GridTemplateAreas &a, const GridTemplateAreas &b) {
 	return a.columns == b.columns && a.rows == b.rows && a.cells == b.cells;
+}
+bool eq(const FilterFunction &a, const FilterFunction &b) {
+	return a == b;
 }
 bool eq(const VerticalAlign &a, const VerticalAlign &b) {
 	return a.kind == b.kind && a.length == b.length;
@@ -2980,14 +3442,19 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(background_color)
 	PAINT(background_layers)
 	PAINT(box_shadow)
-	// A transform makes its element the containing block of absolute and fixed descendants, so turning it on or off
-	// moves them: layout. A change between two transforms moves only the picture (the containing block keeps its layout
-	// box, the transform is applied at paint time and by hit testing), so it stays paint-only. filter, perspective,
-	// will-change and contain do the same job in browsers but are not properties here.
-	if (a.transform.is_empty() != b.transform.is_empty()) {
+	// A transform, a filter or a backdrop-filter makes its element the containing block of absolute and fixed descendants, so
+	// turning one on or off (the element going from having none of the three to having one, or back) moves them: layout. A
+	// change between two transforms moves only the picture (the containing block keeps its layout box, the transform is applied
+	// at paint time and by hit testing), so it stays paint-only. perspective, will-change and contain do the same job in browsers
+	// but are not properties here.
+	if (a.makes_containing_block() != b.makes_containing_block()) {
 		d |= STYLE_DIFF_LAYOUT;
 	}
 	PAINT(transform)
+	PAINT(filter)
+	PAINT(backdrop_filter)
+	PAINT(mix_blend_mode)
+	PAINT(isolation_isolate)
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(object_fit)
@@ -3053,6 +3520,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	PAINT(view_transition_name)
 	LAYOUT(appearance)
 	PAINT(accent_auto)
 	PAINT(accent_color)
@@ -3063,10 +3531,36 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(focus_group)
 	OTHER(hold_duration)
 	OTHER(haptic)
+	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
+		OTHER(sound[i])
+	}
+	OTHER(sound_volume)
+	OTHER(sound_pitch_min)
+	OTHER(sound_pitch_max)
 	OTHER(scroll_behavior)
 	for (int i = 0; i < 4; i++) {
 		OTHER(scroll_margin[i])
+		OTHER(scroll_padding[i])
 	}
+	OTHER(scroll_snap_axis)
+	OTHER(scroll_snap_strict)
+	OTHER(scroll_snap_align[0])
+	OTHER(scroll_snap_align[1])
+	OTHER(scroll_snap_stop)
+	OTHER(overscroll_behavior[0])
+	OTHER(overscroll_behavior[1])
+	LAYOUT(scrollbar_width)
+	LAYOUT(scrollbar_gutter)
+	PAINT(scrollbar_color_auto)
+	PAINT(scrollbar_thumb_color)
+	PAINT(scrollbar_track_color)
+	OTHER(scroll_timeline_name)
+	OTHER(scroll_timeline_axis)
+	OTHER(view_timeline_name)
+	OTHER(view_timeline_axis)
+	OTHER(view_timeline_inset[0])
+	OTHER(view_timeline_inset[1])
+	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

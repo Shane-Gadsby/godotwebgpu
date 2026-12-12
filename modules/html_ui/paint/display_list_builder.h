@@ -39,6 +39,41 @@ class Texture2D;
 
 namespace HtmlUI {
 
+// One scrollbar of a scroll container as the painter draws it: where its parts are and what they look like. The view works it out
+// (view/html_view_scroll.cpp) because it knows the scrollbar style, the styles of the ::-webkit-scrollbar parts and which part the
+// pointer is on. A part with no style of its own is drawn as a plain filled box in the colour given.
+struct ScrollbarBarVisual {
+	bool present = false;
+	bool vertical = true;
+	bool overlay = false; // floats over the content: only the thumb is drawn
+	Rect2 bar; // the whole bar, buttons included
+	Rect2 track; // between the buttons
+	Rect2 thumb; // empty (zero size) when the content fits
+	Rect2 button_start, button_end; // zero size when the bar has no buttons
+	const ComputedStyle *bar_style = nullptr; // ::-webkit-scrollbar, ::-webkit-scrollbar-track, -thumb and -button in their state
+	const ComputedStyle *track_style = nullptr;
+	const ComputedStyle *thumb_style = nullptr;
+	const ComputedStyle *button_start_style = nullptr;
+	const ComputedStyle *button_end_style = nullptr;
+	Color track_color = Color(0, 0, 0, 0);
+	Color thumb_color = Color(0, 0, 0, 0.38f);
+	float thumb_radius = 0.0f;
+};
+
+struct ScrollbarVisual {
+	ScrollbarBarVisual bars[2]; // vertical, horizontal
+	Rect2 corner; // where both bars meet; zero size when they do not
+	const ComputedStyle *corner_style = nullptr;
+	Color corner_color = Color(0, 0, 0, 0);
+};
+
+class ScrollbarSource {
+public:
+	virtual ~ScrollbarSource() {}
+	// Fills what to draw for the scroll container p_box (0: the document). False when it draws no scrollbar.
+	virtual bool describe(BoxId p_box, ScrollbarVisual &r_visual) = 0;
+};
+
 // Everything build_display_list() needs besides the layout tree: the DOM (image sources, focus state, slots) and the base
 // path relative `src`/`url()` values resolve against. Both optional: without a DOM, only boxes and text are painted.
 struct DisplayListContext {
@@ -48,12 +83,16 @@ struct DisplayListContext {
 	const class FormControls *forms = nullptr; // forms: paints native form controls (view/form_controls.cpp)
 	TextRenderingSettings text_rendering; // which text draws from MSDF glyphs (paint/text_rendering.h)
 	const HashMap<NodeId, HashMap<StringName, Variant>> *script_shader_params = nullptr; // HtmlElement.set_shader_parameter values, over the CSS ones
+	ScrollbarSource *scrollbars = nullptr; // how scrollbars look; without it every scroll container gets the plain overlay thumbs
 	const HashSet<NodeId> *font_size_animating = nullptr; // elements whose font-size is being animated (StyleEngine::get_font_size_animating())
 	const class ResourceGate *gate = nullptr; // which paths and image sizes the page may use (dom/html_limits.h); null: anything
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.
 void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_context, DisplayList &r_list);
+
+// The transform of an element's `transform` property about its transform-origin, in the coordinates its border box p_rect is in.
+Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect);
 
 // Loads (and caches, for the life of the process) the Texture2D a url() / src names. Relative urls resolve against
 // p_base_path's folder. Returns a null Ref when it does not load.

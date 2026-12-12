@@ -222,6 +222,13 @@ public:
 	void build();
 	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
+	// ::first-line: the ::first-line styles that reach the first line of the inline formatting context root p_root, outermost block
+	// first (a block's first line is the first line of the nested block its content starts with), each with the properties its rules declared.
+	struct FirstLineSource {
+		const ComputedStyle *style = nullptr;
+		const LocalVector<uint16_t> *declared = nullptr;
+	};
+	void first_line_sources(BoxId p_root, LocalVector<FirstLineSource> &r_out);
 
 	// ---- layout_engine.cpp ----
 	void layout_everything(const Vector2 &p_viewport);

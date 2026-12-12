@@ -91,7 +91,8 @@ int paint_class(const Box &p_box) {
 		return 1;
 	}
 	bool positioned = s->position != POSITION_STATIC;
-	if (!positioned && s->transform.is_empty()) {
+	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
+	if (!positioned && s->transform.is_empty() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -152,7 +153,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	Rect2 child_clip = p_clip;
 	Vector2 child_shift = p_shift;
 	if (clips) {
-		Rect2 pr = bx.padding_rect();
+		Rect2 pr = bx.scrollport_rect();
 		child_clip = p_has_clip ? p_clip.intersection(pr) : pr;
 		child_has_clip = true;
 	}

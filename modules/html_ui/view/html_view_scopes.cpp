@@ -272,7 +272,10 @@ void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
 	queue_update();
 	_sync_scopes();
 	update_now();
+	_ui_sound(ComputedStyle::SOUND_OPEN, p_dialog);
+	ui_sound.quiet_focus = true; // the open sound is the cue, not a focus move on top of it
 	_dialog_focus_into(p_dialog);
+	ui_sound.quiet_focus = false;
 }
 
 // The dialog focusing steps (HTML Standard): the first `autofocus` element inside, else the first focusable one.
@@ -309,6 +312,7 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 	if (p_return_value) {
 		dialog_return_values[p_dialog] = *p_return_value;
 	}
+	_ui_sound(ComputedStyle::SOUND_CLOSE, p_dialog);
 	NodeRef previous;
 	bool found = false;
 	for (int i = 0; i < modals.size(); i++) {
@@ -337,7 +341,9 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 	update_now();
 	// Focus goes back to where it was, unless the page already moved it somewhere else on its own.
 	if (_alive(previous) && !_alive(focused) && _is_focusable(previous.id)) {
+		ui_sound.quiet_focus = true;
 		focus_node(previous.id, keyboard_modality || HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD);
+		ui_sound.quiet_focus = false;
 	}
 	Ref<HtmlEvent> ev = _new_event("close", p_dialog, false, false);
 	ev->return_value = dialog_get_return_value(p_dialog);
@@ -880,6 +886,7 @@ void HtmlView::_hold_tick(double p_delta) {
 		done->progress = 1.0f;
 		const bool allowed = dispatch_event(done, node);
 		if (allowed && dom.is_alive(node)) {
+			_ui_sound(ComputedStyle::SOUND_PRESS, node);
 			_haptic_for(node);
 			click_node(node);
 		}
@@ -1042,6 +1049,25 @@ void HtmlView::ensure_input_actions() {
 		e->set_axis_value(d.value);
 		map->action_add_event(d.name, e);
 	}
+	// The shoulder buttons page: a page of the scroll container the focus is in (the next snap position past one scrollport).
+	struct ButtonDef {
+		const char *name;
+		JoyButton button;
+	};
+	static const ButtonDef buttons[] = {
+		{ "html_ui_page_previous", JoyButton::LEFT_SHOULDER },
+		{ "html_ui_page_next", JoyButton::RIGHT_SHOULDER },
+	};
+	for (const ButtonDef &d : buttons) {
+		if (map->has_action(d.name)) {
+			continue;
+		}
+		map->add_action(d.name, 0.5f);
+		Ref<InputEventJoypadButton> e;
+		e.instantiate();
+		e->set_button_index(d.button);
+		map->action_add_event(d.name, e);
+	}
 }
 
 static bool actions_exist(const char *const *p_names, int p_count) {
@@ -1084,47 +1110,9 @@ void HtmlView::_tick_scroll_comfort(double p_delta) {
 		box = _find_scroll_box(_root_element(), delta);
 	}
 	if (box != INVALID_BOX) {
-		const NodeId owner = box == 0 ? INVALID_NODE : layout_tree.boxes[box].node;
-		for (uint32_t i = 0; i < smooth_scrolls.size(); i++) {
-			if (smooth_scrolls[i].node == owner) {
-				smooth_scrolls.remove_at(i);
-				break;
-			}
-		}
+		scroller.cancel(*this, box); // the stick takes over from an animation
 		_scroll_box_by(box, delta);
 	}
-}
-
-void HtmlView::_tick_smooth_scroll(double p_delta) {
-	if (smooth_scrolls.is_empty()) {
-		return;
-	}
-	const float k = 1.0f - Math::exp(-14.0f * (float)p_delta);
-	for (int i = (int)smooth_scrolls.size() - 1; i >= 0; i--) {
-		const SmoothScroll &s = smooth_scrolls[i];
-		BoxId box = 0;
-		if (s.node != INVALID_NODE) {
-			HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(s.node);
-			if (!it) {
-				smooth_scrolls.remove_at(i);
-				continue;
-			}
-			box = it->value;
-		}
-		if (box >= layout_tree.boxes.size()) {
-			smooth_scrolls.remove_at(i);
-			continue;
-		}
-		const Vector2 cur = box == 0 ? document_scroll : layout_tree.boxes[box].scroll_offset;
-		const Vector2 diff = s.target - cur;
-		if (diff.length() < 0.5f) {
-			_scroll_box_by(box, diff);
-			smooth_scrolls.remove_at(i);
-		} else if (!_scroll_box_by(box, diff * k)) {
-			smooth_scrolls.remove_at(i);
-		}
-	}
-	queue_update();
 }
 
 void HtmlView::set_virtual_cursor_enabled(bool p_enabled) {

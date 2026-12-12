@@ -141,8 +141,16 @@ public:
 	void blur();
 	void click();
 	void scroll_into_view();
+	// scrollTo, scrollBy, scrollLeft/scrollTop, scrollWidth/scrollHeight and clientWidth/clientHeight of a scroll container.
+	void scroll_to(const Vector2 &p_position, int p_behavior = 0);
+	void scroll_by(const Vector2 &p_delta, int p_behavior = 0);
+	Vector2 get_scroll_position() const;
+	Vector2 get_scroll_size() const;
+	Vector2 get_client_size() const;
 	void set_pointer_capture(int p_pointer_id);
 	void release_pointer_capture(int p_pointer_id);
+	// Plays the element's -godot-sound-<event> (UI sounds, view/html_view_sound.cpp).
+	bool play_sound(const String &p_event);
 	bool has_pointer_capture(int p_pointer_id) const;
 
 	// <dialog> (view/html_view_scopes.cpp): show() opens it in place, show_modal() makes the rest of the page inert and traps
