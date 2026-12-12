@@ -423,7 +423,7 @@ static void run_scripted(const Doc &p_doc) {
 	IncPage page(p_doc.html, p_doc.css);
 	const String base = page.diff_from_scratch();
 	CHECK_MESSAGE(base.is_empty(), vformat("%s: the first layout differs from a second one: %s", p_doc.name, base));
-	int edits = 0, incremental = 0;
+	int edits = 0, incremental = 0, shifted = 0;
 	for (const Fixture::Edit &e : p_doc.edits) {
 		const int before = page.incremental_count;
 		apply_edit(page, e);
@@ -431,9 +431,17 @@ static void run_scripted(const Doc &p_doc) {
 		CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", p_doc.name, e.id, e.kind, e.value, diff));
 		edits++;
 		incremental += page.incremental_count - before;
+		if (String(p_doc.name) == "sticky boxes") {
+			for (uint32_t i = 0; i < page.tree.boxes.size(); i++) {
+				shifted += page.tree.boxes[i].sticky_shift != Vector2() ? 1 : 0;
+			}
+		}
 		if (page.incremental_count == before && !OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
 			print_line(vformat("%s: not incremental after %s %s '%s'", p_doc.name, e.id, e.kind, String(e.value).left(20)));
 		}
+	}
+	if (String(p_doc.name) == "sticky boxes") {
+		CHECK_MESSAGE(shifted > 0, "no sticky box was ever shifted: the test would not see a stale shift");
 	}
 	if (p_doc.incremental_expected) {
 		CHECK_MESSAGE(incremental * 3 >= edits * 2, vformat("%s: only %d of %d edits were laid out incrementally", p_doc.name, incremental, edits));
@@ -601,9 +609,6 @@ static RandomStats run_random(const char *p_name, const String &p_html, uint32_t
 	for (int i = 0; i < edits; i++) {
 		const String what = random_edit(page, rng, p_risky);
 		page.update();
-		if (OS::get_singleton()->get_environment("HTML_UI_INC_LOG") == String(p_name) + itos(p_seed)) {
-			print_line(vformat("EDIT %d: %s (incremental %d)", i, what, (int)page.layout_was_incremental));
-		}
 		const String diff = page.diff_from_scratch();
 		if (!diff.is_empty()) {
 			dump_both(page);
