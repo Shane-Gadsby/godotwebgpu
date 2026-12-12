@@ -471,6 +471,7 @@ namespace {
 
 struct FallbackFonts {
 	Vector<Ref<Font>> general;
+	Ref<Font> builtin_emoji; // the face built in with html_ui_emoji_font (made once, on first use)
 	Ref<Font> emoji; // html_ui/text/emoji_font or set_emoji_font(): the colour emoji face, tried after every other fallback
 	HashMap<String, Vector<Ref<Font>>> by_language; // lower-case language tag, `-` separated, as `ja` or `zh-hans`
 	bool settings_read = false;
@@ -486,6 +487,20 @@ FallbackFonts &fallback_state() {
 
 String normalise_language(const String &p_lang) {
 	return p_lang.strip_edges().to_lower().replace("_", "-");
+}
+
+#if defined(TOOLS_ENABLED) || defined(HTML_UI_EMOJI_FONT_ENABLED)
+Ref<Font> builtin_face(const uint8_t *p_data, int p_size);
+#endif
+
+// The emoji face the html_ui_emoji_font build option carries: null in a build without it.
+Ref<Font> builtin_emoji_face(FallbackFonts &p_f) {
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+	if (p_f.builtin_emoji.is_null()) {
+		p_f.builtin_emoji = builtin_face(_html_ui_emoji_font, _html_ui_emoji_font_size);
+	}
+#endif
+	return p_f.builtin_emoji;
 }
 
 void read_fallback_settings(FallbackFonts &p_f) {
@@ -521,12 +536,9 @@ void read_fallback_settings(FallbackFonts &p_f) {
 			}
 		}
 	}
-#ifdef HTML_UI_EMOJI_FONT_ENABLED
 	if (p_f.emoji.is_null()) {
-		// The face built in with html_ui_emoji_font, when the project names none (its own setting and set_emoji_font() win).
-		p_f.emoji = builtin_face(_html_ui_emoji_font, _html_ui_emoji_font_size);
+		p_f.emoji = builtin_emoji_face(p_f); // the face built in with html_ui_emoji_font, when the project names none
 	}
-#endif
 	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts_by_language")) {
 		const Dictionary d = GLOBAL_GET("html_ui/text/fallback_fonts_by_language");
 		for (const Variant &k : d.get_key_list()) {
@@ -663,7 +675,7 @@ void FontResolver::clear_fallback_fonts() {
 	f.settings_read = true;
 	f.general.clear();
 	f.by_language.clear();
-	f.emoji = Ref<Font>();
+	f.emoji = builtin_emoji_face(f); // (nothing in a build without html_ui_emoji_font)
 	State &s = state();
 	s.cache.clear();
 	s.fast_cache.clear();
@@ -679,6 +691,7 @@ void FontResolver::release_all() {
 	f.general.clear();
 	f.by_language.clear();
 	f.emoji = Ref<Font>();
+	f.builtin_emoji = Ref<Font>();
 	f.builtin_general.clear();
 	f.builtin_ja.clear();
 	// Read again (and the built-in faces made again) if the module is initialised again in this process.

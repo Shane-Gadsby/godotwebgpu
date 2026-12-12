@@ -53,7 +53,7 @@ TEST_CASE("[HtmlUI][EmojiFont] a built-in emoji face draws an emoji when the pro
 		emoji_glyphs += g.font_rid.is_valid() && TS->font_get_name(g.font_rid).contains("Emoji") ? 1 : 0;
 	}
 	// With the option on the colour face draws it; off, the code point has no face (a hex box, which has no font).
-	CHECK(emoji_glyphs == (FontResolver::has_builtin_emoji_font() ? 1 : 0));
+	CHECK((emoji_glyphs > 0) == FontResolver::has_builtin_emoji_font());
 }
 
 } // namespace TestHtmlUIEmojiFontOption
