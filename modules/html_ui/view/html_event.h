@@ -86,6 +86,8 @@ public:
 	float strength = 0.0f; // `action`: how far the input is pressed (0..1)
 	float progress = 0.0f; // `holdstart`, `holdprogress`, `holdcomplete`, `holdcancel`: 0..1
 	String return_value; // `close`: the dialog's return value
+	String old_state; // `beforetoggle`, `toggle`: "closed" or "open"
+	String new_state;
 
 	// Pointer events (pointerdown, pointermove, pointerup, pointercancel, gotpointercapture, lostpointercapture) and every
 	// mouse event: which pointer, and what kind. The mouse is pointer 1; a touch is 2 + its index.
@@ -106,6 +108,11 @@ public:
 	Vector2 velocity; // swipe: px per second
 	String direction; // swipe: left, right, up or down
 	int touch_count = 0; // gestures: fingers down
+	// `scrollsnapchange` and `scrollsnapchanging`: the elements the scroll container is (or would be) snapped to, per axis.
+	HtmlUI::NodeId snap_block = HtmlUI::INVALID_NODE;
+	uint32_t snap_block_generation = 0;
+	HtmlUI::NodeId snap_inline = HtmlUI::INVALID_NODE;
+	uint32_t snap_inline_generation = 0;
 
 protected:
 	static void _bind_methods();
@@ -122,6 +129,8 @@ public:
 	Ref<HtmlElement> get_target() const { return _handle(target, target_generation); }
 	Ref<HtmlElement> get_current_target() const { return _handle(current_target, current_target_generation); }
 	Ref<HtmlElement> get_related_target() const { return _handle(related_target, related_target_generation); }
+	Ref<HtmlElement> get_snap_target_block() const { return _handle(snap_block, snap_block_generation); }
+	Ref<HtmlElement> get_snap_target_inline() const { return _handle(snap_inline, snap_inline_generation); }
 	int get_event_phase() const { return event_phase; }
 	bool get_bubbles() const { return bubbles; }
 	bool get_cancelable() const { return cancelable; }
@@ -170,6 +179,9 @@ public:
 	float get_strength() const { return strength; }
 	float get_progress() const { return progress; }
 	String get_return_value() const { return return_value; }
+	String get_old_state() const { return old_state; }
+	String get_new_state() const { return new_state; }
+	Ref<HtmlElement> get_source() const { return get_related_target(); } // `beforetoggle`, `toggle`: the element that invoked the popover
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).
 	static String dom_key_for(const Ref<InputEventKey> &p_event);

@@ -31,6 +31,7 @@
 #include "html_view.h"
 
 #include "../paint/display_list_builder.h"
+#include "../style/css_values.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
@@ -61,11 +62,17 @@ HtmlView::HtmlView() {
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
+	scrollbar_support.init(this);
+	timelines.init(this);
+	style_engine.set_timeline_provider(&timelines);
+	layout_engine.scrollbars = &scrollbar_support;
 	style_engine.set_user_agent_sheet_enabled(true);
 	limits = Limits::from_project_settings();
 	gate.set_limits(&limits);
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
+	layout_engine.media = &media;
+	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
 	localization.init(this); // localisation
@@ -75,7 +82,7 @@ HtmlView::HtmlView() {
 // A child Control is matched to its <godot-slot> by name, so a Control that arrives, leaves, moves or is renamed changes what
 // the slots hold even when the page itself is untouched: queue the placement (the slot's size is the page's, so no layout).
 void HtmlView::_on_children_changed() {
-	for (int i = 0; i < get_child_count(); i++) {
+	for (int i = 0; i < get_child_count(false); i++) {
 		Node *child = get_child(i);
 		if (!child->is_connected(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed))) {
 			child->connect(SNAME("renamed"), callable_mp(this, &HtmlView::_on_child_renamed));
@@ -316,6 +323,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	update_suspended = false;
 	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
+	media.clear(); // the players and frames of the old document
 	painter.clear();
 	layout_tree.clear();
 	measure_tree.clear();
@@ -407,12 +415,16 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	if (env.device_pixel_ratio <= 0.0f) {
 		env.device_pixel_ratio = 1.0f;
 	}
+	// Device pixels per CSS px: the display's scale, or what the canvas scale (content scale, a zoomed parent) makes it. image-set()
+	// and (resolution) read it, and SVG is rasterised at it.
+	env.device_pixel_ratio = _raster_scale();
 	_apply_accessibility_environment(env);
+	_fill_env_vars(env);
 	return env;
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine;
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine && a.same_env_vars(b);
 }
 
 void HtmlView::queue_update() {
@@ -421,6 +433,7 @@ void HtmlView::queue_update() {
 
 void HtmlView::note_node_changed(NodeId p_node) {
 	_sync_form_state(p_node);
+	media.node_changed(p_node);
 	if (dom.is_alive(p_node)) {
 		static const StringName style_tag("style"), link_tag("link");
 		NodeId n = p_node;
@@ -441,6 +454,16 @@ void HtmlView::note_node_changed(NodeId p_node) {
 void HtmlView::update_now() {
 	_update(true);
 	_refresh_overflow_report(); // localisation
+}
+
+// What input needs before it hit-tests: the layout of whatever changed since the last frame. update_now() forces a pass even when
+// nothing did (about 20 ms on a page of 5,000 rows, task 199), so a wheel notch asks only for a pass that is pending.
+void HtmlView::_update_if_pending() {
+	if (laid_out_size != get_size()) {
+		update_now();
+		return;
+	}
+	_update(false);
 }
 
 Dictionary HtmlView::get_update_timings() const {
@@ -602,6 +625,8 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		scroller.after_layout(*this);
+		timelines_dirty = true;
 		_position_slots();
 	} else if (root != INVALID_NODE && slots_dirty) {
 		_position_slots();
@@ -623,12 +648,20 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	// 5. Display list and canvas items.
+	{
+		const float rs = _raster_scale();
+		if (rs != raster_scale) {
+			raster_scale = rs; // moved to another screen or scaled: SVG is rasterised again for it
+			paint_forced = true;
+		}
+	}
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
 		DisplayListContext ctx;
 		ctx.dom = &dom;
 		ctx.base_path = _document_path();
 		ctx.viewport_size = size;
 		ctx.forms = &forms; // forms
+		ctx.scrollbars = &scrollbar_support;
 		ctx.text_rendering.mode = (HtmlUI::TextRenderingMode)text_rendering;
 		ctx.text_rendering.msdf_min_size = msdf_min_size;
 		TextServer *text_server = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
@@ -642,6 +675,9 @@ void HtmlView::_update(bool p_force) {
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
 		ctx.gate = &gate;
+		ctx.styles = &style_result;
+		ctx.media = &media;
+		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
@@ -721,6 +757,13 @@ void HtmlView::_frame(double p_delta) {
 		anim_time += p_delta;
 		animating = style_engine.animate(dom, style_result, anim_time);
 		queue_update();
+		timelines_dirty = false;
+	} else if (timelines_dirty) {
+		timelines_dirty = false;
+		if (style_engine.has_timeline_animations()) {
+			style_engine.animate(dom, style_result, anim_time); // the scroll positions moved: scroll-driven animations follow
+			queue_update();
+		}
 	}
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
@@ -731,7 +774,7 @@ void HtmlView::_frame(double p_delta) {
 	}
 	_hold_tick(p_delta);
 	_tick_scroll_comfort(p_delta);
-	_tick_smooth_scroll(p_delta);
+	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
@@ -780,8 +823,29 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 		return Vector2(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
 	}
 	const Box &b = layout_tree.boxes[p_box];
-	const Vector2 client = b.padding_rect().size;
+	const Vector2 client = b.scrollport_rect().size;
 	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
+}
+
+Vector2 HtmlView::_scrollport_size(BoxId p_box) const {
+	if (p_box == 0 || p_box >= layout_tree.boxes.size()) {
+		return get_size();
+	}
+	return layout_tree.boxes[p_box].scrollport_rect().size;
+}
+
+void HtmlView::_set_scroll_quiet(BoxId p_box, const Vector2 &p_offset) {
+	if (p_box >= layout_tree.boxes.size()) {
+		return;
+	}
+	if (p_box == 0) {
+		document_scroll = p_offset;
+	} else if (layout_tree.boxes[p_box].node != INVALID_NODE) {
+		scroll_positions[layout_tree.boxes[p_box].node] = p_offset;
+	}
+	layout_tree.boxes[p_box].scroll_offset = p_offset;
+	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
+	paint_forced = true;
 }
 
 Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
@@ -802,8 +866,14 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
+	static const StringName video_tag("video"), iframe_tag("iframe");
+	media.begin_sync();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
+		if (node.type == NODE_ELEMENT && (node.tag == video_tag || node.tag == iframe_tag)) {
+			media.sync_node(n);
+			continue;
+		}
 		if (node.type != NODE_ELEMENT || node.tag != tag_slot()) {
 			continue;
 		}
@@ -812,7 +882,7 @@ void HtmlView::_position_slots() {
 			continue;
 		}
 		Control *c = nullptr;
-		for (int i = 0; i < get_child_count(); i++) {
+		for (int i = 0; i < get_child_count(false); i++) {
 			Control *candidate = Object::cast_to<Control>(get_child(i));
 			if (candidate && String(candidate->get_name()) == *name) {
 				c = candidate;
@@ -841,8 +911,9 @@ void HtmlView::_position_slots() {
 			hidden_children.erase(c->get_instance_id());
 		}
 	}
+	media.end_sync();
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
-	for (int i = 0; i < get_child_count(); i++) {
+	for (int i = 0; i < get_child_count(false); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
 		if (!c || c == color_vision_rect || c->is_set_as_top_level() || matched.has(c)) {
 			continue;
@@ -1041,6 +1112,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			media.poll();
 			if (!manual_clock) {
 				_frame(get_process_delta_time());
 			}
@@ -1239,6 +1311,43 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
 }
 
+String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
+	update_now();
+	const Vector<String> pieces = p_part.to_lower().split(":", false);
+	ERR_FAIL_COND_V_MSG(pieces.is_empty(), String(), "The part is empty.");
+	PseudoElement part = PSEUDO_ELEMENT_NONE;
+	const String name = pieces[0];
+	if (name == "-webkit-scrollbar") {
+		part = PSEUDO_ELEMENT_SCROLLBAR;
+	} else if (name == "-webkit-scrollbar-thumb") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_THUMB;
+	} else if (name == "-webkit-scrollbar-track" || name == "-webkit-scrollbar-track-piece") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_TRACK;
+	} else if (name == "-webkit-scrollbar-button") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_BUTTON;
+	} else if (name == "-webkit-scrollbar-corner") {
+		part = PSEUDO_ELEMENT_SCROLLBAR_CORNER;
+	}
+	ERR_FAIL_COND_V_MSG(part == PSEUDO_ELEMENT_NONE, String(), "Unknown scrollbar part '" + p_part + "'.");
+	uint32_t state = 0;
+	for (int i = 1; i < pieces.size(); i++) {
+		const String &s = pieces[i];
+		state |= s == "hover" ? SB_STATE_HOVER : s == "active" ? SB_STATE_ACTIVE
+				: s == "vertical"							   ? SB_STATE_VERTICAL
+				: s == "horizontal"							   ? SB_STATE_HORIZONTAL
+				: s == "start" || s == "decrement"			   ? SB_STATE_START
+				: s == "end" || s == "increment"			   ? SB_STATE_END
+															   : 0;
+	}
+	ComputedStyle st;
+	if (!style_engine.compute_part_style(dom, style_result, p_element->node, part, state, st)) {
+		return String();
+	}
+	const CssProp prop = css_property_from_name(StringName(p_property.to_lower()));
+	return prop == CSS_PROP_INVALID ? String() : css_serialize_property(prop, st);
+}
+
 Dictionary HtmlView::dump_layout() {
 	update_now();
 	return layout_tree.dump(dom);
@@ -1276,6 +1385,75 @@ void HtmlView::drop_data(const Point2 &p_point, const Variant &p_data) {
 		return;
 	}
 	Control::drop_data(p_point, p_data);
+}
+
+static HtmlUI::ScrollController::Behavior to_scroll_behavior(HtmlView::ScrollBehavior p_behavior) {
+	return p_behavior == HtmlView::SCROLL_BEHAVIOR_INSTANT ? HtmlUI::ScrollController::BEHAVIOR_INSTANT : (p_behavior == HtmlView::SCROLL_BEHAVIOR_SMOOTH ? HtmlUI::ScrollController::BEHAVIOR_SMOOTH : HtmlUI::ScrollController::BEHAVIOR_AUTO);
+}
+
+// <html> and <body> stand for the document, as they do in a browser, unless the body scrolls by itself.
+NodeId HtmlView::_scroller_node(NodeId p_node) const {
+	if (p_node == INVALID_NODE || p_node == _root_element()) {
+		return INVALID_NODE;
+	}
+	if (p_node == dom.get_body()) {
+		const ComputedStyle *st = _style_of(p_node);
+		const ComputedStyle *root = _style_of(_root_element());
+		if (!st || !st->is_scroll_container() || (root && !root->is_scroll_container() && st->overflow_y == OVERFLOW_VISIBLE)) {
+			return INVALID_NODE;
+		}
+	}
+	return p_node;
+}
+
+void HtmlView::scroll_node_to(NodeId p_node, const Vector2 &p_position, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, p_position, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
+		return;
+	}
+	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+}
+
+Vector2 HtmlView::get_node_scroll(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box);
+}
+
+Vector2 HtmlView::get_node_scroll_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	if (box == INVALID_BOX) {
+		return Vector2();
+	}
+	return box == 0 ? layout_tree.document_scroll_size : layout_tree.boxes[box].scroll_size;
+}
+
+Vector2 HtmlView::get_node_client_size(NodeId p_node) {
+	update_now();
+	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
+	return box == INVALID_BOX ? Vector2() : _scrollport_size(box);
+}
+
+void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
+	if (scrollbar_style == p_style) {
+		return;
+	}
+	scrollbar_style = p_style;
+	layout_engine.auto_bars.clear();
+	scrollbar_support.clear_cache();
+	layout_forced = true;
+	queue_update();
 }
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
@@ -1467,8 +1645,26 @@ void HtmlView::_register_font_faces() {
 		String family, url;
 		int weight = 400;
 		FontStyle fstyle = FONT_STYLE_NORMAL;
+		Vector<Vector2i> ranges;
+		bool bad_range = false;
+		const CssStyleSheetData *owner = nullptr; // the sheet that holds the rule
+		for (const StyleSheetEntry &e : sheet_entries) {
+			if (e.sheet && !e.sheet->rules.is_empty() && rule >= &e.sheet->rules[0] && rule < &e.sheet->rules[0] + e.sheet->rules.size()) {
+				owner = e.sheet;
+				break;
+			}
+		}
 		for (const CssDeclaration &decl : rule->declarations) {
-			if (decl.name == StringName("font-family")) {
+			if (decl.name == StringName("unicode-range")) {
+				// The tokenizer reads `U+0-7F` as an ident, a number and a dimension and loses the text on the way: take it from the
+				// source.
+				String text = owner && decl.value_span.is_valid() ? owner->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin) : css_serialize_tokens(decl.value);
+				text = text.replace(" ", "");
+				ranges.clear();
+				bad_range = !FontResolver::parse_unicode_range(text, ranges);
+			} else if (decl.name == StringName("font-display")) {
+				// Accepted and ignored: a face loads synchronously with the document, so there is no block or swap period to choose.
+			} else if (decl.name == StringName("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
 						family = t.value;
@@ -1505,7 +1701,7 @@ void HtmlView::_register_font_faces() {
 				}
 			}
 		}
-		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http")) {
+		if (family.is_empty() || url.is_empty() || url.begins_with("data:") || url.begins_with("http") || bad_range) {
 			continue;
 		}
 		// Relative to the stylesheet that holds the rule (or the document for a <style> block).
@@ -1533,7 +1729,7 @@ void HtmlView::_register_font_faces() {
 				continue;
 			}
 		}
-		FontResolver::register_font_face(family, weight, fstyle, font);
+		FontResolver::register_font_face(family, weight, fstyle, font, ranges);
 	}
 }
 
@@ -1637,6 +1833,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_ime_test_set", "text", "clause_start", "clause_length"), &HtmlView::_ime_test_set, DEFVAL(0), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("_ime_test_end"), &HtmlView::_ime_test_end);
 	ClassDB::bind_method(D_METHOD("_vk_test_set", "height"), &HtmlView::_vk_test_set);
+	ClassDB::bind_method(D_METHOD("set_raster_scale", "scale"), &HtmlView::set_raster_scale);
+	ClassDB::bind_method(D_METHOD("get_raster_scale"), &HtmlView::get_raster_scale);
+	ClassDB::bind_method(D_METHOD("set_env_variable", "name", "value"), &HtmlView::set_env_variable);
+	ClassDB::bind_method(D_METHOD("get_env_variable", "name"), &HtmlView::get_env_variable);
 	ClassDB::bind_method(D_METHOD("set_document", "document"), &HtmlView::set_document);
 	ClassDB::bind_method(D_METHOD("get_document"), &HtmlView::get_document);
 	ClassDB::bind_method(D_METHOD("set_stylesheets", "stylesheets"), &HtmlView::set_stylesheets);
@@ -1734,6 +1934,12 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag_ghost_opacity", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_drag_ghost_opacity", "get_drag_ghost_opacity");
 	ClassDB::bind_method(D_METHOD("set_scroll_offset", "offset"), &HtmlView::set_scroll_offset);
 	ClassDB::bind_method(D_METHOD("get_scroll_offset"), &HtmlView::get_scroll_offset);
+	ClassDB::bind_method(D_METHOD("set_scrollbar_style", "style"), &HtmlView::set_scrollbar_style);
+	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
+	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
+	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
+	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
@@ -1772,6 +1978,12 @@ void HtmlView::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_OVERLAY);
+	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_CLASSIC);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_AUTO);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_INSTANT);
+	BIND_ENUM_CONSTANT(SCROLL_BEHAVIOR_SMOOTH);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);

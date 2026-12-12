@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>top_dialog_modal</title>
+<meta name="parity-open" content="modal:#d; modal:#d2; modal:#d3">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#panel{position:relative;left:50px;top:50px;width:200px;height:120px;overflow:hidden;transform:translate(0px,0px);opacity:0.9}
+#d{width:300px;height:200px;padding:10px;border:3px solid #000}
+#d2{width:900px;height:900px;padding:0}
+#d3{width:100px;height:50px;margin:0;inset:auto;left:20px;top:30px}
+#d4{width:120px;padding:4px;border:0}
+#inner{width:50px;height:20px;position:absolute;left:5px;top:5px}
+</style>
+</head>
+<body>
+
+<div id="panel"><dialog id="d"><div id="inner">x</div>modal</dialog></div>
+<dialog id="d2">big</dialog>
+<dialog id="d3">pos</dialog>
+<dialog id="d4" open>inplace</dialog>
+
+</body>
+</html>

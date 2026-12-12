@@ -102,8 +102,37 @@ function pageWalker() {
 	return {viewport: [window.innerWidth, window.innerHeight], boxes: boxes};
 }
 
+// <meta name="parity-open" content="modal:#d; popover:#p@#invoker; show:#e">: what a fixture opens before it is measured
+// (a modal dialog, a popover with its invoker as the source, a dialog in place). godot_dump.gd reads the same meta, so both
+// sides open the same things; the elements go to the top layer.
+function parityOpen() {
+	const meta = document.querySelector('meta[name="parity-open"]');
+	if (!meta) {
+		return;
+	}
+	for (const item of meta.content.split(";")) {
+		const m = item.trim().match(/^(\w+):(#[\w-]+)(?:@(#[\w-]+))?$/);
+		if (!m) {
+			continue;
+		}
+		const el = document.querySelector(m[2]);
+		const src = m[3] ? document.querySelector(m[3]) : null;
+		if (m[1] === "modal") {
+			el.showModal();
+		} else if (m[1] === "show") {
+			el.show();
+		} else if (m[1] === "popover") {
+			if (src) {
+				el.showPopover({source: src});
+			} else {
+				el.showPopover();
+			}
+		}
+	}
+}
+
 function serve(rootDir) {
-	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"};
 	const server = http.createServer((req, res) => {
 		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
 		const file = path.join(rootDir, rel);
@@ -149,62 +178,76 @@ export async function main(argv) {
 
 	const server = await serve(HERE);
 	const port = server.address().port;
-	let browser, channelUsed;
-	// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
-	const args = ["--hide-scrollbars", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
-	// webgpu_tests/lib/launch.mjs is the one place a Playwright launch is made. 'plain' mode with the system Chrome when it is
-	// installed, else Playwright's own chromium; either way headless is spelled out.
-	const systemChrome = chromeExecutable();
-	if (fs.existsSync(systemChrome)) {
-		browser = await launchChrome({mode: "plain", headless: true, args, pw, executablePath: systemChrome});
-		channelUsed = "chrome (system)";
-	} else {
-		browser = await launchChrome({mode: "plain", headless: true, args, pw});
-		channelUsed = "chromium (playwright bundled)";
-	}
-	const version = browser.version();
-	console.log(`chrome_dump: ${channelUsed} ${version}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, http://127.0.0.1:${port}/, ${todo.length} fixtures`);
-
-	const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
 	let failed = 0;
-	for (const n of todo) {
-		const page = await ctx.newPage();
-		const problems = [];
-		page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
-		page.on("requestfailed", (r) => problems.push("request failed: " + r.url()));
-		try {
-			await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
-			// Load every declared face (a bold face the page does not use stays "unloaded" otherwise), then settle.
-			await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
-			await page.evaluate(() => document.fonts.ready);
-			// The fonts must really have loaded: a silent system-font fallback would make the reference meaningless.
-			const fonts = await page.evaluate(() => [...document.fonts].map((f) => f.family + " " + f.weight + " " + f.status));
-			if (!fonts.length || fonts.some((f) => !f.endsWith(" loaded"))) {
-				problems.push("fonts not loaded: " + JSON.stringify(fonts));
-			}
-			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-			const dump = await page.evaluate(pageWalker);
-			dump.fixture = n;
-			dump.generator = {browser: channelUsed, version: version};
-			if (dump.viewport[0] !== VIEWPORT.width || dump.viewport[1] !== VIEWPORT.height) {
-				problems.push("viewport is " + dump.viewport.join("x"));
-			}
-			if (!problems.length) {
-				fs.writeFileSync(path.join(outDir, n + ".json"), JSON.stringify(dump, null, 1) + "\n");
-			}
-			if (!quiet && !problems.length) {
-				console.log(`  ${n}: ${dump.boxes.length} boxes`);
-			}
-		} catch (e) {
-			problems.push(String(e));
+	// Fixtures named sb_* are about classic scrollbars, which take room in Chrome: those run without --hide-scrollbars (and the
+	// Godot side sets HtmlView.scrollbar_style to classic for them). Every other fixture hides the bars, as it always did.
+	for (const classic of [false, true]) {
+		const group = todo.filter((n) => n.startsWith("sb_") === classic);
+		if (!group.length) {
+			continue;
 		}
-		if (problems.length) {
-			failed++;
-			console.error(`  ${n}: FAILED ${problems.join("; ")}`);
+		let browser, channelUsed;
+		// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
+		const args = ["--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
+		if (!classic) {
+			args.unshift("--hide-scrollbars");
 		}
-		await page.close();
+		// Playwright adds --hide-scrollbars to a headless Chrome by itself: classic scrollbars need it gone.
+		const ignoreDefaultArgs = classic ? ["--hide-scrollbars"] : [];
+		// webgpu_tests/lib/launch.mjs is the one place a Playwright launch is made. 'plain' mode with the system Chrome when it is
+		// installed, else Playwright's own chromium; either way headless is spelled out.
+		const systemChrome = chromeExecutable();
+		if (fs.existsSync(systemChrome)) {
+			browser = await launchChrome({mode: "plain", headless: true, args, pw, executablePath: systemChrome, ignoreDefaultArgs});
+			channelUsed = "chrome (system)";
+		} else {
+			browser = await launchChrome({mode: "plain", headless: true, args, pw, ignoreDefaultArgs});
+			channelUsed = "chromium (playwright bundled)";
+		}
+		const version = browser.version();
+		console.log(`chrome_dump: ${channelUsed} ${version}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, http://127.0.0.1:${port}/, ${group.length} fixtures${classic ? ", classic scrollbars" : ""}`);
+
+		const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
+		for (const n of group) {
+			const page = await ctx.newPage();
+			const problems = [];
+			page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
+			page.on("requestfailed", (r) => problems.push("request failed: " + r.url()));
+			try {
+				await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
+				// Load every declared face (a bold face the page does not use stays "unloaded" otherwise), then settle.
+				await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
+				await page.evaluate(() => document.fonts.ready);
+				// The fonts must really have loaded: a silent system-font fallback would make the reference meaningless.
+				const fonts = await page.evaluate(() => [...document.fonts].map((f) => f.family + " " + f.weight + " " + f.status));
+				if (!fonts.length || fonts.some((f) => !f.endsWith(" loaded"))) {
+					problems.push("fonts not loaded: " + JSON.stringify(fonts));
+				}
+				await page.evaluate(parityOpen);
+				await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+				const dump = await page.evaluate(pageWalker);
+				dump.fixture = n;
+				dump.generator = {browser: channelUsed, version: version};
+				if (dump.viewport[0] !== VIEWPORT.width || dump.viewport[1] !== VIEWPORT.height) {
+					problems.push("viewport is " + dump.viewport.join("x"));
+				}
+				if (!problems.length) {
+					fs.writeFileSync(path.join(outDir, n + ".json"), JSON.stringify(dump, null, 1) + "\n");
+				}
+				if (!quiet && !problems.length) {
+					console.log(`  ${n}: ${dump.boxes.length} boxes`);
+				}
+			} catch (e) {
+				problems.push(String(e));
+			}
+			if (problems.length) {
+				failed++;
+				console.error(`  ${n}: FAILED ${problems.join("; ")}`);
+			}
+			await page.close();
+		}
+		await browser.close();
 	}
-	await browser.close();
 	server.close();
 	if (failed) {
 		console.error(`chrome_dump: ${failed} fixture(s) failed`);

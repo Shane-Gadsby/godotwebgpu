@@ -337,7 +337,7 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 				} else {
 					return false;
 				}
-			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || k->value.to_lower().ends_with("gradient"))))) {
+			} else if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set") || k->value.to_lower().ends_with("gradient"))))) {
 				int b = r.i;
 				if (k->type == CSS_TOKEN_IDENT) {
 					r.next();
@@ -678,6 +678,35 @@ bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 	}
 	put(out, CSS_PROP_CONTAINER_NAME, name);
 	put(out, CSS_PROP_CONTAINER_TYPE, slash >= 0 ? type : tok("normal"));
+	return true;
+}
+
+// position-try: <'position-try-order'>? <'position-try-fallbacks'>
+bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
+	Toks order, fallbacks;
+	int start = 0;
+	for (int i = 0; i < v.size(); i++) {
+		if (v[i].type == CSS_TOKEN_WHITESPACE) {
+			continue;
+		}
+		if (v[i].type == CSS_TOKEN_IDENT) {
+			const String w = v[i].value.to_lower();
+			if (w == "normal" || w == "most-width" || w == "most-height" || w == "most-block-size" || w == "most-inline-size") {
+				order.push_back(v[i]);
+				start = i + 1;
+			}
+		}
+		break;
+	}
+	for (int i = start; i < v.size(); i++) {
+		fallbacks.push_back(v[i]);
+	}
+	trim(fallbacks);
+	if (fallbacks.is_empty()) {
+		return false;
+	}
+	put(out, CSS_PROP_POSITION_TRY_ORDER, order.is_empty() ? tok("normal") : order);
+	put(out, CSS_PROP_POSITION_TRY_FALLBACKS, fallbacks);
 	return true;
 }
 
@@ -1189,6 +1218,72 @@ bool expand_overflow(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
+// animation-range: <start> [<end>]. A point is a range name and/or an offset; an omitted end repeats a named start at 100%.
+bool expand_animation_range(const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty()) {
+		return false;
+	}
+	Vector<Toks> points[2];
+	int cur = -1;
+	for (const Toks &part : c) {
+		const bool is_name = part.size() == 1 && part[0].type == CSS_TOKEN_IDENT;
+		if (is_name || cur < 0) {
+			if (cur >= 1) {
+				return false;
+			}
+			cur++;
+		} else if (points[cur].size() >= 2 || (points[cur].size() == 1 && !(points[cur][0].size() == 1 && points[cur][0][0].type == CSS_TOKEN_IDENT))) {
+			// A second offset starts the end point, only when the first point was a bare offset.
+			if (cur >= 1) {
+				return false;
+			}
+			cur++;
+		}
+		points[cur].push_back(part);
+	}
+	if (cur < 0) {
+		return false;
+	}
+	put(out, CSS_PROP_ANIMATION_RANGE_START, join(points[0]));
+	if (cur >= 1) {
+		put(out, CSS_PROP_ANIMATION_RANGE_END, join(points[1]));
+	} else if (points[0].size() >= 1 && points[0][0].size() == 1 && points[0][0][0].type == CSS_TOKEN_IDENT) {
+		Toks end = points[0][0];
+		end.push_back(ws_token());
+		end.append_array(tok("100%"));
+		put(out, CSS_PROP_ANIMATION_RANGE_END, end);
+	} else {
+		put(out, CSS_PROP_ANIMATION_RANGE_END, tok("normal"));
+	}
+	return true;
+}
+
+// scroll-timeline: <name> <axis>?   view-timeline: <name> <axis>? <inset>?
+bool expand_timeline_shorthand(const CssPropertyInfo &info, const Toks &v, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	const bool is_view = info.longhand_count >= 3;
+	if (c.is_empty() || c.size() > (is_view ? 4 : 2)) {
+		return false;
+	}
+	put(out, (CssProp)css_shorthand_longhands[info.longhand_start], c[0]);
+	int next = 1;
+	Toks axis = tok("block");
+	if (c.size() > 1 && c[1].size() == 1 && c[1][0].type == CSS_TOKEN_IDENT && !css_ascii_eq(c[1][0].value, "auto")) {
+		axis = c[1];
+		next = 2;
+	}
+	put(out, (CssProp)css_shorthand_longhands[info.longhand_start + 1], axis);
+	if (is_view) {
+		put(out, (CssProp)css_shorthand_longhands[info.longhand_start + 2], next < c.size() ? join(c, next) : tok("auto"));
+	} else if (next < c.size()) {
+		return false;
+	}
+	return true;
+}
+
 bool has_string(const Toks &v) {
 	for (const CssToken &t : v) {
 		if (t.type == CSS_TOKEN_STRING) {
@@ -1435,6 +1530,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_radius(info, v, r_out);
 		case CSS_SHORTHAND_OUTLINE:
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_OUTLINE_WIDTH, CSS_PROP_OUTLINE_STYLE, CSS_PROP_OUTLINE_COLOR);
+		case CSS_SHORTHAND_COLUMNS:
+			return expand_two_any_order(v, sc, CSS_PROP_COLUMN_WIDTH, CSS_PROP_COLUMN_COUNT, r_out);
+		case CSS_SHORTHAND_COLUMNRULE:
+			return expand_border_like(info, v, sc, r_out, CSS_PROP_COLUMN_RULE_WIDTH, CSS_PROP_COLUMN_RULE_STYLE, CSS_PROP_COLUMN_RULE_COLOR);
 		case CSS_SHORTHAND_BACKGROUND:
 			return expand_background(info, v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:
@@ -1453,6 +1552,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_overflow(v, r_out);
 		case CSS_SHORTHAND_CONTAINER:
 			return expand_container(v, r_out);
+		case CSS_SHORTHAND_POSITIONTRY:
+			return expand_positiontry(v, r_out);
 		case CSS_SHORTHAND_TEXTDECORATION:
 			return expand_textdecoration(v, sc, r_out);
 		case CSS_SHORTHAND_TRANSITION:
@@ -1469,6 +1570,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_textwrap(v, r_out);
 		case CSS_SHORTHAND_FONTVARIANT:
 			return expand_fontvariant(v, sc, r_out);
+		case CSS_SHORTHAND_ANIMRANGE:
+			return expand_animation_range(v, r_out);
+		case CSS_SHORTHAND_TIMELINE:
+			return expand_timeline_shorthand(info, v, r_out);
 		case CSS_SHORTHAND_GRIDTEMPLATE: {
 			if (!expand_grid_template(v, r_out, false, sc)) {
 				return false;

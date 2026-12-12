@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_functions</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.a{position:absolute;width:100px;height:40px;background:#ccc}
+.t{position:absolute;width:60px;height:30px;background:#aaa}
+#a1{left:100px;top:100px;anchor-name:--a1}
+#t1{position-anchor:--a1;top:anchor(bottom);left:anchor(left)}
+#a2{left:300px;top:100px;anchor-name:--a2}
+#t2{position-anchor:--a2;bottom:anchor(top);right:anchor(right)}
+#a3{left:500px;top:100px;anchor-name:--a3}
+#t3{position-anchor:--a3;left:anchor(right);top:anchor(center);margin-left:8px}
+#a4{left:100px;top:300px;anchor-name:--a4}
+#t4{position-anchor:--a4;top:calc(anchor(bottom) + 10px);left:anchor(left);width:anchor-size(width);height:anchor-size(height)}
+#a5{left:300px;top:300px;anchor-name:--a5}
+#t5{position-anchor:--a5;top:anchor(--a5 top);left:anchor(--a5 50%);right:anchor(--a5 right, 0px);bottom:anchor(--missing top, 7px);width:auto}
+#a6{left:500px;top:300px;anchor-name:--a6}
+#t6{position-anchor:--a6;top:anchor(inside);left:anchor(inside);width:anchor-size(inline);height:anchor-size(block)}
+</style>
+</head>
+<body>
+
+<div class="a" id="a1">a1</div><div class="t" id="t1">t1</div>
+<div class="a" id="a2">a2</div><div class="t" id="t2">t2</div>
+<div class="a" id="a3">a3</div><div class="t" id="t3">t3</div>
+<div class="a" id="a4">a4</div><div class="t" id="t4">t4</div>
+<div class="a" id="a5">a5</div><div class="t" id="t5">t5</div>
+<div class="a" id="a6">a6</div><div class="t" id="t6">t6</div>
+
+</body>
+</html>

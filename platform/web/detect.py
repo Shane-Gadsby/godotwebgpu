@@ -335,6 +335,15 @@ def configure(env: "SConsEnvironment"):
     env.Prepend(CPPPATH=["#platform/web"])
     env.Append(CPPDEFINES=["WEB_ENABLED", "UNIX_ENABLED", "UNIX_SOCKET_UNAVAILABLE"])
 
+    if not env["webgpu"]:
+        # A WebGL 2 build (`webgpu=no opengl3=yes`): the export option "WebGL 2 (Compatibility)" and the
+        # fallback half of "WebGPU with WebGL 2 fallback" use it (webgpu_notes/TASKS.md 4.130). It has its
+        # own suffix so its objects, binaries and template zip sit beside the WebGPU variant's in one bin/.
+        if not env["opengl3"]:
+            print_error("A web build needs a renderer: set webgpu=yes (WebGPU) or opengl3=yes (WebGL 2).")
+            sys.exit(255)
+        env.extra_suffix = ".webgl" + env.extra_suffix
+
     if env["opengl3"]:
         env.AppendUnique(CPPDEFINES=["GLES3_ENABLED"])
         # This setting just makes WebGL 2 APIs available, it does NOT disable WebGL 1.

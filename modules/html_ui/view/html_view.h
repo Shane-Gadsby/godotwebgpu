@@ -46,8 +46,10 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
+#include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
+#include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
@@ -72,6 +74,21 @@ public:
 		DIR_DOWN,
 		DIR_LEFT,
 		DIR_RIGHT,
+	};
+
+	// Whether scrollbars take room beside the content (classic) or float over it (overlay). Auto asks the project setting
+	// html_ui/scrollbars/style. Styling a scrollbar with ::-webkit-scrollbar makes it take room whichever this is.
+	enum ScrollbarStyle {
+		SCROLLBAR_STYLE_AUTO,
+		SCROLLBAR_STYLE_OVERLAY,
+		SCROLLBAR_STYLE_CLASSIC,
+	};
+
+	// How a scripted scroll moves: instantly, with an animation, or as the container's scroll-behavior says.
+	enum ScrollBehavior {
+		SCROLL_BEHAVIOR_AUTO,
+		SCROLL_BEHAVIOR_INSTANT,
+		SCROLL_BEHAVIOR_SMOOTH,
 	};
 
 	// Which glyphs draw text (paint/text_rendering.h). The values are those of the `-godot-text-rendering` keywords.
@@ -130,11 +147,15 @@ private:
 	friend class HtmlUI::FormControls; // forms: native form controls
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
+	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
+	friend class HtmlUI::ViewScrollbars;
+	friend class HtmlUI::ViewTimelines;
 	friend class HtmlUI::ViewBindings; // binding: data binding reads the form and component state
 	friend class HtmlUI::Inspector; // tooling: the remote inspector
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 
@@ -175,6 +196,10 @@ private:
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
+	HtmlUI::ViewTimelines timelines; // scroll-driven animations
+	bool timelines_dirty = false; // a scroll position or the layout moved: animations on scroll and view timelines apply again
+	HtmlUI::ViewScrollbars scrollbar_support; // the room and the look of scrollbars: view/html_view_scroll.cpp
+	HtmlUI::ScrollController scroller; // smooth scrolling, snapping, scrollend, scrollbar dragging: view/html_view_scroll.cpp
 	float drag_ghost_opacity = 0.7f;
 	HtmlUI::ViewBindings bindings; // binding: view/html_binding.cpp
 	HtmlUI::ViewLocalization localization; // localisation: view/html_localization.cpp
@@ -248,6 +273,7 @@ private:
 
 	// ---- Scrolling ----
 	HashMap<HtmlUI::NodeId, Vector2> scroll_positions;
+	ScrollbarStyle scrollbar_style = SCROLLBAR_STYLE_AUTO;
 	Vector2 document_scroll;
 	struct TouchScroll {
 		bool active = false;
@@ -297,6 +323,16 @@ private:
 	ForcedColors forced_colors = FORCED_COLORS_AUTO;
 	float text_scale = 1.0f;
 	float min_font_size = 0.0f;
+	// <canvas>, <video>, <iframe> (view/html_media.cpp): what they show, and how many frames deep this view is (an <iframe>'s document is
+	// an HtmlView with iframe_depth one more than the page that holds it).
+	HtmlUI::MediaHost media{ this };
+	int iframe_depth = 0;
+	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
+	float raster_scale_override = 0.0f;
+	float _raster_scale() const;
+	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
+	HashMap<StringName, String> env_overrides;
+	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
@@ -362,10 +398,6 @@ private:
 		float elapsed = 0.0f;
 		float duration = 0.0f;
 	};
-	struct SmoothScroll {
-		HtmlUI::NodeId node = HtmlUI::INVALID_NODE; // the scroll container's element; INVALID_NODE is the document
-		Vector2 target;
-	};
 	Vector<ModalEntry> modals; // showModal() order, the last one is on top
 	HashMap<HtmlUI::NodeId, NodeRef> dialog_previous_focus; // for dialogs opened with show()
 	HashMap<HtmlUI::NodeId, String> dialog_return_values;
@@ -391,8 +423,43 @@ private:
 	float cursor_idle = 0.0f;
 	HtmlUI::NodeId cursor_node = HtmlUI::INVALID_NODE;
 	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
-	LocalVector<SmoothScroll> smooth_scrolls;
 
+	// ---- Popovers (view/html_view_popover.cpp) ----
+	enum PopoverType {
+		POPOVER_NONE,
+		POPOVER_AUTO,
+		POPOVER_HINT,
+		POPOVER_MANUAL,
+	};
+	struct PopoverEntry {
+		NodeRef node;
+		NodeRef invoker;
+		NodeRef previous_focus; // restored when it hides with focus inside
+		PopoverType type = POPOVER_AUTO;
+	};
+	struct PendingToggle {
+		NodeRef node;
+		NodeRef source;
+		bool opened = false;
+	};
+	Vector<PopoverEntry> popovers; // the popovers that are showing, oldest first
+	Vector<PendingToggle> pending_toggles; // `toggle` events, fired at the start of the next update
+	NodeRef popover_down_target; // light dismiss: the popover the press went down in (none: outside every popover)
+	bool popover_down_valid = false;
+	PopoverType _popover_type(HtmlUI::NodeId p_node) const;
+	int _popover_index(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _nearest_open_popover(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _topmost_popover_ancestor(HtmlUI::NodeId p_node, HtmlUI::NodeId p_invoker, bool p_hint) const;
+	void _popover_hide_all_until(HtmlUI::NodeId p_endpoint, bool p_focus_previous, bool p_hints_only = false);
+	void _popover_finish_hide(int p_index, bool p_focus_previous, bool p_fire_events);
+	bool _popover_invoker_activate(HtmlUI::NodeId p_invoker);
+	HtmlUI::NodeId _popover_cancel_target() const; // the top layer's topmost thing Escape closes: a modal dialog or an auto popover
+	void _popover_pointer_down(HtmlUI::NodeId p_target);
+	void _popover_pointer_up(HtmlUI::NodeId p_target);
+	void _sync_popovers();
+	void _popover_focus_into(HtmlUI::NodeId p_popover);
+
+	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
@@ -419,7 +486,6 @@ private:
 	float _hold_duration_of(HtmlUI::NodeId p_node) const;
 	void _tick_scroll_comfort(double p_delta);
 	void _tick_virtual_cursor(double p_delta);
-	void _tick_smooth_scroll(double p_delta);
 	void _haptic_for(HtmlUI::NodeId p_node);
 	Ref<HtmlEvent> _new_action_event(const String &p_type, HtmlUI::NodeId p_target, const StringName &p_action, float p_strength, bool p_echo, const Ref<InputEvent> &p_input) const;
 
@@ -506,6 +572,7 @@ private:
 	void _mouse_button(const Ref<InputEventMouseButton> &p_event);
 	void _mouse_motion(const Ref<InputEventMouseMotion> &p_event);
 	void _wheel(const Ref<InputEventMouseButton> &p_event);
+	void _update_if_pending();
 	void _key_event(const Ref<InputEventKey> &p_event);
 	void _touch_event(const Ref<InputEvent> &p_event);
 	bool _handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_key = false);
@@ -524,7 +591,12 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
-	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta) const;
+	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
+	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
+	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
+	// The scroll container under p_start that p_delta can move, or INVALID_BOX. r_contained: it stopped at one whose overscroll-behavior
+	// keeps the scroll from chaining on (the caller still consumes the input).
+	HtmlUI::BoxId _find_scroll_box(HtmlUI::NodeId p_start, const Vector2 &p_delta, bool *r_contained = nullptr) const;
 	bool _scroll_box_by(HtmlUI::BoxId p_box, const Vector2 &p_delta);
 	Vector2 _scroll_of_ancestors(HtmlUI::BoxId p_box) const;
 
@@ -534,6 +606,7 @@ private:
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
 	bool _scroll_for_key(const Ref<InputEventKey> &p_event);
+	bool _page_scroll(int p_direction);
 
 protected:
 	static void _bind_methods();
@@ -621,6 +694,12 @@ public:
 	TypedArray<HtmlElement> query_selector_all(const String &p_selectors);
 	Ref<HtmlElement> create_element(const String &p_tag);
 	String get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property);
+	// The computed value of a property of a scrollbar part of a scroll container: p_part is "::-webkit-scrollbar", "::-webkit-scrollbar-thumb",
+	// "-track", "-button" or "-corner", optionally followed by the states ":hover", ":active", ":vertical", ":horizontal", ":start", ":end".
+	// Empty when no rule styles that part.
+	String get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property);
+	HtmlUI::ViewScrollbars &get_scrollbars() { return scrollbar_support; }
+	HtmlUI::ScrollController &get_scroller() { return scroller; }
 	Dictionary dump_layout();
 	void update_now();
 	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
@@ -724,6 +803,13 @@ public:
 	void note_input_event(const Ref<InputEvent> &p_event);
 	virtual void input(const Ref<InputEvent> &p_event) override;
 
+	// Popovers (HtmlElement.show_popover / hide_popover / toggle_popover, the popover attribute, popovertarget).
+	bool popover_show(HtmlUI::NodeId p_popover, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_hide(HtmlUI::NodeId p_popover);
+	bool popover_toggle(HtmlUI::NodeId p_popover, int p_force = -1, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_is_open(HtmlUI::NodeId p_popover) const;
+	String popover_get_type(HtmlUI::NodeId p_popover) const;
+
 	// Dialogs (HtmlElement.show / show_modal / close).
 	void dialog_show(HtmlUI::NodeId p_dialog, bool p_modal);
 	void dialog_close(HtmlUI::NodeId p_dialog, const String *p_return_value = nullptr);
@@ -741,6 +827,17 @@ public:
 	void focus_first(bool p_visible);
 
 	void set_scroll_offset(const Vector2 &p_offset);
+	void set_scrollbar_style(ScrollbarStyle p_style);
+	ScrollbarStyle get_scrollbar_style() const { return scrollbar_style; }
+	// Scrolls the document, or the scroll container of an element (INVALID_NODE is the document), to or by an offset. A container that snaps
+	// ends on a snap position, as input does.
+	void scroll_to(const Vector2 &p_position, ScrollBehavior p_behavior = SCROLL_BEHAVIOR_AUTO) { scroll_node_to(HtmlUI::INVALID_NODE, p_position, p_behavior); }
+	void scroll_by(const Vector2 &p_delta, ScrollBehavior p_behavior = SCROLL_BEHAVIOR_AUTO) { scroll_node_by(HtmlUI::INVALID_NODE, p_delta, p_behavior); }
+	void scroll_node_to(HtmlUI::NodeId p_node, const Vector2 &p_position, ScrollBehavior p_behavior);
+	void scroll_node_by(HtmlUI::NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior);
+	Vector2 get_node_scroll(HtmlUI::NodeId p_node); // scrollLeft and scrollTop
+	Vector2 get_node_scroll_size(HtmlUI::NodeId p_node); // scrollWidth and scrollHeight
+	Vector2 get_node_client_size(HtmlUI::NodeId p_node); // clientWidth and clientHeight: what the scrollbars leave
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
 	// Limits and sandbox: what user and mod content may cost and read. The defaults are the html_ui/limits/* and
@@ -762,6 +859,8 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
+	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
+	HTML_VIEW_LIMIT_ACCESSORS(max_iframe_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(update_budget_ms)
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
@@ -789,6 +888,14 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
+	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
+	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
+	// title-safe area, say) with CSS text such as "24px"; an empty value takes it away again.
+	void set_raster_scale(float p_scale); // device pixels per CSS px for SVG; 0 follows the display and the canvas scale
+	float get_raster_scale() const { return raster_scale_override; }
+	void set_env_variable(const String &p_name, const String &p_value);
+	String get_env_variable(const String &p_name) const;
 	void set_min_font_size(float p_size);
 	float get_min_font_size() const { return min_font_size; }
 	void set_color_vision(ColorVision p_mode);
@@ -841,7 +948,7 @@ public:
 	void click_node(HtmlUI::NodeId p_node);
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
-	void scroll_node_into_view(HtmlUI::NodeId p_node);
+	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
@@ -865,6 +972,8 @@ public:
 
 VARIANT_ENUM_CAST(HtmlView::Direction);
 VARIANT_ENUM_CAST(HtmlView::TextRendering);
+VARIANT_ENUM_CAST(HtmlView::ScrollBehavior);
+VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);
 VARIANT_ENUM_CAST(HtmlView::DebugDraw);
 VARIANT_ENUM_CAST(HtmlView::ColorScheme);
 VARIANT_ENUM_CAST(HtmlView::MotionPreference);

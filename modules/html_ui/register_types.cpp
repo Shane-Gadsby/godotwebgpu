@@ -51,6 +51,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/html_ui_debugger.h"
@@ -117,6 +118,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_edge", PROPERTY_HINT_RANGE, "0,256,1,suffix:px"), 48.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/autoscroll_speed", PROPERTY_HINT_RANGE, "0,4000,10,suffix:px/s"), 700.0f);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/scrolling/trackpad_momentum"), OS::get_singleton()->get_name() != "macOS");
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/scrollbars/style", PROPERTY_HINT_ENUM, "Overlay,Classic"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/touch_slop", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 8.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/long_press_time", PROPERTY_HINT_RANGE, "0.05,5,0.05,suffix:s"), 0.5f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/double_tap_time", PROPERTY_HINT_RANGE, "0.05,2,0.05,suffix:s"), 0.3f);
@@ -137,6 +140,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_import_depth", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 8);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_image_dimension", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:px"), 8192);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_images", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_svg_cache_bytes", PROPERTY_HINT_RANGE, "0,1073741824,1,or_greater,suffix:B"), 32 * 1024 * 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_iframe_depth", PROPERTY_HINT_RANGE, "0,16,1,or_greater"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_animations", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 2048);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);

@@ -31,8 +31,10 @@
 #include "display_list_builder.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/media_provider.h"
 #include "../view/form_controls.h"
 #include "filter_effects.h"
+#include "svg_raster.h"
 
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
@@ -64,6 +66,8 @@ static HashMap<String, Ref<StyleBox>> &stylebox_cache();
 static HashMap<String, Ref<ShaderMaterial>> &material_cache();
 
 void html_ui_clear_image_cache() {
+	svg_clear_files();
+	svg_cache_clear();
 	image_cache().clear();
 	stylebox_cache().clear();
 	material_cache().clear();
@@ -442,7 +446,7 @@ class Builder {
 		if (!st || b.anonymous || b.type == BOX_TEXT) {
 			return false;
 		}
-		if (p_id == root_box) {
+		if (p_id == root_box || b.top_layer) {
 			return true;
 		}
 		if (st->position == POSITION_FIXED || st->position == POSITION_STICKY) {
@@ -465,6 +469,10 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
+		if (st && p_id == root_box) {
+			// The root's overflow belongs to the viewport (the canvas): it clips nothing of the page, abspos boxes below its box included.
+			return st->content_visibility != CONTENT_VISIBILITY_VISIBLE;
+		}
 		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {
@@ -669,12 +677,27 @@ class Builder {
 
 		Vector2 image_size; // natural size, for url images
 		ResolvedImage img;
+		const SvgFile *svg = nullptr; // an .svg: no pixels until the tile's size is known
 		if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
-			img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path, ctx.gate));
-			if (!img.is_valid()) {
+			if (svg_is_svg_path(p_layer.url)) {
+				svg = svg_load_file(p_layer.url, ctx.base_path, ctx.gate);
+				if (!svg) {
+					return;
+				}
+				image_size = svg_natural_size(svg->info, origin.size);
+			} else {
+				img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path, ctx.gate));
+				if (!img.is_valid()) {
+					return;
+				}
+				// image-set() picks a file made for a denser screen: its pixels cover fewer CSS px.
+				image_size = img.size / MAX(0.01f, p_layer.image_resolution);
+			}
+		}
+		if (image_size.x <= 0.0f || image_size.y <= 0.0f) {
+			if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
 				return;
 			}
-			image_size = img.size;
 		}
 
 		// The size of one tile (CSS Backgrounds 3 section 3.9).
@@ -727,6 +750,15 @@ class Builder {
 			return;
 		}
 
+		if (svg) {
+			Ref<Texture2D> tex = raster_svg(svg->source, tile, Vector2(-1, -1));
+			if (tex.is_null()) {
+				return;
+			}
+			img = html_ui_resolve_image(tex);
+		}
+		const Vector2 src_size = img.size; // the texture's pixels, whatever the CSS size they stand for
+
 		// Images: one op per visible tile, each clipped to the area rectangle (a rounded area gets one clip around all).
 		const bool rounded = clip.is_rounded();
 		if (rounded) {
@@ -746,7 +778,7 @@ class Builder {
 				if (++count > 2048) {
 					break; // A 1px tile over a big area: stop rather than emit a million ops.
 				}
-				emit_image(img, Rect2(x, y, tile.x, tile.y), Rect2(Vector2(), image_size), p_nearest, &area);
+				emit_image(img, Rect2(x, y, tile.x, tile.y), Rect2(Vector2(), src_size), p_nearest, &area);
 				if (!rep_x) {
 					break;
 				}
@@ -968,10 +1000,18 @@ class Builder {
 		if (!st || b.anonymous) {
 			return;
 		}
-		if (st->visibility == VISIBILITY_VISIBLE) {
-			const RoundedRect border = make_border_shape(b, *st);
-			const RoundedRect padding = inset_shape(border, b.border);
-			const RoundedRect content = inset_shape(padding, b.padding);
+		// A block cut over columns paints each piece with its own edges (box-decoration-break: slice): the block-start edge on the
+		// first, the block-end edge on the last.
+		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
+			RoundedRect border = make_border_shape(fb, *st);
+			if (!piece_first) {
+				border.radii[0] = border.radii[1] = Vector2();
+			}
+			if (!piece_last) {
+				border.radii[2] = border.radii[3] = Vector2();
+			}
+			const RoundedRect padding = inset_shape(border, fb.border);
+			const RoundedRect content = inset_shape(padding, fb.padding);
 
 			emit_shadows(*st, border, false);
 
@@ -985,7 +1025,7 @@ class Builder {
 			// A border image that loads replaces the border drawn from the border-style.
 			ResolvedImage bi_img;
 			const bool use_bi = prepare_border_image(*st, bi_img);
-			PaintOp border_op = make_box_op(b, *st, border, false, true);
+			PaintOp border_op = make_box_op(fb, *st, border, false, true);
 			bool has_border = false;
 			for (int i = 0; i < 4; i++) {
 				has_border = has_border || border_op.border_widths[i] > 0.0f;
@@ -998,11 +1038,11 @@ class Builder {
 
 			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
-				PaintOp op = make_box_op(b, *st, border, has_bg_color, !use_bi);
+				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
 			} else {
 				if (has_bg_color) {
-					emit(make_box_op(b, *st, border, true, false));
+					emit(make_box_op(fb, *st, border, true, false));
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
@@ -1026,10 +1066,46 @@ class Builder {
 				}
 			}
 			if (use_bi) {
-				emit_border_image(b, *st, bi_img);
+				emit_border_image(fb, *st, bi_img);
 			}
 
-			emit_replaced_content(p_id, *st, content);
+			if (whole) {
+				emit_replaced_content(p_id, *st, content);
+			}
+		};
+		if (st->visibility == VISIBILITY_VISIBLE) {
+			if (b.block_fragments.size() >= 2) {
+				for (int piece = 0; piece < (int)b.block_fragments.size(); piece++) {
+					const InlineFragment &frag = b.block_fragments[piece];
+					Box fragment_box;
+					fragment_box.border_rect = frag.border_rect;
+					fragment_box.border = b.border;
+					fragment_box.padding = b.padding;
+					if (!frag.first) {
+						fragment_box.border.top = 0.0f;
+						fragment_box.padding.top = 0.0f;
+					}
+					if (!frag.last) {
+						fragment_box.border.bottom = 0.0f;
+						fragment_box.padding.bottom = 0.0f;
+					}
+					paint_piece(fragment_box, frag.first, frag.last, false);
+				}
+			} else {
+				paint_piece(b, true, true, true);
+			}
+		}
+		if (!b.column_rules.is_empty() && st->visibility == VISIBILITY_VISIBLE) {
+			for (const Rect2 &rule : b.column_rules) {
+				PaintOp op;
+				op.type = PAINT_BOX;
+				op.color = Color(0, 0, 0, 0);
+				op.shape.rect = rule;
+				op.border_widths[3] = rule.size.x;
+				op.border_colors[3] = st->column_rule_color;
+				op.border_styles[3] = st->column_rule_style;
+				emit(op);
+			}
 		}
 
 		// Outline / focus ring: deferred to the end of the stacking context.
@@ -1067,6 +1143,104 @@ class Builder {
 		}
 	}
 
+	// ---- SVG ----
+
+	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
+	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
+		const float scale = MAX(0.01f, ctx.raster_scale);
+		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
+		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
+		const int max_dim = limits ? limits->max_image_dimension : 8192;
+		const int64_t budget = limits ? limits->max_svg_cache_bytes : 32 * 1024 * 1024;
+		Ref<Texture2D> tex = svg_raster_texture(p_source, px, p_view_box_size, max_dim, budget);
+		if (tex.is_valid()) {
+			out.textures.push_back(tex);
+		}
+		return tex;
+	}
+
+	// The size an SVG image has when it is drawn into p_box: its own width and height, else the one it has with the ratio, else
+	// as big as fits the box in its ratio (CSS Images 3 section 5.3), else the box.
+	static Vector2 svg_natural_size(const SvgInfo &p_info, const Vector2 &p_box) {
+		if (p_info.width > 0.0f && p_info.height > 0.0f) {
+			return Vector2(p_info.width, p_info.height);
+		}
+		if (p_info.width > 0.0f && p_info.ratio > 0.0f) {
+			return Vector2(p_info.width, p_info.width / p_info.ratio);
+		}
+		if (p_info.height > 0.0f && p_info.ratio > 0.0f) {
+			return Vector2(p_info.height * p_info.ratio, p_info.height);
+		}
+		if (p_info.ratio > 0.0f) {
+			const float w = MIN(p_box.x, p_box.y * p_info.ratio);
+			return Vector2(w, w / p_info.ratio);
+		}
+		return p_box;
+	}
+
+	void emit_svg_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const SvgFile &p_file) {
+		const Rect2 c = p_content.rect;
+		const Vector2 natural = svg_natural_size(p_file.info, c.size);
+		Vector2 ds, dp;
+		fit_object(p_style, c, natural, ds, dp);
+		Ref<Texture2D> tex = raster_svg(p_file.source, ds, Vector2(-1, -1));
+		if (tex.is_null()) {
+			return;
+		}
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(html_ui_resolve_image(tex), Rect2(dp, ds), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
+	// object-fit and object-position: where an object of natural size p_natural lands in the content box p_c.
+	static void fit_object(const ComputedStyle &p_style, const Rect2 &p_c, const Vector2 &p_natural, Vector2 &r_size, Vector2 &r_pos) {
+		float scale_x = 1.0f, scale_y = 1.0f;
+		const Vector2 ts = p_natural;
+		switch (p_style.object_fit) {
+			case 0: // fill
+				scale_x = p_c.size.x / ts.x;
+				scale_y = p_c.size.y / ts.y;
+				break;
+			case 1: // contain
+				scale_x = scale_y = MIN(p_c.size.x / ts.x, p_c.size.y / ts.y);
+				break;
+			case 2: // cover
+				scale_x = scale_y = MAX(p_c.size.x / ts.x, p_c.size.y / ts.y);
+				break;
+			case 3: // none
+				break;
+			default: // scale-down
+				scale_x = scale_y = MIN(1.0f, MIN(p_c.size.x / ts.x, p_c.size.y / ts.y));
+				break;
+		}
+		r_size = Vector2(ts.x * scale_x, ts.y * scale_y);
+		r_pos = p_c.position + Vector2(resolve_pos(p_style.object_position[0], p_c.size.x - r_size.x), resolve_pos(p_style.object_position[1], p_c.size.y - r_size.y));
+	}
+
+	// Draws the texture of p_img, taken to be p_natural big (an <img>'s own pixels, a canvas's width and height), in the content box
+	// by object-fit and object-position.
+	void emit_fitted_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const ResolvedImage &p_img, const Vector2 &p_natural) {
+		const Rect2 c = p_content.rect;
+		if (p_natural.x <= 0.0f || p_natural.y <= 0.0f) {
+			return;
+		}
+		Vector2 ds, dp;
+		fit_object(p_style, c, p_natural, ds, dp);
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(p_img, Rect2(dp, ds), Rect2(Vector2(), p_img.size), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
 		if (b.type != BOX_REPLACED || !dom || b.node == INVALID_NODE || !dom->is_alive(b.node)) {
@@ -1083,47 +1257,62 @@ class Builder {
 			}
 		}
 		const Rect2 c = p_content.rect;
-		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input");
-		if (node.tag == slot_tag) {
-			emit_simple(PAINT_SLOT, p_id);
+		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), iframe_tag = StringName("iframe");
+		if (node.tag == slot_tag || node.tag == iframe_tag) {
+			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag) {
 			const String *src = dom->get_attribute(b.node, StringName("src"));
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
+			if (svg_is_svg_path(*src)) {
+				if (const SvgFile *file = svg_load_file(*src, ctx.base_path, ctx.gate)) {
+					emit_svg_image(p_id, p_style, p_content, *file);
+				}
+				return;
+			}
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
+			if (img.is_valid()) {
+				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			}
+		} else if (node.tag == svg_tag) {
+			if (!ctx.styles || c.size.x <= 0.0f || c.size.y <= 0.0f) {
+				return;
+			}
+			// The inline <svg> as text with the CSS it was given, rasterised at its box's device size.
+			const String text = svg_serialize_inline(*dom, b.node, *ctx.styles);
+			Ref<Texture2D> tex = raster_svg(text, c.size, c.size);
+			if (tex.is_valid()) {
+				emit_image(html_ui_resolve_image(tex), c, Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+			}
+		} else if (node.tag == canvas_tag || node.tag == video_tag) {
+			if (!ctx.media || c.size.x <= 0.0f || c.size.y <= 0.0f) {
+				return;
+			}
+			ResolvedImage img;
+			if (node.tag == video_tag && ctx.media->media_shows_poster(b.node)) {
+				const String *poster = dom->get_attribute(b.node, StringName("poster"));
+				if (poster && svg_is_svg_path(*poster)) {
+					if (const SvgFile *file = svg_load_file(*poster, ctx.base_path, ctx.gate)) {
+						emit_svg_image(p_id, p_style, p_content, *file);
+					}
+					return;
+				}
+				if (poster) {
+					img = html_ui_resolve_image(html_ui_load_image(*poster, ctx.base_path, ctx.gate));
+				}
+				if (img.is_valid()) {
+					emit_fitted_image(p_id, p_style, p_content, img, img.size);
+				}
+				return;
+			}
+			img = html_ui_resolve_image(ctx.media->get_media_texture(b.node));
 			if (!img.is_valid()) {
 				return;
 			}
-			const Vector2 ts = img.size;
-			float scale_x = 1.0f, scale_y = 1.0f;
-			switch (p_style.object_fit) {
-				case 0: // fill
-					scale_x = c.size.x / ts.x;
-					scale_y = c.size.y / ts.y;
-					break;
-				case 1: // contain
-					scale_x = scale_y = MIN(c.size.x / ts.x, c.size.y / ts.y);
-					break;
-				case 2: // cover
-					scale_x = scale_y = MAX(c.size.x / ts.x, c.size.y / ts.y);
-					break;
-				case 3: // none
-					break;
-				default: // scale-down
-					scale_x = scale_y = MIN(1.0f, MIN(c.size.x / ts.x, c.size.y / ts.y));
-					break;
-			}
-			const Vector2 ds(ts.x * scale_x, ts.y * scale_y);
-			const Vector2 dp = c.position + Vector2(resolve_pos(p_style.object_position[0], c.size.x - ds.x), resolve_pos(p_style.object_position[1], c.size.y - ds.y));
-			const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
-			if (overflows || p_content.is_rounded()) {
-				push_clip(p_content, p_id);
-			}
-			emit_image(img, Rect2(dp, ds), Rect2(Vector2(), ts), p_style.image_rendering >= 3, nullptr, p_id);
-			if (overflows || p_content.is_rounded()) {
-				emit_simple(PAINT_POP_CLIP);
-			}
+			// A canvas is as big as its width and height say; the texture is stretched to that, then object-fit applies.
+			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
+			emit_fitted_image(p_id, p_style, p_content, img, natural);
 		} else if (node.tag == input_tag) {
 			const String *type = dom->get_attribute(b.node, StringName("type"));
 			if (!type || (*type != "checkbox" && *type != "radio")) {
@@ -1256,6 +1445,103 @@ class Builder {
 		}
 	}
 
+	// A box drawn from a style alone, where no box of the layout tree is: a scrollbar part. Shadows, background colour and layers, border.
+	void emit_part(const Rect2 &p_rect, const ComputedStyle &p_style, BoxId p_owner) {
+		if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || p_style.display == DISPLAY_NONE || p_style.visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		Box tmp;
+		tmp.border_rect = p_rect;
+		tmp.style = &p_style;
+		for (int i = 0; i < 4; i++) {
+			const float w = p_style.border_width[i];
+			(&tmp.border.top)[i] = w > 0.0f && p_style.border_style[i] != BORDER_NONE ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
+		}
+		const RoundedRect border = make_border_shape(tmp, p_style);
+		const RoundedRect padding = inset_shape(border, tmp.border);
+		emit_shadows(p_style, border, false);
+		const bool has_bg = p_style.background_color.a > 0.0f;
+		PaintOp border_op = make_box_op(tmp, p_style, border, false, true);
+		bool has_border = false;
+		for (int i = 0; i < 4; i++) {
+			has_border = has_border || border_op.border_widths[i] > 0.0f;
+		}
+		if (p_style.background_layers.is_empty()) {
+			if (has_bg || has_border) {
+				PaintOp op = make_box_op(tmp, p_style, border, has_bg, true);
+				op.box = p_owner;
+				emit(op);
+			}
+		} else {
+			if (has_bg) {
+				PaintOp op = make_box_op(tmp, p_style, border, true, false);
+				op.box = p_owner;
+				emit(op);
+			}
+			for (int i = (int)p_style.background_layers.size() - 1; i >= 0; i--) {
+				emit_background_layer(p_style.background_layers[i], border, padding, padding, p_style.image_rendering >= 3);
+			}
+			if (has_border) {
+				border_op.box = p_owner;
+				emit(border_op);
+			}
+		}
+	}
+
+	void emit_flat(const Rect2 &p_rect, const Color &p_color, float p_radius = 0.0f) {
+		if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || p_color.a <= 0.0f) {
+			return;
+		}
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.shape.rect = p_rect;
+		const float r = MIN(p_radius, MIN(p_rect.size.x, p_rect.size.y) * 0.5f);
+		for (int i = 0; i < 4; i++) {
+			op.shape.radii[i] = Vector2(r, r);
+		}
+		op.color = p_color;
+		emit(op);
+	}
+
+	// A scrollbar part: its own style when the page gave it one, else a plain box in the default colour.
+	void emit_scrollbar_part(const Rect2 &p_rect, const ComputedStyle *p_style, const Color &p_color, float p_radius, BoxId p_owner) {
+		if (p_style) {
+			emit_part(p_rect, *p_style, p_owner);
+		} else {
+			emit_flat(p_rect, p_color, p_radius);
+		}
+	}
+
+	// The scrollbars of p_box (0 is the document), over its content. False when the view draws none for it.
+	bool emit_scrollbars(BoxId p_box) {
+		if (!ctx.scrollbars) {
+			return false;
+		}
+		ScrollbarVisual vis;
+		if (!ctx.scrollbars->describe(p_box, vis)) {
+			return true; // the view has the say, and draws none (scrollbar-width: none, overflow that does not scroll)
+		}
+		for (int i = 0; i < 2; i++) {
+			const ScrollbarBarVisual &bar = vis.bars[i];
+			if (!bar.present) {
+				continue;
+			}
+			if (!bar.overlay) {
+				emit_scrollbar_part(bar.bar, bar.bar_style, Color(0, 0, 0, 0), 0.0f, p_box);
+				emit_scrollbar_part(bar.track, bar.track_style, bar.track_color, 0.0f, p_box);
+				emit_scrollbar_part(bar.button_start, bar.button_start_style, bar.track_color, 0.0f, p_box);
+				emit_scrollbar_part(bar.button_end, bar.button_end_style, bar.track_color, 0.0f, p_box);
+			} else if (bar.track_color.a > 0.0f) {
+				emit_flat(bar.track, bar.track_color);
+			}
+			emit_scrollbar_part(bar.thumb, bar.thumb_style, bar.thumb_color, bar.thumb_radius, p_box);
+		}
+		if (vis.corner.size.x > 0.0f && vis.corner.size.y > 0.0f) {
+			emit_scrollbar_part(vis.corner, vis.corner_style, vis.corner_color, 0.0f, p_box);
+		}
+		return true;
+	}
+
 	// ---- Painting order ----
 
 	// Finds the positioned boxes and stacking contexts p_owner is responsible for painting (the ones no nearer owner
@@ -1267,6 +1553,9 @@ class Builder {
 
 	void _collect_rec(BoxId p_parent, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			if (box(c).top_layer) {
+				continue; // painted last, from LayoutTree::top_layer, whatever it is inside
+			}
 			if (is_positioned(c) || is_stacking_context(c)) {
 				const ComputedStyle *st = style(c);
 				if (st && st->position == POSITION_FIXED) {
@@ -1529,6 +1818,9 @@ class Builder {
 			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
 		}
 		const Box &b = box(p_id);
+		if (b.position_hidden) {
+			return; // position-visibility hid it
+		}
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
@@ -1633,8 +1925,10 @@ class Builder {
 			}
 			const bool v = st->overflow_y == OVERFLOW_SCROLL || st->overflow_y == OVERFLOW_AUTO;
 			const bool h = st->overflow_x == OVERFLOW_SCROLL || st->overflow_x == OVERFLOW_AUTO;
-			if (v || h) {
-				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
+			if (v || h || b.scrollbar.left != 0.0f || b.scrollbar.right != 0.0f || b.scrollbar.bottom != 0.0f) {
+				if (!emit_scrollbars(p_id)) {
+					emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
+				}
 			}
 			emit_simple(PAINT_POP_CLIP, p_id);
 			if (rounded_clip) {
@@ -1754,8 +2048,27 @@ public:
 		for (uint32_t i = 0; i < fixed_list.size(); i++) {
 			paint_atomic(fixed_list[i]);
 		}
+		// The top layer, back to front, above everything: an element and its ::backdrop box behind it. Each is its own
+		// stacking context, outside its ancestors' clips, transforms and opacity.
+		for (const LayoutTree::TopLayerEntry &e : tree.top_layer) {
+			const BoxId ids[2] = { e.backdrop, e.box };
+			for (BoxId id : ids) {
+				if (id == INVALID_BOX) {
+					continue;
+				}
+				const ComputedStyle *ts = style(id);
+				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
+				if (scrolls) {
+					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+				}
+				paint_atomic(id);
+				if (scrolls) {
+					emit_simple(PAINT_POP_LAYER, 0);
+				}
+			}
+		}
 		const ComputedStyle *root_style = style(root_box);
-		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP) {
+		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP && !emit_scrollbars(0)) {
 			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}

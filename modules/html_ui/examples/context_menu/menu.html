@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Backpack</title>
+</head>
+<body>
+	<!-- The `contextmenu` event comes from a right click, a long press on a touch screen, the keyboard's Menu key (or Shift+F10)
+	     and the gamepad's Y button (the html_ui_context_menu action). One listener on the container hears all of them. -->
+	<main id="area" on:contextmenu="_on_context">
+		<h1>Backpack</h1>
+		<p class="hint" id="hint">Right click an item, or press <kbd>Menu</kbd> or Y on a gamepad.</p>
+
+		<ul class="slots">
+			<li class="slot" tabindex="0" data-name="Lantern"><span class="icon">L</span>Lantern</li>
+			<li class="slot" tabindex="0" data-name="Rope"><span class="icon">R</span>Rope</li>
+			<li class="slot" tabindex="0" data-name="Healing herb"><span class="icon">H</span>Healing herb</li>
+			<li class="slot" tabindex="0" data-name="Iron key"><span class="icon">K</span>Iron key</li>
+			<li class="slot" tabindex="0" data-name="Map"><span class="icon">M</span>Map</li>
+			<li class="slot" tabindex="0" data-name="Flint"><span class="icon">F</span>Flint</li>
+		</ul>
+		<p id="status" class="status">Nothing chosen yet.</p>
+
+		<!-- Where the menu opens: a point. A zero size element carrying an anchor-name, moved to the pointer by the script. -->
+		<div id="pt"></div>
+
+		<!-- The menu is a popover: in the top layer, closed by Escape / ui_cancel (B), by a press outside it, or by choosing.
+		     `autofocus` puts the focus on the first item, so the keyboard and the gamepad drive it at once. -->
+		<div id="menu" class="menu" popover role="menu">
+			<div class="title" id="menu-title">Item</div>
+			<button class="item" autofocus on:click="_on_choose('Use')">Use</button>
+			<button class="item" on:click="_on_choose('Equip')">Equip</button>
+			<!-- A submenu: popovertarget opens it on click or accept, and the arrow key below opens it from the keyboard and the pad.
+			     It is opened from inside the menu, so the menu stays open under it. -->
+			<button class="item sub" id="move" popovertarget="submenu" popovertargetaction="show" on:action.ui_right="_open_submenu">Move to<span class="chevron">&gt;</span></button>
+			<button class="item" on:click="_on_choose('Inspect')">Inspect</button>
+			<button class="item danger" on:click="_on_choose('Drop')">Drop</button>
+		</div>
+		<div id="submenu" class="menu submenu" popover role="menu" on:action.ui_left="_close_submenu">
+			<button class="item" autofocus on:click="_on_choose('Move to stash')">Stash</button>
+			<button class="item" on:click="_on_choose('Move to hotbar 1')">Hotbar 1</button>
+			<button class="item" on:click="_on_choose('Move to hotbar 2')">Hotbar 2</button>
+		</div>
+	</main>
+</body>
+</html>

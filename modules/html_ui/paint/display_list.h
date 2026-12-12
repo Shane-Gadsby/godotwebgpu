@@ -139,6 +139,7 @@ struct DisplayList {
 	Vector<Gradient> gradients;
 	Vector<Ref<StyleBox>> styleboxes;
 	Vector<MaterialSpec> materials;
+	Vector<Ref<Texture2D>> textures; // rasters the list's image ops draw (SVG): kept alive as long as the list is
 	Vector<FilterSpec> filters;
 	Vector<ViewportSpec> viewports;
 	void clear() {
@@ -146,6 +147,7 @@ struct DisplayList {
 		gradients.clear();
 		styleboxes.clear();
 		materials.clear();
+		textures.clear();
 		filters.clear();
 		viewports.clear();
 	}

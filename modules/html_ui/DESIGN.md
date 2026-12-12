@@ -263,8 +263,8 @@ Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a m
 hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
 (`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
 document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
-one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
-`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. Modal dialogs, popovers and the
+form pickers use the top layer (see "Top layer, popovers and anchor positioning").
 
 ## Drag and drop, pointers and gestures (task 196)
 
@@ -377,3 +377,90 @@ applies the theme's per-sound interval, emits `ui_sound_requested`, then plays t
 (so web playback goes through the Sample driver) with the polyphony cap. `_sound_target`/`_sound_hover` own the pointer rules.
 Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; focus moves made by an open or close are wrapped in
 `ui_sound.quiet_focus`.
+
+## Selectors, cascade and view transitions (tasks 182, 183)
+
+`:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
+`_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
+`StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change
+at E walks backwards through the relative selector's combinators to the possible anchors (`apply_has_invalidation`). Insertions
+and removals arrive as `INVALIDATE_TREE`, logged by `Dom` only while `set_track_tree_changes(true)` (set when a `:has()` exists).
+`wide` compounds (`:is(.a .b)`, `:nth-child(of S)`, `:lang()`, `:inert`) mark all ancestors, earlier siblings and descendants.
+
+Rank: `declaration_rank` packs tier (3 bits), inline (1), layer (8; 255 unlayered, 1-254 layers in order, 0 presentational
+hints, inverted for `!important`), specificity (8+8+8), scope proximity (8), source order (20). Layers are a `LayerNode` tree
+flattened by `compute_layer_ranks()` (sub-layers, then the layer's own rules). `HtmlView::_add_sheet_entry` is the only
+`@import` resolver (limits, gate, `layer()`); `declare_layers` keeps `@layer a, b;` stated before the first import.
+
+`@scope`: rules parse as nested in `:where(:scope)`; `DeclSet::scope_conds` lists enclosing scopes and `scoped_match` finds the
+nearest matching root with no limit between; the distance is the proximity bits. `@starting-style`: `DeclSet::starting` rules
+are matched only for an element's first style or after `display: none`, and handed to `anim_style_changed` as the before-change
+style; `display` interpolates per CSS Transitions 2.
+
+`::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
+`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
+
+View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
+the display list (nearest named owner) into canvas items through its own `CanvasPainter` (keeping the layout's `fonts_in_use`
+alive), runs the callback, captures the new state, and builds real DOM pseudo-elements (`godot-view-transition`, `godot-vt-*`,
+`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet.
+While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
+transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
+
+## Scrolling (task 184)
+
+`HtmlView` owns a `ScrollController` (`view/html_view_scroll.cpp`) and a `ViewScrollbars` (the layout's `ScrollbarProvider` and
+paint's `ScrollbarSource`). Every smooth, snapped or scripted scroll goes through `ScrollController::scroll_to`; snap candidates
+are collected per axis down to a nested scroll container; a container that scrolled is owed a snap, then `scrollsnapchange` and
+`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `process_frame_for_test`). It also owns bar drag,
+track repeat and trackpad momentum. `Box::scrollbar` folds into `Box::padding` in `resolve_edges()`, so a specified content-box
+size includes the bar; `Box::scrollport_rect()` (padding box less bars) is what scrolls and clips; `LayoutEngine::settle_scrollbars()`
+reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) and `layout()` repeats up to 3 passes, each polling
+`UpdateBudget`. Scrollbar parts are styled on demand by `StyleEngine::compute_part_style`, cached by `get_style_serial()`.
+Scroll and view timelines: `TimelineProvider` on the style engine, `ViewTimelines` in the view; `timelines_dirty` re-applies them
+after a scroll or layout, so they never keep `animate()` running. Parity: `sb_*` fixtures run Chrome without `--hide-scrollbars`
+and the Godot dump with classic bars.
+
+## Top layer, popovers and anchor positioning (tasks 215, 195)
+
+`Dom::top_layer_add/remove/get_top_layer` keep the ordered top layer (`STATE_TOP_LAYER`, `STATE_POPOVER_OPEN`; elements leaving the
+document are pruned). A top-layer box is absolutely positioned against the viewport whatever its ancestors clip or transform,
+adds nothing to their scroll overflow, and is painted and hit-tested last, in order (`LayoutTree::top_layer`, `Box::top_layer`).
+`::backdrop` is a real pseudo-element (`PSEUDO_ELEMENT_BACKDROP`); a hit on it targets its element. Modal dialogs, select/date/
+colour pickers, the validation bubble and the virtual cursor use the layer. Layout is not incremental while the layer is
+non-empty or anchored boxes exist. The Popover API is `view/html_view_popover.cpp` (auto/hint/manual stacks, light dismiss on
+press and release, `beforetoggle` synchronous, `toggle` at the next update, focus into and back with `ui_sound.quiet_focus`).
+Anchor positioning: `layout/anchor_layout.{h,cpp}` lays out boxes that name an anchor after everything else (`LayoutTree::
+anchored`, `anchor_index`; `AnchorSession` resolves `anchor()`/`anchor-size()` for `CalcNode`), tries `@position-try` and flip
+fallbacks (`StyleResult::position_try_rules`), and `LayoutEngine::reposition_anchored` re-places them from saved static positions
+at the start of `apply_sticky_offsets`, so anchors follow scroll containers. `Dom::get_implicit_anchor` is the popover invoker.
+`style/css_anchor_values.cpp` parses the values. The root's own `overflow` never clips the page in the display list (it belongs to
+the viewport).
+
+## Media, SVG and environment (task 188)
+
+`layout/media_provider.h` (`MediaProvider`: texture, size and poster for canvas and video) is filled by `view/html_media.{h,cpp}`
+(`MediaHost`: canvas textures/SubViewports/Images, a `VideoStreamPlayer` per `<video>` kept as an internal child, a nested
+`HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
+keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
+serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
+at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+`styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
+`BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
+whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
+face and inline layout splits runs where the face changes. Internal children (media, iframes) are skipped by the slot loops
+(`get_child_count(false)`). Every new load goes through the ResourceGate.
+
+## Multi-column, subgrid and masonry (task 185)
+
+A multicol container (`ComputedStyle::is_multicol()`) lays its content out in `layout/multicol_layout.cpp` inside `layout_block()`:
+each run of children as one tall flow at the column width, then cut into columns; balancing grows the height by the smallest
+step that changes any column, as Chrome does. Inside it the layout cache is off, so a change in a column re-lays the container,
+and a box inside a multicol is never an incremental region root. A block cut over columns keeps `Box::block_fragments`
+(`border_rect` is the union); a container's rules are `Box::column_rules`; painting and hit testing go per piece. Flex, grid,
+table and nested multicol containers are not fragmented (they move whole). A subgrid gets its tracks from the parent through
+`SubgridImport` in `grid_layout.cpp`, valid only while the parent lays it out; the parent sizes the axis with the subgrid's items
+as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
+`display: grid-lanes`, which matched on two pages).
+

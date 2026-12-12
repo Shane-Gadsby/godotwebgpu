@@ -46,7 +46,7 @@ function findPlaywright() {
 }
 
 function serve(rootDir) {
-	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png"};
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"};
 	const server = http.createServer((req, res) => {
 		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
 		const file = path.join(rootDir, rel);
@@ -82,7 +82,8 @@ for (const n of todo) {
 const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
 const server = await serve(HERE);
 const port = server.address().port;
-const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--disable-lcd-text", "--font-render-hinting=none"];
+const baseArgs = ["--hide-scrollbars", "--mute-audio", "--disable-lcd-text", "--font-render-hinting=none"];
+const args = [...baseArgs, "--force-device-scale-factor=1"];
 const systemChrome = chromeExecutable();
 let browser, which;
 if (fs.existsSync(systemChrome)) {
@@ -93,21 +94,37 @@ if (fs.existsSync(systemChrome)) {
 	which = "chromium (playwright bundled)";
 }
 console.log(`chrome_shot: ${which} ${browser.version()}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
-const ctx = await browser.newContext({viewport: VIEWPORT, deviceScaleFactor: 1});
+// A fixture whose name ends in _2x is shot at device scale factor 2 (800x600 pixels): the Godot half draws it in an 800x600 window with
+// the canvas scaled 2x, so the SVG and image-set() cases can be judged at the density they exist for.
+const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x"))}];
+const wants2x = todo.filter((n) => n.endsWith("_2x"));
+if (wants2x.length) {
+	const args2 = [...baseArgs, "--force-device-scale-factor=2"];
+	const browser2 = fs.existsSync(systemChrome)
+		? await launchChrome({mode: "plain", headless: true, args: args2, pw, executablePath: systemChrome})
+		: await launchChrome({mode: "plain", headless: true, args: args2, pw});
+	shots.push({scale: 2, browser: browser2, names: wants2x});
+}
 let failed = 0;
-for (const n of todo) {
-	const page = await ctx.newPage();
-	try {
-		await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
-		await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
-		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-		await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
-		console.log("  " + n);
-	} catch (e) {
-		console.error(`chrome_shot: ${n}: ${e}`);
-		failed++;
+for (const group of shots) {
+	const ctx = await group.browser.newContext({viewport: VIEWPORT, deviceScaleFactor: group.scale});
+	for (const n of group.names) {
+		const page = await ctx.newPage();
+		try {
+			await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
+			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
+			console.log("  " + n);
+		} catch (e) {
+			console.error(`chrome_shot: ${n}: ${e}`);
+			failed++;
+		}
+		await page.close();
 	}
-	await page.close();
+	if (group.scale !== 1) {
+		await group.browser.close();
+	}
 }
 await browser.close();
 server.close();

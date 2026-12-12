@@ -976,7 +976,40 @@ bool FormControls::request_submit(HtmlView &p_view, NodeId p_form, NodeId p_subm
 	if (!skip && !report_validity(p_view, p_form)) {
 		return false;
 	}
-	p_view._fire("submit", p_form, true, true);
+	if (!p_view._fire("submit", p_form, true, true)) {
+		return true; // preventDefault(): the page handles it
+	}
+	// <form method="dialog"> (or the submitter's formmethod) closes the dialog it is in, with the submitter's value as the
+	// dialog's return value (HTML Standard 4.10.21.3: with no submitter the return value is left as it was).
+	String method;
+	if (p_submitter != INVALID_NODE && dom.is_alive(p_submitter)) {
+		if (const String *fm = dom.get_attribute(p_submitter, StringName("formmethod"))) {
+			method = fm->strip_edges().to_lower();
+		}
+	}
+	if (method.is_empty()) {
+		if (const String *m = dom.get_attribute(p_form, StringName("method"))) {
+			method = m->strip_edges().to_lower();
+		}
+	}
+	if (method == "dialog") {
+		static const StringName dialog_tag("dialog");
+		for (NodeId a = dom.get(p_form).parent; a != INVALID_NODE; a = dom.get(a).parent) {
+			if (dom.get(a).tag == dialog_tag) {
+				if (p_view.dialog_is_open(a)) {
+					String value;
+					const String *v = p_submitter != INVALID_NODE && dom.is_alive(p_submitter) ? dom.get_attribute(p_submitter, StringName("value")) : nullptr;
+					if (v) {
+						value = *v;
+						p_view.dialog_close(a, &value);
+					} else {
+						p_view.dialog_close(a);
+					}
+				}
+				break;
+			}
+		}
+	}
 	return true;
 }
 
@@ -1121,6 +1154,7 @@ void FormControls::_sync_bubble(HtmlView &p_view, NodeId p_node) {
 	NodeId b = part;
 	if (b == INVALID_NODE) {
 		b = dom.create_internal(p_node, StringName("-godot-pe-validation-bubble"));
+		dom.top_layer_add(b);
 	}
 	NodeId text = INVALID_NODE;
 	for (NodeId c = dom.get(b).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {

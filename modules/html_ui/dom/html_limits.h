@@ -53,6 +53,8 @@ struct Limits {
 	// Resources.
 	int32_t max_image_dimension = 8192; // Longest side, in pixels, of an image the page may use.
 	int32_t max_images = 1024; // Different images one page may use.
+	int32_t max_svg_cache_bytes = 32 * 1024 * 1024; // Pixels of rasterised SVG kept for reuse (all views share one cache); the oldest go first.
+	int32_t max_iframe_depth = 3; // <iframe> inside <iframe> inside ...; a deeper one stays empty.
 	int32_t max_animations = 2048; // Transitions and keyframe animations running at once; a new one past it jumps to its end.
 	// Time.
 	int32_t update_budget_ms = 1000; // One style + layout + paint update; 0 is unlimited.

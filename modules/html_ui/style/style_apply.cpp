@@ -83,11 +83,13 @@ const ComputedStyle &css_initial_style() {
 		initial.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
 		initial.border_color[0] = initial.border_color[1] = initial.border_color[2] = initial.border_color[3] = initial.color;
 		initial.outline_color = initial.color;
+		initial.column_rule_color = initial.color;
 		initial.text_decoration_color = initial.color;
 		for (int i = 0; i < 4; i++) {
 			initial.border_width[i] = 3.0f;
 		}
 		initial.outline_width = 3.0f;
+		initial.column_rule_width = 3.0f;
 		done = true;
 	}
 	return initial;
@@ -198,6 +200,9 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.caret_color = p.caret_color;
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
+	s.scrollbar_color_auto = p.scrollbar_color_auto;
+	s.scrollbar_thumb_color = p.scrollbar_thumb_color;
+	s.scrollbar_track_color = p.scrollbar_track_color;
 	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
 		s.sound[i] = p.sound[i];
 	}
@@ -205,11 +210,16 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.sound_pitch_min = p.sound_pitch_min;
 	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
+	s.fill = p.fill;
+	s.stroke = p.stroke;
+	s.stroke_width = p.stroke_width;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
+	s.orphans = p.orphans;
+	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
@@ -250,6 +260,8 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.row_gap;
 		case CSS_PROP_COLUMN_GAP:
 			return &s.column_gap;
+		case CSS_PROP_COLUMN_WIDTH:
+			return &s.column_width;
 		default:
 			return nullptr;
 	}
@@ -265,6 +277,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_OUTLINE_WIDTH:
 			return &s.outline_width;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return &s.column_rule_width;
 		case CSS_PROP_OUTLINE_OFFSET:
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
@@ -299,6 +313,8 @@ Color *css_color_field(CssProp p, ComputedStyle &s) {
 			return &s.color;
 		case CSS_PROP_OUTLINE_COLOR:
 			return &s.outline_color;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return &s.column_rule_color;
 		case CSS_PROP_TEXT_DECORATION_COLOR:
 			return &s.text_decoration_color;
 		case CSS_PROP_BACKGROUND_COLOR:
@@ -342,6 +358,36 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 	}
 	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
 		to.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP] = from.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP];
+		return;
+	}
+	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
+		to.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP] = from.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP];
+		return;
+	}
+	if (p == CSS_PROP_SCROLL_SNAP_TYPE) {
+		to.scroll_snap_axis = from.scroll_snap_axis;
+		to.scroll_snap_strict = from.scroll_snap_strict;
+		return;
+	}
+	if (p == CSS_PROP_OVERSCROLL_BEHAVIOR_X || p == CSS_PROP_OVERSCROLL_BEHAVIOR_Y) {
+		const int axis = p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1;
+		to.overscroll_behavior[axis] = from.overscroll_behavior[axis];
+		return;
+	}
+	if (p == CSS_PROP_SCROLLBAR_COLOR) {
+		to.scrollbar_color_auto = from.scrollbar_color_auto;
+		to.scrollbar_thumb_color = from.scrollbar_thumb_color;
+		to.scrollbar_track_color = from.scrollbar_track_color;
+		return;
+	}
+	if (p == CSS_PROP_SCROLL_SNAP_ALIGN) {
+		to.scroll_snap_align[0] = from.scroll_snap_align[0];
+		to.scroll_snap_align[1] = from.scroll_snap_align[1];
+		return;
+	}
+	if (p == CSS_PROP_VIEW_TIMELINE_INSET) {
+		to.view_timeline_inset[0] = from.view_timeline_inset[0];
+		to.view_timeline_inset[1] = from.view_timeline_inset[1];
 		return;
 	}
 	switch (p) {
@@ -418,6 +464,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
+			CP(CSS_PROP_FILL, fill)
+			CP(CSS_PROP_STROKE, stroke)
+			CP(CSS_PROP_STROKE_WIDTH, stroke_width)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
@@ -490,6 +539,20 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_JUSTIFY_SELF, justify_self)
 			CP(CSS_PROP_ROW_GAP, row_gap)
 			CP(CSS_PROP_COLUMN_GAP, column_gap)
+			CP(CSS_PROP_COLUMN_COUNT, column_count)
+			CP(CSS_PROP_COLUMN_WIDTH, column_width)
+			CP(CSS_PROP_COLUMN_FILL, column_fill)
+			CP(CSS_PROP_COLUMN_SPAN, column_span)
+			CP(CSS_PROP_COLUMN_RULE_WIDTH, column_rule_width)
+			CP(CSS_PROP_COLUMN_RULE_STYLE, column_rule_style)
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			to.column_rule_color = from_initial ? to.color : from.column_rule_color;
+			return;
+			CP(CSS_PROP_BREAK_BEFORE, break_before)
+			CP(CSS_PROP_BREAK_AFTER, break_after)
+			CP(CSS_PROP_BREAK_INSIDE, break_inside)
+			CP(CSS_PROP_ORPHANS, orphans)
+			CP(CSS_PROP_WIDOWS, widows)
 			CP(CSS_PROP_GRID_TEMPLATE_COLUMNS, grid_template_columns)
 			CP(CSS_PROP_GRID_TEMPLATE_ROWS, grid_template_rows)
 			CP(CSS_PROP_GRID_TEMPLATE_AREAS, grid_template_areas)
@@ -510,6 +573,16 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
+			CP(CSS_PROP_POSITION_AREA, position_area)
+			CP(CSS_PROP_POSITION_TRY_FALLBACKS, position_try_fallbacks)
+			CP(CSS_PROP_POSITION_TRY_ORDER, position_try_order)
+			CP(CSS_PROP_POSITION_VISIBILITY, position_visibility)
+		case CSS_PROP_POSITION_ANCHOR:
+			to.position_anchor = from.position_anchor;
+			to.position_anchor_none = from.position_anchor_none;
+			to.position_anchor_auto = from.position_anchor_auto;
+			return;
 			CP(CSS_PROP_VIEW_TRANSITION_NAME, view_transition_name)
 			CP(CSS_PROP_APPEARANCE, appearance)
 			CP(CSS_PROP_RESIZE, resize)
@@ -541,6 +614,14 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP__GODOT_SOUND_ERROR, sound[ComputedStyle::SOUND_ERROR])
 			CP(CSS_PROP__GODOT_SOUND_VOLUME, sound_volume)
 			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
+			CP(CSS_PROP_SCROLL_SNAP_STOP, scroll_snap_stop)
+			CP(CSS_PROP_SCROLLBAR_WIDTH, scrollbar_width)
+			CP(CSS_PROP_SCROLLBAR_GUTTER, scrollbar_gutter)
+			CP(CSS_PROP_SCROLL_TIMELINE_NAME, scroll_timeline_name)
+			CP(CSS_PROP_SCROLL_TIMELINE_AXIS, scroll_timeline_axis)
+			CP(CSS_PROP_VIEW_TIMELINE_NAME, view_timeline_name)
+			CP(CSS_PROP_VIEW_TIMELINE_AXIS, view_timeline_axis)
+			CP(CSS_PROP_TIMELINE_SCOPE, timeline_scope)
 #undef CP
 		default:
 			break;
@@ -657,6 +738,15 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 		case CSS_PROP_ANIMATION_TIMING_FUNCTION:
 			anims([](AnimationDef &d, const AnimationDef &s) { d.easing = s.easing; });
+			return;
+		case CSS_PROP_ANIMATION_TIMELINE:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.timeline = s.timeline; });
+			return;
+		case CSS_PROP_ANIMATION_RANGE_START:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.range_start = s.range_start; });
+			return;
+		case CSS_PROP_ANIMATION_RANGE_END:
+			anims([](AnimationDef &d, const AnimationDef &s) { d.range_end = s.range_end; });
 			return;
 		default:
 			break;
@@ -1297,6 +1387,91 @@ bool parse_shader_params(TokenReader &r, const StyleContext &ctx, Vector<ShaderP
 	return !r_out.is_empty();
 }
 
+// animation-timeline: auto | none | <dashed-ident> | scroll([<scroller> || <axis>]) | view([<axis> || <inset>]).
+bool parse_timeline_ref(TokenReader &r, const StyleContext &ctx, TimelineRef &r_out) {
+	const CssToken *k = r.peek();
+	if (!k) {
+		return false;
+	}
+	r_out = TimelineRef();
+	if (k->type == CSS_TOKEN_IDENT) {
+		if (css_ascii_eq(k->value, "auto")) {
+			r.next();
+			r_out.kind = TimelineRef::AUTO;
+			return true;
+		}
+		if (css_ascii_eq(k->value, "none")) {
+			r.next();
+			r_out.kind = TimelineRef::NONE;
+			return true;
+		}
+		if (k->value.begins_with("--")) {
+			r.next();
+			r_out.kind = TimelineRef::NAMED;
+			r_out.name = StringName(k->value);
+			return true;
+		}
+		return false;
+	}
+	if (k->type != CSS_TOKEN_FUNCTION) {
+		return false;
+	}
+	const bool is_scroll = css_ascii_eq(k->value, "scroll");
+	if (!is_scroll && !css_ascii_eq(k->value, "view")) {
+		return false;
+	}
+	TokenReader inner;
+	if (!r.enter_block(inner)) {
+		return false;
+	}
+	r_out.kind = is_scroll ? TimelineRef::SCROLL : TimelineRef::VIEW;
+	bool have_scroller = false, have_axis = false, have_inset = false;
+	while (!inner.at_end()) {
+		int val = 0;
+		if (is_scroll && !have_scroller && read_kw(inner, kw_timeline_scroller, val)) {
+			r_out.scroller = (uint8_t)val;
+			have_scroller = true;
+		} else if (!have_axis && read_kw(inner, kw_timeline_axis, val)) {
+			r_out.axis = (uint8_t)val;
+			have_axis = true;
+		} else if (!is_scroll && !have_inset) {
+			for (int i = 0; i < 2; i++) {
+				if (inner.at_end()) {
+					break;
+				}
+				if (inner.accept_ident("auto")) {
+					r_out.inset[i] = Length::make(Length::AUTO);
+				} else if (!css_parse_length_percentage(inner, ctx, r_out.inset[i])) {
+					return false;
+				}
+				if (i == 0) {
+					r_out.inset[1] = r_out.inset[0];
+				}
+			}
+			have_inset = true;
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+// animation-range-start / -end: normal | <length-percentage> | <range-name> <length-percentage>?
+bool parse_range_point(TokenReader &r, const StyleContext &ctx, RangePoint &r_out) {
+	r_out = RangePoint();
+	int val = 0;
+	if (read_kw(r, kw_range_name, val)) {
+		r_out.name = (RangePoint::Name)val;
+		if (r_out.name == RangePoint::NORMAL) {
+			return r.at_end();
+		}
+		if (r.at_end()) {
+			return true;
+		}
+	}
+	return css_parse_length_percentage(r, ctx, r_out.offset) && r.at_end();
+}
+
 const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 
 } // namespace
@@ -1321,6 +1496,9 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	}
 	if (p >= CSS_PROP_SCROLL_MARGIN_TOP && p <= CSS_PROP_SCROLL_MARGIN_LEFT) {
 		return css_parse_length(r, ctx, s.scroll_margin[p - CSS_PROP_SCROLL_MARGIN_TOP]) && r.at_end();
+	}
+	if (p >= CSS_PROP_SCROLL_PADDING_TOP && p <= CSS_PROP_SCROLL_PADDING_LEFT) {
+		return css_parse_length_percentage(r, ctx, s.scroll_padding[p - CSS_PROP_SCROLL_PADDING_TOP], LP_AUTO | LP_NON_NEGATIVE) && r.at_end();
 	}
 	if (p >= CSS_PROP_BORDER_TOP_STYLE && p <= CSS_PROP_BORDER_LEFT_STYLE) {
 		if (!kw_only(r, kw_border_style, v)) {
@@ -1416,6 +1594,69 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return css_parse_color(r, ctx, s.outline_color) && r.at_end();
 		case CSS_PROP_OUTLINE_OFFSET:
 			return css_parse_length(r, ctx, s.outline_offset) && r.at_end();
+		case CSS_PROP_COLUMN_COUNT: {
+			if (r.accept_ident("auto")) {
+				s.column_count = 0;
+				return r.at_end();
+			}
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			s.column_count = n;
+			return true;
+		}
+		case CSS_PROP_COLUMN_WIDTH:
+			return css_parse_length_percentage(r, ctx, s.column_width, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_FILL:
+			if (!kw_only(r, kw_column_fill, v)) {
+				return false;
+			}
+			s.column_fill = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_SPAN:
+			if (!kw_only(r, kw_column_span, v)) {
+				return false;
+			}
+			s.column_span = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return parse_border_width(r, ctx, s.column_rule_width) && r.at_end();
+		case CSS_PROP_COLUMN_RULE_STYLE:
+			if (!kw_only(r, kw_border_style, v)) {
+				return false;
+			}
+			s.column_rule_style = (BorderStyle)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return css_parse_color(r, ctx, s.column_rule_color) && r.at_end();
+		case CSS_PROP_BREAK_BEFORE:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_before = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_AFTER:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_after = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_INSIDE:
+			if (!kw_only(r, kw_break_inside, v)) {
+				return false;
+			}
+			s.break_inside = (uint8_t)v;
+			return true;
+		case CSS_PROP_ORPHANS:
+		case CSS_PROP_WIDOWS: {
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			(p == CSS_PROP_ORPHANS ? s.orphans : s.widows) = n;
+			return true;
+		}
 		case CSS_PROP_OVERFLOW_X:
 		case CSS_PROP_OVERFLOW_Y:
 			if (!kw_only(r, kw_overflow, v)) {
@@ -2131,6 +2372,66 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.forced_color_adjust = (uint8_t)v;
 			return true;
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE: {
+			SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			SvgPaint parsed;
+			if (r.accept_ident("none")) {
+				parsed.kind = SvgPaint::PAINT_NONE;
+			} else if (r.accept_ident("currentcolor")) {
+				parsed.kind = SvgPaint::PAINT_CURRENT_COLOR;
+			} else if (const CssToken *k = r.peek(); k && (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url")))) {
+				// A reference into the document (`url(#grad)`), not a file: kept as written.
+				parsed.kind = SvgPaint::PAINT_URL;
+				if (k->type == CSS_TOKEN_URL) {
+					parsed.url = k->value;
+					r.next();
+				} else {
+					TokenReader inner;
+					r.enter_block(inner);
+					const CssToken *str = inner.next();
+					if (!str || str->type != CSS_TOKEN_STRING) {
+						return false;
+					}
+					parsed.url = str->value;
+				}
+				if (!parsed.url.begins_with("#")) {
+					return false;
+				}
+				// A fallback colour after it is not used: a missing server draws nothing here.
+				if (!r.at_end()) {
+					Color ignored;
+					if (!css_parse_color(r, ctx, ignored) && !r.accept_ident("none")) {
+						return false;
+					}
+				}
+			} else if (css_parse_color(r, ctx, parsed.color)) {
+				parsed.kind = SvgPaint::PAINT_COLOR;
+			} else {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			paint = parsed;
+			return true;
+		}
+		case CSS_PROP_STROKE_WIDTH: {
+			float w = 0.0f;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+				w = (float)k->number;
+				r.next();
+			} else {
+				if (!css_parse_length(r, ctx, w, true)) {
+					return false;
+				}
+			}
+			if (!r.at_end() || w < 0.0f) {
+				return false;
+			}
+			s.stroke_width = w;
+			return true;
+		}
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -2575,6 +2876,192 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.scroll_behavior = (uint8_t)v;
 			return true;
+		case CSS_PROP_SCROLL_SNAP_TYPE: {
+			int strict = 0;
+			if (r.accept_ident("none")) {
+				v = 0;
+			} else if (!read_kw(r, kw_snap_axis, v) || (!r.at_end() && !read_kw(r, kw_snap_strict, strict))) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.scroll_snap_axis = (uint8_t)v;
+			s.scroll_snap_strict = v ? (uint8_t)strict : 0;
+			return true;
+		}
+		case CSS_PROP_SCROLL_SNAP_ALIGN: {
+			int a = 0, b = 0;
+			if (!read_kw(r, kw_snap_align, a)) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end() && !read_kw(r, kw_snap_align, b)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.scroll_snap_align[0] = (uint8_t)a;
+			s.scroll_snap_align[1] = (uint8_t)b;
+			return true;
+		}
+		case CSS_PROP_SCROLL_SNAP_STOP:
+			if (!kw_only(r, kw_snap_stop, v)) {
+				return false;
+			}
+			s.scroll_snap_stop = (uint8_t)v;
+			return true;
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
+		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
+			if (!kw_only(r, kw_overscroll, v)) {
+				return false;
+			}
+			s.overscroll_behavior[p == CSS_PROP_OVERSCROLL_BEHAVIOR_X ? 0 : 1] = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLLBAR_WIDTH:
+			if (!kw_only(r, kw_scrollbar_width, v)) {
+				return false;
+			}
+			s.scrollbar_width = (uint8_t)v;
+			return true;
+		case CSS_PROP_SCROLLBAR_COLOR: {
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.scrollbar_color_auto = true;
+				return true;
+			}
+			Color thumb, track;
+			if (!css_parse_color(r, ctx, thumb) || !css_parse_color(r, ctx, track) || !r.at_end()) {
+				return false;
+			}
+			s.scrollbar_color_auto = false;
+			s.scrollbar_thumb_color = thumb;
+			s.scrollbar_track_color = track;
+			return true;
+		}
+		case CSS_PROP_SCROLLBAR_GUTTER: {
+			if (r.accept_ident("auto")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.scrollbar_gutter = 0;
+				return true;
+			}
+			uint8_t bits = 0;
+			while (!r.at_end()) {
+				if (r.accept_ident("stable")) {
+					bits |= ComputedStyle::SCROLLBAR_GUTTER_STABLE;
+				} else if (r.accept_ident("both-edges")) {
+					bits |= ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES;
+				} else {
+					return false;
+				}
+			}
+			if (!(bits & ComputedStyle::SCROLLBAR_GUTTER_STABLE)) {
+				return false; // both-edges alone is not valid
+			}
+			s.scrollbar_gutter = bits;
+			return true;
+		}
+		case CSS_PROP_SCROLL_TIMELINE_NAME:
+		case CSS_PROP_VIEW_TIMELINE_NAME: {
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_IDENT || !r.at_end()) {
+				return false;
+			}
+			StringName name;
+			if (k->value.begins_with("--")) {
+				name = StringName(k->value);
+			} else if (!css_ascii_eq(k->value, "none")) {
+				return false;
+			}
+			(p == CSS_PROP_SCROLL_TIMELINE_NAME ? s.scroll_timeline_name : s.view_timeline_name) = name;
+			return true;
+		}
+		case CSS_PROP_SCROLL_TIMELINE_AXIS:
+		case CSS_PROP_VIEW_TIMELINE_AXIS:
+			if (!kw_only(r, kw_timeline_axis, v)) {
+				return false;
+			}
+			(p == CSS_PROP_SCROLL_TIMELINE_AXIS ? s.scroll_timeline_axis : s.view_timeline_axis) = (uint8_t)v;
+			return true;
+		case CSS_PROP_VIEW_TIMELINE_INSET: {
+			Length a = Length::make(Length::AUTO), b;
+			if (!r.accept_ident("auto") && !css_parse_length_percentage(r, ctx, a)) {
+				return false;
+			}
+			b = a;
+			if (!r.at_end()) {
+				if (r.accept_ident("auto")) {
+					b = Length::make(Length::AUTO);
+				} else if (!css_parse_length_percentage(r, ctx, b)) {
+					return false;
+				}
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.view_timeline_inset[0] = a;
+			s.view_timeline_inset[1] = b;
+			return true;
+		}
+		case CSS_PROP_TIMELINE_SCOPE: {
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.timeline_scope = names;
+				return true;
+			}
+			if (r.accept_ident("all")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				names.push_back(StringName("all"));
+				s.timeline_scope = names;
+				return true;
+			}
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--")) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+				r.accept(CSS_TOKEN_COMMA);
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.timeline_scope = names;
+			return true;
+		}
+		case CSS_PROP_ANIMATION_TIMELINE: {
+			Vector<TimelineRef> items;
+			if (!parse_list(r, items, [&](TokenReader &part, TimelineRef &t) { return parse_timeline_ref(part, ctx, t); })) {
+				return false;
+			}
+			ensure_animations(s);
+			for (int i = 0; i < s.animations.size(); i++) {
+				s.animations.write[i].timeline = items[i % items.size()];
+			}
+			return true;
+		}
+		case CSS_PROP_ANIMATION_RANGE_START:
+		case CSS_PROP_ANIMATION_RANGE_END: {
+			Vector<RangePoint> items;
+			if (!parse_list(r, items, [&](TokenReader &part, RangePoint &t) { return parse_range_point(part, ctx, t); })) {
+				return false;
+			}
+			ensure_animations(s);
+			for (int i = 0; i < s.animations.size(); i++) {
+				(p == CSS_PROP_ANIMATION_RANGE_START ? s.animations.write[i].range_start : s.animations.write[i].range_end) = items[i % items.size()];
+			}
+			return true;
+		}
 		case CSS_PROP__GODOT_HOLD_DURATION: {
 			double seconds = 0.0;
 			if (!css_parse_time(r, ctx, seconds) || !r.at_end() || seconds < 0.0) {
@@ -2629,6 +3116,108 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 				return false;
 			}
 			s.container_names = names;
+			return true;
+		}
+		case CSS_PROP_ANCHOR_NAME: {
+			// none | <dashed-ident>#
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.anchor_names = names;
+				return r.at_end();
+			}
+			TokenReader part;
+			while (r.split_comma(part)) {
+				const CssToken *k = part.next();
+				if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !part.at_end()) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.anchor_names = names;
+			return true;
+		}
+		case CSS_PROP_POSITION_ANCHOR: {
+			// normal | auto | none | <dashed-ident>
+			if (r.accept_ident("normal")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			if (r.accept_ident("auto")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = true;
+				return r.at_end();
+			}
+			if (r.accept_ident("none")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = true;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !r.at_end()) {
+				return false;
+			}
+			s.position_anchor = StringName(k->value);
+			s.position_anchor_none = false;
+			s.position_anchor_auto = false;
+			return true;
+		}
+		case CSS_PROP_POSITION_AREA: {
+			if (r.accept_ident("none")) {
+				s.position_area = PositionArea();
+				return r.at_end();
+			}
+			PositionArea area;
+			if (!css_parse_position_area(r, area) || !r.at_end()) {
+				return false;
+			}
+			s.position_area = area;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_FALLBACKS: {
+			Vector<PositionTryOption> list;
+			if (!css_parse_position_try_fallbacks(r, list)) {
+				return false;
+			}
+			s.position_try_fallbacks = list;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_ORDER: {
+			static const CssKeyword kw_try_order[] = { { "normal", 0 }, { "most-width", 1 }, { "most-height", 2 }, { "most-block-size", 3 }, { "most-inline-size", 4 } };
+			if (!kw_only(r, kw_try_order, v)) {
+				return false;
+			}
+			s.position_try_order = (uint8_t)v;
+			return true;
+		}
+		case CSS_PROP_POSITION_VISIBILITY: {
+			// always | [ anchors-valid || anchors-visible || no-overflow ]
+			if (r.accept_ident("always")) {
+				s.position_visibility = ComputedStyle::POSITION_VISIBILITY_ALWAYS;
+				return r.at_end();
+			}
+			uint8_t bits = 0;
+			while (!r.at_end()) {
+				if (r.accept_ident("anchors-valid")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VALID;
+				} else if (r.accept_ident("anchors-visible")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VISIBLE;
+				} else if (r.accept_ident("no-overflow")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_NO_OVERFLOW;
+				} else {
+					return false;
+				}
+			}
+			if (bits == 0) {
+				return false;
+			}
+			s.position_visibility = bits;
 			return true;
 		}
 		case CSS_PROP_VIEW_TRANSITION_NAME: {
@@ -2733,6 +3322,11 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	} else {
 		s.outline_width = _snap_border_width(s.outline_width);
 	}
+	if (s.column_rule_style == BORDER_NONE || s.column_rule_style == BORDER_HIDDEN) {
+		s.column_rule_width = 0.0f;
+	} else {
+		s.column_rule_width = _snap_border_width(s.column_rule_width);
+	}
 	if (s.overflow_x != OVERFLOW_VISIBLE && s.overflow_x != OVERFLOW_CLIP && s.overflow_y == OVERFLOW_VISIBLE) {
 		s.overflow_y = OVERFLOW_AUTO;
 	} else if (s.overflow_y != OVERFLOW_VISIBLE && s.overflow_y != OVERFLOW_CLIP && s.overflow_x == OVERFLOW_VISIBLE) {
@@ -2746,6 +3340,14 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	bool parent_container = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
 	if (p_is_root || parent_container || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 		s.display = _blockify(s.display);
+	}
+	{
+		auto uses = [](const Length &l) { return l.calc.is_valid() && Object::cast_to<CalcNode>(l.calc.ptr())->uses_anchor(); };
+		bool any = uses(s.width) || uses(s.height) || uses(s.min_width) || uses(s.min_height) || uses(s.max_width) || uses(s.max_height);
+		for (int i = 0; i < 4 && !any; i++) {
+			any = uses(s.inset[i]) || uses(s.margin[i]);
+		}
+		s.uses_anchor_functions = any;
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
@@ -2817,7 +3419,7 @@ bool eq(const Gradient &a, const Gradient &b) {
 	return eq(a.stops, b.stops);
 }
 bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
-	if (a.image_kind != b.image_kind || a.url != b.url || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
+	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -2853,7 +3455,7 @@ bool eq(const ContentItem &a, const ContentItem &b) {
 	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
-	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing);
+	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing) && a.timeline == b.timeline && a.range_start == b.range_start && a.range_end == b.range_end;
 }
 bool eq(const GridTrackSize &a, const GridTrackSize &b) {
 	return a.kind == b.kind && a.min == b.min && a.max == b.max && a.fr == b.fr && a.max_is_fr == b.max_is_fr;
@@ -2865,7 +3467,7 @@ bool eq(const GridRepeat &a, const GridRepeat &b) {
 	return a.kind == b.kind && a.count == b.count && a.insert_index == b.insert_index && eq(a.tracks, b.tracks) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridTrackList &a, const GridTrackList &b) {
-	return a.none == b.none && a.subgrid == b.subgrid && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
+	return a.none == b.none && a.subgrid == b.subgrid && a.masonry == b.masonry && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridLine &a, const GridLine &b) {
 	return a.kind == b.kind && a.value == b.value && a.name == b.name;
@@ -3011,6 +3613,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(image_rendering)
+	PAINT(fill)
+	PAINT(stroke)
+	PAINT(stroke_width)
 	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)
@@ -3072,6 +3677,18 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(justify_self)
 	LAYOUT(row_gap)
 	LAYOUT(column_gap)
+	LAYOUT(column_count)
+	LAYOUT(column_width)
+	LAYOUT(column_fill)
+	LAYOUT(column_span)
+	PAINT(column_rule_width)
+	PAINT(column_rule_style)
+	PAINT(column_rule_color)
+	LAYOUT(break_before)
+	LAYOUT(break_after)
+	LAYOUT(break_inside)
+	LAYOUT(orphans)
+	LAYOUT(widows)
 	LAYOUT(grid_template_columns)
 	LAYOUT(grid_template_rows)
 	LAYOUT(grid_template_areas)
@@ -3092,6 +3709,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	LAYOUT(anchor_names)
+	LAYOUT(position_anchor)
+	LAYOUT(position_anchor_none)
+	LAYOUT(position_anchor_auto)
+	LAYOUT(position_area)
+	LAYOUT(position_try_fallbacks)
+	LAYOUT(position_try_order)
+	LAYOUT(position_visibility)
 	PAINT(view_transition_name)
 	LAYOUT(appearance)
 	PAINT(accent_auto)
@@ -3112,7 +3737,27 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(scroll_behavior)
 	for (int i = 0; i < 4; i++) {
 		OTHER(scroll_margin[i])
+		OTHER(scroll_padding[i])
 	}
+	OTHER(scroll_snap_axis)
+	OTHER(scroll_snap_strict)
+	OTHER(scroll_snap_align[0])
+	OTHER(scroll_snap_align[1])
+	OTHER(scroll_snap_stop)
+	OTHER(overscroll_behavior[0])
+	OTHER(overscroll_behavior[1])
+	LAYOUT(scrollbar_width)
+	LAYOUT(scrollbar_gutter)
+	PAINT(scrollbar_color_auto)
+	PAINT(scrollbar_thumb_color)
+	PAINT(scrollbar_track_color)
+	OTHER(scroll_timeline_name)
+	OTHER(scroll_timeline_axis)
+	OTHER(view_timeline_name)
+	OTHER(view_timeline_axis)
+	OTHER(view_timeline_inset[0])
+	OTHER(view_timeline_inset[1])
+	OTHER(timeline_scope)
 	OTHER(custom_properties)
 #undef LAYOUT
 #undef PAINT

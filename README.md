@@ -93,7 +93,21 @@ Technical documentation: [Architecture and design](webgpu_site/ARCHITECTURE_AND_
 | Safari, macOS and iOS | Untested. No Mac is available to this project. |
 | Firefox, Android | Not supported. |
 
-A browser without WebGPU cannot run these exports. The web templates are built without the WebGL renderer.
+A browser without WebGPU cannot run a WebGPU export. The Web preset's **Renderer** option (`variant/renderer`) decides what
+an export does about that:
+
+| Renderer | The export runs | Templates it needs |
+| --- | --- | --- |
+| **WebGPU** (the default) | The project's own renderer, Forward+ or Mobile, on WebGPU. A browser without WebGPU shows an error. | `web*` |
+| **WebGL 2 (Compatibility)** | The Compatibility renderer on WebGL 2, whatever the project's web renderer says. No shader baking, no shader packs; VRAM compression as in stock Godot. | `web_webgl*` |
+| **WebGPU with WebGL 2 fallback** | Both builds in one export with one main `.pck`. The page asks for a WebGPU adapter and runs WebGPU on a hardware one; with no WebGPU, no adapter, a software ("fallback") adapter or a device that cannot be created, it runs the WebGL 2 build with Compatibility, and prints one console line saying which renderer and why. | both |
+
+The WebGL 2 templates are separate builds of the engine (`webgpu=no opengl3=yes`), so a WebGPU export carries no GLES3 code
+and a WebGL 2 export no WebGPU driver. In a fallback export the WebGPU shader packs are downloaded only on the WebGPU path,
+and the texture pack (BC or ETC2/ASTC) is chosen from the formats of whichever renderer runs. Compatibility lacks Forward+
+features such as VoxelGI, SDFGI, screen-space reflections and ambient occlusion, volumetric fog, TAA and compute shaders in
+scripts; the export warns about the ones the project uses. `?godot_renderer=webgl` or `?godot_renderer=webgpu` in the
+page's address forces one renderer of a fallback export.
 
 ## Compatibility: native, WebGL and WebGPU
 
@@ -257,6 +271,7 @@ These work in every export, not only on the web. Full documentation is on the
 - **Threaded renderer on the web:** threaded exports can render on their own thread with an `OffscreenCanvas`
   (`variant/separate_render_thread`, off by default: opt in per preset).
 - **Web export options:**
+  - `variant/renderer` picks WebGPU, WebGL 2 (Compatibility) or WebGPU with a WebGL 2 fallback (see Browser support).
   - `html/orientation` locks portrait or landscape.
   - `html/fullscreen_on_first_tap` switches phones to fullscreen on the first tap.
   - `rendering/occlusion_culling` turns occlusion culling off for an export. Unlike stock Godot, the web templates
@@ -350,12 +365,15 @@ scons platform=linuxbsd target=editor -j$(nproc)
 source ~/emsdk/emsdk_env.sh
 scons platform=web target=template_release webgpu=yes opengl3=no threads=no -j$(nproc)
 
+# WebGL 2 web export template, for the "WebGL 2" and "WebGPU with WebGL 2 fallback" renderers (installed as web_webgl*):
+scons platform=web target=template_release webgpu=no opengl3=yes threads=no -j$(nproc)
+
 # wgsl_convert_cli, the shader converter the editor runs at export time (keep it next to the editor binary):
 ./drivers/webgpu/wgsl_cli/build.sh
 ```
 
-`./build-linux.sh` builds everything in one go: the editor, the Linux templates, all eight web template variants and
-the editor plugins. It applies the Emscripten patches GDExtension builds need. macOS and Windows have `build-macos.sh`
+`./build-linux.sh` builds everything in one go: the editor, the Linux templates, all eight WebGPU web template variants,
+the eight WebGL 2 ones (`--skip-webgl` leaves them out) and the editor plugins. It applies the Emscripten patches GDExtension builds need. macOS and Windows have `build-macos.sh`
 and `build-windows.ps1`.
 
 The general build instructions are in

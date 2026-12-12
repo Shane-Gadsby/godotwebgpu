@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sb_overflow_auto</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.box{position:absolute;top:10px;width:200px;height:100px;background:#eee}.tall{height:300px;background:#cde}.wide{width:400px;height:20px;background:#dec}#a{left:10px;overflow:auto}#b{left:230px;overflow:auto}#c{left:450px;overflow:auto}#d{left:10px;top:130px;overflow:auto}#e{left:230px;top:130px;overflow-y:auto;overflow-x:hidden}
+</style>
+</head>
+<body>
+<div id="a" class="box"><div id="a1" style="height:20px">short</div></div><div id="b" class="box"><div id="b1" class="tall">tall</div><div id="b2" style="height:10px">after</div></div><div id="c" class="box"><div id="c1" class="wide">wide</div></div><div id="d" class="box"><div id="d1" style="height:90px;background:#cde">fits only without the bar</div><div id="d2" style="height:11px">x</div></div><div id="e" class="box"><div id="e1" class="tall">tall</div></div>
+</body>
+</html>

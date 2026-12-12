@@ -447,6 +447,8 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		bx.border_rect = Rect2();
 		bx.first_baseline = NAN;
 		bx.last_baseline = NAN;
+		bx.block_fragments.clear();
+		bx.column_rules.clear();
 	}
 	const ComputedStyle &s = st(p_box);
 	resolve_edges(p_box, p_cb_width);
@@ -454,6 +456,10 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 
 	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
 	float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	// A specified content-box width or height includes the room scrollbars take (clientWidth is less than width), so the scrollbars
+	// are not part of what is added to it to get the border box.
+	const float bar_w = bx.scrollbar.left + bx.scrollbar.right;
+	const float bar_h = bx.scrollbar.top + bx.scrollbar.bottom;
 	const float mar_w = bx.margin.left + bx.margin.right;
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
@@ -491,7 +497,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		bool definite = w.kind == Length::FIXED && !(w.has_percent() && p_cb_width < 0.0f);
 		if (definite) {
 			float v = w.resolve(p_cb_width);
-			border_w = border_box_sizing ? MAX(v, bp_w) : v + bp_w;
+			border_w = border_box_sizing ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w;
 		} else if (w.kind == Length::MIN_CONTENT) {
 			border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
 		} else if (w.kind == Length::MAX_CONTENT) {
@@ -515,7 +521,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 			if (ratio > 0.0f && s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 				float hv = s.height.resolve(p_cb_height);
 				float ch = border_box_sizing ? MAX(0.0f, hv - bp_h) : hv;
-				border_w = ch * ratio + bp_w;
+				border_w = ch * ratio + bp_w - bar_w;
 			}
 		}
 		border_w = eng.clamp_width(p_box, border_w, p_cb_width);
@@ -554,7 +560,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		spec_h = forced_h;
 	} else if (s.height.kind == Length::FIXED && !(s.height.has_percent() && p_cb_height < 0.0f)) {
 		float v = s.height.resolve(p_cb_height);
-		spec_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
+		spec_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 		spec_h = eng.clamp_height(p_box, spec_h, p_cb_height);
 	}
 	// A table's height is a minimum: the rows grow to it (CSS 2 section 17.5.3).
@@ -577,6 +583,14 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	if (table_box) {
 		content_h = layout_table(p_box, table_min_h >= 0.0f ? MAX(0.0f, table_min_h - bp_h) : -1.0f);
 		empty = false;
+	} else if (s.is_multicol() && bx.type == BOX_BLOCK_CONTAINER && (bx.has_inline_children || bx.first_child != INVALID_BOX)) {
+		// Multi-column layout (multicol_layout.cpp). An auto height is limited by max-height, which the columns fill before they overflow.
+		float max_content_h = -1.0f;
+		if (height_auto && s.max_height.kind == Length::FIXED && !(s.max_height.has_percent() && p_cb_height < 0.0f)) {
+			const float mv = s.max_height.resolve(p_cb_height);
+			max_content_h = MAX(0.0f, border_box_sizing ? mv - bp_h : mv);
+		}
+		content_h = layout_multicol(p_box, content_left, content_top, content_w, child_cb_h, max_content_h, empty);
 	} else if (bx.has_inline_children) {
 		eng.layout_inline_content(p_box, content_w, child_cb_h);
 		Box &b2 = b(p_box);

@@ -377,6 +377,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.parent = p_parent;
 	c.root_font_size = root_font_size;
 	c.text_scale = env.text_scale;
+	c.device_pixel_ratio = env.device_pixel_ratio;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -742,6 +743,10 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_GAMEPAD;
 		case PSEUDO_OPEN:
 			return STATE_OPEN;
+		case PSEUDO_POPOVER_OPEN:
+			return STATE_POPOVER_OPEN;
+		case PSEUDO_TOP_LAYER:
+			return STATE_TOP_LAYER;
 		case PSEUDO_VALID:
 		case PSEUDO_INVALID:
 			return STATE_INVALID;
@@ -1742,6 +1747,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
+		case CSS_RULE_POSITION_TRY:
+			position_try[StringName(r.name)] = &r;
+			break;
 		case CSS_RULE_FONT_FACE:
 			font_faces.push_back(&r);
 			break;
@@ -1919,13 +1927,14 @@ void StyleEngine::Impl::rebuild_index() {
 	by_class.clear();
 	by_tag.clear();
 	universal.clear();
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		pseudo_selectors[i].clear();
 	}
 	keyframes.clear();
+	position_try.clear();
 	font_faces.clear();
 	registered.clear();
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		has_pseudo_rules[i] = false;
 	}
 	has_ancestor_deps = false;
@@ -2187,6 +2196,7 @@ void StyleEngine::Impl::apply_plain_declarations(const Vector<CssDeclaration> &p
 		if (css_has_var(value)) {
 			CssTokenList out;
 			CustomLookup lk(r_style.custom_properties.ptr());
+			lk.env_vars = &env.env_vars;
 			if (!css_substitute_var(value.ptr(), value.size(), lk, out)) {
 				continue;
 			}
@@ -2266,6 +2276,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 	}
 	CustomResolver cres;
+	cres.env_vars = &env.env_vars;
 	if (build_custom) {
 		cres.raw = &cr.custom;
 		cres.parent = p_parent && p_parent->custom_properties.is_valid() ? p_parent->custom_properties.ptr() : nullptr;
@@ -2301,6 +2312,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 
 	CustomLookup lookup(s.custom_properties.ptr());
+	lookup.env_vars = &env.env_vars;
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
@@ -2420,6 +2432,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			ctx.root_font_size = root_font_size = s.font_size;
 		}
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
+		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {
 		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
@@ -2446,13 +2461,15 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
 	impl->index_valid = false;
+	impl->style_serial++;
 }
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
 	impl->env = p_env;
 	if (!same) {
+		impl->style_serial++;
 		impl->index_valid = false;
 	}
 }
@@ -2632,6 +2649,7 @@ void StyleEngine::set_max_animations(int32_t p_max) {
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	r_result.position_try_rules = &I.position_try;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
@@ -2687,7 +2705,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		if (!I.has_any_pseudo_rules()) {
 			return false;
 		}
-		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
 				return true;
 			}
@@ -2769,7 +2787,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function;
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
 			// `inherit` on a property that does not inherit reads the parent's computed value, which the share key holds as the
 			// parent's style class (a class names exactly one computed style), so it does not stop sharing. (The first version
 			// of sharing refused on it, and the UA stylesheet's `vertical-align: inherit` made that every page.)
@@ -2909,11 +2927,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
-			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
+			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 				uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
 				const int32_t *existing = r_result.pseudo_index.getptr(key);
 				bool present = false;
-				if (I.has_pseudo_rules[pe]) {
+				// ::backdrop only exists on an element in the top layer.
+				if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
 					I.cascade.clear();
 					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
 					if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {
@@ -3007,7 +3026,41 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			p_dom.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
 		}
 	}
+	if (any_change) {
+		I.style_serial++;
+	}
 	return any_change;
+}
+
+uint32_t StyleEngine::get_style_serial() const {
+	return impl->style_serial;
+}
+
+bool StyleEngine::has_pseudo_rules_for(PseudoElement p_pseudo) {
+	impl->ensure_index();
+	return impl->has_pseudo_rules[p_pseudo];
+}
+
+bool StyleEngine::compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style) {
+	Impl &I = *impl;
+	I.ensure_index();
+	if (!I.has_pseudo_rules[p_pseudo] || !p_dom.is_alive(p_node)) {
+		return false;
+	}
+	const int32_t slot = p_dom.get(p_node).style_index;
+	if (slot < 0 || slot >= p_result.styles.size() || slot >= I.font_keyword.size()) {
+		return false;
+	}
+	I.cascade.clear();
+	css_set_scrollbar_match_state(p_state);
+	I.collect_matches(p_dom, p_node, p_pseudo, nullptr, I.cascade);
+	css_set_scrollbar_match_state(0);
+	if (I.cascade.touched.is_empty()) {
+		return false;
+	}
+	int kw = 0;
+	I.compute_style(p_dom, p_node, &p_result.styles[slot], I.font_keyword[slot], p_pseudo, I.cascade, r_style, kw);
+	return true;
 }
 
 // ---- Script-set inline style ----

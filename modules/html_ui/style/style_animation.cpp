@@ -530,10 +530,23 @@ void StyleEngine::Impl::anim_apply_overlay(NodeId p_node, ElementAnim &ea, Compu
 	// Keyframe animations, in animation-name order (later ones win).
 	for (RunningAnimation &ra : ea.animations) {
 		const AnimationDef &def = ra.def;
-		double elapsed = (ra.paused_at >= 0.0 ? ra.paused_at : now) - ra.start_time - ra.paused_total;
-		double active = elapsed - def.delay;
 		double duration = def.duration;
-		double total = duration * (Math::is_inf(def.iteration_count) ? INFINITY : (double)def.iteration_count);
+		double active;
+		double total;
+		if (def.timeline.kind != TimelineRef::AUTO) {
+			// Scroll-driven: the position on the timeline's range replaces time. animation-duration: auto (0 here) is the whole range.
+			double frac = 0.0;
+			if (def.timeline.kind == TimelineRef::NONE || !timeline_provider || !timeline_provider->timeline_progress(p_node, def, frac)) {
+				continue; // an inactive timeline: the animation does not apply
+			}
+			duration = duration > 0.0 ? duration : 1.0;
+			total = duration * (Math::is_inf(def.iteration_count) ? 1.0 : (double)def.iteration_count);
+			active = frac < 0.0 ? -1.0 : (frac >= 1.0 ? total + 1.0 : frac * total);
+		} else {
+			const double elapsed = (ra.paused_at >= 0.0 ? ra.paused_at : now) - ra.start_time - ra.paused_total;
+			active = elapsed - def.delay;
+			total = duration * (Math::is_inf(def.iteration_count) ? INFINITY : (double)def.iteration_count);
+		}
 		bool apply = false;
 		double progress = 0.0;
 		bool after = false;
@@ -947,6 +960,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					CssTokenList value = d.value;
 					if (css_has_var(value)) {
 						MapLookup lk;
+						lk.env_vars = &env.env_vars;
 						lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
 						CssTokenList substituted;
 						if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {
@@ -1141,7 +1155,7 @@ bool StyleEngine::Impl::anim_update_element(Dom &p_dom, StyleResult &r_result, N
 	}
 	bool running = !ea.transitions.is_empty();
 	for (const RunningAnimation &ra : ea.animations) {
-		if (!ra.ended && ra.paused_at < 0.0) {
+		if (!ra.ended && ra.paused_at < 0.0 && ra.def.timeline.kind == TimelineRef::AUTO) {
 			running = true;
 		}
 	}
@@ -1178,6 +1192,21 @@ void StyleEngine::get_font_size_animating(HashSet<NodeId> &r_nodes) const {
 	}
 }
 
+void StyleEngine::set_timeline_provider(TimelineProvider *p_provider) {
+	impl->timeline_provider = p_provider;
+}
+
+bool StyleEngine::has_timeline_animations() const {
+	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
+		for (const RunningAnimation &ra : kv.value.animations) {
+			if (ra.def.timeline.kind != TimelineRef::AUTO && ra.def.timeline.kind != TimelineRef::NONE) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool StyleEngine::node_has_running_animation(NodeId p_node) const {
 	const ElementAnim *ea = impl->anims.getptr(p_node);
 	if (!ea) {
@@ -1201,9 +1230,10 @@ bool StyleEngine::has_active_animations() const {
 		if (!kv.value.transitions.is_empty()) {
 			return true;
 		}
-		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run.
+		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run. A scroll-driven one
+		// moves with the scroll position, not with time.
 		for (const RunningAnimation &a : kv.value.animations) {
-			if (!a.ended) {
+			if (!a.ended && a.def.timeline.kind == TimelineRef::AUTO) {
 				return true;
 			}
 		}
