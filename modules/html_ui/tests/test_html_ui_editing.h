@@ -36,6 +36,7 @@
 #include "../editor/source_edit.h"
 #include "../language/lang_document.h"
 #include "../language/lang_editing.h"
+#include "test_html_ui_timing.h"
 
 #include "core/input/input_event.h"
 #include "core/os/os.h"
@@ -725,6 +726,13 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] cost: a 3000 line page is a
 
 	// What the main thread pays for one typed character in the middle of the file: the edit, the line shift, a screenful repainted
 	// from the stale document. The analysis is somewhere else.
+	// The cost to compare it with, taken now, on the same machine in the same state: the analysis a slip would make the keystroke wait for.
+	Vector<double> analyse_runs;
+	for (int i = 0; i < 5; i++) {
+		const uint64_t r0 = OS::get_singleton()->get_ticks_usec();
+		sink += LangDocument::analyse("res://big.html", page)->get_lines().get_line_count();
+		analyse_runs.push_back((OS::get_singleton()->get_ticks_usec() - r0) / 1000.0);
+	}
 	Vector<double> typing_ms;
 	int background_runs = 0;
 	for (int i = 0; i < 30; i++) {
@@ -743,8 +751,11 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] cost: a 3000 line page is a
 	typing_ms.sort();
 	print_line(vformat("[editing perf] one typed character, main thread: median %.2f ms, worst %.2f ms; the background analysis kept up %d of 30 times", typing_ms[typing_ms.size() / 2], typing_ms[typing_ms.size() - 1], background_runs));
 	CHECK(sink != 0);
-	// Loose limits: they fail on a slip into something that waits for the analysis, not on a slow machine.
-	CHECK_LT(typing_ms[typing_ms.size() / 2], 8.0);
+	// A slip into something that waits for the analysis makes a keystroke cost at least one analysis more. Both are measured here and
+	// now, so a busy machine slows them alike (an absolute limit of 8 ms failed on every loaded run); a keystroke is a fifth to
+	// half of an analysis (the worker analysing the last one shares the machine with it), so one analysis has room for the noise.
+	const double analysis_ms = TestHtmlUITiming::median(analyse_runs);
+	CHECK_MESSAGE(typing_ms[typing_ms.size() / 2] < analysis_ms * 0.8, vformat("a keystroke took %.2f ms (median) beside %.2f ms for the analysis it must not wait for", typing_ms[typing_ms.size() / 2], analysis_ms));
 	for (int i = 0; i < 400 && !editor->is_document_current(); i++) {
 		MessageQueue::get_singleton()->flush();
 		OS::get_singleton()->delay_usec(2000);

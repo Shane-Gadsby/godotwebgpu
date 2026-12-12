@@ -307,6 +307,11 @@ public:
 
 	// ---- table_layout.cpp ----
 	bool is_table_box(BoxId p_box); // display: table / inline-table
+	// ---- content-visibility and contain-intrinsic-size (LayoutEngine, layout_engine.cpp) ----
+	bool in_skipped_contents(BoxId p_box); // some ancestor skips its contents (positioned_layout.cpp)
+	bool cv_is_skipped(BoxId p_box) { return eng.cv_is_skipped(p_box); }
+	uint8_t size_axes(BoxId p_box) { return eng.size_axes(p_box); }
+	float contain_intrinsic(BoxId p_box, bool p_inline_axis) { return eng.contain_intrinsic(p_box, p_inline_axis); }
 	// Lays out the table's grid, captions, rows and cells inside its already sized border box (border_rect.size.x is set, the
 	// box's frame has its border box at the origin). Returns the content height (captions included). p_min_height: the
 	// content height the table's own `height` asks for, or -1.
@@ -345,6 +350,50 @@ public:
 	BoxId lookup_anchor(BoxId p_box, const StringName &p_name); // the anchor p_box finds under a name (anchor-scope applied), or INVALID_BOX
 	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
+};
+
+// While it lives, a box whose contents are skipped has no children: the layout algorithms run over an empty box, which is all that
+// skipping needs (they all start from first_child). Records the box's state (Box::contents_skipped) for paint, hit testing and geometry.
+class ContentSkipScope {
+	FlowCtx &ctx;
+	BoxId id;
+	BoxId first = INVALID_BOX, last = INVALID_BOX;
+	bool inline_children = false;
+	bool active = false;
+
+public:
+	ContentSkipScope(FlowCtx &p_ctx, BoxId p_id) :
+			ctx(p_ctx), id(p_id) {
+		Box &bx = ctx.b(id);
+		const bool skipped = ctx.cv_is_skipped(id);
+		bx.contents_skipped = skipped;
+		if (skipped) {
+			ctx.tree.has_skipped = true;
+		}
+		if (!skipped) {
+			bx.contents_forced = false;
+			return;
+		}
+		if (bx.contents_forced) {
+			return; // laid out on demand (LayoutEngine::layout_skipped_contents): its descendants stay as they are
+		}
+		active = true;
+		first = bx.first_child;
+		last = bx.last_child;
+		inline_children = bx.has_inline_children;
+		bx.first_child = INVALID_BOX;
+		bx.last_child = INVALID_BOX;
+		bx.has_inline_children = false;
+		bx.lines.clear();
+	}
+	~ContentSkipScope() {
+		if (active) {
+			Box &bx = ctx.b(id);
+			bx.first_child = first;
+			bx.last_child = last;
+			bx.has_inline_children = inline_children;
+		}
+	}
 };
 
 } // namespace HtmlUI

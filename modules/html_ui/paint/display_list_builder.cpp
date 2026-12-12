@@ -3407,7 +3407,8 @@ class Builder {
 		emit_own(p_id);
 
 		Lists lists;
-		if (sc || clip) {
+		const bool contents_skipped = b.contents_skipped || (st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN); // content-visibility
+		if ((sc || clip) && !contents_skipped) {
 			collect(p_id, sc, lists);
 			lists.neg.sort_custom<ByZ>();
 			lists.pos.sort_custom<ByZ>();
@@ -3430,7 +3431,7 @@ class Builder {
 			}
 		}
 
-		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
+		if (!contents_skipped) {
 			paint_list(lists.neg);
 			walk_blocks(p_id);
 			if (b.has_border_override && st && st->border_collapse) {

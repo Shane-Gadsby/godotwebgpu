@@ -966,8 +966,8 @@ void FlexLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	float height;
 	if (cs.height >= 0.0f) {
 		height = cs.height;
-	} else if (style.size_contained_axes() & CONTAINER_AXIS_BLOCK) {
-		height = snap(e.clamp_height(id, cs.pbv, p_cb_h)); // Size containment: the content does not make the box taller.
+	} else if (e.size_axes(id) & CONTAINER_AXIS_BLOCK) {
+		height = snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)); // Size containment: the content does not make the box taller, contain-intrinsic-size does.
 	} else {
 		height = snap((row ? inner_cross : inner_main) + cs.pbv);
 	}
@@ -992,8 +992,8 @@ void LayoutEngine::layout_flex_container(BoxId p_box, const AvailableSpace &p_sp
 float LayoutEngine::flex_intrinsic_width(BoxId p_box, bool p_max) {
 	using namespace FlexGrid;
 	const ComputedStyle &s = *box(p_box).style;
-	if (s.size_contained_axes() & CONTAINER_AXIS_INLINE) {
-		return snap(style_pb(s, true)); // Inline-size containment: no content size.
+	if (size_axes(p_box) & CONTAINER_AXIS_INLINE) {
+		return snap(style_pb(s, true) + contain_intrinsic(p_box, true)); // Inline-size containment: no content size, contain-intrinsic-size instead.
 	}
 	const bool row = s.flex_direction == FLEX_ROW || s.flex_direction == FLEX_ROW_REVERSE;
 	const bool wrap = s.flex_wrap != FLEX_NOWRAP;
