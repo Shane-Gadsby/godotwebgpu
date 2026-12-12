@@ -450,6 +450,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][LivePreview] a click in the preview 
 	// Its rule is #last { margin: 2px }, on line 8 of the text (index 7), and the line is tinted.
 	CHECK_EQ(int(state["tinted_line"]), 7);
 	CHECK_EQ(code->get_line(int(state["tinted_line"])), String("#last { margin: 2px; }"));
+	CHECK_GT(code->get_line_background_color(int(state["tinted_line"])).a, 0.0f); // Painted, not just recorded.
 	// Another element: the tint moves with it, and a text edit takes it away.
 	editor->test_click_node(element_by_id(editor->get_source_tree(), "first"));
 	state = editor->get_preview_state();
