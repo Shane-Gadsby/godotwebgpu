@@ -424,7 +424,7 @@ bool html_ui_decode_data_url(const String &p_url, String &r_mime, Vector<uint8_t
 		}
 	}
 	if (base64) {
-		const CharString text = body.uri_decode().strip_edges().utf8();
+		const CharString text = body.uri_file_decode().strip_edges().utf8();
 		r_bytes.resize(text.length() / 4 * 3 + 6);
 		size_t written = 0;
 		if (CryptoCore::b64_decode(r_bytes.ptrw(), r_bytes.size(), &written, (const uint8_t *)text.get_data(), text.length()) != OK) {
@@ -432,7 +432,7 @@ bool html_ui_decode_data_url(const String &p_url, String &r_mime, Vector<uint8_t
 		}
 		r_bytes.resize(written);
 	} else {
-		r_bytes = body.uri_decode().to_utf8_buffer();
+		r_bytes = body.uri_file_decode().to_utf8_buffer();
 	}
 	return !r_bytes.is_empty() && (int64_t)r_bytes.size() <= MAX_SVG_FILE_BYTES;
 }
