@@ -1203,10 +1203,10 @@ static const NameRow element_rows[] = {
 	{ "picture", "", "A container that picks one of several image sources.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "source", "", "One image source of a `picture`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "audio", "", "Sound.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the element is drawn as an empty inline box. Use `<img>` with a raster image or a `<godot-slot>`." },
-	{ "video", "", "Video.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the element is drawn as an empty inline box. Use `<img>` with a raster image or a `<godot-slot>`." },
-	{ "canvas", "", "A drawing surface for script.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the element is drawn as an empty inline box. Use `<img>` with a raster image or a `<godot-slot>`." },
-	{ "iframe", "", "A nested page.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the element is drawn as an empty inline box. Use `<img>` with a raster image or a `<godot-slot>`." },
-	{ "svg", "", "A vector graphic.", LANG_SUPPORT_UNSUPPORTED, "Not supported: the element is drawn as an empty inline box. Use `<img>` with a raster image or a `<godot-slot>`." },
+	{ "video", "", "Video: an Ogg Theora file played by a VideoStreamPlayer, with poster, controls, autoplay, loop and muted.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "canvas", "", "A drawing surface: the page shows a texture, SubViewport or Image the script gives it (HtmlElement.set_canvas_texture and friends); there is no 2D drawing context.", LANG_SUPPORT_PARTIAL, "Shows what a script hands it; no getContext()." },
+	{ "iframe", "", "A nested page, drawn by a nested HtmlView (depth capped by max_iframe_depth).", LANG_SUPPORT_SUPPORTED, "" },
+	{ "svg", "", "An inline vector graphic, rasterised by ThorVG with the cascade's fill, stroke and color.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "noscript", "", "Content for when script is off.", LANG_SUPPORT_SUPPORTED, "" },
 };
 
