@@ -785,3 +785,4 @@ sets `ComputedStyle::scheme_dark` against `StyleContext::prefers_dark`; dark sys
 and head from the primary FontFile (TTF/OTF/TTC, WOFF2 through brotli); `font_control_char_width()` holds Blink's rule. Fieldset
 borders start mid-legend and break around it. Date/time fields reserve six year digits and the widest month (`_sync_datetime`). Form
 text baselines use the primary face. Pixel tier: `<meta name="godot-state" content="hover:#a">` and a `region` per tolerance entry.
+
