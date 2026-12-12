@@ -34,6 +34,7 @@
 #include "html_code_completion.h"
 #include "html_code_snippets.h"
 #include "html_code_problems.h"
+#include "html_code_hover.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -191,6 +192,7 @@ void HtmlCodeEditor::_bind_methods() {
 }
 
 void HtmlCodeEditor::register_with_editor() {
+	HtmlCodeHover::register_shortcut();
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
@@ -273,6 +275,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	HtmlCodeColors::attach(this, edit);
 	// The problems and their quick fixes (task 278) read it too, and show the colours' contrast warnings with theirs.
 	HtmlCodeProblems::attach(this, edit);
+	// The hover documentation (task 280) does too.
+	HtmlCodeHover::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {

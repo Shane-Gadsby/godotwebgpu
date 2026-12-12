@@ -63,6 +63,7 @@
 #include "editor/html_code_colors.h"
 #include "editor/html_code_editor.h"
 #include "editor/html_code_problems.h"
+#include "editor/html_code_hover.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
@@ -94,6 +95,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_ABSTRACT_CLASS(HtmlCodeEditor); // Its document_changed signal.
 		GDREGISTER_ABSTRACT_CLASS(HtmlCodeProblems); // Its problems_changed signal and the scripted looks.
 		GDREGISTER_ABSTRACT_CLASS(HtmlCodeColors); // Its colors_changed signal and the scripted looks.
+		GDREGISTER_ABSTRACT_CLASS(HtmlCodeHover); // The hover documentation.
 		GDREGISTER_CLASS(HtmlCodeHighlighter);
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
