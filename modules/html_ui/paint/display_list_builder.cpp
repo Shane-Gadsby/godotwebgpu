@@ -1298,10 +1298,12 @@ class Builder {
 		// first, the block-end edge on the last.
 		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
 			RoundedRect border = make_border_shape(fb, *st);
-			if (!piece_first) {
+			// box-decoration-break: clone: every piece is a box of its own, with all its edges and its corners rounded.
+			const bool clone_edges = st->box_decoration_break == 1;
+			if (!piece_first && !clone_edges) {
 				border.radii[0] = border.radii[1] = Vector2();
 			}
-			if (!piece_last) {
+			if (!piece_last && !clone_edges) {
 				border.radii[2] = border.radii[3] = Vector2();
 			}
 			// A fieldset's rendered legend (HTML Rendering 15.5.12): the border starts at the middle of the legend and is broken where it is.
@@ -1472,11 +1474,11 @@ class Builder {
 					fragment_box.border_rect = frag.border_rect;
 					fragment_box.border = b.border;
 					fragment_box.padding = b.padding;
-					if (!frag.first) {
+					if (!frag.first && st->box_decoration_break != 1) {
 						fragment_box.border.top = 0.0f;
 						fragment_box.padding.top = 0.0f;
 					}
-					if (!frag.last) {
+					if (!frag.last && st->box_decoration_break != 1) {
 						fragment_box.border.bottom = 0.0f;
 						fragment_box.padding.bottom = 0.0f;
 					}

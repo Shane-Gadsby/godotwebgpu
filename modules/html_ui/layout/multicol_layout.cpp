@@ -89,19 +89,29 @@ struct McCandidate {
 	int widows = 2;
 	bool forced = false;
 	bool continuous = false; // free space from prev_end to y: the column may end anywhere in it
+	// box-decoration-break: clone on the blocks this cut passes through: the block-end edges the column spends under the content that
+	// stays (they are repeated there) and the block-start edges it spends above the content that follows, in the next column.
+	float res_bottom = 0.0f;
+	float res_top = 0.0f;
 };
 
 struct McFill {
 	LocalVector<float> starts; // natural y where each column starts
 	LocalVector<float> ends; // natural bottom of the content of each column but the last
+	LocalVector<float> tops; // per column: the repeated block-start edges it holds above its content (0 for the first)
+	LocalVector<float> bots; // per column but the last: the repeated block-end edges it holds under its content
 	float shortage = INFINITY; // the least extra height that changes what some column holds
 	bool overflowed = false; // a column holds something taller than itself
 	bool imperfect = false; // a column ends at a break that violates an avoid, orphans or widows
 };
 
-void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out) {
+void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out, float p_top0 = 0.0f) {
 	r_out.starts.clear();
 	r_out.ends.clear();
+	r_out.tops.clear();
+	r_out.bots.clear();
+	r_out.tops.push_back(p_top0);
+	float cur_top = p_top0;
 	r_out.shortage = INFINITY;
 	r_out.overflowed = false;
 	r_out.imperfect = false;
@@ -109,7 +119,7 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 	float s = p_y0;
 	uint32_t ci = 0;
 	for (int guard = 0; guard < 200000; guard++) {
-		const float limit = p_height == INFINITY ? INFINITY : s + p_height;
+		const float limit = p_height == INFINITY ? INFINITY : s + p_height - cur_top;
 		while (ci < p_cands.size() && p_cands[ci].y <= s + MC_EPS) {
 			ci++;
 		}
@@ -124,8 +134,8 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 		float nonfit = INFINITY;
 		for (uint32_t i = ci; i < p_cands.size(); i++) {
 			const McCandidate &k = p_cands[i];
-			if (k.prev_end > limit + MC_EPS) {
-				nonfit = k.prev_end - limit;
+			if (k.prev_end + k.res_bottom > limit + MC_EPS) {
+				nonfit = k.prev_end + k.res_bottom - limit;
 				break;
 			}
 			int kind = k.kind;
@@ -150,11 +160,11 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 				break;
 			}
 			if (k.continuous) {
-				if (limit < k.y - MC_EPS && limit > s + MC_EPS) {
+				if (limit - k.res_bottom < k.y - MC_EPS && limit - k.res_bottom > s + MC_EPS) {
 					if (kind >= best_kind) {
 						best = (int)i;
 						best_kind = kind;
-						cont_at = limit;
+						cont_at = limit - k.res_bottom;
 					}
 				}
 				continue;
@@ -170,7 +180,9 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 		}
 		float next_start;
 		float prev_end;
+		int chosen = -1;
 		if (forced) {
+			chosen = pick;
 			next_start = p_cands[pick].start;
 			prev_end = p_cands[pick].prev_end;
 			ci = (uint32_t)pick + 1; // this cut is used up: the margin a forced break keeps puts the next column before it
@@ -180,6 +192,7 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 			if (best_kind == MC_ORPHANS || best_kind == MC_AVOID) {
 				r_out.imperfect = true;
 			}
+			chosen = best;
 			if (!Math::is_nan(cont_at)) {
 				next_start = cont_at;
 				prev_end = cont_at;
@@ -192,6 +205,7 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 			// Nothing fits: the column overflows up to the first place it may end.
 			r_out.overflowed = true;
 			const McCandidate &k = p_cands[ci];
+			chosen = (int)ci;
 			next_start = k.continuous ? k.y : k.start;
 			prev_end = k.continuous ? k.y : k.prev_end;
 			ci++;
@@ -215,6 +229,9 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 		}
 		r_out.ends.push_back(prev_end);
 		r_out.starts.push_back(next_start);
+		r_out.bots.push_back(chosen >= 0 ? p_cands[chosen].res_bottom : 0.0f);
+		cur_top = chosen >= 0 ? p_cands[chosen].res_top : 0.0f;
+		r_out.tops.push_back(cur_top);
 		s = next_start;
 		if (UpdateBudget::exceeded()) {
 			break;
@@ -223,14 +240,14 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 }
 
 // The column height that balances the content of p_y0..p_end over p_count columns, within p_limit.
-float mc_balance(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing_margin, int p_count, float p_limit, McFill &r_out) {
+float mc_balance(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing_margin, int p_count, float p_limit, McFill &r_out, float p_top0 = 0.0f) {
 	// Chrome's first guess counts the margin after the last block too (it takes no room in a column).
-	float h = ceil_lu(MAX(0.0f, p_end + p_trailing_margin - p_y0) / (float)p_count);
+	float h = ceil_lu(MAX(0.0f, p_end + p_trailing_margin - p_y0 + p_top0) / (float)p_count);
 	if (h > p_limit) {
 		h = p_limit;
 	}
 	for (int iter = 0; iter < 400; iter++) {
-		mc_fill(p_cands, p_y0, p_end, h, r_out);
+		mc_fill(p_cands, p_y0, p_end, h, r_out, p_top0);
 		if ((int)r_out.starts.size() <= p_count && !r_out.overflowed && !r_out.imperfect) {
 			break;
 		}
@@ -323,6 +340,7 @@ struct MulticolState {
 
 	// The current set of columns: where each starts (natural y), the y it goes to, and the height they were given.
 	const LocalVector<float> *starts = nullptr;
+	const LocalVector<float> *tops = nullptr; // the repeated block-start edges (box-decoration-break: clone) at the top of each column
 	float set_top = 0.0f;
 	float set_height = 0.0f;
 	// Rows of columns (column-height and column-wrap, CSS Multicol 2): with wrap_n > 0 column k sits in row k / wrap_n, at
@@ -353,11 +371,35 @@ struct MulticolState {
 		}
 		return lo;
 	}
+	// Where the content of column p_k goes: everything in it sits under the block-start edges that cloned blocks repeat there.
 	Vector2 delta(int p_k) const {
+		const float top = tops && (uint32_t)p_k < tops->size() ? (*tops)[p_k] : 0.0f;
 		if (wrap_n > 0) {
-			return Vector2(dx(p_k % wrap_n), set_top + (float)(p_k / wrap_n) * row_pitch - (*starts)[p_k]);
+			return Vector2(dx(p_k % wrap_n), set_top + (float)(p_k / wrap_n) * row_pitch - (*starts)[p_k] + top);
 		}
-		return Vector2(dx(p_k), set_top - (*starts)[p_k]);
+		return Vector2(dx(p_k), set_top - (*starts)[p_k] + top);
+	}
+	// The edges the cloned ancestors of p_box (up to the multicol container) repeat at the top of column p_k (p_top) and at the bottom
+	// of column p_k (p_bottom, when they carry on into the next column).
+	void clone_ancestor_edges(BoxId p_box, int p_k, float &r_top, float &r_bottom) const {
+		r_top = 0.0f;
+		r_bottom = 0.0f;
+		const float col_start = (*starts)[p_k];
+		const float next_start = (uint32_t)(p_k + 1) < starts->size() ? (*starts)[p_k + 1] : INFINITY;
+		for (BoxId a = ctx.b(p_box).parent; a != INVALID_BOX && a != box; a = ctx.b(a).parent) {
+			const Box &ab = ctx.b(a);
+			if (!ab.style || ab.style->box_decoration_break != 1) {
+				continue;
+			}
+			const float a_top = ab.border_rect.position.y;
+			const float a_bottom = a_top + ab.border_rect.size.y;
+			if (a_top < col_start - MC_EPS && a_bottom > col_start + MC_EPS) {
+				r_top += ab.border.top + ab.padding.top;
+			}
+			if (a_bottom > next_start + MC_EPS && a_top < next_start - MC_EPS) {
+				r_bottom += ab.border.bottom + ab.padding.bottom;
+			}
+		}
 	}
 	// Where column p_k ends, for the pieces of a box that is cut at its end.
 	float column_bottom(int p_k) const {
@@ -386,6 +428,7 @@ struct MulticolState {
 			height = p_avail;
 		}
 		starts = &r_fill.starts;
+		tops = &r_fill.tops;
 		set_top = p_y0;
 		if (height < 0.0f) {
 			float hcol;
@@ -414,13 +457,21 @@ struct MulticolState {
 			// Only the last row's columns are balanced.
 			const int t = wrap ? full_rows * count : 0;
 			McFill tail;
-			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, height, tail);
+			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, height, tail, r_fill.tops[t]);
 			r_fill.starts.resize(t);
+			r_fill.tops.resize(t);
 			if (r_fill.ends.size() > (uint32_t)t) {
 				r_fill.ends.resize(t);
 			}
+			if (r_fill.bots.size() > (uint32_t)t) {
+				r_fill.bots.resize(t);
+			}
 			for (uint32_t i = 0; i < tail.starts.size(); i++) {
 				r_fill.starts.push_back(tail.starts[i]);
+				r_fill.tops.push_back(tail.tops[i]);
+			}
+			for (uint32_t i = 0; i < tail.bots.size(); i++) {
+				r_fill.bots.push_back(tail.bots[i]);
 			}
 			for (uint32_t i = 0; i < tail.ends.size(); i++) {
 				r_fill.ends.push_back(tail.ends[i]);
@@ -744,6 +795,7 @@ struct MulticolState {
 		Box &bx = ctx.b(p_id);
 		const ComputedStyle &s = *bx.style;
 		const bool avoid = p_avoid || (!p_root && is_avoid(s.break_inside));
+		const uint32_t first_cand = r_out.size();
 		float lo = 0.0f;
 		bool have_lo = false;
 		if (bx.has_inline_children) {
@@ -799,6 +851,16 @@ struct MulticolState {
 				k.start = hi;
 				k.kind = avoid ? MC_AVOID : MC_PERFECT;
 				r_out.push_back(k);
+			}
+		}
+		if (!p_root && s.box_decoration_break == 1) {
+			// A cut inside a block that clones its edges repeats them: the block-end edges under the content that stays in the column
+			// and the block-start edges above what goes on in the next.
+			const float top_edge = bx.border.top + bx.padding.top;
+			const float bottom_edge = bx.border.bottom + bx.padding.bottom;
+			for (uint32_t i = first_cand; i < r_out.size(); i++) {
+				r_out[i].res_top += top_edge;
+				r_out[i].res_bottom += bottom_edge;
 			}
 		}
 	}
@@ -904,10 +966,14 @@ struct MulticolState {
 		for (int k = k0; k <= k1; k++) {
 			InlineFragment f;
 			const Vector2 d = delta(k);
-			const float t_nat = k == k0 ? top : (*starts)[k];
-			const float t = t_nat + d.y;
+			// A piece that carries on from the column before starts at the column's top, below the edges its cloned ancestors repeat there
+			// (the content's own shift, delta(), counts the edges of all of them); one that carries on past this column stops above the
+			// edges its cloned ancestors repeat at the bottom.
+			float anc_top, anc_bottom;
+			clone_ancestor_edges(p_id, k, anc_top, anc_bottom);
+			const float t = k == k0 ? top + d.y : (*starts)[k] + d.y - (*tops)[k] + anc_top;
 			const float col_bottom = column_bottom(k);
-			float bot = k == k1 ? top + h + d.y : MAX(col_bottom, t);
+			float bot = k == k1 ? top + h + d.y : MAX(col_bottom - anc_bottom, t);
 			if (k == k1 && bot > col_bottom + MC_EPS && bot - col_bottom <= trail_slack + MC_EPS && t < col_bottom) {
 				bot = col_bottom;
 			}
