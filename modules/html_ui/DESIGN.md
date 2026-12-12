@@ -868,3 +868,77 @@ keeps `muted` and `volume` apart, shows the first frame of a video with no poste
 `timeupdate`. Fullscreen is the top layer. `view/html_font_display.{h,cpp}` runs font-display's periods (`FontDisplay`), driven by
 `HtmlView::_frame`; `FontResolver::block_family` hides text of a blocked family.
 
+## Language service and project index (task 273)
+
+`language/` is the pure C++ HTML/CSS language service behind the editor features of task 268 (highlighting, completion, hover,
+problems, usages and rename, outline, an LSP, web-types). It compiles into editor builds only, has no editor, node or main
+thread dependency, and uses the module's own parsers: the CSS tokenizer and parser (`css/css_parser.cpp`), `css_lint`, the
+tolerant HTML scanner `HtmlSourceTree::scan` (`editor/html_source_tree.cpp`, extended with the ranges below) and 261's
+`StylesheetVariables`. There is no second parser: a feature that needs a range the parsers do not record adds it there.
+
+**One file: `LangDocument::analyse(path, text)`.** Pure, so any thread; the result is an immutable `RefCounted` snapshot, shared by
+any number of readers. The path's extension picks the language (`.html`/`.htm`, `.css`, `.gd`/`.gdb`; anything else is an empty
+document). Offsets are code points of the text (SourceSpan's unit); `LineIndex` converts to 0-based line/column, and to UTF-16
+columns for an LSP. A document holds:
+
+- `get_regions()`: where the language changes. Region 0 is the file; `<style>` text (`REGION_CSS_SHEET`), `style=""`
+  (`REGION_CSS_DECLARATIONS`, parsed as the body of `*{}`, so its sheet's `base` is 2 before the value), `<script>` text, `bind:*`
+  values (`REGION_BINDING`), `on:*` values (`REGION_HANDLER`) and every `{{ }}` (`REGION_INTERPOLATION`) each have one.
+- `get_tokens()`: sorted, never overlapping, covering everything except white space between tokens; one kind per token
+  (`LangTokenKind`, `lang_token_kind_name()`), so a highlighter or an LSP semantic-token provider reads it as it is. A comment is a
+  token; a class selector is one token including its dot; `!important` is one token; an unclosed block, string or comment still
+  gets tokens for everything and a diagnostic.
+- `get_sheets()`: every parsed `CssStyleSheetData` with its CSS tokens and `base`. `CssStyleSheetData` now also keeps
+  `error_offsets` (where each parse error was) and `dropped_rules` (rules the parser rejected: an invalid selector, an at-rule
+  that needs a block), so what the cascade ignores still has a place in the editor. `CssWarning` has `range_begin`/`range_end`.
+- `get_tree()`: the `HtmlSourceTree`. Besides the old spans it has, per element, `name_span`, `end_tag_span`,
+  `start_tag_unterminated`, `self_closing`, `implicit_end`; per attribute `name_span`, `quote`, `has_value`, `unterminated`; per
+  comment `unterminated`; and for the tree `directives` and `stray_end_tags`.
+- `get_symbols()`: sorted by position. `LangSymbol { kind, role (declaration or usage), site, name, range, context, detail }`; `range`
+  is exactly the name's characters (a class without its dot, an id without its hash, the path inside `href="#hero"`), so a rename
+  edit replaces it. Kinds: class (declared by a selector, used by `class=""`, `bind:class.x`), id (declared by `id=`, used by `#x`,
+  `for=`, `href="#x"`, `aria-labelledby`), custom property (`--x:` and `@property` declare, `var()` uses), keyframes
+  (`@keyframes` declares, `animation-name` and `animation` use), font family (`@font-face` declares, `font-family` uses),
+  component (the index declares it from its file, tags use it), handler (`func` in a script declares, `on:evt="name(args)"`
+  uses), model (the root name of a `bind:`/`{{ }}` path, not a `bind:for` row variable or `$index`; `detail` is the whole path),
+  member (a script's `var`/`const`/`signal`/`enum`), slot, and path (`href`, `src`, `url()`, `@import`).
+- `get_diagnostics()`: css_lint's findings with exact ranges (code `css.syntax`, `css.invalid-selector`, `css.unknown-property`,
+  `css.invalid-value`, `css.unsupported-at-rule`, `css.unclosed-comment`), plus markup findings (`html.unclosed-tag`,
+  `html.unterminated-tag`, `html.unterminated-attribute`, `html.unterminated-comment`, `html.unexpected-end-tag`,
+  `html.duplicate-attribute`, `html.unknown-binding`, `html.empty-handler`, `html.empty-binding`, `html.interpolation-unclosed`,
+  `html.interpolation-empty`). A code is stable: a quick fix keys on it, and css findings carry `property`, `value`, `selector`.
+- `get_outline()`: a flat tree (`parent` indices) of elements, rules, at-rules, keyframes, custom properties, script functions.
+- `get_variables()`: 261's `StylesheetFileScan`, made from the sheets already parsed (`StylesheetVariables::scan_parsed`).
+
+**What is at a position: `query_position(offset)`.** `LangPositionInfo` answers for completion, hover, go to and quick fixes:
+the `LangContext` (HTML text, tag name, end tag name, the space in a start tag, attribute name or value, comment; the
+binding, handler or interpolation expression; CSS top level, selector, at-rule name, at-rule prelude, keyframe selector, block,
+property name, value, `!important`, comment), the token and the `prefix` of it before the caret (empty after punctuation), the
+symbol under the caret, and for HTML the element, its ancestors, the attribute and its ranges and `value_offset`; for
+expressions the `expression_path` (`a.b[0].c` through the identifier at the caret) and `expression_owner` (`a.b[0]`: the object
+whose members are being named); for CSS the rule, `selector`, `at_rule` and `at_rule_path`, the declaration, `property`, `value` and
+their ranges, the innermost `function`, and `in_var_function` with `var_name`. The CSS side reads tokens around the caret, not only
+the parser's declarations, so it is right for what the parser dropped (`color: |;`, `col|`, a rule with a bad selector).
+`get_token_index_at`, `get_symbol_at`, `get_diagnostics_in`, `get_tokens_in` serve a viewport.
+
+**The project: `ProjectIndex`.** Documents analysed on any thread, an immutable `ProjectIndexSnapshot` after every change
+(`get_snapshot()`: never null, stable while held, a `generation` that only grows). `update_file`, `update_file_from_disk`,
+`update_documents` (a batch: one new snapshot), `remove_file(s)`, `rename_file`, `set_config` (the components folder), `clear`.
+A change analyses that file and patches the previous snapshot's tables, sharing every other document. Reading:
+`find_declarations/find_usages/find_all(kind, name)` (a `LangSymbolLocation` has file, symbol, line and column),
+`is_declared`, `get_names(kind, prefix)` (name, declaration and usage counts, first declaration's detail: for completion and
+"used in N places"), `get_unresolved_usages(path)` (classes, ids, custom properties, keyframes, handlers, slots and component tags
+that nothing declares: what Problems reports), `get_components()` (tag, html and script path, `props` the script reads from its
+host, `slots`, `handlers`, `members`), `get_handler_candidates(html)` and `get_member_candidates(html)` (the component's own script
+first), `get_variable_index()` (261's `StylesheetVariableIndex` over every sheet of the project, resolved), and
+`get_rename_edits(kind, old, new)` (every declaration and usage as `LangEdit`s, last offset first in each file; refuses names
+that would break and components and paths).
+
+**The editor: `EditorHtmlLanguage`** (`editor/editor_html_language.*`) keeps the index current from EditorFileSystem the way
+`EditorStylesheetColors` does (worker thread, per-file modification time, collapsed rescans) and emits `index_changed`.
+`update_buffer(path, text)` puts an unsaved buffer into the index; `analyse_buffer()` analyses one without indexing it.
+
+Limits and what is not here yet: a script's text is read by a line scan (top level `func`/`var`/`const`/`signal`/`enum`, no
+inner classes); the handler and member lists cannot know which script a screen's scene gives its page, so they offer all of them;
+`.tscn` and GDScript string uses of classes (`query_selector(".btn")`) are the usages feature's (task 281); entities in a
+`style=""` value are not decoded (the raw text is parsed); an `Expression` is tokenised, not parsed. Tests: `[HtmlUI][Language]`.
