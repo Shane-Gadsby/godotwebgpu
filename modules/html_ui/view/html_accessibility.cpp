@@ -35,6 +35,7 @@
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
+#include "servers/text/text_server.h"
 
 // The accessibility model: roles per HTML-AAM and ARIA 1.2, names and descriptions per Accessible Name and Description
 // Computation 1.2, states, bounds, actions and live regions. See html_accessibility.h.
@@ -201,6 +202,10 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)(int64_t)n.selected);
 	h.add((uint64_t)(int64_t)n.popup);
 	h.add((uint64_t)(int64_t)n.current);
+	h.add((uint64_t)n.text_laid_out);
+	h.add((uint64_t)(int64_t)n.text_caret);
+	h.add((uint64_t)(int64_t)n.text_anchor);
+	h.add(n.text_signature);
 	h.add((uint64_t)(int64_t)n.orientation);
 	h.add((uint64_t)(n.disabled | (n.readonly << 1) | (n.required << 2) | (n.invalid << 3) | (n.busy << 4) | (n.modal << 5) | (n.multiselectable << 6) | (n.visited << 7) | (n.clips_children << 8) | (n.focusable << 9) | (n.live_atomic << 10) | (n.has_range << 11) | (n.range_has_value << 12)));
 	h.add((uint64_t)n.live);
@@ -1187,6 +1192,14 @@ public:
 			if (tag == "input" && input_type(e) == "password") {
 				n.role = AccessibilityServerEnums::ROLE_PASSWORD_FIELD;
 			}
+			FormControls::TextAccess access;
+			if ((tag == "input" || tag == "textarea") && view.forms.get_text_access(dom, e, access)) {
+				n.text_laid_out = true;
+				n.text_signature = access.signature;
+				// Every field has one (a text interface needs a selection to exist), the focused one is the one that moves.
+				n.text_caret = access.caret;
+				n.text_anchor = access.anchor;
+			}
 		} else if (role == "combobox" || role == "listbox") {
 			n.value = embedded_value(e, role);
 		}
@@ -1724,6 +1737,7 @@ void Accessibility::reset_sync() {
 	pending.clear();
 	speech.clear();
 	spoken.clear(); // the server dropped them with everything else
+	text_edits.clear();
 }
 
 void Accessibility::queue_speech(const String &p_text, bool p_assertive) {
@@ -1852,6 +1866,7 @@ int Accessibility::sync_structure(A11ySink &p_sink, const RID &p_root) {
 	for (const uint64_t key : gone) {
 		synced.erase(key);
 		pending.erase(key);
+		text_edits.erase(key); // its lines went with the element
 	}
 
 	// Create what is new, parents first.
@@ -1890,6 +1905,70 @@ int Accessibility::sync_structure(A11ySink &p_sink, const RID &p_root) {
 	return changes;
 }
 
+void Accessibility::_free_text_edit(A11ySink &p_sink, uint64_t p_key, bool p_free_elements) {
+	HashMap<uint64_t, TextEdit>::Iterator e = text_edits.find(p_key);
+	if (!e) {
+		return;
+	}
+	if (p_free_elements) {
+		for (const RID &r : e->value.lines) {
+			p_sink.free(r);
+		}
+	}
+	text_edits.erase(p_key);
+}
+
+int Accessibility::sync_text(A11ySink &p_sink) {
+	const A11yTree &t = tree;
+	int changed = 0;
+	// A field that is no longer one, or whose text elements are out of date, loses them; a text field without any gets them.
+	Vector<uint64_t> stale;
+	for (const KeyValue<uint64_t, TextEdit> &kv : text_edits) {
+		HashMap<uint64_t, int>::ConstIterator it = t.key_index.find(kv.key);
+		if (!it || !t.nodes[it->value].text_laid_out || t.nodes[it->value].text_signature != kv.value.signature) {
+			stale.push_back(kv.key);
+		}
+	}
+	for (const uint64_t key : stale) {
+		_free_text_edit(p_sink, key, true);
+		pending.insert(key);
+		changed++;
+	}
+	for (int i = 1; i < t.nodes.size(); i++) {
+		const A11yNode &n = t.nodes[i];
+		if (!n.text_laid_out || text_edits.has(n.key())) {
+			continue;
+		}
+		HashMap<uint64_t, Synced>::ConstIterator s = synced.find(n.key());
+		FormControls::TextAccess access;
+		if (!s || !view->forms.get_text_access(view->dom, n.node, access)) {
+			continue;
+		}
+		TextEdit edit;
+		edit.signature = n.text_signature;
+		TextServer *ts = TS.ptr();
+		for (int l = 0; l < access.lines.size(); l++) {
+			const FormControls::TextAccess::Line &line = access.lines[l];
+			RID shaped = ts->shaped_text_substr(access.full, line.start, MAX(0, line.end - line.start));
+			const RID root = p_sink.create_text_line(s->value.rid, shaped, access.line_height, l == access.lines.size() - 1);
+			if (shaped.is_valid()) {
+				ts->free_rid(shaped); // the server copied what it needs
+			}
+			if (root.is_valid()) {
+				edit.lines.push_back(root);
+				edit.origins.push_back(line.origin);
+				edit.ranges.push_back(Vector2i(line.start, line.end));
+			}
+		}
+		if (!edit.lines.is_empty()) {
+			text_edits[n.key()] = edit;
+			pending.insert(n.key());
+			changed++;
+		}
+	}
+	return changed;
+}
+
 int Accessibility::push_pending(A11ySink &p_sink) {
 	const A11yTree &t = tree;
 	int count = 0;
@@ -1900,6 +1979,29 @@ int Accessibility::push_pending(A11ySink &p_sink) {
 			continue;
 		}
 		p_sink.push(s->value.rid, t.nodes[it->value], *this);
+		HashMap<uint64_t, TextEdit>::ConstIterator edit = text_edits.find(key);
+		if (edit) {
+			const A11yNode &n = t.nodes[it->value];
+			// The line a character belongs to: the last one that starts at or before it (a soft wrap puts the character at the wrap on the
+			// next line; a hard break's own character is the last of its line).
+			auto line_of = [&](int p_index) {
+				int found = 0;
+				for (int i = 0; i < edit->value.ranges.size(); i++) {
+					if (edit->value.ranges[i].x <= p_index) {
+						found = i;
+					}
+				}
+				return found;
+			};
+			int sl = -1, el = -1, sc = 0, ec = 0;
+			if (n.text_caret >= 0 && n.text_anchor >= 0) {
+				sl = line_of(n.text_anchor);
+				el = line_of(n.text_caret);
+				sc = n.text_anchor;
+				ec = n.text_caret;
+			}
+			p_sink.push_text(s->value.rid, edit->value.lines, edit->value.origins, sl, sc, el, ec);
+		}
 		s->value.signature = t.nodes[it->value].signature;
 		s->value.pushed = true;
 		count++;

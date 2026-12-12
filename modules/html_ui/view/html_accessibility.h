@@ -119,6 +119,13 @@ struct A11yNode {
 	uint32_t actions = 0; // bit per AccessibilityServerEnums::AccessibilityAction
 
 	Vector<NodeId> labelled_by, described_by, controls, flow_to;
+	// A native text field (input, textarea) laid out: where the caret and the other end of the selection are, as indices into the string
+	// its lines were shaped from (a field that shows its placeholder has an empty text, and the caret in it), and a hash of that string and the lines, so the
+	// server's text elements are made again only when they changed. The sink reads the lines from the view.
+	bool text_laid_out = false;
+	int text_caret = -1;
+	int text_anchor = -1;
+	uint64_t text_signature = 0;
 	NodeId error_message = INVALID_NODE;
 	NodeId active_descendant = INVALID_NODE;
 
@@ -162,6 +169,13 @@ public:
 	// is how the same text can be said twice). Returns the element, which the caller frees a little later; an invalid RID says the
 	// sink cannot speak. Called inside the update.
 	virtual RID speak(const RID &p_parent, const String &p_text, bool p_assertive) { return RID(); }
+	// The text of a native text field, for the assistive technology's text interface (caret, selection, words, character bounds). A line
+	// is an element under p_field made from a shaped text (p_shaped may be invalid for an empty line); p_last is the last line of the
+	// field. Called outside the update. An invalid RID says the sink has no text elements.
+	virtual RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) { return RID(); }
+	// Where each line is (view space) and the selection of the field, inside the update: p_start_line and p_end_line index p_lines, -1
+	// for no selection; the characters are indices into the string the lines were shaped from. Caret = both ends the same.
+	virtual void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) {}
 	virtual ~A11ySink() {}
 };
 
@@ -196,6 +210,16 @@ class Accessibility {
 	};
 	Vector<Spoken> spoken;
 
+	// The text elements made for a text field: the line elements, and what they were made from.
+	struct TextEdit {
+		uint64_t signature = 0;
+		Vector<RID> lines;
+		Vector<Point2> origins;
+		Vector<Vector2i> ranges; // each line's [start, end] in the shaped string
+	};
+	HashMap<uint64_t, TextEdit> text_edits;
+	void _free_text_edit(A11ySink &p_sink, uint64_t p_key, bool p_free_elements);
+
 	void _rebuild();
 
 public:
@@ -218,6 +242,9 @@ public:
 	// Creates, frees and orders the elements so the sink holds exactly the tree's nodes; returns how many it created and freed.
 	// Call outside the accessibility update. Nodes that are new or changed are queued for push_pending().
 	int sync_structure(A11ySink &p_sink, const RID &p_root);
+	// Makes, replaces and frees the line elements of the text fields (outside the update, after sync_structure()): a field whose text or
+	// lines changed gets new ones and is queued for push_pending(). Returns how many fields changed.
+	int sync_text(A11ySink &p_sink);
 	// Sends the queued nodes (whole). Returns the count.
 	int push_pending(A11ySink &p_sink);
 	bool has_pending() const { return !pending.is_empty(); }

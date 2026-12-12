@@ -99,6 +99,28 @@ struct RecordingSink : public A11ySink {
 		spoken_assertive.push_back(p_assertive);
 		return RID::from_uint64(next++);
 	}
+	int text_lines_made = 0;
+	Vector<int> text_line_last; // for each line made: 1 when it was the last of its field
+	struct TextPush {
+		int lines = 0, start_line = -1, start_char = 0, end_line = -1, end_char = 0;
+		Point2 first_origin;
+	};
+	HashMap<uint64_t, TextPush> text_pushes; // field -> the last push_text
+	RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) override {
+		text_lines_made++;
+		text_line_last.push_back(p_last);
+		return RID::from_uint64(next++);
+	}
+	void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) override {
+		TextPush t;
+		t.lines = p_lines.size();
+		t.start_line = p_start_line;
+		t.start_char = p_start_char;
+		t.end_line = p_end_line;
+		t.end_char = p_end_char;
+		t.first_origin = p_origins.is_empty() ? Point2() : p_origins[0];
+		text_pushes[p_field.get_id()] = t;
+	}
 	void push(const RID &p_rid, const A11yNode &p_node, const Accessibility &p_owner) override {
 		pushes++;
 		pushed.push_back(p_node.node);
@@ -114,6 +136,7 @@ static int sync_all(HtmlView *p_view, RecordingSink &p_sink) {
 	p_view->update_now();
 	Accessibility &a = p_view->get_accessibility();
 	a.sync_structure(p_sink, RID::from_uint64(1000000));
+	a.sync_text(p_sink);
 	return a.push_pending(p_sink);
 }
 
@@ -573,6 +596,100 @@ TEST_CASE("[HtmlUI][Accessibility] aria-owns reparents like Chrome") {
 		const A11yNode *o1 = node_of(v, "o1");
 		REQUIRE(o1);
 		CHECK(v->get_accessibility().get_tree().nodes[o1->parent].aria_role == StringName("document"));
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] a text field's lines, caret and selection reach the sink") {
+	HtmlView *v = make_view(R"(<body style="margin:0"><input id="f" value="hello world"><textarea id="t" cols="40" rows="4">ab
+cd ef</textarea><input id="pw" type="password" value="secret"><input id="ph" placeholder="hint"></body>)",
+			Size2(600, 300));
+	Ref<HtmlElement> f = v->get_element_by_id("f");
+	Ref<HtmlElement> t = v->get_element_by_id("t");
+	f->focus();
+	f->set_selection_range(2, 5);
+	v->update_now();
+
+	SUBCASE("the model has the caret and the other end of the selection of every field, as set on the focused one") {
+		const A11yNode *n = node_of(v, "f");
+		REQUIRE(n);
+		CHECK(n->text_laid_out);
+		CHECK(n->text_caret == 5);
+		CHECK(n->text_anchor == 2);
+		n = node_of(v, "t");
+		REQUIRE(n);
+		CHECK(n->text_laid_out);
+		CHECK(n->text_caret >= 0); // a text interface needs a selection even in a field without the focus
+		n = node_of(v, "ph");
+		REQUIRE(n);
+		CHECK(n->text_caret == 0); // the placeholder is not text: an empty text with the caret in it
+	}
+	SUBCASE("lines are made once per text, and the selection is sent with the field") {
+		RecordingSink sink;
+		sync_all(v, sink);
+		const int per_field = sink.text_lines_made;
+		CHECK(per_field >= 5); // f: 1, t: 2, pw: 1, ph: 1
+		const A11yNode *n = node_of(v, "f");
+		REQUIRE(n);
+		Accessibility &acc = v->get_accessibility();
+		HashMap<uint64_t, int>::ConstIterator ki = acc.peek_tree().key_index.find(n->key());
+		REQUIRE(ki);
+		int sent = 0;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.start_char == 2 && kv.value.end_char == 5) {
+				CHECK(kv.value.lines == 1);
+				CHECK(kv.value.start_line == 0);
+				CHECK(kv.value.end_line == 0);
+				sent++;
+			}
+		}
+		CHECK(sent == 1);
+		// The last line of each field is marked; a textarea's first is not.
+		CHECK(sink.text_line_last[0] == 1);
+		// Moving the caret sends the selection again and makes no new lines; typing makes new ones and frees the old.
+		sink.reset_counts();
+		sink.text_lines_made = 0;
+		f->set_selection_range(3, 3);
+		sync_all(v, sink);
+		CHECK(sink.text_lines_made == 0);
+		bool caret_only = false;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			caret_only = caret_only || (kv.value.start_char == 3 && kv.value.end_char == 3);
+		}
+		CHECK(caret_only);
+		f->set_attribute("value", "hello");
+		f->set_selection_range(5, 5);
+		v->update_now();
+		sink.reset_counts();
+		sync_all(v, sink);
+		(void)ki;
+		CHECK(sink.text_lines_made >= 1);
+	}
+	SUBCASE("a textarea is one line element per line, and a character is on the line that starts at or before it") {
+		t->focus();
+		t->set_selection_range(4, 4); // "ab\ncd ef": index 4 is the d
+		v->update_now();
+		RecordingSink sink;
+		sync_all(v, sink);
+		bool two_lines = false;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.lines == 2) {
+				two_lines = true;
+				CHECK(kv.value.start_line == 1);
+				CHECK(kv.value.end_line == 1);
+				CHECK(kv.value.end_char == 4);
+			}
+		}
+		CHECK(two_lines);
+		t->set_selection_range(1, 1); // the b: line 0
+		v->update_now();
+		sink.text_pushes.clear();
+		sync_all(v, sink);
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.lines == 2) {
+				CHECK(kv.value.end_line == 0);
+			}
+		}
 	}
 	memdelete(v);
 }

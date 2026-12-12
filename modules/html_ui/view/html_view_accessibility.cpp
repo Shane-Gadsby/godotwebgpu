@@ -85,6 +85,25 @@ public:
 		return r;
 	}
 
+	RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) override {
+		AccessibilityServer *as = AccessibilityServer::get_singleton();
+		ERR_FAIL_NULL_V(as, RID());
+		return as->create_sub_text_edit_elements(p_field, p_shaped, p_min_height, -1, p_last);
+	}
+
+	void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) override {
+		AccessibilityServer *as = AccessibilityServer::get_singleton();
+		ERR_FAIL_NULL(as);
+		for (int i = 0; i < p_lines.size() && i < p_origins.size(); i++) {
+			Transform2D xform;
+			xform.set_origin(p_origins[i]);
+			as->update_set_transform(p_lines[i], xform);
+		}
+		if (p_start_line >= 0 && p_end_line >= 0 && p_start_line < p_lines.size() && p_end_line < p_lines.size()) {
+			as->update_set_text_selection(p_field, p_lines[p_start_line], p_start_char, p_lines[p_end_line], p_end_char);
+		}
+	}
+
 	void push(const RID &p_rid, const A11yNode &n, const Accessibility &p_owner) override {
 		AccessibilityServer *as = AccessibilityServer::get_singleton();
 		ERR_FAIL_NULL(as);
@@ -437,7 +456,8 @@ void HtmlView::_a11y_frame() {
 		return;
 	}
 	ServerSink sink(this);
-	const int changes = a11y.sync_structure(sink, get_accessibility_element());
+	int changes = a11y.sync_structure(sink, get_accessibility_element());
+	changes += a11y.sync_text(sink);
 	for (const A11yAnnouncement &a : a11y.take_announcements()) {
 		emit_signal(SNAME("accessibility_announced"), a.text, a.assertive);
 	}
