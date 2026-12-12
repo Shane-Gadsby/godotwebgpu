@@ -737,3 +737,18 @@ by `tests/fonts/make_test_bitmap_emoji.py`), parity `text_bitmap_emoji_*`, `[Htm
 `[SceneTree]` cases initialise it again, so an untagged case crashes in `ThemeContext::get_themes()` (task 259,
 `test_html_ui_font_state.h`). Games are not affected.
 
+## Quirks and used-value leftovers (task 249)
+
+`layout_used_value_text()` takes logical properties and maps them with the style's own direction and writing mode, and answers the six
+two-sided logical shorthands; a fixed margin or padding is never replaced by the used value (Blink). `Box::grid_used[2]`
+(`GridUsedAxis`: valid, subgrid, `sizes` in px, `names` per line) is written at the end of `GridLayout::run()` by
+`record_used_tracks()`, cleared for masonry, and read for `grid-template-columns`/`-rows` (fr and % tracks can differ from Chrome by
+1/64 px: Chrome floors). `StyleContext::quirks` is set by `StyleEngine::Impl::make_context()`: `css_apply_longhand()` wraps
+`css_apply_longhand_impl()` and in quirks mode turns bare numbers into px for `quirks_takes_unitless_length()`'s list and retries
+colours as hashless hex; `css_expand_shorthand()` re-validates other shorthands' parts without the quirk. `Impl::quirk_name()`
+lower-cases class and id keys in the rule index, ancestor filter and sharing fingerprint, the class/id invalidation sets widen, and
+`css/selectors.cpp` compares id and class without case when `Dom::is_quirks_mode()`. The :hover/:active link-only quirk is in
+`_match_compound()` (`g_match_depth <= 1 && g_has_depth == 0`), with `fp_add_quirk_link_leaf()` for style sharing.
+`FlowCtx::layout_block()` computes `quirk_fill` once and passes an auto-height block's own `p_cb_height` down in quirks mode.
+`distribute_rowspan()` (`table_layout.cpp`) ports Blink's DistributeExcessBlockSizeToRows; a cell's `height` is a minimum.
+
