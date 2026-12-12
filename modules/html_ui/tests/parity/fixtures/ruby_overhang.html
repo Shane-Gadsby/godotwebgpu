@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="parity-tolerance" content="1.6">
+<title>ruby_overhang</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;width:300px;background:#eee;font-size:20px}
+#c1{left:10px}
+#c2{left:330px;ruby-overhang:none}
+#c3{left:10px;top:120px;writing-mode:vertical-rl;height:200px;width:140px}
+#c4{left:170px;top:120px;writing-mode:vertical-rl;height:200px;width:140px;ruby-overhang:none}
+#c5{left:330px;top:120px;ruby-position:under}
+rt{font-size:12px}
+</style>
+</head>
+<body>
+<div class="c" id="c1">あい<ruby id="r1">字<rt id="t1">ながいふりがな</rt></ruby>うえ</div>
+<div class="c" id="c2">あい<ruby id="r2">字<rt id="t2">ながいふりがな</rt></ruby>うえ</div>
+<div class="c" id="c3">あい<ruby id="r3">字<rt id="t3">ながいふりがな</rt></ruby>うえ</div>
+<div class="c" id="c4">あい<ruby id="r4">字<rt id="t4">ながいふりがな</rt></ruby>うえ</div>
+<div class="c" id="c5">あい<ruby id="r5">字<rt id="t5">ながいふりがな</rt></ruby>うえ <ruby id="r6">語<rt id="t6">ごごごごごご</rt></ruby>abc</div>
+</body>
+</html>

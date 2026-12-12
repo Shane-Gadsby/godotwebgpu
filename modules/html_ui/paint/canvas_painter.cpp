@@ -1953,7 +1953,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		// The decoration lines run down the line, on the sides the line calls under and over: the left for underline in vertical-rl and
 		// vertical-lr (the right in sideways-lr), the right for overline. For text on the central baseline the underline sits at the edge of
 		// the content area, where Chrome has it; for text on the alphabetic baseline, at the font's underline offset from the baseline.
-		float thickness = MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(p_frag.shaped));
+		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(p_frag.shaped)), Math::floor(0.1f * p_style->font_size)); // (Chrome's lines are a tenth of the font size)
 		if (p_style->text_decoration_thickness.kind == Length::FIXED && p_style->text_decoration_thickness.px > 0.0f) {
 			thickness = p_style->text_decoration_thickness.px;
 		}
@@ -1963,11 +1963,31 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		const float y = p_frag.rect.position.y + p_offset.y, h = p_frag.rect.size.y;
 		const Color color = p_offset == Vector2() ? p_style->text_decoration_color : p_color; // a text-shadow's decorations are in its colour
 		if (p_style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
+			// The side: the left of vertical text (the right in sideways-lr), unless text-underline-position says left or right.
+			bool on_right = slr;
+			if (p_frag.central) { // (Chrome keeps the line of sideways text on its under side whatever left and right say)
+				if (p_style->text_underline_position & TEXT_UNDERLINE_RIGHT) {
+					on_right = true;
+				} else if (p_style->text_underline_position & TEXT_UNDERLINE_LEFT) {
+					on_right = false;
+				}
+			}
+			const float offset = p_style->text_underline_offset.kind == Length::FIXED ? p_style->text_underline_offset.resolve(p_style->font_size) : 0.0f;
 			float x;
 			if (p_frag.central) {
-				x = slr ? p_frag.rect.get_end().x - 0.5f - thickness : p_frag.rect.position.x + 0.5f;
+				// A thin line keeps inside the content area's edge; a thicker one is centred on it (Chrome).
+				if (thickness < 1.5f) {
+					x = on_right ? p_frag.rect.get_end().x - 0.5f - thickness : p_frag.rect.position.x + 0.5f;
+				} else {
+					x = (on_right ? p_frag.rect.get_end().x : p_frag.rect.position.x) - thickness * 0.5f;
+				}
+				x += on_right ? offset : -offset;
 			} else {
-				x = p_frag.alpha_baseline + under_sign * underline_position - thickness * 0.5f;
+				const float sign = on_right ? 1.0f : -1.0f;
+				x = p_frag.alpha_baseline + sign * underline_position - thickness * 0.5f;
+				if (p_style->text_underline_offset.kind == Length::FIXED) {
+					x = p_frag.alpha_baseline + (on_right ? offset : -offset - thickness);
+				}
 			}
 			rs->canvas_item_add_rect(p_canvas, Rect2(x + p_offset.x, y, thickness, h), color);
 		}
@@ -2042,33 +2062,58 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
 			const float line = MAX(1.0f, em * 0.06f);
 			switch (p_style->text_emphasis_shape) {
-				case 1: { // dot
-					const float r = em * 0.1f;
+				case 1: { // dot: the sizes are the glyphs' (U+2022 and U+25E6 at half the font size), measured against Chrome
+					const float r = em * 0.079f;
 					if (filled > 0.0f) {
 						rs->canvas_item_add_circle(p_canvas, c, r, color);
 					} else {
-						ring(c, r, 16, line);
+						ring(c, em * 0.07f, 16, MAX(0.6f, em * 0.03f));
 					}
 				} break;
-				case 2: { // circle
+				case 2: { // circle (U+25CF and U+25CB)
+					const float r = em * 0.18f;
+					if (filled > 0.0f) {
+						rs->canvas_item_add_circle(p_canvas, c, r, color);
+					} else {
+						const float stroke = MAX(0.7f, em * 0.04f);
+						ring(c, r - stroke * 0.5f, 24, stroke);
+					}
+				} break;
+				case 3: { // double circle: a ring with a dot in it (U+25C9 and U+25CE)
 					const float r = em * 0.2f;
-					if (filled > 0.0f) {
-						rs->canvas_item_add_circle(p_canvas, c, r, color);
-					} else {
-						ring(c, r - line * 0.5f, 24, line);
-					}
-				} break;
-				case 3: { // double circle: a ring with a dot in it
-					const float r = em * 0.22f;
-					ring(c, r - line * 0.5f, 24, line);
+					const float stroke = MAX(0.7f, em * 0.04f);
+					ring(c, r - stroke * 0.5f, 24, stroke);
 					if (filled > 0.0f) {
 						rs->canvas_item_add_circle(p_canvas, c, r * 0.55f, color);
 					} else {
-						ring(c, r * 0.55f, 16, line);
+						ring(c, r * 0.55f, 16, stroke);
 					}
 				} break;
+				case 6: { // a string: its first character, in the text's font at half the size (Blink's emphasis mark font)
+					Ref<Font> mark_font = FontResolver::resolve(*p_style);
+					if (mark_font.is_null() || mark_font->get_rids().is_empty() || p_style->text_emphasis_string.is_empty()) {
+						break;
+					}
+					RID mark = TS->create_shaped_text();
+					TS->shaped_text_add_string(mark, p_style->text_emphasis_string.substr(0, 1), mark_font->get_rids(), MAX(1, (int)Math::round(em * 0.5f)), Dictionary(), String());
+					TS->shaped_text_shape(mark);
+					const float mark_adv = (float)TS->shaped_text_get_size(mark).x;
+					const float mark_asc = (float)TS->shaped_text_get_ascent(mark), mark_desc = (float)TS->shaped_text_get_descent(mark);
+					Vector2 origin;
+					if (vertical) {
+						// beside the content area on the side the marks go, the mark's box centred on the character
+						const float side = p_style->text_emphasis_left ? -1.0f : 1.0f;
+						const float edge = p_style->text_emphasis_left ? p_frag.rect.position.x : p_frag.rect.get_end().x;
+						origin = Vector2(edge + side * (mark_asc + mark_desc) * 0.5f - mark_adv * 0.5f, mid + (mark_asc - mark_desc) * 0.5f);
+					} else {
+						// Blink: the mark's descent (its ascent under) clears the text's content area
+						origin = Vector2(mid - mark_adv * 0.5f, p_style->text_emphasis_under ? p_frag.rect.get_end().y + mark_asc : p_frag.rect.position.y - mark_desc);
+					}
+					TS->shaped_text_draw(mark, p_canvas, origin, -1, -1, color);
+					TS->free_rid(mark);
+				} break;
 				case 4: { // triangle: the glyph is ▲, pointing up whichever way the text runs
-					const float w = em * 0.2f, h = em * 0.34f;
+					const float w = em * 0.211f, h = em * 0.359f;
 					Vector<Vector2> pts;
 					pts.push_back(c + Vector2(0, -h * 0.5f));
 					pts.push_back(c + Vector2(-w, h * 0.5f));
@@ -2079,7 +2124,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 						rs->canvas_item_add_polygon(p_canvas, pts, cols);
 					} else {
 						pts.push_back(pts[0]);
-						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), line, true);
+						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.7f, em * 0.035f), true);
 					}
 				} break;
 				default: { // sesame, and a string drawn as a small glyph: a tilted drop
@@ -2290,7 +2335,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
 		RenderingServer *rs = RenderingServer::get_singleton();
-		float thickness = MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped));
+		float thickness = MAX(MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped)), Math::floor(0.1f * style->font_size)); // (Chrome's lines are a tenth of the font size)
 		if (style->text_decoration_thickness.kind == Length::FIXED && style->text_decoration_thickness.px > 0.0f) {
 			thickness = style->text_decoration_thickness.px;
 		}
@@ -2325,8 +2370,15 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		for (const Vector2 &span : spans) {
 			const float x = span.x, w = span.y;
 			if (style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
-				const float y = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped);
-				rs->canvas_item_add_rect(run, Rect2(x, y - thickness * 0.5f, w, thickness), color);
+				float top = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped) - thickness * 0.5f;
+				if (style->text_underline_offset.kind == Length::FIXED || (style->text_underline_position & TEXT_UNDERLINE_UNDER)) {
+					// text-underline-offset is the distance of the line's top edge from the baseline (from the bottom of the em box with
+					// `under`); `under` alone puts the line below the descent.
+					const float under_base = (style->text_underline_position & TEXT_UNDERLINE_UNDER) ? Math::floor(0.2f * style->font_size + 0.9f) : 0.0f;
+					const float offset = style->text_underline_offset.kind == Length::FIXED ? style->text_underline_offset.resolve(style->font_size) : 0.0f;
+					top = frag.baseline + under_base + offset;
+				}
+				rs->canvas_item_add_rect(run, Rect2(x, top, w, thickness), color);
 			}
 			if (style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
 				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
@@ -2437,6 +2489,8 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				if (style->text_decoration_line != 0) {
 					h = hbytes(h, &style->text_decoration_color, sizeof(Color));
 					h = hlength(h, style->text_decoration_thickness);
+					h = hlength(h, style->text_underline_offset);
+					h = hmix(h, style->text_underline_position);
 				}
 			}
 		} break;

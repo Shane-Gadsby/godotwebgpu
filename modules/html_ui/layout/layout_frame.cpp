@@ -396,6 +396,11 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 		bx.padding = p_xf.edges(bx.padding);
 		bx.scrollbar = p_xf.edges(bx.scrollbar);
 		bx.border_override = p_xf.edges(bx.border_override);
+		bx.rel_shift = p_xf.vec(bx.rel_shift);
+		bx.anchor = bx.border_rect.position; // the cache keeps a box's geometry at its anchor: it goes where the map put the box
+		if (bx.cross_valid) {
+			bx.cross_rect = p_xf.rect(bx.cross_rect);
+		}
 		if (bx.has_static_area) {
 			bx.static_area = p_xf.rect(bx.static_area);
 		}
@@ -430,6 +435,21 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			p_xf.baseline(l.baseline, l.baseline_x, l.baseline, l.baseline_x);
 		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+			const Box &cb = b(c);
+			if (p_root != 0 && cb.type != BOX_TEXT && cb.style && (cb.style->position == POSITION_ABSOLUTE || cb.style->position == POSITION_FIXED) && cb.containing_block != INVALID_BOX) {
+				// A positioned box whose containing block is above the mapped box is placed by that one, in its frame, later (or was, in
+				// the layout before): this map does not reach it.
+				bool inside = false;
+				for (BoxId a = cb.containing_block; a != INVALID_BOX; a = b(a).parent) {
+					if (a == p_root) {
+						inside = true;
+						break;
+					}
+				}
+				if (!inside) {
+					continue;
+				}
+			}
 			stack.push_back(c);
 		}
 	}
@@ -443,7 +463,8 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	Box &bx0 = tree->boxes[p_box];
 	const uint8_t pf = bx0.view_frame, cf = bx0.frame;
 	const bool orth = frame_vertical(pf) != frame_vertical(cf);
-	const Vector2 pos = bx0.border_rect.position;
+	// Called with the box at the origin (p_origin_frame), the caller places it after: where an earlier layout left it does not count.
+	const Vector2 pos = p_origin_frame ? Vector2() : bx0.border_rect.position;
 	const float saved_fw = bx0.forced_width, saved_fh = bx0.forced_height;
 	AvailableSpace sp = p_space;
 	float cbw = p_cb_width, cbh = p_cb_height;
@@ -480,16 +501,56 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	}
 	if (orth) {
 		transpose_intrinsics(bx0);
+		// The percentages of the margins and the padding of a box of another flow are of the inline size of its containing block, which
+		// is the containing block's width or height, not the box's own width (what the frame sees as its containing block's width).
+		bool percent = false;
+		for (int i = 0; i < 4; i++) {
+			percent = percent || bx0.style->padding[i].has_percent() || bx0.style->margin[i].has_percent();
+		}
+		if (percent) {
+			ComputedStyle *own = memnew(ComputedStyle);
+			*own = *bx0.style;
+			for (int i = 0; i < 4; i++) {
+				if (own->padding[i].has_percent()) {
+					own->padding[i] = Length::make_px(own->padding[i].resolve(p_cb_width));
+				}
+				if (own->margin[i].has_percent()) {
+					own->margin[i] = Length::make_px(own->margin[i].resolve(p_cb_width));
+				}
+			}
+			tree->anonymous_styles.push_back(own);
+			bx0.style = own;
+		}
 	}
-	bx0.view_frame = cf;
-	bx0.forced_width = fw;
-	bx0.forced_height = fh;
-	bx0.border_rect.position = Vector2();
+	if (cache_enabled && bx0.cross_valid && bx0.cross_pf == pf && bx0.cross_cf == cf) {
+		// An incremental layout: what is below was left in the parent's frame, and the cache holds it as it was in this box's own.
+		// Turn it back (the map layout_cross() applied last time, undone), so the boxes that did not change can be kept.
+		const FrameXf was_to_page = frame_to_physical(cf, bx0.cross_size);
+		const FrameXf was_xf = was_to_page.then(physical_to_frame(pf, was_to_page.size(bx0.cross_size)));
+		ctx.shift_subtree(p_box, -bx0.cross_rect.position, false);
+		ctx.map_frame_subtree(p_box, was_xf.inverse());
+		tree->boxes[p_box].lazy_origin = false;
+	}
+	Box &bx1 = tree->boxes[p_box];
+	// The box is laid out again (what is below can still be kept): its own cache entries describe a size in its own frame, which
+	// is not what it holds now, and a summary of it would be mapped with a size the geometry below does not have.
+	bx1.cache_cur.valid = false;
+	bx1.cache_prev.valid = false;
+	bx1.summary_state = false;
+	const uint32_t summary_start = summary_boxes.size();
+	bx1.view_frame = cf;
+	bx1.forced_width = fw;
+	bx1.forced_height = fh;
+	bx1.border_rect.position = Vector2();
+	bx1.anchor = Vector2();
 	// A box laid out again (a position-try fallback is tried over a box already laid out, the anchored layout repeats on a scroll) must
 	// lay its positioned boxes out again too: layout_positioned() skips a box whose flag says its own frame already did.
-	bx0.rel_done = false;
+	bx1.rel_done = false;
 	layout_box(p_box, sp, cbw, cbh, false);
 	ctx.apply_relative_offsets(p_box);
+	if (cache_enabled) {
+		ctx.settle_summaries(summary_start); // still in the box's own frame, which is what they are laid out in
+	}
 	Box &bx = tree->boxes[p_box];
 	bx.rel_done = true;
 	// Its own frame, then the page, then the parent's frame.
@@ -507,7 +568,12 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	if (pos != Vector2()) {
 		move_box(p_box, pos);
 	}
-	(void)p_origin_frame;
+	Box &done = tree->boxes[p_box];
+	done.cross_valid = true;
+	done.cross_rect = done.border_rect;
+	done.cross_size = own_size;
+	done.cross_pf = pf;
+	done.cross_cf = cf;
 }
 
 float FlowCtx::intrinsic_cross(BoxId p_box, IntrinsicMode p_mode) {

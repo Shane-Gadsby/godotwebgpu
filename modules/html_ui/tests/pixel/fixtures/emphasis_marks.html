@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>emphasis_marks</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:36px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.h{position:absolute;left:10px;width:120px}
+.v{position:absolute;top:150px;height:110px;width:40px;writing-mode:vertical-rl}
+#h1{top:0;text-emphasis:filled dot}
+#h2{top:36px;text-emphasis:open dot}
+#h3{top:72px;text-emphasis:filled circle}
+#h4{top:108px;text-emphasis:open circle}
+#h5{left:150px;top:0;text-emphasis:filled triangle}
+#h6{left:150px;top:36px;text-emphasis:open triangle}
+#h7{left:150px;top:72px;text-emphasis:"*"}
+#h8{left:150px;top:108px;text-emphasis:filled dot;text-emphasis-position:under right}
+#h9{left:290px;top:0;text-emphasis:"ab"}
+#v1{left:10px;text-emphasis:open dot}
+#v2{left:60px;text-emphasis:filled dot}
+#v3{left:110px;text-emphasis:open circle}
+#v4{left:160px;text-emphasis:filled dot;text-emphasis-position:under left}
+#v5{left:210px;text-emphasis:filled triangle}
+#v6{left:260px;text-emphasis:"*"}
+</style>
+</head>
+<body>
+<div class="h" id="h1">abcdef</div><div class="h" id="h2">abcdef</div><div class="h" id="h3">abcdef</div><div class="h" id="h4">abcdef</div>
+<div class="h" id="h5">abcdef</div><div class="h" id="h6">abcdef</div><div class="h" id="h7">abcdef</div><div class="h" id="h8">abcdef</div><div class="h" id="h9">abcdef</div>
+<div class="v" id="v1">日本語の縦</div><div class="v" id="v2">日本語の縦</div><div class="v" id="v3">日本語の縦</div><div class="v" id="v4">日本語の縦</div><div class="v" id="v5">日本語の縦</div><div class="v" id="v6">日本語の縦</div>
+</body>
+</html>

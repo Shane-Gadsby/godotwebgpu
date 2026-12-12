@@ -86,7 +86,10 @@ static const CssKeyword kw_emphasis_shape[] = {
 	{ "dot", 1 }, { "circle", 2 }, { "double-circle", 3 }, { "triangle", 4 }, { "sesame", 5 }
 };
 static const CssKeyword kw_ruby_position[] = {
-	{ "over", RUBY_POSITION_OVER }, { "under", RUBY_POSITION_UNDER }, { "alternate", RUBY_POSITION_ALTERNATE }, { "inter-character", RUBY_POSITION_INTER_CHARACTER }
+	{ "over", RUBY_POSITION_OVER }, { "under", RUBY_POSITION_UNDER } // (alternate and inter-character are in the spec; Chrome 159 rejects both, so the declaration is ignored here too)
+};
+static const CssKeyword kw_ruby_overhang[] = {
+	{ "auto", RUBY_OVERHANG_AUTO }, { "none", RUBY_OVERHANG_NONE }
 };
 static const CssKeyword kw_ruby_align[] = {
 	{ "space-around", RUBY_ALIGN_SPACE_AROUND }, { "start", RUBY_ALIGN_START }, { "center", RUBY_ALIGN_CENTER }, { "space-between", RUBY_ALIGN_SPACE_BETWEEN }

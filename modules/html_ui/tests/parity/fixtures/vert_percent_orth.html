@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_percent_orth</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.o{position:absolute;top:10px;left:10px;width:300px;height:200px;background:#eee}
+.v{writing-mode:vertical-rl;background:#cde}
+#p1{padding:10%}
+#p2{margin:5% 0 0 5%;width:50%;height:50%}
+#p3{padding-left:20%;padding-top:10%;width:100px;height:100px}
+#o2{left:340px;writing-mode:vertical-lr}
+#o3{left:10px;top:230px;height:150px;width:420px}
+.h{writing-mode:horizontal-tb;background:#dec}
+#q1{padding:10%}
+#q2{margin-left:10%;padding-top:5%;height:40px;width:60px}
+</style>
+</head>
+<body>
+<div class="o" id="o1"><div class="v" id="p1">縦書き</div></div>
+<div class="o" id="o2"><div class="h" id="q1">横書き</div><div class="h" id="q2">横</div></div>
+<div class="o" id="o3"><div class="v" id="p2">縦書き</div><div class="v" id="p3">縦書き</div></div>
+</body>
+</html>

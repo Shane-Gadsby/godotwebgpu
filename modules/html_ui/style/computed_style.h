@@ -240,14 +240,22 @@ enum TextOrientation : uint8_t {
 enum RubyPosition : uint8_t {
 	RUBY_POSITION_OVER,
 	RUBY_POSITION_UNDER,
-	RUBY_POSITION_ALTERNATE,
-	RUBY_POSITION_INTER_CHARACTER,
 };
 enum RubyAlign : uint8_t {
 	RUBY_ALIGN_SPACE_AROUND,
 	RUBY_ALIGN_START,
 	RUBY_ALIGN_CENTER,
 	RUBY_ALIGN_SPACE_BETWEEN,
+};
+enum TextUnderlinePosition : uint8_t {
+	TEXT_UNDERLINE_UNDER = 1,
+	TEXT_UNDERLINE_FROM_FONT = 2,
+	TEXT_UNDERLINE_LEFT = 4,
+	TEXT_UNDERLINE_RIGHT = 8,
+};
+enum RubyOverhang : uint8_t {
+	RUBY_OVERHANG_AUTO,
+	RUBY_OVERHANG_NONE,
 };
 enum UnicodeBidi : uint8_t {
 	UNICODE_BIDI_NORMAL,
@@ -1055,6 +1063,7 @@ public:
 struct ComputedStyle {
 	// Box.
 	Display display = DISPLAY_INLINE;
+	bool display_was_inline = false; // display was an inline-level value before it was blockified (position: absolute or fixed, float, flex and grid items, the root): where a static position goes
 	Position position = POSITION_STATIC;
 	BoxSizing box_sizing = BOX_SIZING_CONTENT_BOX;
 	Length inset[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top right bottom left
@@ -1116,6 +1125,7 @@ struct ComputedStyle {
 	uint8_t text_combine_upright = 0;
 	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
 	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
+	RubyOverhang ruby_overhang = RUBY_OVERHANG_AUTO; // inherited
 	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
 	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
 	uint8_t text_emphasis_shape = 0;
@@ -1195,6 +1205,9 @@ struct ComputedStyle {
 	};
 	Vector<TypewriterPause> typewriter_pauses;
 
+	// Inherited: where underlines go (text-underline-offset, text-underline-position: the TEXT_UNDERLINE_* bits).
+	Length text_underline_offset = Length::make(Length::AUTO);
+	uint8_t text_underline_position = 0;
 	// Not inherited text bits.
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
 	Color text_decoration_color; // currentColor resolved

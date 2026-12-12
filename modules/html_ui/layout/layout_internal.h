@@ -255,6 +255,8 @@ public:
 
 	// ---- layout_engine.cpp ----
 	void layout_everything(const Vector2 &p_viewport);
+	// The end of a page's layout, once its boxes are in the page's frame: overflow, scroll containers and the document's scroll size.
+	void finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical);
 	void layout_root(const Vector2 &p_viewport); // layout_everything() without the box tree build: the layout from the ICB down
 	// The layout cache. cache_lookup() says whether the subtree below p_box is still what laying it out with these inputs would
 	// give (CACHE_HIT), or at least what the box's other recent call gave, size and baselines (CACHE_SUMMARY, the geometry stays
@@ -268,7 +270,7 @@ public:
 	void cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, const BlockMargins *p_margins, bool p_float_dependent = false);
 	void cache_apply(BoxId p_box, CacheResult p_result, BlockMargins *r_margins);
 	void cache_invalidate(BoxId p_box);
-	void settle_summaries();
+	void settle_summaries(uint32_t p_from = 0);
 	void shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_foreign_positioned);
 	float intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode);
 	float intrinsic_contribution(BoxId p_box, IntrinsicMode p_mode, float p_cb_width); // outer (with margins), for parents

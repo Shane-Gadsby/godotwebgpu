@@ -914,6 +914,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.ruby_position, kw_ruby_position);
 		case CSS_PROP_RUBY_ALIGN:
 			return css_keyword_name(s.ruby_align, kw_ruby_align);
+		case CSS_PROP_RUBY_OVERHANG:
+			return css_keyword_name(s.ruby_overhang, kw_ruby_overhang);
 		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
 			if (s.text_emphasis_shape == 0) {
 				return "none";
@@ -1001,6 +1003,23 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_decoration_style, kw_td_style);
 		case CSS_PROP_TEXT_DECORATION_THICKNESS:
 			return css_serialize_length(s.text_decoration_thickness);
+		case CSS_PROP_TEXT_UNDERLINE_OFFSET:
+			return css_serialize_length(s.text_underline_offset);
+		case CSS_PROP_TEXT_UNDERLINE_POSITION: {
+			if (s.text_underline_position == 0) {
+				return "auto";
+			}
+			String out;
+			if (s.text_underline_position & TEXT_UNDERLINE_UNDER) {
+				out = "under";
+			} else if (s.text_underline_position & TEXT_UNDERLINE_FROM_FONT) {
+				out = "from-font";
+			}
+			if (s.text_underline_position & (TEXT_UNDERLINE_LEFT | TEXT_UNDERLINE_RIGHT)) {
+				out += String(out.is_empty() ? "" : " ") + ((s.text_underline_position & TEXT_UNDERLINE_LEFT) ? "left" : "right");
+			}
+			return out;
+		}
 		case CSS_PROP_TEXT_OVERFLOW:
 			return css_keyword_name(s.text_overflow, kw_text_overflow);
 		case CSS_PROP_VERTICAL_ALIGN:
@@ -1917,6 +1936,7 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_emphasis_shape)
 	CSS_VOCAB_TABLE(kw_ruby_position)
 	CSS_VOCAB_TABLE(kw_ruby_align)
+	CSS_VOCAB_TABLE(kw_ruby_overhang)
 	CSS_VOCAB_TABLE(kw_content_visibility)
 	CSS_VOCAB_TABLE(kw_container_type)
 	CSS_VOCAB_TABLE(kw_text_overflow)

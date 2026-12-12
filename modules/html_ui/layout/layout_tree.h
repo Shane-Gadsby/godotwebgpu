@@ -183,8 +183,19 @@ struct Box {
 	bool orthogonal = false; // frame is vertical and the parent's is not, or the other way round: the box's inline size is its physical height (or width)
 	bool frame_root = false; // frame differs from the parent's: the box starts an independent formatting context in its own frame
 	bool rel_done = false; // relative offsets below this box were applied in its own frame (positioned_layout.cpp)
+	// Where a box of another flow (frame_root) was left by layout_cross(): its rectangle in its parent's frame, its size in its own,
+	// and the two frames. Kept up to date by shift_subtree() and map_frame_subtree(), so an incremental layout can turn what is
+	// below it back into its own frame (task 253). cross_valid is false for a box never laid out as one.
+	Rect2 cross_rect;
+	Vector2 cross_size;
+	uint8_t cross_pf = 0;
+	uint8_t cross_cf = 0;
+	bool cross_valid = false;
 	float ruby_top = 0.0f; // a ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
 	float ruby_bottom = 0.0f;
+	float ruby_base_w = 0.0f; // a ruby column: the natural widths of its base and its annotation, along the line (ruby-overhang reads them)
+	float ruby_ann_w = 0.0f;
+	float ruby_ann_size = 0.0f; // and the annotation's font size
 	uint8_t ruby = 0; // CSS Ruby: 1 a ruby column (an atomic inline), 2 its base (an anonymous block), 3 its annotation (a <rt>); see layout/ruby_layout.cpp
 	const ComputedStyle *pstyle = nullptr;
 	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it

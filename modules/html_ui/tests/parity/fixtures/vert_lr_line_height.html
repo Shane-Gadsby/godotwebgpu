@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_lr_line_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;height:130px;width:200px;background:#eee;writing-mode:vertical-lr}
+#c1{left:10px;line-height:1.4}
+#c2{left:230px;line-height:22.4px}
+#c3{left:450px;line-height:1.55;font-size:17px}
+#c4{left:10px;top:200px;writing-mode:vertical-rl;line-height:1.4}
+#c5{left:230px;top:200px;line-height:1.4;font-size:15px}
+#c6{left:450px;top:200px;line-height:normal}
+</style>
+</head>
+<body>
+<div class="c" id="c1">日本語の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+<div class="c" id="c2">日本語の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+<div class="c" id="c3">日本語の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+<div class="c" id="c4">日本語の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+<div class="c" id="c5">日本語 abc の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+<div class="c" id="c6">日本語 abc の文章は縦に流れます。日本語の文章は縦に流れます。</div>
+</body>
+</html>

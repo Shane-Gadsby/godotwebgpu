@@ -800,8 +800,8 @@ void FlowCtx::cache_invalidate(BoxId p_box) {
 
 // A box that answered from its summary (cache_prev) and was not asked again for the result its geometry has: the parent got the
 // size and baselines it would have got, so the geometry is laid out again with those inputs, in place.
-void FlowCtx::settle_summaries() {
-	for (uint32_t i = 0; i < eng.summary_boxes.size(); i++) {
+void FlowCtx::settle_summaries(uint32_t p_from) {
+	for (uint32_t i = p_from; i < eng.summary_boxes.size(); i++) {
 		const BoxId id = eng.summary_boxes[i];
 		if (!b(id).summary_state) {
 			continue;
@@ -836,6 +836,9 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		Box &bx = b(id);
 		bx.border_rect.position += p_delta;
 		bx.anchor += p_delta;
+		if (bx.cross_valid) {
+			bx.cross_rect.position += p_delta;
+		}
 		// Rectangles a flex or grid container keeps for its out-of-flow children are in view space too.
 		if (bx.has_static_area) {
 			bx.static_area.position += p_delta;
@@ -1145,7 +1148,13 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 		}
 		restore_frames();
 	}
-	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;
+	finish_page(root_frame, p_viewport_physical);
+}
+
+void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physical) {
+	const uint8_t root_frame = p_root_frame;
+	const EdgeSizes &doc_bars = tree.boxes[0].scrollbar; // in the page's frame by now
+	const Vector2 physical_icb(MAX(0.0f, p_viewport_physical.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport_physical.y - doc_bars.top - doc_bars.bottom));
 	tree.scroll_containers.clear();
 	tree.layout_stamp++;
 	Rect2 ink = compute_overflow(*this, 0);
@@ -1351,14 +1360,6 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 } // namespace
 
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
-	if (r_tree.has_flows) {
-		return false; // vertical writing modes lay out in full (layout_frame.cpp)
-	}
-	for (int i = 0; i < p_styles.styles.size(); i++) {
-		if (p_styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB || p_styles.styles[i].display == DISPLAY_RUBY) {
-			return false;
-		}
-	}
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_viewport != p_viewport || r_tree.retained_styles != p_styles.styles.ptr()) {
 		return false;
 	}
@@ -1661,6 +1662,12 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	// What the new boxes may not be (they would reach across their siblings, which the cache cannot see).
 	for (uint32_t i = first_new; i < r_tree.boxes.size(); i++) {
 		const Box &nb = r_tree.boxes[i];
+		if (nb.style) {
+			// The style a box is seen with in a frame is a copy made once per style and frame: this style may have changed in place.
+			for (uint64_t f = 1; f < 4; f++) {
+				r_tree.frame_views.erase((uint64_t)(uintptr_t)nb.style | f);
+			}
+		}
 		if (!nb.style || nb.type == BOX_TEXT) {
 			continue;
 		}
@@ -1679,6 +1686,53 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 	if (!r_tree.split_groups.is_empty()) {
 		return false;
+	}
+
+	// Writing modes: the page was turned into its frame at the end of the last layout. Turn it back, and give every box (the new
+	// ones too) its frame and the style it is seen with; what a layout run in a frame left is what the cache holds.
+	const bool had_flows = r_tree.has_flows;
+	const uint8_t old_root_frame = had_flows ? ctx.b(0).frame : (uint8_t)FRAME_H;
+	Vector2 turned = p_viewport;
+	if (had_flows && frame_vertical(old_root_frame)) {
+		turned = Vector2(p_viewport.y, p_viewport.x);
+		ctx.map_frame_subtree(0, frame_to_physical(old_root_frame, turned).inverse());
+	}
+	if (ctx.assign_frames()) {
+		if (positioned_changed || ctx.b(0).frame != old_root_frame) {
+			return false; // a positioned box came or went (its frame is its containing block's), or the page's own flow changed
+		}
+
+		for (const KeyValue<BoxId, LocalVector<BoxId>> &kv : r_tree.positioned_children) {
+			if (kv.key != 0 && !kv.value.is_empty()) {
+				return false; // a positioned box inside another one's frame is placed from there: laid out in full (a 253 leftover)
+			}
+		}
+		for (uint32_t i = 1; i < r_tree.boxes.size(); i++) {
+			const Box &rb = r_tree.boxes[i];
+			if (rb.style && rb.type != BOX_TEXT && rb.style->position == POSITION_RELATIVE) {
+				for (BoxId a = rb.parent; a != INVALID_BOX && a != 0; a = r_tree.boxes[a].parent) {
+					if (r_tree.boxes[a].frame_root) {
+						return false; // its offset is applied in the frame of the box of another flow that holds it, which a kept subtree cannot tell (a 253 leftover)
+					}
+				}
+			}
+		}
+		phys_viewport = p_viewport;
+	} else if (frame_vertical(old_root_frame)) {
+		return false;
+	}
+	const uint8_t root_frame = ctx.b(0).frame;
+	if (frame_vertical(root_frame)) {
+		r_tree.viewport_width = turned.x;
+		r_tree.viewport_height = turned.y;
+	}
+	if (confined && r_tree.has_flows) {
+		for (BoxId root : tops) {
+			// A region is laid out in the frame its parent sees it in, and what is left of the page is in the root's: they must be the same.
+			if (ctx.b(root).view_frame != root_frame) {
+				confined = false;
+			}
+		}
 	}
 
 	// 4. Lay the confined regions out again.
@@ -1764,17 +1818,13 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		return true;
 	}
 
-	r_tree.scroll_containers.clear();
-	r_tree.layout_stamp++;
-	Rect2 ink = compute_overflow(ctx, 0);
-	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
-	Vector2 doc_min;
-	const BoxId root_box = r_tree.root();
-	if (root_box != INVALID_BOX && r_tree.boxes[root_box].style && r_tree.boxes[root_box].style->direction == DIRECTION_RTL && r_tree.boxes[root_box].frame == FRAME_H) {
-		doc_min.x = MIN(0.0f, ink.position.x - doc_bars.left); // a right-to-left page scrolls from its right edge
+	if (r_tree.has_flows) {
+		ctx.map_frame_subtree(0, frame_to_physical(root_frame, turned));
+		r_tree.viewport_width = p_viewport.x;
+		r_tree.viewport_height = p_viewport.y;
+		ctx.restore_frames();
 	}
-	r_tree.boxes[0].scroll_min = doc_min;
-	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left) - doc_min.x, MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y) - doc_min.y);
+	ctx.finish_page(root_frame, p_viewport);
 	return true;
 }
 
