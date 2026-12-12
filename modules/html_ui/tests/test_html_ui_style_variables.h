@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/object/message_queue.h"
+#include "scene/2d/cpu_particles_2d.h"
 #include "scene/2d/sprite_2d.h"
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -39,6 +40,8 @@
 #include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/material.h"
+#include "scene/resources/particle_process_material.h"
+#include "scene/resources/shader.h"
 #include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
@@ -285,6 +288,58 @@ TEST_CASE("[HtmlUI][StyleVariables][SceneTree] linking from script: nodes, resou
 	memdelete(sprite);
 	memdelete(light);
 	memdelete(mesh);
+}
+
+static LinkKind kind_of(const Object *p_object, const String &p_property) {
+	List<PropertyInfo> list;
+	p_object->get_property_list(&list);
+	for (const PropertyInfo &pi : list) {
+		if (pi.name == p_property) {
+			return StylesheetLinks::kind_for_property(pi.type, pi.hint, pi.hint_string, pi.name);
+		}
+	}
+	return LINK_NONE;
+}
+
+TEST_CASE("[HtmlUI][StyleVariables][SceneTree] the inspector offers a link on the rows of colours, lights, materials, particles and shaders") {
+	// The inspector decorates every row whose property takes a kind of value (StylesheetLinkEditor::_decorate): these are the kinds.
+	Sprite2D *sprite = memnew(Sprite2D);
+	OmniLight3D *light = memnew(OmniLight3D);
+	Ref<StandardMaterial3D> material;
+	material.instantiate();
+	CPUParticles2D *particles = memnew(CPUParticles2D);
+	Ref<ParticleProcessMaterial> process;
+	process.instantiate();
+	CHECK(kind_of(sprite, "modulate") == LINK_COLOR);
+	CHECK(kind_of(sprite, "self_modulate") == LINK_COLOR);
+	CHECK(kind_of(light, "light_color") == LINK_COLOR);
+	CHECK(kind_of(light, "light_energy") == LINK_NUMBER);
+	CHECK(kind_of(material.ptr(), "albedo_color") == LINK_COLOR);
+	CHECK(kind_of(material.ptr(), "emission") == LINK_COLOR);
+	CHECK(kind_of(material.ptr(), "emission_energy_multiplier") == LINK_NUMBER);
+	CHECK(kind_of(particles, "color") == LINK_COLOR);
+	CHECK(kind_of(process.ptr(), "color") == LINK_COLOR);
+
+	// A shader's parameters: a colour uniform is a colour, a float one a number.
+	Ref<Shader> shader;
+	shader.instantiate();
+	shader->set_code("shader_type canvas_item;\nuniform vec4 tint : source_color = vec4(1.0);\nuniform float strength : hint_range(0.0, 1.0) = 0.5;\nvoid fragment() { COLOR = texture(TEXTURE, UV) * tint * strength; }\n");
+	Ref<ShaderMaterial> shader_material;
+	shader_material.instantiate();
+	shader_material->set_shader(shader);
+	if (kind_of(shader_material.ptr(), "shader_parameter/tint") != LINK_NONE) { // a renderer that parses shaders lists them
+		CHECK(kind_of(shader_material.ptr(), "shader_parameter/tint") == LINK_COLOR);
+		CHECK(kind_of(shader_material.ptr(), "shader_parameter/strength") == LINK_NUMBER);
+	}
+	// Linked from script, a parameter follows the variable whether or not the property list names it.
+	Ref<Theme> project = make_theme(":root { --tint: #204060; }\n");
+	Scope scope(project);
+	ThemeDB::get_singleton()->link_property(shader_material.ptr(), "shader_parameter/tint", "--tint");
+	const Color tint = shader_material->get_shader_parameter("tint");
+	CHECK(near_color(tint, Color::html("#204060")));
+	memdelete(sprite);
+	memdelete(light);
+	memdelete(particles);
 }
 
 static String computed(const Ref<HtmlElement> &p_element, const String &p_property) {
