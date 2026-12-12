@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_multicol.h                                             */
+/*  test_html_ui_multicol.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -320,6 +320,242 @@ TEST_CASE("[HtmlUI][Multicol] incremental layout equals a layout from scratch") 
 		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
 	}
 	CHECK(page.incremental_count > 0);
+}
+
+TEST_CASE("[HtmlUI][Multicol] column-height and column-wrap (Multicol 2): rows of columns") {
+	// Eight 30px blocks, two columns 100px tall, a 14px gap between the rows (font-size 14 is the normal row gap).
+	HtmlView *view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px}</style><div id='mc'>" + blocks(8) + "</div>");
+	// Row 1 holds 100px of blocks in each column: b1..b3 and a third of b4 in the first, the rest of b4, b5, b6 and two thirds of b7 in the second.
+	CHECK(rect_of(view, "b3").position.y == 60.0f);
+	CHECK(rect_of(view, "b5").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	CHECK(rect_of(view, "b5").position.y == 20.0f);
+	// Row 2 starts 100 + 14 below, and its columns are balanced; the container is as tall as two rows (the last one a full column-height).
+	const Box &b8 = box_of(view, "b8");
+	REQUIRE(b8.block_fragments.size() == 2);
+	CHECK(b8.block_fragments[0].border_rect.position.y == 124.0f);
+	CHECK(b8.block_fragments[1].border_rect.position.y == 114.0f);
+	CHECK(rect_of(view, "mc").size.y == 214.0f);
+	memdelete(view);
+	// column-wrap: nowrap leaves the rest in overflow columns to the right, and everything is on one row.
+	view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px;column-wrap:nowrap}</style><div id='mc'>" + blocks(8) + "</div>");
+	CHECK(rect_of(view, "b8").position.x == doctest::Approx(620.0f).epsilon(0.002));
+	CHECK(rect_of(view, "mc").size.y == 100.0f);
+	memdelete(view);
+	// column-wrap: wrap without a column-height takes the container's height, and row-gap sets the space between rows.
+	view = make_view("<style>body{margin:0}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;height:60px;column-wrap:wrap;column-fill:auto;row-gap:25px}</style><div id='mc'>" + blocks(6) + "</div>");
+	CHECK(rect_of(view, "b5").position.y == 85.0f);
+	CHECK(rect_of(view, "b5").position.x == 0.0f);
+	CHECK(rect_of(view, "b6").position.y == 115.0f);
+	CHECK(rect_of(view, "b4").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	memdelete(view);
+	// The rules of a second row sit under those of the first.
+	view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:60px;column-rule:2px solid red}</style><div id='mc'>" + blocks(6) + "</div>");
+	const Box &mc = box_of(view, "mc");
+	REQUIRE(mc.column_rules.size() == 2);
+	CHECK(mc.column_rules[1].position.y > mc.column_rules[0].position.y + 59.0f);
+	CHECK(mc.column_rules[0].position.x == mc.column_rules[1].position.x);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] column-height, column-wrap and column-rule-break: values") {
+	HtmlView *view = make_view("<style>#a{column-height:50px;column-wrap:wrap;column-rule-break:intersection}#c{column-height:auto}#d{column-height:-1px;column-wrap:balance;column-rule-break:sometimes}</style><div id='a'></div><div id='b'></div><div id='c'></div><div id='d'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	CHECK(a->get_computed_style("column-height") == "50px");
+	CHECK(a->get_computed_style("column-wrap") == "wrap");
+	CHECK(a->get_computed_style("column-rule-break") == "intersection");
+	CHECK(b->get_computed_style("column-height") == "auto");
+	CHECK(b->get_computed_style("column-wrap") == "auto");
+	CHECK(b->get_computed_style("column-rule-break") == "normal");
+	// Invalid values are dropped, which leaves the initial ones.
+	CHECK(d->get_computed_style("column-height") == "auto");
+	CHECK(d->get_computed_style("column-wrap") == "auto");
+	CHECK(d->get_computed_style("column-rule-break") == "normal");
+	memdelete(view);
+}
+
+// Items that fill their lines: 30px of text, so nothing in them can be cut but the line boxes between them.
+static const char *LINE_ITEMS = ".l{line-height:30px;font-size:14px}";
+
+TEST_CASE("[HtmlUI][Multicol] a grid is cut between its rows, each row moving whole") {
+	HtmlView *view = make_view(String("<style>body{margin:0}") + LINE_ITEMS + "#mc{width:600px;column-gap:20px;columns:2;height:70px;column-fill:auto}#g{display:grid;grid-template-columns:1fr 1fr;border:2px solid #000;padding:3px}</style>"
+																			  "<div id='mc'><div id='g'><div id='g1' class='l'>1</div><div id='g2' class='l'>2</div><div id='g3' class='l'>3</div><div id='g4' class='l'>4</div><div id='g5' class='l'>5</div><div id='g6' class='l'>6</div></div></div>");
+	const float col2 = (600.0f + 20.0f) / 2.0f;
+	const Box &g = box_of(view, "g");
+	REQUIRE(g.block_fragments.size() == 2);
+	// 2 + 3 of border and padding above the first row, then two rows of 30 (the second ends at 65): the third does not fit, so it
+	// starts the next column.
+	CHECK(rect_of(view, "g1").position.y == 5.0f);
+	CHECK(rect_of(view, "g3").position.y == 35.0f);
+	CHECK(rect_of(view, "g5").position.y == 0.0f);
+	CHECK(rect_of(view, "g5").position.x == doctest::Approx(col2 + 5.0f).epsilon(0.002));
+	CHECK(rect_of(view, "g6").position.y == 0.0f);
+	CHECK(rect_of(view, "g6").position.x > col2 + 100.0f);
+	// The piece in the first column runs to its end; the second has no border or padding above it and ends under the last row.
+	CHECK(g.block_fragments[0].border_rect.size.y == 70.0f);
+	CHECK(g.block_fragments[1].border_rect.position.y == 0.0f);
+	CHECK(g.block_fragments[1].border_rect.size.y == 35.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a row of a grid is cut through the space its items are stretched into") {
+	HtmlView *view = make_view("<style>body{margin:0;line-height:20px}#mc{width:600px;column-gap:20px;columns:2;height:50px;column-fill:auto}#g{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:30px 60px}</style>"
+							   "<div id='mc'><div id='g'><div id='g1'>a</div><div id='g2'>b</div><div id='g3'>c</div><div id='g4'>d</div></div></div>");
+	// The second row (30 to 90) begins in the first column (50 tall): its items are stretched and hold one line, so they are cut in the space under it.
+	const Box &g3 = box_of(view, "g3");
+	REQUIRE(g3.block_fragments.size() == 2);
+	CHECK(g3.block_fragments[0].border_rect.position.y == 30.0f);
+	CHECK(g3.block_fragments[0].border_rect.size.y == 20.0f);
+	CHECK(g3.block_fragments[1].border_rect.position.y == 0.0f);
+	CHECK(g3.block_fragments[1].border_rect.size.y == 40.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a column flex container is cut between its items, a row flex container where all its items allow") {
+	HtmlView *view = make_view(String("<style>body{margin:0}") + LINE_ITEMS + "#mc{width:600px;column-gap:20px;columns:2;height:100px;column-fill:auto}#f{display:flex;flex-direction:column}</style>"
+																			  "<div id='mc'><div id='f'><div id='f1' class='l'>1</div><div id='f2' class='l'>2</div><div id='f3' class='l'>3</div><div id='f4' class='l'>4</div></div></div>");
+	CHECK(rect_of(view, "f3").position.y == 60.0f);
+	CHECK(rect_of(view, "f4").position.y == 0.0f); // it would end at 120, past the 100 of the column
+	CHECK(rect_of(view, "f4").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	REQUIRE(box_of(view, "f").block_fragments.size() == 2);
+	memdelete(view);
+	// A row whose items hold lines: it is cut between lines where every item has one, and the lines go on in the next column.
+	view = make_view("<style>body{margin:0}#mc{width:600px;column-gap:20px;columns:2;height:80px;column-fill:auto;line-height:20px}#r{display:flex}#r>div{flex:1}</style>"
+					 "<div id='mc'><div id='r'><div id='r1'>a<br>b<br>c<br>d<br>e<br>f</div><div id='r2'>a<br>b<br>c<br>d<br>e</div></div></div>");
+	const Box &r1 = box_of(view, "r1");
+	const Box &r2 = box_of(view, "r2");
+	REQUIRE(r1.block_fragments.size() == 2);
+	REQUIRE(r2.block_fragments.size() == 2);
+	CHECK(r1.block_fragments[1].border_rect.position.y == 0.0f);
+	CHECK(r1.block_fragments[1].border_rect.size.y == 40.0f);
+	CHECK(r2.block_fragments[1].border_rect.size.y == 40.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a table is cut between rows, a row group ends with its last row and the spacing is not asked for room") {
+	HtmlView *view = make_view("<style>body{margin:0}td{line-height:26px;padding:0}table{border-collapse:separate;border-spacing:0 4px}#mc{width:600px;column-gap:20px;columns:2;height:100px;column-fill:auto}</style>"
+							   "<div id='mc'><table id='t' style='width:100%'><tbody id='tb'><tr id='r1'><td id='c1'>1</td></tr><tr id='r2'><td id='c2'>2</td></tr><tr id='r3'><td id='c3'>3</td></tr><tr id='r4'><td id='c4'>4</td></tr></tbody></table></div>");
+	// Rows at 4, 34 and 64 (the third ends at 90); the fourth (94 to 120) does not fit in 100, and starts the next column.
+	CHECK(rect_of(view, "r3").position.y == 64.0f);
+	CHECK(rect_of(view, "r4").position.y == 0.0f);
+	CHECK(rect_of(view, "r4").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	const Box &tb = box_of(view, "tb");
+	REQUIRE(tb.block_fragments.size() == 2);
+	// The group ends with the third row and the 4px of spacing under it, not at the end of the column; the table itself does reach it.
+	CHECK(tb.block_fragments[0].border_rect.position.y == 4.0f);
+	CHECK(tb.block_fragments[0].border_rect.size.y == 90.0f);
+	REQUIRE(box_of(view, "t").block_fragments.size() == 2);
+	CHECK(box_of(view, "t").block_fragments[0].border_rect.size.y == 100.0f);
+	memdelete(view);
+	// A cut inside a row, through the free space of its cell.
+	view = make_view("<style>body{margin:0}td{height:60px;padding:0}table{border-collapse:separate;border-spacing:0}#mc{width:600px;column-gap:20px;columns:2;height:100px;column-fill:auto}</style>"
+					 "<div id='mc'><table id='t'><tr id='r1'><td id='c1'></td></tr><tr id='r2'><td id='c2'></td></tr></table></div>");
+	const Box &c2 = box_of(view, "c2");
+	REQUIRE(c2.block_fragments.size() == 2);
+	CHECK(c2.block_fragments[0].border_rect.size.y == 40.0f);
+	CHECK(c2.block_fragments[1].border_rect.size.y == 20.0f);
+	memdelete(view);
+}
+
+// Cost of a from-scratch layout in columns against the same content in one column of the same width (board task 234): the
+// numbers are printed with HTML_UI_PERF=1, and the test only checks that the layouts finish.
+static double multicol_layout_cpu_ms(const String &p_css, const String &p_html, int p_runs, bool p_paint = false) {
+	TestHtmlUIPerf::Page page(p_html, "body{margin:0;font-family:PerfInter;font-size:14px;line-height:20px}" + p_css);
+	page.paint_enabled = p_paint;
+	page.update(true); // warm: fonts and text shaping
+	LocalVector<double> t;
+	for (int i = 0; i < p_runs; i++) {
+		page.update(true);
+		t.push_back(p_paint ? (page.t_build + page.t_paint) : page.c_layout);
+	}
+	return TestHtmlUIPerf::Sample::median(t) / 1000.0;
+}
+
+TEST_CASE("[HtmlUI][Multicol][Perf] a layout in columns against one column") {
+	const bool print = OS::get_singleton()->get_environment("HTML_UI_PERF") == "1";
+	const int RUNS = print ? 40 : 1;
+	struct Shape {
+		const char *name;
+		String html;
+	};
+	Shape shapes[5];
+	shapes[0].name = "300 paragraphs of 3 to 4 lines";
+	shapes[1].name = "3,000 one line blocks";
+	shapes[2].name = "300 cards (a heading, 2 paragraphs, a list of 4)";
+	shapes[3].name = "300 break-inside: avoid cards of varying height";
+	shapes[4].name = "2,000 lines of text in one paragraph";
+	shapes[3].html = "<div id='mc'>";
+	shapes[4].html = "<div id='mc'><p>";
+	shapes[0].html = "<div id='mc'>";
+	shapes[1].html = "<div id='mc'>";
+	shapes[2].html = "<div id='mc'>";
+	for (int i = 0; i < 300; i++) {
+		shapes[0].html += vformat("<p>Paragraph %d of some text that wraps over a few lines in a column of this width, with <b>bold</b> and <i>other</i> parts in it, so each paragraph holds three or four lines.</p>", i);
+		shapes[2].html += vformat("<div class='card'><h4>Card %d</h4><p>First paragraph of the card, long enough to wrap onto a second line.</p><p>Second.</p><ul><li>one<li>two<li>three<li>four</ul></div>", i);
+	}
+	for (int i = 0; i < 300; i++) {
+		shapes[3].html += vformat("<div class='card' style='break-inside:avoid;height:%dpx'>Card %d</div>", 20 + (i * 37) % 90, i);
+	}
+	for (int i = 0; i < 6000; i++) {
+		shapes[4].html += vformat("word%d ", i);
+	}
+	shapes[4].html += "</p>";
+	for (int i = 0; i < 3000; i++) {
+		shapes[1].html += vformat("<div>Line %d</div>", i);
+	}
+	for (Shape &sh : shapes) {
+		sh.html += "</div>";
+	}
+	const String common = "p{margin:0 0 8px}.card{margin:0 0 10px;padding:4px;border:1px solid}h4{margin:0}ul{margin:0;padding-left:20px}";
+	for (const Shape &sh : shapes) {
+		const double one = multicol_layout_cpu_ms(common + "#mc{width:200px}", sh.html, RUNS);
+		const double three = multicol_layout_cpu_ms(common + "#mc{width:640px;column-count:3;column-gap:20px}", sh.html, RUNS);
+		const double fixed = multicol_layout_cpu_ms(common + "#mc{width:640px;column-count:3;column-gap:20px;height:2000px;column-fill:auto}", sh.html, RUNS);
+		if (print) {
+			const double pone = multicol_layout_cpu_ms(common + "#mc{width:200px}", sh.html, RUNS, true);
+			const double pthree = multicol_layout_cpu_ms(common + "#mc{width:640px;column-count:3;column-gap:20px}", sh.html, RUNS, true);
+			print_line(vformat("multicol paint perf, %s: display list and replay, one column %.3f ms, 3 columns %.3f ms (%.2fx)", sh.name, pone, pthree, pthree / pone));
+			print_line(vformat("multicol perf, %s, layout thread CPU: one column %.3f ms, 3 columns balanced %.3f ms (%.2fx), 3 columns fixed height %.3f ms (%.2fx)", sh.name, one, three, three / one, fixed, fixed / one));
+		}
+		CHECK(one > 0.0);
+	}
+}
+
+// An edit of one paragraph, laid out incrementally: in one column the paragraph's own region is laid out again, in columns the
+// whole container is.
+static double multicol_edit_cpu_ms(const String &p_css, const String &p_html, int p_runs, bool &r_incremental) {
+	TestHtmlUIPerf::Page page(p_html, "body{margin:0;font-family:PerfInter;font-size:14px;line-height:20px}" + p_css);
+	page.update(true);
+	page.update(true);
+	LocalVector<double> t;
+	r_incremental = true;
+	for (int i = 0; i < p_runs; i++) {
+		page.dom.set_attribute(page.id("e150"), "class", (i & 1) == 0 ? "x" : "");
+		page.update();
+		t.push_back(page.c_layout);
+		r_incremental = r_incremental && page.layout_was_incremental;
+	}
+	return TestHtmlUIPerf::Sample::median(t) / 1000.0;
+}
+
+TEST_CASE("[HtmlUI][Multicol][Perf] an edit inside columns against one column") {
+	const bool print = OS::get_singleton()->get_environment("HTML_UI_PERF") == "1";
+	const int RUNS = print ? 40 : 2;
+	String html = "<div id='mc'>";
+	for (int i = 0; i < 300; i++) {
+		html += vformat("<p id='e%d'>Paragraph %d of some text that wraps over a few lines in a column of this width, with <b>bold</b> and <i>other</i> parts in it, so each paragraph holds three or four lines.</p>", i, i);
+	}
+	html += "</div>";
+	const String common = "p{margin:0 0 8px}.x{height:80px;background:#eee}";
+	bool inc_one = false;
+	bool inc_three = false;
+	const double one = multicol_edit_cpu_ms(common + "#mc{width:200px}", html, RUNS, inc_one);
+	const double three = multicol_edit_cpu_ms(common + "#mc{width:640px;column-count:3;column-gap:20px}", html, RUNS, inc_three);
+	if (print) {
+		print_line(vformat("multicol edit perf, 300 paragraphs, one paragraph resized: one column %.3f ms (incremental: %s), 3 columns %.3f ms (incremental: %s, %.2fx)", one, inc_one ? "yes" : "no", three, inc_three ? "yes" : "no", three / one));
+	}
+	CHECK(one > 0.0);
 }
 
 } // namespace TestHtmlUIMulticol

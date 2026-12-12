@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/io/resource.h"
+#include "core/templates/hash_set.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "scene/resources/font.h"
 #include "scene/resources/style_box.h"
@@ -99,6 +100,22 @@ public:
 		// Every custom property of the sheet as a value other things can read: Color, float (a number or a length in px) or
 		// String (any other value as CSS text), keyed by its name with the dashes ("--accent").
 		HashMap<String, Variant> variables;
+		// The same values as CSS text with their units (`1.5rem`, `50%`, `#fff`): what a link needs to tell a length from a number.
+		HashMap<String, String> variable_texts;
+		// An input: custom properties to read as if the sheet ended with `:root { --name: text !important }`, so every item and
+		// variable that uses one follows it. Set by the theme (its own overrides over the project-wide ones); text is CSS.
+		HashMap<String, String> variable_overrides;
+		// Inputs: the theme variant in force (ThemeDB::set_theme_variant) and what its words mean for the sheet's conditions:
+		// `variant` is the stand-in root element's data-theme, `color_scheme` (-1 not said, 0 light, 1 dark) is what
+		// prefers-color-scheme reads, `contrast` (-1 not said, 0 none, 1 more, 2 less) what prefers-contrast reads, and
+		// `root_font_scale` multiplies every font size and the root font size that rem is.
+		String variant;
+		int color_scheme = -1;
+		int contrast = -1;
+		float root_font_scale = 1.0f;
+		// An output: the variant names the sheet has rules for ([data-theme="x"] blocks, prefers-color-scheme and
+		// prefers-contrast conditions), sorted.
+		Vector<String> variants;
 		Vector<String> warnings; // "path:line: message"
 	};
 	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
@@ -156,18 +173,26 @@ protected:
 	HashMap<StringName, ItemLink> variation_links;
 	bool default_font_linked = false;
 	bool default_font_size_linked = false;
+	bool default_base_scale_linked = false; // From `--godot-default-base-scale`.
 	ItemLink default_font_link;
 	ItemLink default_font_size_link;
 	HashMap<String, Variant> stylesheet_variables;
+	HashMap<String, String> stylesheet_variable_texts;
+	Vector<String> stylesheet_variants;
+	// Runtime overrides of this theme's variables (set_stylesheet_variable_override): not saved, kept over a reload of the sheet.
+	HashMap<String, Variant> stylesheet_variable_overrides;
+	HashMap<String, String> stylesheet_variable_override_texts;
 	Vector<String> stylesheet_warnings;
 	bool stylesheet_applying = false;
+	bool stylesheet_registered = false;
 
 	static String _link_key(DataType p_data_type, const StringName &p_theme_type, const StringName &p_name);
 	void _item_edited(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
 	void _type_edited(DataType p_data_type, const StringName &p_theme_type);
 	void _stylesheet_changed();
 	void _remove_linked_items();
-	void _apply_stylesheet();
+	void _apply_stylesheet(bool p_announce = false, HashSet<String> *p_collect = nullptr);
+	void _register_stylesheet_theme(bool p_register);
 
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &p_property) const;
@@ -328,8 +353,27 @@ public:
 	// The sheet's custom properties (see StylesheetResult::variables).
 	bool has_stylesheet_variable(const String &p_name) const;
 	Variant get_stylesheet_variable(const String &p_name) const;
+	// The value as CSS text, with its units; empty when the variable is not there.
+	String get_stylesheet_variable_text(const String &p_name) const;
 	PackedStringArray get_stylesheet_variable_names() const;
+	// The variants the sheet has rules for, as the last resolve found them.
+	PackedStringArray get_stylesheet_variants() const;
+	static void collect_stylesheet_variants(HashSet<String> &r_variants);
 	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
+	const HashMap<String, String> &get_stylesheet_variable_texts() const { return stylesheet_variable_texts; }
+
+	// Runtime overrides: a value of the theme's own for a custom property (`--accent`), read before the sheet's and the project-wide
+	// one (ThemeDB::set_style_variable). Everything the sheet derives from it follows. A Color, int, float or CSS text (String).
+	static bool style_variable_to_text(const Variant &p_value, String &r_text);
+	void set_stylesheet_variable_override(const String &p_name, const Variant &p_value);
+	void clear_stylesheet_variable_override(const String &p_name);
+	bool has_stylesheet_variable_override(const String &p_name) const { return stylesheet_variable_overrides.has(p_name); }
+	Dictionary get_stylesheet_variable_overrides() const;
+	const HashMap<String, Variant> &get_stylesheet_variable_override_map() const { return stylesheet_variable_overrides; }
+	const HashMap<String, String> &get_stylesheet_variable_override_text_map() const { return stylesheet_variable_override_texts; }
+	// The project-wide values changed (ThemeDB): every theme with a style sheet reads them again. The names of the variables that
+	// changed in any of them are added to r_changed (nothing is announced from here).
+	static void reapply_all_stylesheets(HashSet<String> &r_changed);
 
 	Theme();
 	~Theme();

@@ -53,7 +53,7 @@ namespace {
 const int MAX_RESOLUTION = 8192;
 const int MIN_RESOLUTION = 16;
 const float MIN_CURVE_DEGREES = 0.5f;
-const uint64_t DOUBLE_CLICK_USEC = 400000;
+const uint64_t DOUBLE_CLICK_MSEC = 400;
 const float DOUBLE_CLICK_DISTANCE = 8.0f;
 const double HDR_POLL_SECONDS = 0.25;
 
@@ -1177,13 +1177,14 @@ bool HtmlView3D::_pointer_button(int p_id, MouseButton p_button, bool p_pressed,
 	owner = p_id;
 	bool dbl = p_double_from_event;
 	if (p_pressed) {
-		const uint64_t now = OS::get_singleton()->get_ticks_usec();
-		if (!dbl && p_button == p->last_press_button && now - p->last_press_usec < DOUBLE_CLICK_USEC && p->last_press_pos.distance_to(p->pos) < DOUBLE_CLICK_DISTANCE) {
+		// The view's interaction clock, as the 2D view's click counts use: the wall clock, or the view's own when it is stepped by hand.
+		const uint64_t now = view->interaction_msec();
+		if (!dbl && p_button == p->last_press_button && now - p->last_press_msec < DOUBLE_CLICK_MSEC && p->last_press_pos.distance_to(p->pos) < DOUBLE_CLICK_DISTANCE) {
 			dbl = true;
 		}
-		p->last_press_usec = dbl ? 0 : now; // a third press is a new click
+		p->last_press_msec = now;
 		p->last_press_pos = p->pos;
-		p->last_press_button = p_button;
+		p->last_press_button = dbl ? MouseButton::NONE : p_button; // a third press is a new click
 	}
 	_deliver_button(p_id, *p, p_button, p_pressed, dbl, p_modifiers);
 	if (p_pressed && focus_on_click) {

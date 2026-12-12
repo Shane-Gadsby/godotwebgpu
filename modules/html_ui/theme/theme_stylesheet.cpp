@@ -262,6 +262,17 @@ String ThemeStylesheet::variation_name(const String &p_class, const String &p_ty
 
 // ---- Values ----
 
+// What 1rem (and 1em, there being no font to ask) is in px: 16, times the root font scale. A resolve says which scale it is run with;
+// anything else reads the project-wide one.
+static thread_local float g_resolve_root_font_scale = 0.0f;
+
+static float _rem_px() {
+	if (g_resolve_root_font_scale > 0.0f) {
+		return 16.0f * g_resolve_root_font_scale;
+	}
+	return 16.0f * (ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_root_font_scale() : 1.0f);
+}
+
 static bool _length_px(const CssToken &p_token, float &r_px) {
 	if (p_token.type == CSS_TOKEN_NUMBER) {
 		r_px = (float)p_token.number;
@@ -273,7 +284,7 @@ static bool _length_px(const CssToken &p_token, float &r_px) {
 			return true;
 		}
 		if (p_token.value == "rem" || p_token.value == "em") {
-			r_px = (float)p_token.number * 16.0f;
+			r_px = (float)p_token.number * _rem_px();
 			return true;
 		}
 		if (p_token.value == "pt") {
@@ -390,6 +401,10 @@ static bool _single_length(const CssTokenList &p_tokens, float &r_px) {
 		return _calc_factor(t, i, r_px) && i == t.size();
 	}
 	return false;
+}
+
+bool ThemeStylesheet::length_to_px(const CssTokenList &p_tokens, float &r_px) {
+	return _single_length(p_tokens, r_px);
 }
 
 Variant ThemeStylesheet::tokens_to_variant(const CssTokenList &p_tokens) {
@@ -620,6 +635,41 @@ static bool _is_item_attribute(const SimpleSelector &p_s) {
 	return p_s.type == SEL_ATTRIBUTE && String(p_s.name).to_lower() == "item";
 }
 
+// A selector for the stand-in elements: its subject alone, or after the root element and nothing else (`[data-theme="dark"] Button`,
+// `:root.dark > Button`: the stand-in has the variant's data-theme on its html). Any other context (`.page button`, `a > b`) is a
+// page's: the stand-ins have no such ancestors.
+static bool _is_theme_selector(const Selector &p_sel) {
+	if (p_sel.compounds.is_empty()) {
+		return false;
+	}
+	for (int i = 1; i < p_sel.compounds.size(); i++) {
+		const Combinator comb = p_sel.compounds[i].combinator;
+		if (comb != COMBINATOR_DESCENDANT && comb != COMBINATOR_CHILD) {
+			return false;
+		}
+	}
+	for (int i = 0; i < p_sel.compounds.size() - 1; i++) {
+		const CompoundSelector &c = p_sel.compounds[i];
+		if (c.simple.is_empty()) {
+			return false;
+		}
+		bool rooted = false;
+		for (const SimpleSelector &s : c.simple) {
+			const bool root_type = s.type == SEL_TYPE && (String(s.name).to_lower() == "html" || String(s.name).to_lower() == "body");
+			const bool root_pseudo = s.type == SEL_PSEUDO_CLASS && s.pseudo == PSEUDO_ROOT;
+			const bool theme_attribute = s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme";
+			if (!root_type && !root_pseudo && !theme_attribute && s.type != SEL_CLASS) {
+				return false;
+			}
+			rooted = rooted || root_type || root_pseudo || theme_attribute;
+		}
+		if (!rooted) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static RuleInfo _analyse_rule(const CssRule &p_rule) {
 	RuleInfo info;
 	if (p_rule.type != CSS_RULE_STYLE) {
@@ -627,8 +677,7 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 	}
 	info.style = true;
 	for (const Selector &sel : p_rule.selectors.selectors) {
-		// A selector with a context (`.page button`, `a > b`) is a page's: the stand-in elements have no ancestors to match it.
-		if (sel.compounds.size() != 1) {
+		if (!_is_theme_selector(sel)) {
 			continue;
 		}
 		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
@@ -784,6 +833,9 @@ public:
 	HashMap<String, String> variation_base; // variation name -> type
 	bool uses_item_attribute = false;
 	bool has_root_font = false;
+	// The variants the sheet answers to, and the custom properties that only some variant gives.
+	HashSet<String> variant_names;
+	HashSet<String> conditional_vars;
 
 	Resolver(const CssStyleSheetData &p_data, const String &p_path, Theme::StylesheetResult &p_out, const Vector<Segment> &p_segments = Vector<Segment>()) :
 			data(p_data), path(p_path), out(p_out), segments(p_segments) {
@@ -873,6 +925,96 @@ public:
 		return link;
 	}
 
+	// ---- Variants ----
+
+	// The words a media query names that are variants: (prefers-color-scheme: dark|light), (prefers-contrast: more|less).
+	static bool media_variants(const CssTokenList &p_prelude, HashSet<String> &r_names) {
+		bool found = false;
+		for (int i = 0; i < p_prelude.size(); i++) {
+			const CssToken &t = p_prelude[i];
+			if (t.type != CSS_TOKEN_IDENT) {
+				continue;
+			}
+			const String feature = t.value.to_lower();
+			if (feature != "prefers-color-scheme" && feature != "prefers-contrast") {
+				continue;
+			}
+			int j = i + 1;
+			while (j < p_prelude.size() && (p_prelude[j].type == CSS_TOKEN_WHITESPACE || p_prelude[j].type == CSS_TOKEN_COLON)) {
+				j++;
+			}
+			if (j >= p_prelude.size() || p_prelude[j].type != CSS_TOKEN_IDENT) {
+				continue;
+			}
+			const String value = p_prelude[j].value.to_lower();
+			if (feature == "prefers-color-scheme" && (value == "dark" || value == "light")) {
+				r_names.insert(value);
+				found = true;
+			} else if (feature == "prefers-contrast" && value == "more") {
+				r_names.insert("high-contrast");
+				found = true;
+			} else if (feature == "prefers-contrast" && value == "less") {
+				r_names.insert("low-contrast");
+				found = true;
+			}
+		}
+		return found;
+	}
+
+	static bool selector_variants(const SelectorList &p_list, HashSet<String> &r_names) {
+		bool found = false;
+		for (const Selector &sel : p_list.selectors) {
+			for (const CompoundSelector &c : sel.compounds) {
+				for (const SimpleSelector &s : c.simple) {
+					if (s.type == SEL_ATTRIBUTE && String(s.name).to_lower() == "data-theme" && (s.attr_op == ATTR_EQUALS || s.attr_op == ATTR_INCLUDES || s.attr_op == ATTR_DASH_MATCH) && !s.value.strip_edges().is_empty()) {
+						r_names.insert(s.value.strip_edges());
+						found = true;
+					}
+				}
+			}
+		}
+		return found;
+	}
+
+	void collect_variants_of(int p_rule, bool p_conditional) {
+		const CssRule &rule = data.rules[p_rule];
+		bool conditional = p_conditional;
+		if (rule.type == CSS_RULE_MEDIA) {
+			conditional = media_variants(rule.prelude, variant_names) || conditional;
+		} else if (rule.type == CSS_RULE_STYLE) {
+			conditional = selector_variants(rule.selectors, variant_names) || conditional;
+			if (conditional) {
+				for (const CssDeclaration &d : rule.declarations) {
+					if (String(d.name).begins_with("--")) {
+						conditional_vars.insert(String(d.name));
+					}
+				}
+			}
+		}
+		for (int child : rule.child_rules) {
+			if (child >= 0 && child < data.rules.size() && child != p_rule) {
+				collect_variants_of(child, conditional);
+			}
+		}
+		for (int child : rule.nested_rules) {
+			if (child >= 0 && child < data.rules.size() && child != p_rule) {
+				collect_variants_of(child, conditional);
+			}
+		}
+	}
+
+	void collect_variants() {
+		for (int top : data.top_level) {
+			if (top >= 0 && top < data.rules.size()) {
+				collect_variants_of(top, false);
+			}
+		}
+		for (const String &name : variant_names) {
+			out.variants.push_back(name);
+		}
+		out.variants.sort();
+	}
+
 	// ---- Set-up ----
 
 	void collect_targets() {
@@ -897,7 +1039,7 @@ public:
 			}
 			const CssRule &rule = data.rules[i];
 			for (const Selector &sel : rule.selectors.selectors) {
-				if (sel.compounds.size() != 1) {
+				if (!_is_theme_selector(sel)) {
 					continue;
 				}
 				const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
@@ -1463,6 +1605,7 @@ public:
 
 	// `--Type-item: value` in any rule (usually :root), through the variable index.
 	void apply_variables(const StylesheetVariableIndex &p_index, const StylesheetFileScan &p_scan, const String &p_index_path) {
+		const ComputedStyle *root_style = style.get(dom, dom.get_document_element());
 		HashSet<String> done;
 		const TypeUniverse &uni = _universe();
 		for (const StylesheetVariable &v : p_scan.variables) {
@@ -1471,11 +1614,23 @@ public:
 			}
 			done.insert(v.name);
 
+			// What the root element computes is the answer where a condition of the sheet (a variant, a media query) decides it; a
+			// variable only a variant that is not in force gives is not there; any other is the index's (a class's, say).
 			CssTokenList tokens;
-			if (!p_index.resolve_tokens(v.name, p_index_path, tokens)) {
-				continue;
+			bool from_root = false;
+			if (root_style && root_style->custom_properties.is_valid()) {
+				if (const CssTokenList *computed = root_style->custom_properties->values.getptr(StringName(v.name))) {
+					tokens = *computed;
+					from_root = true;
+				}
+			}
+			if (!from_root) {
+				if (conditional_vars.has(v.name) || !p_index.resolve_tokens(v.name, p_index_path, tokens)) {
+					continue;
+				}
 			}
 			out.variables[v.name] = ThemeStylesheet::tokens_to_variant(tokens);
+			out.variable_texts[v.name] = css_serialize_tokens(_trimmed(tokens));
 
 			const String rest = v.name.substr(2);
 			const int dash = rest.find_char('-');
@@ -1563,6 +1718,15 @@ public:
 	// ---- The whole thing ----
 
 	void run() {
+		struct ScaleScope {
+			float previous;
+			explicit ScaleScope(float p_scale) :
+					previous(g_resolve_root_font_scale) {
+				g_resolve_root_font_scale = CLAMP(p_scale, 0.25f, 4.0f);
+			}
+			~ScaleScope() { g_resolve_root_font_scale = previous; }
+		} scale_scope(out.root_font_scale);
+
 		// Parse errors are the sheet's own.
 		for (const String &e : data.errors) {
 			out.warnings.push_back(path + ":" + e);
@@ -1578,6 +1742,23 @@ public:
 		// Variables first: they are the same answer for any rule.
 		const String index_path = path.is_empty() ? String("<theme stylesheet>") : path;
 		StylesheetFileScan scan = StylesheetVariables::scan_text(data.source, index_path);
+		if (!out.variable_overrides.is_empty()) {
+			// A value set at runtime is the only declaration of its name the index sees: the rule the sheet appended wins over a
+			// declaration in the rule that uses it, which the index would otherwise prefer.
+			Vector<StylesheetVariable> kept;
+			for (int i = 0; i < scan.variables.size(); i++) {
+				bool later = false;
+				if (out.variable_overrides.has(scan.variables[i].name)) {
+					for (int j = i + 1; j < scan.variables.size(); j++) {
+						later = later || scan.variables[j].name == scan.variables[i].name;
+					}
+				}
+				if (!later) {
+					kept.push_back(scan.variables[i]);
+				}
+			}
+			scan.variables = kept;
+		}
 		StylesheetVariableIndex index;
 		index.set_file(scan);
 		index.resolve();
@@ -1602,9 +1783,13 @@ public:
 		}
 
 		collect_targets();
+		collect_variants();
 
 		// The stand-in document.
 		html_parse_document("<!DOCTYPE html><html><head></head><body></body></html>", dom);
+		if (!out.variant.is_empty()) {
+			dom.set_attribute(dom.get_document_element(), "data-theme", out.variant);
+		}
 		build_probes();
 		Vector<StyleSheetEntry> sheets;
 		StyleSheetEntry entry;
@@ -1613,6 +1798,15 @@ public:
 		engine.set_sheets(sheets);
 		engine.set_user_agent_sheet_enabled(false);
 		engine.set_document_base_path(path);
+		MediaEnvironment env;
+		if (out.color_scheme >= 0) {
+			env.prefers_dark = out.color_scheme == 1;
+		}
+		if (out.contrast >= 0) {
+			env.prefers_contrast = out.contrast;
+		}
+		env.text_scale = CLAMP(out.root_font_scale, 0.25f, 4.0f);
+		engine.set_environment(env);
 		engine.update(dom, style, true);
 
 		apply_variables(index, scan, index_path);
@@ -1779,8 +1973,32 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 			break;
 		}
 	}
+	// The variables set at runtime read as a last rule of the sheet, `:root { --name: value !important }`, so the sheet's own
+	// declarations, the items and the variables derived from them all see the new value. It comes after the text, so the
+	// lines of everything the sheet says stay as they are.
+	String overrides;
+	if (!r_result.variable_overrides.is_empty()) {
+		Vector<String> names;
+		for (const KeyValue<String, String> &E : r_result.variable_overrides) {
+			names.push_back(E.key);
+		}
+		names.sort();
+		overrides = "\n:root {";
+		for (const String &name : names) {
+			overrides += " " + name + ": " + r_result.variable_overrides[name] + " !important;";
+		}
+		overrides += " }\n";
+	}
 	if (!has_imports) {
-		resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+		if (overrides.is_empty()) {
+			resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+			return;
+		}
+		CssStyleSheetData merged;
+		merged.source = sheet->get_data().source + overrides;
+		merged.source_path = sheet->get_path();
+		css_parse_stylesheet(merged.source, merged);
+		resolve_data(merged, sheet->get_path(), r_result);
 		return;
 	}
 	// A sheet that @imports others is read as one: the imported rules in front, so the sheet's own win on a tie, as in a page.
@@ -1805,7 +2023,8 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 		}
 	}
 	CssStyleSheetData merged;
-	merged.source = text;
+	merged.source = text + overrides;
+	text = merged.source;
 	merged.source_path = sheet->get_path();
 	css_parse_stylesheet(text, merged);
 	Resolver resolver(merged, sheet->get_path(), r_result, segments);

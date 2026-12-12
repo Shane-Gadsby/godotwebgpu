@@ -73,9 +73,22 @@ struct StylesheetVariable {
 	String problem; // Why it is not a colour: "cycle", "unresolved var()", "not a colour", "depends on currentcolor".
 };
 
+// An @font-face rule: the family it defines and the first url() of its src, resolved against the file. What a font picker lists
+// next to the variables whose value is a list of families.
+struct StylesheetFontFace {
+	String family;
+	String file; // The path the scan was given.
+	String url; // "" when the rule names no url (local() only).
+	int weight = 400; // The first number of font-weight, 400 without one.
+	bool italic = false;
+	int line = 1; // 1-based, in the file.
+	int column = 1;
+};
+
 struct StylesheetFileScan {
 	String path;
 	Vector<StylesheetVariable> variables; // In file order.
+	Vector<StylesheetFontFace> font_faces; // In file order.
 };
 
 class StylesheetVariables {
@@ -93,6 +106,9 @@ public:
 		int base = 0;
 	};
 	static StylesheetFileScan scan_parsed(const String &p_file_text, const String &p_path, const Vector<ParsedSheet> &p_sheets);
+	// The @font-face rules of one parsed sheet (what a Theme's sheet is asked for when a linked font is built). p_path resolves
+	// relative urls and is the file recorded in each face; lines count in the sheet's own source.
+	static void scan_font_faces(const CssStyleSheetData &p_sheet, const String &p_path, Vector<StylesheetFontFace> &r_faces);
 
 	// Whether tokens (var() already substituted) are one colour.
 	static bool parse_color(const CssTokenList &p_tokens, Color &r_color);
@@ -131,6 +147,8 @@ public:
 	int get_variable_count() const;
 	// Every variable that is a colour, files in path order and variables in file order.
 	Vector<StylesheetVariable> get_color_variables() const;
+	// Every @font-face of every file, in path order.
+	Vector<StylesheetFontFace> get_font_faces() const;
 
 	// What var(--name) means to a rule of the file (p_from_file "" for none, the root rules first): the colour, or the tokens of
 	// any value (a length, a font) with var() substituted. False when there is no such variable or it is invalid.
