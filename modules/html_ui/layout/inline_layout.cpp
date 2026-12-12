@@ -2016,6 +2016,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		} else if (last_like && align == TEXT_ALIGN_JUSTIFY) {
 			align = TEXT_ALIGN_START;
 		}
+		if (ellipsized) {
+			align = TEXT_ALIGN_START; // the line overflowed before it was cut: it starts at the start edge, whatever text-align says (Chrome)
+		}
 		float line_left = content_left + float_shift + ((first_line && !rtl) ? indent : 0.0f);
 		float line_width_avail = avail;
 		float offset = 0.0f;
