@@ -51,6 +51,12 @@ func _shot(label: String) -> void:
 	get_viewport().get_texture().get_image().save_png("%s/%02d_%s.png" % [dir, shot_index, label])
 
 
+# The window size the run starts with: LP_SIZE=1920x1080 for the video, 1600x1000 otherwise.
+func _full_size() -> Vector2i:
+	var parts := OS.get_environment("LP_SIZE").split("x")
+	return Vector2i(int(parts[0]), int(parts[1])) if parts.size() == 2 else Vector2i(1600, 1000)
+
+
 func _slow() -> bool:
 	return OS.get_environment("LP_SLOW") == "1"
 
@@ -121,7 +127,7 @@ func _text_of(selector: String) -> String:
 
 func _run() -> void:
 	await _seconds(4.0) # The window, the file system scan and the language index.
-	DisplayServer.window_set_size(Vector2i(1600, 1000))
+	get_window().size = _full_size()
 	EditorInterface.set_main_screen_editor("UI")
 	EditorInterface.edit_resource(load("res://page.html"))
 	await _seconds(2.0)
@@ -218,7 +224,7 @@ func _test_typing() -> void:
 
 func _test_layout() -> void:
 	# The Styles pane is open (the screen's tabs are always shown): the preview keeps a usable size at three window widths.
-	for size in [Vector2i(1600, 1000), Vector2i(1280, 800), Vector2i(1000, 700)]:
+	for size in [_full_size(), Vector2i(1280, 800), Vector2i(1000, 700)]:
 		get_window().mode = Window.MODE_WINDOWED
 		get_window().size = size
 		await _seconds(0.8)
@@ -231,7 +237,7 @@ func _test_layout() -> void:
 		_check("layout %dx%d: the screen fits the window" % [size.x, size.y], screen.end.x <= window_size.x + 1 and panels.end.x <= window_size.x + 1, "")
 		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 235, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
 		await _shot("layout_%d" % size.x)
-	get_window().size = Vector2i(1600, 1000)
+	get_window().size = _full_size()
 	await _seconds(0.8)
 
 

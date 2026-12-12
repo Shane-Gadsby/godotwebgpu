@@ -258,6 +258,7 @@ private:
 	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
 	void _set_code_text(const String &p_text);
 	void _reveal_rule();
+	void _show_in_code();
 	void _clear_rule_tint();
 	void _show_matches(const HtmlUI::PreviewRule &p_rule);
 	void _update_layout();

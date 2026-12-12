@@ -167,6 +167,16 @@ void HtmlUIEditor::_set_code_text(const String &p_text) {
 	updating_ui = false;
 }
 
+// The selection in the middle of the Source view, and the lines' beginnings in sight: centring on the caret would scroll sideways to
+// the end of a long start tag and leave the left of the file out.
+void HtmlUIEditor::_show_in_code() {
+	code_edit->set_line_as_center_visible(code_edit->get_selection_from_line());
+	code_edit->set_h_scroll(0);
+	if (code_edit->get_caret_column() > 40) {
+		code_edit->adjust_viewport_to_caret();
+	}
+}
+
 // ---- The caret shows its place in the page ----
 
 void HtmlUIEditor::_caret_moved() {
@@ -270,7 +280,7 @@ void HtmlUIEditor::_reveal_rule() {
 			const HtmlUI::LangPosition b = lines.position_at(rule.selector_range.end);
 			updating_ui = true;
 			code_edit->select(a.line, a.column, b.line, b.column);
-			code_edit->center_viewport_to_caret();
+			_show_in_code();
 			updating_ui = false;
 			_show_status(vformat(TTR("<%s> is styled by %s at %s:%d."), tree.get(selected_node).tag, hit.selector, code_path.get_file(), a.line + 1));
 			caret_timer->start();

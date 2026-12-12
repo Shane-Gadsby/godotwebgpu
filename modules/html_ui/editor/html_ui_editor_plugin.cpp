@@ -591,6 +591,7 @@ void HtmlUIEditor::_build_ui() {
 	preview_scroll = memnew(ScrollContainer);
 	preview_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	preview_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_scroll->set_stretch_ratio(1.7); // The preview gets more of the room than the source.
 	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE); // The layout (PreviewLayout) keeps it larger.
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
 	centre->add_child(preview_scroll);
@@ -1321,7 +1322,7 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 	HtmlUI::css_offset_to_line_column(source, span.end, l2, c2);
 	updating_ui = true;
 	code_edit->select(l1 - 1, c1 - 1, l2 - 1, c2 - 1);
-	code_edit->center_viewport_to_caret();
+	_show_in_code();
 	updating_ui = false;
 	_show_status(vformat(TTR("<%s> at %s:%d"), tree.get(p_node).tag, path.get_file(), l1));
 }
