@@ -200,6 +200,21 @@ if (wants2x.length) {
 		: await launchChrome({mode: "plain", headless: true, args: args2, pw});
 	shots.push({scale: 2, browser: browser2, names: wants2x});
 }
+// Blink does not lay a <select> out again when a web font arrives after the select's first layout: its text then sits half a pixel
+// higher than in a select laid out once the font is there (a clone made after the load, or the same select hidden and shown again,
+// has no such offset: task 309). A reference is the settled layout, so every select is laid out again before it is measured or shot.
+const settleSelects = () => {
+	for (const s of document.querySelectorAll("select")) {
+		const style = s.getAttribute("style");
+		s.style.display = "none";
+		s.getBoundingClientRect();
+		if (style === null) {
+			s.removeAttribute("style");
+		} else {
+			s.setAttribute("style", style);
+		}
+	}
+};
 let failed = 0;
 for (const group of shots) {
 	const ctx = await group.browser.newContext({viewport: VIEWPORT, deviceScaleFactor: group.scale});
@@ -211,6 +226,8 @@ for (const group of shots) {
 			const twin = fs.existsSync(path.join(HERE, "fixtures", "chrome_twins", n + ".html")) ? "chrome_twins/" : "";
 			await page.goto(`http://127.0.0.1:${port}/fixtures/${twin}${n}.html`, {waitUntil: "load"});
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+			await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
+			await page.evaluate(settleSelects);
 			// A <video> shows its bar once it knows its length: wait for the first frame.
 			await page.evaluate(() => Promise.all([...document.querySelectorAll("video")].map((v) => (v.readyState >= 2 ? 1 : new Promise((r) => { v.addEventListener("loadeddata", r, {once: true}); setTimeout(r, 5000); })))));
 			if (await page.evaluate(() => document.querySelector("video") !== null)) {
