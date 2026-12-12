@@ -1532,7 +1532,7 @@
 			If [code]true[/code], opening a scene automatically opens the script attached to the root node, or the topmost node if the root has no script.
 		</member>
 		<member name="text_editor/behavior/files/reformat_code_on_save" type="bool" setter="" getter="">
-			If [code]true[/code], saving a script formats it first, as [b]Edit &gt; Reformat Code[/b] does, for languages with a formatter (GDScript and braced GDScript). A script that does not parse is saved unchanged. The style comes from [code].editorconfig[/code] files.
+			If [code]true[/code], saving a script formats it first, as [b]Edit &gt; Reformat Code[/b] does, for languages with a formatter (GDScript, braced GDScript, and HTML and CSS files). A file that does not parse is saved unchanged. The style comes from [code].editorconfig[/code] files.
 		</member>
 		<member name="text_editor/behavior/files/restore_scripts_on_load" type="bool" setter="" getter="">
 			If [code]true[/code], reopens scripts that were opened in the last session when the editor is reopened on a given project.
@@ -1542,6 +1542,24 @@
 		</member>
 		<member name="text_editor/behavior/files/trim_trailing_whitespace_on_save" type="bool" setter="" getter="">
 			If [code]true[/code], trims trailing whitespace when saving a script. Trailing whitespace refers to tab and space characters placed at the end of lines. Since these serve no practical purpose, they can and should be removed to make version control diffs less noisy.
+		</member>
+		<member name="text_editor/behavior/formatting/css_blank_lines_between_rules_min" type="int" setter="" getter="">
+			The blank lines [b]Reformat Code[/b] adds after a rule in a [code].css[/code] file or a [code]&lt;style&gt;[/code] element when there are fewer. Rider adds none. A project's [code].editorconfig[/code] overrides it ([code]css_blank_lines_between_rules_min[/code]).
+		</member>
+		<member name="text_editor/behavior/formatting/css_blank_lines_max" type="int" setter="" getter="">
+			The most blank lines left between two things in CSS. More are removed.
+		</member>
+		<member name="text_editor/behavior/formatting/css_hex_color_case" type="int" setter="" getter="">
+			The case [b]Reformat Code[/b] gives hex colours in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a colour changes; ids, urls and strings never do.
+		</member>
+		<member name="text_editor/behavior/formatting/html_blank_lines_max" type="int" setter="" getter="">
+			The most blank lines left between two things in HTML. More are removed.
+		</member>
+		<member name="text_editor/behavior/formatting/html_do_not_indent_children_of" type="String" setter="" getter="">
+			The elements whose children [b]Reformat Code[/b] does not indent, comma separated. Rider's default is [code]html, body, thead, tbody, tfoot[/code]. Empty indents the children of every element.
+		</member>
+		<member name="text_editor/behavior/formatting/html_max_line_length" type="int" setter="" getter="">
+			The column where [b]Reformat Code[/b] wraps the attributes of a tag and the text of an element, always at a space that was already there. [code]0[/code] never wraps. A project's [code].editorconfig[/code] overrides it ([code]max_line_length[/code]).
 		</member>
 		<member name="text_editor/behavior/general/empty_selection_clipboard" type="bool" setter="" getter="">
 			If [code]true[/code], copying or cutting without a selection is performed on all lines with a caret. Otherwise, copy and cut require a selection.
