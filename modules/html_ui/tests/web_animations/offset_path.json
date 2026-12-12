@@ -4921,6 +4921,1529 @@
 				"offset-position"
 			],
 			"rect": true
+		},
+		{
+			"name": "url_hidden_style",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"display:none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_attr",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" display=\"none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_group",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><g style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></g></defs></svg>"
+		},
+		{
+			"name": "url_hidden_circle",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><circle id=\"ph\" cx=\"50\" cy=\"50\" r=\"30\" style=\"display:none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_svg_root",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></svg>"
+		},
+		{
+			"name": "url_hidden_by_css_rule",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}#ph{display:none}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\"/></defs></svg>"
+		},
+		{
+			"name": "url_visibility_hidden",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"visibility:hidden\"/></defs></svg>"
+		},
+		{
+			"name": "url_opacity_zero",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"opacity:0\"/></defs></svg>"
+		},
+		{
+			"name": "url_display_contents",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"display:contents\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_pct",
+			"css": "#a{offset-path:url(#ph);offset-distance:50%;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"display:none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_auto_rotate",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:auto}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"display:none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_in_flow",
+			"css": "#f{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\" style=\"display:none\"/></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_g",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><g style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></g></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_marker",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><marker style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></marker></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_defs",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><defs style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></defs></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_a",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><a style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></a></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_switch",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><switch style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></switch></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_symbol",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><symbol style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></symbol></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_pattern",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><pattern style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></pattern></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_clippath",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><clipPath style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></clipPath></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_svg_nested",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><svg style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></svg></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_g_attr",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><g display=\"none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></g></defs></svg>"
+		},
+		{
+			"name": "url_hidden_anc_html",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<div style=\"display:none\"><svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\"/></defs></svg></div>"
+		},
+		{
+			"name": "url_hidden_anc_html_attr",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<div hidden><svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><path id=\"p\" d=\"M 10 20 L 210 20\"/><path id=\"ph\" d=\"M 10 20 L 210 20\"/></defs></svg></div>"
+		},
+		{
+			"name": "url_hidden_g_in_defs",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><defs><g style=\"display:none\"><path id=\"ph\" d=\"M 10 20 L 210 20\"/></g></defs></defs></svg>"
+		},
+		{
+			"name": "url_hidden_defs_in_g",
+			"css": "#a{offset-path:url(#ph);offset-distance:50px;offset-rotate:0deg}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<svg width=\"300\" height=\"100\" viewBox=\"0 0 150 50\" style=\"position:absolute;left:0;top:300px\"><defs><g style=\"display:none\"><defs><path id=\"ph\" d=\"M 10 20 L 210 20\"/></defs></g></defs></svg>"
+		},
+		{
+			"name": "rayq_abs_origin",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_left1",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:1px!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_top1",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:1px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_sub_001",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0.01px!important;top:0.01px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_sub_002",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0.02px!important;top:0.02px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_half",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0.5px!important;top:0.5px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_border_neg",
+			"css": "#c{padding:0 !important}#a{position:absolute!important;left:-5px!important;top:-5px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_border_only",
+			"css": "#c{padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_padding_only",
+			"css": "#c{border:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_padding_neg",
+			"css": "#c{border:0 !important}#a{position:absolute!important;left:-10px!important;top:-10px!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_closest",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg closest-side);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_farthest",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg farthest-side);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_sides",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(45deg sides);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_contain",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg closest-side contain);offset-distance:100%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_135",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(135deg);offset-distance:40px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_auto_rotate",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(45deg);offset-distance:40px;offset-rotate:auto;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_at",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg at 50px 50px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_pos_auto",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-position:auto;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_pos_value",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-position:20px 10px;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_pos_normal",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-position:normal;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_anchor_tl",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-anchor:left top;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_dist0",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:0px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_dist_pct",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg closest-side);offset-distance:50%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_pbox",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg) padding-box;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_cbox",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg) content-box;offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_transform",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;transform:translate(10px,10px);}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_transform_origin",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;transform-origin:0 0;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_margin",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;margin:10px 5px;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_size0",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;width:0 !important;height:0 !important;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_cb_transformed",
+			"css": "#c{border:0 !important;padding:0 !important;transform:translate(3px,4px)}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_cb_overflow",
+			"css": "#c{border:0 !important;padding:0 !important;overflow:hidden}#a{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_circle",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:circle(50px at 100px 100px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_inset",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:inset(10px 20px);offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_polygon",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:polygon(0 0,100px 0,100px 100px);offset-distance:50%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_path_fn",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:path('M 0 0 L 100 0');offset-distance:50%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_box_only",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:absolute!important;left:0!important;top:0!important;offset-path:padding-box;offset-distance:25%;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_abs_relative",
+			"css": "#c{border:0 !important;padding:0 !important}#a{position:relative !important;left:0 !important;top:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "a",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_origin",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_margin_x",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 0 0 3px !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_margin_y",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:3px 0 0 0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_margin_xy",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:3px !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_border_cb",
+			"css": "#d{padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_padding_cb",
+			"css": "#d{border:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_float",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;float:left;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_flex_cb",
+			"css": "#d{border:0 !important;padding:0 !important;display:flex}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_grid_cb",
+			"css": "#d{border:0 !important;padding:0 !important;display:grid}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_inline_block",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;display:inline-block;vertical-align:top;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_relative",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;position:relative;top:0;left:0;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_relative_shifted",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;position:relative;top:5px;left:5px;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_at",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg at 50px 50px);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_closest",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg closest-side);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_pos_auto",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-position:auto;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_pos_value",
+			"css": "#d{border:0 !important;padding:0 !important}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;offset-position:20px 10px;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_flow_after_sibling",
+			"css": "#d{border:0 !important;padding:0 !important}#d::before{content:'';display:block;height:1px}#f{margin:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "f",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true
+		},
+		{
+			"name": "rayq_icb_abs_origin",
+			"css": "#g{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "g",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<div id=g style=\"width:40px;height:20px;background:green\"></div>"
+		},
+		{
+			"name": "rayq_icb_fixed_origin",
+			"css": "#g{position:fixed !important;left:0 !important;top:0 !important;offset-path:ray(90deg);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "g",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<div id=g style=\"width:40px;height:20px;background:green\"></div>"
+		},
+		{
+			"name": "rayq_icb_abs_origin_closest",
+			"css": "#g{position:absolute!important;left:0!important;top:0!important;offset-path:ray(90deg closest-side);offset-distance:30px;offset-rotate:0deg;}",
+			"target": "g",
+			"animations": [],
+			"times": [
+				0
+			],
+			"props": [
+				"offset-path",
+				"offset-distance",
+				"offset-rotate",
+				"offset-anchor",
+				"offset-position",
+				"offset"
+			],
+			"rect": true,
+			"html": "<div id=g style=\"width:40px;height:20px;background:green\"></div>"
 		}
 	]
 }

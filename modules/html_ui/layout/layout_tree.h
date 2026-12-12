@@ -313,6 +313,8 @@ public:
 	// The document the boxes were made from, set when a layout starts (LayoutEngine::attach) and kept: what offset-path: url(#id) reads
 	// to find its SVG element when the matrix of a box is made. Null for a hand-built tree.
 	const Dom *dom = nullptr;
+	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
+	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
 	float viewport_width = 0.0f;
@@ -463,6 +465,7 @@ public:
 		tree = &p_tree;
 		dom = &p_dom;
 		p_tree.dom = &p_dom;
+		p_tree.styles = &p_styles;
 		styles = &p_styles;
 	}
 
