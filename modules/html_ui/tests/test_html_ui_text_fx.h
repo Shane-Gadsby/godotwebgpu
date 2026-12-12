@@ -850,14 +850,13 @@ TEST_CASE("[HtmlUI][TextFx] generated content counts in the typewriter's word un
 // The leftovers of 304 (task 351)
 
 TEST_CASE("[HtmlUI][TextFx] an effect in the text of a typewriter runs from the moment its first glyph is revealed") {
-	// "ab" appear at 0 and 0.1, the span's "c" at 0.2. pop() lasts 400 ms a glyph: at 0.45 the effect is 0.25 s old (the first glyph is
-	// still popping), where a clock that began with the page would have finished it.
+	// "ab" appear at 0 and 0.1, the span's "c" at 0.2. pop() lasts 400 ms a glyph and overshoots its size on the way: at 0.45 the effect is
+	// 0.25 s old (the first glyph is at 1.1 times its size), where a clock that began with the page would have finished it (1.0).
 	Dialog d("<p id='o' style='-godot-typewriter: 100ms'>ab<span id='e' style='-godot-text-effect: pop(0, 400ms, 60ms)'>cdef</span></p>");
 	d.run(0.45);
 	Vector<GlyphFx> states = d.glyph_states(1);
 	REQUIRE(states.size() == 4);
-	CHECK(states[0].sx > 0.01f);
-	CHECK(states[0].sx > states[3].sx - 0.0001f); // (the glyph that is not there yet has not begun)
+	CHECK(states[0].sx > 1.05f);
 	d.run(3.0);
 	CHECK(d.shown() == "abcdef");
 	CHECK(d.glyph_states(1).size() == 0); // settled
@@ -868,7 +867,7 @@ TEST_CASE("[HtmlUI][TextFx] an effect in the text of a typewriter runs from the 
 	d.run(0.3); // 0.45
 	states = d.glyph_states(1);
 	REQUIRE(states.size() == 4);
-	CHECK(states[0].sx > 0.01f);
+	CHECK(states[0].sx > 1.05f);
 	// Skipping puts the effect at its end, as the typewriter's own text has appeared long ago.
 	CHECK(d.el("o")->typewriter_restart());
 	d.run(0.05);
