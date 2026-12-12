@@ -269,7 +269,7 @@ LangCompletionEnvironment HtmlCodeCompletion::_make_environment() {
 	if (InputMap::get_singleton()) {
 		Vector<String> project;
 		Vector<String> builtin;
-		for (const StringName &action : InputMap::get_singleton()->get_actions()) {
+		for (const StringName action : InputMap::get_singleton()->get_actions()) {
 			(String(action).begins_with("ui_") ? builtin : project).push_back(action);
 		}
 		project.sort();
@@ -511,9 +511,17 @@ bool HtmlCodeCompletion::handle_key(const Ref<InputEventKey> &p_key) {
 	return false;
 }
 
+bool HtmlCodeCompletion::covers(const Rect2 &p_rect) const {
+	if (!is_open()) {
+		return false;
+	}
+	return Rect2(edit->get_code_completion_rect()).intersects(p_rect) || (card_rect.has_area() && card_rect.intersects(p_rect));
+}
+
 // ---- The card ----
 
 void HtmlCodeCompletion::draw_card() {
+	card_rect = Rect2();
 	if (!is_open() || !owner || !owner->is_active()) {
 		return;
 	}
@@ -575,6 +583,7 @@ void HtmlCodeCompletion::draw_card() {
 
 	const Ref<StyleBox> style = edit->get_theme_stylebox(SNAME("completion"), SNAME("CodeEdit"));
 	const Rect2 rect(pos, Size2(width, height));
+	card_rect = rect;
 	if (style.is_valid()) {
 		style->draw(edit->get_canvas_item(), rect.grow_individual(style->get_margin(SIDE_LEFT), style->get_margin(SIDE_TOP), style->get_margin(SIDE_RIGHT), style->get_margin(SIDE_BOTTOM)));
 	}

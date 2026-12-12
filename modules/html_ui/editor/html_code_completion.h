@@ -62,6 +62,7 @@ class HtmlCodeCompletion : public Node {
 	int previous_line = -1; // The caret line and its length at the last change: a longer line means something was typed.
 	int previous_length = 0;
 	bool follow_up = false;
+	Rect2 card_rect; // Where the card was drawn last (empty when it is not).
 	bool files_valid = false;
 	Vector<String> files_cache;
 
@@ -95,6 +96,8 @@ public:
 	const HtmlUI::LangCompletionResult &get_result() const { return result; }
 	// Draws the selected item's card beside the popup. Called while the CodeEdit draws.
 	void draw_card();
+	// Whether the popup or its card is over a rectangle of the editor: what draws over the text afterwards (colour swatches) keeps off it.
+	bool covers(const Rect2 &p_rect) const;
 	// A key that changes what the popup does. Returns true when it was used.
 	bool handle_key(const Ref<InputEventKey> &p_key);
 
