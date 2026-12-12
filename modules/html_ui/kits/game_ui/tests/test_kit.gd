@@ -1588,4 +1588,3 @@ func test_screen_transitions_do_not_flash_the_game_through() -> void:
 		_check(absf(_backdrop_coverage(stack) - before) < 0.02, "%s: the backdrop after closing Settings is %.2f, was %.2f" % [first, _backdrop_coverage(stack), before])
 		stack.clear()
 		await _wait(0.1)
-
