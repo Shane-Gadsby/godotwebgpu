@@ -17,6 +17,15 @@ func _ready() -> void:
 		# What an edit of style.css does to a running game: the theme is told, and so is everything that reads it.
 		theme.changed.connect(func(): print("[GAME] theme changed, --accent = ", theme.get_stylesheet_variable("--accent")))
 
+	# The page's read-out names the value each --theme-* property holds (the page itself only paints them).
+	var page: HtmlView = $Margin/Row/Page
+	var probe := Button.new()
+	add_child(probe)
+	page.get_element_by_id("v-font").text_content = "--theme-Button-font_color  #" + probe.get_theme_color("font_color").to_html(false)
+	page.get_element_by_id("v-hover").text_content = "--theme-Button-font_hover_color  #" + probe.get_theme_color("font_hover_color").to_html(false)
+	page.get_element_by_id("v-sep").text_content = "--theme-VBoxContainer-separation  %d px" % $Margin/Row/Native/VBox.get_theme_constant("separation")
+	probe.queue_free()
+
 	var bar: ProgressBar = $Margin/Row/Native/VBox/Progress
 	var tween := create_tween().set_loops()
 	tween.tween_property(bar, "value", 100.0, 3.0)

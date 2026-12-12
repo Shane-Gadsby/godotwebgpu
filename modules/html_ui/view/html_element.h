@@ -94,6 +94,9 @@ public:
 
 	// Form controls (view/form_controls.cpp): the live value, `checked`, and the selection of text fields.
 	void set_value(const String &p_value);
+	// <input type=file>: the paths of the files chosen, and choosing some (what the page's own chooser answers with).
+	PackedStringArray get_files() const;
+	void set_files(const PackedStringArray &p_paths, bool p_emit_events = true);
 	String get_value() const;
 	void set_checked(bool p_checked);
 	bool is_checked() const;
@@ -119,6 +122,17 @@ public:
 	void set_shader_parameter(const String &p_name, const Variant &p_value);
 	Variant get_shader_parameter(const String &p_name) const;
 	String get_computed_style(const String &p_property) const;
+
+	// The typewriter (-godot-typewriter, view/html_view_text_fx.cpp): on the element that has it.
+	bool typewriter_restart();
+	bool typewriter_skip();
+	bool typewriter_continue();
+	bool typewriter_advance();
+	bool is_typewriter_running() const;
+	bool is_typewriter_waiting() const;
+	int get_typewriter_revealed() const;
+	int get_typewriter_count() const;
+	static void _bind_text_fx_methods();
 
 	Ref<HtmlElement> get_parent() const;
 	TypedArray<HtmlElement> get_children() const;

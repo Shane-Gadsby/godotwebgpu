@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../css/css_types.h"
+#include "text_effects.h"
 
 #include "core/math/color.h"
 #include "core/math/transform_2d.h"
@@ -505,14 +506,26 @@ struct SvgPaint {
 	}
 	bool operator!=(const SvgPaint &p_other) const { return !(*this == p_other); }
 };
+// -godot-shader-params: one uniform of the element's -godot-material, set from CSS. Also an argument of shader().
+struct ShaderParam {
+	StringName name;
+	Variant value; // float, Vector2/3/4, Color, bool or a String (the url of a texture)
+	bool operator==(const ShaderParam &p_other) const {
+		return name == p_other.name && value.get_type() == p_other.value.get_type() && value == p_other.value;
+	}
+	bool operator!=(const ShaderParam &p_other) const { return !(*this == p_other); }
+};
+
 struct BackgroundLayer {
 	enum ImageKind : uint8_t {
 		IMAGE_NONE,
 		IMAGE_URL,
-		IMAGE_GRADIENT
+		IMAGE_GRADIENT,
+		IMAGE_SHADER // shader(url(x.gdshader), name value, ...): a canvas_item shader draws the image (paint/css_shader.h); `url` is the shader
 	};
 	ImageKind image_kind = IMAGE_NONE;
 	String url; // Resolved res:// or uid:// path.
+	Vector<ShaderParam> shader_args; // IMAGE_SHADER: the arguments after the url, which win over the element's --shader-* properties
 	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
 	Length position[2]; // background-position x, y (percent default 0).
@@ -585,15 +598,6 @@ inline BorderImageEdges default_border_image_width() {
 	return e;
 }
 
-// -godot-shader-params: one uniform of the element's -godot-material, set from CSS.
-struct ShaderParam {
-	StringName name;
-	Variant value; // float, Vector2/3/4, Color, bool or a String (the url of a texture)
-	bool operator==(const ShaderParam &p_other) const {
-		return name == p_other.name && value.get_type() == p_other.value.get_type() && value == p_other.value;
-	}
-};
-
 // font-variant-*: flag sets (see css_keyword_tables.h for the bits). Caps and position are an index into their keyword table.
 struct FontVariant {
 	uint8_t caps = 0; // normal, small-caps, all-small-caps, petite-caps, all-petite-caps, unicase, titling-caps
@@ -621,7 +625,8 @@ struct FilterFunction {
 		OPACITY,
 		SATURATE,
 		SEPIA,
-		URL, // fork extension: a ShaderMaterial resource whose shader reads the picture as screen_texture
+		URL, // fork extension: a ShaderMaterial resource (or a .gdshader) whose shader reads the picture as screen_texture
+		SHADER, // fork extension: shader(url(x.gdshader), name value, ...): the same with its arguments written in the function (`url`, `shader_args`)
 	};
 	Kind kind = BLUR;
 	float amount = 0.0f;
@@ -629,8 +634,9 @@ struct FilterFunction {
 	float offset_y = 0.0f;
 	Color color;
 	String url;
+	Vector<ShaderParam> shader_args; // SHADER
 	bool operator==(const FilterFunction &p_other) const {
-		return kind == p_other.kind && amount == p_other.amount && offset_x == p_other.offset_x && offset_y == p_other.offset_y && color == p_other.color && url == p_other.url;
+		return kind == p_other.kind && amount == p_other.amount && offset_x == p_other.offset_x && offset_y == p_other.offset_y && color == p_other.color && url == p_other.url && shader_args == p_other.shader_args;
 	}
 	// The value that leaves the picture as it is (what a missing function interpolates to).
 	static float identity_amount(Kind p_kind) {
@@ -1063,6 +1069,19 @@ struct ComputedStyle {
 	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
 	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
+	// The typewriter reveal and per-glyph text effects (task 292, view/html_view_text_fx.cpp). Painted only: nothing here reaches layout.
+	float typewriter_speed = 1.0f; // -godot-typewriter-speed (inherited): a factor on the time between units, inside the element
+	// Not inherited: -godot-text-effect, and the typewriter an element starts (-godot-typewriter, -godot-typewriter-pauses).
+	Ref<TextFxProgram> text_effect;
+	float typewriter_interval = 0.0f; // seconds between two units; 0: no typewriter on this element
+	uint8_t typewriter_unit = 0; // 0 grapheme, 1 word, 2 line
+	struct TypewriterPause {
+		String chars; // the characters that pause the reveal after them
+		float seconds = 0.0f;
+		bool operator==(const TypewriterPause &p_other) const { return chars == p_other.chars && seconds == p_other.seconds; }
+		bool operator!=(const TypewriterPause &p_other) const { return !(*this == p_other); }
+	};
+	Vector<TypewriterPause> typewriter_pauses;
 
 	// Not inherited text bits.
 	uint8_t text_decoration_line = 0; // TextDecorationLine bits
@@ -1264,6 +1283,7 @@ struct ComputedStyle {
 		SOUND_DRAG,
 		SOUND_DROP,
 		SOUND_ERROR,
+		SOUND_TYPE, // -godot-sound-type: one per revealed character of a typewriter
 		SOUND_EVENT_COUNT,
 	};
 	StringName sound[SOUND_EVENT_COUNT];

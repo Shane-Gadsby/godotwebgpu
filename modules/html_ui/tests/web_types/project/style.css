@@ -1,0 +1,12 @@
+.btn {
+	-godot-stylebox: none;
+	-godot-sound-hover: tick;
+	-godot-haptic: light;
+	-godot-hold-duration: 0.8s;
+	background: var(--theme-Button-font_color);
+}
+.btn:-godot-gamepad { outline: 3px solid #fff; }
+.btn:-godot-holding { opacity: 0.7; }
+:-godot-device(touch) .hint { display: none; }
+select::-godot-select-text { color: red; }
+@media (input: gamepad) { .btn { padding: 1rem; } }

@@ -1000,3 +1000,61 @@ width (`measure_tree`); when the view is already that wide and no box has scroll
 layout (`style_full` dirties everything on a size change). Since 229, `compute_overflow` runs the whole-tree `hit_ink` pass after
 every incremental layout (O(boxes)).
 
+## Text effects and the typewriter (task 292)
+
+Add a section "Text effects and the typewriter (task 292)":
+
+`style/text_effects.{h,cpp}`: `TextFxExpr` (compiled CSS math with kinds NUM, LEN, TIME, ANGLE and PCT so a wrong channel is refused at
+parse time), `TextFxEffect` / `TextFxProgram` (the computed `-godot-text-effect`, shared by the styles that have it, compared by its
+serialised source), `text_fx_eval()` (one glyph, all effects), `text_fx_settle_time()`. The presets are template strings in
+`text_effects.cpp` parsed by the same parser with `p0` to `p3` standing for the arguments. `ComputedStyle` has `text_effect`,
+`typewriter_interval`, `typewriter_unit`, `typewriter_pauses` and the inherited `typewriter_speed`, all PAINT in `css_diff_styles()`;
+`SOUND_TYPE` is the tenth sound event (`-godot-sound-type` must stay right after `-godot-sound-error` in `properties.json`).
+
+`view/html_view_text_fx.{h,cpp}` (`HtmlUI::TextFx`, a friend of `HtmlView`, member `text_fx`): `sync()` (in `_update`, before the display
+list is built: finds the elements with either property from the boxes, rebuilds the graphemes of each root's text when layout ran or the
+set changed, writes the per-root state into a `TextFxFrame`), `tick()` (in `_frame`: advances `elapsed` and the typewriter, forces a
+paint while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
+generation); a root without a box is forgotten, so it starts again when it comes back. Text identity is a hash of the boxes' text: a
+change restarts a typewriter. `HtmlView::advance_typewriters()`, `register_text_effect()`, `HtmlElement::typewriter_*` are the API;
+`view/html_text_effect.{h,cpp}` are `HtmlTextEffect` and `HtmlGlyphFx`.
+
+Paint: `paint/text_fx_frame.h` and `text_fx_paint.cpp` turn the frame into one `GlyphFx` per glyph of a text fragment (the glyph's code
+point to its grapheme through `TextFxBox::grapheme_of_char`; virtual glyphs such as a hyphen follow the whole fragment), stored in
+`DisplayList::glyph_fx` and named by `PaintOp::fx_begin` / `fx_count`. `CanvasPainter::_draw_glyphs()` draws glyph by glyph under a
+per-glyph transform when it has them (the fast `shaped_text_draw()` path is untouched without), `_hash_op()` hashes the states, so a run is
+recorded again only when a glyph's state changed (a frame of a 500 character page records one canvas item). Text with a scaling or
+turning effect draws from MSDF glyphs in Auto (`TextRenderingFacts::glyph_transforms`).
+Underlines, emphasis marks and the ellipsis follow what is shown.
+
+`-godot-sound-type` must stay directly after `-godot-sound-error` in `properties.json`: the sound parser indexes by `p - CSS_PROP__GODOT_SOUND_HOVER`.
+
+## Form parts and file inputs (tasks 221, 271)
+
+- A text field's parts (spin, cancel, list arrow) are internal absolute children of the replaced field box. `Box::field_parts` makes the field their containing block, whose rect is `positioned_cb_rect`: the content box, one `field_line` tall and centred. `FormControls::prepare` shrinks the text area by the parts' width.
+- The resize corner is a fixed internal part built as a sibling of its host's box (`build_element_box`), placed by `FormControls::place_resizers`, which scans the layout tree and is not limited to textarea hosts.
+- A part's own `appearance: none` drops its `:-godot-native` rules.
+- Options of a base-select select are cascaded under the picker's style (`Impl::picker_parent_*`).
+- Switch parts are `-godot-pe-switch-track` and `-godot-pe-switch-thumb`, named `::track` and `::thumb` in selectors.
+
+On the web a file input opens the browser's chooser through `library_godot_html_ui.js` (`godot_js_html_ui_pick_files`, called inside the press being handled, so the gesture is still live); chosen files are copied into the engine's in-memory file system under `/tmp/html_ui_files/<n>/`. A quick click inside one engine frame can be lost on the web (task 305).
+
+## Shaders in CSS (task 291)
+
+`paint/css_shader.*` loads a `.gdshader` once per path (gate-checked, `ShaderLanguage`-validated, uniforms reflected, TIME and `html_pointer`/`html_hover` detected) and builds `MaterialSpec::params` from `shader()` arguments, `-godot-shader-params` and `--shader-*` custom properties. A `shader()` background is `PAINT_SHADER_IMAGE` ops (one per tile, under a clip group when the area is rounded or cut), drawn by a leaf `Node::SHADER` whose uniforms are updated in place (`MaterialSpec::params_hash` is the spec's `extra`). A shader filter is the existing `-godot-material` layer, and must be the only function in its `filter` list. `DisplayList::uses_pointer`, `uses_time` and `shaders` feed `HtmlView` (pointer rebuilds, shader `changed` repaints) and `HtmlView3D` (TIME redraw). `css_diff_styles` reports a `--shader-*` custom-property change as paint. Unregistered `--shader-*` properties animate typed (`implicit_shader_syntax`: number list, length list, percentage list, then colour). `-godot-material` and `filter: url()` now compile-validate the shader and skip it on failure, and params that name no uniform are dropped. Not accepted in `mask-image`, `border-image-source`, `list-style-image` or `backdrop-filter`.
+
+## The code editor (task 274)
+
+`editor/html_code_editor.*` is the one editor behaviour of `.html` and `.css` text: `HtmlCodeEditor` (a Node child of the `CodeEdit`) and `HtmlCodeHighlighter` (an `EditorSyntaxHighlighter` that paints `LangDocument` tokens through a colour table read from `text_editor/theme/highlighting/*`, six new `html/*` colours with fallbacks). The script editor gets it through the highlighter registered for `html`, `htm` and `css`; the UI screen's Source view calls `HtmlCodeEditor::attach`. The editor keeps `get_document()` (the last analysis, made on a worker thread after every change and shifted by a line map while stale) and `get_current_document()` (exactly the text, analysed on the spot when stale); completion, hover and problems (275, 280, 278) read these and listen for `document_changed` rather than analyse again. `language/lang_editing.*` is the pure part: `lang_find_match`, `lang_fold_ranges`, `lang_toggle_comment`, `lang_type_char`, `lang_enter`. `CodeEdit` has an unbound `set_custom_fold_regions` (tagged `// HTML UI`): fold regions from the owner replace the indentation rule. `TextEdit::get_rect_at_line_column()` answers one glyph early past the first column; the overlay checks for that at run time.
+
+## Web-Types and editor data (task 277)
+
+`language/lang_dialect.*` builds the dialect from the engine's own tables: `-godot-*` properties from `css_get_supported_properties()` / `css_property_info()` (so `properties.json`), pseudo-classes and `:-godot-device()` values from the selector tables (`css_get_pseudo_class_names()`, `css_get_device_names()`), `::-godot-*` parts scanned from the UA sheet (`css_get_ua_stylesheet_text()`), `bind:`/`on:`/events from `LangCatalog`, components from `ProjectIndexSnapshot::get_components()`. `lang_web_types.*` writes JetBrains Web-Types and VS Code HTML/CSS custom data (sorted, deterministic JSON); `lang_ide_files.*` writes only changed files and links `package.json`; `lang_cli.*` is `--html-ui-web-types` / `--html-ui-custom-data` / `--html-ui-package-json`; `editor/editor_html_ide_files.*` is the two Project > Tools items and update-on-change (`html_ui/editor/web_types/*`). Contract: nothing in the generated files is a second list of names. A new `-godot-*` property, pseudo-class or part appears with no generator change; only descriptions are hand-written in `LangCatalog`, with a fallback sentence. Standard CSS is not listed (the IDE knows it). Web-Types cannot describe at-rules or media features.
+
+## Button text centring (task 302)
+
+A button's text is centred on the font's line box (ascent plus descent), in Chrome, HtmlView and native Buttons alike, so with a font whose descent is deeper than its letters are tall (Noto Sans) lowercase text sits about 1 px low in all three. To centre letters optically, use asymmetric padding (the theme example sheet's `--button-pad-top` / `--button-pad-bottom`); the Theme mapping carries it as per-side content margins (border plus padding per side). `tests/theme_stylesheet/button_centre.sh` measures native, HtmlView and Chrome side by side.
+
+## Colours in the code (task 276)
+
+`language/lang_colors.{h,cpp}` is the pure part. `lang_find_colors(doc, index)` returns sorted `LangColorSpan` (range, text, colour, notation, variable, property, attribute, sheet, rule, direct) from `LangDocument::get_sheets()` and `get_tree()`, resolving `var()` through `StylesheetVariableIndex::substitute(tokens, file, out, from_rule)` and parsing with `StylesheetVariables::parse_color` (task 261's, no second resolver). `lang_format_color(colour, previous_text)` writes a pick back in the notation it replaces. `lang_find_contrast_problems(doc, colours)` returns `LangDiagnostic` with code `css.low-contrast` (WCAG 2.x, per rule, only when the rule sets both `color` and an opaque background) for task 278 to show. `editor/html_code_colors.*` (`HtmlCodeColors`, an internal child of the CodeEdit made by `HtmlCodeEditor::_attach`) draws end-of-line swatches, owns the "html_colors" gutter and the picker, reads `get_document()` and rebuilds on `document_changed` and on `EditorStylesheetColors`' `changed`. Its variable index is the project's with the document's own variables swapped in and `--theme-*` names added as the synthetic file `!theme.css` (any path wins over it), resolved again only when a signature of the variables, theme text or project generation changes. A pick is one undo step (`begin/end_complex_operation`). Swatches sit at the end of the line because a TextEdit cannot reserve room inside one. Additions to the colour code: `css_color_components()`, `css_color_name_of()`.

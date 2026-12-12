@@ -42,9 +42,33 @@ struct LangBindingKind {
 	bool suffix_is_optional = false; // bind:class and bind:class.<name>
 };
 
-// The fixed vocabulary of the dialect that is not in a table elsewhere: what bind: and on: accept. (The CSS side is already tabled:
-// css_get_supported_properties(), css_property_info(), css_property_from_name() in style/css_values.h; the list of what is
-// ignored is css_lint.) Completion, hover and the web-types generator read these.
+// A name of the dialect with the words that explain it, for completion lists, hover cards and the files generated for other editors
+// (web-types.json, VS Code custom data).
+struct LangNameDoc {
+	String name;
+	String description;
+	String doc_url; // "" when the documentation has no page for it.
+	bool flag = false; // An attribute that is written without a value (`loop`).
+};
+
+// An element only this dialect has (`godot-slot`), with the attributes it reads. Components are not here: the project index has them.
+struct LangElementInfo {
+	String name;
+	String description;
+	String doc_url;
+	Vector<LangNameDoc> attributes;
+};
+
+enum LangCssKind {
+	LANG_CSS_PROPERTY,
+	LANG_CSS_PSEUDO_CLASS,
+	LANG_CSS_PSEUDO_ELEMENT,
+};
+
+// The fixed vocabulary of the dialect that is not in a table elsewhere: what bind: and on: accept, the elements and the words that
+// explain the dialect's CSS. (The CSS side is tabled where the engine reads it: css_get_supported_properties(),
+// css_property_info(), css_get_pseudo_class_names(); the list of what is ignored is css_lint. Those say what exists, this says what
+// it is for.) Completion, hover and the web-types generator read these.
 class LangCatalog {
 public:
 	// bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for,
@@ -54,8 +78,28 @@ public:
 	static bool is_known_binding(const String &p_name);
 	// The event types the page's documentation lists for on:<event> (any type works; these are the common ones).
 	static const Vector<String> &get_event_names();
+	// What on:<event> does for one event type; a sentence for any name.
+	static String get_event_description(const String &p_event);
 	// Units commonly written in a bind:style.<property>.<unit> suffix: any CSS unit is appended as written, and `pct` means `%`.
 	static const Vector<String> &get_style_binding_units();
+
+	// The documentation's wiki, and the full address of one of its pages (`HTML-CSS-UI-CSS-Support#godot-extensions`).
+	static String get_docs_url(const String &p_page);
+	// The page that says what the bind: attributes, on: handlers and components are.
+	static String get_binding_docs_url();
+	static String get_event_docs_url();
+	static String get_component_docs_url();
+
+	// The elements this dialect adds to HTML (godot-slot, godot-input, lottie), with their attributes.
+	static const Vector<LangElementInfo> &get_elements();
+	// Attributes this dialect reads on any element (hold-duration).
+	static const Vector<LangNameDoc> &get_global_attributes();
+
+	// The words for a -godot-* property, pseudo-class or pseudo-element; the name is the CSS name (`-godot-stylebox`, `-godot-gamepad`,
+	// `-godot-calendar-day`), the description is empty for one the table has no words for.
+	static LangNameDoc get_css_doc(LangCssKind p_kind, const String &p_name);
+	// The dialect's own custom property families: `--theme-` (a Theme item as var(--theme-Button-font_color)).
+	static const Vector<LangNameDoc> &get_custom_property_families();
 };
 
 } // namespace HtmlUI

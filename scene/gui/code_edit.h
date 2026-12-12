@@ -140,6 +140,10 @@ private:
 	bool _fold_line(int p_line);
 	bool _unfold_line(int p_line);
 
+	// HTML UI: fold regions given by the owner (a language service) replace the indentation rule: start line -> last hidden line.
+	bool use_custom_fold_regions = false;
+	HashMap<int, int> custom_fold_regions;
+
 	/* Delimiters */
 	enum DelimiterType {
 		TYPE_STRING,
@@ -470,6 +474,10 @@ public:
 	bool is_line_folding_enabled() const;
 
 	bool can_fold_line(int p_line) const;
+	// HTML UI: Not bound. A line folds when a region starts on it (the widest one wins), through the region's last line.
+	void set_custom_fold_regions(const Vector<Point2i> &p_regions);
+	void clear_custom_fold_regions();
+	bool has_custom_fold_regions() const { return use_custom_fold_regions; }
 
 	void fold_line(int p_line);
 	void unfold_line(int p_line);
