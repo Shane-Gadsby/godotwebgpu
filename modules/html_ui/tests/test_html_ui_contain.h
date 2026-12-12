@@ -291,19 +291,72 @@ TEST_CASE("[HtmlUI][Contain] contain: strict and content are the keywords they s
 }
 
 TEST_CASE("[HtmlUI][Contain] a change inside a size and layout contained box is confined to it") {
-	// An auto-width, auto-height box is a region root of the incremental layout once size containment stands for its fixed size.
+	// An auto-width, auto-height box is a region root of the incremental layout once size containment stands for its fixed size: nothing
+	// outside it is laid out again. The box after it is moved by hand, and stays where it was put when the layout stops at the region.
+	const char *text = "a much longer text that wraps onto several lines in the box and changes what is in it, and goes on and on a good deal more";
+	auto run = [&](const char *p_style, float &r_after_y, float &r_box_h) {
+		TestHtmlUIIncremental::IncPage page(
+				String("<div id='before'>before</div><div id='c' style='") + p_style + "'><p id='t'>text in the box</p></div><div id='after' class='card'>after</div>", "");
+		REQUIRE(page.id("t") != INVALID_NODE);
+		const BoxId after = page.tree.node_to_box[page.id("after")];
+		const float y = page.tree.boxes[after].border_rect.position.y;
+		page.tree.boxes[after].border_rect.position.y = y + 1000.0f;
+		page.dom.set_text(page.dom.get(page.id("t")).first_child, text);
+		page.update();
+		CHECK(page.layout_was_incremental);
+		r_after_y = page.tree.boxes[after].border_rect.position.y - y;
+		r_box_h = page.tree.boxes[page.tree.node_to_box[page.id("c")]].border_rect.size.y;
+	};
+	float after_y = 0.0f, box_h = 0.0f;
+	run("contain:strict;contain-intrinsic-size:200px 60px", after_y, box_h);
+	CHECK(after_y == doctest::Approx(1000.0f)); // not touched
+	CHECK(box_h == doctest::Approx(60.0f));
+	// Without size containment the box grows with its text, and what follows is placed again.
+	run("contain:layout;width:150px", after_y, box_h);
+	CHECK(after_y < 500.0f);
+	CHECK(box_h > 60.0f);
+	// Size containment on the one axis is not enough: the other still depends on the contents.
+	run("contain:size;contain-intrinsic-size:200px 60px", after_y, box_h); // no layout containment: no formatting context of its own
+	CHECK(after_y < 500.0f);
+	// And a page that agrees with a layout from scratch.
 	TestHtmlUIIncremental::IncPage page(
-			"<div id='before'>before</div><div id='c' style='contain:strict;contain-intrinsic-size:200px 60px'><p id='t'>text in the box</p></div><div id='after' class='card'>after</div>",
-			"");
-	REQUIRE(page.id("t") != INVALID_NODE);
-	const NodeId text = page.dom.get(page.id("t")).first_child;
-	page.dom.set_text(text, "a much longer text that wraps onto several lines in the box and changes what is in it");
+			"<div id='before'>before</div><div id='c' style='contain:strict;contain-intrinsic-size:200px 60px'><p id='t'>text in the box</p></div><div id='after' class='card'>after</div>", "");
+	page.dom.set_text(page.dom.get(page.id("t")).first_child, text);
 	page.update();
-	CHECK(page.layout_was_incremental);
 	CHECK(page.diff_from_scratch() == String());
-	// The box is where it was and as big.
-	const BoxId c = page.tree.node_to_box[page.id("c")];
-	CHECK(page.tree.boxes[c].border_rect.size.y == doctest::Approx(60.0f));
+}
+
+TEST_CASE("[HtmlUI][Contain] incremental layout around contained boxes agrees with a layout from scratch after every edit") {
+	using TestHtmlUIIncremental::Fixture;
+	TestHtmlUIIncremental::IncPage page(
+			"<div id='o' class='card'>outside</div>"
+			"<div id='c' style='contain:strict;contain-intrinsic-size:auto 80px;position:relative'><p id='t'>inside the first box</p><div id='in' class='card'>card</div><div id='ab' class='abs'>abs</div></div>"
+			"<div id='d' style='contain:layout paint;width:300px'><div id='e' class='flex'><div class='item' id='i1'>one</div><div class='item grow' id='i2'>two</div></div></div>"
+			"<div id='f' class='flex'><div id='g' style='contain:size;contain-intrinsic-size:100px 40px' class='item'>g<span>in</span></div><div id='h' style='contain:layout' class='item'>h text</div></div>"
+			"<div id='z' class='card'>after</div>",
+			"");
+	const char *texts[] = { "short", "a much longer text that wraps onto several lines in the box and changes what is in it", "x", "two words" };
+	const char *styles[] = { "height:30px", "padding:12px", "margin:9px 0 4px", "", "width:50px" };
+	int edits = 0, incremental = 0;
+	for (int i = 0; i < 40; i++) {
+		Fixture::Edit e;
+		switch (i % 8) {
+			case 0: e = { "t", "t", texts[i % 4] }; break;
+			case 1: e = { "in", "s", styles[i % 5] }; break;
+			case 2: e = { "c", "a", texts[(i + 1) % 4] }; break;
+			case 3: e = { "i1", "t", texts[(i + 2) % 4] }; break;
+			case 4: e = { "e", "a", texts[i % 4] }; break;
+			case 5: e = { "h", "t", texts[(i + 3) % 4] }; break;
+			case 6: e = { "c", "r", "" }; break; // (what case 2 appended, then the absolute box, then the card)
+			default: e = { "g", "s", styles[i % 5] }; break;
+		}
+		TestHtmlUIIncremental::apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("edit %d (%s %s): %s", i, e.id, e.kind, diff));
+		edits++;
+		incremental += page.layout_was_incremental ? 1 : 0;
+	}
+	CHECK(incremental > edits / 2); // the layout does not give up on them
 }
 
 TEST_CASE("[HtmlUI][Contain] content-visibility does nothing to a table, and hides what is in a cell or a caption") {

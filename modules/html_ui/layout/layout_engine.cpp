@@ -651,6 +651,10 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 					layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
 				}
 			}
+			if (bx.style->contains_layout()) {
+				bx.first_baseline = NAN; // synthesised from the edge (see layout_block)
+				bx.last_baseline = NAN;
+			}
 			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
 		} break;
 		case BOX_REPLACED:

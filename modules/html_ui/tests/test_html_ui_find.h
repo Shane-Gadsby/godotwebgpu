@@ -193,8 +193,9 @@ TEST_CASE("[HtmlUI][Find] a match in a closed <details> opens it, and not for te
 	CHECK_FALSE(view->get_element_by_id("d")->has_attribute("open")); // the summary was on screen
 	CHECK(view->find_next() == 1);
 	CHECK(view->get_element_by_id("d")->has_attribute("open"));
-	CHECK(view->get_find_match_rects(1).size() == 1); // laid out now, so it has a rectangle
-	CHECK(view->get_find_match_rects(1)[0].position.y > 20.0f);
+	const Vector<Rect2> rects = view->get_find_match_rects(1); // laid out now, so it has a rectangle
+	REQUIRE(rects.size() == 1);
+	CHECK(rects[0].position.y > 20.0f);
 	memdelete(view);
 }
 
