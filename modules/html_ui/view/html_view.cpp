@@ -34,6 +34,7 @@
 #include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/shader_picture.h"
 #include "../style/css_values.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
@@ -104,6 +105,7 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	HtmlUI::html_ui_shader_pictures_release((uint64_t)get_instance_id()); // the pictures of its shader() masks and border images
 	view_transitions.clear(*this);
 	_tooling_exit_tree();
 	_tooling_free();
@@ -859,6 +861,8 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.parent_viewport = get_viewport() ? get_viewport()->get_viewport_rid() : RID();
+		ctx.picture_slot = (uint64_t)get_instance_id();
 		ctx.pointer_valid = pointer_inside;
 		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;

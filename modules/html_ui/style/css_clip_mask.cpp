@@ -765,7 +765,7 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			return css_parse_box_reflect(r, ctx, s.box_reflect) ? 1 : 0;
 		case CSS_PROP_MASK_IMAGE: {
 			Vector<BackgroundLayer> items;
-			if (!parse_comma_list(r, items, [&](TokenReader &part, BackgroundLayer &l) { return css_parse_image(part, ctx, l); })) {
+			if (!parse_comma_list(r, items, [&](TokenReader &part, BackgroundLayer &l) { return css_parse_image(part, ctx, l, true); })) {
 				return 0;
 			}
 			s.mask_image = items;

@@ -282,6 +282,11 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 		if (!p_spec.piece.is_empty()) {
 			mix(p_spec.piece.ptr(), sizeof(Vector3) * p_spec.piece.size());
 		}
+		if (p_spec.share_id != 0) {
+			mix(&p_spec.share_id, sizeof(uint64_t));
+			const uint8_t user = p_spec.share_user ? 1 : 0;
+			mix(&user, 1);
+		}
 	}
 	return h;
 }

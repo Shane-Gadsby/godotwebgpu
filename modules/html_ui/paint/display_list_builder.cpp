@@ -32,6 +32,7 @@
 
 #include "../dom/html_limits.h"
 #include "../layout/image_source.h"
+#include "../layout/layout_frame.h"
 #include "../layout/media_provider.h"
 #include "../layout/text_range_rects.h"
 #include "../layout/transform_context.h"
@@ -41,6 +42,7 @@
 #include "css_shader.h"
 #include "filter_effects.h"
 #include "projection_layer.h"
+#include "shader_picture.h"
 #include "svg_raster.h"
 #include "text_fx_frame.h"
 
@@ -445,10 +447,7 @@ class Builder {
 		int group_depth = 0;
 		int real_depth = 0;
 		float inherited_alpha = 1.0f;
-		bool proj_active = false;
-		Matrix4 proj_matrix;
-		Transform2D proj_outer;
-		Transform2D proj_base;
+		int proj_depth = 0;
 	};
 	LocalVector<LayerState> layer_stack;
 	LocalVector<uint8_t> isolate_needed; // per box (only when something blends): a stacking context with a blending descendant
@@ -462,13 +461,16 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
-	// Inside a projected layer (a 3D transform): where the plane is on the page, for mapping the pointer back onto it. `proj_outer` is the
-	// layer transform outside the projected layer, `proj_base` the one inside it before anything else is pushed (the picture's resolution
-	// scale is in it, which is not geometry).
-	bool proj_active = false;
-	Matrix4 proj_matrix;
-	Transform2D proj_outer;
-	Transform2D proj_base;
+	// Inside a projected layer (a 3D transform): where the plane is on the page, for mapping the pointer back onto it. `outer` is the
+	// layer transform outside the projected layer, `base` the one inside it before anything else is pushed (the picture's resolution
+	// scale is in it, which is not geometry). A projected layer inside another (a plane in a plane) adds a level: the pointer is mapped
+	// back through each in turn.
+	struct ProjectionLevel {
+		Transform2D outer;
+		Transform2D base;
+		Matrix4 matrix;
+	};
+	LocalVector<ProjectionLevel> proj_stack;
 	int reflect_depth = 0; // inside a -webkit-box-reflect's copy: what is in it is not reflected again
 	// The part of the page that can be seen at this point of the painting, in the coordinates of the boxes' border rects: the
 	// viewport, cut by every clip and moved by every scroll layer around the box being painted. It stays valid only while the
@@ -602,10 +604,7 @@ class Builder {
 			layer_transform = saved.transform;
 			group_depth = saved.group_depth;
 			real_depth = saved.real_depth;
-			proj_active = saved.proj_active;
-			proj_matrix = saved.proj_matrix;
-			proj_outer = saved.proj_outer;
-			proj_base = saved.proj_base;
+			proj_stack.resize(saved.proj_depth);
 			inherited_alpha = saved.inherited_alpha;
 			layer_stack.remove_at(layer_stack.size() - 1);
 		}
@@ -698,10 +697,7 @@ class Builder {
 		saved.transform = layer_transform;
 		saved.group_depth = group_depth;
 		saved.real_depth = real_depth;
-		saved.proj_active = proj_active;
-		saved.proj_matrix = proj_matrix;
-		saved.proj_outer = proj_outer;
-		saved.proj_base = proj_base;
+		saved.proj_depth = proj_stack.size();
 		saved.inherited_alpha = inherited_alpha;
 		layer_stack.push_back(saved);
 		layer_transform = layer_transform * p_transform;
@@ -837,27 +833,93 @@ class Builder {
 		if (!ctx.pointer_valid || p_area.size.x <= 0.0f || p_area.size.y <= 0.0f) {
 			return;
 		}
-		Vector2 local;
-		if (p_projection || proj_active) {
-			const Transform2D outer = p_projection ? layer_transform : proj_outer;
-			const Transform2D inner = p_projection ? p_inner : proj_base.affine_inverse() * layer_transform * p_inner;
-			if (Math::abs(outer.determinant()) < 1e-9f || Math::abs(inner.determinant()) < 1e-9f) {
-				return;
-			}
-			Vector2 plane;
-			if (!(p_projection ? *p_projection : proj_matrix).unproject_to_plane(outer.affine_inverse().xform(ctx.pointer), plane)) {
+		// Back through the projected layers around the area (outermost first): each one's plane is where the pointer is in the layer's
+		// own coordinates, which the next one's outer transform is relative to.
+		Vector2 point = ctx.pointer;
+		Transform2D parent_base;
+		for (const ProjectionLevel &level : proj_stack) {
+			const Transform2D rel = parent_base.affine_inverse() * level.outer;
+			if (Math::abs(rel.determinant()) < 1e-9f || !level.matrix.unproject_to_plane(rel.affine_inverse().xform(point), point)) {
 				return; // the plane is edge on, or the pointer is on the horizon
 			}
-			local = inner.affine_inverse().xform(plane);
-		} else {
-			const Transform2D to_view = layer_transform * p_inner;
-			if (Math::abs(to_view.determinant()) < 1e-9f) {
+			parent_base = level.base;
+		}
+		Transform2D inner = parent_base.affine_inverse() * layer_transform * p_inner;
+		if (p_projection) {
+			// The element's own projection, whose layer is not pushed yet: its plane is inside what is pushed so far.
+			const Transform2D rel = parent_base.affine_inverse() * layer_transform;
+			if (Math::abs(rel.determinant()) < 1e-9f || !p_projection->unproject_to_plane(rel.affine_inverse().xform(point), point)) {
 				return;
 			}
-			local = to_view.affine_inverse().xform(ctx.pointer);
+			inner = p_inner;
 		}
+		if (Math::abs(inner.determinant()) < 1e-9f) {
+			return;
+		}
+		const Vector2 local = inner.affine_inverse().xform(point);
 		r_implicit.pointer = (local - p_area.position) / p_area.size;
 		r_implicit.hover = r_implicit.pointer.x >= 0.0f && r_implicit.pointer.x <= 1.0f && r_implicit.pointer.y >= 0.0f && r_implicit.pointer.y <= 1.0f;
+	}
+
+	// The MaterialSpec of a shader() layer drawn over a rectangle of p_tile px (UV 0..1 across it), with the pointer read against p_area
+	// (page space). The CSS arguments, then the element's script parameters over them.
+	MaterialSpec make_shader_spec(const CssShader &p_shader, const BackgroundLayer &p_layer, const ComputedStyle &p_style, const Vector2 &p_tile, const Rect2 &p_area) {
+		MaterialSpec spec;
+		spec.material = p_shader.material;
+		CssShaderImplicit implicit;
+		implicit.size = p_tile;
+		implicit.box = Rect2(Vector2(), p_tile);
+		implicit.scale = ctx.raster_scale;
+		pointer_for(implicit, p_shader, p_area);
+		// HtmlElement.set_shader_parameter reaches the element's shader() backgrounds too, over what shader() gave.
+		Vector<ShaderParam> over = p_layer.shader_args;
+		if (ctx.script_shader_params && bg_node != INVALID_NODE) {
+			if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(bg_node)) {
+				for (const KeyValue<StringName, Variant> &kv : *script) {
+					ShaderParam sp;
+					sp.name = kv.key;
+					sp.value = kv.value;
+					bool replaced = false;
+					for (int i = 0; i < over.size(); i++) {
+						if (over[i].name == sp.name) {
+							over.write[i] = sp;
+							replaced = true;
+						}
+					}
+					if (!replaced) {
+						over.push_back(sp);
+					}
+				}
+			}
+		}
+		html_ui_css_shader_params(p_shader, p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
+		spec.params_hash = html_ui_css_shader_hash(spec.params);
+		return spec;
+	}
+
+	// A shader() layer as a picture (a texture) of p_size CSS px for a place that samples pixels: a mask layer, a border image. p_area is
+	// where the picture lands on the page (what the pointer is read against). Null when the shader does not load. The pictures of a build
+	// are numbered in the order they are asked for, which is what the next build of the same page finds them by (so a pointer that moves
+	// updates them instead of making new ones).
+	int picture_ordinal = 0;
+	Ref<Texture2D> shader_picture(const BackgroundLayer &p_layer, const ComputedStyle *p_style, const Vector2 &p_size, const Rect2 &p_area) {
+		if (!p_style || p_size.x <= 0.0f || p_size.y <= 0.0f) {
+			return Ref<Texture2D>();
+		}
+		const CssShader *css_shader = html_ui_load_css_shader(p_layer.url, ctx.base_path, ctx.gate);
+		if (!css_shader) {
+			return Ref<Texture2D>();
+		}
+		note_shader(css_shader);
+		const MaterialSpec spec = make_shader_spec(*css_shader, p_layer, *p_style, p_size, p_area);
+		// The picture is rasterised at the device scale and the scale of the layers it is drawn under.
+		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
+		const uint64_t slot = (uint64_t)(++picture_ordinal);
+		Ref<Texture2D> picture = html_ui_shader_picture(ctx.picture_slot, slot, p_size, scale, spec, css_shader->uses_time, ctx.parent_viewport);
+		if (picture.is_valid()) {
+			out.textures.push_back(picture); // the display list keeps it alive
+		}
+		return picture;
 	}
 
 	// A shader() background: the shader draws each tile (UV 0..1 across it), clipped to the layer's area. One MaterialSpec serves every tile.
@@ -870,39 +932,7 @@ class Builder {
 			return; // refused, missing or not a shader that compiles (said once): nothing is drawn
 		}
 		// One spec serves every tile, unless the shader reads the pointer: then each tile has its own, with the pointer in that tile's UV.
-		auto make_spec = [&](const Rect2 &p_area) {
-			MaterialSpec spec;
-			spec.material = css_shader->material;
-			CssShaderImplicit implicit;
-			implicit.size = p_tile;
-			implicit.box = Rect2(Vector2(), p_tile);
-			implicit.scale = ctx.raster_scale;
-			pointer_for(implicit, *css_shader, p_area);
-			// HtmlElement.set_shader_parameter reaches the element's shader() backgrounds too, over what shader() gave.
-			Vector<ShaderParam> over = p_layer.shader_args;
-			if (ctx.script_shader_params && bg_node != INVALID_NODE) {
-				if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(bg_node)) {
-					for (const KeyValue<StringName, Variant> &kv : *script) {
-						ShaderParam sp;
-						sp.name = kv.key;
-						sp.value = kv.value;
-						bool replaced = false;
-						for (int i = 0; i < over.size(); i++) {
-							if (over[i].name == sp.name) {
-								over.write[i] = sp;
-								replaced = true;
-							}
-						}
-						if (!replaced) {
-							over.push_back(sp);
-						}
-					}
-				}
-			}
-			html_ui_css_shader_params(*css_shader, *p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
-			spec.params_hash = html_ui_css_shader_hash(spec.params);
-			return spec;
-		};
+		auto make_spec = [&](const Rect2 &p_area) { return make_shader_spec(*css_shader, p_layer, *p_style, p_tile, p_area); };
 		note_shader(css_shader);
 		const Rect2 area = p_clip.rect;
 		float x0 = p_pos.x, y0 = p_pos.y;
@@ -1160,7 +1190,7 @@ class Builder {
 
 	// A piece of the border image source: the part p_src of it (px of the image CSS sees) stretched over p_dest, inside p_clip.
 	void emit_border_image_piece(const BackgroundLayer &p_source, const ResolvedImage &p_img, const Vector2 &p_image_size, const Rect2 &p_dest, const Rect2 &p_src, const Rect2 &p_clip, bool p_nearest) {
-		if (p_source.image_kind == BackgroundLayer::IMAGE_URL) {
+		if (p_source.image_kind == BackgroundLayer::IMAGE_URL || p_source.image_kind == BackgroundLayer::IMAGE_SHADER) {
 			// A piece drawn at its own size on whole pixels samples exactly what is there. A scaled one gets a texture of its own, so
 			// its edge pixels do not blend with the next piece of the image.
 			const Vector2 k = p_dest.size / p_src.size;
@@ -1199,6 +1229,10 @@ class Builder {
 		const BackgroundLayer &src = p_style.border_image_source;
 		if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 			return true;
+		}
+		if (src.image_kind == BackgroundLayer::IMAGE_SHADER) {
+			// Drawn into a picture in emit_border_image(), where the border image area (the size it has) is known.
+			return html_ui_load_css_shader(src.url, ctx.base_path, ctx.gate) != nullptr;
 		}
 		if (src.image_kind != BackgroundLayer::IMAGE_URL) {
 			return false;
@@ -1241,11 +1275,20 @@ class Builder {
 			}
 			p_img.css_size = natural;
 		}
+		if (source.image_kind == BackgroundLayer::IMAGE_SHADER) {
+			// A shader has no size of its own: like a gradient it is as big as the border image area, drawn into a picture of that size.
+			p_img = html_ui_resolve_image(shader_picture(source, &p_style, area.size, area));
+			if (!p_img.is_valid()) {
+				return;
+			}
+			p_img.css_size = area.size;
+		}
 		// The image CSS sees: its own size in CSS px (a denser image-set() file or an SVG raster covers fewer of them than it has
 		// pixels), or for a gradient the border image area. Slices, widths and tiles are worked out in it; only the source
 		// rectangles go back to pixels.
-		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
-		const Vector2 px_per_css = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size / isz : Vector2(1, 1);
+		const bool has_pixels = source.image_kind == BackgroundLayer::IMAGE_URL || source.image_kind == BackgroundLayer::IMAGE_SHADER;
+		const Vector2 isz = has_pixels ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
+		const Vector2 px_per_css = has_pixels ? p_img.size / isz : Vector2(1, 1);
 		LocalVector<BorderImagePiece> pieces;
 		border_image_pieces(p_style.border_image_slice, p_style.border_image_width, p_style.border_image_repeat_x, p_style.border_image_repeat_y, bw, area, isz, pieces);
 		const bool nearest = p_style.image_rendering >= 3;
@@ -1872,7 +1915,7 @@ class Builder {
 	}
 
 	// A gradient that is the image of a `content` value or a list marker: it fills the box's content rectangle.
-	void emit_content_gradient(const BackgroundLayer &p_layer, const RoundedRect &p_content) {
+	void emit_content_gradient(const BackgroundLayer &p_layer, const RoundedRect &p_content, const ComputedStyle *p_style = nullptr) {
 		if (p_content.rect.size.x <= 0.0f || p_content.rect.size.y <= 0.0f) {
 			return;
 		}
@@ -1884,7 +1927,7 @@ class Builder {
 		layer.size[1] = Length::make(Length::AUTO);
 		layer.repeat_x = 1;
 		layer.repeat_y = 1;
-		emit_background_layer(layer, p_content, p_content, p_content);
+		emit_background_layer(layer, p_content, p_content, p_content, false, p_style); // (a shader() needs the style its uniforms come from)
 	}
 
 	// An image of a `content` value or a list marker: drawn over the box's content rectangle, which has its natural size.
@@ -1907,8 +1950,8 @@ class Builder {
 
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
-		if (b.type == BOX_REPLACED && b.style && b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-			emit_content_gradient(b.style->generated_gradient, p_content);
+		if (b.type == BOX_REPLACED && b.style && (b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT || b.style->generated_gradient.image_kind == BackgroundLayer::IMAGE_SHADER)) {
+			emit_content_gradient(b.style->generated_gradient, p_content, b.style);
 			return;
 		}
 		if (b.content_image && b.style) {
@@ -2163,6 +2206,27 @@ class Builder {
 				}
 			}
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
+			if (op.stroke_width > 0.0f && op.stroke_color.a < 0.999f && real_depth == 0 && b.text_fragments[i].flow == FRAME_H) {
+				// A translucent stroke is drawn opaque into a canvas group that fades it once: the stroke is one shape in Chrome (the
+				// wedges of its miter joins and the places its outline overlaps itself must not blend twice). The engine's groups do not
+				// nest, so inside one the stroke is drawn as it is.
+				PaintOp stroke = op;
+				stroke.text_part = 1;
+				stroke.stroke_color.a = 1.0f;
+				op.text_part = 2;
+				if (op.stroke_first) {
+					push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
+					emit(stroke);
+					emit_simple(PAINT_POP_LAYER, p_id);
+					emit(op);
+				} else {
+					emit(op);
+					push_layer(p_id, op.stroke_color.a, Transform2D(), -1, Rect2(), -1, -1, -1, true);
+					emit(stroke);
+					emit_simple(PAINT_POP_LAYER, p_id);
+				}
+				continue;
+			}
 			emit(op);
 		}
 	}
@@ -3528,6 +3592,15 @@ class Builder {
 				ml.gradient_index = out.gradients.size();
 				out.gradients.push_back(src.gradient);
 			} else {
+				if (src.image_kind == BackgroundLayer::IMAGE_SHADER) {
+					// A shader() layer is drawn into a picture the size of its tile, which the mask samples like an image.
+					img = html_ui_resolve_image(shader_picture(src, &p_style, tile, ml.tile));
+					if (!img.is_valid()) {
+						ml.kind = MaskLayerSpec::NONE;
+						spec.layers.push_back(ml);
+						continue;
+					}
+				}
 				ml.kind = MaskLayerSpec::IMAGE;
 				ml.texture = img.rid;
 				mask_sources[img.rid.get_id()] = img.texture;
@@ -3832,11 +3905,18 @@ class Builder {
 			vs.blend = real_depth == 0 && p_blend != BLEND_NORMAL && p_id != root_box ? p_blend : 0;
 			vs.transform = Transform2D();
 			p_projection->to_floats(vs.matrix);
+			// A plane cut into several pieces draws its content once, into a picture of the whole plane (the pieces differ only in their
+			// polygon): the first piece to be painted has the content, the others draw its picture (paint_shared_piece()).
+			const bool shares = share_box == p_id && p_filter < 0 && reflect_depth == 0 && p_piece && p_piece->is_piece();
 			if (p_piece && p_piece->is_piece()) {
-				cut_plane_piece(vs, *p_piece);
+				cut_plane_piece(vs, *p_piece, !shares);
 				if (vs.piece.is_empty()) {
 					return -1;
 				}
+			}
+			if (shares) {
+				vs.share_id = (uint64_t)p_id + 1;
+				share_owner_index = out.viewports.size();
 			}
 			vs.resolution = projection_resolution(*p_projection, vs.rect);
 		}
@@ -3845,8 +3925,27 @@ class Builder {
 		return out.viewports.size() - 1;
 	}
 
+	// The box whose first piece is being painted, and where its picture's spec ended up (-1: it could not share).
+	BoxId share_box = INVALID_BOX;
+	int share_owner_index = -1;
+
+	// A further piece of a plane whose first piece has the content: a layer of the same picture, cut to this piece's polygon.
+	void paint_shared_piece(const TransformPlane &p_piece, int p_owner) {
+		ViewportSpec vs = out.viewports[p_owner];
+		vs.share_user = true;
+		vs.piece.clear();
+		cut_plane_piece(vs, p_piece, false);
+		if (vs.piece.is_empty()) {
+			return;
+		}
+		vs.hash = html_ui_hash_viewport_spec(vs);
+		out.viewports.push_back(vs);
+		push_layer(p_piece.box, 1.0f, Transform2D(), -1, vs.rect, -1, out.viewports.size() - 1);
+		emit_simple(PAINT_POP_LAYER, p_piece.box);
+	}
+
 	// A plane another crosses (task 236): the rect of the picture is cut to the piece's polygon, and the picture only as large as that.
-	static void cut_plane_piece(ViewportSpec &r_spec, const TransformPlane &p_piece) {
+	static void cut_plane_piece(ViewportSpec &r_spec, const TransformPlane &p_piece, bool p_shrink = true) {
 		struct V {
 			Vector2 p;
 			float edge;
@@ -3891,7 +3990,9 @@ class Builder {
 		if (to.x - from.x < 1.0f || to.y - from.y < 1.0f || clipped.size.x <= 0.0f || clipped.size.y <= 0.0f) {
 			return;
 		}
-		r_spec.rect = Rect2(from, to - from);
+		if (p_shrink) {
+			r_spec.rect = Rect2(from, to - from);
+		}
 		r_spec.piece.clear();
 		for (const V &v : poly) {
 			r_spec.piece.push_back(Vector3(v.p.x, v.p.y, v.edge));
@@ -3944,10 +4045,34 @@ class Builder {
 	void paint_context(BoxId p_root) {
 		LocalVector<TransformPlane> planes;
 		transform_collect_planes(tree, p_root, planes, true);
+		HashMap<BoxId, int> count;
 		for (const TransformPlane &pl : planes) {
 			if (pl.in_front) {
-				paint_atomic(pl.box, &pl.matrix, &pl);
+				count[pl.box]++;
 			}
+		}
+		HashMap<BoxId, int> owner; // the ViewportSpec of the first piece of a box that was cut, or -1 when the box cannot share
+		for (const TransformPlane &pl : planes) {
+			if (!pl.in_front) {
+				continue;
+			}
+			if (count[pl.box] < 2 || !pl.is_piece()) {
+				paint_atomic(pl.box, &pl.matrix, &pl);
+				continue;
+			}
+			HashMap<BoxId, int>::Iterator it = owner.find(pl.box);
+			if (it && it->value >= 0) {
+				paint_shared_piece(pl, it->value);
+				continue;
+			}
+			// The first piece (or one painted after it could not share): painted whole; the first is asked to keep its picture.
+			share_box = it ? INVALID_BOX : pl.box;
+			share_owner_index = -1;
+			paint_atomic(pl.box, &pl.matrix, &pl);
+			if (!it) {
+				owner[pl.box] = share_owner_index;
+			}
+			share_box = INVALID_BOX;
 		}
 	}
 
@@ -4151,7 +4276,10 @@ class Builder {
 		const int inner_filter = filter_in_viewport ? -1 : filter_index;
 		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || inner_filter >= 0 || mask_index >= 0);
 		const bool layer_is_group = st && (inner_opacity < 1.0f || material >= 0 || filter_index >= 0 || mask_index >= 0);
-		const bool own_outlines = sc;
+		// Outlines (and focus rings) are painted in Blink's outline phase of the paint layer the box belongs to: after the in-flow content of
+		// the layer, before the layers above it (positioned boxes), not at the very end as CSS 2 has it. A stacking context and a positioned
+		// box are layers; the outlines of what is not a layer go with the nearest one's.
+		const bool own_outlines = sc || (st && b.type != BOX_TEXT && !b.anonymous && st->position != POSITION_STATIC);
 		Vector<PaintOp> saved_outlines;
 		if (own_outlines) {
 			saved_outlines = outline_ops;
@@ -4187,13 +4315,14 @@ class Builder {
 				// drawn at the picture's resolution.
 				visible.valid = false;
 				const float res = out.viewports[viewport_index].resolution;
-				proj_outer = layer_transform;
+				ProjectionLevel level;
+				level.outer = layer_transform;
 				if (res > 1.0f) {
 					layer_transform = layer_transform * Transform2D().scaled(Vector2(res, res));
 				}
-				proj_base = layer_transform;
-				proj_matrix = xf;
-				proj_active = true;
+				level.base = layer_transform;
+				level.matrix = xf;
+				proj_stack.push_back(level);
 			}
 		}
 		if (layer) {
@@ -4209,6 +4338,7 @@ class Builder {
 			path_clip_group = push_path_clip(path_clip, p_id);
 		}
 		emit_own(p_id);
+		const int own_outline_end = outline_ops.size(); // the box's own outline is the first of the list
 
 		Lists lists;
 		const bool contents_skipped = b.contents_skipped || (st && st->used_content_visibility() == CONTENT_VISIBILITY_HIDDEN); // content-visibility
@@ -4262,6 +4392,14 @@ class Builder {
 			}
 			emit_first_line_decor(p_id);
 			walk_inline(p_id);
+			if (own_outlines) {
+				// What is inside the box is clipped by its clips, as Blink clips it; the box's own outline is not (it is emitted below, outside).
+				const int from = clip ? own_outline_end : 0;
+				for (int i = from; i < outline_ops.size(); i++) {
+					emit(outline_ops[i]);
+				}
+				outline_ops.resize(from);
+			}
 			paint_list(lists.zero);
 			paint_list(lists.pos);
 		}
@@ -4455,8 +4593,10 @@ public:
 };
 
 void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_context, DisplayList &r_list) {
+	html_ui_shader_pictures_begin();
 	Builder builder(p_tree, p_context, r_list);
 	builder.build();
+	html_ui_shader_pictures_end(p_context.picture_slot);
 }
 
 void build_display_list(const LayoutTree &p_tree, DisplayList &r_list) {

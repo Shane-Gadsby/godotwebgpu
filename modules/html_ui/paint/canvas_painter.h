@@ -104,6 +104,9 @@ private:
 		RID viewport; // VIEWPORT: the offscreen viewport, the canvas it draws and the item (under that canvas) its children attach to
 		RID canvas;
 		RID anchor;
+		bool shared_user = false; // VIEWPORT, a piece of a cut plane that draws another piece's picture (ViewportSpec::share_user): it has no viewport
+		uint64_t share_id = 0; // VIEWPORT, a piece of a cut plane (ViewportSpec::share_id)
+		RID applied_picture; // a shared_user's: the texture its material samples now
 		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
 		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
@@ -203,6 +206,11 @@ private:
 	void _draw_image(const PaintOp &p_op);
 	void _draw_stylebox(const PaintOp &p_op);
 	void _apply_material(Node *p_node, const MaterialSpec &p_spec);
+	void _record_shared_plane(Node *p_node, const ViewportSpec &p_spec);
+	void _link_shared(Node *p_node);
+	void _relink_shared();
+	HashMap<uint64_t, Node *> share_owners; // the node with the picture of a cut plane, by ViewportSpec::share_id
+	LocalVector<Node *> share_users; // the nodes that draw one of those pictures
 	void _apply_filter(Node *p_node, const FilterSpec &p_spec);
 	void _set_group_opacity(RID p_item, const PaintOp &p_op);
 	void _record_viewport(Node *p_node, const Spec &p_spec);
@@ -228,7 +236,7 @@ private:
 		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
 		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
 	};
-	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr);
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false);
 
 public:
 	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps

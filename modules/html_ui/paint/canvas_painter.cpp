@@ -1017,6 +1017,15 @@ void CanvasPainter::clear() {
 }
 
 void CanvasPainter::_free_node(Node *p_node) {
+	if (p_node->shared_user) {
+		share_users.erase(p_node);
+	}
+	if (p_node->kind == Node::VIEWPORT && p_node->share_id != 0 && !p_node->shared_user) {
+		Node **owner = share_owners.getptr(p_node->share_id);
+		if (owner && *owner == p_node) {
+			share_owners.erase(p_node->share_id);
+		}
+	}
 	for (Node *child : p_node->children) {
 		_free_node(child);
 	}
@@ -2051,7 +2060,7 @@ static void draw_miter_corners(const RID &p_font, const RID &p_canvas, int p_siz
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
-void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx) {
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx, bool p_union) {
 	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
@@ -2118,7 +2127,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 						// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
 						// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
 						TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), glyph_pos * p_scale, p_glyph.index, color);
-						if (color.a >= 0.999f) {
+						if (color.a >= 0.999f || p_union) {
 							draw_miter_corners(font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color, p_outline * 0.25f, p_scale);
 						}
 					} else {
@@ -2567,7 +2576,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		cur_digest = hmix(cur_digest, p_op.text_msdf ? 1 : 0);
 		cur_digest = hfloat(cur_digest, p_op.stroke_width);
 		cur_digest = hbytes(cur_digest, &p_op.stroke_color, sizeof(Color));
-		cur_digest = hmix(cur_digest, p_op.stroke_first ? 1 : 0);
+		cur_digest = hmix(cur_digest, (p_op.stroke_first ? 1 : 0) | (p_op.text_part << 1));
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
 		for (int64_t g = 0; g < glyph_count; g++) {
@@ -2632,7 +2641,10 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		base_transform = t;
 		scaled = true;
 	}
-	if (style) {
+	// A translucent stroke is drawn on its own, in a group (PaintOp::text_part).
+	const bool do_stroke = p_op.text_part != 2;
+	const bool do_rest = p_op.text_part != 1;
+	if (style && do_rest) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
 		GlyphFxDraw shadow_fx;
 		if (fx_states) {
@@ -2652,7 +2664,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
 	// whether the fill covers the inner half of the ring.
 	auto draw_stroke_of = [&](const RID &p_shaped, const Vector2 &p_origin, bool p_use_fx) {
-		if (p_op.stroke_width <= 0.0f) {
+		if (p_op.stroke_width <= 0.0f || !do_stroke) {
 			return;
 		}
 		const float n = p_op.stroke_width * 2.0f;
@@ -2678,7 +2690,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			stroke_fx.alpha_only = true;
 			stroke_fx.all_visible = fx_all_visible;
 		}
-		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr);
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr, p_op.text_part == 1);
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
 	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
@@ -2692,7 +2704,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		fill_fx.base = base_transform;
 		fill_fx.all_visible = fx_all_visible;
 	}
-	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
+	if (do_rest) {
+		_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
+	}
 	if (!p_op.stroke_first) {
 		draw_stroke();
 	}
@@ -2708,7 +2722,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			if (p_op.stroke_first) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
-			_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			if (do_rest) {
+				_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			}
 			if (!p_op.stroke_first) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
@@ -2717,6 +2733,9 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
+	}
+	if (!do_rest) {
+		return;
 	}
 	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
@@ -2835,7 +2854,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			if (p_op.stroke_width > 0.0f) {
 				h = hfloat(h, p_op.stroke_width);
 				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
-				h = hmix(h, p_op.stroke_first ? 0x57F1 : 0x57F2);
+				h = hmix(h, (p_op.stroke_first ? 0x57F1 : 0x57F2) + ((uint64_t)p_op.text_part << 16));
 			}
 			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;
@@ -2929,6 +2948,10 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				}
 				if (list && p_op.viewport_index < list->viewports.size() && !list->viewports[p_op.viewport_index].projected && list->viewports[p_op.viewport_index].blend == 0) {
 					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
+					break;
+				}
+				if (list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].share_user) {
+					h = hmix(h, 0x71E3D08); // a piece of a cut plane that draws another piece's picture
 					break;
 				}
 				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? (list->viewports[p_op.viewport_index].blend != 0 ? 0x71E3D07 : 0x71E3D01) : 0x71E3D00);
@@ -3392,6 +3415,10 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 		const ViewportSpec &tracked = list->viewports[op.viewport_index];
 		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
 	}
+	if (list->viewports[op.viewport_index].share_user) {
+		_record_shared_plane(p_node, list->viewports[op.viewport_index]);
+		return;
+	}
 	p_node->viewport = rs->viewport_create();
 	p_node->canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
@@ -3576,9 +3603,50 @@ void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 
+// A piece of a cut plane that has no content of its own: its quad is drawn by the projection shader from the picture of the piece that has
+// the content (ViewportSpec::share_id), which is found by the id.
+void CanvasPainter::_record_shared_plane(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->shared_user = true;
+	p_node->share_id = p_spec.share_id;
+	share_users.push_back(p_node);
+	if (p_spec.blend != 0) {
+		rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	}
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_projection_shader(p_spec.blend != 0));
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	_apply_viewport(p_node, p_spec);
+	if (record_digest) {
+		p_node->digest = hbytes(0x71E3D8ULL, &p_spec.hash, sizeof(uint64_t));
+	}
+}
+
+void CanvasPainter::_link_shared(Node *p_node) {
+	Node **owner = share_owners.getptr(p_node->share_id);
+	if (!owner || !(*owner)->viewport.is_valid() || !p_node->material.is_valid()) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const RID texture = rs->viewport_get_texture((*owner)->viewport);
+	if (texture != p_node->applied_picture) {
+		rs->material_set_param(p_node->material, "picture", texture);
+		p_node->applied_picture = texture;
+	}
+}
+
+// After a replay: the pieces that draw a picture find it again (its node may have been made new).
+void CanvasPainter::_relink_shared() {
+	for (Node *user : share_users) {
+		_link_shared(user);
+	}
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!p_node->viewport.is_valid()) {
+	if (!p_node->viewport.is_valid() && !p_node->shared_user) {
 		return;
 	}
 	if (!p_spec.stages.is_empty()) {
@@ -3590,18 +3658,24 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		const float scale = MAX(render_scale, 0.1f) * MAX(p_spec.resolution, 1.0f);
 		const int width = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
 		const int height = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
-		rs->viewport_set_size(p_node->viewport, width, height);
-		// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
-		// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
-		if (!p_spec.is_static) {
-			rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
-		} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
-			rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+		if (!p_node->shared_user) {
+			rs->viewport_set_size(p_node->viewport, width, height);
+			// A static plane's picture is rendered when it is new or has a new size (an empty texture); the changes of what is in it are
+			// caught where the node is matched. Any other plane's picture is rendered every frame it is seen.
+			if (!p_spec.is_static) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			} else if (!p_node->vp_static || p_node->vp_width != width || p_node->vp_height != height) {
+				rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_ONCE);
+			}
+			p_node->vp_static = p_spec.is_static;
+			p_node->vp_width = width;
+			p_node->vp_height = height;
+			rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+			if (p_spec.share_id != 0) {
+				p_node->share_id = p_spec.share_id;
+				share_owners[p_spec.share_id] = p_node; // the pieces drawn from this picture find it by the id
+			}
 		}
-		p_node->vp_static = p_spec.is_static;
-		p_node->vp_width = width;
-		p_node->vp_height = height;
-		rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 		rs->canvas_item_set_transform(p_node->item, Transform2D());
 		rs->canvas_item_clear(p_node->extra_item);
 		const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(p_spec.matrix), p_spec.rect, p_spec.piece.is_empty() ? nullptr : &p_spec.piece);
@@ -3621,6 +3695,9 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 		}
 		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
 		p_node->material_hash = _viewport_hash(p_spec);
+		if (p_node->shared_user) {
+			_link_shared(p_node);
+		}
 		return;
 	}
 	const float scale = MAX(render_scale, 0.1f);
@@ -4013,6 +4090,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		ERR_FAIL_COND_MSG(alloc_failed, "html_ui: display list exceeds the ops texture.");
 	}
 	stack.clear();
+	_relink_shared();
 	stats.rows = _count_rows_used();
 	if (rows_dirty) {
 		_upload();

@@ -118,6 +118,8 @@ struct DisplayListContext {
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
+	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
+	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 

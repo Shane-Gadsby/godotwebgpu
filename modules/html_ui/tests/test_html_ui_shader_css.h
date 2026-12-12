@@ -154,17 +154,22 @@ TEST_CASE("[HtmlUI][ShaderCss] shader() parses as a background image, a shorthan
 	CHECK(p.computed("c", "filter") == "shader(url(\"res://fx/wave.gdshader\"), amplitude 6)");
 }
 
-TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only background-image takes one") {
+TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only an image property takes one") {
 	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div><div id=c></div><div id=d></div>",
 			"#a { background-image: shader() }"
 			"#b { background-image: shader(12) }"
 			"#c { background-image: shader(url(res://x.gdshader), 3) }"
-			"#d { border-image-source: shader(url(res://x.gdshader)); list-style-image: shader(url(res://x.gdshader)) }");
+			"#d { border-image-source: shader(url(res://x.gdshader)); list-style-image: shader(url(res://x.gdshader)); mask-image: shader(url(res://x.gdshader)), none}");
 	CHECK(p.style("a").background_layers.is_empty());
 	CHECK(p.style("b").background_layers.is_empty());
 	CHECK(p.style("c").background_layers.is_empty());
-	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_NONE);
-	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_NONE);
+	// A picture-only place takes one as well: its pixels are drawn by the shader into a picture (paint/shader_picture.h, task 363).
+	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_SHADER);
+	REQUIRE(p.style("d").mask_image.size() == 2);
+	CHECK(p.style("d").mask_image[0].image_kind == BackgroundLayer::IMAGE_SHADER);
+	CHECK(p.style("d").mask_image[1].image_kind == BackgroundLayer::IMAGE_NONE);
+	CHECK(p.computed("d", "list-style-image") == "shader(url(\"res://x.gdshader\"))");
 	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { backdrop-filter: shader(url(res://x.gdshader)) }");
 	CHECK(q.style("a").backdrop_filter.is_empty()); // a backdrop has no picture of the element to give a shader
 }

@@ -129,7 +129,7 @@ TEST_CASE("[HtmlUI][Transform3D][BSP] planes that cross are cut along the line, 
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Transform3D][BSP] a cut plane is one picture per piece, as small as its piece, with a hard edge on the cut") {
+TEST_CASE("[HtmlUI][Transform3D][BSP] a cut plane is one picture of the whole plane that its pieces share, each cut to its polygon with a hard edge on the cut") {
 	HtmlView *view = make_view(CROSS);
 	const DisplayList &list = view->get_display_list();
 	// The grouping element draws nothing and cuts nothing: two pieces of one card, and the other card whole.
@@ -141,7 +141,7 @@ TEST_CASE("[HtmlUI][Transform3D][BSP] a cut plane is one picture per piece, as s
 			continue;
 		}
 		pieces++;
-		CHECK(vs.rect.size.x < 125.0f); // half of a 200 px card, and the pixel of room round the cut
+		CHECK(vs.rect.size.x == doctest::Approx(200.0f)); // the picture is the whole card's (task 366); the polygon is the piece
 		for (int i = 0; i < vs.piece.size(); i++) {
 			cut_edges += vs.piece[i].z == 0.0f ? 1 : 0;
 		}
