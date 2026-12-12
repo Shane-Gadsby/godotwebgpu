@@ -340,7 +340,7 @@ String HtmlElement::get_selected_text() const {
 
 void HtmlElement::set_style(const String &p_property, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.to_lower()), p_value);
+	view->style_engine.set_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()), p_value); // a custom property name is case-sensitive
 	view->queue_update();
 }
 
@@ -366,7 +366,7 @@ Variant HtmlElement::get_shader_parameter(const String &p_name) const {
 
 String HtmlElement::get_style(const String &p_property) const {
 	ELEMENT_VIEW(String());
-	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.to_lower()));
+	return view->style_engine.get_inline_property(view->dom, node, StringName(p_property.begins_with("--") ? p_property : p_property.to_lower()));
 }
 
 String HtmlElement::get_computed_style(const String &p_property) const {

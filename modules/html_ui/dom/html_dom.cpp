@@ -62,10 +62,13 @@ static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 // Attribute and tag names are lower-case for HTML elements; script input is normalised here, the parser's is already.
 String normalize_attribute_name(const String &p_name) {
 	String lower = p_name.to_lower();
-	static const char *prefix = "bind:class."; // binding: the class name after it keeps its case
-	const int n = 11;
-	if (lower.length() > n && lower.begins_with(prefix)) {
-		return lower.substr(0, n) + p_name.substr(n);
+	// binding: the class name after `bind:class.` keeps its case, and so does a custom property after `bind:style.--` (both are case-sensitive)
+	static const char *prefixes[] = { "bind:class.", "bind:style.--" };
+	for (const char *prefix : prefixes) {
+		const int n = (int)strlen(prefix);
+		if (lower.length() > n && lower.begins_with(prefix)) {
+			return lower.substr(0, n) + p_name.substr(n);
+		}
 	}
 	return lower;
 }

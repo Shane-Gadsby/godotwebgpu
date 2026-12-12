@@ -181,6 +181,7 @@ private:
 		// evaluate is passed as the text it is, as before expressions existed.
 		Vector<String> arg_expressions;
 		StringName attribute; // `on:click`, for messages
+		bool via_model = false; // the method was found on a model (no script of the view's had it): looked for again each time, as models are set later
 		mutable bool warned = false;
 	};
 

@@ -207,31 +207,46 @@ static void parse_on_value(const String &p_text, String &r_method, Vector<Varian
 HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &p_attr, const String &p_method) {
 	HashMap<StringName, OnHandler> &per_node = on_handlers[p_node];
 	HashMap<StringName, OnHandler>::Iterator it = per_node.find(p_attr);
-	if (it && it->value.method == p_method) {
+	if (it && it->value.method == p_method && !it->value.via_model && it->value.callable.is_valid()) {
 		return &it->value;
 	}
 	OnHandler h;
-	h.method = p_method;
-	String method_text;
-	h.attribute = p_attr;
-	parse_on_value(p_method, method_text, h.literal_args, h.arg_expressions);
-	const StringName method(method_text);
-	h.method_name = method;
-	Object *target = components.find_handler_object(p_node, method); // components: a template's own script first
-	// Own script first, then the scene owner's, like a signal connected in the editor would reach it.
+	if (it && it->value.method == p_method) {
+		h = it->value; // a handler found on a model, or not found yet: only the target is looked for again
+	} else {
+		h.method = p_method;
+		h.attribute = p_attr;
+		String method_text;
+		parse_on_value(p_method, method_text, h.literal_args, h.arg_expressions);
+		h.method_name = StringName(method_text);
+	}
+	const StringName &method = h.method_name;
+	// Where an on:* method is looked for, first hit wins: the script of the component whose template the element is in, the view's
+	// own script, the scene owner's (as a signal connected in the editor would reach it), then the models: the nearest model set on an
+	// element around it, then HtmlView.model. The models come last so a handler that worked before keeps its target.
+	Object *target = components.find_handler_object(p_node, method);
+	bool via_model = false;
 	if (target) {
 	} else if (get_script_instance() && get_script_instance()->has_method(method)) {
 		target = this;
-	} else if (Node *owner = get_owner()) {
-		if (owner->get_script_instance() && owner->get_script_instance()->has_method(method)) {
-			target = owner;
-		}
+	} else if (Node *owner = get_owner(); owner && owner->get_script_instance() && owner->get_script_instance()->has_method(method)) {
+		target = owner;
+	} else if (Object *m = bindings.find_model_method(*this, p_node, method)) {
+		target = m;
+		via_model = true;
 	}
 	if (target) {
 		h.callable = Callable(target, method);
 		h.object = target->get_instance_id();
+		h.via_model = via_model;
 	} else {
-		WARN_PRINT(vformat("HtmlView: %s=\"%s\": no such method on the view's script or its scene owner.", p_attr, p_method));
+		h.callable = Callable();
+		h.object = ObjectID();
+		h.via_model = false;
+		if (!h.warned) {
+			h.warned = true;
+			WARN_PRINT(vformat("HtmlView: %s=\"%s\": no such method on the component's script, the view's script, its scene owner or a model.", p_attr, p_method));
+		}
 	}
 	per_node[p_attr] = h;
 	return &per_node[p_attr];
@@ -255,7 +270,8 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 		Variant value;
 		String error;
 		bool unavailable = false;
-		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable)) {
+		const Variant event_value = p_event;
+		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable, &event_value)) {
 			values.write[i] = value;
 			continue;
 		}

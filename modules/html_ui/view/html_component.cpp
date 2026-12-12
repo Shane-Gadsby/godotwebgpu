@@ -644,7 +644,10 @@ NodeId ViewComponents::_clone(HtmlView &p_view, NodeId p_source, NodeId p_host) 
 	// Copies first: creating nodes can reallocate the arena and invalidate references into it.
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
-		return dom.create_text(dom.get(p_source).text);
+		const NodeId text = dom.create_text(dom.get(p_source).text);
+		dom.get_mut(text).from_template = true;
+		scope_of[text] = p_host; // its {{ }} reads the component, like its elements' bindings
+		return text;
 	}
 	if (type != NODE_ELEMENT) {
 		return INVALID_NODE; // Comments do not make it into instances.

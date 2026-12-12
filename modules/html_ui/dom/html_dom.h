@@ -121,7 +121,8 @@ struct StyleInvalidation {
 };
 
 // The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
-// (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive).
+// (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive), and what follows `bind:style.--` (the name of a
+// custom property, `bind:style.--MyColor`).
 String normalize_attribute_name(const String &p_name);
 
 struct Attribute {
@@ -141,6 +142,9 @@ struct Node {
 	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
 	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
 	bool internal = false;
+	// A text node a component's template made: markup the author wrote, so a `{{ }}` in it is an interpolation (binding scans text
+	// nodes that were parsed, which have a source span, or came from a row or a template).
+	bool from_template = false;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
