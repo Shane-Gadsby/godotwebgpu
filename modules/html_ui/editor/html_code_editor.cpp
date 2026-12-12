@@ -73,7 +73,7 @@ void HtmlCodeHighlighter::load_colors() {
 	const Color string = get(h + "string_color", Color(1, 0.93, 0.63));
 	const Color number = get(h + "number_color", Color(0.63, 1, 0.88));
 	const Color function = get(h + "function_color", Color(0.34, 0.7, 1));
-	const Color member = get(h + "member_variable_color", Color(0.34, 0.7, 1));
+	const Color member = get(h + "html/property_color", Color(0.42, 0.71, 1));
 	const Color user_type = get(h + "user_type_color", Color(0.78, 1, 0.93));
 	const Color error = get(h + "error_underline_color", Color(1, 0, 0));
 	const Color binding = get(h + "html/binding_color", Color(0.25, 0.88, 0.75));
@@ -520,12 +520,18 @@ void HtmlCodeEditor::_draw_overlay() {
 		if (a.line != b.line || a.line >= edit->get_line_count()) {
 			continue;
 		}
-		const Rect2i first = edit->get_rect_at_line_column(a.line, a.column);
-		const Rect2i last = edit->get_rect_at_line_column(b.line, b.column);
+		// TextEdit::get_rect_at_line_column() answers with the glyph before a column once the column is past the first (the text
+		// server takes a glyph's end as inside it), so the rect of column c is that of c - 1: column 0 and 1 share their x. The
+		// characters of the range are the rects of columns a.column + 1 through b.column + 1 then; when the engine is fixed they
+		// are those of a.column through b.column.
+		const int line_length = edit->get_line(a.line).length();
+		const bool shifted = line_length < 2 || edit->get_rect_at_line_column(a.line, 0).position.x == edit->get_rect_at_line_column(a.line, 1).position.x;
+		const Rect2i first = edit->get_rect_at_line_column(a.line, a.column + (shifted ? 1 : 0));
+		const Rect2i last = edit->get_rect_at_line_column(b.line, b.column + (shifted ? 1 : 0));
 		if (first.position.x < 0 || last.position.x < 0) {
 			continue;
 		}
-		Rect2 rect(first.position, Size2(last.position.x + last.size.x - first.position.x, first.size.y));
+		const Rect2 rect(first.position, Size2(last.position.x + last.size.x - first.position.x, first.size.y));
 		edit->draw_rect(rect, fill, true);
 		edit->draw_rect(rect, border, false, 1.0);
 	}

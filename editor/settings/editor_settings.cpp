@@ -1989,6 +1989,7 @@ HashMap<StringName, Color> EditorSettings::get_godot2_text_editor_theme() {
 	colors["text_editor/theme/highlighting/comment_markers/warning_color"] = Color(0.72, 0.61, 0.48);
 	colors["text_editor/theme/highlighting/comment_markers/notice_color"] = Color(0.56, 0.67, 0.51);
 
+	colors["text_editor/theme/highlighting/html/property_color"] = Color(0.42, 0.71, 1.0);
 	colors["text_editor/theme/highlighting/html/binding_color"] = Color(0.25, 0.88, 0.75);
 	colors["text_editor/theme/highlighting/html/class_color"] = Color(1.0, 0.71, 0.33);
 	colors["text_editor/theme/highlighting/html/id_color"] = Color(0.95, 0.82, 0.4);

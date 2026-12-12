@@ -155,6 +155,18 @@ TEST_CASE("[HtmlUI][EditorTools][Editing] matching: CSS brackets, before or afte
 	CHECK_EQ(match_of("res://t.css", ".a| { x: y }"), String("none"));
 }
 
+TEST_CASE("[HtmlUI][EditorTools][Editing] matching: a pseudo-class before the brace, tabs in the block, and offsets that line up with the lines") {
+	const String text = ".btn:active {\n\ttransform: translateY(1px);\n}\n";
+	const Ref<LangDocument> doc = LangDocument::analyse("res://t.css", text);
+	const LangMatch m = lang_find_match(**doc, text.find("}") + 1);
+	REQUIRE(m.is_matched());
+	CHECK_EQ(doc->get_text_in(m.from), String("}"));
+	CHECK_EQ(doc->get_text_in(m.to), String("{"));
+	CHECK_EQ(doc->get_lines().position_at(m.to.begin).line, 0);
+	CHECK_EQ(doc->get_lines().position_at(m.to.begin).column, 12);
+	CHECK_EQ(doc->get_lines().position_at(m.from.begin).line, 2);
+}
+
 TEST_CASE("[HtmlUI][EditorTools][Editing] matching: brackets in strings and comments are not brackets; an unmatched one says so") {
 	// The brace in the string and the one in the comment are not part of the pair.
 	CHECK_EQ(match_of("res://t.css", ".a { content: \"}\"; }|"), String("bracket '}'@19 -> '{'@3"));
@@ -259,6 +271,9 @@ TEST_CASE("[HtmlUI][EditorTools][Editing] typing: </ names the innermost element
 	// On a line of its own, the end tag lines up with its start tag.
 	CHECK_EQ(typed("res://t.html", "<div>\n\t<ul>\n\t\t<li>a</li>\n\t\t<|\n\t</ul>\n</div>", '/'), String("<plain>"));
 	CHECK_EQ(typed("res://t.html", "<div>\n\t<ul>\n\t\t<li>a</li>\n\t\t<|", '/'), String("<div>\n\t<ul>\n\t\t<li>a</li>\n\t</ul>|"));
+	// The element the caret is in has its end tag already (the one > added): nothing to close, though the lone < makes a mess of
+	// what follows it. An outer element that is closed is not offered either.
+	CHECK_EQ(typed("res://t.html", "<main>\n\t<h1>Inventory</h1>\n\t<ul>\n\t\t<li>Sword<|</li>\n\t</ul>\n</main>", '/'), String("<plain>"));
 	// Nothing is open, or it is not a tag.
 	CHECK_EQ(typed("res://t.html", "<p>x</p>\n<|", '/'), String("<plain>"));
 	CHECK_EQ(typed("res://t.html", "a <|", '/'), String("<plain>"));
@@ -410,6 +425,10 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] highlighting: a .css file, 
 	CHECK_EQ(color_of(sheet, 1, "margin", "", edit), h->get_token_color(TOKEN_CSS_PROPERTY));
 	CHECK_EQ(color_of(sheet, 1, "!important", "", edit), h->get_token_color(TOKEN_CSS_IMPORTANT));
 	CHECK_EQ(color_of(sheet, 2, "@media", "", edit), h->get_token_color(TOKEN_CSS_AT_KEYWORD));
+	// Not the colour of plain text: the table is read from the settings, so this is what a flat table would fail.
+	for (const char *word : { "#b", "margin", "!important", "@media" }) {
+		CHECK_NE(color_of(sheet, sheet.split("\n")[1].contains(word) ? 1 : 2, word, "", edit), h->get_token_color(TOKEN_HTML_TEXT));
+	}
 	memdelete(edit);
 
 	// An unknown extension is plain text: the highlighter paints nothing.
@@ -495,6 +514,15 @@ static void send_char(char32_t p_char) {
 	MessageQueue::get_singleton()->flush();
 }
 
+static void send_key(Key p_key) {
+	Ref<InputEventKey> event;
+	event.instantiate();
+	event->set_keycode(p_key);
+	event->set_pressed(true);
+	((DisplayServerMock *)(DisplayServer::get_singleton()))->simulate_event(event);
+	MessageQueue::get_singleton()->flush();
+}
+
 static void send_text(const String &p_text) {
 	for (int i = 0; i < p_text.length(); i++) {
 		send_char(p_text[i]);
@@ -539,6 +567,45 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] typing a page: tags close, 
 	// An apostrophe in text is just one.
 	send_text(" isn't");
 	CHECK_EQ(edit_text(edit).split("\n")[2], String("\t\t<li>one isn't</li>"));
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] typing a nested list, end of line to end of line") {
+	CodeEdit *edit = make_focused_edit("res://page.html", "");
+	send_text("<main class");
+	send_char('=');
+	send_text("page");
+	send_char('"');
+	send_char('>');
+	SEND_GUI_ACTION("ui_text_newline");
+	send_text("<h1>Inventory");
+	send_key(Key::END);
+	SEND_GUI_ACTION("ui_text_newline");
+	send_text("<ul class");
+	send_char('=');
+	send_text("items");
+	send_char('"');
+	send_char('>');
+	SEND_GUI_ACTION("ui_text_newline");
+	send_text("<li>Sword");
+	send_key(Key::END);
+	SEND_GUI_ACTION("ui_text_newline");
+	send_text("<li>Shield");
+	CHECK_EQ(edit->get_text(), String("<main class=\"page\">\n\t<h1>Inventory</h1>\n\t<ul class=\"items\">\n\t\t<li>Sword</li>\n\t\t<li>Shield</li>\n\t</ul>\n</main>"));
+	// Typing </ where the end tag is not there yet completes it: the line is a start tag with no end.
+	edit->select_all();
+	edit->delete_selection();
+	send_text("<div>");
+	edit->set_text("<div>\n\t<p>x");
+	edit->set_caret_line(1);
+	edit->set_caret_column(7);
+	send_text("</");
+	CHECK_EQ(edit->get_text(), String("<div>\n\t<p>x</p>"));
+	send_key(Key::END);
+	SEND_GUI_ACTION("ui_text_newline");
+	send_text("</");
+	CHECK_EQ(edit->get_text(), String("<div>\n\t<p>x</p>\n</div>"));
 	SceneTree::get_singleton()->get_root()->remove_child(edit);
 	memdelete(edit);
 }
