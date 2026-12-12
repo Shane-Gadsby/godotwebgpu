@@ -538,4 +538,35 @@ TEST_CASE("[HtmlUI][Cascade] revert-layer rolls the value back to the layer belo
 	}
 }
 
+TEST_CASE("[HtmlUI][Cascade] @scope nested in a style rule: the prelude is relative to the rule, & is the rule") {
+	const String html = "<div class='in' id='out'><div class='card' id='c'><p id='a'>t</p><div class='in' id='i'><p id='b'>t</p></div></div></div>";
+	{
+		// `.in` means `.card .in`: the .in outside the card is no scope root.
+		Page p(html, ".card { @scope (.in) { p { color: red } } }");
+		CHECK(color_of(p, "a") != RED);
+		CHECK(color_of(p, "b") == RED);
+	}
+	{
+		// `(&)`: the rule itself is the root; :scope in the body is it.
+		Page p(html, ".card { @scope (&) { :scope > p { color: red } } }");
+		CHECK(color_of(p, "a") == RED);
+		CHECK(color_of(p, "b") != RED);
+	}
+	{
+		// The limit is relative too, and declarations directly in the block go to the root.
+		Page p(html, ".card { @scope (&) to (.in) { p { color: red } } }");
+		CHECK(color_of(p, "a") == RED);
+		CHECK(color_of(p, "b") != RED);
+		Page q(html, ".card { @scope (.in) { color: blue } }");
+		CHECK(color_of(q, "i") == BLUE);
+		CHECK(color_of(q, "c") != BLUE);
+	}
+	{
+		// Without a prelude, Chrome 159 gives a @scope in a style rule no root: nothing matches.
+		Page p(html, ".card { @scope { p { color: red } :scope { color: red } } }");
+		CHECK(color_of(p, "a") != RED);
+		CHECK(color_of(p, "c") != RED);
+	}
+}
+
 } // namespace TestHtmlUICascade
