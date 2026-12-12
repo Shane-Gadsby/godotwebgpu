@@ -404,6 +404,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
 	s.hyphenate_character = p.hyphenate_character;
+	s.quotes_mode = p.quotes_mode;
+	s.quotes = p.quotes;
 	s.hyphenate_limit_word = p.hyphenate_limit_word;
 	s.hyphenate_limit_before = p.hyphenate_limit_before;
 	s.hyphenate_limit_after = p.hyphenate_limit_after;
@@ -713,6 +715,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
 			CP(CSS_PROP_HYPHENS, hyphens)
 			CP(CSS_PROP_HYPHENATE_CHARACTER, hyphenate_character)
+		case CSS_PROP_QUOTES:
+			to.quotes_mode = from.quotes_mode;
+			to.quotes = from.quotes;
+			return;
 		case CSS_PROP_HYPHENATE_LIMIT_CHARS:
 			to.hyphenate_limit_word = from.hyphenate_limit_word;
 			to.hyphenate_limit_before = from.hyphenate_limit_before;
@@ -1328,14 +1334,21 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 			items.push_back(it);
 			counters = true;
 		} else if (k->type == CSS_TOKEN_IDENT) {
+			// The marks depend on the depth of nesting in the document and on `quotes`: kept as pieces, worked out when the boxes are built.
+			ContentItem it;
 			if (css_ascii_eq(k->value, "open-quote")) {
-				add_text(String::chr(0x201C));
+				it.kind = ContentItem::OPEN_QUOTE;
 			} else if (css_ascii_eq(k->value, "close-quote")) {
-				add_text(String::chr(0x201D));
-			} else if (css_ascii_eq(k->value, "no-open-quote") || css_ascii_eq(k->value, "no-close-quote")) {
+				it.kind = ContentItem::CLOSE_QUOTE;
+			} else if (css_ascii_eq(k->value, "no-open-quote")) {
+				it.kind = ContentItem::NO_OPEN_QUOTE;
+			} else if (css_ascii_eq(k->value, "no-close-quote")) {
+				it.kind = ContentItem::NO_CLOSE_QUOTE;
 			} else {
 				return false;
 			}
+			items.push_back(it);
+			counters = true;
 			r.next();
 		} else if (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url"))) {
 			String u;
@@ -3443,6 +3456,32 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.hyphenate_character = k->value;
 			return true;
 		}
+		case CSS_PROP_QUOTES: {
+			// auto | none | [<string> <string>]+
+			s.quotes.clear();
+			if (r.accept_ident("auto")) {
+				s.quotes_mode = 0;
+				return r.at_end();
+			}
+			if (r.accept_ident("none")) {
+				s.quotes_mode = 1;
+				return r.at_end();
+			}
+			Vector<String> pairs;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (!k || k->type != CSS_TOKEN_STRING) {
+					return false;
+				}
+				pairs.push_back(k->value);
+			}
+			if (pairs.is_empty() || (pairs.size() & 1) != 0) {
+				return false;
+			}
+			s.quotes_mode = 2;
+			s.quotes = pairs;
+			return true;
+		}
 		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {
 			// [ auto | <integer> ]{1,3}: the shortest word, the letters kept before the hyphen, after it
 			int values[3] = { 0, 0, 0 };
@@ -4933,6 +4972,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(hyphens)
 	LAYOUT(box_decoration_break)
 	LAYOUT(hyphenate_character)
+	LAYOUT(quotes_mode)
+	LAYOUT(quotes)
 	LAYOUT(hyphenate_limit_word)
 	LAYOUT(hyphenate_limit_before)
 	LAYOUT(hyphenate_limit_after)

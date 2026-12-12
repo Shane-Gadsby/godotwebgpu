@@ -450,6 +450,8 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
 		} else if (p_name == "selection") {
 			r_out = PSEUDO_ELEMENT_SELECTION;
+		} else if (p_name == "search-text") {
+			r_out = PSEUDO_ELEMENT_SEARCH_TEXT;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
 		} else if (p_name == "backdrop") {
@@ -790,6 +792,11 @@ private:
 				}
 				simple.type = SEL_PSEUDO_ELEMENT;
 				simple.pseudo_element = element;
+			} else if (name == "current" && !r_compound.simple.is_empty() && r_compound.simple[r_compound.simple.size() - 1].type == SEL_PSEUDO_ELEMENT && r_compound.simple[r_compound.simple.size() - 1].pseudo_element == PSEUDO_ELEMENT_SEARCH_TEXT) {
+				// ::search-text:current is the one match find in page is on (Highlight Pseudo-elements 4).
+				r_compound.simple.write[r_compound.simple.size() - 1].pseudo_element = PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT;
+				i = j + 1;
+				return true;
 			} else if (pseudo_class_by_name(name, pseudo)) {
 				simple.type = SEL_PSEUDO_CLASS;
 				simple.pseudo = pseudo;

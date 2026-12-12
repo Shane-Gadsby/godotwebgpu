@@ -31,6 +31,7 @@
 // Native form controls for HtmlView: see form_controls.h.
 
 #include "form_controls.h"
+#include "../paint/display_list_builder.h"
 
 #include "html_view.h"
 
@@ -2497,6 +2498,8 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.caret_color = style->caret_auto ? style->color : style->caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
 	st.selection_bg = SELECTION_DEFAULT;
+	st.find_bg = find_match_background(&p_styles, p_node, false);
+	st.find_current_bg = find_match_background(&p_styles, p_node, true);
 	st.has_selection_fg = false;
 	if (const ComputedStyle *ph = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_PLACEHOLDER)) {
 		st.placeholder_color = ph->color;
@@ -2748,7 +2751,24 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 // ---------------------------------------------------------------------------------------------------------------------
 // Painting
 
-bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const {
+bool FormControls::find_text(const Dom &p_dom, NodeId p_node, String &r_text) const {
+	const Kind kind = kind_of(p_dom, p_node);
+	if (kind != KIND_TEXT && kind != KIND_TEXTAREA) {
+		return false;
+	}
+	if (kind == KIND_TEXT && p_dom.get_attribute(p_node, names().type) && p_dom.get_attribute(p_node, names().type)->strip_edges().to_lower() == "password") {
+		return false;
+	}
+	const State *st = _find_state(p_dom, p_node);
+	if (st && st->shaped_ok && !st->placeholder_shown) {
+		r_text = st->shown; // the string the lines were cut from, so a match's offsets are the ones paint reads
+	} else {
+		r_text = _get_text_value(p_dom, p_node);
+	}
+	return true;
+}
+
+bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const {
 	const Box &box = p_tree.boxes[p_box];
 	if (box.type != BOX_REPLACED || box.node == INVALID_NODE || !p_dom.is_alive(box.node)) {
 		return false;
@@ -2758,20 +2778,36 @@ bool FormControls::paint_control(const Dom &p_dom, const LayoutTree &p_tree, Box
 		case KIND_TEXT:
 		case KIND_TEXTAREA:
 		case KIND_BUTTON:
-			_paint_text(p_dom, p_tree, p_box, kind, r_ops);
+			_paint_text(p_dom, p_tree, p_box, kind, r_ops, p_find);
 			return true;
 		default:
 			return false;
 	}
 }
 
-void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const {
+void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const {
 	const Box &box = p_tree.boxes[p_box];
 	const State *st = _find_state(p_dom, box.node);
 	if (!st || !st->shaped_ok) {
 		return;
 	}
 	push_clip_op(r_ops, p_box, st->content);
+	// Find in page: Chrome's yellow behind each match of the value, orange behind the current one, under the selection and the text.
+	if (p_find && !st->placeholder_shown) {
+		if (const Vector<FindRange> *ranges = p_find->boxes.getptr(p_box)) {
+			TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+			for (const FindRange &fr : *ranges) {
+				for (const Line &l : st->lines) {
+					const int s = MAX(fr.start, l.start), e = MIN(fr.end, l.end);
+					if (ts && s < e && l.rid.is_valid()) {
+						for (const Vector2 &x : ts->shaped_text_get_selection(l.rid, s, e)) {
+							r_ops.push_back(make_box(p_box, Rect2(l.x + x.x, l.top, x.y - x.x, st->line_height), 0.0f, fr.current ? st->find_current_bg : st->find_bg));
+						}
+					}
+				}
+			}
+		}
+	}
 	for (const Rect2 &r : st->selection_rects) {
 		r_ops.push_back(make_box(p_box, r, 0.0f, st->selection_bg));
 	}

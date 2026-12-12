@@ -45,6 +45,8 @@ class HtmlView;
 
 namespace HtmlUI {
 
+struct FindHighlights;
+
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
 // <select>, <progress> and <meter>, plus <label> activation and implicit form submission.
@@ -181,6 +183,8 @@ private:
 		Color placeholder_color;
 		Color selection_bg;
 		Color selection_fg;
+		Color find_bg = Color(1, 1, 0); // ::search-text and ::search-text:current backgrounds (find in page)
+		Color find_current_bg = Color(1, 0.588f, 0.196f);
 		bool has_selection_fg = false;
 	};
 
@@ -333,7 +337,7 @@ private:
 	void _sync_bubble(HtmlView &p_view, NodeId p_node);
 
 	// Painting helpers.
-	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
+	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const;
 
 	void _apply_ellipsis(Box &p_box, State &p_state, const ComputedStyle &p_style, bool p_active);
 	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
@@ -451,7 +455,11 @@ public:
 	// true when the box tree was rebuilt since the last call.
 	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh);
 	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
-	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
+	// p_find: the find in page matches (a text field's matches are painted behind its text, as a text node's are).
+	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find = nullptr) const;
+	// The text find in page looks in for a control: what a text field or a textarea shows of its value (not a password, not its
+	// placeholder). False for any other element.
+	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).

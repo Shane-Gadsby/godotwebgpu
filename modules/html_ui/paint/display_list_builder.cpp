@@ -52,6 +52,44 @@
 
 namespace HtmlUI {
 
+// The style a find match of an element's text takes from ::search-text (and ::search-text:current for the current one, which falls back to it).
+static const ComputedStyle *find_pseudo_style(const StyleResult *p_styles, NodeId p_node, bool p_current, bool p_background) {
+	if (!p_styles || p_node == INVALID_NODE) {
+		return nullptr;
+	}
+	if (p_current) {
+		const ComputedStyle *current = p_styles->get_pseudo(p_node, PSEUDO_ELEMENT_SEARCH_TEXT_CURRENT);
+		if (current && (p_background ? current->background_color.a > 0.0f : true)) {
+			return current;
+		}
+	}
+	return p_styles->get_pseudo(p_node, PSEUDO_ELEMENT_SEARCH_TEXT);
+}
+
+Color find_match_background(const StyleResult *p_styles, NodeId p_node, bool p_current) {
+	const ComputedStyle *s = find_pseudo_style(p_styles, p_node, p_current, true);
+	if (s && s->background_color.a > 0.0f) {
+		return s->background_color;
+	}
+	return p_current ? FIND_CURRENT_COLOR : FIND_MATCH_COLOR;
+}
+
+bool find_match_color(const Dom &p_dom, const StyleResult *p_styles, NodeId p_node, bool p_current, Color &r_color) {
+	const ComputedStyle *s = find_pseudo_style(p_styles, p_node, p_current, false);
+	const ComputedStyle *plain = p_styles && p_node != INVALID_NODE ? p_styles->get_pseudo(p_node, PSEUDO_ELEMENT_SEARCH_TEXT) : nullptr;
+	if (!s) {
+		return false;
+	}
+	// The pseudo-element inherits the element's colour, so a colour counts only when it is not the element's own.
+	const ComputedStyle *own = p_styles->get(p_dom, p_node);
+	if (own && s->color == own->color && (!plain || plain == s || plain->color == own->color)) {
+		return false;
+	}
+	r_color = s->color;
+	return true;
+}
+
+
 bool RoundedRect::is_rounded() const {
 	for (int i = 0; i < 4; i++) {
 		if (radii[i].x > 0.0f && radii[i].y > 0.0f) {
@@ -1853,7 +1891,7 @@ class Builder {
 		const Node &node = dom->get(b.node);
 		if (ctx.forms) { // forms: native form controls paint themselves
 			Vector<PaintOp> form_ops;
-			if (ctx.forms->paint_control(*dom, tree, p_id, form_ops)) {
+			if (ctx.forms->paint_control(*dom, tree, p_id, form_ops, ctx.find)) {
 				for (const PaintOp &fop : form_ops) {
 					emit(fop);
 				}
@@ -2029,12 +2067,13 @@ class Builder {
 				for (const FindRange &fr : *ranges) {
 					Vector<Rect2> rects;
 					html_ui_text_range_rects(b, fr.start, fr.end, rects);
+					const NodeId element = dom && b.node != INVALID_NODE && dom->is_alive(b.node) ? dom->get(b.node).parent : INVALID_NODE;
 					for (const Rect2 &r : rects) {
 						PaintOp bg;
 						bg.type = PAINT_BOX;
 						bg.box = p_id;
 						bg.shape.rect = r;
-						bg.color = fr.current ? FIND_CURRENT_COLOR : FIND_MATCH_COLOR;
+						bg.color = find_match_background(ctx.styles, element, fr.current);
 						emit(bg);
 					}
 				}
@@ -2075,6 +2114,41 @@ class Builder {
 			}
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
 			emit(op);
+		}
+		// ::search-text { color }: the matched part of the text again, in that colour, clipped to the match.
+		if (ctx.find && ctx.styles && dom && b.node != INVALID_NODE && dom->is_alive(b.node)) {
+			if (const Vector<FindRange> *ranges = ctx.find->boxes.getptr(p_id)) {
+				const NodeId element = dom->get(b.node).parent;
+				for (const FindRange &fr : *ranges) {
+					Color match_color;
+					if (!find_match_color(*dom, ctx.styles, element, fr.current, match_color)) {
+						continue;
+					}
+					Vector<Rect2> rects;
+					html_ui_text_range_rects(b, fr.start, fr.end, rects);
+					for (const Rect2 &r : rects) {
+						PaintOp clip;
+						clip.type = PAINT_PUSH_CLIP;
+						clip.box = p_id;
+						clip.shape.rect = r;
+						emit(clip);
+						for (int i = 0; i < b.text_fragments.size(); i++) {
+							if (b.text_fragments[i].clamped) {
+								continue;
+							}
+							PaintOp op;
+							op.type = PAINT_TEXT;
+							op.box = p_id;
+							op.text_fragment = i;
+							op.color = match_color;
+							emit(op);
+						}
+						PaintOp pop;
+						pop.type = PAINT_POP_CLIP;
+						emit(pop);
+					}
+				}
+			}
 		}
 	}
 

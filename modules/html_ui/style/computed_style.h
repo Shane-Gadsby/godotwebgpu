@@ -1005,6 +1005,10 @@ struct ContentItem {
 		COUNTER,
 		COUNTERS,
 		IMAGE, // text: the url; `resolution`: the density an image-set() chose; or a gradient: `gradient` has it and `text` is empty
+		OPEN_QUOTE, // the quotation marks of `quotes` at the depth the layout reaches (layout/box_tree.cpp, quote_text())
+		CLOSE_QUOTE,
+		NO_OPEN_QUOTE, // no text, the depth changes as an open-quote's
+		NO_CLOSE_QUOTE,
 	};
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
@@ -1215,6 +1219,8 @@ struct ComputedStyle {
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	uint8_t quotes_mode = 0; // quotes: 0 auto (the language's), 1 none, 2 the pairs in `quotes`
+	Vector<String> quotes; // quotes: open, close, open, close ... (depth 0 first; the last pair serves every deeper level)
 	String hyphenate_character; // empty: auto (U+2010 when the font has it, else a hyphen-minus)
 	uint8_t hyphenate_limit_word = 0; // hyphenate-limit-chars: the shortest word, then the most letters kept before and after the hyphen; 0 is auto
 	uint8_t hyphenate_limit_before = 0;

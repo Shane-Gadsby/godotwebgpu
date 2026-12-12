@@ -40,8 +40,8 @@ using namespace HtmlUI;
 // elements; a block, a <br>, an inline-block or a flex or grid item starts another), each text node contributing what it shows: the
 // processed text of its box when it has been laid out, so a match maps onto the line pieces it is drawn in exactly, else the text of the
 // node with its white space collapsed (content-visibility: auto skipped it, hidden=until-found, a closed <details>). Not looked at:
-// display: none, visibility: hidden, content-visibility: hidden (but hidden=until-found), scripts and styles, and the values of form
-// controls. A match in text with no layout is revealed when it becomes the current one, as a fragment target is, and looked for again
+// display: none, visibility: hidden, content-visibility: hidden (but hidden=until-found), scripts and styles, and the values of password
+// fields and the options of a select (a text field's or textarea's own value is found, in a stream of its own). A match in text with no layout is revealed when it becomes the current one, as a fragment target is, and looked for again
 // once it is laid out.
 
 namespace {
@@ -141,6 +141,23 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 				flush();
 			}
 			descend = findable(n, node);
+			// A text field's or a textarea's value is text of its own, found as Chrome finds it and painted inside the control.
+			String value;
+			if (!node.internal && (node.tag == StringName("input") || node.tag == StringName("textarea")) && forms.find_text(dom, n, value) && !value.is_empty()) {
+				const ComputedStyle *cs = _style_of(n);
+				HashMap<NodeId, BoxId>::ConstIterator cit = layout_tree.node_to_box.find(n);
+				if (cs && cs->display != DISPLAY_NONE && cs->visibility == VISIBILITY_VISIBLE && cs->used_content_visibility() != CONTENT_VISIBILITY_HIDDEN && cit && cit->value < layout_tree.boxes.size()) {
+					flush();
+					FindSegment seg;
+					seg.node = n;
+					seg.box = cit->value;
+					seg.from = 0;
+					seg.length = value.length();
+					cur.text = value;
+					cur.segments.push_back(seg);
+					flush();
+				}
+			}
 		} else if (node.type == NODE_TEXT) {
 			const ComputedStyle *ps = node.parent != INVALID_NODE ? _style_of(node.parent) : nullptr;
 			if (ps && ps->visibility == VISIBILITY_VISIBLE) {

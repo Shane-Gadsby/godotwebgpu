@@ -883,6 +883,62 @@ void counters_seed_list_item(FlowCtx &p_ctx, NodeId p_li) {
 	p_ctx.counters.reset(StringName("list-item"), value, dom.get(parent).parent);
 }
 
+// The quotation marks `quotes: auto` gives a language: open and close at depth 0, then at depth 1 and deeper (what Chrome 159 draws, measured;
+// a language that is not listed has English's).
+static void auto_quotes(const StringName &p_lang, Vector<String> &r_marks) {
+	const String lang = String(p_lang).to_lower().replace("_", "-").get_slicec('-', 0);
+	const char32_t lq = 0x201C, rq = 0x201D, ls = 0x2018, rs = 0x2019;
+	auto set = [&](char32_t a, char32_t b, char32_t c, char32_t d) {
+		r_marks.push_back(String::chr(a));
+		r_marks.push_back(String::chr(b));
+		r_marks.push_back(String::chr(c));
+		r_marks.push_back(String::chr(d));
+	};
+	if (lang == "fr") {
+		set(0xAB, 0xBB, 0xAB, 0xBB);
+	} else if (lang == "it" || lang == "ru" || lang == "uk" || lang == "be") {
+		set(0xAB, 0xBB, lq, rq);
+	} else if (lang == "de" || lang == "cs" || lang == "sk" || lang == "sl" || lang == "hr") {
+		set(0x201E, lq, 0x201A, ls);
+	} else if (lang == "pl") {
+		set(0x201E, rq, 0xAB, 0xBB);
+	} else if (lang == "nl") {
+		set(ls, rs, ls, rs);
+	} else if (lang == "ja" || lang == "zh-tw") {
+		set(0x300C, 0x300D, 0x300E, 0x300F);
+	} else {
+		set(lq, rq, ls, rs);
+	}
+}
+
+// The text of an open-quote or close-quote at the depth the build has reached, and the depth it leaves (CSS Content 3 section 3.1.1: an
+// open-quote takes the pair of its depth, the last one for any deeper, and deepens; a close-quote lessens first, and at depth 0 shows nothing).
+String quote_text(FlowCtx &p_ctx, const ComputedStyle &p_style, ContentItem::Kind p_kind) {
+	const bool opens = p_kind == ContentItem::OPEN_QUOTE || p_kind == ContentItem::NO_OPEN_QUOTE;
+	int level;
+	if (opens) {
+		level = p_ctx.quote_depth++;
+	} else {
+		if (p_ctx.quote_depth == 0) {
+			return String();
+		}
+		level = --p_ctx.quote_depth;
+	}
+	if (p_kind == ContentItem::NO_OPEN_QUOTE || p_kind == ContentItem::NO_CLOSE_QUOTE || p_style.quotes_mode == 1) {
+		return String();
+	}
+	Vector<String> marks = p_style.quotes;
+	if (p_style.quotes_mode == 0) {
+		marks.clear();
+		auto_quotes(p_style.lang, marks);
+	}
+	const int pairs = marks.size() / 2;
+	if (pairs == 0) {
+		return String();
+	}
+	return marks[MIN(level, pairs - 1) * 2 + (opens ? 0 : 1)];
+}
+
 // The text of a `content` value: its strings, and the counters against the ones in scope.
 String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_creator_parent) {
 	if (p_style.content_items.is_empty()) {
@@ -903,6 +959,14 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 			}
 			case ContentItem::COUNTERS:
 				text += p_ctx.counters.counters_text(it.name, it.text, counter_styles_of(p_ctx), counter_style_lookup_name(it.style, it.style_ref), p_creator_parent);
+				break;
+			case ContentItem::OPEN_QUOTE:
+			case ContentItem::CLOSE_QUOTE:
+			case ContentItem::NO_OPEN_QUOTE:
+			case ContentItem::NO_CLOSE_QUOTE:
+				text += quote_text(p_ctx, p_style, it.kind);
+				break;
+			case ContentItem::IMAGE:
 				break;
 		}
 	}
@@ -1572,12 +1636,14 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
 	const ComputedStyle *own = p_ctx.dom.get(p_element).type == NODE_ELEMENT && !p_ctx.dom.get(p_element).internal ? p_ctx.styles.get(p_ctx.dom, p_element) : nullptr;
 	const bool isolate = own && counters_contained(*own) && own->display != DISPLAY_CONTENTS;
+	const int quote_depth = p_ctx.quote_depth; // style containment keeps the depth inside it from reaching what follows (it starts from the outer one)
 	if (isolate) {
 		p_ctx.counters.push_isolated_frame();
 	}
 	build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid);
 	if (isolate) {
 		p_ctx.counters.pop_frame();
+		p_ctx.quote_depth = quote_depth;
 	}
 }
 

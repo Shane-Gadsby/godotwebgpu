@@ -115,6 +115,7 @@
 {"name": "text-wrap-style", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "hyphens", "inherited": 1, "initial": "manual", "anim": "discrete"},
 {"name": "hyphenate-character", "inherited": 1, "initial": "auto", "anim": "discrete"},
+{"name": "quotes", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "hyphenate-limit-chars", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "text-shadow", "inherited": 1, "initial": "none", "anim": "shadow"},
 {"name": "text-decoration-line", "inherited": 0, "initial": "none", "anim": "discrete"},
