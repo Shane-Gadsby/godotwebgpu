@@ -231,8 +231,10 @@ struct StyleEngine::Impl {
 	HashMap<StringName, LocalVector<int>> by_class;
 	HashMap<StringName, LocalVector<int>> by_tag;
 	LocalVector<int> universal;
-	LocalVector<int> pseudo_selectors[10]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
-	bool has_pseudo_rules[10] = {};
+	LocalVector<int> pseudo_selectors[PSEUDO_ELEMENT_COUNT]; // The selectors of each pseudo-element, flat: only their own cascade asks for them.
+	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
+	TimelineProvider *timeline_provider = nullptr;
+	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
@@ -375,7 +377,7 @@ struct StyleEngine::Impl {
 	uint32_t next_style_class = 1;
 	uint64_t cascade_signature(const CascadeResult &p_cascade) const;
 	bool has_any_pseudo_rules() const {
-		for (int i = 0; i < 10; i++) {
+		for (int i = 0; i < PSEUDO_ELEMENT_SCROLLBAR; i++) { // the scrollbar parts are styled on demand, not by the update
 			if (has_pseudo_rules[i]) {
 				return true;
 			}

@@ -79,7 +79,8 @@ Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
 	Rect2 cbr;
 	Box &cb = b(p_cb);
 	if (p_cb == 0) {
-		cbr = Rect2(0, 0, tree.viewport_width, tree.viewport_height);
+		const EdgeSizes &bars = cb.scrollbar; // the initial containing block is the viewport less the scrollbars that take room
+		cbr = Rect2(bars.left, bars.top, MAX(0.0f, tree.viewport_width - bars.left - bars.right), MAX(0.0f, tree.viewport_height - bars.top - bars.bottom));
 	} else if (cb.type == BOX_INLINE) {
 		// The padding box of the inline box's fragments (CSS 2 section 10.1, simplified to their union).
 		bool any = false;
@@ -93,10 +94,10 @@ Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
 			any = true;
 		}
 		if (!any) {
-			cbr = cb.padding_rect();
+			cbr = cb.scrollport_rect();
 		}
 	} else {
-		cbr = cb.padding_rect();
+		cbr = cb.scrollport_rect();
 	}
 	return cbr;
 }
@@ -133,6 +134,9 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 	const float bp_w = bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
 	const float bp_h = bx.border.top + bx.border.bottom + bx.padding.top + bx.padding.bottom;
+	// A specified content-box size includes the room the scrollbars take (see layout_block).
+	const float bar_w = bx.scrollbar.left + bx.scrollbar.right;
+	const float bar_h = bx.scrollbar.top + bx.scrollbar.bottom;
 
 	auto inset_of = [&](int p_index, float p_basis) {
 		return as ? as->inset(p_index, s.inset[p_index], p_basis) : inset_value(s.inset[p_index], p_basis);
@@ -182,7 +186,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		w_specified = true;
 	} else if (s.width.kind == Length::FIXED && !(s.width.has_percent() && cb_w < 0.0f)) {
 		float v = s.width.resolve(cb_w);
-		border_w = border_box_sizing ? MAX(v, bp_w) : v + bp_w;
+		border_w = border_box_sizing ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w;
 		w_specified = true;
 	} else if (s.width.kind == Length::MIN_CONTENT) {
 		border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);
@@ -245,7 +249,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	if (!replaced) {
 		if (s.height.kind == Length::FIXED && !(s.height.has_percent() && cb_h < 0.0f)) {
 			float v = s.height.resolve(cb_h);
-			forced_h = border_box_sizing ? MAX(v, bp_h) : v + bp_h;
+			forced_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
 		} else if (!t_auto && !b_auto && !shrink_y && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
 			forced_h = eng.clamp_height(p_box, MAX(bp_h, cb_h - top - bottom - mt - mb), cb_h);

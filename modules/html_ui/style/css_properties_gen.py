@@ -34,6 +34,8 @@ SHORTHAND_KINDS = [
     "borderimage",
     "textwrap",
     "fontvariant",
+    "animrange",
+    "timeline",
     "positiontry",
 ]
 ANIM_KINDS = [

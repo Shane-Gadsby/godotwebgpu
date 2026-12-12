@@ -155,6 +155,9 @@ struct Box {
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
 	Vector2 scroll_offset; // current scroll position (set by the view)
+	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
+	// includes it). Zero for overlay scrollbars.
+	EdgeSizes scrollbar;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -239,6 +242,7 @@ struct Box {
 
 	Rect2 content_rect() const;
 	Rect2 padding_rect() const;
+	Rect2 scrollport_rect() const; // the padding box less the scrollbars: what scrolls
 	Rect2 margin_rect() const;
 };
 
@@ -289,6 +293,8 @@ public:
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
+	// The boxes that are scroll containers (what overflow clips and scrolls), found by the last layout, the document's box 0 not among them.
+	LocalVector<BoxId> scroll_containers;
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
@@ -314,6 +320,16 @@ public:
 
 struct FloatContext; // layout_internal.h (flow): the floats of one block formatting context
 
+// What the layout needs to know about scrollbars: how much room the bars of a scroll container take. Implemented by the view, which
+// knows the project's scrollbar style and styles the ::-webkit-scrollbar parts (view/html_view_scroll.cpp).
+class ScrollbarProvider {
+public:
+	virtual ~ScrollbarProvider() {}
+	// The thickness, in px, of the vertical and the horizontal bar of the scroll container p_node (INVALID_NODE: the document, styled by
+	// the root element p_style belongs to), whichever of them it ends up needing. 0 when its bars are overlays or it has none.
+	virtual void thickness(NodeId p_node, const ComputedStyle &p_style, float &r_vertical, float &r_horizontal) = 0;
+};
+
 class LayoutEngine {
 	// height_for_width() answers within one layout run (perf): flex and grid ask again and again for the same box and width.
 	HashMap<uint64_t, float> height_memo;
@@ -335,12 +351,22 @@ public:
 	bool block_hit = false;
 	LocalVector<BoxId> summary_boxes; // boxes that answered from cache_prev in this layout (must be asked again with cache_cur's inputs)
 
+	// Scrollbars that take room (classic and custom ones; overlay bars do not). Null: none do. auto_bars remembers which of the
+	// overflow: auto containers needed a vertical (1) or a horizontal (2) bar when they were last laid out, the document under
+	// INVALID_NODE: layout reserves the room for them, and settle_scrollbars() changes the answer when the content disagrees.
+	ScrollbarProvider *scrollbars = nullptr;
+	HashMap<NodeId, uint8_t> auto_bars;
+	EdgeSizes scrollbar_edges(const Box &p_box);
+	EdgeSizes document_scrollbar_edges(const Dom &p_dom);
+	bool settle_scrollbars(LayoutTree &r_tree);
+
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;
 	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
+	void layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// The incremental part of layout() (layout_engine.cpp): lays out only the regions the DOM's DIRTY_LAYOUT_SELF bits point
 	// at. Returns false, leaving the tree to be rebuilt, when it cannot be sure the result equals a full layout.
