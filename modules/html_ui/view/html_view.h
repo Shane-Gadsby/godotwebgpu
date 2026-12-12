@@ -1002,6 +1002,7 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_selector_complexity)
 	HTML_VIEW_LIMIT_ACCESSORS(max_import_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
+	HTML_VIEW_LIMIT_ACCESSORS(max_image_pixels)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
 	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)

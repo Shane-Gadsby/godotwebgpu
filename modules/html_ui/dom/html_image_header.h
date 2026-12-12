@@ -35,7 +35,7 @@
 
 // The size an image's own header declares, read without decoding it, so that a decompression bomb (a few hundred bytes that
 // inflate to gigabytes) is refused before any pixel memory is allocated. ResourceGate::image_header_ok() applies the page's
-// html_ui/limits/max_image_dimension to it. PNG, JPEG, WebP, BMP, DDS and (by its .tga extension) TGA are read; SVG's
+// html_ui/limits/max_image_dimension to it. PNG, JPEG, WebP, BMP, DDS, Radiance HDR, OpenEXR, KTX (1 and 2) and (by its .tga extension) TGA are read; SVG's
 // root size is read by svg_read_info(). A format not listed here (or a header that is cut off or does not say) reports "unknown",
 // and the decoded image is still checked afterwards.
 
