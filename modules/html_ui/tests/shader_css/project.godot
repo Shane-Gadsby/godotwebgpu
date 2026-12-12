@@ -8,8 +8,8 @@ config/name="html_ui shader css"
 
 [display]
 
-window/size/viewport_width=800
-window/size/viewport_height=450
+window/size/viewport_width=400
+window/size/viewport_height=300
 
 [rendering]
 

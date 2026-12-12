@@ -1,7 +1,7 @@
 # Shaders in CSS, over time: a movie of the page in video/page.html while a script plays the pointer and the scroll bar.
 #
-#   xvfb-run -a godot --path modules/html_ui/tests/shader_css --rendering-driver vulkan --fixed-fps 30 --write-movie clip.avi --quit-after 300 \
-#       -s res://video/video.gd
+#   xvfb-run -a godot --path modules/html_ui/tests/shader_css/video --rendering-driver vulkan --fixed-fps 30 --write-movie clip.avi --quit-after 300 \
+#       -s res://video.gd
 #
 # 10 seconds at 30 fps: the pointer enters the dissolve card (1 s) and leaves (3.5 s); the pane scrolls to the end and back (4 to 8.5 s);
 # the pointer sweeps the spotlight card (6 to 9.5 s). The plasma runs on TIME the whole time.
@@ -17,7 +17,7 @@ func _initialize() -> void:
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(800, 450)
-	var path := "res://video/page.html"
+	var path := "res://page.html"
 	view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 	view.call("update_now")
 
