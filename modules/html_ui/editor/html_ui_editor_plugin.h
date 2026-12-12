@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "html_preview_map.h"
 #include "html_source_tree.h"
 #include "source_edit.h"
 
@@ -59,6 +60,7 @@ class Timer;
 class Tree;
 class TreeItem;
 class Label;
+class SplitContainer;
 class HtmlUIEditorTools;
 class HtmlUIStylesPane;
 
@@ -86,6 +88,8 @@ private:
 	bool is_flex = false;
 	Vector<float> grid_column_lines; // Absolute x.
 	Vector<float> grid_row_lines; // Absolute y.
+	Vector<Rect2> matches; // The elements the style rule under the code's caret applies to.
+	String matches_label;
 	float zoom = 1.0;
 
 protected:
@@ -104,6 +108,10 @@ public:
 	void set_grid(const Rect2 &p_content, const Vector<float> &p_columns, const Vector<float> &p_rows);
 	void clear_layout_overlays();
 	void set_zoom(float p_zoom);
+	// The elements of the style rule the caret is in, outlined in a second colour (live preview, DESIGN.md "Live preview and picking").
+	void set_matches(const Vector<Rect2> &p_rects, const String &p_label);
+	void clear_matches();
+	const Vector<Rect2> &get_matches() const { return matches; }
 
 	HtmlUIOverlay();
 };
@@ -128,6 +136,16 @@ public:
 class HtmlUIEditor : public EditorDock {
 	GDCLASS(HtmlUIEditor, EditorDock);
 
+public:
+	struct PreviewStats {
+		int reloads = 0; // Full reloads of the preview.
+		int scans = 0; // HtmlSourceTree::scan() runs: opening a file and an edit of ours, never typing.
+		int writes = 0; // Files written.
+		double last_reload_ms = 0;
+		double worst_reload_ms = 0;
+	};
+
+private:
 	friend class HtmlUIEditorTools; // tooling: visual editing, the lint panel and the keyframes editor (html_ui_tools.cpp)
 	friend class HtmlUIKeyframesPanel;
 	HtmlUIEditorTools *tools = nullptr;
@@ -189,11 +207,60 @@ class HtmlUIEditor : public EditorDock {
 	CheckButton *source_toggle = nullptr;
 	CodeEdit *code_edit = nullptr;
 	HtmlCodeEditor *html_code_editor = nullptr;
-	Timer *source_timer = nullptr;
+	Timer *source_timer = nullptr; // Saves the text after a pause in typing.
 	Label *file_label = nullptr;
 	Label *status_label = nullptr;
 
 	Array matched_entries; // HtmlView.get_matched_declarations() of the selected element, for choosing where a new rule goes.
+
+	// Live preview and picking (task 279). The Source view holds one file, `code_path`: the page itself, or the style sheet that
+	// is being edited while `path` names the page the preview shows. The code editor's document is the only analysis of the text.
+	enum CodeRole {
+		CODE_PAGE,
+		CODE_STYLESHEET,
+	};
+	CodeRole code_role = CODE_PAGE;
+	String code_path;
+	String code_text; // What the code editor last analysed.
+	Vector<String> page_paths; // Style sheet mode: the pages the preview can show.
+	Vector<String> page_candidates_override; // The tests' pages instead of the project index's.
+	bool page_candidates_overridden = false;
+	OptionButton *page_option = nullptr;
+	Button *beside_button = nullptr;
+	SplitContainer *centre = nullptr;
+	Control *left_column = nullptr;
+	SplitContainer *main_split = nullptr;
+	Timer *preview_timer = nullptr;
+	Timer *caret_timer = nullptr;
+	bool prefer_beside = true;
+	bool layout_beside = true;
+	bool layout_dom = true;
+	bool preview_pending = false;
+	bool code_dirty = false; // The Source view has text the file does not.
+	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
+	uint32_t dom_signature = 0;
+	String loaded_path; // The page the view holds.
+	int tinted_line = -1;
+	PreviewStats stats;
+
+	void _code_document_changed();
+	void _code_text_changed();
+	void _caret_moved();
+	void _sync_from_caret();
+	void _schedule_preview();
+	void _preview_timeout();
+	void _save_timeout();
+	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
+	void _set_code_text(const String &p_text);
+	void _reveal_rule();
+	void _clear_rule_tint();
+	void _show_matches(const HtmlUI::PreviewRule &p_rule);
+	void _update_layout();
+	void _beside_toggled(bool p_on);
+	void _fill_pages();
+	void _page_selected(int p_index);
+	void _load_page(const String &p_page_path);
+	Vector<Ref<HtmlUI::LangDocument>> _project_documents() const;
 
 	void _build_ui();
 	void _reload_from_disk();
@@ -218,8 +285,6 @@ class HtmlUIEditor : public EditorDock {
 	void _zoom_selected(int p_index);
 	void _preview_resized();
 	void _source_toggled(bool p_on);
-	void _source_text_changed();
-	void _source_edited();
 
 	void _dom_item_selected();
 	Variant _dom_get_drag_data(const Point2 &p_point, Control *p_from);
@@ -234,7 +299,7 @@ class HtmlUIEditor : public EditorDock {
 	void _on_html_event(const Variant &p_event);
 	int _node_for_element(const Variant &p_element) const;
 	Variant _element_for_node(int p_node) const;
-	void _select_node(int p_node, bool p_update_tree = true);
+	void _select_node(int p_node, bool p_update_tree = true, bool p_reveal = true);
 
 	void _style_op(const Dictionary &p_edit);
 	Dictionary _style_context() const;
@@ -288,6 +353,20 @@ public:
 	const HtmlUI::HtmlSourceTree &get_source_tree() const { return tree; }
 	void test_select_node(int p_node) { _select_node(p_node); }
 	void test_click_node(int p_node);
+	// The tests: pages a style sheet can be shown on (instead of the project index's), what the live preview did, and the screen's
+	// state as one Dictionary (bound, so the windowed test of tests/html_ui_live_preview reads it from a script).
+	void test_set_page_candidates(const Vector<String> &p_paths);
+	const PreviewStats &get_preview_stats() const { return stats; }
+	Dictionary get_preview_state() const;
+	bool is_code_page() const { return code_role == CODE_PAGE; }
+	const String &get_code_path() const { return code_path; }
+	const String &get_page_path() const { return path; }
+	HtmlCodeEditor *get_html_code_editor() const { return html_code_editor; }
+	ScrollContainer *get_preview_scroll() const { return preview_scroll; }
+	bool is_source_beside() const { return layout_beside; }
+	bool is_dom_shown() const { return layout_dom; }
+	void flush_preview() { _preview_timeout(); }
+	void flush_caret() { _sync_from_caret(); }
 	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.
 	int test_node_at(const Point2 &p_point);
 	void test_set_picking(bool p_on);
