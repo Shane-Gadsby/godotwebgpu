@@ -33,6 +33,7 @@
 #include "computed_style.h"
 
 #include "core/math/vector2.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 
 // Cascade, inheritance and computed values for one Dom. Owned by the style work package.
@@ -55,6 +56,21 @@ struct MediaEnvironment {
 	bool hover = true; // (hover: hover)
 	bool pointer_fine = true; // (pointer: fine)
 	float root_font_size = 16.0f; // updated from the root element's computed font-size
+	// What env() reads, as CSS text keyed by lower-case name (`safe-area-inset-top` -> `12px`). The view fills the standard
+	// ones from the DisplayServer; a name that is not here makes env() use its fallback.
+	HashMap<StringName, String> env_vars;
+	bool same_env_vars(const MediaEnvironment &p_other) const {
+		if (env_vars.size() != p_other.env_vars.size()) {
+			return false;
+		}
+		for (const KeyValue<StringName, String> &kv : env_vars) {
+			const String *o = p_other.env_vars.getptr(kv.key);
+			if (!o || *o != kv.value) {
+				return false;
+			}
+		}
+		return true;
+	}
 };
 
 struct StyleSheetEntry {

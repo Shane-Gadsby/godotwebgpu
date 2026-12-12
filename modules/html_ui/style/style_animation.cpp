@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "style_engine_impl.h"
+#include "transform_matrix.h"
 
 #include "core/math/math_funcs.h"
 
@@ -152,43 +153,160 @@ bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> 
 	return true;
 }
 
+// What a function of this kind does to nothing: the other list's function is paired with it when one list is shorter.
 TransformFunction identity_like(const TransformFunction &f) {
 	TransformFunction i;
 	i.kind = f.kind;
 	if (f.kind == TransformFunction::SCALE) {
 		i.args[0].px = 1.0f;
 		i.args[1].px = 1.0f;
+		i.z = 1.0f;
+	} else if (f.kind == TransformFunction::ROTATE3D) {
+		for (int k = 0; k < 3; k++) {
+			i.axis[k] = f.axis[k];
+		}
 	}
 	return i;
+}
+
+// The functions that blend with each other (CSS Transforms 1/2, "interpolation of transform functions"): translate, translateX, ...
+// are one family, rotate and rotate3d another, and matrix() and matrix3d() a third.
+int family(TransformFunction::Kind k) {
+	switch (k) {
+		case TransformFunction::TRANSLATE:
+			return 0;
+		case TransformFunction::SCALE:
+			return 1;
+		case TransformFunction::ROTATE:
+		case TransformFunction::ROTATE3D:
+			return 2;
+		case TransformFunction::SKEW:
+			return 3;
+		case TransformFunction::PERSPECTIVE:
+			return 4;
+		case TransformFunction::MATRIX:
+		case TransformFunction::MATRIX3D:
+			return 5;
+		case TransformFunction::BLEND:
+			return 6;
+	}
+	return 6;
+}
+
+// Two rotations of an angle about an axis each: the same axis (or one of them no rotation at all) mixes the angles, so a turn of more
+// than a half still goes the long way round; different axes mix by quaternion (the shortest way).
+void lerp_rotation(const float a_axis[3], float a_deg, const float b_axis[3], float b_deg, double t, float r_axis[3], float &r_deg) {
+	double aa[3] = { a_axis[0], a_axis[1], a_axis[2] };
+	double ba[3] = { b_axis[0], b_axis[1], b_axis[2] };
+	auto len = [](const double *v) { return Math::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+	const double la = len(aa), lb = len(ba);
+	// A zero axis is no rotation (rotate3d(0,0,0,a) is the identity in browsers).
+	if (la < 1e-9 && lb < 1e-9) {
+		r_axis[0] = 0;
+		r_axis[1] = 0;
+		r_axis[2] = 1;
+		r_deg = 0;
+		return;
+	}
+	const bool a_none = la < 1e-9 || a_deg == 0.0f;
+	const bool b_none = lb < 1e-9 || b_deg == 0.0f;
+	const double *pick = (a_none && lb >= 1e-9) ? ba : aa;
+	const double pl = len(pick);
+	bool same = a_none || b_none;
+	if (!same && la >= 1e-9 && lb >= 1e-9) {
+		same = Math::abs(aa[0] / la - ba[0] / lb) < 1e-6 && Math::abs(aa[1] / la - ba[1] / lb) < 1e-6 && Math::abs(aa[2] / la - ba[2] / lb) < 1e-6;
+	}
+	if (same) {
+		r_axis[0] = (float)(pick[0] / pl);
+		r_axis[1] = (float)(pick[1] / pl);
+		r_axis[2] = (float)(pick[2] / pl);
+		r_deg = lerp_value(a_deg, b_deg, t);
+		return;
+	}
+	double axis[3];
+	double deg;
+	css_slerp_rotation(aa, a_deg, ba, b_deg, t, axis, deg);
+	r_axis[0] = (float)axis[0];
+	r_axis[1] = (float)axis[1];
+	r_axis[2] = (float)axis[2];
+	r_deg = (float)deg;
 }
 
 bool lerp_transforms(const Vector<TransformFunction> &a, const Vector<TransformFunction> &b, double t, Vector<TransformFunction> &r_out) {
 	int n = MAX(a.size(), b.size());
 	r_out.clear();
+	bool pairs = true;
+	for (int i = 0; i < n && pairs; i++) {
+		if (i < a.size() && i < b.size()) {
+			pairs = family(a[i].kind) == family(b[i].kind) && family(a[i].kind) != 6;
+		} else {
+			pairs = family((i < a.size() ? a[i] : b[i]).kind) != 6;
+		}
+	}
+	if (!pairs) {
+		// The lists cannot be paired function by function: the sample is the two lists and how far between them, and the matrices are
+		// mixed when the border box is known (percentages in a translation need it).
+		TransformFunction f;
+		f.kind = TransformFunction::BLEND;
+		Ref<TransformBlend> blend;
+		blend.instantiate();
+		blend->from = a;
+		blend->to = b;
+		blend->t = t;
+		f.blend = blend;
+		r_out.push_back(f);
+		return true;
+	}
 	for (int i = 0; i < n; i++) {
 		TransformFunction fa = i < a.size() ? a[i] : identity_like(b[i]);
 		TransformFunction fb = i < b.size() ? b[i] : identity_like(a[i]);
-		if (fa.kind != fb.kind) {
-			return false;
-		}
 		TransformFunction f;
-		f.kind = fa.kind;
-		switch (f.kind) {
-			case TransformFunction::TRANSLATE:
+		switch (family(fa.kind)) {
+			case 0:
+				f.kind = TransformFunction::TRANSLATE;
 				f.args[0] = lerp_length(fa.args[0], fb.args[0], t);
 				f.args[1] = lerp_length(fa.args[1], fb.args[1], t);
+				f.z = lerp_value(fa.z, fb.z, t);
 				break;
-			case TransformFunction::SCALE:
-			case TransformFunction::ROTATE:
-			case TransformFunction::SKEW:
+			case 1:
+				f.kind = TransformFunction::SCALE;
+				f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
+				f.args[1].px = lerp_value(fa.args[1].px, fb.args[1].px, t);
+				f.z = lerp_value(fa.z, fb.z, t);
+				break;
+			case 2:
+				if (fa.kind == TransformFunction::ROTATE && fb.kind == TransformFunction::ROTATE) {
+					f.kind = TransformFunction::ROTATE;
+					f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
+				} else {
+					const float za[3] = { 0, 0, 1 };
+					f.kind = TransformFunction::ROTATE3D;
+					lerp_rotation(fa.kind == TransformFunction::ROTATE ? za : fa.axis, fa.args[0].px, fb.kind == TransformFunction::ROTATE ? za : fb.axis, fb.args[0].px, t, f.axis, f.args[0].px);
+				}
+				break;
+			case 3:
+				f.kind = TransformFunction::SKEW;
 				f.args[0].px = lerp_value(fa.args[0].px, fb.args[0].px, t);
 				f.args[1].px = lerp_value(fa.args[1].px, fb.args[1].px, t);
 				break;
-			case TransformFunction::MATRIX:
-				for (int k = 0; k < 6; k++) {
-					f.matrix[k] = lerp_value(fa.matrix[k], fb.matrix[k], t);
-				}
+			case 4: {
+				// perspective(): the reciprocals mix (none is 0), CSS Transforms 2.
+				const double ia = fa.args[0].px > 0.0f ? 1.0 / fa.args[0].px : 0.0;
+				const double ib = fb.args[0].px > 0.0f ? 1.0 / fb.args[0].px : 0.0;
+				const double m = ia + (ib - ia) * t;
+				f.kind = TransformFunction::PERSPECTIVE;
+				f.args[0].px = m > 1e-9 ? (float)(1.0 / m) : 0.0f;
 				break;
+			}
+			default: {
+				Matrix4 out;
+				if (!css_interpolate_matrices(Matrix4::from_floats(fa.matrix), Matrix4::from_floats(fb.matrix), t, out)) {
+					return false;
+				}
+				f.kind = TransformFunction::MATRIX3D;
+				out.to_floats(f.matrix);
+				break;
+			}
 		}
 		r_out.push_back(f);
 	}
@@ -277,6 +395,20 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 				for (int i = 0; i < 2; i++) {
 					out.transform_origin[i] = lerp_length(from.transform_origin[i], to.transform_origin[i], t);
 				}
+				out.transform_origin_z = lerp_value(from.transform_origin_z, to.transform_origin_z, t);
+				return true;
+			}
+			if (p == CSS_PROP_PERSPECTIVE_ORIGIN) {
+				for (int i = 0; i < 2; i++) {
+					out.perspective_origin[i] = lerp_length(from.perspective_origin[i], to.perspective_origin[i], t);
+				}
+				return true;
+			}
+			if (p == CSS_PROP_PERSPECTIVE) {
+				if (from.perspective <= 0.0f || to.perspective <= 0.0f) {
+					return discrete(); // none is no length to mix with
+				}
+				out.perspective = MAX(lerp_value(from.perspective, to.perspective, t), 1.0f);
 				return true;
 			}
 			if (p == CSS_PROP_OBJECT_POSITION) {
@@ -345,6 +477,34 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_TRANSFORM: {
+			if (p == CSS_PROP_TRANSLATE) {
+				const TranslateProperty &a = from.translate_property, &b = to.translate_property;
+				TranslateProperty r;
+				r.set = a.set || b.set;
+				r.x = lerp_length(a.x, b.x, t);
+				r.y = lerp_length(a.y, b.y, t);
+				r.z = lerp_value(a.z, b.z, t);
+				out.translate_property = r;
+				return true;
+			}
+			if (p == CSS_PROP_SCALE) {
+				const ScaleProperty &a = from.scale_property, &b = to.scale_property;
+				ScaleProperty r;
+				r.set = a.set || b.set;
+				for (int i = 0; i < 3; i++) {
+					r.s[i] = lerp_value(a.s[i], b.s[i], t);
+				}
+				out.scale_property = r;
+				return true;
+			}
+			if (p == CSS_PROP_ROTATE) {
+				const RotateProperty &a = from.rotate_property, &b = to.rotate_property;
+				RotateProperty r;
+				r.set = a.set || b.set;
+				lerp_rotation(a.axis, a.set ? a.angle : 0.0f, b.axis, b.set ? b.angle : 0.0f, t, r.axis, r.angle);
+				out.rotate_property = r;
+				return true;
+			}
 			Vector<TransformFunction> r;
 			if (!lerp_transforms(from.transform, to.transform, t, r)) {
 				return discrete();
@@ -971,6 +1131,7 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 					CssTokenList value = d.value;
 					if (css_has_var(value)) {
 						MapLookup lk;
+						lk.env_vars = &env.env_vars;
 						lk.map = ns.custom_properties.is_valid() ? &ns.custom_properties->values : nullptr;
 						CssTokenList substituted;
 						if (!css_substitute_var(value.ptr(), value.size(), lk, substituted)) {

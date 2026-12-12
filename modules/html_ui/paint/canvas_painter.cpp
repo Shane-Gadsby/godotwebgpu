@@ -32,6 +32,7 @@
 
 #include "filter_effects.h"
 #include "paint_debug.h"
+#include "projection_layer.h"
 
 #include "core/io/image.h"
 #include "scene/resources/font.h"
@@ -516,6 +517,7 @@ static RID shared_mask_layer_shader;
 static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
+static RID shared_projection_shader; // projection_layer.cpp: the quad of a plane under a 3D transform
 static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
 
 static RID get_blend_shader() {
@@ -524,6 +526,14 @@ static RID get_blend_shader() {
 		RenderingServer::get_singleton()->shader_set_code(shared_blend_shader, html_ui_blend_shader_code());
 	}
 	return shared_blend_shader;
+}
+
+static RID get_projection_shader() {
+	if (!shared_projection_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_projection_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_projection_shader, html_ui_projection_shader_code());
+	}
+	return shared_projection_shader;
 }
 
 static RID get_filter_shader(bool p_backdrop) {
@@ -561,6 +571,10 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_blend_shader);
 	}
 	shared_blend_shader = RID();
+	if (shared_projection_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_projection_shader);
+	}
+	shared_projection_shader = RID();
 	for (RID &shader : shared_filter_shader) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
 			RenderingServer::get_singleton()->free_rid(shader);
@@ -608,6 +622,17 @@ void CanvasPainter::free_resources() {
 	ops_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
+}
+
+void CanvasPainter::set_brightness(float p_brightness) {
+	p_brightness = MAX(0.0f, p_brightness);
+	if (brightness == p_brightness) {
+		return;
+	}
+	brightness = p_brightness;
+	if (root) {
+		RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+	}
 }
 
 void CanvasPainter::clear() {
@@ -1696,7 +1721,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_PUSH_LAYER:
 			if (p_op.viewport_index >= 0) {
 				// Its rect, transform, opacity and blend mode change the layer's items, not the key (ViewportSpec::hash is the spec's `extra`).
-				h = hmix(h, 0x71E3D00);
+				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? 0x71E3D01 : 0x71E3D00);
 				break;
 			}
 			if (list && p_op.mask_index >= 0 && p_op.mask_index < list->masks.size()) {
@@ -2136,6 +2161,21 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 	p_node->anchor = _new_item(p_node->canvas);
 	stats.created++;
+	const ViewportSpec &spec = list->viewports[op.viewport_index];
+	if (spec.projected) {
+		// A projected plane needs nothing of the target behind it: its quad is drawn like any item, by the projection shader.
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_projection_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+		rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D1ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
 	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
@@ -2143,7 +2183,7 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	rs->material_set_shader(p_node->material, get_blend_shader());
 	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
 	rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
-	_apply_viewport(p_node, list->viewports[op.viewport_index]);
+	_apply_viewport(p_node, spec);
 	if (record_digest) {
 		p_node->digest = hbytes(0x71E3D0ULL, &list->viewports[op.viewport_index].hash, sizeof(uint64_t));
 	}
@@ -2152,6 +2192,31 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!p_node->viewport.is_valid()) {
+		return;
+	}
+	if (p_spec.projected) {
+		// The picture is drawn `resolution` times finer than the page; the polygon of the projected rect carries it to the screen.
+		const float scale = MAX(render_scale, 0.1f) * MAX(p_spec.resolution, 1.0f);
+		const int width = MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale));
+		const int height = MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale));
+		rs->viewport_set_size(p_node->viewport, width, height);
+		rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+		rs->canvas_item_set_transform(p_node->item, Transform2D());
+		rs->canvas_item_clear(p_node->extra_item);
+		const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(p_spec.matrix), p_spec.rect);
+		if (quad.visible) {
+			Vector<Color> colors;
+			colors.resize(quad.points.size());
+			colors.fill(Color(1, 1, 1, 1));
+			rs->canvas_item_add_polygon(p_node->extra_item, quad.points, colors);
+			rs->material_set_param(p_node->material, "inv0", Vector3((real_t)quad.inverse[0], (real_t)quad.inverse[1], (real_t)quad.inverse[2]));
+			rs->material_set_param(p_node->material, "inv1", Vector3((real_t)quad.inverse[3], (real_t)quad.inverse[4], (real_t)quad.inverse[5]));
+			rs->material_set_param(p_node->material, "inv2", Vector3((real_t)quad.inverse[6], (real_t)quad.inverse[7], (real_t)quad.inverse[8]));
+			// What the texture covers in plane coordinates (it is a pixel or less larger than the rect, being whole pixels).
+			rs->material_set_param(p_node->material, "tex_rect", Vector4(p_spec.rect.position.x, p_spec.rect.position.y, width / scale, height / scale));
+		}
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		p_node->material_hash = _viewport_hash(p_spec);
 		return;
 	}
 	const float scale = MAX(render_scale, 0.1f);
@@ -2471,6 +2536,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 	if (!full) {
 		if (root->content == specs[0].content) {
 			stats.rows = _count_rows_used(); // Nothing changed: no item is touched, nothing is uploaded.
+			stats.untouched = true;
 			return;
 		}
 		_reconcile(root, 0);
@@ -2493,6 +2559,9 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		// Sibling canvas items sort by draw index, and a child Control of the view has its child index (0 for the first):
 		// the page must sort below all of them, or the Control at index 0 ties with it and draws under the page.
 		RenderingServer::get_singleton()->canvas_item_set_draw_index(root->item, -1);
+		if (brightness != 1.0f) {
+			RenderingServer::get_singleton()->canvas_item_set_modulate(root->item, Color(brightness, brightness, brightness, 1.0f));
+		}
 		root->content = specs[0].content;
 		stats.created++;
 		_reconcile(root, 0);
@@ -2523,6 +2592,24 @@ int CanvasPainter::count_items() const {
 		}
 	}
 	return n;
+}
+
+void CanvasPainter::get_viewport_rids(LocalVector<RID> &r_rids) const {
+	if (!root) {
+		return;
+	}
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node->kind == Node::VIEWPORT && node->viewport.is_valid()) {
+			r_rids.push_back(node->viewport);
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
 }
 
 int CanvasPainter::_count_rows_used() const {

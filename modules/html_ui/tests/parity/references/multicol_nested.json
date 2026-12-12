@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 90,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "o",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 600,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(1)",
+   "id": "o1",
+   "tag": "p",
+   "x": 0,
+   "y": 0,
+   "w": 290,
+   "h": 20,
+   "text": [
+    [
+     0,
+     0,
+     28.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "i1",
+   "tag": "div",
+   "x": 0,
+   "y": 20,
+   "w": 290,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)>p:nth-child(1)",
+   "id": "i2",
+   "tag": "p",
+   "x": 0,
+   "y": 20,
+   "w": 290,
+   "h": 40,
+   "text": [
+    [
+     0,
+     20,
+     126.656,
+     20
+    ],
+    [
+     0,
+     40,
+     131.953,
+     20
+    ],
+    [
+     150,
+     20,
+     138,
+     20
+    ],
+    [
+     150,
+     40,
+     28.781,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(3)",
+   "id": "o2",
+   "tag": "p",
+   "x": 0,
+   "y": 60,
+   "w": 290,
+   "h": 20,
+   "text": [
+    [
+     0,
+     60,
+     27.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(4)",
+   "id": "o3",
+   "tag": "p",
+   "x": 310,
+   "y": 0,
+   "w": 290,
+   "h": 20,
+   "text": [
+    [
+     310,
+     0,
+     39.109,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>p:nth-child(5)",
+   "id": "o4",
+   "tag": "p",
+   "x": 310,
+   "y": 20,
+   "w": 290,
+   "h": 40,
+   "text": [
+    [
+     310,
+     20,
+     275.75,
+     20
+    ],
+    [
+     310,
+     40,
+     65.563,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "multicol_nested",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

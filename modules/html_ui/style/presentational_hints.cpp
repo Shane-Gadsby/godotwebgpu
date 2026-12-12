@@ -482,7 +482,35 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 	}
 	const HintTag tag = hint_tag(node.tag);
 	if (tag == HT_NONE) {
-		return String();
+		// SVG presentation attributes on <svg> and what is inside it: fill, stroke and stroke-width are CSS properties here.
+		static const StringName svg_tag("svg");
+		if (node.attributes.is_empty() || (node.tag != svg_tag && ancestor_with_tag(p_dom, p_node, svg_tag) == INVALID_NODE)) {
+			return String();
+		}
+		Out svg;
+		for (const Attribute &a : node.attributes) {
+			if (a.name == "fill" || a.name == "stroke" || a.name == "stroke-width") {
+				svg.css += String(a.name) + ": " + a.value + "; ";
+			} else if (node.tag == svg_tag && (a.name == "width" || a.name == "height")) {
+				// The size of an <svg> element is a presentation attribute too: `width="20"` is `width: 20px` to the cascade, so a
+				// CSS width beside a height attribute leaves the height alone. A bare number is px; a length keeps its unit.
+				const String v = trim_ws(a.value);
+				static const char *units[] = { "px", "pt", "pc", "mm", "cm", "in", "em", "ex", "%", nullptr };
+				String number = v;
+				String unit;
+				for (int u = 0; units[u]; u++) {
+					if (v.to_lower().ends_with(units[u])) {
+						unit = units[u];
+						number = v.substr(0, v.length() - unit.length());
+						break;
+					}
+				}
+				if (number.is_valid_float() && number.to_float() >= 0.0f) {
+					svg.css += String(a.name) + ": " + number + (unit.is_empty() ? String("px") : unit) + "; ";
+				}
+			}
+		}
+		return svg.css;
 	}
 	Out o;
 	if (tag == HT_CELL) {

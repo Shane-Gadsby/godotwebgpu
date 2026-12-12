@@ -263,8 +263,8 @@ Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a m
 hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
 (`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
 document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
-one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
-`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. Modal dialogs, popovers and the
+form pickers use the top layer (see "Top layer, popovers and anchor positioning").
 
 ## Drag and drop, pointers and gestures (task 196)
 
@@ -421,4 +421,80 @@ reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) 
 Scroll and view timelines: `TimelineProvider` on the style engine, `ViewTimelines` in the view; `timelines_dirty` re-applies them
 after a scroll or layout, so they never keep `animate()` running. Parity: `sb_*` fixtures run Chrome without `--hide-scrollbars`
 and the Godot dump with classic bars.
+
+## Top layer, popovers and anchor positioning (tasks 215, 195)
+
+`Dom::top_layer_add/remove/get_top_layer` keep the ordered top layer (`STATE_TOP_LAYER`, `STATE_POPOVER_OPEN`; elements leaving the
+document are pruned). A top-layer box is absolutely positioned against the viewport whatever its ancestors clip or transform,
+adds nothing to their scroll overflow, and is painted and hit-tested last, in order (`LayoutTree::top_layer`, `Box::top_layer`).
+`::backdrop` is a real pseudo-element (`PSEUDO_ELEMENT_BACKDROP`); a hit on it targets its element. Modal dialogs, select/date/
+colour pickers, the validation bubble and the virtual cursor use the layer. Layout is not incremental while the layer is
+non-empty or anchored boxes exist. The Popover API is `view/html_view_popover.cpp` (auto/hint/manual stacks, light dismiss on
+press and release, `beforetoggle` synchronous, `toggle` at the next update, focus into and back with `ui_sound.quiet_focus`).
+Anchor positioning: `layout/anchor_layout.{h,cpp}` lays out boxes that name an anchor after everything else (`LayoutTree::
+anchored`, `anchor_index`; `AnchorSession` resolves `anchor()`/`anchor-size()` for `CalcNode`), tries `@position-try` and flip
+fallbacks (`StyleResult::position_try_rules`), and `LayoutEngine::reposition_anchored` re-places them from saved static positions
+at the start of `apply_sticky_offsets`, so anchors follow scroll containers. `Dom::get_implicit_anchor` is the popover invoker.
+`style/css_anchor_values.cpp` parses the values. The root's own `overflow` never clips the page in the display list (it belongs to
+the viewport).
+
+## Media, SVG and environment (task 188)
+
+`layout/media_provider.h` (`MediaProvider`: texture, size and poster for canvas and video) is filled by `view/html_media.{h,cpp}`
+(`MediaHost`: canvas textures/SubViewports/Images, a `VideoStreamPlayer` per `<video>` kept as an internal child, a nested
+`HtmlView` per `<iframe>` capped by `max_iframe_depth`). `paint/svg_raster.{h,cpp}`: SVG info, root rewrite, an LRU raster cache
+keyed on (source, size, view box) bounded by `max_svg_cache_bytes` and shared by all views, the file loader and the inline
+serialiser (inline `<svg>` is written back out with the cascade's `fill`/`stroke`/`stroke-width`/`color` and rasterised by ThorVG
+at box size times the device scale). `DisplayList::textures` keeps rasters alive while drawn. `DisplayListContext` gained
+`styles`, `media`, `raster_scale`; `MediaEnvironment.env_vars`, `StyleContext.device_pixel_ratio`, `VarLookup.env_vars`,
+`BackgroundLayer.image_resolution` are new. `HtmlView.device_pixel_ratio` is the raster scale (display or window/canvas scale,
+whichever is larger; `set_raster_scale()` overrides). @font-face `unicode-range` faces of one family/weight/style form a composite
+face and inline layout splits runs where the face changes. Internal children (media, iframes) are skipped by the slot loops
+(`get_child_count(false)`). Every new load goes through the ResourceGate.
+
+## Multi-column, subgrid and masonry (task 185)
+
+A multicol container (`ComputedStyle::is_multicol()`) lays its content out in `layout/multicol_layout.cpp` inside `layout_block()`:
+each run of children as one tall flow at the column width, then cut into columns; balancing grows the height by the smallest
+step that changes any column, as Chrome does. Inside it the layout cache is off, so a change in a column re-lays the container,
+and a box inside a multicol is never an incremental region root. A block cut over columns keeps `Box::block_fragments`
+(`border_rect` is the union); a container's rules are `Box::column_rules`; painting and hit testing go per piece. Flex, grid,
+table and nested multicol containers are not fragmented (they move whole). A subgrid gets its tracks from the parent through
+`SubgridImport` in `grid_layout.cpp`, valid only while the parent lays it out; the parent sizes the axis with the subgrid's items
+as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
+`display: grid-lanes`, which matched on two pages).
+
+When a view transition ends (its animations finish, or `skip_transition()`), `ViewTransitions::_end` frees the hidden holder and
+the page's canvas items and then updates the view synchronously, so the page is drawn into the view's own item in that same
+frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
+straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
+
+## 3D transforms (task 181)
+
+`ComputedStyle` gained `translate_property`, `rotate_property`, `scale_property`, `perspective`, `perspective_origin`,
+`transform_style_preserve_3d`, `backface_hidden`, `transform_origin_z`, and `has_transform()`, `has_transform_family()`,
+`used_preserve_3d()`; `makes_containing_block()` also covers translate/rotate/scale, perspective and preserve-3d. `TransformFunction`
+gained `ROTATE3D`, `PERSPECTIVE`, `MATRIX3D` and `BLEND` (an unpaired list mixed as decomposed matrices at paint time, so percentages
+resolve against the box), plus `z`, `axis` and a 4x4 `matrix`. `style/transform_matrix.*` (`Matrix4`, `css_element_matrix()`,
+`css_perspective_matrix()`, `css_interpolate_matrices()`); `html_ui_build_transform()` is now the 2D part of `css_element_matrix()`.
+`layout/transform_context.*` decides which boxes are planes of a 3D rendering context, their matrices and their back-to-front order
+by centre depth (no plane splitting); painting and hit testing both use it. A plane that stays on z=0 keeps the 2D layer path; any
+other is a `PAINT_PUSH_LAYER` with a `ViewportSpec` that is `projected` (`matrix` column-major, layout coordinates to the layer's
+parent, `resolution` rounded up to quarters, at most 2x), drawn by `paint/projection_layer.*` as the exact inverse homography per
+pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may sit inside canvas groups; an empty plane is removed.
+Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
+`HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
+
+## World-space UI and HDR brightness (task 198)
+
+`view/html_view_3d.*` (`HtmlView3D`) owns an internal SubViewport, HtmlView, MeshInstance3D and VisibleOnScreenNotifier3D. The
+HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is false) sets the viewport to UPDATE_ONCE in the same
+frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
+and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
+`generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
+surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+`InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
+Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
 

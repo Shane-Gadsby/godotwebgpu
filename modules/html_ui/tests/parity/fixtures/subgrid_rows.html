@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>subgrid_rows</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.g{display:grid;grid-template-columns:repeat(3,150px);grid-template-rows:auto;grid-auto-rows:auto;gap:12px 10px;width:500px;background:#eee}
+.card{display:grid;grid-template-rows:subgrid;grid-row:span 3;background:#fcf;padding:4px 6px;border:1px solid #444;row-gap:0}
+.card > div{background:#ccf}
+.t{font-weight:700}
+</style>
+</head>
+<body>
+<div class="g" id="g">
+<div class="card" id="c1"><div class="t" id="t1">Title</div><div id="b1">Short body</div><div id="f1">Foot</div></div>
+<div class="card" id="c2"><div class="t" id="t2">A much longer title that wraps over lines</div><div id="b2">Body</div><div id="f2">Foot two</div></div>
+<div class="card" id="c3"><div class="t" id="t3">Mid</div><div id="b3">A body with quite a lot more words in it so it wraps a few times</div><div id="f3">F</div></div>
+</div>
+</body>
+</html>

@@ -214,8 +214,36 @@ float CalcNode::eval(float p_basis) const {
 			float hi = args[2]->eval(p_basis);
 			return MAX(lo, MIN(v, hi));
 		}
+		case OP_ANCHOR:
+		case OP_ANCHOR_SIZE: {
+			float value = 0.0f;
+			if (anchor_resolver) {
+				if (op == OP_ANCHOR ? anchor_resolver->anchor(anchor_name, anchor_has_name, anchor_side, anchor_percent, value) : anchor_resolver->anchor_size(anchor_name, anchor_has_name, anchor_side, value)) {
+					return value;
+				}
+				if (!args.is_empty()) {
+					return args[0]->eval(p_basis);
+				}
+				anchor_resolver->failed = true;
+			}
+			return 0.0f;
+		}
 	}
 	return 0.0f;
+}
+
+CalcNode::AnchorResolver *CalcNode::anchor_resolver = nullptr;
+
+bool CalcNode::uses_anchor() const {
+	if (op == OP_ANCHOR || op == OP_ANCHOR_SIZE) {
+		return true;
+	}
+	for (const Ref<CalcNode> &a : args) {
+		if (a.is_valid() && a->uses_anchor()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 static String _calc_term_text(float p_px, float p_pct) {
@@ -250,6 +278,19 @@ String CalcNode::to_text() const {
 			}
 			return s + ")";
 		}
+		case OP_ANCHOR:
+		case OP_ANCHOR_SIZE: {
+			static const char *const names[] = { "top", "right", "bottom", "left", "start", "end", "self-start", "self-end", "center", "inside", "outside", "", "width", "height", "block", "inline", "self-block", "self-inline" };
+			String s = op == OP_ANCHOR ? "anchor(" : "anchor-size(";
+			if (anchor_has_name) {
+				s += String(anchor_name) + " ";
+			}
+			s += anchor_side == ANCHOR_PERCENT ? css_format_number(anchor_percent) + "%" : String(names[anchor_side]);
+			if (!args.is_empty()) {
+				s += ", " + args[0]->to_text();
+			}
+			return s + ")";
+		}
 	}
 	return "";
 }
@@ -258,7 +299,7 @@ bool CalcNode::equal(const CalcNode *p_a, const CalcNode *p_b) {
 	if (p_a == p_b) {
 		return true;
 	}
-	if (!p_a || !p_b || p_a->op != p_b->op || p_a->px != p_b->px || p_a->pct != p_b->pct || p_a->scale != p_b->scale || p_a->args.size() != p_b->args.size()) {
+	if (!p_a || !p_b || p_a->op != p_b->op || p_a->px != p_b->px || p_a->pct != p_b->pct || p_a->scale != p_b->scale || p_a->args.size() != p_b->args.size() || p_a->anchor_name != p_b->anchor_name || p_a->anchor_has_name != p_b->anchor_has_name || p_a->anchor_side != p_b->anchor_side || p_a->anchor_percent != p_b->anchor_percent) {
 		return false;
 	}
 	for (int i = 0; i < p_a->args.size(); i++) {
@@ -340,8 +381,85 @@ static bool _calc_scale(const CalcValue &p_v, double p_factor, CalcValue &r_out)
 
 static bool _calc_sum(TokenReader &r, const StyleContext &p_ctx, CalcValue &r_out, int p_depth);
 
+// anchor(<anchor-name>? <anchor-side>, <length-percentage>?) and anchor-size(<anchor-name>? <anchor-size>, <length-percentage>?):
+// a node that layout resolves against the anchor box once it knows it (CSS Anchor Positioning 1, sections 3 and 4).
+static bool _anchor_function(bool p_size, TokenReader &r_args, const StyleContext &p_ctx, CalcValue &r_out, int p_depth) {
+	static const struct {
+		const char *name;
+		uint8_t side;
+	} sides[] = { { "top", CalcNode::ANCHOR_TOP }, { "right", CalcNode::ANCHOR_RIGHT }, { "bottom", CalcNode::ANCHOR_BOTTOM }, { "left", CalcNode::ANCHOR_LEFT }, { "start", CalcNode::ANCHOR_START }, { "end", CalcNode::ANCHOR_END }, { "self-start", CalcNode::ANCHOR_SELF_START }, { "self-end", CalcNode::ANCHOR_SELF_END }, { "center", CalcNode::ANCHOR_CENTER }, { "inside", CalcNode::ANCHOR_INSIDE }, { "outside", CalcNode::ANCHOR_OUTSIDE } };
+	static const struct {
+		const char *name;
+		uint8_t size;
+	} sizes[] = { { "width", CalcNode::ANCHOR_SIZE_WIDTH }, { "height", CalcNode::ANCHOR_SIZE_HEIGHT }, { "block", CalcNode::ANCHOR_SIZE_BLOCK }, { "inline", CalcNode::ANCHOR_SIZE_INLINE }, { "self-block", CalcNode::ANCHOR_SIZE_SELF_BLOCK }, { "self-inline", CalcNode::ANCHOR_SIZE_SELF_INLINE } };
+	TokenReader first;
+	if (!r_args.split_comma(first)) {
+		return false;
+	}
+	Ref<CalcNode> node;
+	node.instantiate();
+	node->op = p_size ? CalcNode::OP_ANCHOR_SIZE : CalcNode::OP_ANCHOR;
+	bool have_side = false;
+	while (!first.at_end()) {
+		const CssToken *k = first.next();
+		if (k->type == CSS_TOKEN_PERCENTAGE && !p_size && !have_side) {
+			node->anchor_side = CalcNode::ANCHOR_PERCENT;
+			node->anchor_percent = (float)k->number;
+			have_side = true;
+		} else if (k->type == CSS_TOKEN_IDENT && k->value.begins_with("--") && !node->anchor_has_name && !have_side) {
+			node->anchor_name = StringName(k->value);
+			node->anchor_has_name = true;
+		} else if (k->type == CSS_TOKEN_IDENT && !have_side) {
+			bool found = false;
+			if (p_size) {
+				for (const auto &e : sizes) {
+					if (css_ascii_eq(k->value, e.name)) {
+						node->anchor_side = e.size;
+						found = true;
+					}
+				}
+			} else {
+				for (const auto &e : sides) {
+					if (css_ascii_eq(k->value, e.name)) {
+						node->anchor_side = e.side;
+						found = true;
+					}
+				}
+			}
+			if (!found) {
+				return false;
+			}
+			have_side = true;
+		} else if (k->type == CSS_TOKEN_IDENT && k->value.begins_with("--") && have_side && !node->anchor_has_name) {
+			node->anchor_name = StringName(k->value);
+			node->anchor_has_name = true;
+		} else {
+			return false;
+		}
+	}
+	if (!have_side) {
+		return false;
+	}
+	TokenReader fallback;
+	if (r_args.split_comma(fallback)) {
+		CalcValue fv;
+		if (!_calc_sum(fallback, p_ctx, fv, p_depth + 1) || !fallback.at_end() || fv.type != CalcValue::LENGTH_PERCENT || !r_args.at_end()) {
+			return false;
+		}
+		node->args.push_back(_calc_to_node(fv));
+	}
+	r_out = CalcValue();
+	r_out.type = CalcValue::LENGTH_PERCENT;
+	r_out.node = node;
+	r_out.has_length = true;
+	return true;
+}
+
 static bool _calc_function(const String &p_name, TokenReader &r_args, const StyleContext &p_ctx, CalcValue &r_out, int p_depth) {
 	String name = p_name.to_lower();
+	if (name == "anchor" || name == "anchor-size") {
+		return _anchor_function(name == "anchor-size", r_args, p_ctx, r_out, p_depth);
+	}
 	if (name == "calc" || name.is_empty()) {
 		if (!_calc_sum(r_args, p_ctx, r_out, p_depth + 1)) {
 			return false;
@@ -1530,9 +1648,20 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		int n = args.size();
 		auto lp = [&](int idx, Length &l) { return css_parse_length_percentage(args.write[idx], p_ctx, l) && args.write[idx].at_end(); };
 		auto num = [&](int idx, double &d) { return css_parse_number(args.write[idx], p_ctx, d) && args.write[idx].at_end(); };
+		// scale(): a number or a percentage (50% is 0.5).
+		auto numpct = [&](int idx, double &d) {
+			const CssToken *t = args.write[idx].peek();
+			if (t && t->type == CSS_TOKEN_PERCENTAGE) {
+				d = t->number / 100.0;
+				args.write[idx].next();
+				return args.write[idx].at_end();
+			}
+			return num(idx, d);
+		};
 		auto ang = [&](int idx, double &d) { return css_parse_angle(args.write[idx], p_ctx, d, true) && args.write[idx].at_end(); };
+		auto len = [&](int idx, float &px) { return css_parse_length(args.write[idx], p_ctx, px) && args.write[idx].at_end(); };
 		bool ok = false;
-		double d0 = 0, d1 = 0, d2 = 0;
+		double d0 = 0, d1 = 0, d2 = 0, d3 = 0;
 		if (name == "translate" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::TRANSLATE;
 			ok = lp(0, f.args[0]) && (n == 1 || lp(1, f.args[1]));
@@ -1542,34 +1671,71 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		} else if (name == "translatey" && n == 1) {
 			f.kind = TransformFunction::TRANSLATE;
 			ok = lp(0, f.args[1]);
+		} else if (name == "translatez" && n == 1) {
+			f.kind = TransformFunction::TRANSLATE;
+			ok = len(0, f.z);
 		} else if (name == "translate3d" && n == 3) {
 			f.kind = TransformFunction::TRANSLATE;
-			Length z;
-			ok = lp(0, f.args[0]) && lp(1, f.args[1]) && lp(2, z);
+			ok = lp(0, f.args[0]) && lp(1, f.args[1]) && len(2, f.z);
 		} else if (name == "scale" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0) && (n == 1 || num(1, d1));
+			ok = numpct(0, d0) && (n == 1 || numpct(1, d1));
 			f.args[0].px = (float)d0;
 			f.args[1].px = n == 1 ? (float)d0 : (float)d1;
+			f.z = 1.0f;
 		} else if (name == "scalex" && n == 1) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0);
+			ok = numpct(0, d0);
 			f.args[0].px = (float)d0;
 			f.args[1].px = 1.0f;
+			f.z = 1.0f;
 		} else if (name == "scaley" && n == 1) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0);
+			ok = numpct(0, d0);
 			f.args[0].px = 1.0f;
 			f.args[1].px = (float)d0;
+			f.z = 1.0f;
+		} else if (name == "scalez" && n == 1) {
+			f.kind = TransformFunction::SCALE;
+			ok = numpct(0, d0);
+			f.args[0].px = 1.0f;
+			f.args[1].px = 1.0f;
+			f.z = (float)d0;
 		} else if (name == "scale3d" && n == 3) {
 			f.kind = TransformFunction::SCALE;
-			ok = num(0, d0) && num(1, d1) && num(2, d2);
+			ok = numpct(0, d0) && numpct(1, d1) && numpct(2, d2);
 			f.args[0].px = (float)d0;
 			f.args[1].px = (float)d1;
+			f.z = (float)d2;
 		} else if ((name == "rotate" || name == "rotatez") && n == 1) {
 			f.kind = TransformFunction::ROTATE;
 			ok = ang(0, d0);
 			f.args[0].px = (float)d0;
+		} else if ((name == "rotatex" || name == "rotatey") && n == 1) {
+			f.kind = TransformFunction::ROTATE3D;
+			ok = ang(0, d0);
+			f.args[0].px = (float)d0;
+			f.axis[0] = name == "rotatex" ? 1.0f : 0.0f;
+			f.axis[1] = name == "rotatey" ? 1.0f : 0.0f;
+			f.axis[2] = 0.0f;
+		} else if (name == "rotate3d" && n == 4) {
+			f.kind = TransformFunction::ROTATE3D;
+			ok = num(0, d0) && num(1, d1) && num(2, d2) && ang(3, d3);
+			f.axis[0] = (float)d0;
+			f.axis[1] = (float)d1;
+			f.axis[2] = (float)d2;
+			f.args[0].px = (float)d3;
+		} else if (name == "perspective" && n == 1) {
+			f.kind = TransformFunction::PERSPECTIVE;
+			if (args.write[0].accept_ident("none")) {
+				ok = args.write[0].at_end();
+				f.args[0].px = 0.0f;
+			} else {
+				float d = 0;
+				ok = len(0, d) && d >= 0.0f;
+				// A distance under 1px is taken as 1px (CSS Transforms 2); perspective(0) is that too, not none.
+				f.args[0].px = MAX(d, 1.0f);
+			}
 		} else if (name == "skew" && (n == 1 || n == 2)) {
 			f.kind = TransformFunction::SKEW;
 			ok = ang(0, d0) && (n == 1 || ang(1, d1));
@@ -1586,7 +1752,17 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 		} else if (name == "matrix" && n == 6) {
 			f.kind = TransformFunction::MATRIX;
 			ok = true;
+			// a b c d e f: columns 0 and 1 and the translation of the 4x4.
+			static const int slot[6] = { 0, 1, 4, 5, 12, 13 };
 			for (int i = 0; i < 6 && ok; i++) {
+				double v;
+				ok = num(i, v);
+				f.matrix[slot[i]] = (float)v;
+			}
+		} else if (name == "matrix3d" && n == 16) {
+			f.kind = TransformFunction::MATRIX3D;
+			ok = true;
+			for (int i = 0; i < 16 && ok; i++) {
 				double v;
 				ok = num(i, v);
 				f.matrix[i] = (float)v;

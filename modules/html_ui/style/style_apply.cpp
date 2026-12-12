@@ -83,11 +83,13 @@ const ComputedStyle &css_initial_style() {
 		initial.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
 		initial.border_color[0] = initial.border_color[1] = initial.border_color[2] = initial.border_color[3] = initial.color;
 		initial.outline_color = initial.color;
+		initial.column_rule_color = initial.color;
 		initial.text_decoration_color = initial.color;
 		for (int i = 0; i < 4; i++) {
 			initial.border_width[i] = 3.0f;
 		}
 		initial.outline_width = 3.0f;
+		initial.column_rule_width = 3.0f;
 		done = true;
 	}
 	return initial;
@@ -208,11 +210,16 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.sound_pitch_min = p.sound_pitch_min;
 	s.sound_pitch_max = p.sound_pitch_max;
 	s.image_rendering = p.image_rendering;
+	s.fill = p.fill;
+	s.stroke = p.stroke;
+	s.stroke_width = p.stroke_width;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
+	s.orphans = p.orphans;
+	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
 	s.text_stroke_width = p.text_stroke_width;
 	s.text_stroke_color = p.text_stroke_color;
@@ -259,6 +266,8 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.row_gap;
 		case CSS_PROP_COLUMN_GAP:
 			return &s.column_gap;
+		case CSS_PROP_COLUMN_WIDTH:
+			return &s.column_width;
 		default:
 			return nullptr;
 	}
@@ -274,6 +283,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_OUTLINE_WIDTH:
 			return &s.outline_width;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return &s.column_rule_width;
 		case CSS_PROP_OUTLINE_OFFSET:
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
@@ -310,6 +321,8 @@ Color *css_color_field(CssProp p, ComputedStyle &s) {
 			return &s.color;
 		case CSS_PROP_OUTLINE_COLOR:
 			return &s.outline_color;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return &s.column_rule_color;
 		case CSS_PROP_TEXT_DECORATION_COLOR:
 			return &s.text_decoration_color;
 		case CSS_PROP_BACKGROUND_COLOR:
@@ -459,6 +472,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TOUCH_ACTION, touch_action)
 			CP(CSS_PROP__GODOT_TEXT_RENDERING, text_rendering)
 			CP(CSS_PROP_IMAGE_RENDERING, image_rendering)
+			CP(CSS_PROP_FILL, fill)
+			CP(CSS_PROP_STROKE, stroke)
+			CP(CSS_PROP_STROKE_WIDTH, stroke_width)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
@@ -497,7 +513,18 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			to.transform_origin[0] = from.transform_origin[0];
 			to.transform_origin[1] = from.transform_origin[1];
+			to.transform_origin_z = from.transform_origin_z;
 			return;
+			CP(CSS_PROP_TRANSLATE, translate_property)
+			CP(CSS_PROP_ROTATE, rotate_property)
+			CP(CSS_PROP_SCALE, scale_property)
+			CP(CSS_PROP_PERSPECTIVE, perspective)
+		case CSS_PROP_PERSPECTIVE_ORIGIN:
+			to.perspective_origin[0] = from.perspective_origin[0];
+			to.perspective_origin[1] = from.perspective_origin[1];
+			return;
+			CP(CSS_PROP_TRANSFORM_STYLE, transform_style_preserve_3d)
+			CP(CSS_PROP_BACKFACE_VISIBILITY, backface_hidden)
 			CP(CSS_PROP_OBJECT_FIT, object_fit)
 			CP(CSS_PROP_BORDER_IMAGE_SOURCE, border_image_source)
 			CP(CSS_PROP_BORDER_IMAGE_SLICE, border_image_slice)
@@ -531,6 +558,20 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_JUSTIFY_SELF, justify_self)
 			CP(CSS_PROP_ROW_GAP, row_gap)
 			CP(CSS_PROP_COLUMN_GAP, column_gap)
+			CP(CSS_PROP_COLUMN_COUNT, column_count)
+			CP(CSS_PROP_COLUMN_WIDTH, column_width)
+			CP(CSS_PROP_COLUMN_FILL, column_fill)
+			CP(CSS_PROP_COLUMN_SPAN, column_span)
+			CP(CSS_PROP_COLUMN_RULE_WIDTH, column_rule_width)
+			CP(CSS_PROP_COLUMN_RULE_STYLE, column_rule_style)
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			to.column_rule_color = from_initial ? to.color : from.column_rule_color;
+			return;
+			CP(CSS_PROP_BREAK_BEFORE, break_before)
+			CP(CSS_PROP_BREAK_AFTER, break_after)
+			CP(CSS_PROP_BREAK_INSIDE, break_inside)
+			CP(CSS_PROP_ORPHANS, orphans)
+			CP(CSS_PROP_WIDOWS, widows)
 			CP(CSS_PROP_GRID_TEMPLATE_COLUMNS, grid_template_columns)
 			CP(CSS_PROP_GRID_TEMPLATE_ROWS, grid_template_rows)
 			CP(CSS_PROP_GRID_TEMPLATE_AREAS, grid_template_areas)
@@ -551,6 +592,16 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
+			CP(CSS_PROP_POSITION_AREA, position_area)
+			CP(CSS_PROP_POSITION_TRY_FALLBACKS, position_try_fallbacks)
+			CP(CSS_PROP_POSITION_TRY_ORDER, position_try_order)
+			CP(CSS_PROP_POSITION_VISIBILITY, position_visibility)
+		case CSS_PROP_POSITION_ANCHOR:
+			to.position_anchor = from.position_anchor;
+			to.position_anchor_none = from.position_anchor_none;
+			to.position_anchor_auto = from.position_anchor_auto;
+			return;
 			CP(CSS_PROP_VIEW_TRANSITION_NAME, view_transition_name)
 			CP(CSS_PROP_APPEARANCE, appearance)
 			CP(CSS_PROP_RESIZE, resize)
@@ -1571,6 +1622,69 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return css_parse_color(r, ctx, s.outline_color) && r.at_end();
 		case CSS_PROP_OUTLINE_OFFSET:
 			return css_parse_length(r, ctx, s.outline_offset) && r.at_end();
+		case CSS_PROP_COLUMN_COUNT: {
+			if (r.accept_ident("auto")) {
+				s.column_count = 0;
+				return r.at_end();
+			}
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			s.column_count = n;
+			return true;
+		}
+		case CSS_PROP_COLUMN_WIDTH:
+			return css_parse_length_percentage(r, ctx, s.column_width, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_FILL:
+			if (!kw_only(r, kw_column_fill, v)) {
+				return false;
+			}
+			s.column_fill = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_SPAN:
+			if (!kw_only(r, kw_column_span, v)) {
+				return false;
+			}
+			s.column_span = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return parse_border_width(r, ctx, s.column_rule_width) && r.at_end();
+		case CSS_PROP_COLUMN_RULE_STYLE:
+			if (!kw_only(r, kw_border_style, v)) {
+				return false;
+			}
+			s.column_rule_style = (BorderStyle)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return css_parse_color(r, ctx, s.column_rule_color) && r.at_end();
+		case CSS_PROP_BREAK_BEFORE:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_before = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_AFTER:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_after = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_INSIDE:
+			if (!kw_only(r, kw_break_inside, v)) {
+				return false;
+			}
+			s.break_inside = (uint8_t)v;
+			return true;
+		case CSS_PROP_ORPHANS:
+		case CSS_PROP_WIDOWS: {
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			(p == CSS_PROP_ORPHANS ? s.orphans : s.widows) = n;
+			return true;
+		}
 		case CSS_PROP_OVERFLOW_X:
 		case CSS_PROP_OVERFLOW_Y:
 			if (!kw_only(r, kw_overflow, v)) {
@@ -2223,16 +2337,145 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			if (!css_parse_position(r, ctx, pos, 2)) {
 				return false;
 			}
+			float z = 0.0f;
 			if (!r.at_end()) {
-				float z;
 				if (!css_parse_length(r, ctx, z) || !r.at_end()) {
 					return false;
 				}
 			}
 			s.transform_origin[0] = pos[0];
 			s.transform_origin[1] = pos[1];
+			s.transform_origin_z = z;
 			return true;
 		}
+		case CSS_PROP_TRANSLATE: {
+			s.translate_property = TranslateProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			TranslateProperty t;
+			t.set = true;
+			if (!css_parse_length_percentage(r, ctx, t.x)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				if (!css_parse_length_percentage(r, ctx, t.y)) {
+					return false;
+				}
+				if (!r.at_end() && (!css_parse_length(r, ctx, t.z) || !r.at_end())) {
+					return false;
+				}
+			}
+			s.translate_property = t;
+			return true;
+		}
+		case CSS_PROP_ROTATE: {
+			s.rotate_property = RotateProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			RotateProperty ro;
+			ro.set = true;
+			bool have_axis = false, have_angle = false;
+			for (int guard = 0; guard < 4 && !r.at_end(); guard++) {
+				if (!have_axis && (r.peek_ident("x") || r.peek_ident("y") || r.peek_ident("z"))) {
+					const CssToken *k = r.next();
+					ro.axis[0] = css_ascii_eq(k->value, "x") ? 1.0f : 0.0f;
+					ro.axis[1] = css_ascii_eq(k->value, "y") ? 1.0f : 0.0f;
+					ro.axis[2] = css_ascii_eq(k->value, "z") ? 1.0f : 0.0f;
+					have_axis = true;
+					continue;
+				}
+				if (!have_axis && !have_angle && r.peek_type(CSS_TOKEN_NUMBER)) {
+					double ax[3];
+					for (int i = 0; i < 3; i++) {
+						if (!css_parse_number(r, ctx, ax[i])) {
+							return false;
+						}
+						ro.axis[i] = (float)ax[i];
+					}
+					have_axis = true;
+					continue;
+				}
+				if (!have_angle) {
+					double deg;
+					if (!css_parse_angle(r, ctx, deg, true)) {
+						return false;
+					}
+					ro.angle = (float)deg;
+					have_angle = true;
+					continue;
+				}
+				return false;
+			}
+			if (!have_angle || !r.at_end()) {
+				return false;
+			}
+			s.rotate_property = ro;
+			return true;
+		}
+		case CSS_PROP_SCALE: {
+			s.scale_property = ScaleProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			ScaleProperty sc;
+			sc.set = true;
+			int count = 0;
+			double v3[3] = { 1, 1, 1 };
+			while (!r.at_end() && count < 3) {
+				const CssToken *k = r.peek();
+				if (k->type == CSS_TOKEN_PERCENTAGE) {
+					v3[count++] = k->number / 100.0;
+					r.next();
+				} else if (!css_parse_number(r, ctx, v3[count])) {
+					return false;
+				} else {
+					count++;
+				}
+			}
+			if (count == 0 || !r.at_end()) {
+				return false;
+			}
+			sc.s[0] = (float)v3[0];
+			sc.s[1] = count >= 2 ? (float)v3[1] : (float)v3[0];
+			sc.s[2] = count >= 3 ? (float)v3[2] : 1.0f;
+			s.scale_property = sc;
+			return true;
+		}
+		case CSS_PROP_PERSPECTIVE: {
+			if (r.accept_ident("none")) {
+				s.perspective = 0.0f;
+				return r.at_end();
+			}
+			float d;
+			if (!css_parse_length(r, ctx, d) || !r.at_end() || d < 0.0f) {
+				return false;
+			}
+			s.perspective = MAX(d, 1.0f); // under 1px is 1px, and perspective: 0 is not none (CSS Transforms 2)
+			return true;
+		}
+		case CSS_PROP_PERSPECTIVE_ORIGIN: {
+			Length pos[2];
+			if (!css_parse_position(r, ctx, pos) || !r.at_end()) {
+				return false;
+			}
+			s.perspective_origin[0] = pos[0];
+			s.perspective_origin[1] = pos[1];
+			return true;
+		}
+		case CSS_PROP_TRANSFORM_STYLE:
+			if (!kw_only(r, kw_transform_style, v)) {
+				return false;
+			}
+			s.transform_style_preserve_3d = v == 1;
+			return true;
+		case CSS_PROP_BACKFACE_VISIBILITY:
+			if (!kw_only(r, kw_backface_visibility, v)) {
+				return false;
+			}
+			s.backface_hidden = v == 1;
+			return true;
 		case CSS_PROP_OBJECT_FIT:
 			if (!kw_only(r, kw_object_fit, v)) {
 				return false;
@@ -2286,6 +2529,66 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.forced_color_adjust = (uint8_t)v;
 			return true;
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE: {
+			SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			SvgPaint parsed;
+			if (r.accept_ident("none")) {
+				parsed.kind = SvgPaint::PAINT_NONE;
+			} else if (r.accept_ident("currentcolor")) {
+				parsed.kind = SvgPaint::PAINT_CURRENT_COLOR;
+			} else if (const CssToken *k = r.peek(); k && (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url")))) {
+				// A reference into the document (`url(#grad)`), not a file: kept as written.
+				parsed.kind = SvgPaint::PAINT_URL;
+				if (k->type == CSS_TOKEN_URL) {
+					parsed.url = k->value;
+					r.next();
+				} else {
+					TokenReader inner;
+					r.enter_block(inner);
+					const CssToken *str = inner.next();
+					if (!str || str->type != CSS_TOKEN_STRING) {
+						return false;
+					}
+					parsed.url = str->value;
+				}
+				if (!parsed.url.begins_with("#")) {
+					return false;
+				}
+				// A fallback colour after it is not used: a missing server draws nothing here.
+				if (!r.at_end()) {
+					Color ignored;
+					if (!css_parse_color(r, ctx, ignored) && !r.accept_ident("none")) {
+						return false;
+					}
+				}
+			} else if (css_parse_color(r, ctx, parsed.color)) {
+				parsed.kind = SvgPaint::PAINT_COLOR;
+			} else {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			paint = parsed;
+			return true;
+		}
+		case CSS_PROP_STROKE_WIDTH: {
+			float w = 0.0f;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+				w = (float)k->number;
+				r.next();
+			} else {
+				if (!css_parse_length(r, ctx, w, true)) {
+					return false;
+				}
+			}
+			if (!r.at_end() || w < 0.0f) {
+				return false;
+			}
+			s.stroke_width = w;
+			return true;
+		}
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -2972,6 +3275,108 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.container_names = names;
 			return true;
 		}
+		case CSS_PROP_ANCHOR_NAME: {
+			// none | <dashed-ident>#
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.anchor_names = names;
+				return r.at_end();
+			}
+			TokenReader part;
+			while (r.split_comma(part)) {
+				const CssToken *k = part.next();
+				if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !part.at_end()) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.anchor_names = names;
+			return true;
+		}
+		case CSS_PROP_POSITION_ANCHOR: {
+			// normal | auto | none | <dashed-ident>
+			if (r.accept_ident("normal")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			if (r.accept_ident("auto")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = true;
+				return r.at_end();
+			}
+			if (r.accept_ident("none")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = true;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !r.at_end()) {
+				return false;
+			}
+			s.position_anchor = StringName(k->value);
+			s.position_anchor_none = false;
+			s.position_anchor_auto = false;
+			return true;
+		}
+		case CSS_PROP_POSITION_AREA: {
+			if (r.accept_ident("none")) {
+				s.position_area = PositionArea();
+				return r.at_end();
+			}
+			PositionArea area;
+			if (!css_parse_position_area(r, area) || !r.at_end()) {
+				return false;
+			}
+			s.position_area = area;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_FALLBACKS: {
+			Vector<PositionTryOption> list;
+			if (!css_parse_position_try_fallbacks(r, list)) {
+				return false;
+			}
+			s.position_try_fallbacks = list;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_ORDER: {
+			static const CssKeyword kw_try_order[] = { { "normal", 0 }, { "most-width", 1 }, { "most-height", 2 }, { "most-block-size", 3 }, { "most-inline-size", 4 } };
+			if (!kw_only(r, kw_try_order, v)) {
+				return false;
+			}
+			s.position_try_order = (uint8_t)v;
+			return true;
+		}
+		case CSS_PROP_POSITION_VISIBILITY: {
+			// always | [ anchors-valid || anchors-visible || no-overflow ]
+			if (r.accept_ident("always")) {
+				s.position_visibility = ComputedStyle::POSITION_VISIBILITY_ALWAYS;
+				return r.at_end();
+			}
+			uint8_t bits = 0;
+			while (!r.at_end()) {
+				if (r.accept_ident("anchors-valid")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VALID;
+				} else if (r.accept_ident("anchors-visible")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VISIBLE;
+				} else if (r.accept_ident("no-overflow")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_NO_OVERFLOW;
+				} else {
+					return false;
+				}
+			}
+			if (bits == 0) {
+				return false;
+			}
+			s.position_visibility = bits;
+			return true;
+		}
 		case CSS_PROP_VIEW_TRANSITION_NAME: {
 			// none | <custom-ident>
 			if (r.accept_ident("none")) {
@@ -3074,6 +3479,11 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	} else {
 		s.outline_width = _snap_border_width(s.outline_width);
 	}
+	if (s.column_rule_style == BORDER_NONE || s.column_rule_style == BORDER_HIDDEN) {
+		s.column_rule_width = 0.0f;
+	} else {
+		s.column_rule_width = _snap_border_width(s.column_rule_width);
+	}
 	if (s.overflow_x != OVERFLOW_VISIBLE && s.overflow_x != OVERFLOW_CLIP && s.overflow_y == OVERFLOW_VISIBLE) {
 		s.overflow_y = OVERFLOW_AUTO;
 	} else if (s.overflow_y != OVERFLOW_VISIBLE && s.overflow_y != OVERFLOW_CLIP && s.overflow_x == OVERFLOW_VISIBLE) {
@@ -3087,6 +3497,14 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	bool parent_container = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
 	if (p_is_root || parent_container || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 		s.display = _blockify(s.display);
+	}
+	{
+		auto uses = [](const Length &l) { return l.calc.is_valid() && Object::cast_to<CalcNode>(l.calc.ptr())->uses_anchor(); };
+		bool any = uses(s.width) || uses(s.height) || uses(s.min_width) || uses(s.min_height) || uses(s.max_width) || uses(s.max_height);
+		for (int i = 0; i < 4 && !any; i++) {
+			any = uses(s.inset[i]) || uses(s.margin[i]);
+		}
+		s.uses_anchor_functions = any;
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
@@ -3158,7 +3576,7 @@ bool eq(const Gradient &a, const Gradient &b) {
 	return eq(a.stops, b.stops);
 }
 bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
-	if (a.image_kind != b.image_kind || a.url != b.url || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
+	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -3168,8 +3586,18 @@ bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
 	}
 	return a.image_kind != BackgroundLayer::IMAGE_GRADIENT || eq(a.gradient, b.gradient);
 }
+bool eq(const TranslateProperty &a, const TranslateProperty &b) {
+	return a.set == b.set && a.x == b.x && a.y == b.y && a.z == b.z;
+}
+bool eq(const RotateProperty &a, const RotateProperty &b) {
+	return a.set == b.set && a.angle == b.angle && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && a.axis[2] == b.axis[2];
+}
+bool eq(const ScaleProperty &a, const ScaleProperty &b) {
+	return a.set == b.set && a.s[0] == b.s[0] && a.s[1] == b.s[1] && a.s[2] == b.s[2];
+}
+bool eq(const TransformFunction &a, const TransformFunction &b);
 bool eq(const TransformFunction &a, const TransformFunction &b) {
-	if (a.kind != b.kind) {
+	if (a.kind != b.kind || a.z != b.z) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -3177,9 +3605,31 @@ bool eq(const TransformFunction &a, const TransformFunction &b) {
 			return false;
 		}
 	}
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 3; i++) {
+		if (a.axis[i] != b.axis[i]) {
+			return false;
+		}
+	}
+	for (int i = 0; i < 16; i++) {
 		if (a.matrix[i] != b.matrix[i]) {
 			return false;
+		}
+	}
+	if (a.blend.ptr() != b.blend.ptr()) {
+		const TransformBlend *x = static_cast<const TransformBlend *>(a.blend.ptr());
+		const TransformBlend *y = static_cast<const TransformBlend *>(b.blend.ptr());
+		if (!x || !y || x->t != y->t || x->from.size() != y->from.size() || x->to.size() != y->to.size()) {
+			return false;
+		}
+		for (int i = 0; i < x->from.size(); i++) {
+			if (!eq(x->from[i], y->from[i])) {
+				return false;
+			}
+		}
+		for (int i = 0; i < x->to.size(); i++) {
+			if (!eq(x->to[i], y->to[i])) {
+				return false;
+			}
 		}
 	}
 	return true;
@@ -3206,7 +3656,7 @@ bool eq(const GridRepeat &a, const GridRepeat &b) {
 	return a.kind == b.kind && a.count == b.count && a.insert_index == b.insert_index && eq(a.tracks, b.tracks) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridTrackList &a, const GridTrackList &b) {
-	return a.none == b.none && a.subgrid == b.subgrid && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
+	return a.none == b.none && a.subgrid == b.subgrid && a.masonry == b.masonry && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridLine &a, const GridLine &b) {
 	return a.kind == b.kind && a.value == b.value && a.name == b.name;
@@ -3352,6 +3802,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(touch_action)
 	PAINT(text_rendering)
 	PAINT(image_rendering)
+	PAINT(fill)
+	PAINT(stroke)
+	PAINT(stroke_width)
 	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)
@@ -3385,6 +3838,15 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	}
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
+	PAINT(transform_origin_z)
+	PAINT(translate_property)
+	PAINT(rotate_property)
+	PAINT(scale_property)
+	PAINT(perspective)
+	PAINT(perspective_origin[0])
+	PAINT(perspective_origin[1])
+	PAINT(transform_style_preserve_3d)
+	PAINT(backface_hidden)
 	PAINT(object_fit)
 	PAINT(content_visibility)
 	PAINT(object_position[0])
@@ -3416,6 +3878,18 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(justify_self)
 	LAYOUT(row_gap)
 	LAYOUT(column_gap)
+	LAYOUT(column_count)
+	LAYOUT(column_width)
+	LAYOUT(column_fill)
+	LAYOUT(column_span)
+	PAINT(column_rule_width)
+	PAINT(column_rule_style)
+	PAINT(column_rule_color)
+	LAYOUT(break_before)
+	LAYOUT(break_after)
+	LAYOUT(break_inside)
+	LAYOUT(orphans)
+	LAYOUT(widows)
 	LAYOUT(grid_template_columns)
 	LAYOUT(grid_template_rows)
 	LAYOUT(grid_template_areas)
@@ -3436,6 +3910,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	LAYOUT(anchor_names)
+	LAYOUT(position_anchor)
+	LAYOUT(position_anchor_none)
+	LAYOUT(position_anchor_auto)
+	LAYOUT(position_area)
+	LAYOUT(position_try_fallbacks)
+	LAYOUT(position_try_order)
+	LAYOUT(position_visibility)
 	PAINT(view_transition_name)
 	LAYOUT(appearance)
 	PAINT(accent_auto)

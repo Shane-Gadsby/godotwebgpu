@@ -46,6 +46,7 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
+#include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
@@ -154,6 +155,7 @@ private:
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 
@@ -321,6 +323,16 @@ private:
 	ForcedColors forced_colors = FORCED_COLORS_AUTO;
 	float text_scale = 1.0f;
 	float min_font_size = 0.0f;
+	// <canvas>, <video>, <iframe> (view/html_media.cpp): what they show, and how many frames deep this view is (an <iframe>'s document is
+	// an HtmlView with iframe_depth one more than the page that holds it).
+	HtmlUI::MediaHost media{ this };
+	int iframe_depth = 0;
+	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
+	float raster_scale_override = 0.0f;
+	float _raster_scale() const;
+	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
+	HashMap<StringName, String> env_overrides;
+	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
 	ColorVision color_vision = COLOR_VISION_NONE;
 	bool color_vision_correction = false;
 	Ref<ShaderMaterial> color_vision_material;
@@ -360,6 +372,18 @@ private:
 	void _sound_hover(HtmlUI::NodeId p_node, const Ref<InputEventMouse> &p_mouse);
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
+	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
+	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
+	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
+	double hdr_poll_time = 1e9; // seconds since the display was asked
+	struct HdrTest {
+		bool active = false;
+		bool enabled = false;
+		float reference_nits = 0.0f;
+	} hdr_test;
+	void _hdr_frame(double p_delta);
+	void _hdr_apply(float p_multiplier);
+	static void _bind_hdr_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
 		NodeRef dialog;
@@ -400,6 +424,42 @@ private:
 	HtmlUI::NodeId cursor_node = HtmlUI::INVALID_NODE;
 	Vector2 cursor_style_pos = Vector2(-1e9f, -1e9f);
 
+	// ---- Popovers (view/html_view_popover.cpp) ----
+	enum PopoverType {
+		POPOVER_NONE,
+		POPOVER_AUTO,
+		POPOVER_HINT,
+		POPOVER_MANUAL,
+	};
+	struct PopoverEntry {
+		NodeRef node;
+		NodeRef invoker;
+		NodeRef previous_focus; // restored when it hides with focus inside
+		PopoverType type = POPOVER_AUTO;
+	};
+	struct PendingToggle {
+		NodeRef node;
+		NodeRef source;
+		bool opened = false;
+	};
+	Vector<PopoverEntry> popovers; // the popovers that are showing, oldest first
+	Vector<PendingToggle> pending_toggles; // `toggle` events, fired at the start of the next update
+	NodeRef popover_down_target; // light dismiss: the popover the press went down in (none: outside every popover)
+	bool popover_down_valid = false;
+	PopoverType _popover_type(HtmlUI::NodeId p_node) const;
+	int _popover_index(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _nearest_open_popover(HtmlUI::NodeId p_node) const;
+	HtmlUI::NodeId _topmost_popover_ancestor(HtmlUI::NodeId p_node, HtmlUI::NodeId p_invoker, bool p_hint) const;
+	void _popover_hide_all_until(HtmlUI::NodeId p_endpoint, bool p_focus_previous, bool p_hints_only = false);
+	void _popover_finish_hide(int p_index, bool p_focus_previous, bool p_fire_events);
+	bool _popover_invoker_activate(HtmlUI::NodeId p_invoker);
+	HtmlUI::NodeId _popover_cancel_target() const; // the top layer's topmost thing Escape closes: a modal dialog or an auto popover
+	void _popover_pointer_down(HtmlUI::NodeId p_target);
+	void _popover_pointer_up(HtmlUI::NodeId p_target);
+	void _sync_popovers();
+	void _popover_focus_into(HtmlUI::NodeId p_popover);
+
+	void _fire_context_menu_from_input();
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
@@ -730,8 +790,25 @@ public:
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
 	bool is_animating() const { return animating; }
+	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
+	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).
+	void set_paper_white(float p_nits);
+	float get_paper_white() const { return paper_white; }
+	// The factor the page is scaled by now: paper white over the window's reference luminance while the window's HDR output is on
+	// and this view's viewport is a HDR 2D one; exactly 1 otherwise, so an SDR display is untouched.
+	float get_hdr_multiplier() const { return hdr_multiplier; }
+	static float compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output);
+	// Tests: answer as if the window's HDR output were on/off with this reference luminance (p_active false: ask the display again).
+	void set_hdr_test_environment(bool p_active, bool p_enabled = false, float p_reference_nits = 0.0f);
 	void note_input_event(const Ref<InputEvent> &p_event);
 	virtual void input(const Ref<InputEvent> &p_event) override;
+
+	// Popovers (HtmlElement.show_popover / hide_popover / toggle_popover, the popover attribute, popovertarget).
+	bool popover_show(HtmlUI::NodeId p_popover, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_hide(HtmlUI::NodeId p_popover);
+	bool popover_toggle(HtmlUI::NodeId p_popover, int p_force = -1, HtmlUI::NodeId p_invoker = HtmlUI::INVALID_NODE);
+	bool popover_is_open(HtmlUI::NodeId p_popover) const;
+	String popover_get_type(HtmlUI::NodeId p_popover) const;
 
 	// Dialogs (HtmlElement.show / show_modal / close).
 	void dialog_show(HtmlUI::NodeId p_dialog, bool p_modal);
@@ -782,6 +859,8 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
+	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
+	HTML_VIEW_LIMIT_ACCESSORS(max_iframe_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(update_budget_ms)
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
@@ -809,6 +888,14 @@ public:
 	ForcedColors get_forced_colors() const { return forced_colors; }
 	void set_text_scale(float p_scale);
 	float get_text_scale() const { return text_scale; }
+	// env(name): `safe-area-inset-top|right|bottom|left` from the display's safe area (cut-outs, rounded corners, a TV's
+	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
+	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
+	// title-safe area, say) with CSS text such as "24px"; an empty value takes it away again.
+	void set_raster_scale(float p_scale); // device pixels per CSS px for SVG; 0 follows the display and the canvas scale
+	float get_raster_scale() const { return raster_scale_override; }
+	void set_env_variable(const String &p_name, const String &p_value);
+	String get_env_variable(const String &p_name) const;
 	void set_min_font_size(float p_size);
 	float get_min_font_size() const { return min_font_size; }
 	void set_color_vision(ColorVision p_mode);

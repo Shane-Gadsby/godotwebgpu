@@ -1,0 +1,97 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 342.875,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 342.875,
+   "text": []
+  },
+  {
+   "path": "html>body>h1:nth-child(1)",
+   "id": "",
+   "tag": "h1",
+   "x": 24,
+   "y": 45.438,
+   "w": 752,
+   "h": 20,
+   "text": [
+    [
+     24,
+     35.438,
+     129.844,
+     39
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "panel",
+   "tag": "div",
+   "x": 64,
+   "y": 116.875,
+   "w": 422,
+   "h": 232,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)",
+   "id": "d",
+   "tag": "dialog",
+   "x": 60,
+   "y": 40,
+   "w": 332,
+   "h": 88,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 76,
+   "y": 56,
+   "w": 300,
+   "h": 56,
+   "text": [
+    [
+     76,
+     56,
+     52.969,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "s",
+   "tag": "span",
+   "x": 76,
+   "y": 76,
+   "w": 202,
+   "h": 36,
+   "text": []
+  }
+ ],
+ "fixture": "top_dialog_in_clipped_panel",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

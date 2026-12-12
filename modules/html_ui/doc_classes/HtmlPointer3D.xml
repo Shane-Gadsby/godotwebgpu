@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlPointer3D" inherits="Node3D" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A laser pointer for [HtmlView3D] panels: an XR controller, a gaze, a pinch or any aimed [Node3D].
+	</brief_description>
+	<description>
+		Its [code]-Z[/code] axis is the ray. Every frame it finds the nearest panel the ray hits and moves that panel's pointer ([method HtmlView3D.pointer_move]), presses and releases the left button with the controller's trigger, scrolls with its thumbstick, and shows a thin beam and a dot where it lands. Put it under an [XRController3D] and it reads [member button_action] and [member scroll_action] from it; anywhere else, drive it with [method set_pressed] and [method set_scroll_input] (a hand-tracking pinch, a gamepad-aimed laser, a test). A held button keeps the panel it went down on, so a drag carries on past the edge. Give each pointer its own [member pointer_id] (the mouse is [code]0[/code]).
+		Not tried on an XR headset; the pointer logic is covered by tests that aim the node by hand.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_hit_distance" qualifiers="const">
+			<return type="float" />
+			<description>
+				How far along the ray the target was hit.
+			</description>
+		</method>
+		<method name="get_hit_point" qualifiers="const">
+			<return type="Vector3" />
+			<description>
+				Where the ray hit the target, in world space.
+			</description>
+		</method>
+		<method name="get_target" qualifiers="const">
+			<return type="HtmlView3D" />
+			<description>
+				The panel the pointer is on, or [code]null[/code].
+			</description>
+		</method>
+		<method name="has_target_hit" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the ray is on the target's surface now (not dragging off it).
+			</description>
+		</method>
+		<method name="is_pressed" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the pointer's button is down on a panel.
+			</description>
+		</method>
+		<method name="set_pressed">
+			<return type="void" />
+			<param index="0" name="pressed" type="bool" />
+			<description>
+				Presses the button, as the trigger does. Combined with the controller's trigger.
+			</description>
+		</method>
+		<method name="set_scroll_input">
+			<return type="void" />
+			<param index="0" name="stick" type="Vector2" />
+			<description>
+				The thumbstick as the player holds it (x right, y up), for a pointer with no controller. Pulling back scrolls the page down.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="button_action" type="StringName" setter="set_button_action" getter="get_button_action" default="&amp;&quot;trigger_click&quot;">
+			The controller button that presses.
+		</member>
+		<member name="controller_path" type="NodePath" setter="set_controller_path" getter="get_controller_path" default="NodePath(&quot;&quot;)">
+			The [XRController3D] to read. Empty uses the parent when it is one.
+		</member>
+		<member name="enabled" type="bool" setter="set_enabled" getter="is_enabled" default="true">
+			Whether the pointer aims at panels. Off lets go of the panel it was on.
+		</member>
+		<member name="max_distance" type="float" setter="set_max_distance" getter="get_max_distance" default="10.0">
+			How far the ray reaches, in metres.
+		</member>
+		<member name="pointer_id" type="int" setter="set_pointer_id" getter="get_pointer_id" default="1">
+			The id this pointer has on the panels.
+		</member>
+		<member name="ray_color" type="Color" setter="set_ray_color" getter="get_ray_color" default="Color(0.35, 0.75, 1, 0.85)">
+			The colour of the beam and the dot.
+		</member>
+		<member name="ray_width" type="float" setter="set_ray_width" getter="get_ray_width" default="0.004">
+			The width of the beam in metres.
+		</member>
+		<member name="scroll_action" type="StringName" setter="set_scroll_action" getter="get_scroll_action" default="&amp;&quot;primary&quot;">
+			The controller's [Vector2] input that scrolls.
+		</member>
+		<member name="scroll_deadzone" type="float" setter="set_scroll_deadzone" getter="get_scroll_deadzone" default="0.25">
+			The thumbstick travel that does nothing.
+		</member>
+		<member name="scroll_speed" type="float" setter="set_scroll_speed" getter="get_scroll_speed" default="6.0">
+			Wheel notches per second at full deflection.
+		</member>
+		<member name="show_ray" type="bool" setter="set_show_ray" getter="get_show_ray" default="true">
+			Whether the beam and the dot are drawn.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>t3d_flip</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:#f1ede4}
+.slot{position:absolute;width:105px;height:120px;perspective:520px}
+.card{position:relative;width:100%;height:100%;transform-style:preserve-3d;transition:transform .7s cubic-bezier(.3,.1,.2,1)}
+.card.on{transform:rotateY(180deg)}
+.f,.b{position:absolute;inset:0;box-sizing:border-box;border-radius:10px;backface-visibility:hidden;padding:12px;color:#fff;display:flex;flex-direction:column;justify-content:space-between}
+.f{background:linear-gradient(135deg,#d6453d,#f2a33a);border:3px solid #7a1f1a}
+.b{background:linear-gradient(135deg,#2f6fd0,#35c0b0);border:3px solid #123a7a;transform:rotateY(180deg)}
+b{font-size:30px;line-height:34px}
+span{font-size:12px;opacity:.85}
+.cap{position:absolute;left:20px;top:8px;color:#5b5650;font-size:12px}
+</style>
+</head>
+<body>
+<div class=cap>24 cards, each a preserve-3d card with two backface-hidden faces; the class "on" turns them over with a staggered transition</div>
+<div class=slot style="left:20px;top:34px"><div class=card id=c0 style="transition-delay:0.00s"><div class=f><b>01</b><span>front</span></div><div class=b><b>01</b><span>back</span></div></div></div>
+<div class=slot style="left:145px;top:34px"><div class=card id=c1 style="transition-delay:0.08s"><div class=f><b>02</b><span>front</span></div><div class=b><b>02</b><span>back</span></div></div></div>
+<div class=slot style="left:270px;top:34px"><div class=card id=c2 style="transition-delay:0.16s"><div class=f><b>03</b><span>front</span></div><div class=b><b>03</b><span>back</span></div></div></div>
+<div class=slot style="left:395px;top:34px"><div class=card id=c3 style="transition-delay:0.24s"><div class=f><b>04</b><span>front</span></div><div class=b><b>04</b><span>back</span></div></div></div>
+<div class=slot style="left:520px;top:34px"><div class=card id=c4 style="transition-delay:0.32s"><div class=f><b>05</b><span>front</span></div><div class=b><b>05</b><span>back</span></div></div></div>
+<div class=slot style="left:645px;top:34px"><div class=card id=c5 style="transition-delay:0.40s"><div class=f><b>06</b><span>front</span></div><div class=b><b>06</b><span>back</span></div></div></div>
+<div class=slot style="left:20px;top:174px"><div class=card id=c6 style="transition-delay:0.08s"><div class=f><b>07</b><span>front</span></div><div class=b><b>07</b><span>back</span></div></div></div>
+<div class=slot style="left:145px;top:174px"><div class=card id=c7 style="transition-delay:0.16s"><div class=f><b>08</b><span>front</span></div><div class=b><b>08</b><span>back</span></div></div></div>
+<div class=slot style="left:270px;top:174px"><div class=card id=c8 style="transition-delay:0.24s"><div class=f><b>09</b><span>front</span></div><div class=b><b>09</b><span>back</span></div></div></div>
+<div class=slot style="left:395px;top:174px"><div class=card id=c9 style="transition-delay:0.32s"><div class=f><b>10</b><span>front</span></div><div class=b><b>10</b><span>back</span></div></div></div>
+<div class=slot style="left:520px;top:174px"><div class=card id=c10 style="transition-delay:0.40s"><div class=f><b>11</b><span>front</span></div><div class=b><b>11</b><span>back</span></div></div></div>
+<div class=slot style="left:645px;top:174px"><div class=card id=c11 style="transition-delay:0.48s"><div class=f><b>12</b><span>front</span></div><div class=b><b>12</b><span>back</span></div></div></div>
+<div class=slot style="left:20px;top:314px"><div class=card id=c12 style="transition-delay:0.16s"><div class=f><b>13</b><span>front</span></div><div class=b><b>13</b><span>back</span></div></div></div>
+<div class=slot style="left:145px;top:314px"><div class=card id=c13 style="transition-delay:0.24s"><div class=f><b>14</b><span>front</span></div><div class=b><b>14</b><span>back</span></div></div></div>
+<div class=slot style="left:270px;top:314px"><div class=card id=c14 style="transition-delay:0.32s"><div class=f><b>15</b><span>front</span></div><div class=b><b>15</b><span>back</span></div></div></div>
+<div class=slot style="left:395px;top:314px"><div class=card id=c15 style="transition-delay:0.40s"><div class=f><b>16</b><span>front</span></div><div class=b><b>16</b><span>back</span></div></div></div>
+<div class=slot style="left:520px;top:314px"><div class=card id=c16 style="transition-delay:0.48s"><div class=f><b>17</b><span>front</span></div><div class=b><b>17</b><span>back</span></div></div></div>
+<div class=slot style="left:645px;top:314px"><div class=card id=c17 style="transition-delay:0.56s"><div class=f><b>18</b><span>front</span></div><div class=b><b>18</b><span>back</span></div></div></div>
+<div class=slot style="left:20px;top:454px"><div class=card id=c18 style="transition-delay:0.24s"><div class=f><b>19</b><span>front</span></div><div class=b><b>19</b><span>back</span></div></div></div>
+<div class=slot style="left:145px;top:454px"><div class=card id=c19 style="transition-delay:0.32s"><div class=f><b>20</b><span>front</span></div><div class=b><b>20</b><span>back</span></div></div></div>
+<div class=slot style="left:270px;top:454px"><div class=card id=c20 style="transition-delay:0.40s"><div class=f><b>21</b><span>front</span></div><div class=b><b>21</b><span>back</span></div></div></div>
+<div class=slot style="left:395px;top:454px"><div class=card id=c21 style="transition-delay:0.48s"><div class=f><b>22</b><span>front</span></div><div class=b><b>22</b><span>back</span></div></div></div>
+<div class=slot style="left:520px;top:454px"><div class=card id=c22 style="transition-delay:0.56s"><div class=f><b>23</b><span>front</span></div><div class=b><b>23</b><span>back</span></div></div></div>
+<div class=slot style="left:645px;top:454px"><div class=card id=c23 style="transition-delay:0.64s"><div class=f><b>24</b><span>front</span></div><div class=b><b>24</b><span>back</span></div></div></div>
+</body>
+</html>

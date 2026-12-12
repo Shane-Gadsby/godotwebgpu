@@ -37,7 +37,7 @@ def create_engine_file(env, target, source, externs, threads_enabled):
     return env.Substfile(target=target, source=[env.File(s) for s in source], SUBST_DICT=subst_dict)
 
 
-def create_template_zip(env, js, wasm, side):
+def create_template_zip(env, js, wasm, side, glue=None):
     binary_name = "godot.editor" if env.editor_build else "godot"
     zip_dir = env.Dir(env.GetTemplateZipPath())
     in_files = [
@@ -54,6 +54,13 @@ def create_template_zip(env, js, wasm, side):
     if env["dlink_enabled"]:
         in_files.append(side)  # Side wasm (contains the actual Godot code).
         out_files.append(zip_dir.File(binary_name + ".side.wasm"))
+
+    # A WebGL 2 template also carries the Emscripten glue alone (without the Engine class that
+    # godot.js appends to it): an export with the "WebGPU with WebGL 2 fallback" renderer loads it
+    # next to the WebGPU build's godot.js, which already defines Engine.
+    if glue is not None and not env.editor_build:
+        in_files.append(glue)
+        out_files.append(zip_dir.File(binary_name + ".glue.js"))
 
     # WebGPU SPIR-V→WGSL conversion is handled by SPIRV-Cross, compiled directly
     # into the engine WASM binary. No separate translator module needed.

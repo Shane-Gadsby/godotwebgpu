@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_nested</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:2;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+p{margin:0;background:#ccf}
+.in{columns:2;column-gap:10px;background:#cfc}
+</style>
+</head>
+<body>
+<div class="mc" id="o"><p id="o1">one</p><div class="in" id="i1"><p id="i2">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo</p></div><p id="o2">two</p><p id="o3">three</p><p id="o4">four four four four four four four four four four</p></div>
+</body>
+</html>

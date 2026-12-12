@@ -262,6 +262,8 @@ public:
 	// Lays out the block-level children of p_box (content box at p_content_left/top in the box's own frame). Returns the
 	// content height. p_top_adjoin / p_bottom_adjoin: whether the first/last child's margins may collapse through p_box.
 	float layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty);
+	// Multi-column layout (multicol_layout.cpp): lays out the content of a multicol container in columns, returns its height.
+	float layout_multicol(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, float p_max_content_h, bool &r_empty);
 	void layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
 	void place_outside_marker(BoxId p_marker, BoxId p_item);
 	// Block-level child placement helper shared with the ICB: resolves auto margins and returns the child's x.
@@ -292,6 +294,14 @@ public:
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
+
+	// ---- anchor_layout.cpp ----
+	void defer_anchored(BoxId p_box); // an absolutely positioned box that names an anchor waits until everything else is placed
+	void layout_anchored(); // the pass that lays the waiting boxes out (and the ones their layout adds)
+	bool anchored_ready(BoxId p_anchor); // lays out the waiting boxes an anchor is, or is inside, first; false on a cycle
+	void layout_anchored_box(BoxId p_box);
+	bool anchor_clipped(BoxId p_box, const ComputedStyle *p_style);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 

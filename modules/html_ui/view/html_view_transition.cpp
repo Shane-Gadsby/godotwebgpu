@@ -367,7 +367,7 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 
 Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update) {
 	if (active) {
-		_end(p_view, true); // A new transition skips the one that runs: it ends at once, in the state it is in.
+		_end(p_view, true, false); // A new transition skips the one that runs: it ends at once, in the state it is in. It updates next.
 	}
 	Ref<HtmlViewTransition> transition;
 	transition.instantiate();
@@ -499,12 +499,12 @@ void ViewTransitions::tick(HtmlView &p_view) {
 			}
 		}
 	}
-	_end(p_view, false);
+	_end(p_view, false, true);
 }
 
 void ViewTransitions::skip(HtmlView &p_view, HtmlViewTransition *p_transition) {
 	if (active && current.ptr() == p_transition) {
-		_end(p_view, true);
+		_end(p_view, true, true);
 	} else if (!p_transition->finished) {
 		p_transition->finished = true;
 		p_transition->skipped = true;
@@ -512,7 +512,7 @@ void ViewTransitions::skip(HtmlView &p_view, HtmlViewTransition *p_transition) {
 	}
 }
 
-void ViewTransitions::_end(HtmlView &p_view, bool p_skipped) {
+void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	Ref<HtmlViewTransition> transition = current;
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (overlay_root != INVALID_NODE && p_view.dom.is_alive(overlay_root)) {
@@ -546,6 +546,11 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped) {
 	p_view.paint_forced = true;
 	p_view.sheets_dirty = true;
 	p_view.queue_update();
+	if (p_repaint) {
+		// Draw the page into the view's own item now: the holder and the page's items under it are gone, and left to the next
+		// frame's update the frame this ends in would show nothing at all (task 231).
+		p_view._update(false);
+	}
 	if (transition.is_valid() && !transition->finished) {
 		transition->finished = true;
 		transition->skipped = p_skipped;
@@ -556,6 +561,6 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped) {
 void ViewTransitions::clear(HtmlView &p_view) {
 	if (active) {
 		overlay_root = INVALID_NODE; // The DOM is gone with the document.
-		_end(p_view, true);
+		_end(p_view, true, false);
 	}
 }

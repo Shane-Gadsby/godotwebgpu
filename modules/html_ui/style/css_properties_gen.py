@@ -36,6 +36,9 @@ SHORTHAND_KINDS = [
     "fontvariant",
     "animrange",
     "timeline",
+    "columns",
+    "columnrule",
+    "positiontry",
     "mask",
     "textstroke",
 ]

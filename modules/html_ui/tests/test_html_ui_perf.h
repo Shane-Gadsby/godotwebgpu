@@ -522,6 +522,19 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 				return where + vformat(": inline fragment %d differs", i);
 			}
 		}
+		if (x.block_fragments.size() != y.block_fragments.size() || x.column_rules.size() != y.column_rules.size()) {
+			return where + ": column fragment or rule counts differ";
+		}
+		for (int i = 0; i < x.block_fragments.size(); i++) {
+			if (!same_rect(x.block_fragments[i].border_rect, y.block_fragments[i].border_rect) || x.block_fragments[i].first != y.block_fragments[i].first || x.block_fragments[i].last != y.block_fragments[i].last) {
+				return where + vformat(": column fragment %d differs", i);
+			}
+		}
+		for (int i = 0; i < x.column_rules.size(); i++) {
+			if (!same_rect(x.column_rules[i], y.column_rules[i])) {
+				return where + vformat(": column rule %d differs", i);
+			}
+		}
 		BoxId ca = x.first_child, cb = y.first_child;
 		LocalVector<Pair> kids;
 		while (ca != INVALID_BOX && cb != INVALID_BOX) {

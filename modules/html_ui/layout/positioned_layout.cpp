@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "anchor_layout.h"
 #include "layout_internal.h"
 
 // Positioned layout: relative offsets (CSS 2 section 9.4.3) and absolute / fixed boxes (sections 10.3.7 and 10.6.4).
@@ -64,6 +65,17 @@ void FlowCtx::layout_positioned(BoxId p_cb) {
 	for (BoxId i : *list) {
 		ids.push_back(i);
 	}
+	Rect2 cbr = positioned_cb_rect(p_cb);
+	for (BoxId id : ids) {
+		if (st(id).uses_anchor_positioning()) {
+			defer_anchored(id); // placed against its anchors when everything else is (anchor_layout.cpp)
+			continue;
+		}
+		layout_one_positioned(id, cbr);
+	}
+}
+
+Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
 	Rect2 cbr;
 	Box &cb = b(p_cb);
 	if (p_cb == 0) {
@@ -87,9 +99,7 @@ void FlowCtx::layout_positioned(BoxId p_cb) {
 	} else {
 		cbr = cb.scrollport_rect();
 	}
-	for (BoxId id : ids) {
-		layout_one_positioned(id, cbr);
-	}
+	return cbr;
 }
 
 void LayoutEngine::layout_positioned_descendants(BoxId p_containing_block) {
@@ -101,6 +111,12 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	const ComputedStyle &s = st(p_box);
 	Box &bx0 = b(p_box);
 	Rect2 p_cbr = bx0.has_abspos_cb ? bx0.abspos_cb : p_cbr_in; // a grid area replaces the padding box
+	// Anchor positioning: while the session lives, anchor() and anchor-size() in this box's lengths resolve against its anchors.
+	AnchorSession anchor_session(*this, p_box, p_cbr, s.uses_anchor_positioning());
+	AnchorSession *as = anchor_session.active ? &anchor_session : nullptr;
+	if (as) {
+		p_cbr = as->inset_modified_cb(); // the position-area cell, or the containing block
+	}
 	Vector2 static_pos = bx0.border_rect.position;
 	if (bx0.has_static_area) {
 		static_pos = bx0.static_area.position; // aligned within the area once the size is known, below
@@ -122,10 +138,25 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	const float bar_w = bx.scrollbar.left + bx.scrollbar.right;
 	const float bar_h = bx.scrollbar.top + bx.scrollbar.bottom;
 
-	const float left = inset_value(s.inset[3], cb_w);
-	const float right = inset_value(s.inset[1], cb_w);
-	const float top = inset_value(s.inset[0], cb_h);
-	const float bottom = inset_value(s.inset[2], cb_h);
+	auto inset_of = [&](int p_index, float p_basis) {
+		return as ? as->inset(p_index, s.inset[p_index], p_basis) : inset_value(s.inset[p_index], p_basis);
+	};
+	float left = inset_of(3, cb_w);
+	float right = inset_of(1, cb_w);
+	float top = inset_of(0, cb_h);
+	float bottom = inset_of(2, cb_h);
+	// With a position-area an auto inset is the edge of the cell: the box is aligned inside it, not at its static position.
+	if (as && as->area_set()) {
+		left = Math::is_nan(left) ? 0.0f : left;
+		right = Math::is_nan(right) ? 0.0f : right;
+		top = Math::is_nan(top) ? 0.0f : top;
+		bottom = Math::is_nan(bottom) ? 0.0f : bottom;
+	}
+	const AnchorSession::Align align_x = as ? as->alignment(true) : AnchorSession::ALIGN_MODE_NORMAL;
+	const AnchorSession::Align align_y = as ? as->alignment(false) : AnchorSession::ALIGN_MODE_NORMAL;
+	// A box that is aligned (not stretched) in an axis is as big as its content (fit-content) when its size is auto.
+	const bool shrink_x = as && as->area_set() && align_x != AnchorSession::ALIGN_MODE_STRETCH;
+	const bool shrink_y = as && as->area_set() && align_y != AnchorSession::ALIGN_MODE_STRETCH;
 	const bool l_auto = Math::is_nan(left), r_auto = Math::is_nan(right), t_auto = Math::is_nan(top), b_auto = Math::is_nan(bottom);
 	const bool ml_auto = s.margin[3].kind == Length::AUTO, mr_auto = s.margin[1].kind == Length::AUTO;
 	const bool mt_auto = s.margin[0].kind == Length::AUTO, mb_auto = s.margin[2].kind == Length::AUTO;
@@ -163,7 +194,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	} else if (s.width.kind == Length::MAX_CONTENT) {
 		border_w = intrinsic_border_width(p_box, INTRINSIC_MAX);
 		w_specified = true;
-	} else if (!l_auto && !r_auto && s.width.kind != Length::FIT_CONTENT) {
+	} else if (!l_auto && !r_auto && s.width.kind != Length::FIT_CONTENT && !shrink_x) {
 		border_w = MAX(bp_w, cb_w - left - right - ml - mr);
 	} else {
 		float left_used = l_auto ? static_x : left;
@@ -220,7 +251,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 			float v = s.height.resolve(cb_h);
 			forced_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
-		} else if (!t_auto && !b_auto && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
+		} else if (!t_auto && !b_auto && !shrink_y && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
 			forced_h = eng.clamp_height(p_box, MAX(bp_h, cb_h - top - bottom - mt - mb), cb_h);
 		}
 		AvailableSpace lsp;
@@ -267,6 +298,18 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		y_border = static_y + off + mt;
 	} else {
 		y_border = static_y + mt;
+	}
+	if (as) {
+		tree.anchor_last_avail = Rect2(p_cbr.position.x + (l_auto ? 0.0f : left), p_cbr.position.y + (t_auto ? 0.0f : top), cb_w - (l_auto ? 0.0f : left) - (r_auto ? 0.0f : right), cb_h - (t_auto ? 0.0f : top) - (b_auto ? 0.0f : bottom));
+		tree.anchor_last_failed = as->failed_any();
+	}
+	// Alignment of a box smaller than the space it has (position-area, anchor-center, justify-self / align-self): the auto margins
+	// are 0 there, the box goes where its alignment says.
+	if (as && align_x != AnchorSession::ALIGN_MODE_NORMAL && align_x != AnchorSession::ALIGN_MODE_STRETCH) {
+		x_border = as->place(true, align_x, border_w, ml, mr, left, right, l_auto, r_auto);
+	}
+	if (as && align_y != AnchorSession::ALIGN_MODE_NORMAL && align_y != AnchorSession::ALIGN_MODE_STRETCH) {
+		y_border = as->place(false, align_y, border_h, mt, mb, top, bottom, t_auto, b_auto);
 	}
 	bxf.margin.left = ml;
 	bxf.margin.right = mr;

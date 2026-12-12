@@ -86,6 +86,9 @@ struct DisplayListContext {
 	ScrollbarSource *scrollbars = nullptr; // how scrollbars look; without it every scroll container gets the plain overlay thumbs
 	const HashSet<NodeId> *font_size_animating = nullptr; // elements whose font-size is being animated (StyleEngine::get_font_size_animating())
 	const class ResourceGate *gate = nullptr; // which paths and image sizes the page may use (dom/html_limits.h); null: anything
+	const struct StyleResult *styles = nullptr; // computed styles: an inline <svg> is written out with its fill, stroke and colour
+	const class MediaProvider *media = nullptr; // the textures of <canvas> and <video>
+	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

@@ -1,0 +1,189 @@
+/* The backpack and its context menu. The menu's own rules are the second half of the file. */
+
+@font-face {
+	font-family: "Inter";
+	src: url(fonts/Inter_Regular.woff2);
+	font-weight: 400;
+}
+
+@font-face {
+	font-family: "Inter";
+	src: url(fonts/Inter_Bold.woff2);
+	font-weight: 700;
+}
+
+:root {
+	--ink: #eaf0ff;
+	--muted: #8f9bc4;
+	--panel: #1b2236;
+	--raised: #262f4d;
+	--line: #3b4875;
+	--accent: #ffb02e;
+	--danger: #f4476b;
+}
+
+html {
+	font-family: "Inter", sans-serif;
+	font-size: 18px;
+	color: var(--ink);
+	background-color: #0e1424;
+}
+
+body {
+	margin: 0;
+}
+
+main {
+	min-height: 720px;
+	box-sizing: border-box;
+	padding: 48px 72px;
+}
+
+h1 {
+	margin: 0 0 4px;
+	font-size: 34px;
+}
+
+.hint,
+.status {
+	margin: 0 0 24px;
+	color: var(--muted);
+}
+
+kbd {
+	padding: 1px 6px;
+	border: 1px solid var(--line);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+	color: var(--ink);
+}
+
+.status {
+	margin-top: 28px;
+	color: var(--accent);
+}
+
+.slots {
+	display: grid;
+	grid-template-columns: repeat(3, 260px);
+	gap: 16px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.slot {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	height: 72px;
+	padding: 0 16px;
+	border: 2px solid var(--line);
+	border-radius: 10px;
+	background-color: var(--panel);
+}
+
+.slot:hover {
+	background-color: var(--raised);
+}
+
+.slot:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.slot .icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 8px;
+	background-color: var(--raised);
+	color: var(--accent);
+	font-weight: 700;
+}
+
+/* ---- The context menu ---- */
+
+/* The point the menu opens at: nothing to see, and the menu's anchor. */
+#pt {
+	position: fixed;
+	left: 0;
+	top: 0;
+	width: 0;
+	height: 0;
+	anchor-name: --pointer;
+	pointer-events: none;
+}
+
+.menu {
+	/* Opens below and to the right of the point; when that leaves the view it flips: to the left, then upwards, then both. */
+	position-anchor: --pointer;
+	inset: auto;
+	top: anchor(bottom);
+	left: anchor(right);
+	position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+	margin: 4px 0 0;
+	min-width: 190px;
+	padding: 6px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background-color: var(--panel);
+	color: var(--ink);
+	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+	/* The arrow keys and the D-pad stay in the menu (and wrap round it). */
+	-godot-focus-group: group;
+	-godot-focus-wrap: wrap;
+}
+
+/* A submenu sits beside the item that opened it (its implicit anchor, the button with popovertarget), top edges level, and
+   flips to the other side at the edge of the view. */
+.submenu {
+	position-anchor: auto;
+	top: auto;
+	left: auto;
+	margin: 0 0 0 4px;
+	position-area: right span-bottom;
+	position-try-fallbacks: flip-inline;
+}
+
+.menu .title {
+	padding: 4px 12px 8px;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+.item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	box-sizing: border-box;
+	width: 100%;
+	height: 38px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 6px;
+	background-color: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+}
+
+.item:hover,
+.item:focus {
+	outline: none;
+	background-color: var(--raised);
+}
+
+.item:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.item.danger {
+	color: var(--danger);
+}
+
+.chevron {
+	color: var(--muted);
+}

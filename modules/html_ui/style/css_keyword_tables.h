@@ -113,7 +113,17 @@ static const CssKeyword kw_forced_color_adjust[] = { { "auto", 0 }, { "none", 1 
 static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
 static const CssKeyword kw_blend_mode[] = { { "normal", 0 }, { "multiply", 1 }, { "screen", 2 }, { "overlay", 3 }, { "darken", 4 }, { "lighten", 5 }, { "color-dodge", 6 }, { "color-burn", 7 }, { "hard-light", 8 }, { "soft-light", 9 }, { "difference", 10 }, { "exclusion", 11 }, { "hue", 12 }, { "saturation", 13 }, { "color", 14 }, { "luminosity", 15 }, { "plus-lighter", 16 } };
 static const CssKeyword kw_isolation[] = { { "auto", 0 }, { "isolate", 1 } };
+static const CssKeyword kw_transform_style[] = { { "flat", 0 }, { "preserve-3d", 1 } };
+static const CssKeyword kw_backface_visibility[] = { { "visible", 0 }, { "hidden", 1 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
+static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
+static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };
+static const CssKeyword kw_break_between[] = {
+	{ "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "always", BREAK_ALWAYS }, { "all", BREAK_ALL }, { "avoid-page", BREAK_AVOID_PAGE },
+	{ "page", BREAK_PAGE }, { "left", BREAK_LEFT }, { "right", BREAK_RIGHT }, { "recto", BREAK_RECTO }, { "verso", BREAK_VERSO },
+	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
+};
+static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };
@@ -188,7 +198,7 @@ static const CssKeyword kw_align[] = {
 	{ "auto", ALIGN_AUTO }, { "normal", ALIGN_NORMAL }, { "stretch", ALIGN_STRETCH }, { "start", ALIGN_START }, { "end", ALIGN_END },
 	{ "flex-start", ALIGN_FLEX_START }, { "flex-end", ALIGN_FLEX_END }, { "center", ALIGN_CENTER }, { "baseline", ALIGN_BASELINE },
 	{ "last baseline", ALIGN_LAST_BASELINE }, { "space-between", ALIGN_SPACE_BETWEEN }, { "space-around", ALIGN_SPACE_AROUND },
-	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }
+	{ "space-evenly", ALIGN_SPACE_EVENLY }, { "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END }, { "anchor-center", ALIGN_ANCHOR_CENTER }
 };
 
 } // namespace HtmlUI

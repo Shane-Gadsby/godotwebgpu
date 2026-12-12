@@ -41,11 +41,13 @@
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
+#include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
+#include "view/html_view_3d.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -83,6 +85,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
 	GDREGISTER_CLASS(HtmlView);
+	GDREGISTER_CLASS(HtmlView3D);
+	GDREGISTER_CLASS(HtmlPointer3D);
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
@@ -97,6 +101,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+	// HDR UI brightness (view/html_view_hdr.cpp): the nits a page's white is shown at on an HDR display; 0 is the window's reference white.
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/hdr/paper_white_nits", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
@@ -134,6 +140,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_import_depth", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 8);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_image_dimension", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:px"), 8192);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_images", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_svg_cache_bytes", PROPERTY_HINT_RANGE, "0,1073741824,1,or_greater,suffix:B"), 32 * 1024 * 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_iframe_depth", PROPERTY_HINT_RANGE, "0,16,1,or_greater"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_animations", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 2048);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);
@@ -161,6 +169,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::FontResolver::clear_font_faces();
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
+	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();
 	HtmlInputGlyphs::free_default();
 }

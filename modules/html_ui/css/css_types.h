@@ -153,7 +153,9 @@ enum PseudoClass : uint8_t {
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
 	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
 	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
-	PSEUDO_OPEN, // :open, :popover-open (a select's picker is showing)
+	PSEUDO_OPEN, // :open (a select's picker is showing)
+	PSEUDO_POPOVER_OPEN, // :popover-open (a popover that is showing)
+	PSEUDO_TOP_LAYER, // :-godot-top-layer: the element is in the top layer
 	PSEUDO_REQUIRED,
 	PSEUDO_OPTIONAL,
 	PSEUDO_READ_ONLY,
@@ -193,6 +195,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_MARKER,
 	PSEUDO_ELEMENT_FIRST_LINE, // ::first-line: styles the first formatted line of a block container (box_tree/inline layout apply it)
 	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
+	PSEUDO_ELEMENT_BACKDROP, // ::backdrop of an element in the top layer
 	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)
 	PSEUDO_ELEMENT_SCROLLBAR_THUMB,
@@ -274,6 +277,7 @@ enum CssRuleType : uint8_t {
 	CSS_RULE_STARTING_STYLE, // @starting-style: child_rules apply only to the style an element is first shown with
 	CSS_RULE_VIEW_TRANSITION, // @view-transition: declarations (navigation, types)
 	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
+	CSS_RULE_POSITION_TRY, // @position-try --name { insets, margins, sizes, alignment, position-area }
 };
 
 struct CssKeyframe {
@@ -304,7 +308,7 @@ struct CssRule {
 	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
 	String import_layer;
 	Vector<CssKeyframe> keyframes; // @keyframes.
-	String name; // @keyframes / @container name, @property name.
+	String name; // @keyframes / @container name, @property name, @position-try name.
 };
 
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.

@@ -33,6 +33,7 @@
 #include "../dom/html_dom.h"
 #include "../paint/clip_geometry.h"
 #include "paragraph_cache.h"
+#include "transform_context.h"
 
 #include "core/variant/array.h"
 #include "servers/text/text_server.h"
@@ -62,6 +63,15 @@ void LayoutTree::clear() {
 	anonymous_styles.clear();
 	node_to_box.clear();
 	positioned_children.clear();
+	top_layer.clear();
+	anchored.clear();
+	anchored_next = 0;
+	anchored_state.clear();
+	anchored_static.clear();
+	anchor_trial = false;
+	anchor_trial_deferred.clear();
+	anchor_index.clear();
+	has_anchored = false;
 	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
@@ -93,7 +103,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && s->transform.is_empty() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip_path.kind == ClipPath::NONE && !s->has_mask() && s->box_reflect.none) {
+	if (!positioned && !s->has_transform_family() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip_path.kind == ClipPath::NONE && !s->has_mask() && s->box_reflect.none) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -118,15 +128,42 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 	if (p_box.type == BOX_TEXT) {
 		return false;
 	}
+	if (p_box.block_fragments.size() >= 2) {
+		// A block cut over columns is only where its pieces are, not in the gaps between them.
+		for (int i = 0; i < p_box.block_fragments.size(); i++) {
+			if (p_box.block_fragments[i].border_rect.has_point(p_point)) {
+				return true;
+			}
+		}
+		return false;
+	}
 	return p_box.border_rect.has_point(p_point);
+}
+
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2(), const Matrix4 *p_plane = nullptr);
+
+// The planes of a 3D rendering context, nearest first: the first that is hit takes the pointer.
+BoxId hit_context(const HitCtx &p_ctx_in, BoxId p_root, bool p_has_clip, const Rect2 &p_clip, const Vector2 &p_shift) {
+	LocalVector<TransformPlane> planes;
+	transform_collect_planes(p_ctx_in.tree, p_root, planes);
+	for (int i = (int)planes.size() - 1; i >= 0; i--) {
+		if (!planes[i].in_front) {
+			continue;
+		}
+		const BoxId h = hit_box(p_ctx_in, planes[i].box, p_has_clip, p_clip, p_shift, &planes[i].matrix);
+		if (h != INVALID_BOX) {
+			return h;
+		}
+	}
+	return INVALID_BOX;
 }
 
 // p_shift: what the scroll of the boxes this one is inside adds to the pointer to put it in this box's own coordinates (the
 // boxes sit where layout put them; scrolling moves what is painted and what can be hit, not the boxes). A fixed box is not
-// scrolled by its ancestors.
-BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2()) {
+// scrolled by its ancestors. p_plane: the box is a plane of a 3D rendering context, and this is all of its matrix.
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift, const Matrix4 *p_plane) {
 	const Box &bx = p_ctx_in.tree.boxes[p_id];
-	if (bx.type == BOX_TEXT) {
+	if (bx.type == BOX_TEXT || bx.position_hidden) {
 		return INVALID_BOX;
 	}
 	bool p_has_clip_local = p_has_clip;
@@ -140,14 +177,50 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
 		return INVALID_BOX;
 	}
+	HitCtx base{ p_ctx_in.tree, p_ctx_in.point }; // what the children's points are measured from
+	if (bx.style && !bx.anonymous) {
+		if (!p_plane) {
+			if (transform_is_participant(p_ctx_in.tree, p_id)) {
+				return INVALID_BOX; // its context hits it
+			}
+			if (transform_is_context_root(p_ctx_in.tree, p_id)) {
+				return hit_context(p_ctx_in, p_id, p_has_clip, p_clip, p_shift);
+			}
+		}
+		// The box's matrix (a transform of its own, and the perspective its parent gives it): the pointer is looked for where the plane
+		// of the box is under it, in the box's own coordinates, which is also where what is inside it is.
+		Matrix4 own;
+		bool has_matrix = false;
+		if (p_plane) {
+			own = *p_plane;
+			has_matrix = true;
+		} else {
+			own = transform_box_matrix(p_ctx_in.tree, p_id, &has_matrix);
+		}
+		if (has_matrix) {
+			if (bx.style->backface_hidden && transform_plane_is_backface(own)) {
+				return INVALID_BOX;
+			}
+			Vector2 local;
+			if (!own.unproject_to_plane(p_ctx.point, local)) {
+				return INVALID_BOX;
+			}
+			p_ctx.point = local;
+			base.point = local;
+			p_shift = Vector2();
+			// What clipped this box clipped its picture: the pointer was tested against it above, where the picture is.
+			p_has_clip = false;
+		}
+	}
 	if (bx.style && bx.style->clip_path.kind != ClipPath::NONE) {
-		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is.
+		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is. The shape is in the box's own
+		// coordinates, which is where the pointer is now (after its transform).
 		ResolvedClip shape;
 		if (html_ui_resolve_clip_path(bx, *bx.style, shape) && !shape.contains(p_ctx.point)) {
 			return INVALID_BOX;
 		}
 	}
-	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
+	bool clips = p_id != 1 && bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
 	bool child_has_clip = p_has_clip;
 	Rect2 child_clip = p_clip;
 	Vector2 child_shift = p_shift;
@@ -164,7 +237,9 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	// Children in reverse paint order.
 	LocalVector<BoxId> kids;
 	for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.tree.boxes[c].next_sibling) {
-		kids.push_back(c);
+		if (!p_ctx.tree.boxes[c].top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
+			kids.push_back(c);
+		}
 	}
 	for (int cls = 3; cls >= 0; cls--) {
 		if (cls == 0 || cls == 3) {
@@ -187,7 +262,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 				group[j + 1] = key;
 			}
 			for (int i = (int)group.size() - 1; i >= 0; i--) {
-				BoxId h = hit_box(p_ctx_in, group[i], child_has_clip, child_clip, child_shift);
+				BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}
@@ -197,7 +272,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 				if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
 					continue;
 				}
-				BoxId h = hit_box(p_ctx_in, kids[i], child_has_clip, child_clip, child_shift);
+				BoxId h = hit_box(base, kids[i], child_has_clip, child_clip, child_shift);
 				if (h != INVALID_BOX) {
 					return h;
 				}
@@ -222,6 +297,21 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 		return INVALID_BOX;
 	}
 	HitCtx ctx{ *this, p_point };
+	// The top layer, front to back: an element and what is inside it, then its backdrop, then the one below.
+	for (int i = (int)top_layer.size() - 1; i >= 0; i--) {
+		const TopLayerEntry &e = top_layer[i];
+		BoxId h = INVALID_BOX;
+		if (e.box != INVALID_BOX) {
+			const bool fixed = boxes[e.box].style && boxes[e.box].style->position == POSITION_FIXED;
+			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_offset);
+		}
+		if (h == INVALID_BOX && e.backdrop != INVALID_BOX) {
+			h = hit_box(ctx, e.backdrop, false, Rect2(), Vector2());
+		}
+		if (h != INVALID_BOX) {
+			return h;
+		}
+	}
 	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_offset);
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
 		return 1; // The canvas belongs to the root element.

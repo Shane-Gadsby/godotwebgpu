@@ -26,6 +26,15 @@ scons platform=web target=template_release dlink_enabled=yes webgpu=yes opengl3=
 
 **On the pinned Emscripten 6.0.12, `dlink_enabled=yes` needs no toolchain patch.** `0002` was fixed upstream and deleted; `0001`, for an `ASM_CONSTS` initialisation race in Emscripten's dylink+pthread glue, is retired but **kept** in `misc/emsdk_patches/` with `fixed_upstream_in` set, so the tooling skips it. Unpatched 6.0.9 never boots a threads+GDExtension export and unpatched 6.0.12 always does, for a reason not yet known (`webgpu_notes/TASKS.md` §4.112), and `detect.py` refuses dlink+threads below 6.0.12. Should that crash return after an Emscripten bump (WebRTC's `threads_dlink` variant in `local_ci.sh` is the alarm; GitHub CI does not run it), delete that one line: every build helper (`build.sh`, `build-linux.sh`, `build-macos.sh`, `build-windows.ps1`) and both web CI workflows already run `./misc/emsdk_patches/apply.sh --apply`, right after setting up Emscripten. `misc/emsdk_patches/README.md` has the steps. The toolchain's JS glue is hashed into the link's dependencies (`get_toolchain_js_fingerprint()` in `platform/web/detect.py`, consumed in `platform/web/SCsub`), so applying or reverting a patch relinks on its own: no need to delete the target `.js`/`.wasm`/`.zip` by hand. That hash reads `misc/emsdk_patches/emsdk_patch.py`'s own table, so a newly added patch is covered without touching `detect.py`. Before the fingerprint existed, scons did not relink and a stale `bin/godot*.js` silently survived, which is how the `ASM_CONSTS` crash reappeared in the *debug* template hours after the patch had fixed the release one. Threaded builds also need the page served with COOP/COEP cross-origin-isolation headers. A thread-enabled export (`variant/thread_support`) can render on its own pthread (own WebGPU device, canvas as an OffscreenCanvas (`webgpu_notes/TASKS.md` §2.5)) through the `variant/separate_render_thread` export option, which passes `--render-thread separate`. It is **off by default** because it needs thread support's COOP/COEP headers; on a CPU-bound scene it is faster than Safe (§2.91). Off, the project setting `rendering/driver/threads/thread_model` decides as on other platforms. `threads=no` templates and the Safe model are unaffected.
 
+**WebGL 2 templates.** The Web preset's `variant/renderer` (WebGPU, WebGL 2 (Compatibility), WebGPU with WebGL 2 fallback;
+`platform/web/export/web_renderer.h`, `webgpu_notes/TASKS.md` §4.133) needs a second template family built from this tree:
+`scons platform=web target=template_release webgpu=no opengl3=yes threads=no` (the `.webgl` suffix on `bin/`'s names keeps it
+beside the WebGPU variant's, installed as `web_webgl[_dlink][_nothreads]_{debug,release}.zip`). The build scripts build it after
+each WebGPU pair (`build-linux.sh --skip-webgl` / `--web-renderers`, `build.sh` and `build-macos.sh --skip-webgl`,
+`build-windows.ps1 -SkipWebGL`). A fallback export carries both engines and one pck; the shell picks at load
+(`Engine.chooseRenderer()` in `platform/web/js/engine/engine.js`) and the WebGL half runs with `--rendering-method
+gl_compatibility --rendering-driver opengl3`. Check engine JS changes with Closure (`use_closure_compiler=yes`, trap 138).
+
 `webgpu=yes` is a SConstruct option (`SConstruct:201`) that only takes effect combined with `platform=web`: `drivers/webgpu/` isn't compiled into non-web builds at all, so a native build never touches WebGPU driver code.
 
 `bin/wgsl_convert_cli` (the standalone host tool that does build-time SPIR-V→WGSL precompilation (our passes + SPIRV-Cross's WGSL backend)) is a **separate native build**, independent of Emscripten and of the two builds above:
@@ -89,6 +98,12 @@ cd webgpu_tests/web_audio && node run_tests.mjs && ./export.sh && node run_e2e.m
 # debug-only "no data yet" warnings (export.sh debug|release first for the web half):
 webgpu_tests/async_readback/run_native.sh && cd webgpu_tests/async_readback && node run_web.mjs --browser chrome
 
+# The Web export's renderer option (WebGPU, WebGL 2, fallback) end to end: exports a fixture in each mode from this tree's
+# editor and templates and runs them in real-GPU Chrome on Xvfb (WebGPU unavailable via navigator.gpu deleted, a null adapter,
+# a failing device, a software adapter, forced either way); --browser firefox too; the doctest is --test-case="*WebExport*"
+# (TASKS.md 4.133, ~10 min with the shader bake):
+OUT=<scratch folder> webgpu_tests/web_renderer_modes/run.sh [--skip-export] [--only <scenario ids>]
+
 # Editor drag-and-drop onto every list (arrays, dictionaries, property arrays, Project Settings lists, bus effects):
 # real drags in a windowed editor under Xvfb (headless gives the editor a 2x2 viewport), see tests/editor_drop/README.md:
 tests/editor_drop/run.sh
@@ -107,6 +122,10 @@ webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
 # presenting, the evenness of the presented intervals; `selftest` proves the checks can fail, `bench` is the interleaved A/B
 # (GODOT_FSR3_FG_PACING=legacy, GODOT_FSR3_FG_ASYNC=1). Hold the GPU lock; about 5 minutes:
 webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
+
+# Auto exposure must not amplify the ProceduralSky's debanding noise into a grey hatched field (webgpu_notes/TASKS.md 4.134, board
+# task 226): native Forward+ windowed under Xvfb, black sky + bright moon + glow/lens flare/starburst, a dim sky, controls (~25 s):
+webgpu_tests/auto_exposure_sky_noise/run.sh bin/godot.linuxbsd.editor.x86_64
 
 # Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
 # viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):

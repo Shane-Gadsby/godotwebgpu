@@ -1,12 +1,62 @@
 {
- "default": {"channel": 24, "off": 0.01, "mean": 1.5},
- "bi_repeat": {"channel": 24, "off": 0.03, "mean": 2.0},
- "bi_repeat_exact": {"channel": 8, "off": 0.001, "mean": 0.3},
- "image_rendering_nearest": {"channel": 8, "off": 0.001, "mean": 0.3},
- "image_rendering_smooth": {"channel": 32, "off": 0.03, "mean": 1.0},
- "sprite_sheet": {"channel": 8, "off": 0.001, "mean": 0.3},
- "filter_nested": {"channel": 48, "off": 0.02, "mean": 1.5},
- "backdrop_blur": {"channel": 48, "off": 0.02, "mean": 2.0},
- "backdrop_shapes": {"channel": 48, "off": 0.02, "mean": 2.5},
- "text_stroke": {"channel": 96, "off": 0.02, "mean": 5.0}
+ "default": {
+  "channel": 24,
+  "off": 0.01,
+  "mean": 1.5
+ },
+ "bi_repeat": {
+  "channel": 24,
+  "off": 0.03,
+  "mean": 2.0
+ },
+ "bi_repeat_exact": {
+  "channel": 8,
+  "off": 0.001,
+  "mean": 0.3
+ },
+ "image_rendering_nearest": {
+  "channel": 8,
+  "off": 0.001,
+  "mean": 0.3
+ },
+ "image_rendering_smooth": {
+  "channel": 32,
+  "off": 0.03,
+  "mean": 1.0
+ },
+ "sprite_sheet": {
+  "channel": 8,
+  "off": 0.001,
+  "mean": 0.3
+ },
+ "filter_nested": {
+  "channel": 48,
+  "off": 0.02,
+  "mean": 1.5
+ },
+ "backdrop_blur": {
+  "channel": 48,
+  "off": 0.02,
+  "mean": 2.0
+ },
+ "backdrop_shapes": {
+  "channel": 48,
+  "off": 0.02,
+  "mean": 2.5
+ },
+ "svg_images": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 1.5
+ },
+ "t3d_flip": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 1.5
+ },
+ "text_stroke": {
+  "channel": 96,
+  "off": 0.02,
+  "mean": 5.0
+ }
 }

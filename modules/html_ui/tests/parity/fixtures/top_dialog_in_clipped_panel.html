@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>top_dialog_in_clipped_panel</title>
+<meta name="parity-open" content="modal:#d">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden;background:#f4f1ea;color:#222}
+body{margin:0;padding:24px}
+
+#panel{position:relative;left:40px;top:30px;width:420px;height:230px;overflow:hidden;transform:translate(0,0);background:#e4e9f2;border:1px solid #99a}
+dialog{width:300px;padding:16px;border:0;border-radius:10px;background:#fff;box-shadow:0 8px 28px rgba(0,0,0,.3);margin:0;inset:auto;left:60px;top:40px}
+dialog::backdrop{background:rgba(10,20,60,.35)}
+select,::picker(select){appearance:base-select}
+select{width:200px;padding:6px 8px;font:inherit;border:1px solid #889;border-radius:6px;background:#fff}
+::picker(select){border:1px solid #889;border-radius:6px;background:#fff;padding:4px}
+option{padding:6px 8px}
+</style></head><body><h1>Settings</h1><div id="panel"><dialog id="d"><div>Quality<span id="s" style="display:block;width:200px;height:34px;border:1px solid #889;border-radius:6px"></span></div></dialog></div></body></html>
