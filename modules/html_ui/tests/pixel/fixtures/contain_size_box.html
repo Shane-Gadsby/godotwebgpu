@@ -1,0 +1,13 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#12162b}
+.b{position:absolute;box-sizing:content-box;background:#37474f;border:3px solid #9ccc65}
+.k{background:#ff5252;width:60px;height:30px}
+</style></head><body>
+<!-- contain: size ignores the contents: the box is its padding and border (or contain-intrinsic-size), the contents overflow it -->
+<div class=b style="left:20px;top:20px;contain:size;padding:8px"><div class=k></div></div>
+<div class=b style="left:150px;top:20px;contain:size;contain-intrinsic-size:90px 50px"><div class=k></div></div>
+<div class=b style="left:280px;top:20px;contain:size;width:70px"><div class=k></div></div>
+<!-- inline-size alone: the width ignores the contents, the height does not -->
+<div class=b style="left:20px;top:140px;contain:inline-size;width:50px;display:flex"><div class=k style="flex:none"></div></div>
+<div class=b style="left:150px;top:140px;contain:inline-size;display:block;position:absolute"><div class=k style="margin-top:10px;height:50px"></div></div>
+</body></html>

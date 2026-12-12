@@ -464,6 +464,17 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	}
 	ContentSkipScope skip(*this, p_box); // content-visibility: no children while the contents are skipped
 	const ComputedStyle &s = st(p_box);
+	if (s.contains_layout()) {
+		// What an incremental layout needs to lay the box out again on its own (it stops at a box nothing inside can reach out of): the
+		// parent's block flow does not go through layout_box(), which is where the others keep their inputs.
+		Box &lb = b(p_box);
+		lb.last_space = p_space;
+		lb.last_cb_width = p_cb_width;
+		lb.last_cb_height = p_cb_height;
+		lb.last_forced_width = lb.forced_width;
+		lb.last_forced_height = lb.forced_height;
+		lb.has_last_input = true;
+	}
 	resolve_edges(p_box, p_cb_width);
 	Box &bx = b(p_box);
 
@@ -733,6 +744,12 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	if (out.through) {
 		// Margins of an empty box are adjoining (CSS 2 section 8.3.1): the child margins were merged into inner.top.
 		out.top.merge(inner.top);
+	}
+	if (s.contains_layout()) {
+		// Layout containment: the baseline of the box is synthesised from its edge, whatever its contents have (the same for what looks at it
+		// from outside: an inline-block's line, a flex or grid item's baseline alignment, an incremental layout that stops at the box).
+		bx.first_baseline = NAN;
+		bx.last_baseline = NAN;
 	}
 	cache_store(p_box, p_space, p_cb_width, p_cb_height, &out, outer_floats);
 	eng.block_hit = false;

@@ -526,7 +526,7 @@ uint8_t LayoutEngine::size_axes(BoxId p_box) {
 		return 0;
 	}
 	uint8_t axes = bx.style->size_contained_axes();
-	if (axes != (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) && bx.style->content_visibility == CONTENT_VISIBILITY_AUTO && cv_is_skipped(p_box)) {
+	if (axes != (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) && bx.style->used_content_visibility() == CONTENT_VISIBILITY_AUTO && cv_is_skipped(p_box)) {
 		axes = CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
 	}
 	return axes;
@@ -538,6 +538,9 @@ float LayoutEngine::contain_intrinsic(BoxId p_box, bool p_inline_axis) {
 		return 0.0f;
 	}
 	const ComputedStyle &s = bx.pstyle ? *bx.pstyle : *bx.style; // the physical axes, as the properties name them
+	if (s.display == DISPLAY_TABLE_CELL) {
+		return 0.0f; // a cell with skipped contents has none of the contents' size and, in Chrome, ignores contain-intrinsic-size
+	}
 	const bool vertical = bx.frame != FRAME_H;
 	const int axis = (p_inline_axis != vertical) ? 0 : 1;
 	const ContainIntrinsicSize &c = s.contain_intrinsic[axis];
@@ -648,6 +651,10 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 				} else {
 					layout_grid_container(p_box, p_space, p_cb_width, p_cb_height);
 				}
+			}
+			if (bx.style->contains_layout()) {
+				bx.first_baseline = NAN; // synthesised from the edge (see layout_block)
+				bx.last_baseline = NAN;
 			}
 			ctx.cache_store(p_box, p_space, p_cb_width, p_cb_height, nullptr);
 		} break;
@@ -992,7 +999,7 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		}
 	}
 	Box &bx2 = p_ctx.b(p_box);
-	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && (bx2.style->overflow_x != OVERFLOW_VISIBLE || bx2.style->overflow_y != OVERFLOW_VISIBLE);
+	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && bx2.style->clips_contents();
 	if (clips && bx2.style && bx2.style->is_scroll_container()) {
 		Rect2 pr = bx2.scrollport_rect();
 		// The scrollable overflow starts from the scrollport: the border and the scrollbars around it are not scrolled into.
@@ -1551,7 +1558,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				break;
 			}
 			const Box &rb = ctx.b(root);
-			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && length_is_fixed_px(rb.style->width) && length_is_fixed_px(rb.style->height);
+			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
 			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
 			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
 				// An item's automatic minimum size reads its content unless it is a scroll container.
@@ -1904,10 +1911,10 @@ void LayoutEngine::collect_content_visibility(LayoutTree &r_tree) {
 		if (bx.style && bx.type != BOX_TEXT && bx.type != BOX_INLINE && bx.type != BOX_LINE_BREAK) {
 			const ComputedStyle &s = *bx.style;
 			const bool remembers = s.contain_intrinsic[0].is_auto || s.contain_intrinsic[1].is_auto;
-			if (s.content_visibility != CONTENT_VISIBILITY_VISIBLE || remembers) {
+			if (s.used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || remembers) {
 				r_tree.cv_boxes.push_back(id);
-				r_tree.has_cv_auto = r_tree.has_cv_auto || s.content_visibility == CONTENT_VISIBILITY_AUTO;
-				if (remembers && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !bx.contents_skipped) {
+				r_tree.has_cv_auto = r_tree.has_cv_auto || s.used_content_visibility() == CONTENT_VISIBILITY_AUTO;
+				if (remembers && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && !bx.contents_skipped && !((s.contain & (CONTAIN_SIZE | CONTAIN_INLINE_SIZE)) && s.contain_size_applies())) { // (`contain: size` never remembers: its own size is the length, not what the contents made)
 					r_tree.cv_remembered[bx.node] = bx.content_rect().size;
 				}
 			}

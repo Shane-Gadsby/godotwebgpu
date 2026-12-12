@@ -1342,6 +1342,30 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTENT_VISIBILITY:
 			return css_keyword_name(s.content_visibility, kw_content_visibility);
+		case CSS_PROP_CONTAIN: {
+			// Chrome writes size, layout, style, paint in that order, strict for all four and content for the last three.
+			const uint8_t c = s.contain;
+			if (c == 0) {
+				return "none";
+			}
+			if (c == (CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT)) {
+				return "strict";
+			}
+			if (c == (CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT)) {
+				return "content";
+			}
+			String r;
+			const struct {
+				uint8_t bit;
+				const char *name;
+			} names[] = { { CONTAIN_SIZE, "size" }, { CONTAIN_INLINE_SIZE, "inline-size" }, { CONTAIN_LAYOUT, "layout" }, { CONTAIN_STYLE, "style" }, { CONTAIN_PAINT, "paint" } };
+			for (const auto &n : names) {
+				if (c & n.bit) {
+					r += (r.is_empty() ? "" : " ") + String(n.name);
+				}
+			}
+			return r;
+		}
 		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
 			return serialize_contain_intrinsic(s.contain_intrinsic[0]);
 		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
@@ -1940,6 +1964,7 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_ruby_align)
 	CSS_VOCAB_TABLE(kw_ruby_overhang)
 	CSS_VOCAB_TABLE(kw_content_visibility)
+	CSS_VOCAB_TABLE(kw_contain)
 	CSS_VOCAB_TABLE(kw_container_type)
 	CSS_VOCAB_TABLE(kw_text_overflow)
 	CSS_VOCAB_TABLE(kw_float)
