@@ -384,6 +384,11 @@ Comment: Jolt Physics
 Copyright: 2021, Jorrit Rouwe
 License: Expat
 
+Files: thirdparty/kenney_input_prompts/*
+Comment: Kenney's Input Prompts
+Copyright: 2024-2026, Kenney (www.kenney.nl)
+License: CC0-1.0
+
 Files: thirdparty/lexbor/*
 Comment: lexbor
 Copyright: 2018-2026, Alexander Borisov

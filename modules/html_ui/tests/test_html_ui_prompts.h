@@ -257,11 +257,25 @@ TEST_CASE("[HtmlUI][Prompts] last input wins, with hysteresis: a nudge or a drif
 		CHECK_FALSE(D::note_event(motion(4), t + 100)); // 7 px in one burst: still under 12
 		CHECK(D::get_device() == D::DEVICE_GAMEPAD);
 		CHECK_FALSE(D::note_event(motion(5), t + 1000)); // a second later: the burst is over, counting starts again
-		CHECK_FALSE(D::note_event(motion(5), t + 1100)); // 10
+		CHECK_FALSE(D::note_event(motion(5.25f), t + 1100)); // 10.25
 		CHECK(D::get_device() == D::DEVICE_GAMEPAD);
 		CHECK(D::note_event(motion(4), t + 1200)); // 14: the player moved the mouse
 		CHECK(D::get_device() == D::DEVICE_KEYBOARD);
 		CHECK(D::get_family() == D::FAMILY_XBOX); // the pad family is remembered for the next switch back
+	}
+	SUBCASE("a motion the view sees twice (its input and its gui_input) counts once") {
+		CHECK_FALSE(D::note_event(motion(7), t));
+		CHECK_FALSE(D::note_event(motion(7), t)); // the same motion in the same frame, a second sight of it: 7, not 14
+		CHECK(D::get_device() == D::DEVICE_GAMEPAD);
+		HtmlView *view = make_view("<p>x</p>");
+		D::reset_hysteresis();
+		Ref<InputEventMouseMotion> a = motion(7);
+		view->input(a);
+		view->gui_input(a->duplicate());
+		CHECK(D::get_device() == D::DEVICE_GAMEPAD);
+		view->input(motion(6)); // a different motion: 13 px
+		CHECK(D::get_device() == D::DEVICE_KEYBOARD);
+		memdelete(view);
 	}
 	SUBCASE("a press switches at once, a release or an echo does not") {
 		CHECK(D::note_event(key(Key::A), t));

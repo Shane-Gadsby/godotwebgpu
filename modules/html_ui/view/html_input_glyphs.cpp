@@ -32,6 +32,7 @@
 
 #include "input_glyphs/input_glyph_data.gen.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/input/input_map.h"
@@ -58,6 +59,12 @@ bool g_locked = false;
 float g_mouse_accum = 0.0f;
 uint64_t g_mouse_last_msec = 0;
 HashSet<uint32_t> g_axes_past_threshold;
+// The last mouse motion counted: a view sees an event twice, as its node's input and as its control's gui_input (a copy, in the
+// control's coordinates), and every view of an HtmlScreenStack sees it again, so the same motion in the same frame counts once.
+// (The engine merges the motions of one frame into one event, so a second equal one is a second sight of the first.)
+uint64_t g_last_motion_frame = UINT64_MAX;
+Vector2 g_last_motion_relative;
+Vector2 g_last_motion_position;
 
 float setting_float(const char *p_name, float p_default) {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
@@ -245,6 +252,7 @@ void HtmlInputDevice::reset_hysteresis() {
 	g_mouse_accum = 0.0f;
 	g_mouse_last_msec = 0;
 	g_axes_past_threshold.clear();
+	g_last_motion_frame = UINT64_MAX;
 }
 
 bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_msec) {
@@ -287,6 +295,13 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_
 			g_mouse_accum = 0.0f;
 			return false;
 		}
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (frame == g_last_motion_frame && mm->get_relative() == g_last_motion_relative && mm->get_position() == g_last_motion_position) {
+			return false;
+		}
+		g_last_motion_frame = frame;
+		g_last_motion_relative = mm->get_relative();
+		g_last_motion_position = mm->get_position();
 		// A burst of motion, not a nudge: a desk that shakes, a hand brushing the mouse or a cursor that warps moves a few pixels.
 		if (p_now_msec - g_mouse_last_msec > 300) {
 			g_mouse_accum = 0.0f;

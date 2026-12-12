@@ -802,7 +802,8 @@ TEST_CASE("[HtmlUI][Screens] selectors: :-godot-device() and ::-godot-virtual-cu
 	CHECK(css_parse_selector_list(":-godot-device(gamepad) .a", list));
 	CHECK(css_parse_selector_list("::-godot-virtual-cursor", list));
 	CHECK(css_parse_selector_list(":-godot-inert, :modal, :-godot-holding", list));
-	CHECK_FALSE(css_parse_selector_list(":-godot-device(mouse)", list));
+	CHECK(css_parse_selector_list(":-godot-device(playstation) .a, :-godot-device(xbox), :-godot-device(switch), :-godot-device(generic), :-godot-device(mouse)", list));
+	CHECK_FALSE(css_parse_selector_list(":-godot-device(tablet)", list));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

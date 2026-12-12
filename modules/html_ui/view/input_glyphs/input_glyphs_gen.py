@@ -5,7 +5,7 @@ Used by modules/html_ui/SCsub (build_input_glyph_header) and runnable by hand:
 The table maps (family, token) to the glyph's paths: the tokens are the ones HtmlInputGlyphs documents (a key's name, `mouse_left`,
 `south`, `left_shoulder`, ...), and the vector files are the monochrome 64 x 64 ones: one white fill, which the view draws as
 `currentColor`, plus a few accent paths (the highlighted direction on a D-pad, say) that keep their own colour. Only the files listed
-here are in thirdparty/, so the engine carries about 100 KB of path data (26 KB gzipped, which is what a web export ships) and a glyph is
+here are in thirdparty/, so the engine carries about 118 KB of path data (18 KB brotli, 24 KB gzipped, which is what a web export ships) and a glyph is
 only turned into elements when a prompt asks for it."""
 
 import os

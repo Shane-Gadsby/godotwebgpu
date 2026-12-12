@@ -4,7 +4,7 @@
 #   xvfb-run -a godot --path modules/html_ui/tests/input_prompts -s res://shot.gd -- [fixture ...] [--out <dir>]
 extends SceneTree
 
-const SIZE := Vector2i(640, 360)
+const SIZE := Vector2i(720, 560)
 
 func _key(code: Key, ctrl := false) -> InputEventKey:
 	var k := InputEventKey.new()
@@ -52,6 +52,10 @@ func _initialize() -> void:
 	_add("move_right", [_key(KEY_D), _key(KEY_RIGHT), _button(JOY_BUTTON_DPAD_RIGHT), _axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add("next", [_key(KEY_E), _button(JOY_BUTTON_RIGHT_SHOULDER)])
 	_add("previous", [_key(KEY_Q), _button(JOY_BUTTON_LEFT_SHOULDER)])
+	if OS.get_environment("INPUT_PROMPTS_MUTATE") == "1":
+		# The self test: the harness is only worth anything if a wrong glyph fails it. Jump on a pad becomes B instead of A.
+		InputMap.action_erase_events("jump")
+		_add("jump", [_key(KEY_SPACE), _button(JOY_BUTTON_B)])
 	_run.call_deferred()
 
 func _run() -> void:
@@ -78,12 +82,19 @@ func _run() -> void:
 	var failed := 0
 	for n in names:
 		var path := "res://fixtures/%s.html" % n
+		var source := FileAccess.get_file_as_string(path)
+		# <meta name="godot-setting" content="project/setting=value"> sets an integer project setting for this fixture.
+		var setting := RegEx.create_from_string("name=\"godot-setting\" content=\"([^=\"]*)=([^\"]*)\"").search(source)
+		var old_value: Variant = null
+		if setting != null:
+			old_value = ProjectSettings.get_setting(setting.get_string(1))
+			ProjectSettings.set_setting(setting.get_string(1), int(setting.get_string(2)))
 		var view: Control = ClassDB.instantiate("HtmlView")
 		view.set("content_minimum_size", false)
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)
-		view.call("load_html_string", FileAccess.get_file_as_string(path), path)
+		view.call("load_html_string", source, path)
 		view.call("update_now")
 		for k in 6:
 			await process_frame
@@ -98,5 +109,7 @@ func _run() -> void:
 			print("  %s: %dx%d" % [n, img.get_width(), img.get_height()])
 		root.remove_child(view)
 		view.free()
+		if setting != null:
+			ProjectSettings.set_setting(setting.get_string(1), old_value)
 	print("shot: %d fixtures, %d failed -> %s" % [names.size(), failed, out_dir])
 	quit(1 if failed else 0)
