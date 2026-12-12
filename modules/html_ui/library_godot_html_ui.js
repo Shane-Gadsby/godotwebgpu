@@ -28,6 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/* global GodotHtmlUIFiles */
+
 const GodotHtmlUI = {
 	// The browser's own file chooser for <input type=file> (view/form_pickers.cpp). A page cannot be handed a path, so each file chosen is
 	// copied into the engine's in-memory file system under /tmp/html_ui_files/<n>/<name>, and the C++ side is told those paths.
@@ -63,11 +65,13 @@ const GodotHtmlUI = {
 				const paths = [];
 				try {
 					FS.mkdirTree(dir);
-					for (const file of Array.from(input.files)) {
+					const files = Array.from(input.files);
+					const data = await Promise.all(files.map((file) => file.arrayBuffer()));
+					files.forEach(function (file, i) {
 						const path = `${dir}/${file.name.replace(/[\\/]/g, '_')}`;
-						FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+						FS.writeFile(path, new Uint8Array(data[i]));
 						paths.push(path);
-					}
+					});
 				} catch (e) {
 					GodotRuntime.error('HTML UI: could not read the chosen files', e);
 				}

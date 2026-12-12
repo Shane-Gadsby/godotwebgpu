@@ -868,7 +868,7 @@
 			<param index="1" name="multiple" type="bool" />
 			<param index="2" name="accept" type="String" />
 			<description>
-				Emitted when the player activates an [code]input type="file"[/code] (a click, Space or Enter) and something is connected to this signal: the view then shows no chooser of its own, and the page answers with [method HtmlElement.set_files]. [param accept] is the element's [code]accept[/code] attribute and [param multiple] whether it has [code]multiple[/code]. Without a connection the view uses the system's native file dialog, or the engine's [FileDialog] where there is none, and on the web the browser's own chooser.
+				Emitted when the player activates an [code]input type="file"[/code] (a click, Space or Enter) and something is connected to this signal: the view then shows no chooser of its own, and the page answers with [method HtmlElement.set_files]. [param accept] is the element's [code skip-lint]accept[/code] attribute and [param multiple] whether it has [code skip-lint]multiple[/code]. Without a connection the view uses the system's native file dialog, or the engine's [FileDialog] where there is none, and on the web the browser's own chooser.
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">
