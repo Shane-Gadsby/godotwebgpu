@@ -84,6 +84,7 @@ private:
 	bool finishing = false;
 	bool fresh = false; // begun this frame: the next tick repeats nothing
 	bool accepting = false; // the last dragover was cancelled and its drop effect is allowed
+	bool only_over = false; // Chrome: the last update changed the target (dragenter, dragleave): the next one is a bare dragover, no drag
 	DomRef source;
 	DomRef over; // the element the pointer is over: dragenter and dragleave follow it
 	DomRef accepted; // the element a listener cancelled dragover on (:-godot-drop-target)

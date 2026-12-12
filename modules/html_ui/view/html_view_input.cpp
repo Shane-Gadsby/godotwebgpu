@@ -30,6 +30,7 @@
 
 // HtmlView, part two: DOM events, focus, spatial navigation, scrolling and form controls.
 
+#include "../layout/transform_context.h"
 #include "html_view.h"
 
 #include "core/input/input.h"
@@ -1029,6 +1030,70 @@ Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 		r.position -= _scroll_of_ancestors(it->value);
 	}
 	return r;
+}
+
+Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
+	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	const Rect2 border = layout_tree.boxes[it->value].border_rect;
+	Vector2 pts[4] = { border.position, border.position + Vector2(border.size.x, 0), border.position + border.size, border.position + Vector2(0, border.size.y) };
+	// From the box up: its matrix takes its coordinates to its parent's content; then the parent's scroll moves that content.
+	bool scrolls = p_apply_scroll;
+	for (BoxId b = it->value; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
+		const Box &bx = layout_tree.boxes[b];
+		if (bx.style && !bx.anonymous) {
+			Matrix4 m;
+			bool has = false;
+			if (transform_is_participant(layout_tree, b)) {
+				// A plane of a 3D rendering context: its matrix holds everything up to the context root's parent, so go on from the
+				// root (whose own matrix is in it).
+				BoxId root = b;
+				while (root != INVALID_BOX && transform_is_participant(layout_tree, root)) {
+					root = transform_logical_parent(layout_tree, root);
+				}
+				if (root != INVALID_BOX) {
+					LocalVector<TransformPlane> planes;
+					transform_collect_planes(layout_tree, root, planes);
+					for (const TransformPlane &pl : planes) {
+						if (pl.box == b) {
+							m = pl.matrix;
+							has = true;
+							break;
+						}
+					}
+					b = root;
+				}
+			} else {
+				m = transform_box_matrix(layout_tree, b, &has);
+			}
+			if (has) {
+				for (Vector2 &pt : pts) {
+					Vector2 projected;
+					if (m.project_plane_point(pt, projected)) {
+						pt = projected;
+					}
+				}
+			}
+			if (layout_tree.boxes[b].style && layout_tree.boxes[b].style->position == POSITION_FIXED) {
+				scrolls = false;
+			}
+		}
+		if (scrolls) {
+			const BoxId parent = layout_tree.boxes[b].parent;
+			if (parent != INVALID_BOX && layout_tree.boxes[parent].scroll_offset != Vector2()) {
+				for (Vector2 &pt : pts) {
+					pt -= layout_tree.boxes[parent].scroll_offset;
+				}
+			}
+		}
+	}
+	Rect2 out(pts[0], Vector2());
+	for (int i = 1; i < 4; i++) {
+		out.expand_to(pts[i]);
+	}
+	return out;
 }
 
 Rect2 HtmlView::_focus_rect(NodeId p_node) const {

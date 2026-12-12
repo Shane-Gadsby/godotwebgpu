@@ -602,6 +602,9 @@ private:
 
 	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
+	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
+	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;

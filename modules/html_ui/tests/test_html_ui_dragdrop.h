@@ -33,6 +33,8 @@
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
+#include "core/io/file_access.h"
+#include "core/io/json.h"
 #include "core/object/callable_mp.h"
 #include "scene/gui/control.h"
 #include "scene/main/scene_tree.h"
@@ -245,12 +247,15 @@ TEST_CASE("[HtmlUI][DragDrop] event order and acceptance by cancelling dragover"
 	// Leaving b for c: dragenter on the new element before dragleave on the old one; c does not cancel dragover.
 	log.clear();
 	view->gui_input(motion(Vector2(50, 250)));
-	CHECK(log.joined() == "drag@a,dragenter@c,dragleave@b,dragover@c");
-
-	// Released over c, which accepts nothing: dragleave, then dragend with no operation.
+	CHECK(log.joined() == "drag@a,dragenter@c,dragleave@b"); // Chrome: dragover waits for the next update, which has no drag before it
 	log.clear();
-	view->gui_input(button(Vector2(50, 250), false));
-	CHECK(log.joined() == "dragleave@c,dragend@a");
+	view->gui_input(motion(Vector2(50, 251)));
+	CHECK(log.joined() == "dragover@c");
+
+	// Released over c, which accepts nothing: the release is one more update, then drag and dragleave, then dragend with no operation.
+	log.clear();
+	view->gui_input(button(Vector2(50, 251), false));
+	CHECK(log.joined() == "drag@a,dragover@c,drag@a,dragleave@c,dragend@a");
 	CHECK(log.end_effect == "none");
 	CHECK_FALSE(view->is_dragging());
 
@@ -260,8 +265,8 @@ TEST_CASE("[HtmlUI][DragDrop] event order and acceptance by cancelling dragover"
 	view->gui_input(motion(Vector2(50, 150)));
 	log.clear();
 	view->gui_input(button(Vector2(50, 150), false));
-	CHECK(log.joined() == "drop@b,dragend@a");
-	CHECK(log.end_effect == "move");
+	CHECK(log.joined() == "drag@a,dragover@b,drop@b,dragend@a");
+	CHECK(log.end_effect == "copy"); // nothing was set: every effect is allowed, which Chrome resolves to a copy
 	memdelete(view);
 }
 
@@ -317,7 +322,9 @@ TEST_CASE("[HtmlUI][DragDrop] data carries any Variant, an Object too, from drag
 	view->gui_input(button(Vector2(50, 50), true));
 	view->gui_input(motion(Vector2(50, 120)));
 	view->gui_input(held);
-	view->gui_input(button(Vector2(50, 150), false));
+	Ref<InputEventMouseButton> up = button(Vector2(50, 150), false);
+	up->set_ctrl_pressed(true);
+	view->gui_input(up);
 	CHECK(log.end_effect == "copy");
 	memdelete(view);
 }
@@ -437,7 +444,7 @@ TEST_CASE("[HtmlUI][DragDrop] cancel_drag ends a drag with no drop") {
 	view->gui_input(motion(Vector2(50, 150)));
 	log.clear();
 	view->cancel_drag();
-	CHECK(log.joined() == "dragleave@b,dragend@a");
+	CHECK(log.joined() == "drag@a,dragleave@b,dragend@a");
 	CHECK(log.end_effect == "none");
 	CHECK_FALSE(view->is_dragging());
 	// The button is still down: the rest of the gesture does nothing.
@@ -478,7 +485,7 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] keyboard and gamepad: pick up, move bet
 	log.clear();
 	view->gui_input(action("ui_accept")); // put down
 	CHECK(log.joined() == "drop@s3,dragend@i1,dragend@s1");
-	CHECK(log.end_effect == "move");
+	CHECK(log.end_effect == "copy");
 	CHECK_FALSE(view->is_dragging());
 	CHECK_FALSE(view->get_element_by_id("s3")->matches(":-godot-drop-target"));
 	CHECK_FALSE(view->get_element_by_id("i1")->matches(":-godot-dragging"));
@@ -550,7 +557,7 @@ TEST_CASE("[HtmlUI][DragDrop] touch: touch-action none drags at once, a long pre
 	CHECK(log.joined() == "dragstart@a,drag@a,dragenter@b,dragover@b");
 	log.clear();
 	view->gui_input(touch(0, Vector2(50, 150), false));
-	CHECK(log.joined() == "drop@b,dragend@a");
+	CHECK(log.joined() == "drag@a,dragover@b,drop@b,dragend@a");
 
 	// Default touch-action: moving first scrolls (nothing here), a hold picks the element up.
 	log.clear();
@@ -562,7 +569,7 @@ TEST_CASE("[HtmlUI][DragDrop] touch: touch-action none drags at once, a long pre
 	CHECK(log.joined().contains("dragenter@d"));
 	log.clear();
 	view->gui_input(touch(0, Vector2(50, 350), false));
-	CHECK(log.joined() == "drop@d,dragend@c");
+	CHECK(log.joined() == "dragover@d,drop@d,dragend@c");
 
 	// Moving before the hold is over is a scroll, not a drag.
 	log.clear();
@@ -757,7 +764,7 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] a drag from the page drops on a Control
 	CHECK(got == carried);
 	CHECK(got->get_data("application/x-item").operator Object *() == item.ptr());
 	CHECK(log.joined() == "dragend@a");
-	CHECK(log.end_effect == "move"); // the Control took it
+	CHECK(log.end_effect == "copy"); // the Control took it: the operation the drag had, Chrome's default for every effect allowed
 	CHECK_FALSE(view->is_dragging());
 	root->remove_child(view);
 	root->remove_child(target);
@@ -842,6 +849,153 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] a Control's drag that leaves or is canc
 	root->remove_child(source);
 	memdelete(view);
 	memdelete(source);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Chrome's drag and drop, recorded: dragdrop_trace/record.mjs drives Chrome 159 with real pointer input (Input.dispatchMouseEvent
+// and Input.dispatchDragEvent) over dragdrop_trace/fixture.html and stores, per scenario, every drag event the page saw as
+// "type@target dropEffect" (and " cancelled" when a listener cancelled it). The same page and the same pointer path are replayed on
+// a HtmlView here, and the events must be the same, in the same order, with the same dropEffect.
+
+struct TraceListener : public Object {
+	Dictionary cfg;
+	Vector<String> events;
+	String prop(const String &p_group, const String &p_id) const {
+		Dictionary g = cfg.get(p_group, Dictionary());
+		return g.has(p_id) ? String(g[p_id]) : String();
+	}
+	bool flag(const String &p_group, const String &p_id) const {
+		Dictionary g = cfg.get(p_group, Dictionary());
+		return g.has(p_id) && bool(g[p_id]);
+	}
+	// What each element of the fixture does about each event (fixture.html's listeners).
+	void act(const Ref<HtmlEvent> &p_event, const String &p_id) {
+		const String t = p_event->get_type();
+		Ref<HtmlDataTransfer> dt = p_event->get_data_transfer();
+		if (t == "dragstart") {
+			dt->set_data("text/plain", "item");
+			if (cfg.has("effectAllowed") && cfg["effectAllowed"].get_type() == Variant::STRING) {
+				dt->set_effect_allowed(cfg["effectAllowed"]);
+			}
+			if (bool(cfg.get("dragstartPrevent", false))) {
+				p_event->prevent_default();
+			}
+		}
+		if (t == "dragenter" && flag("enter", p_id)) {
+			p_event->prevent_default();
+		}
+		if (t == "dragover" && flag("over", p_id)) {
+			p_event->prevent_default();
+			const String effect = prop("effect", p_id);
+			if (!effect.is_empty()) {
+				dt->set_drop_effect(effect);
+			}
+		}
+		if (t == "drop" && flag("drop", p_id)) {
+			p_event->prevent_default();
+		}
+	}
+	// The document's listener in the page: one line per event, after every element had its say.
+	void log(const Ref<HtmlEvent> &p_event) {
+		Ref<HtmlElement> target = p_event->get_target();
+		Ref<HtmlDataTransfer> dt = p_event->get_data_transfer();
+		events.push_back(vformat("%s@%s %s%s", p_event->get_type(), target->get_id(), dt->get_drop_effect(), p_event->get_default_prevented() ? " cancelled" : ""));
+	}
+};
+
+TEST_CASE("[HtmlUI][DragDrop][ChromeTrace] the drag events are the ones Chrome 159 sent for the same pointer path") {
+	const String dir = String(__FILE__).get_base_dir().path_join("dragdrop_trace");
+	Ref<FileAccess> fa = FileAccess::open(dir.path_join("chrome_trace.json"), FileAccess::READ);
+	REQUIRE_MESSAGE(fa.is_valid(), "chrome_trace.json is missing: node dragdrop_trace/record.mjs --out dragdrop_trace/chrome_trace.json");
+	Variant parsed = JSON::parse_string(fa->get_as_text());
+	REQUIRE(parsed.get_type() == Variant::DICTIONARY);
+	Dictionary scenarios = Dictionary(parsed)["scenarios"];
+	Ref<FileAccess> fx = FileAccess::open(dir.path_join("fixture.html"), FileAccess::READ);
+	REQUIRE(fx.is_valid());
+	const String fixture = fx->get_as_text();
+	CHECK(scenarios.size() >= 20);
+
+	for (const Variant &key : scenarios.keys()) {
+		const String name = key;
+		Dictionary sc = scenarios[key];
+		INFO(name);
+		HtmlView *view = make_view(fixture, Size2(800, 600));
+		TraceListener listener;
+		listener.cfg = sc["cfg"];
+		static const char *types[] = { "dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend" };
+		for (const char *id : { "html", "body", "a", "b", "c", "p", "q", "t" }) {
+			Ref<HtmlElement> el = view->get_element_by_id(id);
+			REQUIRE(el.is_valid());
+			for (const char *t : types) {
+				el->add_event_listener(t, callable_mp(&listener, &TraceListener::act).bind(String(id)));
+			}
+		}
+		Ref<HtmlElement> html = view->get_element_by_id("html");
+		for (const char *t : types) {
+			html->add_event_listener(t, callable_mp(&listener, &TraceListener::log));
+		}
+
+		Vector<String> steps;
+		for (const Variant &st : Array(sc["steps"])) {
+			steps.push_back(st);
+		}
+		Vector2 at;
+		for (int i = 0; i < steps.size(); i++) {
+			const Vector<String> parts = steps[i].split(" ");
+			const Vector2 p(parts.size() > 1 ? parts[1].to_float() : 0, parts.size() > 2 ? parts[2].to_float() : 0);
+			const String op = parts[0];
+			if (op == "down") {
+				view->gui_input(button(p, true));
+			} else if (op == "move") {
+				// Chrome's drag started here and the page heard nothing until the first dragEnter; the first move that matters is that one.
+				if (i + 1 >= steps.size() || !steps[i + 1].begins_with("over")) {
+					view->gui_input(motion(p));
+				}
+			} else if (op == "over") {
+				view->gui_input(motion(p));
+			} else if (op == "drop") {
+				view->gui_input(button(p, false));
+			} else if (op == "cancel") {
+				view->cancel_drag();
+			}
+			at = p;
+		}
+		Vector<String> got = listener.events;
+		if (view->is_dragging()) {
+			view->cancel_drag(); // the scenario stops mid-drag
+		}
+		Vector<String> want;
+		for (const Variant &e : Array(sc["events"])) {
+			want.push_back(e);
+		}
+		if (name == "cancel") {
+			// Input.dispatchDragEvent's dragCancel only ends the source's side. A cancelled drag in a browser (Escape) is Blink's
+			// CancelDragAndDrop: `drag` and dragleave on the element the pointer was over, then dragend.
+			want.insert(want.size() - 1, "dragleave@b none");
+			want.insert(want.size() - 2, "drag@a none");
+		}
+		CHECK_MESSAGE(String(",").join(got) == String(",").join(want), vformat("%s\n  ours:   %s\n  chrome: %s", name, String(", ").join(got), String(", ").join(want)));
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][DragDrop][ChromeTrace] dragenter is not repeated at the body when nothing accepts the drag") {
+	// The HTML spec has dragenter fall back to the body; Chrome 159 does not (dragdrop_trace: nothing_accepts, enter_only): the
+	// element under the pointer gets dragenter once, and the body only hears it by bubbling.
+	struct BodyEars : public Object {
+		Vector<String> targets;
+		void on(const Ref<HtmlEvent> &p_event) { targets.push_back(p_event->get_target()->get_id()); }
+	} ears;
+	HtmlView *view = make_view(ROWS);
+	Ref<HtmlElement> body = view->get_element_by_id("a")->get_parent();
+	REQUIRE(body.is_valid());
+	body->add_event_listener("dragenter", callable_mp(&ears, &BodyEars::on));
+	view->gui_input(button(Vector2(50, 50), true));
+	view->gui_input(motion(Vector2(50, 150)));
+	view->gui_input(motion(Vector2(50, 250)));
+	view->gui_input(button(Vector2(50, 250), false));
+	CHECK(String(",").join(ears.targets) == "b,c");
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIDragDrop

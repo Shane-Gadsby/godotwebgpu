@@ -115,6 +115,16 @@ Ref<HtmlEvent> DragDrop::_fire(HtmlView &p_view, const char *p_type, NodeId p_ta
 	if (p_target == INVALID_NODE || !p_view.dom.is_alive(p_target)) {
 		return Ref<HtmlEvent>();
 	}
+	// What dropEffect reads in each event (Chrome): none in dragstart, drag and dragleave, the default for the allowed effects (and
+	// the held keys) in dragenter, which dragover then starts from; drop and dragend read what the last dragover left.
+	if (transfer.is_valid()) {
+		const String t = p_type;
+		if (t == "dragstart" || t == "drag" || t == "dragleave") {
+			transfer->set_drop_effect("none");
+		} else if (t == "dragenter") {
+			transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
+		}
+	}
 	Ref<HtmlEvent> ev = p_view._new_event(p_type, p_target, true, p_cancelable);
 	ev->position = p_pos;
 	ev->data_transfer = transfer;
@@ -300,11 +310,7 @@ bool DragDrop::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> 
 	}
 	if (kind == KIND_MOUSE && !emulated && !native) {
 		_read_modifiers(p_event);
-		const Vector2 p = p_event->get_position();
-		if (p != pos && Rect2(Vector2(), p_view.get_size()).has_point(p)) {
-			_step(p_view, p);
-		}
-		_finish(p_view, true, p);
+		_finish(p_view, true, p_event->get_position());
 		return true;
 	}
 	return false;
@@ -323,7 +329,7 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 	pos = p_pos;
 	canvas_pos = p_view.get_global_transform().xform(p_pos);
 	accepting = false;
-	native = foreign = dropped_here = finishing = false;
+	native = foreign = dropped_here = finishing = only_over = false;
 	over = accepted = DomRef();
 	since_over = 0.0;
 	transfer.instantiate();
@@ -358,9 +364,9 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 
 	Vector2 grab;
 	if (kind == KIND_KEYBOARD) {
-		grab = p_view._rect_of(p_source, true).size * 0.5f;
+		grab = p_view._visual_rect_of(p_source, true).size * 0.5f;
 	} else {
-		grab = p_pos - p_view._rect_of(p_source, true).position;
+		grab = p_pos - p_view._visual_rect_of(p_source, true).position;
 	}
 	_build_ghost(p_view, p_source, grab);
 
@@ -374,6 +380,10 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 		}
 	} else {
 		_step(p_view, p_pos);
+		// A browser sends dragEnter and then dragOver as a drag arrives: the first target gets both at once.
+		if (phase == PHASE_ACTIVE && only_over) {
+			_dragover(p_view, p_pos);
+		}
 	}
 	return phase == PHASE_ACTIVE;
 }
@@ -381,6 +391,9 @@ bool DragDrop::_begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vect
 // ---------------------------------------------------------------------------------------------------------------------
 // Moving: drag, dragenter, dragover, dragleave
 
+// One pointer update, as Chrome's EventHandler::UpdateDragAndDrop does it: `drag` on the source first, then, when the element under
+// the pointer changed, dragenter on the new one and dragleave on the old (and nothing more: dragover waits for the next update,
+// which is a bare dragover with no `drag`), else dragover on the element it is still over.
 void DragDrop::_step(HtmlView &p_view, const Vector2 &p_pos) {
 	if (phase != PHASE_ACTIVE) {
 		return;
@@ -389,16 +402,20 @@ void DragDrop::_step(HtmlView &p_view, const Vector2 &p_pos) {
 	canvas_pos = p_view.get_global_transform().xform(p_pos);
 	_move_ghost(p_view);
 	since_over = 0.0;
-	if (!foreign) {
+	if (!foreign && !only_over) {
 		_fire(p_view, "drag", source.id, INVALID_NODE, true, p_pos);
 		if (phase != PHASE_ACTIVE) {
 			return;
 		}
 	}
-	_set_target(p_view, _hit(p_view, p_pos), p_pos);
-	if (phase == PHASE_ACTIVE) {
+	const NodeId hit = _hit(p_view, p_pos);
+	if (ref_alive(p_view.dom, over) && over.id == hit) {
+		only_over = false;
 		_dragover(p_view, p_pos);
+		return;
 	}
+	only_over = true;
+	_set_target(p_view, hit, p_pos);
 }
 
 void DragDrop::_set_target(HtmlView &p_view, NodeId p_hit, const Vector2 &p_pos) {
@@ -435,6 +452,7 @@ void DragDrop::_set_accepted(HtmlView &p_view, NodeId p_node, bool p_accepting) 
 }
 
 void DragDrop::_dragover(HtmlView &p_view, const Vector2 &p_pos) {
+	only_over = false;
 	if (!ref_alive(p_view.dom, over)) {
 		_set_accepted(p_view, INVALID_NODE, false);
 		return;
@@ -459,19 +477,38 @@ void DragDrop::_dragover(HtmlView &p_view, const Vector2 &p_pos) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Ending: drop and dragend
 
+// The end of an in-page drag. A release is one more update at the pointer (a `drag` and a dragover, which decides whether the
+// drop is accepted), then drop on the element that accepted it. Anything else (a refused drop, a cancel) is `drag` and dragleave on
+// the element it was over (Chrome's CancelDragAndDrop). dragend comes last, and its dropEffect is the operation the drag ended with:
+// what the last dragover chose when a drop was accepted, none otherwise. A drop need not be cancelled for that, only dragover.
 void DragDrop::_finish(HtmlView &p_view, bool p_commit, const Vector2 &p_pos) {
 	if (phase != PHASE_ACTIVE || finishing) {
 		return;
 	}
 	finishing = true;
 	pos = p_pos;
+	if (p_commit && kind != KIND_KEYBOARD) {
+		// The keyboard's target is the one it moved to, not what lies under a pointer.
+		_step(p_view, p_pos);
+		if (phase == PHASE_ACTIVE && only_over) {
+			_dragover(p_view, p_pos);
+		}
+	}
+	if (phase != PHASE_ACTIVE) {
+		return;
+	}
 	const bool do_drop = p_commit && accepting && ref_alive(p_view.dom, over);
 	if (do_drop) {
 		_fire(p_view, "drop", over.id, INVALID_NODE, true, p_pos);
 		p_view._ui_sound(ComputedStyle::SOUND_DROP, over.id);
 	} else {
 		if (ref_alive(p_view.dom, over)) {
-			_fire(p_view, "dragleave", over.id, INVALID_NODE, false, p_pos);
+			if (!foreign && ref_alive(p_view.dom, source)) {
+				_fire(p_view, "drag", source.id, INVALID_NODE, true, p_pos);
+			}
+			if (ref_alive(p_view.dom, over)) {
+				_fire(p_view, "dragleave", over.id, INVALID_NODE, false, p_pos);
+			}
 		}
 		if (transfer.is_valid()) {
 			transfer->set_drop_effect("none");
@@ -494,7 +531,7 @@ void DragDrop::_reset(HtmlView &p_view) {
 	const Kind was = kind;
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
-	accepting = native = foreign = dropped_here = finishing = false;
+	accepting = native = foreign = dropped_here = finishing = only_over = false;
 	transfer.unref();
 	touch_index = -1;
 	needs_hold = false;
@@ -528,7 +565,7 @@ void DragDrop::clear(HtmlView &p_view) {
 	_free_ghost(p_view);
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
-	accepting = native = foreign = dropped_here = finishing = false;
+	accepting = native = foreign = dropped_here = finishing = only_over = false;
 	transfer.unref();
 }
 
@@ -821,9 +858,18 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	Rect2 rect;
 	ghost_list.clear();
 	ghost_ops = 0;
+	Rect2 visual;
 	if (it) {
 		const BoxId root = it->value;
 		rect = p_view.layout_tree.boxes[root].border_rect;
+		// Where the snapshot lands is the element as it is drawn: every transform of it and of its ancestors, 2D and 3D, is in it,
+		// as it is in Chrome's drag image. The ancestors' layers that move or project (a rotation, a tilt in perspective) are replayed
+		// around the element's own ops, bare of their opacity, filter, mask and material; nothing else of an ancestor is.
+		visual = p_view._visual_rect_of(img, false);
+		HashSet<BoxId> ancestor_layers;
+		for (BoxId b = p_view.layout_tree.boxes[root].parent; b != INVALID_BOX && b < p_view.layout_tree.boxes.size(); b = p_view.layout_tree.boxes[b].parent) {
+			ancestor_layers.insert(b);
+		}
 		LocalVector<bool> included;
 		const Vector<PaintOp> &ops = p_view.display_list.ops;
 		for (int i = 0; i < ops.size(); i++) {
@@ -869,7 +915,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	p_view.dom.set_state(img, STATE_DRAG_IMAGE, false);
 	p_view.queue_update();
 	ghost_offset = offset;
-	ghost_size = rect.size;
+	ghost_size = visual.size;
 
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs || !p_view.is_inside_tree() || ghost_list.ops.is_empty() || !ghost_painter.is_available()) {
@@ -886,13 +932,13 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	g->set_modulate(Color(1, 1, 1, CLAMP(p_view.drag_ghost_opacity, 0.0f, 1.0f)));
 	g->set_z_index(RSE::CANVAS_ITEM_Z_MAX);
 	g->set_z_as_relative(false);
-	g->set_size(rect.size);
+	g->set_size(visual.size);
 	vp->add_child(g);
 	g->move_to_front();
 	ghost_id = g->get_instance_id();
 	ghost_holder = rs->canvas_item_create();
 	rs->canvas_item_set_parent(ghost_holder, g->get_canvas_item());
-	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -rect.position));
+	rs->canvas_item_set_transform(ghost_holder, Transform2D(0.0f, -visual.position));
 	ghost_painter.replay(p_view.layout_tree, ghost_list, ghost_holder, true);
 	_move_ghost(p_view);
 }
@@ -952,7 +998,7 @@ bool DragDrop::pick_up(HtmlView &p_view, NodeId p_node) {
 	}
 	shift = ctrl = alt = meta = false;
 	buttons = 0;
-	const Rect2 r = p_view._rect_of(d, true);
+	const Rect2 r = p_view._visual_rect_of(d, true);
 	return _begin(p_view, d, KIND_KEYBOARD, r.position + r.size * 0.5f);
 }
 
@@ -1035,7 +1081,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		float score;
 	};
 	LocalVector<Candidate> found;
-	const Rect2 cur = to_dir(p_view._rect_of(cur_node, true));
+	const Rect2 cur = to_dir(p_view._visual_rect_of(cur_node, true));
 	const NodeId doc = p_view.dom.get_document();
 	for (NodeId n = p_view.dom.next_in_tree_order(doc, doc); n != INVALID_NODE; n = p_view.dom.next_in_tree_order(n, doc)) {
 		if (p_view.dom.get(n).type != NODE_ELEMENT || n == cur_node || p_view.dom.is_inclusive_ancestor(n, cur_node) || p_view.dom.is_inclusive_ancestor(cur_node, n)) {
@@ -1060,7 +1106,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		if (!candidate || !p_view.layout_tree.node_to_box.has(n)) {
 			continue;
 		}
-		const Rect2 c = to_dir(p_view._rect_of(n, true));
+		const Rect2 c = to_dir(p_view._visual_rect_of(n, true));
 		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
 			continue;
 		}
@@ -1088,7 +1134,7 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		found[j + 1] = v;
 	}
 	for (const Candidate &cand : found) {
-		const Rect2 r = p_view._rect_of(cand.node, true);
+		const Rect2 r = p_view._visual_rect_of(cand.node, true);
 		const Vector2 center = r.position + r.size * 0.5f;
 		transfer->set_drop_effect(HtmlDataTransfer::default_drop_effect(transfer->get_effect_allowed(), ctrl, shift, alt));
 		Ref<HtmlEvent> probe = _fire(p_view, "dragover", cand.node, INVALID_NODE, true, center);
