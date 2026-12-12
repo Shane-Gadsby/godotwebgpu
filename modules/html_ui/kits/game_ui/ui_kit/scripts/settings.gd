@@ -32,7 +32,7 @@ const VSYNC_MODES := [DisplayServer.VSYNC_DISABLED, DisplayServer.VSYNC_ENABLED,
 var _defaults := {
 	# Video
 	"video/mode": 0,            # index into WINDOW_MODES
-	"video/resolution": "1920x1080",
+	"video/resolution": "",     # "" leaves the window as the project made it; else "1920x1080"
 	"video/vsync": 1,           # index into VSYNC_MODES
 	"video/max_fps": 0,         # index into FRAME_LIMITS
 	"video/render_scale": 1.0,
@@ -139,8 +139,12 @@ func delete_file() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(PATH))
 
 
+## Applies every setting. The window mode and size are left alone while they are the defaults, so a project that starts fullscreen, or
+## in a window of its own size, is not changed until the player chooses.
 func apply_all() -> void:
 	for key in _defaults:
+		if key in ["video/mode", "video/resolution"] and is_default(key):
+			continue
 		apply_key(key)
 
 

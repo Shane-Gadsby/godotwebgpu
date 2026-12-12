@@ -70,6 +70,7 @@ const TABLE := {
 		"Windowed": "Fenêtré",
 		"Borderless fullscreen": "Plein écran sans bordure",
 		"Exclusive fullscreen": "Plein écran exclusif",
+		"Project default": "Valeur du projet",
 		"Resolution": "Résolution",
 		"For a window": "Pour une fenêtre",
 		"Vertical sync": "Synchronisation verticale",
@@ -225,6 +226,7 @@ const TABLE := {
 		"Windowed": "Fenster",
 		"Borderless fullscreen": "Randloser Vollbildmodus",
 		"Exclusive fullscreen": "Exklusiver Vollbildmodus",
+		"Project default": "Projektstandard",
 		"Resolution": "Auflösung",
 		"For a window": "Für ein Fenster",
 		"Vertical sync": "Vertikale Synchronisation",
@@ -380,6 +382,7 @@ const TABLE := {
 		"Windowed": "Ventana",
 		"Borderless fullscreen": "Pantalla completa sin bordes",
 		"Exclusive fullscreen": "Pantalla completa exclusiva",
+		"Project default": "Predeterminado del proyecto",
 		"Resolution": "Resolución",
 		"For a window": "Para una ventana",
 		"Vertical sync": "Sincronización vertical",
@@ -477,6 +480,7 @@ const TABLE := {
 }
 
 static var _installed := false
+static var _pseudo: Translation
 
 
 ## Registers the translations. `pseudo` adds en_XA (only worth having while testing layouts).
@@ -496,11 +500,21 @@ static func install(pseudo: bool = false) -> void:
 
 ## A pseudo-locale: every message with accents and 40 percent more length, in brackets, so a clipped or overflowing label shows.
 static func install_pseudo() -> void:
+	if _pseudo != null:
+		return
 	var translation := Translation.new()
 	translation.locale = "en_XA"
 	for message: String in TABLE["fr"]:
 		translation.add_message(message, pseudo_text(message))
 	TranslationServer.add_translation(translation)
+	_pseudo = translation
+
+
+## Takes the pseudo-locale out again (tests).
+static func remove_pseudo() -> void:
+	if _pseudo != null:
+		TranslationServer.remove_translation(_pseudo)
+		_pseudo = null
 
 
 static func pseudo_text(message: String) -> String:

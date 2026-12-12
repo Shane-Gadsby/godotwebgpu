@@ -310,6 +310,13 @@ func test_settings_are_applied_to_the_engine() -> void:
 
 ## Window mode, vsync and resolution need a window: a headless run only announces them.
 func test_picture_video_settings_reach_the_window() -> void:
+	# Starting the kit with nothing chosen leaves the window as the project made it.
+	var before := _runner.root.size
+	var mode_before := _runner.root.mode
+	UiKit.release_instance()
+	_kit = UiKit.get_instance()
+	_eq(_runner.root.size, before, "window size after starting the kit")
+	_eq(_runner.root.mode, mode_before, "window mode after starting the kit")
 	var s: RefCounted = _kit.settings
 	s.set_value("video/vsync", 3)
 	_eq(DisplayServer.window_get_vsync_mode(), DisplayServer.VSYNC_MAILBOX, "vsync")
@@ -782,6 +789,7 @@ func test_the_pseudo_locale_shows_text_that_does_not_fit() -> void:
 			var r := e.get_bounding_rect()
 			_check(r.end.x <= 1280.5 and r.position.x >= -0.5, "pseudo-locale %s: %s sticks out of the screen (%s)" % [tab, _key(e), str(r)])
 	_drain(ui)
+	UiKit.Strings.remove_pseudo()
 
 
 func test_accessibility_settings_change_what_the_screens_draw() -> void:

@@ -136,7 +136,7 @@ func _fill_resolutions() -> void:
 	if select == null:
 		return
 	var screen := DisplayServer.screen_get_size()
-	var html := ""
+	var html := "<option value=\"\">%s</option>" % tr("Project default")
 	for res: String in kit.settings.RESOLUTIONS:
 		var parts := res.split("x")
 		if DisplayServer.get_name() != "headless" and (int(parts[0]) > screen.x or int(parts[1]) > screen.y):

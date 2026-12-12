@@ -32,6 +32,13 @@ func _run() -> void:
 	var styles := _arg("styles", "clean,scifi,fantasy").split(",")
 	var screens := _arg("screens", ",".join(SCREENS)).split(",")
 	var locale := _arg("locale", "")
+	var size := _arg("size", "")  # the window: "3840x2160"
+	if not size.is_empty():
+		root.size = Vector2i(int(size.get_slice("x", 0)), int(size.get_slice("x", 1)))
+		await process_frame
+	var base := _arg("base", "")  # "720x1280": the stretch base size, for a phone in portrait
+	if not base.is_empty():
+		root.content_scale_size = Vector2i(int(base.get_slice("x", 0)), int(base.get_slice("x", 1)))
 	var Kit := load("res://ui_kit/kit.gd")
 	Kit.get_instance().settings.delete_file()
 	Kit.get_instance().input.delete_file()
@@ -117,5 +124,8 @@ func _shot(style: String, screen: String) -> void:
 	var path := "%s/%s/%s%s.png" % [out_dir, style, screen, suffix]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()) if path.begins_with("res://") or path.begins_with("user://") else path.get_base_dir())
 	var image := root.get_texture().get_image()
+	# The root's texture is the window times the stretch scale: bring it back to the window's own pixels.
+	if image.get_size() != root.size:
+		image.resize(root.size.x, root.size.y, Image.INTERPOLATE_LANCZOS)
 	image.save_png(path)
-	print("SHOT ", path, " ", image.get_size())
+	print("SHOT ", path, " ", image.get_size(), " window ", root.size, " scale ", root.get_final_transform().get_scale())
