@@ -137,6 +137,7 @@ public:
 	bool dispatch_event(const Ref<HtmlEvent> &p_event);
 
 	Rect2 get_bounding_rect() const;
+	Rect2 get_visual_rect() const;
 	void focus();
 	void blur();
 	void click();

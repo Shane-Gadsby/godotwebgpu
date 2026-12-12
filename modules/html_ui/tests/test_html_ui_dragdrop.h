@@ -1236,4 +1236,15 @@ TEST_CASE("[SceneTree][HtmlUI][DragDrop] touch: a drag leaving the page reaches 
 	memdelete(target);
 }
 
+TEST_CASE("[HtmlUI][DragDrop] HtmlElement.get_visual_rect is where the element is drawn, transforms and scroll applied") {
+	// Chrome: getBoundingClientRect of #a is (200, 50, 50, 100) for this page (dragdrop_trace/bbox.mjs, rotate90).
+	HtmlView *view = make_view("<style>body{margin:0}#w{position:absolute;left:100px;top:100px;width:200px;height:100px;transform:rotate(90deg)}#a{width:100px;height:50px}</style><div id=w><div id=a></div></div>", Size2(600, 400));
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	const Rect2 visual = a->get_visual_rect();
+	CHECK(visual.position.is_equal_approx(Vector2(200, 50)));
+	CHECK(visual.size.is_equal_approx(Vector2(50, 100)));
+	CHECK(a->get_bounding_rect().size.is_equal_approx(Vector2(100, 50))); // the layout box is not turned
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIDragDrop

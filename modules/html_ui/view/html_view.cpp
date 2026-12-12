@@ -1551,6 +1551,11 @@ HtmlView::NodeRef HtmlView::_ref(NodeId p_node) const {
 	return r;
 }
 
+Rect2 HtmlView::get_node_visual_rect(NodeId p_node) {
+	update_now();
+	return _visual_rect_of(p_node, true);
+}
+
 Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 	update_now();
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);

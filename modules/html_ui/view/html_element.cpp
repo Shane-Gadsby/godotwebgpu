@@ -588,6 +588,11 @@ Rect2 HtmlElement::get_bounding_rect() const {
 	return view->get_node_rect(node, true);
 }
 
+Rect2 HtmlElement::get_visual_rect() const {
+	ELEMENT_VIEW(Rect2());
+	return view->get_node_visual_rect(node);
+}
+
 void HtmlElement::focus() {
 	ELEMENT_VIEW_QUIET();
 	view->focus_node(node, false);
@@ -907,6 +912,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dispatch_event", "event"), &HtmlElement::dispatch_event);
 
 	ClassDB::bind_method(D_METHOD("get_bounding_rect"), &HtmlElement::get_bounding_rect);
+	ClassDB::bind_method(D_METHOD("get_visual_rect"), &HtmlElement::get_visual_rect);
 	ClassDB::bind_method(D_METHOD("focus"), &HtmlElement::focus);
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);

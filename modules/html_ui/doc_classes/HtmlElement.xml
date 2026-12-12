@@ -434,6 +434,12 @@
 				The border box in the view, with scrolling applied. Runs a pending update first.
 			</description>
 		</method>
+		<method name="get_visual_rect">
+			<return type="Rect2" />
+			<description>
+				The box the element is drawn in: the bounding box of its border box once its own transforms and those of its ancestors, 2D and 3D, are applied, with scrolling applied (what Chrome's [code]getBoundingClientRect()[/code] gives). It is the box a pointer has to be in to hit the element and where a drag image starts. [method get_bounding_rect] is the untransformed layout box. Runs a pending update first.
+			</description>
+		</method>
 		<method name="focus">
 			<return type="void" />
 			<description>
