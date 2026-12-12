@@ -156,6 +156,7 @@ protected:
 	HashMap<StringName, ItemLink> variation_links;
 	bool default_font_linked = false;
 	bool default_font_size_linked = false;
+	bool default_base_scale_linked = false; // From `--godot-default-base-scale`.
 	ItemLink default_font_link;
 	ItemLink default_font_size_link;
 	HashMap<String, Variant> stylesheet_variables;
