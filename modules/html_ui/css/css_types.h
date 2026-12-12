@@ -87,7 +87,7 @@ struct CssDeclaration {
 	SourceSpan value_span;
 };
 
-// ---- Selectors (Selectors Level 4 subset; :has() later) ----
+// ---- Selectors (Selectors Level 4 subset) ----
 
 enum SimpleSelectorType : uint8_t {
 	SEL_UNIVERSAL,
@@ -149,6 +149,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
 	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
 	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
 	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
@@ -177,6 +178,8 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_PLACEHOLDER,
 	PSEUDO_ELEMENT_SELECTION,
 	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_FIRST_LINE, // ::first-line: styles the first formatted line of a block container (box_tree/inline layout apply it)
+	PSEUDO_ELEMENT_FIRST_LETTER, // ::first-letter: the first typographic letter unit; a float makes a drop cap
 	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 };
 
@@ -218,6 +221,7 @@ struct Selector {
 
 struct SelectorList {
 	Vector<Selector> selectors;
+	bool scope_root = false; // The `:where(:scope)` a @scope body is nested in: a rule that names :scope is not made relative to it.
 };
 
 // ---- Stylesheet AST ----
@@ -231,6 +235,10 @@ enum CssRuleType : uint8_t {
 	CSS_RULE_FONT_FACE,
 	CSS_RULE_IMPORT,
 	CSS_RULE_PROPERTY, // @property
+	CSS_RULE_LAYER, // @layer: a block (name = the dotted layer name, empty when anonymous; child_rules) or a statement (layer_names)
+	CSS_RULE_SCOPE, // @scope (start) to (end): scope_start / scope_end, child_rules hold one synthetic `:where(:scope)` style rule
+	CSS_RULE_STARTING_STYLE, // @starting-style: child_rules apply only to the style an element is first shown with
+	CSS_RULE_VIEW_TRANSITION, // @view-transition: declarations (navigation, types)
 	CSS_RULE_UNKNOWN_AT, // Kept for round-tripping; ignored by the cascade.
 };
 
@@ -254,7 +262,13 @@ struct CssRule {
 	// At-rules.
 	StringName at_name; // "media", "keyframes", ...
 	CssTokenList prelude; // Raw prelude tokens (media query list, keyframes name, container query, import url...).
-	Vector<int> child_rules; // @media/@container/@supports bodies: indices into CssStyleSheetData::rules.
+	Vector<int> child_rules; // @media/@container/@supports/@layer/@scope/@starting-style bodies: indices into CssStyleSheetData::rules.
+	Vector<String> layer_names; // CSS_RULE_LAYER statement (`@layer a, b.c;`): the dotted names, in order.
+	SelectorList scope_start; // CSS_RULE_SCOPE: the scoping root selector; empty without a prelude (the document element).
+	SelectorList scope_end; // ... and the scoping limit (`to (...)`).
+	bool has_scope_end = false;
+	bool import_has_layer = false; // CSS_RULE_IMPORT with layer or layer(name): the imported sheet goes into a layer (name, "" = anonymous).
+	String import_layer;
 	Vector<CssKeyframe> keyframes; // @keyframes.
 	String name; // @keyframes / @container name, @property name.
 };
@@ -304,5 +318,9 @@ bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, Nod
 bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element);
 // Running count of the sibling combinators matching has walked; the difference over a cascade says it read siblings.
 uint32_t css_selector_sibling_combinator_steps();
+// Running count of :has() evaluations (each asks about the element's descendants or following siblings).
+uint32_t css_selector_has_evaluations();
+// Whether a :has() relative selector (list) matches with p_anchor as the element it is asked of. For the tests.
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope = INVALID_NODE);
 
 } // namespace HtmlUI

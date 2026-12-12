@@ -58,6 +58,9 @@ struct DisplayListContext {
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.
 void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_context, DisplayList &r_list);
 
+// The transform of an element's `transform` property about its transform-origin, in the coordinates its border box p_rect is in.
+Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect);
+
 // Loads (and caches, for the life of the process) the Texture2D a url() / src names. Relative urls resolve against
 // p_base_path's folder. Returns a null Ref when it does not load.
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr);

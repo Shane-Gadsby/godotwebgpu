@@ -123,6 +123,8 @@ class SelectorParser {
 	const SelectorList *parent; // Non-null inside a style rule: '&' and relative selectors refer to it.
 	Ref<CssSelectorListHolder> parent_holder;
 	int nesting_count = 0; // '&' met so far, in this parser and the ones it spawned for arguments.
+	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
+	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
 	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
 	static constexpr int MAX_ARGUMENT_DEPTH = 16;
 
@@ -325,6 +327,7 @@ class SelectorParser {
 			return false;
 		}
 		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.in_has = in_has;
 		sub.argument_depth = argument_depth + 1;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
@@ -333,6 +336,30 @@ class SelectorParser {
 		}
 		if (!p_forgiving && holder->list.selectors.is_empty()) {
 			return false;
+		}
+		r_simple.argument = &holder->list;
+		r_simple.argument_holder = holder;
+		nesting_count += sub.nesting_count;
+		return true;
+	}
+
+	// The relative selector list of :has(): unforgiving, no pseudo-elements, no nested :has().
+	bool parse_has_argument(int p_begin, int p_end, SimpleSelector &r_simple) {
+		if (in_has) {
+			return false;
+		}
+		SelectorParser sub(T, p_begin, p_end, parent);
+		sub.relative = true;
+		sub.in_has = true;
+		Ref<CssSelectorListHolder> holder;
+		holder.instantiate();
+		if (!sub.parse_list(holder->list, false) || holder->list.selectors.is_empty()) {
+			return false;
+		}
+		for (const Selector &sel : holder->list.selectors) {
+			if (sel.pseudo_element != PSEUDO_ELEMENT_NONE) {
+				return false;
+			}
 		}
 		r_simple.argument = &holder->list;
 		r_simple.argument_holder = holder;
@@ -424,6 +451,10 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_SELECTION;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
+		} else if (p_name == "first-line") {
+			r_out = PSEUDO_ELEMENT_FIRST_LINE;
+		} else if (p_name == "first-letter") {
+			r_out = PSEUDO_ELEMENT_FIRST_LETTER;
 		} else if (p_name == "-webkit-input-placeholder" || p_name == "-moz-placeholder" || p_name == "-ms-input-placeholder") {
 			r_out = PSEUDO_ELEMENT_PLACEHOLDER;
 		} else {
@@ -566,6 +597,75 @@ class SelectorParser {
 		if (j >= end) {
 			return false;
 		}
+		if (double_colon && (T[j].type == CSS_TOKEN_IDENT || T[j].type == CSS_TOKEN_FUNCTION)) {
+			// The pseudo-elements of a view transition are elements the view adds while it runs (view/html_view_transition.cpp), so the
+			// selector is that element's tag, with the transition name in an attribute: ::view-transition-group(card) is
+			// godot-vt-group[data-vt-name="card"]. `html::view-transition-group(...)` and `:root::...` are what authors write: the root
+			// part goes, since these elements sit in a tree of their own.
+			static const struct {
+				const char *pseudo;
+				const char *tag;
+				bool named;
+			} view_transition_pseudos[] = {
+				{ "view-transition", "godot-view-transition", false },
+				{ "view-transition-group", "godot-vt-group", true },
+				{ "view-transition-image-pair", "godot-vt-image-pair", true },
+				{ "view-transition-old", "godot-vt-old", true },
+				{ "view-transition-new", "godot-vt-new", true },
+			};
+			const String pseudo_name = T[j].value.to_lower();
+			for (const auto &vt : view_transition_pseudos) {
+				if (pseudo_name != vt.pseudo) {
+					continue;
+				}
+				const bool is_function = T[j].type == CSS_TOKEN_FUNCTION;
+				if (is_function != vt.named) {
+					return false;
+				}
+				for (const SimpleSelector &existing : r_compound.simple) {
+					const bool root_part = existing.type == SEL_UNIVERSAL || (existing.type == SEL_TYPE && existing.name == "html") || (existing.type == SEL_PSEUDO_CLASS && existing.pseudo == PSEUDO_ROOT);
+					if (!root_part) {
+						return false;
+					}
+				}
+				r_compound.simple.clear();
+				SimpleSelector tag;
+				tag.type = SEL_TYPE;
+				tag.name = StringName(vt.tag);
+				r_compound.simple.push_back(tag);
+				int next = j + 1;
+				if (is_function) {
+					const int close = find_close(j);
+					if (close < 0) {
+						return false;
+					}
+					int k = j + 1;
+					while (k < close && T[k].type == CSS_TOKEN_WHITESPACE) {
+						k++;
+					}
+					if (k >= close || (T[k].type != CSS_TOKEN_IDENT && !is_delim(k, '*'))) {
+						return false;
+					}
+					const String argument = T[k].type == CSS_TOKEN_IDENT ? T[k].value : String("*");
+					for (int m = k + 1; m < close; m++) {
+						if (T[m].type != CSS_TOKEN_WHITESPACE) {
+							return false;
+						}
+					}
+					if (argument != "*") {
+						SimpleSelector attribute;
+						attribute.type = SEL_ATTRIBUTE;
+						attribute.name = StringName("data-vt-name");
+						attribute.attr_op = ATTR_EQUALS;
+						attribute.value = argument;
+						r_compound.simple.push_back(attribute);
+					}
+					next = close + 1;
+				}
+				i = next;
+				return true;
+			}
+		}
 		SimpleSelector simple;
 		if (T[j].type == CSS_TOKEN_IDENT) {
 			const String name = T[j].value.to_lower();
@@ -580,8 +680,8 @@ class SelectorParser {
 				simple.type = SEL_PSEUDO_ELEMENT;
 				simple.pseudo_element = PSEUDO_ELEMENT_PART;
 				simple.name = part_tag;
-			} else if (double_colon || name == "before" || name == "after") {
-				// Single-colon ::before and ::after are the CSS 2 spelling every browser keeps.
+			} else if (double_colon || name == "before" || name == "after" || name == "first-line" || name == "first-letter") {
+				// Single-colon ::before, ::after, ::first-line and ::first-letter are the CSS 2 spelling every browser keeps.
 				if (!pseudo_element_by_name(name, element)) {
 					return false;
 				}
@@ -632,6 +732,11 @@ class SelectorParser {
 		if (name == "not" || name == "is" || name == "where" || name == "matches" || name == "-webkit-any" || name == "-moz-any") {
 			simple.pseudo = name == "not" ? PSEUDO_NOT : (name == "where" ? PSEUDO_WHERE : PSEUDO_IS);
 			if (!parse_selector_argument(j + 1, close, name != "not", simple)) {
+				return false;
+			}
+		} else if (name == "has") {
+			simple.pseudo = PSEUDO_HAS;
+			if (!parse_has_argument(j + 1, close, simple)) {
 				return false;
 			}
 		} else if (name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type") {
@@ -798,6 +903,7 @@ class SelectorParser {
 								break; // Zero.
 							case PSEUDO_IS:
 							case PSEUDO_NOT:
+							case PSEUDO_HAS:
 								arg = _max_specificity(s.argument);
 								a += arg >> 20;
 								b += (arg >> 10) & 1023;
@@ -848,7 +954,7 @@ class SelectorParser {
 		const int nesting_before = nesting_count;
 		skip_ws();
 		Combinator leading = COMBINATOR_NONE;
-		if (parent && !at_end()) {
+		if ((parent || relative) && !at_end()) {
 			if (is_delim(i, '>')) {
 				leading = COMBINATOR_CHILD;
 			} else if (is_delim(i, '+')) {
@@ -925,8 +1031,19 @@ class SelectorParser {
 			}
 		}
 
-		if (parent) {
-			const bool saw_nesting = nesting_count > nesting_before;
+		if (relative) {
+			// A :has() argument: the first compound relates to the anchor through the leading combinator (descendant by default).
+			r_selector.compounds.write[0].combinator = leading != COMBINATOR_NONE ? leading : COMBINATOR_DESCENDANT;
+		} else if (parent) {
+			bool saw_nesting = nesting_count > nesting_before;
+			if (!saw_nesting && parent->scope_root) {
+				// In @scope a selector that names :scope already says where it starts.
+				for (const CompoundSelector &c : r_selector.compounds) {
+					for (const SimpleSelector &ss : c.simple) {
+						saw_nesting = saw_nesting || (ss.type == SEL_PSEUDO_CLASS && ss.pseudo == PSEUDO_SCOPE);
+					}
+				}
+			}
 			if (!saw_nesting) {
 				// A relative selector: "& " (or "& >" ...) in front.
 				CompoundSelector prefix;
@@ -1177,6 +1294,60 @@ static bool _resolved_direction_is_rtl(const Dom &p_dom, NodeId p_element) {
 // around a cascade to tell whether the result depended on the element's previous siblings.
 static thread_local uint32_t g_sibling_combinator_steps = 0;
 
+static thread_local uint32_t g_has_evaluations = 0;
+
+// The step budget of one match (see _matches_selector()): :has() walks descendants and siblings, so it spends it too.
+static constexpr uint32_t MAX_MATCH_STEPS = 50000;
+static thread_local uint32_t g_match_steps = 0;
+static thread_local uint32_t g_match_depth = 0;
+
+static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
+
+// Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
+// selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
+static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
+	if (++g_match_steps > MAX_MATCH_STEPS) {
+		return false;
+	}
+	const CompoundSelector &compound = p_selector.compounds[p_index];
+	const bool last = p_index == p_selector.compounds.size() - 1;
+	auto candidate = [&](NodeId p_node) {
+		if (++g_match_steps > MAX_MATCH_STEPS) {
+			return false; // a walk below an anchor with thousands of descendants
+		}
+		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
+	};
+	switch (compound.combinator) {
+		case COMBINATOR_CHILD:
+			for (NodeId c = p_dom.get(p_base).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+				if (p_dom.get(c).type == NODE_ELEMENT && candidate(c)) {
+					return true;
+				}
+			}
+			return false;
+		case COMBINATOR_NEXT_SIBLING: {
+			g_sibling_combinator_steps++;
+			const NodeId next = _next_element(p_dom, p_base);
+			return next != INVALID_NODE && candidate(next);
+		}
+		case COMBINATOR_SUBSEQUENT_SIBLING:
+			g_sibling_combinator_steps++;
+			for (NodeId s = _next_element(p_dom, p_base); s != INVALID_NODE; s = _next_element(p_dom, s)) {
+				if (candidate(s)) {
+					return true;
+				}
+			}
+			return false;
+		default:
+			for (NodeId n = p_dom.next_in_tree_order(p_base, p_base); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_base)) {
+				if (p_dom.get(n).type == NODE_ELEMENT && candidate(n)) {
+					return true;
+				}
+			}
+			return false;
+	}
+}
+
 static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
 	switch (p_simple.pseudo) {
@@ -1340,6 +1511,18 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_IS:
 		case PSEUDO_WHERE:
 			return p_simple.argument && css_selector_list_matches(*p_simple.argument, p_dom, p_element, p_scope);
+		case PSEUDO_HAS: {
+			g_has_evaluations++;
+			if (!p_simple.argument) {
+				return false;
+			}
+			for (const Selector &relative : p_simple.argument->selectors) {
+				if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_element, p_scope)) {
+					return true;
+				}
+			}
+			return false;
+		}
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
 		case PSEUDO_VISITED:
@@ -1471,9 +1654,6 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 // A selector such as `a b c d e f g` tried against a deep tree backtracks through every combination of ancestors. Each match
 // (outermost call; :is() and friends nest) gets this many steps, then it fails: a hostile stylesheet costs a wrong answer for
 // itself, not a frozen game.
-static constexpr uint32_t MAX_MATCH_STEPS = 50000;
-static thread_local uint32_t g_match_steps = 0;
-static thread_local uint32_t g_match_depth = 0;
 
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	if (++g_match_steps > MAX_MATCH_STEPS) {
@@ -1615,8 +1795,14 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 	switch (p_simple.type) {
 		case SEL_ATTRIBUTE:
 			return _match_attribute(p_simple, p_dom, p_element);
-		case SEL_PSEUDO_CLASS:
-			return _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+		case SEL_PSEUDO_CLASS: {
+			if (g_match_depth++ == 0) {
+				g_match_steps = 0;
+			}
+			const bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+			g_match_depth--;
+			return result;
+		}
 		default:
 			return false;
 	}
@@ -1624,6 +1810,28 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 
 uint32_t css_selector_sibling_combinator_steps() {
 	return g_sibling_combinator_steps;
+}
+
+uint32_t css_selector_has_evaluations() {
+	return g_has_evaluations;
+}
+
+bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_anchor, NodeId p_scope) {
+	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
+		return false;
+	}
+	if (g_match_depth++ == 0) {
+		g_match_steps = 0;
+	}
+	bool found = false;
+	for (const Selector &relative : p_list.selectors) {
+		if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_anchor, p_scope)) {
+			found = true;
+			break;
+		}
+	}
+	g_match_depth--;
+	return found;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

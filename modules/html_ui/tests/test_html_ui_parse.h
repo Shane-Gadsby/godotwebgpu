@@ -1022,7 +1022,7 @@ TEST_CASE("[HtmlUI][Parse] CSS: keyframes, font-face, import, property and unkno
 	CHECK(sheet.rules[sheet.top_level[7]].type == CSS_RULE_UNKNOWN_AT);
 	CHECK(sheet.rules[sheet.top_level[7]].at_name == "foo");
 	CHECK(sub(src, sheet.rules[sheet.top_level[7]].span) == "@foo bar { baz { qux } }");
-	CHECK(sheet.rules[sheet.top_level[8]].type == CSS_RULE_UNKNOWN_AT);
+	CHECK(sheet.rules[sheet.top_level[8]].type == CSS_RULE_LAYER);
 	CHECK(sheet.rules[sheet.top_level[8]].child_rules.size() == 1);
 	CHECK(sheet.rules[sheet.top_level[9]].type == CSS_RULE_STYLE);
 }

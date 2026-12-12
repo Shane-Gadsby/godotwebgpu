@@ -224,3 +224,40 @@ dialog .buttons .btn {
 .row select {
 	font: inherit;
 }
+
+/* UI sounds. What each name is lives in sounds/ui_sounds.tres (the project's default sound theme, set in project.godot) and
+   they play on the UI bus (default_bus_layout.tres), so the settings screen can turn them down on their own. A value is
+   a name from the theme or a url(); the properties inherit, so one rule on body themes the whole page, and none cancels. */
+body {
+	-godot-sound-focus: focus;
+	-godot-sound-change: tock;
+	-godot-sound-open: open;
+	-godot-sound-close: close;
+	-godot-sound-error: error;
+	-godot-sound-pitch: 0.97 1.03; /* a little random pitch, so a row of identical buttons does not sound mechanical */
+}
+
+.btn,
+.row {
+	-godot-sound-hover: hover;
+	-godot-sound-press: select;
+}
+
+.btn.danger {
+	-godot-sound-press: back;
+}
+
+/* The hold-to-confirm button sounds when the hold completes. */
+.btn.hold {
+	-godot-sound-press: back;
+	-godot-sound-volume: -3db;
+}
+
+/* A row only presses when its control does. */
+.row {
+	-godot-sound-press: none;
+}
+
+input[type=range] {
+	-godot-sound-pitch: 0.9 1.1; /* a slider ticks as it moves */
+}

@@ -72,6 +72,7 @@ struct TextFragment {
 	int32_t text_end = 0;
 	bool ellipsis = false;
 	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
+	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
 	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
 	// that is drawn); dump() adds a fragment of this width first, as Chrome's Range.getClientRects reports the clipped text.
 	float unclipped_width = 0.0f;
@@ -155,6 +156,10 @@ struct Box {
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
+	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
+	// the end). ::first-letter splits a text node's box in two.
+	int32_t raw_begin = 0;
+	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
 

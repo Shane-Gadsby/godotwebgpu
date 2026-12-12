@@ -1,0 +1,23 @@
+[gd_resource type="HtmlSoundTheme" load_steps=9 format=3]
+
+[ext_resource type="AudioStream" path="res://sounds/ui_hover.wav" id="1"]
+[ext_resource type="AudioStream" path="res://sounds/ui_focus.wav" id="2"]
+[ext_resource type="AudioStream" path="res://sounds/ui_select.wav" id="3"]
+[ext_resource type="AudioStream" path="res://sounds/ui_back.wav" id="4"]
+[ext_resource type="AudioStream" path="res://sounds/ui_open.wav" id="5"]
+[ext_resource type="AudioStream" path="res://sounds/ui_close.wav" id="6"]
+[ext_resource type="AudioStream" path="res://sounds/ui_tock.wav" id="7"]
+[ext_resource type="AudioStream" path="res://sounds/ui_error.wav" id="8"]
+
+[resource]
+sounds = {
+"back": ExtResource("4"),
+"close": ExtResource("6"),
+"error": ExtResource("8"),
+"focus": ExtResource("2"),
+"hover": ExtResource("1"),
+"open": ExtResource("5"),
+"select": ExtResource("3"),
+"tock": ExtResource("7")
+}
+bus = &"UI"
