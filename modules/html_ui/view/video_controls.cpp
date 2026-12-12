@@ -373,12 +373,33 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 		_set_text(dom, r_state.parts[P_MENU_MUTE], muted ? "Unmute" : "Mute");
 		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], fullscreen ? "Exit full screen" : "Full screen");
 		const auto focus = [&](int p_part) { return String(r_state.focus_part == p_part ? " focus" : ""); };
-		_set_class(dom, r_state.parts[P_MENU_PLAY], String(r_state.hide_play ? "show" : "") + (playing ? " pause" : "") + focus(P_MENU_PLAY));
-		_set_class(dom, r_state.parts[P_MENU_FULLSCREEN], String(r_state.hide_fullscreen ? "show" : "") + (fullscreen ? " exit" : "") + focus(P_MENU_FULLSCREEN));
-		_set_class(dom, r_state.parts[P_MENU_DOWNLOAD], String(download ? "show" : "") + focus(P_MENU_DOWNLOAD));
-		_set_class(dom, r_state.parts[P_MENU_MUTE], String(tier < 2 ? "show" : "") + (muted || volume <= 0.0 ? " muted" : "") + focus(P_MENU_MUTE));
-		_set_class(dom, r_state.parts[P_MENU_SPEED], String("show") + focus(P_MENU_SPEED));
-		_set_class(dom, r_state.parts[P_MENU_PIP], String(pip ? "show" : "") + focus(P_MENU_PIP));
+		// The entries come in one after another when the menu opens (Chrome's animated-N: N counts from the last entry shown, which
+		// fades in alone; the others also rise 15 px, each 50 ms after the one below it). The `in` class is the open state they
+		// transition to; the delay is inline style, since it differs per entry.
+		const bool shown_items[6] = { r_state.hide_play, r_state.hide_fullscreen, download, tier < 2, true, pip };
+		for (int i = 0; i < 6; i++) {
+			int n = 0;
+			for (int j = i + 1; j < 6; j++) {
+				n += shown_items[j] ? 1 : 0;
+			}
+			_set_style(dom, r_state.parts[P_MENU_PLAY + i], !shown_items[i] ? String() : (n == 0 ? String("transform: none") : "transition-delay: " + itos(100 + 50 * n) + "ms"));
+		}
+		const auto open_class = [&](int p_i) {
+			if (!shown_items[p_i]) {
+				return String();
+			}
+			bool last = true;
+			for (int j = p_i + 1; j < 6; j++) {
+				last = last && !shown_items[j];
+			}
+			return String(r_state.menu_open ? " in" : "") + (last ? " a0" : "");
+		};
+		_set_class(dom, r_state.parts[P_MENU_PLAY], String(r_state.hide_play ? "show" : "") + open_class(0) + (playing ? " pause" : "") + focus(P_MENU_PLAY));
+		_set_class(dom, r_state.parts[P_MENU_FULLSCREEN], String(r_state.hide_fullscreen ? "show" : "") + open_class(1) + (fullscreen ? " exit" : "") + focus(P_MENU_FULLSCREEN));
+		_set_class(dom, r_state.parts[P_MENU_DOWNLOAD], String(download ? "show" : "") + open_class(2) + focus(P_MENU_DOWNLOAD));
+		_set_class(dom, r_state.parts[P_MENU_MUTE], String(tier < 2 ? "show" : "") + open_class(3) + (muted || volume <= 0.0 ? " muted" : "") + focus(P_MENU_MUTE));
+		_set_class(dom, r_state.parts[P_MENU_SPEED], String("show") + open_class(4) + focus(P_MENU_SPEED));
+		_set_class(dom, r_state.parts[P_MENU_PIP], String(pip ? "show" : "") + open_class(5) + focus(P_MENU_PIP));
 		_set_class(dom, r_state.parts[P_MENU], r_state.menu_open ? "open" : "");
 		_set_class(dom, r_state.parts[P_SPEED_LIST], r_state.speed_open ? "open" : "");
 		_set_class(dom, r_state.parts[P_SPEED_HEADER], r_state.focus_part == P_SPEED_HEADER ? "focus" : "");
