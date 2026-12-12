@@ -11,10 +11,11 @@ visibly colour and visibly this font's); the glue characters (ZWJ, VS16, keycap,
 Needs fontTools:  python3 -m venv v && v/bin/pip install fonttools && v/bin/python make_test_emoji.py
 The font is CC0: it is a handful of rectangles.
 """
+
 import sys
+
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.colorLib.builder import buildCOLR, buildCPAL
 
 EMOJI = [0x2764, 0x1F600]
 GLUE = [0x200D, 0xFE0F, 0x1F3FD]
@@ -45,16 +46,15 @@ names = [".notdef"]
 cmap = {}
 glyphs = {".notdef": rect(100, 0, 900, 800)}
 metrics = {".notdef": (1000, 100)}
-colr = {}
 for cp in EMOJI:
-    base = "emoji_%X" % cp
+    base = f"emoji_{cp:X}"
     sq, dm = base + ".sq", base + ".dm"
     names += [base]
     cmap[cp] = base
     glyphs[base] = rect(60, -100, 640, 900)
     metrics[base] = (ADV, 60)
 for cp in GLUE:
-    g = "glue_%X" % cp
+    g = f"glue_{cp:X}"
     names.append(g)
     cmap[cp] = g
     glyphs[g] = TTGlyphPen(None).glyph()

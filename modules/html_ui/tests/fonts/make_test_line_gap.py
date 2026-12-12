@@ -2,6 +2,7 @@
 """Builds TestLineGap.ttf: TestEmoji.ttf with hhea's lineGap set to 250 units (an em is 1000), so that `line-height: normal` has a
 leading to add (ascender 950, descender -250: at 16 px 15 + 4 + 4 = 23, against 19 without the gap). Only the table's bytes change
 (no tool needed: FreeType does not check the checksums). The font is CC0, as TestEmoji.ttf is."""
+
 import struct
 import sys
 

@@ -639,7 +639,7 @@
 			<return type="void" />
 			<param index="0" name="return_value" type="Variant" default="null" />
 			<description>
-				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
+				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code skip-lint]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
 			</description>
 		</method>
 		<method name="show_popover">
@@ -733,7 +733,7 @@
 			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
 		</member>
 		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
-			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.
+			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code skip-lint]close[/code] event carries it.
 		</member>
 	</members>
 </class>

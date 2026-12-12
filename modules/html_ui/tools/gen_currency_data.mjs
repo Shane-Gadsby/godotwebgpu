@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
+import {chromeExecutable, launchChrome} from "../../../webgpu_tests/lib/launch.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(HERE, "..", "view", "html_locale_format.cpp"), "utf8");
@@ -83,8 +84,12 @@ function generate(codes, languages, regions) {
 let data;
 if (process.env.PLAYWRIGHT_DIR && !process.argv.includes("--node")) {
   const pw = createRequire(path.join(process.env.PLAYWRIGHT_DIR, "x.js"))("playwright");
-  const launch = process.env.CHROME || "/usr/bin/google-chrome";
-  const browser = await pw.chromium.launch({headless: true, executablePath: fs.existsSync(launch) ? launch : undefined});
+  // headless: nothing is drawn, only Intl is asked (pb proc browser-headless).
+  const launch = {mode: "plain", headless: true, args: [], pw};
+  if (fs.existsSync(chromeExecutable())) {
+    launch.executablePath = chromeExecutable();
+  }
+  const browser = await launchChrome(launch);
   const page = await (await browser.newContext()).newPage();
   data = await page.evaluate(new Function("args", generate.toString() + "; return generate(args[0], args[1], args[2]);"), [codes, languages, regions]);
   console.error("generated in Chrome " + browser.version());

@@ -983,7 +983,7 @@ re-stor-able
 retro-fit
 retro-fit-ted
 re-us-able
-re-use
+reuse
 re-wire
 re-wrap
 re-wrapped
