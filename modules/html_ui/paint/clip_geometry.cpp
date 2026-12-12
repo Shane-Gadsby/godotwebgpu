@@ -247,13 +247,13 @@ struct PathScanner {
 struct Flattener {
 	LocalVector<Vector2> &out;
 	Vector2 origin;
-	int max_seg;
+	float tol; // how far the polygon may stray from the curve, px
 	Vector2 start, cur;
 	bool open = false;
 	bool failed = false;
 
 	void emit(const Vector2 &p_p) {
-		if (out.size() > ResolvedClip::MAX_POINTS * 4) {
+		if (out.size() > ResolvedClip::MAX_POINTS * 8) {
 			failed = true;
 			return;
 		}
@@ -279,12 +279,19 @@ struct Flattener {
 		emit(p);
 		cur = p;
 	}
-	int segments(float p_len) const {
-		return CLAMP((int)Math::ceil(p_len / 6.0f), 2, max_seg);
+	// The distance from a point to the line through p_a and p_b (to p_a when they coincide).
+	static float line_distance(const Vector2 &p_p, const Vector2 &p_a, const Vector2 &p_b) {
+		const Vector2 ab = p_b - p_a;
+		const float len = ab.length();
+		if (len < 1.0e-6f) {
+			return (p_p - p_a).length();
+		}
+		return Math::abs(ab.cross(p_p - p_a)) / len;
 	}
 	void cubic(const Vector2 &c1, const Vector2 &c2, const Vector2 &e) {
-		const float len = (c1 - cur).length() + (c2 - c1).length() + (e - c2).length();
-		const int n = segments(len);
+		// The flattening error of n pieces of a cubic is at most 0.75 * (the farthest a control point is from the chord) / n^2.
+		const float dmax = MAX(line_distance(c1, cur, e), line_distance(c2, cur, e));
+		const int n = CLAMP((int)Math::ceil(Math::sqrt(0.75f * dmax / tol)), 2, 64);
 		const Vector2 p0 = cur;
 		for (int k = 1; k <= n; k++) {
 			const float t = (float)k / n, u = 1.0f - t;
@@ -331,7 +338,9 @@ struct Flattener {
 		} else if (sweep && dth < 0.0f) {
 			dth += (float)Math::TAU;
 		}
-		const int n = CLAMP((int)Math::ceil(Math::abs(dth) / ((float)Math::PI / 2.0f) * MAX(1.0f, max_seg / 4.0f)), 2, max_seg * 4);
+		const float r_max = MAX(rx, ry);
+		const float step = tol >= r_max ? (float)Math::PI / 2.0f : 2.0f * Math::acos(1.0f - tol / r_max);
+		const int n = CLAMP((int)Math::ceil(Math::abs(dth) / step), 2, 128);
 		for (int j = 1; j <= n; j++) {
 			const float th = th1 + dth * (float)j / n;
 			const float x = rx * Math::cos(th), y = ry * Math::sin(th);
@@ -341,10 +350,10 @@ struct Flattener {
 	}
 };
 
-bool flatten_with(const String &p_data, const Vector2 &p_origin, int p_max_seg, LocalVector<Vector2> &r_points) {
+bool flatten_with(const String &p_data, const Vector2 &p_origin, float p_tolerance, LocalVector<Vector2> &r_points) {
 	r_points.clear();
 	PathScanner sc(p_data);
-	Flattener f{ r_points, p_origin, p_max_seg };
+	Flattener f{ r_points, p_origin, p_tolerance };
 	char32_t cmd = 0;
 	Vector2 last_c; // the last control point, for the smooth commands
 	char32_t last_cmd = 0;
@@ -461,8 +470,9 @@ bool flatten_with(const String &p_data, const Vector2 &p_origin, int p_max_seg, 
 } // namespace
 
 bool html_ui_flatten_svg_path(const String &p_data, const Vector2 &p_origin, LocalVector<Vector2> &r_points) {
-	for (int seg : { 24, 12, 6, 3, 2 }) {
-		if (!flatten_with(p_data, p_origin, seg, r_points)) {
+	// As fine as the room for vertices allows: a coarser tolerance until the path fits.
+	for (float tolerance : { 0.08f, 0.2f, 0.5f, 1.2f, 3.0f }) {
+		if (!flatten_with(p_data, p_origin, tolerance, r_points)) {
 			return false;
 		}
 		if (r_points.size() <= (uint32_t)ResolvedClip::MAX_POINTS) {
