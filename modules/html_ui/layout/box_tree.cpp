@@ -37,6 +37,8 @@
 #include "core/io/resource_loader.h"
 #include "scene/resources/texture.h"
 
+#include <cmath>
+
 // Box generation: the DOM and its computed styles become the box tree layout works on.
 //
 // Follows CSS Display 3 (display: none / contents, blockification of flex/grid items and out-of-flow boxes), CSS 2
@@ -329,10 +331,25 @@ void build_alt_fallback(FlowCtx &p_ctx, BoxId p_box, NodeId p_node, const String
 	append_child_box(p_ctx, p_box, text);
 }
 
+bool generated_image_natural(FlowCtx &p_ctx, const String &p_url, float p_resolution, Vector2 &r_size);
+
 void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	const Dom &dom = p_ctx.dom;
 	const StringName &tag = dom.get(p_node).tag;
 	const ComputedStyle &s = *p_ctx.b(p_box).style;
+	if (p_ctx.b(p_box).content_image) {
+		// `content: <image>` on an element: as big as the image (a denser image-set() file covers fewer CSS px), nothing for a file that
+		// does not load, and a gradient has no size at all: it shows only where width and height give it one (Chrome 159).
+		Vector2 natural;
+		const ContentItem *item = s.single_content_image();
+		if (item && !item->is_gradient()) {
+			generated_image_natural(p_ctx, item->text, item->resolution, natural);
+		}
+		Box &bx = p_ctx.b(p_box);
+		bx.intrinsic_size = natural;
+		bx.intrinsic_ratio = natural.y > 0.0f ? natural.x / natural.y : 0.0f;
+		return;
+	}
 	FontMetricsPx fm = p_ctx.font_metrics(s);
 	Vector2 size(-1, -1);
 	float ratio = 0.0f;
@@ -983,10 +1000,24 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 	}
 	counters_apply(p_ctx, p_element, *ps, d, p_element, false);
 	const String content = evaluate_content(p_ctx, *ps, p_element);
+	// A gradient as the whole of `content`: the pseudo-element is a block (or inline) box that holds an image with no size, as in Chrome
+	// 159, so it has a line box of its own (an empty line is as tall as the font says) and shows the gradient over its content box only
+	// where width and height give it room. Its border radius does not clip the gradient: the image is its content.
+	const ContentItem *single = ps->single_content_image();
+	const bool gradient_box = single && single->is_gradient();
 	BoxId id = add_box(p_ctx, type, p_element, ps, p_which, false);
 	p_ctx.b(id).inline_level = inline_level;
+	p_ctx.b(id).content_image = gradient_box;
 	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || ps->overflow_x == OVERFLOW_HIDDEN || ps->overflow_x == OVERFLOW_SCROLL || ps->overflow_x == OVERFLOW_AUTO || ps->position == POSITION_ABSOLUTE || ps->position == POSITION_FIXED;
 	append_child_box(p_ctx, p_parent, id);
+	if (gradient_box) {
+		// (The image has no size, so what makes the line is the strut: a zero width space gives the box the line it has in Chrome.)
+		BoxId strut = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
+		p_ctx.b(strut).inline_level = true;
+		p_ctx.b(strut).text = String::chr(0x200B);
+		append_child_box(p_ctx, id, strut);
+		return;
+	}
 	bool has_image = false;
 	for (const ContentItem &it : ps->content_items) {
 		has_image = has_image || it.kind == ContentItem::IMAGE;
@@ -1049,6 +1080,34 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		const ComputedStyle *holder_style = p_ctx.b(holder).style;
 		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
+		append_child_box(p_ctx, p_item_box, holder);
+		return;
+	}
+	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+		// A gradient has no size: Blink makes the marker the size of the bullet, 7/16 of the font size, rounded to even (probed at ten
+		// sizes from 10 to 64 px), sitting on the baseline with the 7 px after it that an image marker has.
+		const float side = (float)std::nearbyint(0.4375 * ms->font_size);
+		const bool inside = p_li_style->list_style_position == 1;
+		BoxId holder;
+		if (inside) {
+			holder = add_box(p_ctx, BOX_INLINE, p_li, ms, PSEUDO_ELEMENT_MARKER, false);
+			p_ctx.b(holder).inline_level = true;
+		} else {
+			ComputedStyle *as = p_ctx.make_anonymous_style(ms, DISPLAY_BLOCK);
+			as->white_space_collapse = WS_PRESERVE;
+			as->text_wrap_mode = TEXT_NOWRAP;
+			holder = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
+			p_ctx.b(holder).establishes_bfc = true;
+			p_ctx.b(holder).has_inline_children = true;
+		}
+		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
+		st->generated_gradient = p_li_style->list_style_image;
+		st->margin[1] = Length::make_px(7.0f);
+		BoxId id = add_box(p_ctx, BOX_REPLACED, p_li, st, PSEUDO_ELEMENT_MARKER, false);
+		p_ctx.b(id).inline_level = true;
+		p_ctx.b(id).intrinsic_size = Vector2(side, side);
+		p_ctx.b(id).intrinsic_ratio = 1.0f;
+		append_child_box(p_ctx, holder, id);
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
@@ -1232,6 +1291,9 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	if (replaced && tag == StringName("input") && attr_or_empty(dom, p_node, "type").to_lower() == "hidden") {
 		return INVALID_BOX;
 	}
+	// `content: <image>` on an element that is not already a replaced one: it is replaced by the image (what it has inside is not shown).
+	const bool content_image = !replaced && !dom.get(p_node).internal && p_style->single_content_image() != nullptr;
+	replaced = replaced || content_image;
 	// A broken <img> with alt text is not a replaced element: it shows the broken image icon and the text (Chrome).
 	String alt_text;
 	if (replaced && tag == StringName("img") && img_is_broken(p_ctx, p_node)) {
@@ -1288,6 +1350,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		type = BOX_REPLACED;
 	}
 	BoxId id = add_box(p_ctx, type, p_node, p_style, PSEUDO_ELEMENT_NONE, false);
+	p_ctx.b(id).content_image = content_image;
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;

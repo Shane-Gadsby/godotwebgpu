@@ -189,6 +189,7 @@ struct Box {
 	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
 	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
+	bool content_image = false; // A replaced box made by `content: <image>` on an element or a pseudo-element: it paints the image its style's single_content_image() names
 	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.

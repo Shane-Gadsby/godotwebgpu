@@ -1221,6 +1221,10 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 					r += quote(it.text);
 					continue;
 				}
+				if (it.kind == ContentItem::IMAGE) {
+					r += it.is_gradient() ? gradient_text(it.gradient.gradient) : "url(" + quote(it.text) + ")";
+					continue;
+				}
 				r += it.kind == ContentItem::COUNTER ? "counter(" : "counters(";
 				r += String(it.name);
 				if (it.kind == ContentItem::COUNTERS) {

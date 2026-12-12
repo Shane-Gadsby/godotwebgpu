@@ -847,7 +847,7 @@ struct ContentItem {
 		TEXT,
 		COUNTER,
 		COUNTERS,
-		IMAGE, // text: the url; `resolution`: the density an image-set() chose
+		IMAGE, // text: the url; `resolution`: the density an image-set() chose; or a gradient: `gradient` has it and `text` is empty
 	};
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
@@ -855,6 +855,8 @@ struct ContentItem {
 	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type (15 or 17: style_ref names it).
 	String style_ref;
 	float resolution = 1.0f;
+	BackgroundLayer gradient; // IMAGE: a gradient() in `content` (image_kind IMAGE_GRADIENT), else unused
+	bool is_gradient() const { return kind == IMAGE && gradient.image_kind == BackgroundLayer::IMAGE_GRADIENT; }
 };
 
 // Transitions and animations.
@@ -1016,6 +1018,7 @@ struct ComputedStyle {
 	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet)
 	String generated_image_url; // a box made for an image in `content` or a list marker: the file it draws (empty: none)
 	float generated_image_resolution = 1.0f; // its image-set() density
+	BackgroundLayer generated_gradient; // a box made for a gradient in a list marker: it paints this over its content box (image_kind IMAGE_GRADIENT), else none
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
 	float border_spacing_h = 0.0f;
@@ -1207,7 +1210,10 @@ struct ComputedStyle {
 	// Generated content (::before/::after): `content` as a list of strings/attr()/counters, flattened to text here.
 	bool content_none = true; // `none`/`normal`: no box.
 	String content_text; // The strings and attr() values joined; counters add nothing here (see content_items).
-	Vector<ContentItem> content_items; // Only when the value has a counter() or counters(): every piece, in order.
+	Vector<ContentItem> content_items; // Only when the value has a counter() or counters() or an image: every piece, in order.
+	// `content` that is one image and nothing else: on an element it replaces what the element has inside (CSS Content 3), and the
+	// element is a replaced box of the image's size.
+	const ContentItem *single_content_image() const { return !content_none && content_items.size() == 1 && content_items[0].kind == ContentItem::IMAGE ? &content_items[0] : nullptr; }
 
 	// CSS Lists 3 counters.
 	Vector<CounterOp> counter_reset;

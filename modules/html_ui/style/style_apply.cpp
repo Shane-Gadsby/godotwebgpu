@@ -1222,6 +1222,14 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 			}
 			items.push_back(it);
 			counters = true;
+		} else if (k->type == CSS_TOKEN_FUNCTION && k->value.to_lower().ends_with("gradient")) {
+			ContentItem it;
+			it.kind = ContentItem::IMAGE;
+			if (!css_parse_image(r, ctx, it.gradient) || it.gradient.image_kind != BackgroundLayer::IMAGE_GRADIENT) {
+				return false;
+			}
+			items.push_back(it);
+			counters = true;
 		} else if (k->type == CSS_TOKEN_DELIM && k->value == "/") {
 			// Alt text: "content: url(x) / 'alt'"; drop the rest.
 			break;

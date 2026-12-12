@@ -519,4 +519,109 @@ TEST_CASE("[SceneTree][HtmlUI][Media298][Audio] a video with no src plays the fi
 	memdelete(view);
 }
 
+
+static HtmlView *page_view(const String &p_html) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(1.0f);
+	view->load_html_string(p_html);
+	view->update_now();
+	view->update_now();
+	return view;
+}
+
+static Rect2 rect_of(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return p_view->get_layout_tree().boxes[p_view->get_layout_tree().node_to_box[e->get_node()]].border_rect;
+}
+
+static const char *ART = "res://modules/html_ui/tests/pixel/art/";
+
+TEST_CASE("[HtmlUI][Media298] content: <image> on an element replaces what it has inside, as a replaced box of the image's size") {
+	const String a = ART;
+	HtmlView *view = page_view("<body style='margin:0'>"
+							   "<div id=d1 style=\"content:url(" + a + "frame24.png)\">text <b>child</b></div>"
+							   "<div id=d2 style=\"content:url(" + a + "frame24.png);width:100px;height:50px\">x</div>"
+							   "<div id=d3 style=\"content:url(" + a + "frame24.png);width:100px;height:50px;border:2px solid red;padding:3px\"></div>"
+							   "<div id=d4 style=\"content:image-set(url(" + a + "set1x.png) 1x, url(" + a + "set2x.png) 2x)\"></div>"
+							   "<div id=d5 style=\"content:url(" + a + "missing.png)\">fallback text</div>"
+							   "<div id=d6 style=\"content:linear-gradient(red, blue)\">text</div>"
+							   "<div id=d7 style=\"content:linear-gradient(red, blue);width:60px;height:40px\">text</div>"
+							   "<div id=d8 style=\"content:url(" + a + "frame24.png) 'x'\">stays a block</div>"
+							   "<p><span id=s1 style=\"content:url(" + a + "frame24.png)\">inline</span></p></body>");
+	// Chrome 159 (probed): the box is the image's size, a block-level one too (it does not stretch), width and height size it, the
+	// border and padding go outside, a file that is not there leaves a 0x0 box with no text, and a gradient has no size at all.
+	CHECK(rect_of(view, "d1").size == Size2(24, 24));
+	CHECK(rect_of(view, "d2").size == Size2(100, 50));
+	CHECK(rect_of(view, "d3").size == Size2(110, 60));
+	CHECK(rect_of(view, "d4").size == Size2(24, 24)); // the 2x file of 48 px covers 24
+	CHECK(rect_of(view, "d5").size == Size2(0, 0));
+	CHECK(rect_of(view, "d6").size == Size2(0, 0));
+	CHECK(rect_of(view, "d7").size == Size2(60, 40));
+	CHECK(rect_of(view, "d8").size.x == 400.0f); // an image next to a string is not a replacement
+	CHECK(rect_of(view, "s1").size == Size2(24, 24));
+	// Nothing inside it is laid out: the text of d1 has no box.
+	int boxes_of_d1 = 0;
+	const NodeId d1 = view->get_element_by_id("d1")->get_node();
+	for (const Box &b : view->get_layout_tree().boxes) {
+		boxes_of_d1 += b.node != INVALID_NODE && view->get_dom().get(b.node).parent == d1 ? 1 : 0;
+	}
+	CHECK(boxes_of_d1 == 0);
+	// And it paints the image: a texture is in the display list for d1.
+	bool drawn = false;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		drawn = drawn || op.type == PAINT_IMAGE;
+	}
+	CHECK(drawn);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media298] a gradient as content is a box that shows it only where width and height give it room") {
+	HtmlView *view = page_view("<style>body{margin:0} .a::before{content:linear-gradient(red,blue);display:block;width:60px;height:40px;border:2px solid #000}"
+							   " .b::after{content:linear-gradient(red,blue);display:block}</style>"
+							   "<div id=a class=a></div><div id=b class=b style='width:70px'>x</div></body>");
+	Size2 pseudo_size;
+	for (const Box &bx : view->get_layout_tree().boxes) {
+		if (bx.pseudo == PSEUDO_ELEMENT_BEFORE && bx.type != BOX_TEXT) {
+			pseudo_size = bx.border_rect.size;
+		}
+	}
+	CHECK(pseudo_size == Size2(64, 44)); // the block of the pseudo-element is 60x40 and its border
+	// With no width and height the image has no size, but it is in a line of its own: the block is a text line taller than "x" alone.
+	const float one_line = rect_of(view, "b").size.y;
+	HtmlView *plain = page_view("<style>body{margin:0}</style><div id=b style='width:70px'>x</div>");
+	CHECK(one_line > rect_of(plain, "b").size.y);
+	int gradients = view->get_display_list().gradients.size();
+	CHECK(gradients == 1); // only the sized one is drawn
+	memdelete(plain);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, 7/16 of the font size square, rounded to even") {
+	// Probed on Chrome 159 at ten sizes: 10 -> 4, 12 -> 5, 14 -> 6, 16 -> 7, 20 -> 9, 24 -> 10, 32 -> 14, 40 -> 18, 64 -> 28.
+	const int sizes[] = { 10, 12, 14, 16, 20, 24, 32, 40, 64 };
+	const int want[] = { 4, 5, 6, 7, 9, 10, 14, 18, 28 };
+	for (int i = 0; i < 9; i++) {
+		HtmlView *view = page_view(vformat("<style>body{margin:0} ul{margin:0;padding-left:100px;list-style-image:linear-gradient(red,blue)} li{font-size:%dpx}</style><ul><li id=i>x</li></ul>", sizes[i]));
+		float side = -1.0f;
+		for (const Box &b : view->get_layout_tree().boxes) {
+			if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_MARKER) {
+				side = b.border_rect.size.x;
+				CHECK(b.border_rect.size.y == side);
+			}
+		}
+		CHECK_MESSAGE(side == (float)want[i], vformat("at %d px", sizes[i]));
+		memdelete(view);
+	}
+	// An image that loads is still the marker at its own size, and none (or a missing file) leaves the bullet.
+	HtmlView *view = page_view(String("<style>body{margin:0} li{list-style-image:url(") + ART + "frame24.png)}</style><ul><li>x</li></ul>");
+	bool image_marker = false;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		image_marker = image_marker || (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_MARKER && b.border_rect.size.x == 24.0f);
+	}
+	CHECK(image_marker);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMedia298
