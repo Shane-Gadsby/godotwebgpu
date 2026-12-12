@@ -117,6 +117,12 @@ enum Display : uint8_t {
 	DISPLAY_TABLE_COLUMN_GROUP,
 	DISPLAY_TABLE_COLUMN,
 	DISPLAY_TABLE_CAPTION,
+	// CSS Ruby 1. Appended after the table parts so the range tests above stay as they are.
+	DISPLAY_RUBY,
+	DISPLAY_RUBY_BASE,
+	DISPLAY_RUBY_TEXT,
+	DISPLAY_RUBY_BASE_CONTAINER,
+	DISPLAY_RUBY_TEXT_CONTAINER,
 };
 
 enum Position : uint8_t {
@@ -206,6 +212,32 @@ enum WhiteSpaceCollapse : uint8_t {
 enum TextWrapMode : uint8_t {
 	TEXT_WRAP,
 	TEXT_NOWRAP
+};
+// CSS Writing Modes 4. The frame a box is laid out in follows from it (layout/layout_frame.h): horizontal-tb is the physical frame,
+// vertical-rl and sideways-rl turn the page a quarter clockwise, sideways-lr a quarter counter-clockwise, vertical-lr transposes it.
+enum WritingMode : uint8_t {
+	WRITING_MODE_HORIZONTAL_TB,
+	WRITING_MODE_VERTICAL_RL,
+	WRITING_MODE_VERTICAL_LR,
+	WRITING_MODE_SIDEWAYS_RL,
+	WRITING_MODE_SIDEWAYS_LR,
+};
+enum TextOrientation : uint8_t {
+	TEXT_ORIENTATION_MIXED,
+	TEXT_ORIENTATION_UPRIGHT,
+	TEXT_ORIENTATION_SIDEWAYS,
+};
+enum RubyPosition : uint8_t {
+	RUBY_POSITION_OVER,
+	RUBY_POSITION_UNDER,
+	RUBY_POSITION_ALTERNATE,
+	RUBY_POSITION_INTER_CHARACTER,
+};
+enum RubyAlign : uint8_t {
+	RUBY_ALIGN_SPACE_AROUND,
+	RUBY_ALIGN_START,
+	RUBY_ALIGN_CENTER,
+	RUBY_ALIGN_SPACE_BETWEEN,
 };
 enum UnicodeBidi : uint8_t {
 	UNICODE_BIDI_NORMAL,
@@ -933,6 +965,21 @@ struct ComputedStyle {
 	WordBreak word_break = WORD_BREAK_NORMAL;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
+	WritingMode writing_mode = WRITING_MODE_HORIZONTAL_TB; // inherited
+	TextOrientation text_orientation = TEXT_ORIENTATION_MIXED; // inherited
+	// text-combine-upright (inherited): 0 none, 1 all, 2..4 digits N (Chrome only knows none and all; digits is ours).
+	uint8_t text_combine_upright = 0;
+	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
+	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
+	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
+	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
+	uint8_t text_emphasis_shape = 0;
+	bool text_emphasis_filled = true;
+	String text_emphasis_string;
+	bool text_emphasis_color_auto = true;
+	Color text_emphasis_color;
+	bool text_emphasis_under = false;
+	bool text_emphasis_left = false;
 	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
 	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
 	uint8_t tab_size = 8;
@@ -1223,7 +1270,8 @@ struct ComputedStyle {
 	// Helpers used by layout.
 	bool is_table_part() const { return display >= DISPLAY_TABLE_ROW_GROUP && display <= DISPLAY_TABLE_CAPTION; } // not table / inline-table themselves
 	bool is_out_of_flow() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED || float_side != 0; }
-	bool is_inline_level() const { return display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
+	bool is_vertical() const { return writing_mode != WRITING_MODE_HORIZONTAL_TB; }
+	bool is_inline_level() const { return display == DISPLAY_RUBY || display == DISPLAY_INLINE || display == DISPLAY_INLINE_BLOCK || display == DISPLAY_INLINE_FLEX || display == DISPLAY_INLINE_GRID; }
 	bool establishes_flex() const { return display == DISPLAY_FLEX || display == DISPLAY_INLINE_FLEX; }
 	bool establishes_grid() const { return display == DISPLAY_GRID || display == DISPLAY_INLINE_GRID; }
 	// What the author wrote for the overflow, used value or not (getComputedStyle, and the viewport's own overflow).

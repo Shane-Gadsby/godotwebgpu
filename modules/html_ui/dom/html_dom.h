@@ -120,8 +120,12 @@ struct StyleInvalidation {
 	StringName name;
 };
 
+// The name an attribute is stored and looked up under: lower-case for HTML elements, except what follows `bind:class.`
+// (`bind:class.isActive` names the class `isActive`, and class names are case-sensitive).
+String normalize_attribute_name(const String &p_name);
+
 struct Attribute {
-	StringName name; // Lower-case for HTML elements.
+	StringName name; // Lower-case for HTML elements (see normalize_attribute_name()).
 	String value;
 	SourceSpan span; // The whole `name="value"` text.
 	SourceSpan value_span; // The value only, without quotes.

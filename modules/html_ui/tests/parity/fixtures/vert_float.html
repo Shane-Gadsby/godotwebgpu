@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_float</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#v{writing-mode:vertical-rl;position:absolute;left:10px;top:10px;width:300px;height:300px;background:#eee}
+#v2{writing-mode:vertical-lr;position:absolute;left:340px;top:10px;width:300px;height:300px;background:#eee}
+.f{width:40px;height:50px;background:#fcc}
+</style>
+</head>
+<body>
+<div id="v"><div class="f" id="f1" style="float:left"></div><div class="f" id="f2" style="float:right"></div>日本語の縦書きの文章は、右から左へ行が進みます。これは長い段落のテストです。山川海空風花鳥月星光影人。</div>
+<div id="v2"><div class="f" id="g1" style="float:left"></div><div class="f" id="g2" style="float:right;clear:left"></div>日本語の縦書きの文章は、右から左へ行が進みます。これは長い段落のテストです。山川海空風花鳥月星光影人。</div>
+</body>
+</html>

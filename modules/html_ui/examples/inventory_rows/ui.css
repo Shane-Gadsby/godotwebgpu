@@ -1,0 +1,26 @@
+body { margin: 0; padding: 24px; position: relative; display: flex; gap: 16px; font: 15px/1.4 sans-serif; color: #e8ecf1; background: #1b2028; }
+.panel { flex: 1; background: #252c37; border-radius: 10px; padding: 16px; }
+h2 { margin: 0 0 10px; font-size: 20px; }
+h2 small { color: #8a95a6; font-weight: normal; font-size: 13px; }
+.inventory { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.slot { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: #2f3846; border-left: 4px solid #6b7686; }
+.slot.uncommon { border-left-color: #4fae5f; }
+.slot.rare { border-left-color: #4a8fe0; }
+.slot.isSelected { background: #3d4b61; outline: 2px solid #8fb4ee; }
+.pos { width: 18px; color: #8a95a6; }
+.name { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #46536a; border-radius: 4px; background: #1b2028; color: inherit; }
+.count { width: 36px; color: #f2c14e; }
+button { padding: 5px 10px; border: 0; border-radius: 6px; background: #3b4657; color: inherit; }
+button:hover { background: #4a566b; }
+.rm { background: #5a3a3d; }
+.buttons { display: flex; gap: 8px; margin-top: 12px; }
+.empty, .status { color: #aab4c3; }
+.desc { min-height: 54px; padding: 8px 10px; border-radius: 6px; background: #1b2028; margin-bottom: 14px; }
+.desc p { margin: 0 0 4px; }
+.desc ul { margin: 4px 0 0; padding-left: 18px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 999px; background: #2f3846; }
+.chip input { width: 70px; padding: 2px 4px; border: 1px solid #46536a; border-radius: 4px; background: #1b2028; color: inherit; }
+.chip b { color: #8fb4ee; }
+.caption { position: fixed; left: 24px; right: 24px; bottom: 20px; margin: 0; padding: 10px 14px; border-radius: 8px; background: #0b0f14; color: #cfe3ff; font-size: 16px; }
+.desc a { color: #8fb4ee; }

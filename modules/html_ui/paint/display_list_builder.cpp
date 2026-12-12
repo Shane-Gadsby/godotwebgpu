@@ -2417,8 +2417,8 @@ class Builder {
 				group_depth++; // a rounded clip is a canvas group too, and groups do not nest: what is inside is one level deeper
 				real_depth++;
 			}
-			if (st->is_scroll_container() && (b.scroll_offset.x != 0.0f || b.scroll_offset.y != 0.0f)) {
-				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_offset));
+			if (st->is_scroll_container() && b.scroll_position() != Vector2()) {
+				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_position()));
 				scrolled = true;
 			}
 		}
@@ -2568,9 +2568,9 @@ public:
 
 		visible.rect = Rect2(Vector2(), viewport);
 		visible.valid = true;
-		const bool scrolled = icb.scroll_offset.x != 0.0f || icb.scroll_offset.y != 0.0f;
+		const bool scrolled = icb.scroll_position() != Vector2();
 		if (scrolled) {
-			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 		}
 		emit_canvas_background(Rect2(Vector2(), canvas_size));
 		paint_atomic(root_box);
@@ -2592,7 +2592,7 @@ public:
 				const ComputedStyle *ts = style(id);
 				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
 				if (scrolls) {
-					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 				}
 				paint_atomic(id);
 				if (scrolls) {

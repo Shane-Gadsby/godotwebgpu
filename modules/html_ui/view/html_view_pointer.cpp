@@ -263,6 +263,8 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		if (tr.primary) {
 			p_view.keyboard_modality = false;
 		}
+		// A drag by touch owns the fingers: a second one does not scroll, pinch or tap while it goes on (the drag keeps its own).
+		tr.ignored = !touches.is_empty() && p_view.drag_drop.is_active() && p_view.drag_drop.get_kind() == DragDrop::KIND_TOUCH;
 		_fire_pointer(p_view, "pointerdown", node, id, &tr, true);
 		// Touches are captured by the element they land on until they lift (Pointer Events: implicit capture).
 		if (requested.find(id)) {
@@ -270,6 +272,9 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		} else if (ref_alive(p_view.dom, tr.down)) {
 			requested[id] = tr.down;
 			_announce_capture(p_view, id);
+		}
+		if (tr.ignored) {
+			return 0;
 		}
 		if (touches.size() == 1) {
 			p_view.drag_drop.touch_down(p_view, node, index, pos, tr.touch_action);
@@ -319,7 +324,7 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		_announce_capture(p_view, id);
 		_release_now(p_view, id);
 		active.erase(id);
-		if (!cancel && !drag_took) {
+		if (!cancel && !drag_took && !copy.ignored) {
 			_touch_released_gestures(p_view, copy, copy.pos);
 		}
 		Touch *after = _find(index);
@@ -347,6 +352,9 @@ uint8_t Pointers::touch_event(HtmlView &p_view, const Ref<InputEvent> &p_event) 
 		if (p_view.drag_drop.touch_move(p_view, index, pos)) {
 			tr = _find(index);
 			return 0; // a drag holds this touch
+		}
+		if (tr->ignored) {
+			return 0;
 		}
 		tr = _find(index);
 		if (!tr) {

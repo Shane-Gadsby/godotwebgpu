@@ -102,13 +102,13 @@ String HtmlElement::get_id() const {
 
 String HtmlElement::get_attribute(const String &p_name) const {
 	ELEMENT_VIEW(String());
-	const String *v = view->dom.get_attribute(node, StringName(p_name.to_lower()));
+	const String *v = view->dom.get_attribute(node, StringName(normalize_attribute_name(p_name)));
 	return v ? *v : String();
 }
 
 void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 	ELEMENT_VIEW_QUIET();
-	const StringName name(p_name.to_lower());
+	const StringName name(normalize_attribute_name(p_name));
 	const String *old_ptr = view->dom.get_attribute(node, name); // components: attribute_changed needs the old value
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.set_attribute(node, name, p_value);
@@ -121,7 +121,7 @@ void HtmlElement::set_attribute(const String &p_name, const String &p_value) {
 
 void HtmlElement::remove_attribute(const String &p_name) {
 	ELEMENT_VIEW_QUIET();
-	const StringName name(p_name.to_lower());
+	const StringName name(normalize_attribute_name(p_name));
 	const String *old_ptr = view->dom.get_attribute(node, name);
 	const String old = old_ptr ? *old_ptr : String();
 	view->dom.remove_attribute(node, name);
@@ -136,7 +136,7 @@ void HtmlElement::remove_attribute(const String &p_name) {
 
 bool HtmlElement::has_attribute(const String &p_name) const {
 	ELEMENT_VIEW(false);
-	return view->dom.has_attribute(node, StringName(p_name.to_lower()));
+	return view->dom.has_attribute(node, StringName(normalize_attribute_name(p_name)));
 }
 
 String HtmlElement::_class_string() const {

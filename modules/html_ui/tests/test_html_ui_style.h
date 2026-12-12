@@ -128,7 +128,10 @@ TEST_CASE("[HtmlUI][Style] property table is consistent") {
 	CHECK(css_property_from_name("margin-inline-start") == CSS_PROP_MARGIN_INLINE_START); // logical: applied as left or right by direction
 	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_INLINE_START, false) == CSS_PROP_MARGIN_LEFT);
 	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_INLINE_START, true) == CSS_PROP_MARGIN_RIGHT);
-	CHECK(css_property_from_name("margin-block-start") == CSS_PROP_MARGIN_TOP);
+	CHECK(css_property_from_name("margin-block-start") == CSS_PROP_MARGIN_BLOCK_START); // logical too: the side follows the writing mode
+	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_BLOCK_START, false) == CSS_PROP_MARGIN_TOP);
+	CHECK(css_logical_to_physical(CSS_PROP_MARGIN_BLOCK_START, false, WRITING_MODE_VERTICAL_RL) == CSS_PROP_MARGIN_RIGHT);
+	CHECK(css_logical_to_physical(CSS_PROP_INLINE_SIZE, false, WRITING_MODE_VERTICAL_LR) == CSS_PROP_HEIGHT);
 	CHECK(css_is_inherited(CSS_PROP_COLOR));
 	CHECK_FALSE(css_is_inherited(CSS_PROP_WIDTH));
 	CHECK(css_is_shorthand(CSS_PROP_BORDER));

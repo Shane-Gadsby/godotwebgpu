@@ -176,6 +176,12 @@ private:
 		ObjectID object;
 		StringName method_name; // `_on_level(3)` -> `_on_level`
 		Vector<Variant> literal_args; // ... and 3
+		// binding: an argument that is not a literal is an expression, read from the row and model when the event fires
+		// (`select(item.id)`, `remove($index)`). Parallel to literal_args; empty for a literal. A bare word that does not
+		// evaluate is passed as the text it is, as before expressions existed.
+		Vector<String> arg_expressions;
+		StringName attribute; // `on:click`, for messages
+		mutable bool warned = false;
 	};
 
 	// ---- Properties ----
@@ -603,6 +609,7 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 last_document_scroll_min; // the start of the document's overflow the last layout found: a change puts the scroll back at the origin side (vertical-rl documents start at the right)
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
 	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
@@ -614,6 +621,9 @@ private:
 
 	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
+	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
+	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;

@@ -2352,12 +2352,13 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
+	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
 		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
 		// a physical declaration (applied before it) is later in the cascade.
-		const CssProp pp = css_logical_to_physical(p, ctx.rtl);
+		const CssProp pp = css_logical_to_physical(p, ctx.rtl, ctx.wm);
 		if (w.decl && pp != p) {
 			const Winner &physical = cr.winners[pp];
 			if (physical.decl && physical.rank > w.rank) {
@@ -2442,6 +2443,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		}
 		if (p == CSS_PROP_DIRECTION) {
 			ctx.rtl = s.direction == DIRECTION_RTL;
+		}
+		if (p == CSS_PROP_WRITING_MODE) {
+			ctx.wm = s.writing_mode;
 		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw, env.text_scale);
