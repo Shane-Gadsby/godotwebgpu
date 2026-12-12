@@ -159,6 +159,11 @@ public:
 	// A user types p_text into the field: emits field_edited. False when no such field is shown or the box is not editable.
 	bool test_edit(const String &p_property, const String &p_text);
 	bool is_editing() const { return edit_field >= 0; }
+	// A user clicks a field, types into it, and presses Tab (or Shift+Tab). The property of the field being edited, empty when none.
+	bool test_begin_edit(const String &p_property);
+	void test_type(const String &p_text);
+	void test_press_tab(bool p_shift);
+	String get_editing_property() const;
 	HtmlUIBoxModel();
 };
 

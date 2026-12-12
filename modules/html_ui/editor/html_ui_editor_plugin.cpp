@@ -431,7 +431,9 @@ void HtmlUIBoxModel::_begin_edit(int p_field) {
 	field_editor->set_size(Size2(MAX(r.size.x, 56 * EDSCALE), r.size.y));
 	field_editor->set_text(edit_original);
 	field_editor->show();
-	field_editor->grab_focus();
+	if (is_inside_tree()) {
+		field_editor->grab_focus();
+	}
 	field_editor->select_all();
 	queue_redraw();
 }
@@ -468,6 +470,22 @@ void HtmlUIBoxModel::_editor_gui_input(const Ref<InputEvent> &p_event) {
 	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE) {
 		_end_edit(false);
 		accept_event();
+		return;
+	}
+	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::TAB && edit_field >= 0) {
+		// Tab commits this field and opens the next one (Shift+Tab the one before), round the box as the fields are drawn, as the
+		// dev tools' box model does.
+		Rect2 layers[4];
+		Vector<Field> fields;
+		_layout(layers, fields);
+		const int count = fields.size();
+		if (count > 1) {
+			const int next = (edit_field + (k->is_shift_pressed() ? count - 1 : 1)) % count;
+			accept_event();
+			_end_edit(true);
+			// After the edit has been applied: the page's refresh of the box closes an edit that is open.
+			callable_mp(this, &HtmlUIBoxModel::_begin_edit).call_deferred(next);
+		}
 	}
 }
 
@@ -493,6 +511,44 @@ bool HtmlUIBoxModel::get_field_center(const String &p_property, Point2 &r_center
 		}
 	}
 	return false;
+}
+
+bool HtmlUIBoxModel::test_begin_edit(const String &p_property) {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (int i = 0; i < fields.size(); i++) {
+		if (fields[i].property == p_property && editable) {
+			_begin_edit(i);
+			return true;
+		}
+	}
+	return false;
+}
+
+void HtmlUIBoxModel::test_type(const String &p_text) {
+	if (field_editor && edit_field >= 0) {
+		field_editor->set_text(p_text);
+	}
+}
+
+void HtmlUIBoxModel::test_press_tab(bool p_shift) {
+	Ref<InputEventKey> k;
+	k.instantiate();
+	k->set_pressed(true);
+	k->set_keycode(Key::TAB);
+	k->set_shift_pressed(p_shift);
+	_editor_gui_input(k);
+}
+
+String HtmlUIBoxModel::get_editing_property() const {
+	if (edit_field < 0) {
+		return String();
+	}
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	return edit_field < fields.size() ? fields[edit_field].property : String();
 }
 
 bool HtmlUIBoxModel::test_edit(const String &p_property, const String &p_text) {
