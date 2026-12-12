@@ -97,10 +97,20 @@ func _row_of(node: Node) -> Object:
 	return p
 
 
+# The link button of a property's row (the icon at the right edge).
 func _button_for(prop: String) -> Button:
 	for b: Button in _find_all(EditorInterface.get_inspector(), "StylesheetLinkButton", []):
 		var row := _row_of(b)
-		if row and str(row.get_edited_property()) == prop:
+		if row and str(row.get_edited_property()) == prop and not b.text.contains("("):
+			return b
+	return null
+
+
+# The line under a linked row that names the variable and its value.
+func _chip_for(prop: String) -> Button:
+	for b: Button in _find_all(EditorInterface.get_inspector(), "StylesheetLinkButton", []):
+		var row := _row_of(b)
+		if row and str(row.get_edited_property()) == prop and b.text.contains("("):
 			return b
 	return null
 
@@ -172,6 +182,19 @@ func _wait_for(condition: Callable, frames := 200) -> bool:
 	return condition.call()
 
 
+# Scrolls the inspector so a property's row sits in the middle (for the stills).
+func _center(prop: String) -> void:
+	var b := _button_for(prop)
+	if b == null:
+		return
+	var inspector := EditorInterface.get_inspector()
+	inspector.ensure_control_visible(b)
+	await _frames(3)
+	var offset := b.get_global_rect().position.y - inspector.get_global_rect().position.y - inspector.size.y * 0.35
+	inspector.scroll_vertical += int(offset)
+	await _frames(4)
+
+
 func _show(node: Object) -> void:
 	if node is Node:
 		EditorInterface.edit_node(node)
@@ -210,6 +233,7 @@ func _run() -> void:
 		return
 
 	# ---- a size ----
+	await _center("theme_override_font_sizes/font_size")
 	await _click(size_button)
 	var popup := _popup_of(size_button)
 	_check("the list opens", popup != null and popup.visible)
@@ -228,15 +252,18 @@ func _run() -> void:
 	_check("... and as 262's override link", title.get_theme_override_link(Theme.DATA_TYPE_FONT_SIZE, "font_size") == "var(--size-lg)")
 	await _show(title)
 	size_button = _button_for("theme_override_font_sizes/font_size")
-	_check("the row shows the variable's name on its button", size_button != null and size_button.text == "--size-lg", size_button.text if size_button else "")
+	var chip := _chip_for("theme_override_font_sizes/font_size")
+	_check("the row shows the variable and its value on a line under it", chip != null and chip.text.begins_with("var(--size-lg)") and chip.text.ends_with("24"), chip.text if chip else "")
 	_check("... and is read only", size_button != null and _row_of(size_button).is_read_only())
+	await _center("theme_override_font_sizes/font_size")
 	await _shot("02-size-linked")
 	await _pause()
 
 	# ---- the sheet changes ----
 	await _write("res://theme.css", original_css.replace("--size-lg: 1.5rem;", "--size-lg: 2rem;"))
 	_check("editing the style sheet moves the linked size (24 to 32)", await _wait_for(func(): return title.get_theme_font_size("font_size") == 32), str(title.get_theme_font_size("font_size")))
-	await _show(title)
+	_check("... and so does the line under the row (24 to 32)", await _wait_for(func(): return _chip_for("theme_override_font_sizes/font_size") != null and _chip_for("theme_override_font_sizes/font_size").text.ends_with("32")), _chip_for("theme_override_font_sizes/font_size").text if _chip_for("theme_override_font_sizes/font_size") else "")
+	await _center("theme_override_font_sizes/font_size")
 	await _shot("03-size-followed")
 
 	# ---- a variable of a sheet no Theme uses: followed in the editor ----
@@ -266,15 +293,16 @@ func _run() -> void:
 	await _frames(6)
 	await _show(title)
 	size_button = _button_for("theme_override_font_sizes/font_size")
-	_check("undo unlinks and gives the size back (14)", title.get_theme_font_size("font_size") == 14 and size_button != null and size_button.text == "", str(title.get_theme_font_size("font_size")) + " '" + (size_button.text if size_button else "") + "'")
+	_check("undo unlinks and gives the size back (14)", title.get_theme_font_size("font_size") == 14 and size_button != null and _chip_for("theme_override_font_sizes/font_size") == null, str(title.get_theme_font_size("font_size")))
 	undo_redo.redo()
 	await _frames(6)
 	await _show(title)
 	size_button = _button_for("theme_override_font_sizes/font_size")
-	_check("redo links again (32)", title.get_theme_font_size("font_size") == 32 and size_button != null and size_button.text == "--size-lg", str(title.get_theme_font_size("font_size")))
+	_check("redo links again (32)", title.get_theme_font_size("font_size") == 32 and _chip_for("theme_override_font_sizes/font_size") != null, str(title.get_theme_font_size("font_size")))
 
 	# ---- a font ----
 	var font_button := _button_for("theme_override_fonts/font")
+	await _center("theme_override_fonts/font")
 	await _click(font_button)
 	var font_popup := _popup_of(font_button)
 	var font_names := _names(font_popup)
@@ -289,7 +317,8 @@ func _run() -> void:
 	_check("picking links the font: a SystemFont of Noto Sans, sans-serif", font is SystemFont and font.font_names[0] == "Noto Sans", str(font))
 	await _show(title)
 	font_button = _button_for("theme_override_fonts/font")
-	_check("its row is linked", font_button != null and font_button.text == "--font-body" and _row_of(font_button).is_read_only())
+	_check("its row is linked", font_button != null and _row_of(font_button).is_read_only() and font_button.tooltip_text.begins_with("Linked to var(--font-body)"), font_button.tooltip_text if font_button else "")
+	await _center("theme_override_fonts/font")
 	await _shot("05-font-linked")
 	await _pause()
 
@@ -309,6 +338,7 @@ func _run() -> void:
 		await _write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--radius: 12px;", "--radius: 20px;"))
 		_check("the stylebox follows an edit (12 to 20)", await _wait_for(func(): return box.corner_radius_top_left == 20), str(box.corner_radius_top_left))
 		await _show(box)
+		await _center("corner_radius_top_left")
 		await _shot("06-stylebox-linked")
 		await _pause()
 
@@ -339,10 +369,11 @@ func _run() -> void:
 		await _click(unlink)
 	await _show(title)
 	size_button = _button_for("theme_override_font_sizes/font_size")
-	_check("unlinked: the size stays 32 and the row is editable again", title.get_theme_font_size("font_size") == 32 and size_button != null and size_button.text == "" and not _row_of(size_button).is_read_only(), str(title.get_theme_font_size("font_size")) + " '" + (size_button.text if size_button else "null") + "' links " + str(title.get_meta("_stylesheet_links", {})))
+	_check("unlinked: the size stays 32 and the row is editable again", title.get_theme_font_size("font_size") == 32 and size_button != null and _chip_for("theme_override_font_sizes/font_size") == null and not _row_of(size_button).is_read_only(), str(title.get_theme_font_size("font_size")) + " links " + str(title.get_meta("_stylesheet_links", {})))
 	await _write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--size-lg: 2rem;", "--size-lg: 3rem;"))
 	await _seconds(2.0)
 	_check("... and an edit of the sheet no longer moves it", title.get_theme_font_size("font_size") == 32, str(title.get_theme_font_size("font_size")))
+	await _center("theme_override_font_sizes/font_size")
 	await _shot("08-unlinked")
 
 	await _write("res://theme.css", original_css)

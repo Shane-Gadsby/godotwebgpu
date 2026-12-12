@@ -90,6 +90,8 @@ class StylesheetLinkButton : public Button {
 	String expression;
 	StylesheetLinkPopup *popup = nullptr;
 	bool updating = false;
+	String shown_value; // What the property's value read when the text was made.
+	bool chip = false; // The line under a linked row that names the variable and its value, in place of the icon's text.
 
 	void _update();
 	void _open_popup();
@@ -101,7 +103,7 @@ protected:
 	static void _bind_methods();
 
 public:
-	void setup(Object *p_object, const PropertyInfo &p_info, HtmlUI::LinkKind p_kind, const String &p_expression);
+	void setup(Object *p_object, const PropertyInfo &p_info, HtmlUI::LinkKind p_kind, const String &p_expression, bool p_chip = false);
 };
 
 class StylesheetLinkEditor {

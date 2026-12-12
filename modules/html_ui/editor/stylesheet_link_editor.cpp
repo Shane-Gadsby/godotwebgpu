@@ -50,6 +50,7 @@
 #include "scene/gui/line_edit.h"
 #include "scene/gui/tree.h"
 #include "scene/main/node.h"
+#include "scene/resources/style_box_flat.h"
 
 using namespace HtmlUI;
 
@@ -267,7 +268,8 @@ static String _value_text(const Variant &p_value) {
 void StylesheetLinkButton::_bind_methods() {
 }
 
-void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, LinkKind p_kind, const String &p_expression) {
+void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, LinkKind p_kind, const String &p_expression, bool p_chip) {
+	chip = p_chip;
 	object_id = p_object->get_instance_id();
 	info = p_info;
 	kind = p_kind;
@@ -276,6 +278,10 @@ void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, L
 	set_focus_mode(FOCUS_NONE);
 	set_theme_type_variation("FlatButton");
 	set_clip_text(true);
+	if (chip) {
+		set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+		set_h_size_flags(SIZE_EXPAND_FILL);
+	}
 	connect(SceneStringName(pressed), callable_mp(this, &StylesheetLinkButton::_open_popup));
 	popup = memnew(StylesheetLinkPopup);
 	popup->connect("link_picked", callable_mp(this, &StylesheetLinkButton::_picked));
@@ -290,6 +296,18 @@ void StylesheetLinkButton::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_update();
 		} break;
+
+		case NOTIFICATION_PROCESS: {
+			// The linked value moves when the style sheet does: the line under the row and the tooltip follow it.
+			Object *object = ObjectDB::get_instance(object_id);
+			if (object) {
+				const String now = _value_text(object->get(info.name));
+				if (now != shown_value) {
+					shown_value = now;
+					_update();
+				}
+			}
+		} break;
 	}
 }
 
@@ -297,21 +315,35 @@ void StylesheetLinkButton::_update() {
 	if (!popup || updating) {
 		return;
 	}
+	if (Object *current = ObjectDB::get_instance(object_id)) {
+		shown_value = _value_text(current->get(info.name));
+	}
 	updating = true; // Setting a theme override notifies a theme change, which asks for this again.
-	set_button_icon(get_editor_theme_icon(SNAME("Theme")));
+	set_button_icon(chip ? Ref<Texture2D>() : get_editor_theme_icon(SNAME("Theme")));
+	set_flat(expression.is_empty() || chip);
+	set_process(!expression.is_empty());
 	Object *object = ObjectDB::get_instance(object_id);
 	if (expression.is_empty() || !object) {
 		set_text(String());
 		set_modulate(Color(1, 1, 1, 0.5));
 		remove_theme_color_override(SNAME("font_color"));
+		remove_theme_style_override(SNAME("normal"));
 		set_tooltip_text(vformat(TTR("Link to a style sheet variable: the property follows it instead of holding a value.\n%d fit."), StylesheetLinkEditor::get_candidates(kind).size()));
 		updating = false;
 		return;
 	}
 	const LinkTarget target = StylesheetLinks::parse_expression(expression);
-	String name = target.variable.is_empty() ? target.font_face : target.variable;
-	set_text(name.length() > 16 ? name.left(15) + "…" : name);
+	set_text(chip ? vformat("%s  =  %s", target.expression, _value_text(object->get(info.name))) : String());
 	set_modulate(Color(1, 1, 1, 1));
+	if (!chip) {
+		// A tinted plate behind the icon: the one mark a font's row has, which has no line under it.
+		Ref<StyleBoxFlat> plate;
+		plate.instantiate();
+		plate->set_bg_color(get_theme_color(SNAME("accent_color"), SNAME("Editor")) * Color(1, 1, 1, 0.35));
+		plate->set_corner_radius_all(3);
+		plate->set_content_margin_all(2);
+		add_theme_style_override(SNAME("normal"), plate);
+	}
 	add_theme_color_override(SNAME("font_color"), get_theme_color(SNAME("accent_color"), SNAME("Editor")));
 
 	String tip = vformat(TTR("Linked to %s"), target.expression);
@@ -467,6 +499,16 @@ void StylesheetLinkEditor::_decorate(EditorProperty *p_editor, Object *p_object,
 	button->setup(p_object, p_info, kind, link);
 	p_editor->add_inline_control(button, EditorProperty::INLINE_CONTROL_RIGHT);
 	if (!link.is_empty()) {
+		// The inspector is narrow: the variable's name goes on a line under the row except a font's row (its bottom editor is the sub-resource's), and the label takes the accent colour either way.
+		if (kind != LINK_FONT && !p_editor->get_bottom_editor()) {
+			StylesheetLinkButton *chip = memnew(StylesheetLinkButton);
+			chip->setup(p_object, p_info, kind, link, true);
+			p_editor->add_child(chip);
+			p_editor->set_bottom_editor(chip);
+		}
+		const Color accent = p_editor->get_theme_color(SNAME("accent_color"), SNAME("Editor"));
+		p_editor->add_theme_color_override(SNAME("readonly_color"), accent);
+		p_editor->add_theme_color_override(SNAME("property_color"), accent);
 		// Its value is the variable's: changing it here would be undone by the next edit of the sheet.
 		p_editor->set_read_only(true);
 	}
