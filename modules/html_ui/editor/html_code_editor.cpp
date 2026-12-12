@@ -30,9 +30,9 @@
 
 #include "html_code_editor.h"
 
+#include "html_code_colors.h"
 #include "html_code_completion.h"
 #include "html_code_snippets.h"
-#include "html_code_colors.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -193,6 +193,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
+	HtmlCodeSnippets::register_with_editor();
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();

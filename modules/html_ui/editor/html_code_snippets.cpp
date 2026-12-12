@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "html_code_snippets.h"
 
 #include "editor_html_language.h"
@@ -40,6 +39,10 @@
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "editor/editor_interface.h"
+#include "editor/editor_node.h"
+#include "editor/file_system/editor_file_system.h"
+#include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/box_container.h"
@@ -148,6 +151,30 @@ String HtmlCodeSnippets::ensure_templates_file() {
 		}
 	}
 	return path;
+}
+
+static const char *MENU_TEMPLATES = "Edit HTML UI Live Templates";
+
+void HtmlCodeSnippets::edit_templates_file() {
+	const String path = ensure_templates_file();
+	if (path.is_empty() || !FileAccess::exists(path)) {
+		return;
+	}
+	if (EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->update_file(path);
+	}
+	if (EditorInterface::get_singleton()) {
+		EditorInterface::get_singleton()->set_main_screen_editor("Script");
+	}
+	if (ScriptEditor::get_singleton()) {
+		ScriptEditor::get_singleton()->open_file(path);
+	}
+}
+
+void HtmlCodeSnippets::register_with_editor() {
+	if (EditorNode::get_singleton()) {
+		EditorNode::get_singleton()->add_tool_menu_item(MENU_TEMPLATES, callable_mp_static(&HtmlCodeSnippets::edit_templates_file));
+	}
 }
 
 // ---- Fields ----

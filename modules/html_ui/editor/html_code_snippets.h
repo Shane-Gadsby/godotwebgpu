@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "../language/lang_emmet.h"
@@ -140,6 +139,9 @@ public:
 	static String ensure_templates_file();
 	// What is wrong with the file, or empty.
 	static String get_templates_error();
+	// The Project > Tools item that opens the file in the script editor (made from the built-in templates when it is missing).
+	static void register_with_editor();
+	static void edit_templates_file();
 
 	HtmlCodeSnippets();
 };

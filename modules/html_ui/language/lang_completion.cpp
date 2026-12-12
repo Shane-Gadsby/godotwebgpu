@@ -1404,7 +1404,8 @@ void add_snippet_items(const Env &e, LangCompletionResult &r) {
 
 	// The abbreviation first: it may reach further back than the word (ul>li, m10-20, bgc#f00), and then it is the only thing offered.
 	bool emmet_wins = false;
-	if (emmet.found && (e.forced || emmet.syntax || emmet.abbreviation == "!")) {
+	// A plain word that names nothing (text being written) is not offered, not even for Ctrl+Space.
+	if (emmet.found && (emmet.syntax || emmet.known || emmet.abbreviation == "!")) {
 		LangEmmetOptions options;
 		options.parent_tag = emmet.parent_tag;
 		options.snapshot = e.snapshot;
