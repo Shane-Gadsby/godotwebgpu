@@ -687,5 +687,10 @@
   "channel": 24,
   "off": 0.001,
   "mean": 0.2
+ },
+ "inline_bg_layers": {
+  "channel": 32,
+  "off": 0.006,
+  "mean": 0.7
  }
 }
