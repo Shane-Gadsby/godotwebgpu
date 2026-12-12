@@ -128,6 +128,8 @@ public:
 	// The colours the document has and the contrast problems among them, as last found.
 	const Vector<HtmlUI::LangColorSpan> &get_colors() const { return spans; }
 	const Vector<HtmlUI::LangDiagnostic> &get_contrast_problems() const { return problems; }
+	// The tooltip this class has put on the CodeEdit (a swatch's colour, a contrast problem), "" when none: the hover documentation stands aside for it.
+	const String &get_hover_tooltip() const { return hover_tooltip; }
 	// The colour at the caret position of the text (0-based line and column), -1 for none.
 	int find_color_at(int p_line, int p_column) const;
 	// The swatch rectangles of the last frame in the CodeEdit's coordinates (inline swatches, then the gutter ones), for tests and the looks.
