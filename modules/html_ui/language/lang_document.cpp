@@ -162,6 +162,9 @@ LangFileKind LangDocument::file_kind_for_path(const String &p_path) {
 	if (ext == "gd" || ext == "gdb") {
 		return FILE_SCRIPT;
 	}
+	if (ext == "tscn" || ext == "tres") {
+		return FILE_SCENE;
+	}
 	return FILE_UNKNOWN;
 }
 
@@ -293,6 +296,9 @@ void LangBuilder::run() {
 		case FILE_SCRIPT:
 			run_script_file();
 			break;
+		case FILE_SCENE:
+			run_scene_file();
+			break;
 		case FILE_UNKNOWN:
 			break;
 	}
@@ -335,6 +341,30 @@ void LangBuilder::run_script_file() {
 		const LangSymbolKind kind = item.kind == LangScriptItem::FUNC ? SYMBOL_HANDLER : SYMBOL_MEMBER;
 		add_symbol(kind, ROLE_DECLARATION, SITE_SCRIPT, item.name, item.name_range, item.range, item.detail);
 		add_outline(item.kind == LangScriptItem::FUNC ? OUTLINE_SCRIPT_FUNCTION : OUTLINE_SCRIPT_MEMBER, item.name, item.detail, item.range, item.name_range, -1);
+	}
+	// The strings the script hands to HtmlView and HtmlElement (query_selector(".card")): uses of classes, ids and custom properties.
+	Vector<LangStringUse> uses;
+	lang_scan_script_strings(src, uses);
+	add_string_uses(uses);
+}
+
+void LangBuilder::run_scene_file() {
+	add_region(REGION_HTML, LangRange(0, src.length()), -1, String());
+	if (!lang_scene_has_html_content(src)) {
+		return;
+	}
+	Vector<LangStringUse> uses;
+	lang_scan_scene_strings(src, uses);
+	add_string_uses(uses);
+}
+
+void LangBuilder::add_string_uses(const Vector<LangStringUse> &p_uses) {
+	for (const LangStringUse &use : p_uses) {
+		Vector<LangSymbol> found;
+		lang_embedded_symbols(use, found);
+		for (const LangSymbol &s : found) {
+			add_symbol(s.kind, s.role, s.site, s.name, s.range, s.context, s.detail);
+		}
 	}
 }
 

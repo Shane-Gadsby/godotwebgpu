@@ -188,6 +188,14 @@ void EditorHtmlLanguage::_run_scan() {
 		if (it && it->value == file.modified_time) {
 			continue;
 		}
+		// A scene is read for the HTML and CSS it holds; a huge one (baked data) is not worth reading.
+		if (LangDocument::file_kind_for_path(file.path) == FILE_SCENE) {
+			Ref<FileAccess> probe = FileAccess::open(file.path, FileAccess::READ);
+			if (probe.is_valid() && probe->get_length() > 8 * 1024 * 1024) {
+				changed.push_back(LangDocument::analyse(file.path, String(), file.modified_time));
+				continue;
+			}
+		}
 		Error err = OK;
 		const String text = FileAccess::get_file_as_string(file.path, &err);
 		if (err != OK) {

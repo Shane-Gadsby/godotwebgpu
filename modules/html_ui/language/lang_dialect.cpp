@@ -60,13 +60,30 @@ static const char *animation_words(uint8_t p_anim) {
 	}
 }
 
-String LangDialect::describe_property_facts(const String &p_name) {
+bool LangDialect::get_property_facts(const String &p_name, PropertyFacts &r_facts) {
 	const CssProp prop = css_property_from_name(StringName(p_name));
 	if (prop == CSS_PROP_INVALID) {
-		return String();
+		return false;
 	}
 	const CssPropertyInfo &info = css_property_info(prop);
-	return vformat("Initial value: `%s`. Inherited: %s. Animation: %s.", info.initial, info.inherited ? "yes" : "no", animation_words(info.anim));
+	r_facts.canonical_name = info.name;
+	r_facts.initial = info.initial;
+	r_facts.inherited = info.inherited;
+	r_facts.animation = animation_words(info.anim);
+	r_facts.animatable = info.anim != CSS_ANIM_NONE;
+	r_facts.is_shorthand = info.longhand_count > 0;
+	for (int i = 0; i < info.longhand_count; i++) {
+		r_facts.longhands.push_back(css_property_info((CssProp)css_shorthand_longhands[info.longhand_start + i]).name);
+	}
+	return true;
+}
+
+String LangDialect::describe_property_facts(const String &p_name) {
+	PropertyFacts facts;
+	if (!get_property_facts(p_name, facts)) {
+		return String();
+	}
+	return vformat("Initial value: `%s`. Inherited: %s. Animation: %s.", facts.initial, facts.inherited ? "yes" : "no", facts.animation);
 }
 
 static bool is_ident_char(char32_t p_c) {
