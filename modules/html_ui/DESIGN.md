@@ -601,3 +601,25 @@ binding (`for_id`, `for_serial`) so `_assign_row_variable` writes a bare row var
 source. `ViewBindings::_where()` gives every binding message "file:line: path", trusting an offset only if the source still holds
 the text there. Localisation skips what `{{ }}` wrote (`ViewBindings::is_interpolated`).
 
+## Writing modes and ruby (task 186)
+
+Layout runs in frames: flow, flex, grid and table layout are unchanged, and a box with a vertical `writing-mode` is laid out by them
+in a turned logical frame, then mapped back. `layout/layout_frame.h`: `FlowFrame` (H, RL, LR, SLR), `FrameXf` (affine maps between
+box-relative frames), `frame_to_physical`/`physical_to_frame`, `relabel_style` (a physical style seen from a frame; copies live in
+`LayoutTree::frame_views`), `char_is_upright` (UAX #50, `layout/vertical_orientation.inc` from `gen_vertical_orientation.py`),
+`upright_glyph_advance`. `Box::frame` is the box's own flow, `view_frame` the frame of `Box::style` while laying out, `pstyle` the
+physical style, plus `orthogonal`, `frame_root`, `rel_done`, `scroll_min`/`scroll_position()`. `FlowCtx::assign_frames()` relabels
+after the box tree is built and `restore_frames()` undoes it before overflow and scrollbars. `LayoutEngine::layout_cross()` lays a
+box out in its own frame (orthogonal-flow sizing, fallback inline size from `phys_viewport`), maps its subtree with
+`FlowCtx::map_frame_subtree()` and sets `rel_done`; `intrinsic_cross()` answers min/max-content across frames; `layout_root()` turns
+the page when `html` is vertical. Text fragments carry `flow`, `baseline_x`, `central`, `alpha_baseline`, `orientation`,
+`combined`/`combine_scale` and `inset`; `LineBox::baseline_x`. Ruby: `restructure_ruby()` (box_tree.cpp) groups a `display: ruby`
+element's children into columns (`Box::ruby` 1 column, 2 base, 3 annotation); `FlowCtx::layout_ruby_column()`
+(layout/ruby_layout.cpp) lays them out, and `Box::ruby_top/ruby_bottom` count only on a first or last line. A document with ruby or
+a vertical box sets `LayoutTree::has_flows` and always lays out in full (not incremental; a 203 candidate). Form controls keep
+`writing-mode: horizontal-tb` (UA rule). Contract: `ComputedStyle` gained `writing_mode`, `text_orientation`,
+`text_combine_upright`, `ruby_position`, `ruby_align`, `text_emphasis_*`; `Display` gained `DISPLAY_RUBY*`;
+`css_logical_to_physical(prop, rtl, wm)`; `StyleContext::wm`; `LayoutEngine::phys_viewport`. Harness: `<meta name="parity-tolerance"
+content="px">` in a parity fixture, and a `blur` (px) key in pixel `tolerances.json` for text. TextServer is used only for the `vert`
+feature, vertical advances and VORG; it has no per-run orientation, UAX #50 or text-combine, and no `vkrn` in horizontal shaping.
+
