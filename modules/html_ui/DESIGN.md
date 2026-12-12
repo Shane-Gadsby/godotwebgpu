@@ -635,3 +635,20 @@ the transform-aware border-box bounding box (3D context participants through the
 and copies every display-list table. `tests/dragdrop_trace/record.mjs --out chrome_trace.json` re-records the Chrome trace that
 `[HtmlUI][DragDrop][ChromeTrace]` replays (27 scenarios). Not done: drags between HtmlView3D panels (needs a coordinator, task 252).
 
+## Viewport overflow, text-wrap, hyphenation, box-decoration-break (task 214)
+
+Overflow propagation: `ComputedStyle::overflow_propagated`, `propagated_overflow_x/y` and `specified_overflow_x()/y()`; the body's
+`overflow_x/y` is the used value (visible) when it passed its overflow to the viewport, and `StyleResult::viewport_style(dom)` is the
+style whose overflow and scrollbar properties the viewport uses (the root's or the body's). `StyleEngine::update` restyles the root's
+children when its overflow turns visible or stops being visible. `ComputedStyle` gains `box_decoration_break`, `hyphenate_character`,
+`hyphenate_limit_word/before/after`. Inline layout: `Ifc::virt` marks offsets only the dictionary breaks at, `Ifc::hyph[o - 1]` is
+the hyphen width of a line ending at `o`, `Ifc::last_word_start` is the last-word rule, `Ifc::clone_start[o]` the edge a cloned box
+repeats on a line starting at `o`; `Piece::synthetic` marks repeated edges; `score_line_breaks()` is Blink's scorer (pretty and
+balance; off when `clone_start` is non-empty); `line_width()` counts `clone_start` but not the repeated end edge. Paint:
+`emit_inline_decor` draws border-image per fragment (strip plus clip for slice); a box with `has_border_override` ignores it.
+`html_ui_stylebox_serial()`/`html_ui_stylebox_touched()` key stylebox ops, and `HtmlView::_watch_styleboxes()` connects `changed`
+of each StyleBox in the display list. `layout/hyphenation.{h,cpp}` is the dictionary; the build generates
+`layout/hyphenation_data.gen.h` from `layout/hyphenation/*.pat.txt` (licences there and in COPYRIGHT.txt). Parity fixtures named
+`hyph_*` need Chrome's hyphenation dictionaries (chrome_dump.mjs copies `hyphen-data/`). `tests/pixel/resources_check.sh` and
+`tests/pixel/resources_web/run.sh` check `-godot-stylebox` and `-godot-material` pixels per renderer.
+
