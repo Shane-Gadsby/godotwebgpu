@@ -5,7 +5,7 @@
 #
 #   run.sh [editor binary]     SHOTS=<dir> saves a screenshot at each step, VIDEO=<file.mp4> records the run (H.264, slower typing),
 #                              SIZE=WxH sets the window (default 1600x1000), SHOW_SOURCE=1 keeps the code view open,
-#                              BREAK=<step> skips a step (grid-click, box-enter) to prove the checks after it can fail.
+#                              BREAK=<step> skips a step (grid-click, box-enter, styles-step) to prove the checks after it can fail.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"

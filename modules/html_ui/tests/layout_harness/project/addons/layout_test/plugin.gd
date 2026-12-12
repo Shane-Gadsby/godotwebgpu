@@ -3,7 +3,7 @@ extends EditorPlugin
 # Drives the UI screen's Layout pane like a user: opens a page, selects an element in the preview, opens the Layout tab, switches the grid
 # and flex overlays on and off with their check boxes and settings, types values into the box model's fields and reads the Changes tab.
 # Prints "[LAYOUT-TEST] <check> PASS|FAIL ..." per check and "[LAYOUT-TEST] DONE <failures>", then quits.
-# LH_SHOTS=<dir> saves a screenshot per step, LH_SLOW=1 types slowly (for a video), LH_BREAK=<step> skips a step (grid-click, box-enter).
+# LH_SHOTS=<dir> saves a screenshot per step, LH_SLOW=1 types slowly (for a video), LH_BREAK=<step> skips a step (grid-click, box-enter, styles-step).
 
 var failures := 0
 var shot_index := 0
@@ -225,14 +225,16 @@ func _run() -> void:
 	await _test_grid_overlay()
 	await _test_flex_overlay()
 	await _test_box_model()
+	await _test_styles_tab()
 	await _test_changes()
 	print("[LAYOUT-TEST] DONE %d" % failures)
 	get_tree().quit(1 if failures else 0)
 
 
 func _test_containers() -> void:
-	await _click_at(_element_point("#g", true))
-	_check("select-grid", _state()["selected_node"] > 0)
+	# Selected: the box at the bottom, so the containers' overlays are drawn on pages that are not highlighted.
+	await _click_at(_element_point("#box", true))
+	_check("select-box", _state()["selected_node"] > 0)
 	await _show_tab("Layout")
 	await _shot("layout-tab")
 	var s := _state()
@@ -396,3 +398,57 @@ func _test_changes() -> void:
 	await _shot("reverted")
 	_check("revert-restores-file", not _source().contains("width: 240px") and not _source().contains("border-left-width"))
 	_check("revert-clears-changes", _state()["changes"].is_empty())
+
+
+func _label_with(text: String) -> Label:
+	for l in _find_all(editor, "Label", []):
+		if l.text == text and l.is_visible_in_tree():
+			return l
+	return null
+
+
+func _focused_style_field() -> LineEdit:
+	for l in _find_all(editor, "HtmlUIStyleField", []):
+		if l.has_focus():
+			return l
+	return null
+
+
+# What the Styles tab took over from the dev tools: how many elements a rule applies to, Copy, the arrow keys on a number, and what
+# a declaration's tooltip says.
+func _test_styles_tab() -> void:
+	await _click_at(_element_point(".grid .m"))
+	await _show_tab("Styles")
+	await _seconds(0.3)
+	await _shot("styles-tab")
+	_check("styles-used-by", _label_with("5 elements") != null)
+	var copy_buttons := _find_all(editor, "Button", []).filter(func(b): return b.tooltip_text.begins_with("Copy ") and b.is_visible_in_tree())
+	_check("styles-copy-buttons", copy_buttons.size() >= 2, str(copy_buttons.size()))
+	# The rule `.grid > div { padding: 6px }`: click the value, Up three times, Shift+Up once.
+	var field: LineEdit = null
+	for l in _find_all(editor, "HtmlUIStyleField", []):
+		if l.is_visible_in_tree() and l.text == "6px":
+			field = l
+	_check("styles-padding-field", field != null)
+	if field == null:
+		return
+	await _click_control(field)
+	field.caret_column = 3
+	for i in 0 if _broken("styles-step") else 3:
+		await _key(KEY_UP)
+		await _key(KEY_UP, 0, false)
+		await _seconds(0.25)
+	await _shot("styles-stepped")
+	# The pane is rebuilt after every write: the field that has the focus now is the new one, with the caret in it.
+	field = _focused_style_field()
+	_check("styles-up-steps-and-writes", _source().contains("padding: 9px"), _source().substr(_source().find("padding: "), 40))
+	_check("styles-field-keeps-focus", field != null and field.text == "9px", str(field.text if field != null else "no field"))
+	var shift := InputEventKey.new()
+	shift.pressed = true
+	shift.keycode = KEY_UP
+	shift.shift_pressed = true
+	Input.parse_input_event(shift)
+	await _seconds(0.4)
+	_check("styles-shift-up-steps-10", _source().contains("padding: 19px"), _source().substr(_source().find("padding: "), 40))
+	await _key(KEY_ESCAPE)
+	await _seconds(0.3)

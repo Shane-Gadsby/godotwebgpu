@@ -133,6 +133,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	String pending_rule_key;
 	String pending_property;
 	int pending_column = 0; // 1 name, 2 value.
+	int pending_caret = -1; // With a column: put the caret here instead of selecting the text (an arrow key stepped the number).
 	bool pending_new_row = false;
 
 	void _clear();
@@ -174,6 +175,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 
 protected:
 	static void _bind_methods();
+	void _notification(int p_what);
 
 public:
 	void set_sections(const Array &p_sections);

@@ -163,8 +163,8 @@ void HtmlUIStyleField::gui_input(const Ref<InputEvent> &p_event) {
 		if (k->get_keycode() == Key::DOWN) {
 			amount = -amount;
 		}
+		accept_event(); // Before the step: it rebuilds the pane, which takes this field out of the tree and with it the viewport to say it in.
 		step(amount);
-		accept_event();
 		return;
 	}
 	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE && has_focus()) {
@@ -177,6 +177,12 @@ void HtmlUIStyleField::gui_input(const Ref<InputEvent> &p_event) {
 }
 
 // ---- The pane ----
+
+void HtmlUIStylesPane::_notification(int p_what) {
+	if (p_what == NOTIFICATION_THEME_CHANGED && copy_all_button) {
+		copy_all_button->set_button_icon(get_editor_theme_icon(SNAME("ActionCopy")));
+	}
+}
 
 void HtmlUIStylesPane::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("style_op", PropertyInfo(Variant::DICTIONARY, "edit")));
@@ -223,7 +229,6 @@ HtmlUIStylesPane::HtmlUIStylesPane() {
 	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIStylesPane::_source_toggled));
 	bar->add_child(source_toggle);
 	copy_all_button = memnew(Button);
-	copy_all_button->set_text(TTR("Copy"));
 	copy_all_button->set_tooltip_text(TTR("Copy every declaration that applies to the selected element, as CSS."));
 	copy_all_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_all));
 	bar->add_child(copy_all_button);
@@ -416,7 +421,11 @@ void HtmlUIStylesPane::_rebuild() {
 						HtmlUIStyleField *f = pending_column == 1 ? row->name : row->value;
 						if (f) {
 							focus(f);
-							f->select_all();
+							if (pending_caret >= 0) {
+								f->set_caret_column(pending_caret);
+							} else {
+								f->select_all();
+							}
 						}
 						break;
 					}
@@ -428,6 +437,7 @@ void HtmlUIStylesPane::_rebuild() {
 	pending_property = String();
 	pending_new_row = false;
 	pending_column = 0;
+	pending_caret = -1;
 }
 
 int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule) {
@@ -468,14 +478,6 @@ int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule)
 		sel->add_theme_color_override(SceneStringName(font_color), ua ? dim_color(this) : value_color(this));
 		head->add_child(sel);
 	}
-	const int used_by = p_rule.get("used_by", 0);
-	if (used_by > 1) {
-		Label *used = memnew(Label);
-		used->set_text(vformat(TTR("%d elements"), used_by));
-		used->set_tooltip_text(vformat(TTR("This rule applies to %d elements of the page."), used_by));
-		used->add_theme_color_override(SceneStringName(font_color), dim_color(this));
-		head->add_child(used);
-	}
 	Label *open = memnew(Label);
 	open->set_text("{");
 	head->add_child(open);
@@ -506,9 +508,8 @@ int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule)
 	if (!p_new_rule) {
 		Button *copy = memnew(Button);
 		copy->set_flat(true);
-		copy->set_text(TTR("Copy"));
+		copy->set_button_icon(get_editor_theme_icon(SNAME("ActionCopy")));
 		copy->set_tooltip_text(TTR("Copy this rule as CSS."));
-		copy->add_theme_color_override(SceneStringName(font_color), dim_color(this));
 		copy->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_rule).bind(block_index));
 		head->add_child(copy);
 	}
@@ -521,9 +522,23 @@ int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule)
 	for (int i = 0; i < decls.size(); i++) {
 		_add_row(b, decls[i], false);
 	}
-	Label *close = memnew(Label);
-	close->set_text("}");
+	// The closing brace, and on its right how many elements of the page the rule applies to (more than one: a shared rule).
+	HBoxContainer *close = memnew(HBoxContainer);
 	box->add_child(close);
+	Label *brace = memnew(Label);
+	brace->set_text("}");
+	close->add_child(brace);
+	const int used_by = p_rule.get("used_by", 0);
+	if (used_by > 1) {
+		Control *spacer = memnew(Control);
+		spacer->set_h_size_flags(SIZE_EXPAND_FILL);
+		close->add_child(spacer);
+		Label *used = memnew(Label);
+		used->set_text(vformat(TTR("%d elements"), used_by));
+		used->set_tooltip_text(vformat(TTR("This rule applies to %d elements of the page."), used_by));
+		used->add_theme_color_override(SceneStringName(font_color), dim_color(this));
+		close->add_child(used);
+	}
 	b->closing = close;
 	return block_index;
 }
@@ -786,10 +801,21 @@ void HtmlUIStylesPane::_value_submitted(const String &, int p_row) {
 	_commit_value(p_row, true);
 }
 
-// An arrow key changed the number in a value: it is written at once. The field keeps its focus, so the new sections wait for it to
-// be left (is_editing()) and the caret stays where it is.
+// An arrow key changed the number in a value: it is written at once, and the field comes back from the rebuild that follows with the
+// caret where it was, so the next press steps the same number.
 void HtmlUIStylesPane::_value_stepped(int p_row) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	const Row *row = rows[p_row];
+	pending_rule_key = row->rule.get("key", String());
+	pending_property = String(row->decl.get("property", String())).to_lower();
+	pending_column = 2;
+	pending_caret = row->value->get_caret_column();
 	_commit_value(p_row, false);
+	// The rebuild consumes these; when the edit changed nothing there was none, and they must not wait for another one.
+	pending_rule_key = String();
+	pending_property = String();
+	pending_column = 0;
+	pending_caret = -1;
 }
 
 void HtmlUIStylesPane::_name_blur(int p_row) {
