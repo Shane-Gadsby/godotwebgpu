@@ -38,6 +38,7 @@
 
 class HtmlView;
 class HtmlElement;
+class HtmlViewTransition;
 
 // The DOM event object handed to listeners, `on:` handlers and the HtmlView.html_event signal. The C++ side fills the
 // public fields; scripts read them through the bound getters.
@@ -113,6 +114,7 @@ public:
 	uint32_t snap_block_generation = 0;
 	HtmlUI::NodeId snap_inline = HtmlUI::INVALID_NODE;
 	uint32_t snap_inline_generation = 0;
+	Ref<RefCounted> view_transition; // `pageswap` and `pagereveal`: the HtmlViewTransition of the navigation, null without one
 
 protected:
 	static void _bind_methods();
@@ -181,6 +183,7 @@ public:
 	String get_return_value() const { return return_value; }
 	String get_old_state() const { return old_state; }
 	String get_new_state() const { return new_state; }
+	Ref<HtmlViewTransition> get_view_transition() const;
 	Ref<HtmlElement> get_source() const { return get_related_target(); } // `beforetoggle`, `toggle`: the element that invoked the popover
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).

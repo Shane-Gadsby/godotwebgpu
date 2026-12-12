@@ -100,6 +100,8 @@ struct ContainerInfo {
 	bool fallback_used = false;
 	PositionTryOption fallback;
 	uint8_t side = 0; // AnchorSide
+	uint8_t corner = 0; // AnchorCorner
+	uint8_t writing = 0; // AnchorWriting bits
 };
 
 struct IndexedSelector {
@@ -364,6 +366,10 @@ struct StyleEngine::Impl {
 	bool index_valid = false;
 	LocalVector<DeclSet> sets;
 	LocalVector<IndexedSelector> selectors;
+	// The rules with no declaration (an emptied rule, one with every declaration commented out): nothing to cascade, so they are
+	// not in the buckets below, but the styles inspector lists them (get_matched_rules()). Their sets hold no declarations.
+	LocalVector<DeclSet> empty_sets;
+	LocalVector<IndexedSelector> empty_selectors;
 	HashMap<StringName, LocalVector<int>> by_id;
 	HashMap<StringName, LocalVector<int>> by_class;
 	HashMap<StringName, LocalVector<int>> by_tag;
@@ -399,6 +405,7 @@ struct StyleEngine::Impl {
 	LocalVector<ContainerCondition> container_conditions;
 	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
 	bool view_transition_navigation = false; // @view-transition { navigation: auto }
+	Vector<String> view_transition_types; // @view-transition { types: ... }
 	bool has_container_rules = false;
 	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
 	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.

@@ -5430,6 +5430,15 @@
 				Equivalent to setting [member Viewport.gpu_driven_enabled] and [member Viewport.gpu_driven_quality].
 			</description>
 		</method>
+		<method name="viewport_set_keep_back_buffer_alpha">
+			<return type="void" />
+			<param index="0" name="viewport" type="RID" />
+			<param index="1" name="enabled" type="bool" />
+			<description>
+				If [code]true[/code], the copy of this viewport's render target that a canvas item asks for with [method canvas_item_set_copy_to_backbuffer] (and that a shader reads as [code]hint_screen_texture[/code]) keeps its alpha as drawn. By default the copy has its alpha set to one, which is right for an opaque viewport but turns what a transparent viewport has not drawn on yet into opaque black. Turn this on for a viewport that is drawn offscreen and composited afterwards, when a shader needs to know where the viewport is empty (a blend mode, for example).
+				The setting is off by default, so nothing changes for a viewport that does not use it. It has an effect with the Forward+, Mobile and WebGPU renderers; the Compatibility renderer's copy already keeps alpha.
+			</description>
+		</method>
 		<method name="viewport_set_measure_render_time">
 			<return type="void" />
 			<param index="0" name="viewport" type="RID" />

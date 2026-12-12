@@ -430,6 +430,8 @@ bool StyleEngine::Impl::container_condition_matches(const ContainerCondition &p_
 	in.fallback_used = p_info.fallback_used;
 	in.fallback = p_info.fallback;
 	in.side = p_info.side;
+	in.corner = p_info.corner;
+	in.writing = p_info.writing;
 	return css_container_query_matches(p_cond.rule->prelude, !p_cond.rule->name.is_empty(), in, env, root_font_size);
 }
 
@@ -610,6 +612,22 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		expand_declaration(rule.declarations[i], i, base, set.decls);
 	}
 	if (set.decls.is_empty()) {
+		// Nothing to cascade, but the styles inspector still lists the rule on the elements it matches.
+		if (!set.starting) {
+			const int empty_index = empty_sets.size();
+			empty_sets.push_back(set);
+			for (const Selector &sel : rule.selectors.selectors) {
+				if (sel.compounds.is_empty()) {
+					continue;
+				}
+				IndexedSelector is;
+				is.selector = &sel;
+				is.set = empty_index;
+				is.specificity = sel.specificity;
+				is.pseudo = sel.pseudo_element;
+				empty_selectors.push_back(is);
+			}
+		}
 		return;
 	}
 	bool rule_styles_elements = false;
@@ -835,6 +853,10 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 					inv_attr[StringName("inert")] |= INV_DESCENDANTS;
 					inv_state_descendants |= STATE_INERT;
 					break;
+				case PSEUDO_ACTIVE_VT:
+				case PSEUDO_ACTIVE_VT_TYPE:
+					inv_state_descendants |= STATE_VT_ACTIVE | STATE_VT_TYPES; // on the root: everything restyles
+					break;
 				case PSEUDO_DEVICE:
 					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH; // on the root: everything restyles
 					break;
@@ -996,6 +1018,8 @@ static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const
 				case PSEUDO_LANG:
 				case PSEUDO_DIR:
 				case PSEUDO_DEVICE:
+				case PSEUDO_ACTIVE_VT:
+				case PSEUDO_ACTIVE_VT_TYPE:
 					r_compound.any_attr = true;
 					r_compound.wide = true; // Read from the ancestors.
 					break;
@@ -1826,6 +1850,14 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
 						}
 					}
+				} else if (d.name == StringName("types")) {
+					// `types: none | <custom-ident>+` (space separated; the last rule says): the initial types of a cross-document transition.
+					view_transition_types.clear();
+					for (const CssToken &t : d.value) {
+						if (t.type == CSS_TOKEN_IDENT && !css_ascii_eq(t.value, "none")) {
+							view_transition_types.push_back(t.value);
+						}
+					}
 				}
 			}
 			break;
@@ -2065,6 +2097,8 @@ bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Sele
 void StyleEngine::Impl::rebuild_index() {
 	sets.clear();
 	selectors.clear();
+	empty_sets.clear();
+	empty_selectors.clear();
 	by_id.clear();
 	by_class.clear();
 	by_tag.clear();
@@ -2090,6 +2124,7 @@ void StyleEngine::Impl::rebuild_index() {
 	container_stack.clear();
 	has_container_rules = false;
 	view_transition_navigation = false;
+	view_transition_types.clear();
 	has_container_pseudo_rules = false;
 	has_cq_units = false;
 	custom_cq = false;
@@ -2429,7 +2464,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {
@@ -2860,6 +2895,11 @@ Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	return impl->font_faces;
 }
 
+const Vector<String> &StyleEngine::get_view_transition_types() const {
+	impl->ensure_index();
+	return impl->view_transition_types;
+}
+
 bool StyleEngine::get_view_transition_navigation() const {
 	impl->ensure_index();
 	return impl->view_transition_navigation;
@@ -2975,7 +3015,9 @@ bool StyleEngine::set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredSt
 	ci->fallback_used = p_state.placed && p_state.fallback_used;
 	ci->fallback = ci->fallback_used ? p_state.fallback : PositionTryOption();
 	ci->side = p_state.placed ? p_state.side : (uint8_t)ANCHOR_SIDE_NONE;
-	if (before.has_anchor_state == ci->has_anchor_state && before.fallback_used == ci->fallback_used && before.side == ci->side && (!ci->fallback_used || before.fallback == ci->fallback)) {
+	ci->corner = p_state.placed ? p_state.corner : (uint8_t)ANCHOR_CORNER_NONE;
+	ci->writing = p_state.placed ? p_state.writing : 0;
+	if (before.has_anchor_state == ci->has_anchor_state && before.fallback_used == ci->fallback_used && before.side == ci->side && before.corner == ci->corner && before.writing == ci->writing && (!ci->fallback_used || before.fallback == ci->fallback)) {
 		return false;
 	}
 	if (!I.has_container_rules) {
@@ -3722,6 +3764,54 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 	Vector<MatchedDeclaration> out;
 	for (const Entry &e : entries) {
 		out.push_back(e.md);
+	}
+	return out;
+}
+
+Vector<MatchedRule> StyleEngine::get_matched_rules(const Dom &p_dom, NodeId p_node) const {
+	Impl &I = *impl;
+	I.ensure_index();
+	Vector<MatchedRule> out;
+	// One entry per rule: the strongest selector of it that matches.
+	auto add = [&](const DeclSet &p_set, uint32_t p_specificity) {
+		for (MatchedRule &m : out) {
+			if (m.sheet == p_set.sheet && m.rule_index == p_set.rule_index) {
+				m.specificity = MAX(m.specificity, p_specificity);
+				return;
+			}
+		}
+		MatchedRule m;
+		m.sheet = p_set.sheet;
+		m.rule_index = p_set.rule_index;
+		m.specificity = p_specificity;
+		m.origin = p_set.origin;
+		m.declaration_count = p_set.decls.size();
+		out.push_back(m);
+	};
+	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set, uint32_t) {
+		if (!set.starting) {
+			add(set, s.specificity);
+		}
+	});
+	// The rules with no declarations are in no bucket: test their selectors one by one (there are few).
+	const Node &n = p_dom.get(p_node);
+	for (const IndexedSelector &s : I.empty_selectors) {
+		if (s.pseudo != PSEUDO_ELEMENT_NONE || n.internal) {
+			continue;
+		}
+		const DeclSet &set = I.empty_sets[s.set];
+		uint32_t distance = UINT32_MAX;
+		if (set.scope_conds.is_empty()) {
+			if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+				continue;
+			}
+		} else if (!I.scoped_match(p_dom, p_node, *s.selector, set, distance)) {
+			continue;
+		}
+		if (!set.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, PSEUDO_ELEMENT_NONE, set)) {
+			continue;
+		}
+		add(set, s.specificity);
 	}
 	return out;
 }

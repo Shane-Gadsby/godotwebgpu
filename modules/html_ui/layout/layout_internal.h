@@ -332,6 +332,9 @@ public:
 	// one stays in Box::pstyle). False, and nothing changed, when no box is vertical. restore_frames() puts the physical styles back.
 	bool assign_frames();
 	void restore_frames();
+	// An anchored box is laid out against its anchors in the page's own frame, whatever the writing mode of its containing block: it takes
+	// its physical style and becomes the root of its own flow if its writing mode is vertical (the layout of what is inside it stays in its frame).
+	uint8_t seat_in_page_frame(BoxId p_box); // the frame the box was seen in before
 	// Turns the geometry of a laid-out subtree (the box itself included) by a map between frames.
 	void map_frame_subtree(BoxId p_root, const FrameXf &p_xf);
 	// The border-box width of a box whose frame differs from the one its parent is laid out in: its block size when the two are
@@ -343,7 +346,9 @@ public:
 	void layout_anchored(); // the pass that lays the waiting boxes out (and the ones their layout adds)
 	bool anchored_ready(BoxId p_anchor); // lays out the waiting boxes an anchor is, or is inside, first; false on a cycle
 	void layout_anchored_box(BoxId p_box);
-	bool anchor_clipped(BoxId p_box, const ComputedStyle *p_style);
+	bool anchor_clipped(BoxId p_box, BoxId p_anchor);
+	BoxId lookup_anchor(BoxId p_box, const StringName &p_name); // the anchor p_box finds under a name (anchor-scope applied), or INVALID_BOX
+	BoxId anchor_scope_of(BoxId p_box, const StringName &p_name);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 

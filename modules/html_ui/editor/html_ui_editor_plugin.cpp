@@ -36,6 +36,7 @@
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_source_patcher.h"
+#include "html_ui_computed_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
 #include "style_files.h"
@@ -686,18 +687,10 @@ void HtmlUIEditor::_build_ui() {
 	VBoxContainer *computed_box = memnew(VBoxContainer);
 	computed_box->set_name(TTR("Computed"));
 	tabs->add_child(computed_box);
-	computed_filter = memnew(LineEdit);
-	computed_filter->set_placeholder(TTR("Filter"));
-	computed_filter->set_clear_button_enabled(true);
-	computed_filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_show_computed_values).unbind(1));
-	computed_box->add_child(computed_filter);
-	computed_tree = memnew(Tree);
-	computed_tree->set_columns(2);
-	computed_tree->set_hide_root(true);
-	computed_tree->set_column_expand_ratio(0, 2);
-	computed_tree->set_column_expand_ratio(1, 3);
-	computed_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	computed_box->add_child(computed_tree);
+	computed_pane = memnew(HtmlUIComputedPane);
+	computed_pane->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	computed_pane->connect("rule_requested", callable_mp(this, &HtmlUIEditor::_computed_rule_requested));
+	computed_box->add_child(computed_pane);
 
 	VBoxContainer *attr_box = memnew(VBoxContainer);
 	attr_box->set_name(TTR("Attributes"));
@@ -1365,8 +1358,7 @@ void HtmlUIEditor::_dom_item_selected() {
 
 void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_overlay();
-	_refresh_styles();
-	_refresh_computed();
+	_refresh_styles(); // And the Computed pane, which lists the declarations the Styles pane has.
 	_refresh_attributes();
 	_refresh_events();
 	tools->selection_changed();
@@ -1432,8 +1424,10 @@ void HtmlUIEditor::_refresh_overlay() {
 
 void HtmlUIEditor::_refresh_styles() {
 	matched_entries = Array();
+	style_sections = Array();
 	if (selected_node < 0 || !view) {
 		styles_pane->set_sections(Array());
+		_refresh_computed();
 		return;
 	}
 	Variant el = _element_for_node(selected_node);
@@ -1444,7 +1438,9 @@ void HtmlUIEditor::_refresh_styles() {
 	}
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
-	styles_pane->set_sections(StyleModel::build_sections(matched_entries, inherited, _style_context(), text));
+	style_sections = StyleModel::build_sections(matched_entries, inherited, _style_context(), text);
+	styles_pane->set_sections(style_sections);
+	_refresh_computed();
 	const HtmlSourceNode &n = tree.get(selected_node);
 	Vector<String> classes;
 	const HtmlSourceNode::Attr *cls = n.find_attribute("class");
@@ -1526,32 +1522,26 @@ void HtmlUIEditor::_source_requested(const String &p_file, int p_line) {
 // ---- Computed ----
 
 void HtmlUIEditor::_refresh_computed() {
-	computed_values = Dictionary();
+	Dictionary computed;
+	Array defaults;
 	if (selected_node >= 0 && view) {
 		Variant el = _element_for_node(selected_node);
 		if (el.get_type() == Variant::OBJECT) {
-			computed_values = view->call("get_computed_styles", el);
+			computed = view->call("get_computed_styles", el);
+			const PackedStringArray names = view->call("get_default_computed_properties", el);
+			for (const String &n : names) {
+				defaults.push_back(n);
+			}
 		}
 	}
-	_show_computed_values();
+	computed_pane->set_data(computed, defaults, style_sections);
 }
 
-void HtmlUIEditor::_show_computed_values() {
-	computed_tree->clear();
-	TreeItem *root = computed_tree->create_item();
-	const String needle = computed_filter->get_text().strip_edges().to_lower();
-	Array keys = computed_values.keys();
-	keys.sort();
-	for (int i = 0; i < keys.size(); i++) {
-		const String key = keys[i];
-		const String value = computed_values[key];
-		if (!needle.is_empty() && !key.to_lower().contains(needle) && !value.to_lower().contains(needle)) {
-			continue;
-		}
-		TreeItem *item = computed_tree->create_item(root);
-		item->set_text(0, key);
-		item->set_text(1, value);
-	}
+// A declaration under a computed property was chosen: the Styles pane shows its rule, and the file view where it is.
+void HtmlUIEditor::_computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line) {
+	tabs->set_current_tab(0);
+	styles_pane->reveal_rule(p_rule_key);
+	_source_requested(p_file, p_line);
 }
 
 // ---- Attributes ----

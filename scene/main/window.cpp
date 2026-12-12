@@ -1676,7 +1676,9 @@ void Window::_notification(int p_what) {
 				if (announcement.is_empty()) {
 					AccessibilityServer::get_singleton()->update_set_live(accessibility_announcement_element, AccessibilityServerEnums::AccessibilityLiveMode::LIVE_OFF);
 				} else {
+					// Static text is a Label to AccessKit, whose accessible name is its value: set both, or the AT-SPI adapter has no text to announce.
 					AccessibilityServer::get_singleton()->update_set_name(accessibility_announcement_element, announcement);
+					AccessibilityServer::get_singleton()->update_set_value(accessibility_announcement_element, announcement);
 					AccessibilityServer::get_singleton()->update_set_live(accessibility_announcement_element, AccessibilityServerEnums::AccessibilityLiveMode::LIVE_ASSERTIVE);
 				}
 			}

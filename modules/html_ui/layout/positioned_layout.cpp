@@ -207,7 +207,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		border_w = bxr.border_rect.size.x;
 		w_specified = true;
 	} else if (s.width.kind == Length::FIXED && !(s.width.has_percent() && cb_w < 0.0f)) {
-		float v = s.width.resolve(cb_w);
+		float v = floor_lu(s.width.resolve(cb_w)); // truncated to 1/64 px, as Blink's LayoutUnit is
 		border_w = border_box_sizing ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w;
 		w_specified = true;
 	} else if (s.width.kind == Length::MIN_CONTENT) {
@@ -221,6 +221,10 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	} else {
 		float left_used = l_auto ? static_x : left;
 		float right_used = r_auto ? 0.0f : right;
+		if (l_auto && r_auto && bx0.static_corner_x == 2) {
+			left_used = 0.0f;
+			right_used = cb_w - static_x;
+		}
 		float avail = MAX(0.0f, cb_w - left_used - right_used - ml - mr);
 		border_w = MIN(intrinsic_border_width(p_box, INTRINSIC_MAX), MAX(intrinsic_border_width(p_box, INTRINSIC_MIN), avail));
 	}
@@ -262,6 +266,8 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		float outer = border_w + ml + mr;
 		float off = bx0.static_align_x == 1 ? (bx0.static_area.size.x - outer) / 2.0f : (bx0.static_align_x == 2 ? bx0.static_area.size.x - outer : 0.0f);
 		x_border = static_x + off + ml;
+	} else if (bx0.static_corner_x == 2) {
+		x_border = static_x - mr - border_w;
 	} else {
 		x_border = static_x + ml;
 	}
@@ -270,7 +276,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	float forced_h = -1.0f;
 	if (!replaced) {
 		if (s.height.kind == Length::FIXED && !(s.height.has_percent() && cb_h < 0.0f)) {
-			float v = s.height.resolve(cb_h);
+			float v = floor_lu(s.height.resolve(cb_h));
 			forced_h = border_box_sizing ? MAX(v, bp_h) : MAX(v, bar_h) + bp_h - bar_h;
 			forced_h = eng.clamp_height(p_box, forced_h, cb_h);
 		} else if (!t_auto && !b_auto && !shrink_y && s.height.kind != Length::FIT_CONTENT && s.height.kind != Length::MIN_CONTENT && s.height.kind != Length::MAX_CONTENT) {
@@ -318,12 +324,15 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 		float outer = border_h + mt + mb;
 		float off = bx0.static_align_y == 1 ? (bx0.static_area.size.y - outer) / 2.0f : (bx0.static_align_y == 2 ? bx0.static_area.size.y - outer : 0.0f);
 		y_border = static_y + off + mt;
+	} else if (bx0.static_corner_y == 2) {
+		y_border = static_y - mb - border_h;
 	} else {
 		y_border = static_y + mt;
 	}
 	if (as) {
 		tree.anchor_last_avail = Rect2(p_cbr.position.x + (l_auto ? 0.0f : left), p_cbr.position.y + (t_auto ? 0.0f : top), cb_w - (l_auto ? 0.0f : left) - (r_auto ? 0.0f : right), cb_h - (t_auto ? 0.0f : top) - (b_auto ? 0.0f : bottom));
 		tree.anchor_last_failed = as->failed_any();
+		tree.anchor_last_refs = as->used;
 	}
 	// Alignment of a box smaller than the space it has (position-area, anchor-center, justify-self / align-self): the auto margins
 	// are 0 there, the box goes where its alignment says.

@@ -512,7 +512,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		const Length &w = s.width;
 		bool definite = w.kind == Length::FIXED && !(w.has_percent() && p_cb_width < 0.0f);
 		if (definite) {
-			float v = w.resolve(p_cb_width);
+			// Blink turns the resolved length into a LayoutUnit by truncating (97.3% of 400 is 389.1875, not 389.2): where the box ends
+			// then rounds to a device pixel the way Blink's does.
+			float v = floor_lu(w.resolve(p_cb_width));
 			border_w = border_box_sizing ? MAX(v, bp_w) : MAX(v, bar_w) + bp_w - bar_w;
 		} else if (w.kind == Length::MIN_CONTENT) {
 			border_w = intrinsic_border_width(p_box, INTRINSIC_MIN);

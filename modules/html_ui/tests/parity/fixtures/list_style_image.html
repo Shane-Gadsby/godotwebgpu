@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>list_style_image</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+ul{margin:0;padding-left:60px;width:400px}
+#a{list-style-image:url(img_24.png)}
+#b{list-style:url(img_24.png) inside}
+#c{list-style:url(img_48.png) inside}
+#d{list-style-image:url(img_96x64.png)}
+#e{list-style:url(missing_marker.png) square inside}
+#f{list-style:linear-gradient(red,blue) inside}
+#g{list-style:url(img_8.png) inside;font-size:32px;line-height:40px}
+#h{list-style:url(img_40x30.png) inside;direction:rtl}
+#i{list-style:image-set(url(img_8.png) 1x, url(img_48.png) 2x) inside}
+#j{list-style-image:url(img_24.png);list-style-type:none}
+#k{list-style:url(img_24.png) inside;line-height:normal}
+</style>
+</head>
+<body>
+<ul id="a"><li id="a1">outside image</li><li id="a2">second</li></ul><ul id="b"><li id="b1">inside image text</li><li id="b2">second</li></ul><ul id="c"><li id="c1">taller than the line</li><li id="c2">second</li></ul><ul id="d"><li id="d1">outside, taller</li><li id="d2">second</li></ul><ul id="e"><li id="e1">missing, square inside</li></ul><ul id="f"><li id="f1">gradient inside</li></ul><ul id="g"><li id="g1">large text</li></ul><ul id="h"><li id="h1">rtl inside</li></ul><ul id="i"><li id="i1">image-set</li></ul><ul id="j"><li id="j1">none type</li></ul><ul id="k"><li id="k1">normal line height</li></ul>
+</body>
+</html>

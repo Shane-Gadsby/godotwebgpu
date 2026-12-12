@@ -79,6 +79,14 @@ static HtmlView *make(const String &p_body, const String &p_css = String()) {
 	return view;
 }
 
+// Starts a transition and runs the frame it begins in: the old state is captured, the callback runs and the new state is captured there, not
+// in the call (as document.startViewTransition() does, a transition starts at the next frame).
+static Ref<HtmlViewTransition> begin(HtmlView *p_view, const Callable &p_update) {
+	Ref<HtmlViewTransition> t = p_view->start_view_transition(p_update);
+	p_view->process_frame_for_test(0.0);
+	return t;
+}
+
 static String value(HtmlView *p_view, const String &p_selector, const String &p_property) {
 	Ref<HtmlElement> e = p_view->query_selector(p_selector);
 	REQUIRE_MESSAGE(e.is_valid(), p_selector);
@@ -91,7 +99,7 @@ TEST_CASE("[HtmlUI][ViewTransition] a named element morphs from where it was to 
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	REQUIRE(t.is_valid());
 	CHECK(changer.calls == 1);
 	CHECK_FALSE(t->is_finished());
@@ -131,7 +139,7 @@ TEST_CASE("[HtmlUI][ViewTransition] the default is a cross-fade of the old and t
 	changer.view = view;
 	changer.id = "p";
 	changer.style = "color:#00f";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(value(view, "::view-transition-old(root)", "opacity") == "1");
 	CHECK(value(view, "::view-transition-new(root)", "opacity") == "0");
 	view->process_frame_for_test(0.0);
@@ -159,7 +167,7 @@ TEST_CASE("[HtmlUI][ViewTransition] the pseudo-elements take author rules and an
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:100px;top:0;width:100px;height:100px";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	view->process_frame_for_test(0.0);
 	view->process_frame_for_test(0.5);
 	CHECK(value(view, "::view-transition-group(card)", "left") == "50px"); // linear, one second
@@ -182,7 +190,7 @@ TEST_CASE("[HtmlUI][ViewTransition] an element that goes away fades out, one tha
 	remove.view = view;
 	remove.id = "gone";
 	remove.remove = true;
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&remove, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&remove, &Changer::run));
 	PackedStringArray names = t->get_names();
 	REQUIRE(names.size() == 2);
 	CHECK(names[1] == "old-one");
@@ -198,7 +206,7 @@ TEST_CASE("[HtmlUI][ViewTransition] an element that goes away fades out, one tha
 	add.id = "fresh";
 	add.add = true;
 	add.style = "view-transition-name:fresh;position:absolute;left:30px;top:40px;width:60px;height:70px;background:#0f0";
-	t = view->start_view_transition(callable_mp(&add, &Changer::run));
+	t = begin(view, callable_mp(&add, &Changer::run));
 	names = t->get_names();
 	REQUIRE(names.size() == 2);
 	CHECK(names[1] == "fresh");
@@ -215,7 +223,7 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping, a second transition, and names tha
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:50px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> first = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK_FALSE(first->is_finished());
 	first->skip_transition();
 	CHECK(first->is_finished());
@@ -225,9 +233,9 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping, a second transition, and names tha
 	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "50px"); // the new state stays
 
 	changer.style = String(CARD_STYLE) + "left:80px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> second = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> second = begin(view, callable_mp(&changer, &Changer::run));
 	changer.style = String(CARD_STYLE) + "left:90px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> third = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> third = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(second->is_finished()); // a new transition skips the one that was running
 	CHECK(second->is_skipped());
 	CHECK_FALSE(third->is_finished());
@@ -240,7 +248,7 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping, a second transition, and names tha
 	b->set_attribute("style", String(CARD_STYLE) + "left:0;top:50px;width:10px;height:10px");
 	view->update_now();
 	changer.style = String(CARD_STYLE) + "left:5px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> twice = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> twice = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(twice->is_skipped());
 	CHECK(twice->is_finished());
 	CHECK(changer.calls == 4);
@@ -257,7 +265,7 @@ TEST_CASE("[HtmlUI][ViewTransition] every frame from the start to the end of a t
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	REQUIRE(t.is_valid());
 	CHECK_MESSAGE(view->get_painter().count_items() > 0, "the frame the transition starts in has no page");
 	int frames = 0;
@@ -281,16 +289,16 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping a transition leaves the page drawn 
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:50px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> first = begin(view, callable_mp(&changer, &Changer::run));
 	view->process_frame_for_test(1.0 / 60.0);
 	first->skip_transition();
 	CHECK(first->is_skipped());
 	CHECK_MESSAGE(view->get_painter().count_items() > 0, "no page between the skip and the next frame");
 	// A second transition ends the first one the same way.
 	changer.style = String(CARD_STYLE) + "left:80px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> second = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> second = begin(view, callable_mp(&changer, &Changer::run));
 	changer.style = String(CARD_STYLE) + "left:90px;top:0;width:10px;height:10px";
-	Ref<HtmlViewTransition> third = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> third = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(second->is_skipped());
 	CHECK(view->get_painter().count_items() > 0);
 	third->skip_transition();
@@ -323,12 +331,27 @@ TEST_CASE("[HtmlUI][ViewTransition] the old and the new image add (plus-lighter)
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:100px;top:0;width:100px;height:50px";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(value(view, "::view-transition-old(card)", "mix-blend-mode") == "plus-lighter");
 	CHECK(value(view, "::view-transition-new(card)", "mix-blend-mode") == "plus-lighter");
 	CHECK(value(view, "::view-transition-old(root)", "mix-blend-mode") == "plus-lighter");
 	CHECK(value(view, "::view-transition-image-pair(card)", "isolation") == "isolate");
 	CHECK(value(view, "::view-transition-group(card)", "mix-blend-mode") == "normal");
+	t->skip_transition();
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the images add through an animation of their own: an author animation that replaces the fade replaces it too") {
+	// Chrome 159: the UA names `-ua-mix-blend-mode-plus-lighter` beside the fade, so `animation-name: slide` on one image leaves that image blended normally.
+	const String css = "::view-transition-new(root){animation-name:slide} @keyframes slide{from{transform:translateX(100px)}}";
+	HtmlView *view = make("<p id='p'>page</p>", css);
+	Changer changer;
+	changer.view = view;
+	changer.id = "p";
+	changer.style = "color:#00f";
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-old(root)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-new(root)", "mix-blend-mode") == "normal");
 	t->skip_transition();
 	memdelete(view);
 }
@@ -344,7 +367,7 @@ TEST_CASE("[HtmlUI][ViewTransition] the new state is live: the group moves towar
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:0;top:0;width:100px;height:50px;animation:grow 1s linear forwards";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	CHECK(value(view, "::view-transition-group(card)", "width") == "100px");
 	view->process_frame_for_test(0.0);
 	view->process_frame_for_test(0.5);
@@ -385,7 +408,7 @@ TEST_CASE("[HtmlUI][ViewTransition] an update callback that waits keeps the old 
 		changer.id = "a";
 		changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
 		Waiter waiter;
-		Ref<HtmlViewTransition> t = view->start_view_transition(coroutine ? callable_mp(&waiter, &Waiter::wait_for_state) : callable_mp(&waiter, &Waiter::wait_for_go));
+		Ref<HtmlViewTransition> t = begin(view, coroutine ? callable_mp(&waiter, &Waiter::wait_for_state) : callable_mp(&waiter, &Waiter::wait_for_go));
 		REQUIRE(t.is_valid());
 		CHECK_FALSE(t->is_finished());
 		CHECK_FALSE(t->is_ready());
@@ -415,7 +438,7 @@ TEST_CASE("[HtmlUI][ViewTransition] an update callback that waits keeps the old 
 TEST_CASE("[HtmlUI][ViewTransition] skipping a transition whose update callback waits, and a callback that completes after") {
 	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
 	Waiter waiter;
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&waiter, &Waiter::wait_for_go));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&waiter, &Waiter::wait_for_go));
 	t->skip_transition();
 	CHECK(t->is_finished());
 	CHECK(t->is_skipped());
@@ -426,8 +449,8 @@ TEST_CASE("[HtmlUI][ViewTransition] skipping a transition whose update callback 
 	CHECK(view->get_view_transition().is_null()); // late: nothing starts
 	CHECK_FALSE(t->is_ready());
 	// A second transition replaces one that waits.
-	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&waiter, &Waiter::wait_for_go));
-	Ref<HtmlViewTransition> second = view->start_view_transition(Callable());
+	Ref<HtmlViewTransition> first = begin(view, callable_mp(&waiter, &Waiter::wait_for_go));
+	Ref<HtmlViewTransition> second = begin(view, Callable());
 	CHECK(first->is_skipped());
 	waiter.emit_signal(SNAME("go"));
 	CHECK(view->get_view_transition() == second);
@@ -441,7 +464,7 @@ TEST_CASE("[HtmlUI][ViewTransition] ready, finished and the update callback are 
 	changer.view = view;
 	changer.id = "a";
 	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
-	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
 	Waiter waiter;
 	// Asked before it happens: the signal fires when it does. Asked after: it fires at the next idle frame.
 	Signal finished = t->wait_finished();
@@ -467,6 +490,13 @@ TEST_CASE("[HtmlUI][ViewTransition] ready, finished and the update callback are 
 	CHECK(waiter.hits == 4);
 	memdelete(view);
 }
+
+struct Order : public Object {
+	String log;
+	void first() { log += "1"; }
+	void second() { log += "2"; }
+	void third() { log += "3"; }
+};
 
 static String page(bool p_opt_in, int p_left) {
 	return String("<style>") + (p_opt_in ? "@view-transition { navigation: auto }" : "") + " html,body{margin:0} #a{view-transition-name:card;position:absolute;top:20px;width:100px;height:50px;background:#f00;left:" + itos(p_left) + "px}</style><div id='a'></div>";
@@ -525,6 +555,286 @@ TEST_CASE("[HtmlUI][ViewTransition] @view-transition navigation: both pages have
 	view->update_now();
 	view->load_html_string(page(true, 10));
 	CHECK(view->get_view_transition().is_null());
+	memdelete(view);
+}
+
+// ---- Deferred callbacks, types, pageswap and pagereveal ----
+
+TEST_CASE("[HtmlUI][ViewTransition] the update callback runs at the next frame, after the old state is captured") {
+	// Chrome 159: startViewTransition() returns at once, the callback runs after the next frame's rendering, so a change made right after the
+	// call is in the old state, and `:active-view-transition` matches from the call.
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div><p id='m'>m</p>", "#m{color:#0000ff} html:active-view-transition #m{color:#ff0000}");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)");
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(changer.calls == 0);
+	CHECK(view->get_view_transition() == t);
+	CHECK_FALSE(t->is_ready());
+	CHECK_FALSE(t->is_update_callback_done());
+	CHECK(t->get_names().size() == 0);
+	view->update_now(); // a layout pass is not a frame: the transition has not begun
+	CHECK(changer.calls == 0);
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(255, 0, 0)");
+	// A change made after the call, before the frame: the old state is the page as it is at the frame.
+	view->get_element_by_id("a")->set_attribute("style", String(CARD_STYLE) + "left:30px;top:20px;width:100px;height:50px");
+	view->process_frame_for_test(0.0);
+	CHECK(changer.calls == 1);
+	CHECK(t->is_update_callback_done());
+	CHECK(t->is_ready());
+	CHECK(value(view, "::view-transition-group(card)", "left") == "30px");
+	for (int i = 0; i < 40 && !t->is_finished(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(t->is_finished());
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] a transition skipped before its frame still runs its callback, in order") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+	Order order;
+	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&order, &Order::first));
+	first->skip_transition();
+	CHECK(view->get_view_transition().is_null());
+	CHECK(order.log == "");
+	CHECK_FALSE(first->is_finished()); // it finishes after its callback, as in a browser
+	Ref<HtmlViewTransition> second = view->start_view_transition(callable_mp(&order, &Order::second));
+	Ref<HtmlViewTransition> third = view->start_view_transition(callable_mp(&order, &Order::third));
+	CHECK(view->get_view_transition() == third);
+	CHECK(order.log == "");
+	view->process_frame_for_test(0.0);
+	CHECK(order.log == "123"); // the skipped ones first, then the one that goes on
+	CHECK(first->is_finished());
+	CHECK(first->is_skipped());
+	CHECK(second->is_finished());
+	CHECK(second->is_skipped());
+	CHECK(third->is_ready());
+	CHECK_FALSE(third->is_skipped());
+	third->skip_transition();
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] types: start_view_transition(update, types), :active-view-transition-type() and the type set") {
+	const String css = "#m{color:#0000ff} html:active-view-transition-type(slide) #m{color:#ff0000} html:active-view-transition-type(other, fade) #m{color:#00ff00}"
+					   "html:active-view-transition-type(slide)::view-transition-group(root){animation-duration:3s}";
+	HtmlView *view = make("<div id='a' style='view-transition-name:card;position:absolute;width:10px;height:10px'></div><p id='m'>m</p>", css);
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)");
+	PackedStringArray types;
+	types.push_back("slide");
+	types.push_back("slide"); // a set
+	Ref<HtmlViewTransition> t = view->start_view_transition(Callable(), types);
+	CHECK(t->get_types().size() == 1);
+	CHECK(t->has_type("slide"));
+	view->update_now();
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(255, 0, 0)"); // active from the call, before its frame
+	view->process_frame_for_test(0.0);
+	CHECK(value(view, "::view-transition-group(root)", "animation-duration") == "3s"); // the pseudo-element reads it from the document element
+	t->add_type("fade");
+	view->update_now();
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 255, 0)"); // the later rule wins, one of its types is there
+	t->remove_type("fade");
+	t->remove_type("slide");
+	CHECK(t->get_types().size() == 0);
+	view->update_now();
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)"); // active, with no type that a rule names
+	t->set_types(types);
+	view->update_now();
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(255, 0, 0)");
+	t->skip_transition();
+	view->update_now();
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)"); // not active any more
+	CHECK_FALSE(view->query_selector("html")->matches("html:active-view-transition-type(slide)"));
+	// The selector's forms.
+	SelectorList list;
+	CHECK(css_parse_selector_list(":root:active-view-transition", list));
+	CHECK(css_parse_selector_list("html:active-view-transition-type(a, b)::view-transition-old(root)", list));
+	CHECK_FALSE(css_parse_selector_list(":active-view-transition-type()", list));
+	CHECK_FALSE(css_parse_selector_list(":active-view-transition-type(1)", list));
+	CHECK_FALSE(css_parse_selector_list("div:active-view-transition-type(a)::view-transition-old(root)", list)); // only the root has a transition
+	memdelete(view);
+}
+
+// pageswap and pagereveal: the events of a page change, and the types the pages name.
+struct PageEvents : public Object {
+	String log;
+	Ref<HtmlViewTransition> swap_transition;
+	Ref<HtmlViewTransition> reveal_transition;
+	bool skip_in_swap = false;
+	bool skip_in_reveal = false;
+	String add_in_swap;
+	String add_in_reveal;
+	String types_in_swap;
+	String types_in_reveal;
+	static String join(const Ref<HtmlViewTransition> &p_t) {
+		String out;
+		for (const String &t : p_t->get_types()) {
+			out += (out.is_empty() ? "" : "|") + t;
+		}
+		return out;
+	}
+	void on_swap(const Ref<HtmlEvent> &p_event) {
+		log += "S";
+		swap_transition = p_event->get_view_transition();
+		log += swap_transition.is_valid() ? "t" : "n";
+		if (swap_transition.is_valid()) {
+			types_in_swap = join(swap_transition);
+			if (!add_in_swap.is_empty()) {
+				swap_transition->add_type(add_in_swap);
+			}
+			if (skip_in_swap) {
+				swap_transition->skip_transition();
+			}
+		}
+	}
+	void on_reveal(const Ref<HtmlEvent> &p_event) {
+		log += "R";
+		reveal_transition = p_event->get_view_transition();
+		log += reveal_transition.is_valid() ? "t" : "n";
+		if (reveal_transition.is_valid()) {
+			types_in_reveal = join(reveal_transition);
+			if (!add_in_reveal.is_empty()) {
+				reveal_transition->add_type(add_in_reveal);
+			}
+			if (skip_in_reveal) {
+				reveal_transition->skip_transition();
+			}
+		}
+	}
+};
+
+static String nav_page(const String &p_navigation, const String &p_types, int p_left) {
+	return String("<style>@view-transition {") + (p_navigation.is_empty() ? "" : " navigation:" + p_navigation + ";") + (p_types.is_empty() ? "" : " types:" + p_types + ";") +
+			" } html,body{margin:0} #a{view-transition-name:card;position:absolute;top:20px;width:100px;height:50px;background:#f00;left:" + itos(p_left) +
+			"px} #m{color:#0000ff} html:active-view-transition-type(c) #m{color:#ff0000}</style><div id='a'></div><p id='m'>m</p>";
+}
+
+static void listen(HtmlView *p_view, PageEvents &p_events) {
+	p_view->get_document_element()->add_event_listener("pageswap", callable_mp(&p_events, &PageEvents::on_swap));
+	p_view->get_document_element()->add_event_listener("pagereveal", callable_mp(&p_events, &PageEvents::on_reveal));
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] pageswap and pagereveal: the old page names its types, the new page its own") {
+	// Chrome 159: pageswap on the page that is left carries the transition with that page's `types`; pagereveal on the page that comes carries
+	// it with the new page's `types` (the old page's are not passed on); a handler may add types, and both pages' rules see them.
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	PageEvents events;
+	view->load_html_string(nav_page("auto", "a b", 10));
+	listen(view, events);
+	view->update_now();
+	CHECK(events.log == "Rn"); // the first page: pagereveal, no transition
+	events.log = "";
+	events.add_in_swap = "swapadded";
+	events.add_in_reveal = "revealadded";
+	view->load_html_string(nav_page("auto", "c d", 210));
+	CHECK(events.log == "St"); // pageswap is dispatched before the page goes, with the transition
+	CHECK(events.types_in_swap == "a|b");
+	CHECK(events.swap_transition->get_types().size() == 3);
+	CHECK(view->get_view_transition() == events.swap_transition);
+	listen(view, events);
+	view->update_now();
+	CHECK(events.log == "StRt");
+	CHECK(events.reveal_transition == events.swap_transition); // the one transition of the change
+	CHECK(events.types_in_reveal == "c|d");
+	CHECK(events.reveal_transition->has_type("revealadded"));
+	CHECK_FALSE(events.reveal_transition->has_type("a"));
+	CHECK(events.reveal_transition->is_ready());
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(255, 0, 0)"); // the new page's rule reads the new page's type
+	for (int i = 0; i < 40 && !events.reveal_transition->is_finished(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(events.reveal_transition->is_finished());
+	CHECK(view->get_element_by_id("m")->get_computed_style("color") == "rgb(0, 0, 255)");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] pagereveal fires in the first frame of a page, once") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	PageEvents events;
+	view->load_html_string(nav_page("", "", 10));
+	listen(view, events);
+	CHECK(events.log == "");
+	view->process_frame_for_test(0.0);
+	CHECK(events.log == "Rn");
+	view->process_frame_for_test(0.1);
+	view->update_now();
+	CHECK(events.log == "Rn");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] pageswap and pagereveal when a page does not opt in, when a handler skips, and for a reload") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	PageEvents events;
+	// Neither page opts in: both events fire, without a transition.
+	view->load_html_string(nav_page("", "", 10));
+	listen(view, events);
+	view->update_now();
+	events.log = "";
+	view->load_html_string(nav_page("", "", 20));
+	listen(view, events);
+	view->update_now();
+	CHECK(events.log == "SnRn");
+	CHECK(view->get_view_transition().is_null());
+	// The page left opted in, the page that comes did not: pageswap had the transition, pagereveal has none.
+	events.log = "";
+	view->load_html_string(nav_page("auto", "", 30));
+	listen(view, events);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	events.log = "";
+	for (int i = 0; i < 40 && view->get_view_transition().is_valid(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	view->load_html_string(nav_page("", "", 40));
+	listen(view, events);
+	Ref<HtmlViewTransition> held = events.swap_transition;
+	CHECK(events.log == "St");
+	view->update_now();
+	CHECK(events.log == "StRn");
+	CHECK(held->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	// A handler that skips in pageswap: no transition, pagereveal has none.
+	view->load_html_string(nav_page("auto", "", 10));
+	listen(view, events);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	events.log = "";
+	events.skip_in_swap = true;
+	view->load_html_string(nav_page("auto", "", 50));
+	listen(view, events);
+	CHECK(view->get_view_transition().is_null());
+	view->update_now();
+	CHECK(events.log == "StRn");
+	CHECK(events.swap_transition->is_skipped());
+	events.skip_in_swap = false;
+	// A handler that skips in pagereveal: the new page shows at once.
+	view->load_html_string(nav_page("auto", "", 60));
+	listen(view, events);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	for (int i = 0; i < 40 && view->get_view_transition().is_valid(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	events.log = "";
+	events.skip_in_reveal = true;
+	view->load_html_string(nav_page("auto", "", 70));
+	listen(view, events);
+	view->update_now();
+	CHECK(events.log == "StRt");
+	CHECK(events.reveal_transition->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "70px");
+	// The same source again is a reload, not a navigation: no events.
+	events.log = "";
+	view->load_html_string(nav_page("auto", "", 70));
+	listen(view, events);
+	view->update_now();
+	CHECK(events.log == "");
 	memdelete(view);
 }
 

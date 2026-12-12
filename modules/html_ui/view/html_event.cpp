@@ -32,6 +32,7 @@
 
 #include "html_element.h"
 #include "html_view.h"
+#include "html_view_transition.h"
 
 #include "core/object/class_db.h"
 
@@ -207,6 +208,10 @@ String HtmlEvent::dom_code_for(const Ref<InputEventKey> &p_event) {
 	return keycode_get_string(k);
 }
 
+Ref<HtmlViewTransition> HtmlEvent::get_view_transition() const {
+	return Ref<HtmlViewTransition>(Object::cast_to<HtmlViewTransition>(view_transition.ptr()));
+}
+
 void HtmlEvent::_bind_methods() {
 	ClassDB::bind_static_method("HtmlEvent", D_METHOD("create", "type", "bubbles", "cancelable"), &HtmlEvent::create, DEFVAL(false), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_type"), &HtmlEvent::get_type);
@@ -255,6 +260,7 @@ void HtmlEvent::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_old_state"), &HtmlEvent::get_old_state);
 	ClassDB::bind_method(D_METHOD("get_new_state"), &HtmlEvent::get_new_state);
 	ClassDB::bind_method(D_METHOD("get_source"), &HtmlEvent::get_source);
+	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlEvent::get_view_transition);
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "type"), "", "get_type");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "target", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_target");
@@ -299,6 +305,7 @@ void HtmlEvent::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "old_state"), "", "get_old_state");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "new_state"), "", "get_new_state");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "source", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), "", "get_source");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "view_transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition"), "", "get_view_transition");
 
 	BIND_ENUM_CONSTANT(PHASE_NONE);
 	BIND_ENUM_CONSTANT(PHASE_CAPTURING);

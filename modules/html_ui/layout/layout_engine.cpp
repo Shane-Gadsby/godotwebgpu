@@ -1113,6 +1113,14 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	bool page_mapped = false;
+	if (tree.has_flows && frame_vertical(root_frame) && !tree.anchored.is_empty()) {
+		// The boxes that wait for their anchors are placed in the page's own frame (anchor_layout.cpp): turn a vertical page first.
+		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+		tree.viewport_width = p_viewport_physical.x;
+		tree.viewport_height = p_viewport_physical.y;
+		page_mapped = true;
+	}
 	layout_anchored(); // the boxes that wait for their anchors' final places
 	if (eng.cache_enabled) {
 		settle_summaries();
@@ -1130,9 +1138,11 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	}
 	if (tree.has_flows) {
 		// The page is done in the root's frame: turn it into the page's, and give the boxes their physical styles back.
-		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
-		tree.viewport_width = p_viewport_physical.x;
-		tree.viewport_height = p_viewport_physical.y;
+		if (!page_mapped) {
+			map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+			tree.viewport_width = p_viewport_physical.x;
+			tree.viewport_height = p_viewport_physical.y;
+		}
 		restore_frames();
 	}
 	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;

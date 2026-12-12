@@ -54,6 +54,7 @@ class Timer;
 class Tree;
 class TreeItem;
 class HtmlUIStylesPane;
+class HtmlUIComputedPane;
 
 // Stacked bars or lines over the last samples, for the profiler tab.
 class HtmlUIProfilerGraph : public Control {
@@ -109,8 +110,8 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	// Panes.
 	TabContainer *panes = nullptr;
 	HtmlUIStylesPane *styles_pane = nullptr;
-	LineEdit *computed_filter = nullptr;
-	Tree *computed_tree = nullptr;
+	HtmlUIComputedPane *computed_pane = nullptr;
+	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	HtmlUIBoxModel *box_model = nullptr;
 	Label *box_details = nullptr;
 	Tree *classes_tree = nullptr;
@@ -160,6 +161,7 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _show_element();
 	void _show_styles();
 	void _show_computed();
+	void _computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line);
 	void _show_box();
 	void _show_classes();
 	void _show_attributes();
@@ -176,6 +178,9 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _send_edit(const Dictionary &p_edit);
 	void _style_op(const Dictionary &p_edit);
 	Dictionary _style_context() const;
+	Variant _game_sheet_text(int p_sheet_index) const;
+	Variant _game_style_attribute(int64_t p_owner) const;
+	String _ancestor_tag(int64_t p_owner) const;
 	void _source_requested(const String &p_file, int p_line);
 	void _dom_tree_gui_input(const Ref<InputEvent> &p_event);
 	void _dom_tree_exited();
@@ -184,6 +189,7 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	int last_style_from = 0;
 	int last_style_to = 0;
 	Dictionary last_live_edit;
+	Dictionary last_live_undo;
 	bool show_source_next = false; // After a pick: show where the element is in its file when it arrives.
 	void _classes_item_edited();
 	void _class_add();
@@ -207,6 +213,8 @@ public:
 	// Tests: the tab as if the game had sent this element (HtmlUI::Inspector::serialize_element()), and the last edit it handed the game.
 	void test_set_element(const Dictionary &p_element);
 	const Dictionary &get_last_live_edit() const { return last_live_edit; }
+	// What undoing that edit hands the game: the sheet or attribute as the game had it before, the game's own copy when it had drifted.
+	const Dictionary &get_last_live_undo() const { return last_live_undo; }
 
 	// Tests and the debugger plugin read these.
 	int64_t get_selected_node() const { return selected_node; }
@@ -216,7 +224,7 @@ public:
 	Tree *get_dom_tree() const { return dom_tree; }
 	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
 	Tree *get_warnings_tree() const { return warnings_tree; }
-	Tree *get_computed_tree() const { return computed_tree; }
+	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
 
 	HtmlUIDebuggerTab();
 };

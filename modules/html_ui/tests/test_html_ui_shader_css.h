@@ -320,12 +320,15 @@ TEST_CASE("[HtmlUI][ShaderCss] a filter shader layer takes the element, its marg
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][ShaderCss] a shader beside other filter functions is not run, and the element is drawn plain") {
+TEST_CASE("[HtmlUI][ShaderCss] a shader beside other filter functions is a step of a chain, each step a picture of its own") {
 	const String shader = write_shader("list.gdshader", ALL_KINDS);
-	ERR_PRINT_OFF;
 	HtmlView *view = make_view("<div id=a style='width:80px;height:30px;background:#333;filter:blur(2px) shader(url(" + shader + "))'>x</div>");
-	ERR_PRINT_ON;
-	CHECK(view->get_display_list().materials.is_empty());
+	const DisplayList &list = view->get_display_list();
+	CHECK(list.materials.size() == 1);
+	REQUIRE(list.viewports.size() == 1);
+	REQUIRE(list.viewports[0].stages.size() == 2);
+	CHECK(list.viewports[0].stages[0].filter >= 0); // the blur
+	CHECK(list.viewports[0].stages[1].material >= 0); // then the shader, whose picture is the page's
 	memdelete(view);
 }
 

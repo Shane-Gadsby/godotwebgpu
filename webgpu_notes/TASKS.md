@@ -9735,6 +9735,8 @@ and never mix the two; and compare against the same scene with only the one swit
      before adding it there. Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
      it is not meant to normalise (`tests/braced_gdscript/perturb.py`'s `keep` mode).
 
+142. **Concurrent `--test` runs share their files** (2026-12-13, task 334). Several worktrees run the unit tests at once, and `TestUtils::get_temp_path()` used to be one `<cache>/godot_test` folder that every run erased at start; `user://` was one shared `[unnamed project]` folder the logger tests wiped. So `[HtmlUI][Cascade]` `@import` tests failed ("Cannot remove non-existent file", false CHECK failures) in full runs and passed alone. Each test process now gets `godot_test/<pid>` and a `godot_test_<pid>` app name (its own `user://`), removed at exit; folders of dead pids are pruned at the next start (task 334). A new test needing a fixed file name gets it through `get_temp_path()` or `user://`, never a hand-built path under the cache folder, and never sets `application/config/name` to a constant. Exit code 139 at the end of a `--test` run is a separate teardown crash: read the doctest summary line, not the exit code.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,

@@ -55,6 +55,13 @@ void HtmlViewTransition::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("wait_update_callback_done"), &HtmlViewTransition::wait_update_callback_done);
 	ClassDB::bind_method(D_METHOD("wait_ready"), &HtmlViewTransition::wait_ready);
 	ClassDB::bind_method(D_METHOD("wait_finished"), &HtmlViewTransition::wait_finished);
+	ClassDB::bind_method(D_METHOD("get_types"), &HtmlViewTransition::get_types);
+	ClassDB::bind_method(D_METHOD("set_types", "types"), &HtmlViewTransition::set_types);
+	ClassDB::bind_method(D_METHOD("add_type", "type"), &HtmlViewTransition::add_type);
+	ClassDB::bind_method(D_METHOD("remove_type", "type"), &HtmlViewTransition::remove_type);
+	ClassDB::bind_method(D_METHOD("has_type", "type"), &HtmlViewTransition::has_type);
+	ClassDB::bind_method(D_METHOD("clear_types"), &HtmlViewTransition::clear_types);
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "types"), "set_types", "get_types");
 	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "_update_awaited", &HtmlViewTransition::_update_awaited, MethodInfo("_update_awaited"));
 	ADD_SIGNAL(MethodInfo("ready"));
 	ADD_SIGNAL(MethodInfo("update_callback_done"));
@@ -125,6 +132,60 @@ void HtmlViewTransition::_mark_finished(bool p_skipped) {
 	emit_signal(SNAME("finished"));
 	_settle(PROMISE_READY); // a transition skipped before it was ready never will be
 	_settle(PROMISE_FINISHED);
+}
+
+PackedStringArray HtmlViewTransition::get_types() const {
+	PackedStringArray out;
+	for (const String &t : types) {
+		out.push_back(t);
+	}
+	return out;
+}
+
+void HtmlViewTransition::_types_changed() {
+	if (finished) {
+		return;
+	}
+	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
+	if (view) {
+		view->view_transitions.types_changed(*view, this);
+	}
+}
+
+void HtmlViewTransition::set_types(const PackedStringArray &p_types) {
+	types.clear();
+	for (const String &t : p_types) {
+		if (!t.is_empty() && !types.has(t)) {
+			types.push_back(t);
+		}
+	}
+	_types_changed();
+}
+
+void HtmlViewTransition::add_type(const String &p_type) {
+	if (p_type.is_empty() || types.has(p_type)) {
+		return;
+	}
+	types.push_back(p_type);
+	_types_changed();
+}
+
+void HtmlViewTransition::remove_type(const String &p_type) {
+	if (types.has(p_type)) {
+		types.erase(p_type);
+		_types_changed();
+	}
+}
+
+bool HtmlViewTransition::has_type(const String &p_type) const {
+	return types.has(p_type);
+}
+
+void HtmlViewTransition::clear_types() {
+	if (!types.is_empty()) {
+		types.clear();
+		_types_changed();
+	}
 }
 
 void HtmlViewTransition::skip_transition() {
@@ -401,7 +462,10 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 	css += "godot-view-transition { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }\n";
 	css += "godot-vt-group { display: block; position: absolute; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
 	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; isolation: isolate }\n";
-	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; mix-blend-mode: plus-lighter; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	// As in Chrome, the images add (plus-lighter) through an animation of their own beside the fade: an author animation that replaces the fade
+	// (`animation: slide-in 0.3s`) replaces it too, and that image is blended normally.
+	css += "@keyframes -godot-vt-plus-lighter { from { mix-blend-mode: plus-lighter } to { mix-blend-mode: plus-lighter } }\n";
 	css += "@keyframes -godot-vt-fade-out { to { opacity: 0 } }\n";
 	css += "@keyframes -godot-vt-fade-in { from { opacity: 0 } }\n";
 	for (uint32_t i = 0; i < entries.size(); i++) {
@@ -419,12 +483,12 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 		}
 		const String pair_name = "[data-vt-name=\"" + e.name + "\"]";
 		if (e.has_old && e.has_new) {
-			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out }\n";
-			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in }\n";
+			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out, -godot-vt-plus-lighter }\n";
+			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in, -godot-vt-plus-lighter }\n";
 		} else if (e.has_old) {
-			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out }\n";
+			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out, -godot-vt-plus-lighter }\n";
 		} else {
-			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in }\n";
+			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in, -godot-vt-plus-lighter }\n";
 		}
 	}
 	(void)p_view;
@@ -629,6 +693,32 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 		overlay_item = rs->canvas_item_create();
 		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
 	}
+	// What the page's canvas shows behind the transition's images: its background colour (the root element's, or the body's when the root has
+	// none), as in Chrome; the images of a cross-fade add up to opaque, one of a slide does not.
+	if (!backdrop_item.is_valid()) {
+		const LayoutTree &tree = p_view.layout_tree;
+		Color canvas_color(0, 0, 0, 0);
+		if (tree.boxes.size() >= 2) {
+			const BoxId root = tree.root();
+			const ComputedStyle *st = tree.boxes[root].style;
+			if (st && st->background_color.a > 0.0f) {
+				canvas_color = st->background_color;
+			} else {
+				for (BoxId c = tree.boxes[root].first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
+					const Box &cb = tree.boxes[c];
+					if (cb.node != INVALID_NODE && p_view.dom.is_alive(cb.node) && p_view.dom.get(cb.node).tag == StringName("body") && cb.style && cb.style->background_color.a > 0.0f) {
+						canvas_color = cb.style->background_color;
+						break;
+					}
+				}
+			}
+		}
+		if (canvas_color.a > 0.0f) {
+			backdrop_item = rs->canvas_item_create();
+			rs->canvas_item_set_parent(backdrop_item, overlay_item);
+			rs->canvas_item_add_rect(backdrop_item, Rect2(Vector2(), p_view.get_size()), canvas_color);
+		}
+	}
 	for (Entry &e : entries) {
 		e.group_item = rs->canvas_item_create();
 		rs->canvas_item_set_parent(e.group_item, overlay_item);
@@ -702,13 +792,21 @@ static bool awaitable_result(const Variant &p_result, Object *&r_object, StringN
 	return false;
 }
 
-Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update) {
+Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update, const PackedStringArray &p_types) {
+	if (queued) {
+		_drop_queued(p_view, true); // a new transition skips the one that did not begin: its callback still runs, at the next frame
+	}
 	if (active) {
 		_end(p_view, true, false); // A new transition skips the one that runs: it ends at once, in the state it is in. It updates next.
 	}
 	Ref<HtmlViewTransition> transition;
 	transition.instantiate();
 	transition->view_id = p_view.get_instance_id();
+	for (const String &t : p_types) {
+		if (!t.is_empty() && !transition->types.has(t)) {
+			transition->types.push_back(t);
+		}
+	}
 	if (update_running || p_view.dom.get_document_element() == INVALID_NODE) {
 		// Called from its own update callback, or no document: the callback runs, nothing animates.
 		if (p_update.is_valid()) {
@@ -718,6 +816,22 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 		transition->_mark_finished(true);
 		return transition;
 	}
+	// Nothing is captured yet. The transition is current from now on (and `:active-view-transition` matches), the old state is the page as it is at the
+	// next frame, the callback runs after it was captured, and the new state is captured once the callback is done.
+	current = transition;
+	queued = true;
+	queued_update = p_update;
+	_sync_state(p_view);
+	p_view.queue_update();
+	return transition;
+}
+
+// The next frame of a transition that start() queued: the old state, the callback, then the new state.
+void ViewTransitions::_begin_queued(HtmlView &p_view) {
+	queued = false;
+	Ref<HtmlViewTransition> transition = current;
+	const Callable update = queued_update;
+	queued_update = Callable();
 	p_view.update_now();
 	_capture_old(p_view);
 
@@ -725,27 +839,77 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 	// done: the new state is only captured then.
 	update_running = true;
 	Variant result;
-	if (p_update.is_valid()) {
-		result = p_update.call();
+	if (update.is_valid()) {
+		result = update.call();
 	}
 	update_running = false;
+	if (current != transition) {
+		return; // the callback skipped it, or started another one that took over
+	}
 	Object *awaited = nullptr;
 	StringName awaited_signal;
 	if (before_ok && awaitable_result(result, awaited, awaited_signal)) {
 		transition->pending_result = result;
 		if (awaited->connect(awaited_signal, Callable(transition.ptr(), SNAME("_update_awaited")), Object::CONNECT_ONE_SHOT) == OK) {
-			current = transition;
 			active = true;
 			pending_update = true;
 			pending_since = OS::get_singleton()->get_ticks_msec();
 			_freeze(p_view);
-			return transition;
+			return;
 		}
 		transition->pending_result = Variant();
 	}
 	transition->_mark_update_done();
 	_begin_animation(p_view, transition);
-	return transition;
+}
+
+// A transition that has not begun is skipped (p_run_update: it is replaced or skipped by script, so its callback runs next frame; not when the page itself goes).
+void ViewTransitions::_drop_queued(HtmlView &p_view, bool p_run_update) {
+	queued = false;
+	Ref<HtmlViewTransition> transition = current;
+	const Callable update = queued_update;
+	queued_update = Callable();
+	current.unref();
+	_sync_state(p_view);
+	if (transition.is_null()) {
+		return;
+	}
+	if (p_run_update && update.is_valid()) {
+		Orphan o;
+		o.transition = transition;
+		o.update = update;
+		orphans.push_back(o);
+		p_view.queue_update();
+	} else {
+		transition->_mark_update_done();
+		transition->_mark_finished(true);
+	}
+}
+
+void ViewTransitions::_run_orphans(HtmlView &p_view) {
+	while (!orphans.is_empty()) {
+		const Orphan o = orphans[0];
+		orphans.remove_at(0);
+		const bool was_running = update_running;
+		update_running = true; // a startViewTransition() from it just runs the callback
+		o.update.call();
+		update_running = was_running;
+		o.transition->_mark_update_done();
+		o.transition->_mark_finished(true);
+	}
+}
+
+// The document element's view transition state (:active-view-transition, :active-view-transition-type()) follows the current transition.
+void ViewTransitions::_sync_state(HtmlView &p_view) {
+	const bool on = current.is_valid() && (queued || active || swapping) && !current->finished;
+	p_view.dom.set_view_transition(on, on ? current->types : Vector<String>());
+	p_view.queue_update();
+}
+
+void ViewTransitions::types_changed(HtmlView &p_view, HtmlViewTransition *p_transition) {
+	if (current.ptr() == p_transition) {
+		_sync_state(p_view);
+	}
 }
 
 // The page stays as it was while the update callback is not done: the old images are drawn where the elements were, the page itself, which
@@ -810,6 +974,8 @@ void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTrans
 			rs->free_rid(overlay_item);
 		}
 		overlay_item = RID();
+		current.unref();
+		_sync_state(p_view);
 		p_transition->_mark_finished(true);
 		return;
 	}
@@ -862,29 +1028,69 @@ void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTrans
 	p_transition->_mark_ready();
 }
 
+// Dispatches `pageswap` or `pagereveal` at the document element: they do not bubble and cannot be cancelled, and carry the transition (or none).
+void ViewTransitions::_dispatch_page_event(HtmlView &p_view, const char *p_type, const Ref<HtmlViewTransition> &p_transition) {
+	const NodeId root = p_view.dom.get_document_element();
+	if (root == INVALID_NODE) {
+		return;
+	}
+	Ref<HtmlEvent> ev = p_view._new_event(p_type, root, false, false);
+	ev->view_transition = p_transition;
+	p_view.dispatch_event(ev, root);
+}
+
 // A page is about to replace the one the view shows.
 void ViewTransitions::before_load(HtmlView &p_view, const String &p_html) {
 	if (navigating) {
 		return; // a page was already on its way: the old state stays the first page's, the one the player saw
 	}
+	if (queued) {
+		_drop_queued(p_view, false); // the document the callback belongs to is going
+	}
 	if (active) {
 		overlay_root = INVALID_NODE; // the page it added its elements to is going
 		_end(p_view, true, false);
 	}
-	if (p_html.is_empty() || p_html == p_view.html_source || p_view.suppress_navigation_transition || p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
+	const bool loads_page = !p_html.is_empty() && p_html != p_view.html_source && !p_view.suppress_navigation_transition;
+	// A reload and a hot reload are no navigation: no events. The new page's `pagereveal` is due once the old page is gone.
+	reveal_due = false;
+	struct DueOnExit {
+		bool &flag;
+		bool value;
+		~DueOnExit() { flag = value; }
+	} due_on_exit{ reveal_due, loads_page };
+	if (!loads_page || p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
 		return; // nothing to leave, or the same page again (a reload does not get a transition)
 	}
-	if (!p_view.style_engine.get_view_transition_navigation() || !RenderingServer::get_singleton()) {
+	// The page is being left: `pageswap`, with the transition when the page opted in (its `types` first). A handler can change the page (give the
+	// element that leaves a view-transition-name), add types, or skip the transition; the old state is captured after it.
+	Ref<HtmlViewTransition> transition;
+	if (p_view.style_engine.get_view_transition_navigation() && RenderingServer::get_singleton()) {
+		transition.instantiate();
+		transition->view_id = p_view.get_instance_id();
+		transition->types = p_view.style_engine.get_view_transition_types();
+		current = transition;
+		swapping = true;
+		_sync_state(p_view);
+	}
+	_dispatch_page_event(p_view, "pageswap", transition);
+	swapping = false;
+	if (transition.is_null()) {
 		return;
 	}
+	if (current != transition || transition->is_finished()) {
+		current.unref(); // a handler skipped it
+		_sync_state(p_view);
+		return;
+	}
+	p_view.update_now(); // what the handlers changed, and the types, are in the old state
 	if (!_capture_old(p_view)) {
 		entries.clear();
+		current.unref();
+		_sync_state(p_view);
+		transition->_mark_finished(true);
 		return;
 	}
-	Ref<HtmlViewTransition> transition;
-	transition.instantiate();
-	transition->view_id = p_view.get_instance_id();
-	current = transition;
 	active = true;
 	pending_update = true;
 	navigating = true;
@@ -894,19 +1100,35 @@ void ViewTransitions::before_load(HtmlView &p_view, const String &p_html) {
 
 // The new page has had its first update.
 void ViewTransitions::navigation_commit(HtmlView &p_view) {
-	if (!navigating || !pending_update || p_view.updating) {
+	if (p_view.updating) {
 		return;
 	}
 	if (p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
 		return; // not laid out yet
 	}
-	navigating = false;
-	if (!p_view.style_engine.get_view_transition_navigation()) {
-		_end(p_view, true, true); // the new page did not opt in: it shows at once
+	if (!navigating || !pending_update) {
+		if (reveal_due && !navigating) {
+			reveal_due = false;
+			_dispatch_page_event(p_view, "pagereveal", Ref<HtmlViewTransition>());
+		}
 		return;
 	}
-	pending_update = false;
+	navigating = false;
+	reveal_due = false;
 	Ref<HtmlViewTransition> transition = current;
+	if (!p_view.style_engine.get_view_transition_navigation()) {
+		_end(p_view, true, true); // the new page did not opt in: it shows at once
+		_dispatch_page_event(p_view, "pagereveal", Ref<HtmlViewTransition>());
+		return;
+	}
+	// The transition is the new page's now: its types are the ones this page names, and `pagereveal` can change them or skip it.
+	transition->types = p_view.style_engine.get_view_transition_types();
+	_sync_state(p_view);
+	_dispatch_page_event(p_view, "pagereveal", transition);
+	if (!active || current != transition) {
+		return; // a handler skipped it: the page is showing
+	}
+	pending_update = false;
 	transition->_mark_update_done();
 	_begin_animation(p_view, transition);
 	if (active && current == transition) {
@@ -915,6 +1137,13 @@ void ViewTransitions::navigation_commit(HtmlView &p_view) {
 }
 
 void ViewTransitions::tick(HtmlView &p_view) {
+	_run_orphans(p_view);
+	if (queued) {
+		_begin_queued(p_view);
+	}
+	if (reveal_due && !navigating) {
+		navigation_commit(p_view); // `pagereveal` of a page that did not replace one with a transition
+	}
 	if (!active) {
 		return;
 	}
@@ -954,7 +1183,11 @@ void ViewTransitions::tick(HtmlView &p_view) {
 }
 
 void ViewTransitions::skip(HtmlView &p_view, HtmlViewTransition *p_transition) {
-	if (active && current.ptr() == p_transition) {
+	if (queued && current.ptr() == p_transition) {
+		_drop_queued(p_view, true); // it finishes after its callback has run, next frame
+	} else if (swapping && current.ptr() == p_transition) {
+		p_transition->_mark_finished(true); // before_load() sees it
+	} else if (active && current.ptr() == p_transition) {
 		_end(p_view, true, true);
 	} else {
 		p_transition->_mark_finished(true);
@@ -982,6 +1215,9 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	}
 	entries.clear();
 	if (rs) {
+		if (backdrop_item.is_valid()) {
+			rs->free_rid(backdrop_item);
+		}
 		if (overlay_item.is_valid()) {
 			rs->free_rid(overlay_item);
 		}
@@ -989,11 +1225,13 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 			rs->free_rid(content_holder);
 		}
 	}
+	backdrop_item = RID();
 	overlay_item = RID();
 	content_holder = RID();
 	sheet.unref();
 	active = false;
 	current.unref();
+	_sync_state(p_view);
 	// The page draws itself again, under the view's own item.
 	p_view.painter.clear();
 	p_view.paint_forced = true;
@@ -1016,6 +1254,10 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 }
 
 void ViewTransitions::clear(HtmlView &p_view) {
+	if (queued) {
+		_drop_queued(p_view, false);
+	}
+	orphans.clear();
 	if (active) {
 		overlay_root = INVALID_NODE; // The DOM is gone with the document.
 		_end(p_view, true, false);

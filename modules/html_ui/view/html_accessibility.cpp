@@ -35,6 +35,7 @@
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
 #include "core/string/translation_server.h"
+#include "servers/text/text_server.h"
 
 // The accessibility model: roles per HTML-AAM and ARIA 1.2, names and descriptions per Accessible Name and Description
 // Computation 1.2, states, bounds, actions and live regions. See html_accessibility.h.
@@ -184,6 +185,7 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)n.generation);
 	h.add((uint64_t)n.is_text);
 	h.add((uint64_t)n.is_pseudo);
+	h.add((uint64_t)n.is_marker);
 	h.add((uint64_t)n.role);
 	h.add(String(n.aria_role));
 	h.add(n.name);
@@ -200,6 +202,12 @@ uint64_t hash_node(const A11yNode &n) {
 	h.add((uint64_t)(int64_t)n.expanded);
 	h.add((uint64_t)(int64_t)n.selected);
 	h.add((uint64_t)(int64_t)n.popup);
+	h.add((uint64_t)(int64_t)n.current);
+	h.add((uint64_t)n.text_laid_out);
+	h.add((uint64_t)(int64_t)n.text_caret);
+	h.add((uint64_t)(int64_t)n.text_anchor);
+	h.add(n.text_signature);
+	h.add((uint64_t)(int64_t)n.orientation);
 	h.add((uint64_t)(n.disabled | (n.readonly << 1) | (n.required << 2) | (n.invalid << 3) | (n.busy << 4) | (n.modal << 5) | (n.multiselectable << 6) | (n.visited << 7) | (n.clips_children << 8) | (n.focusable << 9) | (n.live_atomic << 10) | (n.has_range << 11) | (n.range_has_value << 12)));
 	h.add((uint64_t)n.live);
 	h.add(n.range_min);
@@ -259,6 +267,8 @@ public:
 	HashMap<NodeId, Vector2i> cell_span; // td/th -> (row span, column span)
 	HashMap<NodeId, Vector2i> table_size; // table -> (rows, columns)
 	HashMap<NodeId, Vector2i> list_info; // li -> (index, count)
+	HashMap<NodeId, NodeId> owner_of; // aria-owns: an owned element -> the element that owns it (the first in tree order that names it)
+	HashMap<NodeId, Vector<NodeId>> owned_list; // an owner -> the elements it owns, in the order its attribute names them
 
 	struct NameCtx {
 		HashSet<NodeId> visited;
@@ -969,13 +979,62 @@ public:
 		table_size[p_table] = Vector2i(rc ? rc->to_int() : row, cc ? cc->to_int() : cols);
 	}
 
+	// Whether an element ends up as a node that can take children: the same tests as walk() makes before it adds a node.
+	bool owner_exposed(NodeId e) {
+		if (!is_element(e) || own_hidden(e)) {
+			return false;
+		}
+		const ComputedStyle *st = style_of(e);
+		if (st && st->visibility != VISIBILITY_VISIBLE) {
+			return false;
+		}
+		const String tag = tag_of(e);
+		if (skipped_tag(tag) || tag == "svg" || tag == "canvas" || tag == "select" || tag == "input" || tag == "textarea" || tag == "img" || tag == "progress" || tag == "meter") {
+			return false;
+		}
+		const String role = role_of(e);
+		return role != "presentation" && !(role.is_empty() && !keep_generic(e)) && !children_presentational(role);
+	}
+
+	// aria-owns: the elements an owner names become its children, after its own (HTML-AAM does not say, ARIA 1.2 does, and Chrome
+	// 159 reparents them the same way). An element has one owner (the first that names it), never owns itself or one of its
+	// ancestors, and an owner that is not exposed owns nothing.
+	void scan_owns(NodeId p_owner) {
+		if (!has_attr(p_owner, "aria-owns") || !owner_exposed(p_owner)) {
+			return;
+		}
+		for (NodeId t : id_refs(p_owner, "aria-owns")) {
+			if (t == p_owner || owner_of.has(t) || !is_element(t)) {
+				continue;
+			}
+			bool cycle = false;
+			NodeId x = p_owner;
+			for (int guard = 0; x != INVALID_NODE && guard < 4096; guard++) {
+				if (x == t) {
+					cycle = true;
+					break;
+				}
+				HashMap<NodeId, NodeId>::ConstIterator o = owner_of.find(x);
+				x = o ? o->value : dom.get(x).parent;
+			}
+			if (cycle) {
+				continue;
+			}
+			owner_of[t] = p_owner;
+			owned_list[p_owner].push_back(t);
+		}
+	}
+
 	void prescan() {
+		owner_of.clear();
+		owned_list.clear();
 		collect_labels();
 		for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 			if (!is_element(n)) {
 				continue;
 			}
 			const String t = tag_of(n);
+			scan_owns(n);
 			if (t == "table") {
 				scan_table(n);
 			} else if (t == "ul" || t == "ol" || t == "menu") {
@@ -1134,6 +1193,14 @@ public:
 			if (tag == "input" && input_type(e) == "password") {
 				n.role = AccessibilityServerEnums::ROLE_PASSWORD_FIELD;
 			}
+			FormControls::TextAccess access;
+			if ((tag == "input" || tag == "textarea") && view.forms.get_text_access(dom, e, access)) {
+				n.text_laid_out = true;
+				n.text_signature = access.signature;
+				// Every field has one (a text interface needs a selection to exist), the focused one is the one that moves.
+				n.text_caret = access.caret;
+				n.text_anchor = access.anchor;
+			}
 		} else if (role == "combobox" || role == "listbox") {
 			n.value = embedded_value(e, role);
 		}
@@ -1185,6 +1252,41 @@ public:
 			}
 			if (tag == "input" && input_type(e) == "number") {
 				n.role = AccessibilityServerEnums::ROLE_SPIN_BUTTON;
+			}
+		}
+
+		// aria-current: any non-empty value but "false" says something is current; the unknown ones are "true" (ARIA 1.2).
+		{
+			const String cur = attr_str(e, "aria-current").strip_edges().to_lower();
+			if (!cur.is_empty() && cur != "false") {
+				static const char *const kinds[] = { "true", "page", "step", "location", "date", "time" };
+				n.current = 0; // anything else is "true"
+				for (int k = 1; k < 6; k++) {
+					if (cur == kinds[k]) {
+						n.current = k;
+					}
+				}
+			}
+		}
+		// aria-orientation, as Chrome 159 exposes it: only the roles that have one, each with its own default when the attribute is
+		// missing or not "horizontal" or "vertical".
+		{
+			static const char *const vertical_default[] = { "listbox", "menu", "scrollbar", "tree" };
+			static const char *const horizontal_default[] = { "menubar", "slider", "separator", "tablist", "toolbar" };
+			int8_t def = -1;
+			for (const char *r : vertical_default) {
+				if (role == r) {
+					def = 1;
+				}
+			}
+			for (const char *r : horizontal_default) {
+				if (role == r) {
+					def = 0;
+				}
+			}
+			if (def >= 0) {
+				const String o = attr_str(e, "aria-orientation").strip_edges().to_lower();
+				n.orientation = o == "horizontal" ? 0 : (o == "vertical" ? 1 : def);
 			}
 		}
 
@@ -1342,7 +1444,7 @@ public:
 
 	// Whether a generic element (no role) is kept as a node: it names itself, is focusable, or is a live region.
 	bool keep_generic(NodeId e) const {
-		return has_click_handler(e) || has_attr(e, "aria-label") || has_attr(e, "aria-labelledby") || has_attr(e, "aria-live") || has_attr(e, "aria-describedby") || has_attr(e, "title") || view._is_focusable(e) || has_attr(e, "accesskey") || has_attr(e, "aria-roledescription") || has_attr(e, "tabindex");
+		return has_click_handler(e) || has_attr(e, "aria-label") || has_attr(e, "aria-labelledby") || has_attr(e, "aria-live") || has_attr(e, "aria-owns") || has_attr(e, "aria-describedby") || has_attr(e, "title") || view._is_focusable(e) || has_attr(e, "accesskey") || has_attr(e, "aria-roledescription") || has_attr(e, "tabindex");
 	}
 
 	void walk_children(NodeId p_node, int p_parent) {
@@ -1374,6 +1476,45 @@ public:
 		add_node(n, p_parent);
 	}
 
+	// A list item's marker, as Chrome 159's tree has it: a "ListMarker" node ahead of the item's content, named with the marker's text ("1. ",
+	// "\u2022 "). Where the counter style's speak-as says how to say it (bullets, numbers, words, spell-out, another style: not auto), the name
+	// is that spoken form instead, which Chrome does not do (it ignores the descriptor). An image marker is named with two spaces, as in Chrome.
+	void add_marker(NodeId p_item, int p_parent) {
+		const ComputedStyle *st = style_of(p_item);
+		if (!st || st->display != DISPLAY_LIST_ITEM) {
+			return;
+		}
+		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(p_item);
+		if (!it) {
+			return;
+		}
+		BoxId holder = INVALID_BOX;
+		for (BoxId c = layout.boxes[it->value].first_child; c != INVALID_BOX; c = layout.boxes[c].next_sibling) {
+			if (layout.boxes[c].pseudo == PSEUDO_ELEMENT_MARKER && layout.boxes[c].node == p_item) {
+				holder = c;
+				break;
+			}
+		}
+		if (holder == INVALID_BOX) {
+			return;
+		}
+		if (layout.boxes[holder].marker_announce.is_empty()) {
+			return; // a ::marker with content of its own, or none
+		}
+		A11yNode n;
+		n.node = p_item;
+		n.generation = dom.get(p_item).generation;
+		n.is_pseudo = true;
+		n.is_marker = true;
+		n.aria_role = StringName("listmarker");
+		n.role = AccessibilityServerEnums::ROLE_STATIC_TEXT;
+		n.name = layout.boxes[holder].marker_announce;
+		Rect2 r = layout.boxes[holder].border_rect;
+		r.position -= view._scroll_of_ancestors(holder);
+		n.bounds = r.size == Vector2() ? rect_of(p_item) : r;
+		add_node(n, p_parent);
+	}
+
 	void add_pseudo(NodeId p_element, PseudoElement p_which, int p_parent) {
 		const String s = normalise(pseudo_text(p_element, p_which));
 		if (s.is_empty()) {
@@ -1391,7 +1532,7 @@ public:
 		add_node(n, p_parent);
 	}
 
-	void walk(NodeId p_node, int p_parent) {
+	void walk(NodeId p_node, int p_parent, bool p_as_owned = false) {
 		const Node &dn = dom.get(p_node);
 		if (dn.type == NODE_TEXT) {
 			add_text(p_node, p_parent);
@@ -1406,6 +1547,12 @@ public:
 		}
 		if (own_hidden(p_node)) {
 			return;
+		}
+		if (!p_as_owned) {
+			HashMap<NodeId, NodeId>::ConstIterator owner = owner_of.find(p_node);
+			if (owner && owner_exposed(owner->value)) {
+				return; // it is a child of its owner, which adds it
+			}
 		}
 		const ComputedStyle *st = style_of(p_node);
 		const bool visible = !st || st->visibility == VISIBILITY_VISIBLE;
@@ -1424,6 +1571,7 @@ public:
 			return;
 		}
 		if (presentational || (role.is_empty() && !keep_generic(p_node))) {
+			add_marker(p_node, p_parent);
 			add_pseudo(p_node, PSEUDO_ELEMENT_BEFORE, p_parent);
 			if (tag == "select") {
 				return;
@@ -1454,9 +1602,16 @@ public:
 		if (tag == "input" || tag == "textarea" || tag == "img" || tag == "progress" || tag == "meter") {
 			return; // no accessible children
 		}
+		add_marker(p_node, idx);
 		add_pseudo(p_node, PSEUDO_ELEMENT_BEFORE, idx);
 		walk_children(p_node, idx);
 		add_pseudo(p_node, PSEUDO_ELEMENT_AFTER, idx);
+		HashMap<NodeId, Vector<NodeId>>::ConstIterator owned = owned_list.find(p_node);
+		if (owned) {
+			for (NodeId o : owned->value) {
+				walk(o, idx, true);
+			}
+		}
 	}
 
 	void build() {
@@ -1588,6 +1743,7 @@ void Accessibility::_rebuild() {
 	build(next, tree_valid ? &tree : nullptr);
 	for (const A11yAnnouncement &a : next.announcements) {
 		announced.push_back(a);
+		queue_speech(a.text, a.assertive);
 	}
 	next.announcements.clear();
 	tree = next;
@@ -1622,8 +1778,49 @@ Vector<A11yAnnouncement> Accessibility::take_announcements() {
 void Accessibility::reset_sync() {
 	synced.clear();
 	pending.clear();
-	announcer_polite = RID();
-	announcer_assertive = RID();
+	speech.clear();
+	spoken.clear(); // the server dropped them with everything else
+	text_edits.clear();
+}
+
+void Accessibility::queue_speech(const String &p_text, bool p_assertive) {
+	if (p_text.strip_edges().is_empty()) {
+		return;
+	}
+	if (speech.size() >= MAX_QUEUED_SPEECH) {
+		speech.remove_at(0); // nobody is draining it (the view is hidden): keep the newest
+	}
+	speech.push_back({ p_text, p_assertive });
+}
+
+int Accessibility::push_speech(A11ySink &p_sink, const RID &p_root) {
+	int count = 0;
+	for (const A11yAnnouncement &a : speech) {
+		Spoken s;
+		s.rid = p_sink.speak(p_root, a.text, a.assertive);
+		s.at_ms = OS::get_singleton()->get_ticks_msec();
+		if (s.rid.is_valid()) {
+			spoken.push_back(s);
+			count++;
+		}
+	}
+	speech.clear();
+	return count;
+}
+
+int Accessibility::release_speech(A11ySink &p_sink, bool p_all) {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	int count = 0;
+	for (int i = 0; i < spoken.size();) {
+		if (p_all || now - spoken[i].at_ms >= speech_hold_ms) {
+			p_sink.free(spoken[i].rid);
+			spoken.remove_at(i);
+			count++;
+		} else {
+			i++;
+		}
+	}
+	return count;
 }
 
 RID Accessibility::rid_of(NodeId p_node) const {
@@ -1712,6 +1909,7 @@ int Accessibility::sync_structure(A11ySink &p_sink, const RID &p_root) {
 	for (const uint64_t key : gone) {
 		synced.erase(key);
 		pending.erase(key);
+		text_edits.erase(key); // its lines went with the element
 	}
 
 	// Create what is new, parents first.
@@ -1750,6 +1948,70 @@ int Accessibility::sync_structure(A11ySink &p_sink, const RID &p_root) {
 	return changes;
 }
 
+void Accessibility::_free_text_edit(A11ySink &p_sink, uint64_t p_key, bool p_free_elements) {
+	HashMap<uint64_t, TextEdit>::Iterator e = text_edits.find(p_key);
+	if (!e) {
+		return;
+	}
+	if (p_free_elements) {
+		for (const RID &r : e->value.lines) {
+			p_sink.free(r);
+		}
+	}
+	text_edits.erase(p_key);
+}
+
+int Accessibility::sync_text(A11ySink &p_sink) {
+	const A11yTree &t = tree;
+	int changed = 0;
+	// A field that is no longer one, or whose text elements are out of date, loses them; a text field without any gets them.
+	Vector<uint64_t> stale;
+	for (const KeyValue<uint64_t, TextEdit> &kv : text_edits) {
+		HashMap<uint64_t, int>::ConstIterator it = t.key_index.find(kv.key);
+		if (!it || !t.nodes[it->value].text_laid_out || t.nodes[it->value].text_signature != kv.value.signature) {
+			stale.push_back(kv.key);
+		}
+	}
+	for (const uint64_t key : stale) {
+		_free_text_edit(p_sink, key, true);
+		pending.insert(key);
+		changed++;
+	}
+	for (int i = 1; i < t.nodes.size(); i++) {
+		const A11yNode &n = t.nodes[i];
+		if (!n.text_laid_out || text_edits.has(n.key())) {
+			continue;
+		}
+		HashMap<uint64_t, Synced>::ConstIterator s = synced.find(n.key());
+		FormControls::TextAccess access;
+		if (!s || !view->forms.get_text_access(view->dom, n.node, access)) {
+			continue;
+		}
+		TextEdit edit;
+		edit.signature = n.text_signature;
+		TextServer *ts = TS.ptr();
+		for (int l = 0; l < access.lines.size(); l++) {
+			const FormControls::TextAccess::Line &line = access.lines[l];
+			RID shaped = ts->shaped_text_substr(access.full, line.start, MAX(0, line.end - line.start));
+			const RID root = p_sink.create_text_line(s->value.rid, shaped, access.line_height, l == access.lines.size() - 1);
+			if (shaped.is_valid()) {
+				ts->free_rid(shaped); // the server copied what it needs
+			}
+			if (root.is_valid()) {
+				edit.lines.push_back(root);
+				edit.origins.push_back(line.origin);
+				edit.ranges.push_back(Vector2i(line.start, line.end));
+			}
+		}
+		if (!edit.lines.is_empty()) {
+			text_edits[n.key()] = edit;
+			pending.insert(n.key());
+			changed++;
+		}
+	}
+	return changed;
+}
+
 int Accessibility::push_pending(A11ySink &p_sink) {
 	const A11yTree &t = tree;
 	int count = 0;
@@ -1760,6 +2022,29 @@ int Accessibility::push_pending(A11ySink &p_sink) {
 			continue;
 		}
 		p_sink.push(s->value.rid, t.nodes[it->value], *this);
+		HashMap<uint64_t, TextEdit>::ConstIterator edit = text_edits.find(key);
+		if (edit) {
+			const A11yNode &n = t.nodes[it->value];
+			// The line a character belongs to: the last one that starts at or before it (a soft wrap puts the character at the wrap on the
+			// next line; a hard break's own character is the last of its line).
+			auto line_of = [&](int p_index) {
+				int found = 0;
+				for (int i = 0; i < edit->value.ranges.size(); i++) {
+					if (edit->value.ranges[i].x <= p_index) {
+						found = i;
+					}
+				}
+				return found;
+			};
+			int sl = -1, el = -1, sc = 0, ec = 0;
+			if (n.text_caret >= 0 && n.text_anchor >= 0) {
+				sl = line_of(n.text_anchor);
+				el = line_of(n.text_caret);
+				sc = n.text_anchor;
+				ec = n.text_caret;
+			}
+			p_sink.push_text(s->value.rid, edit->value.lines, edit->value.origins, sl, sc, el, ec);
+		}
 		s->value.signature = t.nodes[it->value].signature;
 		s->value.pushed = true;
 		count++;
@@ -1808,6 +2093,13 @@ static String role_flags_text(const A11yNode &n) {
 	}
 	if (n.live > 0) {
 		f.push_back(n.live == 2 ? "live=assertive" : "live=polite");
+	}
+	if (n.current >= 0) {
+		static const char *const names[] = { "true", "page", "step", "location", "date", "time" };
+		f.push_back(String("current=") + names[n.current]);
+	}
+	if (n.orientation >= 0) {
+		f.push_back(n.orientation == 1 ? "vertical" : "horizontal");
 	}
 	if (n.has_range) {
 		f.push_back(vformat("range=%s..%s", String::num(n.range_min), String::num(n.range_max)) + (n.range_has_value ? " now=" + String::num(n.range_value) : String(" indeterminate")));
@@ -1895,6 +2187,13 @@ static Dictionary node_dictionary(const A11yTree &p_tree, int p_index) {
 		d["selected"] = n.selected == 1;
 	}
 	d["focusable"] = n.focusable;
+	if (n.current >= 0) {
+		static const char *const names[] = { "true", "page", "step", "location", "date", "time" };
+		d["current"] = String(names[n.current]);
+	}
+	if (n.orientation >= 0) {
+		d["orientation"] = n.orientation == 1 ? "vertical" : "horizontal";
+	}
 	if (n.disabled) {
 		d["disabled"] = true;
 	}

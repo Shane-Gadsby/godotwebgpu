@@ -601,6 +601,9 @@ private:
 	const SheetOrigin *_find_sheet_origin(const HtmlUI::CssStyleSheetData *p_data) const;
 	Dictionary _locate(const HtmlUI::CssStyleSheetData *p_data, int p_offset) const;
 	Dictionary _locate_inline(HtmlUI::NodeId p_node, int p_offset) const;
+	int _style_element_index(const HtmlUI::CssStyleSheetData *p_sheet) const;
+	bool _has_style_text(HtmlUI::NodeId p_node) const;
+	Dictionary _inline_rule_entry(HtmlUI::NodeId p_node) const;
 
 	// ---- Internals ----
 	void _on_document_changed();
@@ -839,7 +842,7 @@ public:
 	void update_now();
 	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
 	// snapshots to its new state. Returns the transition, which says when it is ready and finished and can be skipped.
-	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update);
+	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update, const PackedStringArray &p_types = PackedStringArray());
 	Ref<HtmlViewTransition> get_view_transition() const;
 	Dictionary get_update_timings() const;
 
@@ -867,7 +870,8 @@ public:
 	// renames, new declarations, switched-off declarations and new rules apply live too). Returns an error message, empty when it worked.
 	String edit_sheet_source(int p_sheet_index, const String &p_text);
 	// The author sheets in cascade order, for adding a rule: [{sheet_index, kind ("link" for a .css file, "style" for a <style> element),
-	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file)}].
+	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file), text (the sheet's
+	// source as the page has it now, for a sheet up to 256 KB)}].
 	Array get_sheet_list() const;
 	// What the ancestors' rules set that reaches the element (an inherited property, or a shorthand that sets one, or a custom property),
 	// nearest ancestor first, for an "Inherited from" section of a Styles pane: [{node, tag, id, classes (space separated), entries (as
@@ -875,6 +879,8 @@ public:
 	Array get_inherited_declarations(const Ref<HtmlElement> &p_element);
 	// The computed value (as text) of every property the engine has that is not empty, {name: value}.
 	Dictionary get_computed_styles(const Ref<HtmlElement> &p_element);
+	// The properties of get_computed_styles() whose value is the property's initial value, for a Computed pane that hides them until "Show all".
+	PackedStringArray get_default_computed_properties(const Ref<HtmlElement> &p_element);
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
 	Dictionary get_paint_stats() const;

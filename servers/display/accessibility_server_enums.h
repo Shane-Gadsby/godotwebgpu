@@ -118,6 +118,18 @@ enum AccessibilityPopupType {
 	POPUP_DIALOG,
 };
 
+// aria-current: which item of a set is the current one. Not bound to scripting: HtmlView sets it, and only the Windows
+// adapter of AccessKit reads it.
+enum AccessibilityCurrent {
+	CURRENT_NONE,
+	CURRENT_TRUE,
+	CURRENT_PAGE,
+	CURRENT_STEP,
+	CURRENT_LOCATION,
+	CURRENT_DATE,
+	CURRENT_TIME,
+};
+
 enum AccessibilityFlags {
 	FLAG_HIDDEN,
 	FLAG_MULTISELECTABLE,

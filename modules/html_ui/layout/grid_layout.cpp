@@ -806,6 +806,10 @@ void GridLayout::build_tracks(int p_ax) {
 				} else {
 					r_fn = Track::FIXED;
 					r_v = MAX(0.0f, p_len.resolve(basis));
+					if (p_len.has_percent()) {
+						// A percentage track is a LayoutUnit in Chrome: 1/64 px, floored.
+						r_v = Math::floor(r_v * 64.0f + 0.001f) / 64.0f;
+					}
 				}
 				break;
 			case Length::MIN_CONTENT:
@@ -1506,6 +1510,78 @@ float GridLayout::clamp_content(int p_ax, float p_value) {
 	return p_value;
 }
 
+// 11.7 as Blink quantises it, for a grid whose flexible tracks all take their fr share (none is held up by its content) in a
+// definite space. Sizes are in 1/64 px (LayoutUnit). The flexible tracks are grouped into sets of adjacent identical ones; a set
+// ends where the cumulative floor of (the size of an fr, a float, times the factors so far) says, the last set at the end of the
+// space, and the tracks inside a set share its size by cumulative floors of the float32 quotient. This reproduces Chrome's tracks
+// to the 1/64 px for fr lists with and without gaps and percentages (160 of 160 in the probe battery). Returns false, leaving the
+// tracks alone, when the rule does not apply.
+static bool expand_flex_as_blink(LocalVector<Track> &T, float p_avail, float p_fr) {
+	const int n = (int)T.size();
+	int64_t gutters = 0;
+	int64_t fixed = 0;
+	double factor_sum = 0.0;
+	for (const Track &t : T) {
+		gutters += (int64_t)Math::round(t.gutter_after * 64.0f);
+		if (t.collapsed) {
+			continue;
+		}
+		if (t.is_flex()) {
+			if (!(t.max_v > 0.0f) || t.base > p_fr * t.max_v + 1.0f / 128.0f) {
+				return false; // held up by its content: the track is not in the fr share
+			}
+			factor_sum += t.max_v;
+		} else {
+			fixed += (int64_t)Math::round(t.base * 64.0f);
+		}
+	}
+	if (factor_sum < 1.0) {
+		return false;
+	}
+	const int64_t avail = (int64_t)Math::floor(p_avail * 64.0f + 0.001f);
+	const int64_t space = avail - gutters - fixed;
+	if (space <= 0) {
+		return false;
+	}
+	const float f = (float)((double)space / factor_sum);
+	// The sets of adjacent flexible tracks with one definition.
+	LocalVector<int> set_first;
+	LocalVector<int> set_count;
+	for (int i = 0; i < n; i++) {
+		if (!T[i].is_flex() || T[i].collapsed) {
+			continue;
+		}
+		if (!set_first.is_empty()) {
+			const int first = set_first[set_first.size() - 1];
+			if (first + set_count[set_count.size() - 1] == i && T[i].max_v == T[first].max_v && T[i].min_fn == T[first].min_fn && T[i].min_v == T[first].min_v) {
+				set_count[set_count.size() - 1]++;
+				continue;
+			}
+		}
+		set_first.push_back(i);
+		set_count.push_back(1);
+	}
+	double cumulative = 0.0;
+	int64_t prev_end = 0;
+	for (uint32_t k = 0; k < set_first.size(); k++) {
+		const int c = set_count[k];
+		cumulative += (double)T[set_first[k]].max_v * c;
+		const int64_t end = k + 1 == set_first.size() ? space : (int64_t)Math::floor((double)f * cumulative);
+		const int64_t size = end - prev_end;
+		prev_end = end;
+		const double per_track = (double)(float)((double)size / c);
+		int64_t last = 0;
+		for (int j = 1; j <= c; j++) {
+			const int64_t at = (int64_t)Math::floor(per_track * j);
+			Track &t = T[set_first[k] + j - 1];
+			t.base = (float)(at - last) / 64.0f;
+			t.limit = t.base;
+			last = at;
+		}
+	}
+	return true;
+}
+
 // 11.4 - 11.7: initial track sizes, intrinsic sizes, maximising, flexible tracks.
 void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 	LocalVector<Track> &T = tracks[p_ax];
@@ -1812,10 +1888,12 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 				fr = find_fr(p_ax, 0, n, clamped);
 			}
 		}
-		for (Track &t : T) {
-			if (t.is_flex() && !t.collapsed) {
-				t.base = MAX(t.base, fr * t.max_v);
-				t.limit = t.base;
+		if (p_avail < 0.0f || !expand_flex_as_blink(T, p_avail, fr)) {
+			for (Track &t : T) {
+				if (t.is_flex() && !t.collapsed) {
+					t.base = MAX(t.base, fr * t.max_v);
+					t.limit = t.base;
+				}
 			}
 		}
 	}

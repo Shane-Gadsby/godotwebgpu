@@ -63,6 +63,7 @@ class Label;
 class SplitContainer;
 class HtmlUIEditorTools;
 class HtmlUIStylesPane;
+class HtmlUIComputedPane;
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -188,9 +189,8 @@ private:
 	TabContainer *tabs = nullptr;
 	HtmlUIStylesPane *styles_pane = nullptr;
 	HtmlUIBoxModel *box_model = nullptr;
-	Tree *computed_tree = nullptr;
-	LineEdit *computed_filter = nullptr;
-	Dictionary computed_values;
+	HtmlUIComputedPane *computed_pane = nullptr;
+	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
 	bool pick_active = false;
 	String last_style_file; // The file the last Styles edit went to, and the lines of the edit in it.
@@ -315,7 +315,7 @@ private:
 	void _style_op(const Dictionary &p_edit);
 	Dictionary _style_context() const;
 	void _refresh_computed();
-	void _show_computed_values();
+	void _computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line);
 	void _pick_toggled(bool p_on);
 	void _show_hover(int p_node);
 	void _dom_tree_gui_input(const Ref<InputEvent> &p_event);
@@ -354,6 +354,7 @@ public:
 
 	HtmlUIEditorTools *get_tools() const { return tools; }
 	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
+	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
 	bool is_picking() const { return pick_active; }
 	// What the pointer does over the preview, for the tests: it is over the element of the source tree (-1: over nothing).
 	void test_hover_node(int p_node) { _show_hover(p_node); }

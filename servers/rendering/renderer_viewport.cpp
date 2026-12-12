@@ -2163,6 +2163,12 @@ void RendererViewport::viewport_set_canvas_transform(RID p_viewport, RID p_canva
 	viewport->canvas_map[p_canvas].transform = p_offset;
 }
 
+void RendererViewport::viewport_set_keep_back_buffer_alpha(RID p_viewport, bool p_enabled) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	RSG::texture_storage->render_target_set_keep_back_buffer_alpha(viewport->render_target, p_enabled);
+}
+
 void RendererViewport::viewport_set_transparent_background(RID p_viewport, bool p_enabled) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
