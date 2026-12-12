@@ -789,6 +789,15 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (!ui_sound.deferred_close.is_empty()) {
+		Vector<NodeRef> closed = ui_sound.deferred_close;
+		ui_sound.deferred_close.clear();
+		for (const NodeRef &c : closed) {
+			if (_alive(c)) {
+				_ui_sound(ComputedStyle::SOUND_CLOSE, c.id);
+			}
+		}
+	}
 	if (painted_changed) {
 		emit_signal(SNAME("painted"));
 	}
@@ -841,6 +850,7 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 }
 
 void HtmlView::_frame(double p_delta) {
+	ui_sound.clock += p_delta;
 	tooltips.tick(*this, p_delta);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
@@ -1644,7 +1654,7 @@ NodeId HtmlView::_node_at(const Vector2 &p_pos) const {
 	if (layout_tree.boxes.size() < 2) {
 		return INVALID_NODE;
 	}
-	BoxId b = layout_tree.hit_test(p_pos);
+	BoxId b = layout_tree.hit_test(p_pos, style_engine.get_computed_stamp());
 	while (b != INVALID_BOX && b < layout_tree.boxes.size()) {
 		const NodeId n = layout_tree.boxes[b].node;
 		if (n != INVALID_NODE && dom.is_alive(n)) {

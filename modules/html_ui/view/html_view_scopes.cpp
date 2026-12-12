@@ -166,6 +166,7 @@ void HtmlView::_sync_scopes() {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
 				dom.top_layer_remove(d.id);
+				ui_sound.deferred_close.push_back(d);
 			}
 			modals.remove_at(i);
 		}
@@ -1254,7 +1255,8 @@ void HtmlView::_tick_virtual_cursor(double p_delta) {
 		return;
 	}
 	const Vector2 v = input->get_vector(names[0], names[1], names[2], names[3]);
-	const NodeId under = _focusable_ancestor(_node_at(cursor_pos));
+	// A scrollbar thumb held with the cursor is dragged by it: the cursor neither slows nor settles onto the container.
+	const NodeId under = scroller.bar_dragging() ? INVALID_NODE : _focusable_ancestor(_node_at(cursor_pos));
 	Vector2 pos = cursor_pos;
 	if (v != Vector2()) {
 		cursor_idle = 0.0f;

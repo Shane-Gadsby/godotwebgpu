@@ -45,7 +45,12 @@ ua_gen = env_html_ui.CommandNoCache(
 
 hyphenation_gen = env_html_ui.CommandNoCache(
     "layout/hyphenation_data.gen.h",
-    ["layout/hyphenation/en-us.pat.txt", "layout/hyphenation/en-gb.pat.txt", "style/css_properties_gen.py"],
+    [
+        "layout/hyphenation/en-us.pat.txt",
+        "layout/hyphenation/en-us.hyp.txt",
+        "layout/hyphenation/en-gb.pat.txt",
+        "style/css_properties_gen.py",
+    ],
     env.Run(css_properties_gen.build_hyphenation_header),
 )
 ua_counters_gen = env_html_ui.CommandNoCache(

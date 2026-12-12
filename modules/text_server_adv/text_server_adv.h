@@ -261,6 +261,8 @@ class TextServerAdvanced : public TextServerExtension {
 		HashMap<int32_t, FontGlyph> glyph_map;
 		HashMap<Vector2i, Vector2> kerning_map;
 		hb_font_t *hb_handle = nullptr;
+		hb_font_t *hb_precise = nullptr; // Same face at PRECISE_ADVANCES_MULT times the scale, made on demand.
+		bool hb_precise_tried = false;
 #if HB_VERSION_ATLEAST(13, 0, 0)
 		hb_face_t *hb_face = nullptr;
 		bool color_paint = false;
@@ -273,6 +275,9 @@ class TextServerAdvanced : public TextServerExtension {
 		~FontForSizeAdvanced() {
 			if (hb_handle != nullptr) {
 				hb_font_destroy(hb_handle);
+			}
+			if (hb_precise != nullptr) {
+				hb_font_destroy(hb_precise);
 			}
 #ifdef MODULE_FREETYPE_ENABLED
 			if (fsize != nullptr) {
@@ -818,6 +823,7 @@ class TextServerAdvanced : public TextServerExtension {
 	static hb_font_t *_bmp_font_create(TextServerAdvanced::FontForSizeAdvanced *p_face, hb_destroy_func_t p_destroy);
 
 	hb_font_t *_font_get_hb_handle(const RID &p_font, int64_t p_font_size, bool &r_is_color) const;
+	hb_font_t *_font_get_hb_precise_handle(const RID &p_font, int64_t p_font_size) const;
 	bool _font_is_color(const RID &p_font) const;
 
 	struct GlyphCompare { // For line breaking reordering.

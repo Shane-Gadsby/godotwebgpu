@@ -75,6 +75,19 @@ Mobile (raster mip filter) `filter_nested` and `backdrop_blur` are about 0.1 ove
 `look_fx.gd --video fx_hover --toggle c1,c2,c3,t1,t2,t3` plays a hover transition of filter and backdrop-filter for
 `--write-movie`.
 
+## Controls in states (task 248)
+
+The `form_*` fixtures put controls in Chrome's default look and its states (`form_text_hover`, `form_button_active`, `form_check_focus`,
+`form_dark_*` for `color-scheme: dark`). A fixture names its state in `<meta name="godot-state" content="hover:#a">` (`hover`, `active` =
+held down, `focus`, `focusvisible` = reached from the keyboard, so a button shows its ring; several are joined with `;`); `chrome_shot.mjs`
+does it with Playwright's mouse and keyboard, `shot.gd` with input events and `focus_next_element()`. A form fixture is a few small
+controls on a large page, so its tolerance entry has a `region` ([x0, y0, x1, y1]): `compare.py` judges that part only, with 0.3% to
+2.6% of its pixels off (rounded corners, an anti-aliased ring, the thumb of a range; the text-free controls are 0.07 to 0.12%) and
+a mean of 0.2 to 1.7 levels; each is 1.35 times what it measured, so a control drawn with another edge colour or radius fails
+(tried: an edge of #a0a0a0 and a button radius of 8 px took form_text_rest to 3.2% and form_button_rest to 1.1%). The pages are
+text-free where they can be (a select or a button with a label would compare two rasterisers of the same glyphs), and every box sits
+on a whole pixel: Chrome snaps boxes to the pixel grid when it paints, HtmlView does not, so a control at a fractional position is
+blurred on one side only.
 ## View transition frames (task 228)
 
 `vt_run.sh <page> ...` compares a view transition frame by frame with Chrome. A page in `vt/` carries its own script as meta tags:

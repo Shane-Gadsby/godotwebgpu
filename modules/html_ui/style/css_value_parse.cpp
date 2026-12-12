@@ -466,6 +466,61 @@ static bool _calc_function(const String &p_name, TokenReader &r_args, const Styl
 		}
 		return r_args.at_end();
 	}
+	if (name == "round") {
+		// round(<strategy>?, A, B): A to a multiple of B (CSS Values 4), for two numbers or two plain lengths; the step of numbers is 1 when left out.
+		String strategy = "nearest";
+		if (r_args.peek_ident("nearest") || r_args.peek_ident("up") || r_args.peek_ident("down") || r_args.peek_ident("to-zero")) {
+			const CssToken *k = r_args.next();
+			strategy = k->value.to_lower();
+			if (!r_args.accept(CSS_TOKEN_COMMA)) {
+				return false;
+			}
+		}
+		Vector<CalcValue> ops;
+		TokenReader part;
+		while (r_args.split_comma(part)) {
+			CalcValue v;
+			if (!_calc_sum(part, p_ctx, v, p_depth + 1) || !part.at_end()) {
+				return false;
+			}
+			ops.push_back(v);
+		}
+		if (ops.is_empty() || ops.size() > 2 || (ops.size() == 1 && ops[0].type != CalcValue::NUMBER)) {
+			return false;
+		}
+		const bool lengths = ops[0].type == CalcValue::LENGTH_PERCENT;
+		if (ops.size() == 2 && ops[1].type != ops[0].type) {
+			return false;
+		}
+		for (const CalcValue &o : ops) {
+			if (lengths && (o.pct != 0.0f || !o.is_linear() || o.node.is_valid())) {
+				return false;
+			}
+		}
+		const double a = lengths ? ops[0].px : ops[0].number;
+		const double b = ops.size() == 2 ? (lengths ? ops[1].px : ops[1].number) : 1.0;
+		if (b == 0.0) {
+			return false;
+		}
+		const double q = a / Math::abs(b);
+		double n = Math::round(q);
+		if (strategy == "up") {
+			n = Math::ceil(q - 1e-9);
+		} else if (strategy == "down") {
+			n = Math::floor(q + 1e-9);
+		} else if (strategy == "to-zero") {
+			n = q < 0 ? Math::ceil(q - 1e-9) : Math::floor(q + 1e-9);
+		}
+		const double res = n * Math::abs(b);
+		r_out = ops[0];
+		if (lengths) {
+			r_out.px = (float)res;
+			r_out.node = Ref<CalcNode>();
+		} else {
+			r_out.number = res;
+		}
+		return true;
+	}
 	if (name != "min" && name != "max" && name != "clamp") {
 		return false;
 	}

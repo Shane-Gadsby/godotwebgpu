@@ -42,8 +42,18 @@ namespace HtmlUI {
 // One scrollbar of a scroll container as the painter draws it: where its parts are and what they look like. The view works it out
 // (view/html_view_scroll.cpp) because it knows the scrollbar style, the styles of the ::-webkit-scrollbar parts and which part the
 // pointer is on. A part with no style of its own is drawn as a plain filled box in the colour given.
+// The triangle in a button of Chrome's own scrollbar: drawn as rows of whole pixels, as Chrome's is.
+struct ScrollbarArrow {
+	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar); zero size draws none
+	int direction = 0; // 0 up, 1 down, 2 left, 3 right
+	bool pressed = false; // a pressed arrow loses its base row
+	bool thin = false;
+	Color color;
+};
+
 struct ScrollbarBarVisual {
 	bool present = false;
+	ScrollbarArrow arrows[2]; // the start button's and the end button's
 	bool vertical = true;
 	bool overlay = false; // floats over the content: only the thumb is drawn
 	Rect2 bar; // the whole bar, buttons included

@@ -44,6 +44,9 @@ struct MotionBoxes {
 	Rect2 border;
 	Rect2 padding;
 	Rect2 content;
+	// The containing block is the initial one (an element whose box is the root's, or an absolute or fixed box with no positioned
+	// ancestor): Chrome's zero-offset behaviour below does not apply there.
+	bool initial_containing_block = false;
 	// offset-path: url(#id): the path data of the SVG element the fragment names, in the element's user units, resolved by whoever knows
 	// the document (layout/transform_context.cpp). Empty when there is no such element or it has no geometry: the path is then empty
 	// and the element sits with its anchor on the origin of the path, as in Chrome.

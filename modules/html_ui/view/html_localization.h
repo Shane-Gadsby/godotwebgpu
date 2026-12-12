@@ -68,6 +68,7 @@ class ViewLocalization : public TextLocalizer {
 		uint32_t generation = 0;
 		bool translated = false;
 		HashMap<NodeId, String> texts;
+		HashMap<NodeId, LocalVector<NodeId>> orders; // a container -> its elements in the order the translation has them (only where that is not the DOM's)
 	};
 	HashMap<NodeId, Paragraph> paragraphs;
 	const Paragraph *_paragraph(const Dom &p_dom, NodeId p_root);
@@ -85,6 +86,7 @@ public:
 
 	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out, bool &r_paragraph) override;
 	virtual bool localize_attribute(const Dom &p_dom, NodeId p_element, const StringName &p_name, const String &p_source, String &r_out) override;
+	virtual bool localize_order(const Dom &p_dom, NodeId p_container, LocalVector<NodeId> &r_elements) override;
 
 	// `lang` and `dir` of the root element from the locale. Called after a load and when the locale changes.
 	void apply_root_attributes(Dom &p_dom);

@@ -229,6 +229,9 @@ public:
 	// by update(): a part has no element, and its states belong to the scrollbar. False when no rule matches. The serial changes
 	// whenever an update changed a style, the sheets or the environment: what the caller cached is then stale.
 	uint32_t get_style_serial() const;
+	// Changes whenever a computed style may have changed, animations included (the style serial leaves those out): what a cache of
+	// something read from the styles (a hit test's list of boxes with transforms) is keyed on.
+	uint32_t get_computed_stamp() const;
 	bool has_pseudo_rules_for(PseudoElement p_pseudo);
 	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
 

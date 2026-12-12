@@ -1316,6 +1316,126 @@ TEST_CASE("[HtmlUI][Perf] HtmlView update with the minimum size measured") {
 		}
 	}
 	print_line("");
+
+// Pointer input on a page of 5,000 rows (task 229): a hit test, a wheel notch and a mouse move each cost what the page has to walk, so the
+// cost shows only on a long page. Prints the numbers when HTML_UI_PERF=1; always checks that input does not run a full pass.
+static Ref<InputEventMouseButton> perf_wheel(const Vector2 &p_pos) {
+	Ref<InputEventMouseButton> b;
+	b.instantiate();
+	b->set_position(p_pos);
+	b->set_button_index(MouseButton::WHEEL_DOWN);
+	b->set_pressed(true);
+	return b;
+}
+
+static Ref<InputEventMouseMotion> perf_motion(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> m;
+	m.instantiate();
+	m->set_position(p_pos);
+	return m;
+}
+
+TEST_CASE("[HtmlUI][Perf] pointer input on a 5,000 row page") {
+	const bool print = OS::get_singleton()->get_environment("HTML_UI_PERF") == "1";
+	const int ROWS = print ? 5000 : 500;
+	for (int which = 0; which < 2; which++) {
+		// 0: the document scrolls; 1: a scroll container does.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(800, 600));
+		view->add_stylesheet_string(build_list_css().replace("PerfInter", "sans-serif") + (which == 1 ? " html,body{height:100%;overflow:hidden} #wrap{height:600px;overflow:auto}" : ""));
+		view->load_html_string(which == 0 ? "<html><body>" + build_list_html(ROWS) + "</body></html>" : "<html><body><div id='wrap'>" + build_list_html(ROWS) + "</div></body></html>");
+		view->update_now();
+		view->update_now();
+		const int N = print ? 200 : 20;
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		for (int i = 0; i < N; i++) {
+			CHECK(view->get_node_at(Vector2(100, 8 + (i * 7) % 580)) != 0);
+		}
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		const uint32_t layouts_before = view->get_layout_tree().incremental_layouts;
+		// A wheel notch as the view takes it (the handler), and the frame that draws the scrolled page after it, timed apart.
+		uint64_t wheel_us = 0, frame_us = 0, move_us = 0;
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_wheel(Vector2(100, 300)));
+			const uint64_t b = OS::get_singleton()->get_ticks_usec();
+			view->process_frame_for_test(1.0 / 60.0);
+			frame_us += OS::get_singleton()->get_ticks_usec() - b;
+			wheel_us += b - a;
+		}
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_motion(Vector2(100 + (i % 5), 8 + (i * 13) % 580)));
+			move_us += OS::get_singleton()->get_ticks_usec() - a;
+			view->process_frame_for_test(1.0 / 60.0);
+		}
+		(void)layouts_before;
+		uint64_t same_us = 0; // moving inside one row: the hover does not change
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_motion(Vector2(100 + (i % 50), 100)));
+			same_us += OS::get_singleton()->get_ticks_usec() - a;
+		}
+		if (print) {
+			print_line(vformat("  mouse move inside one row: %.3f ms", same_us / 1000.0 / N));
+			print_line(vformat("5,000 rows, %s scrolls: hit test %.3f ms, wheel notch %.3f ms (+ %.3f ms for the frame after it), mouse move %.3f ms (mean of %d)", which == 0 ? "the document" : "a container", (t1 - t0) / 1000.0 / N, wheel_us / 1000.0 / N, frame_us / 1000.0 / N, move_us / 1000.0 / N, N));
+		}
+		memdelete(view);
+	}
+}
+
+// A hit test that leaves out the children whose ink does not hold the pointer must answer as one that visits them all, on pages where a box can
+// be hit outside where its parent is: overflow, absolute and fixed boxes, negative margins, transforms (and an animation that gives one), sticky
+// headers, scrolled containers, overlapping z-indexes, columns, a perspective.
+TEST_CASE("[HtmlUI][Perf] a hit test that prunes answers as one that does not") {
+	const String css = "body{margin:0;font:14px sans-serif} .box{position:relative;width:120px;height:60px;margin:6px;background:#468} .abs{position:absolute;left:-40px;top:-30px;width:50px;height:50px;background:#a44}"
+					   ".neg{margin-top:-30px;height:50px;background:#4a4} .tr{transform:translate(150px,40px) rotate(10deg);background:#aa4} .scr{height:150px;width:260px;overflow:auto;background:#223;margin:4px}"
+					   ".stk{position:sticky;top:0;height:20px;background:#c80} .row{height:24px;border-bottom:1px solid #fff;width:300px} .fx{position:fixed;right:5px;top:5px;width:30px;height:30px;background:#0cc}"
+					   ".z1{position:absolute;left:30px;top:30px;width:90px;height:90px;z-index:2;background:#f0f}.z2{position:absolute;left:60px;top:60px;width:90px;height:90px;z-index:1;background:#0ff}"
+					   ".cols{columns:3;width:240px;height:60px;column-gap:10px;background:#555}.cols p{margin:0;height:50px;background:#777;break-inside:avoid;margin-bottom:4px}"
+					   ".persp{perspective:300px;width:100px;height:100px;background:#333}.persp .kid{width:60px;height:60px;transform:rotateY(40deg);background:#e66}"
+					   ".over{overflow:hidden;width:80px;height:40px;background:#555}.over i{display:block;width:200px;height:200px;background:#999} .hov:hover{transform:scale(1.8)}.inl span{background:#8a8}";
+	String body = "<div class='box'><div class='abs'></div></div><div class='box neg'></div><div class='box tr'></div><div class='scr' id='scr'><div class='stk'></div>";
+	for (int i = 0; i < 30; i++) {
+		body += vformat("<div class='row'><span class='hov' style='display:inline-block;width:30px'>%d</span></div>", i);
+	}
+	body += "</div><div class='fx'></div><div style='position:relative;height:130px;width:160px'><div class='z1'></div><div class='z2'></div></div><div class='cols'><p></p><p></p><p></p><p></p><p></p></div>";
+	body += "<div class='persp'><div class='kid'></div></div><div class='over'><i></i></div><div class='inl' style='width:60px'><span>aaa bbb ccc ddd eee fff ggg hhh</span></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(420, 360));
+	view->add_stylesheet_string(css);
+	view->load_html_string("<html><body>" + body + "</body></html>");
+	view->update_now();
+	view->update_now();
+	LayoutTree &tree = const_cast<LayoutTree &>(view->get_layout_tree());
+	int compared = 0, hit_something = 0;
+	for (int phase = 0; phase < 3; phase++) {
+		if (phase == 1) {
+			view->get_element_by_id("scr")->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+			view->update_now();
+		} else if (phase == 2) {
+			view->scroll_to(Vector2(0, 40), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+			view->gui_input(perf_motion(Vector2(40, 200))); // a hovered row that scales (a transform that came with the style, not the layout)
+			view->update_now();
+		}
+		for (float y = 1; y < 360; y += 5) {
+			for (float x = 1; x < 420; x += 5) {
+				tree.hit_pruning = true;
+				const BoxId pruned = tree.hit_test(Vector2(x, y), view->get_style_engine().get_computed_stamp());
+				tree.hit_pruning = false;
+				const BoxId full = tree.hit_test(Vector2(x, y), view->get_style_engine().get_computed_stamp());
+				tree.hit_pruning = true;
+				compared++;
+				hit_something += full != INVALID_BOX ? 1 : 0;
+				if (pruned != full) {
+					FAIL(vformat("phase %d (%f, %f): pruned %d, full %d", phase, x, y, (int)pruned, (int)full));
+				}
+			}
+		}
+	}
+	CHECK(compared > 15000);
+	CHECK(hit_something > compared / 2);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIPerf

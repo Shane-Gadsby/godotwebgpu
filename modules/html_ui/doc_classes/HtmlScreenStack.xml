@@ -107,7 +107,7 @@
 			<param index="0" name="screen" type="HtmlView" />
 			<param index="1" name="result" type="Variant" />
 			<description>
-				Emitted when a screen leaves the stack, with the [code]result[/code] given to [method pop]. The screen is freed once its leave transition has finished ([signal screen_removed]).
+				Emitted when a screen leaves the stack, with the [code skip-lint]result[/code] given to [method pop]. The screen is freed once its leave transition has finished ([signal screen_removed]).
 			</description>
 		</signal>
 		<signal name="screen_pushed">

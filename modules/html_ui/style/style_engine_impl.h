@@ -109,7 +109,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
-	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4): the rule applies only for those appearances (see collect_matches()).
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -150,9 +150,11 @@ struct CascadeResult {
 	LocalVector<uint16_t> touched;
 	HashMap<StringName, Winner> custom;
 	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
+	bool styled_control = false; // An author border or background took the native look of a themed control away (collect_matches()).
 	bool revert_layer_seen = false; // a `revert-layer` declaration matched: no style sharing, the winners do not say what it rolls back to
 	bool starting = false; // collected with the @starting-style rules (what `revert-layer` re-collects with)
 	void clear() {
+		styled_control = false;
 		for (uint16_t p : touched) {
 			winners[p] = Winner();
 			ua_winners[p] = Winner();
@@ -370,6 +372,7 @@ struct StyleEngine::Impl {
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.

@@ -63,6 +63,8 @@ void LayoutTree::clear() {
 	anonymous_styles.clear();
 	node_to_box.clear();
 	dropped_children.clear();
+	layout_stamp++;
+	hit_special.clear();
 	positioned_children.clear();
 	top_layer.clear();
 	anchored.clear();
@@ -239,48 +241,46 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 		child_shift += bx.scroll_position();
 		child_clip.position += bx.scroll_position();
 	}
-	// Children in reverse paint order.
-	LocalVector<BoxId> kids;
-	for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.tree.boxes[c].next_sibling) {
-		if (!p_ctx.tree.boxes[c].top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
-			kids.push_back(c);
+	// Children in reverse paint order. A child whose ink (where it and what is inside it can be hit) leaves the pointer out cannot answer,
+	// so it is not even sorted: on a list of thousands of rows that is the whole cost. Not where a child can be somewhere else than its
+	// ink says: a box with a transform, fixed or sticky below it, anchor positioning, a perspective or a 3D context about it.
+	const LayoutTree &tree = p_ctx.tree;
+	const bool prune = tree.hit_pruning && !tree.has_anchored && bx.style && bx.style->perspective <= 0.0f && !bx.style->transform_style_preserve_3d;
+	const Vector2 kid_point = base.point + child_shift;
+	LocalVector<BoxId> classes[4];
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
+		const Box &kb = tree.boxes[c];
+		if (kb.top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
+			continue;
 		}
+		if (prune && kb.hit_ink_valid && c < tree.hit_special.size() && !tree.hit_special[c] && !kb.hit_ink.has_point(kid_point)) {
+			continue;
+		}
+		classes[paint_class(kb)].push_back(c);
 	}
 	for (int cls = 3; cls >= 0; cls--) {
+		LocalVector<BoxId> &group = classes[cls];
+		if (group.is_empty()) {
+			continue;
+		}
 		if (cls == 0 || cls == 3) {
-			// Order by z-index (descending), tree order breaking ties (later wins).
-			LocalVector<BoxId> group;
-			for (BoxId k : kids) {
-				if (paint_class(p_ctx.tree.boxes[k]) == cls) {
-					group.push_back(k);
-				}
-			}
-			// Insertion sort by z (stable): ascending paint order, then walked from the top.
+			// Order by z-index (descending), tree order breaking ties (later wins). Insertion sort by z (stable): ascending paint order,
+			// then walked from the top.
 			for (uint32_t i = 1; i < group.size(); i++) {
 				BoxId key = group[i];
-				int kz = p_ctx.tree.boxes[key].style->z_index;
+				int kz = tree.boxes[key].style->z_index;
 				int j = (int)i - 1;
-				while (j >= 0 && p_ctx.tree.boxes[group[j]].style->z_index > kz) {
+				while (j >= 0 && tree.boxes[group[j]].style->z_index > kz) {
 					group[j + 1] = group[j];
 					j--;
 				}
 				group[j + 1] = key;
 			}
-			for (int i = (int)group.size() - 1; i >= 0; i--) {
-				BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
-				if (h != INVALID_BOX) {
-					return h;
-				}
-			}
-		} else {
-			for (int i = (int)kids.size() - 1; i >= 0; i--) {
-				if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
-					continue;
-				}
-				BoxId h = hit_box(base, kids[i], child_has_clip, child_clip, child_shift);
-				if (h != INVALID_BOX) {
-					return h;
-				}
+		}
+		for (int i = (int)group.size() - 1; i >= 0; i--) {
+			BoxId h = hit_box(base, group[i], child_has_clip, child_clip, child_shift);
+			if (h != INVALID_BOX) {
+				return h;
 			}
 		}
 	}
@@ -297,9 +297,53 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 
 } // namespace
 
-BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
+namespace {
+
+// Whether where a box can be hit differs from its ink: it has a transform, is fixed or sticky, or something under it is.
+bool hit_special_self(const Box &p_box) {
+	const ComputedStyle *s = p_box.style;
+	return s && (s->has_transform_family() || s->backface_hidden || s->position == POSITION_FIXED || s->position == POSITION_STICKY);
+}
+
+} // namespace
+
+void LayoutTree::refresh_hit_special(uint32_t p_style_stamp) const {
+	if (hit_key_layout == layout_stamp && hit_key_style == p_style_stamp && hit_key_boxes == boxes.size() && hit_special.size() == boxes.size()) {
+		return;
+	}
+	hit_key_layout = layout_stamp;
+	hit_key_style = p_style_stamp;
+	hit_key_boxes = boxes.size();
+	hit_special.resize(boxes.size());
+	for (uint32_t i = 0; i < hit_special.size(); i++) {
+		hit_special[i] = 0;
+	}
+	// Parents before children (breadth first), then the flags run up in the reverse order.
+	LocalVector<BoxId> order;
+	order.push_back(0);
+	for (uint32_t i = 0; i < order.size(); i++) {
+		for (BoxId c = boxes[order[i]].first_child; c != INVALID_BOX; c = boxes[c].next_sibling) {
+			order.push_back(c);
+		}
+	}
+	for (int i = (int)order.size() - 1; i >= 0; i--) {
+		const BoxId b = order[i];
+		if (hit_special_self(boxes[b])) {
+			hit_special[b] = 1;
+		}
+		const BoxId parent = boxes[b].parent;
+		if (hit_special[b] && parent != INVALID_BOX && parent < hit_special.size()) {
+			hit_special[parent] = 1;
+		}
+	}
+}
+
+BoxId LayoutTree::hit_test(const Vector2 &p_point, uint32_t p_style_stamp) const {
 	if (boxes.size() < 2) {
 		return INVALID_BOX;
+	}
+	if (hit_pruning) {
+		refresh_hit_special(p_style_stamp);
 	}
 	HitCtx ctx{ *this, p_point };
 	// The top layer, front to back: an element and what is inside it, then its backdrop, then the one below.
@@ -390,7 +434,8 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
 			const TextFragment &tf = bx.text_fragments[f];
 			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
-				arr.push_back(rect_array(Rect2(tf.rect.position, Size2(tf.unclipped_width, tf.rect.size.y))));
+				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does
+				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width, tf.rect.size.y))));
 			}
 			arr.push_back(rect_array(tf.rect));
 		}
@@ -413,6 +458,12 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			e["y"] = bx.border_rect.position.y;
 			e["w"] = bx.border_rect.size.x;
 			e["h"] = bx.border_rect.size.y;
+			if (id != 1 && bx.style && bx.type != BOX_INLINE && bx.style->is_scroll_container() && bx.node != p_dom.get_document_element() && bx.node != p_dom.get_body()) {
+				Array sc; // scrollWidth, scrollHeight (a scroll container that is not the document's)
+				sc.push_back(bx.scroll_size.x);
+				sc.push_back(bx.scroll_size.y);
+				e["scroll"] = sc;
+			}
 			const Array *tr = text_rects.getptr(bx.node);
 			e["text"] = tr ? *tr : Array();
 			list.push_back(e);

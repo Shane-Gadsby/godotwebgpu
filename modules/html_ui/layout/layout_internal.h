@@ -102,6 +102,7 @@ struct FontMetricsPx {
 	float x_height = 0.0f;
 	float cap_height = 0.0f;
 	float zero_advance = 0.0f;
+	float line_gap = 0.0f; // the font's hhea line gap at this size, rounded: what `line-height: normal` adds to the rounded ascent and descent
 	int size = 16; // The integer size handed to the TextServer.
 	Ref<Font> font;
 };
@@ -110,6 +111,12 @@ struct FontMetricsPx {
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
 void clear_font_metrics_cache();
+
+// The em-unit numbers Blink sizes a text control from: the OS/2 xAvgCharWidth and the head table's xMax - xMin. False when the
+// font's file cannot be read (the caller estimates). layout/font_control_metrics.cpp.
+bool font_control_metrics(const Ref<Font> &p_font, float &r_avg_em, float &r_max_em);
+float font_control_char_width(float p_avg_em, float p_font_size); // what a text field counts its `size` characters in
+void clear_font_control_metrics_cache();
 
 enum IntrinsicMode : uint8_t {
 	INTRINSIC_MIN,

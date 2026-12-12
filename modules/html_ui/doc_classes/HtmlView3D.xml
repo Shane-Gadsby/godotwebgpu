@@ -203,7 +203,7 @@
 			How many columns the curved mesh is made of.
 		</member>
 		<member name="custom_material" type="ShaderMaterial" setter="set_custom_material" getter="get_custom_material">
-			Replaces the built-in material. It gets the page in the shader parameter named [member texture_parameter] and, if it has one, [code]brightness[/code].
+			Replaces the built-in material. It gets the page in the shader parameter named [member texture_parameter] and, if it has one, [code skip-lint]brightness[/code].
 		</member>
 		<member name="custom_mesh" type="Mesh" setter="set_custom_mesh" getter="get_custom_mesh">
 			The surface for [constant SHAPE_CUSTOM]: any mesh with UVs, whose [code](0, 0)[/code] is the page's top left. Pointers hit its triangles.

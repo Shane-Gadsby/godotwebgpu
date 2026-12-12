@@ -112,8 +112,13 @@ Separators _separators(const String &p_locale) {
 
 } // namespace
 
+static String _format_number_with(double p_value, int p_decimals, const String &p_locale, const Separators &sep);
+
 String format_number(double p_value, int p_decimals, const String &p_locale) {
-	const Separators sep = _separators(p_locale);
+	return _format_number_with(p_value, p_decimals, p_locale, _separators(p_locale));
+}
+
+static String _format_number_with(double p_value, int p_decimals, const String &p_locale, const Separators &sep) {
 	String lang = _language_of(p_locale);
 	if (Math::is_nan(p_value)) {
 		return "NaN";
@@ -333,6 +338,168 @@ const Currency currencies[] = {
 	{ nullptr, nullptr, nullptr, 0, nullptr, nullptr }
 };
 
+// How Intl writes a currency in each locale (tools/gen_currency_data.mjs, from Chrome): patterns, symbols and names.
+#include "html_locale_currency_data.h"
+
+const CurLocaleData *_cur_locale_data(const String &p_locale) {
+	const String full = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	const CurLocaleData *by_language = nullptr;
+	for (const CurLocaleData &d : cur_locale_data) {
+		if (full == d.key) {
+			return &d;
+		}
+		if (lang == d.key) {
+			by_language = &d;
+		}
+	}
+	return by_language;
+}
+
+const CurNameData *_cur_name_data(const String &p_locale) {
+	const String full = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	const CurNameData *by_language = nullptr;
+	for (const CurNameData &d : cur_name_data) {
+		if (full == d.key) {
+			return &d;
+		}
+		if (lang == d.key) {
+			by_language = &d;
+		}
+	}
+	return by_language;
+}
+
+int _cur_index(const String &p_code) {
+	for (int i = 0; i < cur_data_count; i++) {
+		if (p_code == cur_data_codes[i]) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// CLDR's plural form of an amount written with p_digits fraction digits (Intl keeps the zeros): 0 one, 1 few, 2 many, 3 other. i is the integer
+// part and p_whole whether the fraction is all zeros.
+int _currency_plural(const String &p_locale, int64_t p_i, bool p_whole, int p_digits) {
+	const String lang = _language_of(p_locale);
+	const bool no_fraction = p_digits == 0;
+	const bool n_is_one = p_whole && p_i == 1;
+	const int64_t m10 = p_i % 10, m100 = p_i % 100;
+	if (lang == "ru" || lang == "uk") {
+		if (!no_fraction) {
+			return 3;
+		}
+		if (m10 == 1 && m100 != 11) {
+			return 0;
+		}
+		return m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14) ? 1 : 2;
+	}
+	if (lang == "pl") {
+		if (!no_fraction) {
+			return 3;
+		}
+		if (p_i == 1) {
+			return 0;
+		}
+		return m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14) ? 1 : 2;
+	}
+	if (lang == "cs") {
+		if (!no_fraction) {
+			return 2;
+		}
+		return p_i == 1 ? 0 : (p_i >= 2 && p_i <= 4 ? 1 : 3);
+	}
+	if (_in(lang, "ja zh ko id vi th")) {
+		return 3;
+	}
+	if (lang == "fr") {
+		return p_i <= 1 ? 0 : 3;
+	}
+	if (lang == "pt") {
+		if (_locale_of(p_locale) == "pt_pt") {
+			return p_i == 1 && no_fraction ? 0 : 3;
+		}
+		return p_i <= 1 ? 0 : 3;
+	}
+	if (_in(lang, "es tr hu el nb da")) {
+		return n_is_one ? 0 : 3;
+	}
+	if (lang == "hi") {
+		return p_i == 0 || n_is_one ? 0 : 3;
+	}
+	return p_i == 1 && no_fraction ? 0 : 3; // en de nl sv it fi
+}
+
+bool _is_symbol_or_space(char32_t p_c) {
+	return p_c == '$' || p_c == '+' || p_c == '<' || p_c == '=' || p_c == '>' || p_c == '^' || p_c == '`' || p_c == '|' || p_c == '~' || (p_c >= 0xA2 && p_c <= 0xA6) || p_c == 0xA8 || p_c == 0xA9 || p_c == 0xAC || p_c == 0xAE || p_c == 0xAF || p_c == 0xB0 || p_c == 0xB1 || p_c == 0xB4 || p_c == 0xB8 || p_c == 0xD7 || p_c == 0xF7 || (p_c >= 0x20A0 && p_c <= 0x20CF) || (p_c >= 0x2190 && p_c <= 0x23FF) || p_c == 0xE3F || (p_c >= 0xFFE0 && p_c <= 0xFFE6) || p_c == 0xFF04 || p_c == 0xFE69 || p_c == ' ' || p_c == 0xA0 || p_c == 0x202F;
+}
+
+bool _needs_currency_gap(char32_t p_c) {
+	return !_is_symbol_or_space(p_c);
+}
+
+// The amount as the locale's data writes it; an empty string when the data has nothing for this locale or currency.
+String _format_currency_data(double p_value, int p_currency, int p_digits, bool p_negative, const String &p_style, const String &p_locale) {
+	const CurLocaleData *ld = _cur_locale_data(p_locale);
+	if (!ld || p_currency < 0) {
+		return String();
+	}
+	int style = 0;
+	if (p_style == "narrow") {
+		style = 1;
+	} else if (p_style == "code") {
+		style = 2;
+	} else if (p_style == "name") {
+		style = 3;
+	} else if (p_style == "accounting") {
+		style = 4;
+	}
+	String label;
+	if (style == 2) {
+		label = cur_data_codes[p_currency];
+	} else if (style == 3) {
+		const CurNameData *nd = _cur_name_data(p_locale);
+		if (!nd) {
+			return String();
+		}
+		const int64_t scale = (int64_t)Math::pow(10.0, (double)p_digits);
+		const int64_t scaled = (int64_t)Math::round(Math::abs(p_value) * (double)scale);
+		int form = _currency_plural(p_locale, scaled / scale, scaled % scale == 0, p_digits);
+		const char *name = nd->forms[p_currency][form];
+		if (!name) {
+			name = nd->forms[p_currency][3];
+		}
+		label = name ? String::utf8(name) : String(cur_data_codes[p_currency]);
+	} else {
+		label = String::utf8(ld->sym[p_currency][style == 1 ? 1 : 0]);
+	}
+	const char *tpl = p_negative ? ld->neg[style] : ld->pos[style];
+	String out = String::utf8(tpl);
+	if (style != 3 && !label.is_empty()) {
+		// CLDR's currencySpacing: a symbol that is not a symbol character (a code, "kr") gets a no-break space between it and a number.
+		if (out.contains("{s}{n}") && _needs_currency_gap(label[label.length() - 1])) {
+			out = out.replace("{s}{n}", "{s}" + String::chr(0xA0) + "{n}");
+		}
+		if (out.contains("{n}{s}") && _needs_currency_gap(label[0])) {
+			out = out.replace("{n}{s}", "{n}" + String::chr(0xA0) + "{s}");
+		}
+	}
+	// {n} first: a currency name or symbol may hold a brace.
+	Separators sep = _separators(p_locale);
+	sep.group = String::utf8(ld->group);
+	sep.decimal = String::utf8(ld->decimal);
+	sep.min_group_2 = ld->min_group_2;
+	sep.indian = ld->indian;
+	out = out.replace("{n}", _format_number_with(Math::abs(p_value), p_digits, p_locale, sep));
+	out = out.replace("{s}", label);
+	if (out.contains("{y}")) {
+		out = out.replace("{y}", String::utf8(ld->sym[p_currency][0])); // a name pattern that writes the symbol too
+	}
+	return out;
+}
+
 const Currency *_currency(const String &p_code) {
 	for (const Currency *c = currencies; c->code; c++) {
 		if (p_code == c->code) {
@@ -467,6 +634,13 @@ String format_currency(double p_value, const String &p_currency, const String &p
 	const Currency *cur = _currency(code);
 	const int digits = cur ? cur->digits : 2;
 	const bool negative = p_value < 0.0 && Math::round(Math::abs(p_value) * Math::pow(10.0, (double)digits)) > 0.0;
+	if (cur) {
+		const String style_lc = p_style.to_lower();
+		const String from_data = _format_currency_data(p_value, _cur_index(code), digits, negative, style_lc, p_locale);
+		if (!from_data.is_empty()) {
+			return from_data;
+		}
+	}
 	String number = format_number(Math::abs(p_value), digits, p_locale);
 	String shown_code = code;
 	String label;

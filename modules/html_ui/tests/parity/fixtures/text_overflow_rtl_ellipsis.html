@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>text_overflow_rtl_ellipsis</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A right-to-left box with text-overflow: ellipsis is cut at its left (the line's end), in visual order: a left-to-right run loses the
+   beginning of it, a right-to-left one the end. */
+.e{width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 0 4px;background:#eee}
+</style>
+</head>
+<body>
+<div class="e" id="a" dir="rtl">Hello world foo bar baz</div>
+<div class="e" id="b" dir="rtl">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1513;&#1500;&#1493;&#1501;</div>
+<div class="e" id="d" dir="rtl" style="text-align:left">Hello world foo bar baz</div>
+<div class="e" id="f" dir="rtl">fits</div>
+<div class="e" id="h" dir="ltr">Hello world foo bar baz</div>
+<div class="e" id="j" style="direction:rtl;unicode-bidi:bidi-override">Hello world foo bar baz</div>
+</body>
+</html>
