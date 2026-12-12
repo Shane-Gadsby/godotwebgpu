@@ -824,7 +824,60 @@ struct Target {
 	String klass; // The class of a variation, "" for the type itself.
 	String theme_type; // What the items are stored under: the type, or the variation's name.
 	Vector<Probe> probes;
+	bool reused = false; // Not evaluated this time: the result of the last resolve stands (ResolveReuse).
 };
+
+// What one target (a theme type or a variation) made of the sheet: its items, its variation, and the warnings that were its own.
+struct TargetResult {
+	Vector<Theme::StylesheetItem> items;
+	bool has_variation = false;
+	Theme::StylesheetVariation variation;
+	Vector<String> warnings;
+};
+
+// A resolve of a sheet, kept for the next (task 326). A runtime variable that moves (ThemeDB::set_style_variable, once a frame for an
+// animated one) changes only the items of the types whose rules use it, so the others keep what they made, and only the types that
+// changed are evaluated again: the stand-ins of the others are not even made.
+struct SheetResolve {
+	uint64_t fingerprint = 0; // the sheet's text and everything but the variable overrides that shapes the result
+	HashMap<String, String> overrides; // the overrides that resolve was run with
+	HashMap<String, TargetResult> targets; // by the target's theme type
+	int evaluated = 0;
+	int reused = 0;
+};
+
+struct ResolveReuse {
+	const SheetResolve *previous = nullptr; // set when this resolve builds on the last one
+	HashSet<String> changed; // the custom properties whose override differs from it
+	SheetResolve previous_copy; // `previous` points here
+	SheetResolve captured; // what this resolve made
+};
+
+// A custom property the resolver reads by its name rather than through a var(): `--godot-*` extras of a box, and `--Type-item`, the
+// item of a type.
+static bool _custom_read_by_name(const String &p_name) {
+	if (p_name.begins_with("--godot-")) {
+		return true;
+	}
+	const String rest = p_name.substr(2);
+	const int dash = rest.find_char('-');
+	return dash > 0 && !ThemeStylesheet::canonical_type(rest.substr(0, dash)).is_empty();
+}
+
+static void _collect_var_refs(const CssTokenList &p_tokens, HashSet<String> &r_names) {
+	for (int i = 0; i + 1 < p_tokens.size(); i++) {
+		if (p_tokens[i].type != CSS_TOKEN_FUNCTION || String(p_tokens[i].value).to_lower() != "var") {
+			continue;
+		}
+		int j = i + 1;
+		while (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_WHITESPACE) {
+			j++;
+		}
+		if (j < p_tokens.size() && p_tokens[j].type == CSS_TOKEN_IDENT) {
+			r_names.insert(String(p_tokens[j].value));
+		}
+	}
+}
 
 struct Match {
 	bool found = false;
@@ -1151,8 +1204,127 @@ public:
 		return node;
 	}
 
+	ResolveReuse *reuse = nullptr;
+	HashMap<String, int> item_index; // key of an item (kind, type, name) -> its place in out.items
+
+	// Which targets can come out different when the custom properties in p_changed do: those a rule that uses one of them (or a custom
+	// property made from one) can reach, by the type or the class its selector names. A rule that can reach any element (`:root`, `*`,
+	// html, body, a nested rule, a :is() or :not() in the subject) makes every target affected.
+	void affected_targets(const HashSet<String> &p_changed, HashSet<String> &r_types, HashSet<String> &r_classes, bool &r_all) const {
+		HashMap<String, HashSet<String>> property_refs; // a custom property -> the variables its declarations use
+		HashSet<int> nested;
+		for (int i = 0; i < data.rules.size(); i++) {
+			const CssRule &rule = data.rules[i];
+			if (rule.type != CSS_RULE_STYLE) {
+				continue;
+			}
+			for (const int n : rule.nested_rules) {
+				nested.insert(n);
+			}
+			for (const CssDeclaration &d : rule.declarations) {
+				if (String(d.name).begins_with("--")) {
+					_collect_var_refs(d.value, property_refs[String(d.name)]);
+				}
+			}
+		}
+		HashSet<String> affected;
+		for (const String &n : p_changed) {
+			affected.insert(n);
+		}
+		for (bool grew = true; grew;) {
+			grew = false;
+			for (const KeyValue<String, HashSet<String>> &E : property_refs) {
+				if (affected.has(E.key)) {
+					continue;
+				}
+				for (const String &n : E.value) {
+					if (affected.has(n)) {
+						affected.insert(E.key);
+						grew = true;
+						break;
+					}
+				}
+			}
+		}
+		for (int i = 0; i < data.rules.size(); i++) {
+			const CssRule &rule = data.rules[i];
+			if (rule.type != CSS_RULE_STYLE) {
+				continue;
+			}
+			// A declaration that uses an affected variable reaches what the rule's selectors reach. A custom property that only other
+			// rules read through var() is not a use by itself (its readers are: the closure above), except in a rule for a type, where
+			// it can be an item (`--h_separation`).
+			bool uses = false;
+			bool uses_plain = false;
+			for (const CssDeclaration &d : rule.declarations) {
+				HashSet<String> names;
+				_collect_var_refs(d.value, names);
+				bool hit = false;
+				for (const String &n : names) {
+					if (affected.has(n)) {
+						hit = true;
+						break;
+					}
+				}
+				if (!hit) {
+					continue;
+				}
+				uses = true;
+				if (!String(d.name).begins_with("--") || _custom_read_by_name(String(d.name))) {
+					uses_plain = true;
+				}
+			}
+			if (!uses) {
+				continue;
+			}
+			if (!rule.nested_rules.is_empty() || nested.has(i)) {
+				r_all = true;
+				return;
+			}
+			for (const Selector &sel : rule.selectors.selectors) {
+				if (sel.compounds.is_empty()) {
+					continue;
+				}
+				String type;
+				Vector<String> classes;
+				bool unbounded = false;
+				for (const SimpleSelector &s : sel.compounds[sel.compounds.size() - 1].simple) {
+					if (s.argument) {
+						unbounded = true;
+					}
+					if (s.type == SEL_TYPE) {
+						type = String(s.name).to_lower();
+					} else if (s.type == SEL_CLASS) {
+						classes.push_back(String(s.name));
+					}
+				}
+				if (unbounded || type == "html" || type == "body" || (type.is_empty() && classes.is_empty())) {
+					if (uses_plain) {
+						r_all = true;
+						return;
+					}
+					continue;
+				}
+				if (!type.is_empty()) {
+					// A type that is not a theme type (div, h1) is never a stand-in: the selector reaches nothing here.
+					const String canonical = ThemeStylesheet::canonical_type(type);
+					if (!canonical.is_empty()) {
+						r_types.insert(canonical);
+					}
+					continue;
+				}
+				for (const String &c : classes) {
+					r_classes.insert(c);
+				}
+			}
+		}
+	}
+
 	void build_probes() {
 		for (Target &t : targets) {
+			if (t.reused) {
+				continue;
+			}
 			const Vector<ThemeItemInfo> items = ThemeStylesheet::get_items(t.type);
 			HashSet<uint32_t> state_sets;
 			state_sets.insert(0);
@@ -1791,12 +1963,13 @@ public:
 
 	void add_item(Theme::DataType p_kind, const String &p_type, const String &p_name, const Variant &p_value, const Theme::ItemLink &p_link) {
 		// The cascade has already decided: a later write for the same item is the same answer or a more specific one.
-		for (Theme::StylesheetItem &item : out.items) {
-			if (item.data_type == p_kind && item.theme_type == StringName(p_type) && item.name == StringName(p_name)) {
-				item.value = p_value;
-				item.link = p_link;
-				return;
-			}
+		// A later writer of the same item replaces the earlier one (the cascade's order of strength).
+		const String key = itos((int)p_kind) + "|" + p_type + "|" + p_name;
+		if (const int *at = item_index.getptr(key)) {
+			Theme::StylesheetItem &item = out.items.write[*at];
+			item.value = p_value;
+			item.link = p_link;
+			return;
 		}
 		Theme::StylesheetItem item;
 		item.data_type = p_kind;
@@ -1804,6 +1977,7 @@ public:
 		item.name = p_name;
 		item.value = p_value;
 		item.link = p_link;
+		item_index[key] = out.items.size();
 		out.items.push_back(item);
 	}
 
@@ -2270,6 +2444,18 @@ public:
 
 		collect_targets();
 		collect_variants();
+		// A runtime variable moved and the sheet is the one the last resolve was made of: only the targets it can reach are made again.
+		if (reuse && reuse->previous && !reuse->changed.is_empty()) {
+			HashSet<String> types;
+			HashSet<String> classes;
+			bool all = false;
+			affected_targets(reuse->changed, types, classes, all);
+			if (!all) {
+				for (Target &t : targets) {
+					t.reused = reuse->previous->targets.has(t.theme_type) && !types.has(t.type) && !(!t.klass.is_empty() && classes.has(t.klass));
+				}
+			}
+		}
 
 		// The stand-in document.
 		html_parse_document("<!DOCTYPE html><html><head></head><body></body></html>", dom);
@@ -2294,10 +2480,56 @@ public:
 		env.text_scale = CLAMP(out.root_font_scale, 0.25f, 4.0f);
 		engine.set_environment(env);
 		engine.update(dom, style, true);
-
 		apply_variables(index, scan, index_path);
+		HashMap<String, Vector<String>> own_warnings;
 		for (const Target &t : targets) {
+			if (t.reused) {
+				const TargetResult &kept = reuse->previous->targets[t.theme_type];
+				for (const Theme::StylesheetItem &item : kept.items) {
+					add_item(item.data_type, String(item.theme_type), String(item.name), item.value, item.link);
+				}
+				if (kept.has_variation) {
+					out.variations.push_back(kept.variation);
+				}
+				for (const String &w : kept.warnings) {
+					if (!warned.has(w)) {
+						warned.insert(w);
+						out.warnings.push_back(w);
+					}
+				}
+				own_warnings[t.theme_type] = kept.warnings;
+				continue;
+			}
+			const int before = out.warnings.size();
 			evaluate_target(t);
+			Vector<String> mine;
+			for (int i = before; i < out.warnings.size(); i++) {
+				mine.push_back(out.warnings[i]);
+			}
+			own_warnings[t.theme_type] = mine;
+		}
+		if (reuse) {
+			// What every target made, for the next resolve.
+			HashMap<String, TargetResult> &kept = reuse->captured.targets;
+			for (const Target &t : targets) {
+				TargetResult &r = kept[t.theme_type];
+				r.warnings = own_warnings[t.theme_type];
+				reuse->captured.evaluated += t.reused ? 0 : 1;
+				reuse->captured.reused += t.reused ? 1 : 0;
+			}
+			for (const Theme::StylesheetItem &item : out.items) {
+				TargetResult *r = kept.getptr(String(item.theme_type));
+				if (r) {
+					r->items.push_back(item);
+				}
+			}
+			for (const Theme::StylesheetVariation &v : out.variations) {
+				TargetResult *r = kept.getptr(String(v.name));
+				if (r) {
+					r->has_variation = true;
+					r->variation = v;
+				}
+			}
 		}
 
 		apply_root_font();
@@ -2489,6 +2721,71 @@ void ThemeStylesheet::collect_warnings(HashSet<String> &r_warnings) {
 	}
 }
 
+// The last resolve of a sheet, kept on the sheet itself so it goes when the sheet does (a Theme's items hold resources, which must not
+// outlive the engine in a static).
+class ResolveHolder : public RefCounted {
+public:
+	SheetResolve resolve;
+};
+
+static const SheetResolve *_kept_resolve(const Ref<CssStyleSheet> &p_sheet) {
+	const Ref<RefCounted> holder = p_sheet->get_theme_cache();
+	return holder.is_valid() ? &static_cast<const ResolveHolder *>(holder.ptr())->resolve : nullptr;
+}
+
+static uint64_t _resolve_fingerprint(const String &p_text, const String &p_path, const Theme::StylesheetResult &p_result) {
+	const String key = itos((int64_t)p_text.hash64()) + "|" + itos(p_text.length()) + "|" + p_path + "|" + p_result.variant + "|" + itos(p_result.color_scheme) + "|" + itos(p_result.contrast) + "|" + rtos(p_result.root_font_scale);
+	return key.hash64();
+}
+
+// Before a resolve: when the sheet is the one the last resolve was made of and only runtime variables differ, the resolve builds on it.
+static void _prepare_reuse(const Ref<CssStyleSheet> &p_sheet, const String &p_text, const Theme::StylesheetResult &p_result, ResolveReuse &r_reuse) {
+	r_reuse.captured.fingerprint = _resolve_fingerprint(p_text, p_sheet->get_path(), p_result);
+	r_reuse.captured.overrides = p_result.variable_overrides;
+	const SheetResolve *previous = _kept_resolve(p_sheet);
+	if (!previous || previous->fingerprint != r_reuse.captured.fingerprint) {
+		return;
+	}
+	for (const KeyValue<String, String> &E : p_result.variable_overrides) {
+		const String *before = previous->overrides.getptr(E.key);
+		if (!before || *before != E.value) {
+			r_reuse.changed.insert(E.key);
+		}
+	}
+	for (const KeyValue<String, String> &E : previous->overrides) {
+		if (!p_result.variable_overrides.has(E.key)) {
+			r_reuse.changed.insert(E.key);
+		}
+	}
+	// Nothing moved: this is a reload of the same sheet (its resources may have changed), which reads everything again.
+	if (!r_reuse.changed.is_empty()) {
+		r_reuse.previous_copy = *previous;
+		r_reuse.previous = &r_reuse.previous_copy;
+	}
+}
+
+static void _keep_reuse(const Ref<CssStyleSheet> &p_sheet, const Theme::StylesheetResult &p_result, ResolveReuse &r_reuse) {
+	(void)p_result;
+	Ref<ResolveHolder> holder;
+	holder.instantiate();
+	holder->resolve = r_reuse.captured;
+	p_sheet->set_theme_cache(holder);
+}
+
+ThemeStylesheet::ResolveStats ThemeStylesheet::get_last_resolve_stats(const Ref<Resource> &p_sheet) {
+	ResolveStats stats;
+	Ref<CssStyleSheet> sheet = p_sheet;
+	if (sheet.is_null()) {
+		return stats;
+	}
+	if (const SheetResolve *r = _kept_resolve(sheet)) {
+		stats.known = true;
+		stats.evaluated = r->evaluated;
+		stats.reused = r->reused;
+	}
+	return stats;
+}
+
 void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
 	Ref<CssStyleSheet> sheet = p_sheet;
 	if (sheet.is_null()) {
@@ -2518,16 +2815,24 @@ void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRe
 		}
 		overrides += " }\n";
 	}
+	ResolveReuse reuse;
 	if (!has_imports) {
+		_prepare_reuse(sheet, sheet->get_data().source, r_result, reuse);
 		if (overrides.is_empty()) {
-			resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+			Resolver resolver(sheet->get_data(), sheet->get_path(), r_result);
+			resolver.reuse = &reuse;
+			resolver.run();
+			_keep_reuse(sheet, r_result, reuse);
 			return;
 		}
 		CssStyleSheetData merged;
 		merged.source = sheet->get_data().source + overrides;
 		merged.source_path = sheet->get_path();
 		css_parse_stylesheet(merged.source, merged);
-		resolve_data(merged, sheet->get_path(), r_result);
+		Resolver resolver(merged, sheet->get_path(), r_result);
+		resolver.reuse = &reuse;
+		resolver.run();
+		_keep_reuse(sheet, r_result, reuse);
 		return;
 	}
 	// A sheet that @imports others is read as one: the imported rules in front, so the sheet's own win on a tie, as in a page.
@@ -2551,13 +2856,16 @@ void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRe
 			dependency->connect(SNAME("changed"), touch);
 		}
 	}
+	_prepare_reuse(sheet, text, r_result, reuse);
 	CssStyleSheetData merged;
 	merged.source = text + overrides;
 	text = merged.source;
 	merged.source_path = sheet->get_path();
 	css_parse_stylesheet(text, merged);
 	Resolver resolver(merged, sheet->get_path(), r_result, segments);
+	resolver.reuse = &reuse;
 	resolver.run();
+	_keep_reuse(sheet, r_result, reuse);
 }
 
 void ThemeStylesheet::install() {

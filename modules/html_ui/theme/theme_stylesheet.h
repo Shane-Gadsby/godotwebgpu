@@ -95,6 +95,14 @@ public:
 	// What the last resolve of every sheet that is still loaded found wrong with it ("path:line: message", the file and line of the
 	// declaration: an @imported file's own), for the editor's problem list.
 	static void collect_warnings(HashSet<String> &r_warnings);
+	// How the last resolve of a sheet went (task 326): a change of a runtime variable evaluates only the targets (theme types and
+	// variations) whose rules use it and reuses the rest.
+	struct ResolveStats {
+		bool known = false;
+		int evaluated = 0; // targets made from the rules
+		int reused = 0; // targets whose items of the last resolve stood
+	};
+	static ResolveStats get_last_resolve_stats(const Ref<Resource> &p_sheet);
 	// p_path is where relative url()s resolve from and what warnings are prefixed with.
 	static void resolve_data(const CssStyleSheetData &p_data, const String &p_path, Theme::StylesheetResult &r_result);
 	static void resolve_text(const String &p_css, const String &p_path, Theme::StylesheetResult &r_result);
