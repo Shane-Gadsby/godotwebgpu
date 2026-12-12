@@ -959,3 +959,25 @@ a remap redraws without an event. Prompts are `role="img"` with a translatable `
 game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
 a web export.
 
+## Theme from a style sheet (task 262)
+
+`Theme.stylesheet` is a `CssStyleSheet` (a real dependency, exported with the theme); no `.css` import as a Theme, so HtmlView keeps
+reading the same resource. `Theme::stylesheet_resolver` (`void(const Ref<Resource>&, Theme::StylesheetResult&)`) is a hook installed
+by html_ui; `Theme` owns the link state (`item_links` keyed `"<data type>/<type>/<name>"` holding `ItemLink {path, line, selector,
+declaration}`, `variation_links`, default font links, variables, warnings) and the mapper never touches a Theme. Linked items are not
+saved, are rebuilt on the sheet's `changed`, and setting, renaming or clearing one by hand unlinks it; a hand-made item is never
+overwritten. `ThemeStylesheet::resolve_data` builds a stand-in `Dom` (`html > body > <type class=variation item=name states>`), runs a
+`StyleEngine` over the sheet with the UA sheet off and reads each probe's `ComputedStyle` and `get_matched_declarations()`: an item is
+set only when a rule that targets the type (not `*`, not a context selector) declared a property of its category; a variation only by
+rules naming its class (a class used with several types becomes `Type_class`). Precedence, weakest first: `--Type-item`, `--item` in
+a rule, declarations, `Type[item="name"]`. Parts (`tab_selected`, `fill`, row looks) and the `focus` box need `[item]` or `:focus`.
+The type universe comes from `ThemeDB` class items, and `ThemeDB::initialize_theme` reloads the project theme's sheet once the default
+theme exists. Variables come from 261's `StylesheetVariableIndex`. HtmlView generates `--theme-<Type>-<item>` (names the page spells
+only) as a UA-level sheet in `_sync_theme_variables()`. `Control.set_theme_override_link()` stores `theme_override_links` (saved; the
+value is not), resolved in `_apply_theme_override_links` from the nearest theme with the variable. The Theme editor locks linked rows
+(`_lock_if_linked`) with Go to Rule and an undoable Unlink. A `.css` opened in the script editor as a `TextFile` keeps the
+`ResourceCache` slot (`set_path_cache`); its save reloads the cached resource and emits `resources_reload` (this fixed bug 288), and
+`ScriptEditorDebugger` forwards `.css`/`.html` reloads to a running game. Tests: `test_html_ui_theme_stylesheet.h` ([SceneTree]),
+`tests/theme_stylesheet/run.sh`, `video.sh`, `export.sh`. Extension points: 264 extends `theme_override_links`, 266 adds variants in
+`Resolver::run` (MediaEnvironment, the stand-in `html`), 267 uses `describe_item`/`get_items`/`get_item_kind`.
+
