@@ -1113,6 +1113,19 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		return;
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
+	if (p_frag.combined) {
+		// text-combine-upright: the characters side by side, as on a horizontal line, squeezed to fit and centred in the one-em cell.
+		const float natural = (float)TS->shaped_text_get_size(p_frag.shaped).x;
+		const Vector2 centre = p_frag.rect.get_center() + p_offset;
+		const float baseline = centre.y + ((float)TS->shaped_text_get_ascent(p_frag.shaped) - (float)TS->shaped_text_get_descent(p_frag.shaped)) / 2.0f;
+		Transform2D t;
+		t.columns[0].x = p_frag.combine_scale;
+		t.columns[2] = Vector2(centre.x, baseline);
+		rs->canvas_item_add_set_transform(p_canvas, t);
+		_draw_glyphs(p_frag.shaped, p_canvas, Vector2(-natural / 2.0f, 0), p_color, p_msdf);
+		rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+		return;
+	}
 	const bool slr = p_frag.flow == FRAME_SLR;
 	const float y0 = (slr ? p_frag.rect.position.y + p_frag.rect.size.y : p_frag.rect.position.y);
 	const Vector2i range = TS->shaped_text_get_range(p_frag.shaped);

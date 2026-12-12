@@ -76,6 +76,9 @@ struct TextFragment {
 	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
 	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
 	bool baseline_x = false; // `baseline` is an x coordinate
+	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale of its width, centred in the one-em cell `rect` is.
+	bool combined = false;
+	float combine_scale = 1.0f;
 	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
 	float alpha_baseline = 0.0f;
 	uint8_t orientation = 0; // TextOrientation of the text

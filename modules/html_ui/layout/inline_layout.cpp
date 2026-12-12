@@ -75,6 +75,8 @@ struct Item {
 	// where in the box's text the run starts (a box's text is cut where its first line ends).
 	const ComputedStyle *style = nullptr;
 	int box_offset = 0;
+	// TEXT: set as one upright cell in vertical text (text-combine-upright): one em along the line, the characters side by side across it.
+	bool combine = false;
 };
 
 // What ::first-line changes: the style each text and inline box has on the first line of the block (the root of an inline formatting
@@ -126,6 +128,7 @@ struct Ifc {
 	bool vertical = false;
 	bool upright_ok = false;
 	bool central = false;
+	HashMap<int, float> combine_scale; // by the paragraph offset a combined run starts at: how much narrower than its natural width it is drawn
 	bool plaintext = false; // unicode-bidi: plaintext on the root: the paragraph direction is the first strong character's
 	bool has_bidi = false; // bidi controls or right-to-left characters: lines are reordered visually (reorder_pieces)
 	float cb_width = 0.0f;
@@ -476,7 +479,31 @@ struct InlineBuilder {
 					ifc.text += t;
 					it.end = ifc.text.length();
 					ctx.b(c).text = t;
-					if (first_line && it.start < ifc.fl_limit) {
+					if (!first_line && ifc.upright_ok && cb.style->text_combine_upright != 0 && it.end > it.start) {
+						// text-combine-upright: all of the text is one cell; `digits N` combines each run of up to N ASCII digits.
+						const int mode = cb.style->text_combine_upright;
+						if (mode == 1) {
+							it.combine = true;
+							ifc.items.push_back(it);
+						} else {
+							const int n = t.length();
+							int i = 0;
+							while (i < n) {
+								const bool digit = t[i] >= '0' && t[i] <= '9';
+								int j = i + 1;
+								while (j < n && ((t[j] >= '0' && t[j] <= '9') == digit)) {
+									j++;
+								}
+								Item part = it;
+								part.start = it.start + i;
+								part.end = it.start + j;
+								part.box_offset = it.box_offset + i;
+								part.combine = digit && j - i <= mode;
+								ifc.items.push_back(part);
+								i = j;
+							}
+						}
+					} else if (first_line && it.start < ifc.fl_limit) {
 						if (it.end <= ifc.fl_limit) {
 							it.style = first_line;
 							ifc.items.push_back(it);
@@ -823,6 +850,23 @@ struct InlineBuilder {
 				for (int i = it.start; i < it.end && i < n; i++) {
 					ifc.adv[i] *= k;
 				}
+			}
+		}
+		// text-combine-upright: a combined run advances one em along the line, and a line breaks nowhere inside it. Drawn horizontally in that
+		// cell, it is squeezed to fit when it is wider than that.
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT && it.combine && it.end > it.start) {
+				const float em = istyle(it).font_size;
+				float w = 0.0f;
+				for (int i = it.start; i < it.end && i < n; i++) {
+					w += ifc.adv[i];
+					ifc.adv[i] = 0.0f;
+					if (i > it.start) {
+						ifc.brk[i] = 0;
+					}
+				}
+				ifc.adv[it.start] = em;
+				ifc.combine_scale[it.start] = w > em * 1.1f ? em * 1.1f / w : 1.0f; // Chrome squeezes it to a little over an em (the glyphs' side bearings)
 			}
 		}
 		// Our own widths override the TextServer's for objects and newlines.
@@ -1345,6 +1389,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		return *cache.getptr(p_box);
 	};
 	get_metrics(p_root, get_metrics);
+
+	auto combine_scale_of = [&](const Item &p_item) -> float {
+		const float *k = ifc.combine_scale.getptr(p_item.start);
+		return k ? *k : 1.0f;
+	};
 
 	// What paint needs to draw a fragment of vertical text (TextFragment::flow and the rest): the central baseline the line keeps to, and
 	// where the alphabetic one is, which the glyphs set sideways sit on.
@@ -2395,6 +2444,10 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						f.text_end = p_hi - it.start + it.box_offset;
 						f.style = it.style;
 						f.ellipsis = p_ellipsis;
+						if (it.combine) {
+							f.combined = true;
+							f.combine_scale = combine_scale_of(it);
+						}
 						f.clamped = clamp_lines > 0 && li >= clamp_lines;
 						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
