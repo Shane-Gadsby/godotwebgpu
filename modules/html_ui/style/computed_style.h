@@ -44,6 +44,12 @@
 
 namespace HtmlUI {
 
+// The largest computed font-size, in px (the text server cannot take sizes in the millions).
+static constexpr float CSS_MAX_FONT_SIZE = 16384.0f;
+// The largest length, in px, a computed length keeps (2^25 less a few: what browsers' layout units hold). Past it a sum overflows to
+// infinity and a difference of two of them is NaN, which then reaches the text server and the painter.
+static constexpr float CSS_MAX_LENGTH = 33554428.0f;
+
 // <length-percentage> with keywords. calc() of px and % reduces to px + percent; anything calc() cannot reduce
 // that way (min()/max()/clamp() mixing % and px) keeps an expression in `calc`, evaluated by resolve().
 class CalcNode;
@@ -477,6 +483,67 @@ struct FontVariant {
 	bool is_default() const { return caps == 0 && position == 0 && ligatures == 0 && numeric == 0 && east_asian == 0; }
 };
 
+// filter / backdrop-filter (Filter Effects 1): one function of the list, in the order written. The numbers are the computed ones
+// (percentages already turned into numbers).
+struct FilterFunction {
+	enum Kind : uint8_t {
+		BLUR, // amount: the standard deviation, px
+		BRIGHTNESS, // amount: a number
+		CONTRAST,
+		DROP_SHADOW, // offset_x, offset_y, amount (the blur's standard deviation, px) and color
+		GRAYSCALE,
+		HUE_ROTATE, // amount: degrees
+		INVERT,
+		OPACITY,
+		SATURATE,
+		SEPIA,
+		URL, // fork extension: a ShaderMaterial resource whose shader reads the picture as screen_texture
+	};
+	Kind kind = BLUR;
+	float amount = 0.0f;
+	float offset_x = 0.0f;
+	float offset_y = 0.0f;
+	Color color;
+	String url;
+	bool operator==(const FilterFunction &p_other) const {
+		return kind == p_other.kind && amount == p_other.amount && offset_x == p_other.offset_x && offset_y == p_other.offset_y && color == p_other.color && url == p_other.url;
+	}
+	// The value that leaves the picture as it is (what a missing function interpolates to).
+	static float identity_amount(Kind p_kind) {
+		switch (p_kind) {
+			case BRIGHTNESS:
+			case CONTRAST:
+			case OPACITY:
+			case SATURATE:
+				return 1.0f;
+			default:
+				return 0.0f;
+		}
+	}
+};
+
+// mix-blend-mode (and background-blend-mode): the order of kw_blend_mode in css_keyword_tables.h.
+enum BlendMode : uint8_t {
+	BLEND_NORMAL,
+	BLEND_MULTIPLY,
+	BLEND_SCREEN,
+	BLEND_OVERLAY,
+	BLEND_DARKEN,
+	BLEND_LIGHTEN,
+	BLEND_COLOR_DODGE,
+	BLEND_COLOR_BURN,
+	BLEND_HARD_LIGHT,
+	BLEND_SOFT_LIGHT,
+	BLEND_DIFFERENCE,
+	BLEND_EXCLUSION,
+	BLEND_HUE,
+	BLEND_SATURATION,
+	BLEND_COLOR,
+	BLEND_LUMINOSITY,
+	BLEND_PLUS_LIGHTER,
+	BLEND_COUNT,
+};
+
 // Transforms: kept as functions; layout/paint build the matrix once the border box is known.
 struct TransformFunction {
 	enum Kind : uint8_t {
@@ -685,6 +752,13 @@ struct ComputedStyle {
 	Vector<BackgroundLayer> background_layers;
 	Vector<Shadow> box_shadow;
 	Vector<TransformFunction> transform;
+	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.
+	Vector<FilterFunction> filter;
+	Vector<FilterFunction> backdrop_filter;
+	uint8_t mix_blend_mode = BLEND_NORMAL;
+	bool isolation_isolate = false;
+	// A transform, a filter or a backdrop-filter makes the element the containing block of its absolute and fixed descendants.
+	bool makes_containing_block() const { return !transform.is_empty() || !filter.is_empty() || !backdrop_filter.is_empty(); }
 	Length transform_origin[2] = { Length::make_percent(50), Length::make_percent(50) };
 	uint8_t object_fit = 0; // fill, contain, cover, none, scale-down
 	Length object_position[2] = { Length::make_percent(50), Length::make_percent(50) };
@@ -753,11 +827,37 @@ struct ComputedStyle {
 	Vector<StringName> container_names;
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
+	uint8_t appearance = 0;
+	bool accent_auto = true;
+	Color accent_color;
+	bool caret_auto = true;
+	Color caret_color;
+	uint8_t resize = 0;
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
 	float hold_duration = 0.0f; // -godot-hold-duration in seconds (0: not a hold-to-confirm element)
 	uint8_t haptic = 0; // -godot-haptic (inherited): index of kw_haptic, 0 none
+	// UI sounds (-godot-sound-*, all inherited, view/html_view_sound.cpp). A name from the sound theme, or a url (res://, uid://, user://),
+	// told apart by the "://"; empty is `none`.
+	enum SoundEvent : uint8_t {
+		SOUND_HOVER,
+		SOUND_PRESS,
+		SOUND_FOCUS,
+		SOUND_OPEN,
+		SOUND_CLOSE,
+		SOUND_CHANGE,
+		SOUND_DRAG,
+		SOUND_DROP,
+		SOUND_ERROR,
+		SOUND_EVENT_COUNT,
+	};
+	StringName sound[SOUND_EVENT_COUNT];
+	float sound_volume = 1.0f; // -godot-sound-volume: linear gain
+	float sound_pitch_min = 1.0f; // -godot-sound-pitch: one value, or the ends of a range a random pitch is picked from
+	float sound_pitch_max = 1.0f;
 	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
 

@@ -93,6 +93,13 @@ enum ElementState : uint32_t {
 	STATE_DRAGGING = 1 << 15, // :-godot-dragging, the source element of a drag.
 	STATE_DROP_TARGET = 1 << 16, // :-godot-drop-target, the element a dragover was accepted on.
 	STATE_DRAG_IMAGE = 1 << 17, // :-godot-drag-image, only while the drag image is being captured.
+	STATE_OPEN = 1 << 18, // :open, a select's picker is showing.
+	STATE_INVALID = 1 << 19, // :invalid (the constraint validation said so); :valid is its absence on a control that is a candidate.
+	STATE_USER_INVALID = 1 << 20, // :user-invalid, :invalid after the user interacted.
+	STATE_OUT_OF_RANGE = 1 << 21,
+	STATE_INDETERMINATE = 1 << 22,
+	STATE_SELECTED = 1 << 23, // :-godot-selected
+	STATE_USER_VALID = 1 << 24,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -121,6 +128,12 @@ struct Node {
 	NodeType type = NODE_FREE;
 	uint8_t dirty = 0;
 	uint32_t state = 0;
+	// A part of a form control that the user agent made (the thumb of a range, the picker of a select): a real element so the
+	// cascade, layout, hit testing and transitions treat it like any other, but not part of the document the script sees. It
+	// is a child of its control, after the control's own children; children, innerHTML, textContent and the structural
+	// selectors all skip it. Its tag is the reserved name of the part (`-godot-pe-slider-thumb`), which is what the
+	// pseudo-element selectors (`input::-webkit-slider-thumb`) match.
+	bool internal = false;
 	uint32_t generation = 0;
 
 	NodeId parent = INVALID_NODE;
@@ -175,6 +188,8 @@ class Dom {
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
+	int32_t max_depth = INT32_MAX;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -203,6 +218,18 @@ public:
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
+	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes
+	// from outside content asks is_full() first, and insertions that would nest deeper than max_depth are refused.
+	void set_limits(int32_t p_max_nodes, int32_t p_max_depth) {
+		max_nodes = p_max_nodes;
+		max_depth = p_max_depth;
+	}
+	int32_t get_max_nodes() const { return max_nodes; }
+	int32_t get_max_depth() const { return max_depth; }
+	uint32_t get_live_node_count() const { return nodes.size() - free_list.size(); }
+	bool is_full() const { return (int64_t)get_live_node_count() >= (int64_t)max_nodes; }
+	int32_t get_depth(NodeId p_node) const; // Elements between the node and the document: <html> is 1.
+	int32_t get_subtree_height(NodeId p_node) const; // 1 for a node with no children.
 	_FORCE_INLINE_ bool is_alive(NodeId p_node) const { return p_node < nodes.size() && nodes[p_node].type != NODE_FREE; }
 	_FORCE_INLINE_ bool is_alive(NodeId p_node, uint32_t p_generation) const { return is_alive(p_node) && nodes[p_node].generation == p_generation; }
 	_FORCE_INLINE_ const Node &get(NodeId p_node) const { return nodes[p_node]; }
@@ -216,6 +243,19 @@ public:
 	NodeId create_element(const StringName &p_tag);
 	NodeId create_text(const String &p_text);
 	NodeId create_comment(const String &p_text);
+	// Makes a part of p_host (see Node::internal) and appends it after the host's children.
+	NodeId create_internal(NodeId p_host, const StringName &p_tag);
+	// The children of p_node the script can see: the chain stops at the first internal part.
+	_FORCE_INLINE_ NodeId public_first_child(NodeId p_node) const {
+		const NodeId c = nodes[p_node].first_child;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	_FORCE_INLINE_ NodeId public_next_sibling(NodeId p_node) const {
+		const NodeId c = nodes[p_node].next_sibling;
+		return c != INVALID_NODE && nodes[c].internal ? INVALID_NODE : c;
+	}
+	// The first internal part of p_node, or INVALID_NODE.
+	NodeId first_internal_child(NodeId p_node) const;
 
 	// Tree mutation. Each marks the affected nodes dirty and bumps the version.
 	void append_child(NodeId p_parent, NodeId p_child);

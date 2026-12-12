@@ -149,6 +149,25 @@ enum PseudoClass : uint8_t {
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
 	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
+	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
+	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
+	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
+	PSEUDO_OPEN, // :open, :popover-open (a select's picker is showing)
+	PSEUDO_REQUIRED,
+	PSEUDO_OPTIONAL,
+	PSEUDO_READ_ONLY,
+	PSEUDO_READ_WRITE,
+	PSEUDO_VALID,
+	PSEUDO_INVALID,
+	PSEUDO_USER_VALID,
+	PSEUDO_USER_INVALID,
+	PSEUDO_IN_RANGE,
+	PSEUDO_OUT_OF_RANGE,
+	PSEUDO_INDETERMINATE,
+	PSEUDO_DEFAULT,
+	PSEUDO_SELECTED, // :-godot-selected (the chosen day of a calendar, the selected option of a list box)
+	PSEUDO_TODAY, // :-godot-today
+	PSEUDO_OUTSIDE, // :-godot-outside (a day of the neighbouring month)
 	// The states of a scrollbar part (::-webkit-scrollbar and friends); they match only in a compound with such a pseudo-element,
 	// against the state the view asks for (css_set_scrollbar_match_state()).
 	PSEUDO_SB_HORIZONTAL,
@@ -171,6 +190,7 @@ enum PseudoElement : uint8_t {
 	PSEUDO_ELEMENT_PLACEHOLDER,
 	PSEUDO_ELEMENT_SELECTION,
 	PSEUDO_ELEMENT_MARKER,
+	PSEUDO_ELEMENT_PART, // Only inside the selector parser: a part of a form control (see Node::internal); becomes a type selector.
 	PSEUDO_ELEMENT_SCROLLBAR, // ::-webkit-scrollbar: the bar itself (its width and height are the bar's thickness)
 	PSEUDO_ELEMENT_SCROLLBAR_THUMB,
 	PSEUDO_ELEMENT_SCROLLBAR_TRACK,
@@ -295,10 +315,19 @@ enum CascadeOrigin : uint8_t {
 // ---- Parsing entry points (css/css_parser.cpp) ----
 
 void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
-void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet);
+struct Limits;
+// p_limits: the caps to parse under (dom/html_limits.h); null reads them from the project settings.
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, const Limits *p_limits = nullptr);
 void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
 bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
 bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+// While one of these lives, selectors with more than p_max simple selectors (arguments of :is() and the like counted in) fail to
+// parse on this thread, so their rule is dropped. 0 or less: no limit. css_parse_stylesheet() sets it from the project settings.
+struct CssSelectorLimitScope {
+	int32_t previous;
+	explicit CssSelectorLimitScope(int32_t p_max);
+	~CssSelectorLimitScope();
+};
 // The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
 // the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
 // code points, seeded per kind, never 0).

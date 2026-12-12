@@ -67,6 +67,12 @@ HtmlView::HtmlView() {
 	style_engine.set_timeline_provider(&timelines);
 	layout_engine.scrollbars = &scrollbar_support;
 	style_engine.set_user_agent_sheet_enabled(true);
+	limits = Limits::from_project_settings();
+	gate.set_limits(&limits);
+	layout_engine.gate = &gate;
+	measure_engine.gate = &gate;
+	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
+	style_engine.set_max_animations(limits.max_animations);
 	localization.init(this); // localisation
 	dom.set_localizer(&localization);
 }
@@ -90,6 +96,8 @@ void HtmlView::_on_child_renamed() {
 }
 
 HtmlView::~HtmlView() {
+	_tooling_exit_tree();
+	_tooling_free();
 	_clear_overflow_overlay();
 	drag_drop.clear(*this);
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
@@ -99,6 +107,9 @@ HtmlView::~HtmlView() {
 		_disconnect_sheet(s);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
+		_disconnect_sheet(s);
+	}
+	for (const Ref<CssStyleSheet> &s : import_sheets) {
 		_disconnect_sheet(s);
 	}
 	if (document.is_valid()) {
@@ -188,6 +199,7 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 void HtmlView::add_stylesheet_string(const String &p_css) {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();
+	sheet->set_limits(limits);
 	sheet->set_source(p_css);
 	string_sheets.push_back(sheet);
 	sheets_dirty = true;
@@ -209,6 +221,7 @@ void HtmlView::_collect_document_sheets() {
 		_disconnect_sheet(s);
 	}
 	document_sheets.clear();
+	sheet_origins.clear();
 	static const StringName link_tag("link"), style_tag("style"), rel_attr("rel"), href_attr("href");
 	const String doc_path = _document_path();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
@@ -226,6 +239,10 @@ void HtmlView::_collect_document_sheets() {
 			if (!path.contains("://") && !path.begins_with("/") && !doc_path.is_empty()) {
 				path = doc_path.get_base_dir().path_join(path).simplify_path();
 			}
+			if (!gate.allows_path(path)) {
+				gate.warn_once("path:" + path, vformat("HtmlView: <link href> '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+				continue;
+			}
 			Ref<CssStyleSheet> sheet = ResourceLoader::load(path, "CssStyleSheet");
 			if (sheet.is_null()) {
 				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
@@ -233,45 +250,47 @@ void HtmlView::_collect_document_sheets() {
 			}
 			_connect_sheet(sheet);
 			document_sheets.push_back(sheet);
+			SheetOrigin origin;
+			origin.data = &sheet->get_data();
+			origin.file = path;
+			sheet_origins.push_back(origin);
 		} else if (node.tag == style_tag) {
 			Ref<CssStyleSheet> sheet;
 			sheet.instantiate();
+			sheet->set_limits(limits);
 			sheet->set_source(dom.get_text_content(n));
 			document_sheets.push_back(sheet);
+			SheetOrigin origin;
+			origin.data = &sheet->get_data();
+			origin.file = doc_path;
+			origin.style_node = n;
+			if (node.first_child != INVALID_NODE && dom.get(node.first_child).type == NODE_TEXT && dom.get(node.first_child).span.is_valid() && node.first_child == node.last_child) {
+				origin.text_offset = dom.get(node.first_child).span.begin;
+			}
+			sheet_origins.push_back(origin);
 		}
 	}
 }
 
 void HtmlView::_rebuild_sheet_entries() {
 	sheet_entries.clear();
+	for (const Ref<CssStyleSheet> &s : import_sheets) {
+		_disconnect_sheet(s);
+	}
+	import_sheets.clear();
 	int order = 0;
+	Vector<String> import_stack;
 	for (const Ref<CssStyleSheet> &s : components.get_sheets()) { // components: scoped sheets come first, so the page wins ties
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : document_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
-		StyleSheetEntry e;
-		e.sheet = &s->get_data();
-		e.origin = ORIGIN_AUTHOR;
-		e.order = order++;
-		sheet_entries.push_back(e);
+		_add_sheet_entry(s, order, 0, import_stack);
 	}
 }
 
@@ -280,6 +299,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	gate.reset();
+	update_suspended = false;
+	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	painter.clear();
 	layout_tree.clear();
@@ -294,6 +316,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	scroll_positions.clear();
 	document_scroll = Vector2();
 	touch = TouchScroll();
+	html_source = p_html;
 	if (!p_base_path.is_empty()) {
 		base_path = p_base_path;
 	} else if (document.is_valid()) {
@@ -459,12 +482,18 @@ void HtmlView::_update(bool p_force) {
 	if (updating) {
 		return;
 	}
+	if (_update_blocked(p_force)) {
+		return; // The last update ran over its time budget and nothing has changed since (view/html_view_limits.cpp).
+	}
 	bindings.flush(*this); // binding: all model-to-DOM writes happen here, before style, so a frame runs style and layout once
 	if (!p_force && !update_queued && !animating && dom.get_version() == seen_version && !sheets_dirty && !layout_forced && !paint_forced && !style_full) {
 		return;
 	}
 	updating = true;
 	update_queued = false;
+	UpdateBudget::begin(limits.update_budget_ms);
+	const uint64_t restyled_before = style_engine.get_restyled_element_count();
+	bool painted = false;
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
@@ -491,6 +520,7 @@ void HtmlView::_update(bool p_force) {
 	if (sheets_dirty) {
 		_collect_document_sheets();
 		_rebuild_sheet_entries();
+		_tooling_warn_css();
 		style_engine.set_sheets(sheet_entries);
 		sheets_dirty = false;
 		fonts_dirty = true;
@@ -502,8 +532,9 @@ void HtmlView::_update(bool p_force) {
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
-	// 3. Style.
+	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
+		forms.sync_parts(*this); // forms
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
 		if (changed || style_engine.has_active_animations()) {
@@ -517,6 +548,10 @@ void HtmlView::_update(bool p_force) {
 	}
 
 	t_style_done = OS::get_singleton()->get_ticks_usec();
+	if (UpdateBudget::was_tripped()) {
+		_suspend_update("style");
+		return;
+	}
 
 	// 4. Layout, if style or the tree marked it dirty.
 	uint8_t flags = 0;
@@ -551,6 +586,17 @@ void HtmlView::_update(bool p_force) {
 				layout_engine.layout(dom, style_result, size, layout_tree);
 			}
 		}
+		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
+		for (int pass = 0; pass < 3; pass++) {
+			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this);
+			if (!forms.fit_parts(*this) && !placed) {
+				break;
+			}
+			if (style_engine.update(dom, style_result, false)) {
+				animating = true;
+			}
+			layout_engine.layout(dom, style_result, size, layout_tree);
+		}
 		_apply_scroll_offsets();
 		scroller.after_layout(*this);
 		timelines_dirty = true;
@@ -562,8 +608,17 @@ void HtmlView::_update(bool p_force) {
 		display_list.clear();
 		painter.clear();
 	}
+	if (!laid_out && root != INVALID_NODE && forms.popup_needs_placing()) {
+		// The highlighted option of an open picker moved: scroll it into view (nothing else changed, so no layout ran).
+		const bool placed = forms.place_popup(*this);
+		(void)placed;
+	}
 
 	t_layout_done = OS::get_singleton()->get_ticks_usec();
+	if (UpdateBudget::was_tripped()) {
+		_suspend_update("layout");
+		return;
+	}
 
 	// 5. Display list and canvas items.
 	if (root != INVALID_NODE && (laid_out || paint_forced || (flags & DIRTY_PAINT))) {
@@ -585,11 +640,18 @@ void HtmlView::_update(bool p_force) {
 		}
 		ctx.font_size_animating = &font_size_animating;
 		ctx.script_shader_params = &script_shader_params;
+		ctx.gate = &gate;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		t_list_done = OS::get_singleton()->get_ticks_usec();
+		if (UpdateBudget::was_tripped()) {
+			_suspend_update("paint");
+			return;
+		}
+		painter.set_environment(get_viewport() ? get_viewport()->get_viewport_rid() : RID(), Math::abs(get_global_transform_with_canvas().get_scale().x));
 		painter.replay(layout_tree, display_list, get_canvas_item(), repaint_all);
 		paint_forced = false;
+		painted = true;
 	}
 	if (laid_out) {
 		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
@@ -603,6 +665,7 @@ void HtmlView::_update(bool p_force) {
 	update_timings.layout = t_layout_done - t_style_done;
 	update_timings.display_list = t_list_done - t_layout_done;
 	update_timings.paint = t_paint_done - t_list_done;
+	UpdateBudget::end();
 	update_serial++;
 	// The minimum size is measured in a tree of its own, laid out incrementally from the same dirty bits as the main one, so
 	// it runs before they are cleared.
@@ -611,6 +674,7 @@ void HtmlView::_update(bool p_force) {
 	}
 	_scan_and_clear_dirty(flags, true);
 	seen_version = dom.get_version();
+	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
@@ -672,6 +736,7 @@ void HtmlView::_frame(double p_delta) {
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	_tooling_tick(p_delta);
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
 	for (const StyleEvent &ev : style_engine.take_events()) {
@@ -951,6 +1016,7 @@ void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
 void HtmlView::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_ENTER_TREE: {
+			_tooling_enter_tree();
 			system_env.valid = false; // Another window or screen may answer differently.
 			set_process_internal(true);
 			ensure_input_actions();
@@ -968,6 +1034,7 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
+			_tooling_exit_tree();
 			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
 				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
 			}
@@ -995,7 +1062,9 @@ void HtmlView::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
-			_frame(get_process_delta_time());
+			if (!manual_clock) {
+				_frame(get_process_delta_time());
+			}
 		} break;
 		case NOTIFICATION_FOCUS_ENTER: {
 			if (_alive(remembered_focus) && !_alive(focused) && !view_inert) {
@@ -1181,6 +1250,7 @@ TypedArray<HtmlElement> HtmlView::query_selector_all(const String &p_selectors) 
 
 Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 	ERR_FAIL_COND_V_MSG(p_tag.is_empty(), Ref<HtmlElement>(), "An element needs a tag name.");
+	ERR_FAIL_COND_V_MSG(dom.is_full(), Ref<HtmlElement>(), vformat("The page has reached max_dom_nodes (%d).", dom.get_max_nodes()));
 	return get_element_handle(dom.create_element(StringName(p_tag.to_lower())));
 }
 
@@ -1432,6 +1502,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		Dictionary d;
 		String kind = "ua";
 		String selector, sheet_path, property, value;
+		Dictionary location;
 		int style_index = -1;
 		bool important = false;
 		if (m.origin == ORIGIN_PRESENTATIONAL) {
@@ -1470,6 +1541,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 						value = style_text->substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
 					}
 					selector = "element.style";
+					location = _locate_inline(p_element->node, decl.span.begin);
 				}
 			}
 		}
@@ -1482,6 +1554,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 				const CssDeclaration &decl = rule.declarations[m.declaration_index];
 				property = String(decl.name);
 				important = decl.important;
+				location = _locate(m.sheet, decl.span.is_valid() ? decl.span.begin : rule.span.begin);
 				if (decl.value_span.is_valid()) {
 					value = m.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges();
 				}
@@ -1496,6 +1569,18 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["value"] = value;
 		d["important"] = important;
 		d["overridden"] = m.overridden;
+		int sheet_index = -1;
+		for (int i = 0; i < sheet_entries.size() && m.sheet; i++) {
+			if (sheet_entries[i].sheet == m.sheet) {
+				sheet_index = i;
+				break;
+			}
+		}
+		d["sheet_index"] = sheet_index;
+		d["declaration_index"] = m.declaration_index;
+		d["file"] = location.get("file", String());
+		d["line"] = location.get("line", 0);
+		d["column"] = location.get("column", 0);
 		result.push_back(d);
 	}
 	return result;
@@ -1560,6 +1645,10 @@ void HtmlView::_register_font_faces() {
 		String path = url;
 		if (!path.contains("://") && !path.begins_with("/") && !base.is_empty()) {
 			path = base.get_base_dir().path_join(path).simplify_path();
+		}
+		if (!gate.allows_path(path)) {
+			gate.warn_once("path:" + path, vformat("HtmlView: @font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path));
+			continue;
 		}
 		// An exported project holds the imported .fontdata, not the source .woff2/.ttf (the import remap), so go through
 		// the resource loader first; reading the raw file only works from a project folder.
@@ -1752,6 +1841,13 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
+	ClassDB::bind_method(D_METHOD("get_update_stats"), &HtmlView::get_update_stats);
+	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::get_css_warnings);
+	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
+	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
+	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);
+	ClassDB::bind_method(D_METHOD("clear_highlight"), &HtmlView::clear_highlight);
+	ClassDB::bind_method(D_METHOD("get_element_at", "point"), &HtmlView::get_element_at);
 	ClassDB::bind_method(D_METHOD("get_paint_stats"), &HtmlView::get_paint_stats);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &HtmlView::get_focused_element);
 	ClassDB::bind_method(D_METHOD("is_dragging"), &HtmlView::is_dragging);
@@ -1773,6 +1869,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("move_focus", "direction"), &HtmlView::navigate_spatial);
 
 	_bind_accessibility_methods();
+	_bind_sound_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
@@ -1814,8 +1911,13 @@ void HtmlView::_bind_methods() {
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_AUTO);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_BITMAP);
 	BIND_ENUM_CONSTANT(TEXT_RENDERING_MSDF);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_NONE);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_OVERDRAW);
+	BIND_ENUM_CONSTANT(DEBUG_DRAW_PAINT_FLASH);
 	BIND_ENUM_CONSTANT(DIR_UP);
 	BIND_ENUM_CONSTANT(DIR_DOWN);
 	BIND_ENUM_CONSTANT(DIR_LEFT);
 	BIND_ENUM_CONSTANT(DIR_RIGHT);
+	_bind_limits_methods();
+	_bind_test_methods();
 }

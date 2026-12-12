@@ -30,6 +30,7 @@
 
 #include "html_view_scroll.h"
 
+#include "../dom/html_limits.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
@@ -181,6 +182,9 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 		stack.push_back(c);
 	}
 	while (!stack.is_empty()) {
+		if (UpdateBudget::exceeded()) {
+			break; // the update ran out of time (task 201): snap with the areas found so far
+		}
 		const BoxId x = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = tree.boxes[x];
@@ -1204,7 +1208,7 @@ bool ViewTimelines::find_named(NodeId p_from, const StringName &p_name, Source &
 		if (!ss || ss->timeline_scope.is_empty() || !(ss->timeline_scope.has(p_name) || ss->timeline_scope.has(StringName("all")))) {
 			continue;
 		}
-		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE; d = dom.next_in_tree_order(d, scope)) {
+		for (NodeId d = dom.next_in_tree_order(scope, scope); d != INVALID_NODE && !UpdateBudget::exceeded(); d = dom.next_in_tree_order(d, scope)) {
 			if (dom.get(d).type != NODE_ELEMENT) {
 				continue;
 			}

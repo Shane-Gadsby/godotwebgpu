@@ -92,6 +92,8 @@ static const CssKeyword kw_cursor[] = {
 };
 static const CssKeyword kw_user_select[] = { { "auto", 0 }, { "none", 1 }, { "text", 2 }, { "all", 3 }, { "contain", 2 } };
 // -godot-text-rendering: which glyph source draws text (0 auto, 1 bitmap, 2 msdf); the values are HtmlView.TextRendering.
+static const CssKeyword kw_appearance[] = { { "auto", 0 }, { "none", 1 }, { "base-select", 2 }, { "base", 2 }, { "button", 0 }, { "textfield", 0 }, { "menulist", 0 }, { "menulist-button", 0 }, { "checkbox", 0 }, { "radio", 0 }, { "searchfield", 0 }, { "textarea", 0 }, { "listbox", 0 }, { "push-button", 0 }, { "slider-horizontal", 0 }, { "square-button", 0 }, { "meter", 0 }, { "progress-bar", 0 }, { "inner-spin-button", 0 }, { "slider-vertical", 0 }, { "sliderthumb-horizontal", 0 }, { "sliderthumb-vertical", 0 }, { "media-slider", 0 }, { "caret", 0 }, { "menulist-text", 0 }, { "menulist-textfield", 0 }, { "scrollbarbutton-down", 0 } };
+static const CssKeyword kw_resize[] = { { "none", 0 }, { "both", 1 }, { "horizontal", 2 }, { "vertical", 3 }, { "block", 3 }, { "inline", 2 } };
 static const CssKeyword kw_text_rendering[] = { { "auto", 0 }, { "bitmap", 1 }, { "msdf", 2 } };
 static const CssKeyword kw_focus_wrap[] = { { "none", 0 }, { "wrap", 1 } };
 static const CssKeyword kw_haptic[] = { { "none", 0 }, { "tick", 1 }, { "light", 2 }, { "medium", 3 }, { "heavy", 4 }, { "rumble", 5 } };
@@ -109,6 +111,8 @@ static const CssKeyword kw_range_name[] = { { "normal", 0 }, { "cover", 1 }, { "
 // image-rendering: crisp-edges and pixelated draw with nearest filtering; every other value is the smooth default.
 static const CssKeyword kw_forced_color_adjust[] = { { "auto", 0 }, { "none", 1 }, { "preserve-parent-color", 2 } };
 static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
+static const CssKeyword kw_blend_mode[] = { { "normal", 0 }, { "multiply", 1 }, { "screen", 2 }, { "overlay", 3 }, { "darken", 4 }, { "lighten", 5 }, { "color-dodge", 6 }, { "color-burn", 7 }, { "hard-light", 8 }, { "soft-light", 9 }, { "difference", 10 }, { "exclusion", 11 }, { "hue", 12 }, { "saturation", 13 }, { "color", 14 }, { "luminosity", 15 }, { "plus-lighter", 16 } };
+static const CssKeyword kw_isolation[] = { { "auto", 0 }, { "isolate", 1 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };

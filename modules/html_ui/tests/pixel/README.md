@@ -47,3 +47,28 @@ Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name
 entry in `tolerances.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,
 see FAIL, change it back): the exact fixtures failed at 14% and 9.6% off when the slice was 15 instead of 16 and when
 `pixelated` was removed.
+
+## filter, backdrop-filter, mix-blend-mode (task 179)
+
+Chrome draws these the same way, so they are compared pixel by pixel like the rest. Measured on Forward+ (Vulkan, the card), Chrome 159:
+
+| fixture | what | off pixels | mean | max channel |
+|---|---|---|---|---|
+| `filter_blur` | blur(1.5px) to blur(25px) | 0.000% | 0.33 | 7 |
+| `filter_color` | the eight colour functions and three chains | 0.021% | 0.21 | 31 |
+| `filter_dropshadow` | alpha-shaped drop-shadow on a PNG and boxes, double glow | 0.129% | 0.38 | 68 |
+| `filter_nested` | rounded overflow clip, opacity and transform on a filtered element | 0.5% | 0.91 | 137 |
+| `backdrop_blur` | three overlapping frosted panels | 0.12% | 1.39 | 92 |
+| `backdrop_shapes` | circle, elliptic radii, rotated, 30px blur, own opacity | 0.005% | 1.67 | 54 |
+| `blend_modes` | all 16 blend modes over a gradient | 0.19% | 0.45 | 63 |
+| `blend_context` | z-index contexts, rotation, opacity, a faded ancestor, isolation | 0.23% | 0.37 | 81 |
+| `blend_alpha` | plus-lighter and translucent sources | 0.085% | 0.23 | 52 |
+
+Where the rest comes from: a blur of more than a few pixels reads the engine's own blurred mip levels of the back buffer
+(`filter_effects.cpp`), so its kernel is the engine's, not Skia's; the corners of a rounded backdrop panel are anti-aliased
+differently; the blurred copy of a clipped corner (`filter_nested`) is not rounded, only the unblurred read is. On Forward
+Mobile (raster mip filter) `filter_nested` and `backdrop_blur` are about 0.1 over their means.
+
+`look/fx_*.html` and `look_fx.gd` / `look_chrome.mjs <page>` make the look hand-off pictures (800x600 side by side with Chrome);
+`look_fx.gd --video fx_hover --toggle c1,c2,c3,t1,t2,t3` plays a hover transition of filter and backdrop-filter for
+`--write-movie`.

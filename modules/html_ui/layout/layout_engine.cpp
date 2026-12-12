@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
 
@@ -263,6 +264,9 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 			return cached;
 		}
 	}
+	if (UpdateBudget::exceeded()) {
+		return 0.0f; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
 	const ComputedStyle &s = st(p_box);
 	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
@@ -492,6 +496,9 @@ float LayoutEngine::content_to_border_height(BoxId p_box, float p_content_height
 // layout_box / move_box
 
 void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame) {
+	if (UpdateBudget::exceeded()) {
+		return; // The update is over time (dom/html_limits.h): the view throws this layout away.
+	}
 	Box &bx = tree->boxes[p_box];
 	bx.last_space = p_space;
 	bx.last_cb_width = p_cb_width;
@@ -797,8 +804,15 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && (bx2.style->overflow_x != OVERFLOW_VISIBLE || bx2.style->overflow_y != OVERFLOW_VISIBLE);
 	if (clips && bx2.style && bx2.style->is_scroll_container()) {
 		Rect2 pr = bx2.scrollport_rect();
-		// What scrolls is what is inside the box: its own border and scrollbars are not scrollable overflow.
-		Rect2 all = have_children ? pr.merge(children_ink) : pr;
+		// The scrollable overflow starts from the scrollport: the border and the scrollbars around it are not scrolled into.
+		Rect2 own = pr;
+		for (int i = 0; i < bx2.text_fragments.size(); i++) {
+			own = own.merge(bx2.text_fragments[i].rect);
+		}
+		for (int i = 0; i < bx2.inline_fragments.size(); i++) {
+			own = own.merge(bx2.inline_fragments[i].border_rect);
+		}
+		Rect2 all = have_children ? own.merge(children_ink) : own;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
 		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
@@ -930,7 +944,7 @@ bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssig
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}
@@ -974,7 +988,7 @@ void assign_containing_blocks(FlowCtx &p_ctx, LayoutTree &r_tree) {
 			}
 			if (p_ctx.establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}

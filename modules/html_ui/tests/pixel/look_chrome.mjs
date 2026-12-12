@@ -1,5 +1,8 @@
 // Look hand-off, Chrome half: a screenshot of look/game_ui.html at 800x600 (what Chrome makes of it: the -godot-* properties are
 // unknown to it, so the StyleBox panels and the glow button come out plain). results/look/chrome.png
+//
+//   node look_chrome.mjs [page ...]      other pages of look/ (fx_frosted_hud, fx_dropshadow_icons, fx_blend_sampler: filter,
+//                                        backdrop-filter and mix-blend-mode, which Chrome draws the same way): results/look/<page>_chrome.png
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -37,12 +40,16 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--font-render-hinting=none"];
 const exe = chromeExecutable();
 const browser = await launchChrome({mode: "plain", headless: true, args, pw, ...(fs.existsSync(exe) ? {executablePath: exe} : {})});
+const pages = process.argv.slice(2).length ? process.argv.slice(2) : ["game_ui"];
 const page = await (await browser.newContext({viewport: {width: 800, height: 600}, deviceScaleFactor: 1})).newPage();
-await page.goto(`http://127.0.0.1:${server.address().port}/look/game_ui.html`, {waitUntil: "load"});
-await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
-await page.evaluate(() => document.fonts.ready);
 fs.mkdirSync(path.join(HERE, "results", "look"), {recursive: true});
-await page.screenshot({path: path.join(HERE, "results", "look", "chrome.png"), clip: {x: 0, y: 0, width: 800, height: 600}});
+for (const name of pages) {
+	await page.goto(`http://127.0.0.1:${server.address().port}/look/${name}.html`, {waitUntil: "load"});
+	await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())));
+	await page.evaluate(() => document.fonts.ready);
+	const out = name === "game_ui" ? "chrome.png" : `${name}_chrome.png`;
+	await page.screenshot({path: path.join(HERE, "results", "look", out), clip: {x: 0, y: 0, width: 800, height: 600}});
+	console.log(`look_chrome: results/look/${out}`);
+}
 await browser.close();
 server.close();
-console.log("look_chrome: results/look/chrome.png");

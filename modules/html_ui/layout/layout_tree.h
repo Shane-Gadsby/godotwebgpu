@@ -148,6 +148,7 @@ struct Box {
 	Rect2 border_rect;
 	EdgeSizes margin, border, padding; // used values, px
 	float first_baseline = NAN; // view-space y, NAN when none
+	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
 	Vector2 scroll_offset; // current scroll position (set by the view)
@@ -334,6 +335,7 @@ public:
 
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;
+	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);

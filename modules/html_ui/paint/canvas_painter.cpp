@@ -30,6 +30,9 @@
 
 #include "canvas_painter.h"
 
+#include "filter_effects.h"
+#include "paint_debug.h"
+
 #include "core/io/image.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
@@ -333,6 +336,26 @@ static String mask_shader_code() {
 
 static RID shared_shader;
 static RID shared_mask_shader;
+static RID shared_blend_shader;
+static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
+
+static RID get_blend_shader() {
+	if (!shared_blend_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_blend_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_blend_shader, html_ui_blend_shader_code());
+	}
+	return shared_blend_shader;
+}
+
+static RID get_filter_shader(bool p_backdrop) {
+	RID &shader = shared_filter_shader[p_backdrop ? 1 : 0];
+	if (!shader.is_valid() && RenderingServer::get_singleton()) {
+		shader = RenderingServer::get_singleton()->shader_create();
+		const String code = html_ui_filter_shader_code(p_backdrop);
+		RenderingServer::get_singleton()->shader_set_code(shader, code);
+	}
+	return shader;
+}
 
 static RID get_shared_shader() {
 	if (!shared_shader.is_valid() && RenderingServer::get_singleton()) {
@@ -351,6 +374,16 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_mask_shader);
 	}
 	shared_mask_shader = RID();
+	if (shared_blend_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_blend_shader);
+	}
+	shared_blend_shader = RID();
+	for (RID &shader : shared_filter_shader) {
+		if (shader.is_valid() && RenderingServer::get_singleton()) {
+			RenderingServer::get_singleton()->free_rid(shader);
+		}
+		shader = RID();
+	}
 }
 
 static RID get_shared_mask_shader() {
@@ -400,6 +433,19 @@ void CanvasPainter::_free_node(Node *p_node) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
+		stats.freed++;
+	}
+	if (rs && p_node->viewport.is_valid()) {
+		rs->free_rid(p_node->viewport);
+	}
+	if (rs && p_node->anchor.is_valid()) {
+		rs->free_rid(p_node->anchor);
+	}
+	if (rs && p_node->canvas.is_valid()) {
+		rs->free_rid(p_node->canvas);
+	}
+	if (rs && p_node->extra_item.is_valid()) {
+		rs->free_rid(p_node->extra_item);
 		stats.freed++;
 	}
 	if (rs && p_node->material.is_valid()) {
@@ -935,10 +981,75 @@ void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
 	p_node->material_hash = p_spec.params_hash;
 }
 
+// The variance (px^2) of each mip level of the back buffer, which the engine blurs as it makes it (CopyEffects::gaussian_blur: each
+// level adds a Gaussian of about 1.8 of its own texels, so the deviation roughly doubles per level). Measured on the compute
+// path (Forward+) by blurring an edge and reading the width of its slope, and the same on the raster path (Mobile, a lighter 13-tap kernel;
+// the last three of its levels are extrapolated, the 8 bit buffer cannot show their slope).
+static PackedFloat32Array _filter_lod_variances() {
+	static const float compute_path[8] = { 0.0f, 12.8f, 60.9f, 260.0f, 1049.0f, 4200.0f, 16800.0f, 67000.0f };
+	static const float raster_path[8] = { 0.0f, 3.0f, 13.2f, 41.0f, 204.0f, 860.0f, 3600.0f, 15000.0f };
+	static const bool mobile = RenderingServer::get_singleton() && RenderingServer::get_singleton()->get_current_rendering_method() != "forward_plus";
+	const float *src = mobile ? raster_path : compute_path;
+	PackedFloat32Array a;
+	a.resize(8);
+	for (int i = 0; i < 8; i++) {
+		a.write[i] = src[i];
+	}
+	return a;
+}
+
+// A filter's uniforms and the rect its draw covers: on the group's own item for a filter layer, on the node's second item for a
+// backdrop filter.
+void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->material.is_valid()) {
+		return;
+	}
+	const RID m = p_node->material;
+	rs->material_set_param(m, "rect_size", p_spec.rect.size);
+	rs->material_set_param(m, "sigma", p_spec.sigma);
+	rs->material_set_param(m, "pre_count", p_spec.pre_count);
+	rs->material_set_param(m, "post_count", p_spec.post_count);
+	PackedFloat32Array stages;
+	stages.resize(FilterSpec::MAX_STAGES * 5 * 4);
+	for (int i = 0; i < stages.size(); i++) {
+		stages.write[i] = p_spec.stages[i];
+	}
+	rs->material_set_param(m, "stages", stages);
+	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
+	PackedFloat32Array params;
+	PackedFloat32Array colors;
+	params.resize(8);
+	colors.resize(8);
+	for (int i = 0; i < 2; i++) {
+		for (int k = 0; k < 4; k++) {
+			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
+		}
+		colors.write[i * 4 + 0] = p_spec.shadow_color[i].r;
+		colors.write[i * 4 + 1] = p_spec.shadow_color[i].g;
+		colors.write[i * 4 + 2] = p_spec.shadow_color[i].b;
+		colors.write[i * 4 + 3] = p_spec.shadow_color[i].a;
+	}
+	rs->material_set_param(m, "shadow_params", params);
+	rs->material_set_param(m, "shadow_color", colors);
+	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
+	rs->material_set_param(m, "strength", p_spec.strength);
+	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
+	rs->material_set_param(m, "clip_rad", Vector4(p_spec.clip_radii[0], p_spec.clip_radii[1], p_spec.clip_radii[2], p_spec.clip_radii[3]));
+	rs->material_set_param(m, "lod_var", _filter_lod_variances());
+	const RID target = p_spec.backdrop ? p_node->extra_item : p_node->item;
+	rs->canvas_item_clear(target);
+	rs->canvas_item_add_rect(target, p_spec.rect, Color(1, 1, 1, 1));
+	p_node->material_hash = p_spec.hash;
+}
+
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
 void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf) {
+	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
+		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
+	}
 	if (!p_msdf) {
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;
@@ -1191,11 +1302,31 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_PUSH_CLIP:
 			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
 			break;
+		case PAINT_BACKDROP_FILTER:
+			// Its params change the item, not the key (FilterSpec::hash is the spec's `extra`); only the shader's variant is structural.
+			h = hmix(h, list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size() && list->filters[p_op.filter_index].mipmaps ? 2 : 1);
+			break;
 		case PAINT_PUSH_LAYER:
+			if (p_op.viewport_index >= 0) {
+				// Its rect, transform, opacity and blend mode change the layer's items, not the key (ViewportSpec::hash is the spec's `extra`).
+				h = hmix(h, 0x71E3D00);
+				break;
+			}
+			if (list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size()) {
+				// A filter layer is keyed on all of it but the filter's own params (FilterSpec::hash is the spec's `extra`).
+				h = hfloat(h, p_op.opacity);
+				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				h = hfloat(h, p_op.ancestor_alpha);
+				h = hmix(h, list->filters[p_op.filter_index].mipmaps ? 0xF117E02 : 0xF117E01);
+				break;
+			}
 			if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
 				// -godot-material: the key holds everything; nothing of such a layer moves in place.
 				h = hfloat(h, p_op.opacity);
 				h = hbytes(h, &p_op.transform, sizeof(Transform2D));
+				if (p_op.ancestor_alpha != 1.0f) {
+					h = hfloat(h, p_op.ancestor_alpha);
+				}
 				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
 				h = hmix(h, mat.is_valid() ? (uint64_t)mat->get_instance_id() : 0);
 				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
@@ -1360,6 +1491,12 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	_begin_record(p_node->item, start, rows);
 	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
 		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+			}
+		}
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -1388,9 +1525,23 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	_end_record(p_node);
 }
 
+// The opacity of a layer that is a canvas group (a filter or a material): the group draws its picture with `self_modulate`, which its
+// children do not inherit. What the layers around it pass down (a plain opacity layer is a modulate the items below it inherit) is
+// taken back for the children, and goes onto the picture instead, so that it applies once.
+void CanvasPainter::_set_group_opacity(RID p_item, const PaintOp &p_op) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float inherited = MAX(p_op.ancestor_alpha, 0.001f);
+	rs->canvas_item_set_modulate(p_item, Color(1, 1, 1, 1.0f / inherited));
+	rs->canvas_item_set_self_modulate(p_item, Color(1, 1, 1, p_op.opacity * inherited));
+}
+
 void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (p_spec.kind == Node::VIEWPORT) {
+		_record_viewport(p_node, p_spec);
+		return;
+	}
 	if (p_spec.kind == Node::CLIP) {
 		if (!op.shape.is_rounded()) {
 			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
@@ -1424,6 +1575,26 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		_end_record(p_node);
 		return;
 	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+	}
+	if (op.filter_index >= 0 && op.filter_index < list->filters.size()) {
+		rs->canvas_item_set_transform(p_node->item, op.transform);
+		// filter: a canvas group whose own draw runs the filter shader over the picture of the element and what is inside it. The
+		// group's region is the layer's rect plus what the blur reaches past it, so the mip levels the taps read are made.
+		const FilterSpec &fs = list->filters[op.filter_index];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_filter_shader(false));
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		const float reach = MIN(6.0f * MAX(fs.sigma, MAX(fs.shadow_params[0][2], fs.shadow_params[1][2])), 400.0f);
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + reach, false, 0.0f, fs.mipmaps);
+		_set_group_opacity(p_node->item, op);
+		_apply_filter(p_node, fs);
+		if (record_digest) {
+			p_node->digest = hbytes(hfloat(hbytes(0x1A4E3ULL, &op.transform, sizeof(Transform2D)), op.opacity), &fs.hash, sizeof(uint64_t));
+		}
+		return;
+	}
 	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
 		rs->canvas_item_set_transform(p_node->item, op.transform);
 		// -godot-material: a canvas group whose own draw (a rect over the box and the margin round it) runs the user's shader, which
@@ -1434,7 +1605,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		_apply_material(p_node, spec);
 		rs->canvas_item_set_material(p_node->item, p_node->material);
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
-		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, op.opacity));
+		_set_group_opacity(p_node->item, op);
 		rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
 		if (record_digest) {
 			p_node->digest = hbytes(hfloat(hbytes(0x1A4E2ULL, &op.transform, sizeof(Transform2D)), op.opacity), &op.shape.rect, sizeof(Rect2));
@@ -1447,6 +1618,9 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 	if (p_op.resource_index >= 0 && list && p_op.resource_index < list->materials.size()) {
 		return 0; // A -godot-material layer is keyed on all of it.
+	}
+	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
+		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
 	}
 	return hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
 }
@@ -1466,6 +1640,98 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 	}
 }
 
+// backdrop-filter. The engine copies the back buffer for an item that asks (`copy_to_backbuffer`) before drawing it, and a second item
+// whose material reads the screen texture then sees that copy, so: the node's own item asks for the copy and has nothing to draw,
+// its child draws the filter shader's output over the border box. Two items, so that the copy is made before the child's mip
+// levels are (the engine builds those when the draw that needs them comes up, and only copies on the item that asks).
+void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.filter_index < 0 || op.filter_index >= list->filters.size()) {
+		return;
+	}
+	const FilterSpec &fs = list->filters[op.filter_index];
+	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_filter_shader(true));
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	_apply_filter(p_node, fs);
+	if (record_digest) {
+		p_node->digest = hbytes(0xBAC4D50ULL, &fs.hash, sizeof(uint64_t));
+	}
+}
+
+uint64_t CanvasPainter::_viewport_hash(const ViewportSpec &p_spec) const {
+	return hfloat(hmix(p_spec.hash, 0x71E3), render_scale);
+}
+
+// mix-blend-mode, isolation. The layer's items are drawn into a viewport of their own (the children of the node attach to its
+// canvas, under an anchor item that maps the page's coordinates onto the viewport), and the node's own two items composite its
+// picture: the first asks the engine for a copy of the render target behind it, the second draws the picture over its rect with
+// the blend shader, which reads that copy as the backdrop.
+void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.viewport_index < 0 || op.viewport_index >= list->viewports.size()) {
+		return;
+	}
+	if (track_repaints) {
+		const ViewportSpec &tracked = list->viewports[op.viewport_index];
+		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
+	}
+	p_node->viewport = rs->viewport_create();
+	p_node->canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
+	rs->viewport_set_transparent_background(p_node->viewport, true);
+	// Only while its picture is drawn by a visible item: a hidden page costs no render.
+	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(p_node->viewport, true);
+	rs->viewport_set_active(p_node->viewport, true);
+	if (parent_viewport.is_valid()) {
+		rs->viewport_set_parent_viewport(p_node->viewport, parent_viewport);
+	}
+	p_node->anchor = _new_item(p_node->canvas);
+	stats.created++;
+	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
+	p_node->extra_item = _new_item(p_node->item);
+	stats.created++;
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, get_blend_shader());
+	rs->canvas_item_set_material(p_node->extra_item, p_node->material);
+	rs->material_set_param(p_node->material, "picture", rs->viewport_get_texture(p_node->viewport));
+	_apply_viewport(p_node, list->viewports[op.viewport_index]);
+	if (record_digest) {
+		p_node->digest = hbytes(0x71E3D0ULL, &list->viewports[op.viewport_index].hash, sizeof(uint64_t));
+	}
+}
+
+void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!p_node->viewport.is_valid()) {
+		return;
+	}
+	const float scale = MAX(render_scale, 0.1f);
+	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	// Page coordinates to viewport pixels: the rect's corner to the origin, then the scale.
+	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
+	rs->canvas_item_clear(p_node->extra_item);
+	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
+	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
+	rs->material_set_param(p_node->material, "nested", p_node->in_viewport ? 1.0f : 0.0f);
+	p_node->material_hash = _viewport_hash(p_spec);
+}
+
+void CanvasPainter::set_environment(RID p_parent_viewport, float p_scale) {
+	p_scale = Math::round(CLAMP(p_scale, 0.1f, 16.0f) * 100.0f) / 100.0f;
+	parent_viewport = p_parent_viewport;
+	render_scale = p_scale;
+}
+
 CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	const Spec &spec = specs[p_spec];
 	Node *node = memnew(Node);
@@ -1473,7 +1739,8 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->key = spec.key;
 	node->content = spec.content;
 	node->params = spec.params;
-	node->item = _new_item(p_parent->item);
+	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
+	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
 	if (spec.kind == Node::RUN) {
 		RenderingServer::get_singleton()->canvas_item_set_material(node->item, material);
@@ -1481,6 +1748,8 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 			RenderingServer::get_singleton()->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 		}
 		_record_run(node, spec);
+	} else if (spec.kind == Node::BACKDROP) {
+		_record_backdrop(node, spec);
 	} else {
 		_record_group(node, spec);
 		_reconcile(node, p_spec);
@@ -1554,9 +1823,19 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 			if (node->content != spec.content) {
 				_reconcile(node, spec_of[k]);
 				node->content = spec.content;
-				if (node->kind == Node::LAYER && node->material.is_valid()) {
+				if (node->kind == Node::VIEWPORT) {
 					const PaintOp &push = list->ops[spec.op_begin];
-					if (push.resource_index >= 0 && push.resource_index < list->materials.size() && node->material_hash != list->materials[push.resource_index].params_hash) {
+					if (push.viewport_index >= 0 && push.viewport_index < list->viewports.size() && node->material_hash != _viewport_hash(list->viewports[push.viewport_index])) {
+						_apply_viewport(node, list->viewports[push.viewport_index]);
+					}
+				}
+				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP) && node->material.is_valid()) {
+					const PaintOp &push = list->ops[spec.op_begin];
+					if (push.filter_index >= 0 && push.filter_index < list->filters.size()) {
+						if (node->material_hash != list->filters[push.filter_index].hash) {
+							_apply_filter(node, list->filters[push.filter_index]);
+						}
+					} else if (push.resource_index >= 0 && push.resource_index < list->materials.size() && node->material_hash != list->materials[push.resource_index].params_hash) {
 						_apply_material(node, list->materials[push.resource_index]);
 					}
 				}
@@ -1660,11 +1939,15 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 			case PAINT_PUSH_LAYER: {
 				flush_run();
 				Spec group;
-				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : Node::LAYER;
+				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
-					if (op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
+					if (op.viewport_index >= 0 && op.viewport_index < p_list.viewports.size()) {
+						group.extra = _viewport_hash(p_list.viewports[op.viewport_index]);
+					} else if (op.filter_index >= 0 && op.filter_index < p_list.filters.size()) {
+						group.extra = p_list.filters[op.filter_index].hash;
+					} else if (op.resource_index >= 0 && op.resource_index < p_list.materials.size()) {
 						group.extra = p_list.materials[op.resource_index].params_hash;
 					}
 				}
@@ -1673,6 +1956,19 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Frame f;
 				f.spec = _add_spec(frames[frames.size() - 1].spec, group);
 				frames.push_back(f);
+			} break;
+			case PAINT_BACKDROP_FILTER: {
+				flush_run();
+				Spec backdrop;
+				backdrop.kind = Node::BACKDROP;
+				backdrop.key = hmix(_hash_op(op), (uint64_t)backdrop.kind);
+				backdrop.extra = op.filter_index >= 0 && op.filter_index < p_list.filters.size() ? p_list.filters[op.filter_index].hash : 0;
+				backdrop.content = hmix(backdrop.key, backdrop.extra);
+				backdrop.op_begin = i;
+				backdrop.op_end = i + 1;
+				Frame &f = frames[frames.size() - 1];
+				_add_spec(f.spec, backdrop);
+				f.acc = hmix(f.acc, backdrop.content);
 			} break;
 			case PAINT_POP_CLIP:
 			case PAINT_POP_LAYER:

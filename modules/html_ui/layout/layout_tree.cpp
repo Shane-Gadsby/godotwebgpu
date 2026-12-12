@@ -80,10 +80,7 @@ namespace {
 
 struct HitCtx {
 	const LayoutTree &tree;
-	Vector2 point; // in the view, as the pointer gives it
-	// The scroll containers between the root and the box being tested, with the content offset that starts at each (the sum of
-	// the scroll offsets down to and including it).
-	mutable LocalVector<Pair<BoxId, Vector2>> chain;
+	Vector2 point; // In view space; a box's frame is this plus the scroll of the boxes around it (see hit_box()).
 };
 
 // Paint order classes (CSS 2 Appendix E, simplified to one level of stacking per parent): negative z-index, in flow,
@@ -94,7 +91,8 @@ int paint_class(const Box &p_box) {
 		return 1;
 	}
 	bool positioned = s->position != POSITION_STATIC;
-	if (!positioned && s->transform.is_empty()) {
+	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
+	if (!positioned && s->transform.is_empty() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -122,92 +120,83 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 	return p_box.border_rect.has_point(p_point);
 }
 
-// p_point is where the pointer is in the frame of p_id's parent's content: the view's, moved by every scroll above. Positioned
-// boxes whose containing block is further up are not moved by the scrolling below it, and fixed boxes by none.
-BoxId hit_box(const HitCtx &p_ctx, BoxId p_id, const Vector2 &p_point) {
-	const Box &bx = p_ctx.tree.boxes[p_id];
+// p_shift: what the scroll of the boxes this one is inside adds to the pointer to put it in this box's own coordinates (the
+// boxes sit where layout put them; scrolling moves what is painted and what can be hit, not the boxes). A fixed box is not
+// scrolled by its ancestors.
+BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &p_clip_in, Vector2 p_shift = Vector2()) {
+	const Box &bx = p_ctx_in.tree.boxes[p_id];
 	if (bx.type == BOX_TEXT) {
 		return INVALID_BOX;
 	}
-	Vector2 point = p_point;
-	if (bx.style && bx.type != BOX_TEXT) {
-		if (bx.style->position == POSITION_FIXED) {
-			point = p_ctx.point;
-		} else if (bx.style->position == POSITION_ABSOLUTE && bx.containing_block != INVALID_BOX) {
-			// The scrolling that moves it is that of its containing block and everything above: not of a scroll container
-			// between the two, which it is not inside.
-			Vector2 moved;
-			for (BoxId cb = bx.containing_block; cb != INVALID_BOX && moved == Vector2(); cb = p_ctx.tree.boxes[cb].parent) {
-				for (uint32_t i = 0; i < p_ctx.chain.size(); i++) {
-					if (p_ctx.chain[i].first == cb) {
-						moved = p_ctx.chain[i].second;
-						break;
-					}
-				}
-			}
-			point = p_ctx.point + moved;
-		}
+	bool p_has_clip_local = p_has_clip;
+	Rect2 p_clip = p_clip_in;
+	if (bx.style && bx.style->position == POSITION_FIXED && p_shift != Vector2()) {
+		p_shift = Vector2();
+		p_has_clip_local = false;
 	}
-	const bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
-	bool descend = true;
-	Vector2 child_point = point;
-	bool pushed = false;
+	p_has_clip = p_has_clip_local;
+	HitCtx p_ctx{ p_ctx_in.tree, p_ctx_in.point + p_shift };
+	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
+		return INVALID_BOX;
+	}
+	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
+	bool child_has_clip = p_has_clip;
+	Rect2 child_clip = p_clip;
+	Vector2 child_shift = p_shift;
 	if (clips) {
-		descend = bx.scrollport_rect().has_point(point);
-		if (bx.style->is_scroll_container() && (bx.scroll_offset.x != 0.0f || bx.scroll_offset.y != 0.0f)) {
-			child_point = point + bx.scroll_offset;
-			const Vector2 base = p_ctx.chain.is_empty() ? Vector2() : p_ctx.chain[p_ctx.chain.size() - 1].second;
-			p_ctx.chain.push_back(Pair<BoxId, Vector2>(p_id, base + bx.scroll_offset));
-			pushed = true;
-		}
+		Rect2 pr = bx.scrollport_rect();
+		child_clip = p_has_clip ? p_clip.intersection(pr) : pr;
+		child_has_clip = true;
 	}
-	BoxId result = INVALID_BOX;
-	if (descend) {
-		// Children in reverse paint order.
-		LocalVector<BoxId> kids;
-		for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.tree.boxes[c].next_sibling) {
-			kids.push_back(c);
-		}
-		for (int cls = 3; cls >= 0 && result == INVALID_BOX; cls--) {
-			if (cls == 0 || cls == 3) {
-				// Order by z-index (descending), tree order breaking ties (later wins).
-				LocalVector<BoxId> group;
-				for (BoxId k : kids) {
-					if (paint_class(p_ctx.tree.boxes[k]) == cls) {
-						group.push_back(k);
-					}
+	if (bx.scroll_offset != Vector2() && bx.style && bx.style->is_scroll_container()) {
+		// What is inside is where it is plus the scroll: the pointer and the clip move with it.
+		child_shift += bx.scroll_offset;
+		child_clip.position += bx.scroll_offset;
+	}
+	// Children in reverse paint order.
+	LocalVector<BoxId> kids;
+	for (BoxId c = bx.first_child; c != INVALID_BOX; c = p_ctx.tree.boxes[c].next_sibling) {
+		kids.push_back(c);
+	}
+	for (int cls = 3; cls >= 0; cls--) {
+		if (cls == 0 || cls == 3) {
+			// Order by z-index (descending), tree order breaking ties (later wins).
+			LocalVector<BoxId> group;
+			for (BoxId k : kids) {
+				if (paint_class(p_ctx.tree.boxes[k]) == cls) {
+					group.push_back(k);
 				}
-				// Insertion sort by z (stable): ascending paint order, then walked from the top.
-				for (uint32_t i = 1; i < group.size(); i++) {
-					BoxId key = group[i];
-					int kz = p_ctx.tree.boxes[key].style->z_index;
-					int j = (int)i - 1;
-					while (j >= 0 && p_ctx.tree.boxes[group[j]].style->z_index > kz) {
-						group[j + 1] = group[j];
-						j--;
-					}
-					group[j + 1] = key;
+			}
+			// Insertion sort by z (stable): ascending paint order, then walked from the top.
+			for (uint32_t i = 1; i < group.size(); i++) {
+				BoxId key = group[i];
+				int kz = p_ctx.tree.boxes[key].style->z_index;
+				int j = (int)i - 1;
+				while (j >= 0 && p_ctx.tree.boxes[group[j]].style->z_index > kz) {
+					group[j + 1] = group[j];
+					j--;
 				}
-				for (int i = (int)group.size() - 1; i >= 0 && result == INVALID_BOX; i--) {
-					result = hit_box(p_ctx, group[i], child_point);
+				group[j + 1] = key;
+			}
+			for (int i = (int)group.size() - 1; i >= 0; i--) {
+				BoxId h = hit_box(p_ctx_in, group[i], child_has_clip, child_clip, child_shift);
+				if (h != INVALID_BOX) {
+					return h;
 				}
-			} else {
-				for (int i = (int)kids.size() - 1; i >= 0 && result == INVALID_BOX; i--) {
-					if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
-						continue;
-					}
-					result = hit_box(p_ctx, kids[i], child_point);
+			}
+		} else {
+			for (int i = (int)kids.size() - 1; i >= 0; i--) {
+				if (paint_class(p_ctx.tree.boxes[kids[i]]) != cls) {
+					continue;
+				}
+				BoxId h = hit_box(p_ctx_in, kids[i], child_has_clip, child_clip, child_shift);
+				if (h != INVALID_BOX) {
+					return h;
 				}
 			}
 		}
 	}
-	if (pushed) {
-		p_ctx.chain.resize(p_ctx.chain.size() - 1);
-	}
-	if (result != INVALID_BOX) {
-		return result;
-	}
-	if (targetable(bx) && hits_self(bx, point)) {
+	if (targetable(bx) && hits_self(bx, p_ctx.point)) {
 		// Anonymous boxes are not event targets: report the box that generated them.
 		BoxId id = p_id;
 		while (id != INVALID_BOX && p_ctx.tree.boxes[id].node == INVALID_NODE) {
@@ -224,12 +213,8 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 	if (boxes.size() < 2) {
 		return INVALID_BOX;
 	}
-	HitCtx ctx{ *this, p_point, {} };
-	const Vector2 doc_scroll = boxes[0].scroll_offset;
-	if (doc_scroll != Vector2()) {
-		ctx.chain.push_back(Pair<BoxId, Vector2>(0, doc_scroll));
-	}
-	BoxId h = hit_box(ctx, 1, p_point + doc_scroll);
+	HitCtx ctx{ *this, p_point };
+	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_offset);
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
 		return 1; // The canvas belongs to the root element.
 	}
@@ -295,8 +280,8 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue;
 		}
 		NodeId parent = p_dom.get(bx.node).parent;
-		if (parent == INVALID_NODE) {
-			continue;
+		if (parent == INVALID_NODE || p_dom.get(parent).tag == StringName("option")) {
+			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
@@ -316,7 +301,7 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = boxes[id];
-		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT) {
+		if (bx.split_primary == INVALID_BOX && bx.node != INVALID_NODE && bx.pseudo == PSEUDO_ELEMENT_NONE && bx.type != BOX_TEXT && bx.type != BOX_LINE_BREAK && p_dom.is_alive(bx.node) && p_dom.get(bx.node).type == NODE_ELEMENT && !p_dom.get(bx.node).internal) {
 			Dictionary e;
 			e["path"] = element_path(p_dom, bx.node);
 			e["id"] = String(p_dom.get(bx.node).id);
@@ -336,6 +321,27 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		for (int i = (int)kids.size() - 1; i >= 0; i--) {
 			stack.push_back(kids[i]);
 		}
+	}
+	// The options of a select that is closed have no box here (they are in its picker, or in its list box); Blink gives them an
+	// empty one, so a page's options are reported the same way.
+	for (NodeId n = 1; n < p_dom.size(); n++) {
+		if (!p_dom.is_alive(n) || p_dom.get(n).type != NODE_ELEMENT || p_dom.get(n).internal || node_to_box.has(n)) {
+			continue;
+		}
+		const StringName &tag = p_dom.get(n).tag;
+		if (tag != StringName("option") && tag != StringName("optgroup")) {
+			continue;
+		}
+		Dictionary e;
+		e["path"] = element_path(p_dom, n);
+		e["id"] = String(p_dom.get(n).id);
+		e["tag"] = String(tag);
+		e["x"] = 0.0f;
+		e["y"] = 0.0f;
+		e["w"] = 0.0f;
+		e["h"] = 0.0f;
+		e["text"] = Array();
+		list.push_back(e);
 	}
 	out["boxes"] = list;
 	return out;

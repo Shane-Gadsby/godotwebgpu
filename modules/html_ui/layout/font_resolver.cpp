@@ -775,7 +775,7 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 		m.zero_advance = fs * 0.5f;
 		return m;
 	}
-	uint64_t key = (uint64_t)(uintptr_t)m.font.ptr() * 1000003ull + (uint64_t)Math::round(fs * 64.0f);
+	uint64_t key = (uint64_t)(uintptr_t)m.font.ptr() * 1000003ull + (uint64_t)(int64_t)Math::round(fs * 64.0f);
 	const FontMetricsPx *cached = metrics_cache().getptr(key);
 	if (cached) {
 		return *cached;

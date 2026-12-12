@@ -37,18 +37,22 @@
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
 #include "view/html_data_transfer.h"
+#include "view/html_debugger.h"
 #include "view/html_document.h"
 #include "view/html_element.h"
 #include "view/html_event.h"
 #include "view/html_input_glyphs.h"
 #include "view/html_screens.h"
+#include "view/html_sound_theme.h"
 #include "view/html_ui_resource_format.h"
+#include "view/html_ui_tester.h"
 #include "view/html_view.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 
 #ifdef TOOLS_ENABLED
+#include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #endif
 
@@ -66,6 +70,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
+		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
 #endif
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
@@ -79,10 +84,18 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlView);
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
+	GDREGISTER_CLASS(HtmlSoundTheme);
 	GDREGISTER_CLASS(HtmlScreenStack);
+	GDREGISTER_CLASS(HtmlUITester);
+	HtmlUI::html_debugger_initialize();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
+	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
+	// and the HtmlSoundTheme that names them.
+	GLOBAL_DEF("html_ui/audio/bus", "UI");
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/audio/sound_theme", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
+	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), 0);
@@ -110,6 +123,21 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/pinch_threshold", PROPERTY_HINT_RANGE, "0,1,0.005"), 0.04f);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/gestures/rotate_threshold", PROPERTY_HINT_RANGE, "0,90,0.5,suffix:deg"), 6.0f);
 
+	// Limits and sandbox for user and mod content (dom/html_limits.h): every HtmlView starts with these; the same names are
+	// properties of HtmlView. 0 turns a limit off.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_dom_nodes", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater"), 200000);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_dom_depth", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 256);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_stylesheet_bytes", PROPERTY_HINT_RANGE, "0,1073741824,1,or_greater,suffix:B"), 4 * 1024 * 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_style_rules", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater"), 50000);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_selector_complexity", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), 64);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_import_depth", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 8);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_image_dimension", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:px"), 8192);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_images", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_animations", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 2048);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
+	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);
+	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/security/allowed_roots"), PackedStringArray({ "res://", "user://" }));
+
 	resource_loader_html_ui.instantiate();
 	ResourceLoader::add_resource_format_loader(resource_loader_html_ui);
 	resource_saver_html_ui.instantiate();
@@ -128,6 +156,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::clear_font_faces();
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();

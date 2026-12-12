@@ -1650,6 +1650,10 @@ void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Vari
 
 NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	Dom &dom = p_view.get_dom();
+	if (dom.is_full()) {
+		WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); no more are made from templates.", dom.get_max_nodes()));
+		return INVALID_NODE;
+	}
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
 		return dom.create_text(dom.get(p_source).text);
@@ -1837,7 +1841,7 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 			return;
 		}
 	}
-	const int count = items.size();
+	int count = items.size();
 
 	// Keys.
 	LocalVector<Variant> keys;
@@ -1928,8 +1932,15 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 	}
 	// New rows.
 	bool structure_changed = !old_rows.is_empty() && survivors.size() != old_rows.size();
+	bool capped = false;
 	for (int i = 0; i < count; i++) {
 		if (!next_rows[i]) {
+			if (dom.is_full()) {
+				// max_dom_nodes (dom/html_limits.h): no room for another row, so this one and the rest are not made.
+				WARN_PRINT_ONCE(vformat("HtmlView: the page has reached %d nodes (html_ui/limits/max_dom_nodes); the list shows only the rows that fit.", dom.get_max_nodes()));
+				capped = true;
+				continue;
+			}
 			Row *row = _create_row(p_view, p_binding, items[i], i, keys[i]);
 			row->pass = fs.pass;
 			row->old_pos = -1;
@@ -1959,6 +1970,16 @@ void ViewBindings::_apply_for(HtmlView &p_view, Binding &p_binding, const Varian
 				}
 			}
 		}
+	}
+	if (capped) {
+		LocalVector<Row *> kept;
+		for (Row *r : next_rows) {
+			if (r && !r->nodes.is_empty()) {
+				kept.push_back(r);
+			}
+		}
+		next_rows = kept;
+		count = (int)next_rows.size();
 	}
 	// Placement: rows that keep their relative order stay where they are, the rest are moved or inserted.
 	LocalVector<int> positions;

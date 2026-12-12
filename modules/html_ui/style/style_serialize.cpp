@@ -340,6 +340,54 @@ bool transform_matrix(const Vector<TransformFunction> &p_list, double m[6]) {
 	return true;
 }
 
+String filter_text(const Vector<FilterFunction> &p_list) {
+	if (p_list.is_empty()) {
+		return "none";
+	}
+	String s;
+	for (const FilterFunction &f : p_list) {
+		if (!s.is_empty()) {
+			s += " ";
+		}
+		switch (f.kind) {
+			case FilterFunction::BLUR:
+				s += "blur(" + px(f.amount) + ")";
+				break;
+			case FilterFunction::BRIGHTNESS:
+				s += "brightness(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::CONTRAST:
+				s += "contrast(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::DROP_SHADOW:
+				s += "drop-shadow(" + css_serialize_color(f.color) + " " + px(f.offset_x) + " " + px(f.offset_y) + " " + px(f.amount) + ")";
+				break;
+			case FilterFunction::GRAYSCALE:
+				s += "grayscale(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::HUE_ROTATE:
+				s += "hue-rotate(" + css_format_number(f.amount) + "deg)";
+				break;
+			case FilterFunction::INVERT:
+				s += "invert(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::OPACITY:
+				s += "opacity(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::SATURATE:
+				s += "saturate(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::SEPIA:
+				s += "sepia(" + css_format_number(f.amount) + ")";
+				break;
+			case FilterFunction::URL:
+				s += "url(" + quote(f.url) + ")";
+				break;
+		}
+	}
+	return s;
+}
+
 String transform_text(const Vector<TransformFunction> &p_list) {
 	if (p_list.is_empty()) {
 		return "none";
@@ -833,6 +881,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return shadow_text(s.box_shadow, true);
 		case CSS_PROP_TRANSFORM:
 			return transform_text(s.transform);
+		case CSS_PROP_FILTER:
+			return filter_text(s.filter);
+		case CSS_PROP_BACKDROP_FILTER:
+			return filter_text(s.backdrop_filter);
+		case CSS_PROP_MIX_BLEND_MODE:
+			return css_keyword_name(s.mix_blend_mode, kw_blend_mode);
+		case CSS_PROP_ISOLATION:
+			return css_keyword_name(s.isolation_isolate ? 1 : 0, kw_isolation);
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			return css_serialize_length(s.transform_origin[0]) + " " + css_serialize_length(s.transform_origin[1]);
 		case CSS_PROP_OBJECT_FIT:
@@ -1052,6 +1108,26 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
 			return css_keyword_name(s.haptic, kw_haptic);
+		case CSS_PROP__GODOT_SOUND_HOVER:
+		case CSS_PROP__GODOT_SOUND_PRESS:
+		case CSS_PROP__GODOT_SOUND_FOCUS:
+		case CSS_PROP__GODOT_SOUND_OPEN:
+		case CSS_PROP__GODOT_SOUND_CLOSE:
+		case CSS_PROP__GODOT_SOUND_CHANGE:
+		case CSS_PROP__GODOT_SOUND_DRAG:
+		case CSS_PROP__GODOT_SOUND_DROP:
+		case CSS_PROP__GODOT_SOUND_ERROR: {
+			const StringName &sound = s.sound[p - CSS_PROP__GODOT_SOUND_HOVER];
+			if (sound == StringName()) {
+				return "none";
+			}
+			const String text = sound;
+			return text.contains("://") ? "url(" + quote(text) + ")" : text;
+		}
+		case CSS_PROP__GODOT_SOUND_VOLUME:
+			return String::num(s.sound_volume, 3);
+		case CSS_PROP__GODOT_SOUND_PITCH:
+			return s.sound_pitch_min == s.sound_pitch_max ? String::num(s.sound_pitch_min, 3) : String::num(s.sound_pitch_min, 3) + " " + String::num(s.sound_pitch_max, 3);
 		case CSS_PROP_SCROLL_BEHAVIOR:
 			return css_keyword_name(s.scroll_behavior, kw_scroll_behavior);
 		case CSS_PROP_SCROLL_SNAP_TYPE:
@@ -1167,6 +1243,14 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTAINER_TYPE:
 			return css_keyword_name(s.container_type, kw_container_type);
+		case CSS_PROP_APPEARANCE:
+			return css_keyword_name(s.appearance, kw_appearance);
+		case CSS_PROP_RESIZE:
+			return css_keyword_name(s.resize, kw_resize);
+		case CSS_PROP_ACCENT_COLOR:
+			return s.accent_auto ? String("auto") : css_serialize_color(s.accent_color);
+		case CSS_PROP_CARET_COLOR:
+			return s.caret_auto ? String("auto") : css_serialize_color(s.caret_color);
 		case CSS_PROP_CONTAINER_NAME: {
 			if (s.container_names.is_empty()) {
 				return "none";

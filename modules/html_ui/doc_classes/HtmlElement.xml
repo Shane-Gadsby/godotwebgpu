@@ -100,7 +100,7 @@
 				Sets an inline style property; an empty value removes it.
 			</description>
 		</method>
-		<method name="set_shader_parameter">
+		<method name="set_shader_parameter" experimental="">
 			<return type="void" />
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
@@ -108,7 +108,7 @@
 				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
 			</description>
 		</method>
-		<method name="get_shader_parameter">
+		<method name="get_shader_parameter" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -206,6 +206,55 @@
 
 			</description>
 		</method>
+		<method name="check_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the control satisfies its constraints ([code]required[/code], [code]minlength[/code], [code]pattern[/code], the type, [code]min[/code], [code]max[/code], [code]step[/code], a custom message). On a [code]form[/code], whether every control in it does. Fires a cancelable [code]invalid[/code] event on each control that does not.
+			</description>
+		</method>
+		<method name="report_validity" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Like [method check_validity], and focuses the first invalid control and shows its message in a bubble under it (the [code]::-godot-validation-bubble[/code] part).
+			</description>
+		</method>
+		<method name="will_validate" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the constraints apply to this element: not disabled, not hidden, not a button, not read-only.
+			</description>
+		</method>
+		<method name="get_validation_message" qualifiers="const">
+			<return type="String" />
+			<description>
+				The message that says why the control is invalid, or an empty string when it is valid.
+			</description>
+		</method>
+		<method name="set_custom_validity">
+			<return type="void" />
+			<param index="0" name="message" type="String" />
+			<description>
+				Makes the control invalid with [param message], until it is set to an empty string.
+			</description>
+		</method>
+		<method name="get_validity" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The validity state: the booleans [code]value_missing[/code], [code]type_mismatch[/code], [code]pattern_mismatch[/code], [code]too_long[/code], [code]too_short[/code], [code]range_underflow[/code], [code]range_overflow[/code], [code]step_mismatch[/code], [code]bad_input[/code], [code]custom_error[/code] and [code]valid[/code].
+			</description>
+		</method>
+		<method name="request_submit" qualifiers="const">
+			<return type="void" />
+			<description>
+				Submits the form as a submit button would: not while a control is invalid (the first one is shown instead), otherwise by firing [code]submit[/code].
+			</description>
+		</method>
+		<method name="reset_form" qualifiers="const">
+			<return type="void" />
+			<description>
+				Fires [code]reset[/code] on the form and, unless it is cancelled, puts the values, the checked state and the selection of its controls back to what they were when the page loaded.
+			</description>
+		</method>
 		<method name="matches">
 			<return type="bool" />
 			<param index="0" name="selector" type="String" />
@@ -226,7 +275,7 @@
 				Like [method HtmlView.notify_changed] for the bindings that read this element's model: the object set with [member model], or the script object of a component element. [param path] is relative to that model.
 			</description>
 		</method>
-		<method name="get_binding_variable">
+		<method name="get_binding_variable" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
@@ -359,6 +408,13 @@
 			<return type="bool" />
 			<description>
 				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
+			</description>
+		</method>
+		<method name="play_sound">
+			<return type="bool" />
+			<param index="0" name="event" type="String" />
+			<description>
+				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
 			</description>
 		</method>
 		<method name="show">

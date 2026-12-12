@@ -89,6 +89,15 @@ public:
 	String get_value() const;
 	void set_checked(bool p_checked);
 	bool is_checked() const;
+	// Constraint validation (view/form_validation.cpp).
+	bool check_validity() const;
+	bool report_validity() const;
+	bool will_validate() const;
+	String get_validation_message() const;
+	void set_custom_validity(const String &p_message);
+	Dictionary get_validity() const;
+	void request_submit() const;
+	void reset_form() const;
 	void set_selection_range(int p_start, int p_end);
 	Vector2i get_selection_range() const;
 	String get_selected_text() const;
@@ -140,6 +149,8 @@ public:
 	Vector2 get_client_size() const;
 	void set_pointer_capture(int p_pointer_id);
 	void release_pointer_capture(int p_pointer_id);
+	// Plays the element's -godot-sound-<event> (UI sounds, view/html_view_sound.cpp).
+	bool play_sound(const String &p_event);
 	bool has_pointer_capture(int p_pointer_id) const;
 
 	// <dialog> (view/html_view_scopes.cpp): show() opens it in place, show_modal() makes the rest of the page inert and traps

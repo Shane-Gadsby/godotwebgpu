@@ -318,3 +318,62 @@ still run for skipped content (`contain-intrinsic-size` is not parsed). HtmlView
 `HtmlView.get_paint_stats()` reports the painter's item counts. The Control-vs-HtmlView suite is
 `tests/bench_vs_control/` (`run.sh`, `--check` against `baseline.json`): run it on every later HTML UI merge that can move
 performance.
+
+## Form controls drawn from parts (task 187)
+
+Every form control is drawn from internal elements (`Node::internal`, `Dom::create_internal`): children after the control's
+own, tagged `-godot-pe-<name>`, invisible to script (children, innerHTML, textContent, `*`, structural selectors and event
+targets skip or retarget them) and matched only by selectors that name them: `::-webkit-x` and `::-godot-x` are rewritten at
+selector-parse time into a descendant type selector. The native look is UA rules carrying `:-godot-native` (-auto, -base),
+which the cascade drops for `appearance: none` on the control and its parts. Pickers (select, date, time, colour) and the
+validation bubble are `position: fixed` parts placed after layout (`FormControls::place_popup`), not Godot popups and not
+yet the top layer (task 215). `Node::state` / `ElementState` are 32 bits (187's states are bits 18-24). The pointer hit test
+follows scrolled boxes and the document scroll. `Box::border_edge_baseline` gives checkbox, radio and range Blink's
+border-box-bottom baseline. Constraint validation and `pattern` use a small JS-regex engine in the module.
+
+## Tooling (task 200)
+
+`style/css_lint.{h,cpp}` reports what the cascade ignores (`css_lint_sheet`, `css_lint_declaration_text`; same
+`css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
+layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
+`view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
+`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
+`DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
+(move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
+Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS transforms outside the display list's layers.
+
+## Test automation, limits and sandbox (task 201)
+
+`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView.set_manual_clock`,
+`get_element_at_point`; the caret does not blink when deterministic) and compares golden pictures. `dom/html_limits.{h,cpp}`
+holds `Limits` (project settings `html_ui/limits/*`, `html_ui/security/*`, also HtmlView properties), `ResourceGate` (every
+file a page names, `url()`, `<img>`, `<link>`, `@import`, `@font-face`, passes it before any cache; default roots `res://`
+and `user://`, sandboxed pages set their own and lose `-godot-stylebox`/`-godot-material`) and `UpdateBudget`, polled by
+style, layout, inline layout and paint: a stage that sees it exceeded returns early and the view suspends the update,
+keeping the last frame, until something changes. New loops over the page must poll it. Fixed caps: CSS blocks 32 deep,
+selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped to float range (`Length::resolve` maps NaN
+to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
+`tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
+API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
+
+## Filters and blending (task 179)
+
+`DisplayList::filters` (`FilterSpec`) and `viewports` (`ViewportSpec`). A filter layer is a `PAINT_PUSH_LAYER` with
+`filter_index`: a canvas group whose own draw runs one shader (`paint/filter_effects.cpp`), keyed on all of the spec but
+`FilterSpec::hash`, which is updated in place. `PAINT_BACKDROP_FILTER` makes a `BACKDROP` leaf (a copy-to-back-buffer item and
+a draw item). A blending or isolated element is a `VIEWPORT` node: its children render into an offscreen viewport composited
+by a Compositing-1 blend shader; the nearest stacking context above a blender is isolated automatically.
+`ComputedStyle::makes_containing_block()` covers transform, filter and backdrop-filter. `PaintOp::ancestor_alpha` gives
+inherited opacity back to filter, material and viewport layers. Engine facts (TASKS.md traps): canvas groups do not nest;
+the back-buffer copy forces alpha 1 and uses the item-local rect; the engine blurs each back-buffer mip level (variance per
+level and rendering method is tabled in `canvas_painter.cpp`); a plain `opacity < 1` layer is a modulate, not a group.
+
+## UI sounds (task 197)
+
+`ComputedStyle::sound[SOUND_EVENT_COUNT]` (a url is told apart by "://"), `sound_volume`, `sound_pitch_min/max`, all
+inherited. `view/html_view_sound.cpp`: `_ui_sound(event, node)` reads the style and picks the pitch; `_ui_sound_request`
+applies the theme's per-sound interval, emits `ui_sound_requested`, then plays through a pool of `AudioStreamPlayer` children
+(so web playback goes through the Sample driver) with the polyphony cap. `_sound_target`/`_sound_hover` own the pointer rules.
+Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; focus moves made by an open or close are wrapped in
+`ui_sound.quiet_focus`.

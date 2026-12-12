@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
 
@@ -510,7 +511,9 @@ struct InlineBuilder {
 					base_rel = rb.first_baseline;
 				}
 			}
-			if (Math::is_nan(base_rel)) {
+			if (rb.border_edge_baseline) {
+				r_item.asc = rb.margin.top + rb.border_rect.size.y;
+			} else if (Math::is_nan(base_rel)) {
 				r_item.asc = r_item.h;
 			} else {
 				r_item.asc = rb.margin.top + (base_rel - rb.border_rect.position.y);
@@ -2386,6 +2389,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 }
 
 void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height) {
+	if (UpdateBudget::exceeded()) {
+		return;
+	}
 	FlowCtx ctx(*this);
 	ctx.layout_inline(p_ifc_root, p_content_width, p_content_height);
 }

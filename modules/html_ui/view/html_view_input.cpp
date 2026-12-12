@@ -312,6 +312,9 @@ void HtmlView::_invoke_node_listeners(NodeId p_node, const Ref<HtmlEvent> &p_eve
 bool HtmlView::dispatch_event(const Ref<HtmlEvent> &p_event, NodeId p_target) {
 	ERR_FAIL_COND_V(p_event.is_null(), false);
 	ERR_FAIL_COND_V_MSG(p_target == INVALID_NODE || !dom.is_alive(p_target), false, "Cannot dispatch an event to a removed element.");
+	while (dom.get(p_target).internal && dom.get(p_target).parent != INVALID_NODE) {
+		p_target = dom.get(p_target).parent; // The parts of a control are not the script's: it sees the control.
+	}
 	HtmlEvent &ev = **p_event;
 	ev.view_id = get_instance_id();
 	ev.target = p_target;
@@ -360,12 +363,19 @@ bool HtmlView::_fire(const String &p_type, NodeId p_target, bool p_bubbles, bool
 	if (p_target == INVALID_NODE || !dom.is_alive(p_target)) {
 		return true;
 	}
+	if (p_type == "change" || p_type == "input") {
+		forms.note_event(*this, p_type, p_target); // forms: validity follows the value
+	}
 	Ref<HtmlEvent> ev = _new_event(p_type, p_target, p_bubbles, p_cancelable);
 	if (p_related != INVALID_NODE && dom.is_alive(p_related)) {
 		ev->related_target = p_related;
 		ev->related_target_generation = dom.get(p_related).generation;
 	}
-	return dispatch_event(ev, p_target);
+	const bool allowed = dispatch_event(ev, p_target);
+	if (p_type == "change" || p_type == "input") {
+		_sound_value_event(p_type, p_target); // UI sounds: -godot-sound-change
+	}
+	return allowed;
 }
 
 static int dom_button(MouseButton p_button) {
@@ -450,6 +460,7 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	}
 	hovered = _ref(p_new);
 	queue_update();
+	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
 		_fire_mouse("mouseout", old, true, true, p_mouse, 0, p_new);
 		for (NodeId n : old_chain) {
@@ -498,6 +509,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 		node = _root_element();
 	}
 	_set_hover(node, p_event);
+	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse("pointermove", target, true, false, p_event, 0);
@@ -534,6 +546,12 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 	last_mouse_pos = p_event->get_position();
 	if (p_event->is_pressed()) {
 		keyboard_modality = false;
+		if (button == 0 && forms.popup_open() && !forms.popup_owns(dom, node)) {
+			// Light dismiss: a press outside the open picker closes it and is not the press of whatever is underneath.
+			forms.close_popup(*this);
+			accept_event();
+			return;
+		}
 		_set_hover(node, p_event);
 		last_press_double = p_event->is_double_click();
 		const bool emulated = Pointers::is_emulated(p_event); // a touch fires its own pointer events
@@ -562,16 +580,21 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 		}
 		if (ok && button == 0) {
-			forms.mouse_press(*this, node, p_event); // forms: caret, range thumb, select popup
+			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
 		}
 		if (ok && button == 0) {
 			// Hold to confirm: an element (or an ancestor of it) with a hold duration takes the press as the start of a hold.
+			bool holding = false;
 			for (NodeId h = node; h != INVALID_NODE && dom.is_alive(h) && dom.get(h).type == NODE_ELEMENT; h = dom.get(h).parent) {
 				if (_hold_duration_of(h) > 0.0f) {
 					mouse_hold_press = true;
+					holding = true;
 					_hold_start(h, StringName(), true);
 					break;
 				}
+			}
+			if (!holding) {
+				_ui_sound(ComputedStyle::SOUND_PRESS, _sound_target(node, ComputedStyle::SOUND_PRESS)); // a hold sounds when it completes
 			}
 			_haptic_for(node);
 		}
@@ -1049,6 +1072,9 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 				dom.set_state(n, STATE_FOCUS_WITHIN, true);
 			}
 		}
+		if (keyboard_modality && !ui_sound.quiet_focus) {
+			_ui_sound(ComputedStyle::SOUND_FOCUS, p_node); // the keyboard or the gamepad moved the focus
+		}
 		if (_is_text_input(p_node)) {
 			const String *v = dom.get_attribute(p_node, names().value);
 			focus_value = v ? *v : String();
@@ -1373,7 +1399,16 @@ void HtmlView::_default_click_action(NodeId p_node) {
 						break;
 					}
 				}
-				_fire("submit", form != INVALID_NODE ? form : n, true, true);
+				if (form != INVALID_NODE) {
+					forms.request_submit(*this, form, n); // forms: not while a control is invalid
+				} else {
+					_fire("submit", n, true, true);
+				}
+			} else if (type == "reset") {
+				const NodeId form = FormControls::find_form(dom, n);
+				if (form != INVALID_NODE) {
+					forms.reset_form(*this, form);
+				}
 			}
 			return;
 		}
@@ -1388,7 +1423,12 @@ void HtmlView::_default_click_action(NodeId p_node) {
 					}
 				}
 				if (form != INVALID_NODE) {
-					_fire("submit", form, true, true);
+					forms.request_submit(*this, form, n); // forms
+				}
+			} else if (type_attr && type_attr->to_lower() == "reset") {
+				const NodeId form = FormControls::find_form(dom, n);
+				if (form != INVALID_NODE) {
+					forms.reset_form(*this, form);
 				}
 			}
 			return;
@@ -1410,6 +1450,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 					} else {
 						dom.set_attribute(details, StringName("open"), String());
 					}
+					_ui_sound(dom.has_attribute(details, StringName("open")) ? ComputedStyle::SOUND_OPEN : ComputedStyle::SOUND_CLOSE, details);
 					_fire("toggle", details, false, false);
 					return;
 				}
@@ -1457,6 +1498,7 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 		}
 		return;
 	}
+	_ui_sound(ComputedStyle::SOUND_PRESS, p_node);
 	_haptic_for(p_node);
 	click_node(p_node);
 }
@@ -1557,6 +1599,10 @@ bool HtmlView::_handle_nav_action(const Ref<InputEvent> &p_event, bool p_allow_k
 	}
 	if (!p_event->is_pressed() || !InputMap::get_singleton()) {
 		return false;
+	}
+	if (forms.popup_nav(*this, p_event)) { // forms: the open select picker owns up, down, accept and cancel
+		accept_event();
+		return true;
 	}
 	if (virtual_cursor_enabled) {
 		// The left stick moves the virtual cursor, not the focus.
