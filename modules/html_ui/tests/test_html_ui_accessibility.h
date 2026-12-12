@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/object/callable_mp.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_accessibility.h"
