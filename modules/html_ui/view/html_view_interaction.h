@@ -196,6 +196,7 @@ public:
 		bool moved = false; // beyond the slop: not a tap, not a hold
 		bool cancelled = false; // the view took the touch for scrolling: pointercancel was sent
 		bool long_press_done = false;
+		bool ignored = false; // put down while another touch was dragging: it takes no part in anything
 		bool primary = false;
 		Vector2 scroll_pending; // movement not yet used for scrolling (below the slop)
 		bool scroll_started = false;
