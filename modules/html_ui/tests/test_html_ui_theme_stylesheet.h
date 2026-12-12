@@ -494,6 +494,32 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#aabbcc")));
 	CHECK(near(theme->get_color("font_color", "Label"), Color::html("#aabbcc")));
 
+	// An @import after a rule is not an import, as in Chrome: the parse of the file that has it warns, with its own file and line, and the
+	// sheet it named is not read (so its variables are not there). The same holds in an imported file, and the rest still works.
+	{
+		Ref<FileAccess> f = FileAccess::open(dir.path_join("imp_late.css"), FileAccess::WRITE);
+		f->store_string("Button { color: #010203; }\n@import \"imp_tokens.css\";\nLabel { color: var(--brand); }\n");
+		Ref<FileAccess> g = FileAccess::open(dir.path_join("imp_late_entry.css"), FileAccess::WRITE);
+		g->store_string("@import \"imp_late.css\";\nCheckBox { color: #040506; }\n");
+	}
+	Ref<CssStyleSheet> late = ResourceLoader::load(dir.path_join("imp_late.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	Ref<Theme> theme_late;
+	theme_late.instantiate();
+	theme_late->set_stylesheet(late);
+	CHECK(has_warning(theme_late, "@import must come before"));
+	CHECK(has_warning(theme_late, "imp_late.css:2"));
+	CHECK_FALSE(theme_late->has_stylesheet_variable("--brand"));
+	CHECK(near(theme_late->get_color("font_color", "Button"), Color::html("#010203")));
+	Ref<CssStyleSheet> late_entry = ResourceLoader::load(dir.path_join("imp_late_entry.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	Ref<Theme> theme_nested;
+	theme_nested.instantiate();
+	theme_nested->set_stylesheet(late_entry);
+	CHECK(has_warning(theme_nested, "imp_late.css:2"));
+	CHECK_MESSAGE(!has_warning(theme_nested, "imp_late_entry.css"), String(" ").join(theme_nested->get_stylesheet_warnings()));
+	CHECK_FALSE(theme_nested->has_stylesheet_variable("--brand"));
+	CHECK(near(theme_nested->get_color("font_color", "Button"), Color::html("#010203")));
+	CHECK(near(theme_nested->get_color("font_color", "CheckBox"), Color::html("#040506")));
+
 	// A missing import and a cycle are warnings, not failures.
 	{
 		Ref<FileAccess> f = FileAccess::open(dir.path_join("imp_cycle.css"), FileAccess::WRITE);

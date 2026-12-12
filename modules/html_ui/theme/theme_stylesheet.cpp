@@ -1722,8 +1722,35 @@ void expand_imports(const Ref<CssStyleSheet> &p_sheet, int p_depth, Vector<Strin
 	seg.begin = r_text.length();
 	seg.path = p_sheet->get_path();
 	r_segments.push_back(seg);
-	r_text += data.source;
-	if (!data.source.ends_with("\n")) {
+	// Each file was parsed on its own, so an @import that came after a rule is already a warning of that file's parse and was dropped
+	// (as in Chrome); what the file imported is already in front of its text. The @import rules are blanked out of the text taken
+	// in, keeping every offset and line, so the one parse of the merged text never meets an @import after the rules in front of it.
+	for (const String &error : data.errors) {
+		r_warnings.push_back(p_sheet->get_path() + ":" + error);
+	}
+	String own = data.source;
+	auto blank = [&own](const SourceSpan &p_span) {
+		if (p_span.begin < 0 || p_span.end > own.length() || p_span.end <= p_span.begin) {
+			return;
+		}
+		for (int i = p_span.begin; i < p_span.end; i++) {
+			if (own[i] != '\n') {
+				own[i] = ' ';
+			}
+		}
+	};
+	for (const int top : data.top_level) {
+		if (data.rules[top].type == CSS_RULE_IMPORT) {
+			blank(data.rules[top].span);
+		}
+	}
+	for (const CssDroppedRule &dropped : data.dropped_rules) {
+		if (dropped.at_rule && dropped.at_name == StringName("import")) {
+			blank(dropped.span);
+		}
+	}
+	r_text += own;
+	if (!own.ends_with("\n")) {
 		r_text += "\n";
 	}
 	(void)p_root;
