@@ -230,6 +230,9 @@ struct LangDiagnostic {
 	String property;
 	String value;
 	String selector;
+	// The larger thing the finding is about, for a fix that removes it: the whole declaration of a property finding (through its ';'),
+	// the rule of an unused rule, the attribute of an attribute finding, the end tag of a stray one. Invalid for the others.
+	LangRange scope;
 };
 
 // ---- Structure ----
