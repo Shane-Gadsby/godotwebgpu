@@ -73,8 +73,8 @@
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
-#include "editor/theme_variant_preview.h"
 #include "editor/theme_stylesheet_export.h"
+#include "editor/theme_variant_preview.h"
 #endif
 
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
