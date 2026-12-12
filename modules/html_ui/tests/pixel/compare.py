@@ -84,7 +84,9 @@ def main(argv):
             results.append({"fixture": n, "pass": False, "error": f"size {c.shape[:2]} vs {g.shape[:2]}"})
             failed += 1
             continue
-        region = t.get("region")  # [x0, y0, x1, y1]: judge this part of the picture only (a fixture that is a few small controls on a large page)
+        region = t.get(
+            "region"
+        )  # [x0, y0, x1, y1]: judge this part of the picture only (a fixture that is a few small controls on a large page)
         if region:
             x0, y0, x1, y1 = region
             c, g = c[y0:y1, x0:x1], g[y0:y1, x0:x1]
@@ -113,8 +115,7 @@ def main(argv):
                 print("FAIL {}  {}".format(r["fixture"], r["error"]))
             else:
                 print(
-                    "%s %s  off %.3f%% (max %.3f%%)  mean %.3f (max %.3f)  worst channel diff %d"
-                    % (
+                    "{} {}  off {:.3f}% (max {:.3f}%)  mean {:.3f} (max {:.3f})  worst channel diff {}".format(
                         "PASS" if r["pass"] else "FAIL",
                         r["fixture"],
                         r["off"] * 100,
@@ -124,7 +125,7 @@ def main(argv):
                         r["max"],
                     )
                 )
-        print("%d/%d fixtures within tolerance" % (len(results) - failed, len(results)))
+        print(f"{len(results) - failed}/{len(results)} fixtures within tolerance")
     return 1 if failed else 0
 
 

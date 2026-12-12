@@ -1218,7 +1218,9 @@ struct ComputedStyle {
 	// color-scheme (inherited): COLOR_SCHEME_LIGHT / _DARK bits of the keywords, _ONLY when `only` was given; scheme_dark is the scheme the
 	// element is drawn with (dark only when the keywords say so, or name both and the user prefers dark): what the system colours, light-dark()
 	// and the UA sheet's control colours follow.
-	enum { COLOR_SCHEME_LIGHT = 1, COLOR_SCHEME_DARK = 2, COLOR_SCHEME_ONLY = 4 };
+	enum { COLOR_SCHEME_LIGHT = 1,
+		COLOR_SCHEME_DARK = 2,
+		COLOR_SCHEME_ONLY = 4 };
 	uint8_t color_scheme = 0;
 	bool scheme_dark = false;
 	// -godot-edge-color: the 1px ring a native-looking control (appearance auto, see ua_stylesheet.css) draws on the edge of its border box,
