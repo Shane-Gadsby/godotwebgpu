@@ -1977,6 +1977,16 @@ void StyleEngine::Impl::rebuild_index() {
 			ua_parsed = true;
 		}
 		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+		if (quirks_mode) {
+			if (!ua_quirks_parsed) {
+				// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
+				// keeps 3px from the text beside it
+				// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
+				css_parse_stylesheet(String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }"), ua_quirks_sheet);
+				ua_quirks_parsed = true;
+			}
+			register_sheet(&ua_quirks_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
 		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
@@ -2458,6 +2468,14 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 	}
 }
 
+void StyleEngine::set_quirks_mode(bool p_quirks) {
+	if (impl->quirks_mode != p_quirks) {
+		impl->quirks_mode = p_quirks;
+		impl->index_valid = false;
+		impl->style_serial++;
+	}
+}
+
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
 	impl->index_valid = false;
@@ -2679,6 +2697,20 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	if (I.fp_nodes.size() > 100000) {
 		I.fp_reset_tables(); // The interned fingerprints of elements that are gone.
+	}
+	{
+		// -webkit-link and -webkit-activelink read the body's link and alink attributes, which no cascade winner or fingerprint holds:
+		// a change of them must not be answered with a style shared from before.
+		uint64_t link_signature = 0;
+		for (int k = 0; k < 3; k += 2) {
+			const Color c = css_document_link_color(&p_dom, k);
+			link_signature = link_signature * 1000003ull + uint64_t(c.to_rgba32());
+		}
+		if (link_signature != I.link_colors_signature) {
+			I.link_colors_signature = link_signature;
+			I.shared_styles.clear();
+			I.element_shares.clear();
+		}
 	}
 	const ComputedStyle *styles_before = r_result.styles.ptr();
 	bool any_change = false;

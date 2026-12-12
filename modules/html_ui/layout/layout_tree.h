@@ -124,6 +124,7 @@ struct CacheEntry {
 	float first_baseline = NAN; // relative to the top of the border box
 	float last_baseline = NAN;
 	EdgeSizes margin, padding, border;
+	float content_height = 0.0f; // Box::content_height
 	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
 	bool through = false;
 };
@@ -150,6 +151,7 @@ struct Box {
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
 	EdgeSizes margin, border, padding; // used values, px
+	float content_height = 0.0f; // What a block container's content needed, whatever height it was given: a table cell centres this in the row
 	float first_baseline = NAN; // view-space y, NAN when none
 	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;

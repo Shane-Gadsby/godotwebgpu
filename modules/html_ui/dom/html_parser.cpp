@@ -599,6 +599,17 @@ Error html_parse_document(const String &p_source, Dom &r_dom, Vector<String> *r_
 	}
 
 	if (result == OK) {
+		switch (document->dom_document.compat_mode) {
+			case LXB_DOM_DOCUMENT_CMODE_QUIRKS:
+				r_dom.set_compat_mode(Dom::COMPAT_QUIRKS);
+				break;
+			case LXB_DOM_DOCUMENT_CMODE_LIMITED_QUIRKS:
+				r_dom.set_compat_mode(Dom::COMPAT_LIMITED_QUIRKS);
+				break;
+			default:
+				r_dom.set_compat_mode(Dom::COMPAT_NO_QUIRKS);
+				break;
+		}
 		Converter converter(r_dom, buffer, length);
 		converter.convert(document->dom_document.node.first_child, r_dom.get_document(), nullptr);
 		if (r_errors) {
