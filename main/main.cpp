@@ -160,6 +160,9 @@
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
 #endif // MODULE_GDSCRIPT_ENABLED
+#if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+#include "modules/html_ui/language/lang_cli.h"
+#endif
 
 /* Static members */
 
@@ -675,6 +678,9 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--gdscript-format-server", "Format and convert GDScript requests from standard input until it closes, for editors that format often (see GDScriptFormatter::run_server()).\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--gdscript-braces-version", "Print the version of the braced GDScript (.gdb) syntax, for editor plugins that mirror it.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--gdscript-format <paths>", "Format the GDScript (.gd) and braced GDScript (.gdb) files and directories in <paths> in place. Add --check to only report what would change (--diff to show it), --preset godot|js to override .editorconfig, or --stdin [--stdin-path <path>] [--range <first>:<last>] to format standard input (or only those lines of it) to standard output.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+#endif
+#if defined(MODULE_HTML_UI_ENABLED)
+	print_help_option("--html-ui-web-types <file>", HtmlUI::LangCli::get_web_types_help(), CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--build-solutions", "Build the scripting solutions (e.g. for C# projects). Implies --editor and requires a valid project to edit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--dump-gdextension-interface", "Generate a GDExtension header file \"gdextension_interface.h\" in the current folder. This file is the base file required to implement a GDExtension.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1744,6 +1750,15 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::get_singleton()->_print_header = false;
 			main_args.push_back(arg);
 #endif // MODULE_GDSCRIPT_ENABLED
+#ifdef MODULE_HTML_UI_ENABLED
+		} else if (arg == "--html-ui-web-types") {
+			// Handled in start(): a command-line tool with no window or audio, and nothing but its own output on standard output.
+			cmdline_tool = true;
+			audio_driver = NULL_AUDIO_DRIVER;
+			display_driver = NULL_DISPLAY_DRIVER;
+			Engine::get_singleton()->_print_header = false;
+			main_args.push_back(arg);
+#endif // MODULE_HTML_UI_ENABLED
 #endif // TOOLS_ENABLED
 
 		} else if (arg == "--path") { // set path of project to start or edit
@@ -4142,6 +4157,12 @@ int Main::start() {
 		return EXIT_SUCCESS;
 	}
 #endif // TOOLS_ENABLED && MODULE_GDSCRIPT_ENABLED
+
+#if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
+	if (args.find("--html-ui-web-types")) {
+		return HtmlUI::LangCli::run_web_types(args) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+#endif // TOOLS_ENABLED && MODULE_HTML_UI_ENABLED
 
 	for (List<String>::Element *E = args.front(); E; E = E->next()) {
 		// First check parameters that do not have an argument to the right.

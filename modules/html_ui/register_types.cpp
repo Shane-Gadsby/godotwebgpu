@@ -123,6 +123,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+#ifdef TOOLS_ENABLED
+	// The Web-Types file Rider and WebStorm read about the dialect (editor/editor_html_ide_files.h).
+	GLOBAL_DEF("html_ui/editor/web_types/update_automatically", false);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/editor/web_types/path", PROPERTY_HINT_SAVE_FILE, "*.json"), "res://.godot/html_ui/web-types.json");
+	GLOBAL_DEF("html_ui/editor/web_types/custom_data", false);
+#endif
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
