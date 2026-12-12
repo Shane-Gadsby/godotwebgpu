@@ -248,6 +248,7 @@ void HtmlView::_refresh_accessibility_settings() {
 	auto get_int = [&](const char *p_name) { return ps->has_setting(p_name) ? (int)ps->get_setting(p_name) : 0; };
 	project_a11y.color_scheme = get_int("html_ui/accessibility/color_scheme");
 	project_a11y.reduced_motion = get_int("html_ui/accessibility/reduced_motion");
+	project_a11y.reduced_sound = get_int("html_ui/accessibility/reduced_sound");
 	project_a11y.contrast = get_int("html_ui/accessibility/contrast");
 	project_a11y.forced_colors = get_int("html_ui/accessibility/forced_colors");
 	project_a11y.text_scale = ps->has_setting("html_ui/accessibility/text_scale") ? (float)(double)ps->get_setting("html_ui/accessibility/text_scale") : 1.0f;

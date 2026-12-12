@@ -789,6 +789,15 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (!ui_sound.deferred_close.is_empty()) {
+		Vector<NodeRef> closed = ui_sound.deferred_close;
+		ui_sound.deferred_close.clear();
+		for (const NodeRef &c : closed) {
+			if (_alive(c)) {
+				_ui_sound(ComputedStyle::SOUND_CLOSE, c.id);
+			}
+		}
+	}
 	if (painted_changed) {
 		emit_signal(SNAME("painted"));
 	}
@@ -841,6 +850,7 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 }
 
 void HtmlView::_frame(double p_delta) {
+	ui_sound.clock += p_delta;
 	tooltips.tick(*this, p_delta);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.

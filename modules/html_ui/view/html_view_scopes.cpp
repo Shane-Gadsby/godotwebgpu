@@ -166,6 +166,7 @@ void HtmlView::_sync_scopes() {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
 				dom.top_layer_remove(d.id);
+				ui_sound.deferred_close.push_back(d);
 			}
 			modals.remove_at(i);
 		}
