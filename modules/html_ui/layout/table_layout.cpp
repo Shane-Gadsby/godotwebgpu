@@ -336,6 +336,57 @@ float edge_value(float p_edge) {
 	return p_edge < 0.0f ? 0.0f : p_edge;
 }
 
+// The border that paints a grid line segment (CSS 2 17.6.2.1): the widest, then the style by priority, then a cell over the
+// table, then the one nearer the top or left (the first offered). `hidden` leaves nobody to paint it.
+struct EdgeWinner {
+	BoxId box = INVALID_BOX;
+	int side = 0;
+	float width = 0.0f;
+	int rank = 0;
+	bool hidden = false;
+};
+
+int edge_style_rank(BorderStyle p_style) {
+	switch (p_style) {
+		case BORDER_DOUBLE:
+			return 9;
+		case BORDER_SOLID:
+			return 8;
+		case BORDER_DASHED:
+			return 7;
+		case BORDER_DOTTED:
+			return 6;
+		case BORDER_RIDGE:
+			return 5;
+		case BORDER_OUTSET:
+			return 4;
+		case BORDER_GROOVE:
+			return 3;
+		case BORDER_INSET:
+			return 2;
+		default:
+			return 1;
+	}
+}
+
+void offer_edge(EdgeWinner &r_win, BoxId p_box, int p_side, const ComputedStyle &p_s, bool p_cell) {
+	if (p_s.border_style[p_side] == BORDER_HIDDEN) {
+		r_win.hidden = true;
+		return;
+	}
+	const float w = edge_width(p_s, p_side);
+	if (w <= 0.0f) {
+		return;
+	}
+	const int rank = edge_style_rank(p_s.border_style[p_side]) * 2 + (p_cell ? 1 : 0);
+	if (r_win.box == INVALID_BOX || w > r_win.width || (w == r_win.width && rank > r_win.rank)) {
+		r_win.box = p_box;
+		r_win.side = p_side;
+		r_win.width = w;
+		r_win.rank = rank;
+	}
+}
+
 // ---- Column sizing ----
 
 float cell_style_adjust(const Box &p_cell) {
@@ -607,23 +658,45 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 		hedge[i] = 0.0f;
 	}
 	const ComputedStyle &ts = *tb.style;
+	LocalVector<EdgeWinner> vwin, hwin; // who paints each segment (paint draws a line once, in full width, from its winner)
+	vwin.resize(vedge.size());
+	hwin.resize(hedge.size());
 	for (int r = 0; r < nrows; r++) {
 		combine_edge(vedge[r * (ncols + 1)], edge_width(ts, 3));
 		combine_edge(vedge[r * (ncols + 1) + ncols], edge_width(ts, 1));
+		offer_edge(vwin[r * (ncols + 1)], p_table, 3, ts, false);
+		offer_edge(vwin[r * (ncols + 1) + ncols], p_table, 1, ts, false);
 	}
 	for (int c = 0; c < ncols; c++) {
 		combine_edge(hedge[c], edge_width(ts, 0));
 		combine_edge(hedge[nrows * ncols + c], edge_width(ts, 2));
+		offer_edge(hwin[c], p_table, 0, ts, false);
+		offer_edge(hwin[nrows * ncols + c], p_table, 2, ts, false);
 	}
 	for (const TCell &cell : g.cells) {
 		const ComputedStyle &cs = *b(cell.box).style;
 		for (int r = cell.row; r < cell.row + cell.rowspan; r++) {
 			combine_edge(vedge[r * (ncols + 1) + cell.col], edge_width(cs, 3));
 			combine_edge(vedge[r * (ncols + 1) + cell.col + cell.colspan], edge_width(cs, 1));
+			offer_edge(vwin[r * (ncols + 1) + cell.col], cell.box, 3, cs, true);
+			offer_edge(vwin[r * (ncols + 1) + cell.col + cell.colspan], cell.box, 1, cs, true);
 		}
 		for (int c = cell.col; c < cell.col + cell.colspan; c++) {
 			combine_edge(hedge[cell.row * ncols + c], edge_width(cs, 0));
 			combine_edge(hedge[(cell.row + cell.rowspan) * ncols + c], edge_width(cs, 2));
+			offer_edge(hwin[cell.row * ncols + c], cell.box, 0, cs, true);
+			offer_edge(hwin[(cell.row + cell.rowspan) * ncols + c], cell.box, 2, cs, true);
+		}
+	}
+	tb.collapsed_paint = 0;
+	for (const TCell &cell : g.cells) {
+		b(cell.box).collapsed_paint = 0;
+	}
+	for (const LocalVector<EdgeWinner> *wins : { &vwin, &hwin }) {
+		for (const EdgeWinner &w : *wins) {
+			if (w.box != INVALID_BOX && !w.hidden) {
+				b(w.box).collapsed_paint |= (uint8_t)(1 << w.side);
+			}
 		}
 	}
 	for (const TCell &cell : g.cells) {

@@ -61,8 +61,29 @@ String angle_text(double p_degrees) {
 	return css_format_number(p_degrees) + "deg";
 }
 
+// A motion length as Chrome writes it: a value that carries a percentage (written, or mixed in by an animation between a percentage and a
+// length) stays "0%" at zero and is "calc(0% + 25px)" with a length part, where a plain length is "25px".
+String motion_length_text(const Length &p_l) {
+	if (p_l.kind == Length::FIXED && p_l.calc.is_null() && (p_l.percent_unit || p_l.percent != 0.0f)) {
+		if (p_l.px == 0.0f) {
+			return css_format_number(p_l.percent) + "%";
+		}
+		return "calc(" + css_format_number(p_l.percent) + "% " + (p_l.px < 0 ? "- " + css_format_number(-p_l.px) : "+ " + css_format_number(p_l.px)) + "px)";
+	}
+	return css_serialize_length(p_l);
+}
+
+// The result of mixing two motion lengths: it carries a percentage when either of them did.
+Length motion_lerp_length(const Length &p_a, const Length &p_b, double p_t) {
+	Length l = css_lerp_length(p_a, p_b, p_t);
+	if (l.kind == Length::FIXED && l.calc.is_null() && (p_a.percent_unit || p_b.percent_unit || p_a.percent != 0.0f || p_b.percent != 0.0f)) {
+		l.percent_unit = true;
+	}
+	return l;
+}
+
 String position_text(const Length p_v[2]) {
-	return css_serialize_length(p_v[0]) + " " + css_serialize_length(p_v[1]);
+	return motion_length_text(p_v[0]) + " " + motion_length_text(p_v[1]);
 }
 
 // ray( <angle> && <ray-size>? && contain? && [at <position>]? )
@@ -286,7 +307,9 @@ String shape_text(const BasicShape &p_s) {
 } // namespace
 
 String css_serialize_offset_path(const MotionStyle &p_m) {
-	String box = p_m.box_written ? String(BOX_NAMES[CLAMP((int)p_m.box, 0, 5)]) : String();
+	// A coord-box written after a shape, a ray or a url() serialises unless it is border-box, which is the default (Chrome); a box alone
+	// always does.
+	String box = p_m.box_written && (p_m.box != 0 || p_m.path == MotionStyle::PATH_BOX) ? String(BOX_NAMES[CLAMP((int)p_m.box, 0, 5)]) : String();
 	switch (p_m.path) {
 		case MotionStyle::PATH_RAY: {
 			String s = "ray(" + angle_text(p_m.ray_angle);
@@ -308,8 +331,10 @@ String css_serialize_offset_path(const MotionStyle &p_m) {
 		}
 		case MotionStyle::PATH_BOX:
 			return box;
-		case MotionStyle::PATH_URL:
-			return "url(\"" + p_m.url + "\")";
+		case MotionStyle::PATH_URL: {
+			const String s = "url(\"" + p_m.url + "\")";
+			return box.is_empty() ? s : s + " " + box;
+		}
 		default:
 			return "none";
 	}
@@ -340,7 +365,7 @@ String css_serialize_offset(const MotionStyle &p_m) {
 	if (p_m.position_kind != MotionStyle::POSITION_NORMAL) {
 		s = css_serialize_offset_position(p_m) + " ";
 	}
-	s += css_serialize_offset_path(p_m) + " " + css_serialize_length(p_m.distance) + " " + css_serialize_offset_rotate(p_m);
+	s += css_serialize_offset_path(p_m) + " " + motion_length_text(p_m.distance) + " " + css_serialize_offset_rotate(p_m);
 	if (!p_m.anchor_auto) {
 		s += " / " + css_serialize_offset_anchor(p_m);
 	}
@@ -349,12 +374,19 @@ String css_serialize_offset(const MotionStyle &p_m) {
 
 // The longhands. -1: p is not one of them; 0: the value is invalid; 1: stored.
 int css_apply_motion_longhand(CssProp p, TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
-	MotionStyle &m = s.motion;
+	// Parsed into a copy, stored only when it parses; a style whose five longhands are all initial keeps no MotionStyle at all.
+	MotionStyle m = s.motion();
 	switch (p) {
 		case CSS_PROP_OFFSET_PATH:
-			return css_parse_offset_path(r, ctx, m) && r.at_end() ? 1 : 0;
+			if (!css_parse_offset_path(r, ctx, m) || !r.at_end()) {
+				return 0;
+			}
+			break;
 		case CSS_PROP_OFFSET_DISTANCE:
-			return css_parse_length_percentage(r, ctx, m.distance, 0) && r.at_end() ? 1 : 0;
+			if (!css_parse_length_percentage(r, ctx, m.distance, 0) || !r.at_end()) {
+				return 0;
+			}
+			break;
 		case CSS_PROP_OFFSET_ROTATE: {
 			bool a = true;
 			float angle = 0.0f;
@@ -363,22 +395,43 @@ int css_apply_motion_longhand(CssProp p, TokenReader &r, const StyleContext &ctx
 			}
 			m.rotate_auto = a;
 			m.rotate_angle = angle;
-			return 1;
+			break;
 		}
 		case CSS_PROP_OFFSET_ANCHOR:
-			return css_parse_offset_anchor(r, ctx, m) && r.at_end() ? 1 : 0;
+			if (!css_parse_offset_anchor(r, ctx, m) || !r.at_end()) {
+				return 0;
+			}
+			break;
 		case CSS_PROP_OFFSET_POSITION:
-			return css_parse_offset_position(r, ctx, m) && r.at_end() ? 1 : 0;
+			if (!css_parse_offset_position(r, ctx, m) || !r.at_end()) {
+				return 0;
+			}
+			break;
 		default:
 			return -1;
 	}
+	if (m.is_default()) {
+		s.motion_box.unref();
+	} else {
+		s.motion_mut() = m;
+	}
+	return 1;
 }
 
 bool css_copy_motion_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) {
+	if (p < CSS_PROP_OFFSET_PATH || p > CSS_PROP_OFFSET_POSITION) {
+		return false;
+	}
+	if (from.motion_box.is_null() && to.motion_box.is_null()) {
+		return true; // both initial
+	}
+	if (from.motion_box == to.motion_box) {
+		return true; // the same box
+	}
+	const MotionStyle &f = from.motion();
+	MotionStyle t = to.motion();
 	switch (p) {
-		case CSS_PROP_OFFSET_PATH: {
-			const MotionStyle &f = from.motion;
-			MotionStyle &t = to.motion;
+		case CSS_PROP_OFFSET_PATH:
 			t.path = f.path;
 			t.ray_angle = f.ray_angle;
 			t.ray_size = f.ray_size;
@@ -390,28 +443,31 @@ bool css_copy_motion_property(CssProp p, const ComputedStyle &from, ComputedStyl
 			t.url = f.url;
 			t.box = f.box;
 			t.box_written = f.box_written;
-			return true;
-		}
+			break;
 		case CSS_PROP_OFFSET_DISTANCE:
-			to.motion.distance = from.motion.distance;
-			return true;
+			t.distance = f.distance;
+			break;
 		case CSS_PROP_OFFSET_ROTATE:
-			to.motion.rotate_auto = from.motion.rotate_auto;
-			to.motion.rotate_angle = from.motion.rotate_angle;
-			return true;
+			t.rotate_auto = f.rotate_auto;
+			t.rotate_angle = f.rotate_angle;
+			break;
 		case CSS_PROP_OFFSET_ANCHOR:
-			to.motion.anchor_auto = from.motion.anchor_auto;
-			to.motion.anchor[0] = from.motion.anchor[0];
-			to.motion.anchor[1] = from.motion.anchor[1];
-			return true;
-		case CSS_PROP_OFFSET_POSITION:
-			to.motion.position_kind = from.motion.position_kind;
-			to.motion.position[0] = from.motion.position[0];
-			to.motion.position[1] = from.motion.position[1];
-			return true;
+			t.anchor_auto = f.anchor_auto;
+			t.anchor[0] = f.anchor[0];
+			t.anchor[1] = f.anchor[1];
+			break;
 		default:
-			return false;
+			t.position_kind = f.position_kind;
+			t.position[0] = f.position[0];
+			t.position[1] = f.position[1];
+			break;
 	}
+	if (t.is_default()) {
+		to.motion_box.unref();
+	} else {
+		to.motion_mut() = t;
+	}
+	return true;
 }
 
 bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b) {
@@ -426,17 +482,17 @@ bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b
 String css_serialize_motion_property(CssProp p, const ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_OFFSET_PATH:
-			return css_serialize_offset_path(s.motion);
+			return css_serialize_offset_path(s.motion());
 		case CSS_PROP_OFFSET_DISTANCE:
-			return css_serialize_length(s.motion.distance);
+			return motion_length_text(s.motion().distance);
 		case CSS_PROP_OFFSET_ROTATE:
-			return css_serialize_offset_rotate(s.motion);
+			return css_serialize_offset_rotate(s.motion());
 		case CSS_PROP_OFFSET_ANCHOR:
-			return css_serialize_offset_anchor(s.motion);
+			return css_serialize_offset_anchor(s.motion());
 		case CSS_PROP_OFFSET_POSITION:
-			return css_serialize_offset_position(s.motion);
+			return css_serialize_offset_position(s.motion());
 		case CSS_PROP_OFFSET:
-			return css_serialize_offset(s.motion);
+			return css_serialize_offset(s.motion());
 		default:
 			return String();
 	}
@@ -445,39 +501,39 @@ String css_serialize_motion_property(CssProp p, const ComputedStyle &s) {
 // Mixing (CSS Motion Path 1 section 4, CSS Values 4): lengths, angles and positions blend; a path blends with one of the same kind and
 // structure; anything else flips halfway.
 bool css_lerp_motion(CssProp p, const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out) {
-	const MotionStyle &a = p_a.motion;
-	const MotionStyle &b = p_b.motion;
-	MotionStyle &o = r_out.motion;
+	const MotionStyle &a = p_a.motion();
+	const MotionStyle &b = p_b.motion();
+	auto O = [&]() -> MotionStyle & { return r_out.motion_mut(); }; // the style the result goes in, boxed on the first write
 	auto flip = [&]() {
 		css_copy_motion_property(p, p_t < 0.5 ? p_a : p_b, r_out);
 		return true;
 	};
 	switch (p) {
 		case CSS_PROP_OFFSET_DISTANCE:
-			o.distance = css_lerp_length(a.distance, b.distance, p_t);
+			O().distance = motion_lerp_length(a.distance, b.distance, p_t);
 			return true;
 		case CSS_PROP_OFFSET_ROTATE:
 			if (a.rotate_auto != b.rotate_auto) {
 				return flip();
 			}
-			o.rotate_auto = a.rotate_auto;
-			o.rotate_angle = (float)(a.rotate_angle + (b.rotate_angle - a.rotate_angle) * p_t);
+			O().rotate_auto = a.rotate_auto;
+			O().rotate_angle = (float)(a.rotate_angle + (b.rotate_angle - a.rotate_angle) * p_t);
 			return true;
 		case CSS_PROP_OFFSET_ANCHOR:
 			if (a.anchor_auto || b.anchor_auto) {
 				return flip();
 			}
-			o.anchor_auto = false;
-			o.anchor[0] = css_lerp_length(a.anchor[0], b.anchor[0], p_t);
-			o.anchor[1] = css_lerp_length(a.anchor[1], b.anchor[1], p_t);
+			O().anchor_auto = false;
+			O().anchor[0] = motion_lerp_length(a.anchor[0], b.anchor[0], p_t);
+			O().anchor[1] = motion_lerp_length(a.anchor[1], b.anchor[1], p_t);
 			return true;
 		case CSS_PROP_OFFSET_POSITION:
 			if (a.position_kind != MotionStyle::POSITION_VALUE || b.position_kind != MotionStyle::POSITION_VALUE) {
 				return flip();
 			}
-			o.position_kind = MotionStyle::POSITION_VALUE;
-			o.position[0] = css_lerp_length(a.position[0], b.position[0], p_t);
-			o.position[1] = css_lerp_length(a.position[1], b.position[1], p_t);
+			O().position_kind = MotionStyle::POSITION_VALUE;
+			O().position[0] = motion_lerp_length(a.position[0], b.position[0], p_t);
+			O().position[1] = motion_lerp_length(a.position[1], b.position[1], p_t);
 			return true;
 		case CSS_PROP_OFFSET_PATH: {
 			if (a.path != b.path || a.box != b.box || a.box_written != b.box_written) {
@@ -488,10 +544,10 @@ bool css_lerp_motion(CssProp p, const ComputedStyle &p_a, const ComputedStyle &p
 					return flip();
 				}
 				css_copy_motion_property(p, p_a, r_out);
-				o.ray_angle = (float)(a.ray_angle + (b.ray_angle - a.ray_angle) * p_t);
+				O().ray_angle = (float)(a.ray_angle + (b.ray_angle - a.ray_angle) * p_t);
 				if (a.ray_has_at) {
-					o.ray_at[0] = css_lerp_length(a.ray_at[0], b.ray_at[0], p_t);
-					o.ray_at[1] = css_lerp_length(a.ray_at[1], b.ray_at[1], p_t);
+					O().ray_at[0] = motion_lerp_length(a.ray_at[0], b.ray_at[0], p_t);
+					O().ray_at[1] = motion_lerp_length(a.ray_at[1], b.ray_at[1], p_t);
 				}
 				return true;
 			}
@@ -502,7 +558,7 @@ bool css_lerp_motion(CssProp p, const ComputedStyle &p_a, const ComputedStyle &p
 						return flip();
 					}
 					css_copy_motion_property(p, p_a, r_out);
-					o.shape.path = blended;
+					O().shape.path = blended;
 					return true;
 				}
 				ClipPath ca, cb, co;
@@ -513,7 +569,7 @@ bool css_lerp_motion(CssProp p, const ComputedStyle &p_a, const ComputedStyle &p
 					return flip();
 				}
 				css_copy_motion_property(p, p_a, r_out);
-				o.shape = co.shape;
+				O().shape = co.shape;
 				return true;
 			}
 			return flip();

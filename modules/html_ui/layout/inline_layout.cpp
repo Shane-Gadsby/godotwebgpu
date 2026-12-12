@@ -121,6 +121,15 @@ struct InlineMetrics {
 	uint8_t align_kind = 0; // 0 normal, 1 top, 2 bottom
 };
 
+// A glyph drawn by a fallback font (not its run's primary one) whose ascent or descent, rounded as Chrome does, is more than the
+// primary font's: with line-height: normal it makes the line taller (Chrome counts the fonts a line uses). By paragraph offset.
+struct UsedFontExtent {
+	int start = 0;
+	float asc = 0.0f;
+	float desc = 0.0f;
+	bool operator<(const UsedFontExtent &p_o) const { return start < p_o.start; }
+};
+
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
@@ -139,6 +148,7 @@ struct Ifc {
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
+	LocalVector<UsedFontExtent> used_fonts; // sorted by start; empty for vertical text
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
@@ -192,6 +202,18 @@ bool is_rtl_character(char32_t p_c) {
 // An ideograph, kana or hangul syllable: the characters word-break: keep-all keeps together.
 bool is_cjk_letter(char32_t p_c) {
 	return (p_c >= 0x3040 && p_c <= 0x30FF) || (p_c >= 0x3400 && p_c <= 0x4DBF) || (p_c >= 0x4E00 && p_c <= 0x9FFF) || (p_c >= 0xAC00 && p_c <= 0xD7AF) || (p_c >= 0x1100 && p_c <= 0x11FF) || (p_c >= 0x3130 && p_c <= 0x318F) || (p_c >= 0xF900 && p_c <= 0xFAFF) || (p_c >= 0xFF66 && p_c <= 0xFF9F) || (p_c >= 0x20000 && p_c <= 0x2FA1F);
+}
+
+// line-break (CSS Text 3 section 5.3), on top of the TextServer's break opportunities (ICU's `normal`).
+// strict: no break before a small kana or the prolonged sound mark (ICU class CJ). loose: also allow one before an iteration
+// mark, a wave dash, a hyphen-like or a centred punctuation mark that follows kana or an ideograph.
+bool is_line_break_cj(char32_t p_c) {
+	return p_c == 0x30FC || p_c == 0xFF70 || p_c == 0x3041 || p_c == 0x3043 || p_c == 0x3045 || p_c == 0x3047 || p_c == 0x3049 || p_c == 0x3063 || p_c == 0x3083 || p_c == 0x3085 || p_c == 0x3087 || p_c == 0x308E || p_c == 0x3095 || p_c == 0x3096 ||
+			p_c == 0x30A1 || p_c == 0x30A3 || p_c == 0x30A5 || p_c == 0x30A7 || p_c == 0x30A9 || p_c == 0x30C3 || p_c == 0x30E3 || p_c == 0x30E5 || p_c == 0x30E7 || p_c == 0x30EE || p_c == 0x30F5 || p_c == 0x30F6 || (p_c >= 0x31F0 && p_c <= 0x31FF) || (p_c >= 0xFF67 && p_c <= 0xFF6F);
+}
+
+bool is_line_break_loose_start(char32_t p_c) {
+	return p_c == 0x3005 || p_c == 0x303B || p_c == 0x309D || p_c == 0x309E || p_c == 0x30FD || p_c == 0x30FE || p_c == 0x301C || p_c == 0xFF5E || p_c == 0x30A0 || p_c == 0x2010 || p_c == 0x30FB || p_c == 0xFF65 || p_c == 0x2025 || p_c == 0x2026;
 }
 
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
@@ -275,8 +297,11 @@ struct InlineBuilder {
 		if (p_s.text_wrap_mode == TEXT_NOWRAP) {
 			f |= F_NOWRAP;
 		}
-		if (p_s.word_break == WORD_BREAK_BREAK_ALL) {
+		if (p_s.word_break == WORD_BREAK_BREAK_ALL || p_s.line_break == LINE_BREAK_ANYWHERE) {
 			f |= F_BREAKALL;
+		}
+		if (p_s.line_break == LINE_BREAK_ANYWHERE) {
+			f |= F_EMERGENCY | F_ANYWHERE; // a break around every typographic character unit, and so in the min-content width too
 		}
 		if (p_s.overflow_wrap != OVERFLOW_WRAP_NORMAL) {
 			f |= F_EMERGENCY;
@@ -658,7 +683,7 @@ struct InlineBuilder {
 			r_item.h = rb.border_rect.size.y + rb.margin.top + rb.margin.bottom;
 			// Baseline: the last line box for inline-block (first for flex/grid), the bottom margin edge otherwise.
 			float base_rel = NAN;
-			if (rb.style->overflow_x == OVERFLOW_VISIBLE && rb.style->overflow_y == OVERFLOW_VISIBLE) {
+			if (!rb.style->is_scroll_container()) { // (overflow: clip is not one: Chrome keeps the content's baseline)
 				if (rb.type == BOX_BLOCK_CONTAINER) {
 					base_rel = rb.last_baseline;
 				} else if (rb.type == BOX_FLEX || rb.type == BOX_GRID) {
@@ -877,10 +902,47 @@ struct InlineBuilder {
 		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
+		ifc.used_fonts.clear();
+		// The run a glyph belongs to: its style's primary font and its extent, for the used-fonts check below.
+		int run = -1;
+		RID run_primary;
+		float run_asc = 0.0f, run_desc = 0.0f, run_fs = 0.0f;
 		for (int i = 0; i < gc; i++) {
 			const Glyph &g = glyphs[i];
 			if (g.start < 0 || g.start >= n) {
 				continue;
+			}
+			if (!ifc.vertical && ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
+					run = -1;
+					run_primary = RID();
+					for (int k = 0; k < (int)ifc.items.size(); k++) {
+						const Item &it = ifc.items[k];
+						if (it.kind == ITEM_TEXT && g.start >= it.start && g.start < it.end) {
+							run = k;
+							const ComputedStyle &rs = istyle(it);
+							if (rs.line_height.kind == LineHeight::NORMAL) {
+								const FontMetricsPx fm = ctx.font_metrics(rs);
+								const TypedArray<RID> rids = fm.font.is_valid() ? fm.font->get_rids() : TypedArray<RID>();
+								if (!rids.is_empty()) {
+									run_primary = rids[0];
+									run_asc = fm.ascent;
+									run_desc = fm.descent;
+									run_fs = rs.font_size;
+								}
+							}
+							break;
+						}
+					}
+				}
+				if (run_primary.is_valid() && g.font_rid != run_primary) {
+					// Unhinted metrics are linear in the size (as in measure_font_metrics()): measure big, scale to the fractional size.
+					const float a = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
+					const float d = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					if (a > run_asc || d > run_desc) {
+						ifc.used_fonts.push_back({ g.start, a, d });
+					}
+				}
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				float glyph_advance = g.advance;
@@ -906,6 +968,9 @@ struct InlineBuilder {
 				ifc.gend[g.end] = 1;
 			}
 		}
+		if (ifc.used_fonts.size() > 1) {
+			ifc.used_fonts.sort();
+		}
 		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT && istyle(it).word_break == WORD_BREAK_KEEP_ALL) {
@@ -913,6 +978,26 @@ struct InlineBuilder {
 					if (is_cjk_letter(ifc.text[i - 1]) && is_cjk_letter(ifc.text[i])) {
 						ifc.brk[i] = 0;
 					}
+				}
+			}
+		}
+		// line-break: strict and loose move the opportunities before the characters that tell them apart.
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT) {
+				continue;
+			}
+			const LineBreak lb = istyle(it).line_break;
+			if (lb != LINE_BREAK_STRICT && lb != LINE_BREAK_LOOSE) {
+				continue;
+			}
+			for (int i = MAX(it.start, 1); i < it.end && i < n; i++) {
+				const char32_t c = ifc.text[i];
+				if (lb == LINE_BREAK_STRICT) {
+					if (is_line_break_cj(c)) {
+						ifc.brk[i] = 0;
+					}
+				} else if (is_line_break_loose_start(c) && (is_cjk_letter(ifc.text[i - 1]) || is_line_break_loose_start(ifc.text[i - 1]) || ifc.text[i - 1] == 0x3005) && ifc.gend[i]) {
+					ifc.brk[i] = 1;
 				}
 			}
 		}
@@ -2600,6 +2685,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		} else if (last_like && align == TEXT_ALIGN_JUSTIFY) {
 			align = TEXT_ALIGN_START;
 		}
+		if (ellipsized) {
+			align = TEXT_ALIGN_START; // the line overflowed before it was cut: it starts at the start edge, whatever text-align says (Chrome)
+		}
 		float line_left = content_left + float_shift + ((first_line && !rtl) ? indent : 0.0f);
 		float line_width_avail = avail;
 		float offset = 0.0f;
@@ -2741,6 +2829,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
+						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
+						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
+						if (tm.align_kind == 0) {
+							int lo = 0, hi = (int)ifc.used_fonts.size();
+							while (lo < hi) {
+								const int mid = (lo + hi) / 2;
+								if (ifc.used_fonts[mid].start < p.lo) {
+									lo = mid + 1;
+								} else {
+									hi = mid;
+								}
+							}
+							for (int k = lo; k < (int)ifc.used_fonts.size() && ifc.used_fonts[k].start < p.hi; k++) {
+								top_rel = MIN(top_rel, tm.shift - ifc.used_fonts[k].asc);
+								bottom_rel = MAX(bottom_rel, tm.shift + ifc.used_fonts[k].desc);
+							}
+						}
+					}
 				} break;
 				case PK_OPEN:
 				case PK_CLOSE: {

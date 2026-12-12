@@ -940,14 +940,33 @@ bool TextServerFallback::_ensure_cache_for_size(FontFallback *p_font_data, const
 
 		if (FT_HAS_COLOR(p_font_data->face) && p_font_data->face->num_fixed_sizes > 0) {
 			int best_match = 0;
-			int diff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[0].width));
-			fd->scale = sz / p_font_data->face->available_sizes[0].width;
-			for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
-				int ndiff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[i].width));
-				if (ndiff < diff) {
-					best_match = i;
-					diff = ndiff;
-					fd->scale = sz / p_font_data->face->available_sizes[i].width;
+			if (p_font_data->bitmap_scale_by_ppem) {
+				// The strike's size is its ppem (109 for Noto Color Emoji, whose bitmaps are 136 px wide), as in browsers: the
+				// emoji come out about 1.25 em wide. By default it is the bitmap's width, so they are 1 em wide.
+				auto strike_ppem = [&](int p_index) {
+					const FT_Bitmap_Size &bs = p_font_data->face->available_sizes[p_index];
+					return bs.y_ppem > 0 ? bs.y_ppem / 64.0 : (double)bs.width;
+				};
+				double diff = Math::abs(sz - strike_ppem(0));
+				fd->scale = sz / strike_ppem(0);
+				for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
+					double ndiff = Math::abs(sz - strike_ppem(i));
+					if (ndiff < diff) {
+						best_match = i;
+						diff = ndiff;
+						fd->scale = sz / strike_ppem(i);
+					}
+				}
+			} else {
+				int diff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[0].width));
+				fd->scale = sz / p_font_data->face->available_sizes[0].width;
+				for (int i = 1; i < p_font_data->face->num_fixed_sizes; i++) {
+					int ndiff = Math::abs(sz - ((int64_t)p_font_data->face->available_sizes[i].width));
+					if (ndiff < diff) {
+						best_match = i;
+						diff = ndiff;
+						fd->scale = sz / p_font_data->face->available_sizes[i].width;
+					}
 				}
 			}
 			FT_Select_Size(p_font_data->face, best_match);
@@ -1428,6 +1447,25 @@ bool TextServerFallback::_font_get_disable_embedded_bitmaps(const RID &p_font_ri
 
 	MutexLock lock(fd->mutex);
 	return fd->disable_embedded_bitmaps;
+}
+
+void TextServerFallback::_font_set_bitmap_scale_by_ppem(const RID &p_font_rid, bool p_bitmap_scale_by_ppem) {
+	FontFallback *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL(fd);
+
+	MutexLock lock(fd->mutex);
+	if (fd->bitmap_scale_by_ppem != p_bitmap_scale_by_ppem) {
+		_font_clear_cache(fd);
+		fd->bitmap_scale_by_ppem = p_bitmap_scale_by_ppem;
+	}
+}
+
+bool TextServerFallback::_font_get_bitmap_scale_by_ppem(const RID &p_font_rid) const {
+	FontFallback *fd = _get_font_data(p_font_rid);
+	ERR_FAIL_NULL_V(fd, false);
+
+	MutexLock lock(fd->mutex);
+	return fd->bitmap_scale_by_ppem;
 }
 
 void TextServerFallback::_font_set_generate_mipmaps(const RID &p_font_rid, bool p_generate_mipmaps) {
@@ -4738,6 +4776,7 @@ RID TextServerFallback::_find_sys_font_for_text(const RID &p_fdef, const String 
 
 				_font_set_antialiasing(sysf.rid, key.antialiasing);
 				_font_set_disable_embedded_bitmaps(sysf.rid, key.disable_embedded_bitmaps);
+				_font_set_bitmap_scale_by_ppem(sysf.rid, key.bitmap_scale_by_ppem);
 				_font_set_generate_mipmaps(sysf.rid, key.mipmaps);
 				_font_set_multichannel_signed_distance_field(sysf.rid, fb_use_msdf);
 				_font_set_msdf_pixel_range(sysf.rid, key.msdf_range);

@@ -19,6 +19,10 @@ if env.get("html_ui_fuzz", False):
     )
     env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
 
+# <lottie> plays through modules/svg's LottieRenderer (ThorVG), built unless `lottie=no` (or no svg module).
+if env["lottie"] and env.get("module_svg_enabled", False):
+    env_html_ui.Append(CPPDEFINES=["LOTTIE_ENABLED"])
+
 # Third-party: lexbor (HTML parsing only), see thirdparty/README.md. Added by the parse work package.
 thirdparty_obj = []
 if env.get("builtin_lexbor", True) and Dir("#thirdparty/lexbor").exists():

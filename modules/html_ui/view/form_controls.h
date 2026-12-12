@@ -159,6 +159,10 @@ private:
 		float text_height = 0.0f; // ascent + descent of the font; line_height may be larger (textarea line-height).
 		float text_width = 0.0f; // Single-line: the width of the whole line.
 		bool shaped_ok = false; // False when no font was available: nothing to draw.
+		// text-overflow: ellipsis on a single-line control that is not being edited: only ell_clip of the line is drawn, and the
+		// ellipsis is the fragment after the lines (Box::text_fragments[lines.size()]).
+		bool ell_active = false;
+		Rect2 ell_clip;
 		Vector<Line> lines;
 		RID full; // == Box::paragraph while the layout it was built for is alive.
 		Vector<Rect2> selection_rects;
@@ -293,6 +297,7 @@ private:
 	// Painting helpers.
 	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
 
+	void _apply_ellipsis(Box &p_box, State &p_state, const ComputedStyle &p_style, bool p_active);
 	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
 
 public:

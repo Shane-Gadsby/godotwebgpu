@@ -67,6 +67,9 @@ struct Length {
 		NORMAL, // gap: normal, etc.
 	};
 	Kind kind = FIXED;
+	// A percentage was written (or one of the two mixed) even where it is zero: Chrome keeps "0%" and "calc(0% + 25px)" apart from "0px"
+	// and "25px" in motion path values. Not part of ==, and only the offset-* serialisers read it (style/css_motion_path.cpp).
+	bool percent_unit = false;
 	float px = 0.0f;
 	float percent = 0.0f; // 50% => 50.0
 	Ref<RefCounted> calc; // Holds a CalcNode tree when not reducible; null otherwise.
@@ -79,6 +82,7 @@ struct Length {
 	static Length make_percent(float p_percent) {
 		Length l;
 		l.percent = p_percent;
+		l.percent_unit = true;
 		return l;
 	}
 	static Length make(Kind p_kind) {
@@ -251,6 +255,13 @@ enum WordBreak : uint8_t {
 	WORD_BREAK_NORMAL,
 	WORD_BREAK_BREAK_ALL,
 	WORD_BREAK_KEEP_ALL
+};
+enum LineBreak : uint8_t {
+	LINE_BREAK_AUTO,
+	LINE_BREAK_LOOSE,
+	LINE_BREAK_NORMAL,
+	LINE_BREAK_STRICT,
+	LINE_BREAK_ANYWHERE
 };
 enum OverflowWrap : uint8_t {
 	OVERFLOW_WRAP_NORMAL,
@@ -714,6 +725,17 @@ struct MotionStyle {
 	Length anchor[2] = { Length::make_percent(50), Length::make_percent(50) };
 	PositionKind position_kind = POSITION_NORMAL;
 	Length position[2] = { Length::make_percent(50), Length::make_percent(50) };
+	// Every longhand at its initial value (a style that is, keeps no MotionStyle at all: see ComputedStyle::motion_box).
+	bool is_default() const {
+		return path == PATH_NONE && distance.kind == Length::FIXED && distance.px == 0.0f && distance.percent == 0.0f && !distance.percent_unit && distance.calc.is_null() && rotate_auto && rotate_angle == 0.0f && anchor_auto && position_kind == POSITION_NORMAL;
+	}
+};
+
+// A MotionStyle behind a reference (about 650 bytes, 14% of a ComputedStyle): nearly every element has the initial one, which is no
+// allocation, and the rest share it between copies of the style until one writes (ComputedStyle::motion_mut()).
+class MotionStyleBox : public RefCounted {
+public:
+	MotionStyle style;
 };
 
 struct ClipPath {
@@ -963,6 +985,7 @@ struct ComputedStyle {
 	WhiteSpaceCollapse white_space_collapse = WS_COLLAPSE;
 	TextWrapMode text_wrap_mode = TEXT_WRAP;
 	WordBreak word_break = WORD_BREAK_NORMAL;
+	LineBreak line_break = LINE_BREAK_AUTO;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
 	WritingMode writing_mode = WRITING_MODE_HORIZONTAL_TB; // inherited
@@ -1052,8 +1075,12 @@ struct ComputedStyle {
 	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
-	MotionStyle motion;
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || motion.path != MotionStyle::PATH_NONE; }
+	Ref<MotionStyleBox> motion_box; // null: offset-path none and the other four offset-* longhands initial
+	const MotionStyle &motion() const;
+	// For writing: a box of its own (copied when copies of this style still share it), the initial MotionStyle in it when there was none.
+	MotionStyle &motion_mut();
+	bool has_motion_path() const { return motion_box.is_valid() && motion_box->style.path != MotionStyle::PATH_NONE; }
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || has_motion_path(); }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {

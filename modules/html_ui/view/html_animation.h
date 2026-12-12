@@ -53,6 +53,7 @@ class HtmlAnimation : public RefCounted {
 	uint32_t uid = 0;
 	HtmlUI::AnimationHandle::Kind kind = HtmlUI::AnimationHandle::SCRIPT;
 	bool finished_seen = false; // The animation played out while this handle watched; it stays "finished" after its transition is gone.
+	double finished_time = -1.0; // ms: its current time once finished and gone (a transition's delay plus duration); < 0 when unknown
 	bool cancelled_seen = false;
 	bool removed_seen = false;
 

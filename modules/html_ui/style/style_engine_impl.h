@@ -627,6 +627,7 @@ struct StyleEngine::Impl {
 	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
 	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
 	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.
+	void anim_drop_transition(ElementAnim &r_ea, int p_index, NodeId p_node = INVALID_NODE);
 	void anim_refresh_custom(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, int p_parent_kw, CascadeResult &p_cascade, ComputedStyle &r_style, int &r_kw);
 	bool anim_update_element(Dom &p_dom, StyleResult &r_result, NodeId p_node, ElementAnim &r_anim);
 };

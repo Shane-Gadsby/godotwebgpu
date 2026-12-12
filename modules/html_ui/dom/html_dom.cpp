@@ -62,10 +62,13 @@ static _FORCE_INLINE_ bool _is_ascii_ws(char32_t p_c) {
 // Attribute and tag names are lower-case for HTML elements; script input is normalised here, the parser's is already.
 String normalize_attribute_name(const String &p_name) {
 	String lower = p_name.to_lower();
-	static const char *prefix = "bind:class."; // binding: the class name after it keeps its case
-	const int n = 11;
-	if (lower.length() > n && lower.begins_with(prefix)) {
-		return lower.substr(0, n) + p_name.substr(n);
+	// binding: the class name after `bind:class.` keeps its case, and so does a custom property after `bind:style.--` (both are case-sensitive)
+	static const char *prefixes[] = { "bind:class.", "bind:style.--" };
+	for (const char *prefix : prefixes) {
+		const int n = (int)strlen(prefix);
+		if (lower.length() > n && lower.begins_with(prefix)) {
+			return lower.substr(0, n) + p_name.substr(n);
+		}
 	}
 	return lower;
 }
@@ -759,14 +762,18 @@ const String &Dom::get_display_text(NodeId p_text_node) const {
 	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
 		return n.text;
 	}
-	if (n.display_generation != localization_generation || n.display_source != n.text) {
+	if (n.display_generation != localization_generation || n.display_source != n.text || (n.display_paragraph && n.display_version != version)) {
 		n.display_generation = localization_generation;
 		n.display_source = n.text;
+		n.display_version = version;
 		String out;
-		if (localizer->localize_text(*this, p_text_node, out)) {
+		bool paragraph = false;
+		if (localizer->localize_text(*this, p_text_node, out, paragraph)) {
 			n.display_text = out;
+			n.display_paragraph = paragraph;
 		} else {
 			n.display_text = n.text;
+			n.display_paragraph = false;
 		}
 	}
 	return n.display_text;
@@ -882,7 +889,7 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 
 // ---- Queries and traversal ----
 
-NodeId Dom::get_element_by_id(const StringName &p_id) {
+NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (p_id.is_empty()) {
 		return INVALID_NODE;
 	}

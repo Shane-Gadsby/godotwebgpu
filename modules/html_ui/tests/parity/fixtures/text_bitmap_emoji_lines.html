@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>text_bitmap_emoji_lines</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:BitmapEmoji;src:url(../fonts/TestBitmapEmoji.ttf)}
+@font-face{font-family:BitmapEmojiTall;src:url(../fonts/TestBitmapEmojiTall.ttf)}
+html{font-family:Parity,BitmapEmoji;font-size:16px;overflow:hidden}
+body{margin:0}
+p{margin:0 0 8px;width:260px;background:#eee}
+#p1{font-size:20px}
+#p2{font-size:20px;line-height:1.5}
+#p3{font-size:20px;line-height:30px}
+#p4{font-size:32px;font-family:BitmapEmojiTall,Parity}
+#p5{font-size:20px;font-family:Parity,BitmapEmojiTall}
+#p6{font-size:20px;font-family:Parity,BitmapEmojiTall;line-height:1}
+#p7{font-size:20px;font-family:Parity}
+.ib{display:inline-block;background:#ccd}
+</style>
+</head>
+<body>
+<p id="p1">Wrap Ax&#x1F600;B &#x1F680; and &#x1F6E1;&#xFE0F; more text &#x1F3F9; to wrap</p>
+<p id="p2">Wrap Ax&#x1F600;B &#x1F680; and &#x1F6E1;&#xFE0F; more text &#x1F3F9; to wrap</p>
+<p id="p3">Wrap Ax&#x1F600;B &#x1F680; and &#x1F6E1;&#xFE0F; more text &#x1F3F9; to wrap</p>
+<p id="p4">&#x1F600; &#x1F680; &#x1F600;&#x1F680;&#x1F6E1;&#xFE0F;&#x1F3F9;</p>
+<p id="p5">Ax<span id="s5">&#x1F600;</span>B and text without any</p>
+<p id="p6">Ax<span id="s6">&#x1F600;</span>B and text without any</p>
+<p id="p7">Ax<span id="s7">&#x1F600;</span>B <span class="ib" id="ib7">&#x1F680; in a box</span> end</p>
+</body>
+</html>

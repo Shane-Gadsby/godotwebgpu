@@ -1,0 +1,14 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.cpp
+index e0cc2a6477c..1c0fde4900f 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.cpp
+@@ -307,7 +307,9 @@ Picture* LottieImage::get()
+ #endif
+     auto result = Result::Unknown;
+     if (asset.size > 0) result = picture->load(asset.data, asset.size, asset.mimeType);
++#ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
+     else if (asset.external) result = picture->load(asset.path);
++#endif
+     picture->size(asset.width, asset.height);
+     valid = (result == Result::Success);
+ 

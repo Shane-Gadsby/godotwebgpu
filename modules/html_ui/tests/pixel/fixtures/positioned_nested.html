@@ -1,0 +1,20 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.p{width:80px;height:70px;background:#555}
+.c{position:absolute;left:10px;top:10px;width:30px;height:30px;background:#0a0}
+.abs{position:absolute}.rel{position:relative}
+.g{display:grid;grid-template-columns:30px 30px;grid-template-rows:25px 25px;gap:4px;background:#ccc}
+.g div{background:#e90}
+.g div:nth-child(2){background:#08c}
+.g div:nth-child(3){background:#c0c}
+.g div:nth-child(4){background:#0c8}
+.rel2{position:relative;left:2px;top:2px}
+</style></head><body>
+<div class="p abs" style="left:10px;top:10px"><div class=c></div></div>
+<div class="p rel" style="left:110px;top:10px"><div class=c></div></div>
+<div class="p abs" style="left:210px;top:10px;z-index:1"><div class=c></div></div>
+<div class="p abs" style="left:300px;top:10px;overflow:hidden"><div class=c style="left:60px"></div></div>
+<div class="g abs" style="left:10px;top:120px"><div class=rel2></div><div class=rel2></div><div class=rel2></div><div class=rel2></div></div>
+<div class="g abs rel" style="left:120px;top:120px"><div class=rel2></div><div class=abs style="left:3px;top:3px;width:20px;height:20px"></div><div class=rel2></div><div class=rel2></div></div>
+<div class="g rel" style="position:relative;left:230px;top:120px;width:70px"><div class=rel2></div><div class=rel2></div><div class=rel2></div><div class=rel2></div></div>
+</body></html>

@@ -616,7 +616,9 @@ class Builder {
 		op.shape = p_shape;
 		// Color() is opaque black: a border-only box (a list row with a border-bottom) must start fully transparent.
 		op.color = p_background ? p_style.background_color : Color(0, 0, 0, 0);
-		if (p_borders) {
+		// A border-collapse table and its cells draw their borders as collapsed lines, after every cell's background
+		// (emit_collapsed_borders).
+		if (p_borders && !p_box.has_border_override) {
 			const float widths[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 			for (int i = 0; i < 4; i++) {
 				if (side_has_border(p_style, i) || (widths[i] > 0.0f && p_style.border_style[i] != BORDER_NONE && p_style.border_style[i] != BORDER_HIDDEN)) {
@@ -991,6 +993,71 @@ class Builder {
 		}
 	}
 
+	// ---- Collapsed borders (border-collapse: collapse) ----
+
+	// A collapsed line is drawn once, at its full width, centred on the grid line, from the box whose border wins the segment
+	// (Box::collapsed_paint). A cell's border box edge is the grid line and holds half the line, so the ring grows by that half on
+	// each side it paints; the table's border box already is the outer half plus the cell's, so it draws as it stands.
+	void emit_collapsed_box(BoxId p_id) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!st || !b.has_border_override || b.collapsed_paint == 0 || st->visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		const bool is_table = st->display == DISPLAY_TABLE || st->display == DISPLAY_INLINE_TABLE;
+		const float half[4] = { b.border_override.top, b.border_override.right, b.border_override.bottom, b.border_override.left };
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.color = Color(0, 0, 0, 0);
+		Rect2 r = b.border_rect;
+		float grow[4] = {};
+		bool any = false;
+		for (int i = 0; i < 4; i++) {
+			if ((b.collapsed_paint & (1 << i)) == 0 || half[i] <= 0.0f) {
+				continue;
+			}
+			any = true;
+			op.border_widths[i] = half[i] * 2.0f;
+			op.border_colors[i] = st->border_color[i];
+			op.border_styles[i] = st->border_style[i];
+			grow[i] = is_table ? 0.0f : half[i];
+		}
+		if (!any) {
+			return;
+		}
+		r.position -= Vector2(grow[3], grow[0]);
+		r.size += Vector2(grow[3] + grow[1], grow[0] + grow[2]);
+		op.shape.rect = r;
+		emit(op);
+	}
+
+	// After the table's own and its cells' backgrounds: the table's lines, then each cell's.
+	void emit_collapsed_borders(BoxId p_table) {
+		const ComputedStyle *st = box(p_table).style;
+		if (!st || (st->display != DISPLAY_TABLE && st->display != DISPLAY_INLINE_TABLE) || !st->border_collapse) {
+			return;
+		}
+		emit_collapsed_box(p_table);
+		LocalVector<BoxId> todo;
+		todo.push_back(p_table);
+		while (!todo.is_empty()) {
+			const BoxId parent = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			LocalVector<BoxId> kids;
+			for (BoxId c = box(parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				kids.push_back(c);
+			}
+			for (int i = kids.size() - 1; i >= 0; i--) { // so that they pop in document order
+				const Box &cb = box(kids[i]);
+				if (cb.has_border_override) {
+					emit_collapsed_box(kids[i]); // a cell: what is inside it is no part of this table's grid
+				} else if (cb.style && cb.style->display != DISPLAY_TABLE && cb.style->display != DISPLAY_INLINE_TABLE) {
+					todo.push_back(kids[i]);
+				}
+			}
+		}
+	}
+
 	// ---- One box's own painting: shadows, background, borders, replaced content, outline (deferred) ----
 
 	void emit_own(BoxId p_id) {
@@ -1197,6 +1264,41 @@ class Builder {
 		}
 	}
 
+	// A Lottie animation drawn at the size its box gives it (p_content's fit of the file's size, times the device scale), the way
+	// emit_svg_image() draws an SVG; the media host draws the frames into that texture afterwards without a repaint.
+	void emit_lottie_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
+		const Rect2 c = p_content.rect;
+		Vector2 natural;
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f || !ctx.media->get_media_size(box(p_id).node, natural)) {
+			return;
+		}
+		Vector2 ds, dp;
+		fit_object(p_style, c, natural, ds, dp);
+		const float scale = MAX(0.01f, ctx.raster_scale);
+		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
+		const int max_dim = limits && limits->max_image_dimension > 0 ? limits->max_image_dimension : 8192;
+		Vector2 px(Math::ceil(ds.x * scale), Math::ceil(ds.y * scale));
+		// A frame of more than 8 million px (a full 4K screen) is drawn smaller and stretched: the CPU draws it again for every frame.
+		const float area = px.x * px.y;
+		if (area > 8.0e6f) {
+			px *= Math::sqrt(8.0e6f / area);
+		}
+		const Vector2i size(CLAMP((int)Math::ceil(px.x), 1, max_dim), CLAMP((int)Math::ceil(px.y), 1, max_dim));
+		Ref<Texture2D> tex = ctx.media->get_lottie_texture(box(p_id).node, size);
+		if (tex.is_null()) {
+			return;
+		}
+		out.textures.push_back(tex);
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(html_ui_resolve_image(tex), Rect2(dp, ds), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
 	// object-fit and object-position: where an object of natural size p_natural lands in the content box p_c.
 	static void fit_object(const ComputedStyle &p_style, const Rect2 &p_c, const Vector2 &p_natural, Vector2 &r_size, Vector2 &r_pos) {
 		float scale_x = 1.0f, scale_y = 1.0f;
@@ -1241,8 +1343,34 @@ class Builder {
 		}
 	}
 
+	// The broken image icon (a small picture with a crack across it), 16 by 16 from p_at.
+	void emit_broken_image_icon(const Vector2 &p_at) {
+		auto rect = [&](float p_x, float p_y, float p_w, float p_h, const Color &p_color, float p_radius) {
+			PaintOp op;
+			op.type = PAINT_BOX;
+			op.shape.rect = Rect2(p_at + Vector2(p_x, p_y), Vector2(p_w, p_h));
+			for (int i = 0; i < 4; i++) {
+				op.shape.radii[i] = Vector2(p_radius, p_radius);
+			}
+			op.color = p_color;
+			emit(op);
+		};
+		rect(1, 1, 14, 14, Color(0.54f, 0.56f, 0.60f), 2); // the frame
+		rect(2, 2, 12, 12, Color(1, 1, 1), 1); // the paper
+		rect(3, 3, 10, 6, Color(0.66f, 0.78f, 0.98f), 0); // sky
+		rect(3, 9, 10, 4, Color(0.48f, 0.78f, 0.54f), 0); // ground
+		rect(10, 4, 2, 2, Color(0.98f, 0.78f, 0.31f), 1); // sun
+		for (int i = 0; i < 5; i++) {
+			rect(4 + i * 2, 11 - i * 2, 2, 2, Color(0.85f, 0.19f, 0.15f), 0); // the crack
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_BEFORE) {
+			emit_broken_image_icon(p_content.rect.position); // the icon of a broken image that has alt text
+			return;
+		}
 		if (b.type != BOX_REPLACED || !dom || b.node == INVALID_NODE || !dom->is_alive(b.node)) {
 			return;
 		}
@@ -1257,7 +1385,7 @@ class Builder {
 			}
 		}
 		const Rect2 c = p_content.rect;
-		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), iframe_tag = StringName("iframe");
+		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), lottie_tag = StringName("lottie"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag) {
@@ -1271,9 +1399,21 @@ class Builder {
 				}
 				return;
 			}
+			if (media_is_lottie_path(*src)) {
+				if (ctx.media && ctx.media->is_lottie(b.node)) {
+					emit_lottie_image(p_id, p_style, p_content);
+				}
+				return;
+			}
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			} else if (!dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
+			}
+		} else if (node.tag == lottie_tag) {
+			if (ctx.media && c.size.x > 0.0f && c.size.y > 0.0f) {
+				emit_lottie_image(p_id, p_style, p_content);
 			}
 		} else if (node.tag == svg_tag) {
 			if (!ctx.styles || c.size.x <= 0.0f || c.size.y <= 0.0f) {
@@ -1671,6 +1811,9 @@ class Builder {
 				emit_own(c);
 			}
 			walk_blocks(c);
+			if (cb.has_border_override && cb.style && cb.style->border_collapse) {
+				emit_collapsed_borders(c);
+			}
 		}
 	}
 
@@ -2448,6 +2591,9 @@ class Builder {
 		if (!(st && st->content_visibility == CONTENT_VISIBILITY_HIDDEN)) {
 			paint_list(lists.neg);
 			walk_blocks(p_id);
+			if (b.has_border_override && st && st->border_collapse) {
+				emit_collapsed_borders(p_id);
+			}
 			emit_first_line_decor(p_id);
 			walk_inline(p_id);
 			paint_list(lists.zero);

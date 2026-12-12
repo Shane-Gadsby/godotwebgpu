@@ -315,7 +315,7 @@ Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_r
 		const ScaleProperty &s = p_style.scale_property;
 		m = m * Matrix4::scaling(s.s[0], s.s[1], s.s[2]);
 	}
-	if (p_style.motion.path != MotionStyle::PATH_NONE) {
+	if (p_style.has_motion_path()) {
 		// translate rotate scale offset transform: the motion along offset-path goes between the individual properties and `transform`.
 		Matrix4 motion;
 		if (css_motion_matrix(p_style, p_border_rect, p_motion ? *p_motion : MotionBoxes(), motion)) {

@@ -481,4 +481,66 @@ TEST_CASE("[HtmlUI][WebAnimations] getAnimations() lists CSS animations and tran
 	memdelete(view);
 }
 
+// Chrome 159: a handle kept from getAnimations() while a transition ran (or a CSS animation) reads "finished" at its end time after the
+// engine has dropped the transition, sends finished once, and a transition retargeted mid-way is cancelled ("idle", cancelled once).
+TEST_CASE("[HtmlUI][WebAnimations] the handle of a CSS transition that ran out reports finished, and one that was retargeted is cancelled") {
+	HtmlView *view = make(PAGE, "#a { transition: width 200ms linear, left 100ms linear } #a.moved { width: 300px; left: 60px } #a.back { width: 20px }");
+	Ref<HtmlElement> el = view->get_element_by_id("a");
+	view->process_frame_for_test(0.0);
+	el->add_class("moved");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.05);
+	Ref<HtmlAnimation> width, left;
+	const TypedArray<HtmlAnimation> list = el->get_animations();
+	for (int i = 0; i < list.size(); i++) {
+		Ref<HtmlAnimation> t = list[i];
+		if (t->get_transition_property() == "width") {
+			width = t;
+		} else if (t->get_transition_property() == "left") {
+			left = t;
+		}
+	}
+	REQUIRE(width.is_valid());
+	REQUIRE(left.is_valid());
+	Sink wsink, lsink;
+	wsink.watch(width);
+	lsink.watch(left);
+	CHECK(width->get_play_state() == "running");
+	for (int i = 0; i < 6; i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(el->get_animations().size() == 0);
+	CHECK(css(view, "width") == "300px");
+	CHECK(width->get_play_state() == "finished");
+	CHECK(left->get_play_state() == "finished");
+	CHECK_NEAR((double)width->get_current_time(), 200.0);
+	CHECK_NEAR((double)left->get_current_time(), 100.0);
+	CHECK(wsink.finished == 1);
+	CHECK(lsink.finished == 1);
+	CHECK(wsink.cancelled == 0);
+	// Retargeted half way: cancelled, not finished.
+	el->remove_class("moved");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.05);
+	Ref<HtmlAnimation> back;
+	const TypedArray<HtmlAnimation> list2 = el->get_animations();
+	for (int i = 0; i < list2.size(); i++) {
+		Ref<HtmlAnimation> t = list2[i];
+		if (t->get_transition_property() == "width") {
+			back = t;
+		}
+	}
+	REQUIRE(back.is_valid());
+	Sink bsink;
+	bsink.watch(back);
+	view->process_frame_for_test(0.05);
+	el->add_class("moved");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.02);
+	CHECK(back->get_play_state() == "idle");
+	CHECK(bsink.cancelled == 1);
+	CHECK(bsink.finished == 0);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIWebAnimations

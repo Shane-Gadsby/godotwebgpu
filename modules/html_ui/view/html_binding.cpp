@@ -77,7 +77,8 @@ public:
 	void set_target(const Variant &p_target) { target = p_target; }
 
 	// The locale helpers a binding expression can call next to the model's own members: `format_number(score)`,
-	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`. Anything else goes to the model when that is an Object.
+	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`, `format_currency(price, "EUR")`, `format_relative_time(-3, "day")`.
+	// Anything else goes to the model when that is an Object.
 	virtual Variant call_const(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) override {
 		const String m = p_method;
 		auto arg_or = [&](int p_i, const Variant &p_default) { return p_i < p_argcount ? *p_args[p_i] : p_default; };
@@ -90,6 +91,12 @@ public:
 		}
 		if (m == "format_date" && p_argcount >= 1 && p_argcount <= 3) {
 			return HtmlUI::LocaleFormat::format_date(*p_args[0], arg_or(1, "medium"), arg_or(2, String()), true);
+		}
+		if (m == "format_currency" && p_argcount >= 2 && p_argcount <= 4) {
+			return HtmlUI::LocaleFormat::format_currency(*p_args[0], *p_args[1], arg_or(2, "symbol"), arg_or(3, String()));
+		}
+		if (m == "format_relative_time" && p_argcount >= 2 && p_argcount <= 5) {
+			return HtmlUI::LocaleFormat::format_relative_time(*p_args[0], *p_args[1], arg_or(2, "long"), arg_or(3, "always"), arg_or(4, String()));
 		}
 		if (Object *o = target.get_validated_object()) {
 			if (o->has_method(p_method)) {
@@ -123,7 +130,9 @@ struct ViewBindings::Program {
 	struct Input {
 		Scope *scope = nullptr;
 		bool is_index = false;
+		bool is_event = false; // `$event`: the event a handler runs for (Program::event), no row variable
 	};
+	Variant event;
 	String text;
 	Ref<Expression> expr;
 	bool ok = false;
@@ -570,10 +579,45 @@ static String substitute_row_names(const String &p_text, const ScopeT *p_scope) 
 	return out;
 }
 
-bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error) {
+static const char *EVENT_INPUT = "__html_event__";
+
+// `$event` outside quotes becomes the name of the Expression input that carries the event of a handler.
+static String substitute_event_name(const String &p_text) {
+	if (p_text.find("$event") < 0) {
+		return p_text;
+	}
+	String out;
+	const int n = p_text.length();
+	int i = 0;
+	while (i < n) {
+		const char32_t c = p_text[i];
+		if (c == '"' || c == '\'') {
+			int j = i + 1;
+			while (j < n && p_text[j] != c) {
+				if (p_text[j] == '\\') {
+					j++;
+				}
+				j++;
+			}
+			out += p_text.substr(i, MIN(j + 1, n) - i);
+			i = j + 1;
+			continue;
+		}
+		if (c == '$' && p_text.substr(i + 1, 5) == "event" && (i == 0 || !is_ident_char(p_text[i - 1])) && (i + 6 >= n || !is_ident_char(p_text[i + 6]))) {
+			out += EVENT_INPUT;
+			i += 6;
+			continue;
+		}
+		out += String::chr(c);
+		i++;
+	}
+	return out;
+}
+
+bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error, bool p_with_event) {
 	r_program = Program();
 	r_program.text = p_original;
-	const String p_text = substitute_row_names(p_original, p_scope);
+	const String p_text = substitute_row_names(p_with_event ? substitute_event_name(p_original) : p_original, p_scope);
 	if (p_text.strip_edges().is_empty()) {
 		r_error = "the expression is empty";
 		return false;
@@ -582,6 +626,13 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 	bool wide = false;
 	scan_expression(p_text, raw, wide);
 	r_program.wide = wide;
+	bool uses_event = false;
+	if (p_with_event) {
+		r_program.input_names.push_back(String(EVENT_INPUT));
+		Program::Input in;
+		in.is_event = true;
+		r_program.inputs.push_back(in);
+	}
 	for (Scope *s = p_scope; s; s = s->parent) {
 		if (!r_program.input_names.has(String(s->item_name))) {
 			r_program.input_names.push_back(String(s->item_name));
@@ -600,6 +651,10 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 		}
 	}
 	for (const RawChain &rc : raw) {
+		if (p_with_event && rc.root == EVENT_INPUT) {
+			uses_event = true; // not a member of the model
+			continue;
+		}
 		Chain c;
 		c.root = StringName(rc.root);
 		c.segs = rc.segs;
@@ -623,7 +678,7 @@ bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope 
 	if (wide) {
 		r_program.uses_model = true;
 	}
-	r_program.whole = raw.size() == 1 && raw[0].whole && !wide;
+	r_program.whole = raw.size() == 1 && raw[0].whole && !wide && !uses_event;
 	if (r_program.whole) {
 		r_program.ok = true;
 		return true;
@@ -973,7 +1028,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 		const String spec = rest.substr(6);
 		const int dot = spec.find_char('.');
 		target = StringName(dot < 0 ? spec : spec.substr(0, dot));
-		unit = dot < 0 ? String() : spec.substr(dot + 1);
+		unit = dot < 0 ? String() : spec.substr(dot + 1).to_lower();
 		if (unit == "pct") {
 			unit = "%";
 		}
@@ -1371,9 +1426,9 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			// A bind:html element's content is data that was sanitised: it is never scanned for bindings.
 			skip_children = has_for || has_html || dom.get(n).tag == tag_template();
 		} else if (dom.get(n).type == NODE_TEXT && dom.get(n).text.find("{{") >= 0) {
-			// Only text that came from markup: a row's template text (p_has_context) or a parsed one. Text a script made with
+			// Only text that came from markup: a row's template text (p_has_context), a component template's, or a parsed one. Text a script made with
 			// set_text_content() is data and is never an expression.
-			if (p_has_context || dom.get(n).span.is_valid()) {
+			if (p_has_context || dom.get(n).span.is_valid() || dom.get(n).from_template) {
 				found_text.push_back(n);
 			}
 		}
@@ -1642,7 +1697,7 @@ ViewBindings::Status ViewBindings::_resolve_chain(HtmlView &p_view, const Chain 
 	return ST_OK;
 }
 
-ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id) {
+ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, NodeId p_root, Variant &r_value, String &r_error, bool p_observe, uint32_t p_binding_id, bool p_const_calls) {
 	if (p_program.whole) {
 		return _resolve_chain(p_view, p_program.chains[0], p_root, r_value, r_error, p_observe, p_binding_id);
 	}
@@ -1669,9 +1724,10 @@ ViewBindings::Status ViewBindings::_run(HtmlView &p_view, Program &p_program, No
 	inputs.resize(p_program.inputs.size());
 	for (uint32_t i = 0; i < p_program.inputs.size(); i++) {
 		const Program::Input &in = p_program.inputs[i];
-		inputs[i] = in.is_index ? Variant(in.scope->index) : in.scope->item;
+		inputs[i] = in.is_event ? p_program.event : (in.is_index ? Variant(in.scope->index) : in.scope->item);
 	}
-	r_value = p_program.expr->execute(inputs, base, false, true);
+	// A binding only reads: it may call const methods. A handler's argument is an action, which may call any.
+	r_value = p_program.expr->execute(inputs, base, false, p_const_calls);
 	if (p_program.expr->has_execute_failed()) {
 		r_error = p_program.expr->get_error_text();
 		return ST_ERROR;
@@ -1995,7 +2051,7 @@ static bool html_tag_allowed(const StringName &p_tag) {
 static bool html_tag_dropped(const StringName &p_tag) {
 	static HashSet<StringName> dropped;
 	if (dropped.is_empty()) {
-		static const char *names[] = { "script", "style", "link", "meta", "template", "iframe", "object", "embed", "base", "title", "head", "noscript", "form", "input", "textarea", "select", "option", "optgroup", "button", "audio", "video", "canvas", "svg", "math", "frame", "frameset", "applet", "portal", "dialog", "godot-slot", nullptr };
+		static const char *names[] = { "script", "style", "link", "meta", "template", "iframe", "object", "embed", "base", "title", "head", "noscript", "form", "input", "textarea", "select", "option", "optgroup", "button", "audio", "video", "lottie", "canvas", "svg", "math", "frame", "frameset", "applet", "portal", "dialog", "godot-slot", nullptr };
 		for (int i = 0; names[i]; i++) {
 			dropped.insert(StringName(names[i]));
 		}
@@ -3139,23 +3195,45 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 	return Variant();
 }
 
-bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable) {
+bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable, const Variant *p_event) {
 	r_unavailable = false;
 	if (!p_view.get_dom().is_alive(p_node)) {
 		r_error = "the element is gone.";
 		return false;
 	}
 	Program program;
-	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error)) {
+	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error, p_event != nullptr)) {
 		return false;
+	}
+	if (p_event) {
+		program.event = *p_event;
 	}
 	if (program.expr.is_null() && !program.whole) {
 		r_error = "the expression does not parse.";
 		return false;
 	}
-	const Status st = _run(p_view, program, _resolve_root(p_view, p_node), r_value, r_error, false, UINT32_MAX);
+	const Status st = _run(p_view, program, _resolve_root(p_view, p_node), r_value, r_error, false, UINT32_MAX, false);
 	r_unavailable = st == ST_UNAVAILABLE;
 	return st == ST_OK;
+}
+
+Object *ViewBindings::find_model_method(HtmlView &p_view, NodeId p_node, const StringName &p_method) {
+	const Dom &dom = p_view.get_dom();
+	if (!dom.is_alive(p_node)) {
+		return nullptr;
+	}
+	// The models of the elements around it, nearest first, then the view's own.
+	for (NodeId n = dom.get(p_node).parent; n != INVALID_NODE; n = dom.get(n).parent) {
+		HashMap<NodeId, Variant>::Iterator it = node_models.find(n);
+		if (it) {
+			Object *o = it->value.get_validated_object();
+			if (o && o->has_method(p_method)) {
+				return o;
+			}
+		}
+	}
+	Object *o = model.get_validated_object();
+	return o && o->has_method(p_method) ? o : nullptr;
 }
 
 void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message) {

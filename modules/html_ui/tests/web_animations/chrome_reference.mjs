@@ -41,7 +41,7 @@ function findPlaywright() {
 // Runs in the page: plays one scenario and samples it.
 async function play([pageHtml, sc]) {
 	document.open();
-	document.write(pageHtml + (sc.css ? "<style>" + sc.css + "</style>" : ""));
+	document.write(pageHtml + (sc.css ? "<style>" + sc.css + "</style>" : "") + (sc.html || ""));
 	document.close();
 	const el = document.getElementById(sc.target || "a");
 	await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

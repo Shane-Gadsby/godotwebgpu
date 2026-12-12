@@ -69,6 +69,7 @@ a[href]:active { color: -webkit-activelink }
 img { overflow: clip }
 svg:not(:root) { overflow: hidden }
 video { object-fit: contain }
+lottie { object-fit: contain }
 iframe { border: 2px inset }
 
 label { cursor: default }
@@ -129,8 +130,8 @@ button:active:enabled, input[type=button]:active:enabled, input[type=submit]:act
 
 /* select */
 select { display: inline-flex; align-items: center; white-space: pre }
-select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden }
-select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden; text-overflow: inherit }
+select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
 select:-godot-native::-godot-select-text { padding: 1px 0 1px 2px }
 select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
 select::-godot-select-list { display: block; overflow: auto; white-space: pre }
@@ -179,13 +180,19 @@ input[type=range]::-webkit-slider-runnable-track { display: flex; flex: 1 1 auto
 input[type=range]::-moz-range-progress, input[type=range]::-godot-slider-rest { display: block; flex: 1 1 0%; min-width: 0; height: 100%; box-sizing: border-box }
 input[type=range]::-webkit-slider-thumb { display: block; flex: none; box-sizing: border-box }
 input[type=range]:-godot-native::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background-color: #efefef; box-shadow: inset 0 0 0 1px #b2b2b2 }
-input[type=range]:-godot-native::-moz-range-progress { background-color: AccentColor; border-radius: 4px 0 0 4px }
+input[type=range]:-godot-native::-moz-range-progress { background-color: AccentColor; border-start-start-radius: 4px; border-end-start-radius: 4px }
 input[type=range]:-godot-native::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -4px; border-radius: 50%; background-color: AccentColor }
 input[type=range]:-godot-native:disabled::-webkit-slider-runnable-track { background-color: #f5f5f5; box-shadow: inset 0 0 0 1px #d4d4d4 }
 input[type=range]:-godot-native:disabled::-moz-range-progress, input[type=range]:-godot-native:disabled::-webkit-slider-thumb { background-color: #c4c4c4 }
 input[type=radio] { margin: 3px 3px 0px 5px }
 
 /* The message of a control that is not valid (shown by reportValidity() and a blocked submit) */
+::-godot-tooltip { display: block; position: fixed; inset: auto; position-area: top; position-try-fallbacks: flip-block, right, left; margin: 10px; max-width: min(420px, 80%); box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--godot-tooltip-line, #000000); border-radius: var(--godot-tooltip-radius, 3px); background-color: var(--godot-tooltip-fill, #000000); color: var(--godot-tooltip-ink, #ffffff); font: 13px/1.3 system-ui; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: pre-line; overflow: visible; pointer-events: none; z-index: 2147483647; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35)) }
+::-godot-tooltip::after { content: ""; position: absolute; box-sizing: border-box; width: 8px; height: 8px; background-color: var(--godot-tooltip-fill, #000000); border: 1px solid var(--godot-tooltip-line, #000000); border-color: transparent var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) transparent; left: clamp(12px, anchor(center, 50%), calc(100% - 12px)); top: calc(100% + 0.5px); transform: translate(-50%, -50%) rotate(45deg) }
+::-godot-tooltip[data-side=bottom]::after { top: -0.5px; border-color: var(--godot-tooltip-line, #000000) transparent transparent var(--godot-tooltip-line, #000000) }
+::-godot-tooltip[data-side=left]::after { left: calc(100% + 0.5px); top: clamp(12px, anchor(center, 50%), calc(100% - 12px)); border-color: var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) transparent transparent }
+::-godot-tooltip[data-side=right]::after { left: -0.5px; top: clamp(12px, anchor(center, 50%), calc(100% - 12px)); border-color: transparent transparent var(--godot-tooltip-line, #000000) var(--godot-tooltip-line, #000000) }
+::-godot-tooltip[data-side=none]::after, ::-godot-tooltip[data-side=overlap]::after { display: none }
 ::-godot-validation-bubble { display: block; position: fixed; left: 0; top: 0; box-sizing: border-box; max-width: 320px; margin: 0; padding: 8px 12px 8px 34px; background-color: #ffffff; color: #000000; border: 1px solid #d0d0d0; border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); font: 13.3333px system-ui; line-height: normal; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; white-space: normal }
 ::-godot-validation-bubble::before { content: "!"; position: absolute; left: 10px; top: 8px; width: 16px; height: 16px; border-radius: 50%; background-color: #e8710a; color: #ffffff; font-size: 12px; font-weight: bold; line-height: 16px; text-align: center }
 
