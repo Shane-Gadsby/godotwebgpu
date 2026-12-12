@@ -389,7 +389,8 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 		for (int f = 0; f < bx.text_fragments.size(); f++) {
 			const TextFragment &tf = bx.text_fragments[f];
 			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
-				arr.push_back(rect_array(Rect2(tf.rect.position, Size2(tf.unclipped_width, tf.rect.size.y))));
+				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does
+				arr.push_back(rect_array(Rect2(Point2(x, tf.rect.position.y), Size2(tf.unclipped_width, tf.rect.size.y))));
 			}
 			arr.push_back(rect_array(tf.rect));
 		}

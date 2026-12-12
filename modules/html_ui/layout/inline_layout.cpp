@@ -1599,6 +1599,8 @@ struct Piece {
 	float w = 0.0f;
 	float extra = 0.0f; // justification added to the width
 	bool ellipsis = false;
+	bool ell_leading = false; // the ellipsis goes before this piece's text on screen (a right-to-left line is cut at its left)
+	bool seg_rtl = false; // TEXT of a visually reordered line: its glyphs run right to left
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
 	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
@@ -1950,6 +1952,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				const bool at_end = np.hi == op.hi;
 				np.line_start = op.line_start && at_start;
 				np.ellipsis = op.ellipsis && at_end;
+				np.seg_rtl = sg.rtl;
 				np.full_w = at_end ? op.full_w : 0.0f;
 				np.tail_hi = at_end ? op.tail_hi : np.hi;
 				covered[sg.piece] += np.w;
@@ -2551,6 +2554,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		bool ellipsized = false;
 		const float line_ell_w = clamp_here ? clamp_ell_w : ell_w;
+		auto cut_logical = [&]() {
 		if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
 			// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
 			float limit = avail - line_ell_w;
@@ -2630,11 +2634,105 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				ellipsized = true;
 			}
 		}
+		};
+		if (!rtl) {
+			cut_logical(); // a right-to-left line is cut after it has been put in visual order, at its left
+		}
 
 		// ---- Visual order, for a paragraph with right-to-left text or bidi controls.
 		bool visual = false;
 		if (ifc.has_bidi) {
 			reorder_pieces(s, ce, pieces, open_stack, visual);
+		}
+		if (rtl && !visual) {
+			cut_logical();
+		} else if (rtl && (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f))) {
+			// A right-to-left line is cut at its left, where its end is: the part that stays is the visual right of the line, a
+			// left-to-right run keeping the end of its text and a right-to-left one the start.
+			const float limit = avail - line_ell_w;
+			float acc = 0.0f;
+			int boundary = -1;
+			bool cut = false;
+			for (int pi = (int)pieces.size() - 1; pi >= 0 && !cut; pi--) {
+				Piece &p = pieces[pi];
+				if (p.kind == PK_TEXT) {
+					if (acc + p.w > limit) {
+						float a2 = acc;
+						if (!p.seg_rtl) {
+							int c = p.hi;
+							while (c > p.lo && a2 + ifc.adv[c - 1] <= limit) {
+								a2 += ifc.adv[c - 1];
+								c--;
+							}
+							while (c < p.hi && !ifc.gend[c]) {
+								c++;
+							}
+							p.lo = c;
+						} else {
+							int c = p.lo;
+							while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+								a2 += ifc.adv[c];
+								c++;
+							}
+							while (c > p.lo && !ifc.gend[c]) {
+								c--;
+							}
+							p.hi = c;
+						}
+						p.full_w = p.w;
+						p.w = 0.0f;
+						for (int i = p.lo; i < p.hi; i++) {
+							p.w += ifc.adv[i];
+						}
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
+					}
+				} else if (p.kind == PK_ATOMIC) {
+					if (acc + p.w > limit) {
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
+					}
+				} else {
+					acc += p.w;
+				}
+			}
+			if (cut || clamp_here) {
+				LocalVector<Piece> kept;
+				for (int pi = 0; pi < (int)pieces.size(); pi++) {
+					Piece &p = pieces[pi];
+					if (cut && (p.kind == PK_TEXT || p.kind == PK_ATOMIC) && (pi < boundary || (pi == boundary && (p.kind == PK_ATOMIC || p.hi <= p.lo)))) {
+						continue;
+					}
+					if (cut && pi < boundary && (p.kind == PK_OPEN || p.kind == PK_CLOSE)) {
+						p.w = 0.0f; // the content of the boxes to the left is gone
+					}
+					kept.push_back(p);
+				}
+				pieces = kept;
+				used = 0.0f;
+				for (const Piece &p : pieces) {
+					used += p.w;
+				}
+				used += line_ell_w;
+				ellipsized = true;
+			}
+		}
+		// A right-to-left line was cut at its left: the ellipsis stands before the leftmost text that is left.
+		const bool ell_leading = ellipsized && rtl && visual;
+		if (ell_leading) {
+			bool placed = false;
+			for (Piece &p : pieces) {
+				p.ell_leading = false;
+				if (p.kind == PK_TEXT) {
+					p.ellipsis = !placed;
+					p.ell_leading = !placed;
+					placed = true;
+				}
+			}
 		}
 
 		// ---- Alignment (CSS Text 3 section 7).
@@ -2706,8 +2804,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				offset = 0.0f;
 			}
 		}
-		// Logical x positions from the line's start edge.
-		float x = 0.0f;
+		// Logical x positions from the line's start edge (a leading ellipsis takes the first of it).
+		float x = ell_leading ? line_ell_w : 0.0f;
 		for (Piece &p : pieces) {
 			p.x = x;
 			x += p.w;
@@ -3064,6 +3162,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						f.text_end = p_hi - it.start + it.box_offset;
 						f.style = it.style;
 						f.ellipsis = p_ellipsis;
+						f.ellipsis_leading = p_ellipsis && p.ell_leading;
 						if (it.combine) {
 							f.combined = true;
 							f.combine_scale = combine_scale_of(it);
