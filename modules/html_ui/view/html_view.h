@@ -1003,7 +1003,10 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
-	Size2 measure_min_size_for_test() { _update_min_size(false); return min_size_cache; } // measured by a second layout whatever the width (test seam)
+	Size2 measure_min_size_for_test() {
+		_update_min_size(false);
+		return min_size_cache;
+	} // measured by a second layout whatever the width (test seam)
 	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }

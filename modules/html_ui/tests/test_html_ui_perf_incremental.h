@@ -811,7 +811,6 @@ TEST_CASE("[HtmlUI][Perf][Incremental] localised edits on a page with no fixed s
 	}
 }
 
-
 // ---- Owners with many children: only the children a change reaches get new boxes (board task 208).
 
 static String big_item(const char *p_id_prefix, int p_i, const char *p_class = "item") {
