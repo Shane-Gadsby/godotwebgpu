@@ -316,9 +316,9 @@ void HtmlUIEditor::_update_layout() {
 	if (panels_split->is_vertical() == layout_panels_beside) {
 		panels_split->set_vertical(!layout_panels_beside);
 	}
-	tabs->set_custom_minimum_size(Size2(layout.panels_width, layout_panels_beside ? 0 : 160) * EDSCALE);
+	tabs->set_custom_minimum_size(Size2(layout.panels_width, layout_panels_beside ? 0 : 140) * EDSCALE);
 	// The split keeps what the layout counted on: the source its columns beside the preview, the preview its width.
-	preview_scroll->set_custom_minimum_size(Size2(layout_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW, layout_panels_beside ? 160 : 220) * EDSCALE);
+	preview_scroll->set_custom_minimum_size(Size2(layout_beside ? PreviewLayout::MIN_PREVIEW_BESIDE : PreviewLayout::MIN_PREVIEW, layout_panels_beside ? 160 : 240) * EDSCALE);
 	code_edit->set_custom_minimum_size(Size2(layout_beside ? min_source : 160, 120) * EDSCALE);
 	code_edit->set_visible(source_toggle->is_pressed());
 	if (centre->is_vertical() == layout_beside) {
