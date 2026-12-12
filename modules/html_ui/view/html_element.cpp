@@ -605,6 +605,31 @@ void HtmlElement::scroll_into_view() {
 	view->scroll_node_into_view(node);
 }
 
+void HtmlElement::scroll_to(const Vector2 &p_position, int p_behavior) {
+	ELEMENT_VIEW_VOID();
+	view->scroll_node_to(node, p_position, (HtmlView::ScrollBehavior)CLAMP(p_behavior, 0, 2));
+}
+
+void HtmlElement::scroll_by(const Vector2 &p_delta, int p_behavior) {
+	ELEMENT_VIEW_VOID();
+	view->scroll_node_by(node, p_delta, (HtmlView::ScrollBehavior)CLAMP(p_behavior, 0, 2));
+}
+
+Vector2 HtmlElement::get_scroll_position() const {
+	ELEMENT_VIEW(Vector2());
+	return view->get_node_scroll(node);
+}
+
+Vector2 HtmlElement::get_scroll_size() const {
+	ELEMENT_VIEW(Vector2());
+	return view->get_node_scroll_size(node);
+}
+
+Vector2 HtmlElement::get_client_size() const {
+	ELEMENT_VIEW(Vector2());
+	return view->get_node_client_size(node);
+}
+
 void HtmlElement::show() {
 	ELEMENT_VIEW_VOID();
 	view->dialog_show(node, false);
@@ -735,6 +760,11 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur"), &HtmlElement::blur);
 	ClassDB::bind_method(D_METHOD("click"), &HtmlElement::click);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
+	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlElement::scroll_by, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_scroll_position"), &HtmlElement::get_scroll_position);
+	ClassDB::bind_method(D_METHOD("get_scroll_size"), &HtmlElement::get_scroll_size);
+	ClassDB::bind_method(D_METHOD("get_client_size"), &HtmlElement::get_client_size);
 	ClassDB::bind_method(D_METHOD("set_pointer_capture", "pointer_id"), &HtmlElement::set_pointer_capture);
 	ClassDB::bind_method(D_METHOD("release_pointer_capture", "pointer_id"), &HtmlElement::release_pointer_capture);
 	ClassDB::bind_method(D_METHOD("has_pointer_capture", "pointer_id"), &HtmlElement::has_pointer_capture);

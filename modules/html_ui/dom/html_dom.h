@@ -108,6 +108,7 @@ enum InvalidationKind : uint8_t {
 	INVALIDATE_ID, // name = the old or the new id
 	INVALIDATE_ATTRIBUTE, // name = the attribute (not class/id)
 	INVALIDATE_STATE, // state_bits = the ElementState bits that flipped
+	INVALIDATE_TREE, // node = a parent whose child list changed (an insertion or a removal); logged only while Dom::set_track_tree_changes() is on
 };
 
 struct StyleInvalidation {
@@ -191,6 +192,7 @@ class Dom {
 	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
 	int32_t max_depth = INT32_MAX;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
+	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
 	void _log_invalidation(NodeId p_node, InvalidationKind p_kind, const StringName &p_name, uint32_t p_state_bits = 0);
@@ -304,6 +306,7 @@ public:
 		style_invalidations.clear();
 		invalidations_overflowed = false;
 	}
+	void set_track_tree_changes(bool p_track) { track_tree_changes = p_track; }
 	void mark_all_dirty(uint8_t p_flags);
 
 	// Serialisation (innerHTML/outerHTML): HTML syntax, escaping per the HTML spec's serialisation algorithm.

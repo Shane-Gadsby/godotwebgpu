@@ -276,7 +276,7 @@ bool Pointers::gesture_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		const Vector2 step = pg->get_delta() * 40.0f;
 		const BoxId box = p_view._find_scroll_box(node, step);
 		if (box != INVALID_BOX) {
-			p_view._scroll_box_by(box, step);
+			p_view.scroller.pan_step(p_view, box, step);
 			return true;
 		}
 		return false;

@@ -332,7 +332,7 @@ static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
 	return r;
 }
 
-static Transform2D build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
+Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect) {
 	Transform2D m;
 	for (const TransformFunction &fn : p_style.transform) {
 		Transform2D t;
@@ -1170,14 +1170,15 @@ class Builder {
 			if (b.text_fragments[i].clamped) {
 				continue; // past -webkit-line-clamp
 			}
+			const ComputedStyle *fs = b.text_fragments[i].style ? b.text_fragments[i].style : st; // a first line's own style
 			PaintOp op;
 			op.type = PAINT_TEXT;
 			op.box = p_id;
 			op.text_fragment = i;
-			op.color = st->color;
+			op.color = fs->color;
 			TextRenderingFacts facts;
-			facts.element_mode = st->text_rendering;
-			facts.font_size = st->font_size;
+			facts.element_mode = fs->text_rendering;
+			facts.font_size = fs->font_size;
 			facts.layer_transform = layer_transform;
 			facts.font_size_animating = font_size_is_animating(p_id);
 			op.text_msdf = text_uses_msdf(ctx.text_rendering, facts);
@@ -1253,6 +1254,103 @@ class Builder {
 			op.color = thumb;
 			emit(op);
 		}
+	}
+
+	// A box drawn from a style alone, where no box of the layout tree is: a scrollbar part. Shadows, background colour and layers, border.
+	void emit_part(const Rect2 &p_rect, const ComputedStyle &p_style, BoxId p_owner) {
+		if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || p_style.display == DISPLAY_NONE || p_style.visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		Box tmp;
+		tmp.border_rect = p_rect;
+		tmp.style = &p_style;
+		for (int i = 0; i < 4; i++) {
+			const float w = p_style.border_width[i];
+			(&tmp.border.top)[i] = w > 0.0f && p_style.border_style[i] != BORDER_NONE ? (w < 1.0f ? 1.0f : Math::floor(w)) : 0.0f;
+		}
+		const RoundedRect border = make_border_shape(tmp, p_style);
+		const RoundedRect padding = inset_shape(border, tmp.border);
+		emit_shadows(p_style, border, false);
+		const bool has_bg = p_style.background_color.a > 0.0f;
+		PaintOp border_op = make_box_op(tmp, p_style, border, false, true);
+		bool has_border = false;
+		for (int i = 0; i < 4; i++) {
+			has_border = has_border || border_op.border_widths[i] > 0.0f;
+		}
+		if (p_style.background_layers.is_empty()) {
+			if (has_bg || has_border) {
+				PaintOp op = make_box_op(tmp, p_style, border, has_bg, true);
+				op.box = p_owner;
+				emit(op);
+			}
+		} else {
+			if (has_bg) {
+				PaintOp op = make_box_op(tmp, p_style, border, true, false);
+				op.box = p_owner;
+				emit(op);
+			}
+			for (int i = (int)p_style.background_layers.size() - 1; i >= 0; i--) {
+				emit_background_layer(p_style.background_layers[i], border, padding, padding, p_style.image_rendering >= 3);
+			}
+			if (has_border) {
+				border_op.box = p_owner;
+				emit(border_op);
+			}
+		}
+	}
+
+	void emit_flat(const Rect2 &p_rect, const Color &p_color, float p_radius = 0.0f) {
+		if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || p_color.a <= 0.0f) {
+			return;
+		}
+		PaintOp op;
+		op.type = PAINT_BOX;
+		op.shape.rect = p_rect;
+		const float r = MIN(p_radius, MIN(p_rect.size.x, p_rect.size.y) * 0.5f);
+		for (int i = 0; i < 4; i++) {
+			op.shape.radii[i] = Vector2(r, r);
+		}
+		op.color = p_color;
+		emit(op);
+	}
+
+	// A scrollbar part: its own style when the page gave it one, else a plain box in the default colour.
+	void emit_scrollbar_part(const Rect2 &p_rect, const ComputedStyle *p_style, const Color &p_color, float p_radius, BoxId p_owner) {
+		if (p_style) {
+			emit_part(p_rect, *p_style, p_owner);
+		} else {
+			emit_flat(p_rect, p_color, p_radius);
+		}
+	}
+
+	// The scrollbars of p_box (0 is the document), over its content. False when the view draws none for it.
+	bool emit_scrollbars(BoxId p_box) {
+		if (!ctx.scrollbars) {
+			return false;
+		}
+		ScrollbarVisual vis;
+		if (!ctx.scrollbars->describe(p_box, vis)) {
+			return true; // the view has the say, and draws none (scrollbar-width: none, overflow that does not scroll)
+		}
+		for (int i = 0; i < 2; i++) {
+			const ScrollbarBarVisual &bar = vis.bars[i];
+			if (!bar.present) {
+				continue;
+			}
+			if (!bar.overlay) {
+				emit_scrollbar_part(bar.bar, bar.bar_style, Color(0, 0, 0, 0), 0.0f, p_box);
+				emit_scrollbar_part(bar.track, bar.track_style, bar.track_color, 0.0f, p_box);
+				emit_scrollbar_part(bar.button_start, bar.button_start_style, bar.track_color, 0.0f, p_box);
+				emit_scrollbar_part(bar.button_end, bar.button_end_style, bar.track_color, 0.0f, p_box);
+			} else if (bar.track_color.a > 0.0f) {
+				emit_flat(bar.track, bar.track_color);
+			}
+			emit_scrollbar_part(bar.thumb, bar.thumb_style, bar.thumb_color, bar.thumb_radius, p_box);
+		}
+		if (vis.corner.size.x > 0.0f && vis.corner.size.y > 0.0f) {
+			emit_scrollbar_part(vis.corner, vis.corner_style, vis.corner_color, 0.0f, p_box);
+		}
+		return true;
 	}
 
 	// ---- Painting order ----
@@ -1495,7 +1593,7 @@ class Builder {
 		}
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
-		vs.transform = p_style.transform.is_empty() ? Transform2D() : build_transform(p_style, box(p_id).border_rect);
+		vs.transform = p_style.transform.is_empty() ? Transform2D() : html_ui_build_transform(p_style, box(p_id).border_rect);
 		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
@@ -1569,7 +1667,7 @@ class Builder {
 			border_shape = make_border_shape(b, *st);
 			backdrop_index = add_backdrop_filter(b, *st, border_shape);
 		}
-		const Transform2D layer_xform = (st && !st->transform.is_empty()) ? build_transform(*st, b.border_rect) : Transform2D();
+		const Transform2D layer_xform = (st && !st->transform.is_empty()) ? html_ui_build_transform(*st, b.border_rect) : Transform2D();
 		auto emit_backdrop = [&]() {
 			PaintOp op;
 			op.type = PAINT_BACKDROP_FILTER;
@@ -1632,8 +1730,10 @@ class Builder {
 			}
 			const bool v = st->overflow_y == OVERFLOW_SCROLL || st->overflow_y == OVERFLOW_AUTO;
 			const bool h = st->overflow_x == OVERFLOW_SCROLL || st->overflow_x == OVERFLOW_AUTO;
-			if (v || h) {
-				emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
+			if (v || h || b.scrollbar.left != 0.0f || b.scrollbar.right != 0.0f || b.scrollbar.bottom != 0.0f) {
+				if (!emit_scrollbars(p_id)) {
+					emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
+				}
 			}
 			emit_simple(PAINT_POP_CLIP, p_id);
 			if (rounded_clip) {
@@ -1754,7 +1854,7 @@ public:
 			paint_atomic(fixed_list[i]);
 		}
 		const ComputedStyle *root_style = style(root_box);
-		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP) {
+		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP && !emit_scrollbars(0)) {
 			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}

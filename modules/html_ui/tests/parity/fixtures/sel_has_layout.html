@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_has_layout</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.card{width:300px;height:40px;margin:6px 0;padding:4px;border:2px solid #000}
+.card:has(> img){height:90px;padding-left:20px}
+.card:has(.hot){width:200px}
+.card:has(+ .card.last){margin-bottom:30px}
+.card:not(:has(*)){height:20px}
+.card:has(> p:first-child + p){border-width:6px}
+.group:has(.hot) .item{height:50px}
+.group:has(.hot) + .group{margin-top:40px}
+.item{width:100px;height:20px;background:#ccc}
+.group{margin:4px 0}
+section:has(:is(h2, h3)){padding:10px}
+section:has(~ footer){margin-bottom:16px}
+img{width:30px;height:30px;display:block}
+</style>
+</head>
+<body>
+<div class="card" id="c1"><img src="img_40x30.png"></div>
+<div class="card" id="c2"><span>text</span><b class="hot">hot</b></div>
+<div class="card" id="c3"></div>
+<div class="card" id="c4"><p>one</p><p>two</p></div>
+<div class="card last" id="c5"><span>plain</span></div>
+<div class="group" id="g1"><div class="item" id="i1"></div><div class="item" id="i2"></div></div>
+<div class="group" id="g2"><div class="item" id="i3"><i class="hot"></i></div><div class="item" id="i4"></div></div>
+<div class="group" id="g3"><div class="item" id="i5"></div></div>
+<section id="s1"><h2 id="h2">Title</h2></section>
+<section id="s2"><p id="sp">No heading</p></section>
+<footer id="f1">f</footer>
+</body>
+</html>

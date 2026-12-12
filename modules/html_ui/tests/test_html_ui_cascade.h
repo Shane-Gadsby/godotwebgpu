@@ -1,0 +1,452 @@
+/**************************************************************************/
+/*  test_html_ui_cascade.h                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/style/style_engine.h"
+#include "modules/html_ui/tests/test_html_ui_style.h"
+#include "modules/html_ui/tests/test_html_ui_style_sharing.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// Cascade layers, scoping and starting styles: @layer (named, anonymous, nested, ordered by a statement, imported into a layer, the
+// order of !important reversed), @scope (root, limit, :scope, proximity), @starting-style (the first style of an element, display
+// none to a box), and the invalidation of a scope's root.
+
+namespace TestHtmlUICascade {
+
+using namespace HtmlUI;
+using TestHtmlUIStyle::Page;
+
+static String color_of(Page &p, const String &p_id) {
+	return p.computed(p_id, "color");
+}
+
+static const char *RED = "rgb(255, 0, 0)";
+static const char *BLUE = "rgb(0, 0, 255)";
+static const char *GREEN = "rgb(0, 128, 0)";
+
+TEST_CASE("[HtmlUI][Cascade] layers: a later layer wins whatever the specificity, unlayered wins over all") {
+	const String html = "<p id='x' class='c'>t</p>";
+	{
+		Page p(html, "@layer base, theme; @layer theme { p { color: blue } } @layer base { p { color: red } }");
+		CHECK(color_of(p, "x") == BLUE); // the statement fixed the order: theme is after base
+	}
+	{
+		Page p(html, "@layer theme { p { color: blue } } @layer base { p { color: red } } @layer base, theme;");
+		CHECK(color_of(p, "x") == RED); // theme came first, so the later statement changes nothing: base is the later layer
+	}
+	{
+		Page p(html, "@layer a, b; @layer b { p { color: blue } } @layer a { #x.c { color: red } }");
+		CHECK(color_of(p, "x") == BLUE); // an id and a class do not beat the later layer
+	}
+	{
+		Page p(html, "@layer a { #x { color: red } } p { color: green }");
+		CHECK(color_of(p, "x") == GREEN); // unlayered beats a layer, however weak its selector
+		Page q(html, "p { color: green } @layer a { #x { color: red } }");
+		CHECK(color_of(q, "x") == GREEN); // ... and whatever the order
+	}
+	{
+		Page p(html, "@layer a { p { color: red } } @layer a { p { color: blue } }");
+		CHECK(color_of(p, "x") == BLUE); // the same layer again: source order inside it
+	}
+}
+
+TEST_CASE("[HtmlUI][Cascade] layers: nested, dotted, anonymous, inside @media") {
+	const String html = "<p id='x'>t</p>";
+	{
+		Page p(html, "@layer outer { @layer inner { p { color: red } } p { color: blue } }");
+		CHECK(color_of(p, "x") == BLUE); // the layer's own rules come after its sub-layers
+	}
+	{
+		Page p(html, "@layer outer.inner { p { color: red } } @layer outer { p { color: blue } }");
+		CHECK(color_of(p, "x") == BLUE);
+		Page q(html, "@layer outer { p { color: blue } } @layer outer.inner { p { color: red } }");
+		CHECK(color_of(q, "x") == BLUE); // dotted names reach into the same layer
+	}
+	{
+		Page p(html, "@layer { p { color: red } } @layer { p { color: blue } }");
+		CHECK(color_of(p, "x") == BLUE); // anonymous layers are each their own, in order
+		Page q(html, "@layer { p { color: red } } p { color: blue }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		Page p(html, "@layer a, b; @media (min-width: 100px) { @layer a { p { color: red } } } @layer b { p { color: blue } }");
+		CHECK(color_of(p, "x") == BLUE);
+		Page q(html, "@layer a, b; @layer b { @media (min-width: 100px) { p { color: blue } } } @layer a { p { color: red } }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		// Layers a.x, a.y, a, b, c: a nested layer sits where its parent does.
+		Page p(html, "@layer a { @layer x, y; } @layer b, c; @layer c { p { color: red } } @layer a.y { p { color: blue } } @layer b { p { color: green } }");
+		CHECK(color_of(p, "x") == RED);
+	}
+}
+
+TEST_CASE("[HtmlUI][Cascade] layers: !important reverses the order, and an inline style keeps its place") {
+	const String html = "<p id='x' style='color: green'>t</p><p id='y'>t</p>";
+	{
+		Page p(html, "@layer a, b; @layer a { #y { color: red !important } } @layer b { #y { color: blue !important } } #y { color: green !important }");
+		CHECK(color_of(p, "y") == RED); // the earliest layer's important wins; unlayered important loses to every layer's
+	}
+	{
+		Page p(html, "@layer a, b; @layer a { #y { color: red } } @layer b { #y { color: blue } } #y { color: green }");
+		CHECK(color_of(p, "y") == GREEN);
+	}
+	{
+		// A normal declaration of a later layer does not beat an important one of an earlier layer.
+		Page p(html, "@layer a, b; @layer a { #y { color: red !important } } @layer b { #y { color: blue } }");
+		CHECK(color_of(p, "y") == RED);
+	}
+	{
+		Page p(html, "@layer a { #x { color: red !important } }");
+		CHECK(color_of(p, "x") == RED); // important in a layer beats a normal inline style
+		Page q(html, "@layer a { #x { color: red } }");
+		CHECK(color_of(q, "x") == GREEN); // the inline style beats layers
+	}
+}
+
+TEST_CASE("[HtmlUI][Cascade] layers: a presentational hint is below every author layer, a sheet imported into a layer") {
+	{
+		Page p("<table id='t' bgcolor='#ff0000'><tr><td>x</td></tr></table>", "@layer x { table { background-color: #0000ff } }");
+		CHECK(p.computed("t", "background-color") == BLUE);
+	}
+	// The view resolves @import and hands the engine an entry per imported sheet with the layer it asked for.
+	CssStyleSheetData lib, own;
+	css_parse_stylesheet("p { color: red }", lib);
+	css_parse_stylesheet("p { color: blue }", own);
+	auto run = [&](bool p_layered, const char *p_layer) {
+		Dom dom;
+		html_parse_document("<html><body><p id='x'>t</p></body></html>", dom);
+		StyleEngine engine;
+		StyleResult result;
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry a;
+		a.sheet = &lib;
+		a.in_layer = p_layered;
+		a.layer = p_layer;
+		sheets.push_back(a);
+		StyleSheetEntry b;
+		b.sheet = &own;
+		sheets.push_back(b);
+		engine.set_sheets(sheets);
+		engine.update(dom, result, true);
+		return engine.get_computed_value_text(dom, result, dom.get_element_by_id("x"), "color");
+	};
+	CHECK(run(false, "") == BLUE); // later in source order
+	CHECK(run(true, "lib") == BLUE); // in a layer: unlayered wins
+	CHECK(run(true, "") == BLUE); // an anonymous layer too
+	// Two imports into layers: the order of the imports.
+	Dom dom;
+	html_parse_document("<html><body><p id='x'>t</p></body></html>", dom);
+	StyleEngine engine;
+	StyleResult result;
+	Vector<StyleSheetEntry> sheets;
+	StyleSheetEntry first, second;
+	first.sheet = &own;
+	first.in_layer = true;
+	first.layer = "b";
+	second.sheet = &lib;
+	second.in_layer = true;
+	second.layer = "a";
+	sheets.push_back(first);
+	sheets.push_back(second);
+	engine.set_sheets(sheets);
+	engine.update(dom, result, true);
+	CHECK(engine.get_computed_value_text(dom, result, dom.get_element_by_id("x"), "color") == RED); // layer a came second
+}
+
+TEST_CASE("[HtmlUI][Cascade] layers and @import parse") {
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("@layer reset, base.theme;@layer { a { color: red } }@layer fw { a { color: red } }@import url(x.css) layer(lib.core);@import 'y.css' layer;@import 'z.css';@layer 9bad;", sheet);
+	REQUIRE(sheet.top_level.size() == 6);
+	const CssRule &stmt = sheet.rules[sheet.top_level[0]];
+	CHECK(stmt.type == CSS_RULE_LAYER);
+	REQUIRE(stmt.layer_names.size() == 2);
+	CHECK(stmt.layer_names[1] == "base.theme");
+	CHECK(sheet.rules[sheet.top_level[1]].name.is_empty());
+	CHECK(sheet.rules[sheet.top_level[1]].child_rules.size() == 1);
+	CHECK(sheet.rules[sheet.top_level[2]].name == "fw");
+	const CssRule &imp = sheet.rules[sheet.top_level[3]];
+	CHECK(imp.type == CSS_RULE_IMPORT);
+	CHECK(imp.import_has_layer);
+	CHECK(imp.import_layer == "lib.core");
+	CHECK(sheet.rules[sheet.top_level[4]].import_has_layer);
+	CHECK(sheet.rules[sheet.top_level[4]].import_layer.is_empty());
+	CHECK_FALSE(sheet.rules[sheet.top_level[5]].import_has_layer);
+	CHECK(sheet.errors.size() == 1); // the invalid name
+}
+
+static void write_text(const String &p_path, const String &p_text) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and nested") {
+	const String lib = TestUtils::get_temp_path("html_ui_import_lib.css");
+	const String sub = TestUtils::get_temp_path("html_ui_import_sub.css");
+	write_text(sub, "p { color: green }");
+	write_text(lib, "@import url('" + sub + "') layer(sub); p { color: red }");
+	auto color_with = [&](const String &p_css) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(300, 200));
+		PackedStringArray roots; // the temp folder is outside the default res:// and user://
+		roots.push_back(lib.get_base_dir());
+		view->set_allowed_roots(roots);
+		view->load_html_string("<p id='x'>t</p>");
+		view->add_stylesheet_string(p_css);
+		view->update_now();
+		const String c = view->get_element_by_id("x")->get_computed_style("color");
+		memdelete(view);
+		return c;
+	};
+	// Imported without a layer: the importing sheet's own rule is later.
+	CHECK(color_with("@import url('" + lib + "'); p { color: blue }") == BLUE);
+	// The import comes first, so the later layer's rule wins over it; unlayered ones win over the imported layer.
+	CHECK(color_with("@import '" + lib + "' layer(lib); @layer other { p { color: blue } }") == BLUE);
+	CHECK(color_with("@layer other, lib; @import '" + lib + "' layer(lib); @layer other { p { color: blue } }") == RED); // lib is the later layer
+	CHECK(color_with("@import '" + lib + "' layer(lib); p { color: blue }") == BLUE);
+	// lib's own p rule is in layer lib, its import of sub in lib.sub: the layer's own rules come after its sub-layers.
+	CHECK(color_with("@import '" + lib + "' layer(lib);") == RED);
+	CHECK(color_with("@import '" + lib + "' layer;") == RED);
+	CHECK(color_with("@import '" + lib + "';") == RED);
+	DirAccess::remove_file_or_error(lib);
+	DirAccess::remove_file_or_error(sub);
+}
+
+// ---- @scope ----
+
+TEST_CASE("[HtmlUI][Cascade] @scope: the root, the limit, :scope and &") {
+	const String html = "<p id='out'>t</p><div class='card' id='c'><p id='in'>t</p><div class='inner' id='i'><p id='deep'>t</p></div></div>";
+	{
+		Page p(html, "@scope (.card) { p { color: red } }");
+		CHECK(color_of(p, "out") != RED);
+		CHECK(color_of(p, "in") == RED);
+		CHECK(color_of(p, "deep") == RED);
+	}
+	{
+		Page p(html, "@scope (.card) to (.inner) { p { color: red } }");
+		CHECK(color_of(p, "in") == RED);
+		CHECK(color_of(p, "deep") != RED); // inside the limit
+	}
+	{
+		Page p(html, "@scope (.card) to (.inner) { :scope { color: red } p { color: blue } & > p { width: 7px } }");
+		CHECK(color_of(p, "c") == RED); // :scope is the root itself
+		CHECK(color_of(p, "in") == BLUE);
+		CHECK(p.computed("in", "width") == "7px"); // & is the root
+		CHECK(p.computed("deep", "width") == "auto");
+	}
+	{
+		// Declarations straight in the body style the root.
+		Page p(html, "@scope (.card) { color: green; }");
+		CHECK(color_of(p, "c") == GREEN);
+		CHECK(color_of(p, "out") != GREEN);
+	}
+	{
+		// The limit is only a limit below the root: `to (.card)` on the root itself.
+		Page p(html, "@scope (.card) to (.card) { p { color: red } }");
+		CHECK(color_of(p, "in") == RED);
+	}
+}
+
+TEST_CASE("[HtmlUI][Cascade] @scope: the nearer root wins, specificity of the root counts for nothing") {
+	const String html = "<div class='a'><div class='b'><p id='x'>t</p></div></div><div class='b'><div class='a'><p id='y'>t</p></div></div>";
+	// Same specificity: the declaration whose root is closer wins, not the later one.
+	Page p(html, "@scope (.a) { p { color: red } } @scope (.b) { p { color: blue } }");
+	CHECK(color_of(p, "x") == BLUE); // .b is the nearer root of #x
+	CHECK(color_of(p, "y") == RED); // .a is the nearer root of #y
+	Page q(html, "@scope (.b) { p { color: blue } } @scope (.a) { p { color: red } }");
+	CHECK(color_of(q, "x") == BLUE);
+	CHECK(color_of(q, "y") == RED);
+	// Specificity beats proximity, and a scoped rule beats an unscoped one of the same specificity that comes later.
+	Page r(html, "@scope (.b) { p { color: blue } } .a p { color: red }");
+	CHECK(color_of(r, "x") == RED); // (0,1,1) against (0,0,1): specificity first
+	Page t(html, "@scope (.b) { p { color: blue } } p { color: red }");
+	CHECK(color_of(t, "x") == BLUE);
+	// The root's specificity is not added: a scoped `p` does not outweigh `.z`.
+	Page u("<div class='a'><p id='x' class='z'>t</p></div>", "@scope (.a) { p { color: blue } } .z { color: red }");
+	CHECK(color_of(u, "x") == RED);
+}
+
+TEST_CASE("[HtmlUI][Cascade] @scope: a class on the root moves its subtree in and out of the scope") {
+	Page p("<div id='r'><p id='x'>t</p><div class='stop' id='s'><p id='y'>t</p></div></div>", "@scope (.on) to (.stop) { p { color: red } }");
+	CHECK(color_of(p, "x") != RED);
+	p.set_attr("r", "class", "on");
+	CHECK(color_of(p, "x") == RED);
+	CHECK(color_of(p, "y") != RED);
+	p.set_attr("s", "class", "");
+	CHECK(color_of(p, "y") == RED); // the limit went
+	p.set_attr("s", "class", "stop");
+	CHECK(color_of(p, "y") != RED);
+	p.set_attr("r", "class", "");
+	CHECK(color_of(p, "x") != RED);
+}
+
+// ---- Random pages: layers and scopes, incremental against full, sharing on against off ----
+
+static String rnd_compound(RandomPCG &p_rng) {
+	static const char *simple[] = { ".a", ".b", ".c", "span", "div", "li", "p", "[data-k]", ".a:first-child", ":not(.b)", ":is(.a, .c)", "div > span", ".a .b" };
+	return simple[p_rng.rand() % (sizeof(simple) / sizeof(simple[0]))];
+}
+
+static String rnd_rules(RandomPCG &p_rng, int p_depth) {
+	String css;
+	const int count = 1 + p_rng.rand() % 4;
+	for (int i = 0; i < count; i++) {
+		const int kind = p_rng.rand() % (p_depth > 1 ? 4 : 7);
+		const String decl = vformat("%s: %s", p_rng.rand() % 2 ? "color" : "width", p_rng.rand() % 2 ? vformat("#%06x", p_rng.rand() & 0xffffff) : vformat("%dpx", 1 + p_rng.rand() % 50)) + (p_rng.rand() % 4 == 0 ? " !important" : "");
+		if (kind < 4) {
+			css += vformat("%s { %s }\n", rnd_compound(p_rng), decl);
+		} else if (kind == 4) {
+			static const char *names[] = { "a", "b", "a.x", "c", "" };
+			css += vformat("@layer %s { %s }\n", names[p_rng.rand() % 5], rnd_rules(p_rng, p_depth + 1));
+		} else if (kind == 5) {
+			css += vformat("@scope (%s)%s { %s }\n", rnd_compound(p_rng), p_rng.rand() % 3 == 0 ? vformat(" to (%s)", rnd_compound(p_rng)) : String(), rnd_rules(p_rng, p_depth + 1));
+		} else {
+			css += vformat("@layer %s;\n", p_rng.rand() % 2 ? "a, b" : "c, a.x");
+		}
+	}
+	return css;
+}
+
+TEST_CASE("[HtmlUI][Cascade] random layers and scopes: the incremental restyle equals a full one, sharing on equals off") {
+	using TestHtmlUIStyleSharing::compare_rigs;
+	using TestHtmlUIStyleSharing::Rig;
+	for (int page = 0; page < 120; page++) {
+		RandomPCG rng(9100 + page);
+		Vector<String> templates;
+		int id = 0;
+		for (int t = 0; t < 3; t++) {
+			templates.push_back(TestHtmlUIStyleSharing::fz_element(rng, 2, id, Vector<String>()));
+		}
+		const String html = TestHtmlUIStyleSharing::fz_element(rng, 0, id, templates) + TestHtmlUIStyleSharing::fz_element(rng, 0, id, templates);
+		const String css = rnd_rules(rng, 0) + rnd_rules(rng, 0);
+		Rig incremental(html, css, true);
+		Rig full(html, css, false);
+		incremental.update(true);
+		full.update(true);
+		String diff = compare_rigs(incremental, full);
+		REQUIRE_MESSAGE(diff.is_empty(), "page ", page, ": ", diff, "\nhtml: ", html, "\ncss: ", css);
+		for (int e = 0; e < 8; e++) {
+			TestHtmlUIStyleSharing::fz_edit(rng, incremental, full);
+			incremental.update();
+			full.update(true);
+			diff = compare_rigs(incremental, full);
+			REQUIRE_MESSAGE(diff.is_empty(), "page ", page, " edit ", e, ": ", diff, "\nhtml: ", html, "\ncss: ", css);
+		}
+	}
+}
+
+// ---- @starting-style ----
+
+TEST_CASE("[HtmlUI][Cascade] @starting-style: an element's first style transitions from the starting style") {
+	Page p("<div id='a'></div>", ".card { opacity: 1; transition: opacity 1s linear } @starting-style { .card { opacity: 0 } }");
+	p.engine.animate(p.dom, p.result, 0.0);
+	NodeId n = p.dom.create_element("div");
+	p.dom.set_attribute(n, "id", "n");
+	p.dom.set_attribute(n, "class", "card");
+	p.dom.append_child(p.dom.get_body(), n);
+	p.update();
+	TestHtmlUIStyle::Page &q = p;
+	CHECK(q.computed("n", "opacity") == "0");
+	CHECK(p.engine.animate(p.dom, p.result, 0.25));
+	CHECK(q.computed("n", "opacity") == "0.25");
+	p.engine.animate(p.dom, p.result, 0.75);
+	CHECK(q.computed("n", "opacity") == "0.75");
+	CHECK_FALSE(p.engine.animate(p.dom, p.result, 1.5));
+	CHECK(q.computed("n", "opacity") == "1");
+	// An element that already had its first style is not started again by a later change of the cascade.
+	p.dom.set_attribute(n, "class", "card other");
+	p.update();
+	CHECK_FALSE(p.engine.has_active_animations());
+	CHECK(q.computed("n", "opacity") == "1");
+}
+
+TEST_CASE("[HtmlUI][Cascade] @starting-style: nested in the rule, and on the first style of the page") {
+	Page p("<div id='a' class='card'></div>", ".card { opacity: 1; width: 100px; transition: opacity 1s linear, width 2s linear; @starting-style { opacity: 0; width: 20px } }");
+	CHECK(p.computed("a", "opacity") == "0");
+	CHECK(p.computed("a", "width") == "20px");
+	p.engine.animate(p.dom, p.result, 0.5);
+	CHECK(p.computed("a", "opacity") == "0.5");
+	CHECK(p.computed("a", "width") == "40px");
+	p.engine.animate(p.dom, p.result, 2.5);
+	CHECK(p.computed("a", "opacity") == "1");
+	CHECK(p.computed("a", "width") == "100px");
+	// A full restyle (a new sheet, a viewport change) does not play the entry again.
+	p.update();
+	p.engine.update(p.dom, p.result, true);
+	CHECK_FALSE(p.engine.has_active_animations());
+	CHECK(p.computed("a", "opacity") == "1");
+}
+
+TEST_CASE("[HtmlUI][Cascade] @starting-style: display none to a box, and back with transition-behavior: allow-discrete") {
+	const String css = ".m { display: none; opacity: 0; transition: opacity 1s linear, display 1s allow-discrete }"
+					   ".m.open { display: block; opacity: 1 } @starting-style { .m.open { opacity: 0 } }";
+	Page p("<div id='m' class='m'></div>", css);
+	p.engine.animate(p.dom, p.result, 0.0);
+	CHECK(p.computed("m", "display") == "none");
+	p.set_attr("m", "class", "m open");
+	// The box is there at once, and fades in from the starting style.
+	CHECK(p.computed("m", "display") == "block");
+	CHECK(p.computed("m", "opacity") == "0");
+	p.engine.animate(p.dom, p.result, 0.5);
+	CHECK(p.computed("m", "display") == "block");
+	CHECK(p.computed("m", "opacity") == "0.5");
+	p.engine.animate(p.dom, p.result, 1.2);
+	CHECK(p.computed("m", "opacity") == "1");
+	// Closing: the box stays until the fade is over.
+	p.set_attr("m", "class", "m");
+	p.engine.animate(p.dom, p.result, 1.7);
+	CHECK(p.computed("m", "display") == "block");
+	CHECK(p.computed("m", "opacity") == "0.5");
+	p.engine.animate(p.dom, p.result, 2.5);
+	CHECK(p.computed("m", "display") == "none");
+	CHECK(p.computed("m", "opacity") == "0");
+}
+
+TEST_CASE("[HtmlUI][Cascade] @starting-style rules are not part of the ordinary cascade") {
+	Page p("<div id='a' class='x'></div>", ".x { width: 10px } @starting-style { .x { width: 99px } }");
+	p.engine.animate(p.dom, p.result, 10.0);
+	CHECK(p.computed("a", "width") == "10px"); // no transition defined: nothing ever shows the starting value
+	const Vector<MatchedDeclaration> m = p.engine.get_matched_declarations(p.dom, p.id("a"));
+	int own = 0;
+	for (const MatchedDeclaration &d : m) {
+		own += d.sheet == &p.sheet ? 1 : 0;
+	}
+	CHECK(own == 1); // the starting-style declaration is not among the ones the inspector shows
+}
+
+} // namespace TestHtmlUICascade
