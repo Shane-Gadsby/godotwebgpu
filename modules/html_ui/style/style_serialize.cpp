@@ -1013,6 +1013,17 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_BACKGROUND_BLEND_MODE: {
+			if (s.background_layers.is_empty()) {
+				return "normal";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				r += i ? ", " : "";
+				r += css_keyword_name(s.background_layers[i].blend_mode, kw_blend_mode);
+			}
+			return r;
+		}
 		case CSS_PROP_BOX_SHADOW:
 			return shadow_text(s.box_shadow, true);
 		case CSS_PROP_TRANSFORM:

@@ -101,9 +101,11 @@ private:
 		RID anchor;
 		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
+		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		LocalVector<Node *> children;
+		LocalVector<Node *> chain; // VIEWPORT with stages: the viewports of every step but the last (each with the group of its step in it)
 	};
 
 	// One node of the new tree, before it is matched against the old one.
@@ -198,6 +200,8 @@ private:
 	void _apply_filter(Node *p_node, const FilterSpec &p_spec);
 	void _set_group_opacity(RID p_item, const PaintOp &p_op);
 	void _record_viewport(Node *p_node, const Spec &p_spec);
+	void _record_stages(Node *p_node, const ViewportSpec &p_spec);
+	void _apply_stages(Node *p_node, const ViewportSpec &p_spec);
 	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);

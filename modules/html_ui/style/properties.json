@@ -131,6 +131,7 @@
 {"name": "background-origin", "inherited": 0, "initial": "padding-box", "anim": "list"},
 {"name": "background-clip", "inherited": 0, "initial": "border-box", "anim": "list"},
 {"name": "background-attachment", "inherited": 0, "initial": "scroll", "anim": "list"},
+{"name": "background-blend-mode", "inherited": 0, "initial": "normal", "anim": "list"},
 {"name": "box-shadow", "inherited": 0, "initial": "none", "anim": "shadow"},
 {"name": "transform", "inherited": 0, "initial": "none", "anim": "transform"},
 {"name": "transform-origin", "inherited": 0, "initial": "50% 50%", "anim": "length"},

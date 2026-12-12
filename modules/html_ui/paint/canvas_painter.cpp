@@ -536,6 +536,7 @@ static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
 static RID shared_projection_shader; // projection_layer.cpp: the quad of a plane under a 3D transform
+static RID shared_picture_shader; // filter_effects.cpp: a viewport's picture drawn into a canvas group
 static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
 
 static RID get_blend_shader() {
@@ -544,6 +545,14 @@ static RID get_blend_shader() {
 		RenderingServer::get_singleton()->shader_set_code(shared_blend_shader, html_ui_blend_shader_code());
 	}
 	return shared_blend_shader;
+}
+
+static RID get_picture_shader() {
+	if (!shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_picture_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_picture_shader, html_ui_picture_shader_code());
+	}
+	return shared_picture_shader;
 }
 
 static RID get_projection_shader() {
@@ -593,6 +602,10 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_projection_shader);
 	}
 	shared_projection_shader = RID();
+	if (shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_picture_shader);
+	}
+	shared_picture_shader = RID();
 	for (RID &shader : shared_filter_shader) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
 			RenderingServer::get_singleton()->free_rid(shader);
@@ -664,6 +677,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 	for (Node *child : p_node->children) {
 		_free_node(child);
 	}
+	for (Node *step : p_node->chain) {
+		_free_node(step);
+	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
@@ -684,6 +700,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 	}
 	if (rs && p_node->material.is_valid()) {
 		rs->free_rid(p_node->material);
+	}
+	if (rs && p_node->extra_material.is_valid()) {
+		rs->free_rid(p_node->extra_material);
 	}
 	_free_range(p_node->row_start, p_node->row_count);
 	memdelete(p_node);
@@ -1411,9 +1430,9 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
 	PackedFloat32Array params;
 	PackedFloat32Array colors;
-	params.resize(8);
-	colors.resize(8);
-	for (int i = 0; i < 2; i++) {
+	params.resize(FilterSpec::MAX_SHADOWS * 4);
+	colors.resize(FilterSpec::MAX_SHADOWS * 4);
+	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
 		for (int k = 0; k < 4; k++) {
 			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
 		}
@@ -1424,6 +1443,13 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	}
 	rs->material_set_param(m, "shadow_params", params);
 	rs->material_set_param(m, "shadow_color", colors);
+	rs->material_set_param(m, "op_count", p_spec.op_count);
+	PackedFloat32Array ops;
+	ops.resize(FilterSpec::MAX_OPS);
+	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+		ops.write[i] = (float)p_spec.ops[i];
+	}
+	rs->material_set_param(m, "fops", ops);
 	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
 	rs->material_set_param(m, "strength", p_spec.strength);
 	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
@@ -2200,6 +2226,30 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_PUSH_LAYER:
 			if (p_op.viewport_index >= 0) {
 				// Its rect, transform, opacity and blend mode change the layer's items, not the key (ViewportSpec::hash is the spec's `extra`).
+				if (list && p_op.viewport_index < list->viewports.size()) {
+					const ViewportSpec &vs = list->viewports[p_op.viewport_index];
+					if (!vs.stages.is_empty()) {
+						// A chain of steps, each a group of its own: their kinds and shaders are the structure.
+						h = hmix(h, 0x71E3D05 + vs.stages.size());
+						for (const ViewportStage &st : vs.stages) {
+							if (st.filter >= 0 && st.filter < list->filters.size()) {
+								h = hmix(h, list->filters[st.filter].mipmaps ? 2 : 1);
+							} else if (st.material >= 0 && st.material < list->materials.size()) {
+								const Ref<ShaderMaterial> &mat = list->materials[st.material].material;
+								h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? 3 + mat->get_shader()->get_rid().get_id() : 3);
+							}
+						}
+						break;
+					}
+					if (vs.filter >= 0 && vs.filter < list->filters.size()) {
+						h = hmix(h, list->filters[vs.filter].mipmaps ? 0x71E3D03 : 0x71E3D02); // a filter group around the picture
+						break;
+					}
+				}
+				if (list && p_op.viewport_index < list->viewports.size() && !list->viewports[p_op.viewport_index].projected && list->viewports[p_op.viewport_index].blend == 0) {
+					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
+					break;
+				}
 				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? 0x71E3D01 : 0x71E3D00);
 				break;
 			}
@@ -2238,7 +2288,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			}
 			// Only whether it is a group-opacity layer: the transform and the exact opacity are the node's params, so scrolling
 			// or animating a layer moves its item and keeps everything recorded below it.
-			h = hmix(h, p_op.opacity < 1.0f ? 1 : 0);
+			h = hmix(h, p_op.opacity < 1.0f ? (p_op.group_opacity ? 2 : 1) : 0);
 			break;
 		default:
 			break;
@@ -2519,7 +2569,11 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		p_node->material = rs->material_create();
 		rs->material_set_shader(p_node->material, get_filter_shader(false));
 		rs->canvas_item_set_material(p_node->item, p_node->material);
-		const float reach = MIN(6.0f * MAX(fs.sigma, MAX(fs.shadow_params[0][2], fs.shadow_params[1][2])), 400.0f);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		const float reach = MIN(6.0f * Math::sqrt(total2), 400.0f);
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + reach, false, 0.0f, fs.mipmaps);
 		_set_group_opacity(p_node->item, op);
 		_apply_filter(p_node, fs);
@@ -2558,7 +2612,8 @@ uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
 		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
 	}
-	return hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	const uint64_t h = hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	return p_op.group_opacity ? hfloat(h, p_op.ancestor_alpha) : h;
 }
 
 // Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
@@ -2574,8 +2629,13 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 		return;
 	}
 	rs->canvas_item_set_transform(p_node->item, p_op.transform);
-	if (p_op.opacity < 1.0f) {
-		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
+	if (p_op.opacity < 1.0f && p_op.group_opacity) {
+		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
+		// (An item with nothing to draw is a group only when it fits its children, which also makes the engine draw the picture.)
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+		_set_group_opacity(p_node->item, p_op);
+	} else if (p_op.opacity < 1.0f) {
+		// A modulate its items inherit: each fades by itself, right when nothing overlaps.
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
 	}
@@ -2655,6 +2715,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	p_node->canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
 	rs->viewport_set_transparent_background(p_node->viewport, true);
+	// A blend or a backdrop filter inside reads the copy of what the viewport has drawn so far: its alpha says where nothing is yet.
+	rs->viewport_set_keep_back_buffer_alpha(p_node->viewport, true);
 	// Only while its picture is drawn by a visible item: a hidden page costs no render.
 	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
@@ -2680,6 +2742,52 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 		}
 		return;
 	}
+	if (!spec.stages.is_empty()) {
+		_record_stages(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D6ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.filter >= 0 && spec.filter < list->filters.size()) {
+		// The filter's own canvas group, whose only content is the viewport's picture (the item `extra_item`), so what the picture holds
+		// is no canvas group nested in it.
+		const FilterSpec &fs = list->filters[spec.filter];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_filter_shader(false));
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D2ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.blend == 0) {
+		// Normal blending: the picture is drawn over what is there like any item (premultiplied, faded by the item's alpha), with no
+		// copy of the render target and no blend shader.
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D4ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
 	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
@@ -2693,9 +2801,104 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 }
 
+// A filter list that mixes shaders and CSS functions. The page's picture of the element is drawn into the first viewport; each step
+// is a canvas group (a shader's, or the filter shader's) whose only content is the picture of the one before; every step but the last
+// is drawn into a viewport of its own, the last into the page. Nothing nests: every group holds one picture.
+void CanvasPainter::_record_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int n = p_spec.stages.size();
+	for (int k = 0; k < n; k++) {
+		Node *g = p_node;
+		if (k < n - 1) {
+			g = memnew(Node);
+			g->kind = Node::LAYER;
+			g->viewport = rs->viewport_create();
+			g->canvas = rs->canvas_create();
+			rs->viewport_attach_canvas(g->viewport, g->canvas);
+			rs->viewport_set_transparent_background(g->viewport, true);
+			rs->viewport_set_update_mode(g->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			rs->viewport_set_clear_mode(g->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+			rs->viewport_set_disable_3d(g->viewport, true);
+			rs->viewport_set_active(g->viewport, true);
+			if (parent_viewport.is_valid()) {
+				rs->viewport_set_parent_viewport(g->viewport, parent_viewport);
+			}
+			g->anchor = _new_item(g->canvas);
+			g->item = _new_item(g->anchor);
+			stats.created += 2;
+			p_node->chain.push_back(g);
+		}
+		const ViewportStage &st = p_spec.stages[k];
+		g->extra_item = _new_item(g->item);
+		stats.created++;
+		g->extra_material = rs->material_create();
+		rs->material_set_shader(g->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(g->extra_item, g->extra_material);
+		g->material = rs->material_create();
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			const FilterSpec &fs = list->filters[st.filter];
+			rs->material_set_shader(g->material, get_filter_shader(false));
+			float total2 = fs.sigma * fs.sigma;
+			for (int s = 0; s < fs.shadow_count; s++) {
+				total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+			}
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		} else if (st.material >= 0 && st.material < list->materials.size() && list->materials[st.material].material.is_valid() && list->materials[st.material].material->get_shader().is_valid()) {
+			rs->material_set_shader(g->material, list->materials[st.material].material->get_shader()->get_rid());
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		}
+		rs->canvas_item_set_material(g->item, g->material);
+	}
+	_apply_stages(p_node, p_spec);
+}
+
+void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float scale = MAX(render_scale, 0.1f);
+	const int n = p_spec.stages.size();
+	// The element's own picture: the page's coordinates onto the viewport, as for any viewport layer.
+	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+	Rect2 input = p_spec.rect;
+	RID texture = rs->viewport_get_texture(p_node->viewport);
+	for (int k = 0; k < n; k++) {
+		const ViewportStage &st = p_spec.stages[k];
+		Node *g = k < n - 1 ? p_node->chain[k] : p_node;
+		if (k < n - 1) {
+			rs->viewport_set_size(g->viewport, MAX(1, (int)Math::ceil(st.rect.size.x * scale)), MAX(1, (int)Math::ceil(st.rect.size.y * scale)));
+			rs->canvas_item_set_transform(g->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -st.rect.position * scale));
+		}
+		rs->material_set_param(g->extra_material, "picture", texture);
+		rs->canvas_item_clear(g->extra_item);
+		rs->canvas_item_add_rect(g->extra_item, input, Color(1, 1, 1, 1));
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			_apply_filter(g, list->filters[st.filter]);
+		} else if (st.material >= 0 && st.material < list->materials.size()) {
+			_apply_material(g, list->materials[st.material]);
+			rs->canvas_item_clear(g->item);
+			rs->canvas_item_add_rect(g->item, st.rect, Color(1, 1, 1, 1));
+		}
+		if (k == n - 1) {
+			// The last step fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+			const float inherited = MAX(p_spec.inherited, 0.001f);
+			rs->canvas_item_set_transform(g->item, p_spec.transform);
+			rs->canvas_item_set_modulate(g->item, Color(1, 1, 1, 1.0f / inherited));
+			rs->canvas_item_set_self_modulate(g->item, Color(1, 1, 1, p_spec.opacity));
+		} else {
+			texture = rs->viewport_get_texture(g->viewport);
+		}
+		input = st.rect;
+	}
+	p_node->material_hash = _viewport_hash(p_spec);
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!p_node->viewport.is_valid()) {
+		return;
+	}
+	if (!p_spec.stages.is_empty()) {
+		_apply_stages(p_node, p_spec);
 		return;
 	}
 	if (p_spec.projected) {
@@ -2729,10 +2932,27 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
 	rs->canvas_item_clear(p_node->extra_item);
+	if (p_spec.filter < 0 && p_spec.blend == 0) {
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
+	if (p_spec.filter >= 0 && list && p_spec.filter < list->filters.size()) {
+		// The filter group fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		_apply_filter(p_node, list->filters[p_spec.filter]);
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
 	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
 	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
 	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
-	rs->material_set_param(p_node->material, "nested", p_node->in_viewport ? 1.0f : 0.0f);
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 

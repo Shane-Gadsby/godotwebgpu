@@ -939,6 +939,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_BACKGROUND_ATTACHMENT:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.attachment = s.attachment; });
 			return;
+		case CSS_PROP_BACKGROUND_BLEND_MODE:
+			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.blend_mode = s.blend_mode; });
+			return;
 		default:
 			break;
 	}
@@ -2861,6 +2864,17 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			return true;
 		}
+		case CSS_PROP_BACKGROUND_BLEND_MODE: {
+			Vector<int> items;
+			if (!parse_list(r, items, [&](TokenReader &part, int &out) { return read_kw(part, kw_blend_mode, out); })) {
+				return false;
+			}
+			ensure_layers(s);
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				s.background_layers.write[i].blend_mode = (uint8_t)items[i % items.size()];
+			}
+			return true;
+		}
 		case CSS_PROP_BOX_SHADOW:
 			return css_parse_shadow_list(r, ctx, true, s.box_shadow) && r.at_end();
 		case CSS_PROP_TRANSFORM:
@@ -4442,7 +4456,7 @@ bool eq(const Gradient &a, const Gradient &b) {
 	return eq(a.stops, b.stops);
 }
 bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
-	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
+	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment || a.blend_mode != b.blend_mode) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
