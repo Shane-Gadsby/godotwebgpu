@@ -413,7 +413,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			size = Vector2(w, line);
 		} else {
 			// Text-like fields (LayoutTextControlSingleLine::PreferredContentLogicalWidth): `size` (default 20) characters at the
-			// font's average character width (OS/2 xAvgCharWidth, rounded), plus how much the widest glyph box (head table
+			// font's average character width (OS/2 xAvgCharWidth, see font_control_char_width()), plus how much the widest glyph box (head table
 			// xMax - xMin, rounded) is wider than that average. They are read from the font file (font_control_metrics()); a
 			// font whose file cannot be read gets an estimate: the average as 1.14 times the mean advance of printable ASCII and
 			// the widest as 3.3055 em (calibrated on Inter, where they give the 16 and 24 px widths of Chrome).
@@ -427,7 +427,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			float avg_em = 0.0f;
 			float max_em = 0.0f;
 			if (font_control_metrics(fm.font, avg_em, max_em)) {
-				avg = Math::round(avg_em * s.font_size);
+				avg = font_control_char_width(avg_em, s.font_size);
 				widest = Math::round(max_em * s.font_size);
 			} else {
 				float ascii_sum = 0.0f;
@@ -451,7 +451,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float zero_w = fm.font.is_valid() ? fm.font->get_string_size("0", HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : s.font_size * 0.5f;
 		float avg_em = 0.0f;
 		float max_em = 0.0f;
-		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * Math::round(avg_em * s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
+		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
 		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent));
 	} else if (tag == StringName("select")) {
 		float w = 0;

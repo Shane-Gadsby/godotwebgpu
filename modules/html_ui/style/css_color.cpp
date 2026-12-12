@@ -821,6 +821,17 @@ bool parse_color_value(TokenReader &r, const StyleContext &p_ctx, Color &r_out, 
 				r.next();
 				return true;
 			}
+			if ((css_ascii_eq(k->value, "-godot-accent") || css_ascii_eq(k->value, "-godot-accent-text")) && p_ctx.style) {
+				// The accent of the native look: the author's accent-color, else Chrome's blue (a light blue in the dark scheme, where the mark on it is dark).
+				const bool text = css_ascii_eq(k->value, "-godot-accent-text");
+				if (p_ctx.style->accent_auto) {
+					r_out = p_ctx.style->scheme_dark ? (text ? Color(0.2314f, 0.2314f, 0.2314f, 1.0f) : Color(0.6f, 0.7843f, 1.0f, 1.0f)) : (text ? Color(1, 1, 1, 1) : Color(0.0f, 0.4588f, 1.0f, 1.0f));
+				} else {
+					r_out = text ? (p_ctx.style->accent_color.get_luminance() > 0.5f ? Color(0, 0, 0, 1) : Color(1, 1, 1, 1)) : p_ctx.style->accent_color;
+				}
+				r.next();
+				return true;
+			}
 			if ((css_ascii_eq(k->value, "accentcolor") || css_ascii_eq(k->value, "accentcolortext")) && p_ctx.style) {
 				// The accent-color of the element (a control's own colour), Chrome's blue when it has none.
 				const bool text = css_ascii_eq(k->value, "accentcolortext");
