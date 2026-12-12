@@ -73,8 +73,19 @@ function serve(rootDir) {
 
 // <meta name="pixel-actions" content="scroll #a 0 50; move 10 20; down; wait 200">: what to do to the page before its picture
 // (make_scrollbar_fixtures.py describes the steps; shot.gd does the same on the engine's side).
+//
+// `tick <ms>` (task 344) is a `wait` that does not depend on Chrome's clock: the animations that started since the last mouse button
+// action are paused and seeked to exactly <ms>, through the Animation domain (which reaches the transitions of a <video>'s controls, in
+// a UA shadow tree that document.getAnimations() does not). The engine's side steps its own clock by the same amount (shot.gd).
 async function runActions(page) {
 	const text = await page.evaluate(() => document.querySelector('meta[name="pixel-actions"]')?.content ?? "");
+	let cdp = null;
+	let started = [];
+	if (/\btick\s/.test(text)) {
+		cdp = await page.context().newCDPSession(page);
+		cdp.on("Animation.animationStarted", (e) => started.push(e.animation.id));
+		await cdp.send("Animation.enable");
+	}
 	for (const step of text.split(";").map((s) => s.trim()).filter(Boolean)) {
 		const [op, ...a] = step.split(/\s+/);
 		if (op === "scroll") {
@@ -85,14 +96,24 @@ async function runActions(page) {
 		} else if (op === "down") {
 			await page.mouse.down();
 		} else if (op === "up") {
+			started = []; // what a button press starts is what `tick` pins; a hover's transitions before it are done
 			await page.mouse.up();
 		} else if (op === "wait") {
 			await page.waitForTimeout(+a[0]);
+		} else if (op === "tick") {
+			if (!cdp) {
+				throw new Error("tick without the Animation domain");
+			}
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the animations the press started have been reported
+			await page.waitForTimeout(100);
+			await cdp.send("Animation.setPlaybackRate", {playbackRate: 0});
+			await cdp.send("Animation.seekAnimations", {animations: started, currentTime: +a[0]});
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 		} else {
 			throw new Error("unknown pixel action: " + step);
 		}
 	}
-	if (text) {
+	if (text && !cdp) {
 		await page.waitForTimeout(60);
 	}
 }

@@ -780,8 +780,8 @@
  },
  "video_menu_anim": {
   "channel": 24,
-  "off": 0.07,
-  "mean": 4.0,
+  "off": 0.03,
+  "mean": 2.0,
   "region": [
    95,
    0,
