@@ -71,9 +71,6 @@ public:
 	// bool (report errors), as the meta "reformat_code". That is what Edit > Reformat Code and formatting on save run.
 	bool can_reformat_code() const;
 	void reformat_code(bool p_report_errors);
-	// The same for the metas "toggle_comment" and "jump_to_match" (Callables without arguments).
-	bool has_text_command(const StringName &p_meta) const;
-	void run_text_command(const StringName &p_meta);
 
 	virtual EditMenusBase *create_edit_menu(DocumentEditorContainer *p_document_editor_container) override { return memnew(EditMenusTEB(p_document_editor_container)); }
 

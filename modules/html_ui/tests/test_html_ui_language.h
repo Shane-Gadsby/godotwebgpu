@@ -1309,7 +1309,8 @@ TEST_CASE("[HtmlUI][Language][Index] rename edits change every declaration and u
 	CHECK(after->get_rename_edits(SYMBOL_CLASS, "heading", "", &error).is_empty());
 	CHECK(!error.is_empty());
 	error = String();
-	CHECK(after->get_rename_edits(SYMBOL_COMPONENT, "inventory-slot", "other-slot", &error).is_empty());
+	// A component's tag is renamed (with its file, see the navigation tests) to a valid tag only.
+	CHECK(after->get_rename_edits(SYMBOL_COMPONENT, "inventory-slot", "slot", &error).is_empty());
 	CHECK(!error.is_empty());
 	CHECK(!ProjectIndexSnapshot::is_valid_name(SYMBOL_HANDLER, "has-dash"));
 	CHECK(ProjectIndexSnapshot::is_valid_name(SYMBOL_HANDLER, "_on_other"));

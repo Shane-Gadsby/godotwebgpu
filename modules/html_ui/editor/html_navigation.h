@@ -65,6 +65,8 @@ public:
 	static class HtmlRenameDialog *get_rename_dialog(bool p_create);
 	static void show_usages(const HtmlUI::LangTarget &p_target);
 	static void start_rename(const HtmlUI::LangTarget &p_target);
+	// An element that is not a component: its start tag and its end tag are renamed as one.
+	static void start_tag_pair_rename(const String &p_path, const HtmlUI::LangTagPair &p_pair);
 
 	// Writes the checked sites of a plan, one file at a time (an unsaved buffer takes its edits as one undo step; any other file is
 	// written and the editor told). All the files are checked first: nothing is written when one has changed since the plan was made.
@@ -121,6 +123,9 @@ class HtmlRenameDialog : public ConfirmationDialog {
 	HtmlUI::LangSymbolKind kind = HtmlUI::SYMBOL_CLASS;
 	String old_name;
 	HtmlUI::LangRenamePlan plan;
+	bool pair_mode = false; // A tag pair: the plan comes from the document and the pair, not from a name in the project.
+	String pair_path;
+	HtmlUI::LangTagPair pair;
 	Vector<TreeItem *> site_items; // Per plan site.
 	bool filling = false;
 	Color removed_color;
@@ -141,6 +146,8 @@ protected:
 
 public:
 	void popup_for(HtmlUI::LangSymbolKind p_kind, const String &p_name);
+	void popup_for_tag_pair(const String &p_path, const HtmlUI::LangTagPair &p_pair);
+	const HtmlUI::LangRenamePlan &get_plan() const { return plan; }
 	void set_new_name(const String &p_name); // For scripted drives.
 	String get_new_name() const;
 	String get_error() const;

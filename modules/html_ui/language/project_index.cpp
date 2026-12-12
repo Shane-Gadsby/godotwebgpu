@@ -30,12 +30,30 @@
 
 #include "project_index.h"
 
+#include "lang_script_refs.h"
+
 #include "../view/html_component.h"
 
 #include "core/io/file_access.h"
 #include "core/templates/hash_set.h"
 
 namespace HtmlUI {
+
+namespace {
+
+// A family written bare is a run of identifiers: a space, a digit first or any other character needs quotes.
+bool font_name_needs_quotes(const String &p_name) {
+	for (int i = 0; i < p_name.length(); i++) {
+		const char32_t c = p_name[i];
+		const bool ident = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c > 127 || (c >= '0' && c <= '9' && i > 0 && p_name[i - 1] != ' ');
+		if (!ident) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
 
 // ---- ProjectIndexSnapshot ----
 
@@ -474,11 +492,16 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 	if (p_new_name.is_empty()) {
 		return fail("The name is empty.");
 	}
+	// A font family is a name of words: Open Sans. Every other kind is one word.
+	const bool words = p_kind == SYMBOL_FONT_FAMILY;
 	for (int i = 0; i < p_new_name.length(); i++) {
 		const char32_t c = p_new_name[i];
-		if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '{' || c == '}' || c == ';' || c == ':' || c == ',' || c == '(' || c == ')' || c == '<' || c == '>' || c == '=' || c == '/' || c == '\\') {
+		if ((c == ' ' && !words) || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '{' || c == '}' || c == ';' || c == ':' || c == ',' || c == '(' || c == ')' || c == '<' || c == '>' || c == '=' || c == '/' || c == '\\') {
 			return fail(vformat("A name cannot contain '%s'.", String::chr(c)));
 		}
+	}
+	if (words && (p_new_name.begins_with(" ") || p_new_name.ends_with(" ") || p_new_name.contains("  "))) {
+		return fail("A font family has single spaces between its words and none at either end.");
 	}
 	switch (p_kind) {
 		case SYMBOL_CUSTOM_PROPERTY:
@@ -509,7 +532,10 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 			}
 		} break;
 		case SYMBOL_COMPONENT:
-			return fail("A component is named by its file: rename components/<tag>.html.");
+			if (!ComponentRegistry::is_valid_tag(p_new_name)) {
+				return fail("A component tag has lower-case letters, digits, `-`, `_` or `.`, a hyphen in it and a letter first.");
+			}
+			break;
 		case SYMBOL_FONT_FAMILY:
 			break;
 		case SYMBOL_PATH:
@@ -522,10 +548,17 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 
 Vector<LangEdit> ProjectIndexSnapshot::get_rename_edits(LangSymbolKind p_kind, const String &p_old_name, const String &p_new_name, String *r_error) const {
 	Vector<LangEdit> edits;
-	if (!is_valid_name(p_kind, p_new_name, r_error)) {
+	const LangSymbolKind kind = p_kind == SYMBOL_MODEL ? SYMBOL_MEMBER : p_kind; // A page's {{ name }} reads the script's variable.
+	if (!is_valid_name(kind, p_new_name, r_error)) {
 		return edits;
 	}
-	for (const LangSymbolLocation &loc : find_all(p_kind, p_old_name)) {
+	Vector<LangSymbolLocation> locations = find_all(kind, p_old_name);
+	if (kind == SYMBOL_MEMBER) {
+		locations.append_array(find_all(SYMBOL_MODEL, p_old_name));
+	}
+	HashSet<String> seen; // file:begin, so a place found twice is edited once.
+	HashSet<String> scripts; // The scripts that declare the name: their own uses change too.
+	for (const LangSymbolLocation &loc : locations) {
 		if (loc.symbol.site == SITE_FILE || !loc.symbol.range.is_valid() || loc.symbol.range.length() == 0) {
 			continue;
 		}
@@ -533,7 +566,44 @@ Vector<LangEdit> ProjectIndexSnapshot::get_rename_edits(LangSymbolKind p_kind, c
 		edit.file = loc.file;
 		edit.range = loc.symbol.range;
 		edit.new_text = p_new_name;
+		if (kind == SYMBOL_FONT_FAMILY && font_name_needs_quotes(p_new_name)) {
+			// Several words need quotes where the family was written bare (font-family: Fancy, serif). Single quotes, which sit inside
+			// a style attribute and a script's string alike.
+			const Ref<LangDocument> doc = get_document(loc.file);
+			if (doc.is_valid()) {
+				const String &text = doc->get_text();
+				const int before = loc.symbol.range.begin - 1;
+				const bool quoted = before >= 0 && (text[before] == '"' || text[before] == '\'');
+				if (!quoted) {
+					edit.new_text = "'" + p_new_name + "'";
+				}
+			}
+		}
+		if (seen.has(vformat("%s:%d", loc.file, loc.symbol.range.begin))) {
+			continue;
+		}
+		seen.insert(vformat("%s:%d", loc.file, loc.symbol.range.begin));
 		edits.push_back(edit);
+		if ((kind == SYMBOL_HANDLER || kind == SYMBOL_MEMBER) && loc.symbol.role == ROLE_DECLARATION && loc.symbol.site == SITE_SCRIPT) {
+			scripts.insert(loc.file);
+		}
+	}
+	for (const String &file : scripts) {
+		const Ref<LangDocument> doc = get_document(file);
+		if (doc.is_null()) {
+			continue;
+		}
+		for (const LangRange &use : lang_find_script_name_uses(doc->get_text(), p_old_name)) {
+			if (seen.has(vformat("%s:%d", file, use.begin))) {
+				continue;
+			}
+			seen.insert(vformat("%s:%d", file, use.begin));
+			LangEdit edit;
+			edit.file = file;
+			edit.range = use;
+			edit.new_text = p_new_name;
+			edits.push_back(edit);
+		}
 	}
 	// Per file, the last offset first, so applying them in the order given never moves one still to come.
 	struct EditLess {
