@@ -1316,6 +1316,7 @@ TEST_CASE("[HtmlUI][Perf] HtmlView update with the minimum size measured") {
 		}
 	}
 	print_line("");
+}
 
 // Pointer input on a page of 5,000 rows (task 229): a hit test, a wheel notch and a mouse move each cost what the page has to walk, so the
 // cost shows only on a long page. Prints the numbers when HTML_UI_PERF=1; always checks that input does not run a full pass.
