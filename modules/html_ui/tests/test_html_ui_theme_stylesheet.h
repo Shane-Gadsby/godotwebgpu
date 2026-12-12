@@ -48,6 +48,7 @@
 #include "scene/gui/button.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/theme/theme_db.h"
 
 // A Theme linked to a style sheet (Theme.stylesheet): the mapping of selectors, states, declarations and custom properties to theme
 // items of every kind, var() chains, variations, warnings with their lines, what a hand edit does to a linked item, the sheet
@@ -559,6 +560,78 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "--nothing");
 	CHECK_FALSE(button->has_theme_color_override("font_color"));
 	memdelete(button);
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every item of the default theme can be set from a style sheet") {
+	const String dir = test_dir();
+	Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	ResourceSaver::save(ImageTexture::create_from_image(image), dir.path_join("all_icon.tres"));
+	Ref<AudioStreamWAV> wav;
+	wav.instantiate();
+	ResourceSaver::save(wav, dir.path_join("all_sound.tres"));
+	const String icon_url = "url(\"" + dir + "/all_icon.tres\")";
+	const String sound_url = "url(\"" + dir + "/all_sound.tres\")";
+
+	Ref<Theme> reference = ThemeDB::get_singleton()->get_default_theme();
+	REQUIRE(reference.is_valid());
+
+	// One rule for each item, by the way a sheet reaches that kind of item.
+	String css;
+	int expected = 0;
+	List<StringName> types;
+	reference->get_type_list(&types);
+	for (const StringName &type : types) {
+		for (int dt = 0; dt < Theme::DATA_TYPE_MAX; dt++) {
+			List<StringName> names;
+			reference->get_theme_item_list((Theme::DataType)dt, type, &names);
+			for (const StringName &name : names) {
+				expected++;
+				switch (dt) {
+					case Theme::DATA_TYPE_STYLEBOX:
+						css += String(type) + "[item=\"" + name + "\"] { background: #123456; }\n";
+						break;
+					case Theme::DATA_TYPE_COLOR:
+						css += String(type) + "[item=\"" + name + "\"] { color: #123456; }\n";
+						break;
+					case Theme::DATA_TYPE_CONSTANT:
+						css += ":root { --" + type + "-" + name + ": 3; }\n";
+						break;
+					case Theme::DATA_TYPE_FONT_SIZE:
+						css += ":root { --" + type + "-" + name + ": 13px; }\n";
+						break;
+					case Theme::DATA_TYPE_FONT:
+						css += ":root { --" + type + "-" + name + ": \"Some Face\", sans-serif; }\n";
+						break;
+					case Theme::DATA_TYPE_ICON:
+						css += ":root { --" + type + "-" + name + ": " + icon_url + "; }\n";
+						break;
+					case Theme::DATA_TYPE_SOUND:
+						css += ":root { --" + type + "-" + name + ": " + sound_url + "; }\n";
+						break;
+				}
+			}
+		}
+	}
+	REQUIRE(expected > 500);
+	Ref<Theme> theme = make_theme(css);
+
+	int missing = 0;
+	String first_missing;
+	for (const StringName &type : types) {
+		for (int dt = 0; dt < Theme::DATA_TYPE_MAX; dt++) {
+			List<StringName> names;
+			reference->get_theme_item_list((Theme::DataType)dt, type, &names);
+			for (const StringName &name : names) {
+				if (!theme->is_theme_item_linked((Theme::DataType)dt, name, type)) {
+					if (missing++ == 0) {
+						first_missing = vformat("%s/%d/%s", type, dt, name);
+					}
+				}
+			}
+		}
+	}
+	CHECK_MESSAGE(missing == 0, vformat("%d of %d items not reached, first: %s", missing, expected, first_missing));
+	CHECK(theme->get_stylesheet_warnings().is_empty());
 }
 
 } // namespace TestHtmlUIThemeStylesheet
