@@ -440,7 +440,7 @@
 		<method name="get_css_warnings" experimental="">
 			<return type="Array" />
 			<description>
-				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code] or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
+				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
 			</description>
 		</method>
 		<method name="set_debug_draw" experimental="">

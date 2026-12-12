@@ -548,6 +548,16 @@ bool css_declaration_is_valid(const StringName &p_name, const CssTokenList &p_va
 bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env);
 bool css_supports_condition_matches(const CssTokenList &p_prelude);
 
+// A parenthesised condition of a media query the engine cannot evaluate, which makes it false without a word (the lint's finding).
+struct CssMediaProblem {
+	String name; // the feature (as written, lower case) or function
+	String message;
+	SourceSpan span; // the condition's tokens inside the parentheses
+	bool value_problem = false; // the feature is known, what is written for it is not
+};
+// Every such condition in a @media prelude, in source order.
+void css_media_query_problems(const CssTokenList &p_prelude, Vector<CssMediaProblem> &r_problems);
+
 // ---- Container queries (style_media.cpp) ----
 
 // The size query container a container query is evaluated against: the container's content box.

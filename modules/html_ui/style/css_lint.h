@@ -48,6 +48,7 @@ struct CssWarning {
 		UNKNOWN_PROPERTY, // the property is not one this engine has
 		INVALID_VALUE, // the property is known, the value does not parse for it
 		UNSUPPORTED_AT_RULE, // the at-rule (and what is inside it) is ignored
+		UNKNOWN_MEDIA_FEATURE, // a @media condition the engine cannot evaluate: it is never true, so the rules inside never apply
 	};
 	Kind kind = SYNTAX;
 	String message;

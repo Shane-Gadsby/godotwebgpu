@@ -72,6 +72,7 @@ public:
 		bool uploaded = false; // the last replay uploaded the data texture
 		bool untouched = false; // the last replay found the page as it already was and changed no canvas item
 		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
+		Vector<int> repainted_ops; // the display list op each `repainted` entry belongs to: its rect is in that op's space (paint_map_to_view() takes it to the view)
 	};
 
 private:

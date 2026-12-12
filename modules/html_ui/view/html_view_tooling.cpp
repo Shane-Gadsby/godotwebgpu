@@ -286,7 +286,11 @@ void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out
 			f.rect = Rect2(Point2(), get_size());
 			tooling.flashes.push_back(f);
 		} else {
-			for (const Rect2 &r : st.repainted) {
+			// What an op drew again is measured in the op's own space: out through the layers (transforms, offscreen pictures) and
+			// clips around it, to where it is on screen.
+			Vector<Rect2> mapped;
+			paint_map_to_view(display_list, st.repainted_ops, st.repainted, Rect2(Point2(), get_size()), mapped);
+			for (const Rect2 &r : mapped) {
 				Flash f;
 				f.rect = r;
 				tooling.flashes.push_back(f);

@@ -40,6 +40,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/editor_string_names.h"
+#include "editor/gui/code_editor.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -70,6 +71,8 @@ void HtmlCodeProblems::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_gutter_severity", "line"), &HtmlCodeProblems::get_gutter_severity);
 	ClassDB::bind_method(D_METHOD("set_list_visible", "visible"), &HtmlCodeProblems::set_list_visible);
 	ClassDB::bind_method(D_METHOD("is_list_visible"), &HtmlCodeProblems::is_list_visible);
+	ClassDB::bind_method(D_METHOD("get_list"), &HtmlCodeProblems::get_list);
+	ClassDB::bind_method(D_METHOD("get_badge"), &HtmlCodeProblems::get_badge);
 	ADD_SIGNAL(MethodInfo("problems_changed"));
 }
 
@@ -733,13 +736,88 @@ int HtmlCodeProblems::get_gutter_severity(int p_line) const {
 	return worst;
 }
 
+CodeTextEditor *HtmlCodeProblems::get_status_bar() const {
+	if (CodeTextEditor *known = Object::cast_to<CodeTextEditor>(ObjectDB::get_instance(status_bar_id))) {
+		return known;
+	}
+	for (Node *n = edit ? edit->get_parent() : nullptr; n; n = n->get_parent()) {
+		if (CodeTextEditor *bar = Object::cast_to<CodeTextEditor>(n)) {
+			return bar;
+		}
+	}
+	return nullptr;
+}
+
+CodeTextEditor *HtmlCodeProblems::_get_status_bar() {
+	CodeTextEditor *bar = get_status_bar();
+	if (bar && bar->get_instance_id() != status_bar_id) {
+		status_bar_id = bar->get_instance_id();
+		bar->connect(SNAME("show_errors_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(true));
+		bar->connect(SNAME("show_warnings_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(false));
+	}
+	return bar;
+}
+
+// The script editor lists a script's errors and warnings in its status bar (a button each with a count, the first error beside them)
+// and a panel under the text those buttons open. An .html or .css file in it gets the same: the counts and the first error are set
+// here, and the buttons open this class's list, which holds every problem, notes and hints too.
+void HtmlCodeProblems::_update_status_bar(int p_errors, int p_warnings) {
+	CodeTextEditor *bar = _get_status_bar();
+	if (!bar) {
+		return;
+	}
+	bar->set_error_count(p_errors);
+	bar->set_warning_count(p_warnings);
+	if (p_errors == 0) {
+		status_errors_open = false;
+	}
+	if (p_warnings == 0) {
+		status_warnings_open = false;
+	}
+	int first = -1;
+	for (int i = 0; i < entries.size() && first < 0; i++) {
+		if (entries[i].problem.severity == SEVERITY_ERROR) {
+			first = i;
+		}
+	}
+	if (first >= 0) {
+		const Point2i at = get_problem_position(first);
+		bar->set_error(entries[first].problem.message.replace("[", "[lb]"));
+		bar->set_error_pos(at.x >= 0 ? at.x : entries[first].line, at.y >= 0 ? at.y : entries[first].column);
+		status_error_set = true;
+	} else if (status_error_set) {
+		bar->set_error("");
+		status_error_set = false;
+	}
+}
+
+void HtmlCodeProblems::_status_panel_requested(bool p_show, bool p_errors) {
+	(p_errors ? status_errors_open : status_warnings_open) = p_show;
+	set_list_visible(status_errors_open || status_warnings_open);
+}
+
 void HtmlCodeProblems::_update_badge() {
+	int errors = 0;
+	int warnings = 0;
+	for (const Entry &e : entries) {
+		errors += e.problem.severity == SEVERITY_ERROR ? 1 : 0;
+		warnings += e.problem.severity == SEVERITY_WARNING ? 1 : 0;
+	}
+	_update_status_bar(errors, warnings);
+	const bool in_status_bar = (errors > 0 || warnings > 0) && get_status_bar();
 	if (entries.is_empty()) {
 		if (badge) {
 			badge->hide();
 		}
 		if (list_open) {
 			set_list_visible(false);
+		}
+		return;
+	}
+	if (in_status_bar) {
+		// The script editor's own buttons show the counts; the badge is only for a file with notes and hints and nothing else.
+		if (badge) {
+			badge->hide();
 		}
 		return;
 	}

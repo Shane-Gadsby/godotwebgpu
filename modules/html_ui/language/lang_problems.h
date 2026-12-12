@@ -42,7 +42,7 @@
 // The kinds, by code (a quick fix keys on the code, so the codes are stable):
 //   error        css.syntax, css.invalid-selector, css.unclosed-comment, html.unterminated-tag, html.unterminated-attribute,
 //                html.unterminated-comment, html.interpolation-unclosed, html.interpolation-empty
-//   warning      css.unknown-property, css.unsupported-property, css.invalid-value, css.unsupported-at-rule, css.unknown-variable,
+//   warning      css.unknown-property, css.unsupported-property, css.invalid-value, css.unsupported-at-rule, css.unknown-media-feature, css.unknown-variable,
 //                css.unknown-keyframes, css.duplicate-property (the same value twice), html.unknown-binding, html.unknown-handler,
 //                html.unknown-component, html.unknown-id, html.unclosed-tag, html.duplicate-attribute, html.unexpected-end-tag,
 //                html.empty-handler, html.empty-binding, css.low-contrast (task 276)

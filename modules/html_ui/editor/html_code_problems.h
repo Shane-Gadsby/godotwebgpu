@@ -38,6 +38,7 @@
 
 class Button;
 class CodeEdit;
+class CodeTextEditor;
 class HtmlCodeEditor;
 class PanelContainer;
 class PopupMenu;
@@ -93,6 +94,12 @@ class HtmlCodeProblems : public Node {
 	Vector<bool> menu_is_header; // Parallel to menu_fixes: the entry names a problem, the fixes below it are for it.
 	uint64_t menu_version = 0;
 
+	// The script editor's own status bar (task 222): the error and warning counts, the first error, and the buttons that open the list.
+	ObjectID status_bar_id;
+	bool status_errors_open = false;
+	bool status_warnings_open = false;
+	bool status_error_set = false; // this class put the status bar's error text
+
 	static void _job_thunk(void *p_self);
 	void _request();
 	void _job_done();
@@ -106,6 +113,9 @@ class HtmlCodeProblems : public Node {
 	void _gui_input(const Ref<InputEvent> &p_event);
 	void _draw_overlay();
 	void _update_badge();
+	CodeTextEditor *_get_status_bar();
+	void _update_status_bar(int p_errors, int p_warnings);
+	void _status_panel_requested(bool p_show, bool p_errors);
 	void _update_gutter();
 	void _update_list();
 	void _list_activated();
@@ -166,6 +176,8 @@ public:
 	bool is_list_visible() const { return list_open; }
 	Tree *get_list() const { return list; }
 	Button *get_badge() const { return badge; }
+	// The script editor's status bar this edit sits in (null for an edit in the HTML UI screen, which has none).
+	CodeTextEditor *get_status_bar() const;
 
 	HtmlCodeProblems();
 	~HtmlCodeProblems();
