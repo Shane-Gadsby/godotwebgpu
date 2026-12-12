@@ -39,6 +39,7 @@
 #include "editor/editor_string_names.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/animation/tween.h"
 #include "scene/gui/button.h"
 #include "scene/gui/check_box.h"
 #include "scene/gui/code_edit.h"
@@ -226,6 +227,10 @@ void HtmlUIStylesPane::_source_toggled(bool p_on) {
 void HtmlUIStylesPane::set_status(const String &p_text, bool p_error) {
 	status->set_text(p_text);
 	status->add_theme_color_override(SceneStringName(font_color), p_error ? Color(1.0, 0.45, 0.4) : get_theme_color(SceneStringName(font_color), SNAME("Label")));
+}
+
+String HtmlUIStylesPane::get_status_text() const {
+	return status->get_text();
 }
 
 void HtmlUIStylesPane::clear_source() {
@@ -793,9 +798,9 @@ void HtmlUIStylesPane::_apply_filter() {
 	}
 }
 
-HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_row(const String &p_selector, const String &p_property, bool p_disabled) const {
+HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_row(const String &p_selector, const String &p_property, bool p_disabled, bool p_inherited) const {
 	for (Row *r : rows) {
-		if (r->is_new) {
+		if (r->is_new || bool(r->rule.get("inherited", false)) != p_inherited) {
 			continue;
 		}
 		if (String(r->rule.get("selector", String())) == p_selector && String(r->decl.get("property", String())) == p_property && bool(r->decl.get("disabled", false)) == p_disabled) {
@@ -892,6 +897,35 @@ bool HtmlUIStylesPane::test_get_swatch(const String &p_selector, const String &p
 	return true;
 }
 
+bool HtmlUIStylesPane::reveal_rule(const String &p_key) {
+	Block *b = _block_for_key(p_key);
+	if (!b) {
+		return false;
+	}
+	revealed_key = p_key;
+	// After this frame's layout (the tab may only just have been shown), then a flash that fades.
+	callable_mp(scroll, &ScrollContainer::ensure_control_visible).call_deferred(b->box);
+	b->box->set_modulate(Color(1.0, 0.95, 0.55));
+	Ref<Tween> tween = create_tween();
+	tween->tween_property(b->box, NodePath("modulate"), Color(1, 1, 1), 0.9);
+	return true;
+}
+
+Vector<String> HtmlUIStylesPane::describe_rules() const {
+	Vector<String> out;
+	for (const Block *b : blocks) {
+		if (b->is_new_rule) {
+			continue;
+		}
+		int n = 0;
+		for (const Row *r : rows) {
+			n += r->rule.get("key", String()) == b->rule.get("key", String()) && !r->is_new ? 1 : 0;
+		}
+		out.push_back(vformat("%s | %s | %d%s", b->selector, String(b->rule.get("location", String())), n, bool(b->rule.get("inherited", false)) ? " inherited" : ""));
+	}
+	return out;
+}
+
 Vector<String> HtmlUIStylesPane::describe_rows() const {
 	Vector<String> out;
 	for (const Row *r : rows) {
@@ -913,8 +947,8 @@ Vector<String> HtmlUIStylesPane::describe_rows() const {
 	return out;
 }
 
-bool HtmlUIStylesPane::test_set_value(const String &p_selector, const String &p_property, const String &p_value) {
-	Row *r = _find_row(p_selector, p_property);
+bool HtmlUIStylesPane::test_set_value(const String &p_selector, const String &p_property, const String &p_value, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
 	if (!r) {
 		return false;
 	}
@@ -923,8 +957,8 @@ bool HtmlUIStylesPane::test_set_value(const String &p_selector, const String &p_
 	return true;
 }
 
-bool HtmlUIStylesPane::test_set_name(const String &p_selector, const String &p_property, const String &p_name) {
-	Row *r = _find_row(p_selector, p_property);
+bool HtmlUIStylesPane::test_set_name(const String &p_selector, const String &p_property, const String &p_name, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
 	if (!r) {
 		return false;
 	}
@@ -933,11 +967,11 @@ bool HtmlUIStylesPane::test_set_name(const String &p_selector, const String &p_p
 	return true;
 }
 
-bool HtmlUIStylesPane::test_toggle(const String &p_selector, const String &p_property) {
-	Row *r = _find_row(p_selector, p_property, false);
+bool HtmlUIStylesPane::test_toggle(const String &p_selector, const String &p_property, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
 	bool was_disabled = false;
 	if (!r) {
-		r = _find_row(p_selector, p_property, true);
+		r = _find_row(p_selector, p_property, true, p_inherited);
 		was_disabled = true;
 	}
 	if (!r) {
@@ -947,8 +981,8 @@ bool HtmlUIStylesPane::test_toggle(const String &p_selector, const String &p_pro
 	return true;
 }
 
-bool HtmlUIStylesPane::test_remove(const String &p_selector, const String &p_property) {
-	Row *r = _find_row(p_selector, p_property);
+bool HtmlUIStylesPane::test_remove(const String &p_selector, const String &p_property, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
 	if (!r) {
 		return false;
 	}
@@ -956,9 +990,9 @@ bool HtmlUIStylesPane::test_remove(const String &p_selector, const String &p_pro
 	return true;
 }
 
-bool HtmlUIStylesPane::test_add(const String &p_selector, const String &p_name, const String &p_value) {
+bool HtmlUIStylesPane::test_add(const String &p_selector, const String &p_name, const String &p_value, bool p_inherited) {
 	for (int b = 0; b < blocks.size(); b++) {
-		if (String(blocks[b]->rule.get("selector", String())) == p_selector && !blocks[b]->is_new_rule) {
+		if (String(blocks[b]->rule.get("selector", String())) == p_selector && !blocks[b]->is_new_rule && bool(blocks[b]->rule.get("inherited", false)) == p_inherited) {
 			_add_pressed(b);
 			Row *r = rows[rows.size() - 1];
 			r->name->set_text(p_name);

@@ -320,11 +320,25 @@ bool in_range(const CounterStyleDef &s, int64_t v) {
 			return v >= 1;
 		case CounterStyleDef::SYS_ADDITIVE:
 			return v >= 0;
-		case CounterStyleDef::SYS_CHINESE:
-			return v >= -9999 && v <= 9999;
+		case CounterStyleDef::SYS_ARMENIAN:
+			return v >= 1 && v < 100000000;
+		case CounterStyleDef::SYS_HEBREW:
+			return v >= 0 && v <= 999999;
 		default:
 			return true;
 	}
+}
+
+// The four digit groups of the East Asian numerals, from the most significant down: p_groups holds them least significant first.
+// Chrome 159's algorithm for the Chinese styles (and for Korean below), which goes on past 9999 where the specification stops:
+// a zero is written before a group that has a leading zero, after a group that is missing, or after a group of whole thousands, and
+// the informal styles drop the one of ten to nineteen in a group.
+Vector<int> cjk_groups(int64_t p_value) {
+	Vector<int> groups;
+	for (int64_t x = p_value; x > 0; x /= 10000) {
+		groups.push_back((int)(x % 10000));
+	}
+	return groups;
 }
 
 String chinese_text(const CounterStyleDef &s, int64_t p_value) {
@@ -340,42 +354,209 @@ String chinese_text(const CounterStyleDef &s, int64_t p_value) {
 		{ 0, 0x5341, 0x767E, 0x5343 },
 		{ 0, 0x62FE, 0x4F70, 0x4EDF },
 	};
+	// 10^4, 10^8 and 10^12, simplified then traditional.
+	static const char32_t group_marks[2][3] = { { 0x4E07, 0x4EBF, 0x5146 }, { 0x842C, 0x5104, 0x5146 } };
 	const int v = s.variant & 3;
 	const bool informal = (v & 1) == 0;
 	if (p_value == 0) {
 		return String::chr(digits[v][0]);
 	}
+	const Vector<int> groups = cjk_groups(p_value);
 	String out;
-	if (informal && p_value >= 10 && p_value <= 19) {
-		out = String::chr(markers[v][1]);
-		if (p_value % 10) {
-			out += String::chr(digits[v][p_value % 10]);
-		}
-		return out;
-	}
-	bool started = false, pending_zero = false;
-	for (int pos = 3; pos >= 0; pos--) {
-		int d = (int)(p_value / (pos == 3 ? 1000 : pos == 2 ? 100
-												: pos == 1	? 10
-															: 1)) %
-				10;
-		if (d == 0) {
-			if (started) {
-				pending_zero = true;
-			}
+	bool gap = false;
+	int previous = 1;
+	for (int gi = groups.size() - 1; gi >= 0; gi--) {
+		const int g = groups[gi];
+		if (g == 0) {
+			gap = !out.is_empty();
 			continue;
 		}
-		if (pending_zero) {
+		String text;
+		if (informal && g >= 10 && g <= 19) {
+			text += String::chr(markers[v][1]);
+			if (g % 10) {
+				text += String::chr(digits[v][g % 10]);
+			}
+		} else {
+			bool started = false, pending_zero = false;
+			for (int pos = 3; pos >= 0; pos--) {
+				static const int powers[4] = { 1, 10, 100, 1000 };
+				const int d = (g / powers[pos]) % 10;
+				if (d == 0) {
+					if (started) {
+						pending_zero = true;
+					}
+					continue;
+				}
+				if (pending_zero) {
+					text += String::chr(digits[v][0]);
+					pending_zero = false;
+				}
+				text += String::chr(digits[v][d]);
+				if (pos > 0) {
+					text += String::chr(markers[v][pos]);
+				}
+				started = true;
+			}
+		}
+		if (!out.is_empty() && (gap || g < 1000 || previous % 1000 == 0)) {
 			out += String::chr(digits[v][0]);
-			pending_zero = false;
 		}
-		out += String::chr(digits[v][d]);
-		if (pos > 0) {
-			out += String::chr(markers[v][pos]);
+		gap = false;
+		previous = g;
+		out += text;
+		if (gi > 0) {
+			out += String::chr(group_marks[v >> 1][MIN(gi, 3) - 1]);
 		}
-		started = true;
 	}
 	return out;
+}
+
+// korean-hangul-formal, korean-hanja-informal, korean-hanja-formal: the Chinese groups with no zeros, a space between groups, and
+// in the informal style a one before any marker (a digit's or a group's) left out, which also drops the one of eleven before ten thousand.
+String korean_text(const CounterStyleDef &s, int64_t p_value) {
+	static const char32_t digits[3][10] = {
+		{ 0xC601, 0xC77C, 0xC774, 0xC0BC, 0xC0AC, 0xC624, 0xC721, 0xCE60, 0xD314, 0xAD6C },
+		{ 0x96F6, 0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D },
+		{ 0x96F6, 0x58F9, 0x8CB3, 0x53C3, 0x56DB, 0x4E94, 0x516D, 0x4E03, 0x516B, 0x4E5D },
+	};
+	static const char32_t markers[3][3] = {
+		{ 0xC2ED, 0xBC31, 0xCC9C },
+		{ 0x5341, 0x767E, 0x5343 },
+		{ 0x62FE, 0x767E, 0x4EDF },
+	};
+	static const char32_t group_marks[3][3] = {
+		{ 0xB9CC, 0xC5B5, 0xC870 },
+		{ 0x842C, 0x5104, 0x5146 },
+		{ 0x842C, 0x5104, 0x5146 },
+	};
+	const int v = CLAMP(s.variant, 0, 2);
+	const bool informal = v == 1;
+	if (p_value == 0) {
+		return String::chr(digits[v][0]);
+	}
+	const Vector<int> groups = cjk_groups(p_value);
+	String out;
+	for (int gi = groups.size() - 1; gi >= 0; gi--) {
+		const int g = groups[gi];
+		if (g == 0) {
+			continue;
+		}
+		String text;
+		for (int pos = 3; pos >= 0; pos--) {
+			static const int powers[4] = { 1, 10, 100, 1000 };
+			const int d = (g / powers[pos]) % 10;
+			if (d == 0) {
+				continue;
+			}
+			if (!(informal && d == 1 && (pos > 0 || gi > 0))) {
+				text += String::chr(digits[v][d]);
+			}
+			if (pos > 0) {
+				text += String::chr(markers[v][pos - 1]);
+			}
+		}
+		if (gi > 0) {
+			text += String::chr(group_marks[v][MIN(gi, 3) - 1]);
+		}
+		if (!out.is_empty()) {
+			out += " ";
+		}
+		out += text;
+	}
+	return out;
+}
+
+// Additive numerals for 1 to 9999 with their letters in `p_first` (the nine of each of the ones, tens, hundreds and thousands start
+// at p_first[0..3]).
+String additive_digits(const char32_t p_first[4], int p_value) {
+	String out;
+	static const int powers[4] = { 1000, 100, 10, 1 };
+	for (int i = 0; i < 4; i++) {
+		const int d = (p_value / powers[i]) % 10;
+		if (d > 0) {
+			out += String::chr(p_first[3 - i] + (d - 1));
+		}
+	}
+	return out;
+}
+
+// armenian: the specification's numerals to 9999. From 10000 Chrome writes the ten thousands as the same numeral with a combining
+// circumflex (U+0302) on each letter, then the rest: 10000 is Ayb with the mark, 123456 is "Zhe" "Ben" each marked then "UVNTSEZA".
+String armenian_text(const CounterStyleDef &s, int64_t p_value) {
+	static const char32_t upper[4] = { 0x531, 0x53A, 0x543, 0x54C };
+	static const char32_t lower[4] = { 0x561, 0x56A, 0x573, 0x57C };
+	const char32_t *set = s.variant == 1 ? lower : upper;
+	String out;
+	if (p_value >= 10000) {
+		const String high = additive_digits(set, (int)(p_value / 10000));
+		for (int i = 0; i < high.length(); i++) {
+			out += high[i];
+			out += String::chr(0x302);
+		}
+	}
+	return out + additive_digits(set, (int)(p_value % 10000));
+}
+
+// hebrew: 400 to 1 in tens and units with the 15 and 16 of the divine name written 9+6 and 9+7, for a number under a thousand.
+String hebrew_below_thousand(int p_value) {
+	static const struct {
+		int weight;
+		char32_t a;
+		char32_t b;
+	} table[] = {
+		{ 400, 0x5EA, 0 },
+		{ 300, 0x5E9, 0 },
+		{ 200, 0x5E8, 0 },
+		{ 100, 0x5E7, 0 },
+		{ 90, 0x5E6, 0 },
+		{ 80, 0x5E4, 0 },
+		{ 70, 0x5E2, 0 },
+		{ 60, 0x5E1, 0 },
+		{ 50, 0x5E0, 0 },
+		{ 40, 0x5DE, 0 },
+		{ 30, 0x5DC, 0 },
+		{ 20, 0x5DB, 0 },
+		{ 19, 0x5D9, 0x5D8 },
+		{ 18, 0x5D9, 0x5D7 },
+		{ 17, 0x5D9, 0x5D6 },
+		{ 16, 0x5D8, 0x5D6 },
+		{ 15, 0x5D8, 0x5D5 },
+		{ 10, 0x5D9, 0 },
+		{ 9, 0x5D8, 0 },
+		{ 8, 0x5D7, 0 },
+		{ 7, 0x5D6, 0 },
+		{ 6, 0x5D5, 0 },
+		{ 5, 0x5D4, 0 },
+		{ 4, 0x5D3, 0 },
+		{ 3, 0x5D2, 0 },
+		{ 2, 0x5D1, 0 },
+		{ 1, 0x5D0, 0 },
+	};
+	String out;
+	for (const auto &t : table) {
+		while (p_value >= t.weight) {
+			out += String::chr(t.a);
+			if (t.b) {
+				out += String::chr(t.b);
+			}
+			p_value -= t.weight;
+		}
+	}
+	return out;
+}
+
+// hebrew: the thousands as a numeral and a geresh (U+05F3), so 11000 is Yod-Alef and a geresh (the specification has two), then the
+// rest. Chrome stops at 999999 and writes 0 as Alef-Pe-Samekh.
+String hebrew_text(int64_t p_value) {
+	if (p_value == 0) {
+		return String::utf8("\xD7\x90\xD7\xA4\xD7\xA1");
+	}
+	String out;
+	if (p_value >= 1000) {
+		out = hebrew_below_thousand((int)(p_value / 1000)) + String::chr(0x5F3);
+	}
+	return out + hebrew_below_thousand((int)(p_value % 1000));
 }
 
 String ethiopic_text(int64_t p_value) {
@@ -616,13 +797,28 @@ void CounterStyles::build_predefined() {
 		d.fallback = "cjk-decimal";
 		d.has_negative = true;
 		d.negative_prefix = String::chr(v < 2 ? 0x8D1F : 0x8CA0);
-		d.has_range = true;
-		CounterRange cr;
-		cr.lower = -9999;
-		cr.upper = 9999;
-		d.range.push_back(cr);
 		defs[chinese_names[v]] = d;
 	}
+	static const char *const korean_names[] = { "korean-hangul-formal", "korean-hanja-informal", "korean-hanja-formal" };
+	for (int v = 0; v < 3; v++) {
+		CounterStyleDef d;
+		d.system = CounterStyleDef::SYS_KOREAN;
+		d.variant = v;
+		d.has_suffix = true;
+		d.suffix = ", ";
+		d.has_negative = true;
+		d.negative_prefix = String::utf8("\xEB\xA7\x88\xEC\x9D\xB4\xEB\x84\x88\xEC\x8A\xA4 ");
+		defs[korean_names[v]] = d;
+	}
+	for (int v = 0; v < 2; v++) {
+		CounterStyleDef d;
+		d.system = CounterStyleDef::SYS_ARMENIAN;
+		d.variant = v;
+		defs[v ? "lower-armenian" : "armenian"] = d;
+	}
+	CounterStyleDef heb;
+	heb.system = CounterStyleDef::SYS_HEBREW;
+	defs["hebrew"] = heb;
 	CounterStyleDef eth;
 	eth.system = CounterStyleDef::SYS_ETHIOPIC;
 	eth.has_suffix = true;
@@ -856,10 +1052,28 @@ bool CounterStyles::generate(const CounterStyleDef &s, int64_t p_value, String &
 			}
 		} break;
 		case CounterStyleDef::SYS_CHINESE:
-			if (v > 9999) {
+			if (v >= 10000000000000000LL) {
 				return false;
 			}
 			rep = chinese_text(s, v);
+			break;
+		case CounterStyleDef::SYS_KOREAN:
+			if (v >= 10000000000000000LL) {
+				return false;
+			}
+			rep = korean_text(s, v);
+			break;
+		case CounterStyleDef::SYS_ARMENIAN:
+			if (v < 1 || v >= 100000000) {
+				return false;
+			}
+			rep = armenian_text(s, v);
+			break;
+		case CounterStyleDef::SYS_HEBREW:
+			if (v < 0 || v > 999999) {
+				return false;
+			}
+			rep = hebrew_text(v);
 			break;
 		case CounterStyleDef::SYS_ETHIOPIC:
 			if (v < 1) {
@@ -916,6 +1130,53 @@ String CounterStyles::marker_text(const String &p_name, int64_t p_value) const {
 		s = (base() ? base() : this)->find_exact("decimal");
 	}
 	return (s ? s->prefix : String()) + representation(s, p_value) + (s ? s->suffix : String(". "));
+}
+
+String CounterStyles::spoken_text(const String &p_name, int64_t p_value) const {
+	// Follow speak-as references to the style that finally says something. A loop (or a chain that never ends) leaves the counter as auto.
+	Vector<String> chain;
+	const CounterStyleDef *s = find(p_name);
+	String name = p_name;
+	while (s) {
+		const String mode = s->speak_as.strip_edges().to_lower();
+		if (mode == "auto" || mode.is_empty()) {
+			return String();
+		}
+		if (mode == "bullets") {
+			return "bullet";
+		}
+		if (mode == "numbers") {
+			return s->prefix + itos(p_value) + s->suffix;
+		}
+		if (mode == "words") {
+			return marker_text(name, p_value);
+		}
+		if (mode == "spell-out") {
+			const String rep = representation(s, p_value);
+			String spelled;
+			for (int i = 0; i < rep.length(); i++) {
+				if (i > 0) {
+					spelled += " ";
+				}
+				spelled += rep[i];
+			}
+			return s->prefix + spelled + s->suffix;
+		}
+		// Another style's way of saying the value; one that is not there is auto.
+		chain.push_back(name);
+		const String next = s->speak_as.strip_edges();
+		const CounterStyleDef *other = find(next);
+		if (!other || chain.has(next) || chain.size() > MAX_FALLBACK_DEPTH) {
+			return String();
+		}
+		const String other_mode = other->speak_as.strip_edges().to_lower();
+		if (other_mode == "auto" || other_mode.is_empty()) {
+			return marker_text(next, p_value); // says it as that style writes it
+		}
+		s = other;
+		name = next;
+	}
+	return String();
 }
 
 } // namespace HtmlUI

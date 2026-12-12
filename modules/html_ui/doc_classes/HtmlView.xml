@@ -24,14 +24,14 @@
 			<param index="0" name="text" type="String" />
 			<param index="1" name="assertive" type="bool" default="false" />
 			<description>
-				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. The platform layer announces it with the priority of a notification whatever [param assertive] says; the flag is passed on to the signal.
+				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. It is made a live element of its own under the view's, which the screen reader hears when it appears (and which is removed again a moment later), so the same text twice is said twice; on AT-SPI the politeness reaches the screen reader as the event's detail. The flag is also passed on to the signal.
 			</description>
 		</method>
 		<method name="audit_accessibility" experimental="">
 			<return type="Array" />
 			<description>
 				Looks for accessibility problems that a tool can find and returns them as an array of dictionaries, each with [code]type[/code], [code]severity[/code] ([code]"error"[/code] or [code]"warning"[/code]), [code]message[/code], [code]selector[/code] (such as [code]button#apply.secondary[/code]), [code]element[/code] (an [HtmlElement]), [code]rect[/code] and, for measured findings, [code]measured[/code] and [code]required[/code]. The types are:
-				- [code]target-size[/code]: an interactive target under 24 x 24 px (WCAG 2.2 success criterion 2.5.8). Links inside a sentence are exempt, and a control that its [code]label[/code] also activates counts as big as the two together.
+				- [code]target-size[/code]: an interactive target under 24 x 24 px (WCAG 2.2 success criterion 2.5.8). Links inside a sentence are exempt, and a control that its [code]label[/code] also activates counts as big as the two together, and the target is what a pointer hits, so an [code]::after[/code] or a child that reaches past the box adds to it (unless something clips it, it ignores the pointer or it is hidden).
 				- [code]target-size-comfortable[/code] (a warning): a target under 44 x 44 px, the size consoles and touch guidelines ask for.
 				- [code skip-lint]contrast[/code]: text under the WCAG AA contrast ratio (4.5:1, or 3:1 for text of 24 px, or 18.66 px and bold) against its computed background. The background is the nearest opaque [code]background-color[/code] behind it (white when the page sets none); text on a background image or gradient cannot be measured and is skipped; disabled controls are exempt.
 				- [code]image-alt[/code]: an [code]img[/code] without [code]alt[/code] (use [code]alt=""[/code] for a decorative one), or a [code]role="img"[/code] without a name.
@@ -240,6 +240,7 @@
 			<description>
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
 				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
+				A page change dispatches [code]pageswap[/code] on the document element of the page being left, before it goes (the old state is captured after it, so a handler can give the element that leaves a [code]view-transition-name[/code]), and [code]pagereveal[/code] on the page that comes, after its first update. Both are [HtmlEvent]s that do not bubble; [member HtmlEvent.view_transition] is the transition, or [code]null[/code] when a page did not opt in. Add listeners on [method get_document_element] (for [code]pagereveal[/code], after this call and before the first update), or connect to [signal html_event]. The transition's types are those of [code]@view-transition { navigation: auto; types: slide forwards }[/code] on the page the event is for, and handlers can change them with [member HtmlViewTransition.types]. The first page loaded gets a [code]pagereveal[/code] too, without a transition.
 			</description>
 		</method>
 		<method name="add_stylesheet_string">
@@ -345,7 +346,7 @@
 			<return type="Array" />
 			<param index="0" name="element" type="HtmlElement" />
 			<description>
-				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit.
+				The declarations that matched [param element], as dictionaries with [code]kind[/code] ("link", "style", "inline" or "ua"), [code]selector[/code], [code]sheet_path[/code], [code]style_index[/code], [code]rule_index[/code], [code]property[/code], [code]value[/code], [code]important[/code], [code]overridden[/code], and where the declaration is: [code]file[/code], [code]line[/code] and [code]column[/code] (1-based; the document for a [code]&lt;style&gt;[/code] element or a style attribute), plus [code]sheet_index[/code] (into the sheets in cascade order, -1 for a style attribute or the user agent) and [code]declaration_index[/code], which with [code]rule_index[/code] name the declaration to edit. A rule that matches but has no declaration (all removed, or all commented out) has one entry of its own with [code]rule_only[/code] true, an empty [code]property[/code] and a [code]declaration_index[/code] of -1; so does a style attribute that holds none.
 			</description>
 		</method>
 		<method name="dump_layout" experimental="">
@@ -357,8 +358,10 @@
 		<method name="start_view_transition">
 			<return type="HtmlViewTransition" />
 			<param index="0" name="update" type="Callable" />
+			<param index="1" name="types" type="PackedStringArray" default="PackedStringArray()" />
 			<description>
 				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
+				As with [code]document.startViewTransition()[/code] nothing happens in the call: the transition is current at once (and [code]:active-view-transition[/code] matches the document element), and at the next frame the old state is captured, [param update] is called and the new state captured. A change you make right after the call is therefore in the old state. A transition skipped before that frame still has its [param update] called then. [param types] are the transition's [member HtmlViewTransition.types].
 				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
 				[param update] may wait: a callable that returns a [Signal], or a coroutine (a function that [code]await[/code]s), keeps the page on its old state until the signal is emitted or the coroutine returns, and the new state is captured then. It gives up after four seconds. [signal HtmlViewTransition.ready] and [signal HtmlViewTransition.finished] can be [code]await[/code]ed through [method HtmlViewTransition.wait_ready] and [method HtmlViewTransition.wait_finished], which work however late they are asked for.
 				[codeblock]

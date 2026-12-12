@@ -31,6 +31,7 @@
 #include "style_model.h"
 
 #include "../style/css_lint.h"
+#include "../style/css_values.h"
 
 #include "core/templates/vector.h"
 
@@ -135,22 +136,52 @@ struct RuleAcc {
 	int rule_index = -1;
 };
 
-Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_context, const StyleTextSource &p_text) {
+// The element whose style attribute an "element.style" rule is: the selected element, or an ancestor of a section's.
+struct InlineOwner {
+	int element_offset = -1; // Where its start tag begins in the HTML file; -1 when not known (the rule is then not editable).
+	String inline_value; // Its style attribute's text.
+	bool known = false;
+};
+
+// An element.style rule with no declaration yet (the selected element has no style attribute, or one with nothing in it).
+RuleAcc make_inline_rule(const String &p_html_file, const InlineOwner &p_owner, bool p_inherited, int p_node) {
+	RuleAcc acc;
+	Dictionary r;
+	r["key"] = vformat("%sinline|-1|-1|-1|", p_inherited ? vformat("i%d|", p_node) : String());
+	r["kind"] = "inline";
+	r["selector"] = "element.style";
+	r["file"] = p_html_file;
+	r["style_index"] = -1;
+	r["rule_index"] = -1;
+	r["sheet_index"] = -1;
+	r["inherited"] = p_inherited;
+	r["editable"] = !p_html_file.is_empty() && p_owner.element_offset >= 0;
+	r["element_offset"] = p_owner.element_offset;
+	r["owner_node"] = p_inherited ? p_node : -1;
+	r["line"] = 0;
+	acc.rule = r;
+	acc.rank = kind_rank("inline");
+	return acc;
+}
+
+Array build_rules(const Array &p_entries, bool p_inherited, int p_node, const InlineOwner &p_owner, const Dictionary &p_context, const StyleTextSource &p_text, bool p_always_inline) {
 	const String html_file = p_context.get("html_file", String());
-	const String inline_value = p_context.get("inline_value", String());
+	const String inline_value = p_owner.inline_value;
 	HashMap<String, int> by_key;
 	Vector<RuleAcc> rules;
+	bool has_inline = false;
 	for (int i = 0; i < p_entries.size(); i++) {
 		const Dictionary e = p_entries[i];
 		String kind = e.get("kind", String("author"));
 		if (kind == "author") {
 			kind = String(e.get("sheet_path", String())).is_empty() ? "style" : "link";
 		}
+		has_inline = has_inline || kind == "inline";
 		const int sheet_index = e.get("sheet_index", -1);
 		const int rule_index = e.get("rule_index", -1);
 		const int style_index = e.get("style_index", -1);
 		const String selector = e.get("selector", String());
-		const String key = vformat("%s|%d|%d|%d|%s", kind, sheet_index, style_index, rule_index, kind == "inline" ? String() : selector);
+		const String key = vformat("%s%s|%d|%d|%d|%s", p_inherited ? vformat("i%d|", p_node) : String(), kind, sheet_index, style_index, rule_index, kind == "inline" ? String() : selector);
 		HashMap<String, int>::Iterator it = by_key.find(key);
 		if (!it) {
 			RuleAcc acc;
@@ -163,9 +194,14 @@ Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_
 			r["rule_index"] = rule_index;
 			r["sheet_index"] = sheet_index;
 			r["inherited"] = p_inherited;
-			// An ancestor's style attribute is not editable from here: the element it sits on is not the selected one.
+			// A style attribute is edited where its element starts in the file: the selected element's, or the ancestor's of this
+			// section (known from the source location it was reported with).
 			const bool has_file = !String(r["file"]).is_empty();
-			r["editable"] = has_file && kind != "ua" && !(kind == "inline" && p_inherited);
+			r["editable"] = has_file && kind != "ua" && !(kind == "inline" && p_owner.element_offset < 0);
+			if (kind == "inline") {
+				r["element_offset"] = p_owner.element_offset;
+				r["owner_node"] = p_inherited ? p_node : -1;
+			}
 			r["line"] = e.get("line", 0);
 			acc.rule = r;
 			acc.rank = kind_rank(kind);
@@ -178,12 +214,18 @@ Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_
 		}
 		RuleAcc &acc = rules.write[it->value];
 		const bool editable = bool(acc.rule["editable"]);
-		Dictionary decl = make_decl(e, editable);
-		acc.decls.push_back(decl);
+		if (!bool(e.get("rule_only", false))) { // A rule with no declaration is listed with none.
+			acc.decls.push_back(make_decl(e, editable));
+		}
 		const int line = e.get("line", 0);
 		if (line > 0 && (int(acc.rule["line"]) <= 0 || line < int(acc.rule["line"]))) {
 			acc.rule["line"] = line;
 		}
+	}
+
+	// Chrome always shows element.style of the selected element, empty or not, so a declaration can be added to it.
+	if (p_always_inline && !has_inline && !html_file.is_empty() && p_owner.element_offset >= 0) {
+		rules.push_back(make_inline_rule(html_file, p_owner, p_inherited, p_node));
 	}
 
 	// The rule's own line, the switched-off declarations it holds, and the order of its rows.
@@ -195,11 +237,13 @@ Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_
 			location = "user agent";
 		} else if (kind == "inline") {
 			location = "style attribute";
-			if (!p_inherited && !inline_value.is_empty()) {
+			if (!inline_value.is_empty()) {
 				Vector<DisabledDeclaration> disabled;
 				StylePatch::disabled_in_list(inline_value, disabled);
 				for (const DisabledDeclaration &dd : disabled) {
-					acc.decls.push_back(make_disabled_decl(dd, 1 << 20, 0));
+					if (!p_inherited || css_property_name_is_inherited(dd.name)) { // Under "Inherited from", only what inherits.
+						acc.decls.push_back(make_disabled_decl(dd, 1 << 20, 0));
+					}
 				}
 			}
 		} else {
@@ -219,6 +263,9 @@ Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_
 					Vector<DisabledDeclaration> disabled;
 					CssSourcePatcher::find_disabled_declarations(st.css, sheet, rule, disabled);
 					for (const DisabledDeclaration &dd : disabled) {
+						if (p_inherited && !css_property_name_is_inherited(dd.name)) {
+							continue;
+						}
 						int dl, dc;
 						css_offset_to_line_column(st.coords, st.base + dd.begin, dl, dc);
 						acc.decls.push_back(make_disabled_decl(dd, dl, dc));
@@ -268,6 +315,17 @@ Array build_rules(const Array &p_entries, bool p_inherited, const Dictionary &p_
 	rules.sort_custom<RuleMore>();
 	Array out;
 	for (const RuleAcc &acc : rules) {
+		if (p_inherited) {
+			// Only what reaches the descendants is listed under "Inherited from": a rule whose declarations, switched off ones
+			// included, are all of properties that do not inherit is not.
+			bool any = false;
+			for (const Variant &d : Array(acc.rule["decls"])) {
+				any = any || css_property_name_is_inherited(Dictionary(d).get("property", String()));
+			}
+			if (!any) {
+				continue;
+			}
+		}
 		out.push_back(acc.rule);
 	}
 	return out;
@@ -292,15 +350,33 @@ Array StyleModel::build_sections(const Array &p_matched, const Array &p_inherite
 	own["title"] = String();
 	own["inherited"] = false;
 	own["node"] = -1;
-	own["rules"] = build_rules(p_matched, false, p_context, p_text);
+	InlineOwner self;
+	self.element_offset = p_context.get("element_offset", -1);
+	self.inline_value = p_context.get("inline_value", String());
+	self.known = true;
+	own["rules"] = build_rules(p_matched, false, -1, self, p_context, p_text, true);
 	sections.push_back(own);
 	for (int i = 0; i < p_inherited.size(); i++) {
 		const Dictionary src = p_inherited[i];
+		// The ancestor's start tag, from where the page says it is: its style attribute is edited there.
+		InlineOwner ancestor;
+		ancestor.inline_value = src.get("inline_value", String());
+		const Dictionary source = src.get("source", Dictionary());
+		const String file = source.get("file", String());
+		const int line = source.get("line", 0);
+		if (!file.is_empty() && line > 0) {
+			ancestor.element_offset = StylePatch::offset_of_line_column(p_text.get_text(file), line, source.get("column", 0));
+		}
+		ancestor.known = true;
+		const Array rules = build_rules(src.get("entries", Array()), true, src.get("node", -1), ancestor, p_context, p_text, false);
+		if (rules.is_empty()) {
+			continue;
+		}
 		Dictionary s;
 		s["title"] = "Inherited from " + element_label(src.get("tag", String()), src.get("id", String()), src.get("classes", String()));
 		s["inherited"] = true;
 		s["node"] = src.get("node", -1);
-		s["rules"] = build_rules(src.get("entries", Array()), true, p_context, p_text);
+		s["rules"] = rules;
 		sections.push_back(s);
 	}
 	return sections;
@@ -378,7 +454,8 @@ bool StyleModel::make_request(const Dictionary &p_edit, const Dictionary &p_cont
 		r_target.where = StyleTarget::WHERE_SHEET;
 	} else if (rule_kind == "inline") {
 		r_source.kind = StyleSource::SOURCE_ATTRIBUTE;
-		r_source.element_offset = p_context.get("element_offset", -1);
+		// An ancestor's rule carries where its element starts; the selected element's is the context's.
+		r_source.element_offset = rule.get("element_offset", p_context.get("element_offset", -1));
 		r_target.where = StyleTarget::WHERE_INLINE;
 		if (r_source.element_offset < 0) {
 			r_error = "Where the element starts in the file is not known.";

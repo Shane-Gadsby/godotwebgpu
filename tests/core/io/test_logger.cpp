@@ -37,18 +37,19 @@ TEST_FORCE_LINK(test_logger)
 #include "core/io/file_access.h"
 #include "core/io/logger.h"
 #include "core/os/os.h"
+#include "tests/test_utils.h"
 
 namespace TestLogger {
 
 constexpr int sleep_duration = 1200000;
 
 void initialize_logs() {
-	ProjectSettings::get_singleton()->set_setting("application/config/name", "godot_tests");
+	ProjectSettings::get_singleton()->set_setting("application/config/name", TestUtils::get_process_app_name());
 	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("logs"));
 }
 
 void cleanup_logs() {
-	ProjectSettings::get_singleton()->set_setting("application/config/name", "godot_tests");
+	ProjectSettings::get_singleton()->set_setting("application/config/name", TestUtils::get_process_app_name());
 	Ref<DirAccess> dir = DirAccess::open("user://logs");
 	dir->list_dir_begin();
 	String file = dir->get_next();

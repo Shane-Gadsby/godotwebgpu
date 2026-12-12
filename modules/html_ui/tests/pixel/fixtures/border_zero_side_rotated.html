@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+/* Boxes the colour of the page with a border on one or two sides only, turned and at fractional positions. Chrome draws nothing along
+   the sides without a border; a ring made as the product of the two coverages left a faint line of the border's colour there. */
+html,body{background:#fff}
+body{margin:0}
+.b{position:absolute;box-sizing:border-box;width:80px;height:80px;background:#fff;border-style:solid;border-color:#d01010}
+#a{left:30.4px;top:20px;border-width:0 0 4px 0;transform:rotate(20deg)}
+#b{left:150.5px;top:20.3px;border-width:0 4px 4px 0;transform:rotate(45deg)}
+#c{left:270px;top:20.7px;border-width:4px 0 0 0;transform:rotate(63deg)}
+#d{left:30.7px;top:150px;border-width:0 3px 0 0;border-radius:14px;transform:rotate(30deg)}
+#e{left:150px;top:150.5px;border-width:0 0 0 4px;transform:rotate(90deg) translate(0.4px, 0.3px)}
+#f{left:270.3px;top:150.2px;border-width:3px 0 3px 0;transform:rotate(-37deg)}
+</style></head>
+<body><div class="b" id="a"></div><div class="b" id="b"></div><div class="b" id="c"></div>
+<div class="b" id="d"></div><div class="b" id="e"></div><div class="b" id="f"></div></body></html>

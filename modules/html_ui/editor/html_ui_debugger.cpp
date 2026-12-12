@@ -30,6 +30,7 @@
 
 #include "html_ui_debugger.h"
 
+#include "html_ui_computed_pane.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
 #include "style_model.h"
@@ -277,16 +278,10 @@ void HtmlUIDebuggerTab::_build_ui() {
 	VBoxContainer *computed_box = memnew(VBoxContainer);
 	computed_box->set_name(TTR("Computed"));
 	panes->add_child(computed_box);
-	computed_filter = memnew(LineEdit);
-	computed_filter->set_placeholder(TTR("Filter"));
-	computed_filter->set_clear_button_enabled(true);
-	computed_filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIDebuggerTab::_show_computed).unbind(1));
-	computed_box->add_child(computed_filter);
-	computed_tree = memnew(Tree);
-	computed_tree->set_columns(2);
-	computed_tree->set_hide_root(true);
-	computed_tree->set_v_size_flags(SIZE_EXPAND_FILL);
-	computed_box->add_child(computed_tree);
+	computed_pane = memnew(HtmlUIComputedPane);
+	computed_pane->set_v_size_flags(SIZE_EXPAND_FILL);
+	computed_pane->connect("rule_requested", callable_mp(this, &HtmlUIDebuggerTab::_computed_rule_requested));
+	computed_box->add_child(computed_pane);
 
 	// Box model.
 	VBoxContainer *box_box = memnew(VBoxContainer);
@@ -457,7 +452,7 @@ void HtmlUIDebuggerTab::stopped() {
 	dom_tree->clear();
 	dom_items.clear();
 	styles_pane->set_sections(Array());
-	computed_tree->clear();
+	computed_pane->clear();
 	warnings_tree->clear();
 	view_id = 0;
 	selected_node = -1;
@@ -784,7 +779,8 @@ void HtmlUIDebuggerTab::_show_element() {
 
 void HtmlUIDebuggerTab::_show_styles() {
 	HtmlUIStyleFiles::TextSource text;
-	styles_pane->set_sections(HtmlUI::StyleModel::build_sections(element.get("matched", Array()), element.get("inherited", Array()), _style_context(), text));
+	style_sections = HtmlUI::StyleModel::build_sections(element.get("matched", Array()), element.get("inherited", Array()), _style_context(), text);
+	styles_pane->set_sections(style_sections);
 	Vector<String> classes;
 	const Array class_list = element.get("classes", Array());
 	for (int i = 0; i < class_list.size(); i++) {
@@ -840,13 +836,22 @@ void HtmlUIDebuggerTab::_style_op(const Dictionary &p_edit) {
 		_show_styles();
 		return;
 	}
-	// What the running page takes over: the same text the file gets.
+	// What the running page takes over: the same text the file gets. The file is the source of truth: when the game's copy had drifted
+	// from it (edited in the running game, or the file changed after the game loaded it) the game is brought to the file's text with
+	// this edit, and the notice says so. Undo puts back what each had, the game's copy included.
 	Dictionary live_new, live_old;
+	String drifted; // The file or attribute whose game copy was not the file's text.
 	if (src.kind == HtmlUI::StyleSource::SOURCE_ATTRIBUTE) {
 		live_new["kind"] = "attribute";
 		live_new["name"] = "style";
 		live_old["kind"] = "attribute";
 		live_old["name"] = "style";
+		// An ancestor's style attribute (edited from an "Inherited from" section): the edit is for that element, not the selected one.
+		const int64_t owner = Dictionary(p_edit.get("rule", Dictionary())).get("owner_node", -1);
+		if (owner >= 0) {
+			live_new["node"] = owner;
+			live_old["node"] = owner;
+		}
 		if (r.attribute_removed) {
 			live_new["remove"] = true;
 		} else {
@@ -856,6 +861,17 @@ void HtmlUIDebuggerTab::_style_op(const Dictionary &p_edit) {
 			live_old["value"] = r.old_attribute_value;
 		} else {
 			live_old["remove"] = true;
+		}
+		const Variant game_value = _game_style_attribute(owner);
+		if (game_value.get_type() != Variant::NIL && String(game_value) != r.old_attribute_value) {
+			drifted = vformat(TTR("the style attribute of <%s>"), String(owner >= 0 ? _ancestor_tag(owner) : String(element.get("tag", String()))));
+			if (String(game_value).is_empty()) {
+				live_old["remove"] = true;
+				live_old.erase("value");
+			} else {
+				live_old["value"] = String(game_value);
+				live_old.erase("remove");
+			}
 		}
 	} else {
 		const Dictionary rule = p_edit.get("rule", Dictionary());
@@ -867,8 +883,14 @@ void HtmlUIDebuggerTab::_style_op(const Dictionary &p_edit) {
 		live_old["kind"] = "sheet_text";
 		live_old["sheet_index"] = sheet_index;
 		live_old["text"] = r.old_sheet_text;
+		const Variant game_text = _game_sheet_text(sheet_index);
+		if (game_text.get_type() != Variant::NIL && String(game_text) != r.old_sheet_text) {
+			drifted = r.file.get_file();
+			live_old["text"] = String(game_text);
+		}
 	}
 	last_style_file = r.file;
+	last_live_undo = live_old;
 	HtmlUI::StylePatch::changed_lines(r, last_style_from, last_style_to);
 	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
 	if (!ur) {
@@ -879,9 +901,51 @@ void HtmlUIDebuggerTab::_style_op(const Dictionary &p_edit) {
 		ur->add_undo_method(this, "apply_style_text", r.file, r.old_text, live_old);
 		ur->commit_action();
 	}
-	const String saved = vformat(TTR("Saved to %s:%d and applied in the game."), r.file.get_file(), last_style_from);
+	String saved = vformat(TTR("Saved to %s:%d and applied in the game."), r.file.get_file(), last_style_from);
+	if (!drifted.is_empty()) {
+		saved += " " + vformat(TTR("The game's copy of %s was not the file's (edited in the running game, or the file changed after the game loaded it): the game now has the file's text with this edit. Undo puts both back as they were."), drifted);
+	}
 	styles_pane->set_status(saved);
 	_set_status(saved);
+}
+
+// The text the game has of a sheet (the sheets list the page sent), or null when it did not say.
+Variant HtmlUIDebuggerTab::_game_sheet_text(int p_sheet_index) const {
+	const Array sheets = element.get("sheets", Array());
+	for (int i = 0; i < sheets.size(); i++) {
+		const Dictionary s = sheets[i];
+		if (int(s.get("sheet_index", -1)) == p_sheet_index && s.has("text")) {
+			return s["text"];
+		}
+	}
+	return Variant();
+}
+
+// The style attribute of the selected element, or of the ancestor with this node id (-1: the selected one), as the game has it; null when not known.
+Variant HtmlUIDebuggerTab::_game_style_attribute(int64_t p_owner) const {
+	if (p_owner < 0) {
+		const Dictionary attributes = element.get("attributes", Dictionary());
+		return String(attributes.get("style", String()));
+	}
+	const Array inherited = element.get("inherited", Array());
+	for (int i = 0; i < inherited.size(); i++) {
+		const Dictionary s = inherited[i];
+		if (int64_t(s.get("node", -1)) == p_owner) {
+			return String(s.get("inline_value", String()));
+		}
+	}
+	return Variant();
+}
+
+String HtmlUIDebuggerTab::_ancestor_tag(int64_t p_owner) const {
+	const Array inherited = element.get("inherited", Array());
+	for (int i = 0; i < inherited.size(); i++) {
+		const Dictionary s = inherited[i];
+		if (int64_t(s.get("node", -1)) == p_owner) {
+			return s.get("tag", String());
+		}
+	}
+	return String();
 }
 
 void HtmlUIDebuggerTab::test_set_element(const Dictionary &p_element) {
@@ -947,21 +1011,14 @@ void HtmlUIDebuggerTab::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
 }
 
 void HtmlUIDebuggerTab::_show_computed() {
-	computed_tree->clear();
-	TreeItem *root = computed_tree->create_item();
-	const Dictionary computed = element.get("computed", Dictionary());
-	const String filter = computed_filter->get_text().strip_edges().to_lower();
-	Array keys = computed.keys();
-	keys.sort();
-	for (int i = 0; i < keys.size(); i++) {
-		const String key = keys[i];
-		if (!filter.is_empty() && !key.to_lower().contains(filter)) {
-			continue;
-		}
-		TreeItem *item = computed_tree->create_item(root);
-		item->set_text(0, key);
-		item->set_text(1, computed[key]);
-	}
+	computed_pane->set_data(element.get("computed", Dictionary()), element.get("computed_default", Array()), style_sections);
+}
+
+// A declaration under a computed property was chosen: the Styles pane shows its rule.
+void HtmlUIDebuggerTab::_computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line) {
+	panes->set_current_tab(0);
+	styles_pane->reveal_rule(p_rule_key);
+	_source_requested(p_file, p_line);
 }
 
 void HtmlUIDebuggerTab::_show_box() {
@@ -1032,7 +1089,8 @@ void HtmlUIDebuggerTab::_send_edit(const Dictionary &p_edit) {
 	}
 	Array a;
 	a.push_back(view_id);
-	a.push_back(selected_node);
+	a.push_back(p_edit.has("node") ? int64_t(p_edit["node"]) : selected_node); // An edit of an ancestor names it.
+
 	a.push_back(p_edit);
 	_send("edit", a);
 }

@@ -41,6 +41,13 @@
 
 namespace HtmlUI {
 
+// What a float becomes as a Blink LayoutUnit (1/64 px, truncated), for the places that have to round a position to a pixel as Blink
+// does: a value that is a multiple of 1/64 in exact arithmetic but a hair under in float (7.296875 held as 7.2968749) must not drop a
+// step, hence the epsilon.
+static _FORCE_INLINE_ float layout_unit_floor(float p_value) {
+	return Math::floor(p_value * 64.0f + 0.001f) / 64.0f;
+}
+
 struct RoundedRect {
 	Rect2 rect;
 	Vector2 radii[4]; // top-left, top-right, bottom-right, bottom-left (x = horizontal, y = vertical)
@@ -95,6 +102,7 @@ struct PaintOp {
 	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
 	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
 	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
+	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
@@ -110,16 +118,24 @@ struct MaterialSpec {
 // draw covers `rect` with that shader, which reads the group's picture as screen_texture; a backdrop filter draws `rect` over
 // the render target with the same shader reading a copy of it. The shader runs, per output pixel: the colour stages `pre` on every
 // sample, a Gaussian blur of `sigma` px (a mip level of the picture and a small kernel, so the cost does not grow with the radius),
-// up to two drop shadows (the blurred, offset, tinted alpha of the same samples) under it, then the colour stages `post`.
+// up to four drop shadows, then the colour stages `post`: the stages after the first blur or shadow and the shadows run in the order
+// of the list (`ops`), each shadow being cast by everything before it (Chrome's drop-shadow() chain), so a second shadow has a shadow
+// of the first. A shadow that is cast by a shadow is the element's picture offset by both and blurred by both, which is how the shader
+// takes it (one blur of the picture per set of shadows it passes through, 2^n in all; the blurs are taken as adding in quadrature).
 struct FilterSpec {
-	static const int MAX_STAGES = 8;
+	static constexpr int MAX_STAGES = 8;
+	static constexpr int MAX_SHADOWS = 4;
+	static constexpr int MAX_OPS = MAX_STAGES + MAX_SHADOWS;
+	static constexpr int OP_STAGE = 16; // an `ops` entry below this is a shadow's index, from here a post stage's (OP_STAGE + index into `stages`)
 	int pre_count = 0;
 	int post_count = 0;
 	float stages[MAX_STAGES * 5 * 4] = {}; // per stage 5 vec4: the rows of a 4x4 colour matrix, then the offset (straight alpha, clamped after each stage)
 	float sigma = 0.0f; // px
 	int shadow_count = 0;
-	float shadow_params[2][4] = {}; // x, y: offset px; z: blur standard deviation px
-	Color shadow_color[2];
+	float shadow_params[MAX_SHADOWS][4] = {}; // x, y: offset px; z: the shadow's own blur standard deviation px (the element's blur, and the others', come on top)
+	Color shadow_color[MAX_SHADOWS];
+	int op_count = 0;
+	int ops[MAX_OPS] = {}; // what runs after the first picture is taken, in order: a shadow's index, or OP_STAGE + a post stage's index
 	Rect2 rect; // what the layer's own draw covers (layer space)
 	float radii[4] = {}; // backdrop: the corner radii of the border box, px (top-left, top-right, bottom-right, bottom-left)
 	float clip_rect[4] = {}; // filter: the element's own rounded overflow clip (x, y, width, height from `rect`'s corner; width 0: none) and its radii
@@ -140,6 +156,15 @@ struct FilterSpec {
 // offscreen picture, drawn as the quad of `matrix` (column-major 4x4, layout coordinates to the coordinates of the layer's parent)
 // with the perspective division per pixel, with nothing blended and no copy of the target. `resolution` is how much finer than the
 // page the picture is rendered (the projection can enlarge it), `blend` and `transform` are not used.
+// One step of a filter list that mixes shaders (url(), shader()) with the CSS functions: a shader and a filter layer each need a canvas
+// group, which cannot hold another, so each step but the last draws into a viewport of its own and the next step takes its picture.
+struct ViewportStage {
+	int filter = -1; // into DisplayList::filters (a run of CSS functions), or
+	int material = -1; // into DisplayList::materials (a shader)
+	Rect2 rect; // what the step's picture covers, in page coordinates
+	uint64_t hash = 0; // the filter's or the material's, to tell the painter that the uniforms changed
+};
+
 struct ViewportSpec {
 	Rect2 rect;
 	Transform2D transform;
@@ -148,6 +173,14 @@ struct ViewportSpec {
 	bool projected = false;
 	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 	float resolution = 1.0f;
+	// A filter of the element whose picture the viewport is (DisplayList::filters, or -1): what is inside the element needs canvas groups
+	// of its own (rounded clips, filters, masks), which cannot be inside the filter's canvas group, so the element is drawn here and a filter
+	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,
+	// which the group takes back from its picture and applies once. `filter_hash` is the filter's hash (a change redraws the group).
+	int filter = -1;
+	Vector<ViewportStage> stages; // instead of `filter`: the steps of a mixed list, in order; the last is drawn in the page
+	float inherited = 1.0f;
+	uint64_t filter_hash = 0;
 	uint64_t hash = 0; // everything above
 };
 

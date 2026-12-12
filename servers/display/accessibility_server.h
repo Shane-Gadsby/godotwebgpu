@@ -129,6 +129,8 @@ public:
 	virtual void update_set_list_item_selected(const RID &p_id, bool p_selected) = 0;
 	virtual void update_set_list_item_expanded(const RID &p_id, bool p_expanded) = 0;
 	virtual void update_set_popup_type(const RID &p_id, AccessibilityServerEnums::AccessibilityPopupType p_popup) = 0;
+	// Not pure and not bound: a driver without aria-current says nothing (HtmlView, task 218).
+	virtual void update_set_current(const RID &p_id, AccessibilityServerEnums::AccessibilityCurrent p_current) {}
 	virtual void update_set_checked(const RID &p_id, bool p_checekd) = 0;
 	virtual void update_set_num_value(const RID &p_id, double p_position) = 0;
 	virtual void update_set_num_range(const RID &p_id, double p_min, double p_max) = 0;

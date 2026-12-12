@@ -114,6 +114,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	String color_named_variable; // Set by named_color_picked, used (and cleared) by the color_changed that follows it.
 
 	Array sections;
+	String revealed_key; // The last rule reveal_rule() went to.
 	Array deferred_sections;
 	bool has_deferred = false;
 	String new_rule_selector;
@@ -160,7 +161,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	void _color_changed(const Color &p_color);
 	Row *_find_color_row() const;
 	void _ensure_color_popup();
-	Row *_find_row(const String &p_selector, const String &p_property, bool p_disabled = false) const;
+	Row *_find_row(const String &p_selector, const String &p_property, bool p_disabled = false, bool p_inherited = false) const;
 
 protected:
 	static void _bind_methods();
@@ -168,6 +169,10 @@ protected:
 public:
 	void set_sections(const Array &p_sections);
 	Array get_sections() const { return sections; }
+	// Scrolls to the rule with this key (Block rule["key"]) and flashes it: where the Computed pane's "show this declaration's rule" goes.
+	// False when no such rule is shown.
+	bool reveal_rule(const String &p_key);
+	const String &get_revealed_rule() const { return revealed_key; }
 	// The selector "New style rule" starts from (#id, .class or the tag of the selected element).
 	void set_new_rule_selector(const String &p_selector) { new_rule_selector = p_selector; }
 	// Whether the user is in the middle of typing in a field: a new set of sections waits until they leave it.
@@ -181,12 +186,17 @@ public:
 
 	// What the pane shows, one line per row, for the tests: `selector | property: value | flags` (flags: struck, off, ua).
 	Vector<String> describe_rows() const;
+	// The rules shown, one line each, for the tests: `selector | location | declarations (switched-off ones included)`, then ` inherited`
+	// for a rule under an "Inherited from" title. A rule with nothing in it is a line with 0.
+	Vector<String> describe_rules() const;
+	String get_status_text() const;
 	// The tests make the edits a user makes in a row; each returns false when no such row is shown.
-	bool test_set_value(const String &p_selector, const String &p_property, const String &p_value);
-	bool test_set_name(const String &p_selector, const String &p_property, const String &p_name);
-	bool test_toggle(const String &p_selector, const String &p_property);
-	bool test_remove(const String &p_selector, const String &p_property);
-	bool test_add(const String &p_selector, const String &p_name, const String &p_value);
+	// p_inherited: the row of an "Inherited from" section (the same selector can be in both).
+	bool test_set_value(const String &p_selector, const String &p_property, const String &p_value, bool p_inherited = false);
+	bool test_set_name(const String &p_selector, const String &p_property, const String &p_name, bool p_inherited = false);
+	bool test_toggle(const String &p_selector, const String &p_property, bool p_inherited = false);
+	bool test_remove(const String &p_selector, const String &p_property, bool p_inherited = false);
+	bool test_add(const String &p_selector, const String &p_name, const String &p_value, bool p_inherited = false);
 	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
 	// The pick a user makes in the swatch's colour picker: a free colour, or (p_variable not empty) a stylesheet variable, which
 	// the picker offers with the colour it has. False when no such row has a swatch.

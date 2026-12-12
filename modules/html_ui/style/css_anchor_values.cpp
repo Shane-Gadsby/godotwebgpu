@@ -36,52 +36,58 @@ namespace HtmlUI {
 
 namespace {
 
+// The keyword groups of <position-area>: the two keywords of one value come from one group (the neutral `center` and `span-all` go with any).
+enum AreaGroup : uint8_t {
+	GROUP_ANY, // center, span-all
+	GROUP_PHYSICAL, // left, right, x-start, ... top, bottom, y-start ...: each names an axis
+	GROUP_BLOCK_INLINE, // block-start ..., inline-start ...: each names an axis of the containing block's writing mode
+	GROUP_START_END, // start, end, span-start, span-end: the first is the block axis, the second the inline one (one: both)
+	GROUP_SELF_START_END, // the same in the box's own writing mode
+};
+
 struct AreaKeyword {
 	const char *name;
-	int axis; // 0 x, 1 y, 2 either
+	uint8_t group;
+	int axis; // 0 x, 1 y (block: 0, inline: 1 in the block-inline groups), 2 either
 	uint8_t lo, hi;
-	bool logical; // start and end follow the direction on the x axis
+	bool start_based; // counted from the start of the axis in the writing mode, not from the left or the top
 };
 
 const AreaKeyword area_keywords[] = {
-	{ "left", 0, 0, 0, false },
-	{ "right", 0, 2, 2, false },
-	{ "span-left", 0, 0, 1, false },
-	{ "span-right", 0, 1, 2, false },
-	{ "x-start", 0, 0, 0, true },
-	{ "x-end", 0, 2, 2, true },
-	{ "span-x-start", 0, 0, 1, true },
-	{ "span-x-end", 0, 1, 2, true },
-	{ "inline-start", 0, 0, 0, true },
-	{ "inline-end", 0, 2, 2, true },
-	{ "span-inline-start", 0, 0, 1, true },
-	{ "span-inline-end", 0, 1, 2, true },
-	{ "top", 1, 0, 0, false },
-	{ "bottom", 1, 2, 2, false },
-	{ "span-top", 1, 0, 1, false },
-	{ "span-bottom", 1, 1, 2, false },
-	{ "y-start", 1, 0, 0, false },
-	{ "y-end", 1, 2, 2, false },
-	{ "span-y-start", 1, 0, 1, false },
-	{ "span-y-end", 1, 1, 2, false },
-	{ "block-start", 1, 0, 0, false },
-	{ "block-end", 1, 2, 2, false },
-	{ "span-block-start", 1, 0, 1, false },
-	{ "span-block-end", 1, 1, 2, false },
-	{ "center", 2, 1, 1, false },
-	{ "span-all", 2, 0, 2, false },
-	{ "start", 2, 0, 0, true },
-	{ "end", 2, 2, 2, true },
-	{ "span-start", 2, 0, 1, true },
-	{ "span-end", 2, 1, 2, true },
-	{ "self-start", 2, 0, 0, true },
-	{ "self-end", 2, 2, 2, true },
-	{ "span-self-start", 2, 0, 1, true },
-	{ "span-self-end", 2, 1, 2, true },
-	{ "x-self-start", 0, 0, 0, true },
-	{ "x-self-end", 0, 2, 2, true },
-	{ "y-self-start", 1, 0, 0, false },
-	{ "y-self-end", 1, 2, 2, false },
+	{ "left", GROUP_PHYSICAL, 0, 0, 0, false },
+	{ "right", GROUP_PHYSICAL, 0, 2, 2, false },
+	{ "span-left", GROUP_PHYSICAL, 0, 0, 1, false },
+	{ "span-right", GROUP_PHYSICAL, 0, 1, 2, false },
+	{ "x-start", GROUP_PHYSICAL, 0, 0, 0, true },
+	{ "x-end", GROUP_PHYSICAL, 0, 2, 2, true },
+	{ "span-x-start", GROUP_PHYSICAL, 0, 0, 1, true },
+	{ "span-x-end", GROUP_PHYSICAL, 0, 1, 2, true },
+	{ "top", GROUP_PHYSICAL, 1, 0, 0, false },
+	{ "bottom", GROUP_PHYSICAL, 1, 2, 2, false },
+	{ "span-top", GROUP_PHYSICAL, 1, 0, 1, false },
+	{ "span-bottom", GROUP_PHYSICAL, 1, 1, 2, false },
+	{ "y-start", GROUP_PHYSICAL, 1, 0, 0, true },
+	{ "y-end", GROUP_PHYSICAL, 1, 2, 2, true },
+	{ "span-y-start", GROUP_PHYSICAL, 1, 0, 1, true },
+	{ "span-y-end", GROUP_PHYSICAL, 1, 1, 2, true },
+	{ "block-start", GROUP_BLOCK_INLINE, 0, 0, 0, true },
+	{ "block-end", GROUP_BLOCK_INLINE, 0, 2, 2, true },
+	{ "span-block-start", GROUP_BLOCK_INLINE, 0, 0, 1, true },
+	{ "span-block-end", GROUP_BLOCK_INLINE, 0, 1, 2, true },
+	{ "inline-start", GROUP_BLOCK_INLINE, 1, 0, 0, true },
+	{ "inline-end", GROUP_BLOCK_INLINE, 1, 2, 2, true },
+	{ "span-inline-start", GROUP_BLOCK_INLINE, 1, 0, 1, true },
+	{ "span-inline-end", GROUP_BLOCK_INLINE, 1, 1, 2, true },
+	{ "center", GROUP_ANY, 2, 1, 1, false },
+	{ "span-all", GROUP_ANY, 2, 0, 2, false },
+	{ "start", GROUP_START_END, 2, 0, 0, true },
+	{ "end", GROUP_START_END, 2, 2, 2, true },
+	{ "span-start", GROUP_START_END, 2, 0, 1, true },
+	{ "span-end", GROUP_START_END, 2, 1, 2, true },
+	{ "self-start", GROUP_SELF_START_END, 2, 0, 0, true },
+	{ "self-end", GROUP_SELF_START_END, 2, 2, 2, true },
+	{ "span-self-start", GROUP_SELF_START_END, 2, 0, 1, true },
+	{ "span-self-end", GROUP_SELF_START_END, 2, 1, 2, true },
 };
 
 const AreaKeyword *find_area_keyword(const String &p_name) {
@@ -132,51 +138,59 @@ bool css_parse_position_area(TokenReader &r_reader, PositionArea &r_out) {
 	PositionArea area;
 	area.is_set = true;
 	area.text = text;
-	const AreaKeyword *x = nullptr, *y = nullptr;
-	if (count == 1) {
-		if (kw[0]->axis == 0) {
-			x = kw[0];
-		} else if (kw[0]->axis == 1) {
-			y = kw[0];
-		} else {
-			x = y = kw[0];
+	// All the keywords that are not neutral come from one group.
+	uint8_t group = GROUP_ANY;
+	for (int i = 0; i < count; i++) {
+		if (kw[i]->group == GROUP_ANY) {
+			continue;
 		}
+		if (group != GROUP_ANY && group != kw[i]->group) {
+			return false; // `top inline-start`, `start left`: physical and logical do not mix
+		}
+		group = kw[i]->group;
+	}
+	const AreaKeyword *first_axis = nullptr, *second_axis = nullptr; // for the first axis (x, or block), and the second (y, or inline)
+	if (group == GROUP_PHYSICAL || group == GROUP_BLOCK_INLINE) {
+		// Each keyword names an axis; a neutral one takes the one left.
+		const AreaKeyword *slot[2] = { nullptr, nullptr };
+		for (int i = 0; i < count; i++) {
+			if (kw[i]->group == GROUP_ANY) {
+				continue;
+			}
+			if (slot[kw[i]->axis]) {
+				return false; // two keywords of one axis
+			}
+			slot[kw[i]->axis] = kw[i];
+		}
+		for (int i = 0; i < count; i++) {
+			if (kw[i]->group != GROUP_ANY) {
+				continue;
+			}
+			if (!slot[0]) {
+				slot[0] = kw[i];
+			} else if (!slot[1]) {
+				slot[1] = kw[i];
+			} else {
+				return false;
+			}
+		}
+		first_axis = slot[0];
+		second_axis = slot[1];
 	} else {
-		const AreaKeyword *a = kw[0], *b = kw[1];
-		if (a->axis == 2 && b->axis == 2) {
-			y = a; // the first is the block axis, the second the inline axis
-			x = b;
-		} else if (a->axis == 2) {
-			if (b->axis == 0) {
-				x = b;
-				y = a;
-			} else {
-				y = b;
-				x = a;
-			}
-		} else if (b->axis == 2) {
-			if (a->axis == 0) {
-				x = a;
-				y = b;
-			} else {
-				y = a;
-				x = b;
-			}
-		} else if (a->axis != b->axis) {
-			x = a->axis == 0 ? a : b;
-			y = a->axis == 1 ? a : b;
-		} else {
-			return false; // two keywords of one axis
-		}
+		// start, end, center ...: the first keyword is the block axis, the second the inline one; one keyword serves both.
+		first_axis = kw[0];
+		second_axis = count == 2 ? kw[1] : kw[0];
 	}
-	if (x) {
-		area.x_lo = x->lo;
-		area.x_hi = x->hi;
-		area.x_logical = x->logical;
+	area.kind = group == GROUP_PHYSICAL ? PositionArea::PHYSICAL : (group == GROUP_SELF_START_END ? PositionArea::SELF_BLOCK_INLINE : PositionArea::BLOCK_INLINE);
+	if (first_axis) {
+		area.x_lo = first_axis->lo;
+		area.x_hi = first_axis->hi;
+		area.x_start_based = first_axis->start_based;
 	}
-	if (y) {
-		area.y_lo = y->lo;
-		area.y_hi = y->hi;
+	if (second_axis) {
+		area.y_lo = second_axis->lo;
+		area.y_hi = second_axis->hi;
+		area.y_start_based = second_axis->start_based;
 	}
 	r_out = area;
 	return true;

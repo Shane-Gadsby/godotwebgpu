@@ -32,6 +32,7 @@
 
 #include "../view/html_element.h"
 #include "../view/html_view.h"
+#include "html_preview_map.h"
 #include "html_ui_editor_plugin.h"
 
 #include "core/input/input_event.h"
@@ -483,7 +484,7 @@ HtmlUIEditorTools::HtmlUIEditorTools(HtmlUIEditor *p_editor) :
 HtmlUIEditorTools::~HtmlUIEditorTools() {
 }
 
-void HtmlUIEditorTools::build_toolbar(HBoxContainer *p_bar) {
+void HtmlUIEditorTools::build_toolbar(Container *p_bar) {
 	edit_toggle = memnew(CheckButton);
 	edit_toggle->set_text(TTR("Move and resize"));
 	edit_toggle->set_tooltip_text(TTR("Drag the selected element in the preview to move it, drag a handle to resize it. The result is written as CSS. Hold Alt to turn snapping off for one drag, Shift to keep a move on one axis."));
@@ -515,7 +516,8 @@ void HtmlUIEditorTools::build_overlay(Control *p_stage) {
 }
 
 void HtmlUIEditorTools::build_tabs(TabContainer *p_tabs) {
-	p_tabs->set_custom_minimum_size(Size2(540, 0) * EDSCALE); // Five tabs fit side by side.
+	p_tabs->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PANELS, 0) * EDSCALE); // The tabs scroll when they do not fit: the preview keeps its room.
+	p_tabs->set_clip_tabs(true);
 	VBoxContainer *box = memnew(VBoxContainer);
 	box->set_name(TTR("Warnings"));
 	p_tabs->add_child(box);

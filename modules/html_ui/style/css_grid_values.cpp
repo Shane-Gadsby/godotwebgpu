@@ -131,13 +131,17 @@ static bool _parse_line_names(TokenReader &r, Vector<StringName> &r_names) {
 // A sequence of [names] and track sizes, no repeat() (the inside of repeat()).
 static bool _parse_track_sequence(TokenReader &r, const StyleContext &p_ctx, Vector<GridTrackEntry> &r_tracks, Vector<StringName> &r_trailing) {
 	Vector<StringName> pending;
+	bool after_names = false;
 	while (!r.at_end()) {
 		if (r.peek_type(CSS_TOKEN_OPEN_SQUARE)) {
-			if (!_parse_line_names(r, pending)) {
+			// Two name lists with no track between them are one too many for Chrome (a subgrid's `<line-name-list>` takes them).
+			if (after_names || !_parse_line_names(r, pending)) {
 				return false;
 			}
+			after_names = true;
 			continue;
 		}
+		after_names = false;
 		GridTrackEntry e;
 		if (!_parse_track_size(r, p_ctx, e.size)) {
 			return false;
@@ -222,14 +226,17 @@ bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx,
 	}
 	r_out.none = false;
 	Vector<StringName> pending;
+	bool after_names = false;
 	while (!r_reader.at_end()) {
 		const CssToken *k = r_reader.peek();
 		if (k->type == CSS_TOKEN_OPEN_SQUARE) {
-			if (!p_allow_line_names || !_parse_line_names(r_reader, pending)) {
+			if (after_names || !p_allow_line_names || !_parse_line_names(r_reader, pending)) {
 				return false;
 			}
+			after_names = true;
 			continue;
 		}
+		after_names = false;
 		if (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "repeat")) {
 			TokenReader inner;
 			r_reader.enter_block(inner);

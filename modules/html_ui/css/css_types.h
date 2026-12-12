@@ -148,6 +148,8 @@ enum PseudoClass : uint8_t {
 	PSEUDO_MODAL, // modal: a dialog shown with showModal().
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
 	PSEUDO_DEVICE, // -godot-device(keyboard | mouse | gamepad | touch | xbox | playstation | switch | generic): the input device last used, and the family of the pad (the document element's STATE_DEVICE_* and STATE_FAMILY_* bits).
+	PSEUDO_ACTIVE_VT, // :active-view-transition: the document element (and the elements of the transition's pseudo-elements) while a view transition is active.
+	PSEUDO_ACTIVE_VT_TYPE, // :active-view-transition-type(a, b): the same, when the transition has one of the types.
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.

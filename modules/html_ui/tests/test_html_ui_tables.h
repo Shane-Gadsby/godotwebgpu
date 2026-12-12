@@ -69,6 +69,22 @@ TEST_CASE("[HtmlUI][Tables] a table lays its cells out in a grid") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Tables] a percentage width is truncated to 1/64 px and the columns add up to it, as in Blink") {
+	// 97.3% of 400 is 389.2 in a float and 389.1875 (24908 / 64) as a LayoutUnit; 33.3% columns are truncated too, and the last takes
+	// what that leaves, so the grid ends where the table does (and so does the line of a collapsed border).
+	HtmlView *view = make_table_view("<style>body{margin:0}table{border-collapse:collapse;position:absolute;left:0;top:0;width:97.3%}"
+									 "td{width:33.3%;padding:0;height:10px}</style>"
+									 "<table id='t'><tr><td id='a'></td><td id='b'></td><td id='c'></td></tr></table>");
+	CHECK(border_rect_of(view, "t").size.x == 389.1875f);
+	const Rect2 a = border_rect_of(view, "a");
+	const Rect2 b = border_rect_of(view, "b");
+	const Rect2 c = border_rect_of(view, "c");
+	CHECK(Math::fmod(a.size.x * 64.0f, 1.0f) == 0.0f);
+	CHECK(Math::fmod(b.size.x * 64.0f, 1.0f) == 0.0f);
+	CHECK(c.position.x + c.size.x == doctest::Approx(389.1875f).epsilon(0.00001));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Tables] border-spacing and rowspan") {
 	HtmlView *view = make_table_view("<style>body{margin:0}table{border-spacing:4px 2px}td{padding:0;width:30px;height:10px}</style>"
 									 "<table id='t'><tr><td id='a' rowspan='2'></td><td id='b'></td></tr><tr><td id='c'></td></tr></table>");

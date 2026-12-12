@@ -33,8 +33,8 @@
 
 // Forced colours mode (CSS Color Adjust 1, section 3; media query `forced-colors: active`). The page's colours are replaced
 // by a small system palette, as Windows High Contrast does: text takes CanvasText (LinkText on links, GrayText when disabled,
-// ButtonText and FieldText on controls), backgrounds take Canvas (ButtonFace, Field) with their alpha kept, borders and
-// outlines take the text colour, shadows and gradients go, and url() images stay. An element with
+// ButtonText and FieldText on controls), backgrounds take Canvas (ButtonFace, Field) with their alpha kept, borders take the
+// text colour, outlines (the focus ring) take Highlight, shadows and gradients go, and url() images stay. An element with
 // `forced-color-adjust: none` keeps everything it set; `preserve-parent-color` keeps its parent's colour only.
 // The palette follows the colour scheme: black with white text when it is dark, white with black text otherwise.
 
@@ -43,7 +43,7 @@ namespace HtmlUI {
 namespace {
 
 struct Palette {
-	Color canvas, canvas_text, link, visited, button_face, button_text, button_border, field, field_text, mark, mark_text, gray_text;
+	Color canvas, canvas_text, link, visited, button_face, button_text, button_border, field, field_text, mark, mark_text, highlight, gray_text;
 };
 
 Palette make_palette(bool p_dark) {
@@ -60,6 +60,7 @@ Palette make_palette(bool p_dark) {
 		p.field_text = Color::hex(0xffffffff);
 		p.mark = Color::hex(0x1aebffff);
 		p.mark_text = Color::hex(0x000000ff);
+		p.highlight = Color::hex(0x1aebffff);
 		p.gray_text = Color::hex(0x3ff23fff);
 	} else {
 		p.canvas = Color::hex(0xffffffff);
@@ -73,6 +74,7 @@ Palette make_palette(bool p_dark) {
 		p.field_text = Color::hex(0x000000ff);
 		p.mark = Color::hex(0x37006eff);
 		p.mark_text = Color::hex(0xffffffff);
+		p.highlight = Color::hex(0x37006eff);
 		p.gray_text = Color::hex(0x600000ff);
 	}
 	return p;
@@ -151,7 +153,8 @@ void css_apply_forced_colors(ComputedStyle &s, const ComputedStyle *p_parent, co
 	for (int i = 0; i < 4; i++) {
 		s.border_color[i] = border;
 	}
-	s.outline_color = s.color;
+	// Every outline, the focus ring included, is drawn in Highlight (Chrome 159 does so for an author's outline too, not only the ring).
+	s.outline_color = pal.highlight;
 	s.text_decoration_color = s.color;
 	s.text_shadow.clear();
 	s.box_shadow.clear();
