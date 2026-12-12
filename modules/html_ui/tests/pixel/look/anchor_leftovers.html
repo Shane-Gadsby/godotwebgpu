@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Latin;font-size:15px;line-height:20px}
+body{margin:0;width:800px;height:600px;background:#1b2236;color:#e8e4d8;overflow:hidden}
+h2{position:absolute;margin:0;font-size:13px;font-weight:400;color:#8d96b5}
+/* anchor-scope: each card names itself --card; its badge asks for "the" --card */
+.card{position:absolute;width:150px;height:80px;background:#27304d;border:1px solid #4a5a8a;border-radius:6px;anchor-scope:--card}
+.card .face{position:absolute;inset:0;anchor-name:--card}
+.badge{position:absolute;position-anchor:--card;position-area:top span-right;background:#c9a24a;color:#1b2236;padding:2px 8px;border-radius:4px;font-size:13px;white-space:nowrap}
+#c1{left:30px;top:70px} #c2{left:230px;top:70px} #c3{left:430px;top:70px}
+/* vertical-rl: block-start is the right, inline-start the top */
+.v{position:absolute;writing-mode:vertical-rl;left:30px;top:230px;width:350px;height:150px;background:#232b46;border:1px solid #4a5a8a}
+.v .item{position:absolute;left:150px;top:50px;width:90px;height:40px;background:#27304d;border:1px solid #4a5a8a;anchor-name:--item;writing-mode:horizontal-tb}
+.tip{position:absolute;position-anchor:--item;background:#f4d27a;color:#1b2236;font-size:12px;padding:2px 6px;border-radius:3px;white-space:nowrap}
+.tip.a{left:anchor(start);top:anchor(start);margin-top:-22px}
+.tip.b{position-area:block-end;justify-self:start}
+.tip.c{position-area:inline-end}
+/* the customizable select */
+.sels{position:absolute;left:430px;top:230px;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+select,::picker(select){appearance:base-select}
+select{font:inherit;border:1px solid #8d96b5;border-radius:6px;background:#27304d;color:#e8e4d8}
+</style>
+</head>
+<body>
+<h2 style="left:30px;top:12px">anchor-scope: three cards, three badges (each badge finds the --card inside its own card)</h2>
+<div class="card" id="c1"><div class="face"></div><div class="badge">card one</div></div>
+<div class="card" id="c2"><div class="face"></div><div class="badge">card two</div></div>
+<div class="card" id="c3"><div class="face"></div><div class="badge">card three</div></div>
+<h2 style="left:30px;top:200px">vertical-rl container: anchor(start), position-area block-end / inline-end</h2>
+<div class="v"><div class="item">anchor</div><div class="tip a">anchor(start)</div><div class="tip b" style="writing-mode:horizontal-tb">block-end</div><div class="tip c" style="writing-mode:horizontal-tb">inline-end</div></div>
+<h2 style="left:430px;top:200px">appearance: base-select (padding, arrow gap, width of the shown option)</h2>
+<div class="sels">
+<select><option>Apple</option><option>Banana split</option></select>
+<select style="padding:6px 8px;width:180px"><option>Plum</option></select>
+<select style="font-size:22px"><option>Quince</option></select>
+</div>
+</body>
+</html>

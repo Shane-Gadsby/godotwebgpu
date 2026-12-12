@@ -569,6 +569,8 @@ String HtmlView::edit_sheet_source(int p_sheet_index, const String &p_text) {
 	return "The stylesheet is not one this view owns.";
 }
 
+static const int SHEET_TEXT_LIMIT = 256 * 1024;
+
 Array HtmlView::get_sheet_list() const {
 	Array out;
 	int style_n = 0;
@@ -596,30 +598,14 @@ Array HtmlView::get_sheet_list() const {
 		d["file"] = file;
 		HashMap<const CssStyleSheetData *, int>::ConstIterator it = style_index.find(e.sheet);
 		d["style_index"] = is_style && it ? it->value : -1;
+		// What the page has of the sheet now (the file's text unless something edited it live), so a Styles pane can tell the page and
+		// the file have drifted apart. Left out for a big sheet: the pane then cannot tell, and edits as it always did.
+		if (e.sheet->source.length() <= SHEET_TEXT_LIMIT) {
+			d["text"] = e.sheet->source;
+		}
 		out.push_back(d);
 	}
 	return out;
-}
-
-// Whether a declaration of this property reaches the descendants: an inherited property, a shorthand that sets one, or a custom property.
-static bool property_is_inherited(const String &p_name) {
-	if (p_name.begins_with("--")) {
-		return true;
-	}
-	const CssProp prop = css_property_from_name(StringName(p_name.to_lower()));
-	if (prop == CSS_PROP_INVALID || prop >= CSS_PROP_COUNT) {
-		return false;
-	}
-	if (css_is_shorthand(prop)) {
-		const CssPropertyInfo &info = css_property_table[prop];
-		for (int i = 0; i < info.longhand_count; i++) {
-			if (css_is_inherited((CssProp)css_shorthand_longhands[info.longhand_start + i])) {
-				return true;
-			}
-		}
-		return false;
-	}
-	return css_is_inherited(prop);
 }
 
 Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
@@ -634,10 +620,23 @@ Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 		Array entries;
 		for (const Variant &v : get_matched_declarations(get_element_handle(a))) {
 			const Dictionary e = v;
-			if (String(e.get("kind", String())) == "ua" || !property_is_inherited(e.get("property", String()))) {
+			if (String(e.get("kind", String())) == "ua") {
+				continue;
+			}
+			// A rule with no declaration is kept (what it holds switched off may be inherited): the pane decides from the file.
+			if (!bool(e.get("rule_only", false)) && !css_property_name_is_inherited(e.get("property", String()))) {
 				continue;
 			}
 			entries.push_back(e);
+		}
+		// A style attribute with nothing that inherits left in it (the one inheriting declaration switched off, say) is still listed:
+		// the pane reads what is switched off from the file.
+		bool inline_listed = false;
+		for (const Variant &v : entries) {
+			inline_listed = inline_listed || String(Dictionary(v).get("kind", String())) == "inline";
+		}
+		if (!inline_listed && _has_style_text(a)) {
+			entries.push_back(_inline_rule_entry(a));
 		}
 		if (entries.is_empty()) {
 			continue;
@@ -653,6 +652,10 @@ Array HtmlView::get_inherited_declarations(const Ref<HtmlElement> &p_element) {
 		}
 		section["classes"] = classes;
 		section["entries"] = entries;
+		// Where the ancestor is in its file and what its style attribute says: the pane edits that attribute from this section.
+		section["source"] = get_source_location(a);
+		const String *style_attr = dom.get_attribute(a, StringName("style"));
+		section["inline_value"] = style_attr ? *style_attr : String();
 		inherited.push_back(section);
 	}
 	return inherited;
@@ -669,4 +672,28 @@ Dictionary HtmlView::get_computed_styles(const Ref<HtmlElement> &p_element) {
 		}
 	}
 	return computed;
+}
+
+PackedStringArray HtmlView::get_default_computed_properties(const Ref<HtmlElement> &p_element) {
+	PackedStringArray defaults;
+	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), defaults, "The element is not valid.");
+	update_now();
+	// What each property serialises to on a style nothing has touched: the initial value.
+	static HashMap<StringName, String> initial;
+	if (initial.is_empty()) {
+		const ComputedStyle blank;
+		for (const StringName &prop : css_get_supported_properties()) {
+			const CssProp p = css_property_from_name(StringName(String(prop).to_lower()));
+			if (p != CSS_PROP_INVALID) {
+				initial[prop] = css_serialize_property(p, blank);
+			}
+		}
+	}
+	for (const StringName &prop : css_get_supported_properties()) {
+		HashMap<StringName, String>::Iterator it = initial.find(prop);
+		if (it && it->value == style_engine.get_computed_value_text(dom, style_result, p_element->node, prop)) {
+			defaults.push_back(String(prop));
+		}
+	}
+	return defaults;
 }

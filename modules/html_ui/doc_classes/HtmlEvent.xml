@@ -168,6 +168,9 @@
 		<member name="source" type="HtmlElement" setter="" getter="get_source">
 			For [code]beforetoggle[/code] and [code]toggle[/code] events of a popover that a button with [code]popovertarget[/code] (or [method HtmlElement.show_popover]) opened: that button. [code]null[/code] otherwise.
 		</member>
+		<member name="view_transition" type="HtmlViewTransition" setter="" getter="get_view_transition">
+			For [code]pageswap[/code] and [code]pagereveal[/code] events: the view transition the page change runs, [code]null[/code] when there is none (a page that did not opt in with [code]@view-transition { navigation: auto }[/code], or one a handler skipped). Its [member HtmlViewTransition.types] can be changed before the transition goes on, and [method HtmlViewTransition.skip_transition] ends it.
+		</member>
 	</members>
 	<constants>
 		<constant name="PHASE_NONE" value="0" enum="Phase">

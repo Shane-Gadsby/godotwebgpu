@@ -233,7 +233,7 @@ TEST_CASE("[HtmlUI][Multicol] style values: shorthands, keywords, legacy names, 
 	Ref<HtmlElement> bad = view->get_element_by_id("bad");
 	CHECK(bad->get_computed_style("column-count") == "auto");
 	CHECK(bad->get_computed_style("column-width") == "auto");
-	CHECK(bad->get_computed_style("column-rule-width") == "0px"); // style none: the width is 0
+	CHECK(bad->get_computed_style("column-rule-width") == "3px"); // style none: Chrome still answers the width (medium, 3px)
 	CHECK(bad->get_computed_style("orphans") == "2");
 	memdelete(view);
 }

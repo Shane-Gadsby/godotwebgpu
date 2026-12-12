@@ -887,6 +887,22 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	version++;
 }
 
+void Dom::set_view_transition(bool p_active, const Vector<String> &p_types) {
+	bool types_changed = view_transition_types.size() != p_types.size();
+	for (int i = 0; !types_changed && i < p_types.size(); i++) {
+		types_changed = view_transition_types[i] != p_types[i];
+	}
+	view_transition_types = p_types;
+	const NodeId root = get_document_element();
+	if (root == INVALID_NODE) {
+		return;
+	}
+	set_state(root, STATE_VT_ACTIVE, p_active);
+	if (types_changed) {
+		set_state(root, STATE_VT_TYPES, !(nodes[root].state & STATE_VT_TYPES));
+	}
+}
+
 // ---- Queries and traversal ----
 
 NodeId Dom::get_element_by_id(const StringName &p_id) const {

@@ -93,6 +93,12 @@ int test_main(int argc, char *argv[]) {
 
 	WorkerThreadPool::get_singleton()->init();
 
+	// Fork: a private temp and user:// folder for this process, removed when the run ends.
+	TestUtils::prepare_process_folders();
+	struct ProcessFoldersGuard {
+		~ProcessFoldersGuard() { TestUtils::remove_process_folders(); }
+	} process_folders_guard;
+
 	{
 		const String test_path = TestUtils::get_temp_path("");
 		Ref<DirAccess> da = DirAccess::open(test_path); // get_temp_path() automatically creates the folder.

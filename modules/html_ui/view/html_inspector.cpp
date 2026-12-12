@@ -180,6 +180,7 @@ Dictionary Inspector::serialize_element(HtmlView *p_view, NodeId p_node) {
 		}
 	}
 	d["computed"] = computed;
+	d["computed_default"] = p_view->get_default_computed_properties(p_view->get_element_handle(p_node));
 
 	Array matched = p_view->get_matched_declarations(p_view->get_element_handle(p_node));
 	d["matched"] = matched;

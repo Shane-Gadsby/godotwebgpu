@@ -238,4 +238,212 @@ TEST_CASE("[HtmlUI][Anchor] a tail changes sides when a scroll flips its tooltip
 	memdelete(view);
 }
 
+// ---- Corner placements and vertical writing modes (task 241) ----
+
+// A tooltip beside the 120x30 button #b at (300, 200), placed by p_area (default `top left`: the corner placement), 100x40 with margins
+// p_margin. Its tail is the 10px square of page(), on the edge the box is nearer to the anchor on, aimed at the anchor's centre.
+static String corner_page(const String &p_area, const String &p_margin = "0", const String &p_extra = String(), const String &p_writing = String()) {
+	String css = "body{margin:0} #b{position:absolute;left:300px;top:200px;width:120px;height:30px;anchor-name:--b}";
+	css += " #t{position:absolute;inset:auto;margin:" + p_margin + ";padding:0;border:0;width:100px;height:40px;position-anchor:--b;";
+	css += "position-area:" + p_area + ";container-type:anchored;" + p_writing + "}";
+	css += " #t::after{content:'';position:absolute;width:10px;height:10px;left:clamp(10px, anchor(center), calc(100% - 10px));top:100%}";
+	css += " @container anchored(-godot-side: bottom){#t::after{top:auto;bottom:100%}}";
+	css += " @container anchored(-godot-side: left){#t::after{left:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}";
+	css += " @container anchored(-godot-side: right){#t::after{left:auto;right:100%;top:clamp(10px, anchor(center), calc(100% - 10px))}}";
+	return "<style>" + css + p_extra + "</style><div id='b'></div><div id='t'></div>";
+}
+
+TEST_CASE("[HtmlUI][Anchor] a tail at a corner placement sits on the edge the tooltip is nearer to the anchor on") {
+	{
+		// Top left, the same gap on both axes: the vertical edge wins, so the tail is on the bottom edge, as far along it as the clamp
+		// allows (the anchor's centre, 360, is beyond the tooltip, which ends at 300).
+		HtmlView *view = make_view(corner_page("top left"));
+		CHECK(rect_of(view, "t") == Rect2(200, 160, 100, 40));
+		CHECK(pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER) == Rect2(290, 200, 10, 10));
+		memdelete(view);
+	}
+	{
+		// Top left with the horizontal gap smaller (0) than the vertical one (20): the right edge faces the anchor more closely, and the
+		// tail goes there, at the bottom end of the edge (the anchor's centre, 215, is below the tooltip, which ends at 180).
+		HtmlView *view = make_view(corner_page("top left", "0 0 20px 0"));
+		CHECK(rect_of(view, "t") == Rect2(200, 140, 100, 40));
+		const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+		CHECK(tail.position.x == 300);
+		CHECK(tail.position.y == 140 + 30); // the clamp's far end: 100% - 10px of the tooltip's height
+		memdelete(view);
+	}
+	{
+		// Bottom right with the vertical gap smaller: the tail on the top edge, at the near end (the anchor's centre, 360, is left of the
+		// tooltip, which starts at 420).
+		HtmlView *view = make_view(corner_page("bottom right", "0 0 0 20px"));
+		CHECK(rect_of(view, "t") == Rect2(440, 230, 100, 40));
+		const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+		CHECK(tail.position.x == 440 + 10); // the clamp's near end
+		CHECK(tail.position.y == 230 - 10); // above the top edge
+		memdelete(view);
+	}
+	{
+		// Bottom left, the horizontal gap smaller: the tail on the right edge, at the top end.
+		HtmlView *view = make_view(corner_page("bottom left", "0 20px 0 0"));
+		CHECK(rect_of(view, "t") == Rect2(180, 230, 100, 40)); // ends at 300 - 20
+		// The horizontal gap is the margin (20), the vertical one 0: the box is nearer on the top edge, which faces the anchor.
+		CHECK(pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER).position.y == 220);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Anchor] @container anchored(-godot-corner) names the diagonal a box is placed on") {
+	const String extra = " .probe{width:5px;height:5px;background:red}"
+						 " @container anchored(-godot-corner: top-left){.probe{background:rgb(0,0,1)}}"
+						 " @container anchored(-godot-corner: top-right){.probe{background:rgb(0,0,2)}}"
+						 " @container anchored(-godot-corner: bottom-left){.probe{background:rgb(0,0,3)}}"
+						 " @container anchored(-godot-corner: bottom-right){.probe{background:rgb(0,0,4)}}"
+						 " @container anchored(-godot-corner: none){.probe{background:rgb(0,0,5)}}";
+	auto probe = [&](const String &p_area) {
+		HtmlView *view = make_view(corner_page(p_area, "0", extra).replace("<div id='t'></div>", "<div id='t'><div class='probe' id='p'></div></div>"));
+		const String c = view->get_element_by_id("p")->get_computed_style("background-color");
+		memdelete(view);
+		return c;
+	};
+	CHECK(probe("top left") == "rgb(0, 0, 1)");
+	CHECK(probe("top right") == "rgb(0, 0, 2)");
+	CHECK(probe("bottom left") == "rgb(0, 0, 3)");
+	CHECK(probe("bottom right") == "rgb(0, 0, 4)");
+	CHECK(probe("top") == "rgb(0, 0, 5)"); // beside the anchor on one side only
+	CHECK(probe("left") == "rgb(0, 0, 5)");
+	CHECK(probe("top span-all") == "rgb(0, 0, 5)");
+	// A corner placement still answers -godot-side with its nearer edge, so a recipe that only knows the four sides has a tail.
+	HtmlView *view = make_view(corner_page("top right", "0", " .probe{width:5px;height:5px;background:red} @container anchored(-godot-side: bottom){.probe{background:rgb(0,0,7)}}"
+															 " @container anchored(-godot-side: top){.probe{background:rgb(0,0,6)}}")
+					.replace("<div id='t'></div>", "<div id='t'><div class='probe' id='p'></div></div>"));
+	CHECK(view->get_element_by_id("p")->get_computed_style("background-color") == "rgb(0, 0, 6)");
+	memdelete(view);
+}
+
+// The logical sides: a tooltip beside the anchor on the physical side p_area names, in the writing mode and direction p_writing. The probe
+// reads which of block-start, block-end, inline-start, inline-end the flow of the tooltip itself calls that side.
+static String logical_side_of(const String &p_area, const String &p_writing) {
+	const String extra = " .probe{width:5px;height:5px;background:red}"
+						 " @container anchored(-godot-side: block-start){.probe{background:rgb(0,0,1)}}"
+						 " @container anchored(-godot-side: block-end){.probe{background:rgb(0,0,2)}}"
+						 " @container anchored(-godot-side: inline-start){.probe{background:rgb(0,0,3)}}"
+						 " @container anchored(-godot-side: inline-end){.probe{background:rgb(0,0,4)}}";
+	HtmlView *view = make_view(corner_page(p_area, "0", extra, p_writing).replace("<div id='t'></div>", "<div id='t'><div class='probe' id='p'></div></div>"));
+	const String c = view->get_element_by_id("p")->get_computed_style("background-color");
+	memdelete(view);
+	if (c == "rgb(0, 0, 1)") {
+		return "block-start";
+	}
+	if (c == "rgb(0, 0, 2)") {
+		return "block-end";
+	}
+	if (c == "rgb(0, 0, 3)") {
+		return "inline-start";
+	}
+	if (c == "rgb(0, 0, 4)") {
+		return "inline-end";
+	}
+	return c;
+}
+
+TEST_CASE("[HtmlUI][Anchor] -godot-side answers block-start, block-end, inline-start and inline-end in the tooltip's own writing mode") {
+	// Horizontal, left to right: the tooltip above the anchor is on its block-start side, left of it on its inline-start side.
+	CHECK(logical_side_of("top", "") == "block-start");
+	CHECK(logical_side_of("bottom", "") == "block-end");
+	CHECK(logical_side_of("left", "") == "inline-start");
+	CHECK(logical_side_of("right", "") == "inline-end");
+	// Right to left: the inline axis runs the other way.
+	CHECK(logical_side_of("left", "direction:rtl") == "inline-end");
+	CHECK(logical_side_of("right", "direction:rtl") == "inline-start");
+	CHECK(logical_side_of("top", "direction:rtl") == "block-start");
+	// vertical-rl: blocks stack from the right, lines run down.
+	CHECK(logical_side_of("right", "writing-mode:vertical-rl") == "block-start");
+	CHECK(logical_side_of("left", "writing-mode:vertical-rl") == "block-end");
+	CHECK(logical_side_of("top", "writing-mode:vertical-rl") == "inline-start");
+	CHECK(logical_side_of("bottom", "writing-mode:vertical-rl") == "inline-end");
+	// vertical-lr: blocks stack from the left.
+	CHECK(logical_side_of("left", "writing-mode:vertical-lr") == "block-start");
+	CHECK(logical_side_of("right", "writing-mode:vertical-lr") == "block-end");
+	CHECK(logical_side_of("top", "writing-mode:vertical-lr") == "inline-start");
+	// sideways-lr: lines run upwards, so the inline start is at the bottom.
+	CHECK(logical_side_of("bottom", "writing-mode:sideways-lr") == "inline-start");
+	CHECK(logical_side_of("top", "writing-mode:sideways-lr") == "inline-end");
+	CHECK(logical_side_of("left", "writing-mode:sideways-lr") == "block-start");
+	// vertical-rl right to left: the lines run up.
+	CHECK(logical_side_of("bottom", "writing-mode:vertical-rl;direction:rtl") == "inline-start");
+}
+
+TEST_CASE("[HtmlUI][Anchor] a tail follows the placement of a tooltip in a vertical writing mode") {
+	// A vertical tooltip (40 wide, 100 high) to the right of the anchor, the block-start side in vertical-rl: its tail is on the edge that
+	// faces the anchor (the left one), aimed at the anchor's middle along it, written with logical properties only.
+	const String recipe = " #t::after{content:'';position:absolute;width:10px;height:10px;inset-inline-start:clamp(10px, anchor(center), calc(100% - 10px));inset-block-start:100%}"
+						  " @container anchored(-godot-side: block-end){#t::after{inset-block-start:auto;inset-block-end:100%}}"
+						  " @container anchored(-godot-side: inline-start){#t::after{inset-inline-start:100%;inset-block-start:clamp(10px, anchor(center), calc(100% - 10px))}}"
+						  " @container anchored(-godot-side: inline-end){#t::after{inset-inline-start:auto;inset-inline-end:100%;inset-block-start:clamp(10px, anchor(center), calc(100% - 10px))}}";
+	const String base = "<style>body{margin:0} #b{position:absolute;left:300px;top:200px;width:120px;height:30px;anchor-name:--b}"
+						" #t{position:absolute;inset:auto;margin:0;padding:0;border:0;width:40px;height:100px;writing-mode:vertical-rl;position-anchor:--b;"
+						"position-area:right;position-try-fallbacks:flip-block;container-type:anchored}" +
+			recipe + "</style><div id='b'></div><div id='t'></div>";
+	{
+		// Room on the right: the tooltip is right of the anchor (block-start in vertical-rl), the tail on its left edge, at the anchor's
+		// middle (215) in the tooltip's coordinates, kept 10px from its ends.
+		HtmlView *view = make_view(base);
+		const Rect2 tip = rect_of(view, "t");
+		CHECK(tip.position.x == 420);
+		const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+		CHECK(tail.position.x + tail.size.x == 420); // right: 100%: it ends at the tooltip's left edge
+		CHECK(tail.position.y == doctest::Approx(tip.position.y + CLAMP(215.0f - tip.position.y, 10.0f, 90.0f)));
+		memdelete(view);
+	}
+	{
+		// No room on the right (a 450px wide view): flip-inline flips the tooltip to the other side of the anchor (in a horizontal containing
+		// block the inline axis is the horizontal one), and the tail to its right edge.
+		HtmlView *view = make_view(String(base).replace("flip-block", "flip-inline"), Size2(450, 600));
+		const Rect2 tip = rect_of(view, "t");
+		CHECK(tip.position.x + tip.size.x == 300);
+		const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+		CHECK(tail.position.x == 300); // left: 100%
+		CHECK(tail.position.y == doctest::Approx(tip.position.y + CLAMP(215.0f - tip.position.y, 10.0f, 90.0f)));
+		memdelete(view);
+	}
+	{
+		// The same in a vertical containing block (the page is vertical-rl): there the block axis is the horizontal one, so flip-block
+		// is the flip that moves the tooltip across the anchor, and the tail follows it exactly as in the horizontal page.
+		HtmlView *view = make_view(String(base).replace("<style>", "<style>html{writing-mode:vertical-rl}"), Size2(450, 600));
+		const Rect2 tip = rect_of(view, "t");
+		CHECK(tip.position.x + tip.size.x == 300);
+		const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+		CHECK(tail.position.x == 300);
+		CHECK(tail.position.y == doctest::Approx(tip.position.y + CLAMP(215.0f - tip.position.y, 10.0f, 90.0f)));
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Anchor] a tail follows a corner placement of a tooltip in a vertical writing mode") {
+	// A vertical-rl tooltip at the anchor's top right, the horizontal gap the smaller one: its left edge faces the anchor and holds the tail,
+	// at the bottom end of the edge (the anchor's middle is below the tooltip).
+	HtmlView *view = make_view(corner_page("top right", "0 0 20px 0", String(), "writing-mode:vertical-rl;width:40px;height:100px"));
+	CHECK(rect_of(view, "t") == Rect2(420, 80, 40, 100));
+	const Rect2 tail = pseudo_rect(view, "t", PSEUDO_ELEMENT_AFTER);
+	CHECK(tail.position.x == 410); // right: 100%: it ends at the tooltip's left edge
+	CHECK(tail.position.y == 170); // 80 + the clamp's far end (100% - 10px)
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Anchor] a positioned box inside a vertical anchored box is laid out again when a fallback moves it") {
+	// A vertical-rl box tries its own placement, then a fallback, and the fallback is laid out again: the boxes it holds must follow.
+	// With the second layout skipping them they stayed at a size of 0 at the corner of the box.
+	const String page_html = "<style>body{margin:0} #b{position:absolute;left:320px;top:200px;width:60px;height:30px;anchor-name:--b}"
+							 " #t{position:absolute;inset:auto;margin:0;padding:0;border:0;width:40px;height:100px;writing-mode:vertical-rl;position-anchor:--b;position-area:right;position-try-fallbacks:flip-inline}"
+							 " #k{position:absolute;width:10px;height:10px;top:10px;left:100%}</style><div id='b'></div><div id='t'><div id='k'></div></div>";
+	HtmlView *view = make_view(page_html, Size2(400, 600));
+	CHECK(rect_of(view, "t") == Rect2(280, 165, 40, 100)); // flipped to the left of the anchor
+	CHECK(rect_of(view, "k") == Rect2(320, 175, 10, 10));
+	memdelete(view);
+	view = make_view(page_html, Size2(800, 600));
+	CHECK(rect_of(view, "t") == Rect2(380, 165, 40, 100)); // room on the right: not flipped
+	CHECK(rect_of(view, "k") == Rect2(420, 175, 10, 10));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIAnchorTail

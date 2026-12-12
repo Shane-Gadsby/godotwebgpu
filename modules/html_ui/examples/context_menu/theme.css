@@ -194,6 +194,13 @@ kbd {
    on it and kept inside the view; when there is no room it flips below, then goes beside the item. Its tail aims at the item whichever
    of those it did, and stays on the item when the tooltip is shifted along the edge to stay in the view.
 
+   A tooltip placed diagonally from its item (`position-area: top left` and the like) is beside it on two sides: `-godot-side` answers the
+   edge it is nearer the item on (the vertical one when the gaps are equal), the tail goes on that edge and `anchor(center)` is outside
+   the edge, so the clamp holds the tail at the corner end of it, as near the item as the rounded corner allows. Floating UI's arrow,
+   Radix and Tippy do the same: an arrow is always on an edge, never at a corner. `anchored(-godot-corner: top-left | ...)` names the
+   diagonal for a style that wants to treat it differently. The recipe is physical, so it holds in every writing mode; `-godot-side` also
+   answers block-start, block-end, inline-start and inline-end in the tooltip's own writing mode, for one written with logical properties.
+
    The tail is the tooltip's ::after: a square turned 45 degrees, with the tooltip's own background and border on the two sides that
    show, so the border runs round it. Two things make it follow the item:
      - `container-type: anchored` lets `@container anchored(-godot-side: ...)` ask which side of its anchor the tooltip ended up on

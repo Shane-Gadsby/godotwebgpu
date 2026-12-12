@@ -95,6 +95,21 @@
   "off": 0.0011,
   "mean": 0.12
  },
+ "tooltip_tail_corner_*": {
+  "channel": 24,
+  "off": 0.0011,
+  "mean": 0.12
+ },
+ "tooltip_tail_vertical_*": {
+  "channel": 24,
+  "off": 0.0011,
+  "mean": 0.12
+ },
+ "border_zero_side_rotated": {
+  "channel": 24,
+  "off": 0.012,
+  "mean": 0.6
+ },
  "t3d_flip": {
   "channel": 24,
   "off": 0.015,
@@ -107,23 +122,23 @@
  },
  "border_collapse_grid": {
   "channel": 8,
-  "off": 0.0002,
+  "off": 0.001,
   "mean": 0.05
  },
  "border_sides_boxes": {
   "channel": 8,
-  "off": 0.0002,
+  "off": 0.001,
   "mean": 0.05
  },
  "border_sides_table": {
   "channel": 8,
-  "off": 0.0005,
-  "mean": 0.05
+  "off": 1e-06,
+  "mean": 0.01
  },
  "border_sides_patterned": {
-  "channel": 24,
-  "off": 0.008,
-  "mean": 1.0
+  "channel": 8,
+  "off": 2e-05,
+  "mean": 0.01
  },
  "border_sides_rotated": {
   "channel": 24,
@@ -688,6 +703,76 @@
   "off": 0.001,
   "mean": 0.2
  },
+ "inline_bg_layers": {
+  "channel": 32,
+  "off": 0.006,
+  "mean": 0.7
+ },
+ "drop_shadow_many": {
+  "channel": 48,
+  "off": 0.003,
+  "mean": 0.5
+ },
+ "opacity_group": {
+  "channel": 24,
+  "off": 0.002,
+  "mean": 1.0
+ },
+ "filter_nested_clip": {
+  "channel": 32,
+  "off": 0.01,
+  "mean": 1.0
+ },
+ "backdrop_in_group": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 1.0
+ },
+ "blend_alpha_context": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.6
+ },
+ "border_dash_h": {
+  "channel": 72,
+  "off": 0.0001,
+  "mean": 0.5
+ },
+ "border_dash_v": {
+  "channel": 72,
+  "off": 0.0001,
+  "mean": 0.5
+ },
+ "border_dash_box": {
+  "channel": 100,
+  "off": 0.001,
+  "mean": 0.3
+ },
+ "border_dash_round": {
+  "channel": 100,
+  "off": 0.008,
+  "mean": 1.4
+ },
+ "border_dash_circles": {
+  "channel": 100,
+  "off": 0.006,
+  "mean": 1.4
+ },
+ "border_dash_circles_dotted": {
+  "channel": 100,
+  "off": 0.008,
+  "mean": 1.7
+ },
+ "border_collapse_dash": {
+  "channel": 64,
+  "off": 0.0001,
+  "mean": 0.1
+ },
+ "border_collapse_radius": {
+  "channel": 130,
+  "off": 0.0015,
+  "mean": 0.1
+ },
  "radial_*": {
   "channel": 4,
   "off": 0.001,
@@ -703,5 +788,22 @@
    300,
    255
   ]
+ },
+ "background_blend_rounded": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.2,
+  "worst": 40,
+  "region": [
+   0,
+   0,
+   210,
+   110
+  ]
+ },
+ "background_blend_mode": {
+  "channel": 24,
+  "off": 0.0005,
+  "mean": 0.3
  }
 }

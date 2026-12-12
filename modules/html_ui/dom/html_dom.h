@@ -105,6 +105,8 @@ enum ElementState : uint32_t {
 	STATE_FAMILY_XBOX = 1 << 27, // On the document element only, with STATE_DEVICE_GAMEPAD: the pad in use is an Xbox one (:-godot-device(xbox)).
 	STATE_FAMILY_PLAYSTATION = 1 << 28,
 	STATE_FAMILY_SWITCH = 1 << 29,
+	STATE_VT_ACTIVE = 1 << 30, // On the document element only: a view transition is active (:active-view-transition).
+	STATE_VT_TYPES = 1u << 31, // On the document element only: flips whenever the active transition's types change, so :active-view-transition-type() restyles.
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
@@ -209,6 +211,7 @@ public:
 private:
 	LocalVector<Node> nodes;
 	TextLocalizer *localizer = nullptr;
+	Vector<String> view_transition_types; // set_view_transition()
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
 	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
@@ -343,6 +346,10 @@ public:
 	void set_text_content(NodeId p_node, const String &p_text); // Replaces all children with one text node.
 
 	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
+	// The active view transition, as the selectors :active-view-transition and :active-view-transition-type() read it: the document element's
+	// STATE_VT_* bits, and the types. Sets them on the document element now, and on the next document's too (set_view_transition() again).
+	void set_view_transition(bool p_active, const Vector<String> &p_types);
+	const Vector<String> &get_view_transition_types() const { return view_transition_types; }
 
 	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.

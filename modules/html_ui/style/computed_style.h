@@ -202,11 +202,16 @@ enum TextAlign : uint8_t {
 	TEXT_ALIGN_WEBKIT_RIGHT,
 	TEXT_ALIGN_WEBKIT_CENTER,
 };
+// text-transform: none | [capitalize | uppercase | lowercase] || full-width || full-size-kana. The case keyword is the low two bits, the
+// other two are flags beside it.
 enum TextTransform : uint8_t {
 	TEXT_TRANSFORM_NONE,
 	TEXT_TRANSFORM_UPPERCASE,
 	TEXT_TRANSFORM_LOWERCASE,
-	TEXT_TRANSFORM_CAPITALIZE
+	TEXT_TRANSFORM_CAPITALIZE,
+	TEXT_TRANSFORM_CASE_MASK = 3,
+	TEXT_TRANSFORM_FULL_WIDTH = 4,
+	TEXT_TRANSFORM_FULL_SIZE_KANA = 8,
 };
 enum WhiteSpaceCollapse : uint8_t {
 	WS_COLLAPSE,
@@ -372,11 +377,19 @@ struct AlignValue {
 // containing block make (0 start, 1 centre, 2 end; low to high, inclusive, per axis). A logical keyword (start, inline-end...)
 // is stored as it reads in a left-to-right box and flips on the x axis in a right-to-left one.
 struct PositionArea {
+	enum Kind : uint8_t {
+		PHYSICAL, // x_* is the horizontal axis, y_* the vertical one
+		BLOCK_INLINE, // x_* is the block axis and y_* the inline one, in the containing block's writing mode
+		SELF_BLOCK_INLINE, // the same in the box's own writing mode (self-start, span-self-end ...)
+	};
 	bool is_set = false;
-	bool x_logical = false;
+	Kind kind = PHYSICAL;
+	// 0, 1, 2: the start cell, the one beside the anchor, the end cell (and so left to right, top to bottom, when `*_start_based` is false).
+	// With `*_start_based` the cells count from the start of that axis in the writing mode (x-start, y-end, block-start, inline-end ...).
+	bool x_start_based = false, y_start_based = false;
 	uint8_t x_lo = 0, x_hi = 2, y_lo = 0, y_hi = 2;
 	String text; // As written, lower-cased: what getComputedStyle() reports
-	bool operator==(const PositionArea &p_o) const { return is_set == p_o.is_set && x_logical == p_o.x_logical && x_lo == p_o.x_lo && x_hi == p_o.x_hi && y_lo == p_o.y_lo && y_hi == p_o.y_hi; }
+	bool operator==(const PositionArea &p_o) const { return is_set == p_o.is_set && kind == p_o.kind && x_start_based == p_o.x_start_based && y_start_based == p_o.y_start_based && x_lo == p_o.x_lo && x_hi == p_o.x_hi && y_lo == p_o.y_lo && y_hi == p_o.y_hi; }
 };
 // One position-try-fallbacks option: a `@position-try` rule (by name), try tactics, a position-area, or a rule with tactics.
 struct PositionTryOption {
@@ -401,6 +414,25 @@ enum AnchorSide : uint8_t {
 	ANCHOR_SIDE_BOTTOM,
 	ANCHOR_SIDE_LEFT,
 	ANCHOR_SIDE_OVERLAP // the box covers the anchor
+};
+
+// A box placed diagonally from its anchor (a corner position-area such as `top left`, or a fallback that ends there) is beside it on two
+// sides at once. `-godot-side` then answers the nearer one (the edge of the box whose gap to the anchor is smaller; the vertical one when
+// they are equal), which is where a tail goes, and `-godot-corner` names the pair. NONE for a box that is beside the anchor on one side.
+enum AnchorCorner : uint8_t {
+	ANCHOR_CORNER_NONE,
+	ANCHOR_CORNER_TOP_LEFT,
+	ANCHOR_CORNER_TOP_RIGHT,
+	ANCHOR_CORNER_BOTTOM_LEFT,
+	ANCHOR_CORNER_BOTTOM_RIGHT
+};
+
+// The writing mode of the positioned box, packed for the style engine, so `-godot-side: block-start | block-end | inline-start |
+// inline-end` can be answered in the box's own flow (what WritingDir says in layout).
+enum AnchorWriting : uint8_t {
+	ANCHOR_WRITING_VERTICAL = 1, // the inline axis runs up and down
+	ANCHOR_WRITING_BLOCK_START_HI = 2, // block-start is the right (vertical) or bottom (horizontal) side
+	ANCHOR_WRITING_INLINE_START_HI = 4 // inline-start is the right (horizontal) or bottom (vertical) side
 };
 
 // Grid.
@@ -530,7 +562,7 @@ struct BackgroundLayer {
 	Vector<ShaderParam> shader_args; // IMAGE_SHADER: the arguments after the url, which win over the element's --shader-* properties
 	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
-	Length position[2]; // background-position x, y (percent default 0).
+	Length position[2] = { Length::make_percent(0.0f), Length::make_percent(0.0f) }; // background-position x, y (0% initial, which getComputedStyle keeps as 0%).
 	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	uint8_t size_keyword = 0; // 0 explicit, 1 cover, 2 contain
 	uint8_t repeat_x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
@@ -538,6 +570,7 @@ struct BackgroundLayer {
 	uint8_t origin = 1; // 0 border-box, 1 padding-box, 2 content-box
 	uint8_t clip = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 text
 	uint8_t attachment = 0; // 0 scroll, 1 fixed, 2 local
+	uint8_t blend_mode = 0; // background-blend-mode: how the layer blends with the layers below it and the background colour (BlendMode)
 };
 struct Shadow {
 	Color color;
@@ -1097,6 +1130,9 @@ struct ComputedStyle {
 	// Background and effects.
 	Color background_color = Color(0, 0, 0, 0);
 	Vector<BackgroundLayer> background_layers;
+	// What the background-* longhands were set to when no layer has an image: the layers are then dropped from background_layers (nothing
+	// paints, and the rest of the module reads a non-empty list as "has a background"), but getComputedStyle still answers them as Chrome does.
+	Vector<BackgroundLayer> background_layers_unpainted;
 	Vector<Shadow> box_shadow;
 	Vector<TransformFunction> transform;
 	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.
@@ -1214,7 +1250,7 @@ struct ComputedStyle {
 	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
 	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
 	uint8_t column_span = 0; // 0 none, 1 all
-	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
+	float column_rule_width = 0.0f; // Computed: the written width, snapped; it stays when the style is none/hidden (unlike a border), so readers check the style first.
 	BorderStyle column_rule_style = BORDER_NONE;
 	Color column_rule_color;
 	uint8_t break_before = 0; // BreakValue
@@ -1304,6 +1340,9 @@ struct ComputedStyle {
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
 	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
 	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
+	bool anchor_scope_all = false; // anchor-scope: all
+	Vector<StringName> anchor_scope_names; // anchor-scope: the names whose anchors only this element's subtree sees
+	bool scopes_anchor_name(const StringName &p_name) const { return anchor_scope_all || anchor_scope_names.has(p_name); }
 	StringName position_anchor; // empty: normal or auto
 	bool position_anchor_none = false;
 	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)

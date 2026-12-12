@@ -424,6 +424,27 @@ public:
 	String get_selected_text(HtmlView &p_view, NodeId p_node);
 	int get_caret(HtmlView &p_view, NodeId p_node);
 
+	// What an assistive technology reads of a text field as it was last laid out (view/html_view_accessibility.cpp): the string the lines
+	// were shaped from, each line's range, shaped text and place, and the caret and the other end of the selection as indices into that
+	// string. A field that shows its placeholder has an empty text and the caret at 0. Index i of a line's shaped text is index i of `shown`.
+	struct TextAccess {
+		struct Line {
+			int32_t start = 0;
+			int32_t end = 0; // without the line break that ends a hard line
+			Point2 origin; // top left of the line in view space
+			float width = 0.0f;
+		};
+		String shown;
+		RID full; // the paragraph the lines are cut from
+		Vector<Line> lines;
+		float line_height = 0.0f;
+		int32_t caret = -1;
+		int32_t anchor = -1;
+		bool multiline = false;
+		uint64_t signature = 0; // changes when the text, the lines or their places do
+	};
+	bool get_text_access(const Dom &p_dom, NodeId p_node, TextAccess &r_access) const;
+
 	// ---- Hooks called by HtmlView ----
 	void clear();
 	// After layout, before the display list: shapes every text control, caret, selection and scroll. p_layout_fresh is
