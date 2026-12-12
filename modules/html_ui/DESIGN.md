@@ -545,3 +545,16 @@ value gets its start from `ReversedScan` in `layout/box_tree.cpp`. `HtmlView.reg
 `StyleEngine::Impl::script_registered`, applied after every `@property` rule when the index is rebuilt (`make_registration()` is
 shared with `@property`).
 
+## Picker and Styles pane (task 230)
+
+`editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
+patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
+that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
+switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+`editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
+files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
+`HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
+apply live; inline `style` edits go as attribute edits. Inspector additions: edit kind `{kind: "sheet_text", sheet_index, text}`;
+`get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
+`get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
+
