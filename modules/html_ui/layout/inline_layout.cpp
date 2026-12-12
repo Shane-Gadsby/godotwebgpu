@@ -265,7 +265,7 @@ float resolve_line_height(const ComputedStyle &p_s, const FontMetricsPx &p_fm) {
 		case LineHeight::LENGTH:
 			return snap_lu(p_s.line_height.value);
 		default:
-			return p_fm.ascent + p_fm.descent;
+			return p_fm.ascent + p_fm.descent + p_fm.line_gap;
 	}
 }
 

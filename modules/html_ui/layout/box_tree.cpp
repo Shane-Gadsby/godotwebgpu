@@ -411,7 +411,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		no_ratio = ratio <= 0.0f; // an <svg> has a ratio from its view box or from both sides, else none (CSS Images 3 section 5.3)
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
-		float line = MAX(fm.ascent + fm.descent, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
+		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
 		if (type == "checkbox" || type == "radio") {
 			size = Vector2(13, 13);
 		} else if (type == "range") {
@@ -454,7 +454,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			rows = v;
 		}
 		float zero_w = fm.font.is_valid() ? fm.font->get_string_size("0", HORIZONTAL_ALIGNMENT_LEFT, -1, fm.size).x : s.font_size * 0.5f;
-		size = Vector2(Math::round(cols * zero_w) + 15.0f, rows * (fm.ascent + fm.descent));
+		size = Vector2(Math::round(cols * zero_w) + 15.0f, rows * (fm.ascent + fm.descent + fm.line_gap));
 	} else if (tag == StringName("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -465,7 +465,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 				}
 			}
 		}
-		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent + fm.line_gap);
 	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
 		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
 		float w = 0.0f, h = 0.0f;
