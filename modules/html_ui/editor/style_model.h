@@ -42,7 +42,9 @@
 // Sections (build_sections) are what the pane draws:
 //   section {title, inherited, node, rules: [rule]}
 //   rule    {key, kind ("link" for a .css file, "style" for a <style> element, "inline", "ua"), selector, location (the label: "app.css:12"),
-//            file, line, style_index, rule_index, sheet_index, editable, inherited, decls: [decl]}
+//            file, line, style_index, rule_index, sheet_index, editable, inherited, decls: [decl]; an "inline" rule also
+//            element_offset (where its element's start tag begins in file) and owner_node (the page's node id of an ancestor whose
+//            style attribute it is, -1 for the selected element)}
 //   decl    {property, value, important, overridden, disabled, editable, declaration_index, disabled_begin, disabled_end, line, column}
 // An edit the pane emits (see make_request): {kind: "set_value" | "rename" | "add" | "remove" | "disable" | "enable" | "new_rule",
 // rule, decl, name, value, selector}.
@@ -51,8 +53,9 @@ namespace HtmlUI {
 
 class StyleModel {
 public:
-	// p_matched: HtmlView.get_matched_declarations() of the element, p_inherited: [{node, tag, id, classes, entries}] nearest ancestor
-	// first. p_context: {html_file: the page's HTML file, inline_value: the element's style attribute text}.
+	// p_matched: HtmlView.get_matched_declarations() of the element, p_inherited: [{node, tag, id, classes, entries, source, inline_value}]
+	// nearest ancestor first (source and inline_value let an ancestor's style attribute be edited from its section). A rule with no
+	// declaration is an entry with rule_only set; it stays listed, with its switched-off declarations read from the file. p_context: {html_file: the page's HTML file, inline_value: the element's style attribute text}.
 	static Array build_sections(const Array &p_matched, const Array &p_inherited, const Dictionary &p_context, const StyleTextSource &p_text);
 
 	// The sheet and declaration (or the sheet, for a new rule) of an edit the pane emitted. p_context also holds element_offset (where

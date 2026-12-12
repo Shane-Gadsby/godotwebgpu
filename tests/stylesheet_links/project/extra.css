@@ -1,0 +1,5 @@
+/* A second sheet that no Theme uses: its variables are followed in the editor only. */
+:root {
+	--extra-gap: 5px;
+	--tilt: 45deg;
+}

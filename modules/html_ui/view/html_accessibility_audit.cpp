@@ -185,6 +185,62 @@ Array Accessibility::audit() {
 	}
 
 	// ---- Target size ----
+	// What a pointer hits and takes as the element: its own box, the boxes of its ::before and ::after, and the boxes of the content
+	// inside it that is not a target of its own, wherever they reach (an ::after that grows past the padding, a child that overflows).
+	// A hit on any of them is a click on the element, so they are part of its target (WCAG 2.5.8: the area the user agent responds to),
+	// as Chrome hit-tests them. Content that something clips (overflow other than visible on the way up), that ignores the pointer or
+	// that is invisible does not count.
+	HashMap<NodeId, Rect2> hit_extent;
+	{
+		HashSet<NodeId> targets;
+		for (int i = 1; i < t.nodes.size(); i++) {
+			const A11yNode &n = t.nodes[i];
+			if (!n.is_text && !n.is_pseudo && is_element(n.node) && is_widget_role(n.aria_role)) {
+				targets.insert(n.node);
+			}
+		}
+		const LayoutTree &lt = view->layout_tree;
+		for (BoxId b = 1; b < lt.boxes.size(); b++) {
+			const Box &box = lt.boxes[b];
+			if (box.node == INVALID_NODE || !is_element(box.node) || box.position_hidden || box.border_rect.size.x <= 0.0f || box.border_rect.size.y <= 0.0f) {
+				continue;
+			}
+			// The target this box belongs to: the nearest element above (or the element itself) that is a target.
+			NodeId owner = INVALID_NODE;
+			bool counts = !box.style || (box.style->pointer_events && box.style->visibility == VISIBILITY_VISIBLE);
+			for (NodeId a = box.node; counts && is_element(a); a = dom.get(a).parent) {
+				const ComputedStyle *as = view->get_style_result().get(dom, a);
+				if (as && (!as->pointer_events || as->visibility != VISIBILITY_VISIBLE)) {
+					counts = false;
+					break;
+				}
+				if (targets.has(a)) {
+					owner = a; // the box of a target is its own; the first target above anything else owns it
+					break;
+				}
+				if (as && as->overflow_x != OVERFLOW_VISIBLE) {
+					counts = false; // clipped before it reaches a target
+					break;
+				}
+			}
+			if (!counts || owner == INVALID_NODE) {
+				continue;
+			}
+			// A clipping target holds what is inside it to its own box.
+			const ComputedStyle *os = view->get_style_result().get(dom, owner);
+			if (os && (os->overflow_x != OVERFLOW_VISIBLE || os->overflow_y != OVERFLOW_VISIBLE) && (box.node != owner || box.pseudo != PSEUDO_ELEMENT_NONE)) {
+				continue;
+			}
+			Rect2 r = box.border_rect;
+			r.position -= view->_scroll_of_ancestors(b);
+			HashMap<NodeId, Rect2>::Iterator it = hit_extent.find(owner);
+			if (it) {
+				it->value = it->value.merge(r);
+			} else {
+				hit_extent.insert(owner, r);
+			}
+		}
+	}
 	for (int i = 1; i < t.nodes.size(); i++) {
 		const A11yNode &n = t.nodes[i];
 		if (n.is_text || n.is_pseudo || !is_element(n.node) || n.disabled || String(n.aria_role) == "option") {
@@ -213,6 +269,10 @@ Array Accessibility::audit() {
 		}
 		// A control that its <label> also activates is as big as the two together.
 		Rect2 target = n.bounds;
+		HashMap<NodeId, Rect2>::ConstIterator extent = hit_extent.find(n.node);
+		if (extent) {
+			target = target.merge(extent->value);
+		}
 		for (NodeId l : n.labelled_by) {
 			if (is_element(l) && String(dom.get(l).tag) == "label") {
 				target = target.merge(view->get_node_rect(l, true));

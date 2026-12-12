@@ -65,6 +65,12 @@
 #include "scene/gui/texture_rect.h"
 #include "scene/theme/theme_db.h"
 
+#include "modules/modules_enabled.gen.h" // For html_ui.
+
+#ifdef MODULE_HTML_UI_ENABLED
+#include "modules/html_ui/editor/theme_stylesheet_export.h"
+#endif
+
 static void _rename_theme_type(EditorUndoRedoManager *p_ur, Theme *p_theme, const String &p_old_theme_type, const String &p_new_theme_type) {
 	p_ur->add_do_method(p_theme, "rename_type", p_old_theme_type, p_new_theme_type);
 	p_ur->add_undo_method(p_theme, "rename_type", p_new_theme_type, p_old_theme_type);
@@ -4042,6 +4048,13 @@ void ThemeEditor::_theme_save_button_cbk(bool p_save_as) {
 	}
 }
 
+void ThemeEditor::_theme_export_button_cbk() {
+	ERR_FAIL_COND_MSG(theme.is_null(), "Invalid state of the Theme Editor; the Theme resource is missing.");
+#ifdef MODULE_HTML_UI_ENABLED
+	HtmlUIThemeStylesheetExport::start(theme);
+#endif
+}
+
 void ThemeEditor::_theme_edit_button_cbk() {
 	theme_edit_dialog->popup_centered_clamped(Size2(850, 700) * EDSCALE, 0.8);
 }
@@ -4335,6 +4348,15 @@ ThemeEditor::ThemeEditor() {
 	theme_save_as_button->set_flat(true);
 	theme_save_as_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeEditor::_theme_save_button_cbk).bind(true));
 	top_menu->add_child(theme_save_as_button);
+
+#ifdef MODULE_HTML_UI_ENABLED
+	Button *theme_export_button = memnew(Button);
+	theme_export_button->set_text(TTRC("Export as Stylesheet..."));
+	theme_export_button->set_tooltip_text(TTRC("Write the theme as a style sheet (.css) that Theme.stylesheet reads back into the same items."));
+	theme_export_button->set_flat(true);
+	theme_export_button->connect(SceneStringName(pressed), callable_mp(this, &ThemeEditor::_theme_export_button_cbk));
+	top_menu->add_child(theme_export_button);
+#endif
 
 	top_menu->add_child(memnew(VSeparator));
 

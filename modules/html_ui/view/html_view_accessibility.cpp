@@ -38,6 +38,7 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/material.h"
+#include "scene/theme/theme_db.h"
 #include "servers/display/accessibility_server.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server.h"
@@ -70,6 +71,37 @@ public:
 		AccessibilityServer *as = AccessibilityServer::get_singleton();
 		if (as && p_rid.is_valid()) {
 			as->free_element(p_rid);
+		}
+	}
+
+	RID speak(const RID &p_parent, const String &p_text, bool p_assertive) override {
+		AccessibilityServer *as = AccessibilityServer::get_singleton();
+		ERR_FAIL_NULL_V(as, RID());
+		const RID r = as->create_sub_element(p_parent, AS::ROLE_STATIC_TEXT);
+		if (r.is_valid()) {
+			// Static text is its value (a Label's name comes from it), so the value, not the name, is what is heard.
+			as->update_set_value(r, p_text);
+			as->update_set_live(r, p_assertive ? AS::LIVE_ASSERTIVE : AS::LIVE_POLITE);
+		}
+		return r;
+	}
+
+	RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) override {
+		AccessibilityServer *as = AccessibilityServer::get_singleton();
+		ERR_FAIL_NULL_V(as, RID());
+		return as->create_sub_text_edit_elements(p_field, p_shaped, p_min_height, -1, p_last);
+	}
+
+	void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) override {
+		AccessibilityServer *as = AccessibilityServer::get_singleton();
+		ERR_FAIL_NULL(as);
+		for (int i = 0; i < p_lines.size() && i < p_origins.size(); i++) {
+			Transform2D xform;
+			xform.set_origin(p_origins[i]);
+			as->update_set_transform(p_lines[i], xform);
+		}
+		if (p_start_line >= 0 && p_end_line >= 0 && p_start_line < p_lines.size() && p_end_line < p_lines.size()) {
+			as->update_set_text_selection(p_field, p_lines[p_start_line], p_start_char, p_lines[p_end_line], p_end_char);
 		}
 	}
 
@@ -124,6 +156,12 @@ public:
 		}
 		if (n.popup >= 0) {
 			as->update_set_popup_type(p_rid, (AS::AccessibilityPopupType)n.popup);
+		}
+		if (n.current >= 0) {
+			as->update_set_current(p_rid, (AS::AccessibilityCurrent)(n.current + 1));
+		}
+		if (n.orientation >= 0) {
+			as->update_set_list_orientation(p_rid, n.orientation == 1);
 		}
 		as->update_set_flag(p_rid, AS::FLAG_MULTISELECTABLE, n.multiselectable);
 		as->update_set_flag(p_rid, AS::FLAG_REQUIRED, n.required);
@@ -262,7 +300,19 @@ void HtmlView::_refresh_accessibility_settings() {
 void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	DisplayServer *ds = DisplayServer::get_singleton();
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
-	const int scheme = color_scheme != COLOR_SCHEME_AUTO ? color_scheme : project_a11y.color_scheme;
+	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
+	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
+	ThemeDB::ThemeVariantInfo variant;
+	if (ThemeDB::get_singleton()) {
+		variant = ThemeDB::get_singleton()->get_effective_theme_variant_info();
+	}
+	int scheme = color_scheme != COLOR_SCHEME_AUTO ? color_scheme : COLOR_SCHEME_AUTO;
+	if (scheme == COLOR_SCHEME_AUTO && variant.color_scheme >= 0) {
+		scheme = variant.color_scheme == 1 ? COLOR_SCHEME_DARK : COLOR_SCHEME_LIGHT;
+	}
+	if (scheme == COLOR_SCHEME_AUTO) {
+		scheme = project_a11y.color_scheme;
+	}
 	if (scheme == COLOR_SCHEME_LIGHT) {
 		r_env.prefers_dark = false;
 	} else if (scheme == COLOR_SCHEME_DARK) {
@@ -274,7 +324,13 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	} else if (motion == MOTION_REDUCE) {
 		r_env.prefers_reduced_motion = true;
 	}
-	int contrast_pref = contrast != CONTRAST_AUTO ? contrast : project_a11y.contrast;
+	int contrast_pref = contrast;
+	if (contrast_pref == CONTRAST_AUTO && variant.contrast >= 0) {
+		contrast_pref = variant.contrast == 1 ? CONTRAST_MORE : (variant.contrast == 2 ? CONTRAST_LESS : CONTRAST_NO_PREFERENCE);
+	}
+	if (contrast_pref == CONTRAST_AUTO) {
+		contrast_pref = project_a11y.contrast;
+	}
 	if (contrast_pref == CONTRAST_AUTO && ds && ds->accessibility_should_increase_contrast() > 0) {
 		contrast_pref = CONTRAST_MORE;
 	}
@@ -288,7 +344,7 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 		r_env.prefers_contrast = 3; // custom: the palette is not the author's
 	}
 	r_env.prefers_reduced_sound = is_sound_reduced();
-	r_env.text_scale = CLAMP(text_scale * project_a11y.text_scale, 0.25f, 4.0f);
+	r_env.text_scale = CLAMP(text_scale * project_a11y.text_scale * (ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_root_font_scale() : 1.0f), 0.25f, 4.0f);
 	r_env.min_font_size = MAX(min_font_size, project_a11y.min_font_size);
 }
 
@@ -403,8 +459,15 @@ void HtmlView::_a11y_frame() {
 	if (!is_inside_tree() || !get_tree()->is_accessibility_enabled() || !is_visible_in_tree()) {
 		return;
 	}
+	{
+		ServerSink sink(this);
+		a11y.release_speech(sink);
+	}
 	const bool focus_moved = a11y.focus_changed();
 	if (!a11y.is_stale()) {
+		if (a11y.has_speech()) {
+			queue_accessibility_update();
+		}
 		return;
 	}
 	// A busy page (an animation moving every box) is described ten times a second; a focus change at once.
@@ -412,11 +475,12 @@ void HtmlView::_a11y_frame() {
 		return;
 	}
 	ServerSink sink(this);
-	const int changes = a11y.sync_structure(sink, get_accessibility_element());
+	int changes = a11y.sync_structure(sink, get_accessibility_element());
+	changes += a11y.sync_text(sink);
 	for (const A11yAnnouncement &a : a11y.take_announcements()) {
 		emit_signal(SNAME("accessibility_announced"), a.text, a.assertive);
 	}
-	if (changes > 0 || a11y.has_pending() || focus_moved) {
+	if (changes > 0 || a11y.has_pending() || a11y.has_speech() || focus_moved) {
 		queue_accessibility_update();
 	}
 }
@@ -430,6 +494,7 @@ void HtmlView::_a11y_notification_update() {
 		sink.push(ae, t.nodes[0], a11y);
 	}
 	a11y.push_pending(sink);
+	a11y.push_speech(sink, ae);
 }
 
 void HtmlView::_accessibility_action(const Variant &p_data, int64_t p_node, int64_t p_generation, int p_action) {
@@ -460,10 +525,10 @@ void HtmlView::announce(const String &p_text, bool p_assertive) {
 	}
 	emit_signal(SNAME("accessibility_announced"), p_text, p_assertive);
 	if (is_inside_tree() && get_tree()->is_accessibility_enabled()) {
-		Window *w = get_window();
-		if (w) {
-			w->accessibility_announcement(p_text);
-		}
+		// A live element of the view's own, made for this text and freed once it was heard: the window's single announcement element
+		// says nothing when the same text comes twice and, being a Label, was given a name the AT-SPI adapter does not read (task 218).
+		a11y.queue_speech(p_text, p_assertive);
+		queue_accessibility_update();
 	}
 }
 

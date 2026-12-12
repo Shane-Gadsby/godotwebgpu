@@ -1376,6 +1376,38 @@ void AccessibilityServerAccessKit::update_set_popup_type(const RID &p_id, Access
 	}
 }
 
+void AccessibilityServerAccessKit::update_set_current(const RID &p_id, AccessibilityServerEnums::AccessibilityCurrent p_current) {
+	ERR_FAIL_COND_MSG(!in_accessibility_update, "Accessibility updates are only allowed inside the NOTIFICATION_ACCESSIBILITY_UPDATE notification.");
+
+	AccessibilityElement *ae = rid_owner.get_or_null(p_id);
+	ERR_FAIL_NULL(ae);
+	_ensure_node(p_id, ae);
+
+	switch (p_current) {
+		case AccessibilityServerEnums::CURRENT_NONE: {
+			accesskit_node_clear_aria_current(ae->node);
+		} break;
+		case AccessibilityServerEnums::CURRENT_TRUE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_TRUE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_PAGE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_PAGE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_STEP: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_STEP);
+		} break;
+		case AccessibilityServerEnums::CURRENT_LOCATION: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_LOCATION);
+		} break;
+		case AccessibilityServerEnums::CURRENT_DATE: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_DATE);
+		} break;
+		case AccessibilityServerEnums::CURRENT_TIME: {
+			accesskit_node_set_aria_current(ae->node, ACCESSKIT_ARIA_CURRENT_TIME);
+		} break;
+	}
+}
+
 void AccessibilityServerAccessKit::update_set_checked(const RID &p_id, bool p_checekd) {
 	ERR_FAIL_COND_MSG(!in_accessibility_update, "Accessibility updates are only allowed inside the NOTIFICATION_ACCESSIBILITY_UPDATE notification.");
 

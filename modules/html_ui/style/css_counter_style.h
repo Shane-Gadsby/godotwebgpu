@@ -73,6 +73,9 @@ struct CounterStyleDef {
 		SYS_EXTENDS,
 		SYS_CHINESE, // simp/trad-chinese-informal/formal: `variant` picks one. No descriptor can say these.
 		SYS_ETHIOPIC, // ethiopic-numeric
+		SYS_KOREAN, // korean-hangul-formal, korean-hanja-informal, korean-hanja-formal: `variant` 0, 1, 2.
+		SYS_ARMENIAN, // armenian and upper-armenian (variant 0), lower-armenian (variant 1): Chrome's marked ten-thousands past 9999.
+		SYS_HEBREW, // hebrew: thousands as a numeral and a geresh, to 999999, and "\u05D0\u05E4\u05E1" for 0.
 	};
 	struct Tuple {
 		int64_t weight = 0;
@@ -82,7 +85,7 @@ struct CounterStyleDef {
 	System system = SYS_SYMBOLIC;
 	int64_t fixed_first = 1;
 	String extends_name; // SYS_EXTENDS only.
-	int variant = 0; // SYS_CHINESE: 0 simp informal, 1 simp formal, 2 trad informal, 3 trad formal.
+	int variant = 0; // SYS_CHINESE: 0 simp informal, 1 simp formal, 2 trad informal, 3 trad formal. SYS_KOREAN, SYS_ARMENIAN: see above.
 	Vector<String> symbols;
 	Vector<Tuple> additive; // Weights strictly descending.
 
@@ -135,6 +138,11 @@ public:
 	String marker_text(const String &p_name, int64_t p_value) const;
 	// The same for a style the caller already holds.
 	String representation(const CounterStyleDef *p_style, int64_t p_value, int p_depth = 0) const;
+	// What a screen reader announces for a marker of the style, from its speak-as descriptor: "bullet" (bullets), the number (numbers), the
+	// marker as it is written (words), its characters one by one (spell-out), or the value in another style (<counter-style-name>, with a
+	// loop or an unknown name counting as auto). Empty for auto and for a style that is not there: the marker text is then what is read,
+	// as Chrome 159 exposes it (it ignores speak-as altogether).
+	String spoken_text(const String &p_name, int64_t p_value) const;
 
 	explicit CounterStyles(bool p_predefined = false);
 

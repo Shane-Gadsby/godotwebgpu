@@ -42,6 +42,15 @@ public:
 	virtual ~ByteSource() {}
 	virtual int64_t size() const = 0;
 	virtual bool read(int64_t p_offset, uint8_t *r_out, int p_count) = 0;
+	// As many of the p_max bytes at p_offset as there are (a text header has no fixed length).
+	int read_some(int64_t p_offset, uint8_t *r_out, int p_max) {
+		const int64_t left = size() - p_offset;
+		if (p_offset < 0 || left <= 0) {
+			return 0;
+		}
+		const int count = (int)MIN((int64_t)p_max, left);
+		return read(p_offset, r_out, count) ? count : 0;
+	}
 };
 
 class MemorySource : public ByteSource {
@@ -219,6 +228,135 @@ bool peek_tga(ByteSource &p_src, Vector2i &r_size) {
 	return true;
 }
 
+// Radiance .hdr: a text header ("#?RADIANCE" or "#?RGBE", then VARIABLE=value lines, an empty line), then the resolution line,
+// "-Y <height> +X <width>" in the usual orientation (the axes may come in either order and with either sign).
+bool peek_hdr(ByteSource &p_src, Vector2i &r_size) {
+	uint8_t buf[1024];
+	const int n = p_src.read_some(0, buf, 1024);
+	int i = 0;
+	// Skip lines up to the first empty one.
+	bool seen_empty = false;
+	while (i < n) {
+		int end = i;
+		while (end < n && buf[end] != '\n') {
+			end++;
+		}
+		if (end >= n) {
+			return false; // the line is cut off
+		}
+		const bool empty = end == i || (end == i + 1 && buf[i] == '\r');
+		i = end + 1;
+		if (empty) {
+			seen_empty = true;
+			break;
+		}
+	}
+	if (!seen_empty) {
+		return false;
+	}
+	int64_t w = -1, h = -1;
+	for (int axis = 0; axis < 2; axis++) {
+		while (i < n && (buf[i] == ' ' || buf[i] == '\t')) {
+			i++;
+		}
+		if (i + 1 >= n || (buf[i] != '+' && buf[i] != '-') || (buf[i + 1] != 'X' && buf[i + 1] != 'Y')) {
+			return false;
+		}
+		const bool is_x = buf[i + 1] == 'X';
+		i += 2;
+		while (i < n && buf[i] == ' ') {
+			i++;
+		}
+		int64_t value = 0;
+		int digits = 0;
+		while (i < n && buf[i] >= '0' && buf[i] <= '9' && digits < 12) {
+			value = value * 10 + (buf[i] - '0');
+			i++;
+			digits++;
+		}
+		if (digits == 0) {
+			return false;
+		}
+		(is_x ? w : h) = value;
+	}
+	if (w < 0 || h < 0) {
+		return false;
+	}
+	r_size = make_size(w, h);
+	return true;
+}
+
+// OpenEXR: magic, version, then attributes (name, type, size, value) up to an empty name; the data window is a box2i of
+// inclusive minimum and maximum pixel coordinates. A multi-part file's first part is read.
+bool peek_exr(ByteSource &p_src, Vector2i &r_size) {
+	int64_t pos = 8; // past the magic and the version
+	for (int attributes = 0; attributes < 128; attributes++) {
+		uint8_t name[256];
+		const int got = p_src.read_some(pos, name, 256);
+		int len = 0;
+		while (len < got && name[len] != 0) {
+			len++;
+		}
+		if (len >= got) {
+			return false;
+		}
+		if (len == 0) {
+			return false; // the end of the header: no data window
+		}
+		pos += len + 1;
+		uint8_t type[256];
+		const int got_type = p_src.read_some(pos, type, 256);
+		int type_len = 0;
+		while (type_len < got_type && type[type_len] != 0) {
+			type_len++;
+		}
+		if (type_len >= got_type) {
+			return false;
+		}
+		pos += type_len + 1;
+		uint8_t sz[4];
+		if (!p_src.read(pos, sz, 4)) {
+			return false;
+		}
+		pos += 4;
+		const int64_t size = le32(sz);
+		if (len == 10 && memcmp(name, "dataWindow", 10) == 0) {
+			uint8_t box[16];
+			if (size != 16 || !p_src.read(pos, box, 16)) {
+				return false;
+			}
+			const int64_t x0 = (int32_t)le32(box), y0 = (int32_t)le32(box + 4), x1 = (int32_t)le32(box + 8), y1 = (int32_t)le32(box + 12);
+			r_size = make_size(MAX(x1 - x0 + 1, (int64_t)0), MAX(y1 - y0 + 1, (int64_t)0));
+			return true;
+		}
+		pos += size;
+	}
+	return false;
+}
+
+// KTX 1 (pixelWidth at 36, pixelHeight at 40, in the byte order its endianness field names) and KTX 2 (little endian, 20 and 24).
+bool peek_ktx(ByteSource &p_src, Vector2i &r_size) {
+	uint8_t h[44];
+	if (!p_src.read(0, h, 28)) {
+		return false;
+	}
+	if (h[5] == '1') {
+		if (!p_src.read(0, h, 44)) {
+			return false;
+		}
+		const bool big = le32(h + 12) == 0x01020304u;
+		const uint32_t w = big ? be32(h + 36) : le32(h + 36);
+		const uint32_t hh = big ? be32(h + 40) : le32(h + 40);
+		r_size = make_size(w, hh);
+		return true;
+	}
+	if (h[5] == '2') {
+		r_size = make_size(le32(h + 20), le32(h + 24));
+		return true;
+	}
+	return false;
+}
+
 bool peek(ByteSource &p_src, Vector2i &r_size, const String &p_file_name) {
 	uint8_t sig[12];
 	if (!p_src.read(0, sig, 4)) {
@@ -238,6 +376,15 @@ bool peek(ByteSource &p_src, Vector2i &r_size, const String &p_file_name) {
 	}
 	if (memcmp(sig, "DDS ", 4) == 0) {
 		return peek_dds(p_src, r_size);
+	}
+	if (sig[0] == '#' && sig[1] == '?') {
+		return peek_hdr(p_src, r_size);
+	}
+	if (sig[0] == 0x76 && sig[1] == 0x2F && sig[2] == 0x31 && sig[3] == 0x01) {
+		return peek_exr(p_src, r_size);
+	}
+	if (sig[0] == 0xAB && sig[1] == 'K' && sig[2] == 'T' && sig[3] == 'X') {
+		return peek_ktx(p_src, r_size);
 	}
 	if (p_file_name.get_extension().to_lower() == "tga") {
 		return peek_tga(p_src, r_size);

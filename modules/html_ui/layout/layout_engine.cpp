@@ -264,7 +264,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
-	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
+	if (type != BOX_REPLACED && (s.size_contained_axes() & CONTAINER_AXIS_INLINE)) {
 		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
 	}
 	switch (type) {
@@ -1017,6 +1017,14 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
 	layout_positioned(0);
 	apply_relative_offsets();
+	bool page_mapped = false;
+	if (tree.has_flows && frame_vertical(root_frame) && !tree.anchored.is_empty()) {
+		// The boxes that wait for their anchors are placed in the page's own frame (anchor_layout.cpp): turn a vertical page first.
+		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+		tree.viewport_width = p_viewport_physical.x;
+		tree.viewport_height = p_viewport_physical.y;
+		page_mapped = true;
+	}
 	layout_anchored(); // the boxes that wait for their anchors' final places
 	if (eng.cache_enabled) {
 		settle_summaries();
@@ -1034,9 +1042,11 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	}
 	if (tree.has_flows) {
 		// The page is done in the root's frame: turn it into the page's, and give the boxes their physical styles back.
-		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
-		tree.viewport_width = p_viewport_physical.x;
-		tree.viewport_height = p_viewport_physical.y;
+		if (!page_mapped) {
+			map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+			tree.viewport_width = p_viewport_physical.x;
+			tree.viewport_height = p_viewport_physical.y;
+		}
 		restore_frames();
 	}
 	finish_page(root_frame, p_viewport_physical);

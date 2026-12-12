@@ -339,14 +339,163 @@ TEST_CASE("[HtmlUI][Paint] a collapsed line is drawn by the border that wins it:
 			CHECK_MESSAGE(!table_line, "the table loses to a cell of the same width");
 		}
 	}
-	int shared = 0;
+	// The vertical lines left to right (a vertical segment is painted as a left border, as Blink does, whichever cell's border wins it):
+	// the table's left edge is the first cell's, the shared line is the first cell's too, and the right edge is the second cell's.
+	Vector<const PaintOp *> vertical;
 	for (const PaintOp *op : lines) {
-		shared += (op->border_widths[1] > 0.0f && op->border_colors[1].is_equal_approx(Color(0, 1, 0))) ? 1 : 0;
-		const bool second_cell_left = op->border_widths[3] > 0.0f && op->border_colors[3].is_equal_approx(Color(0, 0, 1));
-		CHECK_MESSAGE(!second_cell_left, "the shared line is the first cell's");
+		if (op->border_widths[3] > 0.0f) {
+			vertical.push_back(op);
+		}
 	}
-	CHECK(shared == 1);
+	REQUIRE(vertical.size() == 3);
+	for (int i = 0; i < 3; i++) { // ordered by x
+		for (int j = i + 1; j < 3; j++) {
+			if (vertical[j]->shape.rect.position.x < vertical[i]->shape.rect.position.x) {
+				SWAP(vertical.write[i], vertical.write[j]);
+			}
+		}
+	}
+	CHECK(vertical[0]->border_colors[3].is_equal_approx(Color(0, 1, 0)));
+	CHECK_MESSAGE(vertical[1]->border_colors[3].is_equal_approx(Color(0, 1, 0)), "the shared line is the first cell's");
+	CHECK(vertical[2]->border_colors[3].is_equal_approx(Color(0, 0, 1)));
 	memdelete(view);
+}
+
+// An inline box's outline (the focus ring of a link) was never painted: emit_own() is not run for inline boxes (task 218).
+TEST_CASE("[HtmlUI][Paint] an inline box has an outline round each line it is on") {
+	HtmlView *view = make_view("<body style='margin:0;width:90px'><p style='margin:0'>aa <span id='s' style='outline:2px solid red'>bb cc dd ee ff gg</span></p><a id='l' href='#'>x</a></body>");
+	Vector<Rect2> rings;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE && view->get_layout_tree().boxes[op.box].node == view->get_element_by_id("s")->get_node()) {
+			rings.push_back(op.shape.rect);
+		}
+	}
+	CHECK(rings.size() >= 2); // the span wraps, a ring on each line
+	for (const Rect2 &r : rings) {
+		CHECK(r.size.x > 4.0f);
+		CHECK(r.size.y > 4.0f);
+	}
+	// A link that has the keyboard focus gets the engine's ring, which is an outline of the UA stylesheet's.
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK((view->get_dom().get(view->get_element_by_id("l")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
+	int ring_on_link = 0;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if ((op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING) && view->get_layout_tree().boxes[op.box].node == view->get_element_by_id("l")->get_node()) {
+			ring_on_link++;
+		}
+	}
+	CHECK(ring_on_link >= 1);
+	memdelete(view);
+}
+
+// Chrome draws its focus ring (outline: auto) straddling the box edge moved out by the offset, so 2px wide it covers the pixel inside
+// the edge and the one outside; a link's offset is 1px. The UA stylesheet's solid outline lies outside the edge: offsets one less.
+TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
+	HtmlView *view = make_view("<body><div id='d' tabindex='0'>d</div><a id='a' href='#'>a</a></body>");
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("outline-offset") == "-1px");
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
+	memdelete(view);
+}
+// ---- Collapsed table borders per segment (board task 256) ----
+
+TEST_CASE("[HtmlUI][Paint] a rowspan cell paints only the segments of its side that it wins") {
+	// The cell on the left spans two rows with a 2 px right border; the cell beside its first row has a wider left border (4 px) and
+	// wins that segment, the one beside the second row has a narrower one (1 px) and loses.
+	HtmlView *view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'>"
+			"<tr><td rowspan=2 style='width:20px;height:10px;padding:0;border-right:2px solid #ff0000'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-left:4px solid #0000ff'></td></tr>"
+			"<tr><td style='width:20px;height:10px;padding:0;border-left:1px solid #00ff00'></td></tr></table>");
+	Vector<const PaintOp *> lines = bordered_ops(view->get_display_list());
+	const PaintOp *blue = nullptr;
+	const PaintOp *red = nullptr;
+	for (const PaintOp *op : lines) {
+		REQUIRE(op->border_widths[3] > 0.0f); // every line here is vertical
+		if (op->border_colors[3].is_equal_approx(Color(0, 0, 1))) {
+			blue = op;
+		} else if (op->border_colors[3].is_equal_approx(Color(1, 0, 0))) {
+			red = op;
+		} else {
+			FAIL("the narrower border beside the second row must lose the segment");
+		}
+	}
+	REQUIRE(lines.size() == 2);
+	REQUIRE(blue != nullptr);
+	REQUIRE(red != nullptr);
+	CHECK(blue->border_widths[3] == doctest::Approx(4.0f));
+	CHECK(red->border_widths[3] == doctest::Approx(2.0f));
+	// The red line is the second row's segment alone, not the cell's whole two-row side.
+	CHECK(red->shape.rect.position.y > blue->shape.rect.position.y);
+	CHECK(red->shape.rect.size.y < 14.0f);
+	CHECK(blue->shape.rect.size.y < 14.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] a collapsed line is drawn in one piece to each column or row it runs along") {
+	// A dashed top border on a cell spanning two columns: Blink fits the dashes to each column's segment, so there are two lines.
+	HtmlView *view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'>"
+			"<tr><td colspan=2 style='height:10px;padding:0;border-top:2px dashed #000000'></td></tr>"
+			"<tr><td style='width:30px;height:10px;padding:0'></td><td style='width:40px;height:10px;padding:0'></td></tr></table>");
+	Vector<const PaintOp *> lines = bordered_ops(view->get_display_list());
+	REQUIRE(lines.size() == 2);
+	for (const PaintOp *op : lines) {
+		CHECK(op->border_styles[0] == BORDER_DASHED);
+		CHECK(op->border_widths[0] == doctest::Approx(2.0f));
+	}
+	const PaintOp *a = lines[0]->shape.rect.position.x < lines[1]->shape.rect.position.x ? lines[0] : lines[1];
+	const PaintOp *b = a == lines[0] ? lines[1] : lines[0];
+	CHECK(a->shape.rect.size.x == doctest::Approx(30.0f));
+	CHECK(b->shape.rect.size.x == doctest::Approx(40.0f));
+	CHECK(a->shape.rect.position.x + a->shape.rect.size.x == doctest::Approx(b->shape.rect.position.x));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] where collapsed lines cross, the one that wins the joint runs through it") {
+	// A 4 px vertical line meets a 1 px horizontal one: the vertical line is complete and the horizontal stops where it begins.
+	HtmlView *view = make_view(
+			"<table style='border-collapse:collapse;position:absolute;left:10px;top:10px'>"
+			"<tr><td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000;border-right:4px solid #0000ff'></td>"
+			"<td style='width:20px;height:10px;padding:0;border-top:1px solid #ff0000'></td></tr></table>");
+	Vector<const PaintOp *> lines = bordered_ops(view->get_display_list());
+	const PaintOp *vertical = nullptr;
+	const PaintOp *first_top = nullptr;
+	const PaintOp *second_top = nullptr;
+	for (const PaintOp *op : lines) {
+		if (op->border_widths[3] > 0.0f) {
+			vertical = op;
+		} else if (!first_top || op->shape.rect.position.x < first_top->shape.rect.position.x) {
+			second_top = first_top;
+			first_top = op;
+		} else {
+			second_top = op;
+		}
+	}
+	REQUIRE(vertical != nullptr);
+	REQUIRE(first_top != nullptr);
+	REQUIRE(second_top != nullptr);
+	const float vertical_left = vertical->shape.rect.position.x;
+	const float vertical_right = vertical_left + vertical->shape.rect.size.x;
+	CHECK(first_top->shape.rect.position.x + first_top->shape.rect.size.x == doctest::Approx(vertical_left));
+	CHECK(second_top->shape.rect.position.x == doctest::Approx(vertical_right));
+	// And the vertical line reaches the top of the table's own outer line.
+	CHECK(vertical->shape.rect.position.y <= first_top->shape.rect.position.y);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] pixel snapping works in 1/64 px like Blink's LayoutUnit") {
+	CHECK(layout_unit_floor(7.3f) == 7.296875f);
+	CHECK(layout_unit_floor(389.2f) == 389.1875f);
+	CHECK(layout_unit_floor(486.5f) == 486.5f);
+	// Exactly a multiple of 1/64 in arithmetic, a hair under in float: it keeps its step.
+	CHECK(layout_unit_floor(7.296875f - 0.00001f) == 7.296875f);
+	// 7.3 + 97.3% of 400 is 396.5 in float but 396.484375 in LayoutUnits: the right edge rounds down.
+	CHECK(Math::round(layout_unit_floor(7.3f) + layout_unit_floor(389.2f)) == 396.0f);
 }
 
 } // namespace TestHtmlUIPaint

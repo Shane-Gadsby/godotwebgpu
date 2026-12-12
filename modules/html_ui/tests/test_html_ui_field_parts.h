@@ -259,13 +259,18 @@ static Rect2 trect(HtmlView *p_view, NodeId p_node) {
 	return p_view->get_node_transformed_rect(p_node);
 }
 
+// A specified size is truncated to 1/64 px, as Chrome's LayoutUnit is (2.4em at 13.3333px is 31.984375 in Chrome 159, task 256).
+static float lu(float p_px) {
+	return Math::floor(p_px * 64.0f) / 64.0f;
+}
+
 static const char *SWITCH_PAGE = "<style>body{margin:0}input{position:absolute;left:10px;top:10px;margin:0}</style>";
 
 TEST_CASE("[HtmlUI][Switch] a switch is 2.4em by 1.2em with a track and a thumb, a plain checkbox is not") {
 	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch><input id='c' type='checkbox' style='top:40px'>");
 	const Rect2 host = el(view, "s")->get_bounding_rect();
-	CHECK(host.size.x == doctest::Approx(2.4f * 13.3333f));
-	CHECK(host.size.y == doctest::Approx(1.2f * 13.3333f));
+	CHECK(host.size.x == doctest::Approx(lu(2.4f * 13.3333f)));
+	CHECK(host.size.y == doctest::Approx(lu(1.2f * 13.3333f)));
 	const NodeId track = part_of(view, "s", "switch-track");
 	const NodeId thumb = part_of(view, "s", "switch-thumb");
 	REQUIRE(track != INVALID_NODE);
@@ -273,7 +278,7 @@ TEST_CASE("[HtmlUI][Switch] a switch is 2.4em by 1.2em with a track and a thumb,
 	CHECK(rect_of(view, track).size == host.size);
 	// 1px border, then 2px: the thumb is 1.2em - 6px across and sits at the start.
 	const Rect2 t = trect(view, thumb);
-	CHECK(t.size.x == doctest::Approx(1.2f * 13.3333f - 6.0f));
+	CHECK(t.size.x == doctest::Approx(lu(1.2f * 13.3333f) - 6.0f));
 	CHECK(t.position.x == doctest::Approx(host.position.x + 3.0f));
 	CHECK(t.position.y == doctest::Approx(host.position.y + 3.0f));
 	CHECK(part_of(view, "c", "switch-track") == INVALID_NODE);
@@ -326,7 +331,7 @@ TEST_CASE("[HtmlUI][Switch] accent-color paints the checked track; appearance no
 	// No native look: the author's track and thumb, and the size the control keeps.
 	CHECK(style_of(view, part_of(view, "n", "switch-track"))->background_color.to_html(false) == "123456");
 	CHECK(rect_of(view, part_of(view, "n", "switch-thumb")).size == Size2(5, 5));
-	CHECK(el(view, "n")->get_bounding_rect().size.x == doctest::Approx(2.4f * 13.3333f));
+	CHECK(el(view, "n")->get_bounding_rect().size.x == doctest::Approx(lu(2.4f * 13.3333f)));
 	memdelete(view);
 }
 

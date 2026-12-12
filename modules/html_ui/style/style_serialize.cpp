@@ -601,6 +601,19 @@ String border_image_repeat_text(const ComputedStyle &s) {
 	return s.border_image_repeat_x == s.border_image_repeat_y ? x : x + " " + css_keyword_name(s.border_image_repeat_y, kw_border_image_repeat);
 }
 
+// A background-position component: Chrome keeps a written 0% (and the keyword left or top) as "0%", where a zero length is "0px".
+static String bg_position_text(const Length &p_length) {
+	if (p_length.kind == Length::FIXED && p_length.calc.is_null() && p_length.percent_unit && p_length.px == 0.0f && p_length.percent == 0.0f) {
+		return "0%";
+	}
+	return css_serialize_length(p_length);
+}
+
+// The layers getComputedStyle reads: the painted ones, or what the longhands say when no layer has an image.
+static const Vector<BackgroundLayer> &bg_layers_of(const ComputedStyle &s) {
+	return s.background_layers.is_empty() ? s.background_layers_unpainted : s.background_layers;
+}
+
 String image_source_text(const BackgroundLayer &l) {
 	if (l.image_kind == BackgroundLayer::IMAGE_SHADER) {
 		return shader_function_text(l.url, l.shader_args);
@@ -715,6 +728,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			if (s.display_webkit_box && (s.display == DISPLAY_BLOCK || s.display == DISPLAY_INLINE_BLOCK)) {
 				return s.display == DISPLAY_BLOCK ? "-webkit-box" : "-webkit-inline-box";
 			}
+			if (s.display_grid_lanes && (s.display == DISPLAY_GRID || s.display == DISPLAY_INLINE_GRID)) {
+				return s.display == DISPLAY_GRID ? "grid-lanes" : "inline-grid-lanes";
+			}
 			return css_keyword_name(s.display, kw_display);
 		case CSS_PROP_POSITION:
 			return css_keyword_name(s.position, kw_position);
@@ -795,8 +811,18 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_align, kw_text_align);
 		case CSS_PROP_TEXT_ALIGN_LAST:
 			return s.text_align_last == TEXT_ALIGN_START ? String("auto") : String(css_keyword_name(s.text_align_last, kw_text_align));
-		case CSS_PROP_TEXT_TRANSFORM:
-			return css_keyword_name(s.text_transform, kw_text_transform);
+		case CSS_PROP_TEXT_TRANSFORM: {
+			if (s.text_transform == TEXT_TRANSFORM_NONE) {
+				return "none";
+			}
+			String out;
+			for (const int bit : { s.text_transform & TEXT_TRANSFORM_CASE_MASK, s.text_transform & TEXT_TRANSFORM_FULL_WIDTH, s.text_transform & TEXT_TRANSFORM_FULL_SIZE_KANA }) {
+				if (bit) {
+					out += String(out.is_empty() ? "" : " ") + css_keyword_name(bit, kw_text_transform);
+				}
+			}
+			return out;
+		}
 		case CSS_PROP_WHITE_SPACE_COLLAPSE:
 			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
 		case CSS_PROP_TEXT_WRAP_MODE:
@@ -937,12 +963,12 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_BACKGROUND_COLOR:
 			return css_serialize_color(s.background_color);
 		case CSS_PROP_BACKGROUND_IMAGE: {
-			if (s.background_layers.is_empty()) {
+			if (bg_layers_of(s).is_empty()) {
 				return "none";
 			}
 			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				const BackgroundLayer &l = s.background_layers[i];
+			for (int i = 0; i < bg_layers_of(s).size(); i++) {
+				const BackgroundLayer &l = bg_layers_of(s)[i];
 				r += i ? ", " : "";
 				r += image_source_text(l);
 			}
@@ -951,22 +977,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_BACKGROUND_POSITION_X:
 		case CSS_PROP_BACKGROUND_POSITION_Y: {
 			int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;
-			if (s.background_layers.is_empty()) {
+			if (bg_layers_of(s).is_empty()) {
 				return "0%";
 			}
 			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				r += (i ? ", " : "") + css_serialize_length(s.background_layers[i].position[axis]);
+			for (int i = 0; i < bg_layers_of(s).size(); i++) {
+				r += (i ? ", " : "") + bg_position_text(bg_layers_of(s)[i].position[axis]);
 			}
 			return r;
 		}
 		case CSS_PROP_BACKGROUND_SIZE: {
-			if (s.background_layers.is_empty()) {
+			if (bg_layers_of(s).is_empty()) {
 				return "auto";
 			}
 			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				const BackgroundLayer &l = s.background_layers[i];
+			for (int i = 0; i < bg_layers_of(s).size(); i++) {
+				const BackgroundLayer &l = bg_layers_of(s)[i];
 				r += i ? ", " : "";
 				if (l.size_keyword == 1) {
 					r += "cover";
@@ -982,12 +1008,12 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r;
 		}
 		case CSS_PROP_BACKGROUND_REPEAT: {
-			if (s.background_layers.is_empty()) {
+			if (bg_layers_of(s).is_empty()) {
 				return "repeat";
 			}
 			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				const BackgroundLayer &l = s.background_layers[i];
+			for (int i = 0; i < bg_layers_of(s).size(); i++) {
+				const BackgroundLayer &l = bg_layers_of(s)[i];
 				r += i ? ", " : "";
 				if (l.repeat_x == 0 && l.repeat_y == 1) {
 					r += "repeat-x";
@@ -1004,18 +1030,29 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_BACKGROUND_ORIGIN:
 		case CSS_PROP_BACKGROUND_CLIP:
 		case CSS_PROP_BACKGROUND_ATTACHMENT: {
-			if (s.background_layers.is_empty()) {
+			if (bg_layers_of(s).is_empty()) {
 				return p == CSS_PROP_BACKGROUND_ORIGIN ? "padding-box" : (p == CSS_PROP_BACKGROUND_CLIP ? "border-box" : "scroll");
 			}
 			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				const BackgroundLayer &l = s.background_layers[i];
+			for (int i = 0; i < bg_layers_of(s).size(); i++) {
+				const BackgroundLayer &l = bg_layers_of(s)[i];
 				r += i ? ", " : "";
 				if (p == CSS_PROP_BACKGROUND_ATTACHMENT) {
 					r += css_keyword_name(l.attachment, kw_bg_attachment);
 				} else {
 					r += css_keyword_name(p == CSS_PROP_BACKGROUND_ORIGIN ? l.origin : l.clip, kw_bg_box);
 				}
+			}
+			return r;
+		}
+		case CSS_PROP_BACKGROUND_BLEND_MODE: {
+			if (s.background_layers.is_empty()) {
+				return "normal";
+			}
+			String r;
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				r += i ? ", " : "";
+				r += css_keyword_name(s.background_layers[i].blend_mode, kw_blend_mode);
 			}
 			return r;
 		}
@@ -1085,6 +1122,16 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_length(s.column_width);
 		case CSS_PROP_COLUMN_FILL:
 			return css_keyword_name(s.column_fill, kw_column_fill);
+		case CSS_PROP_GRID_LANES_DIRECTION:
+			return css_keyword_name(s.grid_lanes_direction, kw_grid_lanes_direction);
+		case CSS_PROP_FLOW_TOLERANCE:
+			return css_serialize_length(s.flow_tolerance);
+		case CSS_PROP_COLUMN_HEIGHT:
+			return css_serialize_length(s.column_height);
+		case CSS_PROP_COLUMN_WRAP:
+			return css_keyword_name(s.column_wrap, kw_column_wrap);
+		case CSS_PROP_COLUMN_RULE_BREAK:
+			return css_keyword_name(s.column_rule_break, kw_column_rule_break);
 		case CSS_PROP_COLUMN_SPAN:
 			return css_keyword_name(s.column_span, kw_column_span);
 		case CSS_PROP_COLUMN_RULE_WIDTH:
@@ -1508,6 +1555,19 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_ANCHOR_SCOPE: {
+			if (s.anchor_scope_all) {
+				return "all";
+			}
+			if (s.anchor_scope_names.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.anchor_scope_names.size(); i++) {
+				r += (i ? ", " : "") + String(s.anchor_scope_names[i]);
+			}
+			return r;
+		}
 		case CSS_PROP_ANCHOR_NAME: {
 			if (s.anchor_names.is_empty()) {
 				return "none";
@@ -1695,8 +1755,17 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_TEXT_DECORATION:
 			return css_serialize_property(CSS_PROP_TEXT_DECORATION_LINE, s) + " " + css_serialize_property(CSS_PROP_TEXT_DECORATION_STYLE, s) + " " + css_serialize_color(s.text_decoration_color);
-		case CSS_PROP_BACKGROUND_POSITION:
-			return css_serialize_property(CSS_PROP_BACKGROUND_POSITION_X, s) + " " + css_serialize_property(CSS_PROP_BACKGROUND_POSITION_Y, s);
+		case CSS_PROP_BACKGROUND_POSITION: {
+			const Vector<BackgroundLayer> &layers = bg_layers_of(s);
+			if (layers.is_empty()) {
+				return "0% 0%";
+			}
+			String r;
+			for (int i = 0; i < layers.size(); i++) {
+				r += (i ? ", " : "") + bg_position_text(layers[i].position[0]) + " " + bg_position_text(layers[i].position[1]);
+			}
+			return r;
+		}
 		case CSS_PROP_GRID_ROW:
 			return grid_line_text(s.grid_row_start) + " / " + grid_line_text(s.grid_row_end);
 		case CSS_PROP_GRID_COLUMN:
@@ -1909,6 +1978,9 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_anim_fill)
 	CSS_VOCAB_TABLE(kw_generic_families)
 	CSS_VOCAB_TABLE(kw_align)
+	CSS_VOCAB_TABLE(kw_column_wrap)
+	CSS_VOCAB_TABLE(kw_column_rule_break)
+	CSS_VOCAB_TABLE(kw_grid_lanes_direction)
 #undef CSS_VOCAB_TABLE
 	// The flag tables (font-variant-ligatures and the like) are a different struct with the same word first.
 #define CSS_VOCAB_FLAGS(m_table) \

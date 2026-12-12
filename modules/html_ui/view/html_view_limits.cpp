@@ -223,6 +223,7 @@ void HtmlView::_bind_limits_methods() {
 	BIND_LIMIT(max_selector_complexity)
 	BIND_LIMIT(max_import_depth)
 	BIND_LIMIT(max_image_dimension)
+	BIND_LIMIT(max_image_pixels)
 	BIND_LIMIT(max_images)
 	BIND_LIMIT(max_animations)
 	BIND_LIMIT(max_svg_cache_bytes)

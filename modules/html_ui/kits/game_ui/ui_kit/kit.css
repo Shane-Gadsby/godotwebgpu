@@ -21,10 +21,6 @@ html {
 	font-size: var(--ui-font-size);
 	color: var(--ui-text);
 	background-color: transparent;
-	/* Text from the glyph atlas, never from multichannel distance fields: a screen opened over another re-lays out its titles, the field pages
-	   of the screen below are rebuilt, and for one frame a title is drawn as a solid block of its colour. (Titles at 4K are over the size
-	   where the engine chooses fields by itself.) The kit never scales or rotates text, which is what fields are for. */
-	-godot-text-rendering: bitmap;
 }
 
 body {

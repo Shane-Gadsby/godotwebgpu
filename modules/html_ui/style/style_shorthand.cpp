@@ -291,6 +291,12 @@ String length_text(const Length &l) {
 	return css_serialize_length(l);
 }
 
+// A background-position component: a written 0% stays 0% (length_text answers a zero length as 0px), which getComputedStyle reads back
+// the way Chrome does.
+String position_text(const Length &p_l) {
+	return p_l.kind == Length::FIXED && p_l.calc.is_null() && p_l.percent_unit && p_l.px == 0.0f && p_l.percent == 0.0f ? String("0%") : css_serialize_length(p_l);
+}
+
 bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
@@ -354,8 +360,8 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 				if (!css_parse_position(r, sc.ctx, pos)) {
 					return false;
 				}
-				s_px = length_text(pos[0]);
-				s_py = length_text(pos[1]);
+				s_px = position_text(pos[0]);
+				s_py = position_text(pos[1]);
 				hp = true;
 				if (r.accept_delim('/')) {
 					int b = r.i;
@@ -685,8 +691,8 @@ bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 		if (!css_parse_position(r, sc.ctx, pos) || !r.at_end()) {
 			return false;
 		}
-		xs += (i ? ", " : "") + length_text(pos[0]);
-		ys += (i ? ", " : "") + length_text(pos[1]);
+		xs += (i ? ", " : "") + position_text(pos[0]);
+		ys += (i ? ", " : "") + position_text(pos[1]);
 	}
 	put(out, CSS_PROP_BACKGROUND_POSITION_X, tok_str(xs));
 	put(out, CSS_PROP_BACKGROUND_POSITION_Y, tok_str(ys));
@@ -1624,6 +1630,9 @@ bool expand_grid_template(const Toks &v, Vector<LonghandValue> &out, bool p_rese
 				// A track size for the row of the preceding string.
 				if (!pending_size) {
 					return false;
+				}
+				if (comp.size() == 1 && comp[0].type == CSS_TOKEN_IDENT && css_ascii_eq(comp[0].value, "subgrid")) {
+					return false; // rows named by area strings are not a subgrid's
 				}
 				if (!row_list.is_empty()) {
 					row_list.push_back(ws_token());

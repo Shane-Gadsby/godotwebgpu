@@ -97,11 +97,20 @@ function pageWalker() {
 					text.push([r3(q.x + sx), r3(q.y + sy), r3(q.width), r3(q.height)]);
 				}
 			}
+			// content-visibility: hidden (hidden=until-found): the contents are skipped, not laid out, so Chrome reports nothing sensible for
+			// them; the dump stops at the box, with no text and no descendants (LayoutTree::dump does the same).
+			const skipped = cs.contentVisibility === "hidden";
+			if (skipped) {
+				text.length = 0;
+			}
 			const entry = {path: p, id: el.id || "", tag: tag, x: r3(b.x + sx), y: r3(b.y + sy), w: r3(b.width), h: r3(b.height), text: text};
 			if (wantScroll && tag !== "html" && tag !== "body" && (SCROLLY.has(cs.overflowX) || SCROLLY.has(cs.overflowY))) {
 				entry.scroll = [el.scrollWidth, el.scrollHeight];
 			}
 			boxes.push(entry);
+		}
+		if (cs.contentVisibility === "hidden") {
+			return;
 		}
 		for (const c of el.children) {
 			walk(c, p);

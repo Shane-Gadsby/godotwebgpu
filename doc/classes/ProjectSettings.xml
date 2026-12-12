@@ -1458,8 +1458,17 @@
 			The default scale factor for [Control]s, when not overridden by a [Theme].
 			[b]Note:[/b] This property is only read when the project starts. To change the default theme scale at runtime, set [member ThemeDB.fallback_base_scale] instead. However, to adjust the scale of all 2D elements at runtime, it's preferable to use [member Window.content_scale_factor] on the root [Window] node instead (as this also affects overridden [Theme]s). See [url=$DOCS_URL/tutorials/rendering/multiple_resolutions.html]Multiple resolutions[/url] in the documentation for details.
 		</member>
+		<member name="gui/theme/follow_os_color_scheme" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the operating system's dark mode picks the theme variant ([code]"dark"[/code] or [code]"light"[/code]) while [member gui/theme/variant] is empty, and again when the system changes it. See [member ThemeDB.follow_os_color_scheme] for the platforms that tell the engine. The editor does not follow it.
+		</member>
 		<member name="gui/theme/lcd_subpixel_layout" type="int" setter="" getter="" default="1">
 			LCD subpixel layout used for font anti-aliasing. See [enum TextServer.FontLCDSubpixelLayout].
+		</member>
+		<member name="gui/theme/root_font_scale" type="float" setter="" getter="" default="1.0">
+			The project's text size factor at start: [code]1rem[/code] and every font size of the style sheets of its [Theme]s and of its [HtmlView] pages are multiplied by it. A script changes it at runtime with [member ThemeDB.root_font_scale], which is how a text size option is made.
+		</member>
+		<member name="gui/theme/variant" type="String" setter="" getter="" default="&quot;&quot;">
+			The theme variant the project starts in, a name like [code]"dark"[/code] or [code]"high-contrast"[/code] (see [member ThemeDB.theme_variant]). Empty is none: the style sheets' own [code]:root[/code]. A script switches it with [member ThemeDB.theme_variant]. The editor shows it too, and [b]Project &gt; Tools &gt; Preview Theme Variant[/b] previews the others.
 		</member>
 		<member name="gui/timers/button_shortcut_feedback_highlight_time" type="float" setter="" getter="" default="0.2">
 			When [member BaseButton.shortcut_feedback] is enabled, this is the time the [BaseButton] will remain highlighted after a shortcut. This duration is not affected by [member Engine.time_scale].

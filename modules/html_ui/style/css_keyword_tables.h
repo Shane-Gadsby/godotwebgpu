@@ -61,7 +61,7 @@ static const CssKeyword kw_text_align[] = {
 	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_WEBKIT_CENTER }, { "-webkit-left", TEXT_ALIGN_WEBKIT_LEFT }, { "-webkit-right", TEXT_ALIGN_WEBKIT_RIGHT },
 	{ "match-parent", TEXT_ALIGN_START }
 };
-static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };
+static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE }, { "full-width", TEXT_TRANSFORM_FULL_WIDTH }, { "full-size-kana", TEXT_TRANSFORM_FULL_SIZE_KANA } };
 static const CssKeyword kw_ws_collapse[] = { { "collapse", WS_COLLAPSE }, { "preserve", WS_PRESERVE }, { "preserve-breaks", WS_PRESERVE_BREAKS }, { "break-spaces", WS_BREAK_SPACES } };
 static const CssKeyword kw_text_wrap_mode[] = { { "wrap", TEXT_WRAP }, { "nowrap", TEXT_NOWRAP } };
 static const CssKeyword kw_unicode_bidi[] = {
@@ -142,6 +142,9 @@ static const CssKeyword kw_transform_style[] = { { "flat", 0 }, { "preserve-3d",
 static const CssKeyword kw_backface_visibility[] = { { "visible", 0 }, { "hidden", 1 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
 static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
+static const CssKeyword kw_column_wrap[] = { { "auto", 0 }, { "nowrap", 1 }, { "wrap", 2 } };
+static const CssKeyword kw_column_rule_break[] = { { "none", 0 }, { "normal", 1 }, { "intersection", 2 } };
+static const CssKeyword kw_grid_lanes_direction[] = { { "normal", 0 }, { "row", 1 }, { "column", 2 } };
 static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };
 static const CssKeyword kw_break_between[] = {
 	{ "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "always", BREAK_ALWAYS }, { "all", BREAK_ALL }, { "avoid-page", BREAK_AVOID_PAGE },

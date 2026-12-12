@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_pct_child_stretched_s</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+td{padding:0;vertical-align:top}
+.pt{width:300px;margin-bottom:10px}
+
+</style>
+</head>
+<body>
+<div id="t1" class="pt" style="display:table;height:200px"><div style="display:table-row"><div id="c1" style="display:table-cell;background:#ccc"><div id="x1" style="height:50%;background:red">x</div></div><div id="d1" style="display:table-cell">y</div></div></div>
+<table id="t2" class="pt" style="height:200px"><tr><td id="c2"><div id="x2" style="height:25%">x</div></td><td id="d2">y</td></tr></table>
+<table id="t3" class="pt" style="height:200px"><tr id="r3a"><td id="c3"><div id="x3" style="height:50%">x</div></td></tr><tr id="r3b"><td id="d3">y</td></tr></table>
+<table id="t4" class="pt" style="height:200px"><tr><td id="c4"><div id="x4" style="height:50%"><div id="y4" style="height:50%">x</div></div></td></tr></table>
+<table id="t5" class="pt" style="height:200px"><tr><td id="c5" style="height:60px"><div id="x5" style="height:50%">x</div></td><td id="d5">y</td></tr></table>
+</body>
+</html>

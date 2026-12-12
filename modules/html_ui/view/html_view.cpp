@@ -48,6 +48,7 @@
 #include "scene/gui/color_rect.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
+#include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
@@ -260,8 +261,8 @@ void HtmlView::set_user_agent_stylesheet(bool p_enabled) {
 	queue_update();
 }
 
-Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update) {
-	return view_transitions.start(*this, p_update);
+Ref<HtmlViewTransition> HtmlView::start_view_transition(const Callable &p_update, const PackedStringArray &p_types) {
+	return view_transitions.start(*this, p_update, p_types);
 }
 
 Ref<HtmlViewTransition> HtmlView::get_view_transition() const {
@@ -439,6 +440,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	localization.reset(); // localisation
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
+	variant_attr_applied = false; // a new document: its own data-theme is the page's again
+	_sync_theme_variant_attribute();
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -649,6 +652,7 @@ void HtmlView::_update(bool p_force) {
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	_sync_theme_variant_attribute();
 	_sync_scopes();
 	_sync_device();
 	_sync_prompts();
@@ -917,6 +921,8 @@ bool HtmlView::_sync_container_sizes() {
 				state.fallback_used = pl->value.fallback_used;
 				state.fallback = pl->value.fallback;
 				state.side = pl->value.side;
+				state.corner = pl->value.corner;
+				state.writing = pl->value.writing;
 			}
 			if (style_engine.set_anchored_state(dom, n, state)) {
 				restyle = true;
@@ -1333,6 +1339,21 @@ void HtmlView::_notification(int p_what) {
 					window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
 				}
 			}
+			if (ThemeDB *db = ThemeDB::get_singleton()) {
+				if (!db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
+					db->connect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
+				}
+				if (!db->is_connected("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed))) {
+					db->connect("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed));
+					db->connect("root_font_scale_changed", callable_mp(this, &HtmlView::_on_root_font_scale_changed));
+				}
+			}
+			// The variant or the root font scale may have changed while the view was out of the tree.
+			queue_update();
+			if (style_variables_pending || style_variables_used) {
+				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked.
+				sheets_dirty = true;
+			}
 			style_full = true;
 			paint_forced = true;
 			queue_update();
@@ -1343,6 +1364,15 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			_tooling_exit_tree();
+			if (ThemeDB *db = ThemeDB::get_singleton()) {
+				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
+					db->disconnect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
+				}
+				if (db->is_connected("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed))) {
+					db->disconnect("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed));
+					db->disconnect("root_font_scale_changed", callable_mp(this, &HtmlView::_on_root_font_scale_changed));
+				}
+			}
 			if (Window *window = get_window()) {
 				if (window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
 					window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
@@ -1684,12 +1714,13 @@ static HtmlUI::ScrollController::Behavior to_scroll_behavior(HtmlView::ScrollBeh
 	return p_behavior == HtmlView::SCROLL_BEHAVIOR_INSTANT ? HtmlUI::ScrollController::BEHAVIOR_INSTANT : (p_behavior == HtmlView::SCROLL_BEHAVIOR_SMOOTH ? HtmlUI::ScrollController::BEHAVIOR_SMOOTH : HtmlUI::ScrollController::BEHAVIOR_AUTO);
 }
 
-// <html> and <body> stand for the document, as they do in a browser, unless the body scrolls by itself.
+// <html> stands for the document, and so does <body> in quirks mode (document.scrollingElement), unless the body scrolls by itself.
+// In standards mode the body that passed its overflow to the viewport is a box like any other: its scrollTop is 0.
 NodeId HtmlView::_scroller_node(NodeId p_node) const {
 	if (p_node == INVALID_NODE || p_node == _root_element()) {
 		return INVALID_NODE;
 	}
-	if (p_node == dom.get_body()) {
+	if (p_node == dom.get_body() && dom.is_quirks_mode()) {
 		const ComputedStyle *st = _style_of(p_node);
 		const ComputedStyle *root = _style_of(_root_element());
 		if (!st || !st->is_scroll_container() || (root && !root->is_scroll_container() && st->overflow_y == OVERFLOW_VISIBLE)) {
@@ -1907,16 +1938,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 			sheet_path = m.sheet->source_path;
 			kind = sheet_path.is_empty() ? "style" : "link";
 			if (kind == "style") {
-				int n = 0;
-				for (const Ref<CssStyleSheet> &sh : document_sheets) {
-					if (&sh->get_data() == m.sheet) {
-						style_index = n;
-						break;
-					}
-					if (sh->get_path().is_empty()) {
-						n++;
-					}
-				}
+				style_index = _style_element_index(m.sheet);
 			}
 		}
 		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
@@ -1976,7 +1998,98 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["column"] = location.get("column", 0);
 		result.push_back(d);
 	}
+	// A rule with no declaration (every one removed, or commented out) matches the element all the same: one entry for it,
+	// `rule_only` true and no property, so the pane keeps the rule to add to or switch back on.
+	for (const MatchedRule &r : style_engine.get_matched_rules(dom, p_element->node)) {
+		if (r.declaration_count > 0 || !r.sheet || r.origin != ORIGIN_AUTHOR || r.rule_index < 0 || r.rule_index >= r.sheet->rules.size()) {
+			continue;
+		}
+		const CssRule &rule = r.sheet->rules[r.rule_index];
+		Dictionary d;
+		const String sheet_path = r.sheet->source_path;
+		const bool is_style = sheet_path.is_empty();
+		String selector;
+		if (rule.prelude_span.is_valid()) {
+			selector = r.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+		}
+		const Dictionary location = _locate(r.sheet, rule.prelude_span.is_valid() ? rule.prelude_span.begin : rule.span.begin);
+		int sheet_index = -1;
+		for (int i = 0; i < sheet_entries.size(); i++) {
+			if (sheet_entries[i].sheet == r.sheet) {
+				sheet_index = i;
+				break;
+			}
+		}
+		d["kind"] = is_style ? "style" : "link";
+		d["selector"] = selector;
+		d["sheet_path"] = sheet_path;
+		d["style_index"] = is_style ? _style_element_index(r.sheet) : -1;
+		d["rule_index"] = r.rule_index;
+		d["property"] = String();
+		d["value"] = String();
+		d["important"] = false;
+		d["overridden"] = false;
+		d["specificity"] = (int64_t)r.specificity;
+		d["sheet_index"] = sheet_index;
+		d["declaration_index"] = -1;
+		d["rule_only"] = true;
+		d["file"] = location.get("file", String());
+		d["line"] = location.get("line", 0);
+		d["column"] = location.get("column", 0);
+		result.push_back(d);
+	}
+	// The style attribute, when it holds no declaration: an empty list, or only what is commented out.
+	bool has_inline = false;
+	for (const Variant &v : result) {
+		has_inline = has_inline || String(Dictionary(v).get("kind", String())) == "inline";
+	}
+	if (!has_inline && _has_style_text(p_element->node)) {
+		result.push_back(_inline_rule_entry(p_element->node));
+	}
 	return result;
+}
+
+// Whether the element has a style attribute with something in it (a comment included).
+bool HtmlView::_has_style_text(NodeId p_node) const {
+	const String *style_text = dom.get_attribute(p_node, StringName("style"));
+	return style_text && !style_text->strip_edges().is_empty();
+}
+
+// The entry for an element's style attribute as a rule with no declaration (get_matched_declarations()'s rule_only entries).
+Dictionary HtmlView::_inline_rule_entry(NodeId p_node) const {
+	Dictionary d;
+	d["kind"] = "inline";
+	d["selector"] = "element.style";
+	d["sheet_path"] = String();
+	d["style_index"] = -1;
+	d["rule_index"] = -1;
+	d["property"] = String();
+	d["value"] = String();
+	d["important"] = false;
+	d["overridden"] = false;
+	d["specificity"] = (int64_t)0;
+	d["sheet_index"] = -1;
+	d["declaration_index"] = -1;
+	d["rule_only"] = true;
+	const Dictionary location = _locate_inline(p_node, 0);
+	d["file"] = location.get("file", String());
+	d["line"] = location.get("line", 0);
+	d["column"] = location.get("column", 0);
+	return d;
+}
+
+// The place of a <style> element's sheet among the document's <style> elements (get_matched_declarations() numbers them so).
+int HtmlView::_style_element_index(const CssStyleSheetData *p_sheet) const {
+	int n = 0;
+	for (const Ref<CssStyleSheet> &sh : document_sheets) {
+		if (&sh->get_data() == p_sheet) {
+			return n;
+		}
+		if (sh->get_path().is_empty()) {
+			n++;
+		}
+	}
+	return -1;
 }
 
 // @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
@@ -2204,6 +2317,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
 	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_default_computed_properties", "element"), &HtmlView::get_default_computed_properties);
 	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
 	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 
@@ -2267,7 +2381,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("rescan_components"), &HtmlView::rescan_components);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("get_registered_components"), &HtmlView::get_registered_components);
 	ClassDB::bind_method(D_METHOD("add_stylesheet_string", "css"), &HtmlView::add_stylesheet_string);
-	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
+	ClassDB::bind_method(D_METHOD("start_view_transition", "update", "types"), &HtmlView::start_view_transition, DEFVAL(PackedStringArray()));
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
 	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));

@@ -1,0 +1,21 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Px;src:url(../fonts/Inter_Regular.woff2)}
+html{font-family:Px;font-size:16px;line-height:26px}
+body{margin:0;background:#fff;color:transparent} /* the text only makes the lines: what is compared is the backgrounds */
+.c{position:absolute;width:120px}
+.s{padding:0 6px;border:3px solid transparent}
+/* Layers on a box cut over lines: positioned, sized and repeated over the whole box laid out on one line (slice), or over each piece (clone). */
+#a .s{background:url(../art/sheet32.png) no-repeat 50% 50% #cfe8ff}
+#b .s{background:url(../art/sheet32.png) no-repeat 50% 50% #cfe8ff;box-decoration-break:clone}
+#c .s{background:linear-gradient(90deg,rgba(255,82,82,.8),rgba(64,196,255,.8)) , url(../art/sheet32.png) 0 0;background-origin:content-box;background-clip:padding-box}
+#d .s{background:url(../art/sheet32.png) repeat-x 0 100%}
+#e .s{background:linear-gradient(135deg,#ffd740 25%,#7e57c2 25% 50%,#ffd740 50% 75%,#7e57c2 75%) 0 0/40px 40px;box-decoration-break:clone}
+#f .s{background:radial-gradient(circle,#fff 0,#e91e63 70%) 100% 0/60px 100% no-repeat,#cfe8ff}
+</style></head><body>
+<div class=c id=a style="left:6px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=b style="left:140px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=c style="left:274px;top:6px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=d style="left:6px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=e style="left:140px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+<div class=c id=f style="left:274px;top:130px">aa <span class=s>bbb ccc ddd eee fff ggg</span> hh</div>
+</body></html>

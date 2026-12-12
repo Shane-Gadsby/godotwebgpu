@@ -599,6 +599,9 @@ private:
 	const SheetOrigin *_find_sheet_origin(const HtmlUI::CssStyleSheetData *p_data) const;
 	Dictionary _locate(const HtmlUI::CssStyleSheetData *p_data, int p_offset) const;
 	Dictionary _locate_inline(HtmlUI::NodeId p_node, int p_offset) const;
+	int _style_element_index(const HtmlUI::CssStyleSheetData *p_sheet) const;
+	bool _has_style_text(HtmlUI::NodeId p_node) const;
+	Dictionary _inline_rule_entry(HtmlUI::NodeId p_node) const;
 
 	// ---- Internals ----
 	void _on_document_changed();
@@ -621,6 +624,22 @@ private:
 	bool theme_variables_used = false; // The page spells out a --theme-* name.
 	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
 	void _sync_theme_variables();
+	// Style variables (ThemeDB::set_style_variable, Theme::set_stylesheet_variable_override, a Theme's sheet): a page that spells out a
+	// custom property reads the value of the nearest Theme in scope as a user agent default (its own rules win), and the values set
+	// at runtime as the last, important rule of the document, so they win over the page's own for the root and all it contains.
+	Ref<CssStyleSheet> style_overrides_sheet;
+	bool style_variables_used = false; // The page spells out a custom property a theme or a runtime value can give.
+	bool style_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _collect_variable_mentions(HashSet<String> &r_names) const;
+	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
+	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
+	// The project-wide theme variant (ThemeDB.theme_variant) is the root element's data-theme, over the page's own while one is set.
+	bool variant_attr_applied = false;
+	bool variant_attr_had_author = false;
+	String variant_attr_author;
+	void _sync_theme_variant_attribute();
+	void _on_theme_variant_changed(const String &p_variant);
+	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 
@@ -814,7 +833,7 @@ public:
 	void update_now();
 	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
 	// snapshots to its new state. Returns the transition, which says when it is ready and finished and can be skipped.
-	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update);
+	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update, const PackedStringArray &p_types = PackedStringArray());
 	Ref<HtmlViewTransition> get_view_transition() const;
 	Dictionary get_update_timings() const;
 
@@ -842,7 +861,8 @@ public:
 	// renames, new declarations, switched-off declarations and new rules apply live too). Returns an error message, empty when it worked.
 	String edit_sheet_source(int p_sheet_index, const String &p_text);
 	// The author sheets in cascade order, for adding a rule: [{sheet_index, kind ("link" for a .css file, "style" for a <style> element),
-	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file)}].
+	// file (the .css file, or the HTML file for a <style>), style_index (which <style> of the document, -1 for a file), text (the sheet's
+	// source as the page has it now, for a sheet up to 256 KB)}].
 	Array get_sheet_list() const;
 	// What the ancestors' rules set that reaches the element (an inherited property, or a shorthand that sets one, or a custom property),
 	// nearest ancestor first, for an "Inherited from" section of a Styles pane: [{node, tag, id, classes (space separated), entries (as
@@ -850,6 +870,8 @@ public:
 	Array get_inherited_declarations(const Ref<HtmlElement> &p_element);
 	// The computed value (as text) of every property the engine has that is not empty, {name: value}.
 	Dictionary get_computed_styles(const Ref<HtmlElement> &p_element);
+	// The properties of get_computed_styles() whose value is the property's initial value, for a Computed pane that hides them until "Show all".
+	PackedStringArray get_default_computed_properties(const Ref<HtmlElement> &p_element);
 	// The views in the scene tree, for the inspector.
 	static const LocalVector<HtmlView *> &get_live_views();
 	Dictionary get_paint_stats() const;
@@ -1002,6 +1024,7 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_selector_complexity)
 	HTML_VIEW_LIMIT_ACCESSORS(max_import_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
+	HTML_VIEW_LIMIT_ACCESSORS(max_image_pixels)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
 	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
@@ -1106,6 +1129,10 @@ public:
 	bool navigate_tab(bool p_backward);
 	bool navigate_spatial(Direction p_direction);
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
+	// The HTML "ancestor revealing algorithm" for hidden="until-found": every inclusive ancestor of p_node that has it gets a bubbling
+	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute. Run by what finds content in
+	// this engine: a click on a link to a fragment (`<a href="#id">`). There is no find in page.
+	void _reveal_ancestors(HtmlUI::NodeId p_node);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
 	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);

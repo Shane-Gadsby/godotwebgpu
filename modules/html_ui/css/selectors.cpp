@@ -548,6 +548,7 @@ class SelectorParser {
 		};
 		static const Entry table[] = {
 			{ "root", PSEUDO_ROOT },
+			{ "active-view-transition", PSEUDO_ACTIVE_VT },
 			{ "empty", PSEUDO_EMPTY },
 			{ "first-child", PSEUDO_FIRST_CHILD },
 			{ "last-child", PSEUDO_LAST_CHILD },
@@ -678,9 +679,16 @@ private:
 					return false;
 				}
 				for (const SimpleSelector &existing : r_compound.simple) {
-					const bool root_part = existing.type == SEL_UNIVERSAL || (existing.type == SEL_TYPE && existing.name == "html") || (existing.type == SEL_PSEUDO_CLASS && existing.pseudo == PSEUDO_ROOT);
+					const bool root_part = existing.type == SEL_UNIVERSAL || (existing.type == SEL_TYPE && existing.name == "html") || (existing.type == SEL_PSEUDO_CLASS && (existing.pseudo == PSEUDO_ROOT || existing.pseudo == PSEUDO_ACTIVE_VT || existing.pseudo == PSEUDO_ACTIVE_VT_TYPE));
 					if (!root_part) {
 						return false;
+					}
+				}
+				// What the originating element has to be (a transition is active, with this type) stays in the compound.
+				Vector<SimpleSelector> kept;
+				for (const SimpleSelector &existing : r_compound.simple) {
+					if (existing.type == SEL_PSEUDO_CLASS && (existing.pseudo == PSEUDO_ACTIVE_VT || existing.pseudo == PSEUDO_ACTIVE_VT_TYPE)) {
+						kept.push_back(existing);
 					}
 				}
 				r_compound.simple.clear();
@@ -688,6 +696,9 @@ private:
 				tag.type = SEL_TYPE;
 				tag.name = StringName(vt.tag);
 				r_compound.simple.push_back(tag);
+				for (const SimpleSelector &k : kept) {
+					r_compound.simple.push_back(k);
+				}
 				int next = j + 1;
 				if (is_function) {
 					const int close = find_close(j);
@@ -847,6 +858,20 @@ private:
 			if (!known_device) {
 				return false;
 			}
+		} else if (name == "active-view-transition-type") {
+			simple.pseudo = PSEUDO_ACTIVE_VT_TYPE;
+			String types;
+			for (int k = j + 1; k < close; k++) {
+				if (T[k].type == CSS_TOKEN_IDENT) {
+					types += (types.is_empty() ? "" : ",") + T[k].value; // types are case sensitive
+				} else if (T[k].type != CSS_TOKEN_COMMA && T[k].type != CSS_TOKEN_WHITESPACE) {
+					return false;
+				}
+			}
+			if (types.is_empty()) {
+				return false;
+			}
+			simple.value = types;
 		} else if (name == "dir") {
 			simple.pseudo = PSEUDO_DIR;
 			int k = j + 1;
@@ -1628,6 +1653,29 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 					}
 				}
 				return false;
+			}
+			return false;
+		}
+		case PSEUDO_ACTIVE_VT:
+		case PSEUDO_ACTIVE_VT_TYPE: {
+			// Only the document element has an active view transition; the elements the transition adds stand for its pseudo-elements, which
+			// `html:active-view-transition-type(x)::view-transition-old(root)` reads it from.
+			const NodeId root = p_dom.get_document_element();
+			if (root == INVALID_NODE || !(p_dom.get(root).state & STATE_VT_ACTIVE)) {
+				return false;
+			}
+			if (p_element != root && !String(node.tag).begins_with("godot-vt") && node.tag != StringName("godot-view-transition")) {
+				return false;
+			}
+			if (p_simple.pseudo == PSEUDO_ACTIVE_VT) {
+				return true;
+			}
+			for (const String &wanted : p_simple.value.split(",")) {
+				for (const String &type : p_dom.get_view_transition_types()) {
+					if (type == wanted) {
+						return true;
+					}
+				}
 			}
 			return false;
 		}

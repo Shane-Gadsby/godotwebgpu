@@ -135,6 +135,231 @@ float cov(float d, float aa) {
 	return clamp(0.5 - d / aa, 0.0, 1.0);
 }
 
+// ---- Dashed and dotted border sides, as Blink draws them (box_border_painter.cc DrawDashedOrDottedBoxSide, styled_stroke_data.cc) ----
+// A side is a line along its centre, from one corner of the outer box to the other, `w` thick: a Skia dash with butt caps (dashes, and
+// dots up to 3 px) or with round caps and a zero-length dash (dots over 3 px). L is the side's length in whole pixels.
+
+// How much of the dashes that start at 0 (dash d, period p) lies in [0, x].
+float dash_total(float x, float d, float p) {
+	float k = floor(x / p);
+	return k * d + min(x - k * p, d);
+}
+
+// The length of [x0, x1] (inside the line, 0 <= x0) covered by dashes starting at 0 with dash d and period p.
+float dash_len(float x0, float x1, float d, float p) {
+	if (x1 <= x0) {
+		return 0.0;
+	}
+	return dash_total(x1, d, p) - dash_total(x0, d, p);
+}
+
+// The same on a closed path of length lf: what lies past either end continues on the other.
+float dash_len_closed(float x0, float x1, float lf, float d, float p) {
+	float on = dash_len(max(x0, 0.0), min(x1, lf), d, p);
+	if (x1 > lf) {
+		on += dash_len(0.0, x1 - lf, d, p);
+	}
+	if (x0 < 0.0) {
+		on += dash_len(lf + x0, lf, d, p);
+	}
+	return on;
+}
+
+// SelectBestDashGap: the gap nearest g0 that lets dashes of length d end both ends of a line L long (a closed path of length L has
+// as many gaps as dashes).
+float best_gap(float L, float d, float g0, bool closed) {
+	float avail = closed ? L : L + g0;
+	float n0 = floor(avail / (d + g0));
+	float n1 = n0 + 1.0;
+	float gaps0 = closed ? n0 : n0 - 1.0;
+	float gaps1 = closed ? n1 : n1 - 1.0;
+	float gap1 = (L - n1 * d) / gaps1;
+	if (gaps0 <= 0.0) {
+		return gap1;
+	}
+	float gap0 = (L - n0 * d) / gaps0;
+	return (gap1 <= 0.0 || abs(gap0 - g0) < abs(gap1 - g0)) ? gap0 : gap1;
+}
+
+float dot_distance(float a, float perp, float first, float step, float kmax, float w) {
+	float k = clamp(floor((a - first) / step + 0.5), 0.0, kmax);
+	float dd = length(vec2(a - (first + k * step), perp - 0.5 * w));
+	// The pixel one dot over can reach too, between two dots.
+	float k2 = (a - first) / step - k > 0.0 ? k + 1.0 : k - 1.0;
+	if (k2 >= 0.0 && k2 <= kmax) {
+		dd = min(dd, length(vec2(a - (first + k2 * step), perp - 0.5 * w)));
+	}
+	return dd;
+}
+
+// The ink share of a pixel (interval [a - h, a + h] along the line, perp px from the outer edge) of a dashed or dotted side of
+// thickness w and length L (whole pixels). closed is a stroked closed path (a rounded box), lf its true length, a the arc length.
+float dash_side(float a, float perp, float L, float lf, float w, bool dotted, float h, float aa, bool closed) {
+	w = floor(w + 0.5);
+	if (dotted && w > 3.0) {
+		// Round dots: a zero-length dash with round caps, step gap + w. A line starts and ends w / 2 in so the caps stay inside.
+		float step = 2.0 * w;
+		if (L >= 2.0 * w) {
+			step = best_gap(L, w, w, closed) + w - 0.01;
+		}
+		float kmax = closed ? floor(lf / step) : floor((L - w) / step);
+		float first = closed ? 0.0 : 0.5 * w; // a closed path is not shortened by the cap
+		float dd = dot_distance(a, perp, first, step, kmax, w);
+		if (closed) {
+			dd = min(dd, dot_distance(a > 0.5 * lf ? a - lf : a + lf, perp, first, step, kmax, w));
+		}
+		return clamp(0.5 + (0.5 * w - dd) / aa, 0.0, 1.0);
+	}
+	float x0 = a - h;
+	float x1 = a + h;
+	if (dotted) {
+		// Dots of 1 to 3 px are dashes of w with a gap of w, and whole dots forced at both ends (EnforceDotsAtEndpoints).
+		float p1 = 0.0;
+		float p2 = L;
+		float cover = 0.0;
+		if (!closed) {
+			float m4 = mod(L, 4.0);
+			float m6 = mod(L, 6.0);
+			bool start_dot = false;
+			bool end_dot = false;
+			float start_growth = 0.0;
+			float start_off = 0.0;
+			float end_growth = 0.0;
+			if ((w == 1.0 && mod(L, 2.0) == 0.0) || (w == 3.0 && m6 == 0.0)) {
+				start_dot = true;
+				start_growth = 1.0;
+				start_off = 1.0;
+			}
+			if ((w == 2.0 && (m4 == 0.0 || m4 == 1.0)) || (w == 3.0 && (m6 == 1.0 || m6 == 2.0))) {
+				start_dot = true;
+				start_off = -1.0;
+			}
+			if ((w == 2.0 && m4 == 0.0) || (w == 3.0 && m6 == 1.0)) {
+				end_dot = true;
+			}
+			if ((w == 2.0 && m4 == 3.0) || (w == 3.0 && (m6 == 4.0 || m6 == 5.0))) {
+				start_dot = true;
+				start_off = 1.0;
+			}
+			if (w == 3.0 && m6 == 5.0) {
+				end_dot = true;
+			} else if (w == 3.0 && m6 == 0.0) {
+				end_dot = true;
+				end_growth = 1.0;
+			}
+			if (start_dot) {
+				cover += max(min(x1, w + start_growth) - max(x0, 0.0), 0.0) / (x1 - x0);
+				p1 = 2.0 * w + start_off;
+			}
+			if (end_dot) {
+				cover += max(min(x1, L) - max(x0, L - w - end_growth), 0.0) / (x1 - x0);
+				p2 = L - (w + end_growth + 1.0);
+			}
+		}
+		float dl = w;
+		bool solid = L <= 2.0 * w;
+		float whole = 3.0 * w + (closed ? w : 0.0);
+		if (!solid && L <= whole) {
+			dl = w * L / whole;
+		}
+		if (closed) {
+			cover += solid ? 1.0 : dash_len_closed(x0, x1, lf, dl, 2.0 * dl) / (x1 - x0);
+		} else {
+			float lo = max(x0, min(p1, p2));
+			float hi = min(x1, max(p1, p2));
+			if (hi > lo) {
+				cover += (solid ? hi - lo : dash_len(lo - p1, hi - p1, dl, 2.0 * dl)) / (x1 - x0);
+			}
+		}
+		return clamp(cover, 0.0, 1.0);
+	}
+	// Dashes: 3w long with a gap of 2w (up to 2 px), else 2w with a gap of w; the gap is fitted so that both ends are dashes.
+	float d = w >= 3.0 ? 2.0 * w : 3.0 * w;
+	float g = w >= 3.0 ? w : 2.0 * w;
+	if (L <= 2.0 * d) {
+		return 1.0;
+	}
+	float two = 2.0 * d + g + (closed ? g : 0.0);
+	if (L <= two) {
+		float mul = L / two;
+		d *= mul;
+		g *= mul;
+	} else {
+		g = best_gap(L, d, g, closed);
+	}
+	if (closed) {
+		return dash_len_closed(x0, x1, lf, d, d + g) / (x1 - x0);
+	}
+	return dash_len(max(x0, 0.0), x1, d, d + g) / (x1 - x0);
+}
+
+// Quarter of an ellipse's perimeter (Ramanujan's approximation; Skia's measure of a conic comes out the same to a fraction of a pixel).
+float quarter_len(vec2 r) {
+	return 0.25 * 3.14159265 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
+}
+
+// A rounded box's dashed or dotted side: Blink strokes the whole closed centre line of the border (the outer edge moved in by half
+// of each width) with one dash pattern that starts on the top edge, after the top left corner, and runs clockwise
+// (DrawCurvedDashedDottedBoxSide); the side only shows through its clip. Returns the ink share of the pixel.
+float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float aa) {
+	vec4 h = floor(0.5 * bw); // Blink's centre line is moved in by whole pixels (an integer Outsets)
+	vec2 tl = s.xy - s.zw;
+	vec2 br = s.xy + s.zw;
+	float lc = tl.x + h.w;
+	float rc = br.x - h.y;
+	float tc = tl.y + h.x;
+	float bc = br.y - h.z;
+	vec2 c_tl = max(r1.xy - vec2(h.w, h.x), vec2(0.0));
+	vec2 c_tr = max(r1.zw - vec2(h.y, h.x), vec2(0.0));
+	vec2 c_br = max(r2.xy - vec2(h.y, h.z), vec2(0.0));
+	vec2 c_bl = max(r2.zw - vec2(h.w, h.z), vec2(0.0));
+	float e1 = max(rc - lc - c_tl.x - c_tr.x, 0.0);
+	float q1 = quarter_len(c_tr);
+	float e2 = max(bc - tc - c_tr.y - c_br.y, 0.0);
+	float q2 = quarter_len(c_br);
+	float e3 = max(rc - lc - c_br.x - c_bl.x, 0.0);
+	float q3 = quarter_len(c_bl);
+	float e4 = max(bc - tc - c_bl.y - c_tl.y, 0.0);
+	float q4 = quarter_len(c_tl);
+	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
+	vec2 p = v_pos;
+	const float half_pi = 1.5707963;
+	float pos;
+	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
+		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
+		pos = total - q4 + atan(q.y, q.x) / half_pi * q4;
+	} else if (c_tr.x > 0.0 && c_tr.y > 0.0 && p.x > rc - c_tr.x && p.y < tc + c_tr.y) {
+		vec2 q = vec2((p.x - (rc - c_tr.x)) / c_tr.x, (tc + c_tr.y - p.y) / c_tr.y);
+		pos = e1 + atan(q.x, q.y) / half_pi * q1;
+	} else if (c_br.x > 0.0 && c_br.y > 0.0 && p.x > rc - c_br.x && p.y > bc - c_br.y) {
+		vec2 q = vec2((p.x - (rc - c_br.x)) / c_br.x, (p.y - (bc - c_br.y)) / c_br.y);
+		pos = e1 + q1 + e2 + atan(q.y, q.x) / half_pi * q2;
+	} else if (c_bl.x > 0.0 && c_bl.y > 0.0 && p.x < lc + c_bl.x && p.y > bc - c_bl.y) {
+		vec2 q = vec2((lc + c_bl.x - p.x) / c_bl.x, (p.y - (bc - c_bl.y)) / c_bl.y);
+		pos = e1 + q1 + e2 + q2 + e3 + atan(q.x, q.y) / half_pi * q3;
+	} else {
+		float dt = abs(p.y - tc);
+		float dr = abs(rc - p.x);
+		float db = abs(bc - p.y);
+		float dl = abs(p.x - lc);
+		float m = min(min(dt, dr), min(db, dl));
+		if (m == dt) {
+			pos = clamp(p.x - (lc + c_tl.x), 0.0, e1);
+		} else if (m == dr) {
+			pos = e1 + q1 + clamp(p.y - (tc + c_tr.y), 0.0, e2);
+		} else if (m == db) {
+			pos = e1 + q1 + e2 + q2 + clamp((rc - c_br.x) - p.x, 0.0, e3);
+		} else {
+			pos = e1 + q1 + e2 + q2 + e3 + q3 + clamp((bc - c_bl.y) - p.y, 0.0, e4);
+		}
+	}
+	vec4 cs = vec4(0.5 * (lc + rc), 0.5 * (tc + bc), 0.5 * (rc - lc), 0.5 * (bc - tc));
+	vec4 cr1 = vec4(c_tl, c_tr);
+	vec4 cr2 = vec4(c_br, c_bl);
+	float n = shape_sd(p, cs, cr1, cr2);
+	return dash_side(pos, abs(n) + 0.5 * w, floor(total), total, w, dotted, 0.5 * aa, aa, true);
+}
+
 vec4 draw_box(ivec2 b, float aa) {
 	vec4 s = f(b, 0);
 	vec4 r1 = f(b, 1);
@@ -181,13 +406,23 @@ vec4 draw_box(ivec2 b, float aa) {
 			vec4 bc = f(b, 5 + side);
 			int st = int(comp(f(b, 9), side) + 0.5);
 			float sc = 1.0;
-			if (st == 3) {
-				float period = max(6.0 * w, 6.0);
-				float e = period * 0.25 - abs(mod(along, period) - period * 0.25);
-				sc = clamp(0.5 + e / aa, 0.0, 1.0);
-			} else if (st == 4) {
-				float dd = length(vec2(mod(along, 2.0 * w) - w, (u - 0.5) * w));
-				sc = clamp(0.5 + (0.5 * w - dd) / aa, 0.0, 1.0);
+			if (st == 3 || st == 4) {
+				float sl = (side == 0 || side == 2) ? 2.0 * s.z : 2.0 * s.w;
+				sc = dash_side(along, m * w, floor(sl + 0.5), sl, w, st == 4, 0.5 * aa, aa, false);
+				// A side whose inner edge has a rounded end is drawn along the whole rounded path.
+				bool curved = false;
+				if (side == 0) {
+					curved = max(max(ir1.x, ir1.y), max(ir1.z, ir1.w)) > 0.0;
+				} else if (side == 1) {
+					curved = max(max(ir1.z, ir1.w), max(ir2.x, ir2.y)) > 0.0;
+				} else if (side == 2) {
+					curved = max(max(ir2.x, ir2.y), max(ir2.z, ir2.w)) > 0.0;
+				} else {
+					curved = max(max(ir2.z, ir2.w), max(ir1.x, ir1.y)) > 0.0;
+				}
+				if (curved) {
+					sc = path_dash(s, r1, r2, bw, w, st == 4, aa);
+				}
 			} else if (st == 5) {
 				if (w >= 3.0 && u > 0.3333 && u < 0.6667) {
 					sc = 0.0;
@@ -536,6 +771,7 @@ static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
 static RID shared_projection_shader; // projection_layer.cpp: the quad of a plane under a 3D transform
+static RID shared_picture_shader; // filter_effects.cpp: a viewport's picture drawn into a canvas group
 static RID shared_filter_shader[2]; // filter_effects.cpp: [0] the group variant, [1] the backdrop one
 
 static RID get_blend_shader() {
@@ -544,6 +780,14 @@ static RID get_blend_shader() {
 		RenderingServer::get_singleton()->shader_set_code(shared_blend_shader, html_ui_blend_shader_code());
 	}
 	return shared_blend_shader;
+}
+
+static RID get_picture_shader() {
+	if (!shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_picture_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_picture_shader, html_ui_picture_shader_code());
+	}
+	return shared_picture_shader;
 }
 
 static RID get_projection_shader() {
@@ -593,6 +837,10 @@ void CanvasPainter::free_shared_shader() {
 		RenderingServer::get_singleton()->free_rid(shared_projection_shader);
 	}
 	shared_projection_shader = RID();
+	if (shared_picture_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_picture_shader);
+	}
+	shared_picture_shader = RID();
 	for (RID &shader : shared_filter_shader) {
 		if (shader.is_valid() && RenderingServer::get_singleton()) {
 			RenderingServer::get_singleton()->free_rid(shader);
@@ -664,6 +912,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 	for (Node *child : p_node->children) {
 		_free_node(child);
 	}
+	for (Node *step : p_node->chain) {
+		_free_node(step);
+	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && p_node->item.is_valid()) {
 		rs->free_rid(p_node->item); // A child item still attached is detached by this; it is freed on its own.
@@ -684,6 +935,9 @@ void CanvasPainter::_free_node(Node *p_node) {
 	}
 	if (rs && p_node->material.is_valid()) {
 		rs->free_rid(p_node->material);
+	}
+	if (rs && p_node->extra_material.is_valid()) {
+		rs->free_rid(p_node->extra_material);
 	}
 	_free_range(p_node->row_start, p_node->row_count);
 	memdelete(p_node);
@@ -917,10 +1171,15 @@ void CanvasPainter::_draw_quad(RID p_item, const Rect2 &p_rect, int p_row) {
 // (a table cell at 10.4 px, a percentage width), instead of half of two rows. Border widths are whole pixels already
 // (style_apply.cpp _snap_border_width). Radii keep their size.
 static Rect2 snap_box_rect(const Rect2 &p_rect) {
-	const float x0 = Math::round(p_rect.position.x);
-	const float y0 = Math::round(p_rect.position.y);
-	const float x1 = Math::round(p_rect.position.x + p_rect.size.x);
-	const float y1 = Math::round(p_rect.position.y + p_rect.size.y);
+	// Blink lays out in LayoutUnits, 1/64 px: a position and a size each lose what is below that (truncated), and the edge the
+	// pixel snap rounds is their sum. A float that lands a hair under a .5 edge (a 97.3% wide table ending at 396.5) then rounds as
+	// Blink's does.
+	const float x = layout_unit_floor(p_rect.position.x);
+	const float y = layout_unit_floor(p_rect.position.y);
+	const float x0 = Math::round(x);
+	const float y0 = Math::round(y);
+	const float x1 = Math::round(x + layout_unit_floor(p_rect.size.x));
+	const float y1 = Math::round(y + layout_unit_floor(p_rect.size.y));
 	return Rect2(x0, y0, x1 - x0, y1 - y0);
 }
 
@@ -1411,9 +1670,9 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
 	PackedFloat32Array params;
 	PackedFloat32Array colors;
-	params.resize(8);
-	colors.resize(8);
-	for (int i = 0; i < 2; i++) {
+	params.resize(FilterSpec::MAX_SHADOWS * 4);
+	colors.resize(FilterSpec::MAX_SHADOWS * 4);
+	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
 		for (int k = 0; k < 4; k++) {
 			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
 		}
@@ -1424,6 +1683,13 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	}
 	rs->material_set_param(m, "shadow_params", params);
 	rs->material_set_param(m, "shadow_color", colors);
+	rs->material_set_param(m, "op_count", p_spec.op_count);
+	PackedFloat32Array ops;
+	ops.resize(FilterSpec::MAX_OPS);
+	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+		ops.write[i] = (float)p_spec.ops[i];
+	}
+	rs->material_set_param(m, "fops", ops);
 	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
 	rs->material_set_param(m, "strength", p_spec.strength);
 	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
@@ -2254,6 +2520,30 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_PUSH_LAYER:
 			if (p_op.viewport_index >= 0) {
 				// Its rect, transform, opacity and blend mode change the layer's items, not the key (ViewportSpec::hash is the spec's `extra`).
+				if (list && p_op.viewport_index < list->viewports.size()) {
+					const ViewportSpec &vs = list->viewports[p_op.viewport_index];
+					if (!vs.stages.is_empty()) {
+						// A chain of steps, each a group of its own: their kinds and shaders are the structure.
+						h = hmix(h, 0x71E3D05 + vs.stages.size());
+						for (const ViewportStage &st : vs.stages) {
+							if (st.filter >= 0 && st.filter < list->filters.size()) {
+								h = hmix(h, list->filters[st.filter].mipmaps ? 2 : 1);
+							} else if (st.material >= 0 && st.material < list->materials.size()) {
+								const Ref<ShaderMaterial> &mat = list->materials[st.material].material;
+								h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? 3 + mat->get_shader()->get_rid().get_id() : 3);
+							}
+						}
+						break;
+					}
+					if (vs.filter >= 0 && vs.filter < list->filters.size()) {
+						h = hmix(h, list->filters[vs.filter].mipmaps ? 0x71E3D03 : 0x71E3D02); // a filter group around the picture
+						break;
+					}
+				}
+				if (list && p_op.viewport_index < list->viewports.size() && !list->viewports[p_op.viewport_index].projected && list->viewports[p_op.viewport_index].blend == 0) {
+					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
+					break;
+				}
 				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? 0x71E3D01 : 0x71E3D00);
 				break;
 			}
@@ -2292,7 +2582,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			}
 			// Only whether it is a group-opacity layer: the transform and the exact opacity are the node's params, so scrolling
 			// or animating a layer moves its item and keeps everything recorded below it.
-			h = hmix(h, p_op.opacity < 1.0f ? 1 : 0);
+			h = hmix(h, p_op.opacity < 1.0f ? (p_op.group_opacity ? 2 : 1) : 0);
 			break;
 		default:
 			break;
@@ -2573,7 +2863,11 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		p_node->material = rs->material_create();
 		rs->material_set_shader(p_node->material, get_filter_shader(false));
 		rs->canvas_item_set_material(p_node->item, p_node->material);
-		const float reach = MIN(6.0f * MAX(fs.sigma, MAX(fs.shadow_params[0][2], fs.shadow_params[1][2])), 400.0f);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		const float reach = MIN(6.0f * Math::sqrt(total2), 400.0f);
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + reach, false, 0.0f, fs.mipmaps);
 		_set_group_opacity(p_node->item, op);
 		_apply_filter(p_node, fs);
@@ -2612,7 +2906,8 @@ uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
 		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
 	}
-	return hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	const uint64_t h = hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	return p_op.group_opacity ? hfloat(h, p_op.ancestor_alpha) : h;
 }
 
 // Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
@@ -2628,8 +2923,13 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 		return;
 	}
 	rs->canvas_item_set_transform(p_node->item, p_op.transform);
-	if (p_op.opacity < 1.0f) {
-		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
+	if (p_op.opacity < 1.0f && p_op.group_opacity) {
+		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
+		// (An item with nothing to draw is a group only when it fits its children, which also makes the engine draw the picture.)
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+		_set_group_opacity(p_node->item, p_op);
+	} else if (p_op.opacity < 1.0f) {
+		// A modulate its items inherit: each fades by itself, right when nothing overlaps.
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
 	}
@@ -2709,6 +3009,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	p_node->canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
 	rs->viewport_set_transparent_background(p_node->viewport, true);
+	// A blend or a backdrop filter inside reads the copy of what the viewport has drawn so far: its alpha says where nothing is yet.
+	rs->viewport_set_keep_back_buffer_alpha(p_node->viewport, true);
 	// Only while its picture is drawn by a visible item: a hidden page costs no render.
 	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
@@ -2734,6 +3036,52 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 		}
 		return;
 	}
+	if (!spec.stages.is_empty()) {
+		_record_stages(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D6ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.filter >= 0 && spec.filter < list->filters.size()) {
+		// The filter's own canvas group, whose only content is the viewport's picture (the item `extra_item`), so what the picture holds
+		// is no canvas group nested in it.
+		const FilterSpec &fs = list->filters[spec.filter];
+		p_node->material = rs->material_create();
+		rs->material_set_shader(p_node->material, get_filter_shader(false));
+		rs->canvas_item_set_material(p_node->item, p_node->material);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D2ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
+	if (spec.blend == 0) {
+		// Normal blending: the picture is drawn over what is there like any item (premultiplied, faded by the item's alpha), with no
+		// copy of the render target and no blend shader.
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D4ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
 	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
@@ -2747,9 +3095,104 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 }
 
+// A filter list that mixes shaders and CSS functions. The page's picture of the element is drawn into the first viewport; each step
+// is a canvas group (a shader's, or the filter shader's) whose only content is the picture of the one before; every step but the last
+// is drawn into a viewport of its own, the last into the page. Nothing nests: every group holds one picture.
+void CanvasPainter::_record_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const int n = p_spec.stages.size();
+	for (int k = 0; k < n; k++) {
+		Node *g = p_node;
+		if (k < n - 1) {
+			g = memnew(Node);
+			g->kind = Node::LAYER;
+			g->viewport = rs->viewport_create();
+			g->canvas = rs->canvas_create();
+			rs->viewport_attach_canvas(g->viewport, g->canvas);
+			rs->viewport_set_transparent_background(g->viewport, true);
+			rs->viewport_set_update_mode(g->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
+			rs->viewport_set_clear_mode(g->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+			rs->viewport_set_disable_3d(g->viewport, true);
+			rs->viewport_set_active(g->viewport, true);
+			if (parent_viewport.is_valid()) {
+				rs->viewport_set_parent_viewport(g->viewport, parent_viewport);
+			}
+			g->anchor = _new_item(g->canvas);
+			g->item = _new_item(g->anchor);
+			stats.created += 2;
+			p_node->chain.push_back(g);
+		}
+		const ViewportStage &st = p_spec.stages[k];
+		g->extra_item = _new_item(g->item);
+		stats.created++;
+		g->extra_material = rs->material_create();
+		rs->material_set_shader(g->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(g->extra_item, g->extra_material);
+		g->material = rs->material_create();
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			const FilterSpec &fs = list->filters[st.filter];
+			rs->material_set_shader(g->material, get_filter_shader(false));
+			float total2 = fs.sigma * fs.sigma;
+			for (int s = 0; s < fs.shadow_count; s++) {
+				total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+			}
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + MIN(6.0f * Math::sqrt(total2), 400.0f), false, 0.0f, fs.mipmaps);
+		} else if (st.material >= 0 && st.material < list->materials.size() && list->materials[st.material].material.is_valid() && list->materials[st.material].material->get_shader().is_valid()) {
+			rs->material_set_shader(g->material, list->materials[st.material].material->get_shader()->get_rid());
+			rs->canvas_item_set_canvas_group_mode(g->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
+		}
+		rs->canvas_item_set_material(g->item, g->material);
+	}
+	_apply_stages(p_node, p_spec);
+}
+
+void CanvasPainter::_apply_stages(Node *p_node, const ViewportSpec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float scale = MAX(render_scale, 0.1f);
+	const int n = p_spec.stages.size();
+	// The element's own picture: the page's coordinates onto the viewport, as for any viewport layer.
+	rs->viewport_set_size(p_node->viewport, MAX(1, (int)Math::ceil(p_spec.rect.size.x * scale)), MAX(1, (int)Math::ceil(p_spec.rect.size.y * scale)));
+	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
+	Rect2 input = p_spec.rect;
+	RID texture = rs->viewport_get_texture(p_node->viewport);
+	for (int k = 0; k < n; k++) {
+		const ViewportStage &st = p_spec.stages[k];
+		Node *g = k < n - 1 ? p_node->chain[k] : p_node;
+		if (k < n - 1) {
+			rs->viewport_set_size(g->viewport, MAX(1, (int)Math::ceil(st.rect.size.x * scale)), MAX(1, (int)Math::ceil(st.rect.size.y * scale)));
+			rs->canvas_item_set_transform(g->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -st.rect.position * scale));
+		}
+		rs->material_set_param(g->extra_material, "picture", texture);
+		rs->canvas_item_clear(g->extra_item);
+		rs->canvas_item_add_rect(g->extra_item, input, Color(1, 1, 1, 1));
+		if (st.filter >= 0 && st.filter < list->filters.size()) {
+			_apply_filter(g, list->filters[st.filter]);
+		} else if (st.material >= 0 && st.material < list->materials.size()) {
+			_apply_material(g, list->materials[st.material]);
+			rs->canvas_item_clear(g->item);
+			rs->canvas_item_add_rect(g->item, st.rect, Color(1, 1, 1, 1));
+		}
+		if (k == n - 1) {
+			// The last step fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+			const float inherited = MAX(p_spec.inherited, 0.001f);
+			rs->canvas_item_set_transform(g->item, p_spec.transform);
+			rs->canvas_item_set_modulate(g->item, Color(1, 1, 1, 1.0f / inherited));
+			rs->canvas_item_set_self_modulate(g->item, Color(1, 1, 1, p_spec.opacity));
+		} else {
+			texture = rs->viewport_get_texture(g->viewport);
+		}
+		input = st.rect;
+	}
+	p_node->material_hash = _viewport_hash(p_spec);
+}
+
 void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!p_node->viewport.is_valid()) {
+		return;
+	}
+	if (!p_spec.stages.is_empty()) {
+		_apply_stages(p_node, p_spec);
 		return;
 	}
 	if (p_spec.projected) {
@@ -2783,10 +3226,27 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
 	rs->canvas_item_clear(p_node->extra_item);
+	if (p_spec.filter < 0 && p_spec.blend == 0) {
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
+	if (p_spec.filter >= 0 && list && p_spec.filter < list->filters.size()) {
+		// The filter group fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		_apply_filter(p_node, list->filters[p_spec.filter]);
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
 	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
 	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
 	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
-	rs->material_set_param(p_node->material, "nested", p_node->in_viewport ? 1.0f : 0.0f);
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 

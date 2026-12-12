@@ -937,7 +937,7 @@ BoxId add_generated_image(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const C
 	return id;
 }
 
-String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style) {
+String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style, String *r_speech = nullptr) {
 	if (p_marker_style && !p_marker_style->content_none) {
 		return evaluate_content(p_ctx, *p_marker_style, p_li);
 	}
@@ -951,6 +951,9 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 	const String name = css_counter_style_ref_name(type, p_style.list_style_ref);
 	// A symbol marker shows the same bullet for every item, so it does not touch the list-item counter.
 	const int value = is_symbol_list_style(type) ? 0 : p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent);
+	if (r_speech) {
+		*r_speech = counter_styles_of(p_ctx).spoken_text(name, value);
+	}
 	return counter_styles_of(p_ctx).marker_text(name, value);
 }
 
@@ -1079,15 +1082,17 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
+		p_ctx.b(holder).marker_announce = "  ";
 		const ComputedStyle *holder_style = p_ctx.b(holder).style;
 		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
 	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-		// A gradient has no size: Blink makes the marker the size of the bullet, 7/16 of the font size, rounded to even (probed at ten
-		// sizes from 10 to 64 px), sitting on the baseline with the 7 px after it that an image marker has.
-		const float side = (float)std::nearbyint(0.4375 * ms->font_size);
+		// A gradient has no size: Blink makes the marker half the font's rounded ascent square (LayoutListMarkerImage::DefaultSize, so
+		// 8 px for Inter at 16 px and 7 for a font whose ascent rounds to 14), sitting on the baseline with the 7 px after it that an
+		// image marker has. (Probed in Chrome 159 with Inter at 17 sizes from 10 to 64 px: the parity fixture list_style_gradient_sizes.)
+		const float side = p_ctx.font_metrics(*ms).ascent / 2.0f;
 		const bool inside = p_li_style->list_style_position == 1;
 		BoxId holder;
 		if (inside) {
@@ -1101,6 +1106,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
+		p_ctx.b(holder).marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
 		st->generated_gradient = p_li_style->list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
@@ -1112,13 +1118,24 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER));
+	String speech;
+	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER), &speech);
 	if (text.is_empty()) {
 		return;
 	}
+	const String announce = speech.is_empty() ? text : speech;
+	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
+	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
+	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
+	const bool failed_image = !has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL;
 	if (p_li_style->list_style_position == 1) {
 		// inside: the first inline child of the item.
 		const ComputedStyle *inl_style = ms;
+		if (failed_image && !is_symbol_list_style(p_li_style->list_style_type)) {
+			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
+			is->margin[1] = Length::make_px(7.0f);
+			inl_style = is;
+		}
 		if (is_symbol_list_style(p_li_style->list_style_type)) {
 			// A symbol marker is as wide as Blink makes it: the bullet (ascent * 2/3 + 1) / 2 + 2 wide, a -1 start margin and
 			// a font-size end margin (measured against Chrome at 10, 16 and 24 px). Draw the bullet alone and let the
@@ -1131,12 +1148,18 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
 			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
 			// fixed here so it does not depend on which font the platform falls back to.
-			const float total = p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14 ? ms->font_size * 1.1192f : symbol_w - 1.0f + ms->font_size;
-			is->margin[1] = Length::make_px(MAX(0.0f, total - bullet_w));
+			float total = symbol_w - 1.0f + ms->font_size;
+			if (p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14) {
+				total = ms->font_size * 1.1192f;
+			} else if (failed_image) {
+				total = symbol_w + 7.0f;
+			}
+			is->margin[1] = Length::make_px(failed_image ? total - bullet_w : MAX(0.0f, total - bullet_w)); // (A glyph wider than the bullet Blink draws is pulled in.)
 			inl_style = is;
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
+		p_ctx.b(inl).marker_announce = announce;
 		const ComputedStyle *text_style = ms;
 		if (is_numeric_list_style(p_li_style->list_style_type)) {
 			ComputedStyle *tn = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
@@ -1158,6 +1181,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
+		p_ctx.b(blk).marker_announce = announce;
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;
@@ -1367,7 +1391,7 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	{
 		Box &bx = p_ctx.b(id);
 		bx.inline_level = inline_level;
-		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->contained_axes() != 0 || p_style->is_multicol();
+		bx.establishes_bfc = p_is_root || p_parent_flex_or_grid || is_table_display(d) || p_style->float_side != 0 || d == DISPLAY_FLOW_ROOT || d == DISPLAY_INLINE_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_INLINE_FLEX || d == DISPLAY_GRID || d == DISPLAY_INLINE_GRID || p_style->position == POSITION_ABSOLUTE || p_style->position == POSITION_FIXED || p_style->overflow_x == OVERFLOW_HIDDEN || p_style->overflow_x == OVERFLOW_SCROLL || p_style->overflow_x == OVERFLOW_AUTO || p_style->overflow_y == OVERFLOW_HIDDEN || p_style->overflow_y == OVERFLOW_SCROLL || p_style->overflow_y == OVERFLOW_AUTO || p_style->size_contained_axes() != 0 || p_style->is_multicol();
 	}
 	p_ctx.tree.node_to_box[p_node] = id;
 	p_ctx.b(id).top_layer = (dom.get(p_node).state & STATE_TOP_LAYER) != 0;

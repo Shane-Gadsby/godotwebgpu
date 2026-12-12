@@ -136,6 +136,7 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 	bool any = false;
 	LocalVector<float> pre; // 20 floats per stage
 	LocalVector<float> post;
+	LocalVector<int> ops; // the shadows' indices, and the post stages' (OP_STAGE + index among the post stages for now)
 	for (const FilterFunction &f : p_list) {
 		switch (f.kind) {
 			case FilterFunction::URL:
@@ -145,23 +146,21 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 				if (f.amount > 0.0f) {
 					convolved = true;
 					any = true;
-					sigma = quadrature(sigma, f.amount);
-					for (int s = 0; s < r_spec.shadow_count; s++) {
-						r_spec.shadow_params[s][2] = quadrature(r_spec.shadow_params[s][2], f.amount);
-					}
+					sigma = quadrature(sigma, f.amount); // it blurs the whole picture, shadows already cast and those still to come
 				}
 				break;
 			case FilterFunction::DROP_SHADOW:
 				convolved = true;
 				any = true;
-				if (r_spec.shadow_count < 2) {
+				if (r_spec.shadow_count < FilterSpec::MAX_SHADOWS) {
 					const int s = r_spec.shadow_count++;
 					r_spec.shadow_params[s][0] = f.offset_x;
 					r_spec.shadow_params[s][1] = f.offset_y;
-					r_spec.shadow_params[s][2] = quadrature(f.amount, sigma);
+					r_spec.shadow_params[s][2] = f.amount;
 					r_spec.shadow_color[s] = f.color;
+					ops.push_back(s);
 				} else {
-					print_verbose("html_ui: more than two drop-shadow() filters on one element: the rest are left out.");
+					print_verbose("html_ui: more than four drop-shadow() filters on one element: the rest are left out.");
 				}
 				break;
 			default: {
@@ -170,6 +169,9 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 					break;
 				}
 				any = true;
+				if (convolved) {
+					ops.push_back(FilterSpec::OP_STAGE + (int)post.size() / 20);
+				}
 				LocalVector<float> &dest = convolved ? post : pre;
 				for (int i = 0; i < 20; i++) {
 					dest.push_back(stage[i]);
@@ -190,23 +192,36 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 	}
 	r_spec.pre_count = pre_count;
 	r_spec.post_count = post_count;
+	for (int op : ops) {
+		if (op >= FilterSpec::OP_STAGE) {
+			const int index = op - FilterSpec::OP_STAGE;
+			if (index >= post_count) {
+				continue; // past the stages that fit
+			}
+			op = FilterSpec::OP_STAGE + pre_count + index;
+		}
+		if (r_spec.op_count < FilterSpec::MAX_OPS) {
+			r_spec.ops[r_spec.op_count++] = op;
+		}
+	}
 	r_spec.sigma = sigma;
-	// How far the result reaches: three standard deviations of the blur on every side, and each shadow's offset and blur.
-	const float reach = Math::ceil(sigma * 3.0f);
+	// How far the result reaches: three standard deviations of everything that blurs it on every side (the blur and all the shadows'
+	// blurs add in quadrature), and the shadows' offsets, each of which can move the picture further out.
+	float total2 = sigma * sigma;
+	for (int s = 0; s < r_spec.shadow_count; s++) {
+		total2 += r_spec.shadow_params[s][2] * r_spec.shadow_params[s][2];
+	}
+	const float reach = Math::ceil(Math::sqrt(total2) * 3.0f);
 	r_margin[0] = r_margin[1] = r_margin[2] = r_margin[3] = reach;
 	for (int s = 0; s < r_spec.shadow_count; s++) {
 		const float ox = r_spec.shadow_params[s][0];
 		const float oy = r_spec.shadow_params[s][1];
-		const float sr = Math::ceil(r_spec.shadow_params[s][2] * 3.0f);
-		r_margin[0] = MAX(r_margin[0], sr - ox);
-		r_margin[1] = MAX(r_margin[1], sr - oy);
-		r_margin[2] = MAX(r_margin[2], sr + ox);
-		r_margin[3] = MAX(r_margin[3], sr + oy);
+		r_margin[0] += MAX(-ox, 0.0f);
+		r_margin[1] += MAX(-oy, 0.0f);
+		r_margin[2] += MAX(ox, 0.0f);
+		r_margin[3] += MAX(oy, 0.0f);
 	}
-	r_spec.mipmaps = sigma > 1.5f;
-	for (int s = 0; s < r_spec.shadow_count; s++) {
-		r_spec.mipmaps = r_spec.mipmaps || r_spec.shadow_params[s][2] > 1.5f;
-	}
+	r_spec.mipmaps = Math::sqrt(total2) > 1.5f;
 	return true;
 }
 
@@ -225,6 +240,8 @@ uint64_t html_ui_hash_filter_spec(const FilterSpec &p_spec) {
 	mix(&p_spec.shadow_count, sizeof(int));
 	mix(p_spec.shadow_params, sizeof(p_spec.shadow_params));
 	mix(p_spec.shadow_color, sizeof(p_spec.shadow_color));
+	mix(&p_spec.op_count, sizeof(int));
+	mix(p_spec.ops, sizeof(p_spec.ops));
 	mix(&p_spec.rect, sizeof(Rect2));
 	mix(p_spec.radii, sizeof(p_spec.radii));
 	mix(p_spec.clip_rect, sizeof(p_spec.clip_rect));
@@ -245,6 +262,16 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	mix(&p_spec.transform, sizeof(Transform2D));
 	mix(&p_spec.opacity, sizeof(float));
 	mix(&p_spec.blend, sizeof(uint8_t));
+	mix(&p_spec.inherited, sizeof(float));
+	if (p_spec.filter >= 0) {
+		mix(&p_spec.filter_hash, sizeof(uint64_t));
+	}
+	for (const ViewportStage &st : p_spec.stages) {
+		mix(&st.filter, sizeof(int));
+		mix(&st.material, sizeof(int));
+		mix(&st.rect, sizeof(Rect2));
+		mix(&st.hash, sizeof(uint64_t));
+	}
 	if (p_spec.projected) {
 		mix(p_spec.matrix, sizeof(p_spec.matrix));
 		mix(&p_spec.resolution, sizeof(float));
@@ -267,8 +294,10 @@ uniform int pre_count = 0;
 uniform int post_count = 0;
 uniform vec4 stages[40];
 uniform int shadow_count = 0;
-uniform vec4 shadow_params[2];
-uniform vec4 shadow_color[2];
+uniform vec4 shadow_params[4];
+uniform vec4 shadow_color[4];
+uniform int op_count = 0;
+uniform float fops[12]; // after the picture: a shadow's index, or 16 + the index of a colour stage
 uniform vec4 radii = vec4(0.0);
 uniform float strength = 1.0;
 uniform float lod_var[8];
@@ -408,17 +437,54 @@ void fragment() {
 	vec2 suv0 = SCREEN_UV;
 	vec2 px = SCREEN_PIXEL_SIZE;
 
-	vec4 res = gauss(uv0, suv0, px, vec2(0.0), sigma * k, 0, pre_count, to_uv, to_px, rect_size, k);
-	for (int i = 0; i < 2; i++) {
-		if (i >= shadow_count) {
+	// Each shadow is cast by everything before it in the list, so a shadow of a shadow is the picture moved by both offsets and
+	// blurred by both: one picture per set of shadows it has passed through (R[m], bit j set: shadow j), made by the same taps,
+	// then the list is walked: a colour stage grades every picture, a shadow lays itself under each picture that has not passed
+	// through it yet, from the picture that has.
+	vec4 R[16];
+	int sets = 1 << shadow_count;
+	for (int m = 0; m < 16; m++) {
+		if (m >= sets) {
 			break;
 		}
-		vec2 off = to_px * (shadow_params[i].xy / rect_size);
-		vec4 sh = gauss(uv0, suv0, px, -off, shadow_params[i].z * k, 0, pre_count, to_uv, to_px, rect_size, k);
-		vec4 sc = shadow_color[i];
-		res += vec4(sc.rgb * sc.a, sc.a) * sh.a * (1.0 - res.a);
+		vec2 off = vec2(0.0);
+		float s2 = sigma * sigma;
+		for (int j = 0; j < 4; j++) {
+			if (j < shadow_count && ((m >> j) & 1) == 1) {
+				off += shadow_params[j].xy;
+				s2 += shadow_params[j].z * shadow_params[j].z;
+			}
+		}
+		R[m] = gauss(uv0, suv0, px, -(to_px * (off / rect_size)), sqrt(s2) * k, 0, pre_count, to_uv, to_px, rect_size, k);
 	}
-	res = grade(res, pre_count, post_count);
+	int done = 0; // the shadows already laid
+	for (int o = 0; o < 12; o++) {
+		if (o >= op_count) {
+			break;
+		}
+		int op = int(fops[o]);
+		if (op >= 16) {
+			for (int m = 0; m < 16; m++) {
+				if (m >= sets) {
+					break;
+				}
+				R[m] = grade(R[m], op - 16, 1);
+			}
+		} else {
+			vec4 sc = shadow_color[op];
+			int bit = 1 << op;
+			for (int m = 0; m < 16; m++) {
+				if (m >= sets) {
+					break;
+				}
+				if ((m & (bit | done)) == 0) {
+					R[m] += vec4(sc.rgb * sc.a, sc.a) * R[m | bit].a * (1.0 - R[m].a);
+				}
+			}
+			done |= bit;
+		}
+	}
+	vec4 res = R[0];
 	if (BACKDROP) {
 		vec4 orig = textureLod(screen_texture, suv0, 0.0);
 		vec2 p = uv0 * rect_size;
@@ -456,7 +522,6 @@ uniform sampler2D picture : filter_linear, repeat_disable;
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
 uniform int blend_mode = 0;
 uniform float opacity = 1.0;
-uniform float nested = 0.0; // 1: drawn into another layer's viewport, where the engine's copy of the target has lost its alpha
 
 float lum(vec3 c) {
 	return dot(c, vec3(0.3, 0.59, 0.11));
@@ -557,10 +622,6 @@ vec3 blend(int m, vec3 cb, vec3 cs) {
 void fragment() {
 	vec4 p = texture(picture, UV) * opacity; // premultiplied
 	vec4 b = textureLod(screen_texture, SCREEN_UV, 0.0); // premultiplied
-	if (nested > 0.5) {
-		// The back buffer copy sets alpha to one. Where the layer has drawn nothing yet its colour is black: read that as no backdrop.
-		b.a = max(max(b.r, b.g), b.b) > 0.004 ? 1.0 : 0.0;
-	}
 	if (blend_mode == 16) { // plus-lighter
 		COLOR = min(p + b, vec4(1.0));
 	} else {
@@ -573,6 +634,22 @@ void fragment() {
 	}
 }
 )";
+
+// The picture of a viewport layer drawn into a canvas group: premultiplied, over what the group holds, faded by the item's alpha.
+static const char *PICTURE_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+
+uniform sampler2D picture : filter_linear, repeat_disable;
+
+void fragment() {
+	COLOR = texture(picture, UV) * COLOR.a;
+}
+)";
+
+String html_ui_picture_shader_code() {
+	return String(PICTURE_SHADER);
+}
 
 String html_ui_blend_shader_code() {
 	return String(BLEND_SHADER);

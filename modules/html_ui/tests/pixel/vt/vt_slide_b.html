@@ -1,0 +1,15 @@
+<!doctype html><html><head>
+<style>
+/* A slide replaces the fade of the new image, and with it the animation that made it add (plus-lighter): it is blended normally, as in Chrome.
+   The old page names "forwards", this one "back": the old image only slides out under the types of a page that names them. */
+@view-transition{navigation:auto;types:back}
+html,body{margin:0;height:100%}
+body{background:#1e88e5}
+#box{position:absolute;left:240px;top:150px;width:100px;height:100px;background:#ffeb3b}
+::view-transition-group(root){animation-duration:0.4s;animation-timing-function:linear}
+::view-transition-old(root),::view-transition-new(root){animation-duration:0.4s;animation-timing-function:linear}
+html:active-view-transition-type(back)::view-transition-new(root){animation-name:slidein}
+html:active-view-transition-type(forwards)::view-transition-old(root){animation-name:slideout}
+@keyframes slidein{from{transform:translateX(100%)}}
+@keyframes slideout{to{transform:translateX(-100%)}}
+</style></head><body><div id="box"></div></body></html>

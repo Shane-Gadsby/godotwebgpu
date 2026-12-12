@@ -74,7 +74,39 @@
 				The names of the groups: [code]"root"[/code] first, then the elements with a [code]view-transition-name[/code] in document order (those only in the old state last). Empty for a transition that could not run.
 			</description>
 		</method>
+		<method name="add_type">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Adds a type to the transition. [code]html:active-view-transition-type(name)[/code] matches the document element while the transition has [code]name[/code], so one set of rules can animate a forwards and a backwards page change differently. Types can change until the transition ends.
+			</description>
+		</method>
+		<method name="remove_type">
+			<return type="void" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Removes a type.
+			</description>
+		</method>
+		<method name="has_type" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="type" type="String" />
+			<description>
+				Whether the transition has this type.
+			</description>
+		</method>
+		<method name="clear_types">
+			<return type="void" />
+			<description>
+				Removes every type.
+			</description>
+		</method>
 	</methods>
+	<members>
+		<member name="types" type="PackedStringArray" setter="set_types" getter="get_types" default="PackedStringArray()">
+			The types of the transition, in the order they were added, each once. They come from [method HtmlView.start_view_transition], or for a page change from the [code skip-lint]types[/code] of the page's [code]@view-transition[/code] rule (the page being left names the types that [signal HtmlView.html_event] [code]pageswap[/code] sees, the page that comes the ones [code]pagereveal[/code] sees; the old page's are not passed on).
+		</member>
+	</members>
 	<signals>
 		<signal name="ready">
 			<description>

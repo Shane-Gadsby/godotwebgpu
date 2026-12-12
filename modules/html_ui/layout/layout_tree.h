@@ -235,6 +235,10 @@ struct Box {
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
+	// The holder of a list marker: what a screen reader announces for it. The marker's text as written ("1. ", "\u2022 ", two spaces for an
+	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
+	// (CounterStyles::spoken_text()).
+	String marker_announce;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
 	// the end). ::first-letter splits a text node's box in two.
 	int32_t raw_begin = 0;
@@ -282,6 +286,10 @@ struct Box {
 	Rect2 static_area;
 	uint8_t static_align_x = 0;
 	uint8_t static_align_y = 0;
+	// An anchored box that the flow met in a vertical containing block: its static position (border_rect.position) is the corner the flow
+	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
+	uint8_t static_corner_x = 0;
+	uint8_t static_corner_y = 0;
 	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
 	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
 	bool has_abspos_cb = false;
@@ -319,9 +327,6 @@ struct Box {
 	// collapsed grid lines and not from the box's own style (set when the box tree is built).
 	EdgeSizes border_override;
 	bool has_border_override = false;
-	// With border_override: the sides (bit 0 top, 1 right, 2 bottom, 3 left) whose collapsed line this box paints, because its
-	// border wins the grid line segment. Paint draws the line at its full width, centred on the box's edge.
-	uint8_t collapsed_paint = 0;
 
 	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
 	Vector2 sticky_shift;
@@ -330,6 +335,27 @@ struct Box {
 	Rect2 padding_rect() const;
 	Rect2 scrollport_rect() const; // the padding box less the scrollbars: what scrolls
 	Rect2 margin_rect() const;
+};
+
+// One segment of a grid line of a border-collapse table, as Blink paints it (TablePainter::PaintCollapsedBorders): a rectangle of the
+// winning border's width, centred on the grid line, along the cell column or row it borders. Where lines cross, the one that
+// wins the joint runs through it and the others stop half its width short (ComputeEdgeJoints).
+struct CollapsedEdge {
+	BoxId box = INVALID_BOX; // whose border paints it (a cell or the table)
+	uint8_t side = 0; // which side of that box (colour and style)
+	bool horizontal = false; // a piece of a horizontal grid line (painted as a top border), else of a vertical one (a left border)
+	int line = 0; // the grid line it lies on: the row line of a horizontal edge, the column line of a vertical one
+	int seg = 0; // the column of a horizontal edge, the row of a vertical one: its extent is that between two lines
+	float width = 0.0f;
+	float start_shift = 0.0f; // added to where the segment starts and ends along the line (a joint it wins extends it)
+	float end_shift = 0.0f;
+};
+
+// The grid of a border-collapse table: its edges in paint order, and where the grid lines are, relative to the table's border box.
+struct CollapsedGrid {
+	LocalVector<CollapsedEdge> edges;
+	LocalVector<float> col_lines; // ncols + 1
+	LocalVector<float> row_lines; // nrows + 1
 };
 
 class LayoutTree {
@@ -345,6 +371,8 @@ public:
 	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
 	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
 	HashMap<BoxId, LocalVector<BoxId>> dropped_children;
+	// By border-collapse table: the lines its borders are painted along (layout/table_layout.cpp, resolve_collapsed_borders()).
+	HashMap<BoxId, CollapsedGrid> collapsed_grids;
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
 	Vector2 document_scroll_size;
@@ -370,12 +398,15 @@ public:
 	struct AnchorPlacement {
 		bool fallback_used = false; // a position-try fallback (not the box's own styles) placed it
 		PositionTryOption fallback; // which
-		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on
+		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on (the nearer one for a box placed diagonally)
+		uint8_t corner = 0; // AnchorCorner
+		uint8_t writing = 0; // AnchorWriting bits of the box's own writing mode
 	};
 	HashMap<BoxId, AnchorPlacement> anchor_placement;
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
 	LocalVector<BoxId> anchor_trial_deferred;
 	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
+	LocalVector<BoxId> anchor_last_refs; // the anchors it was positioned by (position-visibility: anchors-visible)
 	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
 	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
 	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
@@ -563,7 +594,9 @@ public:
 	// the same weight and style form one composite face (CSS Fonts 4 section 4.5): each character comes from the face that
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
-	static void clear_font_faces();
+	// Forgets the registered faces and every cached chain. The MSDF twins of faces still alive stay (see the definition), unless
+	// p_release_twins: the shutdown and the tests that count them.
+	static void clear_font_faces(bool p_release_twins = false);
 	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
 	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
 	static void block_family(const String &p_family, bool p_blocked);
@@ -600,7 +633,7 @@ public:
 
 	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
 	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with
-	// MSDF glyphs, made once and kept until clear_font_faces().
+	// MSDF glyphs, made once and kept as long as the face lives (clear_font_faces() prunes the twins of faces that are gone).
 	static constexpr int MSDF_SOURCE_SIZE = 48; // px the glyphs are rasterised at; they scale from there
 	static constexpr int MSDF_PIXEL_RANGE = 16; // px of distance field around each glyph at that size
 	// The font chain resolve() gives, with every face replaced by its MSDF twin. Also registers the pairs of RIDs

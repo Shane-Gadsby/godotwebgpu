@@ -49,6 +49,49 @@ bool css_is_inherited(CssProp p_prop) {
 	return p_prop < CSS_PROP_COUNT && css_property_table[p_prop].inherited;
 }
 
+bool css_property_name_is_inherited(const String &p_name) {
+	if (p_name.begins_with("--")) {
+		return true;
+	}
+	const CssProp prop = css_property_from_name(StringName(p_name.to_lower()));
+	if (prop == CSS_PROP_INVALID || prop >= CSS_PROP_COUNT) {
+		return false;
+	}
+	if (css_is_shorthand(prop)) {
+		const CssPropertyInfo &info = css_property_table[prop];
+		for (int i = 0; i < info.longhand_count; i++) {
+			if (css_is_inherited((CssProp)css_shorthand_longhands[info.longhand_start + i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+	return css_is_inherited(prop);
+}
+
+bool css_declaration_sets_property(const String &p_declared, const String &p_property) {
+	if (p_declared.begins_with("--") || p_property.begins_with("--")) {
+		return p_declared == p_property;
+	}
+	const CssProp declared = css_property_from_name(StringName(p_declared.to_lower()));
+	const CssProp target = css_property_from_name(StringName(p_property.to_lower()));
+	if (declared == CSS_PROP_INVALID || target == CSS_PROP_INVALID || declared >= CSS_PROP_COUNT || target >= CSS_PROP_COUNT) {
+		return false;
+	}
+	if (declared == target) {
+		return true;
+	}
+	if (css_is_shorthand(declared)) {
+		const CssPropertyInfo &info = css_property_table[declared];
+		for (int i = 0; i < info.longhand_count; i++) {
+			if ((CssProp)css_shorthand_longhands[info.longhand_start + i] == target) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 CssProp css_property_from_name(const StringName &p_name) {
 	static HashMap<StringName, CssProp> map;
 	static bool built = false;
@@ -406,6 +449,10 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.column_gap;
 		case CSS_PROP_COLUMN_WIDTH:
 			return &s.column_width;
+		case CSS_PROP_COLUMN_HEIGHT:
+			return &s.column_height;
+		case CSS_PROP_FLOW_TOLERANCE:
+			return &s.flow_tolerance;
 		default:
 			return nullptr;
 	}
@@ -544,7 +591,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_DISPLAY:
 			to.display = from.display;
 			to.display_webkit_box = from.display_webkit_box;
+			to.display_grid_lanes = from.display_grid_lanes;
 			return;
+			CP(CSS_PROP_GRID_LANES_DIRECTION, grid_lanes_direction)
+			CP(CSS_PROP_FLOW_TOLERANCE, flow_tolerance)
 			CP(CSS_PROP_POSITION, position)
 			CP(CSS_PROP_BOX_SIZING, box_sizing)
 			CP(CSS_PROP_WIDTH, width)
@@ -741,6 +791,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COLUMN_COUNT, column_count)
 			CP(CSS_PROP_COLUMN_WIDTH, column_width)
 			CP(CSS_PROP_COLUMN_FILL, column_fill)
+			CP(CSS_PROP_COLUMN_HEIGHT, column_height)
+			CP(CSS_PROP_COLUMN_WRAP, column_wrap)
+			CP(CSS_PROP_COLUMN_RULE_BREAK, column_rule_break)
 			CP(CSS_PROP_COLUMN_SPAN, column_span)
 			CP(CSS_PROP_COLUMN_RULE_WIDTH, column_rule_width)
 			CP(CSS_PROP_COLUMN_RULE_STYLE, column_rule_style)
@@ -776,6 +829,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
 			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
+		case CSS_PROP_ANCHOR_SCOPE:
+			to.anchor_scope_all = from.anchor_scope_all;
+			to.anchor_scope_names = from.anchor_scope_names;
+			return;
 			CP(CSS_PROP_POSITION_AREA, position_area)
 			CP(CSS_PROP_POSITION_TRY_FALLBACKS, position_try_fallbacks)
 			CP(CSS_PROP_POSITION_TRY_ORDER, position_try_order)
@@ -850,8 +907,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.background_layers.resize(1);
 		}
 		BackgroundLayer def;
+		// An element with no image still carries what its background-* longhands say (background_layers_unpainted).
+		const Vector<BackgroundLayer> &from_layers = from.background_layers.is_empty() ? from.background_layers_unpainted : from.background_layers;
 		for (int i = 0; i < to.background_layers.size(); i++) {
-			const BackgroundLayer &src = from.background_layers.is_empty() ? def : from.background_layers[i % from.background_layers.size()];
+			const BackgroundLayer &src = from_layers.is_empty() ? def : from_layers[i % from_layers.size()];
 			setter(to.background_layers.write[i], src);
 		}
 	};
@@ -889,6 +948,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 		case CSS_PROP_BACKGROUND_ATTACHMENT:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.attachment = s.attachment; });
+			return;
+		case CSS_PROP_BACKGROUND_BLEND_MODE:
+			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.blend_mode = s.blend_mode; });
 			return;
 		default:
 			break;
@@ -997,6 +1059,7 @@ bool kw_only(TokenReader &r, const CssKeyword (&p_table)[N], int &r_out) {
 
 bool parse_display(TokenReader &r, ComputedStyle &s) {
 	s.display_webkit_box = false;
+	s.display_grid_lanes = false;
 	Vector<String> words;
 	while (!r.at_end()) {
 		const CssToken *k = r.next();
@@ -1013,6 +1076,11 @@ bool parse_display(TokenReader &r, ComputedStyle &s) {
 		int v = css_find_keyword(w, kw_display, sizeof(kw_display) / sizeof(kw_display[0]));
 		if (v >= 0) {
 			s.display = (Display)kw_display[v].value;
+			return true;
+		}
+		if (w == "grid-lanes" || w == "inline-grid-lanes") {
+			s.display = w == "grid-lanes" ? DISPLAY_GRID : DISPLAY_INLINE_GRID;
+			s.display_grid_lanes = true;
 			return true;
 		}
 		if (w == "-webkit-box") {
@@ -1945,6 +2013,28 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		}
 		case CSS_PROP_COLUMN_WIDTH:
 			return css_parse_length_percentage(r, ctx, s.column_width, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_GRID_LANES_DIRECTION:
+			if (!kw_only(r, kw_grid_lanes_direction, v)) {
+				return false;
+			}
+			s.grid_lanes_direction = (uint8_t)v;
+			return true;
+		case CSS_PROP_FLOW_TOLERANCE:
+			return css_parse_length_percentage(r, ctx, s.flow_tolerance, LP_NORMAL | LP_NON_NEGATIVE) && r.at_end();
+		case CSS_PROP_COLUMN_HEIGHT:
+			return css_parse_length_percentage(r, ctx, s.column_height, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_WRAP:
+			if (!kw_only(r, kw_column_wrap, v)) {
+				return false;
+			}
+			s.column_wrap = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_BREAK:
+			if (!kw_only(r, kw_column_rule_break, v)) {
+				return false;
+			}
+			s.column_rule_break = (uint8_t)v;
+			return true;
 		case CSS_PROP_COLUMN_FILL:
 			if (!kw_only(r, kw_column_fill, v)) {
 				return false;
@@ -2229,12 +2319,35 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.text_align_last = (TextAlign)v;
 			return true;
-		case CSS_PROP_TEXT_TRANSFORM:
-			if (!kw_only(r, kw_text_transform, v)) {
+		case CSS_PROP_TEXT_TRANSFORM: {
+			// none | [capitalize | uppercase | lowercase] || full-width || full-size-kana
+			int bits = 0;
+			bool any = false, none = false;
+			while (!r.at_end()) {
+				if (!read_kw(r, kw_text_transform, v)) {
+					return false;
+				}
+				if (v == TEXT_TRANSFORM_NONE) {
+					none = true;
+				} else if (v & TEXT_TRANSFORM_CASE_MASK) {
+					if (bits & TEXT_TRANSFORM_CASE_MASK) {
+						return false;
+					}
+					bits |= v;
+				} else {
+					if (bits & v) {
+						return false;
+					}
+					bits |= v;
+				}
+				any = true;
+			}
+			if (!any || (none && bits)) {
 				return false;
 			}
-			s.text_transform = (TextTransform)v;
+			s.text_transform = (TextTransform)bits;
 			return true;
+		}
 		case CSS_PROP_WHITE_SPACE_COLLAPSE:
 			if (!kw_only(r, kw_ws_collapse, v)) {
 				return false;
@@ -2799,6 +2912,17 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				} else {
 					l.attachment = val;
 				}
+			}
+			return true;
+		}
+		case CSS_PROP_BACKGROUND_BLEND_MODE: {
+			Vector<int> items;
+			if (!parse_list(r, items, [&](TokenReader &part, int &out) { return read_kw(part, kw_blend_mode, out); })) {
+				return false;
+			}
+			ensure_layers(s);
+			for (int i = 0; i < s.background_layers.size(); i++) {
+				s.background_layers.write[i].blend_mode = (uint8_t)items[i % items.size()];
 			}
 			return true;
 		}
@@ -4059,6 +4183,37 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.anchor_names = names;
 			return true;
 		}
+		case CSS_PROP_ANCHOR_SCOPE: {
+			// none | all | <dashed-ident>#
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.anchor_scope_all = false;
+				s.anchor_scope_names = names;
+				return r.at_end();
+			}
+			if (r.accept_ident("all")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.anchor_scope_all = true;
+				s.anchor_scope_names = names;
+				return true;
+			}
+			TokenReader part;
+			while (r.split_comma(part)) {
+				const CssToken *k = part.next();
+				if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !part.at_end()) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.anchor_scope_all = false;
+			s.anchor_scope_names = names;
+			return true;
+		}
 		case CSS_PROP_POSITION_ANCHOR: {
 			// normal | auto | none | <dashed-ident>
 			if (r.accept_ident("normal")) {
@@ -4242,16 +4397,10 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 			s.border_width[i] = _snap_border_width(s.border_width[i]);
 		}
 	}
-	if (s.outline_style == BORDER_NONE) {
-		s.outline_width = 0.0f;
-	} else {
-		s.outline_width = _snap_border_width(s.outline_width);
-	}
-	if (s.column_rule_style == BORDER_NONE || s.column_rule_style == BORDER_HIDDEN) {
-		s.column_rule_width = 0.0f;
-	} else {
-		s.column_rule_width = _snap_border_width(s.column_rule_width);
-	}
+	// Chrome keeps the width of an outline or a column rule whose style is none (or hidden): getComputedStyle answers what was written,
+	// snapped; only borders compute to 0. Painting and layout look at the style before they read the width.
+	s.outline_width = _snap_border_width(s.outline_width);
+	s.column_rule_width = _snap_border_width(s.column_rule_width);
 	if (s.overflow_x != OVERFLOW_VISIBLE && s.overflow_x != OVERFLOW_CLIP && s.overflow_y == OVERFLOW_VISIBLE) {
 		s.overflow_y = OVERFLOW_AUTO;
 	} else if (s.overflow_y != OVERFLOW_VISIBLE && s.overflow_y != OVERFLOW_CLIP && s.overflow_x == OVERFLOW_VISIBLE) {
@@ -4296,7 +4445,16 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 		any_image = any_image || l.image_kind != BackgroundLayer::IMAGE_NONE;
 	}
 	if (!any_image) {
+		// Kept for getComputedStyle only when a layer says something other than the initial values.
+		const BackgroundLayer initial_layer;
+		bool differs = false;
+		for (const BackgroundLayer &l : s.background_layers) {
+			differs = differs || l.position[0].percent_unit != initial_layer.position[0].percent_unit || l.position[1].percent_unit != initial_layer.position[1].percent_unit || !(l.position[0] == initial_layer.position[0]) || !(l.position[1] == initial_layer.position[1]) || !(l.size[0] == initial_layer.size[0]) || !(l.size[1] == initial_layer.size[1]) || l.size_keyword != initial_layer.size_keyword || l.repeat_x != initial_layer.repeat_x || l.repeat_y != initial_layer.repeat_y || l.origin != initial_layer.origin || l.clip != initial_layer.clip || l.attachment != initial_layer.attachment;
+		}
+		s.background_layers_unpainted = differs ? s.background_layers : Vector<BackgroundLayer>();
 		s.background_layers.clear();
+	} else {
+		s.background_layers_unpainted.clear();
 	}
 }
 
@@ -4353,7 +4511,7 @@ bool eq(const Gradient &a, const Gradient &b) {
 	return eq(a.stops, b.stops);
 }
 bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
-	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment) {
+	if (a.image_kind != b.image_kind || a.url != b.url || a.image_resolution != b.image_resolution || a.size_keyword != b.size_keyword || a.repeat_x != b.repeat_x || a.repeat_y != b.repeat_y || a.origin != b.origin || a.clip != b.clip || a.attachment != b.attachment || a.blend_mode != b.blend_mode) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -4669,6 +4827,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(vertical_align)
 	PAINT(background_color)
 	PAINT(background_layers)
+	OTHER(background_layers_unpainted)
 	PAINT(box_shadow)
 	// A transform, a filter or a backdrop-filter makes its element the containing block of absolute and fixed descendants, so
 	// turning one on or off (the element going from having none of the three to having one, or back) moves them: layout. A
@@ -4713,6 +4872,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(godot_material_margin)
 	LAYOUT(line_clamp)
 	LAYOUT(display_webkit_box)
+	LAYOUT(display_grid_lanes)
+	LAYOUT(grid_lanes_direction)
+	LAYOUT(flow_tolerance)
 	LAYOUT(box_orient)
 	LAYOUT(flex_direction)
 	LAYOUT(flex_wrap)
@@ -4731,6 +4893,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(column_count)
 	LAYOUT(column_width)
 	LAYOUT(column_fill)
+	LAYOUT(column_height)
+	LAYOUT(column_wrap)
+	LAYOUT(column_rule_break)
 	LAYOUT(column_span)
 	PAINT(column_rule_width)
 	PAINT(column_rule_style)
@@ -4762,6 +4927,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(container_anchored)
 	LAYOUT(container_names)
 	LAYOUT(anchor_names)
+	LAYOUT(anchor_scope_all)
+	LAYOUT(anchor_scope_names)
 	LAYOUT(position_anchor)
 	LAYOUT(position_anchor_none)
 	LAYOUT(position_anchor_auto)
