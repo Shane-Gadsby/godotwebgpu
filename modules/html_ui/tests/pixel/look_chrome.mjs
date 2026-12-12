@@ -38,6 +38,9 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--font-render-hinting=none"];
+if (process.env.CHROME_EXPERIMENTAL) {
+	args.push("--enable-experimental-web-platform-features"); // Chrome 159 has text-transform: full-width and full-size-kana behind this
+}
 const exe = chromeExecutable();
 const browser = await launchChrome({mode: "plain", headless: true, args, pw, ...(fs.existsSync(exe) ? {executablePath: exe} : {})});
 const pages = process.argv.slice(2).length ? process.argv.slice(2) : ["game_ui"];
