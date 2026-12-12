@@ -802,7 +802,7 @@ TEST_CASE("[HtmlUI][Screens] <godot-input> draws a texture when the glyph set ha
 	CHECK(img->get_bounding_rect().size.y > 0.0f);
 	HtmlView::set_input_device("gamepad", "playstation"); // no texture for this family: the text glyph
 	view->update_now();
-	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-kind") == "svg");
+	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-kind") == (HtmlInputGlyphs::has_builtin_glyphs() ? "svg" : "text"));
 	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-label") == "Cross");
 	glyphs->set_texture("xbox", "south", Ref<Texture2D>());
 	HtmlView::set_input_device("keyboard");
@@ -816,7 +816,7 @@ TEST_CASE("[HtmlUI][Screens] the glyph set describes an action per device, with 
 	Ref<HtmlInputGlyphs> g;
 	g.instantiate();
 	Dictionary d = g->describe_action("test_describe", "keyboard", "xbox");
-	CHECK(String(d["kind"]) == "svg");
+	CHECK(String(d["kind"]) == (HtmlInputGlyphs::has_builtin_glyphs() ? "svg" : "text")); // text in a build without the bundled art
 	CHECK(String(d["label"]) == "E");
 	d = g->describe_action("test_describe", "gamepad", "playstation");
 	CHECK(String(d["label"]) == "Square");

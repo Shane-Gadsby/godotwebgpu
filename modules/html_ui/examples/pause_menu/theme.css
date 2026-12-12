@@ -153,6 +153,8 @@ godot-input {
 	color: #dfe6ff; /* the vector glyphs take the colour of the text around them */
 }
 
+/* The text caps a prompt falls back to (glyph_style = Text, a build without the bundled glyphs, a family with no art): the vector
+   glyphs above are drawn in the colour of the element, these are keys with a face of their own. */
 godot-input > span.-godot-glyph {
 	background-color: #dfe6ff;
 	border-color: #7f8ec4;

@@ -30,7 +30,9 @@
 
 #include "html_input_glyphs.h"
 
+#ifdef HTML_UI_INPUT_GLYPHS
 #include "input_glyphs/input_glyph_data.gen.h"
+#endif
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -44,6 +46,9 @@
 #include "core/templates/hashfuncs.h"
 #include "servers/display/display_server.h"
 
+// The namespace is declared by the generated glyph table, which a build without the bundled glyphs does not include.
+namespace HtmlUI {
+}
 using namespace HtmlUI;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -605,27 +610,64 @@ static Key resolved_key(const Ref<InputEventKey> &p_key) {
 	return (Key)((int64_t)code & (int64_t)KeyModifierMask::CODE_MASK);
 }
 
+// Which keyboard the prompts speak: the machine's by default, or the one a test names (HtmlInputGlyphs::set_platform_override()).
+enum PlatformLayout {
+	LAYOUT_OS,
+	LAYOUT_APPLE,
+	LAYOUT_WINDOWS,
+	LAYOUT_OTHER,
+};
+static PlatformLayout g_layout = LAYOUT_OS;
+
+static PlatformLayout current_layout() {
+	if (g_layout != LAYOUT_OS) {
+		return g_layout;
+	}
+	const String name = OS::get_singleton() ? OS::get_singleton()->get_name() : String();
+	return name == "macOS" ? LAYOUT_APPLE : (name == "Windows" ? LAYOUT_WINDOWS : LAYOUT_OTHER);
+}
+
+void HtmlInputGlyphs::set_platform_override(const String &p_os_name) {
+	g_layout = p_os_name.is_empty() ? LAYOUT_OS : (p_os_name == "macOS" ? LAYOUT_APPLE : (p_os_name == "Windows" ? LAYOUT_WINDOWS : LAYOUT_OTHER));
+}
+
+// What a key is called on the keyboard in front of the player. The engine's own name for it is fixed when the engine is compiled
+// (Meta, Windows or Command), so the layout is chosen here: an Apple keyboard has Command and Option, the others a Meta or Windows
+// key and an Alt key. Command and Option have their own glyphs (keyboard_command, keyboard_option).
+static String key_name(Key p_key) {
+	const PlatformLayout layout = current_layout();
+	if (p_key == Key::META) {
+		return layout == LAYOUT_APPLE ? "Command" : (layout == LAYOUT_WINDOWS ? "Windows" : "Meta");
+	}
+	if (p_key == Key::ALT) {
+		return layout == LAYOUT_APPLE ? "Option" : "Alt";
+	}
+	return keycode_get_string(p_key);
+}
+
 static void key_modifier_tokens(const Ref<InputEventKey> &p_key, Vector<String> &r_tokens) {
-	const bool apple = OS::get_singleton() && OS::get_singleton()->get_name() == "macOS";
+	const bool apple = current_layout() == LAYOUT_APPLE;
+	// "Command or Control" is one setting that means Ctrl on most keyboards and Command on an Apple one, whichever the machine that
+	// recorded the event stored in its flags, so the layout decides and the flags it set are not read.
 	const bool autoremap = p_key->is_command_or_control_autoremap();
-	if (p_key->is_ctrl_pressed() || (autoremap && !apple)) {
+	if (autoremap ? !apple : p_key->is_ctrl_pressed()) {
 		r_tokens.push_back(keycode_get_string(Key::CTRL));
 	}
 	if (p_key->is_shift_pressed()) {
 		r_tokens.push_back(keycode_get_string(Key::SHIFT));
 	}
 	if (p_key->is_alt_pressed()) {
-		r_tokens.push_back(keycode_get_string(Key::ALT));
+		r_tokens.push_back(key_name(Key::ALT));
 	}
-	if (p_key->is_meta_pressed() || (autoremap && apple)) {
-		r_tokens.push_back(keycode_get_string(Key::META));
+	if (autoremap ? apple : p_key->is_meta_pressed()) {
+		r_tokens.push_back(key_name(Key::META));
 	}
 }
 
 String HtmlInputGlyphs::token_for_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> k = p_event;
 	if (k.is_valid()) {
-		return keycode_get_string(resolved_key(k));
+		return key_name(resolved_key(k));
 	}
 	Ref<InputEventMouseButton> mb = p_event;
 	if (mb.is_valid()) {
@@ -674,6 +716,11 @@ String HtmlInputGlyphs::token_for_event(const Ref<InputEvent> &p_event) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The built-in vector glyphs (Kenney's Input Prompts, CC0; view/input_glyphs/input_glyphs_gen.py)
 
+#ifdef HTML_UI_INPUT_GLYPHS
+bool HtmlInputGlyphs::has_builtin_glyphs() {
+	return true;
+}
+
 String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_token) {
 	static const HashMap<String, int> index = [] {
 		HashMap<String, int> m;
@@ -697,6 +744,16 @@ String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_toke
 	}
 	return svg + "</svg>";
 }
+#else
+// Built with html_ui_input_glyphs=no: the art is not in the binary, so every prompt that is not given a glyph by a set is text.
+bool HtmlInputGlyphs::has_builtin_glyphs() {
+	return false;
+}
+
+String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_token) {
+	return String();
+}
+#endif
 
 bool HtmlInputGlyphs::icons_enabled() {
 	ProjectSettings *ps = ProjectSettings::get_singleton();
