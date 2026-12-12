@@ -1409,11 +1409,15 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		below_y += cap_bottom_heights[i];
 	}
 
-	// The table's baseline is its first row's: the lowest baseline of that row's single-row cells.
+	// The table's baseline is its first row's, and Chrome 159 takes it from the bottom of the content box of that row's single-row cells (the
+	// lowest one), not from their first line: an inline-table sits on the bottom of its first cell's content, however many lines it has and
+	// wherever vertical-align puts them (probed over thirty tables: captions, rowspans, thead and tfoot, row heights, padding and borders).
 	float table_baseline = NAN;
 	for (const TCell &c : g.cells) {
-		if (c.row == 0 && c.rowspan == 1 && !Math::is_nan(b(c.box).first_baseline)) {
-			table_baseline = Math::is_nan(table_baseline) ? b(c.box).first_baseline : MAX(table_baseline, b(c.box).first_baseline);
+		if (c.row == 0 && c.rowspan == 1) {
+			const Box &cell = b(c.box);
+			const float content_bottom = cell.border_rect.position.y + cell.border_rect.size.y - cell.border.bottom - cell.padding.bottom;
+			table_baseline = Math::is_nan(table_baseline) ? content_bottom : MAX(table_baseline, content_bottom);
 		}
 	}
 	b(p_table).first_baseline = table_baseline;

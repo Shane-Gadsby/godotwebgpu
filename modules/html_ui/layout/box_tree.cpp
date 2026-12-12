@@ -797,18 +797,28 @@ int reversed_initial_value(FlowCtx &p_ctx, NodeId p_origin, const ComputedStyle 
 }
 
 // Applies the counter properties of an element, or of a pseudo-element p_creator_parent is the parent of.
-void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element) {
+// Whether an element has style containment, which applies to every element, an inline one too.
+bool counters_contained(const ComputedStyle &p_style) {
+	return ((p_style.contain | p_style.used_contain()) & CONTAIN_STYLE) != 0;
+}
+
+// p_contained: the element has style containment, so its own counter-reset (and a list's implicit one) is not applied at all, while its
+// counter-increment and counter-set change the counters outside it (Chrome 159, probed: the subtree has a scope of its own).
+void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display, NodeId p_creator_parent, bool p_is_element, bool p_contained = false) {
 	const Dom &dom = p_ctx.dom;
 	const StringName list_item("list-item");
 	if (!p_style.counter_reset.is_empty() || !p_style.counter_increment.is_empty() || !p_style.counter_set.is_empty()) {
 		p_ctx.tree.counters_author = true;
 	}
 	for (const CounterOp &op : p_style.counter_reset) {
+		if (p_contained) {
+			break;
+		}
 		// A reversed counter without a value counts the items in its scope. (A pseudo-element's own scope is not looked ahead in.)
 		const int value = op.has_value ? op.value : (p_is_element ? reversed_initial_value(p_ctx, p_node, p_style, op.name) : 0);
 		p_ctx.counters.reset(op.name, value, p_creator_parent, op.reversed);
 	}
-	if (p_is_element && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
+	if (p_is_element && !p_contained && is_list_container(dom.get(p_node).tag) && !counter_ops_name(p_style.counter_reset, list_item)) {
 		p_ctx.counters.reset(list_item, list_reset_value(p_ctx, p_node), p_creator_parent);
 	}
 	for (const CounterOp &op : p_style.counter_increment) {
@@ -837,7 +847,11 @@ void counters_apply(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style,
 
 // An element enters the scope its children and ::before/::after are built in; counters_leave() ends it.
 void counters_enter(FlowCtx &p_ctx, NodeId p_node, const ComputedStyle &p_style, Display p_display) {
-	counters_apply(p_ctx, p_node, p_style, p_display, p_ctx.dom.get(p_node).parent, true);
+	const bool contained = counters_contained(p_style);
+	counters_apply(p_ctx, p_node, p_style, p_display, p_ctx.dom.get(p_node).parent, true, contained);
+	if (contained && (is_list_container(p_ctx.dom.get(p_node).tag) || p_display == DISPLAY_LIST_ITEM)) {
+		p_ctx.tree.counters_author = true; // (a list's number is not one an incremental layout can rebuild from its owner)
+	}
 	p_ctx.counters.push_frame();
 }
 
@@ -1497,7 +1511,23 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 	return id;
 }
 
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid);
+
+// The children of an element with style containment see none of the counters outside it and leave none behind (its own ::before and
+// ::after, built by the caller, are outside that scope: Chrome 159 shows the element's own counter-increment in its ::before).
 void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
+	const ComputedStyle *own = p_ctx.dom.get(p_element).type == NODE_ELEMENT && !p_ctx.dom.get(p_element).internal ? p_ctx.styles.get(p_ctx.dom, p_element) : nullptr;
+	const bool isolate = own && counters_contained(*own) && own->display != DISPLAY_CONTENTS;
+	if (isolate) {
+		p_ctx.counters.push_isolated_frame();
+	}
+	build_children_in_scope(p_ctx, p_parent_in, p_element, p_parent_flex_or_grid);
+	if (isolate) {
+		p_ctx.counters.pop_frame();
+	}
+}
+
+void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_parent_flex_or_grid) {
 	const Dom &dom = p_ctx.dom;
 	BoxId p_parent = p_parent_in;
 	BoxId open_run = INVALID_BOX; // flex/grid: the anonymous item collecting the current run of text

@@ -29,7 +29,10 @@
 /**************************************************************************/
 
 #include "../layout/text_range_rects.h"
+#include "find_fold_table.inc"
 #include "html_view.h"
+
+#include "servers/text/text_server.h"
 
 using namespace HtmlUI;
 
@@ -183,16 +186,65 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 		}
 	}
 	flush();
-	const String needle = find.case_sensitive ? find.query : find.query.to_lower();
+	// Case-insensitive find is accent-insensitive too, as Chrome's: "cafe" finds "Café" and "café" finds "cafe", a ligature or ß matches its
+	// letters (NFKD without the marks, ß as ss). Each folded character remembers the characters of the text it came from.
+	TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
+	HashMap<char32_t, String> fold_cache;
+	auto fold = [&](const String &p_text, Vector<int> *r_from, Vector<int> *r_to) {
+		String out;
+		for (int i = 0; i < p_text.length(); i++) {
+			const char32_t c = p_text[i];
+			String f;
+			if (c < 0x80) {
+				f = String::chr(c).to_lower();
+			} else if (const String *known = fold_cache.getptr(c)) {
+				f = *known;
+			} else {
+				bool tabled = false;
+				if (c == 0xDF) { // ß
+					f = "ss";
+					tabled = true;
+				}
+				for (const FoldEntry &e : FIND_FOLD_TABLE) {
+					if (!tabled && e.code == c) {
+						f = e.text;
+						tabled = true;
+						break;
+					}
+				}
+				if (!tabled) {
+					f = ts ? ts->strip_diacritics(String::chr(c)) : String::chr(c);
+				}
+				f = f.to_lower();
+				fold_cache[c] = f;
+			}
+			for (int k = 0; k < f.length(); k++) {
+				out += f[k];
+				if (r_from) {
+					r_from->push_back(i);
+					r_to->push_back(i + 1);
+				}
+			}
+		}
+		return out;
+	};
+	const String needle = find.case_sensitive ? find.query : fold(find.query, nullptr, nullptr);
+	if (needle.is_empty()) {
+		_find_set_highlights();
+		return;
+	}
 	for (const FindStream &s : streams) {
-		const String hay = find.case_sensitive ? s.text : s.text.to_lower();
+		Vector<int> from_map, to_map;
+		const String hay = find.case_sensitive ? s.text : fold(s.text, &from_map, &to_map);
 		int pos = 0;
 		while (pos <= hay.length() - needle.length()) {
-			const int at = hay.find(needle, pos);
-			if (at < 0) {
+			const int found = hay.find(needle, pos);
+			if (found < 0) {
 				break;
 			}
-			const int end = at + needle.length();
+			const int folded_end = found + needle.length();
+			const int at = find.case_sensitive ? found : from_map[found];
+			const int end = find.case_sensitive ? folded_end : to_map[folded_end - 1];
 			FindMatch m;
 			for (const FindSegment &seg : s.segments) {
 				const int lo = MAX(at, seg.from), hi = MIN(end, seg.from + seg.length);
@@ -206,7 +258,7 @@ void HtmlView::_find_rebuild(bool p_keep_current) {
 				}
 			}
 			find.matches.push_back(m);
-			pos = end;
+			pos = folded_end;
 		}
 	}
 	if (p_keep_current && !find.matches.is_empty()) {
