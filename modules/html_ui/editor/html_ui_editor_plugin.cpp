@@ -34,6 +34,7 @@
 #include "css_source_patcher.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
+#include "html_preview_map.h"
 #include "html_source_patcher.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
@@ -50,6 +51,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/os/os.h"
 #include "core/string/translation_server.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/editor_node.h"
@@ -62,6 +64,7 @@
 #include "scene/gui/button.h"
 #include "scene/gui/check_button.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/flow_container.h"
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
@@ -166,11 +169,46 @@ void HtmlUIOverlay::_notification(int p_what) {
 			draw_string(font, at + Point2(3 * px, font->get_ascent(size) + px), p_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1));
 		}
 	};
+	// The elements of the style rule the code's caret is in.
+	if (!matches.is_empty()) {
+		const Color fill = Color(1.0, 0.62, 0.15, 0.16);
+		const Color line = Color(1.0, 0.62, 0.15, 0.95);
+		for (int i = 0; i < matches.size(); i++) {
+			draw_rect(matches[i], fill);
+			draw_rect(matches[i], line, false, 2.0 * px);
+		}
+		Ref<Font> font = get_theme_font(SNAME("main"), EditorStringName(EditorFonts));
+		int font_size = get_theme_font_size(SNAME("main_size"), EditorStringName(EditorFonts));
+		if (font.is_valid() && !matches_label.is_empty()) {
+			const float size = font_size * px;
+			const Size2 text_size = font->get_string_size(matches_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size);
+			Point2 at = Point2(matches[0].position.x, matches[0].position.y - text_size.y - 2 * px);
+			if (at.y < 0) {
+				at.y = matches[0].get_end().y + 2 * px;
+			}
+			draw_rect(Rect2(at, text_size + Size2(6 * px, 2 * px)), Color(0.35, 0.2, 0.05, 0.95));
+			draw_string(font, at + Point2(3 * px, font->get_ascent(size) + px), matches_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 0.95, 0.85));
+		}
+	}
 	if (has_hover) {
 		draw_box(hover_box, hover_label, 0.8f, false);
 	}
 	if (has_selection) {
 		draw_box(selection, label, 1.0f, true);
+	}
+}
+
+void HtmlUIOverlay::set_matches(const Vector<Rect2> &p_rects, const String &p_label) {
+	matches = p_rects;
+	matches_label = p_label;
+	queue_redraw();
+}
+
+void HtmlUIOverlay::clear_matches() {
+	if (!matches.is_empty()) {
+		matches.clear();
+		matches_label = String();
+		queue_redraw();
 	}
 }
 
@@ -379,6 +417,7 @@ String _simplify_whitespace(const String &p_text) {
 
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
+	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
 }
 
 HtmlUIEditor::HtmlUIEditor() {
@@ -395,11 +434,13 @@ void HtmlUIEditor::_build_ui() {
 	add_child(root);
 
 	// Toolbar.
-	HBoxContainer *bar = memnew(HBoxContainer);
+	// A flow, so a narrow window wraps the toolbar instead of making the whole screen wider than the window.
+	HFlowContainer *bar = memnew(HFlowContainer);
 	root->add_child(bar);
 	file_label = memnew(Label);
 	file_label->set_text(TTR("No HTML document open. Open an .html file to edit it here."));
 	file_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	file_label->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
 	file_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	bar->add_child(file_label);
 
@@ -434,10 +475,34 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(zoom_option);
 	device_option->select(1);
 
+	page_option = memnew(OptionButton);
+	page_option->set_tooltip_text(TTR("The page the preview shows while a style sheet is edited. Pages that link the sheet come first."));
+	page_option->set_fit_to_longest_item(false);
+	page_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	page_option->hide();
+	page_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_page_selected));
+	bar->add_child(page_option);
+
+	file_option = memnew(OptionButton);
+	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
+	file_option->set_fit_to_longest_item(false);
+	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	file_option->hide();
+	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
+	bar->add_child(file_option);
+
 	source_toggle = memnew(CheckButton);
 	source_toggle->set_text(TTR("Source"));
+	source_toggle->set_pressed_no_signal(true);
 	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_source_toggled));
 	bar->add_child(source_toggle);
+	beside_button = memnew(Button);
+	beside_button->set_toggle_mode(true);
+	beside_button->set_pressed_no_signal(true);
+	beside_button->set_text(TTR("Side by side"));
+	beside_button->set_tooltip_text(TTR("Show the source beside the preview. Under it when the window is too narrow to keep the preview a usable size."));
+	beside_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_beside_toggled));
+	bar->add_child(beside_button);
 	pick_button = memnew(Button);
 	pick_button->set_toggle_mode(true);
 	pick_button->set_text(TTR("Pick element"));
@@ -447,14 +512,16 @@ void HtmlUIEditor::_build_ui() {
 	tools = memnew(HtmlUIEditorTools(this));
 	tools->build_toolbar(bar);
 
-	HSplitContainer *main_split = memnew(HSplitContainer);
+	main_split = memnew(HSplitContainer);
 	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	main_split->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_update_layout));
 	root->add_child(main_split);
 
 	// Left: DOM tree and palette.
 	VSplitContainer *left = memnew(VSplitContainer);
-	left->set_custom_minimum_size(Size2(240, 0) * EDSCALE);
+	left->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_DOM, 0) * EDSCALE);
 	main_split->add_child(left);
+	left_column = left;
 
 	VBoxContainer *dom_box = memnew(VBoxContainer);
 	dom_box->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -513,16 +580,23 @@ void HtmlUIEditor::_build_ui() {
 	palette_buttons->add_child(after);
 
 	// Centre: preview over the source.
-	HSplitContainer *right_split = memnew(HSplitContainer);
+	SplitContainer *right_split = memnew(SplitContainer);
 	right_split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	main_split->add_child(right_split);
+	panels_split = right_split;
 
-	VSplitContainer *centre = memnew(VSplitContainer);
+	// The preview and the source: side by side, or one over the other when the window is too narrow to keep the preview usable.
+	centre = memnew(SplitContainer);
 	centre->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	centre->set_vertical(false);
+	centre->set_stretch_ratio(2.2); // Under the preview the Styles pane gets the smaller share.
 	right_split->add_child(centre);
 
 	preview_scroll = memnew(ScrollContainer);
 	preview_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	preview_scroll->set_stretch_ratio(1.7); // The preview gets more of the room than the source.
+	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE); // The layout (PreviewLayout) keeps it larger.
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
 	centre->add_child(preview_scroll);
 
@@ -565,17 +639,33 @@ void HtmlUIEditor::_build_ui() {
 	code_edit->set_draw_line_numbers(true);
 	code_edit->set_indent_size(4);
 	code_edit->set_auto_indent_enabled(true);
-	code_edit->hide();
-	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_source_text_changed));
+	// A line longer than the column wraps: the source is never scrolled sideways to read the end of a tag.
+	code_edit->set_line_wrapping_mode(TextEdit::LINE_WRAPPING_BOUNDARY);
+	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
+	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
+	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
 	centre->add_child(code_edit);
 	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
 	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
+	// The preview follows the code editor's own analysis: it never analyses the text again.
+	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
 
 	source_timer = memnew(Timer);
 	source_timer->set_one_shot(true);
-	source_timer->set_wait_time(0.5);
-	source_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_source_edited));
+	source_timer->set_wait_time(1.0);
+	source_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_save_timeout));
 	add_child(source_timer);
+	preview_timer = memnew(Timer);
+	preview_timer->set_one_shot(true);
+	preview_timer->set_wait_time(0.1);
+	preview_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_preview_timeout));
+	add_child(preview_timer);
+	caret_timer = memnew(Timer);
+	caret_timer->set_one_shot(true);
+	caret_timer->set_wait_time(0.06);
+	caret_timer->connect("timeout", callable_mp(this, &HtmlUIEditor::_sync_from_caret));
+	add_child(caret_timer);
 
 	// Right: panels.
 	tabs = memnew(TabContainer);
@@ -715,38 +805,75 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 		clear_document();
 		return;
 	}
-	path = document->get_path();
 	selected_node = -1;
-	if (path.is_empty() || path.contains("::")) {
+	_clear_rule_tint();
+	overlay->clear_matches();
+	const String file = document->get_path();
+	const bool valid_file = !file.is_empty() && !file.contains("::");
+	code_role = document->is_class("CssStyleSheet") ? CODE_STYLESHEET : CODE_PAGE;
+	code_path = valid_file ? file : String();
+	page_option->set_visible(code_role == CODE_STYLESHEET);
+	if (!valid_file) {
+		path = String();
 		source = String();
-		_show_status(TTR("Only an .html file can be edited here, not a built-in resource."), true);
-	} else {
+		code_text = String();
+		_show_status(TTR("Only a file of the project can be edited here, not a built-in resource."), true);
+	} else if (code_role == CODE_PAGE) {
+		path = file;
 		source = FileAccess::get_file_as_string(path);
+		code_text = source;
+	} else {
+		code_text = FileAccess::get_file_as_string(code_path);
+		_fill_pages(); // Sets `path` to the page the preview shows, and its text.
 	}
-	file_label->set_text(path);
+	if (code_role == CODE_PAGE || path.is_empty()) {
+		source = code_role == CODE_PAGE ? source : String();
+	}
+	file_label->set_text(valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String());
 	_rescan();
 	updating_ui = true;
-	html_code_editor->set_path(path.is_empty() || path.contains("::") ? String("res://source.html") : path);
-	code_edit->set_text(source);
+	html_code_editor->set_path(valid_file ? code_path : String("res://source.html"));
+	code_edit->set_text(code_text);
 	updating_ui = false;
+	loaded_path = String();
+	_fill_files();
 	_refresh_all();
+	if (html_code_editor->is_document_current()) {
+		_sync_from_caret();
+	}
 }
 
 void HtmlUIEditor::clear_document() {
 	document.unref();
 	path = String();
 	source = String();
+	code_path = String();
+	code_text = String();
+	code_role = CODE_PAGE;
+	page_option->hide();
+	file_option->hide();
 	selected_node = -1;
+	_clear_rule_tint();
+	overlay->clear_matches();
 	tree = HtmlSourceTree();
 	file_label->set_text(TTR("No HTML document open. Open an .html file to edit it here."));
 	_refresh_all();
 }
 
 void HtmlUIEditor::_rescan() {
+	stats.scans++;
 	tree = HtmlSourceTree::scan(source);
 }
 
 void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
+	if (code_role == CODE_STYLESHEET && !code_path.is_empty() && p_resources.has(code_path)) {
+		const String css = FileAccess::get_file_as_string(code_path);
+		if (css != code_text) {
+			_set_code_text(css);
+			_reload_preview();
+			_refresh_selection_panels();
+		}
+	}
 	if (path.is_empty() || !p_resources.has(path)) {
 		return;
 	}
@@ -756,9 +883,9 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 	}
 	source = text;
 	_rescan();
-	updating_ui = true;
-	code_edit->set_text(source);
-	updating_ui = false;
+	if (code_role == CODE_PAGE) {
+		_set_code_text(source);
+	}
 	_refresh_all();
 }
 
@@ -780,6 +907,9 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 	}
 	if (p_path != path) {
 		_write_file(p_path, p_text);
+		if (code_role == CODE_STYLESHEET && p_path == code_path) {
+			_set_code_text(p_text);
+		}
 		_reload_preview();
 		_refresh_selection_panels();
 		return;
@@ -791,11 +921,9 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 	source = p_text;
 	_write_file(path, source);
 	_rescan();
-	updating_ui = true;
-	int line = code_edit->get_caret_line();
-	code_edit->set_text(source);
-	code_edit->set_caret_line(MIN(line, code_edit->get_line_count() - 1));
-	updating_ui = false;
+	if (code_role == CODE_PAGE) {
+		_set_code_text(source);
+	}
 	Vector<int> after;
 	tree.get_elements(after);
 	selected_node = -1;
@@ -872,6 +1000,27 @@ String HtmlUIEditor::_node_label(int p_node) const {
 }
 
 void HtmlUIEditor::_refresh_dom_tree() {
+	// Typing changes the text of a page far more often than its structure: the tree is built again only when an element, its label,
+	// its place or its index in the source tree changed (the items carry the index).
+	uint32_t signature = 0x811c9dc5;
+	Vector<int> elements;
+	tree.get_elements(elements);
+	for (int node : elements) {
+		signature = (signature ^ (uint32_t)node) * 16777619u;
+		signature = (signature ^ (uint32_t)tree.get(node).parent) * 16777619u;
+		signature = (signature ^ _node_label(node).hash()) * 16777619u;
+	}
+	if (signature == dom_signature && !dom_items.is_empty() && dom_items.size() == elements.size()) {
+		updating_ui = true;
+		if (dom_items.has(selected_node)) {
+			dom_items[selected_node]->select(0);
+		} else {
+			dom_tree->deselect_all();
+		}
+		updating_ui = false;
+		return;
+	}
+	dom_signature = signature;
 	updating_ui = true;
 	dom_tree->clear();
 	dom_items.clear();
@@ -928,8 +1077,20 @@ void HtmlUIEditor::_reload_preview() {
 		marks.push_back(SourceEdit(at, at, vformat(" data-hu-n=\"%d\"", i)));
 	}
 	String marked = SourceText::apply_edits(source, marks);
+	// The same page again keeps its scroll position: typing must not throw the preview back to the top.
+	const bool same_page = loaded_path == path;
+	const Variant scroll = same_page ? view->call("get_scroll_offset") : Variant();
+	const uint64_t started = OS::get_singleton()->get_ticks_usec();
 	view->call("load_html_string", marked, path);
 	view->call("update_now");
+	if (same_page && scroll.get_type() == Variant::VECTOR2) {
+		view->call("set_scroll_offset", scroll);
+	}
+	loaded_path = path;
+	stats.reloads++;
+	stats.last_reload_ms = (OS::get_singleton()->get_ticks_usec() - started) / 1000.0;
+	stats.worst_reload_ms = MAX(stats.worst_reload_ms, stats.last_reload_ms);
+	reload_ms = reload_ms <= 0 ? stats.last_reload_ms : reload_ms * 0.5 + stats.last_reload_ms * 0.5;
 	_refresh_overlay();
 	tools->document_reloaded();
 }
@@ -952,7 +1113,8 @@ void HtmlUIEditor::_apply_zoom() {
 		if (size.x > 0 && size.y > 0 && avail.x > 0 && avail.y > 0) {
 			z = MIN(1.0f, MIN(avail.x / size.x, avail.y / size.y));
 		}
-		zoom = CLAMP(z, 0.05f, 1.0f);
+		// Fit never goes below what stays legible: a narrow preview scrolls instead of shrinking the page to a postage stamp.
+		zoom = CLAMP(z, 0.4f, 1.0f);
 	}
 	stage->set_scale(Vector2(zoom, zoom));
 	holder->set_custom_minimum_size(size * zoom);
@@ -1002,27 +1164,7 @@ void HtmlUIEditor::_preview_resized() {
 
 void HtmlUIEditor::_source_toggled(bool p_on) {
 	code_edit->set_visible(p_on);
-}
-
-void HtmlUIEditor::_source_text_changed() {
-	if (updating_ui) {
-		return;
-	}
-	source_timer->start();
-}
-
-void HtmlUIEditor::_source_edited() {
-	if (path.is_empty()) {
-		return;
-	}
-	// Typing in the source is the text editor's own history; the file follows it without an undo step of ours.
-	source = code_edit->get_text();
-	_write_file(path, source);
-	_rescan();
-	if (!tree.is_valid_node(selected_node)) {
-		selected_node = -1;
-	}
-	_refresh_all();
+	_update_layout();
 }
 
 // ---- Selection ----
@@ -1111,16 +1253,14 @@ int HtmlUIEditor::test_node_at(const Point2 &p_point) {
 }
 
 void HtmlUIEditor::test_click_node(int p_node) {
+	// A click in the preview selects the element and shows it in the source: its start tag in the page, its rule in the style
+	// sheet (_select_node does both). With the source hidden, picking a point at the page opens it.
 	const bool was_picking = pick_active;
 	_select_node(p_node);
 	if (was_picking) {
-		// Picked: the pick ends, and the source shows the element it came from.
 		pick_button->set_pressed(false);
 		if (p_node >= 0 && !source_toggle->is_pressed()) {
 			source_toggle->set_pressed(true);
-		}
-		if (p_node >= 0) {
-			_select_source_location(p_node);
 		}
 	}
 }
@@ -1179,7 +1319,7 @@ void HtmlUIEditor::input(const Ref<InputEvent> &p_event) {
 
 // Selects the start tag of the element in the source view, so its place in the file is the selection.
 void HtmlUIEditor::_select_source_location(int p_node) {
-	if (!code_edit || !tree.is_valid_node(p_node) || !tree.get(p_node).start_tag_span.is_valid()) {
+	if (!code_edit || code_role != CODE_PAGE || !tree.is_valid_node(p_node) || !tree.get(p_node).start_tag_span.is_valid()) {
 		return;
 	}
 	const HtmlUI::SourceSpan span = tree.get(p_node).start_tag_span;
@@ -1188,12 +1328,12 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 	HtmlUI::css_offset_to_line_column(source, span.end, l2, c2);
 	updating_ui = true;
 	code_edit->select(l1 - 1, c1 - 1, l2 - 1, c2 - 1);
-	code_edit->center_viewport_to_caret();
+	_show_in_code();
 	updating_ui = false;
 	_show_status(vformat(TTR("<%s> at %s:%d"), tree.get(p_node).tag, path.get_file(), l1));
 }
 
-void HtmlUIEditor::_select_node(int p_node, bool p_update_tree) {
+void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 	selected_node = tree.is_valid_node(p_node) && tree.get(p_node).type == HtmlSourceNode::ELEMENT ? p_node : -1;
 	if (p_update_tree) {
 		updating_ui = true;
@@ -1206,8 +1346,12 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree) {
 		updating_ui = false;
 	}
 	_refresh_selection_panels();
-	if (selected_node >= 0) {
-		_select_source_location(selected_node);
+	if (p_reveal) {
+		_clear_rule_tint();
+		if (selected_node >= 0) {
+			_select_source_location(selected_node);
+			_reveal_rule();
+		}
 	}
 }
 
@@ -1791,7 +1935,7 @@ void HtmlUIEditor::_palette_activated(int p_index) {
 // ---- Plugin ----
 
 bool HtmlUIEditorPlugin::handles(Object *p_object) const {
-	return p_object && p_object->is_class("HtmlDocument");
+	return p_object && (p_object->is_class("HtmlDocument") || p_object->is_class("CssStyleSheet"));
 }
 
 void HtmlUIEditorPlugin::edit(Object *p_object) {
