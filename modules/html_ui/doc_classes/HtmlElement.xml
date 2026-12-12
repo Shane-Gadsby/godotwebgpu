@@ -63,10 +63,23 @@
 				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
 			</description>
 		</method>
+		<method name="can_play_type">
+			<return type="String" />
+			<param index="0" name="type" type="String" />
+			<description>
+				For a [code]&lt;video&gt;[/code]: [code]canPlayType()[/code] for the formats the engine plays, as Chrome answers for its own. [code]""[/code] when it cannot, [code]"maybe"[/code] for the container alone ([code]video/ogg[/code] or [code]application/ogg[/code]) and [code]"probably"[/code] when the [code]codecs[/code] it names are all ones the engine plays (Theora and Vorbis). This is what a [code]type[/code] attribute on a [code]&lt;source&gt;[/code] child is checked with.
+			</description>
+		</method>
+		<method name="get_current_src">
+			<return type="String" />
+			<description>
+				For a [code]&lt;video&gt;[/code]: [code]currentSrc[/code], the file that plays, as written. It is the [code]src[/code] attribute, or when there is none the first [code]&lt;source&gt;[/code] child whose [code]media[/code] query holds, whose [code]type[/code] the engine can play and whose file loads. The choice is made once, when the video is first given its sources, as in a browser. Empty when none could be played.
+			</description>
+		</method>
 		<method name="get_playback_rate">
 			<return type="float" />
 			<description>
-				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. See [method set_playback_rate].
+				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. For a [code]&lt;video&gt;[/code] it is [code]playbackRate[/code] (1 is normal speed). See [method set_playback_rate].
 			</description>
 		</method>
 		<method name="get_progress">
@@ -245,7 +258,7 @@
 			<return type="void" />
 			<param index="0" name="rate" type="float" />
 			<description>
-				Sets the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) (the [code]speed[/code] attribute sets the starting one). 1 is as made, 2 twice as fast, 0.5 half, a negative number plays backwards (a stopped animation then starts at its end). Clamped to plus or minus 64.
+				Sets the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) (the [code]speed[/code] attribute sets the starting one). 1 is as made, 2 twice as fast, 0.5 half, a negative number plays backwards (a stopped animation then starts at its end). Clamped to plus or minus 64. On a [code]&lt;video&gt;[/code] it sets [code]playbackRate[/code]: from 0 to 16 (the engine does not play video backwards, a negative rate is refused), the overflow menu's [i]Playback speed[/i] list sets it too, and a [code]ratechange[/code] event follows a change.
 			</description>
 		</method>
 		<method name="set_progress">

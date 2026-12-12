@@ -418,12 +418,12 @@
  },
  "svg_use": {
   "channel": 24,
-  "off": 0.002,
+  "off": 0.005,
   "mean": 0.4
  },
  "svg_use_2x": {
   "channel": 24,
-  "off": 0.002,
+  "off": 0.005,
   "mean": 0.4
  },
  "inline_fragment_paint": {
@@ -435,5 +435,11 @@
   "channel": 32,
   "off": 0.03,
   "mean": 2.0
+ },
+ "video_menu_*": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 1.0,
+  "blur": 0.8
  }
 }

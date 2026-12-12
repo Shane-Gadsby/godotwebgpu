@@ -307,6 +307,73 @@ bool candidates_from(const String &p_srcset, const String &p_sizes, const String
 
 } // namespace
 
+int video_can_play_type(const String &p_type) {
+	const String t = p_type.strip_edges();
+	const int semi = t.find_char(';');
+	const String essence = (semi < 0 ? t : t.substr(0, semi)).strip_edges().to_lower();
+	if (essence != "video/ogg" && essence != "application/ogg") {
+		return 0;
+	}
+	if (semi < 0) {
+		return 1;
+	}
+	int result = 1;
+	for (const String &raw : t.substr(semi + 1).split(";")) {
+		const String param = raw.strip_edges();
+		const int eq = param.find_char('=');
+		if (eq < 0 || param.substr(0, eq).strip_edges().to_lower() != "codecs") {
+			continue;
+		}
+		String value = param.substr(eq + 1).strip_edges();
+		if (value.begins_with("'")) {
+			return 0;
+		}
+		if (value.length() >= 2 && value.begins_with("\"") && value.ends_with("\"")) {
+			value = value.substr(1, value.length() - 2);
+		}
+		if (value.strip_edges().is_empty()) {
+			continue; // codecs="" names nothing
+		}
+		for (const String &codec : value.split(",")) {
+			const String c = codec.strip_edges().to_lower();
+			if (c != "theora" && c != "vorbis") {
+				return 0;
+			}
+		}
+		result = 2;
+	}
+	return result;
+}
+
+void select_video_sources(const Dom &p_dom, NodeId p_video, const MediaEnvironment *p_env, Vector<String> &r_urls) {
+	static const StringName src_name("src"), type_name("type"), media_name("media"), source_tag("source");
+	static const MediaEnvironment default_env;
+	const MediaEnvironment &env = p_env ? *p_env : default_env;
+	for (NodeId s = p_dom.get(p_video).first_child; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+		const Node &sn = p_dom.get(s);
+		if (sn.type != NODE_ELEMENT || sn.tag != source_tag || sn.internal) {
+			continue;
+		}
+		const String *src = p_dom.get_attribute(s, src_name);
+		if (!src || src->strip_edges().is_empty()) {
+			continue;
+		}
+		if (const String *media = p_dom.get_attribute(s, media_name)) {
+			CssTokenList tokens;
+			css_tokenize(*media, tokens);
+			if (!media->strip_edges().is_empty() && !css_media_query_matches(tokens, env)) {
+				continue;
+			}
+		}
+		if (const String *type = p_dom.get_attribute(s, type_name)) {
+			if (!type->strip_edges().is_empty() && video_can_play_type(*type) == 0) {
+				continue;
+			}
+		}
+		r_urls.push_back(src->strip_edges());
+	}
+}
+
 ImageSource select_image_source(const Dom &p_dom, NodeId p_img, const MediaEnvironment *p_env) {
 	static const StringName src_name("src"), srcset_name("srcset"), sizes_name("sizes"), type_name("type"), media_name("media"), source_tag("source"), picture_tag("picture");
 	ImageSource result;

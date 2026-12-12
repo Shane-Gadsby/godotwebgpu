@@ -760,6 +760,9 @@
 		<member name="mouse_passthrough_empty" type="bool" setter="set_mouse_passthrough_empty" getter="get_mouse_passthrough_empty" default="true">
 			When [code]true[/code], points over nothing but a transparent root or body let the mouse through to what is under the view (for HUDs).
 		</member>
+		<member name="picture_in_picture_enabled" type="bool" setter="set_picture_in_picture_enabled" getter="is_picture_in_picture_enabled" default="false">
+			Whether the overflow menu of a [code]&lt;video controls&gt;[/code] has [i]Picture-in-picture[/i], as [code]document.pictureInPictureEnabled[/code] is in a browser. Off, because a view has no second window to put the picture in, and Chrome leaves the entry out where it cannot do it too. Turn it on when the game provides its own picture-in-picture: choosing the entry sends an [code]enterpictureinpicture[/code] event to the video (it bubbles, and also reaches [signal html_event]), and the game does the rest. A video with [code]disablepictureinpicture[/code] never shows it.
+		</member>
 		<member name="font_load_delay" type="float" setter="set_font_load_delay" getter="get_font_load_delay" default="0.0">
 			Seconds every [code]@font-face[/code] font takes to arrive. At [code]0[/code] a face is there as soon as the document is, and [code]font-display[/code] changes nothing. With a delay (a slow disk, or a test, or the project setting [code]html_ui/debug/font_load_delay[/code]) the periods run as in Chrome: text set in a face that is not there is invisible for [code]font-display: block[/code] (and [code]auto[/code]) for 3 s and for [code]fallback[/code] and [code]optional[/code] for 100 ms, in the fallback font after that and with [code]swap[/code] from the start; the font swaps in when it arrives, except for [code]fallback[/code] after 3 s and [code]optional[/code] after 100 ms.
 		</member>

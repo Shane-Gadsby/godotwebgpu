@@ -1322,6 +1322,7 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
+			video_controls.pointer_over(*this, INVALID_NODE);
 			drag_drop.mouse_exit(*this);
 		} break;
 		case NOTIFICATION_DRAG_END: {
@@ -2108,6 +2109,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
+	ClassDB::bind_method(D_METHOD("set_picture_in_picture_enabled", "enabled"), &HtmlView::set_picture_in_picture_enabled);
+	ClassDB::bind_method(D_METHOD("is_picture_in_picture_enabled"), &HtmlView::is_picture_in_picture_enabled);
 	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
@@ -2154,6 +2157,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "picture_in_picture_enabled"), "set_picture_in_picture_enabled", "is_picture_in_picture_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);

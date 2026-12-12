@@ -40,6 +40,7 @@
 
 class HtmlView;
 class SubViewport;
+class VideoStream;
 class VideoStreamPlayer;
 
 // <canvas>, <video>, <lottie> and <iframe> of one HtmlView (view/html_media.cpp).
@@ -80,6 +81,10 @@ class MediaHost : public MediaProvider {
 		Vector2 last_size;
 		bool muted = false; // the muted attribute, or the mute button: the player is silent, the volume is kept
 		float volume = 1.0f;
+		double rate = 1.0; // playbackRate (the player's speed scale)
+		String current_src; // the file that plays (currentSrc): the src attribute, or the <source> that was chosen
+		bool from_source = false; // current_src came from a <source> child
+		String source_sig; // the playable-looking <source> urls the last selection was made from
 		double last_timeupdate = -1.0; // the stream position the last `timeupdate` was for
 		double timeupdate_clock = 0.0;
 		bool last_playing = false;
@@ -117,6 +122,7 @@ class MediaHost : public MediaProvider {
 	Vector<PendingEvent> pending_events;
 
 	void _sync_video(NodeId p_node);
+	Ref<VideoStream> _load_video_stream(const String &p_src, bool p_warn);
 	void _sync_frame(NodeId p_node);
 	void _sync_lottie(NodeId p_node);
 	void _free_lottie(NodeId p_node);
@@ -174,6 +180,11 @@ public:
 	bool video_is_muted(NodeId p_node) const;
 	void video_set_volume(NodeId p_node, float p_volume);
 	float video_get_volume(NodeId p_node) const;
+	// playbackRate: 1 is normal speed; `ratechange` fires when it changes. Negative and absurd rates are refused (the engine does not play backwards).
+	void video_set_rate(NodeId p_node, double p_rate);
+	double video_get_rate(NodeId p_node) const;
+	// currentSrc: the file the video plays, as written (empty when none could be played).
+	String video_get_current_src(NodeId p_node) const;
 	VideoStreamPlayer *get_video_player(NodeId p_node) const { return _player(p_node); }
 
 	// <lottie> and <img src=x.json>; play(), pause(), the time and the duration go through the video_* calls above.

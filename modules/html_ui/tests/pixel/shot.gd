@@ -104,6 +104,12 @@ func _run() -> void:
 		view.position = Vector2.ZERO
 		view.size = Vector2(SIZE)
 		var source := FileAccess.get_file_as_string(path)
+		# <meta name="pixel-view" content="picture_in_picture_enabled=true">: properties of the HtmlView itself (the engine's own, so no Chrome twin sets them).
+		var vm := RegEx.create_from_string("name=\"pixel-view\" content=\"([^\"]*)\"").search(source)
+		if vm != null:
+			for kv in vm.get_string(1).split(";", false):
+				var pair := kv.split("=")
+				view.set(pair[0].strip_edges(), str_to_var(pair[1].strip_edges()))
 		view.call("load_html_string", source, path)
 		view.call("update_now")
 		await _run_actions(view, source)
