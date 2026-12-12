@@ -102,13 +102,28 @@ h1, h2, h3, p { margin: 0; }
    ------------------------------------------------------------------------------------------------------------------ */
 
 button {
-	background: var(--ui-button-background);
+	background: var(--ui-surface-raised);
 	color: var(--ui-text);
 	border: var(--ui-border-width) var(--ui-border-style) var(--ui-border);
 	border-radius: var(--ui-radius);
 	padding: 0.55rem 1.1rem;
 	font: inherit;
 	font-weight: var(--ui-weight-bold);
+}
+
+/* What only a page can do: a gradient, a cut corner, a transition. The Theme has no item for them, and a selector that needs one of
+   the kit's containers keeps these declarations off the Button type (the Theme's stand-in page has none). They come before the states,
+   so a state's flat colour wins on a tie. */
+:is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button {
+	background: var(--ui-button-background);
+	box-sizing: border-box;
+	min-height: var(--ui-touch-min);
+	text-transform: var(--ui-label-transform);
+	letter-spacing: var(--ui-label-spacing);
+	text-align: center;
+	clip-path: var(--ui-btn-clip);
+	transition: background-color var(--ui-speed), border-color var(--ui-speed), box-shadow var(--ui-speed), transform var(--ui-speed);
+	-godot-haptic: light;
 }
 
 button:hover {
@@ -130,19 +145,9 @@ button:disabled {
 	box-shadow: none;
 }
 
-/* What only a page can do (the Theme has no item for it; a context selector keeps these rules off the Button type). */
-body button {
-	box-sizing: border-box;
-	min-height: var(--ui-touch-min);
-	text-transform: var(--ui-label-transform);
-	letter-spacing: var(--ui-label-spacing);
-	text-align: center;
-	clip-path: var(--ui-btn-clip);
-	transition: background-color var(--ui-speed), border-color var(--ui-speed), box-shadow var(--ui-speed), transform var(--ui-speed);
-	-godot-haptic: light;
-}
-body button:focus { outline: none; }
-body button:active { transform: translateY(1px); }
+/* After the states, so they win on a tie: a page's button has no outline and moves a pixel when pressed. */
+:is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:focus { outline: none; }
+:is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button:active { transform: translateY(1px); }
 
 button.primary {
 	background: var(--ui-accent);

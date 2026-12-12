@@ -31,6 +31,7 @@ var _dir := ""
 var _tokens: CssStyleSheet
 var _rules: CssStyleSheet
 var _started := false
+var _views: Array[WeakRef] = []
 
 
 static func get_instance() -> RefCounted:
@@ -121,16 +122,18 @@ func get_sheets() -> Array[CssStyleSheet]:
 	return [_tokens, _rules] as Array[CssStyleSheet]
 
 
-## Gives an HtmlView the kit's sheets and keeps them current when the style changes.
+## Gives an HtmlView the kit's sheets and keeps them current when the style changes (the kit only holds a weak reference).
 func prepare_view(view: HtmlView) -> void:
 	view.stylesheets = get_sheets()
-	if not style_changed.is_connected(_restyle.bind(view)):
-		style_changed.connect(_restyle.bind(view), CONNECT_REFERENCE_COUNTED)
+	_views = _views.filter(func(r: WeakRef): return r.get_ref() != null)
+	_views.append(weakref(view))
 
 
-func _restyle(_name: String, view: HtmlView) -> void:
-	if is_instance_valid(view):
-		view.stylesheets = get_sheets()
+func _restyle_views() -> void:
+	for r in _views:
+		var view := r.get_ref() as HtmlView
+		if view:
+			view.stylesheets = get_sheets()
 
 
 ## Switches to a preset ("clean", "scifi", "fantasy") or back to the project's own tokens ("").
@@ -142,6 +145,7 @@ func set_style(style_name: String) -> void:
 	var theme := ThemeDB.get_project_theme()
 	if theme != null and theme.stylesheet != null:
 		theme.stylesheet = _theme_entry()
+	_restyle_views()
 	style_changed.emit(style_name)
 
 
