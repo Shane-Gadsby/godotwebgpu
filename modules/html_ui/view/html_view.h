@@ -621,6 +621,15 @@ private:
 	bool theme_variables_used = false; // The page spells out a --theme-* name.
 	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
 	void _sync_theme_variables();
+	// Style variables (ThemeDB::set_style_variable, Theme::set_stylesheet_variable_override, a Theme's sheet): a page that spells out a
+	// custom property reads the value of the nearest Theme in scope as a user agent default (its own rules win), and the values set
+	// at runtime as the last, important rule of the document, so they win over the page's own for the root and all it contains.
+	Ref<CssStyleSheet> style_overrides_sheet;
+	bool style_variables_used = false; // The page spells out a custom property a theme or a runtime value can give.
+	bool style_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _collect_variable_mentions(HashSet<String> &r_names) const;
+	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
+	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 

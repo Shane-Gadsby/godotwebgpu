@@ -36,6 +36,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
+#include "core/templates/hash_set.h"
 #include "scene/gui/control.h"
 #include "scene/main/node.h"
 #include "scene/main/window.h"
@@ -475,12 +476,184 @@ void ThemeDB::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_stylebox", PROPERTY_HINT_RESOURCE_TYPE, StyleBox::get_class_static(), PROPERTY_USAGE_NONE), "set_fallback_stylebox", "get_fallback_stylebox");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "fallback_sound", PROPERTY_HINT_RESOURCE_TYPE, AudioStream::get_class_static(), PROPERTY_USAGE_NONE), "set_fallback_sound", "get_fallback_sound");
 
+	ClassDB::bind_method(D_METHOD("set_style_variable", "name", "value"), &ThemeDB::set_style_variable);
+	ClassDB::bind_method(D_METHOD("clear_style_variable", "name"), &ThemeDB::clear_style_variable);
+	ClassDB::bind_method(D_METHOD("has_style_variable", "name", "from"), &ThemeDB::has_style_variable, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_style_variable", "name", "from"), &ThemeDB::get_style_variable, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_style_variable_names", "from"), &ThemeDB::get_style_variable_names, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("link_property", "object", "property", "variable"), &ThemeDB::link_property);
+	ClassDB::bind_method(D_METHOD("unlink_property", "object", "property"), &ThemeDB::unlink_property);
+	ClassDB::bind_method(D_METHOD("get_property_link", "object", "property"), &ThemeDB::get_property_link);
+	ClassDB::bind_method(D_METHOD("get_property_links", "object"), &ThemeDB::get_property_links);
+
 	ADD_SIGNAL(MethodInfo("fallback_changed"));
+	ADD_SIGNAL(MethodInfo("style_variable_changed", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::OBJECT, "theme", PROPERTY_HINT_RESOURCE_TYPE, "Theme")));
+}
+
+// ---- Style variables ----
+
+Vector<Ref<Theme>> ThemeDB::get_themes_in_scope(const Object *p_object) {
+	Vector<Ref<Theme>> themes;
+	const Node *node = Object::cast_to<Node>(p_object);
+	for (const Node *n = node; n; n = n->get_parent()) {
+		Ref<Theme> theme;
+		if (const Control *c = Object::cast_to<Control>(n)) {
+			theme = c->get_theme();
+		} else if (const Window *w = Object::cast_to<Window>(n)) {
+			theme = w->get_theme();
+		}
+		if (theme.is_valid() && !themes.has(theme)) {
+			themes.push_back(theme);
+		}
+	}
+	if (singleton) {
+		Ref<Theme> project = singleton->get_project_theme();
+		if (project.is_valid() && !themes.has(project)) {
+			themes.push_back(project);
+		}
+	}
+	return themes;
+}
+
+String ThemeDB::get_style_variable_text(const String &p_name) const {
+	const String *text = style_variable_texts.getptr(p_name);
+	return text ? *text : String();
+}
+
+bool ThemeDB::find_style_variable(const Object *p_from, const String &p_name, StyleVariable &r_variable) const {
+	r_variable = StyleVariable();
+	for (const Ref<Theme> &theme : get_themes_in_scope(p_from)) {
+		if (theme->has_stylesheet_variable(p_name)) {
+			r_variable.value = theme->get_stylesheet_variable(p_name);
+			r_variable.text = theme->get_stylesheet_variable_text(p_name);
+			r_variable.theme = theme;
+			return true;
+		}
+	}
+	// A theme without a style sheet does not hold the project-wide values.
+	const Variant *value = style_variables.getptr(p_name);
+	if (value) {
+		r_variable.value = *value;
+		r_variable.text = get_style_variable_text(p_name);
+		return true;
+	}
+	return false;
+}
+
+void ThemeDB::get_style_variable_overrides_in_scope(const Object *p_from, HashMap<String, String> &r_texts) const {
+	for (const KeyValue<String, String> &E : style_variable_texts) {
+		r_texts[E.key] = E.value;
+	}
+	const Vector<Ref<Theme>> themes = get_themes_in_scope(p_from);
+	for (int i = themes.size() - 1; i >= 0; i--) {
+		for (const KeyValue<String, String> &E : themes[i]->get_stylesheet_variable_override_text_map()) {
+			r_texts[E.key] = E.value;
+		}
+	}
+}
+
+// The themes with a style sheet first (what their items and variables derive from it), then everything that listens: once for
+// the variable, once for each other variable that changed with it.
+void ThemeDB::_announce_style_variable(const String &p_name) {
+	HashSet<String> changed;
+	Theme::reapply_all_stylesheets(changed);
+	changed.erase(p_name);
+	emit_signal(SNAME("style_variable_changed"), p_name, Ref<Theme>());
+	Vector<String> derived;
+	for (const String &name : changed) {
+		derived.push_back(name);
+	}
+	derived.sort();
+	for (const String &name : derived) {
+		emit_signal(SNAME("style_variable_changed"), name, Ref<Theme>());
+	}
+}
+
+void ThemeDB::set_style_variable(const String &p_name, const Variant &p_value) {
+	ERR_FAIL_COND_MSG(!p_name.begins_with("--") || p_name.length() < 3 || p_name.contains_char(' ') || p_name.contains_char(':'), vformat("'%s' is not a custom property name (it starts with two dashes, like \"--accent\").", p_name));
+	String text;
+	ERR_FAIL_COND_MSG(!Theme::style_variable_to_text(p_value, text), vformat("A style variable is a Color, an int, a float or CSS text without braces or semicolons, not '%s'.", p_value.get_type() == Variant::NIL ? String("null") : p_value.stringify()));
+	const String *previous = style_variable_texts.getptr(p_name);
+	const bool same = previous && *previous == text;
+	style_variables[p_name] = p_value;
+	style_variable_texts[p_name] = text;
+	if (same) {
+		return;
+	}
+	_announce_style_variable(p_name);
+}
+
+void ThemeDB::clear_style_variable(const String &p_name) {
+	if (!style_variables.erase(p_name)) {
+		return;
+	}
+	style_variable_texts.erase(p_name);
+	_announce_style_variable(p_name);
+}
+
+bool ThemeDB::has_style_variable(const String &p_name, const Node *p_from) const {
+	StyleVariable variable;
+	return find_style_variable(p_from, p_name, variable);
+}
+
+Variant ThemeDB::get_style_variable(const String &p_name, const Node *p_from) const {
+	StyleVariable variable;
+	if (!find_style_variable(p_from, p_name, variable)) {
+		return Variant();
+	}
+	return variable.value;
+}
+
+PackedStringArray ThemeDB::get_style_variable_names(const Node *p_from) const {
+	HashSet<String> names;
+	for (const Ref<Theme> &theme : get_themes_in_scope(p_from)) {
+		for (const KeyValue<String, Variant> &E : theme->get_stylesheet_variables()) {
+			names.insert(E.key);
+		}
+	}
+	for (const KeyValue<String, Variant> &E : style_variables) {
+		names.insert(E.key);
+	}
+	Vector<String> sorted;
+	for (const String &name : names) {
+		sorted.push_back(name);
+	}
+	sorted.sort();
+	PackedStringArray out;
+	for (const String &name : sorted) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+bool ThemeDB::link_property(Object *p_object, const String &p_property, const String &p_variable) {
+	ERR_FAIL_NULL_V(p_object, false);
+	ERR_FAIL_COND_V_MSG(!style_link_hooks.set_link, false, "This build cannot read style sheets, so a property cannot be linked to a variable.");
+	ERR_FAIL_COND_V_MSG(p_variable.strip_edges().is_empty(), false, "Name the variable to link to, like \"--accent\"; unlink_property() removes a link.");
+	return style_link_hooks.set_link(p_object, p_property, p_variable);
+}
+
+void ThemeDB::unlink_property(Object *p_object, const String &p_property) {
+	ERR_FAIL_NULL(p_object);
+	if (style_link_hooks.set_link) {
+		style_link_hooks.set_link(p_object, p_property, String());
+	}
+}
+
+String ThemeDB::get_property_link(const Object *p_object, const String &p_property) const {
+	ERR_FAIL_NULL_V(p_object, String());
+	return style_link_hooks.get_link ? style_link_hooks.get_link(p_object, p_property) : String();
+}
+
+Dictionary ThemeDB::get_property_links(const Object *p_object) const {
+	ERR_FAIL_NULL_V(p_object, Dictionary());
+	return style_link_hooks.get_links ? style_link_hooks.get_links(p_object) : Dictionary();
 }
 
 // Memory management, reference, and initialization.
 
 ThemeDB *ThemeDB::singleton = nullptr;
+ThemeDB::StyleLinkHooks ThemeDB::style_link_hooks;
 
 ThemeDB *ThemeDB::get_singleton() {
 	return singleton;

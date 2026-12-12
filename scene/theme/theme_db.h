@@ -79,6 +79,10 @@ class ThemeDB : public Object {
 	Ref<Theme> default_theme;
 	Ref<Theme> project_theme;
 
+	HashMap<String, Variant> style_variables;
+	HashMap<String, String> style_variable_texts;
+	void _announce_style_variable(const String &p_name);
+
 	// Universal default values, final fallback for every theme.
 
 	float fallback_base_scale = 1.0;
@@ -161,6 +165,42 @@ public:
 	Ref<AudioStream> get_fallback_sound();
 
 	void get_native_type_dependencies(const StringName &p_base_type, Vector<StringName> &r_result);
+
+	// Style variables: the custom properties (`--accent`) of the style sheets of the themes, readable and settable at runtime. A
+	// project-wide value is read by every theme that has a style sheet (over the sheet's own), a theme's own by that theme
+	// (Theme::set_stylesheet_variable_override); the value nearest to a node, in the themes it is styled by, is the one it sees.
+	struct StyleVariable {
+		Variant value;
+		String text; // As CSS text with its units.
+		Ref<Theme> theme; // The theme it was found in, null for a project-wide value no theme holds.
+	};
+	// The themes that style an object, nearest first: its own and its ancestors' (Control or Window), then the project theme. Null
+	// gives the project theme alone.
+	static Vector<Ref<Theme>> get_themes_in_scope(const Object *p_object);
+	bool find_style_variable(const Object *p_from, const String &p_name, StyleVariable &r_variable) const;
+	// The values set at runtime that apply to an object: the project-wide ones, then those of the themes it is styled by, the
+	// nearest last, as CSS text.
+	void get_style_variable_overrides_in_scope(const Object *p_from, HashMap<String, String> &r_texts) const;
+	const HashMap<String, Variant> &get_style_variable_map() const { return style_variables; }
+	String get_style_variable_text(const String &p_name) const;
+
+	void set_style_variable(const String &p_name, const Variant &p_value);
+	void clear_style_variable(const String &p_name);
+	bool has_style_variable(const String &p_name, const Node *p_from = nullptr) const;
+	Variant get_style_variable(const String &p_name, const Node *p_from = nullptr) const;
+	PackedStringArray get_style_variable_names(const Node *p_from = nullptr) const;
+
+	// The module that reads style sheets (html_ui) fills these in; without it a link stays inert metadata.
+	struct StyleLinkHooks {
+		bool (*set_link)(Object *p_object, const String &p_property, const String &p_expression) = nullptr;
+		String (*get_link)(const Object *p_object, const String &p_property) = nullptr;
+		Dictionary (*get_links)(const Object *p_object) = nullptr;
+	};
+	static StyleLinkHooks style_link_hooks;
+	bool link_property(Object *p_object, const String &p_property, const String &p_variable);
+	void unlink_property(Object *p_object, const String &p_property);
+	String get_property_link(const Object *p_object, const String &p_property) const;
+	Dictionary get_property_links(const Object *p_object) const;
 
 	// Global theme contexts.
 

@@ -1583,6 +1583,23 @@ public:
 		// Variables first: they are the same answer for any rule.
 		const String index_path = path.is_empty() ? String("<theme stylesheet>") : path;
 		StylesheetFileScan scan = StylesheetVariables::scan_text(data.source, index_path);
+		if (!out.variable_overrides.is_empty()) {
+			// A value set at runtime is the only declaration of its name the index sees: the rule the sheet appended wins over a
+			// declaration in the rule that uses it, which the index would otherwise prefer.
+			Vector<StylesheetVariable> kept;
+			for (int i = 0; i < scan.variables.size(); i++) {
+				bool later = false;
+				if (out.variable_overrides.has(scan.variables[i].name)) {
+					for (int j = i + 1; j < scan.variables.size(); j++) {
+						later = later || scan.variables[j].name == scan.variables[i].name;
+					}
+				}
+				if (!later) {
+					kept.push_back(scan.variables[i]);
+				}
+			}
+			scan.variables = kept;
+		}
 		StylesheetVariableIndex index;
 		index.set_file(scan);
 		index.resolve();
@@ -1784,8 +1801,32 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 			break;
 		}
 	}
+	// The variables set at runtime read as a last rule of the sheet, `:root { --name: value !important }`, so the sheet's own
+	// declarations, the items and the variables derived from them all see the new value. It comes after the text, so the
+	// lines of everything the sheet says stay as they are.
+	String overrides;
+	if (!r_result.variable_overrides.is_empty()) {
+		Vector<String> names;
+		for (const KeyValue<String, String> &E : r_result.variable_overrides) {
+			names.push_back(E.key);
+		}
+		names.sort();
+		overrides = "\n:root {";
+		for (const String &name : names) {
+			overrides += " " + name + ": " + r_result.variable_overrides[name] + " !important;";
+		}
+		overrides += " }\n";
+	}
 	if (!has_imports) {
-		resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+		if (overrides.is_empty()) {
+			resolve_data(sheet->get_data(), sheet->get_path(), r_result);
+			return;
+		}
+		CssStyleSheetData merged;
+		merged.source = sheet->get_data().source + overrides;
+		merged.source_path = sheet->get_path();
+		css_parse_stylesheet(merged.source, merged);
+		resolve_data(merged, sheet->get_path(), r_result);
 		return;
 	}
 	// A sheet that @imports others is read as one: the imported rules in front, so the sheet's own win on a tie, as in a page.
@@ -1810,7 +1851,8 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 		}
 	}
 	CssStyleSheetData merged;
-	merged.source = text;
+	merged.source = text + overrides;
+	text = merged.source;
 	merged.source_path = sheet->get_path();
 	css_parse_stylesheet(text, merged);
 	Resolver resolver(merged, sheet->get_path(), r_result, segments);

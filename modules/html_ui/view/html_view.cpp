@@ -48,6 +48,7 @@
 #include "scene/gui/color_rect.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
+#include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
 #include "servers/text/text_server.h"
 
@@ -1333,6 +1334,15 @@ void HtmlView::_notification(int p_what) {
 					window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
 				}
 			}
+			if (ThemeDB *db = ThemeDB::get_singleton()) {
+				if (!db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
+					db->connect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
+				}
+			}
+			if (style_variables_pending || style_variables_used) {
+				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked.
+				sheets_dirty = true;
+			}
 			style_full = true;
 			paint_forced = true;
 			queue_update();
@@ -1343,6 +1353,11 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			_tooling_exit_tree();
+			if (ThemeDB *db = ThemeDB::get_singleton()) {
+				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
+					db->disconnect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
+				}
+			}
 			if (Window *window = get_window()) {
 				if (window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
 					window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));

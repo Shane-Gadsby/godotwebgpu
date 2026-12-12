@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/io/resource.h"
+#include "core/templates/hash_set.h"
 #include "scene/resources/audio/audio_stream.h"
 #include "scene/resources/font.h"
 #include "scene/resources/style_box.h"
@@ -101,6 +102,9 @@ public:
 		HashMap<String, Variant> variables;
 		// The same values as CSS text with their units (`1.5rem`, `50%`, `#fff`): what a link needs to tell a length from a number.
 		HashMap<String, String> variable_texts;
+		// An input: custom properties to read as if the sheet ended with `:root { --name: text !important }`, so every item and
+		// variable that uses one follows it. Set by the theme (its own overrides over the project-wide ones); text is CSS.
+		HashMap<String, String> variable_overrides;
 		Vector<String> warnings; // "path:line: message"
 	};
 	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
@@ -162,15 +166,20 @@ protected:
 	ItemLink default_font_size_link;
 	HashMap<String, Variant> stylesheet_variables;
 	HashMap<String, String> stylesheet_variable_texts;
+	// Runtime overrides of this theme's variables (set_stylesheet_variable_override): not saved, kept over a reload of the sheet.
+	HashMap<String, Variant> stylesheet_variable_overrides;
+	HashMap<String, String> stylesheet_variable_override_texts;
 	Vector<String> stylesheet_warnings;
 	bool stylesheet_applying = false;
+	bool stylesheet_registered = false;
 
 	static String _link_key(DataType p_data_type, const StringName &p_theme_type, const StringName &p_name);
 	void _item_edited(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type);
 	void _type_edited(DataType p_data_type, const StringName &p_theme_type);
 	void _stylesheet_changed();
 	void _remove_linked_items();
-	void _apply_stylesheet();
+	void _apply_stylesheet(bool p_announce = false, HashSet<String> *p_collect = nullptr);
+	void _register_stylesheet_theme(bool p_register);
 
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &p_property) const;
@@ -335,6 +344,20 @@ public:
 	String get_stylesheet_variable_text(const String &p_name) const;
 	PackedStringArray get_stylesheet_variable_names() const;
 	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
+	const HashMap<String, String> &get_stylesheet_variable_texts() const { return stylesheet_variable_texts; }
+
+	// Runtime overrides: a value of the theme's own for a custom property (`--accent`), read before the sheet's and the project-wide
+	// one (ThemeDB::set_style_variable). Everything the sheet derives from it follows. A Color, int, float or CSS text (String).
+	static bool style_variable_to_text(const Variant &p_value, String &r_text);
+	void set_stylesheet_variable_override(const String &p_name, const Variant &p_value);
+	void clear_stylesheet_variable_override(const String &p_name);
+	bool has_stylesheet_variable_override(const String &p_name) const { return stylesheet_variable_overrides.has(p_name); }
+	Dictionary get_stylesheet_variable_overrides() const;
+	const HashMap<String, Variant> &get_stylesheet_variable_override_map() const { return stylesheet_variable_overrides; }
+	const HashMap<String, String> &get_stylesheet_variable_override_text_map() const { return stylesheet_variable_override_texts; }
+	// The project-wide values changed (ThemeDB): every theme with a style sheet reads them again. The names of the variables that
+	// changed in any of them are added to r_changed (nothing is announced from here).
+	static void reapply_all_stylesheets(HashSet<String> &r_changed);
 
 	Theme();
 	~Theme();

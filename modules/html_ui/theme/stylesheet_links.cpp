@@ -561,27 +561,23 @@ LinkTarget StylesheetLinks::parse_expression(const String &p_expression) {
 // ---- Scope ----
 
 static Vector<Ref<Theme>> _themes_in_scope(const Object *p_object) {
-	Vector<Ref<Theme>> themes;
-	const ::Node *node = Object::cast_to<::Node>(p_object);
-	for (const ::Node *n = node; n; n = n->get_parent()) {
-		Ref<Theme> theme;
-		if (const Control *c = Object::cast_to<Control>(n)) {
-			theme = c->get_theme();
-		} else if (const Window *w = Object::cast_to<Window>(n)) {
-			theme = w->get_theme();
-		}
-		if (theme.is_valid() && !themes.has(theme)) {
-			themes.push_back(theme);
-		}
-	}
+	return ThemeDB::get_themes_in_scope(p_object);
+}
+
+// A value set through ThemeDB: every link reads it at once (the signal comes after the themes took it).
+static void _style_variable_changed(const String &p_name, const Ref<Theme> &p_theme) {
+	StylesheetLinks::apply_all();
+}
+
+void StylesheetLinks::_watch_style_variables() {
 	ThemeDB *db = ThemeDB::get_singleton();
-	if (db) {
-		Ref<Theme> project = db->get_project_theme();
-		if (project.is_valid() && !themes.has(project)) {
-			themes.push_back(project);
-		}
+	if (!db) {
+		return;
 	}
-	return themes;
+	const Callable callable = callable_mp_static(&_style_variable_changed);
+	if (!db->is_connected(SNAME("style_variable_changed"), callable)) {
+		db->connect(SNAME("style_variable_changed"), callable);
+	}
 }
 
 void StylesheetLinks::_watch_theme(const Ref<Theme> &p_theme) {
@@ -593,18 +589,19 @@ void StylesheetLinks::_watch_theme(const Ref<Theme> &p_theme) {
 
 bool StylesheetLinks::find_variable(const Object *p_object, const String &p_name, Variable &r_variable) {
 	r_variable = Variable();
-	bool found = false;
+	_watch_style_variables();
 	for (const Ref<Theme> &theme : _themes_in_scope(p_object)) {
 		// Every theme in scope is watched, the ones without the variable too: a sheet edit can add it.
 		_watch_theme(theme);
-		if (!found && theme->has_stylesheet_variable(p_name)) {
-			r_variable.text = theme->get_stylesheet_variable_text(p_name);
-			r_variable.source = SOURCE_THEME;
-			r_variable.theme = theme;
-			found = true;
-		}
 	}
-	if (found) {
+	// The nearest theme in scope that has it (a value set at runtime counts, the theme's own or the project-wide one), then the
+	// project-wide values no theme holds.
+	ThemeDB *db = ThemeDB::get_singleton();
+	ThemeDB::StyleVariable found;
+	if (db && db->find_style_variable(p_object, p_name, found)) {
+		r_variable.text = found.text;
+		r_variable.source = SOURCE_THEME;
+		r_variable.theme = found.theme;
 		return true;
 	}
 	const Fallback &fallback = _fallback();
@@ -718,16 +715,130 @@ bool StylesheetLinks::set_link(Object *p_object, const String &p_property, const
 	return true;
 }
 
-static bool _find_info(const Object *p_object, const String &p_property, PropertyInfo &r_info) {
+// A property path: `modulate`, `material_override:albedo_color` (a property of a sub-resource), `modulate:a` (a component of a vector
+// or colour). The object that owns the last property is the target; the links of a node name properties of its own and of the
+// resources it holds.
+struct PathTarget {
+	Object *object = nullptr;
+	StringName property;
+	StringName component; // "" unless the path ends in a component of a vector or colour.
+	PropertyInfo info;
+
+	Variant get() const {
+		if (component == StringName()) {
+			return object->get(property);
+		}
+		Vector<StringName> names;
+		names.push_back(property);
+		names.push_back(component);
+		bool valid = false;
+		return object->get_indexed(names, &valid);
+	}
+	void set(const Variant &p_value) const {
+		if (component == StringName()) {
+			object->set(property, p_value);
+			return;
+		}
+		Vector<StringName> names;
+		names.push_back(property);
+		names.push_back(component);
+		bool valid = false;
+		object->set_indexed(names, p_value, &valid);
+	}
+};
+
+static bool _find_info_of(const Object *p_object, const StringName &p_property, PropertyInfo &r_info) {
 	List<PropertyInfo> list;
 	p_object->get_property_list(&list);
 	for (const PropertyInfo &pi : list) {
-		if (pi.name == p_property) {
+		if (pi.name == String(p_property)) {
 			r_info = pi;
 			return true;
 		}
 	}
 	return false;
+}
+
+static bool _resolve_path(Object *p_object, const String &p_path, PathTarget &r_target, String *r_why = nullptr) {
+	String why;
+	String &reason = r_why ? *r_why : why;
+	const Vector<String> parts = p_path.split(":");
+	if (!p_object || parts.is_empty() || p_path.is_empty()) {
+		reason = "no property named";
+		return false;
+	}
+	Object *current = p_object;
+	for (int i = 0; i < parts.size() - 1; i++) {
+		bool valid = false;
+		const Variant value = current->get(parts[i], &valid);
+		if (!valid) {
+			reason = vformat("'%s' has no property '%s'", current->get_class(), parts[i]);
+			return false;
+		}
+		if (value.get_type() == Variant::OBJECT) {
+			Object *next = value;
+			if (!next) {
+				reason = vformat("'%s' holds nothing yet", parts[i]);
+				return false;
+			}
+			current = next;
+			continue;
+		}
+		const Variant::Type type = value.get_type();
+		const bool vector_like = type == Variant::COLOR || type == Variant::VECTOR2 || type == Variant::VECTOR3 || type == Variant::VECTOR4 || type == Variant::QUATERNION;
+		if (vector_like && i == parts.size() - 2) {
+			r_target.object = current;
+			r_target.property = parts[i];
+			r_target.component = parts[i + 1];
+			r_target.info = PropertyInfo(Variant::FLOAT, p_path);
+			bool ok = false;
+			current->get_indexed(Vector<StringName>({ r_target.property, r_target.component }), &ok);
+			if (!ok) {
+				reason = vformat("'%s' has no component '%s'", parts[i], parts[i + 1]);
+			}
+			return ok;
+		}
+		reason = vformat("'%s' is not a resource", parts[i]);
+		return false;
+	}
+	r_target.object = current;
+	r_target.property = parts[parts.size() - 1];
+	r_target.component = StringName();
+	if (!_find_info_of(current, r_target.property, r_target.info)) {
+		reason = vformat("'%s' has no property '%s'", current->get_class(), parts[parts.size() - 1]);
+		return false;
+	}
+	return true;
+}
+
+// What a script asks for: the property must exist and take a value a style sheet can give.
+static bool _hook_set_link(Object *p_object, const String &p_property, const String &p_expression) {
+	if (!p_expression.strip_edges().is_empty()) {
+		PathTarget target;
+		String why;
+		ERR_FAIL_COND_V_MSG(!_resolve_path(p_object, p_property, target, &why), false, vformat("Cannot link '%s': %s.", p_property, why));
+		const LinkKind kind = StylesheetLinks::kind_for_property(target.info.type, target.info.hint, target.info.hint_string, target.info.name);
+		ERR_FAIL_COND_V_MSG(kind == LINK_NONE, false, vformat("Cannot link '%s': it takes no value a style sheet can give (a colour, a number, a length, a font).", p_property));
+	}
+	return StylesheetLinks::set_link(p_object, p_property, p_expression);
+}
+
+static String _expression_name(const String &p_expression) {
+	const LinkTarget target = StylesheetLinks::parse_expression(p_expression);
+	return target.variable.is_empty() ? p_expression : target.variable;
+}
+
+static String _hook_get_link(const Object *p_object, const String &p_property) {
+	return _expression_name(StylesheetLinks::get_link(p_object, p_property));
+}
+
+static Dictionary _hook_get_links(const Object *p_object) {
+	Dictionary out;
+	const Dictionary links = StylesheetLinks::get_links(p_object);
+	for (const KeyValue<Variant, Variant> &kv : links) {
+		out[kv.key] = _expression_name(kv.value);
+	}
+	return out;
 }
 
 bool StylesheetLinks::resolve_value(const Object *p_object, const PropertyInfo &p_info, const String &p_expression, Variant &r_value, Source *r_source, String *r_why) {
@@ -824,20 +935,19 @@ bool StylesheetLinks::apply_links(Object *p_object) {
 	bool changed = false;
 	for (const KeyValue<Variant, Variant> &kv : links) {
 		const String property = kv.key;
-		PropertyInfo info;
-		if (!_find_info(p_object, property, info)) {
-			continue;
+		PathTarget target;
+		if (!_resolve_path(p_object, property, target)) {
+			continue; // A resource that is not there yet, a property the class no longer has.
 		}
 		Variant value;
-		if (!resolve_value(p_object, info, kv.value, value)) {
+		if (!resolve_value(p_object, target.info, kv.value, value)) {
 			continue; // The property keeps the value it has.
 		}
-		bool valid = false;
-		const Variant current = p_object->get(property, &valid);
-		if (valid && _same_value(current, value)) {
+		const Variant current = target.get();
+		if (current.get_type() != Variant::NIL && _same_value(current, value)) {
 			continue;
 		}
-		p_object->set(property, value);
+		target.set(value);
 		changed = true;
 	}
 	if (changed && Engine::get_singleton()->is_editor_hint()) {
@@ -925,11 +1035,17 @@ void StylesheetLinks::set_fallback(const Fallback &p_fallback) {
 
 void StylesheetLinks::install() {
 	Object::meta_changed_hook = &StylesheetLinks::_meta_changed;
+	ThemeDB::style_link_hooks.set_link = &_hook_set_link;
+	ThemeDB::style_link_hooks.get_link = &_hook_get_link;
+	ThemeDB::style_link_hooks.get_links = &_hook_get_links;
 }
 
 void StylesheetLinks::uninstall() {
 	if (Object::meta_changed_hook == &StylesheetLinks::_meta_changed) {
 		Object::meta_changed_hook = nullptr;
+	}
+	if (ThemeDB::style_link_hooks.set_link == &_hook_set_link) {
+		ThemeDB::style_link_hooks = ThemeDB::StyleLinkHooks();
 	}
 	set_fallback(Fallback());
 	MutexLock lock(_registry_mutex());

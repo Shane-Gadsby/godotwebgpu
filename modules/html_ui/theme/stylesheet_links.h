@@ -180,6 +180,7 @@ private:
 	static void _apply_all_deferred();
 	static void _theme_changed();
 	static void _watch_theme(const Ref<Theme> &p_theme);
+	static void _watch_style_variables();
 };
 
 } // namespace HtmlUI
