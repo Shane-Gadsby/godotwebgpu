@@ -2737,6 +2737,18 @@ void EditorNode::_save_scene(String p_file, int idx) {
 		return;
 	}
 
+	// What an editor shows only while it is open (a previewed theme variant) lets go of it for the length of the save: scene_post_save
+	// comes on every way out of here.
+	struct SaveSignals {
+		EditorNode *node;
+		String file;
+		SaveSignals(EditorNode *p_node, const String &p_file) :
+				node(p_node), file(p_file) {
+			node->emit_signal(SNAME("scene_pre_save"), file);
+		}
+		~SaveSignals() { node->emit_signal(SNAME("scene_post_save"), file); }
+	} save_signals(this, p_file);
+
 	scene->propagate_notification(NOTIFICATION_EDITOR_PRE_SAVE);
 
 	editor_data.apply_changes_in_editors();
@@ -8308,6 +8320,8 @@ void EditorNode::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("script_add_function_request", PropertyInfo(Variant::OBJECT, "obj"), PropertyInfo(Variant::STRING, "function"), PropertyInfo(Variant::PACKED_STRING_ARRAY, "args")));
 	ADD_SIGNAL(MethodInfo("resource_saved", PropertyInfo(Variant::OBJECT, "obj")));
 	ADD_SIGNAL(MethodInfo("scene_saved", PropertyInfo(Variant::STRING, "path")));
+	ADD_SIGNAL(MethodInfo("scene_pre_save", PropertyInfo(Variant::STRING, "path")));
+	ADD_SIGNAL(MethodInfo("scene_post_save", PropertyInfo(Variant::STRING, "path")));
 	ADD_SIGNAL(MethodInfo("scene_changed"));
 	ADD_SIGNAL(MethodInfo("scene_closed", PropertyInfo(Variant::STRING, "path")));
 	ADD_SIGNAL(MethodInfo("preview_locale_changed"));

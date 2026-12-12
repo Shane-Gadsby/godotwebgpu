@@ -751,7 +751,7 @@
 			For tools that show a page without its game: while [member model] is [code]null[/code], bindings read the JSON of the document's [code]&lt;script type="application/json" id="html-sample-model"&gt;[/code] element as the model (when there is none, they leave the page's static content alone), and a binding that cannot be read is logged only with [code]--verbose[/code], never as a warning. The HTML UI editor's preview turns this on.
 		</member>
 		<member name="color_scheme" type="int" setter="set_color_scheme" getter="get_color_scheme" enum="HtmlView.ColorScheme" default="0">
-			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
+			What [code]prefers-color-scheme[/code] answers for this page. [constant COLOR_SCHEME_AUTO] asks the project's theme variant first ([member ThemeDB.theme_variant]: [code]dark[/code] or [code]light[/code] in its name), then the project setting [code]html_ui/accessibility/color_scheme[/code], and when that is Auto too, the operating system's dark mode. Forced colours use the dark or the light palette to match.
 		</member>
 		<member name="color_vision" type="int" setter="set_color_vision" getter="get_color_vision" enum="HtmlView.ColorVision" default="0" experimental="">
 			Shows the page as a person with a colour vision deficiency sees it (or, with [member color_vision_correction], shifts the colours so they can be told apart), to design and check colour coding: [constant COLOR_VISION_PROTANOPIA], [constant COLOR_VISION_DEUTERANOPIA], [constant COLOR_VISION_TRITANOPIA] (Machado, Oliveira and Fernandes 2009, full severity, in linear light) or [constant COLOR_VISION_ACHROMATOPSIA] (luminance only). [constant COLOR_VISION_NONE] defers to the project setting [code]html_ui/accessibility/color_vision[/code].
@@ -764,7 +764,7 @@
 			When [code]true[/code], the view's minimum size follows its content: the narrowest width the page can take and the height it needs at that width, so a container grows the view to fit. When [code]false[/code] the view keeps the size it is given and the page overflows (scrolls) like a browser window, which is what the parity harness needs.
 		</member>
 		<member name="contrast" type="int" setter="set_contrast" getter="get_contrast" enum="HtmlView.ContrastPreference" default="0">
-			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colours answer [code]custom[/code].
+			What [code]prefers-contrast[/code] answers. [constant CONTRAST_AUTO] asks the project's theme variant first ([member ThemeDB.theme_variant]: [code]high-contrast[/code] or [code]low-contrast[/code] in its name), then the project setting [code]html_ui/accessibility/contrast[/code], then the operating system's "increase contrast" setting (which answers [code]more[/code]). Forced colours answer [code]custom[/code].
 		</member>
 		<member name="document" type="HtmlDocument" setter="set_document" getter="get_document">
 			The document to show. Parsed synchronously when set.

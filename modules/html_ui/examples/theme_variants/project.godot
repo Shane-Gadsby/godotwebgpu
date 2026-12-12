@@ -1,0 +1,26 @@
+; One style sheet (style.css), several looks: @media (prefers-color-scheme: dark) and [data-theme="..."] blocks are theme variants, switched with
+; ThemeDB.set_theme_variant() for the native Controls and every HtmlView together; ThemeDB.set_root_font_scale() scales every rem.
+; Project > Tools > Preview Theme Variant shows each one in the editor. Open this folder with the Godot WebGPU editor.
+
+config_version=5
+
+[application]
+
+config/name="html_ui theme variants"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[gui]
+
+theme/custom="res://theme.tres"
+theme/variant="light"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

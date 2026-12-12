@@ -32,7 +32,20 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
+#include "core/templates/hash_set.h"
 #include "scene/theme/theme_db.h"
+
+// The themes that have a style sheet, so a project-wide variable (ThemeDB::set_style_variable) can reach each of them.
+static Mutex &_sheet_theme_mutex() {
+	static Mutex mutex;
+	return mutex;
+}
+
+static HashSet<Theme *> &_sheet_themes() {
+	static HashSet<Theme *> themes;
+	return themes;
+}
 
 // What an item the style sheet decides is listed with: shown (read only) in the inspector, never saved.
 static constexpr uint32_t LINKED_USAGE = PROPERTY_USAGE_EDITOR | PROPERTY_USAGE_READ_ONLY;
@@ -2113,11 +2126,15 @@ void Theme::clear() {
 	default_font_linked = false;
 	default_font_size_linked = false;
 	stylesheet_variables.clear();
+	stylesheet_variable_texts.clear();
+	stylesheet_variable_overrides.clear();
+	stylesheet_variable_override_texts.clear();
 	stylesheet_warnings.clear();
 	if (stylesheet.is_valid()) {
 		stylesheet->disconnect_changed(callable_mp(this, &Theme::_stylesheet_changed));
 		stylesheet.unref();
 	}
+	_register_stylesheet_theme(false);
 
 	_emit_theme_changed(true);
 }
@@ -2229,6 +2246,11 @@ void Theme::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("has_stylesheet_variable", "name"), &Theme::has_stylesheet_variable);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable", "name"), &Theme::get_stylesheet_variable);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable_names"), &Theme::get_stylesheet_variable_names);
+	ClassDB::bind_method(D_METHOD("get_stylesheet_variants"), &Theme::get_stylesheet_variants);
+	ClassDB::bind_method(D_METHOD("set_stylesheet_variable_override", "name", "value"), &Theme::set_stylesheet_variable_override);
+	ClassDB::bind_method(D_METHOD("clear_stylesheet_variable_override", "name"), &Theme::clear_stylesheet_variable_override);
+	ClassDB::bind_method(D_METHOD("has_stylesheet_variable_override", "name"), &Theme::has_stylesheet_variable_override);
+	ClassDB::bind_method(D_METHOD("get_stylesheet_variable_overrides"), &Theme::get_stylesheet_variable_overrides);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_base_scale", PROPERTY_HINT_RANGE, "0.0,2.0,0.01,or_greater"), "set_default_base_scale", "get_default_base_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "default_font", PROPERTY_HINT_RESOURCE_TYPE, Font::get_class_static()), "set_default_font", "get_default_font");
@@ -2291,6 +2313,7 @@ void Theme::set_stylesheet(const Ref<Resource> &p_stylesheet) {
 	if (stylesheet.is_valid()) {
 		stylesheet->connect_changed(callable_mp(this, &Theme::_stylesheet_changed), CONNECT_REFERENCE_COUNTED);
 	}
+	_register_stylesheet_theme(stylesheet.is_valid());
 	_apply_stylesheet();
 }
 
@@ -2387,18 +2410,121 @@ void Theme::_remove_linked_items() {
 	}
 }
 
-void Theme::_apply_stylesheet() {
-	const bool had_links = !item_links.is_empty() || !variation_links.is_empty() || default_font_linked || default_font_size_linked || !stylesheet_variables.is_empty();
-	if (!had_links && stylesheet.is_null()) {
+void Theme::_register_stylesheet_theme(bool p_register) {
+	if (p_register == stylesheet_registered) {
 		return;
 	}
+	stylesheet_registered = p_register;
+	MutexLock lock(_sheet_theme_mutex());
+	if (p_register) {
+		_sheet_themes().insert(this);
+	} else {
+		_sheet_themes().erase(this);
+	}
+}
+
+void Theme::reapply_all_stylesheets(HashSet<String> &r_changed) {
+	Vector<Ref<Theme>> themes;
+	{
+		MutexLock lock(_sheet_theme_mutex());
+		for (Theme *theme : _sheet_themes()) {
+			themes.push_back(Ref<Theme>(theme));
+		}
+	}
+	for (const Ref<Theme> &theme : themes) {
+		theme->_apply_stylesheet(false, &r_changed);
+	}
+}
+
+bool Theme::style_variable_to_text(const Variant &p_value, String &r_text) {
+	switch (p_value.get_type()) {
+		case Variant::COLOR: {
+			const Color c = p_value;
+			r_text = "#" + c.to_html(c.a < 1.0f);
+			return true;
+		}
+		case Variant::INT:
+			r_text = itos((int64_t)p_value);
+			return true;
+		case Variant::FLOAT:
+			r_text = rtos((double)p_value);
+			return true;
+		case Variant::STRING:
+		case Variant::STRING_NAME: {
+			r_text = String(p_value).strip_edges();
+			// One value of a declaration: it cannot end the rule it is written into.
+			return !r_text.is_empty() && !r_text.contains_char('{') && !r_text.contains_char('}') && !r_text.contains_char(';');
+		}
+		default:
+			return false;
+	}
+}
+
+void Theme::set_stylesheet_variable_override(const String &p_name, const Variant &p_value) {
+	ERR_FAIL_COND_MSG(!p_name.begins_with("--") || p_name.length() < 3 || p_name.contains_char(' ') || p_name.contains_char(':'), vformat("'%s' is not a custom property name (it starts with two dashes, like \"--accent\").", p_name));
+	String text;
+	ERR_FAIL_COND_MSG(!style_variable_to_text(p_value, text), vformat("A style variable is a Color, an int, a float or CSS text without braces or semicolons, not '%s'.", p_value.get_type() == Variant::NIL ? String("null") : p_value.stringify()));
+	const String *previous = stylesheet_variable_override_texts.getptr(p_name);
+	if (previous && *previous == text) {
+		stylesheet_variable_overrides[p_name] = p_value;
+		return;
+	}
+	stylesheet_variable_overrides[p_name] = p_value;
+	stylesheet_variable_override_texts[p_name] = text;
+	_apply_stylesheet(true);
+}
+
+void Theme::clear_stylesheet_variable_override(const String &p_name) {
+	if (!stylesheet_variable_overrides.erase(p_name)) {
+		return;
+	}
+	stylesheet_variable_override_texts.erase(p_name);
+	_apply_stylesheet(true);
+}
+
+Dictionary Theme::get_stylesheet_variable_overrides() const {
+	Dictionary out;
+	for (const KeyValue<String, Variant> &E : stylesheet_variable_overrides) {
+		out[E.key] = E.value;
+	}
+	return out;
+}
+
+void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
+	const bool had_links = !item_links.is_empty() || !variation_links.is_empty() || default_font_linked || default_font_size_linked || !stylesheet_variables.is_empty();
+	if (!had_links && stylesheet.is_null() && stylesheet_variable_overrides.is_empty()) {
+		return;
+	}
+
+	// What the sheet reads in place of its own values: the project-wide ones, then this theme's. A theme without a sheet only holds
+	// its own (ThemeDB answers for the project-wide ones itself).
+	HashMap<String, Variant> override_values;
+	HashMap<String, String> override_texts;
+	if (stylesheet.is_valid() && ThemeDB::get_singleton()) {
+		const HashMap<String, Variant> &global = ThemeDB::get_singleton()->get_style_variable_map();
+		for (const KeyValue<String, Variant> &E : global) {
+			override_values[E.key] = E.value;
+			override_texts[E.key] = ThemeDB::get_singleton()->get_style_variable_text(E.key);
+		}
+	}
+	for (const KeyValue<String, Variant> &E : stylesheet_variable_overrides) {
+		override_values[E.key] = E.value;
+		override_texts[E.key] = stylesheet_variable_override_texts[E.key];
+	}
+
+	HashMap<String, String> previous_texts;
+	previous_texts = stylesheet_variable_texts;
+	HashMap<String, Variant> previous_values;
+	previous_values = stylesheet_variables;
 
 	stylesheet_applying = true;
 	_freeze_change_propagation();
 
 	_remove_linked_items();
 	stylesheet_variables.clear();
+	stylesheet_variable_texts.clear();
 	stylesheet_warnings.clear();
+	stylesheet_variants.clear();
 
 	if (stylesheet.is_valid()) {
 		if (!stylesheet_resolver) {
@@ -2406,9 +2532,22 @@ void Theme::_apply_stylesheet() {
 			WARN_PRINT(stylesheet_warnings[0]);
 		} else {
 			StylesheetResult result;
+			result.variable_overrides = override_texts;
+			float root_font_scale = 1.0f;
+			if (ThemeDB::get_singleton()) {
+				ThemeDB *db = ThemeDB::get_singleton();
+				const ThemeDB::ThemeVariantInfo info = db->get_effective_theme_variant_info();
+				result.variant = info.name;
+				result.color_scheme = info.color_scheme;
+				result.contrast = info.contrast;
+				root_font_scale = db->get_root_font_scale();
+				result.root_font_scale = root_font_scale;
+			}
 			stylesheet_resolver(stylesheet, result);
+			stylesheet_variants = result.variants;
 			stylesheet_warnings = result.warnings;
 			stylesheet_variables = result.variables;
+			stylesheet_variable_texts = result.variable_texts;
 #ifdef DEBUG_ENABLED
 			for (const String &warning : stylesheet_warnings) {
 				WARN_PRINT(warning);
@@ -2439,12 +2578,54 @@ void Theme::_apply_stylesheet() {
 				set_default_font_size(result.default_font_size);
 				default_font_size_linked = true;
 				default_font_size_link = result.default_font_size_link;
+			} else if (root_font_scale != 1.0f && default_font_size <= 0 && ThemeDB::get_singleton()) {
+				// A sheet that gives no root font size still follows the root font scale: the project's default size, scaled.
+				set_default_font_size(MAX(1, (int)Math::round(ThemeDB::get_singleton()->get_fallback_font_size() * root_font_scale)));
+				default_font_size_linked = true;
+				default_font_size_link = ItemLink();
+				default_font_size_link.declaration = vformat("root font scale %s", String::num(root_font_scale));
 			}
 		}
+	}
+	// An override is the value as it was given (a Color stays a Color), also where the sheet does not declare it.
+	for (const KeyValue<String, Variant> &E : override_values) {
+		stylesheet_variables[E.key] = E.value;
+		stylesheet_variable_texts[E.key] = override_texts[E.key];
 	}
 
 	stylesheet_applying = false;
 	_unfreeze_and_propagate_changes();
+
+	// A reload or an override changed some variables: tell the ones that did.
+	if ((p_announce || !previous_texts.is_empty()) && ThemeDB::get_singleton()) {
+		Vector<String> changed;
+		for (const KeyValue<String, String> &E : stylesheet_variable_texts) {
+			const String *before = previous_texts.getptr(E.key);
+			if (!before || *before != E.value) {
+				changed.push_back(E.key);
+				continue;
+			}
+			// The same text can be another value: 1rem is 16 px at one root font scale and 24 at another.
+			const Variant *value_before = previous_values.getptr(E.key);
+			const Variant *value_now = stylesheet_variables.getptr(E.key);
+			if (value_before && value_now && *value_before != *value_now) {
+				changed.push_back(E.key);
+			}
+		}
+		for (const KeyValue<String, String> &E : previous_texts) {
+			if (!stylesheet_variable_texts.has(E.key)) {
+				changed.push_back(E.key);
+			}
+		}
+		changed.sort();
+		for (const String &name : changed) {
+			if (p_collect) {
+				p_collect->insert(name);
+			} else {
+				ThemeDB::get_singleton()->emit_signal(SNAME("style_variable_changed"), name, Ref<Theme>(this));
+			}
+		}
+	}
 }
 
 bool Theme::is_theme_item_linked(DataType p_data_type, const StringName &p_name, const StringName &p_theme_type) const {
@@ -2502,6 +2683,11 @@ Variant Theme::get_stylesheet_variable(const String &p_name) const {
 	return v ? *v : Variant();
 }
 
+String Theme::get_stylesheet_variable_text(const String &p_name) const {
+	const String *v = stylesheet_variable_texts.getptr(p_name);
+	return v ? *v : String();
+}
+
 PackedStringArray Theme::get_stylesheet_variable_names() const {
 	PackedStringArray out;
 	for (const KeyValue<String, Variant> &E : stylesheet_variables) {
@@ -2511,8 +2697,26 @@ PackedStringArray Theme::get_stylesheet_variable_names() const {
 	return out;
 }
 
+PackedStringArray Theme::get_stylesheet_variants() const {
+	PackedStringArray out;
+	for (const String &name : stylesheet_variants) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+void Theme::collect_stylesheet_variants(HashSet<String> &r_variants) {
+	MutexLock lock(_sheet_theme_mutex());
+	for (const Theme *theme : _sheet_themes()) {
+		for (const String &name : theme->stylesheet_variants) {
+			r_variants.insert(name);
+		}
+	}
+}
+
 Theme::Theme() {
 }
 
 Theme::~Theme() {
+	_register_stylesheet_theme(false);
 }

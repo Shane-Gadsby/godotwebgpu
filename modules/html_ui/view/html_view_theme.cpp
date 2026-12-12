@@ -32,6 +32,7 @@
 #include "html_view.h"
 
 #include "core/templates/hash_set.h"
+#include "scene/theme/theme_db.h"
 
 // The project theme's items as CSS custom properties: var(--theme-Button-font_color) reads the font_color of Button the way a
 // native Button in this view's place would (this view's theme, then its ancestors', the project theme, the default theme), so a
@@ -57,12 +58,136 @@ static void _collect_theme_names(const String &p_text, HashSet<String> &r_names)
 	}
 }
 
+// Every custom property name (`--name`) in a text.
+static void _collect_custom_property_names(const String &p_text, HashSet<String> &r_names) {
+	int pos = 0;
+	while ((pos = p_text.find("--", pos)) >= 0) {
+		int end = pos + 2;
+		while (end < p_text.length() && (is_ascii_alphanumeric_char(p_text[end]) || p_text[end] == '_' || p_text[end] == '-')) {
+			end++;
+		}
+		if (end > pos + 2) {
+			r_names.insert(p_text.substr(pos, end - pos));
+		}
+		pos = end;
+	}
+}
+
+// The names the page spells out: its markup and every sheet of it but the ones made here.
+void HtmlView::_collect_variable_mentions(HashSet<String> &r_names) const {
+	_collect_custom_property_names(html_source, r_names);
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (e.sheet && e.sheet != (theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr) && e.sheet != (style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr)) {
+			_collect_custom_property_names(e.sheet->source, r_names);
+		}
+	}
+}
+
+// The values a page reads from the themes: `defaults` for the custom properties it spells out that a Theme's sheet or a value set at
+// runtime has (below every rule of the page), `overrides` for the values set at runtime (above them).
+void HtmlView::_make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const {
+	r_defaults = String();
+	r_overrides = String();
+	ThemeDB *db = ThemeDB::get_singleton();
+	if (!db || !is_inside_tree()) {
+		return;
+	}
+	HashMap<String, String> overrides;
+	db->get_style_variable_overrides_in_scope(this, overrides);
+	Vector<String> names;
+	for (const String &n : p_names) {
+		if (!n.begins_with("--theme-")) {
+			names.push_back(n);
+		}
+	}
+	names.sort();
+	String defaults;
+	for (const String &name : names) {
+		ThemeDB::StyleVariable variable;
+		if (!overrides.has(name) && db->find_style_variable(this, name, variable) && !variable.text.is_empty()) {
+			defaults += "\t" + name + ": " + variable.text + ";\n";
+		}
+	}
+	if (!defaults.is_empty()) {
+		r_defaults = ":root {\n" + defaults + "}\n";
+	}
+	Vector<String> override_names;
+	for (const KeyValue<String, String> &E : overrides) {
+		override_names.push_back(E.key);
+	}
+	override_names.sort();
+	String important;
+	for (const String &name : override_names) {
+		important += "\t" + name + ": " + overrides[name] + " !important;\n";
+	}
+	if (!important.is_empty()) {
+		r_overrides = ":root {\n" + important + "}\n";
+	}
+}
+
+void HtmlView::_on_theme_variant_changed(const String &p_variant) {
+	queue_update();
+}
+
+void HtmlView::_on_root_font_scale_changed(float p_scale) {
+	queue_update();
+}
+
+// The variant in force is the data-theme of the root element, so the page's own `[data-theme="dark"]` rules answer to it with the
+// Theme's. The page's own value comes back when no variant is set.
+void HtmlView::_sync_theme_variant_attribute() {
+	const NodeId root = dom.get_document_element();
+	if (root == INVALID_NODE) {
+		return;
+	}
+	static const StringName attribute("data-theme");
+	const String want = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_effective_theme_variant() : String();
+	if (want.is_empty()) {
+		if (variant_attr_applied) {
+			if (variant_attr_had_author) {
+				dom.set_attribute(root, attribute, variant_attr_author);
+			} else {
+				dom.remove_attribute(root, attribute);
+			}
+			variant_attr_applied = false;
+		}
+		return;
+	}
+	const String *current = dom.get_attribute(root, attribute);
+	if (!variant_attr_applied) {
+		variant_attr_had_author = current != nullptr;
+		variant_attr_author = current ? *current : String();
+		variant_attr_applied = true;
+	}
+	if (!current || *current != want) {
+		dom.set_attribute(root, attribute, want);
+	}
+}
+
+void HtmlView::_on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme) {
+	if (!is_inside_tree()) {
+		return;
+	}
+	if (!style_variables_used) {
+		// Nothing the page spells out was given by a theme before: a value just set may be the first.
+		HashMap<String, String> overrides;
+		if (ThemeDB::get_singleton()) {
+			ThemeDB::get_singleton()->get_style_variable_overrides_in_scope(this, overrides);
+		}
+		if (overrides.is_empty()) {
+			return;
+		}
+	}
+	sheets_dirty = true;
+	queue_update();
+}
+
 // The --theme-* names the page spells out.
 String HtmlView::_make_theme_variable_source() {
 	HashSet<String> names;
 	_collect_theme_names(html_source, names);
 	for (const StyleSheetEntry &e : sheet_entries) {
-		if (e.sheet && e.sheet != (theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr)) {
+		if (e.sheet && e.sheet != (theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr) && e.sheet != (style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr)) {
 			_collect_theme_names(e.sheet->source, names);
 		}
 	}
@@ -122,19 +247,43 @@ String HtmlView::_make_theme_variable_source() {
 }
 
 void HtmlView::_sync_theme_variables() {
-	const String source = _make_theme_variable_source();
-	if (source.is_empty() && theme_variables_sheet.is_null()) {
-		return;
+	String source = _make_theme_variable_source();
+	HashSet<String> mentions;
+	_collect_variable_mentions(mentions);
+	String defaults, overrides;
+	_make_style_variable_sources(mentions, defaults, overrides);
+	style_variables_used = !defaults.is_empty() || !overrides.is_empty();
+	bool mentioned = false;
+	for (const String &name : mentions) {
+		mentioned = mentioned || !name.begins_with("--theme-");
 	}
-	if (theme_variables_sheet.is_null()) {
-		theme_variables_sheet.instantiate();
+	style_variables_used = style_variables_used || mentioned;
+	style_variables_pending = mentioned && !is_inside_tree();
+	source += defaults;
+	if (!source.is_empty() || theme_variables_sheet.is_valid()) {
+		if (theme_variables_sheet.is_null()) {
+			theme_variables_sheet.instantiate();
+		}
+		if (theme_variables_sheet->get_source() != source) {
+			theme_variables_sheet->set_source(source);
+		}
+		StyleSheetEntry e;
+		e.sheet = &theme_variables_sheet->get_data();
+		e.origin = ORIGIN_USER_AGENT;
+		e.order = -1;
+		sheet_entries.push_back(e);
 	}
-	if (theme_variables_sheet->get_source() != source) {
-		theme_variables_sheet->set_source(source);
+	if (!overrides.is_empty() || style_overrides_sheet.is_valid()) {
+		if (style_overrides_sheet.is_null()) {
+			style_overrides_sheet.instantiate();
+		}
+		if (style_overrides_sheet->get_source() != overrides) {
+			style_overrides_sheet->set_source(overrides);
+		}
+		StyleSheetEntry e;
+		e.sheet = &style_overrides_sheet->get_data();
+		e.origin = ORIGIN_AUTHOR;
+		e.order = 1 << 30;
+		sheet_entries.push_back(e);
 	}
-	StyleSheetEntry e;
-	e.sheet = &theme_variables_sheet->get_data();
-	e.origin = ORIGIN_USER_AGENT;
-	e.order = -1;
-	sheet_entries.push_back(e);
 }

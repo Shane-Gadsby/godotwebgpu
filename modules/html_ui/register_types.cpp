@@ -34,6 +34,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
@@ -72,6 +73,7 @@
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
+#include "editor/theme_variant_preview.h"
 #endif
 
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
@@ -109,6 +111,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_ABSTRACT_CLASS(HtmlBreadcrumbBar);
 		GDREGISTER_ABSTRACT_CLASS(HtmlGoToDialog);
 		GDREGISTER_CLASS(HtmlCodeHighlighter);
+		GDREGISTER_ABSTRACT_CLASS(HtmlUI::ThemeVariantPreview); // Project > Tools > Preview Theme Variant.
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
@@ -137,6 +140,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();
+	HtmlUI::StylesheetLinks::install();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/input/glyph_style", PROPERTY_HINT_ENUM, "Icons,Text"), 0);
@@ -236,6 +240,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::clear_font_faces(true);
