@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Dialect page</title>
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<godot-slot name="minimap" class="minimap"></godot-slot>
+	<p class="hint">Press <godot-input action="ui_accept" device="gamepad"></godot-input> to accept</p>
+	<inventory-slot count="3" extra="anything"><img slot="icon" src="potion.png">Health potion</inventory-slot>
+	<plain-card id="card" data-x="1">A plain card</plain-card>
+	<button class="btn" on:click="_on_play" on:action.ui_accept="_on_play" on:holdcomplete="_on_confirm" hold-duration="0.8s" bind:text="label">Play</button>
+	<ul>
+		<li bind:for="item, index in items" bind:key="item.id" bind:class.selected="item.selected" bind:attr.title="item.name" bind:style.width.pct="item.share" bind:if="item.visible">{{ item.name }}</li>
+	</ul>
+	<input type="text" bind:value="player.name">
+	<input type="checkbox" bind:checked="settings.music">
+	<lottie src="spinner.json" loop autoplay></lottie>
+</body>
+</html>

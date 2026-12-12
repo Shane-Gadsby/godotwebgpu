@@ -540,7 +540,8 @@ class SelectorParser {
 		return false;
 	}
 
-	static bool pseudo_class_by_name(const String &p_name, PseudoClass &r_out) {
+	// p_all_names != nullptr: appends every name the table has (in table order) and returns false, for tools that list them.
+	static bool pseudo_class_by_name(const String &p_name, PseudoClass &r_out, Vector<String> *p_all_names = nullptr) {
 		struct Entry {
 			const char *name;
 			PseudoClass pseudo;
@@ -610,6 +611,12 @@ class SelectorParser {
 			{ "-godot-today", PSEUDO_TODAY },
 			{ "-godot-outside", PSEUDO_OUTSIDE },
 		};
+		if (p_all_names) {
+			for (const Entry &e : table) {
+				p_all_names->push_back(e.name);
+			}
+			return false;
+		}
 		for (const Entry &e : table) {
 			if (p_name == e.name) {
 				r_out = e.pseudo;
@@ -619,6 +626,21 @@ class SelectorParser {
 		return false;
 	}
 
+public:
+	static Vector<String> get_pseudo_class_names() {
+		Vector<String> names;
+		PseudoClass unused;
+		pseudo_class_by_name(String(), unused, &names);
+		return names;
+	}
+
+	// The values :-godot-device() takes, in the order the documentation lists them.
+	static const char *const *get_device_names() {
+		static const char *const names[] = { "keyboard", "mouse", "gamepad", "touch", "xbox", "playstation", "switch", "generic", nullptr };
+		return names;
+	}
+
+private:
 	bool parse_pseudo(CompoundSelector &r_compound) {
 		// T[i] is ':'.
 		int j = i + 1;
@@ -818,7 +840,11 @@ class SelectorParser {
 				return false;
 			}
 			simple.value = T[k].value.to_lower();
-			if (simple.value != "keyboard" && simple.value != "mouse" && simple.value != "gamepad" && simple.value != "touch" && simple.value != "xbox" && simple.value != "playstation" && simple.value != "switch" && simple.value != "generic") {
+			bool known_device = false;
+			for (const char *const *d = get_device_names(); *d; d++) {
+				known_device = known_device || simple.value == *d;
+			}
+			if (!known_device) {
 				return false;
 			}
 		} else if (name == "dir") {
@@ -1829,6 +1855,18 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 }
 
 } // namespace
+
+Vector<String> css_get_pseudo_class_names() {
+	return SelectorParser::get_pseudo_class_names();
+}
+
+Vector<String> css_get_device_names() {
+	Vector<String> names;
+	for (const char *const *d = SelectorParser::get_device_names(); *d; d++) {
+		names.push_back(*d);
+	}
+	return names;
+}
 
 void css_set_scrollbar_match_state(uint32_t p_state) {
 	g_scrollbar_match_state = p_state;

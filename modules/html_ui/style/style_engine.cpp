@@ -3718,4 +3718,8 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 	return out;
 }
 
+String css_get_ua_stylesheet_text() {
+	return String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text);
+}
+
 } // namespace HtmlUI

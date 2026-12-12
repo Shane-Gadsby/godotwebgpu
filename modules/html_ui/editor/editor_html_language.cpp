@@ -30,6 +30,8 @@
 
 #include "editor_html_language.h"
 
+#include "editor_html_ide_files.h"
+
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
@@ -62,9 +64,11 @@ void EditorHtmlLanguage::create() {
 	singleton = memnew(EditorHtmlLanguage);
 	singleton->_connect_filesystem();
 	singleton->refresh();
+	EditorHtmlIdeFiles::create(); // The Web-Types and VS Code files, written from this index.
 }
 
 void EditorHtmlLanguage::destroy() {
+	EditorHtmlIdeFiles::destroy();
 	if (singleton) {
 		memdelete(singleton);
 		singleton = nullptr;
