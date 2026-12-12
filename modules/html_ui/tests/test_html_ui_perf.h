@@ -860,7 +860,7 @@ TEST_CASE("[HtmlUI][Perf] HtmlView at its minimum width derives its minimum size
 		const Size2 got = wide->get_measured_min_size();
 		const Size2 expected = wide->measure_min_size_for_test();
 		CHECK_MESSAGE(got == expected, vformat("wide view, '%s': minimum size %s, a second layout gives %s", t, String(Variant(got)), String(Variant(expected))));
-		CHECK(expected.y > 40.0f || String(t) == "short");
+		CHECK((expected.y > 40.0f || String(t) == "short"));
 	}
 	CHECK(wide->get_min_size_derived_count() == derived_before);
 	memdelete(wide);
