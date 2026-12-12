@@ -42,6 +42,7 @@
 #include "style_patch.h"
 #include "stylesheet_colors.h"
 #include "stylesheet_link_editor.h"
+#include "theme_variant_preview.h"
 #include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
@@ -1857,10 +1858,13 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 	// Project > Tools > Add UI Kit...
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
+	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
+	HtmlUI::ThemeVariantPreview::install();
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	StylesheetLinkEditor::uninstall();
+	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
