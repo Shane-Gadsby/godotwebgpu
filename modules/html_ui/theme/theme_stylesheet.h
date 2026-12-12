@@ -45,6 +45,12 @@
 //     uneditable), `:dir(rtl)` (mirrored).
 //   - What a rule declares is read from the computed style of a stand-in element of that type in that state, made by the same
 //     style engine HtmlView uses, so the cascade, specificity, @media, @layer, var() and every unit work as on a page.
+//   - Boxes: background, border, border-radius (50% and over is a pill), padding and box-shadow make a StyleBoxFlat; a border-image a
+//     nine-patch StyleBoxTexture; a linear or radial gradient or a url() background on a box with no border, radius or shadow a
+//     StyleBoxTexture stretched over it. What no StyleBox can show (inset and second shadows, percentage padding, a radius under 50%,
+//     a gradient on a shaped box, conic and repeating gradients) is a warning with the rule's line, never a silent drop.
+//   - Text: -webkit-text-stroke is outline_size and font_outline_color (the rule with no state), caret-color is caret_color (a rule
+//     that names :focus first), Type::selection { background-color, color } is selection_color and font_selected_color.
 //   - Any single item is reached with `Type[item="name"]`, whatever its kind: colours from `color`, fonts from `font-family`,
 //     sizes from `font-size`, styleboxes from the box properties.
 //   - Constants, icons, sounds (and any item at all) are set by custom properties: `--Type-name` anywhere, or `--name` inside a
