@@ -1431,8 +1431,16 @@ class Builder {
 		}
 
 		// Outline / focus ring: deferred to the end of the stacking context.
+		emit_outline(p_id, b, *st);
+	}
+
+	// The outline of a box, or the default focus ring of one that has the keyboard focus and no outline of its own, with the geometry of
+	// p_geometry (the box itself, or one line's fragment of an inline box).
+	void emit_outline(BoxId p_id, const Box &p_geometry, const ComputedStyle &p_style) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = &p_style;
 		if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
-			const RoundedRect border = make_border_shape(b, *st);
+			const RoundedRect border = make_border_shape(p_geometry, *st);
 			PaintOp op;
 			op.type = PAINT_OUTLINE;
 			op.box = p_id;
@@ -1445,7 +1453,7 @@ class Builder {
 			outline_ops.push_back(op);
 		} else if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && (dom->get(b.node).state & STATE_FOCUS_VISIBLE) && !b.anonymous && b.pseudo == PSEUDO_ELEMENT_NONE) {
 			// The default focus ring: a white line inside a blue one, readable on any background.
-			const RoundedRect border = make_border_shape(b, *st);
+			const RoundedRect border = make_border_shape(p_geometry, *st);
 			const struct {
 				float grow, width;
 				Color color;
@@ -1876,6 +1884,14 @@ class Builder {
 		const ComputedStyle *st = b.style;
 		if (!st || st->visibility != VISIBILITY_VISIBLE) {
 			return;
+		}
+		// An outline (the focus ring of a link, most often) goes round each line the box is on.
+		for (const InlineFragment &frag : b.inline_fragments) {
+			Box tmp;
+			tmp.border_rect = frag.border_rect;
+			tmp.border = b.border;
+			tmp.padding = b.padding;
+			emit_outline(p_id, tmp, *st);
 		}
 		const bool has_bg = st->background_color.a > 0.0f;
 		const bool has_layers = !st->background_layers.is_empty();
