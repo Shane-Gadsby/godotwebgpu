@@ -870,6 +870,49 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] tag pairs: typing, Backspac
 	memdelete(edit);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] tag pairs: pasting or cutting inside a name renames the other tag too, in one undo step") {
+	CodeEdit *edit = make_focused_edit("res://page.html", "<div>\n\tx\n</div>\n");
+	DisplayServer::get_singleton()->clipboard_set("section");
+	// A name pasted over the selected name.
+	edit->select(0, 1, 0, 4);
+	SEND_GUI_ACTION("ui_paste");
+	CHECK_EQ(edit->get_text(), String("<section>\n\tx\n</section>\n"));
+	CHECK_EQ(edit->get_caret_column(), 8);
+	edit->undo();
+	CHECK_EQ(edit->get_text(), String("<div>\n\tx\n</div>\n"));
+	// Pasted into the end tag's name, with nothing selected.
+	DisplayServer::get_singleton()->clipboard_set("ab");
+	edit->deselect();
+	edit->set_caret_line(2);
+	edit->set_caret_column(5);
+	SEND_GUI_ACTION("ui_paste");
+	CHECK_EQ(edit->get_text(), String("<divab>\n\tx\n</divab>\n"));
+	edit->undo();
+	// Cutting part of a name takes it from both tags and keeps it on the clipboard.
+	edit->select(0, 2, 0, 4);
+	SEND_GUI_ACTION("ui_cut");
+	CHECK_EQ(edit->get_text(), String("<d>\n\tx\n</d>\n"));
+	CHECK_EQ(DisplayServer::get_singleton()->clipboard_get(), String("iv"));
+	edit->undo();
+	CHECK_EQ(edit->get_text(), String("<div>\n\tx\n</div>\n"));
+	// Not a name (a space, a line break) or not in one: the paste is the editor's own.
+	DisplayServer::get_singleton()->clipboard_set("a b");
+	edit->deselect();
+	edit->set_caret_line(0);
+	edit->set_caret_column(4);
+	SEND_GUI_ACTION("ui_paste");
+	CHECK_EQ(edit->get_text(), String("<diva b>\n\tx\n</div>\n"));
+	edit->undo();
+	DisplayServer::get_singleton()->clipboard_set("zz");
+	edit->set_caret_line(1);
+	edit->set_caret_column(2);
+	SEND_GUI_ACTION("ui_paste");
+	CHECK_EQ(edit->get_text(), String("<div>\n\tx"
+									  "zz\n</div>\n"));
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
 TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] folding: the folds follow a line typed while the new analysis is on its way") {
 	CodeEdit *edit = make_edit("res://t.css", ".a {\n\tx: y;\n}\n.b {\n\tx: y;\n}\n");
 	SceneTree::get_singleton()->get_root()->add_child(edit);

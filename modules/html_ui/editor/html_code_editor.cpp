@@ -50,6 +50,7 @@
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/gui/code_edit.h"
+#include "servers/display/display_server.h"
 
 using namespace HtmlUI;
 
@@ -1102,6 +1103,20 @@ bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 	}
 	if (p_key->is_action("ui_text_delete", true) && _rename_tag_pair(String(), 1)) {
 		return true;
+	}
+	// Paste and Cut inside a tag name rename the partner tag as typing and Backspace do (one name; a paste with a space or a line break is text).
+	if (p_key->is_action("ui_paste", true)) {
+		const String clip = DisplayServer::get_singleton()->clipboard_get();
+		if (!clip.is_empty() && _rename_tag_pair(clip, 0)) {
+			return true;
+		}
+	}
+	if (p_key->is_action("ui_cut", true) && edit->has_selection() && _caret_may_be_in_tag_name()) {
+		const String selected = edit->get_selected_text();
+		if (_rename_tag_pair(String(), 0)) {
+			DisplayServer::get_singleton()->clipboard_set(selected);
+			return true;
+		}
 	}
 	const char32_t c = p_key->get_unicode();
 	if (c < 32 || p_key->is_command_or_control_pressed() || p_key->is_alt_pressed() || p_key->is_meta_pressed()) {
