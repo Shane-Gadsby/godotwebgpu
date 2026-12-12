@@ -2822,7 +2822,7 @@ bool eq(const GridRepeat &a, const GridRepeat &b) {
 	return a.kind == b.kind && a.count == b.count && a.insert_index == b.insert_index && eq(a.tracks, b.tracks) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridTrackList &a, const GridTrackList &b) {
-	return a.none == b.none && a.subgrid == b.subgrid && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
+	return a.none == b.none && a.subgrid == b.subgrid && a.masonry == b.masonry && eq(a.tracks, b.tracks) && eq(a.repeats, b.repeats) && a.trailing_line_names == b.trailing_line_names;
 }
 bool eq(const GridLine &a, const GridLine &b) {
 	return a.kind == b.kind && a.value == b.value && a.name == b.name;

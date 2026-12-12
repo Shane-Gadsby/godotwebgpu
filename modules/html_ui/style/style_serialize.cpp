@@ -237,8 +237,29 @@ String track_list_text(const GridTrackList &l) {
 	if (l.none) {
 		return "none";
 	}
+	if (l.masonry) {
+		return "masonry";
+	}
 	String s;
 	auto add = [&](const String &x) { s += (s.is_empty() ? "" : " ") + x; };
+	if (l.subgrid) {
+		s = "subgrid";
+		for (int i = 0; i <= l.tracks.size(); i++) {
+			for (const GridRepeat &r : l.repeats) {
+				if (r.insert_index == i) {
+					String inner;
+					for (const GridTrackEntry &e : r.tracks) {
+						inner += (inner.is_empty() ? "" : " ") + names_text(e.line_names_before);
+					}
+					add("repeat(auto-fill, " + inner + ")");
+				}
+			}
+			if (i < l.tracks.size()) {
+				add(names_text(l.tracks[i].line_names_before));
+			}
+		}
+		return s;
+	}
 	int ri = 0;
 	for (int i = 0; i <= l.tracks.size(); i++) {
 		while (ri < l.repeats.size() && l.repeats[ri].insert_index == i) {

@@ -351,7 +351,12 @@ struct GridRepeat {
 };
 struct GridTrackList {
 	bool none = true;
-	bool subgrid = false; // Later.
+	// `subgrid [a b] [c]`: the container takes the tracks of its parent grid in this axis. `tracks` then holds only names: entry i is
+	// the list of line names of the subgrid's line i, and `repeats` the `repeat(auto-fill, [names])` that fills the lines left.
+	bool subgrid = false;
+	// `masonry` (CSS Grid 3): the items of this axis are packed into the tracks of the other axis, one after another, each into the
+	// track where it ends up highest.
+	bool masonry = false;
 	Vector<GridTrackEntry> tracks;
 	Vector<GridRepeat> repeats; // Expanded by the grid layout (auto-fill/fit need the container size).
 	Vector<StringName> trailing_line_names;

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>subgrid_inventory</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.inv{display:grid;grid-template-columns:40px auto 1fr auto;width:560px;background:#222;color:#eee;row-gap:4px}
+.row{display:grid;grid-template-columns:subgrid;grid-column:1 / -1;column-gap:12px;padding:4px 8px;background:#333;align-items:center}
+.row > div{padding:2px 0}
+.q{text-align:right}
+.hdr{font-weight:700;background:#555}
+</style>
+</head>
+<body>
+<div class="inv" id="inv">
+<div class="row hdr" id="r0"><div>Ic</div><div>Item</div><div>Description</div><div class="q">Qty</div></div>
+<div class="row" id="r1"><div id="i1">A</div><div id="n1">Iron sword</div><div id="d1">Common one-handed blade</div><div class="q" id="q1">1</div></div>
+<div class="row" id="r2"><div id="i2">B</div><div id="n2">Healing potion of minor restoration</div><div id="d2">Restores health</div><div class="q" id="q2">12</div></div>
+<div class="row" id="r3"><div id="i3">C</div><div id="n3">Key</div><div id="d3">Opens a door somewhere in the deep dungeon beneath the old castle and keeps going</div><div class="q" id="q3">1000</div></div>
+</div>
+</body>
+</html>

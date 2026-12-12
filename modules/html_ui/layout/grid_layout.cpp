@@ -32,6 +32,7 @@
 
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
+#include "core/templates/pair.h"
 #include "core/templates/sort_array.h"
 
 // Grid layout: CSS Grid Layout Module Level 2 (the Level 1 algorithms): section 7.2 (explicit grid, repeat(), auto-fill and
@@ -39,7 +40,7 @@
 // (alignment of items and tracks), section 9 (absolutely positioned items) and section 6.6 (the automatic minimum size).
 // The structure follows Taffy's src/compute/grid (MIT, https://github.com/DioxusLabs/taffy) and Ladybird's
 // Libraries/LibWeb/Layout/GridFormattingContext.cpp (BSD-2-Clause); the code is written for this box tree and the shared
-// LayoutEngine helpers and rounds to Chrome's 1/64 px LayoutUnit. Subgrid and masonry are not implemented.
+// LayoutEngine helpers and rounds to Chrome's 1/64 px LayoutUnit. Subgrid (CSS Grid 2) and masonry (CSS Grid 3) are below.
 //
 // Axis 0 is the inline axis (columns, x), axis 1 the block axis (rows, y). Coordinates inside the grid are logical in the
 // inline axis (start = inline-start); right-to-left containers are mirrored when boxes are placed.
@@ -91,6 +92,7 @@ struct GridItem {
 	int order = 0;
 	int index = 0;
 	bool def[2] = { false, false };
+	bool sub[2] = { false, false }; // a grid container that is a subgrid in this axis: its own items size the tracks instead of it
 	int start[2] = { 0, 0 }; // first line, 0-based (after placement: in the implicit grid)
 	int span[2] = { 1, 1 };
 	float m[4] = {};
@@ -106,6 +108,8 @@ struct GridItem {
 	float shim_bottom = 0.0f;
 	float x_off = 0.0f; // border box offset inside the grid area (logical x, y)
 	float y_off = 0.0f;
+	float xm[4] = {}; // extra margin on the sides of a subgrid's first and last tracks: the subgrid's own margin, border and padding
+	bool virt = false; // an item of a subgrid, standing in for it while this grid's tracks are sized
 	int end(int p_ax) const { return start[p_ax] + span[p_ax]; }
 };
 
@@ -173,6 +177,17 @@ struct Occupancy {
 		}
 	}
 };
+
+// What a parent grid hands a subgrid for one axis (CSS Grid 2 section 2): the sizes of the tracks it spans, with the gaps the
+// subgrid asked for taken out of them, and what the lines are called. The parent registers it for the box while it lays it out.
+struct SubgridImport {
+	LocalVector<float> sizes;
+	Vector<Vector<StringName>> names; // sizes.size() + 1 lines
+	float gap = 0.0f; // the gap between the subgrid's tracks (its own, else the parent's)
+	float edge_start = 0.0f; // margin, border and padding of the subgrid at the start of the axis: items in the first track keep clear of it
+	float edge_end = 0.0f;
+};
+static HashMap<BoxId, SubgridImport> g_subgrid_imports[2];
 
 struct Expanded {
 	LocalVector<GridTrackSize> tracks;
@@ -326,6 +341,8 @@ public:
 	LocalVector<GridItem> items;
 	LocalVector<BoxId> out_of_flow;
 	float content_size[2] = { -1.0f, -1.0f };
+	bool sub_axis[2] = { false, false }; // this container is a subgrid in the axis and has the parent's tracks for it
+	SubgridImport import_[2];
 
 	GridLayout(LayoutEngine &p_engine, BoxId p_id) :
 			e(p_engine), id(p_id), style(*p_engine.box(p_id).style) {}
@@ -339,6 +356,11 @@ public:
 	void resolve_axis(const Edge &p_s, const Edge &p_e, int p_ax, bool &r_def, int &r_start, int &r_span);
 	bool nth_named(int p_ax, const StringName &p_name, int p_n, int &r_line);
 	void place_items();
+	void fetch_imports();
+	void apply_subgrid_edges();
+	void mark_subgrid_items();
+	void make_import(const GridItem &p_it, int p_ax, bool p_placeholder, SubgridImport &r_out);
+	void append_virtual_items(int p_ax);
 	void build_tracks(int p_ax);
 	void compute_gutters(int p_ax);
 
@@ -368,6 +390,7 @@ public:
 	void set_baselines();
 
 	void run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h);
+	void run_masonry(float p_cb_h);
 	float intrinsic_width(bool p_max);
 };
 
@@ -878,11 +901,55 @@ void GridLayout::compute_gutters(int p_ax) {
 	}
 }
 
+// A subgrid in an axis (its template says `subgrid` and its parent registered the tracks) takes them: fixed tracks of the
+// parent's sizes, with each line named by the parent's names for it and the subgrid's own.
+void GridLayout::fetch_imports() {
+	for (int ax = 0; ax < 2; ax++) {
+		sub_axis[ax] = false;
+		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		if (!list.subgrid) {
+			continue;
+		}
+		const SubgridImport *imp = g_subgrid_imports[ax].getptr(id);
+		if (!imp) {
+			continue;
+		}
+		import_[ax] = *imp;
+		sub_axis[ax] = true;
+		gap[ax] = imp->gap;
+	}
+}
+
 void GridLayout::prepare() {
 	rtl = style.direction == DIRECTION_RTL;
 	for (int ax = 0; ax < 2; ax++) {
 		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
 		exp[ax] = Expanded();
+		if (sub_axis[ax]) {
+			const SubgridImport &imp = import_[ax];
+			for (uint32_t i = 0; i < imp.sizes.size(); i++) {
+				GridTrackSize t;
+				t.kind = GridTrackSize::LENGTH;
+				t.min = Length::make_px(imp.sizes[i]);
+				t.max = t.min;
+				exp[ax].tracks.push_back(t);
+			}
+			// The line names: the parent's, then the subgrid's own list (and its repeat(auto-fill) for the lines left over).
+			for (uint32_t i = 0; i <= imp.sizes.size(); i++) {
+				Vector<StringName> names = (int)i < imp.names.size() ? imp.names[i] : Vector<StringName>();
+				int own = (int)i;
+				if (own < list.tracks.size()) {
+					merge_names(names, list.tracks[own].line_names_before);
+				} else if (!list.repeats.is_empty() && !list.repeats[0].tracks.is_empty()) {
+					const GridRepeat &rep = list.repeats[0];
+					const int k = (own - list.tracks.size()) % rep.tracks.size();
+					merge_names(names, rep.tracks[k].line_names_before);
+				}
+				exp[ax].lines.push_back(names);
+			}
+			explicit_count[ax] = (int)exp[ax].tracks.size();
+			continue;
+		}
 		expand_template(list, content_size[ax], gap[ax], exp[ax]);
 		explicit_count[ax] = (int)exp[ax].tracks.size();
 	}
@@ -892,8 +959,171 @@ void GridLayout::prepare() {
 	build_names();
 	collect_items();
 	place_items();
+	apply_subgrid_edges();
+	mark_subgrid_items();
 	build_tracks(0);
 	build_tracks(1);
+}
+
+// An item of a subgrid that touches the start or end of the subgrid's tracks keeps clear of the subgrid's own margin, border and
+// padding: they count as extra margin of the item (CSS Grid 2 section 2).
+void GridLayout::apply_subgrid_edges() {
+	for (int ax = 0; ax < 2; ax++) {
+		if (!sub_axis[ax]) {
+			continue;
+		}
+		const int start_side = ax == 0 ? (rtl ? 1 : 3) : 0;
+		const int end_side = ax == 0 ? (rtl ? 3 : 1) : 2;
+		const int n = (int)import_[ax].sizes.size();
+		for (GridItem &it : items) {
+			if (it.start[ax] <= 0 && it.end(ax) > 0) {
+				it.xm[start_side] += import_[ax].edge_start;
+				it.m[start_side] += import_[ax].edge_start;
+			}
+			if (it.end(ax) >= n && it.start[ax] < n) {
+				it.xm[end_side] += import_[ax].edge_end;
+				it.m[end_side] += import_[ax].edge_end;
+			}
+		}
+	}
+}
+
+// A grid item that is itself a grid container with `subgrid` in an axis: the tracks of the axis are this grid's, and its own
+// items are what sizes them.
+void GridLayout::mark_subgrid_items() {
+	for (GridItem &it : items) {
+		const Box &b = e.box(it.id);
+		if (b.type != BOX_GRID || !b.style) {
+			continue;
+		}
+		it.sub[0] = b.style->grid_template_columns.subgrid && !style.grid_template_columns.masonry;
+		it.sub[1] = b.style->grid_template_rows.subgrid && !style.grid_template_rows.masonry;
+	}
+}
+
+// What a subgrid gets for one axis: the sizes of the tracks it spans in this grid (CSS Grid 2: a gap of its own replaces ours, the
+// difference going into the tracks next to it), and the edges it keeps clear of. p_placeholder: only the count of tracks and
+// the names matter (the subgrid is being asked where its items go, before the tracks are sized).
+void GridLayout::make_import(const GridItem &p_it, int p_ax, bool p_placeholder, SubgridImport &r_out) {
+	const Box &b = e.box(p_it.id);
+	const ComputedStyle &s = *b.style;
+	const int first = p_it.start[p_ax];
+	const int n = p_it.span[p_ax];
+	r_out = SubgridImport();
+	float gs = gap[p_ax];
+	{
+		const Length &gl = p_ax == 0 ? s.column_gap : s.row_gap;
+		if (gl.kind != Length::NORMAL) {
+			const float basis = p_ax == 0 ? (p_it.used_w >= 0.0f ? p_it.used_w - style_pb(s, true) : -1.0f) : (p_it.used_h >= 0.0f ? p_it.used_h - style_pb(s, false) : -1.0f);
+			gs = snap(resolve_px(gl, basis));
+		}
+	}
+	r_out.gap = gs;
+	for (int i = 0; i < n; i++) {
+		const int ti = first + i;
+		float sz = 0.0f;
+		if (!p_placeholder && ti >= 0 && ti < (int)tracks[p_ax].size()) {
+			sz = tracks[p_ax][ti].size;
+			const float half = (gap[p_ax] - gs) * 0.5f;
+			sz += half * ((i > 0 ? 1.0f : 0.0f) + (i < n - 1 ? 1.0f : 0.0f));
+			sz = MAX(0.0f, sz);
+		}
+		r_out.sizes.push_back(sz);
+	}
+	// The parent's names for the lines the subgrid spans.
+	for (int i = 0; i <= n; i++) {
+		const int li = first + i;
+		Vector<StringName> names;
+		if (li >= 0 && li < (int)line_names[p_ax].size()) {
+			names = line_names[p_ax][li];
+		}
+		r_out.names.push_back(names);
+	}
+	const bool horizontal = p_ax == 0;
+	const float bp_start = horizontal ? (rtl ? b.border.right + b.padding.right : b.border.left + b.padding.left) : b.border.top + b.padding.top;
+	const float bp_end = horizontal ? (rtl ? b.border.left + b.padding.left : b.border.right + b.padding.right) : b.border.bottom + b.padding.bottom;
+	r_out.edge_start = bp_start + p_it.m[horizontal ? (rtl ? 1 : 3) : 0];
+	r_out.edge_end = bp_end + p_it.m[horizontal ? (rtl ? 3 : 1) : 2];
+}
+
+// The items of each subgrid in an axis, as items of this grid: where they sit in this grid's tracks, what they contribute.
+void GridLayout::append_virtual_items(int p_ax) {
+	const uint32_t real = items.size();
+	for (uint32_t i = 0; i < real; i++) {
+		if (!items[i].sub[p_ax]) {
+			continue;
+		}
+		const GridItem sub_item = items[i];
+		const Box &sb = e.box(sub_item.id);
+		e.resolve_box_edges(sub_item.id, cs.content_w >= 0.0f ? cs.content_w : 0.0f);
+		GridLayout nested(e, sub_item.id);
+		nested.intrinsic = true;
+		nested.cs.pbh = style_pb(*sb.style, true);
+		nested.cs.pbv = style_pb(*sb.style, false);
+		nested.cs.content_w = sub_item.used_w >= 0.0f ? MAX(0.0f, sub_item.used_w - nested.cs.pbh) : -1.0f;
+		nested.cs.content_h = -1.0f;
+		nested.content_size[0] = nested.cs.content_w;
+		nested.content_size[1] = -1.0f;
+		nested.gap[0] = snap(resolve_px(nested.style.column_gap, nested.cs.content_w));
+		nested.gap[1] = snap(resolve_px(nested.style.row_gap, -1.0f));
+		// Where its items go depends on how many lines it spans: tell it before it places them. The other axis keeps the tracks it has
+		// when this one is already sized, so that the widths the items get are the ones they will be laid out at.
+		SubgridImport placeholder;
+		make_import(sub_item, p_ax, true, placeholder);
+		g_subgrid_imports[p_ax][sub_item.id] = placeholder;
+		const int other = 1 - p_ax;
+		const bool other_sub = sub_item.sub[other] && other == 0 && tracks[0].size() > 0 && p_ax == 1 && !g_subgrid_imports[other].has(sub_item.id);
+		if (other_sub) {
+			SubgridImport cols;
+			make_import(sub_item, other, false, cols);
+			g_subgrid_imports[other][sub_item.id] = cols;
+		}
+		nested.fetch_imports();
+		nested.prepare();
+		if (p_ax == 1) {
+			// The heights of its items depend on the widths they get: its columns (its own, or ours).
+			for (int ax = 0; ax < 1; ax++) {
+				nested.size_axis(ax, nested.cs.content_w, false);
+				nested.stretch_auto_tracks(ax, nested.cs.content_w);
+				nested.position_tracks(ax, nested.cs.content_w);
+			}
+			for (GridItem &ni : nested.items) {
+				const Rect2 area = nested.item_area(ni, Vector2());
+				nested.resolve_inline(ni, area.size.x);
+			}
+		}
+		g_subgrid_imports[p_ax].erase(sub_item.id);
+		if (other_sub) {
+			g_subgrid_imports[other].erase(sub_item.id);
+		}
+		const int n = sub_item.span[p_ax];
+		for (const GridItem &ni : nested.items) {
+			GridItem v = ni;
+			v.virt = true;
+			v.sub[0] = v.sub[1] = false;
+			const int rel = ni.start[p_ax] - nested.offset[p_ax];
+			if (rel < 0 || rel + ni.span[p_ax] > n) {
+				continue; // beyond the lines the subgrid spans: it sizes nothing here
+			}
+			v.start[p_ax] = sub_item.start[p_ax] + rel;
+			v.def[p_ax] = true;
+			v.placed = true;
+			// The subgrid's own gap replaces ours between its tracks: the half of the difference that sits beside the item (on a side
+			// that is not the edge of the subgrid) comes off what the item asks of our tracks.
+			const float half = (gap[p_ax] - nested.gap[p_ax]) * 0.5f;
+			if (half != 0.0f) {
+				const int start_side = p_ax == 0 ? (rtl ? 1 : 3) : 0;
+				const int end_side = p_ax == 0 ? (rtl ? 3 : 1) : 2;
+				if (rel > 0) {
+					v.m[start_side] -= half;
+				}
+				if (rel + ni.span[p_ax] < n) {
+					v.m[end_side] -= half;
+				}
+			}
+			items.push_back(v);
+		}
+	}
 }
 
 // ---------------------------------------------------------------- Item sizes
@@ -1025,6 +1255,7 @@ void GridLayout::resolve_inline(GridItem &p_it, float p_area_w) {
 		if (p_it.am[i]) {
 			p_it.m[i] = 0.0f;
 		}
+		p_it.m[i] += p_it.xm[i];
 	}
 	const float avail = MAX(0.0f, p_area_w - p_it.m[1] - p_it.m[3]);
 	float w = length_to_border_box(e, p_it.id, s.width, true, p_area_w, avail);
@@ -1267,6 +1498,19 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 	if (n == 0) {
 		return;
 	}
+	// The items of the subgrids in this axis size the tracks instead of the subgrids themselves.
+	struct VirtualItems {
+		LocalVector<GridItem> &items;
+		uint32_t real;
+		~VirtualItems() { items.resize(real); }
+	} virtual_items = { items, items.size() };
+	bool has_subgrid = false;
+	for (const GridItem &it : items) {
+		has_subgrid = has_subgrid || it.sub[p_ax];
+	}
+	if (has_subgrid) {
+		append_virtual_items(p_ax);
+	}
 	for (Track &t : T) {
 		t.base = t.min_fn == Track::FIXED ? t.min_v : 0.0f;
 		t.limit = t.max_fn == Track::FIXED ? t.max_v : INF;
@@ -1276,7 +1520,9 @@ void GridLayout::size_axis(int p_ax, float p_avail, bool p_max_content) {
 	}
 	LocalVector<int> by_span;
 	for (int i = 0; i < (int)items.size(); i++) {
-		by_span.push_back(i);
+		if (!items[i].sub[p_ax]) {
+			by_span.push_back(i);
+		}
 	}
 	{
 		GridItemSpan cmp = { &items, p_ax };
@@ -1598,6 +1844,16 @@ void GridLayout::stretch_auto_tracks(int p_ax, float p_final_avail) {
 void GridLayout::position_tracks(int p_ax, float p_inner) {
 	LocalVector<Track> &T = tracks[p_ax];
 	const int n = (int)T.size();
+	if (sub_axis[p_ax]) {
+		// A subgrid's tracks are its parent's: they start where the parent's line is, which is outside the content box by the edges.
+		float p = -import_[p_ax].edge_start;
+		for (int i = 0; i < n; i++) {
+			T[i].size = T[i].base;
+			T[i].pos = snap(p);
+			p += T[i].size + T[i].gutter_after;
+		}
+		return;
+	}
 	float total = 0.0f;
 	int live = 0;
 	for (Track &t : T) {
@@ -1853,6 +2109,11 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	// resulting content height for placement (without growing the container).
 	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
+	if (style.grid_template_rows.masonry && !style.grid_template_columns.masonry) {
+		run_masonry(p_cb_h);
+		return;
+	}
+	fetch_imports();
 	prepare();
 
 	const Box &self0 = e.box(id);
@@ -1868,6 +2129,23 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	for (GridItem &it : items) {
 		const Rect2 area = item_area(it, content_origin);
 		resolve_inline(it, area.size.x);
+	}
+	// A subgrid in the columns has them from here on, for measuring its height as well as for laying it out.
+	LocalVector<Pair<int, BoxId>> registered;
+	for (GridItem &it : items) {
+		if (!it.sub[0]) {
+			continue;
+		}
+		e.resolve_box_edges(it.id, cs.content_w >= 0.0f ? cs.content_w : 0.0f);
+		SubgridImport imp;
+		make_import(it, 0, false, imp);
+		g_subgrid_imports[0][it.id] = imp;
+		registered.push_back(Pair<int, BoxId>(0, it.id));
+		Box &sbx = e.box(it.id);
+		sbx.cache_cur.valid = false;
+		sbx.cache_prev.valid = false;
+		sbx.summary_state = false;
+		sbx.hfw_valid = false;
 	}
 	// Baseline sharing groups in the block axis: items aligned by baseline in the same first row.
 	{
@@ -1926,12 +2204,162 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 		resolve_block(it, area.size.y);
 		const float used_w = it.used_w;
 		const float used_h = it.used_h;
+		// A subgrid in the rows has them now (the columns it has had since they were sized).
+		if (it.sub[1]) {
+			e.resolve_box_edges(it.id, cs.content_w >= 0.0f ? cs.content_w : 0.0f);
+			SubgridImport imp;
+			make_import(it, 1, false, imp);
+			g_subgrid_imports[1][it.id] = imp;
+			registered.push_back(Pair<int, BoxId>(1, it.id));
+		}
+		if (it.sub[0] || it.sub[1]) {
+			Box &sbx = e.box(it.id);
+			sbx.cache_cur.valid = false; // what it lays out depends on the tracks, which its cache key does not hold
+			sbx.cache_prev.valid = false;
+			sbx.summary_state = false;
+			sbx.hfw_valid = false;
+		}
 		layout_forced(e, it.id, used_w, used_h, area.size.x, area.size.y);
 		const float x = area.position.x + it.x_off;
 		place_box(e, it.id, Vector2(x, area.position.y + it.y_off));
 	}
 
+	for (const Pair<int, BoxId> &r : registered) {
+		g_subgrid_imports[r.first].erase(r.second);
+	}
+
 	// Size containment: the content does not make the box taller (min-height and max-height still apply).
+	const bool size_contained = (style.contained_axes() & CONTAINER_AXIS_BLOCK) != 0;
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
+	place_out_of_flow(content_origin);
+	set_baselines();
+}
+
+// CSS Grid 3: `grid-template-rows: masonry`. The columns are an ordinary grid axis; in the other axis the items are not in rows but
+// stacked down the columns: each goes to the column (or the run of columns it spans) where it ends up highest, within a tolerance of
+// 1em of the best (the draft's initial item-tolerance, so a tie goes to the earlier column), and the next in that column starts under
+// it. An item with a column of its own (grid-column) goes there, in its turn (items are placed in order, as Chrome's flagged
+// display: grid-lanes does). The container is as tall as the tallest column. `grid-template-columns:
+// masonry` (the other direction) is not laid out: it behaves as `none`.
+void GridLayout::run_masonry(float p_cb_h) {
+	rtl = style.direction == DIRECTION_RTL;
+	exp[0] = Expanded();
+	exp[1] = Expanded();
+	expand_template(style.grid_template_columns, content_size[0], gap[0], exp[0]);
+	explicit_count[0] = (int)exp[0].tracks.size();
+	explicit_count[1] = 0;
+	build_names();
+	collect_items();
+	// Where each item goes in the column axis: its grid-column when it has one, else a place for sizing the columns (they take
+	// turns) that the packing below replaces.
+	int min_start = 0;
+	for (GridItem &it : items) {
+		const ComputedStyle &s = *e.box(it.id).style;
+		resolve_axis(edge_of(s.grid_column_start, true, 0), edge_of(s.grid_column_end, false, 0), 0, it.def[0], it.start[0], it.span[0]);
+		it.def[1] = true;
+		it.start[1] = 0;
+		it.span[1] = 1;
+		it.placed = true;
+		if (it.def[0]) {
+			min_start = MIN(min_start, it.start[0]);
+		}
+	}
+	offset[0] = -min_start;
+	offset[1] = 0;
+	count[0] = explicit_count[0] + offset[0];
+	count[1] = 1;
+	for (GridItem &it : items) {
+		if (it.def[0]) {
+			it.start[0] += offset[0];
+			count[0] = MAX(count[0], it.end(0));
+		} else {
+			count[0] = MAX(count[0], it.span[0]);
+		}
+	}
+	count[0] = MAX(count[0], 1);
+	int turn = 0;
+	for (GridItem &it : items) {
+		if (!it.def[0]) {
+			it.span[0] = MIN(it.span[0], count[0]);
+			it.start[0] = turn % MAX(1, count[0] - it.span[0] + 1);
+			turn++;
+		}
+	}
+	build_tracks(0);
+	build_tracks(1);
+	const Box &self0 = e.box(id);
+	const Vector2 origin = self0.border_rect.position;
+	const Vector2 content_origin = origin + Vector2(self0.border.left + self0.padding.left, self0.border.top + self0.padding.top);
+	size_axis(0, cs.content_w, false);
+	stretch_auto_tracks(0, cs.content_w);
+	position_tracks(0, cs.content_w);
+
+	LocalVector<float> running;
+	for (int i = 0; i < count[0]; i++) {
+		running.push_back(0.0f);
+	}
+	LocalVector<int> order;
+	for (int i = 0; i < (int)items.size(); i++) {
+		order.push_back(i);
+	}
+	const float tolerance = style.font_size;
+	LocalVector<float> top;
+	top.resize(items.size());
+	float tallest = 0.0f;
+	bool any = false;
+	for (int idx : order) {
+		GridItem &it = items[idx];
+		it.align[1] = POS_START; // nothing to stretch to: the item is as tall as its content
+		if (!it.def[0]) {
+			// The column where the item would start highest, the earliest of those within the tolerance.
+			float best = INF;
+			for (int c = 0; c + it.span[0] <= count[0]; c++) {
+				float at = 0.0f;
+				for (int k = c; k < c + it.span[0]; k++) {
+					at = MAX(at, running[k]);
+				}
+				best = MIN(best, at);
+			}
+			int chosen = 0;
+			for (int c = 0; c + it.span[0] <= count[0]; c++) {
+				float at = 0.0f;
+				for (int k = c; k < c + it.span[0]; k++) {
+					at = MAX(at, running[k]);
+				}
+				if (at <= best + tolerance + 0.001f) {
+					chosen = c;
+					break;
+				}
+			}
+			it.start[0] = chosen;
+		}
+		const Rect2 area = item_area(it, content_origin);
+		resolve_inline(it, area.size.x);
+		it.content_h = -1.0f;
+		resolve_block(it, 0.0f);
+		float at = 0.0f;
+		for (int k = it.start[0]; k < it.end(0); k++) {
+			at = MAX(at, running[k]);
+		}
+		top[idx] = at;
+		const float outer = it.m[0] + it.used_h + it.m[2];
+		for (int k = it.start[0]; k < it.end(0); k++) {
+			running[k] = at + outer + gap[1];
+		}
+		tallest = MAX(tallest, at + outer);
+		any = true;
+	}
+	(void)any;
+	const float inner_h = cs.content_h >= 0.0f ? cs.content_h : snap(clamp_content(1, tallest));
+	content_size[1] = inner_h;
+	tracks[1][0].size = inner_h;
+	tracks[1][0].pos = 0.0f;
+	for (int i = 0; i < (int)items.size(); i++) {
+		GridItem &it = items[i];
+		const Rect2 area = item_area(it, content_origin);
+		layout_forced(e, it.id, it.used_w, it.used_h, area.size.x, it.used_h + it.m[0] + it.m[2]);
+		place_box(e, it.id, Vector2(area.position.x + it.x_off, content_origin.y + top[i] + it.y_off));
+	}
 	const bool size_contained = (style.contained_axes() & CONTAINER_AXIS_BLOCK) != 0;
 	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
 	place_out_of_flow(content_origin);
@@ -1949,6 +2377,7 @@ float GridLayout::intrinsic_width(bool p_max) {
 	content_size[1] = -1.0f;
 	gap[0] = snap(resolve_px(s.column_gap, -1.0f));
 	gap[1] = snap(resolve_px(s.row_gap, -1.0f));
+	fetch_imports();
 	prepare();
 	for (GridItem &it : items) {
 		e.resolve_box_edges(it.id, 0.0f);
