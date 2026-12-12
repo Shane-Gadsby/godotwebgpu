@@ -845,3 +845,26 @@ pop. `FontMetricsPx::line_gap` comes from `layout/font_line_gap.cpp` (hhea from 
 iterates in that order). Currency data is generated from Chrome's Intl by `tools/gen_currency_data.mjs`.
 `FormControls::State::ell_lines` holds per-line textarea ellipsis clips.
 
+## Media leftovers (task 233)
+
+`layout/image_source.{h,cpp}` picks an `<img>`'s file (`select_image_source`: srcset `w`/`x`, `sizes`, `<picture><source>`, Chrome
+159's rules) for layout and paint, from `LayoutEngine::media_env` / `DisplayListContext::media_env`; a device-ratio change forces
+layout. `ResolvedImage::css_size` is the CSS size of an image-set() file or an SVG raster, and border-image slices in it.
+`ComputedStyle::generated_image_url` (on an anonymous style) marks the replaced boxes `content` images and image list markers make
+(`ContentItem::IMAGE`, `list_style_image`). `paint/svg_raster.cpp`: `html_ui_decode_data_url`; `svg_is_svg_path` accepts
+`data:image/svg+xml`; the serialiser writes the SVG stroke/fill properties and `include_external()` copies elements referenced from
+other inline SVGs into a `<defs>` (`in_external` keeps `currentColor` for the `use`). `layer_raster_factor()` rasterises SVG at the
+layer transform's scale, rounded up to half octaves. `editor/html_ui_export_plugin` adds `.svg` sources to exports
+(`html_ui/export/svg_files`), because the editor imports `.svg` as a texture.
+
+`<video controls>` uses the form-part mechanism: `view/video_controls.{h,cpp}` builds, refreshes and drives the parts, UA rules are
+`style/ua_media.css` (appended to the UA sheet in `style_engine.cpp`), and `::-webkit-media-controls*` is rewritten to
+`-godot-pe-media-controls*` in `css/selectors.cpp`. The parts are children of the video's replaced box (a positioned containing block
+when it has children); `fit_parts()` re-evaluates Chrome's width tiers after layout. A rule whose subject is a `-godot-pe-*` part is
+bucketed by tag even with a class or id. The parts hide by a class on the part itself (`.hide`, `.show`), never on an ancestor part:
+an ancestor-class rule in the UA sheet registers descendant invalidation and makes every class change on any page restyle more
+elements (the container-query restyle counts catch it). Those classes are internal; authors use Chrome's part names. `MediaHost`
+keeps `muted` and `volume` apart, shows the first frame of a video with no poster, and fires `volumechange`, `seeked` and
+`timeupdate`. Fullscreen is the top layer. `view/html_font_display.{h,cpp}` runs font-display's periods (`FontDisplay`), driven by
+`HtmlView::_frame`; `FontResolver::block_family` hides text of a blocked family.
+
