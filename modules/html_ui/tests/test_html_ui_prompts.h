@@ -32,12 +32,12 @@
 
 #pragma once
 
+#include "core/config/engine.h"
 #include "core/input/input.h"
 #include "core/input/input_event.h"
-#include "core/config/engine.h"
 #include "core/input/input_map.h"
-#include "core/os/os.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
 #include "tests/test_macros.h"

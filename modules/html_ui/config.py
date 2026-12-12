@@ -14,7 +14,7 @@ def get_opts(platform):
         BoolVariable(
             "html_ui_input_glyphs",
             "Bundle the vector button and key glyphs <godot-input> draws (Kenney's Input Prompts, CC0; 24 KB gzipped on the web). "
-            "Off, a prompt is text (\"Enter\", \"Cross\") unless the project supplies its own glyph set",
+            'Off, a prompt is text ("Enter", "Cross") unless the project supplies its own glyph set',
             True,
         ),
     ]
