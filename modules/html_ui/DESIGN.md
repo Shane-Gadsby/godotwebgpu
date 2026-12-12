@@ -752,3 +752,23 @@ lower-cases class and id keys in the rule index, ancestor filter and sharing fin
 `FlowCtx::layout_block()` computes `quirk_fill` once and passes an auto-height block's own `p_cb_height` down in quirks mode.
 `distribute_rowspan()` (`table_layout.cpp`) ports Blink's DistributeExcessBlockSizeToRows; a cell's `height` is a minimum.
 
+## Cascade and view transition leftovers (task 228)
+
+First line: `layout_inline` stores the ::first-line background in `Box::first_line_style` (only the declared `background-*`, from
+`FirstLinePlan::decor`) and one `Box::inline_fragments[0]` rectangle (the ::first-line font's ascent+descent); `emit_first_line_decor`
+paints it before the inline content, and the multicol mover shifts it. `InlineBuilder::transform_char`/`map_case` do full case
+mapping through `TextServer::string_to_upper/lower` (cached), and `FirstLinePlan::transform` applies on top of the box's own result
+(`Ifc::prev_letter_fl`); the text may change length, so `n` in `layout_inline` is mutable. `revert-layer`: `layer_key(rank)` is
+(tier, layer); `compute_style` re-runs `collect_matches` into `Impl::rollback_cascade` with `revert_cap_prop`/`revert_cap_key`, and
+`CascadeResult::revert_layer_seen` turns style sharing off. `@import` conditions: `StyleSheetEntry::import_rules` holds the chain and
+`Impl::import_conditions_match` (supports, then media) runs in `register_sheet`. Nested `@scope`: the prelude is parsed with the parent
+rule; no prelude gives a never-matching start (`:not(*)`, as Chrome). View transitions: a `Snapshot` is a transparent viewport
+(UPDATE_ONCE, device pixel scale) with a quad and a material, `over` by default and `pair` (summed, clamped) when both images are
+plus-lighter. `tick` calls `_refresh_new` when `HtmlView::display_list_serial` moved (live new state); `_set_geometry` writes
+`--godot-vt-left|top|width|height`, read by the UA group rule through `var()`. `start()` is `_capture_old`, the callback, `_freeze`
+(while a returned Signal or coroutine runs, 4 s limit) and `_begin_animation`; `wait_ready/finished/update_callback_done` return a
+Signal that fires however late. Navigation: `StyleEngine::get_view_transition_navigation()` (from `@view-transition`, honouring
+`@media` and layers); `before_load` in `load_html_string` captures and freezes, `navigation_commit` decides after the first update;
+`HtmlView::suppress_navigation_transition` covers hot reload; `view_transition_started` signal. Tests: `tests/pixel/vt_run.sh <page>`
+compares transition frames with Chrome.
+
