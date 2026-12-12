@@ -2015,19 +2015,22 @@ class Builder {
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
 			tmp.padding = b.padding;
-			if (!frag.first && !clone) {
+			// The first piece has the inline-start edge (the left one, or the right one of a right-to-left box), the last the inline-end edge.
+			const bool has_left = rtl ? frag.last : frag.first;
+			const bool has_right = rtl ? frag.first : frag.last;
+			if (!has_left && !clone) {
 				tmp.border.left = 0.0f;
 				tmp.padding.left = 0.0f;
 			}
-			if (!frag.last && !clone) {
+			if (!has_right && !clone) {
 				tmp.border.right = 0.0f;
 				tmp.padding.right = 0.0f;
 			}
 			RoundedRect shape = make_border_shape(tmp, *st);
-			if (!frag.first && !clone) {
+			if (!has_left && !clone) {
 				shape.radii[0] = shape.radii[3] = Vector2();
 			}
-			if (!frag.last && !clone) {
+			if (!has_right && !clone) {
 				shape.radii[1] = shape.radii[2] = Vector2();
 			}
 			const RoundedRect padding_shape = inset_shape(shape, tmp.border);
@@ -2114,11 +2117,11 @@ class Builder {
 					Rect2 clip = frag.border_rect;
 					clip.position.y -= outset[0];
 					clip.size.y += outset[0] + outset[2];
-					if (frag.first) {
+					if (has_left) {
 						clip.position.x -= outset[3];
 						clip.size.x += outset[3];
 					}
-					if (frag.last) {
+					if (has_right) {
 						clip.size.x += outset[1];
 					}
 					RoundedRect clip_shape;

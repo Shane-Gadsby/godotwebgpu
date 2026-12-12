@@ -1,0 +1,20 @@
+<!doctype html><html><head><style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:15px;line-height:20px;background:#fafafa;color:#222}
+body{margin:0}
+.t{position:absolute;left:20px;font-size:14px;font-weight:700;color:#555}
+.mc{position:absolute;left:20px;width:760px;column-count:3;column-gap:24px;column-fill:auto;background:#eceff1;padding:0}
+.card{border:3px solid #3f51b5;padding:8px 10px;background:#e8eaf6;border-radius:12px}
+.card p{margin:0 0 8px}
+#a{top:40px;height:210px}
+#a .card{box-decoration-break:clone}
+#b{top:330px;height:210px}
+#b .card{box-decoration-break:slice}
+#a .card .n{box-decoration-break:clone}#a .card .n,#b .card .n{margin:0;border:2px solid #e91e63;padding:4px 6px;background:#fce4ec}
+</style></head><body>
+<div class="t" style="top:14px">box-decoration-break: clone (the border, padding and corners are repeated in every column)</div>
+<div class="mc" id="a"><div class="card"><p>A card that is longer than one column. Its top edge, padding and rounded corners start it, and with clone they are drawn again where it carries on.</p><p>The text makes room for the repeated edges, so nothing sits under the border.</p><div class="n"><p style="margin:0">A nested box that clones as well.</p></div><p>More text to fill the third column, a few more lines of it so that the last piece has a bottom edge of its own.</p></div></div>
+<div class="t" style="top:304px">box-decoration-break: slice (the default: the border is cut where the columns break)</div>
+<div class="mc" id="b"><div class="card"><p>A card that is longer than one column. Its top edge, padding and rounded corners start it, and with clone they are drawn again where it carries on.</p><p>The text makes room for the repeated edges, so nothing sits under the border.</p><div class="n"><p style="margin:0">A nested box that clones as well.</p></div><p>More text to fill the third column, a few more lines of it so that the last piece has a bottom edge of its own.</p></div></div>
+</body></html>
