@@ -925,30 +925,39 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 				n.gradient = l.gradient;
 				to.background_layers.push_back(n);
 			}
+			to.background_written.copy(BackgroundWritten::IMAGE, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_POSITION_X:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.position[0] = s.position[0]; });
+			to.background_written.copy(BackgroundWritten::POSITION_X, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_POSITION_Y:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.position[1] = s.position[1]; });
+			to.background_written.copy(BackgroundWritten::POSITION_Y, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_SIZE:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.size[0] = s.size[0]; d.size[1] = s.size[1]; d.size_keyword = s.size_keyword; });
+			to.background_written.copy(BackgroundWritten::SIZE, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_REPEAT:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.repeat_x = s.repeat_x; d.repeat_y = s.repeat_y; });
+			to.background_written.copy(BackgroundWritten::REPEAT, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_ORIGIN:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.origin = s.origin; });
+			to.background_written.copy(BackgroundWritten::ORIGIN, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_CLIP:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.clip = s.clip; });
+			to.background_written.copy(BackgroundWritten::CLIP, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_ATTACHMENT:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.attachment = s.attachment; });
+			to.background_written.copy(BackgroundWritten::ATTACHMENT, from.background_written);
 			return;
 		case CSS_PROP_BACKGROUND_BLEND_MODE:
 			layers([](BackgroundLayer &d, const BackgroundLayer &s) { d.blend_mode = s.blend_mode; });
+			to.background_written.copy(BackgroundWritten::BLEND_MODE, from.background_written);
 			return;
 		default:
 			break;
@@ -2780,6 +2789,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			s.background_layers = items;
+			s.background_written.count[BackgroundWritten::IMAGE] = (uint16_t)items.size();
 			return true;
 		}
 		case CSS_PROP_BACKGROUND_POSITION_X:
@@ -2792,6 +2802,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			ensure_layers(s);
 			for (int i = 0; i < s.background_layers.size(); i++) {
 				s.background_layers.write[i].position[x ? 0 : 1] = items[i % items.size()];
+			}
+			// Chrome keeps the list as written, longer or shorter than the images.
+			s.background_written.count[x ? BackgroundWritten::POSITION_X : BackgroundWritten::POSITION_Y] = (uint16_t)items.size();
+			for (int i = 0; i < items.size(); i++) {
+				BackgroundLayer one;
+				one.position[x ? 0 : 1] = items[i];
+				s.background_written.set(x ? BackgroundWritten::POSITION_X : BackgroundWritten::POSITION_Y, i, one);
 			}
 			return true;
 		}
@@ -2828,6 +2845,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				l.size[0] = z.v[0];
 				l.size[1] = z.v[1];
 				l.size_keyword = z.kw;
+			}
+			s.background_written.count[BackgroundWritten::SIZE] = (uint16_t)items.size();
+			for (int i = 0; i < items.size(); i++) {
+				BackgroundLayer one;
+				one.size[0] = items[i].v[0];
+				one.size[1] = items[i].v[1];
+				one.size_keyword = items[i].kw;
+				s.background_written.set(BackgroundWritten::SIZE, i, one);
 			}
 			return true;
 		}
@@ -2866,6 +2891,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				s.background_layers.write[i].repeat_x = items[i % items.size()].x;
 				s.background_layers.write[i].repeat_y = items[i % items.size()].y;
 			}
+			s.background_written.count[BackgroundWritten::REPEAT] = (uint16_t)items.size();
+			for (int i = 0; i < items.size(); i++) {
+				BackgroundLayer one;
+				one.repeat_x = items[i].x;
+				one.repeat_y = items[i].y;
+				s.background_written.set(BackgroundWritten::REPEAT, i, one);
+			}
 			return true;
 		}
 		case CSS_PROP_BACKGROUND_ORIGIN:
@@ -2896,6 +2928,13 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					l.attachment = val;
 				}
 			}
+			const BackgroundWritten::Kind kind = p == CSS_PROP_BACKGROUND_ORIGIN ? BackgroundWritten::ORIGIN : (p == CSS_PROP_BACKGROUND_CLIP ? BackgroundWritten::CLIP : BackgroundWritten::ATTACHMENT);
+			s.background_written.count[kind] = (uint16_t)items.size();
+			for (int i = 0; i < items.size(); i++) {
+				BackgroundLayer one;
+				(kind == BackgroundWritten::ORIGIN ? one.origin : (kind == BackgroundWritten::CLIP ? one.clip : one.attachment)) = (uint8_t)items[i];
+				s.background_written.set(kind, i, one);
+			}
 			return true;
 		}
 		case CSS_PROP_BACKGROUND_BLEND_MODE: {
@@ -2906,6 +2945,12 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			ensure_layers(s);
 			for (int i = 0; i < s.background_layers.size(); i++) {
 				s.background_layers.write[i].blend_mode = (uint8_t)items[i % items.size()];
+			}
+			s.background_written.count[BackgroundWritten::BLEND_MODE] = (uint16_t)items.size();
+			for (int i = 0; i < items.size(); i++) {
+				BackgroundLayer one;
+				one.blend_mode = (uint8_t)items[i];
+				s.background_written.set(BackgroundWritten::BLEND_MODE, i, one);
 			}
 			return true;
 		}
@@ -4510,6 +4555,14 @@ bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
 	}
 	return a.image_kind != BackgroundLayer::IMAGE_GRADIENT || eq(a.gradient, b.gradient);
 }
+bool eq(const BackgroundWritten &a, const BackgroundWritten &b) {
+	for (int k = 0; k < BackgroundWritten::KIND_COUNT; k++) {
+		if (a.count[k] != b.count[k]) {
+			return false;
+		}
+	}
+	return eq(a.layers, b.layers);
+}
 bool eq(const TranslateProperty &a, const TranslateProperty &b) {
 	return a.set == b.set && a.x == b.x && a.y == b.y && a.z == b.z;
 }
@@ -4811,6 +4864,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(background_color)
 	PAINT(background_layers)
 	OTHER(background_layers_unpainted)
+	OTHER(background_written)
 	PAINT(box_shadow)
 	// A transform, a filter or a backdrop-filter makes its element the containing block of absolute and fixed descendants, so
 	// turning one on or off (the element going from having none of the three to having one, or back) moves them: layout. A
