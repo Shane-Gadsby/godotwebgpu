@@ -9721,6 +9721,13 @@ and never mix the two; and compare against the same scene with only the one swit
    none and the tonemapper adds it. Any new noise, jitter or dither written into the HDR scene colour has the same
    problem under auto exposure (and the same amplification under a physical camera's exposure normalisation, which the
    sky's dither ignores).
+140. **`pre-commit run` rewrites files: codespell here has `write-changes = true`** (2026-12-12). A codespell hit with one
+   suggestion is fixed in place, so `pre-commit run`, `git add -u`, commit quietly commits the rewrite. That is how a lint
+   pass turned Dutch "Japanse yen" into "Japanese yen" and French "australien" into "australian" in Chrome's generated
+   currency names (51f397a6486, restored in 8e314e37b07), and how the UI kit's `cant` variable became `can't` (a GDScript
+   syntax error, so the demo and shop stopped loading) and its French, German and Spanish strings were mangled. Read
+   `git diff` after the hook and before staging: anything codespell changed in data, translations or identifiers is
+   reverted, and the file gets a `skip` in `pyproject.toml` or the identifier a name codespell leaves alone.
 
 ## 4. Archive: completed work
 
