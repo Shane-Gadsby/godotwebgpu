@@ -81,6 +81,9 @@ static const CssKeyword kw_writing_mode[] = {
 static const CssKeyword kw_text_orientation[] = {
 	{ "mixed", TEXT_ORIENTATION_MIXED }, { "upright", TEXT_ORIENTATION_UPRIGHT }, { "sideways", TEXT_ORIENTATION_SIDEWAYS }, { "sideways-right", TEXT_ORIENTATION_SIDEWAYS }
 };
+static const CssKeyword kw_emphasis_shape[] = {
+	{ "dot", 1 }, { "circle", 2 }, { "double-circle", 3 }, { "triangle", 4 }, { "sesame", 5 }
+};
 static const CssKeyword kw_ruby_position[] = {
 	{ "over", RUBY_POSITION_OVER }, { "under", RUBY_POSITION_UNDER }, { "alternate", RUBY_POSITION_ALTERNATE }, { "inter-character", RUBY_POSITION_INTER_CHARACTER }
 };

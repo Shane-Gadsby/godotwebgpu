@@ -809,6 +809,15 @@ struct ComputedStyle {
 	uint8_t text_combine_upright = 0;
 	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
 	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
+	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
+	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
+	uint8_t text_emphasis_shape = 0;
+	bool text_emphasis_filled = true;
+	String text_emphasis_string;
+	bool text_emphasis_color_auto = true;
+	Color text_emphasis_color;
+	bool text_emphasis_under = false;
+	bool text_emphasis_left = false;
 	UnicodeBidi unicode_bidi = UNICODE_BIDI_NORMAL;
 	StringName lang; // Inherited: the `lang` attribute of the nearest element that has one (the language of the text, for font choice and shaping).
 	uint8_t tab_size = 8;

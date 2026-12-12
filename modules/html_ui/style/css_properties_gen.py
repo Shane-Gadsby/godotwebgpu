@@ -39,6 +39,7 @@ SHORTHAND_KINDS = [
     "columns",
     "columnrule",
     "positiontry",
+    "textemphasis",
 ]
 ANIM_KINDS = [
     "none",

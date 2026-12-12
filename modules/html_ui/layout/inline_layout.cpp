@@ -1350,6 +1350,19 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
 		leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
+		if (s.text_emphasis_shape != 0) {
+			// text-emphasis marks go beside the content area; what the line's half-leading does not give them makes the line taller on that side.
+			const float mark = Math::round(0.35f * s.font_size);
+			const float half_leading = MAX(0.0f, (m.line_height - (asc_for_lead + desc_for_lead)) / 2.0f);
+			const float extra = MAX(0.0f, mark - half_leading);
+			// Which side of the logical frame: the top of the frame is where blocks start, the physical side listed by frame_side().
+			const int physical_side = ifc.vertical ? (s.text_emphasis_left ? 3 : 1) : (s.text_emphasis_under ? 2 : 0);
+			if (physical_side == frame_side(ifc.frame, 0)) {
+				m.asc += extra;
+			} else if (physical_side == frame_side(ifc.frame, 2)) {
+				m.desc += extra;
+			}
+		}
 		if (p_box != p_root) {
 			BoxId parent = b(p_box).parent;
 			const InlineMetrics pm = self(parent, self);

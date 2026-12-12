@@ -192,6 +192,8 @@ private:
 	// The text of a fragment laid out in a vertical frame (layout/layout_frame.h): glyphs set sideways are drawn turned a quarter, the
 	// ones that stand upright are drawn as they are, each in its cell along the line. p_offset moves the whole of it (a text-shadow).
 	void _draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf);
+	// text-emphasis: a mark over (or under, right of, left of) every glyph that is not a space, along the fragment p_frag.
+	void _draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color);
 	HashMap<uint64_t, Vector2> upright_origins; // (font, size, glyph) -> where a glyph that stands upright has its origin from the middle of its cell's start
 	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf);
 

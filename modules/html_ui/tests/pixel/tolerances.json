@@ -48,5 +48,23 @@
   "channel": 24,
   "off": 0.02,
   "mean": 1.5
+ },
+ "vert_text": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 3.0,
+  "blur": 1.5
+ },
+ "vert_ruby": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 3.0,
+  "blur": 1.5
+ },
+ "vert_decor": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 4.5,
+  "blur": 1.5
  }
 }

@@ -269,6 +269,13 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.text_combine_upright = p.text_combine_upright;
 	s.ruby_position = p.ruby_position;
 	s.ruby_align = p.ruby_align;
+	s.text_emphasis_shape = p.text_emphasis_shape;
+	s.text_emphasis_filled = p.text_emphasis_filled;
+	s.text_emphasis_string = p.text_emphasis_string;
+	s.text_emphasis_color_auto = p.text_emphasis_color_auto;
+	s.text_emphasis_color = p.text_emphasis_color;
+	s.text_emphasis_under = p.text_emphasis_under;
+	s.text_emphasis_left = p.text_emphasis_left;
 	s.lang = p.lang;
 	s.tab_size = p.tab_size;
 	s.font_feature_settings = p.font_feature_settings;
@@ -538,6 +545,19 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TEXT_COMBINE_UPRIGHT, text_combine_upright)
 			CP(CSS_PROP_RUBY_POSITION, ruby_position)
 			CP(CSS_PROP_RUBY_ALIGN, ruby_align)
+		case CSS_PROP_TEXT_EMPHASIS_STYLE:
+			to.text_emphasis_shape = from.text_emphasis_shape;
+			to.text_emphasis_filled = from.text_emphasis_filled;
+			to.text_emphasis_string = from.text_emphasis_string;
+			return;
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			to.text_emphasis_color_auto = from_initial ? true : from.text_emphasis_color_auto;
+			to.text_emphasis_color = from.text_emphasis_color;
+			return;
+		case CSS_PROP_TEXT_EMPHASIS_POSITION:
+			to.text_emphasis_under = from.text_emphasis_under;
+			to.text_emphasis_left = from.text_emphasis_left;
+			return;
 			CP(CSS_PROP_UNICODE_BIDI, unicode_bidi)
 			CP(CSS_PROP_TAB_SIZE, tab_size)
 			CP(CSS_PROP_FONT_FEATURE_SETTINGS, font_feature_settings)
@@ -2050,6 +2070,80 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.ruby_position = (RubyPosition)v;
 			return true;
+		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
+			// none | [ filled | open ] || [ dot | circle | double-circle | triangle | sesame ] | <string>
+			if (r.accept_ident("none")) {
+				s.text_emphasis_shape = 0;
+				return r.at_end();
+			}
+			if (!r.at_end() && r.peek()->type == CSS_TOKEN_STRING) {
+				const String str = r.next()->value;
+				if (str.is_empty() || !r.at_end()) {
+					return false;
+				}
+				s.text_emphasis_shape = 6;
+				s.text_emphasis_string = str.substr(0, 1);
+				s.text_emphasis_filled = true;
+				return true;
+			}
+			int fill = -1, shape = -1;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				const String w = k->value.to_lower();
+				if (fill < 0 && (w == "filled" || w == "open")) {
+					fill = w == "filled" ? 1 : 0;
+				} else if (shape < 0 && css_find_keyword(w, kw_emphasis_shape, sizeof(kw_emphasis_shape) / sizeof(kw_emphasis_shape[0])) >= 0) {
+					shape = kw_emphasis_shape[css_find_keyword(w, kw_emphasis_shape, sizeof(kw_emphasis_shape) / sizeof(kw_emphasis_shape[0]))].value;
+				} else {
+					return false;
+				}
+			}
+			if (fill < 0 && shape < 0) {
+				return false;
+			}
+			s.text_emphasis_filled = fill != 0;
+			// a fill alone is a dot in horizontal text and a sesame in vertical text (CSS Text Decoration 4 section 4.2)
+			s.text_emphasis_shape = shape >= 0 ? (uint8_t)shape : (s.writing_mode == WRITING_MODE_HORIZONTAL_TB ? 1 : 5);
+			return true;
+		}
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			if (r.accept_ident("currentcolor")) {
+				s.text_emphasis_color_auto = true;
+				return r.at_end();
+			}
+			s.text_emphasis_color_auto = false;
+			return css_parse_color(r, ctx, s.text_emphasis_color) && r.at_end();
+		case CSS_PROP_TEXT_EMPHASIS_POSITION: {
+			// [ over | under ] && [ right | left ]
+			bool over = false, under = false, right = false, left = false;
+			while (!r.at_end()) {
+				const CssToken *k = r.next();
+				if (k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				const String w = k->value.to_lower();
+				if (w == "over" && !over && !under) {
+					over = true;
+				} else if (w == "under" && !over && !under) {
+					under = true;
+				} else if (w == "right" && !right && !left) {
+					right = true;
+				} else if (w == "left" && !right && !left) {
+					left = true;
+				} else {
+					return false;
+				}
+			}
+			if (!over && !under && !right && !left) {
+				return false;
+			}
+			s.text_emphasis_under = under;
+			s.text_emphasis_left = left;
+			return true;
+		}
 		case CSS_PROP_RUBY_ALIGN:
 			if (!kw_only(r, kw_ruby_align, v)) {
 				return false;
@@ -3749,6 +3843,13 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(text_combine_upright)
 	LAYOUT(ruby_position)
 	LAYOUT(ruby_align)
+	PAINT(text_emphasis_shape)
+	PAINT(text_emphasis_filled)
+	PAINT(text_emphasis_string)
+	PAINT(text_emphasis_color_auto)
+	PAINT(text_emphasis_color)
+	PAINT(text_emphasis_under)
+	PAINT(text_emphasis_left)
 	LAYOUT(unicode_bidi)
 	LAYOUT(lang)
 	LAYOUT(tab_size)

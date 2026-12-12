@@ -248,7 +248,7 @@ float upright_glyph_advance(TextServer *p_ts, const Glyph &p_glyph) {
 	}
 	const float v = p_ts->font_get_glyph_advance(p_glyph.font_rid, p_glyph.font_size, p_glyph.index).y;
 	if (Math::abs(v - (float)p_glyph.font_size) < 0.5f) {
-		return v;
+		return (float)p_glyph.font_size; // one em (the glyph's advance as the text server scales it is a little over, which adds up along a line)
 	}
 	return (float)(p_ts->font_get_ascent(p_glyph.font_rid, p_glyph.font_size) + p_ts->font_get_descent(p_glyph.font_rid, p_glyph.font_size));
 }

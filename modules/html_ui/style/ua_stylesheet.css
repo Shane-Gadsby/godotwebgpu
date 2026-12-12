@@ -72,6 +72,8 @@ video { object-fit: contain }
 iframe { border: 2px inset }
 
 label { cursor: default }
+/* Text editing, the caret and the pickers are drawn horizontally: the controls are boxes of a horizontal flow in a vertical page (an orthogonal flow, laid out and hit as such). */
+button, input, select, textarea { writing-mode: horizontal-tb }
 button, input, select, textarea { display: inline-block; text-indent: 0; text-shadow: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-align: center; font-size: 13.3333px; font-family: system-ui; font-weight: 400; font-style: normal; line-height: normal; color: #000000; margin: 0em; cursor: default }
 button, input[type=button], input[type=submit], input[type=reset], select { box-sizing: border-box }
 button { padding: 1px 6px; border: 2px outset #767676; background-color: #efefef }

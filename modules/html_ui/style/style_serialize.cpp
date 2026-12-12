@@ -747,6 +747,19 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.ruby_position, kw_ruby_position);
 		case CSS_PROP_RUBY_ALIGN:
 			return css_keyword_name(s.ruby_align, kw_ruby_align);
+		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
+			if (s.text_emphasis_shape == 0) {
+				return "none";
+			}
+			if (s.text_emphasis_shape == 6) {
+				return String("\"") + s.text_emphasis_string + "\"";
+			}
+			return String(s.text_emphasis_filled ? "filled " : "open ") + css_keyword_name(s.text_emphasis_shape, kw_emphasis_shape);
+		}
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			return css_serialize_color(s.text_emphasis_color_auto ? s.color : s.text_emphasis_color);
+		case CSS_PROP_TEXT_EMPHASIS_POSITION:
+			return String(s.text_emphasis_under ? "under " : "over ") + (s.text_emphasis_left ? "left" : "right");
 		case CSS_PROP_TAB_SIZE:
 			return itos(s.tab_size);
 		case CSS_PROP_FONT_FEATURE_SETTINGS:

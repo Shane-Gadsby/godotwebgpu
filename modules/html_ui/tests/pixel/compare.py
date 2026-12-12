@@ -4,7 +4,7 @@
 
 A pixel is "off" when any channel differs by more than the fixture's `channel` tolerance. A fixture passes when the share of off
 pixels is at most its `off` tolerance (a fraction of all pixels) and the mean absolute difference is at most its `mean`
-(of 255). tolerances.json holds the numbers; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
+(of 255), after both pictures are blurred by its `blur` (a radius in px, for text) when it has one. tolerances.json holds the numbers; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
 and Godot (a bilinear sampler) differ by a few levels along edges, so the smooth fixtures carry the looser numbers and the
 nearest ones (pixelated, sprites) the strict ones. A difference image (off pixels in red over a faint copy of Chrome's) is
 written to --diff for every fixture. Exit status 1 when any fixture fails, or has no picture on either side."""
@@ -14,7 +14,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -24,6 +24,13 @@ def load(path):
     # Flatten onto white, as a browser screenshot is: the fixtures have an opaque background anyway.
     bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
     return np.asarray(Image.alpha_composite(bg, img).convert("RGB"), dtype=np.int16)
+
+
+def blurred(a, radius):
+    # Text is drawn by two rasterisers (Skia, FreeType) that agree on where glyphs are and not on how their edges fall: a fixture with a
+    # `blur` tolerance compares both pictures softened by it, so only ink in another place counts.
+    img = Image.fromarray(a.astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius))
+    return np.asarray(img, dtype=np.int16)
 
 
 def main(argv):
@@ -66,6 +73,8 @@ def main(argv):
             failed += 1
             continue
         c, g = load(cp), load(gp)
+        if t.get("blur"):
+            c, g = blurred(c, t["blur"]), blurred(g, t["blur"])
         if c.shape != g.shape:
             results.append({"fixture": n, "pass": False, "error": "size %s vs %s" % (c.shape[:2], g.shape[:2])})
             failed += 1
