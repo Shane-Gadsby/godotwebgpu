@@ -171,8 +171,8 @@ bool transform_is_context_root(const LayoutTree &p_tree, BoxId p_box) {
 MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box) {
 	MotionBoxes mb;
 	const Box &b = p_tree.boxes[p_box];
-	if (b.style && b.style->motion.path == MotionStyle::PATH_URL && p_tree.dom && b.style->motion.url.begins_with("#")) {
-		const NodeId target = p_tree.dom->get_element_by_id(StringName(b.style->motion.url.substr(1)));
+	if (b.style && b.style->motion().path == MotionStyle::PATH_URL && p_tree.dom && b.style->motion().url.begins_with("#")) {
+		const NodeId target = p_tree.dom->get_element_by_id(StringName(b.style->motion().url.substr(1)));
 		if (target != INVALID_NODE) {
 			mb.url_path = svg_element_path_data(*p_tree.dom, target);
 		}
@@ -218,7 +218,7 @@ Matrix4 transform_box_matrix(const LayoutTree &p_tree, BoxId p_box, bool *r_any)
 		any = true;
 	}
 	if (b.style && b.style->has_transform()) {
-		if (b.style->motion.path != MotionStyle::PATH_NONE) {
+		if (b.style->has_motion_path()) {
 			const MotionBoxes boxes = transform_motion_boxes(p_tree, p_box);
 			m = m * css_element_matrix(*b.style, b.border_rect, &boxes);
 		} else {

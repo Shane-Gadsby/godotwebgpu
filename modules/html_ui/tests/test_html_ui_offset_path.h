@@ -144,4 +144,47 @@ TEST_CASE("[HtmlUI][OffsetPath] positions, rotations, serialisations and animati
 	}
 }
 
+// The five offset-* longhands live in a MotionStyle (about 650 bytes) that a ComputedStyle holds by reference, so the elements that
+// have none of them set (nearly all) carry no copy of it.
+TEST_CASE("[HtmlUI][OffsetPath] a style keeps no MotionStyle until an offset property is set, and copies share it until one writes") {
+	MESSAGE("sizeof(ComputedStyle) = ", (int)sizeof(ComputedStyle), ", sizeof(MotionStyle) = ", (int)sizeof(MotionStyle));
+	ComputedStyle plain;
+	CHECK(plain.motion_box.is_null());
+	CHECK_FALSE(plain.has_motion_path());
+	CHECK(plain.motion().is_default());
+	CHECK(css_serialize_motion_property(CSS_PROP_OFFSET, plain) == "none 0px auto 0deg");
+	// Not even copying the initial values to it (what `offset-path: initial` and an animation to the initial style do) boxes it.
+	ComputedStyle other;
+	CHECK(css_copy_motion_property(CSS_PROP_OFFSET_DISTANCE, other, plain));
+	CHECK(plain.motion_box.is_null());
+	ComputedStyle moving;
+	moving.motion_mut().path = MotionStyle::PATH_RAY;
+	moving.motion_mut().ray_angle = 90.0f;
+	CHECK(moving.has_motion_path());
+	CHECK(moving.has_transform());
+	ComputedStyle copy = moving;
+	CHECK(copy.motion_box == moving.motion_box); // shared
+	copy.motion_mut().ray_angle = 180.0f;
+	CHECK(copy.motion_box != moving.motion_box); // copy on write
+	CHECK(moving.motion().ray_angle == 90.0f);
+	CHECK(copy.motion().ray_angle == 180.0f);
+	// A style whose offset properties go back to their initial values lets the box go.
+	copy.motion_mut().path = MotionStyle::PATH_NONE;
+	CHECK(css_copy_motion_property(CSS_PROP_OFFSET_PATH, other, copy));
+	CHECK(copy.motion_box.is_null());
+	CHECK_FALSE(copy.has_transform());
+}
+
+TEST_CASE("[HtmlUI][OffsetPath] a percentage that is written or mixed in stays one at zero, as in Chrome") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 200));
+	view->load_html_string("<style>#a{offset-path:path('M 0 0 L 100 0');offset-distance:0%}#b{offset-path:path('M 0 0 L 100 0');offset-distance:0px}#c{offset-path:path('M 0 0 L 100 0');offset-anchor:left top}</style><div id=a></div><div id=b></div><div id=c></div>");
+	view->update_now();
+	CHECK(view->get_element_by_id("a")->get_computed_style("offset-distance") == "0%");
+	CHECK(view->get_element_by_id("b")->get_computed_style("offset-distance") == "0px");
+	CHECK(view->get_element_by_id("c")->get_computed_style("offset-anchor") == "0% 0%");
+	CHECK(view->get_element_by_id("c")->get_computed_style("offset-distance") == "0px");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIOffsetPath
