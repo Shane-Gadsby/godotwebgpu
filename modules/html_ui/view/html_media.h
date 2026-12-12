@@ -35,11 +35,11 @@
 
 #include "core/object/object_id.h"
 #include "core/templates/hash_map.h"
-#include "scene/main/node.h"
 #include "scene/resources/image_texture.h"
 
 class HtmlView;
 class SubViewport;
+class VideoStreamPlayer;
 
 // <canvas>, <video> and <iframe> of one HtmlView (view/html_media.cpp).
 //
@@ -86,11 +86,10 @@ class MediaHost : public MediaProvider {
 	HashMap<NodeId, Canvas> canvases;
 	HashMap<NodeId, Video> videos;
 	HashMap<NodeId, Frame> frames;
-	class Poller *poller = nullptr;
 
 	void _sync_video(NodeId p_node);
 	void _sync_frame(NodeId p_node);
-	class VideoStreamPlayer *_player(NodeId p_node) const;
+	VideoStreamPlayer *_player(NodeId p_node) const;
 	void _request_layout();
 	String _resolve(const String &p_src) const;
 
@@ -113,7 +112,7 @@ public:
 	void node_changed(NodeId p_node);
 	// Frees everything (a new document).
 	void clear();
-	// Once per frame: a video's size or state changed, one ended.
+	// Once per frame (the view's internal process): a video's size or state changed, one ended.
 	void poll();
 
 	// <canvas>
@@ -135,7 +134,7 @@ public:
 	bool video_is_muted(NodeId p_node) const;
 	void video_set_volume(NodeId p_node, float p_volume);
 	float video_get_volume(NodeId p_node) const;
-	class VideoStreamPlayer *get_video_player(NodeId p_node) const { return _player(p_node); }
+	VideoStreamPlayer *get_video_player(NodeId p_node) const { return _player(p_node); }
 
 	// <iframe>
 	HtmlView *get_frame_view(NodeId p_node) const;

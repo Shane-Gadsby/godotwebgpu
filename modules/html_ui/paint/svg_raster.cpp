@@ -32,6 +32,7 @@
 
 #include "../dom/html_limits.h"
 #include "../style/computed_style.h"
+#include "../style/css_values.h"
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
@@ -289,7 +290,7 @@ String svg_with_root_size(const String &p_source, int p_width, int p_height, con
 		const float vw = p_view_box_size.x < 0.0f ? old_w : p_view_box_size.x;
 		const float vh = p_view_box_size.y < 0.0f ? old_h : p_view_box_size.y;
 		if (vw > 0.0f && vh > 0.0f) {
-			out += vformat(" viewBox=\"0 0 %s %s\"", rtos(vw), rtos(vh));
+			out += vformat(" viewBox=\"0 0 %s %s\"", css_format_number(vw), css_format_number(vh));
 		}
 	}
 	out += vformat(" width=\"%d\" height=\"%d\"", p_width, p_height);
@@ -597,17 +598,17 @@ struct Serializer {
 			if (p_root || fill != pfill) {
 				out += " fill=\"" + escape_xml(fill, true) + "\"";
 				if (fa < 1.0f && !has_fill_opacity) {
-					out += " fill-opacity=\"" + rtos(fa) + "\"";
+					out += " fill-opacity=\"" + css_format_number(fa) + "\"";
 				}
 			}
 			if (p_root || stroke != pstroke) {
 				out += " stroke=\"" + escape_xml(stroke, true) + "\"";
 				if (sa < 1.0f && !has_stroke_opacity) {
-					out += " stroke-opacity=\"" + rtos(sa) + "\"";
+					out += " stroke-opacity=\"" + css_format_number(sa) + "\"";
 				}
 			}
 			if (p_root || !p_parent_style || cs->stroke_width != p_parent_style->stroke_width) {
-				out += " stroke-width=\"" + rtos(cs->stroke_width) + "\"";
+				out += " stroke-width=\"" + css_format_number(cs->stroke_width) + "\"";
 			}
 		}
 		out += ">";

@@ -114,6 +114,9 @@ bool css_substitute_var(const CssToken *p_tokens, int p_count, VarLookup &p_look
 			const String *text = p_lookup.env_vars ? p_lookup.env_vars->getptr(name) : nullptr;
 			if (text) {
 				css_tokenize(*text, env_value);
+				while (!env_value.is_empty() && env_value[env_value.size() - 1].type == CSS_TOKEN_EOF) {
+					env_value.resize(env_value.size() - 1);
+				}
 				value = &env_value;
 			}
 		} else {

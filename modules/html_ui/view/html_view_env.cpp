@@ -87,8 +87,8 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	v[StringName("safe-area-inset-top")] = px_text(insets[0].y);
 	v[StringName("safe-area-inset-right")] = px_text(insets[1].x);
 	v[StringName("safe-area-inset-bottom")] = px_text(insets[1].y);
-	if (ds && win) {
-		const Vector3i title = ds->window_get_safe_title_margins(win->get_window_id());
+	{
+		const Vector3i title = ds ? ds->window_get_safe_title_margins(win ? win->get_window_id() : DisplayServerEnums::MAIN_WINDOW_ID) : Vector3i();
 		if (title.z > 0) { // (left margin, right margin, height) of the window's title bar area
 			const float w = get_size().x;
 			v[StringName("titlebar-area-x")] = px_text(title.x / scale);
@@ -96,7 +96,7 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 			v[StringName("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
 			v[StringName("titlebar-area-height")] = px_text(title.z / scale);
 		}
-		const int keyboard = ds->virtual_keyboard_get_height();
+		const int keyboard = ds ? ds->virtual_keyboard_get_height() : 0;
 		const float kb = keyboard > 0 ? keyboard / scale : 0.0f;
 		v[StringName("keyboard-inset-height")] = px_text(kb);
 		v[StringName("keyboard-inset-bottom")] = px_text(kb);
@@ -108,4 +108,23 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	for (const KeyValue<StringName, String> &kv : env_overrides) {
 		v[kv.key] = kv.value;
 	}
+}
+
+// Device pixels per CSS px: what SVG is rasterised at. The larger of the display's scale and what the canvas transform (content
+// scale, window stretch) adds, so a 2x screen and a 2x content scale do not multiply.
+float HtmlView::_raster_scale() const {
+	float scale = MAX(1.0f, system_env.device_pixel_ratio); // polled once a second with the rest of the display's answers
+	if (is_inside_tree()) {
+		scale = MAX(scale, get_global_transform_with_canvas().get_scale().x);
+	}
+	if (raster_scale_override > 0.0f) {
+		scale = raster_scale_override;
+	}
+	return CLAMP(scale, 0.25f, 8.0f);
+}
+
+void HtmlView::set_raster_scale(float p_scale) {
+	raster_scale_override = MAX(0.0f, p_scale);
+	paint_forced = true;
+	queue_update();
 }

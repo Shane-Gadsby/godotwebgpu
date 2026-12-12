@@ -1,0 +1,526 @@
+/**************************************************************************/
+/*  html_media.cpp                                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_media.h"
+
+#include "html_view.h"
+
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
+#include "servers/audio/audio_server.h"
+#include "scene/gui/video_stream_player.h"
+#include "scene/main/viewport.h"
+#include "scene/resources/video_stream.h"
+
+namespace HtmlUI {
+
+static const StringName &tag_video() {
+	static const StringName s("video");
+	return s;
+}
+static const StringName &tag_iframe() {
+	static const StringName s("iframe");
+	return s;
+}
+
+MediaHost::~MediaHost() {
+	// The players and nested views are the view's children and go with it.
+}
+
+String MediaHost::_resolve(const String &p_src) const {
+	const String src = p_src.strip_edges();
+	if (src.is_empty() || src.begins_with("data:") || src.begins_with("http:") || src.begins_with("https:") || src.begins_with("blob:")) {
+		return String();
+	}
+	String path = src;
+	const String base = view->_document_path();
+	if (!src.contains("://") && !src.begins_with("/") && !base.is_empty()) {
+		path = base.get_base_dir().path_join(src).simplify_path();
+	}
+	// The gate runs before anything is loaded: a page may not make a video or a frame out of a file it may not read.
+	if (!view->gate.allows_path(path)) {
+		view->gate.warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+		return String();
+	}
+	return path;
+}
+
+void MediaHost::_request_layout() {
+	view->layout_forced = true;
+	view->paint_forced = true;
+	view->queue_update();
+}
+
+void MediaHost::clear() {
+	for (const KeyValue<NodeId, Video> &kv : videos) {
+		if (::Node *p = ObjectDB::get_instance< ::Node>(kv.value.player)) {
+			view->remove_child(p);
+			memdelete(p);
+		}
+	}
+	for (const KeyValue<NodeId, Frame> &kv : frames) {
+		if (::Node *c = ObjectDB::get_instance< ::Node>(kv.value.child)) {
+			view->remove_child(c);
+			memdelete(c);
+		}
+	}
+	videos.clear();
+	frames.clear();
+	canvases.clear();
+}
+
+void MediaHost::begin_sync() {
+	for (KeyValue<NodeId, Video> &kv : videos) {
+		kv.value.seen = false;
+	}
+	for (KeyValue<NodeId, Frame> &kv : frames) {
+		kv.value.seen = false;
+	}
+}
+
+void MediaHost::end_sync() {
+	Vector<NodeId> gone;
+	for (const KeyValue<NodeId, Video> &kv : videos) {
+		if (!kv.value.seen) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (NodeId n : gone) {
+		if (::Node *p = ObjectDB::get_instance< ::Node>(videos[n].player)) {
+			view->remove_child(p);
+			memdelete(p);
+		}
+		videos.erase(n);
+	}
+	gone.clear();
+	for (const KeyValue<NodeId, Frame> &kv : frames) {
+		if (!kv.value.seen) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (NodeId n : gone) {
+		if (::Node *c = ObjectDB::get_instance< ::Node>(frames[n].child)) {
+			view->remove_child(c);
+			memdelete(c);
+		}
+		frames.erase(n);
+	}
+	// A canvas keeps what the script gave it only while its element lives.
+	gone.clear();
+	for (const KeyValue<NodeId, Canvas> &kv : canvases) {
+		if (!view->dom.is_alive(kv.key) || view->dom.get(kv.key).generation != kv.value.generation) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (NodeId n : gone) {
+		canvases.erase(n);
+	}
+}
+
+void MediaHost::sync_node(NodeId p_node) {
+	const StringName &tag = view->dom.get(p_node).tag;
+	if (tag == tag_video()) {
+		_sync_video(p_node);
+	} else if (tag == tag_iframe()) {
+		_sync_frame(p_node);
+	}
+}
+
+void MediaHost::node_changed(NodeId p_node) {
+	if (!view->dom.is_alive(p_node)) {
+		return;
+	}
+	const StringName &tag = view->dom.get(p_node).tag;
+	if (tag == tag_video() || tag == tag_iframe()) {
+		view->slots_dirty = true; // the next update syncs the element again
+	} else if (tag == StringName("canvas")) {
+		_request_layout(); // width and height are the box's natural size
+	}
+}
+
+// ---- <canvas> ----
+
+void MediaHost::set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture) {
+	Canvas &c = canvases[p_node];
+	c.generation = view->dom.get(p_node).generation;
+	c.texture = p_texture;
+	c.viewport = ObjectID();
+	c.image.unref();
+	c.image_texture.unref();
+	_request_layout();
+}
+
+Ref<Texture2D> MediaHost::get_canvas_texture(NodeId p_node) const {
+	const Canvas *c = canvases.getptr(p_node);
+	return c ? get_media_texture(p_node) : Ref<Texture2D>();
+}
+
+void MediaHost::set_canvas_viewport(NodeId p_node, SubViewport *p_viewport, bool p_resize_to_box) {
+	Canvas &c = canvases[p_node];
+	c.generation = view->dom.get(p_node).generation;
+	c.texture.unref();
+	c.image.unref();
+	c.image_texture.unref();
+	c.viewport = p_viewport ? p_viewport->get_instance_id() : ObjectID();
+	c.resize_viewport = p_resize_to_box;
+	_request_layout();
+}
+
+Ref<Image> MediaHost::get_canvas_image(NodeId p_node) {
+	Canvas &c = canvases[p_node];
+	c.generation = view->dom.get(p_node).generation;
+	if (c.image.is_null()) {
+		float w = 300.0f, h = 150.0f;
+		const String *aw = view->dom.get_attribute(p_node, StringName("width"));
+		const String *ah = view->dom.get_attribute(p_node, StringName("height"));
+		if (aw && aw->to_int() > 0) {
+			w = aw->to_int();
+		}
+		if (ah && ah->to_int() > 0) {
+			h = ah->to_int();
+		}
+		const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
+		c.image = Image::create_empty(CLAMP((int)w, 1, max_dim), CLAMP((int)h, 1, max_dim), false, Image::FORMAT_RGBA8);
+		c.texture.unref();
+		c.viewport = ObjectID();
+		c.image_texture = ImageTexture::create_from_image(c.image);
+		c.texture = c.image_texture;
+		_request_layout();
+	}
+	return c.image;
+}
+
+void MediaHost::update_canvas(NodeId p_node) {
+	Canvas *c = canvases.getptr(p_node);
+	if (!c || c->image.is_null() || c->image_texture.is_null()) {
+		return;
+	}
+	if (c->image_texture->get_size() != Vector2(c->image->get_size())) {
+		c->image_texture->set_image(c->image);
+	} else {
+		c->image_texture->update(c->image);
+	}
+	view->paint_forced = true;
+	view->queue_update();
+}
+
+Ref<Texture2D> MediaHost::get_media_texture(NodeId p_node) const {
+	if (const Canvas *c = canvases.getptr(p_node)) {
+		if (c->viewport.is_valid()) {
+			if (SubViewport *vp = ObjectDB::get_instance<SubViewport>(c->viewport)) {
+				return vp->get_texture();
+			}
+			return Ref<Texture2D>();
+		}
+		return c->texture;
+	}
+	if (const Video *v = videos.getptr(p_node)) {
+		if (const VideoStreamPlayer *p = _player(p_node)) {
+			return p->get_video_texture();
+		}
+		(void)v;
+	}
+	return Ref<Texture2D>();
+}
+
+bool MediaHost::get_media_size(NodeId p_node, Vector2 &r_size) const {
+	Ref<Texture2D> t = get_media_texture(p_node);
+	if (t.is_null() || t->get_width() <= 0 || t->get_height() <= 0) {
+		return false;
+	}
+	r_size = Vector2(t->get_width(), t->get_height());
+	return true;
+}
+
+bool MediaHost::media_shows_poster(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	if (!v) {
+		return false;
+	}
+	if (!v->started) {
+		return true;
+	}
+	Ref<Texture2D> t = get_media_texture(p_node);
+	return t.is_null() || t->get_width() <= 0; // no frame decoded yet
+}
+
+// ---- <video> ----
+
+VideoStreamPlayer *MediaHost::_player(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	return v ? ObjectDB::get_instance<VideoStreamPlayer>(v->player) : nullptr;
+}
+
+void MediaHost::_sync_video(NodeId p_node) {
+	const Dom &dom = view->dom;
+	Video &v = videos[p_node];
+	const uint32_t gen = dom.get(p_node).generation;
+	if (v.generation != gen) {
+		if (::Node *old = ObjectDB::get_instance< ::Node>(v.player)) {
+			view->remove_child(old);
+			memdelete(old);
+		}
+		v = Video();
+		v.generation = gen;
+	}
+	v.seen = true;
+	VideoStreamPlayer *p = ObjectDB::get_instance<VideoStreamPlayer>(v.player);
+	if (!p && !AudioServer::get_singleton()) {
+		view->gate.warn_once("video_no_audio", "HtmlView: <video> needs the audio server (a player is made once there is one).");
+		return;
+	}
+	if (!p) {
+		p = memnew(VideoStreamPlayer);
+		p->set_visible(false); // its frames are painted by the page, like an image
+		p->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+		view->add_child(p, false, ::Node::INTERNAL_MODE_BACK);
+		v.player = p->get_instance_id();
+	}
+	p->set_bus(view->get_ui_sound_bus());
+	p->set_loop(dom.has_attribute(p_node, StringName("loop")));
+	const String *src = dom.get_attribute(p_node, StringName("src"));
+	const String want = src ? *src : String();
+	if (want != v.src) {
+		v.src = want;
+		v.started = false;
+		v.ended = false;
+		p->stop();
+		Ref<VideoStream> stream;
+		const String path = _resolve(want);
+		if (!path.is_empty() && ResourceLoader::exists(path)) {
+			stream = ResourceLoader::load(path, "VideoStream");
+			if (stream.is_null()) {
+				WARN_PRINT(vformat("HtmlView: <video src='%s' is not a video the engine can play (Godot plays Ogg Theora, .ogv).", want));
+			}
+		}
+		p->set_stream(stream);
+		p->set_volume(dom.has_attribute(p_node, StringName("muted")) ? 0.0f : 1.0f);
+		if (stream.is_valid() && dom.has_attribute(p_node, StringName("autoplay"))) {
+			video_play(p_node);
+		}
+		_request_layout();
+	}
+}
+
+void MediaHost::video_play(NodeId p_node) {
+	VideoStreamPlayer *p = _player(p_node);
+	if (!p || p->get_stream().is_null()) {
+		return;
+	}
+	Video &v = videos[p_node];
+	if (p->is_playing() && p->is_paused()) {
+		p->set_paused(false);
+	} else if (!p->is_playing()) {
+		p->play();
+	}
+	v.started = true;
+	v.ended = false;
+	v.last_playing = true;
+	_request_layout();
+	view->dispatch_event(view->_new_event("play", p_node, false, false), p_node);
+}
+
+void MediaHost::video_pause(NodeId p_node) {
+	VideoStreamPlayer *p = _player(p_node);
+	if (!p || !p->is_playing() || p->is_paused()) {
+		return;
+	}
+	p->set_paused(true);
+	view->dispatch_event(view->_new_event("pause", p_node, false, false), p_node);
+}
+
+bool MediaHost::video_is_paused(NodeId p_node) const {
+	const VideoStreamPlayer *p = _player(p_node);
+	return !p || !p->is_playing() || p->is_paused();
+}
+
+bool MediaHost::video_has_ended(NodeId p_node) const {
+	const Video *v = videos.getptr(p_node);
+	return v && v->ended;
+}
+
+double MediaHost::video_get_time(NodeId p_node) const {
+	const VideoStreamPlayer *p = _player(p_node);
+	return p ? p->get_stream_position() : 0.0;
+}
+
+void MediaHost::video_set_time(NodeId p_node, double p_seconds) {
+	VideoStreamPlayer *p = _player(p_node);
+	if (p && p->get_stream().is_valid()) {
+		p->set_stream_position(MAX(0.0, p_seconds));
+	}
+}
+
+double MediaHost::video_get_duration(NodeId p_node) const {
+	const VideoStreamPlayer *p = _player(p_node);
+	return p && p->get_stream().is_valid() ? p->get_stream_length() : 0.0;
+}
+
+void MediaHost::video_set_muted(NodeId p_node, bool p_muted) {
+	if (VideoStreamPlayer *p = _player(p_node)) {
+		p->set_volume(p_muted ? 0.0f : 1.0f);
+	}
+}
+
+bool MediaHost::video_is_muted(NodeId p_node) const {
+	const VideoStreamPlayer *p = _player(p_node);
+	return !p || p->get_volume() <= 0.0f;
+}
+
+void MediaHost::video_set_volume(NodeId p_node, float p_volume) {
+	if (VideoStreamPlayer *p = _player(p_node)) {
+		p->set_volume(CLAMP(p_volume, 0.0f, 1.0f));
+	}
+}
+
+float MediaHost::video_get_volume(NodeId p_node) const {
+	const VideoStreamPlayer *p = _player(p_node);
+	return p ? p->get_volume() : 0.0f;
+}
+
+void MediaHost::poll() {
+	Vector<NodeId> ended;
+	for (KeyValue<NodeId, Video> &kv : videos) {
+		VideoStreamPlayer *p = ObjectDB::get_instance<VideoStreamPlayer>(kv.value.player);
+		if (!p) {
+			continue;
+		}
+		Vector2 size;
+		get_media_size(kv.key, size);
+		const bool playing = p->is_playing();
+		if (size != kv.value.last_size) {
+			kv.value.last_size = size;
+			_request_layout(); // the box is as big as the frame, and the poster gives way to it
+		}
+		if (kv.value.last_playing && !playing && kv.value.started && !kv.value.ended && !p->is_paused()) {
+			kv.value.ended = true;
+			ended.push_back(kv.key);
+		}
+		kv.value.last_playing = playing;
+	}
+	for (NodeId n : ended) {
+		if (view->dom.is_alive(n)) {
+			view->dispatch_event(view->_new_event("ended", n, false, false), n);
+		}
+	}
+}
+
+// ---- <iframe> ----
+
+HtmlView *MediaHost::get_frame_view(NodeId p_node) const {
+	const Frame *f = frames.getptr(p_node);
+	return f ? ObjectDB::get_instance<HtmlView>(f->child) : nullptr;
+}
+
+void MediaHost::_sync_frame(NodeId p_node) {
+	const Dom &dom = view->dom;
+	Frame &f = frames[p_node];
+	const uint32_t gen = dom.get(p_node).generation;
+	if (f.generation != gen) {
+		if (::Node *old = ObjectDB::get_instance< ::Node>(f.child)) {
+			view->remove_child(old);
+			memdelete(old);
+		}
+		f = Frame();
+		f.generation = gen;
+	}
+	f.seen = true;
+	if (view->iframe_depth >= view->limits.max_iframe_depth) {
+		view->gate.warn_once("iframe_depth", "HtmlView: <iframe> nested deeper than html_ui/limits/max_iframe_depth stays empty.");
+		return;
+	}
+	const String *src_attr = dom.get_attribute(p_node, StringName("src"));
+	const String *doc_attr = dom.get_attribute(p_node, StringName("srcdoc"));
+	const String *sandbox_attr = dom.get_attribute(p_node, StringName("sandbox"));
+	const String src = src_attr ? *src_attr : String();
+	const String srcdoc = doc_attr ? *doc_attr : String();
+	const String sandbox = sandbox_attr ? "1" + *sandbox_attr : String();
+	HtmlView *child = ObjectDB::get_instance<HtmlView>(f.child);
+	const bool changed = src != f.src || srcdoc != f.srcdoc || sandbox != f.sandbox || !child;
+	if (changed) {
+		if (!child) {
+			child = memnew(HtmlView);
+			child->iframe_depth = view->iframe_depth + 1;
+			view->add_child(child, false, ::Node::INTERNAL_MODE_BACK);
+			f.child = child->get_instance_id();
+		}
+		f.src = src;
+		f.srcdoc = srcdoc;
+		f.sandbox = sandbox;
+		// The frame reads what its parent may, and `sandbox` takes away what the attribute's tokens do not give back: without
+		// allow-same-origin it may read only the folder of its own document, without allow-scripts its handlers stay off.
+		child->limits = view->limits;
+		String path;
+		if (!src.is_empty() && srcdoc.is_empty()) {
+			path = _resolve(src);
+		}
+		if (sandbox_attr) {
+			const Vector<String> tokens = sandbox_attr->to_lower().split(" ", false);
+			child->limits.sandbox = true;
+			if (!tokens.has("allow-same-origin")) {
+				child->limits.allowed_roots.clear();
+				if (!path.is_empty()) {
+					child->limits.allowed_roots.push_back(ResourceGate::normalise_root(path.get_base_dir()));
+				}
+			}
+			child->set_script_handlers_enabled(tokens.has("allow-scripts"));
+		} else {
+			child->set_script_handlers_enabled(view->get_script_handlers_enabled());
+		}
+		child->_limits_changed();
+		if (!srcdoc.is_empty()) {
+			child->load_html_string(srcdoc, view->_document_path());
+		} else if (!path.is_empty()) {
+			Ref<HtmlDocument> doc = ResourceLoader::exists(path) ? Ref<HtmlDocument>(ResourceLoader::load(path, "HtmlDocument")) : Ref<HtmlDocument>();
+			if (doc.is_valid()) {
+				child->set_document(doc);
+			} else if (FileAccess::exists(path)) {
+				child->load_html_string(FileAccess::get_file_as_string(path), path);
+			} else {
+				WARN_PRINT(vformat("HtmlView: <iframe src='%s': no such document.", src));
+			}
+		} else {
+			child->load_html_string("", String());
+		}
+	}
+	// Where the box is.
+	HashMap<NodeId, BoxId>::Iterator it = view->layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		child->hide();
+		return;
+	}
+	const Box &b = view->layout_tree.boxes[it->value];
+	const Rect2 content = b.content_rect();
+	child->set_position(content.position - view->_scroll_of_ancestors(it->value));
+	child->set_size(content.size);
+	child->set_visible(content.size.x > 0.0f && content.size.y > 0.0f);
+}
+
+} // namespace HtmlUI

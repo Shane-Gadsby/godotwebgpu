@@ -222,6 +222,8 @@ void HtmlView::_bind_limits_methods() {
 	BIND_LIMIT(max_image_dimension)
 	BIND_LIMIT(max_images)
 	BIND_LIMIT(max_animations)
+	BIND_LIMIT(max_svg_cache_bytes)
+	BIND_LIMIT(max_iframe_depth)
 	BIND_LIMIT(update_budget_ms)
 #undef BIND_LIMIT
 	ClassDB::bind_method(D_METHOD("set_sandbox", "enabled"), &HtmlView::set_sandbox);

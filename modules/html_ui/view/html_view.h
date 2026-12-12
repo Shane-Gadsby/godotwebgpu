@@ -46,6 +46,7 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
+#include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_transition.h" // view transitions
@@ -135,6 +136,7 @@ private:
 	friend class HtmlUI::Accessibility; // accessibility: view/html_accessibility.cpp
 	friend class HtmlUI::AccessibilityBuilder;
 	friend class HtmlUI::ViewLocalization; // localisation: lang and dir of the root, a locale change
+	friend class HtmlUI::MediaHost; // view/html_media.cpp
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 
@@ -297,6 +299,13 @@ private:
 	ForcedColors forced_colors = FORCED_COLORS_AUTO;
 	float text_scale = 1.0f;
 	float min_font_size = 0.0f;
+	// <canvas>, <video>, <iframe> (view/html_media.cpp): what they show, and how many frames deep this view is (an <iframe>'s document is
+	// an HtmlView with iframe_depth one more than the page that holds it).
+	HtmlUI::MediaHost media{ this };
+	int iframe_depth = 0;
+	float raster_scale = 1.0f; // device pixels per CSS px SVG was last rasterised for
+	float raster_scale_override = 0.0f;
+	float _raster_scale() const;
 	// env() (view/html_view_env.cpp): the variables a game sets itself, over the ones the display server gives.
 	HashMap<StringName, String> env_overrides;
 	void _fill_env_vars(HtmlUI::MediaEnvironment &r_env) const;
@@ -743,6 +752,8 @@ public:
 	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
 	HTML_VIEW_LIMIT_ACCESSORS(max_images)
 	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
+	HTML_VIEW_LIMIT_ACCESSORS(max_svg_cache_bytes)
+	HTML_VIEW_LIMIT_ACCESSORS(max_iframe_depth)
 	HTML_VIEW_LIMIT_ACCESSORS(update_budget_ms)
 #undef HTML_VIEW_LIMIT_ACCESSORS
 	void set_sandbox(bool p_sandbox);
@@ -774,6 +785,8 @@ public:
 	// overscan) as far as it overlaps this view, `titlebar-area-x|y|width|height` when the window extends into its title bar and
 	// `keyboard-inset-*` while the on-screen keyboard is up. set_env_variable() adds or replaces a variable (a console's
 	// title-safe area, say) with CSS text such as "24px"; an empty value takes it away again.
+	void set_raster_scale(float p_scale); // device pixels per CSS px for SVG; 0 follows the display and the canvas scale
+	float get_raster_scale() const { return raster_scale_override; }
 	void set_env_variable(const String &p_name, const String &p_value);
 	String get_env_variable(const String &p_name) const;
 	void set_min_font_size(float p_size);
