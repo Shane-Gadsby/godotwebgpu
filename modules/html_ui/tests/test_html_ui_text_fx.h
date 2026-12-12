@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/input/input_event.h"
+#include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
 #include "servers/text/text_server.h"
 #include "tests/test_macros.h"
@@ -638,6 +640,237 @@ TEST_CASE("[HtmlUI][TextFx] a one-shot effect plays from its first glyph, and ag
 	REQUIRE(states.size() == 12);
 	CHECK(states[0].sx > states[2].sx);
 	CHECK(states[2].sx > states[3].sx);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The leftovers of 292 (task 304): the accept action, nested typewriters, generated content, the shadow's colour, the cost of a script effect
+
+struct Clicks : public Object {
+	int count = 0;
+	void on(const Ref<HtmlEvent> &) { count++; }
+};
+
+static Ref<InputEventAction> accept_event(const char *p_name, bool p_pressed) {
+	Ref<InputEventAction> a;
+	a.instantiate();
+	a->set_action(p_name);
+	a->set_pressed(p_pressed);
+	return a;
+}
+
+// One press and release of an action, as the view sees them.
+static void press(HtmlView *p_view, const char *p_name = "ui_accept") {
+	p_view->gui_input(accept_event(p_name, true));
+	p_view->gui_input(accept_event(p_name, false));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][TextFx] the accept action answers a typewriter before anything else, and then is the button's again") {
+	REQUIRE(InputMap::get_singleton());
+	if (!InputMap::get_singleton()->has_action("ui_accept")) {
+		return; // no default actions in this run
+	}
+	Dialog d("<p id='t' style='-godot-typewriter: 100ms'>One<godot-pause time='input'></godot-pause> two three</p><button id='b'>Next</button>");
+	Clicks clicks;
+	d.el("b")->add_event_listener("click", callable_mp(&clicks, &Clicks::on));
+	d.el("b")->focus();
+	d.run(0.35);
+	CHECK(d.el("t")->is_typewriter_waiting()); // "One", then the wait
+	// A wait takes the press as "go on", and only goes on: the focused button is not also pressed.
+	press(d.view);
+	CHECK_FALSE(d.el("t")->is_typewriter_waiting());
+	CHECK(d.el("t")->is_typewriter_running());
+	CHECK(clicks.count == 0);
+	// Typing: the press shows the rest.
+	d.run(0.15);
+	CHECK(d.shown().contains("_"));
+	press(d.view);
+	d.run(0.02);
+	CHECK(d.shown() == "One two threeNext");
+	CHECK(clicks.count == 0);
+	// Nothing is typing now: the same press is the button's.
+	press(d.view);
+	CHECK(clicks.count == 1);
+	// A wait takes the press as "go on", and only goes on.
+	CHECK(d.el("t")->typewriter_restart());
+	d.run(1.0);
+	CHECK(d.el("t")->is_typewriter_waiting());
+	press(d.view);
+	CHECK_FALSE(d.el("t")->is_typewriter_waiting());
+	CHECK(d.el("t")->is_typewriter_running());
+	CHECK(clicks.count == 1);
+	d.run(1.5);
+	CHECK(d.shown() == "One two threeNext");
+	// A page that handles the action itself keeps it.
+	CHECK(d.el("t")->typewriter_restart());
+	d.run(0.15);
+	d.view->set_typewriter_accept(false);
+	press(d.view);
+	CHECK(d.el("t")->is_typewriter_running());
+	CHECK(clicks.count == 2);
+	d.view->set_typewriter_accept(true);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][TextFx] a project's own ui_html_typewriter_accept replaces ui_accept for typewriters") {
+	REQUIRE(InputMap::get_singleton());
+	if (!InputMap::get_singleton()->has_action("ui_accept")) {
+		return;
+	}
+	InputMap::get_singleton()->add_action("ui_html_typewriter_accept");
+	Dialog d("<p id='t' style='-godot-typewriter: 100ms'>A line of dialogue</p><button id='b'>Next</button>");
+	Clicks clicks;
+	d.el("b")->add_event_listener("click", callable_mp(&clicks, &Clicks::on));
+	d.el("b")->focus();
+	d.run(0.25);
+	press(d.view); // ui_accept is the button's now
+	CHECK(clicks.count == 1);
+	CHECK(d.el("t")->is_typewriter_running());
+	press(d.view, "ui_html_typewriter_accept");
+	d.run(0.02);
+	CHECK_FALSE(d.el("t")->is_typewriter_running());
+	CHECK(d.shown() == "A line of dialogueNext");
+	CHECK(clicks.count == 1);
+	InputMap::get_singleton()->erase_action("ui_html_typewriter_accept");
+}
+
+TEST_CASE("[HtmlUI][TextFx] a typewriter nested in another types its own text, at its own pace, when the outer one gets to it") {
+	Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 300ms'>slow</span> end</p>");
+	d.listen("o");
+	d.listen("i");
+	d.run(0.25);
+	CHECK(d.shown() == "Hi ________"); // the inner one has not begun: the outer one is not there yet
+	d.run(0.45); // 0.7: the outer one got to it at 0.3: its s at 0.3 and its l at 0.6
+	CHECK(d.shown() == "Hi sl______");
+	CHECK(d.el("o")->get_typewriter_revealed() == 3); // the outer one waits where it is
+	CHECK(d.el("o")->is_typewriter_running());
+	CHECK(d.el("i")->get_typewriter_revealed() == 2);
+	d.run(0.6); // 1.3: its o at 0.9 and w at 1.2, and the outer one is on " end"
+	CHECK(d.shown().begins_with("Hi slow"));
+	CHECK(d.shown().contains("_"));
+	d.run(1.0);
+	CHECK(d.shown() == "Hi slow end");
+	CHECK_FALSE(d.el("o")->is_typewriter_running());
+	CHECK(d.el("o")->get_typewriter_revealed() == 11);
+	// Each typed its own graphemes: 3 and 4 and 4 events, the inner one's ends bubble to the outer element.
+	CHECK(d.log.count("typewriterend") == 3); // the inner one's on its own element and on the outer one's, then the outer one's
+}
+
+TEST_CASE("[HtmlUI][TextFx] accept finishes the nested typewriter that is typing, then the outer one; skip finishes both") {
+	{
+		Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 300ms'>slow</span> end</p>");
+		d.run(0.5);
+		CHECK(d.shown() == "Hi s_______");
+		CHECK(d.view->advance_typewriters()); // the inner one's
+		d.run(0.02);
+		CHECK(d.shown().begins_with("Hi slow"));
+		CHECK_FALSE(d.el("i")->is_typewriter_running());
+		CHECK(d.el("o")->is_typewriter_running()); // the rest of the line is still to type
+		CHECK(d.view->advance_typewriters()); // the outer one's
+		d.run(0.02);
+		CHECK(d.shown() == "Hi slow end");
+		CHECK_FALSE(d.view->advance_typewriters());
+	}
+	{
+		Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 300ms'>slow</span> end</p>");
+		d.run(0.15);
+		CHECK(d.view->advance_typewriters()); // before the inner one begins: the whole line
+		d.run(0.02);
+		CHECK(d.shown() == "Hi slow end");
+		CHECK_FALSE(d.el("i")->is_typewriter_running());
+	}
+	{
+		Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 300ms'>slow</span> end</p>");
+		d.run(0.5);
+		CHECK(d.el("o")->typewriter_skip());
+		d.run(0.02);
+		CHECK(d.shown() == "Hi slow end");
+		CHECK_FALSE(d.el("i")->is_typewriter_running());
+	}
+}
+
+TEST_CASE("[HtmlUI][TextFx] a wait inside a nested typewriter holds the outer one too, and typewriter_continue goes on") {
+	Dialog d("<p id='o' style='-godot-typewriter: 100ms'>Hi <span id='i' style='-godot-typewriter: 100ms'>ab<godot-pause time='input'></godot-pause>cd</span> end</p>");
+	d.run(1.0);
+	CHECK(d.shown() == "Hi ab______");
+	CHECK(d.el("i")->is_typewriter_waiting());
+	CHECK(d.el("o")->is_typewriter_running());
+	CHECK(d.el("o")->typewriter_continue()); // the one waiting is the inner one
+	d.run(2.0);
+	CHECK(d.shown() == "Hi abcd end");
+}
+
+TEST_CASE("[HtmlUI][TextFx] nested typewriters, three deep, and the same page in vertical writing") {
+	Dialog d("<p id='a' style='-godot-typewriter: 100ms'>1<span id='b' style='-godot-typewriter: 200ms'>2<span id='c' style='-godot-typewriter: 300ms'>3x</span>4</span>5</p>");
+	d.run(0.15); // "1" at 0, the outer one is at b at 0.1, and b's 2 is the first of its own time
+	CHECK(d.shown() == "12____");
+	d.run(0.3); // 0.45: b is at c from 0.2 of its time, and c's 3 is the first of its own
+	CHECK(d.shown() == "123___");
+	d.run(3.0);
+	CHECK(d.shown() == "123x45");
+	Dialog v("<p id='a' style='writing-mode: vertical-rl; -godot-typewriter: 100ms'>ab<span id='b' style='-godot-typewriter: 300ms'>cd</span>ef</p>", Size2(200, 300));
+	v.run(0.15);
+	CHECK(v.shown() == "ab____");
+	v.run(0.2); // 0.35: the nested one began at 0.2
+	CHECK(v.shown() == "abc___");
+	v.run(2.0);
+	CHECK(v.shown() == "abcdef");
+}
+
+TEST_CASE("[HtmlUI][TextFx] generated content in a typewriter is typed in its place, and blips for its element") {
+	Dialog d("<style>#t::before{content:'> '} #t::after{content:' <'} #t b::before{content:'['}</style><p id='t' style='-godot-typewriter: 100ms; -godot-sound-type: blip'>H<b>i</b></p>");
+	d.listen("t");
+	CHECK(d.el("t")->get_typewriter_count() == 7); // "> H[i <"
+	d.run(0.05);
+	CHECK(d.shown() == ">______"); // (the space after the > is not drawn either)
+	CHECK(d.sounds.pitches.size() == 1);
+	d.run(0.3); // 0.35: > at 0, the space at 0.1, H at 0.2, [ at 0.3
+	CHECK(d.shown() == "> H[___");
+	d.run(3.0);
+	CHECK(d.shown() == "> H[i <");
+	CHECK(d.log.joined_keys("typewriterchar") == "> H[i <");
+	// Reduced motion shows it whole; skipping does too.
+	Dialog s("<style>#t::before{content:'> '}</style><p id='t' style='-godot-typewriter: 100ms'>Hi</p>");
+	s.run(0.15);
+	CHECK(s.shown() == "> __");
+	CHECK(s.el("t")->typewriter_skip());
+	s.run(0.02);
+	CHECK(s.shown() == "> Hi");
+}
+
+TEST_CASE("[HtmlUI][TextFx] generated content counts in the typewriter's word unit") {
+	Dialog d("<style>#t::before{content:'One two '}</style><p id='t' style='-godot-typewriter: 100ms word'>three</p>");
+	d.run(0.05);
+	CHECK(d.shown() == "One _________");
+	d.run(0.1);
+	CHECK(d.shown() == "One two _____");
+	d.run(0.5);
+	CHECK(d.shown() == "One two three");
+}
+
+// The box of the text node with this text.
+static const Box *text_box(HtmlView *p_view, const String &p_text) {
+	const LayoutTree &tree = p_view->get_layout_tree();
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		if (tree.boxes[i].type == BOX_TEXT && tree.boxes[i].text == p_text) {
+			return &tree.boxes[i];
+		}
+	}
+	return nullptr;
+}
+
+TEST_CASE("[HtmlUI][TextFx] a text-shadow with no colour of its own (or currentcolor) is marked as following the text's colour") {
+	Dialog d("<p style='text-shadow: 2px 2px'>plain</p><p style='text-shadow: 2px 2px currentcolor'>keyword</p><p style='text-shadow: 2px 2px #000'>black</p>"
+			 "<p style='color:red; text-shadow: 2px 2px, -2px 0 blue'>two</p>");
+	const Box *plain = text_box(d.view, "plain");
+	const Box *keyword = text_box(d.view, "keyword");
+	const Box *black = text_box(d.view, "black");
+	const Box *two = text_box(d.view, "two");
+	REQUIRE((plain && keyword && black && two));
+	CHECK(plain->style->text_shadow[0].current_color);
+	CHECK(keyword->style->text_shadow[0].current_color);
+	CHECK_FALSE(black->style->text_shadow[0].current_color);
+	REQUIRE(two->style->text_shadow.size() == 2);
+	CHECK(two->style->text_shadow[0].current_color);
+	CHECK_FALSE(two->style->text_shadow[1].current_color);
 }
 
 } // namespace TestHtmlUITextFx

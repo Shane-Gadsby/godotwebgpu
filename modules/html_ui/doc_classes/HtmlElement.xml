@@ -451,7 +451,7 @@
 		<method name="typewriter_advance" experimental="">
 			<return type="bool" />
 			<description>
-				The player's accept, for a dialogue: goes on if the typewriter waits for input, otherwise shows the rest of the text at once (also past later waits). Returns [code]true[/code] when it did one of those, [code]false[/code] when the text was already whole, so the game can go to its next line.
+				The player's accept, for a dialogue: goes on if the typewriter waits for input, otherwise shows the rest of the text at once (also past later waits). Returns [code]true[/code] when it did one of those, [code]false[/code] when the text was already whole, so the game can go to its next line. When a typewriter nested in this one is typing, the press is its: it shows its text (or goes on at its wait) and this one goes on after it.
 			</description>
 		</method>
 		<method name="typewriter_continue" experimental="">

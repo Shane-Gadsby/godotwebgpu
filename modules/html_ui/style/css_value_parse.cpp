@@ -1634,6 +1634,7 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 	while (r_reader.split_comma(part)) {
 		Shadow s;
 		s.color = p_ctx.current_color();
+		s.current_color = true;
 		float lengths[4];
 		int nl = 0;
 		bool have_color = false;
@@ -1649,6 +1650,7 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 			if (!have_color && css_parse_color(part, p_ctx, c)) {
 				have_color = true;
 				s.color = c;
+				s.current_color = save.peek() && save.peek()->type == CSS_TOKEN_IDENT && save.peek()->value.to_lower() == "currentcolor";
 				continue;
 			}
 			part = save;

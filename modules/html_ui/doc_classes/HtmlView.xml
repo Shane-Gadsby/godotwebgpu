@@ -16,7 +16,7 @@
 		<method name="advance_typewriters" experimental="">
 			<return type="bool" />
 			<description>
-				Answers the player's accept for every typewriter in the view, as [method HtmlElement.typewriter_advance] does for one: goes on at a wait, otherwise shows the rest of the text. Returns [code]true[/code] when one of them did, so a game can use the same press for "next line" when none did.
+				Answers the player's accept for every typewriter in the view, as [method HtmlElement.typewriter_advance] does for one: goes on at a wait, otherwise shows the rest of the text. The view calls it itself for the accept action (see [member typewriter_accept]). A typewriter nested in another one is answered through it: while the nested one is typing it is the one that takes the press, and the outer one goes on afterwards. Returns [code]true[/code] when one of them did, so a game can use the same press for "next line" when none did.
 			</description>
 		</method>
 		<method name="announce" experimental="">
@@ -851,6 +851,9 @@
 		</member>
 		<member name="stick_scroll_speed" type="float" setter="set_stick_scroll_speed" getter="get_stick_scroll_speed" default="900.0" experimental="">
 			Pixels per second at full deflection for [member stick_scroll_enabled].
+		</member>
+		<member name="typewriter_accept" type="bool" setter="set_typewriter_accept" getter="get_typewriter_accept" default="true" experimental="">
+			When [code]true[/code], the accept action answers a typewriter that is still typing: [code]ui_accept[/code] (Enter, Space, a pad's bottom face button), or [code]ui_html_typewriter_accept[/code] when the project defines that action, does what [method advance_typewriters] does, and nothing else gets the press (the focused button is not also pressed). Once nothing is typing, accept is the page's again. A page that handles the [code]action[/code] event itself and stops or cancels it keeps the press. Set [code]false[/code] to call [method advance_typewriters] from your own input handling instead.
 		</member>
 		<member name="virtual_cursor_enabled" type="bool" setter="set_virtual_cursor_enabled" getter="get_virtual_cursor_enabled" default="false" experimental="">
 			When [code]true[/code], the left stick (the [code]html_ui_cursor_*[/code] actions) moves a cursor over the page while a gamepad is the device in use. The bottom face button and [code]ui_accept[/code] press where it is; it moves slower over elements that take focus and settles on their centre when the stick rests. The cursor is an element, [code]&lt;godot-virtual-cursor&gt;[/code], that the view adds to the document element: style it with [code]::-godot-virtual-cursor[/code] (the pseudo-element alone, as the whole selector's subject, for example [code]::-godot-virtual-cursor { width: 24px; background-color: orange }[/code]). The view moves it with an inline [code]transform[/code], so leave that property alone.

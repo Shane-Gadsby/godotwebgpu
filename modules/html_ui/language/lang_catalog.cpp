@@ -211,7 +211,7 @@ static const CssDocEntry property_docs[] = {
 	{ "-godot-sound-error", "The UI sound played for the `error` cue: a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-sound-type", "The UI sound played for the `type` cue (the typewriter): a name from the sound theme, or `url(res://...)`.", "#godot-extensions" },
 	{ "-godot-text-effect", "Animates each glyph of the element's text with a preset (`wave`, `shake`, `jitter`, `tornado`, `pulse`, `rainbow`, `fade-in`, `pop`) or with an expression of your own. Several can be listed.", "#godot-extensions" },
-	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`).", "#godot-extensions" },
+	{ "-godot-typewriter", "Reveals the element's text over time, one grapheme, word or line at a time: the pace is a time per unit or characters per second (`40cps`). The text of `::before` and `::after` is typed in its place, and an element inside with a `-godot-typewriter` of its own is typed by it when this one gets to it.", "#godot-extensions" },
 	{ "-godot-typewriter-pauses", "Extra waits of the typewriter after certain characters: pairs of a string of characters and a time, such as `\".,\" 0.2s`.", "#godot-extensions" },
 	{ "-godot-typewriter-speed", "A factor on the speed of the typewriter inside the element: 2 is twice as fast, 0.5 half. It inherits.", "#godot-extensions" },
 	{ "-godot-sound-volume", "A multiplier for the volume of the element's UI sounds.", "#godot-extensions" },

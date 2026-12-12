@@ -96,9 +96,48 @@ struct Walk {
 	int words = 0;
 	uint64_t hash = 14695981039346656037ULL;
 	bool too_big = false;
+	// The generated content of each element: the ::before and ::after boxes (the walk goes by the DOM, which has no node for them).
+	const HashMap<NodeId, LocalVector<BoxId>> &before_boxes;
+	const HashMap<NodeId, LocalVector<BoxId>> &after_boxes;
+	// Nested typewriters: the runs of graphemes that belong to one, outermost only.
+	struct Run {
+		NodeId node;
+		int start;
+		int end;
+	};
+	Vector<Run> runs;
+	NodeId root_node = INVALID_NODE;
+	int nested_depth = 0;
 
-	Walk(HtmlView &p_view, const Dom &p_dom, const LayoutTree &p_tree, TextFxFrame &p_frame, int p_root_index) :
-			view(p_view), dom(p_dom), tree(p_tree), frame(p_frame), root_index(p_root_index) {}
+	Walk(HtmlView &p_view, const Dom &p_dom, const LayoutTree &p_tree, TextFxFrame &p_frame, int p_root_index, const HashMap<NodeId, LocalVector<BoxId>> &p_before, const HashMap<NodeId, LocalVector<BoxId>> &p_after) :
+			view(p_view), dom(p_dom), tree(p_tree), frame(p_frame), root_index(p_root_index), before_boxes(p_before), after_boxes(p_after) {}
+
+	// The text of a ::before or ::after box, in order.
+	void add_generated(const HashMap<NodeId, LocalVector<BoxId>> &p_map, NodeId p_element) {
+		HashMap<NodeId, LocalVector<BoxId>>::ConstIterator it = p_map.find(p_element);
+		if (!it) {
+			return;
+		}
+		for (const BoxId top : it->value) {
+			generated_text(top, 0);
+		}
+	}
+
+	void generated_text(BoxId p_box, int p_depth) {
+		if (too_big || p_depth > 64) {
+			return;
+		}
+		for (BoxId c = tree.boxes[p_box].first_child; c != INVALID_BOX && !too_big; c = tree.boxes[c].next_sibling) {
+			const Box &cb = tree.boxes[c];
+			if (cb.type == BOX_TEXT) {
+				if (!cb.text.is_empty() && cb.text != String::chr(0x200B)) { // (the strut of a gradient is not text)
+					add_box(INVALID_NODE, c);
+				}
+			} else {
+				generated_text(c, p_depth + 1);
+			}
+		}
+	}
 
 	void add_pause(NodeId p_element) {
 		static const StringName a_pause("data-pause"), a_time("time"), t_pause("godot-pause");
@@ -217,6 +256,7 @@ struct Walk {
 		if (p_depth > 256 || too_big) {
 			return;
 		}
+		add_generated(before_boxes, p_node);
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !too_big; c = dom.get(c).next_sibling) {
 			const HtmlUI::Node &cn = dom.get(c);
 			if (cn.internal) {
@@ -231,10 +271,25 @@ struct Walk {
 					}
 				}
 			} else if (cn.type == NODE_ELEMENT) {
+				// An element with a typewriter of its own is typed by it, when this one gets to it.
+				HashMap<NodeId, BoxId>::ConstIterator cb = tree.node_to_box.find(c);
+				const ComputedStyle *cs = cb && cb->value < tree.boxes.size() ? tree.boxes[cb->value].style : nullptr;
+				const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
+				const int start = chars;
+				if (nested) {
+					nested_depth++;
+				}
 				walk(c, p_depth + 1);
+				if (nested) {
+					nested_depth--;
+					if (nested_depth == 0 && chars > start) {
+						runs.push_back({ c, start, chars });
+					}
+				}
 				add_pause(c);
 			}
 		}
+		add_generated(after_boxes, p_node);
 	}
 };
 
@@ -265,7 +320,7 @@ void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_
 	}
 }
 
-void TextFx::_restart(Root &r_root) {
+void TextFx::_restart(HtmlView &p_view, Root &r_root) {
 	r_root.elapsed = 0.0;
 	r_root.typewriter_time = 0.0;
 	r_root.revealed = r_root.typewriter ? 0 : r_root.char_count;
@@ -275,14 +330,25 @@ void TextFx::_restart(Root &r_root) {
 	r_root.finished = !r_root.typewriter;
 	r_root.settled = false;
 	r_root.revealed_at.clear();
+	r_root.next_delegate = 0;
 	if (r_root.typewriter) {
 		r_root.revealed_at.resize_initialized(r_root.char_count); // a float is not zeroed by resize()
+	}
+	// The typewriters nested in it start again too, and wait for it to reach them.
+	for (Delegate &d : r_root.delegates) {
+		d.synced = 0;
+		HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+		if (it && it->value.built && &it->value != &r_root) {
+			_restart(p_view, it->value);
+			it->value.held = true;
+		}
 	}
 }
 
 void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_root_index) {
-	Walk w(p_view, p_view.dom, p_view.layout_tree, frame, p_root_index);
+	Walk w(p_view, p_view.dom, p_view.layout_tree, frame, p_root_index, before_boxes, after_boxes);
 	w.unit = r_root.unit;
+	w.root_node = r_root.typewriter ? p_node : INVALID_NODE; // only a typewriter hands its text over to nested ones
 	w.walk(p_node, 0);
 	w.add_pause(p_node); // a pause on the root itself comes after all of its text: nothing to do
 	const bool first = !r_root.built;
@@ -304,21 +370,83 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	r_root.text_hash = w.hash;
 	r_root.waits.clear();
 	for (int i = 0; i < w.waits.size(); i++) {
-		if (w.waits[i] > 0 && w.waits[i] < w.chars) {
+		bool inside = false; // a wait inside the text of a nested typewriter is that one's
+		for (const Walk::Run &run : w.runs) {
+			inside = inside || (w.waits[i] > run.start && w.waits[i] < run.end);
+		}
+		if (w.waits[i] > 0 && w.waits[i] < w.chars && !inside) {
 			r_root.waits.push_back(w.waits[i]);
 		}
 	}
-	// The schedule: when each unit appears, from the style of its own text, the pauses of the root and of its elements.
+	// The typewriters nested in this one.
+	Vector<Delegate> old_delegates = r_root.delegates;
+	r_root.delegates.clear();
+	for (const Walk::Run &run : w.runs) {
+		Delegate d;
+		d.node = run.node;
+		d.generation = p_view.dom.get(run.node).generation;
+		d.start = run.start;
+		d.end = run.end;
+		for (const Delegate &o : old_delegates) {
+			if (o.node == d.node && o.generation == d.generation && o.start == d.start && o.end == d.end) {
+				d.synced = o.synced;
+				d.activated_at = o.activated_at;
+			}
+		}
+		r_root.delegates.push_back(d);
+	}
+	// The schedule: when each unit appears, from the style of its own text, the pauses of the root and of its elements. The text of a
+	// nested typewriter takes no time here: it is typed by that one, and this one goes on when it is done.
 	r_root.schedule.clear();
 	if (r_root.typewriter) {
 		const int n = w.chars;
 		r_root.schedule.resize(n);
+		auto pause_after = [&](int g) {
+			// A pause after punctuation, when it ends a phrase: followed by a space or the end, or by a closing quote or bracket.
+			const char32_t c = w.text[w.grapheme_start[g]];
+			float after = 0.0f;
+			for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
+				if (p.chars.find_char(c) >= 0) {
+					after = p.seconds;
+					break;
+				}
+			}
+			if (after <= 0.0f) {
+				return 0.0f;
+			}
+			bool applies = g == n - 1;
+			if (!applies) {
+				const char32_t next = w.text[w.grapheme_start[g + 1]];
+				bool next_pauses = false;
+				for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
+					next_pauses = next_pauses || p.chars.find_char(next) >= 0;
+				}
+				applies = !next_pauses && (is_space_char(next) || is_closing_char(next));
+			}
+			return applies ? after : 0.0f;
+		};
 		double t = 0.0;
 		double run_time = 0.0;
+		int run_index = 0;
 		for (int g = 0; g < n; g++) {
+			while (run_index < w.runs.size() && w.runs[run_index].end <= g) {
+				run_index++;
+			}
+			const bool delegated = run_index < w.runs.size() && g >= w.runs[run_index].start;
 			float before = 0.0f;
 			if (const float *p = w.pause_at.getptr(g)) {
 				before = *p;
+			}
+			if (delegated) {
+				if (g == w.runs[run_index].start) {
+					t += before;
+					run_time = t;
+				}
+				r_root.schedule.write[g] = (float)run_time;
+				if (g == w.runs[run_index].end - 1) {
+					t += pause_after(g);
+				}
+				continue;
 			}
 			t += before;
 			const bool first_of_run = g == 0 || r_root.unit == 0 || w.run_key[g] != w.run_key[g - 1];
@@ -329,29 +457,7 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 			const bool last_of_run = g == n - 1 || r_root.unit == 0 || w.run_key[g + 1] != w.run_key[g];
 			if (last_of_run) {
 				t += (double)r_root.interval / (double)w.grapheme_speed[g];
-				// A pause after punctuation, when it ends a phrase: followed by a space or the end, or by a closing quote or bracket.
-				const char32_t c = w.text[w.grapheme_start[g]];
-				float after = 0.0f;
-				for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
-					if (p.chars.find_char(c) >= 0) {
-						after = p.seconds;
-						break;
-					}
-				}
-				if (after > 0.0f) {
-					bool applies = g == n - 1;
-					if (!applies) {
-						const char32_t next = w.text[w.grapheme_start[g + 1]];
-						bool next_pauses = false;
-						for (const ComputedStyle::TypewriterPause &p : r_root.pauses) {
-							next_pauses = next_pauses || p.chars.find_char(next) >= 0;
-						}
-						applies = !next_pauses && (is_space_char(next) || is_closing_char(next));
-					}
-					if (applies) {
-						t += after;
-					}
-				}
+				t += pause_after(g);
 			}
 		}
 	}
@@ -359,8 +465,12 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	r_root.settle_end = settle < 0.0 ? -1.0 : settle + (r_root.typewriter && !r_root.schedule.is_empty() ? (double)r_root.schedule[r_root.schedule.size() - 1] : 0.0);
 	r_root.built = true;
 	if (first || (text_changed && r_root.typewriter)) {
-		_restart(r_root);
+		_restart(p_view, r_root);
 	} else {
+		r_root.next_delegate = 0;
+		while (r_root.next_delegate < r_root.delegates.size() && r_root.revealed >= r_root.delegates[r_root.next_delegate].end) {
+			r_root.next_delegate++;
+		}
 		r_root.revealed = MIN(r_root.revealed, r_root.char_count);
 		if (!r_root.typewriter) {
 			r_root.revealed = r_root.char_count;
@@ -381,6 +491,9 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	fr.char_count = r_root.char_count;
 	fr.word_count = r_root.word_count;
 	fr.typewriter = r_root.typewriter;
+	for (const Delegate &d : r_root.delegates) {
+		fr.runs.push_back(Vector2i(d.start, d.end));
+	}
 	frame_of[p_node] = frame.roots.size();
 	frame.roots.push_back(fr);
 }
@@ -389,10 +502,46 @@ void TextFx::_build(HtmlView &p_view, const Vector<NodeId> &p_found) {
 	frame.roots.clear();
 	frame.boxes.clear();
 	frame_of.clear();
+	// The generated content of the elements, found once for all the roots.
+	before_boxes.clear();
+	after_boxes.clear();
+	const LayoutTree &tree = p_view.layout_tree;
+	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
+		const Box &b = tree.boxes[i];
+		if (b.node == INVALID_NODE || b.type == BOX_TEXT || (b.pseudo != PSEUDO_ELEMENT_BEFORE && b.pseudo != PSEUDO_ELEMENT_AFTER)) {
+			continue;
+		}
+		(b.pseudo == PSEUDO_ELEMENT_BEFORE ? before_boxes : after_boxes)[b.node].push_back((BoxId)i);
+	}
 	for (const NodeId node : p_found) {
 		HashMap<NodeId, Root>::Iterator it = roots.find(node);
 		if (it) {
 			_build_root(p_view, node, it->value, frame.roots.size());
+		}
+	}
+	_link_nested(p_view);
+}
+
+// Who is nested in whom: a typewriter inside the text of another one is held until the outer one gets to it.
+void TextFx::_link_nested(HtmlView &p_view) {
+	HashSet<NodeId> nested;
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		for (const Delegate &d : kv.value.delegates) {
+			HashMap<NodeId, Root>::Iterator it = roots.find(d.node);
+			if (!it || !p_view.dom.is_alive(d.node, d.generation)) {
+				continue;
+			}
+			nested.insert(d.node);
+			if (it->value.parent != kv.key) {
+				it->value.parent = kv.key;
+				it->value.held = it->value.typewriter && !kv.value.finished && kv.value.revealed <= d.start;
+			}
+		}
+	}
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		if (kv.value.parent != INVALID_NODE && !nested.has(kv.key)) {
+			kv.value.parent = INVALID_NODE;
+			kv.value.held = false;
 		}
 	}
 }
@@ -509,9 +658,14 @@ void TextFx::_queue(const HtmlView &p_view, NodeId p_node, const String &p_type,
 NodeId TextFx::_element_of_grapheme(const HtmlView &p_view, const Root &p_root, int p_grapheme) const {
 	for (const BoxRef &ref : p_root.boxes) {
 		if (p_grapheme >= ref.base_char && p_grapheme < ref.base_char + ref.chars && ref.box < p_view.layout_tree.boxes.size()) {
-			const NodeId text_node = p_view.layout_tree.boxes[ref.box].node;
-			if (text_node != INVALID_NODE && p_view.dom.is_alive(text_node)) {
-				return p_view.dom.get(text_node).parent;
+			const Box &box = p_view.layout_tree.boxes[ref.box];
+			if (box.node == INVALID_NODE && box.parent != INVALID_BOX) {
+				// generated content: the text box has no node, the ::before or ::after box around it has the element's
+				const NodeId owner = p_view.layout_tree.boxes[box.parent].node;
+				return owner != INVALID_NODE && p_view.dom.is_alive(owner) ? owner : INVALID_NODE;
+			}
+			if (box.node != INVALID_NODE && p_view.dom.is_alive(box.node)) {
+				return p_view.dom.get(box.node).parent;
 			}
 		}
 	}
@@ -535,12 +689,51 @@ void TextFx::_reveal_to(HtmlView &p_view, NodeId p_node, Root &r_root, int p_to,
 }
 
 void TextFx::_finish(HtmlView &p_view, NodeId p_node, Root &r_root, const String &p_how) {
+	// The typewriters nested in the text are done with it.
+	for (const Delegate &d : r_root.delegates) {
+		HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+		if (it && it->value.built && it->value.typewriter && !it->value.finished && &it->value != &r_root) {
+			if (!it->value.started) {
+				it->value.started = true;
+				_queue(p_view, d.node, "typewriterstart", String(), 0, 0.0f);
+			}
+			it->value.held = false;
+			_finish(p_view, d.node, it->value, p_how);
+		}
+	}
 	_reveal_to(p_view, p_node, r_root, r_root.char_count, false);
 	r_root.revealed = r_root.char_count;
+	r_root.next_delegate = r_root.delegates.size();
 	r_root.finished = true;
 	r_root.waiting = false;
 	r_root.released_waits = r_root.waits.size();
 	_queue(p_view, p_node, "typewriterend", p_how, r_root.char_count, 1.0f);
+}
+
+// True when the root has reached a nested typewriter that is still typing; r_index is its place in the root's delegates.
+bool TextFx::_delegate_active(HtmlView &p_view, const Root &p_root, int &r_index) const {
+	if (p_root.next_delegate >= p_root.delegates.size()) {
+		return false;
+	}
+	const Delegate &d = p_root.delegates[p_root.next_delegate];
+	if (p_root.revealed != d.start || !p_view.dom.is_alive(d.node, d.generation)) {
+		return false;
+	}
+	HashMap<NodeId, Root>::ConstIterator it = roots.find(d.node);
+	if (!it || !it->value.built || !it->value.typewriter || it->value.finished || it->value.held) {
+		return false;
+	}
+	r_index = p_root.next_delegate;
+	return true;
+}
+
+bool TextFx::_in_run(const Root &p_root, int p_grapheme) {
+	for (const Delegate &d : p_root.delegates) {
+		if (p_grapheme >= d.start && p_grapheme < d.end) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void TextFx::_advance(HtmlView &p_view, NodeId p_node, Root &r_root, double p_delta) {
@@ -554,16 +747,56 @@ void TextFx::_advance(HtmlView &p_view, NodeId p_node, Root &r_root, double p_de
 	r_root.typewriter_time += p_delta;
 	const int n = r_root.char_count;
 	int to = r_root.revealed;
+	bool on_child = false;
 	while (to < n && (double)r_root.schedule[to] <= r_root.typewriter_time) {
 		if (r_root.released_waits < r_root.waits.size() && r_root.waits[r_root.released_waits] == to) {
 			r_root.waiting = true;
 			r_root.typewriter_time = (double)r_root.schedule[to];
 			break;
 		}
+		if (r_root.next_delegate < r_root.delegates.size() && r_root.delegates[r_root.next_delegate].start == to) {
+			// A typewriter of its own types the next stretch: it begins now, and this one waits until it has typed it.
+			if (to > r_root.revealed) {
+				_reveal_to(p_view, p_node, r_root, to, true); // what comes before it
+			}
+			Delegate &d = r_root.delegates.write[r_root.next_delegate];
+			HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+			Root *child = it && it->value.built && it->value.typewriter && &it->value != &r_root ? &it->value : nullptr;
+			if (child && child->held) {
+				child->held = false;
+				d.activated_at = r_root.elapsed;
+				d.synced = 0;
+			}
+			if (r_root.revealed_at.size() < r_root.char_count) {
+				r_root.revealed_at.resize_initialized(r_root.char_count);
+			}
+			// The times its graphemes appeared at, in this root's clock, for the effects that read age().
+			const int known = child ? MIN(child->revealed, d.end - d.start) : 0;
+			for (int g = d.synced; g < known; g++) {
+				const float own = g < child->revealed_at.size() ? child->revealed_at[g] : 0.0f;
+				r_root.revealed_at.write[d.start + g] = (float)(r_root.elapsed - (child->elapsed - own));
+			}
+			d.synced = MAX(d.synced, known);
+			if (child && !child->finished) {
+				r_root.typewriter_time = (double)r_root.schedule[to];
+				on_child = true;
+				break;
+			}
+			for (int g = d.synced; g < d.end - d.start; g++) {
+				r_root.revealed_at.write[d.start + g] = (float)r_root.elapsed - 1000.0f;
+			}
+			r_root.revealed = d.end;
+			r_root.next_delegate++;
+			to = d.end;
+			continue;
+		}
 		to++;
 	}
 	if (to > r_root.revealed) {
 		_reveal_to(p_view, p_node, r_root, to, true);
+	}
+	if (on_child) {
+		return;
 	}
 	if (r_root.waiting) {
 		_queue(p_view, p_node, "typewriterwait", String(), r_root.revealed, (float)r_root.revealed / (float)MAX(n, 1));
@@ -593,6 +826,9 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 			}
 			continue;
 		}
+		if (r.held) {
+			continue; // nested in a typewriter that has not got to it yet
+		}
 		r.elapsed += p_delta;
 		const int before = r.revealed;
 		if (r.typewriter && !r.finished) {
@@ -600,7 +836,7 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 			paint = paint || r.revealed != before;
 			// One blip a tick, for the last character that is not a space.
 			for (int g = r.revealed - 1; g >= before; g--) {
-				if (!is_space_char(r.text[r.grapheme_start[g]])) {
+				if (!is_space_char(r.text[r.grapheme_start[g]]) && !_in_run(r, g)) { // (a nested typewriter blips for its own text)
 					const NodeId element = _element_of_grapheme(p_view, r, g);
 					if (element != INVALID_NODE) {
 						blips.push_back(element);
@@ -668,7 +904,7 @@ bool TextFx::restart(HtmlView &p_view, NodeId p_node) {
 	if (!r) {
 		return false;
 	}
-	_restart(*r);
+	_restart(p_view, *r);
 	p_view.paint_forced = true;
 	p_view.queue_update();
 	return true;
@@ -692,7 +928,14 @@ bool TextFx::skip(HtmlView &p_view, NodeId p_node) {
 
 bool TextFx::continue_reveal(HtmlView &p_view, NodeId p_node) {
 	Root *r = _root(p_view, p_node);
-	if (!r || !r->waiting) {
+	if (!r) {
+		return false;
+	}
+	int nested = 0;
+	if (_delegate_active(p_view, *r, nested)) {
+		return continue_reveal(p_view, r->delegates[nested].node); // the one typing now is the one waiting
+	}
+	if (!r->waiting) {
 		return false;
 	}
 	r->released_waits++;
@@ -700,10 +943,16 @@ bool TextFx::continue_reveal(HtmlView &p_view, NodeId p_node) {
 	return true;
 }
 
+// The accept: the typewriter that is typing now takes it. A nested one is that one, when the outer has got to it: the outer goes on when
+// it is done (a second press then shows the rest of the outer one's text).
 bool TextFx::advance(HtmlView &p_view, NodeId p_node) {
 	Root *r = _root(p_view, p_node);
 	if (!r || !r->typewriter || r->finished) {
 		return false;
+	}
+	int nested = 0;
+	if (_delegate_active(p_view, *r, nested)) {
+		return advance(p_view, r->delegates[nested].node);
 	}
 	if (r->waiting) {
 		return continue_reveal(p_view, p_node);
@@ -714,13 +963,24 @@ bool TextFx::advance(HtmlView &p_view, NodeId p_node) {
 bool TextFx::advance_all(HtmlView &p_view) {
 	Vector<NodeId> nodes;
 	for (const KeyValue<NodeId, Root> &kv : roots) {
-		nodes.push_back(kv.key);
+		if (kv.value.parent == INVALID_NODE) { // a nested one is answered through the one it is nested in
+			nodes.push_back(kv.key);
+		}
 	}
 	bool any = false;
 	for (const NodeId n : nodes) {
 		any = advance(p_view, n) || any;
 	}
 	return any;
+}
+
+bool TextFx::has_running() const {
+	for (const KeyValue<NodeId, Root> &kv : roots) {
+		if (kv.value.built && kv.value.typewriter && !kv.value.finished) {
+			return true;
+		}
+	}
+	return false;
 }
 
 bool TextFx::is_running(HtmlView &p_view, NodeId p_node) {
@@ -822,6 +1082,9 @@ void HtmlView::_bind_text_fx_methods() {
 	ClassDB::bind_method(D_METHOD("register_text_effect", "name", "effect"), &HtmlView::register_text_effect);
 	ClassDB::bind_method(D_METHOD("unregister_text_effect", "name"), &HtmlView::unregister_text_effect);
 	ClassDB::bind_method(D_METHOD("advance_typewriters"), &HtmlView::advance_typewriters);
+	ClassDB::bind_method(D_METHOD("set_typewriter_accept", "enabled"), &HtmlView::set_typewriter_accept);
+	ClassDB::bind_method(D_METHOD("get_typewriter_accept"), &HtmlView::get_typewriter_accept);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "typewriter_accept"), "set_typewriter_accept", "get_typewriter_accept");
 }
 
 void HtmlElement::_bind_text_fx_methods() {

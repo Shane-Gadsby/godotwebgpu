@@ -53,6 +53,18 @@ struct TextFxRoot {
 	int revealed = 0; // typewriter: the graphemes with a char_index below this are shown
 	float elapsed = 0.0f; // seconds since the text appeared
 	Vector<float> revealed_at; // per grapheme: the elapsed time it appeared at (empty: all at 0)
+	// Runs of graphemes [x, y) that belong to a nested typewriter: this root's reveal does not hide them (the nested one does, until it
+	// is their turn).
+	Vector<Vector2i> runs;
+
+	bool in_run(int p_index) const {
+		for (const Vector2i &r : runs) {
+			if (p_index >= r.x && p_index < r.y) {
+				return true;
+			}
+		}
+		return false;
+	}
 };
 
 // A text box inside a root: its graphemes are the root's from `base_char` on, its words the root's from `base_word` on.

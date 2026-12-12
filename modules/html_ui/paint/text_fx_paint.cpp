@@ -72,7 +72,7 @@ bool HtmlUI::text_fx_glyph_states(const TextFxFrame &p_frame, const Box &p_box, 
 		for (const TextFxBoxLink &link : p_info.links) {
 			const TextFxRoot &root = p_frame.roots[link.root];
 			const int index = link.base_char + grapheme;
-			if (root.typewriter && index >= root.revealed) {
+			if (root.typewriter && index >= root.revealed && !root.in_run(index)) {
 				fx.visible = false;
 				break;
 			}
