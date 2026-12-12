@@ -816,3 +816,17 @@ value with the project's variables. The Styles pane owns one popup `ColorPicker`
 and writes `var(--name)` for a named pick, hex otherwise. Tests: `*StylesheetColors*`, `tests/stylesheet_colors/run.sh` (windowed).
 Trap: a `.css` opened in the script editor is cached as a `TextFile`, which `HtmlView` then cannot load as a `CssStyleSheet`.
 
+## UI sound and motion path leftovers (tasks 225, 260)
+
+Motion path: `transform_motion_boxes()` asks `svg_target_is_rendered()` (`transform_context.cpp`, reading `LayoutTree::styles`, set in
+`LayoutEngine::attach`) before taking a url target's path: `display:none`/`contents` on the target, or `display:none` on an `svg`,
+`defs`, `symbol`, `a`, `switch`, `pattern`, `clipPath`, `text`, `foreignObject` or HTML ancestor makes it missing (a `g` or `marker`
+does not, as Chrome). `compute_motion()` measures against a zero-size containing block at its origin when the element's border box is
+within 1/64 px of the containing block's origin (Chrome's rule), except for the initial containing block
+(`MotionBoxes::initial_containing_block`, box 0). Bindings stay const only where Expression can tell (built-ins, native objects); a
+GDScript model method has no const flag and runs (documented). UI sounds: `_ui_sound_request` rate-limits on `ui_sound.clock`,
+advanced by `_frame(delta)` (movie writing, pause and time scale stay in step); `_ui_sound_stream` gates every `://` key through
+`ResourceGate` before its cache; `_ui_sound` skips hover, focus, change, drag and drop when `is_sound_reduced()`
+(`HtmlView.reduced_sound`, project setting `html_ui/accessibility/reduced_sound`); `_sync_scopes` and `_sync_popovers` queue
+`ui_sound.deferred_close`, flushed at the end of `_update`.
+
