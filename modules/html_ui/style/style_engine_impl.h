@@ -364,6 +364,10 @@ struct StyleEngine::Impl {
 	bool index_valid = false;
 	LocalVector<DeclSet> sets;
 	LocalVector<IndexedSelector> selectors;
+	// The rules with no declaration (an emptied rule, one with every declaration commented out): nothing to cascade, so they are
+	// not in the buckets below, but the styles inspector lists them (get_matched_rules()). Their sets hold no declarations.
+	LocalVector<DeclSet> empty_sets;
+	LocalVector<IndexedSelector> empty_selectors;
 	HashMap<StringName, LocalVector<int>> by_id;
 	HashMap<StringName, LocalVector<int>> by_class;
 	HashMap<StringName, LocalVector<int>> by_tag;

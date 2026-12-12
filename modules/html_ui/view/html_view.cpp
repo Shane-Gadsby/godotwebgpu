@@ -1907,16 +1907,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 			sheet_path = m.sheet->source_path;
 			kind = sheet_path.is_empty() ? "style" : "link";
 			if (kind == "style") {
-				int n = 0;
-				for (const Ref<CssStyleSheet> &sh : document_sheets) {
-					if (&sh->get_data() == m.sheet) {
-						style_index = n;
-						break;
-					}
-					if (sh->get_path().is_empty()) {
-						n++;
-					}
-				}
+				style_index = _style_element_index(m.sheet);
 			}
 		}
 		if (!m.sheet && m.origin == ORIGIN_INLINE && m.declaration_index >= 0) {
@@ -1976,7 +1967,98 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["column"] = location.get("column", 0);
 		result.push_back(d);
 	}
+	// A rule with no declaration (every one removed, or commented out) matches the element all the same: one entry for it,
+	// `rule_only` true and no property, so the pane keeps the rule to add to or switch back on.
+	for (const MatchedRule &r : style_engine.get_matched_rules(dom, p_element->node)) {
+		if (r.declaration_count > 0 || !r.sheet || r.origin != ORIGIN_AUTHOR || r.rule_index < 0 || r.rule_index >= r.sheet->rules.size()) {
+			continue;
+		}
+		const CssRule &rule = r.sheet->rules[r.rule_index];
+		Dictionary d;
+		const String sheet_path = r.sheet->source_path;
+		const bool is_style = sheet_path.is_empty();
+		String selector;
+		if (rule.prelude_span.is_valid()) {
+			selector = r.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+		}
+		const Dictionary location = _locate(r.sheet, rule.prelude_span.is_valid() ? rule.prelude_span.begin : rule.span.begin);
+		int sheet_index = -1;
+		for (int i = 0; i < sheet_entries.size(); i++) {
+			if (sheet_entries[i].sheet == r.sheet) {
+				sheet_index = i;
+				break;
+			}
+		}
+		d["kind"] = is_style ? "style" : "link";
+		d["selector"] = selector;
+		d["sheet_path"] = sheet_path;
+		d["style_index"] = is_style ? _style_element_index(r.sheet) : -1;
+		d["rule_index"] = r.rule_index;
+		d["property"] = String();
+		d["value"] = String();
+		d["important"] = false;
+		d["overridden"] = false;
+		d["specificity"] = (int64_t)r.specificity;
+		d["sheet_index"] = sheet_index;
+		d["declaration_index"] = -1;
+		d["rule_only"] = true;
+		d["file"] = location.get("file", String());
+		d["line"] = location.get("line", 0);
+		d["column"] = location.get("column", 0);
+		result.push_back(d);
+	}
+	// The style attribute, when it holds no declaration: an empty list, or only what is commented out.
+	bool has_inline = false;
+	for (const Variant &v : result) {
+		has_inline = has_inline || String(Dictionary(v).get("kind", String())) == "inline";
+	}
+	if (!has_inline && _has_style_text(p_element->node)) {
+		result.push_back(_inline_rule_entry(p_element->node));
+	}
 	return result;
+}
+
+// Whether the element has a style attribute with something in it (a comment included).
+bool HtmlView::_has_style_text(NodeId p_node) const {
+	const String *style_text = dom.get_attribute(p_node, StringName("style"));
+	return style_text && !style_text->strip_edges().is_empty();
+}
+
+// The entry for an element's style attribute as a rule with no declaration (get_matched_declarations()'s rule_only entries).
+Dictionary HtmlView::_inline_rule_entry(NodeId p_node) const {
+	Dictionary d;
+	d["kind"] = "inline";
+	d["selector"] = "element.style";
+	d["sheet_path"] = String();
+	d["style_index"] = -1;
+	d["rule_index"] = -1;
+	d["property"] = String();
+	d["value"] = String();
+	d["important"] = false;
+	d["overridden"] = false;
+	d["specificity"] = (int64_t)0;
+	d["sheet_index"] = -1;
+	d["declaration_index"] = -1;
+	d["rule_only"] = true;
+	const Dictionary location = _locate_inline(p_node, 0);
+	d["file"] = location.get("file", String());
+	d["line"] = location.get("line", 0);
+	d["column"] = location.get("column", 0);
+	return d;
+}
+
+// The place of a <style> element's sheet among the document's <style> elements (get_matched_declarations() numbers them so).
+int HtmlView::_style_element_index(const CssStyleSheetData *p_sheet) const {
+	int n = 0;
+	for (const Ref<CssStyleSheet> &sh : document_sheets) {
+		if (&sh->get_data() == p_sheet) {
+			return n;
+		}
+		if (sh->get_path().is_empty()) {
+			n++;
+		}
+	}
+	return -1;
 }
 
 // @font-face rules in effect: load each face's file (relative to the sheet that declared it) and hand it to the resolver
@@ -2204,6 +2286,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
 	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_default_computed_properties", "element"), &HtmlView::get_default_computed_properties);
 	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
 	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 

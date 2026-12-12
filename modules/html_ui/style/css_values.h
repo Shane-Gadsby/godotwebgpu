@@ -468,6 +468,12 @@ bool css_lerp_filters(const Vector<FilterFunction> &p_a, const Vector<FilterFunc
 
 CssProp css_property_from_name(const StringName &p_name); // Longhands, shorthands and aliases; CSS_PROP_INVALID if unknown.
 bool css_is_inherited(CssProp p_prop);
+// Whether a declaration of this property name reaches the descendants: an inherited property, a shorthand that sets one, or a custom
+// property (what an "Inherited from" section of a styles pane lists).
+bool css_property_name_is_inherited(const String &p_name);
+// Whether a declaration of p_declared (a longhand, a shorthand, an alias or a custom property, as written) sets p_property (a longhand
+// or custom property name): `margin` sets `margin-top`, `--x` sets only `--x`.
+bool css_declaration_sets_property(const String &p_declared, const String &p_property);
 _FORCE_INLINE_ bool css_is_shorthand(CssProp p_prop) {
 	return p_prop >= CSS_PROP_LONGHAND_COUNT && p_prop < CSS_PROP_COUNT;
 }

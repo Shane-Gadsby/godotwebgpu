@@ -49,6 +49,49 @@ bool css_is_inherited(CssProp p_prop) {
 	return p_prop < CSS_PROP_COUNT && css_property_table[p_prop].inherited;
 }
 
+bool css_property_name_is_inherited(const String &p_name) {
+	if (p_name.begins_with("--")) {
+		return true;
+	}
+	const CssProp prop = css_property_from_name(StringName(p_name.to_lower()));
+	if (prop == CSS_PROP_INVALID || prop >= CSS_PROP_COUNT) {
+		return false;
+	}
+	if (css_is_shorthand(prop)) {
+		const CssPropertyInfo &info = css_property_table[prop];
+		for (int i = 0; i < info.longhand_count; i++) {
+			if (css_is_inherited((CssProp)css_shorthand_longhands[info.longhand_start + i])) {
+				return true;
+			}
+		}
+		return false;
+	}
+	return css_is_inherited(prop);
+}
+
+bool css_declaration_sets_property(const String &p_declared, const String &p_property) {
+	if (p_declared.begins_with("--") || p_property.begins_with("--")) {
+		return p_declared == p_property;
+	}
+	const CssProp declared = css_property_from_name(StringName(p_declared.to_lower()));
+	const CssProp target = css_property_from_name(StringName(p_property.to_lower()));
+	if (declared == CSS_PROP_INVALID || target == CSS_PROP_INVALID || declared >= CSS_PROP_COUNT || target >= CSS_PROP_COUNT) {
+		return false;
+	}
+	if (declared == target) {
+		return true;
+	}
+	if (css_is_shorthand(declared)) {
+		const CssPropertyInfo &info = css_property_table[declared];
+		for (int i = 0; i < info.longhand_count; i++) {
+			if ((CssProp)css_shorthand_longhands[info.longhand_start + i] == target) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 CssProp css_property_from_name(const StringName &p_name) {
 	static HashMap<StringName, CssProp> map;
 	static bool built = false;
