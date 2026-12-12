@@ -1238,9 +1238,20 @@ class Builder {
 
 	// ---- SVG ----
 
+	// How much bigger or smaller than the page an SVG is drawn under the transforms of the layers it is in (a 2D scale on an ancestor
+	// makes it larger on the screen than its box): rasterising at the box's size would blur it, so it is rasterised at the size it
+	// is drawn at. Rounded up to half octaves, so an animated scale does not rasterise it again on every frame.
+	float layer_raster_factor() const {
+		const float s = MAX(layer_transform.columns[0].length(), layer_transform.columns[1].length());
+		if (s <= 0.0f || (s > 0.99f && s < 1.01f)) {
+			return 1.0f;
+		}
+		return Math::pow(2.0f, Math::ceil(Math::log(CLAMP(s, 0.125f, 64.0f)) / Math::log(2.0f) * 2.0f - 0.001f) / 2.0f);
+	}
+
 	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
 	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
-		const float scale = MAX(0.01f, ctx.raster_scale);
+		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
 		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
 		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
 		const int max_dim = limits ? limits->max_image_dimension : 8192;

@@ -289,4 +289,33 @@ TEST_CASE("[HtmlUI][Media233] an inline svg carries what it refers to in other p
 	CHECK(svg_serialize_inline(dom, dom.get_element_by_id(StringName("a")), result).count("id=\"sym\"") == 1);
 }
 
+static int widest_raster(HtmlView *p_view) {
+	int widest = 0;
+	for (const Ref<Texture2D> &t : p_view->get_display_list().textures) {
+		widest = MAX(widest, t->get_width());
+	}
+	return widest;
+}
+
+TEST_CASE("[HtmlUI][Media233] an svg is rasterised at the size it is drawn at under an ancestor's scale") {
+	const String svg = "<svg viewBox='0 0 40 30' style='display:block;width:40px;height:30px'><circle cx='14' cy='15' r='10' fill='red'/></svg>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(1.0f);
+	view->load_html_string("<body style='margin:0'><div style='transform:scale(3);transform-origin:0 0'>" + svg + "</div></body>");
+	view->update_now();
+	CHECK(widest_raster(view) >= 120); // 40 px at 3x
+	view->load_html_string("<body style='margin:0'>" + svg + "</body>");
+	view->update_now();
+	CHECK(widest_raster(view) == 40); // untouched without a transform
+	view->load_html_string("<body style='margin:0'><div style='transform:scale(0.5);transform-origin:0 0'>" + svg + "</div></body>");
+	view->update_now();
+	CHECK(widest_raster(view) <= 20);
+	view->set_raster_scale(2.0f);
+	view->load_html_string("<body style='margin:0'><div style='transform:scale(2);transform-origin:0 0'>" + svg + "</div></body>");
+	view->update_now();
+	CHECK(widest_raster(view) >= 160); // the device scale and the transform multiply
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMedia233
