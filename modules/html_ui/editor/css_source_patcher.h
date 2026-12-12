@@ -52,6 +52,16 @@ public:
 	static String get_prelude_text(const String &p_source, const CssRule &p_rule);
 };
 
+// A declaration the Styles pane switched off: commented out as `/* name: value; */` where it stood. It is no longer in the rule's
+// declarations (the parsers skip comments), so the pane finds it again by reading the comments of the block.
+struct DisabledDeclaration {
+	int begin = 0; // The comment, `/*` through `*/`.
+	int end = 0;
+	String name;
+	String value; // Without !important.
+	bool important = false;
+};
+
 class CssSourcePatcher {
 public:
 	// -1 keeps the existing !important state; 0 removes it; 1 sets it.
@@ -64,6 +74,22 @@ public:
 	static Vector<SourceEdit> add_rule(const String &p_source, const String &p_selector, const Vector<String> &p_names, const Vector<String> &p_values);
 	static Vector<SourceEdit> remove_rule(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, String *r_error = nullptr);
 	static Vector<SourceEdit> rename_selector(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, const String &p_selector, String *r_error = nullptr);
+
+	// Renames a declaration in place (its value, !important and the text around it stay).
+	static Vector<SourceEdit> rename_declaration(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, int p_declaration, const String &p_name, String *r_error = nullptr);
+	// Switches a declaration off: the one edit that wraps its text in `/* ... */` where it is, so it can come back in place.
+	static Vector<SourceEdit> disable_declaration(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, int p_declaration, String *r_error = nullptr);
+	// The declarations of a rule that are switched off (comments of the form `/* name: value; */` between its declarations, in source
+	// order; only a known property or a custom property counts, so a note such as `/* note: see below; */` stays a note).
+	static void find_disabled_declarations(const String &p_source, const CssStyleSheetData &p_sheet, int p_rule, Vector<DisabledDeclaration> &r_out);
+	static Vector<SourceEdit> enable_declaration(const String &p_source, const DisabledDeclaration &p_disabled);
+
+	// The same for a style="" attribute's list: p_declaration indexes CssSourceScanner::scan_declaration_list().
+	static Vector<SourceEdit> rename_declaration_in_list(const String &p_text, int p_declaration, const String &p_name, String *r_error = nullptr);
+	static Vector<SourceEdit> remove_declaration_at_in_list(const String &p_text, int p_declaration, String *r_error = nullptr);
+	static Vector<SourceEdit> set_declaration_at_in_list(const String &p_text, int p_declaration, const String &p_value, int p_important = -1, String *r_error = nullptr);
+	static Vector<SourceEdit> disable_declaration_in_list(const String &p_text, int p_declaration, String *r_error = nullptr);
+	static void find_disabled_declarations_in_list(const String &p_text, Vector<DisabledDeclaration> &r_out);
 
 	// The same edits for a declaration list that is not in a rule: the value of a style="" attribute. p_text is the
 	// attribute's value (unescaped); the result is the new value.

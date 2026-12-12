@@ -422,6 +422,9 @@ bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, 
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
+// A value the universal syntax `*` takes as an initial-value: at least one token, balanced, no top-level `;`, `!` or bad token, and not
+// a CSS-wide keyword.
+bool css_value_is_valid_universal(const CssTokenList &p_value);
 // A value with em, ex, ch, ic, lh, cap and the like: its computed value changes with the element's font.
 bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // Interpolates two computed values of a typed syntax (CSS Properties and Values API, "Animation behavior of custom

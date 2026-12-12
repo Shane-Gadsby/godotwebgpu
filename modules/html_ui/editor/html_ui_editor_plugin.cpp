@@ -30,9 +30,14 @@
 
 #include "html_ui_editor_plugin.h"
 
+#include "../style/css_lint.h"
 #include "css_source_patcher.h"
 #include "html_source_patcher.h"
+#include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
+#include "style_files.h"
+#include "style_model.h"
+#include "style_patch.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
@@ -70,6 +75,8 @@ using HtmlUI::HtmlSourceNode;
 using HtmlUI::HtmlSourcePatcher;
 using HtmlUI::HtmlSourceTree;
 using HtmlUI::SourceEdit;
+using HtmlUI::StyleModel;
+using HtmlUI::StylePatch;
 namespace SourceText = HtmlUI::SourceText;
 
 // ---- Overlay ----
@@ -126,32 +133,46 @@ void HtmlUIOverlay::_notification(int p_what) {
 			draw_line(Point2(container_content.position.x, grid_row_lines[i]), Point2(container_content.get_end().x, grid_row_lines[i]), line, px);
 		}
 	}
-	if (has_hover) {
-		draw_rect(hover, Color(0.435, 0.659, 0.863, 0.2));
-		draw_rect(hover, Color(0.435, 0.659, 0.863, 0.9), false, px);
-	}
-	if (has_selection) {
+	auto draw_box = [&](const Box &p_box, const String &p_label, float p_alpha, bool p_selected) {
 		Rect2 margin, border, padding, content;
-		_box_rects(selection, margin, border, padding, content);
-		_draw_ring(this, margin, border, BOX_MARGIN);
-		_draw_ring(this, border, padding, BOX_BORDER);
-		_draw_ring(this, padding, content, BOX_PADDING);
-		draw_rect(content, BOX_CONTENT);
-		draw_rect(border, Color(0.2, 0.55, 1.0, 1.0), false, px);
+		_box_rects(p_box, margin, border, padding, content);
+		Color c_margin = BOX_MARGIN, c_border = BOX_BORDER, c_padding = BOX_PADDING, c_content = BOX_CONTENT;
+		c_margin.a *= p_alpha;
+		c_border.a *= p_alpha;
+		c_padding.a *= p_alpha;
+		c_content.a *= p_alpha;
+		_draw_ring(this, margin, border, c_margin);
+		_draw_ring(this, border, padding, c_border);
+		_draw_ring(this, padding, content, c_padding);
+		draw_rect(content, c_content);
+		draw_rect(border, p_selected ? Color(0.2, 0.55, 1.0, 1.0) : Color(0.435, 0.659, 0.863, 0.9), false, px);
 
 		Ref<Font> font = get_theme_font(SNAME("main"), EditorStringName(EditorFonts));
 		int font_size = get_theme_font_size(SNAME("main_size"), EditorStringName(EditorFonts));
-		if (font.is_valid() && !label.is_empty()) {
+		if (font.is_valid() && !p_label.is_empty()) {
 			float size = font_size * px;
-			Size2 text_size = font->get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size);
+			Size2 text_size = font->get_string_size(p_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size);
 			Point2 at = Point2(border.position.x, border.position.y - text_size.y - 2 * px);
 			if (at.y < 0) {
 				at.y = border.get_end().y + 2 * px;
 			}
 			draw_rect(Rect2(at, text_size + Size2(6 * px, 2 * px)), Color(0.12, 0.12, 0.16, 0.92));
-			draw_string(font, at + Point2(3 * px, font->get_ascent(size) + px), label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1));
+			draw_string(font, at + Point2(3 * px, font->get_ascent(size) + px), p_label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1, 1, 1));
 		}
+	};
+	if (has_hover) {
+		draw_box(hover_box, hover_label, 0.8f, false);
 	}
+	if (has_selection) {
+		draw_box(selection, label, 1.0f, true);
+	}
+}
+
+void HtmlUIOverlay::set_hover_box(const Box &p_box, const String &p_label) {
+	hover_box = p_box;
+	hover_label = p_label;
+	has_hover = true;
+	queue_redraw();
 }
 
 void HtmlUIOverlay::set_selection(const Box &p_box, const String &p_label) {
@@ -168,9 +189,9 @@ void HtmlUIOverlay::clear_selection() {
 }
 
 void HtmlUIOverlay::set_hover(const Rect2 &p_rect) {
-	hover = p_rect;
-	has_hover = true;
-	queue_redraw();
+	Box box;
+	box.border_box = p_rect;
+	set_hover_box(box, String());
 }
 
 void HtmlUIOverlay::clear_hover() {
@@ -348,46 +369,6 @@ String _simplify_whitespace(const String &p_text) {
 	return out;
 }
 
-String _normalize_selector(const String &p_selector) {
-	return _simplify_whitespace(p_selector);
-}
-
-int _find_rule(const CssStyleSheetData &p_sheet, const String &p_css, const String &p_selector, int p_hint) {
-	String want = _normalize_selector(p_selector);
-	if (p_hint >= 0 && p_hint < p_sheet.rules.size() && _normalize_selector(CssSourceScanner::get_prelude_text(p_css, p_sheet.rules[p_hint])) == want) {
-		return p_hint;
-	}
-	for (int i = 0; i < p_sheet.rules.size(); i++) {
-		if (_normalize_selector(CssSourceScanner::get_prelude_text(p_css, p_sheet.rules[i])) == want) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-// New CSS text after setting (or, with an empty value, removing) a declaration in a rule of p_css.
-bool _patch_css_text(const String &p_css, const String &p_selector, int p_rule_hint, const String &p_property, const String &p_value, String &r_new_css, Vector<SourceEdit> &r_edits, String &r_error) {
-	CssStyleSheetData sheet;
-	CssSourceScanner::scan(p_css, sheet);
-	int rule = _find_rule(sheet, p_css, p_selector, p_rule_hint);
-	if (rule < 0) {
-		r_error = vformat(TTR("Rule \"%s\" was not found in the stylesheet."), p_selector);
-		return false;
-	}
-	if (p_value.strip_edges().is_empty()) {
-		for (int i = sheet.rules[rule].declarations.size() - 1; i >= 0; i--) {
-			if (String(sheet.rules[rule].declarations[i].name) == p_property) {
-				r_edits = CssSourcePatcher::remove_declaration(p_css, sheet, rule, i, &r_error);
-				break;
-			}
-		}
-	} else {
-		r_edits = CssSourcePatcher::set_declaration(p_css, sheet, rule, p_property, p_value, -1, &r_error);
-	}
-	r_new_css = CssSourcePatcher::apply_edits(p_css, r_edits);
-	return r_error.is_empty();
-}
-
 } // namespace
 
 void HtmlUIEditor::_bind_methods() {
@@ -451,6 +432,12 @@ void HtmlUIEditor::_build_ui() {
 	source_toggle->set_text(TTR("Source"));
 	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_source_toggled));
 	bar->add_child(source_toggle);
+	pick_button = memnew(Button);
+	pick_button->set_toggle_mode(true);
+	pick_button->set_text(TTR("Pick element"));
+	pick_button->set_tooltip_text(TTR("Point at an element of the preview to see its box model and name, click it to select it here and in the source. Esc cancels."));
+	pick_button->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIEditor::_pick_toggled));
+	bar->add_child(pick_button);
 	tools = memnew(HtmlUIEditorTools(this));
 	tools->build_toolbar(bar);
 
@@ -475,6 +462,8 @@ void HtmlUIEditor::_build_ui() {
 	dom_tree->set_drop_mode_flags(Tree::DROP_MODE_ON_ITEM | Tree::DROP_MODE_INBETWEEN);
 	dom_tree->set_drag_forwarding(callable_mp(this, &HtmlUIEditor::_dom_get_drag_data).bind(dom_tree), callable_mp(this, &HtmlUIEditor::_dom_can_drop_data).bind(dom_tree), callable_mp(this, &HtmlUIEditor::_dom_drop_data).bind(dom_tree));
 	dom_tree->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_dom_item_selected));
+	dom_tree->connect(SceneStringName(gui_input), callable_mp(this, &HtmlUIEditor::_dom_tree_gui_input));
+	dom_tree->connect(SceneStringName(mouse_exited), callable_mp(this, &HtmlUIEditor::_show_hover).bind(-1));
 	dom_box->add_child(dom_tree);
 	HBoxContainer *dom_buttons = memnew(HBoxContainer);
 	dom_box->add_child(dom_buttons);
@@ -588,32 +577,29 @@ void HtmlUIEditor::_build_ui() {
 	VBoxContainer *styles_box = memnew(VBoxContainer);
 	styles_box->set_name(TTR("Styles"));
 	tabs->add_child(styles_box);
-	styles_tree = memnew(Tree);
-	styles_tree->set_columns(2);
-	styles_tree->set_hide_root(true);
-	styles_tree->set_column_expand_ratio(0, 2);
-	styles_tree->set_column_expand_ratio(1, 3);
-	styles_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	styles_tree->connect("item_edited", callable_mp(this, &HtmlUIEditor::_styles_item_edited));
-	styles_box->add_child(styles_tree);
-	HBoxContainer *new_prop = memnew(HBoxContainer);
-	styles_box->add_child(new_prop);
-	new_property_name = memnew(LineEdit);
-	new_property_name->set_placeholder(TTR("property"));
-	new_property_name->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	new_prop->add_child(new_property_name);
-	new_property_value = memnew(LineEdit);
-	new_property_value->set_placeholder(TTR("value"));
-	new_property_value->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	new_property_value->connect("text_submitted", callable_mp(this, &HtmlUIEditor::_styles_add_inline).unbind(1));
-	new_prop->add_child(new_property_value);
-	Button *add_prop = memnew(Button);
-	add_prop->set_text(TTR("Add inline"));
-	add_prop->set_tooltip_text(TTR("Adds the property to this element's style attribute."));
-	add_prop->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIEditor::_styles_add_inline));
-	new_prop->add_child(add_prop);
+	styles_pane = memnew(HtmlUIStylesPane);
+	styles_pane->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	styles_pane->connect("style_op", callable_mp(this, &HtmlUIEditor::_style_op));
+	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
+	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
 	styles_box->add_child(box_model);
+
+	VBoxContainer *computed_box = memnew(VBoxContainer);
+	computed_box->set_name(TTR("Computed"));
+	tabs->add_child(computed_box);
+	computed_filter = memnew(LineEdit);
+	computed_filter->set_placeholder(TTR("Filter"));
+	computed_filter->set_clear_button_enabled(true);
+	computed_filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_show_computed_values).unbind(1));
+	computed_box->add_child(computed_filter);
+	computed_tree = memnew(Tree);
+	computed_tree->set_columns(2);
+	computed_tree->set_hide_root(true);
+	computed_tree->set_column_expand_ratio(0, 2);
+	computed_tree->set_column_expand_ratio(1, 3);
+	computed_tree->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	computed_box->add_child(computed_tree);
 
 	VBoxContainer *attr_box = memnew(VBoxContainer);
 	attr_box->set_name(TTR("Attributes"));
@@ -768,25 +754,21 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 }
 
 void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
-	Error err = OK;
-	Ref<FileAccess> f = FileAccess::open(p_file, FileAccess::WRITE, &err);
-	if (f.is_null()) {
-		_show_status(vformat(TTR("Could not write %s."), p_file), true);
+	bool buffer_only = false;
+	String error;
+	if (!HtmlUIStyleFiles::write_text(p_file, p_text, buffer_only, error)) {
+		_show_status(error, true);
 		return;
 	}
-	f->store_string(p_text);
-	f.unref();
-	// A resource loaded from the file (the document, a stylesheet an HtmlView uses) re-reads it and tells its users.
-	Ref<Resource> res = ResourceCache::get_ref(p_file);
-	if (res.is_valid()) {
-		res->reload_from_file();
-	}
-	if (EditorFileSystem::get_singleton()) {
-		EditorFileSystem::get_singleton()->update_file(p_file);
+	if (buffer_only) {
+		_show_status(vformat(TTR("%s has unsaved changes in the script editor: they were patched there. Save it to keep them."), p_file.get_file()));
 	}
 }
 
 void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
+	if (styles_pane && !p_path.is_empty()) {
+		styles_pane->show_source(p_path, p_text, p_path == last_style_file ? last_style_from : 0, p_path == last_style_file ? last_style_to : 0);
+	}
 	if (p_path != path) {
 		_write_file(p_path, p_text);
 		_reload_preview();
@@ -1092,22 +1074,114 @@ void HtmlUIEditor::_on_html_event(const Variant &p_event) {
 		return;
 	}
 	String type = ev->get("type");
-	if (type != "click" && type != "mouseover") {
+	if (type != "click" && type != "mouseover" && type != "mouseleave") {
+		return;
+	}
+	if (type == "mouseleave") {
+		overlay->clear_hover();
 		return;
 	}
 	Variant target = ev->get("target");
 	int node = _node_for_element(target);
 	if (type == "click") {
-		_select_node(node);
-	} else if (node >= 0) {
-		HtmlUIOverlay::Box box;
-		Variant el = _element_for_node(node);
-		if (_read_box(el, box)) {
-			overlay->set_hover(box.border_box);
-		}
+		test_click_node(node);
 	} else {
+		_show_hover(node);
+	}
+}
+
+void HtmlUIEditor::test_set_picking(bool p_on) {
+	pick_button->set_pressed(p_on);
+}
+
+int HtmlUIEditor::test_node_at(const Point2 &p_point) {
+	if (!view) {
+		return -1;
+	}
+	return _node_for_element(view->call("get_element_at", p_point));
+}
+
+void HtmlUIEditor::test_click_node(int p_node) {
+	const bool was_picking = pick_active;
+	_select_node(p_node);
+	if (was_picking) {
+		// Picked: the pick ends, and the source shows the element it came from.
+		pick_button->set_pressed(false);
+		if (p_node >= 0 && !source_toggle->is_pressed()) {
+			source_toggle->set_pressed(true);
+		}
+		if (p_node >= 0) {
+			_select_source_location(p_node);
+		}
+	}
+}
+
+// The dev tools' hover: margin, border, padding and content of the element under the pointer, with its name and size.
+void HtmlUIEditor::_show_hover(int p_node) {
+	if (!overlay) {
+		return;
+	}
+	if (p_node < 0 || !view) {
+		overlay->clear_hover();
+		return;
+	}
+	HtmlUIOverlay::Box box;
+	Variant el = _element_for_node(p_node);
+	if (!_read_box(el, box)) {
+		overlay->clear_hover();
+		return;
+	}
+	overlay->set_hover_box(box, _node_label(p_node) + vformat("  %d x %d", (int)Math::round(box.border_box.size.x), (int)Math::round(box.border_box.size.y)));
+}
+
+void HtmlUIEditor::_dom_tree_gui_input(const Ref<InputEvent> &p_event) {
+	Ref<InputEventMouseMotion> mm = p_event;
+	if (mm.is_null()) {
+		return;
+	}
+	TreeItem *item = dom_tree->get_item_at_position(mm->get_position());
+	_show_hover(item ? (int)item->get_metadata(0) : -1);
+}
+
+void HtmlUIEditor::_pick_toggled(bool p_on) {
+	pick_active = p_on;
+	set_process_input(p_on);
+	if (view) {
+		view->set_default_cursor_shape(p_on ? Control::CURSOR_CROSS : Control::CURSOR_ARROW);
+	}
+	if (!p_on) {
 		overlay->clear_hover();
 	}
+	_show_status(p_on ? TTR("Point at an element of the preview and click it. Esc cancels.") : TTR("Ready."));
+}
+
+void HtmlUIEditor::input(const Ref<InputEvent> &p_event) {
+	if (!pick_active) {
+		return;
+	}
+	Ref<InputEventKey> k = p_event;
+	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE) {
+		pick_button->set_pressed(false);
+		if (get_viewport()) {
+			get_viewport()->set_input_as_handled();
+		}
+	}
+}
+
+// Selects the start tag of the element in the source view, so its place in the file is the selection.
+void HtmlUIEditor::_select_source_location(int p_node) {
+	if (!code_edit || !tree.is_valid_node(p_node) || !tree.get(p_node).start_tag_span.is_valid()) {
+		return;
+	}
+	const HtmlUI::SourceSpan span = tree.get(p_node).start_tag_span;
+	int l1, c1, l2, c2;
+	HtmlUI::css_offset_to_line_column(source, span.begin, l1, c1);
+	HtmlUI::css_offset_to_line_column(source, span.end, l2, c2);
+	updating_ui = true;
+	code_edit->select(l1 - 1, c1 - 1, l2 - 1, c2 - 1);
+	code_edit->center_viewport_to_caret();
+	updating_ui = false;
+	_show_status(vformat(TTR("<%s> at %s:%d"), tree.get(p_node).tag, path.get_file(), l1));
 }
 
 void HtmlUIEditor::_select_node(int p_node, bool p_update_tree) {
@@ -1123,6 +1197,9 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree) {
 		updating_ui = false;
 	}
 	_refresh_selection_panels();
+	if (selected_node >= 0) {
+		_select_source_location(selected_node);
+	}
 }
 
 void HtmlUIEditor::_dom_item_selected() {
@@ -1136,6 +1213,7 @@ void HtmlUIEditor::_dom_item_selected() {
 void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_overlay();
 	_refresh_styles();
+	_refresh_computed();
 	_refresh_attributes();
 	_refresh_events();
 	tools->selection_changed();
@@ -1200,74 +1278,28 @@ void HtmlUIEditor::_refresh_overlay() {
 // ---- Styles ----
 
 void HtmlUIEditor::_refresh_styles() {
-	updating_ui = true;
-	styles_tree->clear();
-	matched.clear();
-	TreeItem *root = styles_tree->create_item();
+	matched_entries = Array();
 	if (selected_node < 0 || !view) {
-		updating_ui = false;
+		styles_pane->set_sections(Array());
 		return;
 	}
-	Array entries;
 	Variant el = _element_for_node(selected_node);
-	if (view->has_method("get_matched_declarations") && el.get_type() == Variant::OBJECT) {
-		entries = view->call("get_matched_declarations", el);
-	} else {
-		// TODO(view): HtmlView.get_matched_declarations(element) -> Array[Dictionary] is not there yet (see the
-		// editor package notes). Until then only the element's own style attribute is listed.
-		const HtmlSourceNode::Attr *style = tree.get(selected_node).find_attribute("style");
-		if (style) {
-			Vector<CssDeclaration> decls;
-			CssSourceScanner::scan_declaration_list(style->value, decls);
-			for (int i = 0; i < decls.size(); i++) {
-				Dictionary d;
-				d["kind"] = "inline";
-				d["selector"] = "element.style";
-				d["property"] = String(decls[i].name);
-				d["value"] = style->value.substr(decls[i].value_span.begin, decls[i].value_span.end - decls[i].value_span.begin);
-				d["important"] = decls[i].important;
-				d["overridden"] = false;
-				entries.push_back(d);
-			}
-		}
+	Array inherited;
+	if (el.get_type() == Variant::OBJECT) {
+		matched_entries = view->call("get_matched_declarations", el);
+		inherited = view->call("get_inherited_declarations", el);
 	}
-	String last_group;
-	TreeItem *group_item = nullptr;
-	for (int i = 0; i < entries.size(); i++) {
-		Dictionary e = entries[i];
-		String kind = e.get("kind", "author");
-		String selector = e.get("selector", "");
-		String sheet = e.get("sheet_path", "");
-		String group = kind + "|" + sheet + "|" + selector + "|" + String::num_int64((int)e.get("style_index", -1)) + "|" + String::num_int64((int)e.get("rule_index", -1));
-		if (!group_item || group != last_group) {
-			group_item = styles_tree->create_item(root);
-			String source_label = kind == "inline" ? TTR("style attribute") : kind == "style" ? TTR("<style>")
-					: kind == "ua"															  ? TTR("user agent")
-																							  : sheet.get_file();
-			group_item->set_text(0, selector);
-			group_item->set_text(1, source_label);
-			group_item->set_custom_color(1, Color(0.6, 0.6, 0.6));
-			group_item->set_selectable(0, false);
-			group_item->set_selectable(1, false);
-			last_group = group;
-		}
-		TreeItem *item = styles_tree->create_item(group_item);
-		String prop = e.get("property", "");
-		item->set_text(0, prop);
-		String value = e.get("value", "");
-		if (bool(e.get("important", false))) {
-			value += " !important";
-		}
-		item->set_text(1, value);
-		item->set_editable(1, kind != "ua");
-		item->set_metadata(0, matched.size());
-		if (bool(e.get("overridden", false)) || kind == "ua") {
-			item->set_custom_color(0, Color(0.6, 0.6, 0.6));
-			item->set_custom_color(1, Color(0.6, 0.6, 0.6));
-		}
-		matched.push_back(e);
+	HtmlUIStyleFiles::TextSource text;
+	text.set_own(path, source);
+	styles_pane->set_sections(StyleModel::build_sections(matched_entries, inherited, _style_context(), text));
+	const HtmlSourceNode &n = tree.get(selected_node);
+	Vector<String> classes;
+	const HtmlSourceNode::Attr *cls = n.find_attribute("class");
+	if (cls) {
+		classes = cls->value.split(" ", false);
 	}
-	updating_ui = false;
+	const HtmlSourceNode::Attr *id = n.find_attribute("id");
+	styles_pane->set_new_rule_selector(StylePatch::selector_for_element(n.tag, id ? id->value : String(), classes));
 }
 
 int HtmlUIEditor::_find_style_element(int p_nth) const {
@@ -1282,92 +1314,91 @@ int HtmlUIEditor::_find_style_element(int p_nth) const {
 	return -1;
 }
 
-void HtmlUIEditor::_write_style(const Dictionary &p_entry, const String &p_property, const String &p_value) {
-	String kind = p_entry.get("kind", "");
-	String selector = p_entry.get("selector", "");
-	String value = p_value.strip_edges();
-	String err;
-	if (kind == "inline") {
-		if (selected_node < 0) {
-			return;
-		}
-		const HtmlSourceNode::Attr *style = tree.get(selected_node).find_attribute("style");
-		String old_list = style ? style->value : String();
-		String new_list = value.is_empty() ? CssSourcePatcher::remove_declaration_from_list(old_list, p_property) : CssSourcePatcher::set_declaration_in_list(old_list, p_property, value);
-		Vector<SourceEdit> edits;
-		if (new_list.strip_edges().is_empty()) {
-			edits = HtmlSourcePatcher::remove_attribute(source, tree, selected_node, "style", &err);
-		} else {
-			edits = HtmlSourcePatcher::set_attribute(source, tree, selected_node, "style", new_list, &err);
-		}
-		_apply_html_edits(vformat(TTR("Set style %s"), p_property), edits, err);
-	} else if (kind == "style") {
-		int style_el = _find_style_element(p_entry.get("style_index", 0));
-		if (style_el < 0 || tree.get(style_el).children.is_empty()) {
-			_show_status(TTR("The <style> element was not found in the source."), true);
-			return;
-		}
-		const HtmlSourceNode &text = tree.get(tree.get(style_el).children[0]);
-		String css = source.substr(text.span.begin, text.span.end - text.span.begin);
-		String new_css;
-		Vector<SourceEdit> edits;
-		if (!_patch_css_text(css, selector, p_entry.get("rule_index", -1), p_property, value, new_css, edits, err)) {
-			_show_status(err, true);
-			return;
-		}
-		_apply_html_edits(vformat(TTR("Set style %s"), p_property), SourceText::offset_edits(edits, text.span.begin), String());
-	} else if (kind == "link" || kind == "author") {
-		String sheet = p_entry.get("sheet_path", "");
-		if (sheet.is_empty()) {
-			_show_status(TTR("This declaration has no source file."), true);
-			return;
-		}
-		String css = FileAccess::get_file_as_string(sheet);
-		String new_css;
-		Vector<SourceEdit> edits;
-		if (!_patch_css_text(css, selector, p_entry.get("rule_index", -1), p_property, value, new_css, edits, err)) {
-			_show_status(err, true);
-			return;
-		}
-		_commit_file_text(vformat(TTR("Set style %s"), p_property), sheet, css, new_css);
-	} else {
-		_show_status(TTR("This rule cannot be edited."), true);
+// What the Styles pane's edits need to know about the selected element and the page.
+Dictionary HtmlUIEditor::_style_context() const {
+	Dictionary c;
+	c["html_file"] = path;
+	if (selected_node >= 0 && tree.is_valid_node(selected_node)) {
+		const HtmlSourceNode &n = tree.get(selected_node);
+		const HtmlSourceNode::Attr *style = n.find_attribute("style");
+		c["inline_value"] = style ? style->value : String();
+		c["element_offset"] = n.start_tag_span.is_valid() ? n.start_tag_span.begin : -1;
 	}
+	Array sheets = view ? Array(view->call("get_sheet_list")) : Array();
+	c["new_rule_sheet"] = StyleModel::pick_new_rule_sheet(matched_entries, sheets, path);
+	return c;
 }
 
-void HtmlUIEditor::_styles_item_edited() {
-	if (updating_ui) {
+void HtmlUIEditor::_style_op(const Dictionary &p_edit) {
+	if (selected_node < 0) {
 		return;
 	}
-	TreeItem *item = styles_tree->get_edited();
-	if (!item) {
+	HtmlUI::StyleSource src;
+	HtmlUI::StyleTarget target;
+	HtmlUI::StyleOp op;
+	String error;
+	if (!StyleModel::make_request(p_edit, _style_context(), src, target, op, error)) {
+		_show_status(error, true);
+		styles_pane->set_status(error, true);
+		_refresh_styles();
 		return;
 	}
-	int idx = item->get_metadata(0);
-	if (idx < 0 || idx >= matched.size()) {
+	HtmlUIStyleFiles::TextSource text;
+	text.set_own(path, source);
+	const HtmlUI::StylePatchResult r = StylePatch::compute(src, target, op, text);
+	if (!r.error.is_empty()) {
+		_show_status(r.error, true);
+		styles_pane->set_status(r.error, true);
+		_refresh_styles(); // The fields show what the page has.
 		return;
 	}
-	String value = item->get_text(1);
-	// A "!important" suffix in the text is the flag, not part of the value.
-	String lower = value.to_lower();
-	int imp = lower.rfind("!important");
-	if (imp >= 0) {
-		value = value.substr(0, imp).strip_edges() + " !important";
+	if (!r.changed) {
+		_refresh_styles();
+		return;
 	}
-	_write_style(matched[idx], matched[idx].get("property", ""), value);
+	last_style_file = r.file;
+	StylePatch::changed_lines(r, last_style_from, last_style_to);
+	_commit_file_text(vformat(TTR("Set style %s"), String(p_edit.get("kind", String())).replace("_", " ")), r.file, r.old_text, r.new_text);
+	const String saved = vformat(TTR("Saved to %s:%d"), r.file.get_file(), last_style_from);
+	styles_pane->set_status(saved);
+	_show_status(saved);
 }
 
-void HtmlUIEditor::_styles_add_inline() {
-	String name = new_property_name->get_text().strip_edges();
-	String value = new_property_value->get_text().strip_edges();
-	if (selected_node < 0 || name.is_empty() || value.is_empty()) {
-		return;
+void HtmlUIEditor::_source_requested(const String &p_file, int p_line) {
+	HtmlUIStyleFiles::TextSource text;
+	text.set_own(path, source);
+	styles_pane->show_source_at(p_file, text.get_text(p_file), p_line);
+}
+
+// ---- Computed ----
+
+void HtmlUIEditor::_refresh_computed() {
+	computed_values = Dictionary();
+	if (selected_node >= 0 && view) {
+		Variant el = _element_for_node(selected_node);
+		if (el.get_type() == Variant::OBJECT) {
+			computed_values = view->call("get_computed_styles", el);
+		}
 	}
-	Dictionary entry;
-	entry["kind"] = "inline";
-	_write_style(entry, name, value);
-	new_property_name->clear();
-	new_property_value->clear();
+	_show_computed_values();
+}
+
+void HtmlUIEditor::_show_computed_values() {
+	computed_tree->clear();
+	TreeItem *root = computed_tree->create_item();
+	const String needle = computed_filter->get_text().strip_edges().to_lower();
+	Array keys = computed_values.keys();
+	keys.sort();
+	for (int i = 0; i < keys.size(); i++) {
+		const String key = keys[i];
+		const String value = computed_values[key];
+		if (!needle.is_empty() && !key.to_lower().contains(needle) && !value.to_lower().contains(needle)) {
+			continue;
+		}
+		TreeItem *item = computed_tree->create_item(root);
+		item->set_text(0, key);
+		item->set_text(1, value);
+	}
 }
 
 // ---- Attributes ----

@@ -102,7 +102,7 @@ TEST_CASE("[HtmlUI][Tooling][Lint] a sheet's ignored properties, values, selecto
 					   "b { colour: red; }\n" // 2: unknown property
 					   "c { width: banana; }\n" // 3: invalid value
 					   "d:nonsense { color: red; }\n" // 4: invalid selector
-					   "@counter-style x { system: cyclic; }\n" // 5: unsupported at-rule
+					   "@font-palette-values --x { font-family: Foo; }\n" // 5: unsupported at-rule
 					   "e {\n  margin: 1px 2px 3px 4px 5px;\n  color: blue;\n}\n" // 6..9: invalid value on line 7
 					   "@keyframes k { from { opacity: 0 } to { opacty: 1 } }\n"; // 10: unknown property inside @keyframes
 	CssStyleSheetData sheet;
@@ -125,7 +125,7 @@ TEST_CASE("[HtmlUI][Tooling][Lint] a sheet's ignored properties, values, selecto
 
 	const CssWarning *at_rule = find_warning(warnings, CssWarning::UNSUPPORTED_AT_RULE, 5);
 	REQUIRE(at_rule != nullptr);
-	CHECK(at_rule->message.contains("@counter-style"));
+	CHECK(at_rule->message.contains("@font-palette-values"));
 
 	const CssWarning *margin = find_warning(warnings, CssWarning::INVALID_VALUE, 7);
 	REQUIRE(margin != nullptr);

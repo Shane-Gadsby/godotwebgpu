@@ -625,6 +625,62 @@ bool css_value_is_computationally_independent(const CssTokenList &p_value) {
 	return true;
 }
 
+bool css_value_is_valid_universal(const CssTokenList &p_value) {
+	int depth = 0;
+	bool any = false;
+	for (int i = 0; i < p_value.size(); i++) {
+		const CssToken &t = p_value[i];
+		switch (t.type) {
+			case CSS_TOKEN_WHITESPACE:
+				continue;
+			case CSS_TOKEN_FUNCTION:
+			case CSS_TOKEN_OPEN_PAREN:
+			case CSS_TOKEN_OPEN_SQUARE:
+			case CSS_TOKEN_OPEN_CURLY:
+				depth++;
+				break;
+			case CSS_TOKEN_CLOSE_PAREN:
+			case CSS_TOKEN_CLOSE_SQUARE:
+			case CSS_TOKEN_CLOSE_CURLY:
+				if (--depth < 0) {
+					return false;
+				}
+				break;
+			case CSS_TOKEN_SEMICOLON:
+			case CSS_TOKEN_BAD_STRING:
+			case CSS_TOKEN_BAD_URL:
+				if (t.type != CSS_TOKEN_SEMICOLON || depth == 0) {
+					return false;
+				}
+				break;
+			case CSS_TOKEN_DELIM:
+				if (depth == 0 && t.value == "!") {
+					return false;
+				}
+				break;
+			default:
+				break;
+		}
+		any = true;
+	}
+	if (depth != 0) {
+		return false;
+	}
+	// A CSS-wide keyword on its own is not a value.
+	int n = 0;
+	const CssToken *only = nullptr;
+	for (int i = 0; i < p_value.size(); i++) {
+		if (p_value[i].type != CSS_TOKEN_WHITESPACE) {
+			n++;
+			only = &p_value[i];
+		}
+	}
+	if (n == 1 && only->type == CSS_TOKEN_IDENT && (css_ascii_eq(only->value, "inherit") || css_ascii_eq(only->value, "initial") || css_ascii_eq(only->value, "unset") || css_ascii_eq(only->value, "revert") || css_ascii_eq(only->value, "revert-layer"))) {
+		return false;
+	}
+	return any;
+}
+
 bool css_value_has_font_relative_units(const CssTokenList &p_value) {
 	for (int i = 0; i < p_value.size(); i++) {
 		const CssToken &t = p_value[i];
