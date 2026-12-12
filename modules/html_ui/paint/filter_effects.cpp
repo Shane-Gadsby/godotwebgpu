@@ -262,6 +262,10 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	mix(&p_spec.transform, sizeof(Transform2D));
 	mix(&p_spec.opacity, sizeof(float));
 	mix(&p_spec.blend, sizeof(uint8_t));
+	if (p_spec.filter >= 0) {
+		mix(&p_spec.filter_hash, sizeof(uint64_t));
+		mix(&p_spec.inherited, sizeof(float));
+	}
 	if (p_spec.projected) {
 		mix(p_spec.matrix, sizeof(p_spec.matrix));
 		mix(&p_spec.resolution, sizeof(float));
@@ -629,6 +633,22 @@ void fragment() {
 	}
 }
 )";
+
+// The picture of a viewport layer drawn into a canvas group: premultiplied, over what the group holds, faded by the item's alpha.
+static const char *PICTURE_SHADER = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+
+uniform sampler2D picture : filter_linear, repeat_disable;
+
+void fragment() {
+	COLOR = texture(picture, UV) * COLOR.a;
+}
+)";
+
+String html_ui_picture_shader_code() {
+	return String(PICTURE_SHADER);
+}
 
 String html_ui_blend_shader_code() {
 	return String(BLEND_SHADER);

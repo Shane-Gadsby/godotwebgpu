@@ -101,6 +101,7 @@ private:
 		RID anchor;
 		RID extra_item; // BACKDROP: the item that draws the filtered backdrop (the node's own item copies the back buffer)
 		RID material; // LAYER with a -godot-material or a filter, BACKDROP: the material this node made for its item
+		RID extra_material; // VIEWPORT with a filter: the material of the item that draws the viewport's picture into the filter's group
 		uint64_t material_hash = 0; // the MaterialSpec::params_hash (or FilterSpec::hash) last applied to it
 		LocalVector<StringName> material_params; // the uniforms last set on it
 		LocalVector<Node *> children;

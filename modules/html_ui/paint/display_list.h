@@ -157,6 +157,13 @@ struct ViewportSpec {
 	bool projected = false;
 	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 	float resolution = 1.0f;
+	// A filter of the element whose picture the viewport is (DisplayList::filters, or -1): what is inside the element needs canvas groups
+	// of its own (rounded clips, filters, masks), which cannot be inside the filter's canvas group, so the element is drawn here and a filter
+	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,
+	// which the group takes back from its picture and applies once. `filter_hash` is the filter's hash (a change redraws the group).
+	int filter = -1;
+	float inherited = 1.0f;
+	uint64_t filter_hash = 0;
 	uint64_t hash = 0; // everything above
 };
 

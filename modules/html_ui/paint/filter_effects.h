@@ -58,5 +58,6 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec);
 
 // The shader that composites a viewport layer's picture onto the render target behind it (the blend modes of Compositing 1).
 String html_ui_blend_shader_code();
+String html_ui_picture_shader_code();
 
 } // namespace HtmlUI

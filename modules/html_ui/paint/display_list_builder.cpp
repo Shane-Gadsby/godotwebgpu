@@ -2556,7 +2556,13 @@ class Builder {
 					if (st->has_transform_family() || parent_has_perspective(id)) {
 						res.overlap = true; // the boxes' rectangles are not where they are drawn
 					}
-					if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || !st->backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+					if (!st->backdrop_filter.is_empty()) {
+						// a backdrop-filter reads what is painted behind it inside the nearest group (Chrome: the backdrop root), so it needs
+						// a picture of its own to read, and fading things that overlap is what that group is for
+						res.nesting = true;
+						res.overlap = true;
+					}
+					if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
 						res.nesting = true;
 					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
 						res.nesting = true;
@@ -3107,6 +3113,7 @@ class Builder {
 		const int viewports_before = out.viewports.size();
 		int viewport_index = -1;
 		bool opacity_group = false;
+		bool filter_in_viewport = false;
 		if (projected) {
 			viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D(), &xf);
 			if (viewport_index < 0) {
@@ -3116,6 +3123,24 @@ class Builder {
 			const bool isolate = st->isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]);
 			if (st->mix_blend_mode != BLEND_NORMAL || isolate) {
 				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, has_xf2d ? xf2d : Transform2D());
+			} else if (filter_index >= 0 && material < 0) {
+				// A filter around things that need canvas groups of their own (rounded clips, filters, masks, shaders, backdrop
+				// filters): the element is drawn into a viewport, and the filter's group takes its picture.
+				const OpacityScan scan = scan_opacity(p_id);
+				if (scan.nesting || has_path_clip) {
+					viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
+					if (viewport_index >= 0) {
+						FilterSpec &fs = out.filters.write[filter_index];
+						fs.clip_rect[2] = 0.0f; // the clip inside the viewport is a real one
+						fs.hash = html_ui_hash_filter_spec(fs);
+						ViewportSpec &vs = out.viewports.write[viewport_index];
+						vs.filter = filter_index;
+						vs.filter_hash = fs.hash;
+						vs.inherited = inherited_alpha;
+						vs.hash = html_ui_hash_viewport_spec(vs);
+						filter_in_viewport = true;
+					}
+				}
 			} else if (st->opacity < 1.0f && material < 0 && filter_index < 0 && mask_index < 0) {
 				// Group opacity: when things inside overlap, the element is drawn once and faded as one picture. A canvas group does
 				// it; an element with a rounded clip, a filter or the like inside, which a group cannot hold, takes an offscreen
@@ -3133,7 +3158,8 @@ class Builder {
 		const bool viewport_layer = viewport_index >= 0;
 		const float inner_opacity = viewport_layer ? 1.0f : (st ? st->opacity : 1.0f);
 		const bool inner_transform = has_xf2d && !viewport_layer;
-		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || filter_index >= 0 || mask_index >= 0);
+		const int inner_filter = filter_in_viewport ? -1 : filter_index;
+		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || inner_filter >= 0 || mask_index >= 0);
 		const bool layer_is_group = st && (inner_opacity < 1.0f || material >= 0 || filter_index >= 0 || mask_index >= 0);
 		const bool own_outlines = sc;
 		Vector<PaintOp> saved_outlines;
@@ -3177,7 +3203,7 @@ class Builder {
 			}
 		}
 		if (layer) {
-			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), filter_index, -1, mask_index, opacity_group);
+			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), inner_filter, -1, mask_index, opacity_group);
 		}
 		if (backdrop_index >= 0 && !layer_is_group && !viewport_layer) {
 			emit_backdrop();
