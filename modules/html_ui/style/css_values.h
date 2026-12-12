@@ -320,6 +320,21 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
 // filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
 bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
+// clip-path and -webkit-box-reflect (style/css_clip_mask.cpp).
+bool css_parse_clip_path(TokenReader &r_reader, const StyleContext &p_ctx, ClipPath &r_out);
+String css_serialize_basic_shape(const BasicShape &p_shape);
+String css_serialize_clip_path(const ClipPath &p_clip);
+// Basic shapes of the same kind blend; false when the two do not (the value then flips halfway).
+bool css_lerp_clip_path(const ClipPath &p_a, const ClipPath &p_b, double p_t, ClipPath &r_out);
+bool css_parse_box_reflect(TokenReader &r_reader, const StyleContext &p_ctx, BoxReflect &r_out);
+String css_serialize_box_reflect(const BoxReflect &p_reflect, const String &p_image);
+// The mask longhands, -webkit-text-stroke-*, -webkit-text-fill-color, paint-order, clip-path, -webkit-box-reflect. -1: not one of them,
+// 0: invalid value, 1: stored.
+int css_apply_masking_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
+bool css_copy_masking_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
+bool css_masking_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
+bool css_serialize_masking_property(CssProp p_prop, const ComputedStyle &p_style, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images);
+bool css_lerp_mask_position(const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
 bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
 bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);
 bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridLine &r_out);
@@ -481,6 +496,11 @@ struct ContainerQueryInput {
 	float width = 0.0f;
 	float height = 0.0f;
 	float font_size = 16.0f; // The container's, for em units in the condition.
+	// An anchored container (container-type: anchored): where layout placed it. anchored() asks about these.
+	bool anchored_known = false;
+	bool fallback_used = false; // a position-try fallback is in use (otherwise the box is where its own styles put it)
+	PositionTryOption fallback; // which, when one is
+	uint8_t side = 0; // AnchorSide
 };
 // The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
 // p_has_name: the first token is a container name, not part of the condition.

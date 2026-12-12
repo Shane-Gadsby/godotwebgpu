@@ -379,6 +379,18 @@ private:
 	void _sound_hover(HtmlUI::NodeId p_node, const Ref<InputEventMouse> &p_mouse);
 	void _sound_value_event(const String &p_type, HtmlUI::NodeId p_node);
 	static void _bind_sound_methods();
+	// ---- HDR UI brightness (view/html_view_hdr.cpp; DESIGN.md "World-space UI and HDR brightness") ----
+	float paper_white = 0.0f; // nits of the page's white; 0 follows the project setting, which at 0 is the window's reference white
+	float hdr_multiplier = 1.0f; // what the painter's root item is scaled by: 1 unless HDR output is on
+	double hdr_poll_time = 1e9; // seconds since the display was asked
+	struct HdrTest {
+		bool active = false;
+		bool enabled = false;
+		float reference_nits = 0.0f;
+	} hdr_test;
+	void _hdr_frame(double p_delta);
+	void _hdr_apply(float p_multiplier);
+	static void _bind_hdr_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
 		NodeRef dialog;
@@ -785,6 +797,16 @@ public:
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
 	bool is_animating() const { return animating; }
+	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
+	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).
+	void set_paper_white(float p_nits);
+	float get_paper_white() const { return paper_white; }
+	// The factor the page is scaled by now: paper white over the window's reference luminance while the window's HDR output is on
+	// and this view's viewport is a HDR 2D one; exactly 1 otherwise, so an SDR display is untouched.
+	float get_hdr_multiplier() const { return hdr_multiplier; }
+	static float compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output);
+	// Tests: answer as if the window's HDR output were on/off with this reference luminance (p_active false: ask the display again).
+	void set_hdr_test_environment(bool p_active, bool p_enabled = false, float p_reference_nits = 0.0f);
 	void note_input_event(const Ref<InputEvent> &p_event);
 	virtual void input(const Ref<InputEvent> &p_event) override;
 

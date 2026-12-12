@@ -221,6 +221,12 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.orphans = p.orphans;
 	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
+	s.text_stroke_width = p.text_stroke_width;
+	s.text_stroke_color = p.text_stroke_color;
+	s.text_stroke_current = p.text_stroke_current;
+	s.text_fill_color = p.text_fill_color;
+	s.text_fill_current = p.text_fill_current;
+	s.paint_order = p.paint_order;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
 }
@@ -283,6 +289,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
 			return &s.godot_material_margin;
+		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
+			return &s.text_stroke_width;
 		case CSS_PROP_OPACITY:
 			return &s.opacity;
 		case CSS_PROP_FONT_SIZE:
@@ -505,7 +513,18 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		case CSS_PROP_TRANSFORM_ORIGIN:
 			to.transform_origin[0] = from.transform_origin[0];
 			to.transform_origin[1] = from.transform_origin[1];
+			to.transform_origin_z = from.transform_origin_z;
 			return;
+			CP(CSS_PROP_TRANSLATE, translate_property)
+			CP(CSS_PROP_ROTATE, rotate_property)
+			CP(CSS_PROP_SCALE, scale_property)
+			CP(CSS_PROP_PERSPECTIVE, perspective)
+		case CSS_PROP_PERSPECTIVE_ORIGIN:
+			to.perspective_origin[0] = from.perspective_origin[0];
+			to.perspective_origin[1] = from.perspective_origin[1];
+			return;
+			CP(CSS_PROP_TRANSFORM_STYLE, transform_style_preserve_3d)
+			CP(CSS_PROP_BACKFACE_VISIBILITY, backface_hidden)
 			CP(CSS_PROP_OBJECT_FIT, object_fit)
 			CP(CSS_PROP_BORDER_IMAGE_SOURCE, border_image_source)
 			CP(CSS_PROP_BORDER_IMAGE_SLICE, border_image_slice)
@@ -571,7 +590,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_RESET, counter_reset)
 			CP(CSS_PROP_COUNTER_INCREMENT, counter_increment)
 			CP(CSS_PROP_COUNTER_SET, counter_set)
-			CP(CSS_PROP_CONTAINER_TYPE, container_type)
+		case CSS_PROP_CONTAINER_TYPE:
+			to.container_type = from.container_type;
+			to.container_anchored = from.container_anchored;
+			return;
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
 			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
 			CP(CSS_PROP_POSITION_AREA, position_area)
@@ -625,6 +647,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 #undef CP
 		default:
 			break;
+	}
+	if (css_copy_masking_property(p, from, to)) {
+		return;
 	}
 	// List-valued properties: cycle the source list over the destination's layer count.
 	auto layers = [&](auto setter) {
@@ -1482,6 +1507,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
 
+	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
+		const int handled = css_apply_masking_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_parse_length_percentage(r, ctx, s.inset[p - CSS_PROP_TOP], LP_AUTO) && r.at_end();
 	}
@@ -2309,16 +2340,145 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			if (!css_parse_position(r, ctx, pos, 2)) {
 				return false;
 			}
+			float z = 0.0f;
 			if (!r.at_end()) {
-				float z;
 				if (!css_parse_length(r, ctx, z) || !r.at_end()) {
 					return false;
 				}
 			}
 			s.transform_origin[0] = pos[0];
 			s.transform_origin[1] = pos[1];
+			s.transform_origin_z = z;
 			return true;
 		}
+		case CSS_PROP_TRANSLATE: {
+			s.translate_property = TranslateProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			TranslateProperty t;
+			t.set = true;
+			if (!css_parse_length_percentage(r, ctx, t.x)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				if (!css_parse_length_percentage(r, ctx, t.y)) {
+					return false;
+				}
+				if (!r.at_end() && (!css_parse_length(r, ctx, t.z) || !r.at_end())) {
+					return false;
+				}
+			}
+			s.translate_property = t;
+			return true;
+		}
+		case CSS_PROP_ROTATE: {
+			s.rotate_property = RotateProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			RotateProperty ro;
+			ro.set = true;
+			bool have_axis = false, have_angle = false;
+			for (int guard = 0; guard < 4 && !r.at_end(); guard++) {
+				if (!have_axis && (r.peek_ident("x") || r.peek_ident("y") || r.peek_ident("z"))) {
+					const CssToken *k = r.next();
+					ro.axis[0] = css_ascii_eq(k->value, "x") ? 1.0f : 0.0f;
+					ro.axis[1] = css_ascii_eq(k->value, "y") ? 1.0f : 0.0f;
+					ro.axis[2] = css_ascii_eq(k->value, "z") ? 1.0f : 0.0f;
+					have_axis = true;
+					continue;
+				}
+				if (!have_axis && !have_angle && r.peek_type(CSS_TOKEN_NUMBER)) {
+					double ax[3];
+					for (int i = 0; i < 3; i++) {
+						if (!css_parse_number(r, ctx, ax[i])) {
+							return false;
+						}
+						ro.axis[i] = (float)ax[i];
+					}
+					have_axis = true;
+					continue;
+				}
+				if (!have_angle) {
+					double deg;
+					if (!css_parse_angle(r, ctx, deg, true)) {
+						return false;
+					}
+					ro.angle = (float)deg;
+					have_angle = true;
+					continue;
+				}
+				return false;
+			}
+			if (!have_angle || !r.at_end()) {
+				return false;
+			}
+			s.rotate_property = ro;
+			return true;
+		}
+		case CSS_PROP_SCALE: {
+			s.scale_property = ScaleProperty();
+			if (r.accept_ident("none")) {
+				return r.at_end();
+			}
+			ScaleProperty sc;
+			sc.set = true;
+			int count = 0;
+			double v3[3] = { 1, 1, 1 };
+			while (!r.at_end() && count < 3) {
+				const CssToken *k = r.peek();
+				if (k->type == CSS_TOKEN_PERCENTAGE) {
+					v3[count++] = k->number / 100.0;
+					r.next();
+				} else if (!css_parse_number(r, ctx, v3[count])) {
+					return false;
+				} else {
+					count++;
+				}
+			}
+			if (count == 0 || !r.at_end()) {
+				return false;
+			}
+			sc.s[0] = (float)v3[0];
+			sc.s[1] = count >= 2 ? (float)v3[1] : (float)v3[0];
+			sc.s[2] = count >= 3 ? (float)v3[2] : 1.0f;
+			s.scale_property = sc;
+			return true;
+		}
+		case CSS_PROP_PERSPECTIVE: {
+			if (r.accept_ident("none")) {
+				s.perspective = 0.0f;
+				return r.at_end();
+			}
+			float d;
+			if (!css_parse_length(r, ctx, d) || !r.at_end() || d < 0.0f) {
+				return false;
+			}
+			s.perspective = MAX(d, 1.0f); // under 1px is 1px, and perspective: 0 is not none (CSS Transforms 2)
+			return true;
+		}
+		case CSS_PROP_PERSPECTIVE_ORIGIN: {
+			Length pos[2];
+			if (!css_parse_position(r, ctx, pos) || !r.at_end()) {
+				return false;
+			}
+			s.perspective_origin[0] = pos[0];
+			s.perspective_origin[1] = pos[1];
+			return true;
+		}
+		case CSS_PROP_TRANSFORM_STYLE:
+			if (!kw_only(r, kw_transform_style, v)) {
+				return false;
+			}
+			s.transform_style_preserve_3d = v == 1;
+			return true;
+		case CSS_PROP_BACKFACE_VISIBILITY:
+			if (!kw_only(r, kw_backface_visibility, v)) {
+				return false;
+			}
+			s.backface_hidden = v == 1;
+			return true;
 		case CSS_PROP_OBJECT_FIT:
 			if (!kw_only(r, kw_object_fit, v)) {
 				return false;
@@ -2799,12 +2959,37 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.content_visibility = (ContentVisibility)v;
 			return true;
-		case CSS_PROP_CONTAINER_TYPE:
-			if (!kw_only(r, kw_container_type, v)) {
+		case CSS_PROP_CONTAINER_TYPE: {
+			// normal | [ size | inline-size ] || anchored (Chrome 143 shipped anchored; it combines with a size type)
+			bool anchored = false, have_size = false, have_normal = false;
+			ContainerType type = CONTAINER_NORMAL;
+			while (!r.at_end()) {
+				const CssToken *k = r.peek();
+				if (!k || k->type != CSS_TOKEN_IDENT) {
+					return false;
+				}
+				if (css_ascii_eq(k->value, "anchored")) {
+					if (anchored) {
+						return false;
+					}
+					anchored = true;
+					r.next();
+				} else {
+					if (have_size || have_normal || !read_kw(r, kw_container_type, v)) {
+						return false;
+					}
+					type = (ContainerType)v;
+					have_size = type != CONTAINER_NORMAL;
+					have_normal = type == CONTAINER_NORMAL;
+				}
+			}
+			if ((have_normal && anchored) || (!have_size && !have_normal && !anchored)) {
 				return false;
 			}
-			s.container_type = (ContainerType)v;
+			s.container_type = type;
+			s.container_anchored = anchored;
 			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3429,8 +3614,18 @@ bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
 	}
 	return a.image_kind != BackgroundLayer::IMAGE_GRADIENT || eq(a.gradient, b.gradient);
 }
+bool eq(const TranslateProperty &a, const TranslateProperty &b) {
+	return a.set == b.set && a.x == b.x && a.y == b.y && a.z == b.z;
+}
+bool eq(const RotateProperty &a, const RotateProperty &b) {
+	return a.set == b.set && a.angle == b.angle && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && a.axis[2] == b.axis[2];
+}
+bool eq(const ScaleProperty &a, const ScaleProperty &b) {
+	return a.set == b.set && a.s[0] == b.s[0] && a.s[1] == b.s[1] && a.s[2] == b.s[2];
+}
+bool eq(const TransformFunction &a, const TransformFunction &b);
 bool eq(const TransformFunction &a, const TransformFunction &b) {
-	if (a.kind != b.kind) {
+	if (a.kind != b.kind || a.z != b.z) {
 		return false;
 	}
 	for (int i = 0; i < 2; i++) {
@@ -3438,9 +3633,31 @@ bool eq(const TransformFunction &a, const TransformFunction &b) {
 			return false;
 		}
 	}
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 3; i++) {
+		if (a.axis[i] != b.axis[i]) {
+			return false;
+		}
+	}
+	for (int i = 0; i < 16; i++) {
 		if (a.matrix[i] != b.matrix[i]) {
 			return false;
+		}
+	}
+	if (a.blend.ptr() != b.blend.ptr()) {
+		const TransformBlend *x = static_cast<const TransformBlend *>(a.blend.ptr());
+		const TransformBlend *y = static_cast<const TransformBlend *>(b.blend.ptr());
+		if (!x || !y || x->t != y->t || x->from.size() != y->from.size() || x->to.size() != y->to.size()) {
+			return false;
+		}
+		for (int i = 0; i < x->from.size(); i++) {
+			if (!eq(x->from[i], y->from[i])) {
+				return false;
+			}
+		}
+		for (int i = 0; i < x->to.size(); i++) {
+			if (!eq(x->to[i], y->to[i])) {
+				return false;
+			}
 		}
 	}
 	return true;
@@ -3644,8 +3861,20 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
+	if (css_masking_styles_differ(a, b)) {
+		d |= STYLE_DIFF_PAINT;
+	}
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
+	PAINT(transform_origin_z)
+	PAINT(translate_property)
+	PAINT(rotate_property)
+	PAINT(scale_property)
+	PAINT(perspective)
+	PAINT(perspective_origin[0])
+	PAINT(perspective_origin[1])
+	PAINT(transform_style_preserve_3d)
+	PAINT(backface_hidden)
 	PAINT(object_fit)
 	PAINT(content_visibility)
 	PAINT(object_position[0])
@@ -3708,6 +3937,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_increment)
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
+	LAYOUT(container_anchored)
 	LAYOUT(container_names)
 	LAYOUT(anchor_names)
 	LAYOUT(position_anchor)

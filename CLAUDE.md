@@ -123,6 +123,10 @@ webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
 # (GODOT_FSR3_FG_PACING=legacy, GODOT_FSR3_FG_ASYNC=1). Hold the GPU lock; about 5 minutes:
 webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
 
+# Auto exposure must not amplify the ProceduralSky's debanding noise into a grey hatched field (webgpu_notes/TASKS.md 4.134, board
+# task 226): native Forward+ windowed under Xvfb, black sky + bright moon + glow/lens flare/starburst, a dim sky, controls (~25 s):
+webgpu_tests/auto_exposure_sky_noise/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Shader-bake isolation: an interactive Web export from a windowed editor (Xvfb, Vulkan) with FSR 2 + TAA in its 3D
 # viewport; fails on a "Mismatch uniform type" in the editor's log or an FSR 2 pass baked in the editor's flavor (~1 min):
 webgpu_tests/bake_isolation/run.sh
@@ -375,6 +379,8 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
   mode at run time (`GDScriptFormatter::get_braces_grammar_version()`), not with `#ifdef GDSCRIPT_BRACES_ENABLED`.
 - A change to the block-or-dictionary rule or the braced spellings bumps `GDScriptFormatter::BRACES_GRAMMAR_VERSION` and
   the Rider plugin's `GdbPsiLexer.GRAMMAR_VERSION` (and the tree-sitter grammar), which mirror it.
+- The New Script dialog lists each source format as its own language (`EditorLanguage::get_source_format_name()`):
+  `tests/braced_gdscript/script_dialog/run.sh` drives it under Xvfb.
 - Test with `tests/braced_gdscript/run.sh` (`--quick` for two minutes); web templates must be built from this tree for
   the `braced_gdscript` smoketest scene. Editor plugins live in `../godot-gdb-rider`, `../godot-gdb-vscode` and
   `../godot-gdb-tree-sitter`.

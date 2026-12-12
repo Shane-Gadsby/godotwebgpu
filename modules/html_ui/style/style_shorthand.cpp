@@ -448,6 +448,188 @@ bool expand_background(const CssPropertyInfo &info, const Toks &v, Scratch &sc, 
 	return true;
 }
 
+// mask: <mask-layer># where a layer is <image> || <position> [/ <size>] || <repeat> || <geometry-box> || [<geometry-box> | no-clip]
+// || <compositing-operator> || <masking-mode>.
+bool expand_mask(const CssPropertyInfo &info, const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	Vector<Toks> layers;
+	split_top(v.ptr(), v.size(), true, layers);
+	Vector<String> image, pos, size, repeat, origin, clip, composite, mode;
+	auto is_box = [](const String &w) {
+		return w == "border-box" || w == "padding-box" || w == "content-box" || w == "margin-box" || w == "fill-box" || w == "stroke-box" || w == "view-box";
+	};
+	for (int li = 0; li < layers.size(); li++) {
+		Toks &layer = layers.write[li];
+		trim(layer);
+		if (layer.is_empty()) {
+			return false;
+		}
+		TokenReader r(layer);
+		String s_image = "none", s_pos = "0% 0%", s_size = "auto", s_repeat = "repeat", s_origin = "border-box", s_clip = "border-box", s_composite = "add", s_mode = "match-source";
+		bool hi = false, hp = false, hr = false, ho = false, hclip = false, hc = false, hm = false;
+		while (!r.at_end()) {
+			const CssToken *k = r.peek();
+			if (k->type == CSS_TOKEN_IDENT) {
+				const String w = k->value.to_lower();
+				if (!hr && (w == "repeat-x" || w == "repeat-y" || w == "repeat" || w == "no-repeat" || w == "space" || w == "round")) {
+					r.next();
+					String t = w;
+					const CssToken *k2 = r.peek();
+					if (k2 && k2->type == CSS_TOKEN_IDENT && w != "repeat-x" && w != "repeat-y") {
+						const String w2 = k2->value.to_lower();
+						if (w2 == "repeat" || w2 == "no-repeat" || w2 == "space" || w2 == "round") {
+							t += " " + w2;
+							r.next();
+						}
+					}
+					s_repeat = t;
+					hr = true;
+					continue;
+				}
+				if (is_box(w) || (w == "no-clip" && ho)) {
+					r.next();
+					if (!ho && w != "no-clip") {
+						s_origin = w;
+						s_clip = w;
+						ho = true;
+					} else if (!hclip) {
+						s_clip = w;
+						hclip = true;
+					} else {
+						return false;
+					}
+					continue;
+				}
+				if (!hc && (w == "add" || w == "subtract" || w == "intersect" || w == "exclude")) {
+					s_composite = w;
+					hc = true;
+					r.next();
+					continue;
+				}
+				if (!hm && (w == "alpha" || w == "luminance" || w == "match-source")) {
+					s_mode = w;
+					hm = true;
+					r.next();
+					continue;
+				}
+				if (w == "no-clip" && !ho) {
+					r.next();
+					s_clip = w;
+					s_origin = "border-box";
+					ho = hclip = true;
+					continue;
+				}
+			}
+			if (!hi && ((k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "url") || k->value.to_lower().ends_with("gradient"))))) {
+				const int b = r.i;
+				if (k->type == CSS_TOKEN_FUNCTION) {
+					TokenReader inner;
+					r.enter_block(inner);
+				} else {
+					r.next();
+				}
+				s_image = css_serialize_tokens(layer.ptr() + b, r.i - b);
+				hi = true;
+			} else if (!hp && is_position_start(*k)) {
+				Length p2[2];
+				if (!css_parse_position(r, sc.ctx, p2)) {
+					return false;
+				}
+				s_pos = length_text(p2[0]) + " " + length_text(p2[1]);
+				hp = true;
+				if (r.accept_delim('/')) {
+					const int b = r.i;
+					if (r.accept_ident("cover") || r.accept_ident("contain")) {
+					} else {
+						Length l;
+						if (!css_parse_length_percentage(r, sc.ctx, l, LP_AUTO | LP_NON_NEGATIVE)) {
+							return false;
+						}
+						const CssToken *k2 = r.peek();
+						if (k2 && (k2->type == CSS_TOKEN_DIMENSION || k2->type == CSS_TOKEN_PERCENTAGE || k2->type == CSS_TOKEN_NUMBER || (k2->type == CSS_TOKEN_IDENT && css_ascii_eq(k2->value, "auto")) || (k2->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k2->value, "calc")))) {
+							if (!css_parse_length_percentage(r, sc.ctx, l, LP_AUTO | LP_NON_NEGATIVE)) {
+								return false;
+							}
+						}
+					}
+					s_size = css_serialize_tokens(layer.ptr() + b, r.i - b);
+				}
+			} else {
+				return false;
+			}
+		}
+		image.push_back(s_image);
+		pos.push_back(s_pos);
+		size.push_back(s_size);
+		repeat.push_back(s_repeat);
+		origin.push_back(s_origin);
+		clip.push_back(s_clip);
+		composite.push_back(s_composite);
+		mode.push_back(s_mode);
+	}
+	auto joined = [](const Vector<String> &l) {
+		String s;
+		for (int i = 0; i < l.size(); i++) {
+			s += (i ? ", " : "") + l[i];
+		}
+		return tok_str(s);
+	};
+	for (int i = 0; i < info.longhand_count; i++) {
+		const CssProp lp = (CssProp)css_shorthand_longhands[info.longhand_start + i];
+		switch (lp) {
+			case CSS_PROP_MASK_IMAGE:
+				put(out, lp, joined(image));
+				break;
+			case CSS_PROP_MASK_POSITION:
+				put(out, lp, joined(pos));
+				break;
+			case CSS_PROP_MASK_SIZE:
+				put(out, lp, joined(size));
+				break;
+			case CSS_PROP_MASK_REPEAT:
+				put(out, lp, joined(repeat));
+				break;
+			case CSS_PROP_MASK_ORIGIN:
+				put(out, lp, joined(origin));
+				break;
+			case CSS_PROP_MASK_CLIP:
+				put(out, lp, joined(clip));
+				break;
+			case CSS_PROP_MASK_COMPOSITE:
+				put(out, lp, joined(composite));
+				break;
+			default:
+				put(out, lp, joined(mode));
+				break;
+		}
+	}
+	return true;
+}
+
+// -webkit-text-stroke: <line-width> || <color>.
+bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	Vector<Toks> c;
+	split_components(v.ptr(), v.size(), c);
+	if (c.is_empty() || c.size() > 2) {
+		return false;
+	}
+	Toks w = initial_value(), col = initial_value();
+	bool hw = false, hc = false;
+	for (const Toks &comp : c) {
+		if (!hw && sc.ok(CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH, comp)) {
+			w = comp;
+			hw = true;
+		} else if (!hc && (is_ident(comp, "currentcolor") || sc.ok(CSS_PROP__WEBKIT_TEXT_STROKE_COLOR, comp))) {
+			col = comp;
+			hc = true;
+		} else {
+			return false;
+		}
+	}
+	put(out, CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH, w);
+	put(out, CSS_PROP__WEBKIT_TEXT_STROKE_COLOR, col);
+	return true;
+}
+
 bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
@@ -1536,6 +1718,10 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_border_like(info, v, sc, r_out, CSS_PROP_COLUMN_RULE_WIDTH, CSS_PROP_COLUMN_RULE_STYLE, CSS_PROP_COLUMN_RULE_COLOR);
 		case CSS_SHORTHAND_BACKGROUND:
 			return expand_background(info, v, sc, r_out);
+		case CSS_SHORTHAND_MASK:
+			return expand_mask(info, v, sc, r_out);
+		case CSS_SHORTHAND_TEXTSTROKE:
+			return expand_textstroke(v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:
 			return expand_bgpos(v, sc, r_out);
 		case CSS_SHORTHAND_FONT:

@@ -111,7 +111,10 @@ for (const group of shots) {
 	for (const n of group.names) {
 		const page = await ctx.newPage();
 		try {
-			await page.goto(`http://127.0.0.1:${port}/fixtures/${n}.html`, {waitUntil: "load"});
+			// A fixture Chrome cannot draw as it is (the engine's own extensions) has a twin in fixtures/chrome_twins/ that says in plain
+			// CSS what the engine must draw; the Chrome shot is taken of that.
+			const twin = fs.existsSync(path.join(HERE, "fixtures", "chrome_twins", n + ".html")) ? "chrome_twins/" : "";
+			await page.goto(`http://127.0.0.1:${port}/fixtures/${twin}${n}.html`, {waitUntil: "load"});
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});

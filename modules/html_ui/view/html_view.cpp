@@ -486,6 +486,13 @@ Dictionary HtmlView::get_paint_stats() const {
 	d["rows"] = st.rows;
 	d["full"] = st.full;
 	d["updates"] = (int64_t)update_serial;
+	LocalVector<RID> viewports;
+	painter.get_viewport_rids(viewports);
+	Array rids;
+	for (const RID &rid : viewports) {
+		rids.push_back(rid);
+	}
+	d["viewports"] = rids;
 	return d;
 }
 
@@ -520,6 +527,7 @@ void HtmlView::_update(bool p_force) {
 	UpdateBudget::begin(limits.update_budget_ms);
 	const uint64_t restyled_before = style_engine.get_restyled_element_count();
 	bool painted = false;
+	bool painted_changed = false; // the painter touched a canvas item (the `painted` signal, which an in-world panel redraws on)
 	const uint64_t t_start = OS::get_singleton()->get_ticks_usec();
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
@@ -528,6 +536,11 @@ void HtmlView::_update(bool p_force) {
 	_sync_device();
 	_sync_prompts();
 	_sync_cursor_element();
+	// A scroll moves what anchored boxes are positioned against, and may flip them to another side: tell their @container anchored()
+	// conditions before style runs. (A layout run reports it again at its end, below.)
+	if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+		_sync_container_sizes();
+	}
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -624,6 +637,21 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+			// The scroll moved the anchors, which can put a tooltip on another side of its anchor than at scroll 0: report that too.
+			int pass = 0;
+			while (_sync_container_sizes()) {
+				if (++pass > MAX_CONTAINER_QUERY_PASSES) {
+					queue_update();
+					break;
+				}
+				if (style_engine.update(dom, style_result, false)) {
+					animating = true;
+				}
+				layout_engine.layout(dom, style_result, size, layout_tree);
+				_apply_scroll_offsets();
+			}
+		}
 		scroller.after_layout(*this);
 		timelines_dirty = true;
 		_position_slots();
@@ -688,6 +716,7 @@ void HtmlView::_update(bool p_force) {
 		painter.replay(layout_tree, display_list, view_transitions.paint_parent(get_canvas_item()), repaint_all);
 		paint_forced = false;
 		painted = true;
+		painted_changed = !painter.get_stats().untouched;
 	}
 	if (laid_out) {
 		a11y.mark_dirty(); // boxes moved: the bounds in the accessibility tree are stale
@@ -712,6 +741,9 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (painted_changed) {
+		emit_signal(SNAME("painted"));
+	}
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
 	}
@@ -723,15 +755,30 @@ bool HtmlView::_sync_container_sizes() {
 	bool restyle = false;
 	for (const NodeId n : style_engine.get_query_containers()) {
 		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
-		if (!it || it->value >= layout_tree.boxes.size()) {
+		const bool anchored = style_engine.is_anchored_container(n);
+		if (!it || it->value >= layout_tree.boxes.size() || layout_tree.boxes[it->value].node != n) {
+			if (anchored && style_engine.set_anchored_state(dom, n, StyleEngine::AnchoredState())) {
+				restyle = true; // no box, so no placement: an anchored() condition no longer matches
+			}
 			continue;
 		}
-		const Box &bx = layout_tree.boxes[it->value];
-		if (bx.node != n) {
-			continue;
-		}
+		const BoxId id = it->value;
+		const Box &bx = layout_tree.boxes[id];
 		if (style_engine.set_container_size(dom, n, bx.content_rect().size)) {
 			restyle = true;
+		}
+		if (anchored) {
+			StyleEngine::AnchoredState state;
+			const HashMap<BoxId, LayoutTree::AnchorPlacement>::ConstIterator pl = layout_tree.anchor_placement.find(id);
+			if (pl) {
+				state.placed = true;
+				state.fallback_used = pl->value.fallback_used;
+				state.fallback = pl->value.fallback;
+				state.side = pl->value.side;
+			}
+			if (style_engine.set_anchored_state(dom, n, state)) {
+				restyle = true;
+			}
 		}
 	}
 	return restyle;
@@ -760,6 +807,7 @@ void HtmlView::_frame(double p_delta) {
 			queue_update();
 		}
 	}
+	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
@@ -1949,6 +1997,7 @@ void HtmlView::_bind_methods() {
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
+	_bind_hdr_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);
 	ClassDB::bind_method(D_METHOD("is_inert"), &HtmlView::is_inert);
