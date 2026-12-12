@@ -159,6 +159,10 @@ public:
 	// Every link of the object, `property path -> expression` (the Control's own override links included).
 	static Dictionary get_links(const Object *p_object);
 	static String get_link(const Object *p_object, const String &p_property);
+	// The expression linked to p_property of p_target when it is not p_target that holds the link but p_owner, which reaches it through a
+	// path (`material_override:albedo_color` on a MeshInstance3D): what a sub-resource's own inspector row asks. Empty when there is none.
+	// r_key is the owner's own name for the property (the path), which set_link() on the owner takes to change it.
+	static String get_link_through(const Object *p_owner, const Object *p_target, const String &p_property, String *r_key = nullptr);
 	static bool has_link(const Object *p_object, const String &p_property) { return !get_link(p_object, p_property).is_empty(); }
 	// Links the property (p_expression "" removes the link and keeps the property's value) and applies it now. False for an
 	// expression that is neither var(--name) nor font-face("Family").

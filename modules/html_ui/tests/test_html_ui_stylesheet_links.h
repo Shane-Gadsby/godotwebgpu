@@ -35,11 +35,13 @@
 #include "core/io/resource_saver.h"
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
+#include "scene/3d/mesh_instance_3d.h"
 #include "scene/gui/button.h"
 #include "scene/gui/label.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
+#include "scene/resources/material.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/style_box_flat.h"
 #include "scene/theme/theme_db.h"
@@ -554,6 +556,37 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a font follows a family variable
 	}
 	CHECK(found == 2);
 	memdelete(label);
+}
+
+TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a link a node holds for a property of its sub-resource is found from the sub-resource's own row") {
+	Ref<CssStyleSheet> sheet;
+	Ref<Theme> theme = make_theme(":root { --paint: #336699; }\n", &sheet);
+	ProjectTheme project(theme);
+
+	MeshInstance3D *mesh = memnew(MeshInstance3D);
+	Ref<StandardMaterial3D> material;
+	material.instantiate();
+	Ref<StandardMaterial3D> other;
+	other.instantiate();
+	mesh->set_material_override(material);
+	REQUIRE(StylesheetLinks::set_link(mesh, "material_override:albedo_color", "var(--paint)"));
+	CHECK(material->get_albedo().is_equal_approx(Color::html("#336699")));
+
+	// The node holds the link, so the material itself has none ...
+	CHECK(StylesheetLinks::get_link(material.ptr(), "albedo_color").is_empty());
+	// ... and the inspector row of the material asks the node that reaches it.
+	String key;
+	CHECK(StylesheetLinks::get_link_through(mesh, material.ptr(), "albedo_color", &key) == "var(--paint)");
+	CHECK(key == "material_override:albedo_color");
+	// Another property, another material, the node itself and nothing at all are not linked.
+	CHECK(StylesheetLinks::get_link_through(mesh, material.ptr(), "roughness").is_empty());
+	CHECK(StylesheetLinks::get_link_through(mesh, other.ptr(), "albedo_color").is_empty());
+	CHECK(StylesheetLinks::get_link_through(mesh, mesh, "albedo_color").is_empty());
+	CHECK(StylesheetLinks::get_link_through(nullptr, material.ptr(), "albedo_color").is_empty());
+	// Unlinked through the key it was found under, it is gone.
+	REQUIRE(StylesheetLinks::set_link(mesh, key, String()));
+	CHECK(StylesheetLinks::get_link_through(mesh, material.ptr(), "albedo_color").is_empty());
+	memdelete(mesh);
 }
 
 } // namespace TestHtmlUIStylesheetLinks

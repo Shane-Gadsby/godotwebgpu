@@ -268,9 +268,11 @@ static String _value_text(const Variant &p_value) {
 void StylesheetLinkButton::_bind_methods() {
 }
 
-void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, LinkKind p_kind, const String &p_expression, bool p_chip) {
+void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, LinkKind p_kind, const String &p_expression, bool p_chip, Object *p_owner, const String &p_owner_key) {
 	chip = p_chip;
 	object_id = p_object->get_instance_id();
+	owner_id = p_owner ? p_owner->get_instance_id() : ObjectID();
+	owner_key = p_owner_key;
 	info = p_info;
 	kind = p_kind;
 	expression = p_expression;
@@ -388,6 +390,10 @@ void StylesheetLinkButton::_open_popup() {
 }
 
 void StylesheetLinkButton::_picked(const String &p_expression) {
+	if (Object *owner = ObjectDB::get_instance(owner_id)) {
+		StylesheetLinkEditor::set_link_with_undo(owner, owner_key, p_expression);
+		return;
+	}
 	Object *object = ObjectDB::get_instance(object_id);
 	if (object) {
 		StylesheetLinkEditor::set_link_with_undo(object, info.name, p_expression);
@@ -395,6 +401,10 @@ void StylesheetLinkButton::_picked(const String &p_expression) {
 }
 
 void StylesheetLinkButton::_unlinked() {
+	if (Object *owner = ObjectDB::get_instance(owner_id)) {
+		StylesheetLinkEditor::set_link_with_undo(owner, owner_key, String());
+		return;
+	}
 	Object *object = ObjectDB::get_instance(object_id);
 	if (object) {
 		StylesheetLinkEditor::set_link_with_undo(object, info.name, String());
@@ -491,18 +501,33 @@ void StylesheetLinkEditor::_decorate(EditorProperty *p_editor, Object *p_object,
 	if (kind == LINK_NONE) {
 		return;
 	}
-	const String link = StylesheetLinks::get_link(p_object, p_info.name);
+	String link = StylesheetLinks::get_link(p_object, p_info.name);
+	Object *link_owner = nullptr;
+	String link_owner_key;
+	if (link.is_empty()) {
+		// A script can link a property of a sub-resource through the node that holds it (`material_override:albedo_color`): the link is
+		// the node's, and the sub-resource's own row is that property too.
+		for (::Node *parent = p_editor->get_parent(); parent && link.is_empty(); parent = parent->get_parent()) {
+			if (EditorInspector *inspector = Object::cast_to<EditorInspector>(parent)) {
+				link = StylesheetLinks::get_link_through(inspector->get_edited_object(), p_object, p_info.name, &link_owner_key);
+				if (!link.is_empty()) {
+					link_owner = inspector->get_edited_object();
+				}
+				break;
+			}
+		}
+	}
 	if (link.is_empty() && get_candidates(kind).is_empty()) {
 		return;
 	}
 	StylesheetLinkButton *button = memnew(StylesheetLinkButton);
-	button->setup(p_object, p_info, kind, link);
+	button->setup(p_object, p_info, kind, link, false, link_owner, link_owner_key);
 	p_editor->add_inline_control(button, EditorProperty::INLINE_CONTROL_RIGHT);
 	if (!link.is_empty()) {
 		// The inspector is narrow: the variable's name goes on a line under the row except a font's row (its bottom editor is the sub-resource's), and the label takes the accent colour either way.
 		if (kind != LINK_FONT && !p_editor->get_bottom_editor()) {
 			StylesheetLinkButton *chip = memnew(StylesheetLinkButton);
-			chip->setup(p_object, p_info, kind, link, true);
+			chip->setup(p_object, p_info, kind, link, true, link_owner, link_owner_key);
 			p_editor->add_child(chip);
 			p_editor->set_bottom_editor(chip);
 		}

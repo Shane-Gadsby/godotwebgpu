@@ -811,6 +811,28 @@ static bool _resolve_path(Object *p_object, const String &p_path, PathTarget &r_
 	return true;
 }
 
+String StylesheetLinks::get_link_through(const Object *p_owner, const Object *p_target, const String &p_property, String *r_key) {
+	if (!p_owner || !p_target || p_owner == p_target) {
+		return String();
+	}
+	const Dictionary meta = _meta_links(p_owner);
+	for (const KeyValue<Variant, Variant> &kv : meta) {
+		const String key = kv.key;
+		// A link of the owner's own property is the owner's row; a path ends in the property of a resource it holds.
+		if (!key.contains_char(':') || key.get_slicec(':', key.get_slice_count(":") - 1) != p_property) {
+			continue;
+		}
+		PathTarget target;
+		if (_resolve_path(const_cast<Object *>(p_owner), key, target) && target.object == p_target && target.component == StringName() && String(target.property) == p_property) {
+			if (r_key) {
+				*r_key = key;
+			}
+			return kv.value;
+		}
+	}
+	return String();
+}
+
 // What a script asks for: the property must exist and take a value a style sheet can give.
 static bool _hook_set_link(Object *p_object, const String &p_property, const String &p_expression) {
 	if (!p_expression.strip_edges().is_empty()) {
