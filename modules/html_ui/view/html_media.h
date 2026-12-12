@@ -161,6 +161,7 @@ public:
 	// Once per frame with the view's time step (HtmlView::_frame, so a manual clock drives it): Lottie clocks move, the frames that
 	// changed are drawn into their textures and loop/ended events go out.
 	void tick(double p_delta);
+	bool _lottie_on_screen(NodeId p_node) const;
 
 	// <canvas>
 	void set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture);

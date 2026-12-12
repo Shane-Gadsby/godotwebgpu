@@ -38,6 +38,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
+#include "modules/html_ui/view/dotlottie.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/view/lottie_player.h"
@@ -583,6 +584,31 @@ TEST_CASE("[HtmlUI][Lottie] a frame changing does not repaint the page, a new sr
 	memdelete(view);
 }
 
+// Task 258: an animation whose box is scrolled out of view keeps its clock but is not rasterised.
+TEST_CASE("[HtmlUI][Lottie] an animation scrolled out of view is not drawn, and catches up when it is back") {
+	SKIP_WITHOUT_LOTTIE();
+	const String src = String(SAMPLES) + "circle.json";
+	HtmlView *view = make_view("<body style='margin:0'><div style='height:3000px'></div><lottie id=a src='" + src + "' autoplay loop></lottie><div style='height:1500px'></div></body>");
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	REQUIRE(view->get_display_list().textures.size() > 0);
+	Ref<Texture2D> tex = view->get_display_list().textures[0];
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	CHECK(tex->get_image()->get_pixel(20, 50).a > 0.9f); // frame 0: the dot is on the left
+	view->process_frame_for_test(0.5); // frame 15
+	view->process_frame_for_test(0.5); // frame 30, where the dot is at x = 50
+	CHECK(a->get_current_frame() == 30.0); // the clock ran
+	CHECK(tex->get_image()->get_pixel(20, 50).a > 0.9f); // but nothing was drawn
+	CHECK(tex->get_image()->get_pixel(50, 50).a < 0.1f);
+	view->scroll_to(Vector2(0, 2900), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	view->update_now();
+	view->process_frame_for_test(0.0);
+	CHECK(tex->get_image()->get_pixel(50, 50).a > 0.9f); // back on screen: the frame it should be on
+	CHECK(tex->get_image()->get_pixel(20, 50).a < 0.1f);
+	memdelete(view);
+}
+
 // ---- the sandbox and bad files ----
 
 TEST_CASE("[HtmlUI][Lottie] a file outside the allowed roots is refused, and an <img> of one stays broken") {
@@ -715,6 +741,105 @@ TEST_CASE("[HtmlUI][Lottie] a broken file in the page leaves an empty box and an
 	CHECK(errors.count == 1);
 	CHECK(border_rect_of(view, "a").size == Size2(300, 150));
 	CHECK(view->get_element_by_id("a")->get_frame_count() == 0.0);
+	memdelete(view);
+}
+
+// Task 258: a text layer set in glyph outlines kept in the file ("chars": the way exporters embed a font) draws; a font that is only
+// named is not drawn (a file is never read by path, and there is no system font to fall back on).
+TEST_CASE("[HtmlUI][Lottie] a text layer drawn from embedded glyph outlines shows its letters") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	REQUIRE(load_sample(p, "text"));
+	p.set_frame(0);
+	REQUIRE(p.get_texture(Vector2i(120, 60)).is_valid());
+	const Ref<Image> img = p.get_image();
+	REQUIRE(img.is_valid());
+	CHECK(img->get_pixel(16, 30).a > 0.9f); // the bar of the first letter (10..24, up from the baseline at 50)
+	CHECK(img->get_pixel(16, 5).a < 0.1f); // above it
+	CHECK(img->get_pixel(32, 30).a < 0.1f); // the gap between the letters
+	CHECK(img->get_pixel(90, 30).a < 0.1f); // the second letter is an upright (60..74) and a foot: right of the upright is empty above it
+	CHECK(img->get_pixel(66, 30).a > 0.9f); // its upright
+	CHECK(img->get_pixel(90, 46).a > 0.9f); // its foot
+}
+
+TEST_CASE("[HtmlUI][Lottie] a glyph that holds more than paths is drawn without a crash") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	REQUIRE(load_sample(p, "text_bad_glyph")); // ThorVG cast the fill to a path and crashed here
+	p.set_frame(0);
+	REQUIRE(p.get_texture(Vector2i(120, 60)).is_valid());
+	CHECK(p.get_image()->get_pixel(16, 30).a > 0.9f); // the paths are still drawn
+}
+
+// Task 258: dotLottie (.lottie) files, the zip the LottieFiles tools export.
+#define SKIP_WITHOUT_DOTLOTTIE() \
+	SKIP_WITHOUT_LOTTIE(); \
+	if (!DotLottie::is_supported()) { \
+		MESSAGE("built without the zip module: skipped"); \
+		return; \
+	}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a version 1 .lottie plays like the JSON it holds") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	const String src = String(SAMPLES) + "circle.lottie";
+	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + src + "' autoplay></lottie><img id=b src='" + src + "'></body>");
+	view->set_manual_clock(true);
+	EventCounter loaded, errors;
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	a->add_event_listener("load", callable_mp(&loaded, &EventCounter::on));
+	a->add_event_listener("error", callable_mp(&errors, &EventCounter::on));
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	CHECK(loaded.count == 1);
+	CHECK(errors.count == 0);
+	CHECK(border_rect_of(view, "a").size == Size2(100, 100));
+	CHECK(border_rect_of(view, "b").size == Size2(100, 100)); // an <img> of a .lottie file is the same animation
+	CHECK(a->get_frame_count() == 60.0);
+	view->process_frame_for_test(0.5);
+	CHECK(a->get_current_frame() == 15.0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a version 2 .lottie gets the image it keeps as a file") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	HtmlView *view = make_view("<body style='margin:0'><lottie id=a src='" + String(SAMPLES) + "image.lottie' autoplay></lottie></body>");
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.0);
+	view->update_now();
+	REQUIRE(view->get_display_list().textures.size() > 0);
+	const Ref<Image> img = view->get_display_list().textures[0]->get_image();
+	REQUIRE(img.is_valid());
+	CHECK(img->get_size() == Vector2i(40, 40));
+	const Color middle = img->get_pixel(20, 20);
+	CHECK(middle.a > 0.9f);
+	CHECK(middle.g > 0.6f);
+	CHECK(middle.r < 0.2f);
+	CHECK(img->get_pixel(2, 2).a < 0.1f); // outside the 20 px picture
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie][DotLottie] a zip that holds no animation is an error, not a crash") {
+	SKIP_WITHOUT_DOTLOTTIE();
+	TestHtmlUIUserDir::ensure();
+	{
+		Ref<FileAccess> f = FileAccess::open("user://lottie_empty.lottie", FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("PK\x03\x04 not really a zip"); // starts like one
+	}
+	Vector<uint8_t> json;
+	ERR_PRINT_OFF;
+	CHECK(DotLottie::read("user://lottie_empty.lottie", json) != OK);
+	CHECK(DotLottie::read("user://lottie_missing.lottie", json) != OK);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<body style='margin:0'><lottie id=a src='user://lottie_empty.lottie' autoplay></lottie></body>");
+	EventCounter errors;
+	view->get_element_by_id("a")->add_event_listener("error", callable_mp(&errors, &EventCounter::on));
+	view->update_now();
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.1);
+	ERR_PRINT_ON;
+	CHECK(errors.count == 1);
 	memdelete(view);
 }
 

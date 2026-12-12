@@ -31,6 +31,7 @@
 #include "html_media.h"
 
 #include "../layout/image_source.h"
+#include "dotlottie.h"
 #include "html_view.h"
 
 #include "core/io/file_access.h"
@@ -736,7 +737,15 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
 						err = ERR_INVALID_DATA;
 					} else {
-						const Vector<uint8_t> bytes = file->get_buffer(size);
+						Vector<uint8_t> bytes = file->get_buffer(size);
+						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
+							Vector<uint8_t> json;
+							const Error zip_err = DotLottie::read(path, json);
+							if (zip_err == ERR_UNAVAILABLE) {
+								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+							}
+							bytes = json; // empty when it could not be read: ThorVG then refuses it
+						}
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
 						err = l.player.load(bytes.ptr(), bytes.size(), max_dim);
 						if (err == ERR_UNAVAILABLE) {
@@ -809,6 +818,15 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	}
 }
 
+// Whether the animation's box is on the screen or within half a view of it (so a scroll does not show a stale picture for a frame).
+bool MediaHost::_lottie_on_screen(NodeId p_node) const {
+	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
+	if (!box) {
+		return false; // no box (display: none, or not laid out yet): nothing shows it
+	}
+	return view->_cv_on_screen(*box, view->get_size() * 0.5f);
+}
+
 void MediaHost::tick(double p_delta) {
 	if (!pending_events.is_empty()) {
 		const Vector<PendingEvent> events = pending_events;
@@ -830,7 +848,11 @@ void MediaHost::tick(double p_delta) {
 			continue;
 		}
 		const LottiePlayer::Tick t = p.advance(p_delta);
-		drawn = p.render_current() || drawn;
+		// The clock runs whatever is shown, but a frame is rasterised only while the box is (nearly) on screen: scrolled away, behind
+		// a scroll container's clip or display: none it costs nothing, and the frame it should be on is drawn the first tick it is back.
+		if (_lottie_on_screen(kv.key)) {
+			drawn = p.render_current() || drawn;
+		}
 		PendingEvent e;
 		e.node = kv.key;
 		if (t.looped) {
