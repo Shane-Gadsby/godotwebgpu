@@ -12,6 +12,12 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="advance_typewriters">
+			<return type="bool" />
+			<description>
+				Answers the player's accept for every typewriter in the view, as [method HtmlElement.typewriter_advance] does for one: goes on at a wait, otherwise shows the rest of the text. Returns [code]true[/code] when one of them did, so a game can use the same press for "next line" when none did.
+			</description>
+		</method>
 		<method name="announce">
 			<return type="void" />
 			<param index="0" name="text" type="String" />
@@ -56,6 +62,14 @@
 			<return type="float" />
 			<description>
 				Returns the scale set by [method set_raster_scale]; 0 when it follows the display.
+			</description>
+		</method>
+		<method name="register_text_effect">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<param index="1" name="effect" type="HtmlTextEffect" />
+			<description>
+				Makes [code]-godot-text-effect: [/code][param name][code](1, 2)[/code] run [param effect] on every glyph of the element's text, every frame. The numbers are given to the effect as [member HtmlGlyphFx.args]. A null [param effect] removes it. Effects are per view.
 			</description>
 		</method>
 		<method name="retranslate">
@@ -391,6 +405,13 @@
 			<return type="bool" />
 			<description>
 				[code]true[/code] while an update that ran over [member update_budget_ms] keeps the page as it was last drawn.
+			</description>
+		</method>
+		<method name="unregister_text_effect">
+			<return type="void" />
+			<param index="0" name="name" type="StringName" />
+			<description>
+				Removes the effect registered under [param name].
 			</description>
 		</method>
 		<method name="update_now">
@@ -836,7 +857,7 @@
 			<param index="3" name="volume_db" type="float" />
 			<param index="4" name="pitch_scale" type="float" />
 			<description>
-				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
+				Emitted for every UI sound that passed the rate limit (counted in the time of the view's frames, so a movie being written keeps it in step) and the reduced-sound preference, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code], [code]"error"[/code] or [code]"type"[/code] (a character the typewriter showed; [code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
 			</description>
 		</signal>
 		<signal name="haptic_requested" experimental="">
