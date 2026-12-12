@@ -35,7 +35,7 @@
 #include "core/object/ref_counted.h"
 #include "scene/resources/texture.h"
 
-// What layout and paint ask the view about <canvas> and <video>: the texture they show, its size and whether a video still shows
+// What layout and paint ask the view about <canvas>, <video> and <lottie>: the texture they show, its size and whether a video still shows
 // its poster. The view's MediaHost (view/html_media.h) answers; without one they are empty boxes of their default size.
 
 namespace HtmlUI {
@@ -50,6 +50,10 @@ public:
 	virtual bool get_media_size(NodeId p_node, Vector2 &r_size) const = 0;
 	// A <video> that has not started (or has no frame yet) shows its poster.
 	virtual bool media_shows_poster(NodeId p_node) const = 0;
+	// A <lottie>, or an <img> naming a .json file, that the view has loaded: the texture of its current frame drawn p_px_size px
+	// big (made on the first ask and again when the size changes). Its natural size is get_media_size().
+	virtual bool is_lottie(NodeId p_node) const { return false; }
+	virtual Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const { return Ref<Texture2D>(); }
 };
 
 } // namespace HtmlUI

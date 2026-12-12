@@ -307,7 +307,9 @@ Picture* LottieImage::get()
 #endif
     auto result = Result::Unknown;
     if (asset.size > 0) result = picture->load(asset.data, asset.size, asset.mimeType);
+#ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
     else if (asset.external) result = picture->load(asset.path);
+#endif
     picture->size(asset.width, asset.height);
     valid = (result == Result::Success);
 

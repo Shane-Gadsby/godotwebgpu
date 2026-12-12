@@ -21,22 +21,58 @@
 				Returns what a [code]&lt;canvas&gt;[/code] shows: the texture it was given, the texture of its [SubViewport], or the one of [method get_canvas_image]. Null when it shows nothing.
 			</description>
 		</method>
+		<method name="get_current_frame">
+			<return type="float" />
+			<description>
+				Returns the frame a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) shows, as a frame of the animation (0 is its first). During playback that is a whole frame; after [method set_current_frame] it is the exact one asked for. 0 when no animation is loaded.
+			</description>
+		</method>
 		<method name="get_current_time">
 			<return type="float" />
 			<description>
-				Returns the playback position of a [code]&lt;video&gt;[/code], in seconds.
+				Returns the playback position of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code], in seconds (into the segment for an animation).
 			</description>
 		</method>
 		<method name="get_duration">
 			<return type="float" />
 			<description>
-				Returns the length of a [code]&lt;video&gt;[/code] in seconds, or 0 when none is loaded.
+				Returns the length of a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (its segment) in seconds, or 0 when none is loaded.
+			</description>
+		</method>
+		<method name="get_frame_count">
+			<return type="float" />
+			<description>
+				Returns how many frames the whole animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) has (the last is one less), or 0 when none is loaded.
+			</description>
+		</method>
+		<method name="get_frame_rate">
+			<return type="float" />
+			<description>
+				Returns the frames per second the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) was made at, or 0 when none is loaded.
 			</description>
 		</method>
 		<method name="get_frame_view">
 			<return type="HtmlView" />
 			<description>
 				Returns the [HtmlView] an [code]&lt;iframe&gt;[/code] shows its document in, or null when the frame is not made yet or its depth is past [member HtmlView.max_iframe_depth]. Use it to reach the elements of the inner document.
+			</description>
+		</method>
+		<method name="get_markers">
+			<return type="Array" />
+			<description>
+				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
+			</description>
+		</method>
+		<method name="get_playback_rate">
+			<return type="float" />
+			<description>
+				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. See [method set_playback_rate].
+			</description>
+		</method>
+		<method name="get_progress">
+			<return type="float" />
+			<description>
+				Returns how far through its segment (the whole animation unless [method set_segment], [method set_marker] or the [code]segment[/code] and [code]marker[/code] attributes say otherwise) a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) is, 0 to 1.
 			</description>
 		</method>
 		<method name="get_video_player">
@@ -104,13 +140,13 @@
 		<method name="pause">
 			<return type="void" />
 			<description>
-				Pauses a [code]&lt;video&gt;[/code]. Fires a [code skip-lint]pause[/code] event.
+				Pauses a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code]. Fires a [code skip-lint]pause[/code] event.
 			</description>
 		</method>
 		<method name="play">
 			<return type="void" />
 			<description>
-				Starts, or resumes, a [code]&lt;video&gt;[/code]. Does nothing when no video loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
+				Starts, or resumes, a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] (one that has finished starts again). Does nothing when nothing is loaded (see [code]src[/code]). Fires a [code skip-lint]play[/code] event.
 			</description>
 		</method>
 		<method name="set_attribute">
@@ -164,11 +200,25 @@
 				Makes a [code]&lt;canvas&gt;[/code] show what a [SubViewport] renders (a live 3D scene, a minimap). The viewport is not owned by the page: add it to the scene tree somewhere and set its [member SubViewport.render_target_update_mode] to [constant SubViewport.UPDATE_ALWAYS]. Without [code]width[/code] and [code]height[/code] attributes the canvas takes the viewport's size.
 			</description>
 		</method>
+		<method name="set_current_frame">
+			<return type="void" />
+			<param index="0" name="frame" type="float" />
+			<description>
+				Seeks a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) to [param frame], an exact frame of the animation (fractions are drawn as they are), clamped to the segment. The new frame is drawn at once; a playing animation goes on from there.
+			</description>
+		</method>
 		<method name="set_current_time">
 			<return type="void" />
 			<param index="0" name="seconds" type="float" />
 			<description>
-				Seeks a [code]&lt;video&gt;[/code] to [param seconds].
+				Seeks a [code]&lt;video&gt;[/code] or [code]&lt;lottie&gt;[/code] to [param seconds].
+			</description>
+		</method>
+		<method name="set_marker">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Plays only the part of the animation a marker names (the [code]marker[/code] attribute, set from script here) and goes back to its start. Returns [code]false[/code] when the animation has no marker of that name or none is loaded. See [method get_markers].
 			</description>
 		</method>
 		<method name="set_muted">
@@ -176,6 +226,28 @@
 			<param index="0" name="muted" type="bool" />
 			<description>
 				Mutes or unmutes a [code]&lt;video&gt;[/code] (the [code skip-lint]muted[/code] attribute sets the starting state).
+			</description>
+		</method>
+		<method name="set_playback_rate">
+			<return type="void" />
+			<param index="0" name="rate" type="float" />
+			<description>
+				Sets the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) (the [code]speed[/code] attribute sets the starting one). 1 is as made, 2 twice as fast, 0.5 half, a negative number plays backwards (a stopped animation then starts at its end). Clamped to plus or minus 64.
+			</description>
+		</method>
+		<method name="set_progress">
+			<return type="void" />
+			<param index="0" name="progress" type="float" />
+			<description>
+				Seeks a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) to a fraction of its segment, 0 to 1. See [method set_current_frame].
+			</description>
+		</method>
+		<method name="set_segment">
+			<return type="bool" />
+			<param index="0" name="begin" type="float" />
+			<param index="1" name="end" type="float" />
+			<description>
+				Plays only the frames from [param begin] to [param end] of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) and goes back to the start of that part. An [param end] at or before [param begin] means the rest of the animation. Returns [code]false[/code] when no animation is loaded.
 			</description>
 		</method>
 		<method name="set_volume">

@@ -1189,6 +1189,41 @@ class Builder {
 		}
 	}
 
+	// A Lottie animation drawn at the size its box gives it (p_content's fit of the file's size, times the device scale), the way
+	// emit_svg_image() draws an SVG; the media host draws the frames into that texture afterwards without a repaint.
+	void emit_lottie_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
+		const Rect2 c = p_content.rect;
+		Vector2 natural;
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f || !ctx.media->get_media_size(box(p_id).node, natural)) {
+			return;
+		}
+		Vector2 ds, dp;
+		fit_object(p_style, c, natural, ds, dp);
+		const float scale = MAX(0.01f, ctx.raster_scale);
+		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
+		const int max_dim = limits && limits->max_image_dimension > 0 ? limits->max_image_dimension : 8192;
+		Vector2 px(Math::ceil(ds.x * scale), Math::ceil(ds.y * scale));
+		// A frame of more than 8 million px (a full 4K screen) is drawn smaller and stretched: the CPU draws it again for every frame.
+		const float area = px.x * px.y;
+		if (area > 8.0e6f) {
+			px *= Math::sqrt(8.0e6f / area);
+		}
+		const Vector2i size(CLAMP((int)Math::ceil(px.x), 1, max_dim), CLAMP((int)Math::ceil(px.y), 1, max_dim));
+		Ref<Texture2D> tex = ctx.media->get_lottie_texture(box(p_id).node, size);
+		if (tex.is_null()) {
+			return;
+		}
+		out.textures.push_back(tex);
+		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
+		if (overflows || p_content.is_rounded()) {
+			push_clip(p_content, p_id);
+		}
+		emit_image(html_ui_resolve_image(tex), Rect2(dp, ds), Rect2(Vector2(), Vector2(tex->get_width(), tex->get_height())), p_style.image_rendering >= 3, nullptr, p_id);
+		if (overflows || p_content.is_rounded()) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
 	// object-fit and object-position: where an object of natural size p_natural lands in the content box p_c.
 	static void fit_object(const ComputedStyle &p_style, const Rect2 &p_c, const Vector2 &p_natural, Vector2 &r_size, Vector2 &r_pos) {
 		float scale_x = 1.0f, scale_y = 1.0f;
@@ -1249,7 +1284,7 @@ class Builder {
 			}
 		}
 		const Rect2 c = p_content.rect;
-		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), iframe_tag = StringName("iframe");
+		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), lottie_tag = StringName("lottie"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag) {
@@ -1263,9 +1298,17 @@ class Builder {
 				}
 				return;
 			}
+			if (ctx.media && ctx.media->is_lottie(b.node)) {
+				emit_lottie_image(p_id, p_style, p_content);
+				return;
+			}
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			}
+		} else if (node.tag == lottie_tag) {
+			if (ctx.media && c.size.x > 0.0f && c.size.y > 0.0f) {
+				emit_lottie_image(p_id, p_style, p_content);
 			}
 		} else if (node.tag == svg_tag) {
 			if (!ctx.styles || c.size.x <= 0.0f || c.size.y <= 0.0f) {

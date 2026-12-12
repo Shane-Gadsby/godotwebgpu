@@ -1995,7 +1995,7 @@ static bool html_tag_allowed(const StringName &p_tag) {
 static bool html_tag_dropped(const StringName &p_tag) {
 	static HashSet<StringName> dropped;
 	if (dropped.is_empty()) {
-		static const char *names[] = { "script", "style", "link", "meta", "template", "iframe", "object", "embed", "base", "title", "head", "noscript", "form", "input", "textarea", "select", "option", "optgroup", "button", "audio", "video", "canvas", "svg", "math", "frame", "frameset", "applet", "portal", "dialog", "godot-slot", nullptr };
+		static const char *names[] = { "script", "style", "link", "meta", "template", "iframe", "object", "embed", "base", "title", "head", "noscript", "form", "input", "textarea", "select", "option", "optgroup", "button", "audio", "video", "lottie", "canvas", "svg", "math", "frame", "frameset", "applet", "portal", "dialog", "godot-slot", nullptr };
 		for (int i = 0; names[i]; i++) {
 			dropped.insert(StringName(names[i]));
 		}
