@@ -68,7 +68,7 @@ struct A11yNode {
 	bool is_text = false;
 	bool is_pseudo = false; // generated content (::before / ::after) as static text; node is the originating element
 	bool pseudo_before = false; // ::before rather than ::after
-	bool is_marker = false; // the ::marker of a list item (is_pseudo too): static text with the marker's text, or what its counter style says to speak
+	bool is_marker = false; // the ::marker of a list item (is_pseudo too): a ROLE_LIST_MARKER node named with the marker's text, or what its counter style says to speak
 	StringName aria_role; // "button", "heading", "text" for static text, "document" for the root, "" for a generic node kept for its name
 	AccessibilityServerEnums::AccessibilityRole role = AccessibilityServerEnums::ROLE_CONTAINER;
 	int parent = -1;

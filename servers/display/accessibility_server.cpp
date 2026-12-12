@@ -191,6 +191,7 @@ void AccessibilityServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_PASSWORD_FIELD);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_SEARCH_FIELD);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_NUMBER_FIELD);
+	BIND_ENUM_CONSTANT(AccessibilityServerEnums::ROLE_LIST_MARKER);
 
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::POPUP_MENU);
 	BIND_ENUM_CONSTANT(AccessibilityServerEnums::POPUP_LIST);

@@ -3674,7 +3674,12 @@ String StyleEngine::get_inline_property(const Dom &p_dom, NodeId p_node, const S
 	css_parse_declaration_list(*cur, decls);
 	for (int i = decls.size() - 1; i >= 0; i--) {
 		if (String(decls[i].name) == name) {
-			return css_serialize_tokens(decls[i].value) + (decls[i].important ? " !important" : "");
+			// A colour property's color-mix() reads back normalised, as Chrome's CSSOM has it; a custom property keeps what was written.
+			String text = name.begins_with("--") ? String() : css_serialize_color_mix(decls[i].value.ptr(), decls[i].value.size(), false);
+			if (text.is_empty()) {
+				text = css_serialize_tokens(decls[i].value);
+			}
+			return text + (decls[i].important ? " !important" : "");
 		}
 	}
 	return String();

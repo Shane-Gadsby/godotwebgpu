@@ -1507,7 +1507,7 @@ public:
 		n.is_pseudo = true;
 		n.is_marker = true;
 		n.aria_role = StringName("listmarker");
-		n.role = AccessibilityServerEnums::ROLE_STATIC_TEXT;
+		n.role = AccessibilityServerEnums::ROLE_LIST_MARKER; // named, not valued: the server's marker role (AccessKit's ListMarker) reads its name
 		n.name = layout.boxes[holder].marker_announce;
 		Rect2 r = layout.boxes[holder].border_rect;
 		r.position -= view._scroll_of_ancestors(holder);

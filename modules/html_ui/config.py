@@ -17,6 +17,11 @@ def get_opts(platform):
             'Off, a prompt is text ("Enter", "Cross") unless the project supplies its own glyph set',
             True,
         ),
+        (
+            "html_ui_emoji_font",
+            "Build a colour emoji face into HtmlView's fallback fonts (about 10 MB, so off by default): yes (Noto Color Emoji, the bitmap build a distribution installs), a path to one, or no. html_ui/text/emoji_font and HtmlView.set_emoji_font() still win",
+            "no",
+        ),
     ]
 
 

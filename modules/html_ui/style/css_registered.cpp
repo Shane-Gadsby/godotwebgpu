@@ -327,7 +327,11 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 				}
 				if (reads_current) {
 					r_item.kind = RegItem::RAW;
-					r_item.raw = css_serialize_tokens(r.t + start, r.i - start);
+					// (Written as Chrome writes a computed mix: its colours as rgb(), the percentages completed.)
+					r_item.raw = css_serialize_color_mix(r.t + start, r.i - start, true);
+					if (r_item.raw.is_empty()) {
+						r_item.raw = css_serialize_tokens(r.t + start, r.i - start);
+					}
 					return true;
 				}
 			}

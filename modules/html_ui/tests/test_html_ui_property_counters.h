@@ -231,8 +231,8 @@ TEST_CASE("[HtmlUI][Property] currentcolor is a valid initial value of a <color>
 	CHECK(p.computed("a", "--at") == "currentcolor");
 	CHECK(p.computed("b", "--at") == "currentcolor");
 	CHECK(p.computed("b", "--ati") == "currentcolor");
-	// A mix that reads currentcolor is kept as written (Chrome also normalises its text: 50% and the white's spelling).
-	CHECK(p.computed("b", "--atm") == "color-mix(in srgb, currentcolor 50%, white)");
+	// A mix that reads currentcolor is kept, written as Chrome writes it: the even split left out, the white as rgb().
+	CHECK(p.computed("b", "--atm") == "color-mix(in srgb, currentcolor, rgb(255, 255, 255))");
 	CHECK(p.style("b").border_color[0] == Color(0.5, 0.5, 1));
 	// The keyword resolves where the property is used: the element's own colour, not the one the initial value was read on.
 	CHECK(p.style("b").background_color == Color(0, 0, 1));
@@ -363,7 +363,7 @@ static String generated(HtmlView *p_view) {
 			continue;
 		}
 		const char *kind = b.pseudo == PSEUDO_ELEMENT_MARKER ? "m" : (b.pseudo == PSEUDO_ELEMENT_BEFORE ? "b" : "a");
-		s += (s.is_empty() ? "" : "|") + String(kind) + ":" + b.text;
+		s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.marker_symbol.is_empty() ? b.text : b.marker_symbol);
 	}
 	return s;
 }

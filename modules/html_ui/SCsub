@@ -86,6 +86,32 @@ if env["html_ui_input_glyphs"]:
         env.Run(input_glyphs_gen.build_input_glyph_header),
     )
 
+# A colour emoji face built in (html_ui_emoji_font, off by default: the face is about 10 MB). Noto Color Emoji, SIL Open Font Licence 1.1, from a
+# copy on this machine (layout/emoji_font_gen.py); layout/font_resolver.cpp makes it the emoji face when the project names none.
+from misc.utility.color import print_error
+
+emoji_font_gen_target = None
+if env["html_ui_emoji_font"].lower() not in ("", "no", "none", "false", "0", "off"):
+    sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "layout"))
+    import emoji_font_gen
+
+    try:
+        emoji_font_path = emoji_font_gen.resolve_font(env["html_ui_emoji_font"])
+    except ValueError as e:
+        print_error(str(e))
+        Exit(255)
+    emoji_font_problem = emoji_font_gen.check_font(emoji_font_path)
+    if emoji_font_problem:
+        print_error("html_ui_emoji_font: " + emoji_font_problem)
+        Exit(255)
+    print("html_ui: building in the emoji face " + emoji_font_path)
+    emoji_font_gen_target = env_html_ui.CommandNoCache(
+        "layout/emoji_font_data.gen.h",
+        [File(emoji_font_path), File("layout/emoji_font_gen.py")],
+        env.Run(emoji_font_gen.build_emoji_font_header),
+    )
+    env_html_ui.Append(CPPDEFINES=["HTML_UI_EMOJI_FONT_ENABLED"])
+
 # The UI kit (kits/game_ui/ui_kit) as bytes in the editor, for Project > Tools > Add UI Kit (editor/ui_kit_installer.cpp).
 ui_kit_gen_target = None
 if env.editor_build:
@@ -122,4 +148,6 @@ if input_glyphs_gen_target:
     env.Depends(module_obj, input_glyphs_gen_target)
 if ui_kit_gen_target:
     env.Depends(module_obj, ui_kit_gen_target)
+if emoji_font_gen_target:
+    env.Depends(module_obj, emoji_font_gen_target)
 env.Depends(module_obj, thirdparty_obj)

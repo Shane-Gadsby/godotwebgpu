@@ -1953,6 +1953,7 @@ AccessibilityServerAccessKit::AccessibilityServerAccessKit() {
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_PASSWORD_FIELD] = ACCESSKIT_ROLE_PASSWORD_INPUT;
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_SEARCH_FIELD] = ACCESSKIT_ROLE_SEARCH_INPUT;
 	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_NUMBER_FIELD] = ACCESSKIT_ROLE_NUMBER_INPUT;
+	role_map[AccessibilityServerEnums::AccessibilityRole::ROLE_LIST_MARKER] = ACCESSKIT_ROLE_LIST_MARKER;
 
 	action_map[AccessibilityServerEnums::AccessibilityAction::ACTION_CLICK] = ACCESSKIT_ACTION_CLICK;
 	action_map[AccessibilityServerEnums::AccessibilityAction::ACTION_FOCUS] = ACCESSKIT_ACTION_FOCUS;

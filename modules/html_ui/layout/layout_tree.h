@@ -246,6 +246,13 @@ struct Box {
 	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
 	// (CounterStyles::spoken_text()).
 	String marker_announce;
+	// The text box of a symbol list marker that Blink draws as a shape (list-style disc, circle, square): 1 disc, 2 circle, 3 square, 0 for
+	// any other box. The glyph in the box is never painted; marker_ascent is the font's rounded ascent the shape's size and place come from
+	// (ListMarker::RelativeSymbolMarkerRect), and marker_start_shift how far Blink's marker fragment starts from this box's start edge.
+	uint8_t marker_shape = 0;
+	String marker_symbol; // the bullet the shape stands for ("\u2022"), what the box would have written; the box itself holds a zero width space
+	int32_t marker_ascent = 0;
+	float marker_start_shift = 0.0f;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
 	// the end). ::first-letter splits a text node's box in two.
 	int32_t raw_begin = 0;
@@ -665,6 +672,8 @@ public:
 	// The colour emoji face (`html_ui/text/emoji_font`): tried after every other fallback face, and the only one the TextServer
 	// takes for an emoji presentation run besides the platform's own emoji font. An empty reference forgets it.
 	static void set_emoji_font(const Ref<Font> &p_font);
+	// Whether an emoji face is built in (the html_ui_emoji_font build option); it is the emoji face until a project or set_emoji_font() names another.
+	static bool has_builtin_emoji_font();
 	// Whether the platform's fonts are in use (`html_ui/text/system_fonts`, true by default; always false where the platform has
 	// none, as in a web export): generic and installed families, and the TextServer's per-glyph system fallback.
 	static void set_system_fonts_enabled(bool p_enabled);

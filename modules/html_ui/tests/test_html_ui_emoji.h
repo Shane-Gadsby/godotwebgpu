@@ -185,7 +185,9 @@ TEST_CASE("[HtmlUI][Emoji] without an emoji face and without system fonts a web 
 	s.push_back(chr(0x1F3F9)); // nobody has the bow: a box with its code point
 	Page p(s, false, false);
 	CHECK(p.kinds(1).begins_with("text"));
-	CHECK(p.kinds(2) == "hex");
+	if (!FontResolver::has_builtin_emoji_font()) { // (a build with html_ui_emoji_font carries a face that has the bow)
+		CHECK(p.kinds(2) == "hex");
+	}
 }
 
 TEST_CASE("[HtmlUI][Emoji] project settings exist and the emoji face is forgotten by clear_fallback_fonts") {
@@ -198,7 +200,7 @@ TEST_CASE("[HtmlUI][Emoji] project settings exist and the emoji face is forgotte
 	{
 		HtmlView::clear_fallback_fonts();
 		Page without(s, false, false);
-		CHECK(without.kinds(0) == "hex");
+		CHECK(without.kinds(0) == (FontResolver::has_builtin_emoji_font() ? "text" : "hex")); // (the built-in face comes back; it is not the test face, which kind_of calls "emoji")
 	}
 }
 

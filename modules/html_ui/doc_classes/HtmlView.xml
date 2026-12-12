@@ -104,14 +104,14 @@
 		<method name="clear_fallback_fonts" qualifiers="static" experimental="">
 			<return type="void" />
 			<description>
-				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font].
+				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font] (the face built in with [code]html_ui_emoji_font=yes[/code], when the engine has one, comes back).
 			</description>
 		</method>
 		<method name="set_emoji_font" qualifiers="static" experimental="">
 			<return type="void" />
 			<param index="0" name="font" type="Font" />
 			<description>
-				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font.
+				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font. An engine built with the scons option [code]html_ui_emoji_font=yes[/code] (off by default, about 10 MB) carries Noto Color Emoji as this face until the project setting or this method names another; [code]null[/code] then leaves emoji with no face.
 			</description>
 		</method>
 		<method name="set_system_fonts_enabled" qualifiers="static" experimental="">

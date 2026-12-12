@@ -843,6 +843,9 @@
 		<constant name="ROLE_NUMBER_FIELD" value="69" enum="AccessibilityRole">
 			Number text field.
 		</constant>
+		<constant name="ROLE_LIST_MARKER" value="70" enum="AccessibilityRole">
+			List marker: the bullet or number in front of a list item's content.
+		</constant>
 		<constant name="POPUP_MENU" value="0" enum="AccessibilityPopupType">
 			Popup menu.
 		</constant>
