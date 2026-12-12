@@ -2230,6 +2230,10 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 						break;
 					}
 				}
+				if (list && p_op.viewport_index < list->viewports.size() && !list->viewports[p_op.viewport_index].projected && list->viewports[p_op.viewport_index].blend == 0) {
+					h = hmix(h, 0x71E3D04); // drawn as a picture over what is there, not by the blend shader
+					break;
+				}
 				h = hmix(h, list && p_op.viewport_index < list->viewports.size() && list->viewports[p_op.viewport_index].projected ? 0x71E3D01 : 0x71E3D00);
 				break;
 			}
@@ -2744,6 +2748,21 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 		}
 		return;
 	}
+	if (spec.blend == 0) {
+		// Normal blending: the picture is drawn over what is there like any item (premultiplied, faded by the item's alpha), with no
+		// copy of the render target and no blend shader.
+		p_node->extra_item = _new_item(p_node->item);
+		stats.created++;
+		p_node->extra_material = rs->material_create();
+		rs->material_set_shader(p_node->extra_material, get_picture_shader());
+		rs->canvas_item_set_material(p_node->extra_item, p_node->extra_material);
+		rs->material_set_param(p_node->extra_material, "picture", rs->viewport_get_texture(p_node->viewport));
+		_apply_viewport(p_node, spec);
+		if (record_digest) {
+			p_node->digest = hbytes(0x71E3D4ULL, &spec.hash, sizeof(uint64_t));
+		}
+		return;
+	}
 	rs->canvas_item_set_copy_to_backbuffer(p_node->item, true, Rect2());
 	p_node->extra_item = _new_item(p_node->item);
 	stats.created++;
@@ -2793,6 +2812,14 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	rs->canvas_item_set_transform(p_node->anchor, Transform2D(Vector2(scale, 0), Vector2(0, scale), -p_spec.rect.position * scale));
 	rs->canvas_item_set_transform(p_node->item, p_spec.transform);
 	rs->canvas_item_clear(p_node->extra_item);
+	if (p_spec.filter < 0 && p_spec.blend == 0) {
+		const float inherited = MAX(p_spec.inherited, 0.001f);
+		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, 1.0f / inherited));
+		rs->canvas_item_set_self_modulate(p_node->extra_item, Color(1, 1, 1, p_spec.opacity));
+		rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
+		p_node->material_hash = _viewport_hash(p_spec);
+		return;
+	}
 	if (p_spec.filter >= 0 && list && p_spec.filter < list->filters.size()) {
 		// The filter group fades its picture once: the plain layers around it are taken back for it (see _set_group_opacity).
 		const float inherited = MAX(p_spec.inherited, 0.001f);

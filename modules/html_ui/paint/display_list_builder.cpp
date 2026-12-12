@@ -2994,6 +2994,7 @@ class Builder {
 		ViewportSpec vs;
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
 		vs.opacity = inherited_alpha;
+		vs.inherited = inherited_alpha;
 		vs.blend = p_blend;
 		vs.hash = html_ui_hash_viewport_spec(vs);
 		out.viewports.push_back(vs);
@@ -3014,6 +3015,7 @@ class Builder {
 		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
 		vs.transform = p_transform;
 		vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f) * inherited_alpha; // the shader ignores what the page's items inherit
+		vs.inherited = inherited_alpha;
 		vs.blend = p_blend;
 		if (p_projection) {
 			// A projected layer is drawn like any item: what its ancestors' opacity does comes through the item, so only its own is here.

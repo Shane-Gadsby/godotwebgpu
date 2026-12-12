@@ -1,0 +1,17 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.bg{position:absolute;inset:0;background:linear-gradient(90deg,#ef5350,#ffee58,#66bb6a,#42a5f5)}
+.c{position:absolute;width:110px;height:110px;z-index:1}
+.a{position:absolute;left:10px;top:10px;width:90px;height:90px;border-radius:12px;background:#f4b400}
+</style></head><body>
+<div class=bg></div>
+<!-- an isolated context with a black backdrop: multiply gives black, not the child as it is -->
+<div class=c style="left:10px;top:10px;background:#000"><div class=a style="mix-blend-mode:multiply"></div></div>
+<!-- a half-transparent backdrop: the result is partly the child, partly the blend -->
+<div class=c style="left:140px;top:10px;background:rgba(40,40,160,.5)"><div class=a style="mix-blend-mode:multiply"></div></div>
+<div class=c style="left:270px;top:10px;background:rgba(255,255,255,.3)"><div class=a style="mix-blend-mode:difference"></div></div>
+<!-- a background-blend-mode over a black colour and over none -->
+<div class=c style="left:10px;top:150px;background-color:#000;background-image:linear-gradient(90deg,#f44,#44f);background-blend-mode:multiply"></div>
+<div class=c style="left:140px;top:150px;background-color:rgba(255,255,255,.4);background-image:linear-gradient(90deg,#f44,#44f);background-blend-mode:difference"></div>
+<div class=c style="left:270px;top:150px;background-image:linear-gradient(90deg,#f44,#44f);background-blend-mode:multiply"></div>
+</body></html>

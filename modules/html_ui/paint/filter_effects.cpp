@@ -262,9 +262,9 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	mix(&p_spec.transform, sizeof(Transform2D));
 	mix(&p_spec.opacity, sizeof(float));
 	mix(&p_spec.blend, sizeof(uint8_t));
+	mix(&p_spec.inherited, sizeof(float));
 	if (p_spec.filter >= 0) {
 		mix(&p_spec.filter_hash, sizeof(uint64_t));
-		mix(&p_spec.inherited, sizeof(float));
 	}
 	if (p_spec.projected) {
 		mix(p_spec.matrix, sizeof(p_spec.matrix));
