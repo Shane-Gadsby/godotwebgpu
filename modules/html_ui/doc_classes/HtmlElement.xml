@@ -82,6 +82,12 @@
 				Returns the speed of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file): 1 is as made, 2 twice as fast, negative plays backwards. For a [code]&lt;video&gt;[/code] it is [code]playbackRate[/code] (1 is normal speed). See [method set_playback_rate].
 			</description>
 		</method>
+		<method name="get_preserves_pitch">
+			<return type="bool" />
+			<description>
+				Returns [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]: [code]true[/code] (the default, as in a browser) when its audio keeps its pitch at a [method set_playback_rate] other than 1. See [method set_preserves_pitch].
+			</description>
+		</method>
 		<method name="get_progress">
 			<return type="float" />
 			<description>
@@ -276,6 +282,13 @@
 			<param index="0" name="muted" type="bool" />
 			<description>
 				Mutes or unmutes a [code]&lt;video&gt;[/code] (the [code skip-lint]muted[/code] attribute sets the starting state).
+			</description>
+		</method>
+		<method name="set_preserves_pitch">
+			<return type="void" />
+			<param index="0" name="preserves" type="bool" />
+			<description>
+				Sets [code]preservesPitch[/code] of a [code]&lt;video&gt;[/code]. [code]true[/code] (the default) time-stretches the audio at a [method set_playback_rate] other than 1 so that it keeps its pitch, through [member VideoStreamPlayer.preserve_pitch]; [code]false[/code] lets the pitch follow the speed, as a record does. Chrome plays no audio outside 0.25 to 4; here the pitch follows the speed outside that range.
 			</description>
 		</method>
 		<method name="set_playback_rate">

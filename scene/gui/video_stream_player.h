@@ -30,9 +30,11 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "scene/gui/control.h"
 #include "scene/resources/video_stream.h"
 #include "servers/audio/audio_rb_resampler.h"
+#include "servers/audio/audio_time_stretch.h"
 
 class VideoStreamPlayer : public Control {
 	GDCLASS(VideoStreamPlayer, Control);
@@ -48,6 +50,14 @@ class VideoStreamPlayer : public Control {
 	void texture_changed(const Ref<Texture2D> &p_texture);
 
 	AudioRBResampler resampler;
+	AudioTimeStretch stretch;
+	bool preserve_pitch = false;
+	float stretch_rate = 1.0; // the speed the stretch plays at; 1 when the pitch follows the speed (the resampler does it) or the speed is 1
+	SafeFlag stretch_reset;
+	bool stretching_in_audio = false; // audio thread only
+	static int _stretch_source(void *p_udata, AudioFrame *r_dest, int p_frames);
+	void _flush_audio();
+	void _update_stretch();
 	Vector<AudioFrame> mix_buffer;
 	int wait_resampler = 0;
 	int wait_resampler_limit = 2;
@@ -102,6 +112,9 @@ public:
 
 	void set_speed_scale(float p_speed_scale);
 	float get_speed_scale() const;
+
+	void set_preserve_pitch(bool p_preserve);
+	bool is_preserving_pitch() const;
 
 	String get_stream_name() const;
 	double get_stream_length() const;

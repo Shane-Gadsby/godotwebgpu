@@ -1,0 +1,10 @@
+config_version=5
+
+[application]
+
+config/name="video_preserve_pitch"
+run/main_scene="res://main.tscn"
+
+[audio]
+
+driver/enable_input=false

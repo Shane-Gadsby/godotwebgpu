@@ -184,6 +184,8 @@ public:
 	double get_current_time() const;
 	void set_current_time(double p_seconds);
 	double get_duration() const;
+	void set_preserves_pitch(bool p_preserves);
+	bool get_preserves_pitch() const;
 	void set_muted(bool p_muted);
 	bool is_muted() const;
 	void set_fullscreen(bool p_fullscreen); // a <video> fills the view (the top layer) or goes back; `fullscreenchange` follows
