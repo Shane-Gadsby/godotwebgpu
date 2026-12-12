@@ -197,10 +197,14 @@ static float overflow_x(HtmlView *p_view) {
 	return part_rect(p_view, "media-overflow-button").get_center().x;
 }
 
-static void open_menu(HtmlView *p_view) {
+// Opens the menu and, by default, lets its open animation (task 311, up to 0.75 s) finish: a menu still scaling in is not under the pointer.
+static void open_menu(HtmlView *p_view, double p_settle = 1.0) {
 	const Rect2 button = part_rect(p_view, "media-overflow-button");
 	click(p_view, button.get_center());
 	p_view->update_now();
+	if (p_settle > 0.0) {
+		advance(p_view, p_settle);
+	}
 }
 
 TEST_CASE("[SceneTree][HtmlUI][Media298][Audio] the overflow menu has Chrome's entries in Chrome's order, at the button") {
