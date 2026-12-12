@@ -434,15 +434,15 @@ TEST_CASE("[HtmlUI][Accessibility] only changed nodes are sent again") {
 		CHECK(sink.creates == 0);
 		CHECK(sink.frees == 0);
 	}
-	SUBCASE("adding a list item creates the item and its text and sends the list") {
+	SUBCASE("adding a list item creates the item, its marker and its text and sends the list") {
 		sink.reset_counts();
 		Ref<HtmlElement> li = v->create_element("li");
 		li->set_text_content("three");
 		v->get_element_by_id("ul")->append_child(li);
 		sync_all(v, sink);
-		CHECK(sink.creates == 2);
+		CHECK(sink.creates == 3);
 		CHECK(sink.frees == 0);
-		CHECK(sink.pushes == 3); // the item, its text, and the list (its count and children changed)
+		CHECK(sink.pushes == 4); // the item, its marker, its text, and the list (its count and children changed)
 	}
 	SUBCASE("removing an element frees it once, with its children") {
 		sink.reset_counts();
@@ -819,6 +819,94 @@ TEST_CASE("[HtmlUI][Accessibility] the tree dump reads like a screen reader's vi
 	CHECK(d["name"] == "Doc");
 	CHECK(Array(d["children"]).size() >= 3);
 	memdelete(v);
+}
+
+// What the tree says for each list marker, per list, joined with |. Chrome 159 (Accessibility.getFullAXTree, ListMarker nodes) gives
+// "1. ", "• ", "★. ", "a. |b. " for these lists, and ignores speak-as.
+static Vector<String> marker_names(HtmlView *p_view) {
+	Vector<String> lists;
+	const A11yTree &t = p_view->get_accessibility().get_tree(true);
+	String current;
+	int list = -2;
+	for (const A11yNode &n : t.nodes) {
+		if (!n.is_marker) {
+			continue;
+		}
+		const int parent_list = n.parent >= 0 ? t.nodes[n.parent].parent : -1; // the item's parent: the list
+		if (list != -2 && parent_list != list) {
+			lists.push_back(current);
+			current = String();
+		}
+		list = parent_list;
+		current += (current.is_empty() ? "" : "|") + n.name;
+	}
+	if (list != -2) {
+		lists.push_back(current);
+	}
+	return lists;
+}
+
+TEST_CASE("[HtmlUI][Accessibility] a list marker is a node named with its text, as Chrome's tree has it") {
+	HtmlView *view = make_view("<ul><li id=a>plain</li><li>second</li></ul><ol><li id=b>plain</li><li>two</li></ol>"
+							   "<ol style='list-style:none'><li>no marker</li></ol><ol style='list-style:lower-alpha'><li>x</li><li>y</li></ol>"
+							   "<div style='display:list-item;list-style:square inside'>generic item</div>"
+							   "<ul><li style='list-style-position:inside'>inside</li></ul>"
+							   "<ul style='list-style:linear-gradient(red,blue)'><li>image</li></ul><ul style=\"list-style-type:'ab'\"><li>string</li></ul>");
+	Vector<String> lists = marker_names(view);
+	REQUIRE(lists.size() == 7);
+	CHECK(lists[0] == String::utf8("\xE2\x80\xA2 |\xE2\x80\xA2 ")); // Chrome: "• "
+	CHECK(lists[1] == "1. |2. ");
+	CHECK(lists[2] == "a. |b. "); // (the list-style: none list has none)
+	CHECK(lists[3] == String::utf8("\xE2\x96\xA0 ")); // the generic list-item: Chrome has the square with its space, inside too
+	CHECK(lists[4] == String::utf8("\xE2\x80\xA2 "));
+	CHECK(lists[5] == "  "); // an image marker: Chrome names it with two spaces
+	CHECK(lists[6] == "ab"); // a string, as written
+	// The marker is the first thing in its item, and is placed where it is drawn.
+	const A11yTree &t = view->get_accessibility().get_tree(true);
+	const int li = t.find(view->get_element_by_id("a")->get_node());
+	REQUIRE(li >= 0);
+	REQUIRE(t.nodes[li].children.size() >= 2);
+	const A11yNode &marker = t.nodes[t.nodes[li].children[0]];
+	CHECK(marker.is_marker);
+	CHECK(marker.bounds.size.x > 0.0f);
+	CHECK(marker.bounds.position.x < t.nodes[li].bounds.position.x + t.nodes[li].bounds.size.x);
+	CHECK(t.nodes[t.nodes[li].children[1]].name == "plain");
+	// A marker is sent to the server like any other node, and keeps its place when the item changes.
+	RecordingSink sink;
+	const int sent = sync_all(view, sink);
+	CHECK(sent > 0);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] speak-as says how a marker is announced; auto leaves the text as it is") {
+	HtmlView *view = make_view("<style>"
+							   "@counter-style a-auto { system: numeric; symbols: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9'; speak-as: auto }"
+							   "@counter-style a-bullets { system: numeric; symbols: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9'; speak-as: bullets }"
+							   "@counter-style a-numbers { system: cyclic; symbols: '\\2605'; speak-as: numbers }"
+							   "@counter-style a-words { system: numeric; symbols: '0' '1' '2' '3' '4' '5' '6' '7' '8' '9'; speak-as: words }"
+							   "@counter-style a-spell { system: alphabetic; symbols: 'a' 'b' 'c'; speak-as: spell-out }"
+							   "@counter-style a-ref { system: cyclic; symbols: '\\25C6'; speak-as: a-spell }"
+							   "@counter-style a-ext { system: extends a-bullets }"
+							   "@counter-style a-loop1 { system: cyclic; symbols: 'x'; speak-as: a-loop2 }"
+							   "@counter-style a-loop2 { system: cyclic; symbols: 'y'; speak-as: a-loop1 }"
+							   "@counter-style a-unknown { system: cyclic; symbols: 'z'; speak-as: nowhere }"
+							   "</style>"
+							   "<ol style='list-style:a-auto'><li>1</li></ol><ol style='list-style:a-bullets'><li>1</li></ol>"
+							   "<ol style='list-style:a-numbers'><li>1</li><li>2</li><li>3</li></ol><ol style='list-style:a-words'><li>1</li></ol>"
+							   "<ol style='list-style:a-spell'><li>1</li><li>2</li><li>3</li><li>4</li></ol><ol style='list-style:a-ref'><li>1</li><li>2</li></ol>"
+							   "<ol style='list-style:a-ext'><li>1</li></ol><ol style='list-style:a-loop1'><li>1</li></ol><ol style='list-style:a-unknown'><li>1</li></ol>");
+	Vector<String> lists = marker_names(view);
+	REQUIRE(lists.size() == 9);
+	CHECK(lists[0] == "1. "); // auto: the text, which is what Chrome gives for every style
+	CHECK(lists[1] == "bullet");
+	CHECK(lists[2] == "1. |2. |3. "); // numbers: the counter's value, not the star
+	CHECK(lists[3] == "1. ");
+	CHECK(lists[4] == "a. |b. |c. |a a. "); // spell-out: letter by letter (4 is "aa")
+	CHECK(lists[5] == "a. |b. "); // another style's way of saying the value
+	CHECK(lists[6] == "bullet"); // extends takes the descriptor with the rest
+	CHECK(lists[7] == "x. "); // a loop of speak-as references counts as auto
+	CHECK(lists[8] == "z. "); // so does a style that is not there
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIAccessibility

@@ -224,6 +224,10 @@ struct Box {
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
+	// The holder of a list marker: what a screen reader announces for it. The marker's text as written ("1. ", "\u2022 ", two spaces for an
+	// image, which is what Chrome 159's tree names it), or where the counter style says how to speak it (speak-as other than auto) that
+	// (CounterStyles::spoken_text()).
+	String marker_announce;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
 	// the end). ::first-letter splits a text node's box in two.
 	int32_t raw_begin = 0;

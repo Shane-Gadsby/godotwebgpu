@@ -937,7 +937,7 @@ BoxId add_generated_image(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const C
 	return id;
 }
 
-String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style) {
+String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style, String *r_speech = nullptr) {
 	if (p_marker_style && !p_marker_style->content_none) {
 		return evaluate_content(p_ctx, *p_marker_style, p_li);
 	}
@@ -951,6 +951,9 @@ String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_styl
 	const String name = css_counter_style_ref_name(type, p_style.list_style_ref);
 	// A symbol marker shows the same bullet for every item, so it does not touch the list-item counter.
 	const int value = is_symbol_list_style(type) ? 0 : p_ctx.counters.value(StringName("list-item"), p_ctx.dom.get(p_li).parent);
+	if (r_speech) {
+		*r_speech = counter_styles_of(p_ctx).spoken_text(name, value);
+	}
 	return counter_styles_of(p_ctx).marker_text(name, value);
 }
 
@@ -1079,6 +1082,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
+		p_ctx.b(holder).marker_announce = "  ";
 		const ComputedStyle *holder_style = p_ctx.b(holder).style;
 		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
 		append_child_box(p_ctx, p_item_box, holder);
@@ -1102,6 +1106,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			p_ctx.b(holder).establishes_bfc = true;
 			p_ctx.b(holder).has_inline_children = true;
 		}
+		p_ctx.b(holder).marker_announce = "  ";
 		ComputedStyle *st = p_ctx.make_anonymous_style(p_ctx.b(holder).style, DISPLAY_INLINE_BLOCK);
 		st->generated_gradient = p_li_style->list_style_image;
 		st->margin[1] = Length::make_px(7.0f);
@@ -1113,10 +1118,12 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		append_child_box(p_ctx, p_item_box, holder);
 		return;
 	}
-	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER));
+	String speech;
+	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER), &speech);
 	if (text.is_empty()) {
 		return;
 	}
+	const String announce = speech.is_empty() ? text : speech;
 	// An image that did not load still makes the marker an image marker in Blink (probed at 10, 16 and 32 px): the type's marker is drawn
 	// as usual, but an inside one has the image marker's margins (none before, 7 px after) in place of its own, so a symbol is
 	// (ascent * 2/3 + 1) / 2 + 2 + 7 wide and a text marker is 7 px wider than the type's. An outside marker is unchanged.
@@ -1147,6 +1154,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		}
 		BoxId inl = add_box(p_ctx, BOX_INLINE, p_li, inl_style, PSEUDO_ELEMENT_MARKER, false);
 		p_ctx.b(inl).inline_level = true;
+		p_ctx.b(inl).marker_announce = announce;
 		const ComputedStyle *text_style = ms;
 		if (is_numeric_list_style(p_li_style->list_style_type)) {
 			ComputedStyle *tn = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
@@ -1168,6 +1176,7 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 		BoxId blk = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(blk).establishes_bfc = true;
 		p_ctx.b(blk).has_inline_children = true;
+		p_ctx.b(blk).marker_announce = announce;
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, as, PSEUDO_ELEMENT_MARKER, true);
 		p_ctx.b(t).inline_level = true;
 		p_ctx.b(t).text = text;

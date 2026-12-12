@@ -138,6 +138,11 @@ public:
 	String marker_text(const String &p_name, int64_t p_value) const;
 	// The same for a style the caller already holds.
 	String representation(const CounterStyleDef *p_style, int64_t p_value, int p_depth = 0) const;
+	// What a screen reader announces for a marker of the style, from its speak-as descriptor: "bullet" (bullets), the number (numbers), the
+	// marker as it is written (words), its characters one by one (spell-out), or the value in another style (<counter-style-name>, with a
+	// loop or an unknown name counting as auto). Empty for auto and for a style that is not there: the marker text is then what is read,
+	// as Chrome 159 exposes it (it ignores speak-as altogether).
+	String spoken_text(const String &p_name, int64_t p_value) const;
 
 	explicit CounterStyles(bool p_predefined = false);
 

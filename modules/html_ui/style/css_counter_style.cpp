@@ -1109,4 +1109,51 @@ String CounterStyles::marker_text(const String &p_name, int64_t p_value) const {
 	return (s ? s->prefix : String()) + representation(s, p_value) + (s ? s->suffix : String(". "));
 }
 
+String CounterStyles::spoken_text(const String &p_name, int64_t p_value) const {
+	// Follow speak-as references to the style that finally says something. A loop (or a chain that never ends) leaves the counter as auto.
+	Vector<String> chain;
+	const CounterStyleDef *s = find(p_name);
+	String name = p_name;
+	while (s) {
+		const String mode = s->speak_as.strip_edges().to_lower();
+		if (mode == "auto" || mode.is_empty()) {
+			return String();
+		}
+		if (mode == "bullets") {
+			return "bullet";
+		}
+		if (mode == "numbers") {
+			return s->prefix + itos(p_value) + s->suffix;
+		}
+		if (mode == "words") {
+			return marker_text(name, p_value);
+		}
+		if (mode == "spell-out") {
+			const String rep = representation(s, p_value);
+			String spelled;
+			for (int i = 0; i < rep.length(); i++) {
+				if (i > 0) {
+					spelled += " ";
+				}
+				spelled += rep[i];
+			}
+			return s->prefix + spelled + s->suffix;
+		}
+		// Another style's way of saying the value; one that is not there is auto.
+		chain.push_back(name);
+		const String next = s->speak_as.strip_edges();
+		const CounterStyleDef *other = find(next);
+		if (!other || chain.has(next) || chain.size() > MAX_FALLBACK_DEPTH) {
+			return String();
+		}
+		const String other_mode = other->speak_as.strip_edges().to_lower();
+		if (other_mode == "auto" || other_mode.is_empty()) {
+			return marker_text(next, p_value); // says it as that style writes it
+		}
+		s = other;
+		name = next;
+	}
+	return String();
+}
+
 } // namespace HtmlUI

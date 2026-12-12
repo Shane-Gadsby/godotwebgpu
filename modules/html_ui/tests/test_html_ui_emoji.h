@@ -407,4 +407,55 @@ TEST_CASE("[HtmlUI][Emoji][SceneTree] a family's own glyph for an emoji is drawn
 	HtmlView::set_system_fonts_enabled(restore);
 }
 
+// The glyph kinds of each list marker's text, in tree order (a marker with an image has none).
+static Vector<String> marker_kinds(HtmlView *p_view) {
+	Vector<String> out;
+	const LayoutTree &t = p_view->get_layout_tree();
+	for (const Box &b : t.boxes) {
+		if (b.type != BOX_TEXT || b.pseudo != PSEUDO_ELEMENT_MARKER || b.text_fragments.is_empty()) {
+			continue;
+		}
+		String kinds;
+		for (const TextFragment &frag : b.text_fragments) {
+			const Glyph *g = TS->shaped_text_get_glyphs(frag.shaped);
+			for (int k = 0; k < TS->shaped_text_get_glyph_count(frag.shaped); k++) {
+				kinds += (kinds.is_empty() ? "" : " ") + Page::kind_of(g[k]);
+			}
+		}
+		out.push_back(kinds);
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Emoji] an emoji in a list marker takes the colour face: counter style symbols, list-style-type strings and ::marker content") {
+	Vector<String> s;
+	s.push_back("A");
+	Page p(s);
+	p.view->load_html_string("<style>@font-face{font-family:TestLatin;src:url(res://modules/html_ui/tests/pixel/fonts/Inter_Regular.woff2)}"
+							 "body{margin:0;font:16px TestLatin} @counter-style bow { system: cyclic; symbols: '\\1F3F9'; suffix: ' ' }"
+							 "@counter-style mixed { system: fixed; symbols: '\\1F3F9' 'A' '\\2764\\FE0F'; suffix: ' ' }</style>"
+							 "<ul style='list-style:bow'><li>one</li></ul>"
+							 "<ol style='list-style:mixed'><li>one</li><li>two</li><li>three</li></ol>"
+							 "<ul style=\"list-style-type:'\\1F3F9\\20 '\"><li>string</li></ul>"
+							 "<ul><li class=m>content</li></ul><style>li.m::marker { content: '\\1F3F9\\20 ' }</style>"
+							 "<ul><li style='list-style:disc'>plain bullet</li></ul>");
+	p.view->update_now();
+	const Vector<String> k = marker_kinds(p.view);
+	REQUIRE(k.size() == 7);
+	CHECK(k[0].begins_with("emoji")); // @counter-style symbols
+	CHECK(k[1].begins_with("emoji")); // the fixed style's first symbol: the bow
+	CHECK(k[2].begins_with("text")); // its second: Inter's A
+	CHECK(k[3].begins_with("emoji")); // its third: a heart with VS16 asks for the colour face, passing over Inter's
+	CHECK(k[4].begins_with("emoji")); // a list-style-type string
+	CHECK(k[5].begins_with("emoji")); // ::marker content
+	CHECK(!k[6].contains("emoji")); // a disc stays the page's glyph
+	// The control: without an emoji face the same markers are no emoji (a hex box or a text face), so the checks above can fail.
+	Page bare(s, false, false);
+	bare.view->load_html_string("<style>@counter-style bow { system: cyclic; symbols: '\\1F3F9'; suffix: ' ' }</style><ul style='list-style:bow'><li>one</li></ul>");
+	bare.view->update_now();
+	const Vector<String> none = marker_kinds(bare.view);
+	REQUIRE(none.size() == 1);
+	CHECK(!none[0].contains("emoji"));
+}
+
 } // namespace TestHtmlUIEmoji
