@@ -78,4 +78,4 @@ They are registered by `kit.start()`.
 | Dialogue | `screens/dialogue.gd` | `start(lines)`; `choice_made`, `finished` |
 | Shop | `screens/shop.gd` | `open(data)`; `bought`, `sold` |
 
-Each screen's script starts with a comment that says how to use it.
+Each screen's script starts with a comment that says how to use it. An item's or a hotbar slot's `icon` is an image path (it has a `/` in it) or a short text; a text icon is the stand-in until the game has art.
