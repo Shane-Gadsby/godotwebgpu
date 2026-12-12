@@ -368,6 +368,11 @@ static Vector<Doc> make_docs() {
 			"", true,
 			{ { "sk2", "t", LONG_TEXT }, { "sk5", "t", LONG_TEXT }, { "sk1", "s", "position: sticky; top: 0; height: 60px" }, { "sk1", "s", "position: sticky; top: 0" }, { "sk3", "t", LONG_TEXT }, { "sk4", "s", "position: static" }, { "sk4", "s", "position: sticky; top: 10px" }, { "sk6", "t", LONG_TEXT }, { "sk7", "t", LONG_TEXT }, { "sk0", "a", "added" }, { "sk0", "r", "" } });
 
+	add("absolute child of a grid",
+			"<div id='ag' class='grid card' style='padding:2%'><div id='ag1' class='item'>first</div><div id='ag2' class='item' style='position:absolute;right:3px;bottom:3px'>abs</div><div id='ag3' class='item'>third</div></div>",
+			"", true,
+			{ { "ag2", "c", "flex" }, { "ag2", "c", "item" }, { "ag2", "c", "flex" }, { "ag2", "t", LONG_TEXT }, { "ag1", "c", "item big" }, { "ag2", "c", "item" }, { "ag3", "t", LONG_TEXT }, { "ag2", "s", "position:absolute;left:0;top:0" }, { "ag2", "c", "flex" }, { "ag2", "s", "position:absolute;right:3px;bottom:3px" } });
+
 	add("positioned boxes",
 			"<div id='pr' class='card rel'><div id='pa' class='abs item'>badge</div><div id='pt'>Some text in a relatively positioned card</div></div>"
 			"<div id='pr2' class='card' style='position:relative;left:5px;top:3px'><span id='pt2'>shifted</span></div>"

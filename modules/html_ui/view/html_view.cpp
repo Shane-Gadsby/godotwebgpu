@@ -1054,6 +1054,7 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 		// height gives that tree). The scratch tree falls behind the document, so it is laid out in full the next time.
 		min_h = layout_tree.boxes[layout_tree.root()].border_rect.size.y;
 		measure_tree.retained = false;
+		min_size_derived++;
 	} else {
 		// The height at that width comes from a second layout in a scratch tree, so the real one keeps the view's own size.
 		measure_engine.base_path = _document_path();

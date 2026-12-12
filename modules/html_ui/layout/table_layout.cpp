@@ -1154,6 +1154,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		b(row.box).margin = EdgeSizes();
 	}
 	for (const TGroupInfo &gi : g.groups) {
+		if (gi.box != INVALID_BOX && gi.last_row < gi.first_row) {
+			b(gi.box).border_rect = Rect2(); // an empty group has no place of its own (a table laid out again must not keep the last one)
+		}
 		if (gi.box == INVALID_BOX || gi.last_row < gi.first_row) {
 			continue;
 		}
@@ -1164,6 +1167,11 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	for (const TColBox &cbx : g.col_boxes) {
 		const int last = MIN(cbx.col + cbx.span, n) - 1;
 		if (cbx.col >= n) {
+			if (cbx.box != INVALID_BOX) {
+				b(cbx.box).border_rect = Rect2();
+			} else if (cbx.group != INVALID_BOX) {
+				b(cbx.group).border_rect = Rect2();
+			}
 			continue;
 		}
 		const float cx = g.cols[cbx.col].x;
@@ -1186,9 +1194,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			u = any ? u.merge(r) : r;
 			any = true;
 		}
-		if (any) {
-			b(cg).border_rect = u;
-		}
+		b(cg).border_rect = any ? u : Rect2();
 	}
 
 	// ---- Captions below the grid.

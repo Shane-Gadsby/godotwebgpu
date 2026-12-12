@@ -804,6 +804,48 @@ TEST_CASE("[HtmlUI][Perf] HtmlView measures its minimum size incrementally and e
 	memdelete(fresh);
 }
 
+// A view that is as wide as its content needs measures its minimum height from the layout it just made: the same size a second
+// layout gives (board task 211).
+TEST_CASE("[HtmlUI][Perf] HtmlView at its minimum width derives its minimum size from its own layout") {
+	const String css = "body{margin:0;font:14px sans-serif} .box{width:200px;padding:8px;background:#222} .wide{width:260px} .grow{height:90px} .hide{display:none} .row{display:flex;gap:4px} p{margin:4px}";
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(640, 480));
+	view->add_stylesheet_string(css);
+	view->load_html_string("<div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
+	view->update_now();
+	(void)view->get_combined_minimum_size();
+	view->set_size(Size2(view->get_measured_min_size().x, 480));
+	view->update_now();
+	CHECK(view->get_min_size_derived_count() > 0);
+	const uint32_t first = view->get_min_size_derived_count();
+	struct Step {
+		const char *id;
+		const char *cls;
+		const char *text;
+	};
+	const Step steps[] = { { "t", nullptr, "score 12345 and a longer text that makes the box taller" }, { "b", "box grow", nullptr }, { "a", "box hide", nullptr }, { "a", "box", nullptr }, { "t", nullptr, "short" }, { "p", "hide", nullptr }, { "p", "", nullptr }, { "a", "box wide", nullptr }, { "a", "box", nullptr }, { "b", "box", nullptr } };
+	int derived_steps = 0;
+	for (const Step &st : steps) {
+		Ref<HtmlElement> el = view->get_element_by_id(st.id);
+		if (st.cls) {
+			el->set_attribute("class", st.cls);
+		} else {
+			el->set_text_content(st.text);
+		}
+		const uint32_t before = view->get_min_size_derived_count();
+		view->update_now();
+		derived_steps += view->get_min_size_derived_count() != before ? 1 : 0;
+		const Size2 got = view->get_measured_min_size();
+		// The same view asked again from scratch: a second layout in the scratch tree.
+		const Size2 expected = view->measure_min_size_for_test();
+		CHECK_MESSAGE(got == expected, vformat("after %s: minimum size %s, a second layout gives %s", st.id, String(Variant(got)), String(Variant(expected))));
+		view->set_size(Size2(expected.x, 480)); // stays as wide as its content
+		view->update_now();
+	}
+	CHECK_MESSAGE(derived_steps >= 3, vformat("only %d steps took the size from the main layout (first %d)", derived_steps, (int)first));
+	memdelete(view);
+}
+
 // ---- Incremental style must give exactly what a full restyle gives.
 
 TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {

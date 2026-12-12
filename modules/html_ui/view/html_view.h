@@ -272,6 +272,7 @@ private:
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
 	Size2 min_size_cache;
+	uint32_t min_size_derived = 0;
 	HtmlUI::MediaEnvironment last_env;
 	bool env_valid = false;
 	// The display server's answers (colour scheme, scale, reduced motion) cost about 0.3 ms to ask for (the dark mode query alone
@@ -983,6 +984,8 @@ public:
 	HtmlUI::Pointers &get_pointers() { return pointers; }
 	const HtmlUI::StyleResult &get_style_result() const { return style_result; }
 	HtmlUI::CanvasPainter &get_painter() { return painter; }
+	Size2 measure_min_size_for_test() { _update_min_size(false); return min_size_cache; } // measured by a second layout whatever the width (test seam)
+	uint32_t get_min_size_derived_count() const { return min_size_derived; } // measurements taken from the main layout instead of a second one (test seam)
 	Size2 get_measured_min_size() const { return min_size_cache; } // what get_minimum_size() answers, without the Control's cache
 	uint32_t get_epoch() const { return epoch; }
 	String get_base_path() const { return base_path; }
