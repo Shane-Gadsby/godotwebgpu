@@ -36,6 +36,7 @@
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
 #include "clip_geometry.h"
+#include "css_shader.h"
 #include "filter_effects.h"
 #include "projection_layer.h"
 #include "svg_raster.h"
@@ -703,7 +704,75 @@ class Builder {
 		emit(op);
 	}
 
-	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false) {
+	// A shader() background: the shader draws each tile (UV 0..1 across it), clipped to the layer's area. One MaterialSpec serves every tile.
+	void emit_shader_image(const BackgroundLayer &p_layer, const ComputedStyle *p_style, const RoundedRect &p_clip, const Vector2 &p_pos, const Vector2 &p_tile, bool p_rep_x, bool p_rep_y) {
+		if (!p_style) {
+			return;
+		}
+		const CssShader *css_shader = html_ui_load_css_shader(p_layer.url, ctx.base_path, ctx.gate);
+		if (!css_shader) {
+			return; // refused, missing or not a shader that compiles (said once): nothing is drawn
+		}
+		MaterialSpec spec;
+		spec.material = css_shader->material;
+		CssShaderImplicit implicit;
+		implicit.size = p_tile;
+		implicit.box = Rect2(Vector2(), p_tile);
+		implicit.scale = ctx.raster_scale;
+		html_ui_css_shader_params(*css_shader, *p_style, p_layer.shader_args, implicit, ctx.base_path, ctx.gate, spec.params);
+		spec.params_hash = html_ui_css_shader_hash(spec.params);
+		const Rect2 area = p_clip.rect;
+		float x0 = p_pos.x, y0 = p_pos.y;
+		if (p_rep_x) {
+			x0 = p_pos.x - Math::ceil((p_pos.x - area.position.x) / p_tile.x) * p_tile.x;
+		}
+		if (p_rep_y) {
+			y0 = p_pos.y - Math::ceil((p_pos.y - area.position.y) / p_tile.y) * p_tile.y;
+		}
+		Vector<Rect2> tiles;
+		for (float y = y0; y < area.position.y + area.size.y; y += p_tile.y) {
+			for (float x = x0; x < area.position.x + area.size.x; x += p_tile.x) {
+				if (tiles.size() >= 2048) {
+					break; // a 1px tile over a big area: stop rather than emit a million ops
+				}
+				const Rect2 tile(x, y, p_tile.x, p_tile.y);
+				if (!visible.valid || visible.rect.intersects(tile)) {
+					tiles.push_back(tile);
+				}
+				if (!p_rep_x) {
+					break;
+				}
+			}
+			if (!p_rep_y || tiles.size() >= 2048) {
+				break;
+			}
+		}
+		if (tiles.is_empty()) {
+			return;
+		}
+		// The shader draws whole tiles: whatever sticks out of the area (and a rounded corner) is clipped, as a group.
+		bool clipped = p_clip.is_rounded();
+		for (const Rect2 &t : tiles) {
+			clipped = clipped || !area.encloses(t);
+		}
+		out.materials.push_back(spec);
+		const int index = out.materials.size() - 1;
+		if (clipped) {
+			push_clip(p_clip, INVALID_BOX);
+		}
+		for (const Rect2 &t : tiles) {
+			PaintOp op;
+			op.type = PAINT_SHADER_IMAGE;
+			op.shape.rect = t;
+			op.resource_index = index;
+			emit(op);
+		}
+		if (clipped) {
+			emit_simple(PAINT_POP_CLIP);
+		}
+	}
+
+	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false, const ComputedStyle *p_style = nullptr) {
 		const RoundedRect &clip = p_layer.clip == 1 ? p_padding : (p_layer.clip == 2 ? p_content : p_border);
 		const RoundedRect &origin_shape = p_layer.origin == 0 ? p_border : (p_layer.origin == 2 ? p_content : p_padding);
 		const Rect2 origin = origin_shape.rect;
@@ -783,6 +852,11 @@ class Builder {
 			op.gradient_index = out.gradients.size();
 			out.gradients.push_back(p_layer.gradient);
 			emit(op);
+			return;
+		}
+
+		if (p_layer.image_kind == BackgroundLayer::IMAGE_SHADER) {
+			emit_shader_image(p_layer, p_style, clip, pos, tile, rep_x, rep_y);
 			return;
 		}
 
@@ -1188,7 +1262,7 @@ class Builder {
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
-						emit_background_layer(st->background_layers[i], border, padding, content, st->image_rendering >= 3);
+						emit_background_layer(st->background_layers[i], border, padding, content, st->image_rendering >= 3, st);
 					}
 				}
 				if (stylebox.is_valid()) {
@@ -1782,9 +1856,9 @@ class Builder {
 					}
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
 						if (sliced) {
-							emit_background_layer(st->background_layers[i], strip_border, strip_padding, strip_content, st->image_rendering >= 3);
+							emit_background_layer(st->background_layers[i], strip_border, strip_padding, strip_content, st->image_rendering >= 3, st);
 						} else {
-							emit_background_layer(st->background_layers[i], shape, padding_shape, inset_shape(padding_shape, tmp.padding), st->image_rendering >= 3);
+							emit_background_layer(st->background_layers[i], shape, padding_shape, inset_shape(padding_shape, tmp.padding), st->image_rendering >= 3, st);
 						}
 					}
 					if (sliced) {
@@ -1902,7 +1976,7 @@ class Builder {
 				emit(op);
 			}
 			for (int i = (int)p_style.background_layers.size() - 1; i >= 0; i--) {
-				emit_background_layer(p_style.background_layers[i], border, padding, padding, p_style.image_rendering >= 3);
+				emit_background_layer(p_style.background_layers[i], border, padding, padding, p_style.image_rendering >= 3, &p_style);
 			}
 			if (has_border) {
 				border_op.box = p_owner;
@@ -2089,7 +2163,7 @@ class Builder {
 			emit(make_box_op(tmp, fl, shape, true, false));
 		}
 		for (int i = fl.background_layers.size() - 1; i >= 0; i--) {
-			emit_background_layer(fl.background_layers[i], shape, shape, shape, st->image_rendering >= 3);
+			emit_background_layer(fl.background_layers[i], shape, shape, shape, st->image_rendering >= 3, &fl);
 		}
 	}
 
@@ -2129,58 +2203,67 @@ class Builder {
 		}
 	}
 
-	// -godot-material: the ShaderMaterial the element's layer composites with, and the uniforms to give it (CSS, then script).
+	// -godot-material: the shader the element's layer composites with, and the uniforms to give it: the --shader-* custom properties,
+	// then -godot-shader-params (or the arguments of shader()), then the script's. `-godot-material` names a ShaderMaterial or a
+	// .gdshader; a lone `url()` or `shader()` in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.gdshader)).
 	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
 	int add_material(const Box &p_box, const ComputedStyle &p_style) {
-		// A lone url() in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.tres)).
 		String url = p_style.godot_material;
-		if (url.is_empty() && p_style.filter.size() == 1 && p_style.filter[0].kind == FilterFunction::URL) {
+		const Vector<ShaderParam> *function_args = nullptr;
+		if (url.is_empty() && p_style.filter.size() == 1 && (p_style.filter[0].kind == FilterFunction::URL || p_style.filter[0].kind == FilterFunction::SHADER)) {
 			url = p_style.filter[0].url;
+			function_args = &p_style.filter[0].shader_args;
 		}
 		if (url.is_empty()) {
 			return -1;
 		}
-		MaterialSpec spec;
-		spec.material = html_ui_load_material(url, ctx.base_path, ctx.gate);
-		if (spec.material.is_null() || spec.material->get_shader().is_null()) {
-			return -1;
+		const CssShader *css_shader = html_ui_load_css_shader(url, ctx.base_path, ctx.gate);
+		if (!css_shader) {
+			return -1; // refused, missing or not a shader that compiles (said once): the element is drawn without it
 		}
-		auto convert = [&](const StringName &p_name, const Variant &p_value) {
-			Variant v = p_value;
-			if (p_value.get_type() == Variant::STRING) { // the url of a texture for a sampler uniform
-				Ref<Texture2D> tex = html_ui_load_image((String)p_value, ctx.base_path, ctx.gate);
-				if (tex.is_null()) {
-					return;
+		MaterialSpec spec;
+		spec.material = css_shader->material;
+		Vector<ShaderParam> over = p_style.godot_shader_params;
+		if (function_args) {
+			for (const ShaderParam &sp : *function_args) {
+				bool replaced = false;
+				for (int i = 0; i < over.size(); i++) {
+					if (over[i].name == sp.name) {
+						over.write[i] = sp;
+						replaced = true;
+					}
 				}
-				v = tex;
-			}
-			for (int i = 0; i < spec.params.size(); i++) {
-				if (spec.params[i].name == p_name) {
-					spec.params.write[i].value = v;
-					return;
+				if (!replaced) {
+					over.push_back(sp);
 				}
 			}
-			ShaderParam sp;
-			sp.name = p_name;
-			sp.value = v;
-			spec.params.push_back(sp);
-		};
-		for (const ShaderParam &sp : p_style.godot_shader_params) {
-			convert(sp.name, sp.value);
 		}
 		if (ctx.script_shader_params && p_box.node != INVALID_NODE) {
-			if (const HashMap<StringName, Variant> *over = ctx.script_shader_params->getptr(p_box.node)) {
-				for (const KeyValue<StringName, Variant> &kv : *over) {
-					convert(kv.key, kv.value);
+			if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(p_box.node)) {
+				for (const KeyValue<StringName, Variant> &kv : *script) {
+					ShaderParam sp;
+					sp.name = kv.key;
+					sp.value = kv.value;
+					bool replaced = false;
+					for (int i = 0; i < over.size(); i++) {
+						if (over[i].name == sp.name) {
+							over.write[i] = sp;
+							replaced = true;
+						}
+					}
+					if (!replaced) {
+						over.push_back(sp);
+					}
 				}
 			}
 		}
-		uint64_t h = 0xCBF29CE484222325ULL;
-		for (const ShaderParam &sp : spec.params) {
-			h = (h ^ (uint64_t)sp.name.hash()) * 0x100000001B3ULL;
-			h = (h ^ (uint64_t)sp.value.hash()) * 0x100000001B3ULL;
-		}
-		spec.params_hash = h;
+		const float margin = MAX(p_style.godot_material_margin, 0.0f);
+		CssShaderImplicit implicit;
+		implicit.size = p_box.border_rect.size + Vector2(margin, margin) * 2.0f;
+		implicit.box = Rect2(Vector2(margin, margin), p_box.border_rect.size);
+		implicit.scale = ctx.raster_scale;
+		html_ui_css_shader_params(*css_shader, p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
+		spec.params_hash = html_ui_css_shader_hash(spec.params);
 		out.materials.push_back(spec);
 		return out.materials.size() - 1;
 	}
@@ -2944,7 +3027,7 @@ class Builder {
 			BackgroundLayer layer = st->background_layers[i];
 			layer.clip = 0; // the canvas
 			layer.origin = 1; // the root element
-			emit_background_layer(layer, shape, origin, origin, st->image_rendering >= 3);
+			emit_background_layer(layer, shape, origin, origin, st->image_rendering >= 3, st);
 		}
 	}
 

@@ -319,8 +319,17 @@ Color css_linear_to_srgb(const Color &p_c);
 bool css_parse_gradient(TokenReader &r_reader, const StyleContext &p_ctx, Gradient &r_out); // At a *-gradient( FUNCTION.
 String css_resolve_url(const String &p_url, const String &p_base_path);
 bool css_parse_url(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url); // url(...) token or function.
-bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer); // none, url(), image-set(), gradient
+bool css_parse_image(TokenReader &r_reader, const StyleContext &p_ctx, BackgroundLayer &r_layer, bool p_allow_shader = false); // none, url(), image-set(), gradient, and shader() when p_allow_shader
 bool css_parse_image_set(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url, float &r_resolution); // the option for the device pixel ratio
+
+// ---- Shader values (style/css_shader_value.cpp) ----
+
+// A value for a shader uniform whose type is not known yet: one to four numbers (lengths are px, percentages fractions) as a float or
+// Vector2/3/4, a url() as a String, true/false as a bool, anything else a colour as a Color.
+bool css_parse_shader_value(TokenReader &r_reader, const StyleContext &p_ctx, Variant &r_out);
+bool css_parse_shader_param(TokenReader &r_part, const StyleContext &p_ctx, ShaderParam &r_out); // `name value`
+// `shader(url(x.gdshader) | "x.gdshader" [, name value]*)`, at the `shader(` function.
+bool css_parse_shader_function(TokenReader &r_reader, const StyleContext &p_ctx, String &r_url, Vector<ShaderParam> &r_args);
 
 // ---- Misc value grammars ----
 

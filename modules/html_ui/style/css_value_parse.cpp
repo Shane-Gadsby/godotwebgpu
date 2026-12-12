@@ -1853,6 +1853,15 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 			any = true;
 			continue;
 		}
+		if (k && k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "shader")) {
+			f.kind = FilterFunction::SHADER;
+			if (!css_parse_shader_function(r_reader, p_ctx, f.url, f.shader_args)) {
+				return false;
+			}
+			r_out.push_back(f);
+			any = true;
+			continue;
+		}
 		if (!k || k->type != CSS_TOKEN_FUNCTION) {
 			return false;
 		}

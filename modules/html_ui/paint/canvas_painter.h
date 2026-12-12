@@ -82,6 +82,7 @@ private:
 			CLIP,
 			LAYER,
 			BACKDROP, // backdrop-filter: a leaf of two items (copy the back buffer, then draw the filtered copy over it)
+			SHADER, // a shader() image: a leaf whose item draws one rect with the user's shader (DisplayList::materials)
 			VIEWPORT, // mix-blend-mode, isolation: its children draw into a viewport of their own, composited by the blend shader
 		};
 		Kind kind = RUN;
@@ -200,6 +201,7 @@ private:
 	void _apply_viewport(Node *p_node, const ViewportSpec &p_spec);
 	uint64_t _viewport_hash(const ViewportSpec &p_spec) const;
 	void _record_backdrop(Node *p_node, const Spec &p_spec);
+	void _record_shader(Node *p_node, const Spec &p_spec);
 	void _draw_text(const PaintOp &p_op);
 	// The text of a fragment laid out in a vertical frame (layout/layout_frame.h): glyphs set sideways are drawn turned a quarter, the
 	// ones that stand upright are drawn as they are, each in its cell along the line. p_offset moves the whole of it (a text-shadow).

@@ -2054,6 +2054,14 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				}
 			}
 			break;
+		case PAINT_SHADER_IMAGE:
+			// Which shader, and where: its uniforms change the item, not the key (MaterialSpec::params_hash is the spec's `extra`).
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->materials.size()) {
+				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
+				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
+			}
+			break;
 		case PAINT_BACKDROP_FILTER:
 			// Its params change the item, not the key (FilterSpec::hash is the spec's `extra`); only the shader's variant is structural.
 			h = hmix(h, list && p_op.filter_index >= 0 && p_op.filter_index < list->filters.size() && list->filters[p_op.filter_index].mipmaps ? 2 : 1);
@@ -2469,6 +2477,31 @@ void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
 	}
 }
 
+// A shader() image: a leaf item with the user's shader as its material, drawing one rect (UV 0..1 across it). Its uniforms change in
+// place (material_set_param) when only they differ from the last replay.
+void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.resource_index < 0 || op.resource_index >= list->materials.size()) {
+		return;
+	}
+	const MaterialSpec &spec = list->materials[op.resource_index];
+	if (spec.material.is_null() || spec.material->get_shader().is_null()) {
+		return;
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.shape.rect);
+	}
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
+	_apply_material(p_node, spec);
+	rs->canvas_item_set_material(p_node->item, p_node->material);
+	rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
+	if (record_digest) {
+		p_node->digest = hbytes(0x5AADE2ULL, &op.shape.rect, sizeof(Rect2));
+	}
+}
+
 uint64_t CanvasPainter::_viewport_hash(const ViewportSpec &p_spec) const {
 	return hfloat(hmix(p_spec.hash, 0x71E3), render_scale);
 }
@@ -2596,6 +2629,8 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 		_record_run(node, spec);
 	} else if (spec.kind == Node::BACKDROP) {
 		_record_backdrop(node, spec);
+	} else if (spec.kind == Node::SHADER) {
+		_record_shader(node, spec);
 	} else {
 		_record_group(node, spec);
 		_reconcile(node, p_spec);
@@ -2675,7 +2710,7 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 						_apply_viewport(node, list->viewports[push.viewport_index]);
 					}
 				}
-				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP) && node->material.is_valid()) {
+				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP || node->kind == Node::SHADER) && node->material.is_valid()) {
 					const PaintOp &push = list->ops[spec.op_begin];
 					if (push.mask_index >= 0 && push.mask_index < list->masks.size()) {
 						if (node->material_hash != list->masks[push.mask_index].hash) {
@@ -2821,6 +2856,19 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Frame &f = frames[frames.size() - 1];
 				_add_spec(f.spec, backdrop);
 				f.acc = hmix(f.acc, backdrop.content);
+			} break;
+			case PAINT_SHADER_IMAGE: {
+				flush_run();
+				Spec shader;
+				shader.kind = Node::SHADER;
+				shader.key = hmix(_hash_op(op), (uint64_t)shader.kind);
+				shader.extra = op.resource_index >= 0 && op.resource_index < p_list.materials.size() ? p_list.materials[op.resource_index].params_hash : 0;
+				shader.content = hmix(shader.key, shader.extra);
+				shader.op_begin = i;
+				shader.op_end = i + 1;
+				Frame &f = frames[frames.size() - 1];
+				_add_spec(f.spec, shader);
+				f.acc = hmix(f.acc, shader.content);
 			} break;
 			case PAINT_POP_CLIP:
 			case PAINT_POP_LAYER:

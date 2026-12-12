@@ -61,6 +61,7 @@ enum PaintOpType : uint8_t {
 	PAINT_OUTLINE,
 	PAINT_FOCUS_RING,
 	PAINT_STYLEBOX, // a StyleBox (-godot-stylebox) drawn into shape.rect: DisplayList::styleboxes[resource_index]
+	PAINT_SHADER_IMAGE, // a shader() image (task 291): shape.rect is one tile, drawn by the canvas_item shader of DisplayList::materials[resource_index] (UV 0..1 across it)
 	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
