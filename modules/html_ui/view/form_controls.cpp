@@ -1190,14 +1190,17 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	const double step = p.any ? (p.max - p.min) / 100.0 : p.step;
 	double v = range_value(dom, p_node);
 	const double before = v;
+	// The track runs right to left in a right-to-left slider, so the arrows point the way the thumb moves (Up and Down do not change).
+	const ComputedStyle *rs = p_view._style_of(p_node);
+	const bool rtl = rs && rs->direction == DIRECTION_RTL;
 	switch (p_event->get_keycode()) {
 		case Key::LEFT:
 		case Key::DOWN:
-			v -= step;
+			v += (rtl && p_event->get_keycode() == Key::LEFT) ? step : -step;
 			break;
 		case Key::RIGHT:
 		case Key::UP:
-			v += step;
+			v += (rtl && p_event->get_keycode() == Key::RIGHT) ? -step : step;
 			break;
 		case Key::PAGEDOWN:
 			v -= MAX(step, (p.max - p.min) / 10.0);
@@ -1246,7 +1249,11 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 	}
 	const float r = thumb_w * 0.5f;
 	const float usable = MAX(1.0f, c.size.x - 2.0f * r);
-	const double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
+	double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
+	const ComputedStyle *rs = p_view._style_of(p_node);
+	if (rs && rs->direction == DIRECTION_RTL) {
+		t = 1.0 - t; // the minimum is at the right
+	}
 	const RangeParams p = range_params(dom, p_node);
 	const double v = range_snap(p, p.min + t * (p.max - p.min));
 	const String nv = format_number(v);
@@ -2035,6 +2042,80 @@ void FormControls::prepare(const Dom &p_dom, const StyleResult &p_styles, Layout
 	}
 }
 
+// The grapheme boundaries of a shaped line, as x offsets from its visual left edge (0 first, the width last).
+static Vector<float> _grapheme_boundaries(TextServer *p_ts, const RID &p_line) {
+	Vector<float> out;
+	out.push_back(0.0f);
+	const Glyph *glyphs = p_ts->shaped_text_get_glyphs(p_line);
+	const int count = p_ts->shaped_text_get_glyph_count(p_line);
+	float x = 0.0f;
+	for (int i = 0; i < count; i++) {
+		x += glyphs[i].advance * MAX(1, (int)glyphs[i].repeat);
+		if (i + 1 >= count || glyphs[i + 1].count > 0) {
+			out.push_back(x);
+		}
+	}
+	return out;
+}
+
+// text-overflow: ellipsis on a text control: the lines were laid out as for a clip; here the part that does not fit is cut at a
+// grapheme boundary and an ellipsis fragment follows the lines, on the inline-end side (before the text for a right-to-left field).
+void FormControls::_apply_ellipsis(Box &p_box, State &p_state, const ComputedStyle &p_style, bool p_active) {
+	TextServer *ts = TS.ptr();
+	while (p_box.text_fragments.size() > p_state.lines.size()) {
+		const int last = p_box.text_fragments.size() - 1;
+		if (p_box.text_fragments[last].shaped.is_valid()) {
+			ts->free_rid(p_box.text_fragments.write[last].shaped);
+		}
+		p_box.text_fragments.remove_at(last);
+	}
+	p_state.ell_active = false;
+	if (!p_active || p_state.lines.is_empty() || p_box.text_fragments.is_empty()) {
+		return;
+	}
+	Ref<Font> font = FontResolver::resolve(p_style);
+	if (font.is_null()) {
+		return;
+	}
+	const int size = MAX(1, (int)Math::round(p_style.font_size));
+	RID dots = ts->create_shaped_text();
+	ts->shaped_text_add_string(dots, String::chr(0x2026), font->get_rids(), size, font->get_opentype_features(), String());
+	const float dots_w = (float)ts->shaped_text_get_width(dots);
+	const Line &line = p_state.lines[0];
+	const Rect2 &content = p_state.content;
+	const Vector<float> bounds = _grapheme_boundaries(ts, line.rid);
+	const bool rtl = p_style.direction == DIRECTION_RTL;
+	const float room = MAX(0.0f, content.size.x - dots_w);
+	float cut = 0.0f;
+	if (!rtl) {
+		for (int i = 0; i < bounds.size(); i++) {
+			if (bounds[i] <= room + 0.01f) {
+				cut = bounds[i];
+			}
+		}
+		p_state.ell_clip = Rect2(content.position.x, content.position.y, cut, content.size.y);
+	} else {
+		cut = line.width;
+		const float want = line.width - room;
+		for (int i = bounds.size() - 1; i >= 0; i--) {
+			if (bounds[i] >= want - 0.01f) {
+				cut = bounds[i];
+			}
+		}
+		const float left = line.x + cut;
+		p_state.ell_clip = Rect2(left, content.position.y, MAX(0.0f, content.position.x + content.size.x - left), content.size.y);
+	}
+	TextFragment f;
+	f.shaped = dots;
+	f.text_start = f.text_end = 0;
+	const TextFragment &first = p_box.text_fragments[0];
+	const float x = rtl ? line.x + cut - dots_w : line.x + cut;
+	f.rect = Rect2(x, first.rect.position.y, dots_w, first.rect.size.y);
+	f.baseline = first.baseline;
+	p_box.text_fragments.push_back(f);
+	p_state.ell_active = true;
+}
+
 void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh) {
 	Box &box = p_tree.boxes[p_box];
 	const ComputedStyle *style = box.style;
@@ -2195,6 +2276,9 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		return;
 	}
 
+	// text-overflow: ellipsis (Chrome: a field that is being edited clips instead).
+	const bool ellipsize = !multiline && style->text_overflow == TEXT_OVERFLOW_ELLIPSIS && !(editable && focused) && !st.has_ime && !st.lines.is_empty() && st.text_width > content.size.x + 0.01f;
+
 	// Scroll, so the caret is visible.
 	const int caret_disp = st.has_ime ? st.caret + CLAMP(st.ime_selection.x, 0, st.ime_text.length()) : (st.placeholder_shown ? 0 : st.caret);
 	for (int i = 0; i < st.lines.size(); i++) {
@@ -2202,6 +2286,9 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	}
 	if (!multiline) {
 		const float cw = content.size.x;
+		if (ellipsize) {
+			st.scroll_x = 0.0f; // a field that lost the focus shows its start again
+		}
 		float caret_x = 0.0f;
 		if (editable && !st.lines.is_empty() && st.lines[0].rid.is_valid()) {
 			caret_x = (float)ts->shaped_text_get_carets(st.lines[0].rid, CLAMP(caret_disp, 0, st.shown.length())).l_caret.position.x;
@@ -2217,7 +2304,10 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		}
 		st.scroll_x = CLAMP(st.scroll_x, 0.0f, max_scroll);
 		float offset = -st.scroll_x;
-		if (st.text_width <= cw) {
+		if (ellipsize) {
+			// The line starts at its inline-start edge and overflows at the other end.
+			offset = style->direction == DIRECTION_RTL ? cw - st.text_width : 0.0f;
+		} else if (st.text_width <= cw) {
 			const bool rtl = style->direction == DIRECTION_RTL;
 			switch (style->text_align) {
 				case TEXT_ALIGN_START:
@@ -2272,6 +2362,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 		f.rect = Rect2(l.x, l.top, l.width, st.line_height);
 		f.baseline = l.top + Math::floor((st.line_height - st.text_height) * 0.5f) + st.ascent;
 	}
+	_apply_ellipsis(box, st, *style, ellipsize);
 
 	// Caret, selection and the IME underline.
 	st.selection_rects.clear();
@@ -2351,7 +2442,11 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 		r_ops.push_back(make_box(p_box, r, 0.0f, st->selection_bg));
 	}
 	const Color color = st->placeholder_shown ? st->placeholder_color : st->text_color;
-	for (int i = 0; i < box.text_fragments.size(); i++) {
+	const int line_count = MIN(st->lines.size(), box.text_fragments.size()); // after them, the ellipsis of text-overflow
+	if (st->ell_active) {
+		push_clip_op(r_ops, p_box, st->ell_clip);
+	}
+	for (int i = 0; i < line_count; i++) {
 		PaintOp op;
 		op.type = PAINT_TEXT;
 		op.box = p_box;
@@ -2359,10 +2454,19 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 		op.color = color;
 		r_ops.push_back(op);
 	}
+	if (st->ell_active) {
+		pop_clip_op(r_ops);
+		PaintOp op;
+		op.type = PAINT_TEXT;
+		op.box = p_box;
+		op.text_fragment = line_count;
+		op.color = color;
+		r_ops.push_back(op);
+	}
 	if (st->has_selection_fg) {
 		for (const Rect2 &r : st->selection_rects) {
 			push_clip_op(r_ops, p_box, r);
-			for (int i = 0; i < box.text_fragments.size(); i++) {
+			for (int i = 0; i < line_count; i++) {
 				PaintOp op;
 				op.type = PAINT_TEXT;
 				op.box = p_box;

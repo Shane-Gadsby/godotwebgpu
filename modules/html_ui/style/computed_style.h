@@ -252,6 +252,13 @@ enum WordBreak : uint8_t {
 	WORD_BREAK_BREAK_ALL,
 	WORD_BREAK_KEEP_ALL
 };
+enum LineBreak : uint8_t {
+	LINE_BREAK_AUTO,
+	LINE_BREAK_LOOSE,
+	LINE_BREAK_NORMAL,
+	LINE_BREAK_STRICT,
+	LINE_BREAK_ANYWHERE
+};
 enum OverflowWrap : uint8_t {
 	OVERFLOW_WRAP_NORMAL,
 	OVERFLOW_WRAP_BREAK_WORD,
@@ -963,6 +970,7 @@ struct ComputedStyle {
 	WhiteSpaceCollapse white_space_collapse = WS_COLLAPSE;
 	TextWrapMode text_wrap_mode = TEXT_WRAP;
 	WordBreak word_break = WORD_BREAK_NORMAL;
+	LineBreak line_break = LINE_BREAK_AUTO;
 	OverflowWrap overflow_wrap = OVERFLOW_WRAP_NORMAL;
 	Direction direction = DIRECTION_LTR;
 	WritingMode writing_mode = WRITING_MODE_HORIZONTAL_TB; // inherited

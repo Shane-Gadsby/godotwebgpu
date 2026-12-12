@@ -77,7 +77,8 @@ public:
 	void set_target(const Variant &p_target) { target = p_target; }
 
 	// The locale helpers a binding expression can call next to the model's own members: `format_number(score)`,
-	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`. Anything else goes to the model when that is an Object.
+	// `format_percent(hp / max_hp)`, `format_date(stamp, "long")`, `format_currency(price, "EUR")`, `format_relative_time(-3, "day")`.
+	// Anything else goes to the model when that is an Object.
 	virtual Variant call_const(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) override {
 		const String m = p_method;
 		auto arg_or = [&](int p_i, const Variant &p_default) { return p_i < p_argcount ? *p_args[p_i] : p_default; };
@@ -90,6 +91,12 @@ public:
 		}
 		if (m == "format_date" && p_argcount >= 1 && p_argcount <= 3) {
 			return HtmlUI::LocaleFormat::format_date(*p_args[0], arg_or(1, "medium"), arg_or(2, String()), true);
+		}
+		if (m == "format_currency" && p_argcount >= 2 && p_argcount <= 4) {
+			return HtmlUI::LocaleFormat::format_currency(*p_args[0], *p_args[1], arg_or(2, "symbol"), arg_or(3, String()));
+		}
+		if (m == "format_relative_time" && p_argcount >= 2 && p_argcount <= 5) {
+			return HtmlUI::LocaleFormat::format_relative_time(*p_args[0], *p_args[1], arg_or(2, "long"), arg_or(3, "always"), arg_or(4, String()));
 		}
 		if (Object *o = target.get_validated_object()) {
 			if (o->has_method(p_method)) {

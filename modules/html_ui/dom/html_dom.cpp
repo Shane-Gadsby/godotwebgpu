@@ -759,14 +759,18 @@ const String &Dom::get_display_text(NodeId p_text_node) const {
 	if (!localizer || n.type != NODE_TEXT || n.text.is_empty()) {
 		return n.text;
 	}
-	if (n.display_generation != localization_generation || n.display_source != n.text) {
+	if (n.display_generation != localization_generation || n.display_source != n.text || (n.display_paragraph && n.display_version != version)) {
 		n.display_generation = localization_generation;
 		n.display_source = n.text;
+		n.display_version = version;
 		String out;
-		if (localizer->localize_text(*this, p_text_node, out)) {
+		bool paragraph = false;
+		if (localizer->localize_text(*this, p_text_node, out, paragraph)) {
 			n.display_text = out;
+			n.display_paragraph = paragraph;
 		} else {
 			n.display_text = n.text;
+			n.display_paragraph = false;
 		}
 	}
 	return n.display_text;

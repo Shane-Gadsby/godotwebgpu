@@ -1308,8 +1308,34 @@ class Builder {
 		}
 	}
 
+	// The broken image icon (a small picture with a crack across it), 16 by 16 from p_at.
+	void emit_broken_image_icon(const Vector2 &p_at) {
+		auto rect = [&](float p_x, float p_y, float p_w, float p_h, const Color &p_color, float p_radius) {
+			PaintOp op;
+			op.type = PAINT_BOX;
+			op.shape.rect = Rect2(p_at + Vector2(p_x, p_y), Vector2(p_w, p_h));
+			for (int i = 0; i < 4; i++) {
+				op.shape.radii[i] = Vector2(p_radius, p_radius);
+			}
+			op.color = p_color;
+			emit(op);
+		};
+		rect(1, 1, 14, 14, Color(0.54f, 0.56f, 0.60f), 2); // the frame
+		rect(2, 2, 12, 12, Color(1, 1, 1), 1); // the paper
+		rect(3, 3, 10, 6, Color(0.66f, 0.78f, 0.98f), 0); // sky
+		rect(3, 9, 10, 4, Color(0.48f, 0.78f, 0.54f), 0); // ground
+		rect(10, 4, 2, 2, Color(0.98f, 0.78f, 0.31f), 1); // sun
+		for (int i = 0; i < 5; i++) {
+			rect(4 + i * 2, 11 - i * 2, 2, 2, Color(0.85f, 0.19f, 0.15f), 0); // the crack
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_BEFORE) {
+			emit_broken_image_icon(p_content.rect.position); // the icon of a broken image that has alt text
+			return;
+		}
 		if (b.type != BOX_REPLACED || !dom || b.node == INVALID_NODE || !dom->is_alive(b.node)) {
 			return;
 		}
@@ -1341,6 +1367,8 @@ class Builder {
 			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
+			} else if (!dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
 			}
 		} else if (node.tag == svg_tag) {
 			if (!ctx.styles || c.size.x <= 0.0f || c.size.y <= 0.0f) {

@@ -153,6 +153,27 @@
 				Writes a time stamp in the local time zone. [param style] is [code]"short"[/code] ([code]12/12/2026[/code], [code]12.12.2026[/code], [code]2026/12/12[/code]), [code]"medium"[/code] ([code]12 Dec 2026[/code]), [code]"long"[/code], [code]"iso"[/code], [code]"time"[/code] or [code]"datetime"[/code]. Month names, [code]AM[/code] and [code]PM[/code] are looked up in the translation catalogue (message contexts [code]month[/code] and [code]time[/code]), so a project translates them like any other text. In a binding, call it as [code]format_date(stamp, "long")[/code].
 			</description>
 		</method>
+		<method name="format_currency" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="currency" type="String" />
+			<param index="2" name="style" type="String" default="&quot;symbol&quot;" />
+			<param index="3" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes an amount of money the way [code]Intl.NumberFormat[/code] does with [code]style: "currency"[/code]. [param currency] is an ISO 4217 code ([code]"USD"[/code], [code]"EUR"[/code], [code]"JPY"[/code] ...). [param style] is [code]"symbol"[/code] ([code]$1,234.50[/code], [code]1.234,50 €[/code], [code]R$ 1.234,50[/code]; the local symbol where the locale's own currency is meant, so [code]$[/code] for Canadian dollars in [code]en_CA[/code] and [code]CA$[/code] elsewhere), [code]"narrow"[/code] ([code]$[/code] for every dollar), [code]"code"[/code] ([code]USD 1,234.50[/code]), [code]"name"[/code] ([code]1,234.50 US dollars[/code]; English names in every locale) or [code]"accounting"[/code] (negative amounts in parentheses in English, Japanese, Chinese, Korean, Hindi and Thai). The number of decimals is the currency's (none for yen and won, three for the Kuwaiti dinar), the digits and separators are the locale's, and the symbol goes where the locale puts it. A currency this build has no data for is written as its code. Binding expressions can call it, as [code]format_currency(price, "EUR")[/code].
+			</description>
+		</method>
+		<method name="format_relative_time" qualifiers="static">
+			<return type="String" />
+			<param index="0" name="value" type="float" />
+			<param index="1" name="unit" type="String" />
+			<param index="2" name="style" type="String" default="&quot;long&quot;" />
+			<param index="3" name="numeric" type="String" default="&quot;always&quot;" />
+			<param index="4" name="locale" type="String" default="&quot;&quot;" />
+			<description>
+				Writes a distance in time the way [code]Intl.RelativeTimeFormat[/code] does: [code]format_relative_time(-3, "day")[/code] is [code]3 days ago[/code], [code]format_relative_time(2, "hour")[/code] is [code]in 2 hours[/code]. A negative [param value] is in the past. [param unit] is [code]second[/code], [code]minute[/code], [code]hour[/code], [code]day[/code], [code]week[/code], [code]month[/code], [code]quarter[/code] or [code]year[/code] (plural spellings too). [param style] is [code]"long"[/code], [code]"short"[/code] ([code]in 3 hr.[/code]) or [code]"narrow"[/code] ([code]in 3h[/code]); a language with no short or narrow names writes its long ones. [param numeric] [code]"auto"[/code] writes [code]yesterday[/code], [code]tomorrow[/code], [code]next year[/code], [code]now[/code] ... where the language has a word for it. English, German, French, Spanish, Italian, Portuguese, Dutch, Russian, Japanese, Chinese and Korean have their own words; any other locale writes English with its own digits. Binding expressions can call it.
+			</description>
+		</method>
 		<method name="register_component" qualifiers="static">
 			<return type="void" />
 			<param index="0" name="tag" type="String" />
@@ -621,6 +642,12 @@
 		</member>
 		<member name="max_svg_cache_bytes" type="int" setter="set_max_svg_cache_bytes" getter="get_max_svg_cache_bytes" default="33554432" experimental="">
 			How many bytes of rasterised SVG the page may keep for reuse (width x height x 4 per picture; one cache is shared by all views). The least recently used go first when it is full, and a picture the page still draws is not freed by that.
+		</member>
+		<member name="title_tooltips" type="bool" setter="set_title_tooltips" getter="get_title_tooltips" default="true">
+			Whether an element with a [code]title[/code] attribute shows it as a tooltip when the pointer rests on it for [member tooltip_delay] seconds. The tooltip is an internal element of the root in the top layer, [code]::-godot-tooltip[/code] in a style sheet, anchored to the element (above it, flipping below or to the side when it does not fit) with a tail that points at it. Its default look reads the custom properties [code]--godot-tooltip-fill[/code], [code]--godot-tooltip-line[/code], [code]--godot-tooltip-ink[/code] and [code]--godot-tooltip-radius[/code] (set them on [code]:root[/code]), and a page can restyle the box and its [code]::after[/code] tail outright; [code]data-side[/code] on it is [code]top[/code], [code]bottom[/code], [code]left[/code] or [code]right[/code], the side of the element it ended up on. The nearest ancestor with a [code]title[/code] decides, and an empty one cancels it. A press, a key or the wheel dismisses the tooltip until the pointer moves to another element. The title is translated like any attribute.
+		</member>
+		<member name="tooltip_delay" type="float" setter="set_tooltip_delay" getter="get_tooltip_delay" default="0.5">
+			Seconds the pointer rests on an element with a [code]title[/code] before its tooltip shows. See [member title_tooltips].
 		</member>
 		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false">
 			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.

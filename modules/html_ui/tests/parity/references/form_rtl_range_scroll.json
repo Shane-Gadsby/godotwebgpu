@@ -1,0 +1,147 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 258,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 10,
+   "y": 10,
+   "w": 780,
+   "h": 238,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "sc",
+   "tag": "div",
+   "x": 588,
+   "y": 10,
+   "w": 202,
+   "h": 62,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "in",
+   "tag": "div",
+   "x": 289,
+   "y": 11,
+   "w": 500,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)>span:nth-child(1)",
+   "id": "w",
+   "tag": "span",
+   "x": 691.125,
+   "y": 11,
+   "w": 97.875,
+   "h": 20,
+   "text": [
+    [
+     691.125,
+     11,
+     97.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "sc2",
+   "tag": "div",
+   "x": 588,
+   "y": 82,
+   "w": 202,
+   "h": 62,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 589,
+   "y": 83,
+   "w": 500,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)>span:nth-child(1)",
+   "id": "w2",
+   "tag": "span",
+   "x": 589,
+   "y": 83,
+   "w": 97.875,
+   "h": 20,
+   "text": [
+    [
+     589,
+     83,
+     97.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>input:nth-child(3)",
+   "id": "r1",
+   "tag": "input",
+   "x": 590,
+   "y": 154,
+   "w": 200,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>input:nth-child(4)",
+   "id": "r2",
+   "tag": "input",
+   "x": 590,
+   "y": 180,
+   "w": 200,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>progress:nth-child(5)",
+   "id": "p",
+   "tag": "progress",
+   "x": 590,
+   "y": 206,
+   "w": 200,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>meter:nth-child(6)",
+   "id": "m",
+   "tag": "meter",
+   "x": 590,
+   "y": 232,
+   "w": 200,
+   "h": 16,
+   "text": []
+  }
+ ],
+ "fixture": "form_rtl_range_scroll",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

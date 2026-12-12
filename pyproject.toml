@@ -76,6 +76,7 @@ skip = [
 	"DONORS.md",
 	"editor/import/unicode_ranges.inc",
 	"editor/project_converter_3_to_4.cpp",
+	"modules/html_ui/view/html_locale_relative_time_data.h", # generated from ICU: Spanish, German and Czech words
 	"modules/html_ui/layout/hyphenation/*.pat.txt",
 	"platform/android/java/lib/src/main/java/com/*",
 	"platform/web/package-lock.json",
@@ -112,4 +113,5 @@ ignore-words-list = [
 	"textin",
 	"thirdparty",
 	"vai",
+	"zar",
 ]
