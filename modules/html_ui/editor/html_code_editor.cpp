@@ -35,6 +35,7 @@
 #include "html_code_snippets.h"
 #include "html_code_problems.h"
 #include "html_code_hover.h"
+#include "html_code_navigation.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -197,6 +198,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
 	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
 	HtmlCodeSnippets::register_with_editor();
+	HtmlCodeNavigation::register_shortcuts();
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();
@@ -277,6 +279,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	HtmlCodeProblems::attach(this, edit);
 	// The hover documentation (task 280) does too.
 	HtmlCodeHover::attach(this, edit);
+	// Go to declaration, find usages and rename (task 281).
+	HtmlCodeNavigation::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
