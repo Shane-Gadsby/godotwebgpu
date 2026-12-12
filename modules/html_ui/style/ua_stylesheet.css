@@ -189,7 +189,7 @@ meter:-godot-native::-webkit-meter-suboptimum-value, meter:-godot-native::-webki
    Native: a 13px box with a 1px edge (the fill goes under the transparent border); checked fills it with the accent. */
 input[type=checkbox]::checkmark, input[type=radio]::checkmark { display: none }
 input[type=checkbox]:checked::checkmark, input[type=radio]:checked::checkmark, input[type=checkbox]:indeterminate::checkmark { display: block }
-input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; border-width: 1px; border-style: solid; border-color: transparent !important; border-radius: 3px; background-color: Field !important; -godot-edge-color: light-dark(#767676, #858585) }
+input[type=checkbox]:-godot-native, input[type=radio]:-godot-native { width: 13px; height: 13px; border-width: 1px; border-style: solid; border-color: transparent !important; border-radius: 2.5px; background-color: Field !important; -godot-edge-color: light-dark(#767676, #858585) }
 input[type=radio]:-godot-native { border-radius: 50% }
 input[type=checkbox]:-godot-native:enabled:hover, input[type=radio]:-godot-native:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
 input[type=checkbox]:-godot-native:enabled:active, input[type=radio]:-godot-native:enabled:active { -godot-edge-color: light-dark(#8d8d8d, #6e6e6e) }

@@ -177,7 +177,7 @@
  },
  "form_check_focus": {
   "channel": 24,
-  "off": 0.018,
+  "off": 0.02,
   "mean": 1.5,
   "region": [
    0,
@@ -188,8 +188,8 @@
  },
  "form_check_active": {
   "channel": 24,
-  "off": 0.015,
-  "mean": 0.9,
+  "off": 0.019,
+  "mean": 1.1,
   "region": [
    0,
    0,
@@ -210,8 +210,8 @@
  },
  "form_check_rest": {
   "channel": 24,
-  "off": 0.011,
-  "mean": 0.6,
+  "off": 0.015,
+  "mean": 0.8,
   "region": [
    0,
    0,
@@ -243,8 +243,8 @@
  },
  "form_dark_check": {
   "channel": 24,
-  "off": 0.011,
-  "mean": 0.7,
+  "off": 0.014,
+  "mean": 1.0,
   "region": [
    0,
    0,
@@ -309,8 +309,8 @@
  },
  "form_check_hover": {
   "channel": 24,
-  "off": 0.011,
-  "mean": 0.6,
+  "off": 0.015,
+  "mean": 0.8,
   "region": [
    0,
    0,
