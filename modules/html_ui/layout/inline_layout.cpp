@@ -119,6 +119,15 @@ struct InlineMetrics {
 	uint8_t align_kind = 0; // 0 normal, 1 top, 2 bottom
 };
 
+// A glyph drawn by a fallback font (not its run's primary one) whose ascent or descent, rounded as Chrome does, is more than the
+// primary font's: with line-height: normal it makes the line taller (Chrome counts the fonts a line uses). By paragraph offset.
+struct UsedFontExtent {
+	int start = 0;
+	float asc = 0.0f;
+	float desc = 0.0f;
+	bool operator<(const UsedFontExtent &p_o) const { return start < p_o.start; }
+};
+
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
@@ -137,6 +146,7 @@ struct Ifc {
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
+	LocalVector<UsedFontExtent> used_fonts; // sorted by start; empty for vertical text
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
@@ -815,10 +825,47 @@ struct InlineBuilder {
 		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
+		ifc.used_fonts.clear();
+		// The run a glyph belongs to: its style's primary font and its extent, for the used-fonts check below.
+		int run = -1;
+		RID run_primary;
+		float run_asc = 0.0f, run_desc = 0.0f, run_fs = 0.0f;
 		for (int i = 0; i < gc; i++) {
 			const Glyph &g = glyphs[i];
 			if (g.start < 0 || g.start >= n) {
 				continue;
+			}
+			if (!ifc.vertical && ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
+					run = -1;
+					run_primary = RID();
+					for (int k = 0; k < (int)ifc.items.size(); k++) {
+						const Item &it = ifc.items[k];
+						if (it.kind == ITEM_TEXT && g.start >= it.start && g.start < it.end) {
+							run = k;
+							const ComputedStyle &rs = istyle(it);
+							if (rs.line_height.kind == LineHeight::NORMAL) {
+								const FontMetricsPx fm = ctx.font_metrics(rs);
+								const TypedArray<RID> rids = fm.font.is_valid() ? fm.font->get_rids() : TypedArray<RID>();
+								if (!rids.is_empty()) {
+									run_primary = rids[0];
+									run_asc = fm.ascent;
+									run_desc = fm.descent;
+									run_fs = rs.font_size;
+								}
+							}
+							break;
+						}
+					}
+				}
+				if (run_primary.is_valid() && g.font_rid != run_primary) {
+					// Unhinted metrics are linear in the size (as in measure_font_metrics()): measure big, scale to the fractional size.
+					const float a = Math::round(ts->font_get_ascent(g.font_rid, 1000) * run_fs / 1000.0f);
+					const float d = Math::round(ts->font_get_descent(g.font_rid, 1000) * run_fs / 1000.0f);
+					if (a > run_asc || d > run_desc) {
+						ifc.used_fonts.push_back({ g.start, a, d });
+					}
+				}
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				float glyph_advance = g.advance;
@@ -843,6 +890,9 @@ struct InlineBuilder {
 			if (g.count > 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL) && g.end >= 0 && g.end <= n) {
 				ifc.gend[g.end] = 1;
 			}
+		}
+		if (ifc.used_fonts.size() > 1) {
+			ifc.used_fonts.sort();
 		}
 		// word-break: keep-all: no break between letters of Chinese, Japanese or Korean text (only at spaces and punctuation).
 		for (const Item &it : ifc.items) {
@@ -2646,6 +2696,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_TEXT: {
 					has_content = true;
 					mark_chain(b(p.box).parent);
+					if (!ifc.used_fonts.is_empty() && p.hi > p.lo) {
+						// line-height: normal counts a fallback font a glyph of this piece is drawn with (the glyphs are in the paragraph's order).
+						const InlineMetrics &tm = get_metrics(b(p.box).parent, get_metrics);
+						if (tm.align_kind == 0) {
+							int lo = 0, hi = (int)ifc.used_fonts.size();
+							while (lo < hi) {
+								const int mid = (lo + hi) / 2;
+								if (ifc.used_fonts[mid].start < p.lo) {
+									lo = mid + 1;
+								} else {
+									hi = mid;
+								}
+							}
+							for (int k = lo; k < (int)ifc.used_fonts.size() && ifc.used_fonts[k].start < p.hi; k++) {
+								top_rel = MIN(top_rel, tm.shift - ifc.used_fonts[k].asc);
+								bottom_rel = MAX(bottom_rel, tm.shift + ifc.used_fonts[k].desc);
+							}
+						}
+					}
 				} break;
 				case PK_OPEN:
 				case PK_CLOSE: {
