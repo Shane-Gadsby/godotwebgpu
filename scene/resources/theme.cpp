@@ -247,6 +247,9 @@ String Theme::validate_type_name(const String &p_name) {
 
 // Fallback values for theme item types, configurable per theme.
 void Theme::set_default_base_scale(float p_base_scale) {
+	if (!stylesheet_applying) {
+		default_base_scale_linked = false;
+	}
 	if (default_base_scale == p_base_scale) {
 		return;
 	}
@@ -2125,6 +2128,7 @@ void Theme::clear() {
 	variation_links.clear();
 	default_font_linked = false;
 	default_font_size_linked = false;
+	default_base_scale_linked = false;
 	stylesheet_variables.clear();
 	stylesheet_variable_texts.clear();
 	stylesheet_variable_overrides.clear();
@@ -2297,7 +2301,7 @@ void Theme::_type_edited(DataType p_data_type, const StringName &p_theme_type) {
 }
 
 void Theme::_validate_property(PropertyInfo &p_property) const {
-	if ((p_property.name == "default_font" && default_font_linked) || (p_property.name == "default_font_size" && default_font_size_linked)) {
+	if ((p_property.name == "default_font" && default_font_linked) || (p_property.name == "default_font_size" && default_font_size_linked) || (p_property.name == "default_base_scale" && default_base_scale_linked)) {
 		p_property.usage = LINKED_USAGE;
 	}
 }
@@ -2408,6 +2412,10 @@ void Theme::_remove_linked_items() {
 		default_font_size = -1;
 		default_font_size_linked = false;
 	}
+	if (default_base_scale_linked) {
+		default_base_scale = 0.0;
+		default_base_scale_linked = false;
+	}
 }
 
 void Theme::_register_stylesheet_theme(bool p_register) {
@@ -2491,7 +2499,7 @@ Dictionary Theme::get_stylesheet_variable_overrides() const {
 }
 
 void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
-	const bool had_links = !item_links.is_empty() || !variation_links.is_empty() || default_font_linked || default_font_size_linked || !stylesheet_variables.is_empty();
+	const bool had_links = !item_links.is_empty() || !variation_links.is_empty() || default_font_linked || default_font_size_linked || default_base_scale_linked || !stylesheet_variables.is_empty();
 	if (!had_links && stylesheet.is_null() && stylesheet_variable_overrides.is_empty()) {
 		return;
 	}
@@ -2584,6 +2592,13 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 				default_font_size_linked = true;
 				default_font_size_link = ItemLink();
 				default_font_size_link.declaration = vformat("root font scale %s", String::num(root_font_scale));
+			}
+			// `:root { --godot-default-base-scale: 1.25 }` is the theme's default base scale.
+			if (const Variant *scale = stylesheet_variables.getptr("--godot-default-base-scale")) {
+				if (scale->get_type() == Variant::FLOAT && (float)*scale > 0.0f && !has_default_base_scale()) {
+					set_default_base_scale((float)*scale);
+					default_base_scale_linked = true;
+				}
 			}
 		}
 	}

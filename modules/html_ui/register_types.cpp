@@ -74,6 +74,7 @@
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
 #include "editor/theme_variant_preview.h"
+#include "editor/theme_stylesheet_export.h"
 #endif
 
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
@@ -114,6 +115,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_ABSTRACT_CLASS(HtmlUI::ThemeVariantPreview); // Project > Tools > Preview Theme Variant.
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
+		EditorPlugins::add_by_type<HtmlUIThemeStylesheetEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
 #endif
