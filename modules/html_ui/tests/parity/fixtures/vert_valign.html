@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="parity-tolerance" content="1.1">
+<title>vert_valign</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;height:150px;width:150px;background:#eee}
+#c1{left:10px;writing-mode:vertical-lr}
+#c2{left:180px;writing-mode:vertical-rl}
+#c3{left:350px;writing-mode:vertical-lr;line-height:30px}
+#c4{left:520px;writing-mode:vertical-rl;line-height:30px}
+.sup{vertical-align:super}.sub{vertical-align:sub}.top{vertical-align:top}.bot{vertical-align:bottom}.tt{vertical-align:text-top}.tb{vertical-align:text-bottom}.mid{vertical-align:middle}.len{vertical-align:6px}.big{font-size:24px}
+</style>
+</head>
+<body>
+<div class="c" id="c1">日<span class="sup" id="a1">上</span>本<span class="sub" id="a2">下</span>語<span class="top big" id="a3">頂</span>文<span class="bot big" id="a4">底</span>章</div>
+<div class="c" id="c2">日<span class="sup" id="b1">上</span>本<span class="sub" id="b2">下</span>語<span class="top big" id="b3">頂</span>文<span class="bot big" id="b4">底</span>章</div>
+<div class="c" id="c3">日<span class="tt big" id="d1">頂</span>本<span class="tb big" id="d2">底</span>語<span class="mid big" id="d3">中</span>文<span class="len" id="d4">長</span>章</div>
+<div class="c" id="c4">日<span class="tt big" id="e1">頂</span>本<span class="tb big" id="e2">底</span>語<span class="mid big" id="e3">中</span>文<span class="len" id="e4">長</span>章</div>
+</body>
+</html>

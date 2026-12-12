@@ -148,7 +148,7 @@ struct Ifc {
 	LocalVector<Item> items;
 	String text;
 	LocalVector<float> adv;
-	LocalVector<UsedFontExtent> used_fonts; // sorted by start; empty for vertical text
+	LocalVector<UsedFontExtent> used_fonts; // sorted by start
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
@@ -932,7 +932,7 @@ struct InlineBuilder {
 			if (g.start < 0 || g.start >= n) {
 				continue;
 			}
-			if (!ifc.vertical && ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+			if (ctx.b(ifc.root).ruby != 3 && g.font_rid.is_valid() && g.index != 0 && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				if (run < 0 || g.start < ifc.items[run].start || g.start >= ifc.items[run].end) {
 					run = -1;
 					run_primary = RID();
@@ -1842,7 +1842,12 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		m.x_height = fm.x_height;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
-		leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
+		if (ifc.frame == FRAME_LR && !ifc.central) {
+			// The floor of the half-leading goes to the over side, which is the frame's bottom in vertical-lr (the extents are swapped above).
+			leaded_extents(m.line_height, desc_for_lead, asc_for_lead, m.desc, m.asc);
+		} else {
+			leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
+		}
 		if (s.text_emphasis_shape != 0) {
 			// text-emphasis marks go beside the content area; what the line's half-leading does not give them makes the line taller on that side.
 			const float mark = Math::round(0.35f * s.font_size);
@@ -1860,6 +1865,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			BoxId parent = b(p_box).parent;
 			const InlineMetrics pm = self(parent, self);
 			const VerticalAlign &va = s.vertical_align;
+			// Shifts are worked out in the line's own terms: positive towards the under side. The frame's down is under, except in
+			// vertical-lr, where the over side is the frame's bottom (so its extents change places and the shift changes sign).
+			const bool lr = ifc.frame == FRAME_LR;
+			const float over = lr ? m.desc : m.asc, under = lr ? m.asc : m.desc;
+			const float p_over = lr ? pm.font_desc : pm.font_asc, p_under = lr ? pm.font_asc : pm.font_desc;
 			float rel = 0.0f;
 			switch (va.kind) {
 				case VerticalAlign::BASELINE:
@@ -1871,28 +1881,28 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					rel = -Math::floor((pm.font_size / 3.0f + 1.0f) * 64.0f) / 64.0f;
 					break;
 				case VerticalAlign::TEXT_TOP:
-					rel = m.asc - pm.font_asc;
+					rel = over - p_over;
 					break;
 				case VerticalAlign::TEXT_BOTTOM:
-					rel = pm.font_desc - m.desc;
+					rel = p_under - under;
 					break;
 				case VerticalAlign::MIDDLE:
-					rel = -pm.x_height / 2.0f + (m.asc - m.desc) / 2.0f;
+					rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
 					break;
 				case VerticalAlign::BASELINE_MIDDLE:
-					rel = (m.asc - m.desc) / 2.0f;
+					rel = (over - under) / 2.0f;
 					break;
 				case VerticalAlign::LENGTH:
 					rel = -resolve_len(va.length, m.line_height);
 					break;
 				case VerticalAlign::TOP:
-					m.align_kind = 1;
+					m.align_kind = lr ? 2 : 1; // (line-over is the logical bottom in vertical-lr)
 					break;
 				case VerticalAlign::BOTTOM:
-					m.align_kind = 2;
+					m.align_kind = lr ? 1 : 2;
 					break;
 			}
-			m.shift = pm.shift + rel;
+			m.shift = pm.shift + (lr ? -rel : rel);
 		}
 		cache[p_box] = m;
 		return *cache.getptr(p_box);
@@ -3008,8 +3018,14 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 								}
 							}
 							for (int k = lo; k < (int)ifc.used_fonts.size() && ifc.used_fonts[k].start < p.hi; k++) {
-								top_rel = MIN(top_rel, tm.shift - ifc.used_fonts[k].asc);
-								bottom_rel = MAX(bottom_rel, tm.shift + ifc.used_fonts[k].desc);
+								float ua = ifc.used_fonts[k].asc, ud = ifc.used_fonts[k].desc;
+								if (ifc.central) {
+									ua = ud = (ua + ud) / 2.0f; // the central baseline centres the content area
+								} else if (ifc.frame == FRAME_LR) {
+									SWAP(ua, ud); // the over side is the frame's bottom
+								}
+								top_rel = MIN(top_rel, tm.shift - ua);
+								bottom_rel = MAX(bottom_rel, tm.shift + ud);
 							}
 						}
 					}
@@ -3042,6 +3058,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
 						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
 					}
+					const bool lr = ifc.frame == FRAME_LR; // (see get_metrics: the over side is the frame's bottom there)
+					const float over = lr ? D : A, under = lr ? A : D;
+					const float p_over = lr ? pm.font_desc : pm.font_asc, p_under = lr ? pm.font_asc : pm.font_desc;
 					float rel = 0.0f;
 					uint8_t kind = 0;
 					switch (as.vertical_align.kind) {
@@ -3054,27 +3073,30 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							rel = -Math::floor((pm.font_size / 3.0f + 1.0f) * 64.0f) / 64.0f;
 							break;
 						case VerticalAlign::TEXT_TOP:
-							rel = A - pm.font_asc;
+							rel = over - p_over;
 							break;
 						case VerticalAlign::TEXT_BOTTOM:
-							rel = pm.font_desc - D;
+							rel = p_under - under;
 							break;
 						case VerticalAlign::MIDDLE:
-							rel = -pm.x_height / 2.0f + (A - D) / 2.0f;
+							rel = -pm.x_height / 2.0f + (over - under) / 2.0f;
 							break;
 						case VerticalAlign::BASELINE_MIDDLE:
-							rel = (A - D) / 2.0f;
+							rel = (over - under) / 2.0f;
 							break;
 						case VerticalAlign::LENGTH: {
 							FontMetricsPx fm = font_metrics(as);
 							rel = -resolve_len(as.vertical_align.length, resolve_line_height(as, fm));
 						} break;
 						case VerticalAlign::TOP:
-							kind = 1;
+							kind = lr ? 2 : 1;
 							break;
 						case VerticalAlign::BOTTOM:
-							kind = 2;
+							kind = lr ? 1 : 2;
 							break;
+					}
+					if (lr) {
+						rel = -rel;
 					}
 					if (kind == 0) {
 						float sh = pm.shift + rel;
