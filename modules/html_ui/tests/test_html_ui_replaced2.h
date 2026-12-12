@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_replaced2.h                                            */
+/*  test_html_ui_replaced2.h                                              */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,6 +30,15 @@
 
 #pragma once
 
+#include "core/io/file_access.h"
+#include "core/io/image.h"
+#include "scene/gui/video_stream_player.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/viewport.h"
+#include "scene/resources/font.h"
+#include "scene/resources/image_texture.h"
+#include "servers/audio/audio_driver.h"
+#include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -39,16 +48,6 @@
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-
-#include "core/io/file_access.h"
-#include "core/io/image.h"
-#include "scene/main/scene_tree.h"
-#include "servers/audio/audio_driver.h"
-#include "servers/audio/audio_server.h"
-#include "scene/gui/video_stream_player.h"
-#include "scene/main/viewport.h"
-#include "scene/resources/font.h"
-#include "scene/resources/image_texture.h"
 
 // Task 188: @font-face unicode-range, env(), image-set(), SVG (inline and as an image), <canvas> textures, <video> state and
 // <iframe>. The sizes are what Chrome 159 gives for the same markup (the replaced2_* parity fixtures hold the rest of them).

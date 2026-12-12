@@ -32,9 +32,9 @@
 
 #include "../dom/html_limits.h"
 #include "../layout/media_provider.h"
-#include "svg_raster.h"
 #include "../view/form_controls.h"
 #include "filter_effects.h"
+#include "svg_raster.h"
 
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"

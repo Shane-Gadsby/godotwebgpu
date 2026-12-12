@@ -45,6 +45,19 @@
 				The accessibility tree as indented text, one node per line ([code]heading "Settings" [level=1][/code]), for logs and reports.
 			</description>
 		</method>
+		<method name="get_env_variable">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Returns what [method set_env_variable] set for [param name], or an empty string.
+			</description>
+		</method>
+		<method name="get_raster_scale">
+			<return type="float" />
+			<description>
+				Returns the scale set by [method set_raster_scale]; 0 when it follows the display.
+			</description>
+		</method>
 		<method name="retranslate">
 			<return type="void" />
 			<description>
@@ -55,6 +68,14 @@
 			<return type="Array" />
 			<description>
 				Returns the boxes whose text does not fit: each entry is a [Dictionary] with [code]element[/code] ([HtmlElement]), [code]rect[/code] ([Rect2], its border box in the view), [code]overflow[/code] ([Vector2], how far the text goes past the right and bottom edges of the padding box) and [code]ellipsis[/code] ([bool], the text is cut by [code]text-overflow: ellipsis[/code]). A box is the limit of its text when it clips ([code]overflow[/code] other than [code]visible[/code]) or has a [code]width[/code] or [code]height[/code] of its own. Use it with pseudolocalisation (project settings [code]internationalization/pseudolocalization[/code], with an expansion ratio) to find the layouts a longer translation breaks.
+			</description>
+		</method>
+		<method name="set_env_variable">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="String" />
+			<description>
+				Sets the variable [code]env(name)[/code] reads, with CSS text such as [code]"24px"[/code]; an empty [param value] takes it away. [code]env()[/code] works wherever [code]var()[/code] does and takes a fallback: [code]env(safe-area-inset-top, 8px)[/code]. The view fills in [code]safe-area-inset-top/right/bottom/left[/code] from the display's safe area (cut-outs, rounded corners, a TV's overscan, as far as it overlaps this view; 0 on a desktop window), [code]titlebar-area-x/y/width/height[/code] while the window extends into its title bar, and [code]keyboard-inset-top/right/bottom/left/width/height[/code] while the on-screen keyboard is up. A variable set here wins over those, so a console's title-safe margin can be set by the game.
 			</description>
 		</method>
 		<method name="set_fallback_fonts" qualifiers="static">
@@ -114,6 +135,13 @@
 			<param index="2" name="script" type="Script" default="null" />
 			<description>
 				Like [method register_component], with the template as text and the script as a resource.
+			</description>
+		</method>
+		<method name="set_raster_scale">
+			<return type="void" />
+			<param index="0" name="scale" type="float" />
+			<description>
+				Sets the device pixels per CSS pixel that SVG is rasterised at, and that [code]image-set()[/code], [code](resolution)[/code] and [code]devicePixelRatio[/code]-style queries see. [code]0[/code] (the default) follows the display's scale and the scale the canvas has (content scale, stretch, a scaled parent). An SVG is drawn again, at the new size, when this changes.
 			</description>
 		</method>
 		<method name="unregister_component" qualifiers="static">
@@ -490,6 +518,12 @@
 		</member>
 		<member name="auto_lang" type="bool" setter="set_auto_lang" getter="get_auto_lang" default="true">
 			When [code]true[/code], the root element's [code]lang[/code] is the locale ([code]fr-CA[/code] for [code]fr_CA[/code]) and follows it, which is what [code]:lang()[/code], the choice of CJK glyph forms and the fallback fonts read. Turn it off to keep the [code]lang[/code] the page was written with.
+		</member>
+		<member name="max_iframe_depth" type="int" setter="set_max_iframe_depth" getter="get_max_iframe_depth" default="3" experimental="">
+			How many [code]&lt;iframe&gt;[/code]s may sit inside one another. A frame past it stays empty and one warning is printed.
+		</member>
+		<member name="max_svg_cache_bytes" type="int" setter="set_max_svg_cache_bytes" getter="get_max_svg_cache_bytes" default="33554432" experimental="">
+			How many bytes of rasterised SVG the page may keep for reuse (width x height x 4 per picture; one cache is shared by all views). The least recently used go first when it is full, and a picture the page still draws is not freed by that.
 		</member>
 		<member name="report_text_overflow" type="bool" setter="set_report_text_overflow" getter="get_report_text_overflow" default="false">
 			When [code]true[/code], every box whose text does not fit (see [method find_text_overflows]) gets a red outline, and a warning lists them when the set changes. For checking a layout against pseudolocalised or long translations.

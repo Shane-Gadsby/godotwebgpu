@@ -61,8 +61,6 @@ func _run() -> void:
 		view.size = Vector2(SIZE)
 		view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 		view.call("update_now")
-		if OS.get_environment("SHOT_DEBUG") != "":
-			print("  scale ", (view as Control).get_screen_transform().get_scale(), " final ", root.get_final_transform().get_scale(), " win ", root.size)
 		# Let the canvas items reach the screen: a few frames, then read the window back.
 		for k in 4:
 			await process_frame

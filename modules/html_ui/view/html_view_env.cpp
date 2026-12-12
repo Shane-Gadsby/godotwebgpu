@@ -30,9 +30,8 @@
 
 // HtmlView: the variables env() reads (CSS Environment Variables 1): safe area, title bar area, on-screen keyboard.
 
-#include "html_view.h"
-
 #include "../style/css_values.h"
+#include "html_view.h"
 
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  html_media.cpp                                                      */
+/*  html_media.cpp                                                        */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -34,10 +34,10 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
-#include "servers/audio/audio_server.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/video_stream.h"
+#include "servers/audio/audio_server.h"
 
 namespace HtmlUI {
 
@@ -80,13 +80,13 @@ void MediaHost::_request_layout() {
 
 void MediaHost::clear() {
 	for (const KeyValue<NodeId, Video> &kv : videos) {
-		if (::Node *p = ObjectDB::get_instance< ::Node>(kv.value.player)) {
+		if (::Node *p = ObjectDB::get_instance<::Node>(kv.value.player)) {
 			view->remove_child(p);
 			memdelete(p);
 		}
 	}
 	for (const KeyValue<NodeId, Frame> &kv : frames) {
-		if (::Node *c = ObjectDB::get_instance< ::Node>(kv.value.child)) {
+		if (::Node *c = ObjectDB::get_instance<::Node>(kv.value.child)) {
 			view->remove_child(c);
 			memdelete(c);
 		}
@@ -113,7 +113,7 @@ void MediaHost::end_sync() {
 		}
 	}
 	for (NodeId n : gone) {
-		if (::Node *p = ObjectDB::get_instance< ::Node>(videos[n].player)) {
+		if (::Node *p = ObjectDB::get_instance<::Node>(videos[n].player)) {
 			view->remove_child(p);
 			memdelete(p);
 		}
@@ -126,7 +126,7 @@ void MediaHost::end_sync() {
 		}
 	}
 	for (NodeId n : gone) {
-		if (::Node *c = ObjectDB::get_instance< ::Node>(frames[n].child)) {
+		if (::Node *c = ObjectDB::get_instance<::Node>(frames[n].child)) {
 			view->remove_child(c);
 			memdelete(c);
 		}
@@ -283,7 +283,7 @@ void MediaHost::_sync_video(NodeId p_node) {
 	Video &v = videos[p_node];
 	const uint32_t gen = dom.get(p_node).generation;
 	if (v.generation != gen) {
-		if (::Node *old = ObjectDB::get_instance< ::Node>(v.player)) {
+		if (::Node *old = ObjectDB::get_instance<::Node>(v.player)) {
 			view->remove_child(old);
 			memdelete(old);
 		}
@@ -444,7 +444,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 	Frame &f = frames[p_node];
 	const uint32_t gen = dom.get(p_node).generation;
 	if (f.generation != gen) {
-		if (::Node *old = ObjectDB::get_instance< ::Node>(f.child)) {
+		if (::Node *old = ObjectDB::get_instance<::Node>(f.child)) {
 			view->remove_child(old);
 			memdelete(old);
 		}
@@ -468,6 +468,7 @@ void MediaHost::_sync_frame(NodeId p_node) {
 		if (!child) {
 			child = memnew(HtmlView);
 			child->iframe_depth = view->iframe_depth + 1;
+			child->set_content_minimum_size(false); // the frame is exactly the box the page gives it, whatever its document wants
 			view->add_child(child, false, ::Node::INTERNAL_MODE_BACK);
 			f.child = child->get_instance_id();
 		}
