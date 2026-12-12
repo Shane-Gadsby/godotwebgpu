@@ -86,6 +86,8 @@ public:
 	float strength = 0.0f; // `action`: how far the input is pressed (0..1)
 	float progress = 0.0f; // `holdstart`, `holdprogress`, `holdcomplete`, `holdcancel`: 0..1
 	String return_value; // `close`: the dialog's return value
+	String old_state; // `beforetoggle`, `toggle`: "closed" or "open"
+	String new_state;
 
 	// Pointer events (pointerdown, pointermove, pointerup, pointercancel, gotpointercapture, lostpointercapture) and every
 	// mouse event: which pointer, and what kind. The mouse is pointer 1; a touch is 2 + its index.
@@ -177,6 +179,9 @@ public:
 	float get_strength() const { return strength; }
 	float get_progress() const { return progress; }
 	String get_return_value() const { return return_value; }
+	String get_old_state() const { return old_state; }
+	String get_new_state() const { return new_state; }
+	Ref<HtmlElement> get_source() const { return get_related_target(); } // `beforetoggle`, `toggle`: the element that invoked the popover
 
 	// DOM `key` and `code` strings for a Godot key event (UI Events: KeyboardEvent.key / .code).
 	static String dom_key_for(const Ref<InputEventKey> &p_event);

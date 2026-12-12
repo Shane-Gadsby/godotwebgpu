@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>top_dialog_auto_size</title>
+<meta name="parity-open" content="modal:#d">
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden;background:#f4f1ea;color:#222}
+body{margin:0;padding:24px}
+
+.card{display:inline-block;width:220px;height:120px;margin:0 16px 16px 0;padding:12px;background:#fff;border:1px solid #ccc;border-radius:8px}
+.c1{background:#ffd9a8}.c2{background:#bfe3ff}.c3{background:#d6f5c7}
+dialog{width:340px;padding:20px;border:0;border-radius:12px;background:#fff;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(24,34,90,.55)}
+dialog h2{margin:0 0 8px}
+dialog button{margin-top:12px;padding:6px 14px}
+</style></head><body><h1>Library</h1><div class="card c1">Atlas</div><div class="card c2">Almanac</div><div class="card c3">Herbarium</div><div class="card">Bestiary</div><div class="card c1">Codex</div><div class="card c2">Gazetteer</div>
+<dialog id="d"><h2>Delete this shelf?</h2><p>Eleven books are on it. They go to the bin.</p><button id="ok" value="ok">Delete</button> <button value="cancel">Keep</button></dialog></body></html>

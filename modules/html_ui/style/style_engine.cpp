@@ -742,6 +742,10 @@ static uint32_t invalidation_state_bits(PseudoClass p_pseudo) {
 			return STATE_GAMEPAD;
 		case PSEUDO_OPEN:
 			return STATE_OPEN;
+		case PSEUDO_POPOVER_OPEN:
+			return STATE_POPOVER_OPEN;
+		case PSEUDO_TOP_LAYER:
+			return STATE_TOP_LAYER;
 		case PSEUDO_VALID:
 		case PSEUDO_INVALID:
 			return STATE_INVALID;
@@ -1742,6 +1746,9 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
+		case CSS_RULE_POSITION_TRY:
+			position_try[StringName(r.name)] = &r;
+			break;
 		case CSS_RULE_FONT_FACE:
 			font_faces.push_back(&r);
 			break;
@@ -1923,6 +1930,7 @@ void StyleEngine::Impl::rebuild_index() {
 		pseudo_selectors[i].clear();
 	}
 	keyframes.clear();
+	position_try.clear();
 	font_faces.clear();
 	registered.clear();
 	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
@@ -2420,6 +2428,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 			ctx.root_font_size = root_font_size = s.font_size;
 		}
 	}
+	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
+		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {
 		css_apply_forced_colors(s, p_parent, p_dom, p_node, is_root, env.prefers_dark);
@@ -2634,6 +2645,7 @@ void StyleEngine::set_max_animations(int32_t p_max) {
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
+	r_result.position_try_rules = &I.position_try;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
@@ -2689,7 +2701,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		if (!I.has_any_pseudo_rules()) {
 			return false;
 		}
-		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
+		for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 			if (r_result.pseudo_index.has((uint64_t(p_element) << 8) | uint64_t(pe))) {
 				return true;
 			}
@@ -2771,7 +2783,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			ComputedStyle ns;
 			int kw = 3;
 			uint64_t share_key = 0;
-			bool shareable = parent_style && !I.has_attr_function;
+			bool shareable = parent_style && !I.has_attr_function && !(p_dom.get(child).state & STATE_TOP_LAYER); // its position is forced
 			// `inherit` on a property that does not inherit reads the parent's computed value, which the share key holds as the
 			// parent's style class (a class names exactly one computed style), so it does not stop sharing. (The first version
 			// of sharing refused on it, and the UA stylesheet's `vertical-align: inherit` made that every page.)
@@ -2911,11 +2923,12 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				cn.style_index = slot;
 			}
 			// Pseudo-elements.
-			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_FIRST_LETTER; pe++) {
+			for (int pe = PSEUDO_ELEMENT_BEFORE; pe <= PSEUDO_ELEMENT_BACKDROP; pe++) {
 				uint64_t key = (uint64_t(child) << 8) | uint64_t(pe);
 				const int32_t *existing = r_result.pseudo_index.getptr(key);
 				bool present = false;
-				if (I.has_pseudo_rules[pe]) {
+				// ::backdrop only exists on an element in the top layer.
+				if (I.has_pseudo_rules[pe] && (pe != PSEUDO_ELEMENT_BACKDROP || (p_dom.get(child).state & STATE_TOP_LAYER))) {
 					I.cascade.clear();
 					I.collect_matches(p_dom, child, (PseudoElement)pe, &I.filter, I.cascade, &r_result.styles[slot]);
 					if (pe == PSEUDO_ELEMENT_FIRST_LINE || pe == PSEUDO_ELEMENT_FIRST_LETTER) {

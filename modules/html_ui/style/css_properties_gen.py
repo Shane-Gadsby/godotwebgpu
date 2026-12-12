@@ -38,6 +38,7 @@ SHORTHAND_KINDS = [
     "timeline",
     "columns",
     "columnrule",
+    "positiontry",
 ]
 ANIM_KINDS = [
     "none",

@@ -9699,6 +9699,16 @@ and never mix the two; and compare against the same scene with only the one swit
    material that does the engine's clip-children body itself: the colour is the group's picture (`hint_screen_texture`) and
    the alpha the shape's coverage, as `mask_shader_code()` in `paint/canvas_painter.cpp` does. It is a separate shader,
    because using the screen texture makes the engine copy the back buffer for every item with that material.
+138. **A WebGPU template cannot run Compatibility, and a WebGL template cannot run Forward+: the renderer is a property of the
+   build, not of the pack** (2026-12-12, §4.133). The Web preset's renderer now picks a template (`web` or `web_webgl`), so
+   a pack made for one is only as good as the template that loads it. Three things cost time. The WebGL template is the same
+   source with `webgpu=no`, so it silently inherits every `RD_ENABLED`-less path: a fork file that is shared code but sat in
+   a `rendering_device` block (`virtual_geometry_data.cpp`) fails only at the link, as undefined symbols from `Mesh`. The two
+   variants must not share `bin/` names (objects, `.wasm`, zip), or building one rebuilds the other: detect.py's `.webgl`
+   suffix. And the engine JS is checked by Closure under CI's `dev_mode` (`JSC_STRICT_INEXISTENT_PROPERTY` on a plain
+   `{!Object}` parameter, `err.message` on `*`), which no local run notices without `use_closure_compiler=yes`; build the
+   one target, `scons platform=web ... use_closure_compiler=yes bin/godot.web.template_release.wasm32.nothreads.webgl.engine.js`,
+   to check a JS change in seconds.
 
 ## 4. Archive: completed work
 
@@ -12995,6 +13005,73 @@ cubemap and a 3D texture as VRAM Compressed, exports a Linux preset (S3TC/BPTC, 
 options off (a Linux preset refuses to export with no texture format), and runs both packs with the Linux release template
 on lavapipe under Xvfb, checking sizes and colours. Before the plugin the Web pack loaded none of the six; with it all pass.
 Not checked in a browser: the converted files are the ones a Lossless import produces, which the web export already loads.
+
+### 4.133 The Web export picks its renderer: WebGPU, WebGL 2, or WebGPU with a WebGL 2 fallback (December 2026) *(board task 227)*
+
+User request: the WebGL renderer as a Web export option beside WebGPU, and the fallback "100% wanted". Until now the
+renderer followed `rendering/renderer/rendering_method.web` alone, the templates were WebGPU-only (`webgpu=yes
+opengl3=no`), and a Compatibility project on them was a black canvas (§3 trap 44).
+
+**The option.** `variant/renderer` on the Web preset (enum, `platform/web/export/web_renderer.h` holds what each value
+means, so a doctest can check it): **WebGPU** (default, exports made before the option behave as they did), **WebGL 2
+(Compatibility)**, **WebGPU with WebGL 2 fallback**. The class doc (`platform/web/doc_classes/EditorExportPlatformWeb.xml`)
+is its tooltip.
+
+**Separate templates.** `webgpu=no opengl3=yes` builds the WebGL 2 engine; `platform/web/detect.py` gives it a `.webgl`
+suffix (objects, binaries, zip sit beside the WebGPU variant's in one `bin/`) and refuses a web build with neither renderer.
+Templates are `web_webgl[_dlink][_nothreads]_{debug,release}.zip`. A WebGPU export carries no GLES3 code, a WebGL one no
+WebGPU driver. The webgpu=no web build did not link on this fork: `servers/rendering/virtual_geometry_data.cpp` (pure file
+format code that `Mesh` and the meshoptimizer builder call) was compiled only with a RenderingDevice; it now always is.
+Nothing else needed a guard: every other fork feature already sits behind `RD_ENABLED` or falls back. Sizes (release,
+no threads, no extensions): WebGPU zip 14.6 MB with a 44.4 MB `.wasm`, WebGL 2 zip 11.2 MB with a 34.9 MB `.wasm`. The
+WebGL zip also carries `godot.glue.js`, the Emscripten glue without the `Engine` class (see the fallback). `build-linux.sh`
+(`--web-renderers webgpu,webgl`, `--skip-webgl`), `build.sh` and `build-macos.sh` (`--skip-webgl`), `build-windows.ps1`
+(`-SkipWebGL`) build the WebGL pair right after the WebGPU pair and the rest of the matrix after it; `web_builds.yml` has
+eight more matrix entries (no glslang), `package_release_tpz.py` names them. The WebGL variants were not built by the
+scripts in this task (only the equivalent scons lines), nor the dlink and threaded ones.
+
+**WebGL 2 export.** The page's config gets `renderingDriver: "opengl3"` and the engine is started with
+`--rendering-method gl_compatibility --rendering-driver opengl3` (`main.cpp` lets the command line win over the project, so
+the same pack serves both builds; the exported project also stores `rendering_method.web = gl_compatibility`). The
+`shader_baker` feature tag is not set, so nothing is baked and no `.shaders.pck` or `.shaders_extra.bin` is written (the
+`shader_baker/*` options are hidden). VRAM compression is the preset's two checkboxes as before, which is stock Godot's rule
+(S3TC/BPTC for desktop, ETC2/ASTC for mobile).
+
+**Fallback.** One export, one main pack, two engines: `<name>.wasm` (WebGPU, with the page's `<name>.js`) and
+`<name>.webgl.wasm` plus `<name>.webgl.js`, the WebGL template's glue (`<name>.webgl.side.wasm` with extensions).
+`config.webglFallback = {executable, glue, args}` tells the shell, and `Engine` (`platform/web/js/engine/engine.js`) decides,
+so a custom HTML shell that calls `prefetch()` and `startGame()` gets the fallback unchanged. `chooseRenderer()` asks the
+browser for a WebGPU adapter (the request the shell always made) and runs WebGPU on a hardware adapter with `maxBindGroups`
+of at least 4; no `navigator.gpu`, no adapter, a software adapter (`info.isFallbackAdapter`: it would run Forward Mobile
+slower than WebGL does on the same machine, trap 43) or a `requestDevice()` that rejects switch to WebGL: the glue is loaded
+by a script tag (its `var Godot` replaces the WebGPU build's factory; `Engine.load` is now keyed by path), `loadExecutable`
+points at `<name>.webgl`, the Compatibility command line is appended, `shaderPack` and `shaderExtras` are dropped. One
+console line names the renderer and why (`[Godot] Renderer: WebGL 2 (Compatibility), because ...`; the WebGPU line comes
+after its device exists, so a failed device gives one line, not two) and a `godot-renderer` event goes to `window`.
+`Engine.prototype.getRenderingDriver()` is what a shell reads after the fact (`full-size.html` waits for WebGPU's first
+frame only when WebGPU ran). `prefetch()` decides first, so the start screen downloads the files of the renderer that will
+run and no others. **Texture packs:** the choice already took a device or adapter for WebGPU and a throwaway WebGL 2
+context otherwise, so each renderer gets the family its GPU samples (BC, else ETC2/ASTC, else BC decompressed by the engine);
+both packs stay in the export. The audio worklet is shared (`locateFile` maps it to the main name). `?godot_renderer=webgl`
+or `=webgpu` forces one. PWA: the WebGL files are on-demand cache entries.
+
+**Export checks.** Missing WebGL template (errors for the main template in WebGL mode, for the second one in fallback mode,
+with `custom_template/webgl_debug|release` as the overrides); a Compatibility project with a WebGPU or fallback preset is an
+error (it was a black canvas); `get_template_bake_match()` runs for the WebGPU template only; the native-only warnings run
+for exports with a WebGPU build, and a short list of what Compatibility lacks (VoxelGI/SDFGI, SSR/SSAO/SSIL, volumetric fog
+and FogVolume, RenderingDevice scripts, TAA/FSR/occlusion culling) for exports with a WebGL build.
+
+**Tests.** `tests/editor/web_export/test_web_renderer.cpp` (`--test --test-case="*WebExport*"`: plan per mode, template
+names, the config each mode produces; made to fail by changing the fallback driver and the WebGL plan). End to end,
+`webgpu_tests/web_renderer_modes/run.sh` exports a small Forward+ fixture with a VRAM-compressed texture in each mode
+(and behind a start button) from the tree's editor and templates, and runs them in real-GPU Chrome on Xvfb: WebGPU renders
+WebGPU Forward+, WebGL renders WebGL 2 Compatibility, the fallback runs WebGPU when it is there and WebGL when
+`navigator.gpu` is deleted, `requestAdapter()` answers null, `requestDevice()` rejects, or the adapter is swiftshader
+(Playwright's bundled Chromium), and when forced either way; the engine's own report of its driver, the files fetched (the
+WebGPU engine and its shader packs never on the WebGL path, the WebGL engine never on the WebGPU path, prefetched before
+the button) and a lit frame are all checked. All 11 scenarios pass in Chrome; in Firefox all 10 that apply pass, its WebGPU
+frames being unreadable on Xvfb as always. The CI flags were checked once for the WebGL variant (`dev_mode=yes`, Closure).
+Not run: threaded and dlink WebGL templates, Safari, Android.
 
 ## 5. References: retired docs
 

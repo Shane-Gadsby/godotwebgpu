@@ -159,11 +159,13 @@ void HtmlView::set_inert(bool p_inert) {
 // Marks the subtrees the modal dialog (or HtmlView.inert) leaves out as inert, and drops dialogs that were closed or removed
 // behind the view's back. Runs at the start of every update, so elements added while a dialog is open are inert too.
 void HtmlView::_sync_scopes() {
+	_sync_popovers();
 	for (int i = modals.size() - 1; i >= 0; i--) {
 		const NodeRef &d = modals[i].dialog;
 		if (!_alive(d) || !dom.has_attribute(d.id, sn().open)) {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
+				dom.top_layer_remove(d.id);
 			}
 			modals.remove_at(i);
 		}
@@ -266,6 +268,7 @@ void HtmlView::dialog_show(NodeId p_dialog, bool p_modal) {
 		entry.previous_focus = previous;
 		modals.push_back(entry);
 		dom.set_state(p_dialog, STATE_MODAL, true);
+		dom.top_layer_add(p_dialog);
 	} else {
 		dialog_previous_focus[p_dialog] = previous;
 	}
@@ -331,6 +334,7 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 		}
 	}
 	dom.set_state(p_dialog, STATE_MODAL, false);
+	dom.top_layer_remove(p_dialog);
 	dom.remove_attribute(p_dialog, sn().open);
 	const bool focus_inside = _alive(focused) && dom.is_inclusive_ancestor(p_dialog, focused.id);
 	if (focus_inside) {
@@ -351,6 +355,11 @@ void HtmlView::dialog_close(NodeId p_dialog, const String *p_return_value) {
 }
 
 bool HtmlView::request_cancel() {
+	const NodeId top = _popover_cancel_target();
+	if (top != INVALID_NODE && !(dom.get(top).state & STATE_MODAL)) {
+		popover_hide(top); // an auto popover above the modal dialog (or above everything) closes first
+		return true;
+	}
 	const NodeId d = _top_modal();
 	if (d != INVALID_NODE) {
 		Ref<HtmlEvent> ev = _new_event("cancel", d, false, true);
@@ -744,6 +753,10 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		_mouse_button(mb);
 		return true;
 	}
+	if (String(p_action) == "html_ui_context_menu") {
+		_fire_context_menu_from_input();
+		return true;
+	}
 	// An element that asks to be held for this action.
 	if (!hold.active) {
 		const NodeId scope = _top_modal();
@@ -764,7 +777,7 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 			}
 		}
 	}
-	if (String(p_action) == "ui_cancel" && _top_modal() != INVALID_NODE) {
+	if (String(p_action) == "ui_cancel" && _popover_cancel_target() != INVALID_NODE) {
 		cancel_handled_event = p_event.ptr();
 		request_cancel();
 		return true;
@@ -1049,6 +1062,23 @@ void HtmlView::ensure_input_actions() {
 		e->set_axis_value(d.value);
 		map->action_add_event(d.name, e);
 	}
+	// The context menu key of a keyboard (Menu, Shift+F10) and the gamepad's top face button: a `contextmenu` event on the focused element.
+	if (!map->has_action("html_ui_context_menu")) {
+		map->add_action("html_ui_context_menu", 0.5f);
+		Ref<InputEventKey> menu_key;
+		menu_key.instantiate();
+		menu_key->set_keycode(Key::MENU);
+		map->action_add_event("html_ui_context_menu", menu_key);
+		Ref<InputEventKey> shift_f10;
+		shift_f10.instantiate();
+		shift_f10->set_keycode(Key::F10);
+		shift_f10->set_shift_pressed(true);
+		map->action_add_event("html_ui_context_menu", shift_f10);
+		Ref<InputEventJoypadButton> pad;
+		pad.instantiate();
+		pad->set_button_index(JoyButton::Y);
+		map->action_add_event("html_ui_context_menu", pad);
+	}
 	// The shoulder buttons page: a page of the scroll container the focus is in (the next snap position past one scrollport).
 	struct ButtonDef {
 		const char *name;
@@ -1068,6 +1098,36 @@ void HtmlView::ensure_input_actions() {
 		e->set_button_index(d.button);
 		map->action_add_event(d.name, e);
 	}
+}
+
+// The `contextmenu` event of the keyboard and the gamepad (Chrome fires it from the Menu key, on the focused element, at the middle of
+// its box): the target is the focused element, else the top modal dialog, else the body; with the virtual cursor on and nothing focused
+// it is the cursor's position. `pointer_type` says which device asked ("keyboard" or "gamepad").
+void HtmlView::_fire_context_menu_from_input() {
+	update_now();
+	NodeId target = _alive(focused) ? focused.id : _top_modal();
+	Vector2 position = get_size() * 0.5f;
+	const bool gamepad = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD;
+	if (target != INVALID_NODE) {
+		position = _rect_of(target, true).get_center();
+	} else if (virtual_cursor_enabled && cursor_pos_valid && gamepad) {
+		position = cursor_pos;
+		target = _node_at(cursor_pos);
+	}
+	if (target == INVALID_NODE) {
+		target = dom.get_body();
+	}
+	if (target == INVALID_NODE) {
+		target = _root_element();
+	}
+	if (target == INVALID_NODE) {
+		return;
+	}
+	Ref<HtmlEvent> ev = _new_event("contextmenu", target, true, true);
+	ev->position = position;
+	ev->button = 2;
+	ev->pointer_type = gamepad ? "gamepad" : "keyboard";
+	dispatch_event(ev, target);
 }
 
 static bool actions_exist(const char *const *p_names, int p_count) {
@@ -1163,6 +1223,10 @@ void HtmlView::_sync_cursor_element() {
 		dom.append_child(root, existing);
 	}
 	cursor_node = existing;
+	// Above the dialogs and popovers too: the top layer, kept at the front.
+	if (!dom.is_in_top_layer(existing) || dom.get_top_layer()[dom.get_top_layer().size() - 1] != existing) {
+		dom.top_layer_add(existing);
+	}
 	const bool show = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD;
 	if (show != !dom.has_attribute(existing, sn().hidden)) {
 		if (show) {

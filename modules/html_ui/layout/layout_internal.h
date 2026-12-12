@@ -294,6 +294,14 @@ public:
 	// ---- positioned_layout.cpp ----
 	void layout_positioned(BoxId p_cb);
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
+	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
+
+	// ---- anchor_layout.cpp ----
+	void defer_anchored(BoxId p_box); // an absolutely positioned box that names an anchor waits until everything else is placed
+	void layout_anchored(); // the pass that lays the waiting boxes out (and the ones their layout adds)
+	bool anchored_ready(BoxId p_anchor); // lays out the waiting boxes an anchor is, or is inside, first; false on a cycle
+	void layout_anchored_box(BoxId p_box);
+	bool anchor_clipped(BoxId p_box, const ComputedStyle *p_style);
 	void apply_relative_offsets(BoxId p_root = 0); // p_root != 0: the relative boxes below it, not it
 };
 

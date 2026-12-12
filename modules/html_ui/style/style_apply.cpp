@@ -567,6 +567,16 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COUNTER_SET, counter_set)
 			CP(CSS_PROP_CONTAINER_TYPE, container_type)
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
+			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
+			CP(CSS_PROP_POSITION_AREA, position_area)
+			CP(CSS_PROP_POSITION_TRY_FALLBACKS, position_try_fallbacks)
+			CP(CSS_PROP_POSITION_TRY_ORDER, position_try_order)
+			CP(CSS_PROP_POSITION_VISIBILITY, position_visibility)
+		case CSS_PROP_POSITION_ANCHOR:
+			to.position_anchor = from.position_anchor;
+			to.position_anchor_none = from.position_anchor_none;
+			to.position_anchor_auto = from.position_anchor_auto;
+			return;
 			CP(CSS_PROP_VIEW_TRANSITION_NAME, view_transition_name)
 			CP(CSS_PROP_APPEARANCE, appearance)
 			CP(CSS_PROP_RESIZE, resize)
@@ -3042,6 +3052,108 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.container_names = names;
 			return true;
 		}
+		case CSS_PROP_ANCHOR_NAME: {
+			// none | <dashed-ident>#
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.anchor_names = names;
+				return r.at_end();
+			}
+			TokenReader part;
+			while (r.split_comma(part)) {
+				const CssToken *k = part.next();
+				if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !part.at_end()) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.anchor_names = names;
+			return true;
+		}
+		case CSS_PROP_POSITION_ANCHOR: {
+			// normal | auto | none | <dashed-ident>
+			if (r.accept_ident("normal")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			if (r.accept_ident("auto")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = false;
+				s.position_anchor_auto = true;
+				return r.at_end();
+			}
+			if (r.accept_ident("none")) {
+				s.position_anchor = StringName();
+				s.position_anchor_none = true;
+				s.position_anchor_auto = false;
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !r.at_end()) {
+				return false;
+			}
+			s.position_anchor = StringName(k->value);
+			s.position_anchor_none = false;
+			s.position_anchor_auto = false;
+			return true;
+		}
+		case CSS_PROP_POSITION_AREA: {
+			if (r.accept_ident("none")) {
+				s.position_area = PositionArea();
+				return r.at_end();
+			}
+			PositionArea area;
+			if (!css_parse_position_area(r, area) || !r.at_end()) {
+				return false;
+			}
+			s.position_area = area;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_FALLBACKS: {
+			Vector<PositionTryOption> list;
+			if (!css_parse_position_try_fallbacks(r, list)) {
+				return false;
+			}
+			s.position_try_fallbacks = list;
+			return true;
+		}
+		case CSS_PROP_POSITION_TRY_ORDER: {
+			static const CssKeyword kw_try_order[] = { { "normal", 0 }, { "most-width", 1 }, { "most-height", 2 }, { "most-block-size", 3 }, { "most-inline-size", 4 } };
+			if (!kw_only(r, kw_try_order, v)) {
+				return false;
+			}
+			s.position_try_order = (uint8_t)v;
+			return true;
+		}
+		case CSS_PROP_POSITION_VISIBILITY: {
+			// always | [ anchors-valid || anchors-visible || no-overflow ]
+			if (r.accept_ident("always")) {
+				s.position_visibility = ComputedStyle::POSITION_VISIBILITY_ALWAYS;
+				return r.at_end();
+			}
+			uint8_t bits = 0;
+			while (!r.at_end()) {
+				if (r.accept_ident("anchors-valid")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VALID;
+				} else if (r.accept_ident("anchors-visible")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_ANCHORS_VISIBLE;
+				} else if (r.accept_ident("no-overflow")) {
+					bits |= ComputedStyle::POSITION_VISIBILITY_NO_OVERFLOW;
+				} else {
+					return false;
+				}
+			}
+			if (bits == 0) {
+				return false;
+			}
+			s.position_visibility = bits;
+			return true;
+		}
 		case CSS_PROP_VIEW_TRANSITION_NAME: {
 			// none | <custom-ident>
 			if (r.accept_ident("none")) {
@@ -3162,6 +3274,14 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	bool parent_container = p_parent && (p_parent->display == DISPLAY_FLEX || p_parent->display == DISPLAY_INLINE_FLEX || p_parent->display == DISPLAY_GRID || p_parent->display == DISPLAY_INLINE_GRID);
 	if (p_is_root || parent_container || s.position == POSITION_ABSOLUTE || s.position == POSITION_FIXED || s.float_side != 0) {
 		s.display = _blockify(s.display);
+	}
+	{
+		auto uses = [](const Length &l) { return l.calc.is_valid() && Object::cast_to<CalcNode>(l.calc.ptr())->uses_anchor(); };
+		bool any = uses(s.width) || uses(s.height) || uses(s.min_width) || uses(s.min_height) || uses(s.max_width) || uses(s.max_height);
+		for (int i = 0; i < 4 && !any; i++) {
+			any = uses(s.inset[i]) || uses(s.margin[i]);
+		}
+		s.uses_anchor_functions = any;
 	}
 	// `transition-property: none` and `animation-name: none` entries do not exist computed.
 	for (int i = s.transitions.size() - 1; i >= 0; i--) {
@@ -3520,6 +3640,14 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(counter_set)
 	LAYOUT(container_type)
 	LAYOUT(container_names)
+	LAYOUT(anchor_names)
+	LAYOUT(position_anchor)
+	LAYOUT(position_anchor_none)
+	LAYOUT(position_anchor_auto)
+	LAYOUT(position_area)
+	LAYOUT(position_try_fallbacks)
+	LAYOUT(position_try_order)
+	LAYOUT(position_visibility)
 	PAINT(view_transition_name)
 	LAYOUT(appearance)
 	PAINT(accent_auto)
