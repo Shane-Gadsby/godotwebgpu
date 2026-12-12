@@ -800,6 +800,7 @@ body { background: #123456; color: #abcdef; }
 	// Without forced colours the page is as written.
 	CHECK(cs("plain", "color") == "rgb(255, 0, 0)");
 	CHECK(cs("plain", "background-color") == "rgb(0, 0, 255)");
+	CHECK(cs("plain", "outline-color") == "rgb(255, 0, 0)"); // currentcolor
 	v->set_forced_colors(HtmlView::FORCED_COLORS_ACTIVE);
 	v->update_now();
 	CHECK(cs("plain", "color") == "rgb(255, 255, 255)"); // CanvasText, dark palette
@@ -808,6 +809,10 @@ body { background: #123456; color: #abcdef; }
 	CHECK(cs("plain", "box-shadow") == "none");
 	CHECK(cs("plain", "text-shadow") == "none");
 	CHECK(cs("grad", "background-image") == "none");
+	// Every outline, the focus ring included, is Highlight, as in Chrome 159 (an author's outline too, not only the ring).
+	CHECK(cs("plain", "outline-color") == "rgb(26, 235, 255)");
+	CHECK(cs("btn", "outline-color") == "rgb(26, 235, 255)");
+	CHECK(cs("keep", "outline-color") == "rgb(255, 0, 0)");
 	CHECK(cs("keep", "color") == "rgb(255, 0, 0)"); // forced-color-adjust: none keeps what the author set
 	CHECK(cs("keep", "background-color") == "rgb(0, 0, 255)");
 	CHECK(cs("link", "color") == "rgb(255, 255, 0)"); // LinkText
@@ -826,6 +831,7 @@ body { background: #123456; color: #abcdef; }
 		CHECK(cs("plain", "color") == "rgb(0, 0, 0)");
 		CHECK(cs("plain", "background-color") == "rgb(255, 255, 255)");
 		CHECK(cs("link", "color") == "rgb(0, 0, 255)");
+		CHECK(cs("btn", "outline-color") == "rgb(55, 0, 110)");
 	}
 	SUBCASE("turning it off restores the author's colours") {
 		v->set_forced_colors(HtmlView::FORCED_COLORS_NONE);
@@ -944,6 +950,45 @@ TEST_CASE("[HtmlUI][Accessibility] the audit finds small targets, faint text, mi
 			CHECK(Vector2(d["measured"]).x <= 24.0f);
 		}
 	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] the audit counts the area a pointer hits, not only the border box") {
+	// WCAG 2.5.8 measures what the user agent responds to. A pointer on an ::after or on a child that reaches past the box is a
+	// click on the control, so a 10px control with a 12px halo is a 34px target, as in Chrome; a clipped halo, one that ignores the
+	// pointer and a hidden one are not (task 218).
+	const char *page = R"HTML(<style>body { margin: 0; background: #fff; color: #000; } .t { position: relative; display: block; margin: 40px; width: 10px; height: 10px; padding: 0; border: 0; }
+.halo::after { content: ""; position: absolute; inset: -12px; }
+.none::after { content: ""; position: absolute; inset: -12px; pointer-events: none; }
+.hid::after { content: ""; position: absolute; inset: -12px; visibility: hidden; }
+.clip { overflow: hidden; }
+.kid { position: absolute; left: -12px; top: -12px; width: 34px; height: 34px; }
+</style><body>
+<button id="plain" class="t">a</button>
+<button id="halo" class="t halo">b</button>
+<button id="none" class="t none">c</button>
+<button id="hid" class="t hid">d</button>
+<button id="clip" class="t halo clip">e</button>
+<button id="kid" class="t"><span class="kid"></span></button>
+</body>)HTML";
+	HtmlView *v = make_view(page, Size2(500, 700));
+	Array issues = v->audit_accessibility();
+	CHECK(has_issue(issues, "target-size", "button#plain"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#halo"));
+	CHECK(has_issue(issues, "target-size", "button#none"));
+	CHECK(has_issue(issues, "target-size", "button#hid"));
+	CHECK(has_issue(issues, "target-size", "button#clip"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#kid")); // an overflowing child
+	// The size it reports is the area that answers, not the 10px box.
+	bool found = false;
+	for (int i = 0; i < issues.size(); i++) {
+		Dictionary d = issues[i];
+		if (d["type"] == "target-size-comfortable" && String(d["selector"]).begins_with("button#halo")) {
+			CHECK(Vector2(d["measured"]).x == doctest::Approx(34.0f));
+			found = true;
+		}
+	}
+	CHECK(found);
 	memdelete(v);
 }
 
