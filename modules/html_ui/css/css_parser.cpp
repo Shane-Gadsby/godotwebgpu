@@ -87,6 +87,7 @@ struct ErrorSink {
 	const char32_t *source = nullptr;
 	int length = 0;
 	Vector<String> *out = nullptr;
+	Vector<int> *offsets_out = nullptr; // Parallel to *out: the position of each error.
 	LocalVector<int> line_starts;
 	static constexpr int MAX_ERRORS = 1000;
 
@@ -114,6 +115,9 @@ struct ErrorSink {
 			}
 		}
 		out->push_back(vformat("%d:%d: %s", (int)lo + 1, p_position - line_starts[lo] + 1, p_message));
+		if (offsets_out) {
+			offsets_out->push_back(p_position);
+		}
 	}
 };
 
@@ -860,10 +864,23 @@ class StyleSheetParser {
 		rule.type = CSS_RULE_STYLE;
 		if (prelude_begin >= prelude_end) {
 			errors.add(begin_of(stop), "a rule needs a selector");
+			CssDroppedRule dropped;
+			dropped.span.begin = begin_of(stop);
+			dropped.span.end = block_span(stop, close, p_end).end;
+			dropped.prelude_span.begin = dropped.prelude_span.end = begin_of(stop);
+			dropped.block_span = block_span(stop, close, p_end);
+			sheet.dropped_rules.push_back(dropped);
 			return after;
 		}
 		if (!css_parse_selector_list_range(tokens, prelude_begin, prelude_end, rule.selectors, p_parent)) {
 			errors.add(begin_of(prelude_begin), "invalid selector, rule ignored");
+			CssDroppedRule dropped;
+			dropped.span.begin = begin_of(prelude_begin);
+			dropped.span.end = block_span(stop, close, p_end).end;
+			dropped.prelude_span.begin = begin_of(prelude_begin);
+			dropped.prelude_span.end = end_of(prelude_end - 1);
+			dropped.block_span = block_span(stop, close, p_end);
+			sheet.dropped_rules.push_back(dropped);
 			return after;
 		}
 		rule.span.begin = begin_of(prelude_begin);
@@ -1242,6 +1259,13 @@ class StyleSheetParser {
 			r_out.push_back(index);
 		} else {
 			// Every rejection happens before any child rule is parsed, so the reserved slot is the last one.
+			CssDroppedRule dropped;
+			dropped.span = rule.span;
+			dropped.prelude_span = rule.prelude_span;
+			dropped.block_span = rule.block_span;
+			dropped.at_rule = true;
+			dropped.at_name = rule.at_name;
+			sheet.dropped_rules.push_back(dropped);
 			sheet.rules.resize(index);
 		}
 		return after;
@@ -1274,11 +1298,14 @@ void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, co
 	r_sheet.rules.clear();
 	r_sheet.top_level.clear();
 	r_sheet.errors.clear();
+	r_sheet.error_offsets.clear();
+	r_sheet.dropped_rules.clear();
 
 	ErrorSink errors;
 	errors.source = p_source.get_data();
 	errors.length = p_source.length();
 	errors.out = &r_sheet.errors;
+	errors.offsets_out = &r_sheet.error_offsets;
 
 	const Limits limits = p_limits ? *p_limits : Limits::from_project_settings();
 	if (limits.max_stylesheet_bytes > 0) {
