@@ -44,7 +44,8 @@ namespace HtmlUI {
 // pointer is on. A part with no style of its own is drawn as a plain filled box in the colour given.
 // The triangle in a button of Chrome's own scrollbar: drawn as rows of whole pixels, as Chrome's is.
 struct ScrollbarArrow {
-	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar); zero size draws none
+	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar; smaller on a short bar); zero size draws none
+	int tip = 1; // the width of the row at the tip: each row after it is 2 wider
 	int direction = 0; // 0 up, 1 down, 2 left, 3 right
 	bool pressed = false; // a pressed arrow loses its base row
 	bool thin = false;

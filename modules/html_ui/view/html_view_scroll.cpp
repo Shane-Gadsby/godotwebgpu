@@ -923,8 +923,10 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 			if (!r_geometry.custom) {
 				start_len = end_len = vertical ? tv : th; // Chrome's own bar: a square button at each end
 			}
-			start_len = MIN(start_len, bar_len * 0.5f);
-			end_len = MIN(end_len, bar_len * 0.5f);
+			// Chrome halves a bar too short for two buttons between them, in whole pixels.
+			const float half = r_geometry.custom ? bar_len * 0.5f : Math::floor(bar_len * 0.5f);
+			start_len = MIN(start_len, half);
+			end_len = MIN(end_len, half);
 			if (vertical) {
 				g.button_start = Rect2(g.bar.position.x, g.bar.position.y, g.bar.size.x, start_len);
 				g.button_end = Rect2(g.bar.position.x, g.bar.position.y + g.bar.size.y - end_len, g.bar.size.x, end_len);
@@ -961,6 +963,18 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 						const float x = g.track.position.x + inset + along;
 						g.thumb = Rect2(x, g.bar.position.y, g.thumb_length, g.bar.size.y);
 						g.thumb_visual = Rect2(x, g.bar.position.y + inset, g.thumb_length, thickness - 2.0f * inset);
+					}
+				} else if ((vertical ? over_y : over_x) && inner <= 0.0f && g.track_length >= 1.0f && Math::fmod(g.track_length, 2.0f) == 1.0f) {
+					// A track too short to hold the thumb inset on both ends: Chrome still draws a one pixel line of it in the middle when the track is an odd
+					// number of pixels (and nothing when it is even). The thumb the pointer hits is the whole track.
+					const float mid = Math::floor(g.track_length * 0.5f);
+					g.thumb_length = g.track_length;
+					if (vertical) {
+						g.thumb = Rect2(g.bar.position.x, g.track.position.y, g.bar.size.x, g.track_length);
+						g.thumb_visual = Rect2(g.bar.position.x + inset, g.track.position.y + mid, thickness - 2.0f * inset, 1.0f);
+					} else {
+						g.thumb = Rect2(g.track.position.x, g.bar.position.y, g.track_length, g.bar.size.y);
+						g.thumb_visual = Rect2(g.track.position.x + mid, g.bar.position.y + inset, 1.0f, thickness - 2.0f * inset);
 					}
 				} else {
 					g.track_length = MAX(inner, 0.0f);
@@ -1110,34 +1124,64 @@ ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_
 	return p;
 }
 
-// The bounding box of the triangle in the start or end button of Chrome's own bar. Chrome places it at whole pixels: from the bar's ends for a
-// bar long enough to have a full button each side, centred in the (shorter) buttons otherwise.
-Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start) {
+namespace {
+
+// Where the triangle of a button is on Chrome's own bar and what it looks like: the first row of the start arrow and the empty rows after the end
+// arrow, counted along a vertical bar of this length (a horizontal one is a row nearer each end), the width of the row at the tip and the number of
+// rows. A bar too short for two whole buttons has half a button each, and the triangle is drawn in the half. Read off Chrome 159's pixels bar by bar
+// (tests/pixel sb_short_bars, sb_short_bars_thin): it is the same for every length past the table.
+struct ArrowShape {
+	int first, tail, tip, rows;
+};
+
+ArrowShape scrollbar_arrow_shape(bool p_thin, int p_length) {
+	// By half the length (the button's), from 4: a bar of 8 or 9 px, of 10 or 11...
+	static const ArrowShape normal[] = { { 0, 0, 2, 3 }, { 1, 1, 1, 3 }, { 0, 0, 1, 4 }, { 1, 1, 1, 4 }, { 2, 2, 2, 4 }, { 2, 2, 1, 5 }, { 3, 3, 2, 4 }, { 3, 3, 1, 5 }, { 4, 4, 2, 4 }, { 4, 4, 1, 5 }, { 5, 5, 2, 4 } };
+	static const ArrowShape thin[] = { { 1, 1, 2, 2 }, { 1, 1, 1, 3 }, { 1, 1, 2, 3 }, { 2, 2, 1, 3 }, { 2, 2, 2, 3 }, { 3, 3, 1, 3 }, { 3, 3, 2, 3 } };
+	if (p_length < 8) {
+		return { 0, 0, 0, 0 };
+	}
+	if (!p_thin) {
+		if (p_length < 30) {
+			return normal[p_length / 2 - 4];
+		}
+		return { p_length < 34 ? 5 : 6, p_length < 32 ? 5 : (p_length < 36 ? 6 : 7), 1, 5 };
+	}
+	if (p_length < 22) {
+		return thin[MIN(p_length / 2, 10) - 4];
+	}
+	return { 3 + (p_length >= 24 ? 1 : 0), 4, 2, 3 };
+}
+
+} // namespace
+
+// The bounding box of the triangle in the start or end button of Chrome's own bar, as whole pixels, and the width of its tip row.
+Rect2 ViewScrollbars::_arrow_rect(const BarGeometry &p_bar, bool p_start, int *r_tip) {
 	const bool vertical = p_bar.vertical;
-	const bool thin = p_bar.thin;
-	const float along = thin ? 3.0f : 5.0f;
-	const float across = thin ? 6.0f : 9.0f;
-	const float thickness = vertical ? p_bar.bar.size.x : p_bar.bar.size.y;
-	const float bar_len = vertical ? p_bar.bar.size.y : p_bar.bar.size.x;
 	const Rect2 &button = p_start ? p_bar.button_start : p_bar.button_end;
 	const float button_len = vertical ? button.size.y : button.size.x;
+	const float thickness = vertical ? p_bar.bar.size.x : p_bar.bar.size.y;
+	const int bar_len = (int)(vertical ? p_bar.bar.size.y : p_bar.bar.size.x);
 	if (button_len <= 0.0f) {
 		return Rect2();
 	}
-	const float origin = vertical ? p_bar.bar.position.y : p_bar.bar.position.x;
-	float start; // where the triangle starts along the bar
-	if (button_len >= thickness) {
-		if (p_start) {
-			start = origin + (thin ? (vertical ? 4.0f : 3.0f) : (vertical ? 6.0f : 5.0f));
-		} else {
-			start = origin + bar_len - (thin ? (vertical ? 7.0f : 6.0f) : (vertical ? 12.0f : 11.0f));
-		}
-	} else {
-		start = (vertical ? button.position.y : button.position.x) + Math::round((button_len - along) * 0.5f);
+	ArrowShape shape = scrollbar_arrow_shape(p_bar.thin, bar_len);
+	if (shape.rows == 0) {
+		return Rect2();
 	}
-	const float cross = (vertical ? p_bar.bar.position.x : p_bar.bar.position.y) + Math::floor((thickness - across) * 0.5f);
-	start = Math::round(start);
-	return vertical ? Rect2(Math::round(cross), start, across, along) : Rect2(start, Math::round(cross), along, across);
+	if (!vertical && bar_len >= 14) {
+		shape.first = MAX(0, shape.first - 1);
+		shape.tail = MAX(0, shape.tail - 1);
+	}
+	if (r_tip) {
+		*r_tip = shape.tip;
+	}
+	const float along = (float)shape.rows;
+	const float across = (float)(shape.tip + 2 * (shape.rows - 1));
+	const float origin = vertical ? p_bar.bar.position.y : p_bar.bar.position.x;
+	const float start = origin + (p_start ? (float)shape.first : (float)(bar_len - shape.tail - shape.rows));
+	const float cross = Math::round((vertical ? p_bar.bar.position.x : p_bar.bar.position.y) + Math::floor((thickness - across) * 0.5f));
+	return vertical ? Rect2(cross, Math::round(start), across, along) : Rect2(Math::round(start), cross, along, across);
 }
 
 bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
@@ -1193,7 +1237,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 			ScrollbarArrow &a = out.arrows[k];
 			a.thin = bg.thin;
 			a.direction = vertical ? k : 2 + k;
-			a.rect = _arrow_rect(bg, k == 0);
+			a.rect = _arrow_rect(bg, k == 0, &a.tip);
 			const ScrollController &sc = view->scroller;
 			const bool disabled = k == 0 ? bg.start_disabled : bg.end_disabled;
 			const bool on = sc.hover.box == p_box && sc.hover.vertical == vertical && sc.hover.part == part;

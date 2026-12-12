@@ -6,20 +6,25 @@ extends SceneTree
 const SIZE := Vector2i(400, 300)
 const FPS := 30.0
 
+# LOOK=<name> plays look/<name>.timeline.json over look/<name>.html (default sb_buttons).
+func _look() -> String:
+	var l := OS.get_environment("LOOK")
+	return l if l != "" else "sb_buttons"
+
 func _initialize() -> void:
 	_run()
 
 func _run() -> void:
 	root.size = SIZE
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
-	var timeline: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://look/sb_buttons.timeline.json"))
+	var timeline: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://look/%s.timeline.json" % _look()))
 	var view: Control = ClassDB.instantiate("HtmlView")
 	view.set("content_minimum_size", false)
 	view.set("scrollbar_style", 2)
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(SIZE)
-	var path := "res://look/sb_buttons.html"
+	var path := "res://look/%s.html" % _look()
 	view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 	view.call("update_now")
 	var steps: Array = timeline["steps"]

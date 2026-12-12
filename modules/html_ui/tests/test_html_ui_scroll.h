@@ -1571,4 +1571,49 @@ TEST_CASE("[HtmlUI][Scroll] touch-action: none gives the page a finger on a scro
 	memdelete(view);
 }
 
+// A bar too short for two buttons has half a pixel-rounded button at each end and the track is what is left; the thumb is drawn inset 3 px (2 thin)
+// at each end of it, and as a one pixel line when the track is an odd number of pixels too short for that. The numbers are what Chrome 159 paints
+// (tests/pixel sb_short_bars, sb_short_bars_thin hold the pictures).
+TEST_CASE("[HtmlUI][Scroll] short scrollbars take Chrome's buttons, arrows and thumb") {
+	auto describe = [](int p_length, bool p_thin, ScrollbarVisual &r_vis) {
+		HtmlView *view = make_view(vformat("<style>body{margin:0}</style><div id='s' style='overflow-x:hidden;overflow-y:scroll;height:%dpx;width:60px;%s'><div style='height:900px;width:5px'></div></div>", p_length, p_thin ? "scrollbar-width:thin" : ""));
+		view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+		view->update_now();
+		REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("s")), r_vis));
+		memdelete(view);
+	};
+	ScrollbarVisual v;
+	describe(25, false, v); // buttons of 12, a track of 1: a line for a thumb
+	CHECK(v.bars[0].button_start.size.y == 12.0f);
+	CHECK(v.bars[0].button_end.size.y == 12.0f);
+	CHECK(v.bars[0].track.size.y == 1.0f);
+	CHECK(v.bars[0].thumb.size == Vector2(9, 1));
+	CHECK(v.bars[0].thumb.position.y == 12.0f);
+	describe(26, false, v); // a track of nothing: no thumb
+	CHECK(v.bars[0].track.size.y == 0.0f);
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(35, false, v); // the track is 5: a line
+	CHECK(v.bars[0].thumb.size.y == 1.0f);
+	describe(36, false, v); // 6, inset 3 at each end: nothing
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(37, false, v); // 7: one pixel, the inset leaves
+	CHECK(v.bars[0].thumb.size.y == 1.0f);
+	describe(44, false, v);
+	CHECK(v.bars[0].thumb.size.y == 8.0f);
+	// The arrow's rows: for a bar of 20 px (buttons of 10) four rows from a tip 2 wide, starting 3 px in; the end arrow's tail is 3 as well.
+	describe(20, false, v);
+	CHECK(v.bars[0].arrows[0].tip == 2);
+	CHECK(v.bars[0].arrows[0].rect == Rect2(v.bars[0].arrows[0].rect.position.x, 3, 8, 4));
+	CHECK(v.bars[0].arrows[1].rect.position.y == 20.0f - 3.0f - 4.0f);
+	// Thin: a 10 px bar, a line for a track of 5 (inset 2 leaves 1 px), the thumb 6 wide.
+	describe(25, true, v);
+	CHECK(v.bars[0].button_start.size.y == 10.0f);
+	CHECK(v.bars[0].track.size.y == 5.0f);
+	CHECK(v.bars[0].thumb.size == Vector2(6, 1));
+	describe(24, true, v); // 4: nothing
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(26, true, v); // 6: 2 px
+	CHECK(v.bars[0].thumb.size.y == 2.0f);
+}
+
 } // namespace TestHtmlUIScroll
