@@ -1164,8 +1164,8 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		// Block layout looks ahead for floats in a subtree only where there are some.
 		for (BoxId a = p_parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
 			p_ctx.b(a).contains_float = true;
-			if (p_ctx.b(a).establishes_bfc) {
-				break;
+			if (p_ctx.b(a).establishes_bfc && p_ctx.b(a).type != BOX_INLINE) {
+				break; // (an inline box has no formatting context of its own in layout, whatever its style says: its floats go to the block around it)
 			}
 		}
 	}
@@ -1846,8 +1846,8 @@ void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
 	if (floated) {
 		for (BoxId a = parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
 			p_ctx.b(a).contains_float = true;
-			if (p_ctx.b(a).establishes_bfc) {
-				break;
+			if (p_ctx.b(a).establishes_bfc && p_ctx.b(a).type != BOX_INLINE) {
+				break; // (an inline box has no formatting context of its own in layout, whatever its style says: its floats go to the block around it)
 			}
 		}
 	}

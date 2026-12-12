@@ -373,6 +373,11 @@ static Vector<Doc> make_docs() {
 			"", true,
 			{ { "ag2", "c", "flex" }, { "ag2", "c", "item" }, { "ag2", "c", "flex" }, { "ag2", "t", LONG_TEXT }, { "ag1", "c", "item big" }, { "ag2", "c", "item" }, { "ag3", "t", LONG_TEXT }, { "ag2", "s", "position:absolute;left:0;top:0" }, { "ag2", "c", "flex" }, { "ag2", "s", "position:absolute;right:3px;bottom:3px" } });
 
+	add("table and absolute box in a grid",
+			"<div id='tg' class='grid card' style='padding:2%'><div id='tg1' style='display:table;width:100px'><div style='display:table-cell' id='tg1c'>cell</div></div><div id='tg2' class='item' style='position:absolute;right:3px;bottom:3px'>abs</div><div id='tg3'>third</div></div>",
+			"", true,
+			{ { "tg2", "c", "flex" }, { "tg2", "c", "item" }, { "tg1c", "t", LONG_TEXT }, { "tg2", "c", "flex" }, { "tg3", "t", LONG_TEXT }, { "tg2", "c", "item" }, { "tg", "s", "padding: 2%; align-self: center" }, { "tg2", "c", "flex" }, { "tg1", "s", "display:table;width:100px;float:right" }, { "tg2", "c", "item" }, { "tg1", "s", "display:table" }, { "tg2", "c", "flex" }, { "tg1", "s", "overflow:hidden" }, { "tg2", "c", "item" }, { "tg1", "s", "display:table;position:relative" }, { "tg2", "c", "flex" } });
+
 	add("positioned boxes",
 			"<div id='pr' class='card rel'><div id='pa' class='abs item'>badge</div><div id='pt'>Some text in a relatively positioned card</div></div>"
 			"<div id='pr2' class='card' style='position:relative;left:5px;top:3px'><span id='pt2'>shifted</span></div>"
@@ -544,11 +549,15 @@ static String random_edit(IncPage &p_page, RandomPCG &p_rng, bool p_risky) {
 // Both trees as text, for a failing comparison (set HTML_UI_INC_DUMP=1).
 static const Dom *dump_dom = nullptr;
 
+static String describe_static(const Box &p_b) {
+	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.static_area) : String("-");
+}
+
 static void dump_box(const LayoutTree &p_tree, BoxId p_id, int p_depth, String &r_out) {
 	const Box &b = p_tree.boxes[p_id];
 	r_out += String("  ").repeat(p_depth) + vformat("[%d] type %d node %d anon %d inl %d rect %s lines %d frags %d text '%s'\n", (int)p_id, (int)b.type, (int)b.node, (int)b.anonymous, (int)b.inline_level, TestHtmlUIPerf::describe_rect(b.border_rect), (int)b.lines.size(), (int)b.text_fragments.size(), b.text.left(10));
 	if (b.style && b.type != BOX_TEXT) {
-		r_out += String("  ").repeat(p_depth) + vformat("    position %d display %d cb %d static_area %d float %d style='%s' class='%s'\n", (int)b.style->position, (int)b.style->display, (int)b.containing_block, (int)b.has_static_area, (int)b.style->float_side, b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "style") ? *dump_dom->get_attribute(b.node, "style") : String(), b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "class") ? *dump_dom->get_attribute(b.node, "class") : String());
+		r_out += String("  ").repeat(p_depth) + vformat("    sa %s lp %d lazy %d anchor %s\n", describe_static(b), (int)b.laid_pass, (int)b.lazy_origin, TestHtmlUIPerf::describe_rect(Rect2(b.anchor, Vector2()))) + String("  ").repeat(p_depth) + vformat("    position %d display %d cb %d static_area %d float %d style='%s' class='%s'\n", (int)b.style->position, (int)b.style->display, (int)b.containing_block, (int)b.has_static_area, (int)b.style->float_side, b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "style") ? *dump_dom->get_attribute(b.node, "style") : String(), b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "class") ? *dump_dom->get_attribute(b.node, "class") : String());
 	}
 	for (BoxId c = b.first_child; c != INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
 		dump_box(p_tree, c, p_depth + 1, r_out);
@@ -592,6 +601,9 @@ static RandomStats run_random(const char *p_name, const String &p_html, uint32_t
 	for (int i = 0; i < edits; i++) {
 		const String what = random_edit(page, rng, p_risky);
 		page.update();
+		if (OS::get_singleton()->get_environment("HTML_UI_INC_LOG") == String(p_name) + itos(p_seed)) {
+			print_line(vformat("EDIT %d: %s (incremental %d)", i, what, (int)page.layout_was_incremental));
+		}
 		const String diff = page.diff_from_scratch();
 		if (!diff.is_empty()) {
 			dump_both(page);
