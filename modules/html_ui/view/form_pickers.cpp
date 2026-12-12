@@ -36,10 +36,10 @@
 #include "html_view.h"
 
 #include "core/object/callable_mp.h"
-#include "scene/gui/file_dialog.h"
-#include "scene/main/window.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
+#include "scene/gui/file_dialog.h"
+#include "scene/main/window.h"
 #include "servers/display/display_server.h"
 
 namespace HtmlUI {
@@ -562,8 +562,8 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
-	set_text(ids[0], multiple ? "Choose Files" : "Choose File");
-	String label = multiple ? "No Files Chosen" : "No file chosen";
+	set_text(ids[0], multiple ? "Choose files" : "Choose file"); // Chrome 159's words
+	String label = "No file chosen";
 	if (files.size() == 1) {
 		label = files[0].get_file();
 	} else if (files.size() > 1) {

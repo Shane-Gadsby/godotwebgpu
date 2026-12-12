@@ -48,11 +48,11 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
-#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"

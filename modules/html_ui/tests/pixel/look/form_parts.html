@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>form_parts</title><style>
+html{background:Canvas;color:CanvasText;font:12px/16px Arial} body{margin:10px 12px}
+h4{margin:10px 0 6px;font:bold 11px Arial;color:GrayText}
+.r{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 6px}
+input[type=number]::-webkit-inner-spin-button, input[type=search]::-webkit-search-cancel-button, input[list]::-webkit-calendar-picker-indicator{opacity:1;pointer-events:auto}
+.box{box-sizing:border-box;width:120px;height:70px;overflow:auto;resize:both;border:1px solid #767676;background:#fff;padding:3px}
+.styled input[type=number]{appearance:textfield}
+.styled input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;width:22px;background:#2a6;margin:0}
+.styled input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;width:12px;height:12px;background:#c33;border-radius:50%}
+</style></head><body>
+<h4>number spin buttons, search cancel button, datalist arrow (shown, as when the pointer is over each)</h4>
+<div class=r><input type=number value=5 style="width:90px"> <input type=number value=12 style="width:110px;font-size:20px;line-height:26px"> <input type=number value=7 disabled style="width:70px"> <input type=search value="Search text" style="width:130px"> <input type=search value="big" style="width:110px;font-size:20px;line-height:26px"> <input list=dl value="Ap" style="width:110px"><datalist id=dl><option value=Apple><option value=Apricot label="Fruit: apricot"><option value=Banana></datalist></div>
+<h4>the same, restyled by the page (::-webkit-inner-spin-button and ::-webkit-search-cancel-button are parts)</h4>
+<div class="r styled"><input type=number value=5 style="width:90px"> <input type=search value="Search" style="width:130px"> <input type=number value=3 style="width:90px;direction:rtl"> <input type=search value="rtl" style="width:100px;direction:rtl"></div>
+<h4>switch (input type=checkbox switch: Chrome 159 draws a checkbox)</h4>
+<div class=r><label><input type=checkbox switch> off</label> <label><input type=checkbox switch checked> on</label> <label><input type=checkbox switch disabled> disabled</label> <label><input type=checkbox switch checked disabled> on</label> <label><input type=checkbox switch checked style="accent-color:#e91e63"> accent</label> <label><input type=checkbox switch checked style="font-size:20px"> big</label> <label><input type=checkbox switch dir=rtl> rtl</label> <label><input type=checkbox switch checked dir=rtl> rtl</label></div>
+<h4>resize on boxes that scroll (and a textarea), right to left too</h4>
+<div class=r><div class=box>resize: both</div> <div class=box style="resize:horizontal;overflow:hidden">horizontal</div> <div class=box style="resize:vertical">vertical</div> <div class=box style="resize:none">none</div> <div class=box style="direction:rtl">rtl</div> <textarea style="width:120px;height:70px"></textarea></div>
+<h4>file input</h4>
+<div class=r><input type=file> <input type=file multiple> <input type=file dir=rtl> <input type=file disabled></div>
+</body></html>

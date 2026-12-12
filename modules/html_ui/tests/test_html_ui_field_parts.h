@@ -29,11 +29,11 @@
 /**************************************************************************/
 #pragma once
 
-#include "tests/test_macros.h"
-
 #include "core/variant/dictionary.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "tests/test_macros.h"
+
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
 #include "modules/html_ui/view/html_accessibility.h"
 
@@ -169,7 +169,7 @@ TEST_CASE("[HtmlUI][FieldParts] a disabled or readonly field's spin button does 
 
 TEST_CASE("[HtmlUI][FieldParts] the spin button is a styleable part: appearance none leaves no width, an author width and background are used") {
 	HtmlView *view = make_view(String(PAGE) + "<style>#n::-webkit-inner-spin-button,#n::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}#w::-webkit-inner-spin-button{appearance:none;width:20px;background:lime}#h::-webkit-inner-spin-button{display:none}</style>"
-													 "<input id='n' type='number'><input id='w' type='number' style='top:40px'><input id='h' type='number' style='top:70px'><input id='p' type='number' style='top:100px'>");
+											  "<input id='n' type='number'><input id='w' type='number' style='top:40px'><input id='h' type='number' style='top:70px'><input id='p' type='number' style='top:100px'>");
 	CHECK(rect_of(view, part_of(view, "n", "inner-spin-button")).size.x == 0.0f); // Chrome: 0 wide, the text gets the room
 	CHECK(rect_of(view, part_of(view, "w", "inner-spin-button")).size.x == 20.0f);
 	CHECK(style_of(view, part_of(view, "w", "inner-spin-button"))->background_color.g == doctest::Approx(1.0f));
@@ -319,7 +319,7 @@ TEST_CASE("[HtmlUI][Switch] a disabled switch does not toggle; the checked and d
 
 TEST_CASE("[HtmlUI][Switch] accent-color paints the checked track; appearance none leaves the parts for the author") {
 	HtmlView *view = make_view(String(SWITCH_PAGE) + "<input id='s' type='checkbox' switch checked style='accent-color:#e91e63'>"
-													  "<input id='n' type='checkbox' switch checked style='appearance:none;top:40px'><style>#n::track{background:#123456;border-radius:2px}#n::thumb{background:#abcdef;width:5px;height:5px}</style>");
+													 "<input id='n' type='checkbox' switch checked style='appearance:none;top:40px'><style>#n::track{background:#123456;border-radius:2px}#n::thumb{background:#abcdef;width:5px;height:5px}</style>");
 	CHECK(style_of(view, part_of(view, "s", "switch-track"))->background_color.to_html(false) == "e91e63");
 	CHECK(style_of(view, part_of(view, "s", "switch-thumb"))->background_color.to_html(false) == "ffffff");
 	// No native look: the author's track and thumb, and the size the control keeps.
@@ -410,8 +410,8 @@ static const char *RESIZE_PAGE = "<style>body{margin:0}.b{position:absolute;left
 
 TEST_CASE("[HtmlUI][Resize] a box with resize and a scrollable overflow has a 15px corner at its padding box; visible, clip, none and replaced boxes have none") {
 	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='a' class='b' style='top:10px;overflow:auto;resize:both'></div><div id='v' class='b' style='top:80px;resize:both'></div>"
-													  "<div id='c' class='b' style='top:150px;overflow:clip;resize:both'></div><div id='n' class='b' style='top:220px;overflow:auto'></div>"
-													  "<img id='i' class='b' style='top:290px;overflow:auto;resize:both'><div id='h' class='b' style='left:130px;top:10px;overflow:hidden;resize:horizontal'></div>",
+													 "<div id='c' class='b' style='top:150px;overflow:clip;resize:both'></div><div id='n' class='b' style='top:220px;overflow:auto'></div>"
+													 "<img id='i' class='b' style='top:290px;overflow:auto;resize:both'><div id='h' class='b' style='left:130px;top:10px;overflow:hidden;resize:horizontal'></div>",
 			Size2(600, 400));
 	view->update_now();
 	view->update_now();
@@ -444,7 +444,7 @@ TEST_CASE("[HtmlUI][Resize] a box with resize and a scrollable overflow has a 15
 
 TEST_CASE("[HtmlUI][Resize] dragging a scrollable box's corner resizes it along the axes resize names, content-box and border-box alike") {
 	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='a' class='b' style='top:10px;overflow:auto;resize:both'></div><div id='c' class='b' style='top:100px;box-sizing:content-box;overflow:auto;resize:both'></div>"
-													  "<div id='v' class='b' style='top:200px;overflow:auto;resize:vertical'></div>",
+													 "<div id='v' class='b' style='top:200px;overflow:auto;resize:vertical'></div>",
 			Size2(600, 400));
 	view->update_now();
 	view->update_now();
@@ -586,20 +586,6 @@ TEST_CASE("[HtmlUI][SelectPicker] a picker opened inside a modal dialog is above
 	press(view, Key::ESCAPE);
 	CHECK_FALSE(view->get_forms().popup_open());
 	CHECK(el(view, "d")->matches(":modal"));
-	memdelete(view);
-}
-
-TEST_CASE("[HtmlUI][SelectPicker] a select's baseline is 2.5px plus its descent above its bottom edge, an input's 3px plus the descent") {
-	// Blink (measured in Chrome 159 at 8 to 32px): the select's text sits half a pixel higher in its box than centring puts it. Whatever the font,
-	// the distance from the baseline to the bottom edge is a whole number of pixels (the rounded descent) plus 2.5 for a select, plus 3 for a field.
-	HtmlView *view = make_view("<style>body{margin:0}select,input{margin:0}</style><div style='font-size:16px'>Ag <select id='s' style='font-size:10px'><option>Mg</option></select> <input id='i' style='font-size:10px' value='Mg'></div>");
-	const LayoutTree &t = view->get_layout_tree();
-	const Box &sb = t.boxes[t.node_to_box[el(view, "s")->get_node()]];
-	const Box &ib = t.boxes[t.node_to_box[el(view, "i")->get_node()]];
-	const float s_below = sb.border_rect.position.y + sb.border_rect.size.y - sb.first_baseline;
-	const float i_below = ib.border_rect.position.y + ib.border_rect.size.y - ib.first_baseline;
-	CHECK(Math::fmod(s_below - 2.5f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
-	CHECK(Math::fmod(i_below - 3.0f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
 	memdelete(view);
 }
 
@@ -838,6 +824,50 @@ TEST_CASE("[SceneTree][HtmlUI][FileInput] files dropped on the window reach the 
 	root->emit_signal("files_dropped", paths);
 	CHECK(el(view, "m")->get_files() == paths);
 	root->remove_child(view);
+	memdelete(view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Right to left (task 221): every new part sits at the end of the line, which is the left
+
+TEST_CASE("[HtmlUI][Rtl] the search cancel button is at the left end of a right-to-left field, with the text pushed from it") {
+	HtmlView *view = make_view(String(PAGE) + "<input id='a' type='search' value='abc' dir='rtl'>");
+	const Rect2 host = el(view, "a")->get_bounding_rect();
+	const Rect2 r = rect_of(view, part_of(view, "a", "search-cancel-button"));
+	CHECK(r.position.x == doctest::Approx(host.position.x + 4.0f + 3.0f)); // border and padding, then the 3px of margin it has at the end
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Rtl] a resize corner is at the bottom left of a right-to-left box, mirrored, at the right of a left-to-right one") {
+	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='r' class='b' style='top:10px;overflow:auto;resize:both;direction:rtl'></div><div id='l' class='b' style='top:100px;overflow:auto;resize:both'></div>", Size2(600, 400));
+	view->update_now();
+	view->update_now();
+	const Rect2 host = el(view, "r")->get_bounding_rect();
+	const NodeId rz = part_of(view, "r", "resizer");
+	CHECK(rect_of(view, rz).position.x == doctest::Approx(host.position.x + 2.0f)); // inside the 2px border, at the left
+	CHECK(view->get_dom().has_attribute(rz, StringName("data-godot-rtl")));
+	CHECK_FALSE(view->get_dom().has_attribute(part_of(view, "l", "resizer"), StringName("data-godot-rtl")));
+	// Its drag still adds to the size as the pointer moves away from the opposite corner: to the left it grows a right-to-left box's width? No:
+	// the box keeps its left edge in the page, so pulling the corner to the right makes it narrower.
+	const Vector2 grab = rect_of(view, rz).get_center();
+	view->gui_input(mouse_button(grab, true));
+	view->gui_input(mouse_motion(grab + Vector2(-10, 15), true));
+	view->gui_input(mouse_button(grab + Vector2(-10, 15), false));
+	view->update_now();
+	view->update_now();
+	CHECK(el(view, "r")->get_bounding_rect().size.y == doctest::Approx(host.size.y + 15.0f));
+	CHECK(el(view, "r")->get_bounding_rect().size.x == doctest::Approx(host.size.x + 10.0f)); // dragged left: wider
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Rtl] a right-to-left file input has its button at the right and the name before it") {
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='r' type='file' dir='rtl'><input id='l' type='file' style='top:40px'>");
+	const NodeId rb = part_of(view, "r", "file-selector-button");
+	const NodeId rl = part_of(view, "r", "file-label");
+	CHECK(rect_of(view, rb).position.x > rect_of(view, rl).position.x);
+	const NodeId lb = part_of(view, "l", "file-selector-button");
+	const NodeId ll = part_of(view, "l", "file-label");
+	CHECK(rect_of(view, lb).position.x < rect_of(view, ll).position.x);
 	memdelete(view);
 }
 

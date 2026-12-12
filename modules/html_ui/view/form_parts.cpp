@@ -1386,9 +1386,19 @@ bool FormControls::place_resizers(HtmlView &p_view) {
 		// native look, view/form_controls.cpp): Blink's is the 1px.
 		const ComputedStyle *hs = p_view.style_result.get(dom, host);
 		const bool edge_only = dom.get(host).tag == StringName("textarea") && hs && hs->appearance == 0 && hb.border.right == 2.0f && hb.border.bottom == 2.0f;
-		const float bx = edge_only ? 1.0f : hb.border.right;
+		const bool rtl = hs && hs->direction == DIRECTION_RTL; // the corner is at the end of the line: the left, with the strokes mirrored
+		const float bx = edge_only ? 1.0f : (rtl ? hb.border.left : hb.border.right);
 		const float by = edge_only ? 1.0f : hb.border.bottom;
-		const String style = vformat("left:%spx;top:%spx", String::num(r.position.x + r.size.x - bx - 15.0f, 2), String::num(r.position.y + r.size.y - by - 15.0f, 2));
+		const float corner_x = rtl ? r.position.x + bx : r.position.x + r.size.x - bx - 15.0f;
+		const String style = vformat("left:%spx;top:%spx", String::num(corner_x, 2), String::num(r.position.y + r.size.y - by - 15.0f, 2));
+		if (dom.has_attribute(part, StringName("data-godot-rtl")) != rtl) {
+			if (rtl) {
+				dom.set_attribute(part, StringName("data-godot-rtl"), String());
+			} else {
+				dom.remove_attribute(part, StringName("data-godot-rtl"));
+			}
+			changed = true;
+		}
 		const String *cur = dom.get_attribute(part, attr_style());
 		if (!cur || *cur != style) {
 			dom.set_attribute(part, attr_style(), style);
@@ -1421,7 +1431,10 @@ void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
 		return;
 	}
 	const Box &bx = p_view.layout_tree.boxes[it->value];
-	const Vector2 d = p_pos - resize_press;
+	Vector2 d = p_pos - resize_press;
+	if (st->direction == DIRECTION_RTL) {
+		d.x = -d.x; // the corner is at the left: pulling it left makes the box wider
+	}
 	// The box becomes what the pointer made it, at least a few pixels, and only along the axes `resize` names.
 	const Size2 border_size(MAX(24.0f, resize_start.x + d.x), MAX(24.0f, resize_start.y + d.y));
 	const float extra_x = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;
