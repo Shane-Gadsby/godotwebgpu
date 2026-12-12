@@ -623,3 +623,15 @@ a vertical box sets `LayoutTree::has_flows` and always lays out in full (not inc
 content="px">` in a parity fixture, and a `blur` (px) key in pixel `tolerances.json` for text. TextServer is used only for the `vert`
 feature, vertical advances and VORG; it has no per-run orientation, UAX #50 or text-combine, and no `vkrn` in horizontal shaping.
 
+## Drag and drop: Chrome's order, transformed ghosts, pads into Controls (task 216)
+
+`DragDrop::only_over` is Chrome's should_only_fire_drag_over: a step that changes the target sets it, and the next step is a bare
+dragover. `_finish` does the release update and the unaccepted path (`drag`, `dragleave`); keyboard drags skip the release update.
+The default dropEffect for `all`/uninitialized effectAllowed is copy. `ctrl_target` plus `native` is the pad's Controls state: native
+means the Viewport's drag is in progress, and put down branches on `ctrl_target` (`gui_perform_drop_at`) or the page (`_finish`, then
+`gui_cancel_drag`). A touch hand-off with emulate_mouse_from_touch off pushes `DEVICE_ID_EMULATION` mouse events from
+`DragDrop::_push_mouse`; `Touch::ignored` marks fingers put down during a touch drag. `HtmlView::_visual_rect_of(node, scroll)` is
+the transform-aware border-box bounding box (3D context participants through their plane matrix); the ghost replays ancestor layers
+and copies every display-list table. `tests/dragdrop_trace/record.mjs --out chrome_trace.json` re-records the Chrome trace that
+`[HtmlUI][DragDrop][ChromeTrace]` replays (27 scenarios). Not done: drags between HtmlView3D panels (needs a coordinator, task 252).
+
