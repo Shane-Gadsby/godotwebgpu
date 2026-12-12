@@ -30,12 +30,15 @@
 
 #include "html_code_editor.h"
 
+#include "html_breadcrumbs.h"
 #include "html_code_colors.h"
 #include "html_code_completion.h"
 #include "html_code_hover.h"
 #include "html_code_navigation.h"
 #include "html_code_problems.h"
 #include "html_code_snippets.h"
+#include "html_go_to.h"
+#include "html_outline.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -221,6 +224,7 @@ void HtmlCodeEditor::register_with_editor() {
 		highlighter.instantiate();
 		ScriptEditor::get_singleton()->register_syntax_highlighter(highlighter);
 	}
+	HtmlGoTo::register_with_editor(); // Go to symbol (task 285).
 }
 
 HtmlCodeEditor *HtmlCodeEditor::get_for(const CodeEdit *p_edit) {
@@ -299,6 +303,9 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	// Go to declaration, find usages and rename (task 281).
 	HtmlCodeNavigation::attach(this, edit);
 	edit->set_meta(SNAME("reformat_code"), callable_mp(this, &HtmlCodeEditor::reformat_code));
+	// The outline panel's structure and the breadcrumbs under the code (task 285).
+	HtmlOutlineProvider::attach(this, edit);
+	HtmlBreadcrumbs::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {

@@ -46,6 +46,53 @@
 #include "scene/resources/shader_include.h"
 #include "servers/display/display_server.h"
 
+// HTML UI (task 285): the outline panel's structure providers.
+
+void DocumentOutlineProvider::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			notify_outline(EVENT_CHANGED); // A provider is made after its editor was shown: the panel must look again.
+		} break;
+		case NOTIFICATION_EXIT_TREE: {
+			notify_outline(EVENT_CHANGED);
+		} break;
+	}
+}
+
+void DocumentOutlineProvider::add_listener(const Callable &p_listener) {
+	listeners.push_back(p_listener);
+}
+
+void DocumentOutlineProvider::remove_listener(const Callable &p_listener) {
+	listeners.erase(p_listener);
+}
+
+void DocumentOutlineProvider::notify_outline(Event p_event) {
+	const Vector<Callable> copy = listeners;
+	for (const Callable &listener : copy) {
+		listener.call(int64_t(get_instance_id()), int(p_event));
+	}
+}
+
+DocumentOutlineProvider *ScriptEditorBase::get_outline_provider() const {
+	Control *base = get_base_editor();
+	if (!base) {
+		return nullptr;
+	}
+	for (int i = 0; i < base->get_child_count(true); i++) {
+		DocumentOutlineProvider *provider = Object::cast_to<DocumentOutlineProvider>(base->get_child(i, true));
+		if (provider) {
+			return provider;
+		}
+	}
+	return nullptr;
+}
+
+bool ScriptEditorBase::show_members_overview() {
+	DocumentOutlineProvider *provider = get_outline_provider();
+	return provider && provider->is_outline_active();
+}
+
 void ScriptEditorBase::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("name_changed"));
 

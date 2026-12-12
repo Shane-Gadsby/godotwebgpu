@@ -876,6 +876,25 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 	_initial_set("text_editor/behavior/files/open_dominant_script_on_scene_change", false, true);
 	_initial_set("text_editor/behavior/files/drop_preload_resources_as_uid", true, true);
 
+	// Behavior: Formatting. GDScript's Reformat Code (Ctrl+Alt+L) lays code out as Rider does; these are Rider's own defaults,
+	// and its code style settings by another name. A project's `.editorconfig` overrides them (`gdscript_*` keys), and only
+	// a setting that was changed applies over the preset the project chooses (`gdscript_preset`).
+	EDITOR_SETTING_BASIC(Variant::INT, PROPERTY_HINT_ENUM, "text_editor/behavior/formatting/gdscript_preset", 0, "Rider,Godot Style Guide,JavaScript-like")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_max_line_length", 120, "0,400,1,or_greater") // 0: never wrap.
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_before_members_min", 0, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_before_members_max", 2, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_classes_min", 0, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_classes_max", 1, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_between_variables_max", 1, "0,5,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_blank_lines_in_code_max", 1, "0,5,1")
+	_initial_set("text_editor/behavior/formatting/gdscript_space_around_eq_in_parameter", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_spaces_in_braces", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_space_within_brackets", false);
+	_initial_set("text_editor/behavior/formatting/gdscript_space_within_parentheses", false);
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_comment_gap", 2, "1,8,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_call_continuation_levels", 2, "1,4,1")
+	EDITOR_SETTING(Variant::INT, PROPERTY_HINT_RANGE, "text_editor/behavior/formatting/gdscript_collection_continuation_levels", 1, "1,4,1")
+
 	// Behavior: Diagnostics
 	_initial_set("text_editor/behavior/diagnostics/enable_tooltips", true, true);
 

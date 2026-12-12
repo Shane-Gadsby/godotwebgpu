@@ -1552,6 +1552,48 @@
 		<member name="text_editor/behavior/formatting/css_hex_color_case" type="int" setter="" getter="">
 			The case [b]Reformat Code[/b] gives hex colours in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a colour changes; ids, urls and strings never do.
 		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_min" type="int" setter="" getter="">
+			The blank lines [b]Reformat Code[/b] adds before a function or class in a script file when there are fewer. Rider adds none. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_between_variables_max" type="int" setter="" getter="">
+			The most blank lines left between two declarations that are not functions or classes. More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_in_classes_max" type="int" setter="" getter="">
+			The most blank lines left around a function or class inside a class. More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_in_classes_min" type="int" setter="" getter="">
+			The blank lines added around a function or class inside a class when there are fewer. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_in_code_max" type="int" setter="" getter="">
+			The most blank lines left between two statements in a function. More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_call_continuation_levels" type="int" setter="" getter="">
+			How many levels a line inside the parentheses of a call, a parameter list or a grouped expression is indented from the line that opens it. Rider's continuation indent: 2 levels. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_collection_continuation_levels" type="int" setter="" getter="">
+			How many levels a line inside an array, a dictionary or an enum is indented from the line that opens it. Rider: 1 level. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_comment_gap" type="int" setter="" getter="">
+			The spaces before a comment that follows code on its line. Rider puts two. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_max_line_length" type="int" setter="" getter="">
+			The column where [b]Reformat Code[/b] wraps long lines of GDScript, filling each line item by item as Rider does. [code]0[/code] never wraps. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_preset" type="int" setter="" getter="">
+			The style [b]Reformat Code[/b] gives GDScript when the project has no [code].editorconfig[/code] that says otherwise ([code]gdscript_preset[/code]). [b]Rider[/b] formats as Rider's own GDScript formatter does with its default code style. [b]Godot Style Guide[/b] is the official GDScript style guide. [b]JavaScript-like[/b] is the style braced GDScript was made for.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_space_around_eq_in_parameter" type="bool" setter="" getter="">
+			If [code]true[/code], a parameter's default value is written [code]a: int = 1[/code]. Rider writes [code]a: int=1[/code]. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_space_within_brackets" type="bool" setter="" getter="">
+			If [code]true[/code], arrays are written [code][lb] 1, 2 [rb][/code]. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_space_within_parentheses" type="bool" setter="" getter="">
+			If [code]true[/code], calls and parameter lists are written [code]f( a )[/code]. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
+		<member name="text_editor/behavior/formatting/gdscript_spaces_in_braces" type="bool" setter="" getter="">
+			If [code]true[/code], dictionaries and enums are written [code]{ a: 1 }[/code]. Rider writes [code]{a: 1}[/code]. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
 		<member name="text_editor/behavior/formatting/html_blank_lines_max" type="int" setter="" getter="">
 			The most blank lines left between two things in HTML. More are removed.
 		</member>
@@ -1560,6 +1602,8 @@
 		</member>
 		<member name="text_editor/behavior/formatting/html_max_line_length" type="int" setter="" getter="">
 			The column where [b]Reformat Code[/b] wraps the attributes of a tag and the text of an element, always at a space that was already there. [code]0[/code] never wraps. A project's [code].editorconfig[/code] overrides it ([code]max_line_length[/code]).
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_max" type="int" setter="" getter="">
+			The most blank lines left before a function or class in a script file (Rider's [i]Maximum blank lines around top level classes and functions[/i]). More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
 		</member>
 		<member name="text_editor/behavior/general/empty_selection_clipboard" type="bool" setter="" getter="">
 			If [code]true[/code], copying or cutting without a selection is performed on all lines with a caret. Otherwise, copy and cut require a selection.
