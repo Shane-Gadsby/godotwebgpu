@@ -86,7 +86,8 @@ static LangCompletionEnvironment make_env() {
 
 // Completion at the bar of "text|more", in a file called p_path, against the sample project.
 static LangCompletionResult complete(const String &p_path, const String &p_marked, bool p_forced = false) {
-	static Ref<ProjectIndexSnapshot> snapshot = project();
+	// Not a static: a Ref held by a function-local static is released at process exit, after ObjectDB has gone (task 337).
+	const Ref<ProjectIndexSnapshot> snapshot = project();
 	const int caret = p_marked.find("|");
 	REQUIRE(caret >= 0);
 	const Ref<LangDocument> doc = LangDocument::analyse(p_path, p_marked.replace("|", ""));
@@ -567,9 +568,11 @@ TEST_CASE("[HtmlUI][EditorTools][Completion] handlers and model paths: the scrip
 
 	// {{ }} reads the same names.
 	CHECK(has(complete("res://pages/p.html", "<p>{{ sc| }}</p>"), "score"));
-	// A member of an object: the engine's Expression has no types to read them from, so nothing is guessed.
-	CHECK(complete("res://pages/p.html", "<p>{{ items.| }}</p>", true).items.is_empty());
-	CHECK(complete("res://pages/p.html", "<p>{{ items.le| }}</p>", true).items.is_empty());
+	// A member of an object: its type is read from the script (`var items := []` is an Array), and a name no script has is not guessed
+	// (the types are tested in test_html_ui_completion_types.h).
+	CHECK(has(complete("res://pages/p.html", "<p>{{ items.| }}</p>", true), "size"));
+	CHECK(complete("res://pages/p.html", "<p>{{ nothing.| }}</p>", true).items.is_empty());
+	CHECK(complete("res://pages/p.html", "<p>{{ nothing.le| }}</p>", true).items.is_empty());
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Completion] a component's own script comes first") {

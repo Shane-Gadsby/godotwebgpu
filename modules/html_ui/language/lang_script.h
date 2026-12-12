@@ -53,10 +53,27 @@ struct LangScriptItem {
 	String detail; // A func's parameters as written ("event: HtmlEvent"), a var's type or value text, "" otherwise.
 	bool is_static = false;
 	bool is_exported = false;
+	// What the declaration says of the type (task 314), by reading its text and never running it: a var's declared type
+	// (`: Array[Item]`) or the type its initialiser shows (`Vector2(1, 2)`, `[]`, `{...}`), a func's `-> Item`. "const:Color" is a
+	// constant of a type (`Color.RED`). Empty when the text does not say.
+	String type;
+	// The keys of a dictionary literal initialiser, and of the first dictionary of an array literal's elements.
+	Vector<String> keys;
+	Vector<String> element_keys;
+};
+
+// An inner class (`class Item:`) with the declarations at the first indentation of its body.
+struct LangScriptClass {
+	String name;
+	String extends_name;
+	Vector<LangScriptItem> items;
 };
 
 struct LangScriptInfo {
 	Vector<LangScriptItem> items;
+	String class_name; // `class_name Item`, empty when the script has none.
+	String extends_name; // `extends Node`, `extends "res://a.gd"`, `extends Item`.
+	Vector<LangScriptClass> classes; // The inner classes.
 	// Attribute names the script reads from its host: get_attribute("x"), has_attribute("x"), and `name == "x"` (the parameter of
 	// _attribute_changed). Sorted, without duplicates.
 	Vector<String> attribute_reads;
