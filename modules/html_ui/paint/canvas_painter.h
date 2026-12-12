@@ -211,6 +211,9 @@ public:
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;
+	// The offscreen viewports of the layers drawn into one (a blend mode, isolation, a projected plane), for profiling: a caller that
+	// wants their GPU time asks the server to measure them.
+	void get_viewport_rids(LocalVector<RID> &r_rids) const;
 	bool is_available() const;
 
 	// Tests: with this on, every recorded node keeps a digest of what was recorded (rects, colours, data rows, glyphs) that

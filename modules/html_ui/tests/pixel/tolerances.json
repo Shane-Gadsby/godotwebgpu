@@ -48,5 +48,10 @@
   "channel": 24,
   "off": 0.02,
   "mean": 1.5
+ },
+ "t3d_flip": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 1.5
  }
 }

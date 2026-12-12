@@ -486,6 +486,13 @@ Dictionary HtmlView::get_paint_stats() const {
 	d["rows"] = st.rows;
 	d["full"] = st.full;
 	d["updates"] = (int64_t)update_serial;
+	LocalVector<RID> viewports;
+	painter.get_viewport_rids(viewports);
+	Array rids;
+	for (const RID &rid : viewports) {
+		rids.push_back(rid);
+	}
+	d["viewports"] = rids;
 	return d;
 }
 
