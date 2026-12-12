@@ -73,6 +73,8 @@ enum LangCompletionKind : uint8_t {
 	COMPLETION_ACTION, // an input action
 	COMPLETION_EMMET, // an Emmet abbreviation, with what it expands to (task 284)
 	COMPLETION_TEMPLATE, // a live template
+	COMPLETION_MEDIA_FEATURE, // prefers-color-scheme, min-width (task 314)
+	COMPLETION_METHOD, // a method of the object a path names (task 314)
 	COMPLETION_KIND_COUNT,
 };
 
@@ -124,5 +126,11 @@ LangCompletionResult lang_complete(const LangDocument &p_document, int p_offset,
 
 // The standard words the HTML side offers (for the tests that check them against the engine).
 Vector<String> lang_get_standard_tags();
+// The built-in attribute lists as "tag attribute" pairs (a global attribute has the tag `*`); an attribute written without a value is
+// listed with its plain name.
+Vector<String> lang_get_standard_attributes();
+// The file extensions an attribute offers first for each kind of file (`image`, `style sheet`, `page`, `video`, `audio`, `animation`,
+// `text track`), space separated.
+String lang_get_file_extensions(const String &p_kind);
 
 } // namespace HtmlUI

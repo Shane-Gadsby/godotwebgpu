@@ -58,9 +58,11 @@ CodeEdit::CodeCompletionKind edit_kind_for(LangCompletionKind p_kind) {
 		case COMPLETION_ATTRIBUTE:
 		case COMPLETION_BINDING:
 		case COMPLETION_EVENT:
+		case COMPLETION_MEDIA_FEATURE:
 			return CodeEdit::KIND_MEMBER;
 		case COMPLETION_FUNCTION:
 		case COMPLETION_HANDLER:
+		case COMPLETION_METHOD:
 			return CodeEdit::KIND_FUNCTION;
 		case COMPLETION_CLASS:
 		case COMPLETION_TAG:
@@ -142,6 +144,10 @@ String kind_title(LangCompletionKind p_kind) {
 			return TTR("Emmet");
 		case COMPLETION_TEMPLATE:
 			return TTR("Live template");
+		case COMPLETION_MEDIA_FEATURE:
+			return TTR("Media feature");
+		case COMPLETION_METHOD:
+			return TTR("Method");
 		default:
 			return String();
 	}
@@ -243,6 +249,13 @@ void HtmlCodeCompletion::_on_text_changed() {
 	}
 	if (edit->get_caret_count() != 1 || _can_skip_request()) {
 		return;
+	}
+	// A field of a live template or an Emmet expansion being typed: Tab steps to the next field, so no list opens over it (Ctrl+Space
+	// still asks for one). Since @media ( has names to offer, the field of `@media ([min-width]: 600px)` would otherwise open one.
+	if (const HtmlCodeSnippets *snippets = owner->get_snippets()) {
+		if (snippets->is_active()) {
+			return;
+		}
 	}
 	_queue_request(false);
 }
@@ -440,6 +453,12 @@ Ref<Texture2D> HtmlCodeCompletion::_icon_for(LangCompletionKind p_kind) const {
 			break;
 		case COMPLETION_TEMPLATE:
 			name = "Script";
+			break;
+		case COMPLETION_MEDIA_FEATURE:
+			name = "Animation";
+			break;
+		case COMPLETION_METHOD:
+			name = "MemberMethod";
 			break;
 		default:
 			break;

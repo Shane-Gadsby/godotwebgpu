@@ -36,6 +36,8 @@
 #include "lang_catalog.h"
 #include "lang_dialect.h"
 #include "lang_emmet.h"
+#include "lang_media.h"
+#include "lang_model.h"
 #include "lang_values.h"
 
 #include "core/templates/hash_set.h"
@@ -46,7 +48,7 @@ const char *lang_completion_kind_name(LangCompletionKind p_kind) {
 	static const char *names[COMPLETION_KIND_COUNT] = {
 		"property", "value", "unit", "function", "color", "class", "id", "custom-property", "tag", "dialect-tag", "component", "attribute",
 		"binding", "event", "handler", "member", "row-variable", "keyword", "pseudo-class", "pseudo-element", "at-rule", "keyframes", "font",
-		"path", "slot", "action", "emmet", "template"
+		"path", "slot", "action", "emmet", "template", "media-feature", "method"
 	};
 	return p_kind >= 0 && p_kind < COMPLETION_KIND_COUNT ? names[p_kind] : "";
 }
@@ -70,7 +72,11 @@ const WordDoc STANDARD_TAGS[] = {
 	{ "aside", "Content beside the main flow." },
 	{ "audio", "A sound." },
 	{ "b", "Text in a stronger voice, without extra importance." },
+	{ "bdi", "Text isolated from its surroundings for bidirectional layout." },
+	{ "bdo", "Text with its direction overridden." },
 	{ "blockquote", "A quotation set apart as a block." },
+	{ "area", "A clickable region of an image map." },
+	{ "base", "The base address of the page's relative links." },
 	{ "body", "The content of the page." },
 	{ "br", "A line break." },
 	{ "button", "A button." },
@@ -130,6 +136,7 @@ const WordDoc STANDARD_TAGS[] = {
 	{ "ol", "An ordered list." },
 	{ "optgroup", "A group of options." },
 	{ "option", "An option of a select." },
+	{ "param", "A parameter of an object." },
 	{ "output", "The result of a calculation." },
 	{ "p", "A paragraph." },
 	{ "picture", "An image with several sources." },
@@ -145,6 +152,7 @@ const WordDoc STANDARD_TAGS[] = {
 	{ "search", "A search or filtering region." },
 	{ "section", "A section of the page." },
 	{ "select", "A drop-down list." },
+	{ "selectedcontent", "A copy of the selected option's content, shown in a customisable select." },
 	{ "slot", "A placeholder of a web component's shadow tree." },
 	{ "small", "Side comments and small print." },
 	{ "source", "A media source." },
@@ -785,11 +793,136 @@ void complete_units(Builder &b, const String &p_property, const String &p_functi
 	}
 }
 
+// ---- @media ( ----
+
+// The feature names and values of a media query (task 314): `@media (min-wi|dth: 600px)`, `@media (prefers-color-scheme: |)`. The
+// features are the ones the engine evaluates (LangMedia): a name it does not know makes the whole condition false, silently.
+// The offset just after `@media` when the caret is in that rule's prelude (an unfinished `@media (` is not a rule yet, so the query
+// says top level or selector for it): -1 otherwise.
+int media_prelude_begin(const Env &e) {
+	const String &text = e.text;
+	const int caret = e.offset;
+	int at = caret - 1;
+	// The nearest `@` before the caret with nothing that ends a prelude between.
+	while (at >= 0 && text[at] != '@') {
+		if (text[at] == '{' || text[at] == ';' || text[at] == '}') {
+			return -1;
+		}
+		at--;
+	}
+	if (at < 0 || text.substr(at, 6) != "@media") {
+		return -1;
+	}
+	const int begin = at + 6;
+	if (begin > caret || (begin < text.length() && is_ident_char(text[begin]))) {
+		return -1;
+	}
+	return begin;
+}
+
+void complete_media_prelude(const Env &e, LangCompletionResult &r, Builder &b, int begin) {
+	const String &text = e.text;
+	const int caret = e.offset;
+	const int word_begin = scan_back(text, caret, is_ident_char);
+	r.replace = LangRange(word_begin, caret);
+	r.word = LangRange(word_begin, scan_forward(text, caret, is_ident_char));
+	// The innermost open parenthesis before the word, and what the condition says since it.
+	int open = -1;
+	int depth = 0;
+	for (int i = begin; i < word_begin; i++) {
+		if (text[i] == '(') {
+			open = i;
+			depth++;
+		} else if (text[i] == ')') {
+			depth = MAX(0, depth - 1);
+			if (depth == 0) {
+				open = -1;
+			}
+		}
+	}
+	if (open < 0 || depth == 0) {
+		// Outside the parentheses: a media type or a keyword, or the word that joins two conditions.
+		int before = word_begin - 1;
+		while (before >= begin && (text[before] == ' ' || text[before] == '\t' || text[before] == '\n')) {
+			before--;
+		}
+		const bool at_start = before < begin || text[before] == ',';
+		const bool after_condition = before >= begin && text[before] == ')';
+		int rank = 0;
+		if (at_start) {
+			for (const char *k : { "all", "screen" }) {
+				b.add(COMPLETION_KEYWORD, k, k, "media type", String(), rank++);
+			}
+			b.add(COMPLETION_KEYWORD, "not", "not", "keyword", "Inverts the query.", rank++);
+			b.add(COMPLETION_KEYWORD, "only", "only", "keyword", "Hides the query from engines that do not know media queries.", rank++);
+			b.add(COMPLETION_FUNCTION, "(", "(", "condition", "Starts a feature condition.", rank++);
+			r.automatic = word_begin < caret;
+		} else if (after_condition) {
+			b.add(COMPLETION_KEYWORD, "and", "and", "keyword", "Both conditions must hold.", rank++);
+			b.add(COMPLETION_KEYWORD, "or", "or", "keyword", "Either condition may hold.", rank++);
+			r.automatic = word_begin < caret;
+		} else {
+			// After a media type, `and`, `or` or `not`: the next condition.
+			b.add(COMPLETION_KEYWORD, "and", "and", "keyword", "Both conditions must hold.", rank++);
+			b.add(COMPLETION_KEYWORD, "not", "not", "keyword", "Inverts the condition.", rank++);
+			r.automatic = word_begin < caret;
+		}
+		r.items = b.items;
+		return;
+	}
+	// Inside parentheses: a feature name before the colon (or a comparison), its value after it.
+	const String inside = text.substr(open + 1, word_begin - open - 1);
+	const int colon = inside.find(":");
+	if (colon < 0) {
+		const bool comparison = inside.contains("<") || inside.contains(">") || inside.contains("=");
+		if (comparison) {
+			return;
+		}
+		int rank = 0;
+		for (const LangMediaFeature &f : LangMedia::get_features()) {
+			const String detail = f.syntax;
+			b.add(COMPLETION_MEDIA_FEATURE, f.name, f.name, detail, f.description, rank + (f.legacy ? 500 : 0));
+			rank++;
+		}
+		for (const LangMediaFeature &f : LangMedia::get_features()) {
+			if (f.ranged) {
+				b.add(COMPLETION_MEDIA_FEATURE, "min-" + f.name, "min-" + f.name, f.syntax, "At least this value. " + f.description, 200 + rank + (f.legacy ? 500 : 0));
+				b.add(COMPLETION_MEDIA_FEATURE, "max-" + f.name, "max-" + f.name, f.syntax, "At most this value. " + f.description, 300 + rank + (f.legacy ? 500 : 0));
+				rank++;
+			}
+		}
+		r.automatic = word_begin < caret || inside.strip_edges().is_empty();
+		r.items = b.items;
+		return;
+	}
+	const String name = inside.substr(0, colon).strip_edges();
+	const LangMediaFeature *feature = LangMedia::find_feature(name);
+	if (!feature || feature->values.is_empty() || name.begins_with("min-") || name.begins_with("max-")) {
+		return;
+	}
+	int rank = 0;
+	for (const String &v : feature->values) {
+		b.add(COMPLETION_VALUE, v, v, "value of " + feature->name, String(), rank++);
+	}
+	r.automatic = true;
+	r.items = b.items;
+}
+
 void complete_css(const Env &e, LangCompletionResult &r) {
 	const String &text = e.text;
 	const LangPositionInfo &info = e.info;
 	const int caret = e.offset;
 	Builder b;
+
+	if (info.context != CONTEXT_CSS_COMMENT && info.context != CONTEXT_CSS_AT_RULE_NAME) {
+		// What the query calls the caret's place in a half typed condition varies with the word under it (a selector, a value); the text
+		// before the caret says that it is in an @media prelude.
+		const int media_begin = media_prelude_begin(e);
+		if (media_begin >= 0) {
+			complete_media_prelude(e, r, b, media_begin);
+			return;
+		}
+	}
 
 	switch (info.context) {
 		case CONTEXT_CSS_COMMENT:
@@ -976,6 +1109,9 @@ void complete_css(const Env &e, LangCompletionResult &r) {
 			r.automatic = begin < caret || prev == ':' || prev == ',' || prev == '(';
 			break;
 		}
+		case CONTEXT_CSS_AT_RULE_PRELUDE: {
+			return;
+		}
 		default:
 			return;
 	}
@@ -1027,8 +1163,16 @@ Vector<String> open_elements_at(const Env &e) {
 	return out;
 }
 
-Vector<String> row_variables_at(const Env &e) {
-	Vector<String> out;
+// One enclosing bind:for: `item, i in items` (or `(item, i) in items`).
+struct RowScope {
+	String item;
+	String index;
+	String source; // The expression it loops over.
+};
+
+// The enclosing bind:for rows of the caret, outermost first.
+Vector<RowScope> row_scopes_at(const Env &e) {
+	Vector<RowScope> out;
 	const HtmlSourceTree &tree = e.doc.get_tree();
 	// The elements that hold the caret: the open ones, and the one whose start tag it is in.
 	Vector<int> scope = open_element_nodes_at(e);
@@ -1044,19 +1188,59 @@ Vector<String> row_variables_at(const Env &e) {
 		if (!a || !a->value_span.is_valid() || (a->value_span.begin <= e.offset && e.offset <= a->value_span.end)) {
 			continue; // The row's own expression does not see its variables.
 		}
-		const String value = a->value;
+		const String value = a->value.replace("\t", " ").replace("\n", " ").replace("\r", " ");
 		const int in = value.find(" in ");
 		if (in < 0) {
 			continue;
 		}
-		for (const String &name : value.substr(0, in).split(",", false)) {
-			const String trimmed = name.strip_edges();
-			if (!trimmed.is_empty() && !out.has(trimmed)) {
-				out.push_back(trimmed);
+		String left = value.substr(0, in).strip_edges();
+		if (left.begins_with("(") && left.ends_with(")")) {
+			left = left.substr(1, left.length() - 2);
+		}
+		RowScope row;
+		row.source = value.substr(in + 4).strip_edges();
+		const Vector<String> names = left.split(",", false);
+		if (names.size() >= 1) {
+			row.item = names[0].strip_edges();
+		}
+		if (names.size() >= 2) {
+			row.index = names[1].strip_edges();
+		}
+		if (!row.item.is_empty()) {
+			out.push_back(row);
+		}
+	}
+	return out;
+}
+
+Vector<String> row_variables_at(const Env &e) {
+	Vector<String> out;
+	for (const RowScope &row : row_scopes_at(e)) {
+		for (const String &name : { row.item, row.index }) {
+			if (!name.is_empty() && !out.has(name)) {
+				out.push_back(name);
 			}
 		}
 	}
 	return out;
+}
+
+// The model's types at the caret: the scripts that answer the page, and the row variables (the element type of what each row loops over).
+LangModelContext model_context_at(const Env &e) {
+	LangModelContext context = LangModelContext::from_snapshot(e.snapshot, e.doc.get_path());
+	LangModelType innermost;
+	for (const RowScope &row : row_scopes_at(e)) {
+		const LangModelType rows = LangModel::resolve(context, row.source);
+		innermost = LangModel::element_of(context, rows);
+		context.variables[row.item] = innermost;
+		if (!row.index.is_empty()) {
+			context.variables[row.index] = LangModel::type_from_text("int");
+		}
+	}
+	context.variables["index"] = LangModel::type_from_text("int");
+	context.variables["$index"] = LangModel::type_from_text("int");
+	context.variables["$item"] = innermost;
+	return context;
 }
 
 void add_attribute_names(Builder &b, const Env &e, const String &p_tag) {
@@ -1229,13 +1413,126 @@ void complete_expression(Builder &b, const Env &e, LangCompletionResult &r, bool
 	r.word = LangRange(begin, scan_forward(text, e.offset, is_name));
 	const bool after_dot = begin > 0 && text[begin - 1] == '.';
 	if (after_dot || !e.info.expression_owner.is_empty()) {
-		// `item.|`: the members of an object are not known (an expression has no types), so nothing is offered.
+		// `item.|`: the members of what the path before the dot names, as far as the scripts and the engine say its type.
+		const LangModelContext context = model_context_at(e);
+		const LangModelType type = LangModel::resolve(context, e.info.expression_owner);
+		int rank = 0;
+		for (const LangModelMember &m : LangModel::members_of(context, type)) {
+			const bool method = m.kind == LangModelMember::METHOD;
+			const String detail = method ? (m.detail + (m.type.is_empty() ? String() : " -> " + m.type)) : (m.type.is_empty() ? String("member") : m.type);
+			const String doc = (m.kind == LangModelMember::KEY ? String("A key of the dictionary literal.") : String("Declared in `") + m.source + "`.");
+			b.add(method ? COMPLETION_METHOD : COMPLETION_MEMBER, m.name, method ? m.name + "()" : m.name, detail, doc, (method ? 1000 : 0) + rank++);
+		}
+		r.automatic = !b.items.is_empty();
+		r.items = b.items;
 		return;
 	}
 	add_expression_names(b, e, p_handler);
 	// A name being typed opens the list, and so does the start of an empty expression (right after `{{ ` or `bind:text="`).
 	r.automatic = begin < e.offset || e.info.expression.strip_edges().is_empty();
 	r.items = b.items;
+}
+
+// ---- Files an attribute names (task 314) ----
+
+// What kind of file an attribute is for: the extensions to offer first, and what to call them. The engine reads `<img src>` through
+// its image loaders, `<video>` as Ogg Theora and `<link rel=stylesheet>` as a style sheet, so a list of every file in the project buries
+// the one wanted; the other files follow, since a resource the loaders take under another name (an AtlasTexture's .tres) is still a
+// file the attribute may name. tests/test_html_ui_completion_types.h checks the image list against the engine's loaders.
+struct FileKind {
+	const char *label;
+	const char *extensions; // Space separated, lower case.
+};
+
+const FileKind IMAGE_FILES = { "image", "png jpg jpeg webp svg bmp tga exr hdr" };
+const FileKind STYLE_FILES = { "style sheet", "css" };
+const FileKind PAGE_FILES = { "page", "html htm" };
+const FileKind VIDEO_FILES = { "video", "ogv" };
+const FileKind AUDIO_FILES = { "audio", "ogg wav mp3 opus flac" };
+const FileKind LOTTIE_FILES = { "animation", "json" };
+const FileKind TRACK_FILES = { "text track", "vtt srt" };
+
+// The value of an attribute of the start tag the caret is in, lower case; empty when there is none.
+String start_tag_attribute(const Env &e, const String &p_name) {
+	const HtmlSourceTree &tree = e.doc.get_tree();
+	for (int i = 1; i < tree.nodes.size(); i++) {
+		const HtmlSourceNode &n = tree.nodes[i];
+		if (n.type == HtmlSourceNode::ELEMENT && n.start_tag_span.is_valid() && n.start_tag_span.begin < e.offset && e.offset <= n.start_tag_span.end) {
+			const HtmlSourceNode::Attr *a = n.find_attribute(p_name);
+			return a ? a->value.to_lower() : String();
+		}
+	}
+	return String();
+}
+
+// The files the attribute is for, or null when any file is as likely as another.
+const FileKind *file_kind_for(const Env &e, const String &p_tag, const String &p_attribute) {
+	if (p_attribute == "poster") {
+		return &IMAGE_FILES;
+	}
+	if (p_tag == "img" || p_tag == "image") {
+		return &IMAGE_FILES;
+	}
+	if (p_tag == "input" && p_attribute == "src") {
+		return &IMAGE_FILES; // type=image: the only input with a src.
+	}
+	if (p_tag == "video" || p_tag == "audio" || p_tag == "source") {
+		if (p_attribute == "src") {
+			String media = p_tag;
+			if (p_tag == "source") {
+				media = e.info.ancestors.is_empty() ? String() : e.info.ancestors[e.info.ancestors.size() - 1];
+			}
+			if (media == "video") {
+				return &VIDEO_FILES;
+			}
+			if (media == "audio") {
+				return &AUDIO_FILES;
+			}
+			if (media == "picture") {
+				return &IMAGE_FILES;
+			}
+		}
+		return nullptr;
+	}
+	if (p_tag == "track" && p_attribute == "src") {
+		return &TRACK_FILES;
+	}
+	if (p_tag == "link" && p_attribute == "href") {
+		const String rel = start_tag_attribute(e, "rel");
+		if (rel.contains("icon") || rel.contains("image")) {
+			return &IMAGE_FILES;
+		}
+		return &STYLE_FILES;
+	}
+	if ((p_tag == "iframe" || p_tag == "embed") && p_attribute == "src") {
+		return &PAGE_FILES;
+	}
+	if (p_tag == "lottie") {
+		return &LOTTIE_FILES;
+	}
+	if (p_tag == "a" && p_attribute == "href") {
+		return &PAGE_FILES;
+	}
+	return nullptr;
+}
+
+void add_files(Builder &b, const Env &e, const String &p_tag, const String &p_attribute) {
+	const FileKind *kind = file_kind_for(e, p_tag, p_attribute);
+	HashSet<String> wanted;
+	if (kind) {
+		for (const String &x : String(kind->extensions).split(" ")) {
+			wanted.insert(x);
+		}
+	}
+	int near = 0;
+	int far = 100000;
+	for (const String &f : e.env.files) {
+		if (kind && wanted.has(f.get_extension().to_lower())) {
+			b.add(COMPLETION_PATH, f, f, kind->label, String(), near++);
+		} else {
+			b.add(COMPLETION_PATH, f, f, "file", String(), far++);
+		}
+	}
 }
 
 void complete_html(const Env &e, LangCompletionResult &r) {
@@ -1332,10 +1629,7 @@ void complete_html(const Env &e, LangCompletionResult &r) {
 				add_ids(b, e, String(), 0);
 				r.automatic = true;
 			} else if (attr == "href" || attr == "src" || attr == "poster") {
-				int i = 0;
-				for (const String &f : e.env.files) {
-					b.add(COMPLETION_PATH, f, f, "file", String(), i++);
-				}
+				add_files(b, e, info.tag, attr);
 				r.automatic = begin < caret;
 			} else if (attr == "slot") {
 				if (e.snapshot.is_valid() && !info.ancestors.is_empty()) {
@@ -1475,6 +1769,30 @@ Vector<String> lang_get_standard_tags() {
 		out.push_back(t.name);
 	}
 	return out;
+}
+
+Vector<String> lang_get_standard_attributes() {
+	Vector<String> out;
+	for (const TagAttributes &t : TAG_ATTRIBUTES) {
+		for (const String &tag : String(t.tags).split(" ")) {
+			for (const String &a : String(t.attributes).split(" ")) {
+				out.push_back(tag + " " + (a.ends_with("?") ? a.left(a.length() - 1) : a));
+			}
+		}
+	}
+	for (const WordDoc &a : GLOBAL_ATTRIBUTES) {
+		out.push_back(String("* ") + a.name);
+	}
+	return out;
+}
+
+String lang_get_file_extensions(const String &p_kind) {
+	for (const FileKind *kind : { &IMAGE_FILES, &STYLE_FILES, &PAGE_FILES, &VIDEO_FILES, &AUDIO_FILES, &LOTTIE_FILES, &TRACK_FILES }) {
+		if (p_kind == kind->label) {
+			return kind->extensions;
+		}
+	}
+	return String();
 }
 
 LangCompletionResult lang_complete(const LangDocument &p_document, int p_offset, const Ref<ProjectIndexSnapshot> &p_snapshot, const LangCompletionEnvironment &p_env, bool p_forced) {
