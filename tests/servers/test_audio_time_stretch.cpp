@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_audio_time_stretch)
 
+#include "core/os/os.h"
 #include "scene/gui/video_stream_player.h"
 #include "servers/audio/audio_time_stretch.h"
 
@@ -235,6 +236,39 @@ TEST_SUITE("[AudioTimeStretch]") {
 			peak = MAX(peak, Math::abs(block[i].left));
 		}
 		CHECK(peak > 0.3f);
+	}
+
+	// Run with --no-skip to measure: how much of one core the stretch takes for audio that plays in real time.
+	TEST_CASE("[AudioTimeStretch][Bench] CPU cost" * doctest::skip(true)) {
+		for (const double rate : { 0.5, 1.0, 1.5, 2.0, 4.0 }) {
+			AudioTimeStretch stretch;
+			Source source;
+			source.kind = Source::VOICE;
+			source.hz = 130.0;
+			stretch.setup(RATE);
+			stretch.set_rate(rate);
+			LocalVector<AudioFrame> block;
+			block.resize(512);
+			const int blocks = RATE * 20 / 512;
+			const uint64_t begin = OS::get_singleton()->get_ticks_usec();
+			for (int b = 0; b < blocks; b++) {
+				stretch.process(block.ptr(), 512, Source::pull, &source);
+			}
+			const uint64_t took = OS::get_singleton()->get_ticks_usec() - begin;
+			// The source's own sine synthesis is in that time: measure it alone and take it away.
+			Source alone;
+			alone.kind = Source::VOICE;
+			alone.hz = 130.0;
+			LocalVector<AudioFrame> sink;
+			sink.resize(512);
+			const uint64_t begin_alone = OS::get_singleton()->get_ticks_usec();
+			for (int64_t pulled = 0; pulled < source.position; pulled += 512) {
+				Source::pull(&alone, sink.ptr(), 512);
+			}
+			const uint64_t synth = OS::get_singleton()->get_ticks_usec() - begin_alone;
+			const double net = (double)(took > synth ? took - synth : 0);
+			print_line(vformat("BENCH rate %.2f: %.1f us per second of output (%.3f%% of one core), %.0f us per 512 frame block", rate, net / 20.0, net / 20.0 / 10000.0, net / blocks));
+		}
 	}
 
 	TEST_CASE("[AudioTimeStretch] Rate changes while it runs keep the pitch") {
