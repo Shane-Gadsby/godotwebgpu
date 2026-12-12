@@ -30,9 +30,108 @@
 
 #include "transform_context.h"
 
+#include "../dom/html_dom.h"
+#include "core/string/string_builder.h"
 #include "core/templates/sort_array.h"
 
 namespace HtmlUI {
+
+namespace {
+
+// A number of an SVG shape's attribute: user units, with an optional px. Anything else (a percentage, em) reads as the fallback.
+float svg_attr_number(const Dom &p_dom, NodeId p_node, const char *p_name, float p_default = 0.0f) {
+	const String *v = p_dom.get_attribute(p_node, StringName(p_name));
+	if (!v) {
+		return p_default;
+	}
+	String t = v->strip_edges();
+	if (t.ends_with("px")) {
+		t = t.substr(0, t.length() - 2);
+	}
+	return t.is_valid_float() ? t.to_float() : p_default;
+}
+
+String svg_num(float p_v) {
+	return String::num(p_v, 4);
+}
+
+// The points="x,y x,y ..." list of a polyline or polygon, as the commands of a path (Chrome measures nothing for fewer than one point;
+// an odd trailing number is dropped).
+String svg_points_path(const Dom &p_dom, NodeId p_node, bool p_close) {
+	const String *v = p_dom.get_attribute(p_node, StringName("points"));
+	if (!v) {
+		return String();
+	}
+	const Vector<String> parts = v->replace(",", " ").split_spaces();
+	String out;
+	for (int i = 0; i + 1 < parts.size(); i += 2) {
+		if (!parts[i].is_valid_float() || !parts[i + 1].is_valid_float()) {
+			break;
+		}
+		out += String(i == 0 ? "M " : " L ") + parts[i] + " " + parts[i + 1];
+	}
+	return out.is_empty() || !p_close ? out : out + " Z";
+}
+
+// The path data an element of an SVG document stands for, as offset-path: url(#id) measures it: a <path>'s d, or the outline of a shape
+// element in the order Chrome draws it (a circle or ellipse from its rightmost point clockwise, a rectangle from its top left corner or,
+// with rounded corners, from the end of the first corner's arc along the top edge). Empty for anything without geometry (a group, an HTML
+// element); the element's own transform and its style are not looked at.
+String svg_element_path_data(const Dom &p_dom, NodeId p_node) {
+	if (!p_dom.is_alive(p_node) || p_dom.get(p_node).type != NODE_ELEMENT) {
+		return String();
+	}
+	const String tag = String(p_dom.get(p_node).tag);
+	if (tag == "path") {
+		const String *d = p_dom.get_attribute(p_node, StringName("d"));
+		return d ? *d : String();
+	}
+	if (tag == "circle" || tag == "ellipse") {
+		const float cx = svg_attr_number(p_dom, p_node, "cx"), cy = svg_attr_number(p_dom, p_node, "cy");
+		float rx, ry;
+		if (tag == "circle") {
+			rx = ry = svg_attr_number(p_dom, p_node, "r");
+		} else {
+			rx = svg_attr_number(p_dom, p_node, "rx");
+			ry = svg_attr_number(p_dom, p_node, "ry");
+		}
+		if (rx <= 0.0f || ry <= 0.0f) {
+			return String();
+		}
+		const String arc = "A " + svg_num(rx) + " " + svg_num(ry) + " 0 1 1 ";
+		return "M " + svg_num(cx + rx) + " " + svg_num(cy) + " " + arc + svg_num(cx - rx) + " " + svg_num(cy) + " " + arc + svg_num(cx + rx) + " " + svg_num(cy) + " Z";
+	}
+	if (tag == "rect") {
+		const float x = svg_attr_number(p_dom, p_node, "x"), y = svg_attr_number(p_dom, p_node, "y");
+		const float w = svg_attr_number(p_dom, p_node, "width"), h = svg_attr_number(p_dom, p_node, "height");
+		if (w <= 0.0f || h <= 0.0f) {
+			return String();
+		}
+		float rx = svg_attr_number(p_dom, p_node, "rx", -1.0f), ry = svg_attr_number(p_dom, p_node, "ry", -1.0f);
+		if (rx < 0.0f) {
+			rx = ry;
+		}
+		if (ry < 0.0f) {
+			ry = rx;
+		}
+		rx = MIN(MAX(rx, 0.0f), w / 2.0f);
+		ry = MIN(MAX(ry, 0.0f), h / 2.0f);
+		if (rx <= 0.0f || ry <= 0.0f) {
+			return "M " + svg_num(x) + " " + svg_num(y) + " H " + svg_num(x + w) + " V " + svg_num(y + h) + " H " + svg_num(x) + " Z";
+		}
+		const String r = svg_num(rx) + " " + svg_num(ry) + " 0 0 1 ";
+		return "M " + svg_num(x + rx) + " " + svg_num(y) + " H " + svg_num(x + w - rx) + " A " + r + svg_num(x + w) + " " + svg_num(y + ry) + " V " + svg_num(y + h - ry) + " A " + r + svg_num(x + w - rx) + " " + svg_num(y + h) + " H " + svg_num(x + rx) + " A " + r + svg_num(x) + " " + svg_num(y + h - ry) + " V " + svg_num(y + ry) + " A " + r + svg_num(x + rx) + " " + svg_num(y) + " Z";
+	}
+	if (tag == "line") {
+		return "M " + svg_num(svg_attr_number(p_dom, p_node, "x1")) + " " + svg_num(svg_attr_number(p_dom, p_node, "y1")) + " L " + svg_num(svg_attr_number(p_dom, p_node, "x2")) + " " + svg_num(svg_attr_number(p_dom, p_node, "y2"));
+	}
+	if (tag == "polyline" || tag == "polygon") {
+		return svg_points_path(p_dom, p_node, tag == "polygon");
+	}
+	return String();
+}
+
+} // namespace
 
 BoxId transform_logical_parent(const LayoutTree &p_tree, BoxId p_box) {
 	BoxId p = p_tree.boxes[p_box].parent;
@@ -71,6 +170,12 @@ bool transform_is_context_root(const LayoutTree &p_tree, BoxId p_box) {
 MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box) {
 	MotionBoxes mb;
 	const Box &b = p_tree.boxes[p_box];
+	if (b.style && b.style->motion.path == MotionStyle::PATH_URL && p_tree.dom && b.style->motion.url.begins_with("#")) {
+		const NodeId target = p_tree.dom->get_element_by_id(StringName(b.style->motion.url.substr(1)));
+		if (target != INVALID_NODE) {
+			mb.url_path = svg_element_path_data(*p_tree.dom, target);
+		}
+	}
 	BoxId cb = INVALID_BOX;
 	if (b.style && (b.style->position == POSITION_ABSOLUTE || b.style->position == POSITION_FIXED) && b.containing_block != INVALID_BOX) {
 		cb = b.containing_block;

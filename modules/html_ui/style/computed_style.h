@@ -67,6 +67,9 @@ struct Length {
 		NORMAL, // gap: normal, etc.
 	};
 	Kind kind = FIXED;
+	// A percentage was written (or one of the two mixed) even where it is zero: Chrome keeps "0%" and "calc(0% + 25px)" apart from "0px"
+	// and "25px" in motion path values. Not part of ==, and only the offset-* serialisers read it (style/css_motion_path.cpp).
+	bool percent_unit = false;
 	float px = 0.0f;
 	float percent = 0.0f; // 50% => 50.0
 	Ref<RefCounted> calc; // Holds a CalcNode tree when not reducible; null otherwise.
@@ -79,6 +82,7 @@ struct Length {
 	static Length make_percent(float p_percent) {
 		Length l;
 		l.percent = p_percent;
+		l.percent_unit = true;
 		return l;
 	}
 	static Length make(Kind p_kind) {

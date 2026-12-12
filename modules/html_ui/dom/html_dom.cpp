@@ -882,7 +882,7 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 
 // ---- Queries and traversal ----
 
-NodeId Dom::get_element_by_id(const StringName &p_id) {
+NodeId Dom::get_element_by_id(const StringName &p_id) const {
 	if (p_id.is_empty()) {
 		return INVALID_NODE;
 	}

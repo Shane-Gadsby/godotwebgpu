@@ -87,7 +87,7 @@ static void run_scenario(const Dictionary &p_spec, const Dictionary &p_sc, const
 	REQUIRE_MESSAGE(!p_ref.has("error"), name, ": ", String(p_ref.get("error", "")));
 	HtmlView *view = memnew(HtmlView);
 	view->set_size(Size2(800, 600));
-	view->load_html_string(String(p_spec["page"]) + "<style>" + String(p_sc["css"]) + "</style>");
+	view->load_html_string(String(p_spec["page"]) + "<style>" + String(p_sc["css"]) + "</style>" + String(p_sc.get("html", "")));
 	view->update_now();
 	Ref<HtmlElement> el = view->get_element_by_id(p_sc.get("target", "a"));
 	REQUIRE(el.is_valid());

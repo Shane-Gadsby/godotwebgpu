@@ -293,6 +293,9 @@ struct Box {
 class LayoutTree {
 public:
 	LocalVector<Box> boxes; // boxes[0] is the initial containing block (viewport); its child is the root element's box
+	// The document the boxes were made from, set when a layout starts (LayoutEngine::attach) and kept: what offset-path: url(#id) reads
+	// to find its SVG element when the matrix of a box is made. Null for a hand-built tree.
+	const Dom *dom = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
 	float viewport_width = 0.0f;
@@ -442,6 +445,7 @@ public:
 	void attach(LayoutTree &p_tree, const Dom &p_dom, const StyleResult &p_styles) {
 		tree = &p_tree;
 		dom = &p_dom;
+		p_tree.dom = &p_dom;
 		styles = &p_styles;
 	}
 

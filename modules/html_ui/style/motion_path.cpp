@@ -661,13 +661,9 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 			}
 			len = MAX(len, 0.0);
 			if (m.ray_contain) {
-				// What the element reaches beyond its anchor, along the ray, is taken off the length.
-				double ext = 0.0;
-				const Vector2 corners[4] = { Vector2(0, 0), Vector2(own_size.x, 0), Vector2(0, own_size.y), own_size };
-				for (const Vector2 &c : corners) {
-					ext = MAX(ext, (double)(c - anchor).dot(dir));
-				}
-				len = MAX(0.0, len - ext);
+				// Chrome 159 takes half the element's longer side off the length, whatever the angle, the anchor, offset-rotate
+				// or a transform (probed on boxes from 10x10 to 200x50 at five angles, with and without an anchor and a rotation).
+				len = MAX(0.0, len - MAX(own_size.x, own_size.y) / 2.0);
 			}
 			out.length = len;
 			const double d = p_style.motion.distance.px + p_style.motion.distance.percent / 100.0 * len;
@@ -676,11 +672,24 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 			out.ok = true;
 			return out;
 		}
+		case MotionStyle::PATH_URL:
 		case MotionStyle::PATH_SHAPE:
 		case MotionStyle::PATH_BOX: {
 			MotionOutline o;
 			bool ok;
-			if (m.path == MotionStyle::PATH_BOX) {
+			if (m.path == MotionStyle::PATH_URL) {
+				// A reference to another document (url(a.svg#p)) moves nothing, as in Chrome; a fragment of this one is measured
+				// as a path() of that element's geometry, and one that names nothing is an empty path: a point at its origin.
+				if (!m.url.begins_with("#")) {
+					return out;
+				}
+				if (boxes.url_path.is_empty()) {
+					out.point = p_rect.position;
+					out.ok = true;
+					return out;
+				}
+				ok = motion_parse_svg_path(boxes.url_path, p_rect.position, o);
+			} else if (m.path == MotionStyle::PATH_BOX) {
 				Vector2 zero[4];
 				motion_add_rounded_rect(o, ref, zero);
 				ok = true;

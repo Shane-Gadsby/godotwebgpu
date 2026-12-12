@@ -198,8 +198,8 @@ private:
 	TextLocalizer *localizer = nullptr;
 	uint32_t localization_generation = 1; // Bumped when the locale, or an attribute that decides translation, changes.
 	LocalVector<NodeId> free_list;
-	HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
-	bool id_index_dirty = true;
+	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
+	mutable bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
@@ -327,7 +327,7 @@ public:
 
 	void set_state(NodeId p_node, uint32_t p_state_bits, bool p_on); // Marks style dirty on change.
 
-	NodeId get_element_by_id(const StringName &p_id);
+	NodeId get_element_by_id(const StringName &p_id) const;
 	// 1-based position of an element among its siblings that are elements, counted from the start and from the end.
 	void get_element_sibling_position(NodeId p_node, int32_t &r_from_start, int32_t &r_from_end) const;
 
