@@ -42,6 +42,9 @@
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "scene/main/scene_tree.h"
+#include "servers/audio/audio_driver.h"
+#include "servers/audio/audio_server.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/font.h"
@@ -722,19 +725,31 @@ TEST_CASE("[HtmlUI][Replaced2][Audio] a video element has a player, a default si
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Replaced2][Audio] a video plays from a file through the gate and shows its poster first") {
-	// The clip is made by the pixel harness (make_art.py); the test only needs the state machine, not the decoding.
-	const String path = "res://modules/html_ui/tests/pixel/art/clip.ogv";
-	if (!FileAccess::exists(path)) {
-		return;
+TEST_CASE("[SceneTree][HtmlUI][Replaced2][Audio] a video plays from a file through the gate and shows its poster first") {
+	// The clip and the poster are in the pixel harness's art folder (a 2 s, 96x64 Theora clip); the test needs the state machine and
+	// the gate, not the decoded frames.
+	// The harness makes an AudioServer only for the [Audio] suites, which have no scene tree: this test makes its own.
+	const bool own_server = !AudioServer::get_singleton();
+	if (own_server) {
+		AudioDriverManager::initialize(AudioDriverManager::get_driver_count() - 1); // the last one is the dummy driver
+		memnew(AudioServer)->init();
 	}
-	HtmlView *view = make_view("<body style='margin:0'><video id=v src='" + path + "' poster='" + path.get_base_dir() + "/poster.png'></video></body>");
+	const String dir = "res://modules/html_ui/tests/pixel/art";
+	REQUIRE_MESSAGE(FileAccess::exists(dir + "/clip.ogv"), "the test clip is missing");
+	HtmlView *view = memnew(HtmlView);
+	SceneTree::get_singleton()->get_root()->add_child(view); // a player only plays inside a tree
+	view->set_size(Size2(800, 600));
+	view->load_html_string("<body style='margin:0'><video id=v src='" + dir + "/clip.ogv' poster='" + dir + "/poster.png'></video></body>");
+	view->update_now();
+	view->update_now(); // the first pass makes the player, the second lays the box out with the poster's size
 	Ref<HtmlElement> v = view->get_element_by_id("v");
 	VideoStreamPlayer *player = v->get_video_player();
 	REQUIRE(player != nullptr);
-	CHECK(player->get_stream().is_valid());
-	CHECK(v->get_duration() > 0.0);
+	REQUIRE(player->get_stream().is_valid());
+	CHECK(v->get_duration() > 1.5);
 	CHECK(v->is_paused());
+	CHECK(count_image_ops(view) == 1); // the poster: no frame yet
+	CHECK(border_rect_of(view, "v").size == Size2(96, 64)); // the poster's size, the box a video has before it knows its frames
 	v->play();
 	CHECK_FALSE(v->is_paused());
 	CHECK(player->is_playing());
@@ -742,7 +757,27 @@ TEST_CASE("[HtmlUI][Replaced2][Audio] a video plays from a file through the gate
 	CHECK(v->is_paused());
 	v->play();
 	CHECK_FALSE(v->is_paused());
+	v->set_current_time(1.0);
+	CHECK(v->get_current_time() >= 0.99);
 	memdelete(view);
+
+	// The gate comes first: the same page with the video outside the allowed roots plays nothing.
+	view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	PackedStringArray roots;
+	roots.push_back("user://");
+	view->set_allowed_roots(roots);
+	view->load_html_string("<video id=v src='" + dir + "/clip.ogv'></video>");
+	ERR_PRINT_OFF;
+	view->update_now();
+	ERR_PRINT_ON;
+	REQUIRE(view->get_element_by_id("v")->get_video_player() != nullptr);
+	CHECK(view->get_element_by_id("v")->get_video_player()->get_stream().is_null());
+	memdelete(view);
+	if (own_server) {
+		AudioServer::get_singleton()->finish();
+		memdelete(AudioServer::get_singleton());
+	}
 }
 
 // ---- <iframe> ----
