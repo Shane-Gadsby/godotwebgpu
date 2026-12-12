@@ -1,6 +1,6 @@
 # HtmlUITester.capture() in a window with a content scale and letterbox margins: the picture is of the view, whole pixels of it.
 # Needs a window with a GPU, so under Xvfb (exit code: the number of failed checks):
-#   xvfb-run -a godot --path modules/html_ui/tests/pixel --rendering-driver vulkan --resolution 800x800 -s res://capture_scaled.gd
+#   xvfb-run -a godot --path modules/html_ui/tests/pixel --rendering-driver vulkan --resolution 800x600 -s res://capture_scaled.gd
 extends SceneTree
 
 var failures := 0
@@ -14,8 +14,8 @@ func _initialize() -> void:
 	_run()
 
 func _run() -> void:
-	# A 400 x 300 canvas on an 800 x 800 window, scaled 2x and centred down by 100 px (keep aspect).
-	root.size = Vector2i(800, 800)
+	# A 400 x 300 canvas in an 800 x 600 window: every canvas pixel is four window pixels. (The letterbox arithmetic is checked without
+	# a window, in the unit test of HtmlUITester.capture_pixel_rect: a window the X server resizes keeps a stale transform.)
 	root.content_scale_size = Vector2i(400, 300)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
@@ -24,21 +24,31 @@ func _run() -> void:
 	root.add_child(view)
 	view.position = Vector2(50, 40)
 	view.size = Vector2(100, 60)
-	view.call("load_html_string", "<body style='margin:0;background:#ff0000'><div id='a' style='width:40px;height:30px;margin-left:10px;margin-top:5px;background:#0000ff'></div></body>")
+	view.call("load_html_string", "<html style='background:#ff0000'><body style='margin:0'><div id='a' style='position:absolute;left:10px;top:5px;width:40px;height:30px;background:#0000ff'></div></body></html>")
 	view.call("update_now")
-	for k in 6:
+	for k in 10:
 		await process_frame
+	var t: Transform2D = root.get_final_transform()
+	print("  window ", root.get_texture().get_size(), " canvas transform ", t)
+	check(t.get_scale().x >= 1.5, "the window really is scaled (x scale %s)" % [t.get_scale()])
 	var tester = ClassDB.instantiate("HtmlUITester").call("create", view)
 	tester.set("print_failures", true)
+	var whole_px: Rect2 = t * Rect2(50, 40, 100, 60)
 	var img: Image = tester.call("capture")
-	check(img != null and img.get_size() == Vector2i(200, 120), "the whole view is 200 x 120 pixels, got %s" % [img.get_size() if img else null])
+	check(img != null and absf(img.get_width() - whole_px.size.x) <= 1.0 and absf(img.get_height() - whole_px.size.y) <= 1.0, "the whole view is %s pixels, got %s" % [whole_px.size, img.get_size() if img else null])
+	# Where the blue box lies in that picture, given the viewport's transform; away from its edges, which round.
+	var box_px: Rect2 = (t * Rect2(60, 45, 40, 30)).grow(-3)
+	var origin := whole_px.position.floor()
 	if img:
-		check(img.get_pixel(5, 5).is_equal_approx(Color(1, 0, 0)), "the corner is the page's red")
-		check(img.get_pixel(40, 30).is_equal_approx(Color(0, 0, 1)), "the box (10, 5) .. (50, 35) in the view is blue at (40, 30) in the picture")
-		check(img.get_pixel(40, 5).is_equal_approx(Color(1, 0, 0)), "and above it red")
+		var inside := (box_px.get_center() - origin).floor()
+		check(img.get_pixelv(Vector2i(inside)).is_equal_approx(Color(0, 0, 1)), "the box is blue at %s in the picture" % [inside])
+		var above := (Vector2(box_px.get_center().x, box_px.position.y - 8) - origin).floor()
+		check(img.get_pixelv(Vector2i(above)).is_equal_approx(Color(1, 0, 0)), "and the page above it is red at %s" % [above])
+		check(img.get_pixel(1, 1).is_equal_approx(Color(1, 0, 0)), "the picture's corner is the page's red, not the window's grey or the margin")
 	var box: Image = tester.call("capture", "#a")
-	check(box != null and box.get_size() == Vector2i(80, 60), "the box is 80 x 60 pixels, got %s" % [box.get_size() if box else null])
+	var want := (t * Rect2(60, 45, 40, 30)).size
+	check(box != null and absf(box.get_width() - want.x) <= 1.0 and absf(box.get_height() - want.y) <= 1.0, "the box is %s pixels, got %s" % [want, box.get_size() if box else null])
 	if box:
-		check(box.get_pixel(2, 2).is_equal_approx(Color(0, 0, 1)) and box.get_pixel(77, 57).is_equal_approx(Color(0, 0, 1)), "and blue to its corners")
+		check(box.get_pixel(2, 2).is_equal_approx(Color(0, 0, 1)) and box.get_pixel(box.get_width() - 3, box.get_height() - 3).is_equal_approx(Color(0, 0, 1)), "and blue to its corners")
 	print("capture_scaled: ", "ok" if failures == 0 else "%d failed" % failures)
 	quit(failures)
