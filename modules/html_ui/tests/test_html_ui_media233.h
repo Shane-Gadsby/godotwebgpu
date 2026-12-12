@@ -765,7 +765,7 @@ TEST_CASE("[HtmlUI][Media233] hidden hides HTML elements only: not an svg, not w
 	view->load_html_string("<style>body{margin:0} svg{display:block}</style>"
 						   "<svg id='s1' width='30' height='20' hidden></svg><div id='after1'>a</div>"
 						   "<svg id='s2' width='60' height='40'><g id='g2' hidden><rect id='r2' width='30' height='20'/></g><rect id='r3' width='5' height='5' hidden/>"
-						   "<foreignObject id='fo' width='60' height='20' hidden><div id='fd' hidden>hid</div><div id='fv'>vis</div></foreignObject></svg>"
+						   "<foreignObject id='fobj' width='60' height='20' hidden><div id='fd' hidden>hid</div><div id='fv'>vis</div></foreignObject></svg>"
 						   "<div id='h1' hidden>x</div><embed id='em' hidden>");
 	view->update_now();
 	auto display = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_computed_style("display"); };
@@ -773,7 +773,7 @@ TEST_CASE("[HtmlUI][Media233] hidden hides HTML elements only: not an svg, not w
 	CHECK(view->get_element_by_id("s1")->get_bounding_rect().size == Size2(30, 20));
 	CHECK(display("g2") != "none");
 	CHECK(display("r3") != "none");
-	CHECK(display("fo") != "none");
+	CHECK(display("fobj") != "none");
 	CHECK(display("fd") == "none"); // HTML again inside a foreignObject
 	CHECK(display("fv") != "none");
 	CHECK(display("h1") == "none");
