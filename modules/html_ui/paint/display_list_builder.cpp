@@ -34,6 +34,7 @@
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
 #include "filter_effects.h"
+#include "projection_layer.h"
 
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
@@ -1397,16 +1398,34 @@ class Builder {
 	// The area an element's picture can cover: its own and its descendants' border boxes, with their box shadows and outlines. A
 	// box that clips contributes its own box only (what is inside cannot reach out of it).
 	Rect2 ink_rect(BoxId p_id) const {
+		struct Item {
+			BoxId id;
+			Matrix4 acc; // what moves this box's coordinates into the element's own, when something between them has a transform
+			bool moved;
+		};
 		Rect2 total = box(p_id).border_rect;
-		LocalVector<BoxId> todo;
-		todo.push_back(p_id);
+		LocalVector<Item> todo;
+		todo.push_back({ p_id, Matrix4(), false });
 		while (!todo.is_empty()) {
-			const BoxId id = todo[todo.size() - 1];
+			const Item item = todo[todo.size() - 1];
 			todo.remove_at(todo.size() - 1);
+			const BoxId id = item.id;
 			const Box &bx = box(id);
 			const ComputedStyle *st = bx.style;
-			if (id != p_id && st && transform_is_participant(tree, id)) {
-				continue; // a plane of the same 3D rendering context has a picture of its own
+			Matrix4 acc = item.acc;
+			bool moved = item.moved;
+			if (id != p_id && st && bx.type != BOX_TEXT && !bx.anonymous) {
+				if (transform_is_participant(tree, id)) {
+					continue; // a plane of the same 3D rendering context has a picture of its own
+				}
+				if (st->has_transform() || parent_has_perspective(id)) {
+					bool any = false;
+					const Matrix4 m = transform_box_matrix(tree, id, &any);
+					if (any) {
+						acc = acc * m;
+						moved = true;
+					}
+				}
 			}
 			if (st && bx.type != BOX_TEXT) {
 				Rect2 r = bx.border_rect;
@@ -1420,13 +1439,29 @@ class Builder {
 				if (st->outline_style != BORDER_NONE && st->outline_width > 0.0f) {
 					r = r.merge(bx.border_rect.grow(st->outline_width + MAX(st->outline_offset, 0.0f)));
 				}
+				if (moved) {
+					// Something above it is transformed: what it covers in the element's coordinates is the bounds of the moved rect.
+					if (acc.is_affine_2d()) {
+						r = acc.to_transform_2d().xform(r);
+					} else {
+						const ProjectedQuad q = html_ui_project_quad(acc, r);
+						if (!q.visible) {
+							r = Rect2(r.position, Vector2());
+						} else {
+							r = Rect2(q.points[0], Vector2());
+							for (const Vector2 &v : q.points) {
+								r.expand_to(v);
+							}
+						}
+					}
+				}
 				total = total.merge(r);
 				if (id != p_id && clips(id)) {
 					continue;
 				}
 			}
 			for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-				todo.push_back(c);
+				todo.push_back({ c, acc, moved });
 			}
 		}
 		return total;

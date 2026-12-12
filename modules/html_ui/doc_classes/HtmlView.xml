@@ -310,7 +310,7 @@
 		<method name="get_paint_stats" qualifiers="const">
 			<return type="Dictionary" />
 			<description>
-				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
+				What the canvas painter holds, for profiling: [code]items[/code] (canvas items alive under the view's own), [code]created[/code], [code]kept[/code] and [code]freed[/code] (of the last replay: items recorded, matched and left alone, and released), [code]rows[/code] (rows of the shared data texture in use), [code]viewports[/code] (the [RID]s of the offscreen viewports that layers drawn into one use: a blend mode, isolation, a 3D transform; [method RenderingServer.viewport_set_measure_render_time] on them gives their GPU time), [code]full[/code] (the last replay recorded everything) and [code]updates[/code] (how many updates did work so far, so a caller can tell whether [method get_update_timings] is from a new one).
 			</description>
 		</method>
 		<method name="is_dragging" qualifiers="const" experimental="">

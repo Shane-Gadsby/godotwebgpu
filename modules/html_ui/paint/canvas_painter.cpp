@@ -2132,6 +2132,24 @@ int CanvasPainter::count_items() const {
 	return n;
 }
 
+void CanvasPainter::get_viewport_rids(LocalVector<RID> &r_rids) const {
+	if (!root) {
+		return;
+	}
+	LocalVector<const Node *> todo;
+	todo.push_back(root);
+	while (!todo.is_empty()) {
+		const Node *node = todo[todo.size() - 1];
+		todo.resize(todo.size() - 1);
+		if (node->kind == Node::VIEWPORT && node->viewport.is_valid()) {
+			r_rids.push_back(node->viewport);
+		}
+		for (const Node *c : node->children) {
+			todo.push_back(c);
+		}
+	}
+}
+
 int CanvasPainter::_count_rows_used() const {
 	int n = 0;
 	for (uint32_t i = 0; i < row_used.size(); i++) {

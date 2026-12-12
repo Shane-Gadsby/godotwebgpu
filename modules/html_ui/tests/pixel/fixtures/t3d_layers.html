@@ -1,0 +1,22 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#e9eef3}
+.w{position:absolute;top:10px;width:120px;height:130px;perspective:450px;background:rgba(0,0,0,.06)}
+.w.n{top:155px}
+.a{left:10px}.b{left:140px}.c{left:270px}
+.t{position:absolute;left:20px;top:20px;width:80px;height:90px;background:linear-gradient(135deg,#d6453d,#f2a33a);border:3px solid #7a1f1a;box-sizing:border-box;transform:rotateY(40deg)}
+.t i{position:absolute;left:6px;top:6px;width:16px;height:30px;background:#fff}
+/* a projected plane inside: group opacity, a rounded clip, a filter; then with those on the plane itself */
+.o{opacity:.55}
+.r{overflow:hidden;border-radius:30px}
+.f{filter:blur(2px)}
+.t.po{opacity:.5}
+.t.pf{filter:drop-shadow(6px 6px 0 #124)}
+.t.pr{border-radius:24px}
+</style></head><body>
+<div class="w a o"><div class=t><i></i></div></div>
+<div class="w b r"><div class=t><i></i></div></div>
+<div class="w c f"><div class=t><i></i></div></div>
+<div class="w n a"><div class="t po"><i></i></div></div>
+<div class="w n b"><div class="t pf"><i></i></div></div>
+<div class="w n c"><div class="t pr"><i></i></div></div>
+</body></html>

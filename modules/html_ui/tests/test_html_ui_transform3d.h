@@ -407,6 +407,7 @@ TEST_CASE("[HtmlUI][Transform3D] a plain 2D page makes no projected layer, and a
 	HtmlView *flat = make_view("<div id=a style='margin:20px;width:100px;height:60px;background:#c33;transform:rotate(10deg) translate(5px, 5px) scale(1.1)'></div>");
 	CHECK(count_projected(flat->get_display_list()) == 0);
 	CHECK(flat->get_display_list().viewports.is_empty());
+	CHECK(((Array)flat->get_paint_stats()["viewports"]).is_empty());
 	memdelete(flat);
 	// A perspective on the parent leaves a plane that is not moved off it where it is: no extra layer.
 	HtmlView *persp = make_view("<div style='perspective:500px'><div id=a style='margin:20px;width:100px;height:60px;background:#c33;transform:rotate(10deg)'></div></div>");
@@ -417,7 +418,14 @@ TEST_CASE("[HtmlUI][Transform3D] a plain 2D page makes no projected layer, and a
 	const ViewportSpec &spec = tilted->get_display_list().viewports[0];
 	CHECK(spec.projected);
 	CHECK(spec.rect.encloses(Rect2(20, 20, 100, 60)));
+	// The painter gave it a viewport of its own; a page without 3D has none.
+	CHECK(((Array)tilted->get_paint_stats()["viewports"]).size() == 1);
 	memdelete(tilted);
+	// What a child of a projected plane covers after its own transform is in the plane's picture.
+	HtmlView *wide = make_view("<div style='perspective:500px'><div id=a style='margin:20px;width:100px;height:60px;background:#c33;transform:rotateY(40deg)'><div style='width:20px;height:20px;background:#fff;transform:translateX(150px)'></div></div></div>");
+	REQUIRE(count_projected(wide->get_display_list()) == 1);
+	CHECK(wide->get_display_list().viewports[0].rect.encloses(Rect2(20 + 150, 20, 20, 20)));
+	memdelete(wide);
 	// translateZ alone without perspective changes nothing on the screen: no layer.
 	HtmlView *deep = make_view("<div id=a style='margin:20px;width:100px;height:60px;background:#c33;transform:translateZ(50px)'></div>");
 	CHECK(count_projected(deep->get_display_list()) == 0);

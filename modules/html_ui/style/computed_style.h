@@ -767,8 +767,6 @@ struct ComputedStyle {
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
 	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set; }
-	// Any of the things that take the element out of the plane: a 3D function or property, a perspective on its parent is checked by the caller.
-	bool has_3d_transform() const;
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {

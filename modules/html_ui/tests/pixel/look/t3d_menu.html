@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>t3d_menu</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:16px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden;background:linear-gradient(160deg,#0f1a33,#2a1740 60%,#40203a)}
+.scene{position:absolute;left:0;top:0;width:800px;height:600px;perspective:1100px;perspective-origin:30% 40%}
+.menu{position:absolute;left:120px;top:90px;width:380px;transform-style:preserve-3d;transform:rotateY(-32deg) rotateX(7deg)}
+.item{position:relative;height:54px;margin-bottom:14px;box-sizing:border-box;padding:0 22px;display:flex;align-items:center;justify-content:space-between;color:#fff;font-size:20px;font-weight:700;
+ background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.35);border-radius:10px}
+.item small{font-size:13px;font-weight:400;opacity:.75}
+.item:nth-child(1){transform:translateZ(60px)}
+.item:nth-child(2){transform:translateZ(30px)}
+.item:nth-child(3){transform:translateZ(0px);background:linear-gradient(90deg,#f2a33a,#d6453d);border-color:#ffd9a0}
+.item:nth-child(4){transform:translateZ(-30px)}
+.item:nth-child(5){transform:translateZ(-60px)}
+.item:nth-child(6){transform:translateZ(-90px)}
+.panel{position:absolute;left:520px;top:130px;width:230px;height:300px;box-sizing:border-box;padding:18px;color:#fff;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.3);border-radius:14px;transform:rotateY(-18deg) translateZ(20px)}
+.panel h2{margin:0 0 8px;font-size:18px;line-height:22px}.panel p{margin:0;font-size:13px;line-height:18px;opacity:.85}
+.cap{position:absolute;left:24px;bottom:20px;color:#c8d0e8;font-size:13px}
+</style>
+</head>
+<body>
+<div class=scene>
+<div class=menu>
+<div class=item>New game<small>translateZ 60</small></div>
+<div class=item>Continue<small>30</small></div>
+<div class=item>Options<small>0</small></div>
+<div class=item>Extras<small>-30</small></div>
+<div class=item>Credits<small>-60</small></div>
+<div class=item>Quit<small>-90</small></div>
+</div>
+<div class=panel><h2>Options</h2><p>A flat panel tilted by rotateY(-18deg) beside a preserve-3d list whose rows sit at different depths under one perspective.</p></div>
+</div>
+<div class=cap>perspective 1100px, perspective-origin 30% 40%, preserve-3d with translateZ rows</div>
+</body>
+</html>

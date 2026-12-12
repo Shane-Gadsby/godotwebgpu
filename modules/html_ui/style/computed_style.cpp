@@ -50,40 +50,6 @@ float Length::resolve(float p_basis) const {
 	return r != r ? 0.0f : CLAMP(r, -CSS_MAX_LENGTH, CSS_MAX_LENGTH); // NaN is 0, infinity is the largest length
 }
 
-bool ComputedStyle::has_3d_transform() const {
-	for (const TransformFunction &f : transform) {
-		switch (f.kind) {
-			case TransformFunction::TRANSLATE:
-				if (f.z != 0.0f) {
-					return true;
-				}
-				break;
-			case TransformFunction::SCALE:
-				if (f.z != 1.0f) {
-					return true;
-				}
-				break;
-			case TransformFunction::ROTATE3D:
-				if (f.axis[0] != 0.0f || f.axis[1] != 0.0f) {
-					return true;
-				}
-				break;
-			case TransformFunction::PERSPECTIVE:
-			case TransformFunction::BLEND:
-				return true;
-			case TransformFunction::MATRIX3D:
-				// Only the entries that take a point out of the plane or give it depth count.
-				if (f.matrix[2] != 0.0f || f.matrix[3] != 0.0f || f.matrix[6] != 0.0f || f.matrix[7] != 0.0f || f.matrix[8] != 0.0f || f.matrix[9] != 0.0f || f.matrix[10] != 1.0f || f.matrix[11] != 0.0f || f.matrix[14] != 0.0f || f.matrix[15] != 1.0f) {
-					return true;
-				}
-				break;
-			default:
-				break;
-		}
-	}
-	return (translate_property.set && translate_property.z != 0.0f) || (rotate_property.set && (rotate_property.axis[0] != 0.0f || rotate_property.axis[1] != 0.0f)) || (scale_property.set && scale_property.s[2] != 1.0f);
-}
-
 bool Length::operator==(const Length &p_other) const {
 	if (kind != p_other.kind || px != p_other.px || percent != p_other.percent) {
 		return false;
