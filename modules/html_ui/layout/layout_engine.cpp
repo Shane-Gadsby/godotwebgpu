@@ -938,7 +938,7 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 			doc_min.y = MIN(0.0f, ink.position.y);
 		}
 	}
-	if (root_rtl && root_frame == FRAME_H) {
+	if (root_frame == FRAME_H && tree.root() != INVALID_BOX && b(tree.root()).style && b(tree.root()).style->direction == DIRECTION_RTL) {
 		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
 	}
 	tree.boxes[0].scroll_min = doc_min;
