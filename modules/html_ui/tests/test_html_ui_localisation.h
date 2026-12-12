@@ -345,7 +345,8 @@ TEST_CASE("[HtmlUI][Localisation] number, percent and date formats follow the lo
 	CHECK(HtmlView::format_number(999, -1, "en") == "999");
 	CHECK(HtmlView::format_number(1000.5, -1, "en") == "1,000.5");
 	CHECK(HtmlView::format_number(-1234.5, 1, "en") == "-1,234.5");
-	CHECK(HtmlView::format_number(1234.5, 1, "ar") == String::utf8("١٬٢٣٤٫٥")); // Arabic-Indic digits and separators
+	CHECK(HtmlView::format_number(1234.5, 1, "ar") == "1,234.5"); // Chrome 159 writes plain ar with Western digits (task 297)
+	CHECK(HtmlView::format_number(1234.5, 1, "ar_EG") == String::utf8("١٬٢٣٤٫٥")); // and the Mashreq with Arabic-Indic digits and separators
 	CHECK(HtmlView::format_percent(0.256, 0, "en") == "26%");
 	CHECK(HtmlView::format_percent(0.256, 1, "de") == String("25,6") + String::chr(0xA0) + "%");
 	// UTC: 2026-12-12 15:04:00
