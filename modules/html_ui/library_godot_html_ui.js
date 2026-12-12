@@ -59,12 +59,12 @@ const GodotHtmlUI = {
 				finish([]);
 			});
 			input.addEventListener('change', async function () {
-				const dir = '/tmp/html_ui_files/' + GodotHtmlUIFiles._next++;
+				const dir = `/tmp/html_ui_files/${GodotHtmlUIFiles._next++}`;
 				const paths = [];
 				try {
 					FS.mkdirTree(dir);
 					for (const file of Array.from(input.files)) {
-						const path = dir + '/' + file.name.replace(/[\\/]/g, '_');
+						const path = `${dir}/${file.name.replace(/[\\/]/g, '_')}`;
 						FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
 						paths.push(path);
 					}
