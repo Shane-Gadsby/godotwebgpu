@@ -2238,7 +2238,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			}
 			// Only whether it is a group-opacity layer: the transform and the exact opacity are the node's params, so scrolling
 			// or animating a layer moves its item and keeps everything recorded below it.
-			h = hmix(h, p_op.opacity < 1.0f ? 1 : 0);
+			h = hmix(h, p_op.opacity < 1.0f ? (p_op.group_opacity ? 2 : 1) : 0);
 			break;
 		default:
 			break;
@@ -2558,7 +2558,8 @@ uint64_t CanvasPainter::_layer_params(const PaintOp &p_op) const {
 	if (p_op.filter_index >= 0 || p_op.viewport_index >= 0) {
 		return 0; // So is a filter layer (its filter's params aside) and a viewport layer, which has params of its own.
 	}
-	return hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	const uint64_t h = hfloat(hbytes(0x1A4E2ULL, &p_op.transform, sizeof(Transform2D)), p_op.opacity);
+	return p_op.group_opacity ? hfloat(h, p_op.ancestor_alpha) : h;
 }
 
 // Sets a layer item's transform and group opacity (whether it is a group at all is part of its key).
@@ -2574,8 +2575,13 @@ void CanvasPainter::_apply_layer(Node *p_node, const PaintOp &p_op) {
 		return;
 	}
 	rs->canvas_item_set_transform(p_node->item, p_op.transform);
-	if (p_op.opacity < 1.0f) {
-		// Group opacity (the whole subtree fades as one picture), not per-draw alpha.
+	if (p_op.opacity < 1.0f && p_op.group_opacity) {
+		// A real group: the subtree is drawn into the group's picture, which fades as one (items that overlap composite before they fade).
+		// (An item with nothing to draw is a group only when it fits its children, which also makes the engine draw the picture.)
+		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, true, 0.0f, false);
+		_set_group_opacity(p_node->item, p_op);
+	} else if (p_op.opacity < 1.0f) {
+		// A modulate its items inherit: each fades by itself, right when nothing overlaps.
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f, false, 0.0f, false);
 		rs->canvas_item_set_modulate(p_node->item, Color(1, 1, 1, p_op.opacity));
 	}

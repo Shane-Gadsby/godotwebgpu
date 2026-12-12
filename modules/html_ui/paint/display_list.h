@@ -95,6 +95,7 @@ struct PaintOp {
 	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
 	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
 	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
+	bool group_opacity = false; // PAINT_PUSH_LAYER, opacity < 1 only: the layer is a canvas group drawn once through `opacity` (overlapping items composite before they fade), not a modulate its items inherit.
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader

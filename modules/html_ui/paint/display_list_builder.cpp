@@ -528,21 +528,34 @@ class Builder {
 		const ComputedStyle *st = style(p_id);
 		return (st && !st->z_index_auto) ? st->z_index : 0;
 	}
-	bool is_descendant_or_self(BoxId p_box, BoxId p_ancestor) const {
-		while (p_box != INVALID_BOX) {
-			if (p_box == p_ancestor) {
+	// Whether p_box's containing block chain passes through p_clip: up through the parents, but an absolutely positioned box
+	// continues from its containing block (it left its parent's clip). A box whose chain skips p_clip is not clipped by it, which
+	// a box inside an absolutely positioned box that escapes the clip shares (CSS Overflow 3: overflow clips the content whose
+	// containing block is the element or a descendant of it). An unknown containing block counts as inside.
+	bool containing_chain_reaches(BoxId p_box, BoxId p_clip) const {
+		for (BoxId x = p_box; x != INVALID_BOX;) {
+			if (x == p_clip) {
 				return true;
 			}
-			p_box = box(p_box).parent;
+			const ComputedStyle *st = style(x);
+			if (st && st->position == POSITION_ABSOLUTE) {
+				const BoxId cb = box(x).containing_block;
+				if (cb == INVALID_BOX) {
+					return true;
+				}
+				x = cb;
+			} else {
+				x = box(x).parent;
+			}
 		}
 		return false;
 	}
-	// May a clip-only context claim p_box? Absolutely positioned boxes escape a clip unless their containing block is inside.
+	// May a clip-only context claim p_box? Absolutely positioned boxes escape a clip unless their containing block chain is inside.
 	bool clip_claims(BoxId p_clip, BoxId p_box) const {
 		const ComputedStyle *st = style(p_box);
 		if (st && st->position == POSITION_ABSOLUTE) {
 			const BoxId cb = box(p_box).containing_block;
-			return cb == INVALID_BOX || is_descendant_or_self(cb, p_clip);
+			return cb == INVALID_BOX || containing_chain_reaches(cb, p_clip);
 		}
 		return true;
 	}
@@ -631,7 +644,7 @@ class Builder {
 		return group;
 	}
 
-	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2(), int p_filter = -1, int p_viewport = -1, int p_mask = -1) {
+	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2(), int p_filter = -1, int p_viewport = -1, int p_mask = -1, bool p_group = false) {
 		PaintOp op;
 		op.type = PAINT_PUSH_LAYER;
 		op.box = p_box;
@@ -641,6 +654,7 @@ class Builder {
 		op.filter_index = p_filter;
 		op.viewport_index = p_viewport;
 		op.mask_index = p_mask;
+		op.group_opacity = p_group && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0 && p_opacity < 1.0f;
 		op.ancestor_alpha = inherited_alpha;
 		op.shape.rect = p_material_rect;
 		emit(op);
@@ -657,6 +671,10 @@ class Builder {
 			real_depth = 0;
 			inherited_alpha = 1.0f;
 		} else if (p_material >= 0 || p_filter >= 0 || p_mask >= 0) {
+			group_depth++;
+			real_depth++;
+			inherited_alpha = 1.0f;
+		} else if (op.group_opacity) {
 			group_depth++;
 			real_depth++;
 			inherited_alpha = 1.0f;
@@ -2476,6 +2494,127 @@ class Builder {
 		return total;
 	}
 
+	// What an element with opacity < 1 needs to fade as Chrome does (the element's picture is made once, then faded): `overlap` says two
+	// things inside it paint over each other, so fading them one by one shows the one through the other; `nesting` says something inside
+	// needs a canvas group or an offscreen picture of its own (a rounded clip, a filter, a mask, a shader, a blend, another group
+	// opacity), which a canvas group cannot hold. A subtree too big to look at counts as both. The scan is conservative: it
+	// compares the bounding rectangles of what the boxes paint (a border is four strips), never the pixels.
+	struct OpacityScan {
+		bool overlap = false;
+		bool nesting = false;
+	};
+	OpacityScan scan_opacity(BoxId p_id, int p_depth = 0) {
+		struct Unit {
+			Rect2 rect;
+			BoxId owner;
+		};
+		LocalVector<Unit> units;
+		OpacityScan res;
+		auto add_unit = [&](const Rect2 &p_rect, BoxId p_owner) {
+			if (p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f || res.overlap) {
+				return;
+			}
+			for (const Unit &u : units) {
+				if (u.owner != p_owner) {
+					const Rect2 i = u.rect.intersection(p_rect);
+					if (i.size.x > 0.25f && i.size.y > 0.25f) {
+						res.overlap = true;
+						return;
+					}
+				}
+			}
+			if (units.size() >= 64) {
+				res.overlap = true;
+				return;
+			}
+			units.push_back({ p_rect, p_owner });
+		};
+		LocalVector<BoxId> todo;
+		todo.push_back(p_id);
+		int visited = 0;
+		while (!todo.is_empty() && !(res.overlap && res.nesting)) {
+			const BoxId id = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			if (++visited > 400) {
+				res.overlap = res.nesting = true;
+				break;
+			}
+			const Box &bx = box(id);
+			const ComputedStyle *st = bx.style;
+			if (bx.type == BOX_TEXT) {
+				if (st && st->visibility == VISIBILITY_VISIBLE) {
+					for (const TextFragment &f : bx.text_fragments) {
+						if (!f.clamped) {
+							add_unit(f.rect, id);
+						}
+					}
+				}
+				continue;
+			}
+			if (st && !bx.anonymous) {
+				if (id != p_id) {
+					if (st->has_transform_family() || parent_has_perspective(id)) {
+						res.overlap = true; // the boxes' rectangles are not where they are drawn
+					}
+					if (!st->filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || !st->godot_material.is_empty() || !st->backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || st->used_preserve_3d()) {
+						res.nesting = true;
+					} else if (st->opacity < 1.0f && p_depth < 4 && scan_opacity(id, p_depth + 1).overlap) {
+						res.nesting = true;
+					}
+				}
+				if (st->clip_path.kind != ClipPath::NONE || (clips(id) && make_border_shape(bx, *st).is_rounded())) {
+					res.nesting = true;
+				}
+				if (st->visibility == VISIBILITY_VISIBLE) {
+					bool image = false;
+					for (const BackgroundLayer &l : st->background_layers) {
+						image = image || l.image_kind != BackgroundLayer::IMAGE_NONE;
+					}
+					const bool fill = st->background_color.a > 0.0f || image;
+					const Rect2 r = bx.border_rect;
+					if (bx.type == BOX_INLINE && !bx.inline_fragments.is_empty()) {
+						if (fill) {
+							for (const InlineFragment &f : bx.inline_fragments) {
+								add_unit(f.border_rect, id);
+							}
+						}
+					} else if (bx.type == BOX_REPLACED || fill) {
+						add_unit(r, id);
+					} else {
+						// a border alone: its four strips, so the box's content is not counted as under it
+						const float *w = st->border_width;
+						if (w[0] > 0.0f && st->border_color[0].a > 0.0f) {
+							add_unit(Rect2(r.position, Vector2(r.size.x, w[0])), id);
+						}
+						if (w[2] > 0.0f && st->border_color[2].a > 0.0f) {
+							add_unit(Rect2(r.position + Vector2(0, r.size.y - w[2]), Vector2(r.size.x, w[2])), id);
+						}
+						if (w[3] > 0.0f && st->border_color[3].a > 0.0f) {
+							add_unit(Rect2(r.position, Vector2(w[3], r.size.y)), id);
+						}
+						if (w[1] > 0.0f && st->border_color[1].a > 0.0f) {
+							add_unit(Rect2(r.position + Vector2(r.size.x - w[1], 0), Vector2(w[1], r.size.y)), id);
+						}
+					}
+					for (const Shadow &sh : st->box_shadow) {
+						if (!sh.inset && (sh.color.a > 0.0f)) {
+							Rect2 sr = r.grow(MAX(sh.spread, 0.0f) + sh.blur);
+							sr.position += Vector2(sh.offset_x, sh.offset_y);
+							add_unit(sr, id);
+						}
+					}
+				}
+			}
+			if (id != p_id && bx.type == BOX_REPLACED) {
+				continue;
+			}
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				todo.push_back(c);
+			}
+		}
+		return res;
+	}
+
 	// `filter`: the FilterSpec of the element's layer, or -1 when the list changes nothing. The layer's own draw covers the element's
 	// ink area plus whatever the blur and shadows reach, on whole pixels.
 	int add_filter(BoxId p_id, const ComputedStyle &p_style, const RoundedRect *p_clip = nullptr) {
@@ -2967,6 +3106,7 @@ class Builder {
 		const int ops_before = out.ops.size();
 		const int viewports_before = out.viewports.size();
 		int viewport_index = -1;
+		bool opacity_group = false;
 		if (projected) {
 			viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D(), &xf);
 			if (viewport_index < 0) {
@@ -2976,6 +3116,18 @@ class Builder {
 			const bool isolate = st->isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]);
 			if (st->mix_blend_mode != BLEND_NORMAL || isolate) {
 				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, has_xf2d ? xf2d : Transform2D());
+			} else if (st->opacity < 1.0f && material < 0 && filter_index < 0 && mask_index < 0) {
+				// Group opacity: when things inside overlap, the element is drawn once and faded as one picture. A canvas group does
+				// it; an element with a rounded clip, a filter or the like inside, which a group cannot hold, takes an offscreen
+				// picture of its own instead.
+				const OpacityScan scan = scan_opacity(p_id);
+				if (scan.overlap) {
+					if (scan.nesting || has_path_clip) {
+						viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
+					} else {
+						opacity_group = true;
+					}
+				}
 			}
 		}
 		const bool viewport_layer = viewport_index >= 0;
@@ -3025,7 +3177,7 @@ class Builder {
 			}
 		}
 		if (layer) {
-			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), filter_index, -1, mask_index);
+			push_layer(p_id, inner_opacity, inner_transform ? layer_xform : Transform2D(), material, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)), filter_index, -1, mask_index, opacity_group);
 		}
 		if (backdrop_index >= 0 && !layer_is_group && !viewport_layer) {
 			emit_backdrop();
