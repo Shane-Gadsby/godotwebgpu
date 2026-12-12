@@ -690,7 +690,8 @@ vec4 draw_polygon(ivec2 b, float aa) {
 static String mask_shader_code() {
 	String code = PAINTER_SHADER;
 	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
-	code = code.replace("COLOR = res * v_mod;", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, res.a);");
+	// The group's picture is premultiplied: a child that draws nothing there (a transparent button) stays transparent instead of black.
+	code = code.replace("COLOR = res * v_mod;", "vec4 group_pic = textureLod(screen_texture, SCREEN_UV, 0.0);\n\tif (group_pic.a > 0.0001) {\n\t\tgroup_pic.rgb /= group_pic.a;\n\t}\n\tCOLOR = vec4(group_pic.rgb, group_pic.a * res.a);");
 	code = code.replace("res = draw_gradient(b, aa);", "res = kind == 3 ? draw_polygon(b, aa) : draw_gradient(b, aa);");
 	code = code.replace("void fragment() {", String(POLYGON_SHADER_CODE) + "void fragment() {");
 	return code;
