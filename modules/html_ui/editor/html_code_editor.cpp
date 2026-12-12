@@ -30,6 +30,8 @@
 
 #include "html_code_editor.h"
 
+#include "html_code_colors.h"
+
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
@@ -258,6 +260,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SNAME("caret_changed"), callable_mp(this, &HtmlCodeEditor::_caret_changed));
 	edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlCodeEditor::_gui_input));
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
+	// The colour swatches and pickers (task 276) read this editor's document.
+	HtmlCodeColors::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
