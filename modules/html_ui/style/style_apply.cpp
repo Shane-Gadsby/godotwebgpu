@@ -312,6 +312,15 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.fill = p.fill;
 	s.stroke = p.stroke;
 	s.stroke_width = p.stroke_width;
+	s.fill_opacity = p.fill_opacity;
+	s.stroke_opacity = p.stroke_opacity;
+	s.stroke_linecap = p.stroke_linecap;
+	s.stroke_linejoin = p.stroke_linejoin;
+	s.stroke_miterlimit = p.stroke_miterlimit;
+	s.stroke_dasharray = p.stroke_dasharray;
+	s.stroke_dashoffset = p.stroke_dashoffset;
+	s.fill_rule = p.fill_rule;
+	s.clip_rule = p.clip_rule;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
@@ -601,6 +610,15 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_FILL, fill)
 			CP(CSS_PROP_STROKE, stroke)
 			CP(CSS_PROP_STROKE_WIDTH, stroke_width)
+			CP(CSS_PROP_FILL_OPACITY, fill_opacity)
+			CP(CSS_PROP_STROKE_OPACITY, stroke_opacity)
+			CP(CSS_PROP_STROKE_LINECAP, stroke_linecap)
+			CP(CSS_PROP_STROKE_LINEJOIN, stroke_linejoin)
+			CP(CSS_PROP_STROKE_MITERLIMIT, stroke_miterlimit)
+			CP(CSS_PROP_STROKE_DASHARRAY, stroke_dasharray)
+			CP(CSS_PROP_STROKE_DASHOFFSET, stroke_dashoffset)
+			CP(CSS_PROP_FILL_RULE, fill_rule)
+			CP(CSS_PROP_CLIP_RULE, clip_rule)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
@@ -2895,6 +2913,97 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.stroke_width = w;
 			return true;
 		}
+		case CSS_PROP_FILL_OPACITY:
+		case CSS_PROP_STROKE_OPACITY: {
+			// <number> | <percentage>, clamped to 0..1 (SVG 2 / CSS Color 4 alpha-value).
+			double a = 0.0;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_PERCENTAGE) {
+				a = k->number / 100.0;
+				r.next();
+			} else if (!css_parse_number(r, ctx, a)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			(p == CSS_PROP_FILL_OPACITY ? s.fill_opacity : s.stroke_opacity) = (float)CLAMP(a, 0.0, 1.0);
+			return true;
+		}
+		case CSS_PROP_STROKE_LINECAP:
+			if (!kw_only(r, kw_stroke_linecap, v)) {
+				return false;
+			}
+			s.stroke_linecap = (uint8_t)v;
+			return true;
+		case CSS_PROP_STROKE_LINEJOIN:
+			if (!kw_only(r, kw_stroke_linejoin, v)) {
+				return false;
+			}
+			s.stroke_linejoin = (uint8_t)v;
+			return true;
+		case CSS_PROP_FILL_RULE:
+		case CSS_PROP_CLIP_RULE:
+			if (!kw_only(r, kw_fill_rule, v)) {
+				return false;
+			}
+			(p == CSS_PROP_FILL_RULE ? s.fill_rule : s.clip_rule) = (uint8_t)v;
+			return true;
+		case CSS_PROP_STROKE_MITERLIMIT: {
+			double m = 0.0;
+			if (!css_parse_number(r, ctx, m) || !r.at_end() || m < 1.0) {
+				return false;
+			}
+			s.stroke_miterlimit = (float)m;
+			return true;
+		}
+		case CSS_PROP_STROKE_DASHOFFSET: {
+			float o = 0.0f;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+				o = (float)k->number;
+				r.next();
+			} else if (!css_parse_length(r, ctx, o)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.stroke_dashoffset = o;
+			return true;
+		}
+		case CSS_PROP_STROKE_DASHARRAY: {
+			// none | [ <length> | <number> ]+ with commas or spaces; a negative one is invalid. (Percentages need the viewport
+			// diagonal, which the cascade does not know.)
+			if (r.accept_ident("none")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.stroke_dasharray.clear();
+				return true;
+			}
+			Vector<float> dashes;
+			while (!r.at_end()) {
+				if (r.peek_type(CSS_TOKEN_COMMA)) {
+					r.next();
+					continue;
+				}
+				float d = 0.0f;
+				if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+					d = (float)k->number;
+					r.next();
+				} else if (!css_parse_length(r, ctx, d)) {
+					return false;
+				}
+				if (d < 0.0f) {
+					return false;
+				}
+				dashes.push_back(d);
+			}
+			if (dashes.is_empty()) {
+				return false;
+			}
+			s.stroke_dasharray = dashes;
+			return true;
+		}
 		case CSS_PROP_IMAGE_RENDERING:
 			if (!kw_only(r, kw_image_rendering, v)) {
 				return false;
@@ -4207,6 +4316,15 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(fill)
 	PAINT(stroke)
 	PAINT(stroke_width)
+	PAINT(fill_opacity)
+	PAINT(stroke_opacity)
+	PAINT(stroke_linecap)
+	PAINT(stroke_linejoin)
+	PAINT(stroke_miterlimit)
+	PAINT(stroke_dasharray)
+	PAINT(stroke_dashoffset)
+	PAINT(fill_rule)
+	PAINT(clip_rule)
 	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)

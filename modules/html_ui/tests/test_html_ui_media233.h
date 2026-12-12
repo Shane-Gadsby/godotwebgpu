@@ -36,6 +36,7 @@
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/image_source.h"
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/paint/svg_raster.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -215,6 +216,56 @@ TEST_CASE("[HtmlUI][Media233] list-style-image parses, inherits and follows the 
 	view->update_now();
 	CHECK(view->get_element_by_id("x")->get_computed_style("list-style-image").contains("a.png"));
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] SVG presentation properties parse, inherit and come from the attribute too") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>svg{stroke-linecap:round;stroke-dasharray:4 2,6;fill-opacity:50%} .o{stroke-linejoin:bevel;stroke-dashoffset:3px;fill-rule:evenodd;stroke-miterlimit:2;stroke-opacity:.25}"
+						   ".bad{stroke-linecap:triangle;stroke-miterlimit:0.5;stroke-dasharray:-1;fill-opacity:x}</style>"
+						   "<svg id=s><path id=p class=o d='M0 0'/><path id=a stroke-linejoin='round' fill-rule='evenodd' d='M0 0'/><path id=b class=bad d='M0 0'/></svg>");
+	view->update_now();
+	auto cs = [&](const char *id, const char *prop) { return view->get_element_by_id(id)->get_computed_style(prop); };
+	CHECK(cs("p", "stroke-linecap") == "round"); // inherited
+	CHECK(cs("p", "stroke-dasharray") == "4, 2, 6");
+	CHECK(cs("p", "fill-opacity") == "0.5");
+	CHECK(cs("p", "stroke-linejoin") == "bevel");
+	CHECK(cs("p", "stroke-dashoffset") == "3px");
+	CHECK(cs("p", "fill-rule") == "evenodd");
+	CHECK(cs("p", "stroke-miterlimit") == "2");
+	CHECK(cs("p", "stroke-opacity") == "0.25");
+	CHECK(cs("a", "stroke-linejoin") == "round"); // the attribute is a presentation hint
+	CHECK(cs("a", "fill-rule") == "evenodd");
+	CHECK(cs("b", "stroke-linecap") == "round"); // invalid values are dropped, the inherited one stays
+	CHECK(cs("b", "stroke-miterlimit") == "4");
+	CHECK(cs("b", "stroke-dasharray") == "4, 2, 6");
+	CHECK(cs("b", "fill-opacity") == "0.5");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] an inline svg is written out with the cascade's SVG properties") {
+	Dom dom;
+	html_parse_document("<style>svg{stroke:red;stroke-linecap:round} .d{stroke-dasharray:3 1;stroke-linejoin:bevel;fill-opacity:.5;fill-rule:evenodd}</style>"
+						"<svg id=s width=10 height=10><path id=p class=d d='M0 0'/><path id=q d='M1 1'/></svg>", dom);
+	StyleEngine engine;
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("svg{stroke:red;stroke-linecap:round} .d{stroke-dasharray:3 1;stroke-linejoin:bevel;fill-opacity:.5;fill-rule:evenodd}", sheet);
+	Vector<StyleSheetEntry> sheets;
+	StyleSheetEntry e;
+	e.sheet = &sheet;
+	sheets.push_back(e);
+	engine.set_sheets(sheets);
+	StyleResult result;
+	engine.update(dom, result, true);
+	const String text = svg_serialize_inline(dom, dom.get_element_by_id(StringName("s")), result);
+	CHECK(text.contains("stroke-linecap=\"round\""));
+	CHECK(text.contains("stroke-dasharray=\"3,1\""));
+	CHECK(text.contains("stroke-linejoin=\"bevel\""));
+	CHECK(text.contains("fill-opacity=\"0.5\""));
+	CHECK(text.contains("fill-rule=\"evenodd\""));
+	// The second path inherits all of it from the root and writes none of its own.
+	CHECK(text.rfind("<path id=\"q\"") >= 0);
+	CHECK(text.substr(text.rfind("<path id=\"q\"")).count("stroke-dasharray") == 0);
 }
 
 } // namespace TestHtmlUIMedia233

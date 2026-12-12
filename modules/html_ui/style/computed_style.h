@@ -1023,6 +1023,16 @@ struct ComputedStyle {
 	SvgPaint fill = []() { SvgPaint p; p.kind = SvgPaint::PAINT_COLOR; return p; }(); // fill: black
 	SvgPaint stroke; // stroke: none
 	float stroke_width = 1.0f; // stroke-width, px (user units)
+	// The rest of the SVG presentation properties an inline <svg> is written out with (paint/svg_raster.cpp).
+	float fill_opacity = 1.0f;
+	float stroke_opacity = 1.0f;
+	uint8_t stroke_linecap = 0; // 0 butt, 1 round, 2 square
+	uint8_t stroke_linejoin = 0; // 0 miter, 1 round, 2 bevel, 3 miter-clip, 4 arcs
+	float stroke_miterlimit = 4.0f;
+	Vector<float> stroke_dasharray; // user units; empty: none
+	float stroke_dashoffset = 0.0f;
+	uint8_t fill_rule = 0; // 0 nonzero, 1 evenodd
+	uint8_t clip_rule = 0;
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80

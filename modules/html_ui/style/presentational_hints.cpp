@@ -613,7 +613,7 @@ String css_presentational_hints(const Dom &p_dom, NodeId p_node) {
 		}
 		Out svg;
 		for (const Attribute &a : node.attributes) {
-			if (a.name == "fill" || a.name == "stroke" || a.name == "stroke-width") {
+			if (a.name == "fill" || a.name == "stroke" || a.name == "stroke-width" || a.name == "fill-opacity" || a.name == "stroke-opacity" || a.name == "stroke-linecap" || a.name == "stroke-linejoin" || a.name == "stroke-miterlimit" || a.name == "stroke-dasharray" || a.name == "stroke-dashoffset" || a.name == "fill-rule" || a.name == "clip-rule") {
 				svg.css += String(a.name) + ": " + a.value + "; ";
 			} else if (node.tag == svg_tag && (a.name == "width" || a.name == "height")) {
 				// The size of an <svg> element is a presentation attribute too: `width="20"` is `width: 20px` to the cascade, so a

@@ -532,6 +532,18 @@ String replace_current_color(const String &p_value, const Color &p_color) {
 	return out;
 }
 
+// The SVG presentation properties the serialiser writes from the cascade, so the attribute and the declaration of the same name
+// are not written twice.
+bool is_resolved_property(const String &p_name) {
+	static const char *names[] = { "fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "clip-rule", nullptr };
+	for (int i = 0; names[i]; i++) {
+		if (p_name == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // The `style` attribute without the declarations the cascade already resolved into attributes.
 String strip_resolved_declarations(const String &p_style) {
 	String out;
@@ -541,7 +553,7 @@ String strip_resolved_declarations(const String &p_style) {
 			continue;
 		}
 		const String name = decl.substr(0, colon).strip_edges().to_lower();
-		if (name == "fill" || name == "stroke" || name == "stroke-width") {
+		if (is_resolved_property(name)) {
 			continue;
 		}
 		out += decl.strip_edges() + ";";
@@ -571,14 +583,11 @@ struct Serializer {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
-		bool has_fill_opacity = false, has_stroke_opacity = false;
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
-			if (name == "fill" || name == "stroke" || name == "stroke-width" || name == "xmlns" || (p_root && name == "xmlns:xlink")) {
+			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink")) {
 				continue;
 			}
-			has_fill_opacity = has_fill_opacity || name == "fill-opacity";
-			has_stroke_opacity = has_stroke_opacity || name == "stroke-opacity";
 			String value = a.value;
 			if (name == "style") {
 				value = strip_resolved_declarations(value);
@@ -595,20 +604,53 @@ struct Serializer {
 			float pfa = 1.0f, psa = 1.0f;
 			const String pfill = p_parent_style ? paint_text(p_parent_style->fill, p_parent_style->color, pfa) : String();
 			const String pstroke = p_parent_style ? paint_text(p_parent_style->stroke, p_parent_style->color, psa) : String();
-			if (p_root || fill != pfill) {
+			// The paint's own alpha (a colour with alpha, currentColor of one) and fill-opacity multiply.
+			const bool paint_changed = p_root || fill != pfill || cs->fill_opacity != (p_parent_style ? p_parent_style->fill_opacity : 1.0f);
+			if (paint_changed) {
 				out += " fill=\"" + escape_xml(fill, true) + "\"";
-				if (fa < 1.0f && !has_fill_opacity) {
-					out += " fill-opacity=\"" + css_format_number(fa) + "\"";
+				const float alpha = fa * cs->fill_opacity;
+				if (alpha < 1.0f) {
+					out += " fill-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
-			if (p_root || stroke != pstroke) {
+			if (p_root || stroke != pstroke || cs->stroke_opacity != (p_parent_style ? p_parent_style->stroke_opacity : 1.0f)) {
 				out += " stroke=\"" + escape_xml(stroke, true) + "\"";
-				if (sa < 1.0f && !has_stroke_opacity) {
-					out += " stroke-opacity=\"" + css_format_number(sa) + "\"";
+				const float alpha = sa * cs->stroke_opacity;
+				if (alpha < 1.0f) {
+					out += " stroke-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
 			if (p_root || !p_parent_style || cs->stroke_width != p_parent_style->stroke_width) {
 				out += " stroke-width=\"" + css_format_number(cs->stroke_width) + "\"";
+			}
+			const ComputedStyle initial;
+			const ComputedStyle &base = p_parent_style ? *p_parent_style : initial;
+			if (cs->stroke_linecap != base.stroke_linecap || (p_root && cs->stroke_linecap != 0)) {
+				static const char *caps[] = { "butt", "round", "square" };
+				out += String(" stroke-linecap=\"") + caps[MIN((int)cs->stroke_linecap, 2)] + "\"";
+			}
+			if (cs->stroke_linejoin != base.stroke_linejoin || (p_root && cs->stroke_linejoin != 0)) {
+				static const char *joins[] = { "miter", "round", "bevel", "miter-clip", "arcs" };
+				out += String(" stroke-linejoin=\"") + joins[MIN((int)cs->stroke_linejoin, 4)] + "\"";
+			}
+			if (cs->stroke_miterlimit != base.stroke_miterlimit || (p_root && cs->stroke_miterlimit != 4.0f)) {
+				out += " stroke-miterlimit=\"" + css_format_number(cs->stroke_miterlimit) + "\"";
+			}
+			if (cs->stroke_dasharray != base.stroke_dasharray) {
+				String dashes;
+				for (int i = 0; i < cs->stroke_dasharray.size(); i++) {
+					dashes += (i ? "," : "") + css_format_number(cs->stroke_dasharray[i]);
+				}
+				out += " stroke-dasharray=\"" + (dashes.is_empty() ? String("none") : dashes) + "\"";
+			}
+			if (cs->stroke_dashoffset != base.stroke_dashoffset) {
+				out += " stroke-dashoffset=\"" + css_format_number(cs->stroke_dashoffset) + "\"";
+			}
+			if (cs->fill_rule != base.fill_rule || (p_root && cs->fill_rule != 0)) {
+				out += String(" fill-rule=\"") + (cs->fill_rule ? "evenodd" : "nonzero") + "\"";
+			}
+			if (cs->clip_rule != base.clip_rule || (p_root && cs->clip_rule != 0)) {
+				out += String(" clip-rule=\"") + (cs->clip_rule ? "evenodd" : "nonzero") + "\"";
 			}
 		}
 		out += ">";
