@@ -315,6 +315,33 @@ TEST_CASE("[HtmlUI][LanguageServer] a request that analyses a changed buffer fir
 	CHECK(Array(d[0]["diagnostics"]).size() == 1);
 }
 
+TEST_CASE("[HtmlUI][LanguageServer] definition of a component tag is its template, from the start tag, the end tag and a style sheet") {
+	const String root = make_project("lsp_components");
+	write_file(root.path_join("components/inventory-slot.html"), "<div class=\"slot\"><slot></slot></div>\n");
+	write_file(root.path_join("ui/page.html"), "<section>\n<inventory-slot>x</inventory-slot>\n<p>y</p>\n</section>\n");
+	write_file(root.path_join("ui/style.css"), "inventory-slot { display: block; }\n");
+
+	Talk talk;
+	start(talk, root);
+	const String page_uri = LangServer::path_to_uri(root.path_join("ui/page.html"));
+	const String css_uri = LangServer::path_to_uri(root.path_join("ui/style.css"));
+	const String template_uri = LangServer::path_to_uri(root.path_join("components/inventory-slot.html"));
+	const String page = FileAccess::get_file_as_string(root.path_join("ui/page.html"));
+	const String css = FileAccess::get_file_as_string(root.path_join("ui/style.css"));
+
+	const auto lands_in_template = [&](const String &p_uri, const String &p_text, const String &p_needle, int p_delta, const String &p_method) {
+		const Dictionary r = talk.request(p_method, vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s}", p_uri, position_json(p_text, p_needle, p_delta)));
+		const Array locations = talk.result(r);
+		return locations.size() == 1 && Dictionary(locations[0])["uri"] == template_uri;
+	};
+	CHECK(lands_in_template(page_uri, page, "<inventory-slot", 4, "textDocument/definition"));
+	CHECK(lands_in_template(page_uri, page, "</inventory-slot", 5, "textDocument/definition"));
+	CHECK(lands_in_template(page_uri, page, "<inventory-slot", 4, "textDocument/declaration"));
+	CHECK(lands_in_template(css_uri, css, "inventory-slot {", 3, "textDocument/definition"));
+	// A tag that is no component answers nothing, and the template itself has the tag's name only as its file.
+	CHECK(talk.result(talk.request("textDocument/definition", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s}", page_uri, position_json(page, "<section", 2)))) == Variant());
+}
+
 TEST_CASE("[HtmlUI][LanguageServer] definition, references, highlights, rename and the minimal hover over a project on disk") {
 	const String root = make_project("lsp_nav");
 	write_file(root.path_join("ui/style.css"), ".card { display: flex; color: var(--brand); }\n:root { --brand: #c00; }\n.card:hover { color: red; }\n");

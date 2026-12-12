@@ -217,6 +217,39 @@ TEST_CASE("[HtmlUI][WebTypes] every -godot-* property the engine supports is a C
 	CHECK(String(theme["pattern"]) == "--theme-.+");
 }
 
+TEST_CASE("[SceneTree][HtmlUI][WebTypes] the items of the default theme are named --theme-<Type>-<item> properties, sorted, colours, constants and font sizes only") {
+	const Array properties = contributions(web_types_of(Ref<ProjectIndexSnapshot>()), "css", "properties");
+	// A colour, a constant and a font size, named so they complete and carry words.
+	const Dictionary colour = find_named(properties, "--theme-Button-font_color");
+	REQUIRE(!colour.is_empty());
+	CHECK(String(colour["description"]).contains("colour"));
+	CHECK(String(colour["description"]).contains("`Button`"));
+	CHECK_FALSE(colour.has("pattern"));
+	const Dictionary constant = find_named(properties, "--theme-BoxContainer-separation");
+	REQUIRE(!constant.is_empty());
+	CHECK(String(constant["description"]).contains("constant"));
+	const Dictionary font_size = find_named(properties, "--theme-Button-font_size");
+	REQUIRE(!font_size.is_empty());
+	CHECK(String(font_size["description"]).contains("font size"));
+	// Styleboxes, fonts and icons are no value for var(): not listed.
+	CHECK(find_named(properties, "--theme-Button-normal").is_empty());
+	CHECK(find_named(properties, "--theme-Button-font").is_empty());
+	// Sorted, no name twice.
+	Vector<String> theme_names;
+	for (const String &name : names_of(properties)) {
+		if (name.begins_with("--theme-") && name != "--theme-<name>") {
+			theme_names.push_back(name);
+		}
+	}
+	CHECK_GT(theme_names.size(), 200);
+	Vector<String> sorted = theme_names;
+	sorted.sort();
+	CHECK(sorted == theme_names);
+	for (int i = 1; i < theme_names.size(); i++) {
+		CHECK_NE(theme_names[i], theme_names[i - 1]);
+	}
+}
+
 TEST_CASE("[HtmlUI][WebTypes] the -godot-* properties in properties.json are the ones in the file (a new one appears with no code change)") {
 	const String path = "modules/html_ui/style/properties.json";
 	if (!FileAccess::exists(path)) {
@@ -305,6 +338,21 @@ TEST_CASE("[HtmlUI][WebTypes] the project's components are elements, with the at
 	REQUIRE(!card.is_empty());
 	CHECK(array(card["attributes"]).size() == 1);
 	CHECK(!dict(card["description-sections"]).has("Script"));
+
+	// Go to Declaration on the tag in Rider: `source` is the template, from the folder the file is written to.
+	const Dictionary source = dict(slot["source"]);
+	CHECK_EQ(String(source["file"]), String("../../components/inventory-slot.html"));
+	CHECK_EQ(int(source["offset"]), 0);
+	LangWebTypesOptions at_root;
+	at_root.folder = "res://";
+	CHECK_EQ(String(dict(find_named(contributions(web_types_of(make_snapshot(), at_root), "html", "elements"), "inventory-slot")["source"])["file"]), String("components/inventory-slot.html"));
+	LangWebTypesOptions deeper;
+	deeper.folder = "res://tools/ide";
+	CHECK_EQ(String(dict(find_named(contributions(web_types_of(make_snapshot(), deeper), "html", "elements"), "inventory-slot")["source"])["file"]), String("../../components/inventory-slot.html"));
+	// A file outside the project, or standard output, has no path to give.
+	LangWebTypesOptions outside;
+	outside.folder = String();
+	CHECK_FALSE(find_named(contributions(web_types_of(make_snapshot(), outside), "html", "elements"), "inventory-slot").has("source"));
 
 	// Without a snapshot there are no components, and the dialect's own elements are still there.
 	CHECK(find_named(contributions(web_types_of(Ref<ProjectIndexSnapshot>()), "html", "elements"), "inventory-slot").is_empty());
