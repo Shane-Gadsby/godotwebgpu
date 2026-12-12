@@ -244,6 +244,13 @@ TEST_CASE("[HtmlUI][TextFx] effects are CSS math: units, functions, kinds, and w
 	REQUIRE(ok);
 	CHECK(eval_glyph(fade, 0, 4, 5.0f, 0.1f).tint.a == doctest::Approx(0.5f));
 	CHECK(eval_glyph(fade, 0, 4, 5.0f, 0.4f).tint.a == doctest::Approx(1.0f));
+	// pop: each glyph grows from nothing a step after the one before it, so at a given age the earlier glyphs are the bigger.
+	Ref<TextFxProgram> pop = parse_effects("pop(0, 400ms, 60ms)", &ok);
+	REQUIRE(ok);
+	CHECK(eval_glyph(pop, 0, 12, 5.0f, 0.2f).sx > eval_glyph(pop, 2, 12, 5.0f, 0.2f).sx);
+	CHECK(eval_glyph(pop, 2, 12, 5.0f, 0.2f).sx > eval_glyph(pop, 3, 12, 5.0f, 0.2f).sx);
+	CHECK(eval_glyph(pop, 11, 12, 5.0f, 0.0f).sx == doctest::Approx(0.0f).epsilon(0.001));
+	CHECK(eval_glyph(pop, 11, 12, 5.0f, 2.0f).sx == doctest::Approx(1.0f).epsilon(0.001));
 	// rainbow replaces the colour, a hue going round.
 	Ref<TextFxProgram> rainbow = parse_effects("rainbow(2s, 0s)", &ok);
 	REQUIRE(ok);
@@ -606,6 +613,31 @@ TEST_CASE("[HtmlUI][TextFx] a frame of a 500 character typewriter or wave record
 		CHECK(most <= 3); // the run of ops the text is in, not the 40 rows
 		CHECK(laid == 0);
 	}
+}
+
+TEST_CASE("[HtmlUI][TextFx] a one-shot effect plays from its first glyph, and again from a restart") {
+	Dialog d("<p id='t' style='-godot-text-effect: pop(0, 400ms, 60ms)'>Hello, world</p>");
+	d.run(0.2);
+	Vector<GlyphFx> states = d.glyph_states();
+	REQUIRE(states.size() == 12);
+	CHECK(states[0].sx > states[2].sx); // the first glyph is ahead
+	CHECK(states[2].sx > states[3].sx);
+	CHECK(states[11].sx == doctest::Approx(0.0f));
+	d.run(2.0);
+	CHECK(d.glyph_states().size() == 0); // settled: every glyph at rest, so nothing to draw specially
+	CHECK(d.el("t")->typewriter_restart());
+	d.run(0.2);
+	states = d.glyph_states();
+	REQUIRE(states.size() == 12);
+	CHECK(states[0].sx > states[2].sx);
+	CHECK(states[2].sx > states[3].sx);
+	// The same inside a flex row, as the demo page has it.
+	Dialog f("<div style='display:flex'><span style='width:100px'>x</span><span id='t' style='width:250px; -godot-text-effect: pop(0, 400ms, 60ms)'>Hello, world</span></div>");
+	f.run(0.2);
+	states = f.glyph_states(1);
+	REQUIRE(states.size() == 12);
+	CHECK(states[0].sx > states[2].sx);
+	CHECK(states[2].sx > states[3].sx);
 }
 
 } // namespace TestHtmlUITextFx

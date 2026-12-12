@@ -275,7 +275,9 @@ void TextFx::_restart(Root &r_root) {
 	r_root.finished = !r_root.typewriter;
 	r_root.settled = false;
 	r_root.revealed_at.clear();
-	r_root.revealed_at.resize(r_root.char_count);
+	if (r_root.typewriter) {
+		r_root.revealed_at.resize_initialized(r_root.char_count); // a float is not zeroed by resize()
+	}
 }
 
 void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_root_index) {
@@ -364,7 +366,11 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 			r_root.revealed = r_root.char_count;
 			r_root.finished = true;
 		}
-		r_root.revealed_at.resize(r_root.char_count);
+		if (r_root.typewriter) {
+			r_root.revealed_at.resize_initialized(r_root.char_count);
+		} else {
+			r_root.revealed_at.clear(); // only a typewriter has a time a glyph appeared at; without one it is the time the text did
+		}
 		if (text_changed) {
 			r_root.settled = false;
 		}
@@ -515,7 +521,7 @@ NodeId TextFx::_element_of_grapheme(const HtmlView &p_view, const Root &p_root, 
 void TextFx::_reveal_to(HtmlView &p_view, NodeId p_node, Root &r_root, int p_to, bool p_events) {
 	p_to = MIN(p_to, r_root.char_count);
 	if (r_root.revealed_at.size() < r_root.char_count) {
-		r_root.revealed_at.resize(r_root.char_count);
+		r_root.revealed_at.resize_initialized(r_root.char_count);
 	}
 	for (int g = r_root.revealed; g < p_to; g++) {
 		r_root.revealed_at.write[g] = p_events ? (float)r_root.elapsed : (float)r_root.elapsed - 1000.0f;
