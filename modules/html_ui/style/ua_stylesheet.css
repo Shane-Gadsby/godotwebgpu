@@ -69,6 +69,7 @@ a[href]:active { color: -webkit-activelink }
 img { overflow: clip }
 svg:not(:root) { overflow: hidden }
 video { object-fit: contain }
+lottie { object-fit: contain }
 iframe { border: 2px inset }
 
 label { cursor: default }

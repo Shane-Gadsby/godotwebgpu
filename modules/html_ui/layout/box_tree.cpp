@@ -114,7 +114,7 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "lottie", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
@@ -361,6 +361,13 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			} else {
 				size = Vector2(0, 0);
 			}
+		} else if (!src.is_empty() && media_is_lottie_path(src)) {
+			// An <img> of a Lottie file is as big as the animation says (the media host loads it, view/html_media.cpp), and
+			// broken until it has.
+			Vector2 lottie_size;
+			if (p_ctx.eng.media && p_ctx.eng.media->get_media_size(p_node, lottie_size)) {
+				natural = lottie_size;
+			}
 		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
@@ -489,7 +496,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 					media_size = Vector2(tex->get_width(), tex->get_height());
 				}
 			}
-		} else if ((tag == StringName("canvas") || tag == StringName("video")) && p_ctx.eng.media) {
+		} else if ((tag == StringName("canvas") || tag == StringName("video") || tag == StringName("lottie")) && p_ctx.eng.media) {
 			p_ctx.eng.media->get_media_size(p_node, media_size);
 		}
 		if (media_size.x > 0.0f && media_size.y > 0.0f) {

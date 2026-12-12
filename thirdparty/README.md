@@ -1387,6 +1387,12 @@ Files extracted from upstream source:
 Patches:
 
 - `0001-let-delete-be-delete.patch` ([GH-116024](https://github.com/godotengine/godot/pull/116024))
+- `0002-lottie-no-external-image-files.patch` (this fork: a Lottie animation never reads an image file by path, so a page cannot
+  make one show a file outside its sandbox; embedded base64 images work. Define `THORVG_LOTTIE_EXTERNAL_ASSETS` to undo it.)
+
+The Lottie loader (`src/loaders/lottie`, `inc/thorvg_lottie.h`, this fork) is extracted without `jerryscript`, so there is no
+expression engine and `THORVG_LOTTIE_EXPRESSIONS_SUPPORT` stays undefined: a layer that uses an expression renders its
+static value. `modules/svg` builds it unless `lottie=no`. After a ThorVG update re-apply both patches (the script does not).
 
 
 ## tinyexr

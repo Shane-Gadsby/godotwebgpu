@@ -860,6 +860,7 @@ void HtmlView::_frame(double p_delta) {
 			queue_update();
 		}
 	}
+	media.tick(p_delta); // Lottie clocks and their frames
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
@@ -970,11 +971,10 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 void HtmlView::_position_slots() {
 	slots_dirty = false;
 	HashSet<Control *> matched;
-	static const StringName video_tag("video"), iframe_tag("iframe");
 	media.begin_sync();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		const HtmlUI::Node &node = dom.get(n);
-		if (node.type == NODE_ELEMENT && (node.tag == video_tag || node.tag == iframe_tag)) {
+		if (node.type == NODE_ELEMENT && media.wants_sync(n)) {
 			media.sync_node(n);
 			continue;
 		}
