@@ -32,6 +32,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
@@ -621,6 +622,83 @@ TEST_CASE("[HtmlUI][Media298] list-style-image: a gradient is the marker, 7/16 o
 		image_marker = image_marker || (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_MARKER && b.border_rect.size.x == 24.0f);
 	}
 	CHECK(image_marker);
+	memdelete(view);
+}
+
+// ---- @font-face ----
+
+static int paint_text_ops(HtmlView *p_view) {
+	int n = 0;
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		n += op.type == PAINT_TEXT ? 1 : 0;
+	}
+	return n;
+}
+
+static void copy_font(const String &p_to) {
+	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Bold.woff2", FileAccess::READ);
+	REQUIRE(in.is_valid());
+	Ref<FileAccess> out = FileAccess::open(p_to, FileAccess::WRITE);
+	REQUIRE(out.is_valid());
+	out->store_buffer(in->get_buffer(in->get_length()));
+}
+
+TEST_CASE("[HtmlUI][Media298] an @font-face loads off the frame: the text is hidden, then set in the font when it arrives, and only that text is laid out again") {
+	copy_font("user://m298_late.woff2");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 200));
+	view->set_manual_clock(true);
+	view->load_html_string("<style>@font-face { font-family: Late; src: url(user://m298_late.woff2) } body { margin: 0; font-size: 24px } div { width: fit-content }"
+						   " #a { font-family: Late, monospace } #b { font-family: monospace } #c { font-family: monospace }</style>"
+						   "<div id=a>Waiting for the font</div><div id=b>Other text</div><div id=c>More</div>");
+	// One frame: the page is laid out in the fallback font, and the text that wants the face is not drawn (the block period).
+	view->process_frame_for_test(0.016);
+	const float fallback = rect_of(view, "a").size.x;
+	CHECK(fallback > 0.0f);
+	CHECK(rect_of(view, "b").size.x > 0.0f);
+	// The load is on its way on another thread: the frames go on and pick it up when it is there, whatever that takes.
+	const uint32_t full_before = view->get_layout_tree().full_layouts;
+	const uint32_t incremental_before = view->get_layout_tree().incremental_layouts;
+	const float b_width = rect_of(view, "b").size.x;
+	const Rect2 b_rect = rect_of(view, "b");
+	int frames = 0;
+	while (rect_of(view, "a").size.x == fallback && frames < 1000) {
+		OS::get_singleton()->delay_usec(5000);
+		view->process_frame_for_test(0.016);
+		view->update_now();
+		frames++;
+	}
+	CHECK(frames < 1000);
+	CHECK(rect_of(view, "a").size.x != fallback); // Inter Bold is not as wide as the monospace fallback
+	CHECK(rect_of(view, "b").size.x == b_width); // the text in the other family kept its box
+	CHECK(rect_of(view, "b").size.y == b_rect.size.y);
+	CHECK(view->get_layout_tree().full_layouts == full_before); // and no full layout was needed for it: only the text that uses the face
+	CHECK(view->get_layout_tree().incremental_layouts > incremental_before);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media298] update_now() waits for the faces on their way, and a face already loaded is there at once") {
+	copy_font("user://m298_late2.woff2");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 200));
+	view->set_manual_clock(true);
+	const String page = "<style>@font-face { font-family: Late2; src: url(user://m298_late2.woff2) } body { margin: 0; font-size: 24px } div { width: fit-content } #a { font-family: Late2, monospace }</style><div id=a>Waiting for the font</div>";
+	view->load_html_string(page);
+	view->update_now();
+	const float with_font = rect_of(view, "a").size.x;
+	HtmlView *plain = memnew(HtmlView);
+	plain->set_size(Size2(600, 200));
+	plain->load_html_string("<style>body { margin: 0; font-size: 24px } div { width: fit-content } #a { font-family: monospace }</style><div id=a>Waiting for the font</div>");
+	plain->update_now();
+	CHECK(with_font != rect_of(plain, "a").size.x); // the face is in use after update_now()
+	// A change of the style sheets registers the faces again: this one was loaded, so there is no hidden period.
+	view->load_html_string(page + "<p id=p>x</p>");
+	view->update_now();
+	view->get_element_by_id("p")->set_attribute("style", "color: red");
+	view->process_frame_for_test(0.016);
+	CHECK(rect_of(view, "a").size.x == with_font);
+	CHECK(paint_text_ops(view) > 0);
+	memdelete(plain);
 	memdelete(view);
 }
 

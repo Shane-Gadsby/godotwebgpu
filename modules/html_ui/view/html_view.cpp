@@ -500,8 +500,49 @@ void HtmlView::note_node_changed(NodeId p_node) {
 	queue_update();
 }
 
+// The text that uses one of these families (lower case) is measured and drawn again: its elements are marked for layout and paint,
+// and nothing else is (the rest of the page keeps its boxes).
+void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
+	if (p_families.is_empty() || !dom.is_alive(dom.get_document())) {
+		layout_forced = true;
+		paint_forced = true;
+		queue_update();
+		return;
+	}
+	bool any = false;
+	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+		if (dom.get(n).type != NODE_ELEMENT) {
+			continue;
+		}
+		const ComputedStyle *cs = style_result.get(dom, n);
+		if (!cs) {
+			continue;
+		}
+		for (const String &f : cs->font_family) {
+			if (p_families.has(f.strip_edges().to_lower())) {
+				dom.mark_dirty(n, DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+				any = true;
+				break;
+			}
+		}
+	}
+	if (any) {
+		paint_forced = true;
+		queue_update();
+	}
+}
+
 void HtmlView::update_now() {
 	_update(true);
+	// A synchronous update is for a caller that wants the page as it will look: the fonts on their way are waited for.
+	if (font_display.is_loading()) {
+		font_display.wait_all();
+		Vector<String> families;
+		if (font_display.tick(0.0, &families)) {
+			_fonts_arrived(families);
+			_update(true);
+		}
+	}
 	view_transitions.navigation_commit(*this); // a page that replaced another: its first update
 	_refresh_overflow_report(); // localisation
 }
@@ -860,10 +901,9 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 void HtmlView::_frame(double p_delta) {
 	ui_sound.clock += p_delta;
 	tooltips.tick(*this, p_delta);
-	if (font_display.tick(p_delta)) {
-		layout_forced = true; // a face arrived, or a block period ended: text is measured and drawn again
-		paint_forced = true;
-		queue_update();
+	Vector<String> font_families;
+	if (font_display.tick(p_delta, &font_families)) {
+		_fonts_arrived(font_families); // a face arrived, or a block period ended: the text set in it is measured and drawn again
 	}
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
@@ -1967,17 +2007,9 @@ void HtmlView::_register_font_faces() {
 			gate.warn_once("path:" + path, vformat("HtmlView: @font-face '%s': '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", family, path));
 			continue;
 		}
-		// An exported project holds the imported .fontdata, not the source .woff2/.ttf (the import remap), so go through
-		// the resource loader first; reading the raw file only works from a project folder.
-		Ref<FontFile> font = ResourceLoader::exists(path) ? ResourceLoader::load(path, "FontFile") : Ref<Resource>();
-		if (font.is_null()) {
-			font.instantiate();
-			if (font->load_dynamic_font(path) != OK) {
-				WARN_PRINT(vformat("HtmlView: @font-face '%s': could not load '%s'.", family, path));
-				continue;
-			}
-		}
-		font_display.add(family, weight, fstyle, font, ranges, display);
+		// The file loads off the main thread (view/html_font_display.h): through the resource loader when it knows the file (an exported
+		// project holds the imported .fontdata, not the source .woff2/.ttf), else by reading it on a worker.
+		font_display.add(family, weight, fstyle, path, ranges, display);
 	}
 }
 
