@@ -485,7 +485,9 @@ struct Gradient {
 	uint8_t to_corner = 0; // linear `to top right` etc.: bit0 top, bit1 right, bit2 bottom, bit3 left; 0 = use angle.
 	bool radial_circle = false;
 	uint8_t radial_extent = 3; // 0 closest-side, 1 closest-corner, 2 farthest-side, 3 farthest-corner
-	Length radial_size[2]; // Explicit size; kind AUTO when an extent keyword is used.
+	// Explicit size; kind AUTO when an extent keyword is used or nothing is written (a radial gradient with no configuration part, where
+	// the parser never touches it, is a farthest-corner ellipse: a default of FIXED 0 made it a zero-sized one that painted its last stop).
+	Length radial_size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
 	Vector<ColorStop> stops;
 };
@@ -1182,6 +1184,11 @@ struct ComputedStyle {
 	// -webkit-line-clamp with display: -webkit-box and -webkit-box-orient: vertical.
 	int line_clamp = 0; // 0 none
 	bool display_webkit_box = false;
+	// `display: grid-lanes` and `inline-grid-lanes` (CSS Grid Lanes, behind a flag in Chrome 159): `display` is grid or inline-grid and this says the
+	// container packs its items into the lanes of grid-template-columns (masonry).
+	bool display_grid_lanes = false;
+	uint8_t grid_lanes_direction = 0; // 0 normal, 1 row, 2 column
+	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em
 	uint8_t box_orient = 0; // 0 horizontal, 1 vertical
 
 	// Flex.
@@ -1204,6 +1211,9 @@ struct ComputedStyle {
 	int column_count = 0; // 0 auto
 	Length column_width = Length::make(Length::AUTO);
 	uint8_t column_fill = 0; // 0 balance, 1 auto
+	Length column_height = Length::make(Length::AUTO); // CSS Multicol 2
+	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
+	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
 	uint8_t column_span = 0; // 0 none, 1 all
 	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
 	BorderStyle column_rule_style = BORDER_NONE;
@@ -1369,6 +1379,15 @@ struct ComputedStyle {
 			return 0;
 		}
 		return container_type == CONTAINER_SIZE ? (CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK) : CONTAINER_AXIS_INLINE;
+	}
+	// Size containment of any origin, which layout reads: container-type's (above) and content-visibility: hidden's, which skips the
+	// contents (Chrome: size, layout, style and paint containment), so the box has no size of its contents on either axis. It applies to
+	// the same boxes as container-type does.
+	uint8_t size_contained_axes() const {
+		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+			return CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
+		}
+		return contained_axes();
 	}
 	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
 	// size containment, only a box (it is positioned against an anchor, which layout reports).

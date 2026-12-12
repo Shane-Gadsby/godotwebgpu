@@ -116,6 +116,10 @@ webgpu_tests/gdscript_rider_format/run.sh
 # lifecycle, a burst of changes, 3,000-line timing; headless, ~30 s:
 webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 
+# The HTML UI main screen's live preview and picking both ways in a windowed editor under Xvfb (clicks, caret, typing into the
+# source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
+tests/html_ui_live_preview/run.sh
+
 # Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
 tests/default_folders/run.sh
 

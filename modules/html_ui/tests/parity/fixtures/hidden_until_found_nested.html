@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>hidden_until_found_nested</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+#w{width:400px}
+.box{padding:5px;border:2px solid #333;margin:6px 0}
+</style>
+</head>
+<body>
+<div id="w">
+<div id="outer" class="box" hidden="until-found">outer text
+<div id="inner" class="box" hidden="until-found">inner text</div>
+</div>
+<div id="shown" class="box">shown
+<div id="innerhid" class="box" hidden="until-found">hidden inside a shown box</div>
+</div>
+<div id="tail">tail</div>
+</div>
+</body>
+</html>

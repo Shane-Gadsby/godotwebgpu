@@ -473,6 +473,7 @@ class ThemeEditor : public EditorDock {
 	HSplitContainer *main_hs = nullptr;
 
 	void _theme_save_button_cbk(bool p_save_as);
+	void _theme_export_button_cbk();
 	void _theme_edit_button_cbk();
 	void _theme_close_button_cbk();
 	void _dock_closed_cbk();

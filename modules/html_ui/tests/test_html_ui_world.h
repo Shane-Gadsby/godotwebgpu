@@ -1,3 +1,33 @@
+/**************************************************************************/
+/*  test_html_ui_world.h                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 #pragma once
 
 #include "core/input/input_event.h"
@@ -21,9 +51,10 @@
 namespace TestHtmlUIWorld {
 
 struct Counter : public Object {
-	int clicks = 0, downs = 0, ups = 0, moves = 0, wheels = 0, overs = 0, outs = 0, keys = 0;
+	int clicks = 0, downs = 0, ups = 0, moves = 0, wheels = 0, overs = 0, outs = 0, keys = 0, dbls = 0;
 	Vector2 last_up, last_down;
 	void on_click(const Ref<HtmlEvent> &) { clicks++; }
+	void on_dbl(const Ref<HtmlEvent> &) { dbls++; }
 	void on_down(const Ref<HtmlEvent> &p_e) {
 		downs++;
 		last_down = p_e->get_position();
@@ -380,6 +411,40 @@ TEST_CASE("[HtmlUI][World][SceneTree] hover, press, click and :active follow a p
 	CHECK(f.panel->pointer_move(0, o + Vector3(100, 0, 0), d) == false); // aimed past the edge
 	CHECK_FALSE(f.panel->is_pointer_inside(0));
 	CHECK(f.panel->pointer_button(0, MouseButton::LEFT, true) == false); // a press with no pointer on the page goes nowhere
+}
+
+TEST_CASE("[HtmlUI][World][SceneTree] a double click on a panel runs on the view's interaction clock (task 312)") {
+	Fixture f;
+	Ref<HtmlElement> a = f.el("a");
+	a->add_event_listener("dblclick", callable_mp(&f.rec, &Counter::on_dbl));
+	CHECK(f.move_to(Vector2(150, 150)));
+	auto click = [&]() {
+		f.panel->pointer_button(0, MouseButton::LEFT, true);
+		f.panel->pointer_button(0, MouseButton::LEFT, false);
+	};
+	// The view's clock is manual and stepped by the test: 100 ms apart is a double click however fast the machine is, and
+	// 700 ms apart is two clicks however slow the test ran (the wall clock sees both pairs a few microseconds apart).
+	f.view()->process_frame_for_test(0.0); // the view's clock is the test's from here on
+	click();
+	f.view()->process_frame_for_test(0.1);
+	click();
+	CHECK(f.rec.dbls == 1);
+	f.view()->process_frame_for_test(0.1);
+	click(); // the third press starts a new click
+	CHECK(f.rec.dbls == 1);
+	f.view()->process_frame_for_test(0.7);
+	click();
+	CHECK(f.rec.dbls == 1);
+	f.view()->process_frame_for_test(0.2);
+	click();
+	CHECK(f.rec.dbls == 2);
+	// Moved away between the presses: not a double click.
+	f.view()->process_frame_for_test(1.0);
+	click();
+	CHECK(f.move_to(Vector2(250, 150)));
+	f.view()->process_frame_for_test(0.1);
+	click();
+	CHECK(f.rec.dbls == 2);
 }
 
 TEST_CASE("[HtmlUI][World][SceneTree] a drag carries on past the edge and the release lands outside") {

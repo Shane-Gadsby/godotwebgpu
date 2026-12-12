@@ -178,7 +178,7 @@ private:
 		bool has_pos = false;
 		Vector2 pos; // page pixels, as last sent
 		uint32_t buttons = 0; // MouseButtonMask bits held
-		uint64_t last_press_usec = 0;
+		uint64_t last_press_msec = 0; // on HtmlView::interaction_msec()
 		Vector2 last_press_pos;
 		MouseButton last_press_button = MouseButton::NONE;
 	};

@@ -101,6 +101,9 @@ public:
 
 	// A custom property value as the Theme's variable map holds it: Color, float (a number or a length, px) or the CSS text.
 	static Variant tokens_to_variant(const CssTokenList &p_tokens);
+	// One length or number, or a calc() of them, in px: px, pt, em and rem (1em = 1rem = 16 px, there is no font to ask), unitless
+	// numbers as they are. The rule every linked value follows.
+	static bool length_to_px(const CssTokenList &p_tokens, float &r_px);
 };
 
 } // namespace HtmlUI

@@ -264,7 +264,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
-	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
+	if (type != BOX_REPLACED && (s.size_contained_axes() & CONTAINER_AXIS_INLINE)) {
 		type = BOX_TEXT; // Inline-size containment: the content contributes nothing, only the padding and border do.
 	}
 	switch (type) {
