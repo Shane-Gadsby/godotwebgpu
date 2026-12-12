@@ -333,6 +333,7 @@
 /modules/html_ui/                             @godotengine/gui-nodes
 /modules/html_ui/tests/                       @godotengine/gui-nodes @godotengine/tests
 /modules/html_ui/kits/*/tests/                @godotengine/gui-nodes @godotengine/tests
+/modules/html_ui/examples/*/tests/            @godotengine/gui-nodes @godotengine/tests
 /modules/html_ui/**/*.py                      @godotengine/gui-nodes @godotengine/buildsystem
 /modules/html_ui/**/*.sh                      @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem
 /modules/html_ui/tests/**/*.py               @godotengine/gui-nodes @godotengine/tests @godotengine/buildsystem

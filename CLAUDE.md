@@ -199,6 +199,9 @@ webgpu_tests/resource_subthreads/run.sh
 # (TextureFormatExportPlugin): exports run on lavapipe under Xvfb, no GPU, ~30 s (TASKS.md 4.132):
 webgpu_tests/texture_compression_fallback/run.sh
 
+# VideoStreamPlayer.preserve_pitch end to end (the WSOLA time-stretch keeps pitch at other speeds; headless, ~30 s):
+webgpu_tests/video_preserve_pitch/run.sh bin/godot.linuxbsd.editor.x86_64
+
 # Box3D two-sided trimeshes (backface_collision) and rays starting inside convex shapes against Jolt and
 # GodotPhysics3D, headless (needs the editor):
 webgpu_tests/box3d_backface/run.sh

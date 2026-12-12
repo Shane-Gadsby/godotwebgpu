@@ -157,7 +157,7 @@ def check_typed(name, results=None):
     """The typewriter's invariants for a page that has no box behind its text: the first picture has nothing, the others are subsets."""
     fs = frames(name) if results is None else results
     if len(fs) < 3:
-        print("FAIL %s: no frames" % name)
+        print(f"FAIL {name}: no frames")
         return False
     first = load(fs[0])
     empty = blank(first)
@@ -168,7 +168,11 @@ def check_typed(name, results=None):
     for i, f in enumerate(fs[1:-1], 1):
         mine = ink(load(f), first)
         extra = int((mine & ~final).sum())
-        print("{:<4} {} frame {}: {} px drawn that the finished picture does not have".format("ok" if extra == 0 else "FAIL", name, i, extra))
+        print(
+            "{:<4} {} frame {}: {} px drawn that the finished picture does not have".format(
+                "ok" if extra == 0 else "FAIL", name, i, extra
+            )
+        )
         ok = ok and extra == 0
         areas.append(int(mine.sum()))
     areas.append(int(final.sum()))
@@ -201,7 +205,12 @@ def check_vertical(results=None):
     a, b = load(fs[0]), load(fs[1])
     ok = True
     # columns: 0 sideways control, 1 rotated, 2 scaled; 3 upright control, 4 rotated, 5 scaled
-    for ctl, fx, what in ((0, 1, "sideways rotated"), (0, 2, "sideways scaled"), (3, 4, "upright rotated"), (3, 5, "upright scaled")):
+    for ctl, fx, what in (
+        (0, 1, "sideways rotated"),
+        (0, 2, "sideways scaled"),
+        (3, 4, "upright rotated"),
+        (3, 5, "upright scaled"),
+    ):
         ca, fa = ink_area(column(a, ctl)), ink_area(column(a, fx))
         good = fa > ca * 1.1
         print("{:<4} vertical {}: ink area {} against the control's {}".format("ok" if good else "FAIL", what, fa, ca))
@@ -209,7 +218,11 @@ def check_vertical(results=None):
     for fx, what in ((1, "sideways"), (4, "upright")):
         moved = float((np.abs(column(a, fx) - column(b, fx)).max(axis=2) > 40).mean())
         good = moved > 0.01
-        print("{:<4} vertical {} rotation changes in time ({:.1f}% of the column)".format("ok" if good else "FAIL", what, moved * 100))
+        print(
+            "{:<4} vertical {} rotation changes in time ({:.1f}% of the column)".format(
+                "ok" if good else "FAIL", what, moved * 100
+            )
+        )
         ok = ok and good
     return ok
 
@@ -244,9 +257,16 @@ def check_shadow(results=None):
         print("FAIL shadow: no frames")
         return False
     img = load(fs[0])
-    green = lambda c: c[1] > 180 and c[0] < 90 and c[2] < 90
-    magenta = lambda c: c[0] > 180 and c[2] > 180 and c[1] < 90
-    white = lambda c: min(c) > 200
+
+    def green(c):
+        return c[1] > 180 and c[0] < 90 and c[2] < 90
+
+    def magenta(c):
+        return c[0] > 180 and c[2] > 180 and c[1] < 90
+
+    def white(c):
+        return min(c) > 200
+
     want = [
         ("no colour of its own, in a green effect", green, green),
         ("a colour of its own (magenta), in a green effect", green, magenta),
@@ -257,7 +277,11 @@ def check_shadow(results=None):
     for band, (what, left, right) in enumerate(want):
         cols = bar_colours(img, band)
         good = cols is not None and left(cols[0]) and right(cols[1])
-        print("{:<4} shadow {}: bars {}".format("ok" if good else "FAIL", what, "not found" if cols is None else [[int(v) for v in c] for c in cols]))
+        print(
+            "{:<4} shadow {}: bars {}".format(
+                "ok" if good else "FAIL", what, "not found" if cols is None else [[int(v) for v in c] for c in cols]
+            )
+        )
         ok = ok and good
     return ok
 
@@ -308,7 +332,7 @@ def selftest():
         a = load(sh[0]).copy()
         y0 = 0
         band = a[y0 : y0 + 56]
-        green = (np.abs(band - np.array([0, 255, 0])).max(axis=2) < 80)
+        green = np.abs(band - np.array([0, 255, 0])).max(axis=2) < 80
         xs = np.nonzero(green.any(axis=0))[0]
         if len(xs):
             right = xs[xs > xs.min() + 8]
@@ -316,7 +340,10 @@ def selftest():
         path = os.path.join(RESULTS, "selftest_shadow.png")
         Image.fromarray(a.astype(np.uint8)).save(path)
         res = check_shadow([path])
-        print("selftest: a shadow that kept the text colour in a colour effect is %s" % ("caught" if not res else "NOT CAUGHT"))
+        print(
+            "selftest: a shadow that kept the text colour in a colour effect is %s"
+            % ("caught" if not res else "NOT CAUGHT")
+        )
         ok = ok and not res
     gn = frames("generated")
     if len(gn) >= 3:
@@ -343,7 +370,16 @@ def main():
     args = sys.argv[1:]
     update = "--update" in args
     do_self = "--selftest" in args
-    names = [a for a in args if not a.startswith("--")] or ["typewriter", "effects", "bidi", "reduced", "vertical", "shadow", "generated", "nested"]
+    names = [a for a in args if not a.startswith("--")] or [
+        "typewriter",
+        "effects",
+        "bidi",
+        "reduced",
+        "vertical",
+        "shadow",
+        "generated",
+        "nested",
+    ]
     ok = check_golden(names, update)
     if not update:
         if "typewriter" in names:
