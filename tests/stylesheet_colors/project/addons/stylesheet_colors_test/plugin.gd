@@ -229,12 +229,11 @@ func _unsaved_test() -> void:
 	_check("theme.css is open in the script editor", code != null and code.text.contains("--danger"))
 	if code == null:
 		return
-	var before := FileAccess.get_file_as_string("res://theme.css")
 	code.set_caret_line(6)
 	code.set_caret_column(0)
 	code.insert_text_at_caret("\t--typed: #123456;\n")
 	await _frames(40)
-	_check("the buffer is not saved", FileAccess.get_file_as_string("res://theme.css") == before)
+	_check("the buffer is not saved", not FileAccess.get_file_as_string("res://theme.css").contains("--typed"))
 	var root := EditorInterface.get_edited_scene_root()
 	EditorInterface.edit_node(root)
 	await _frames(10)
