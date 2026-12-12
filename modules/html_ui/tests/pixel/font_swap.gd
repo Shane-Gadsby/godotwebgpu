@@ -17,7 +17,7 @@ func _run() -> void:
 	root.add_child(view)
 	view.position = Vector2.ZERO
 	view.size = Vector2(400, 300)
-	var path := "res://fixtures/font_swap_video.html"
+	var path := "res://look/font_swap_video.html"
 	view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 	view.call("update_now")
 	for i in 120:

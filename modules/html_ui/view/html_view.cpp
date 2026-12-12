@@ -702,6 +702,12 @@ void HtmlView::_update(bool p_force) {
 			fonts_dirty = false;
 			_register_font_faces();
 			layout_forced = true;
+			if (p_force && font_display.is_loading()) {
+				// A synchronous update waits for the faces here, before the first layout, so the text is shaped once in its own
+				// font, not once in the fallback and again when the face arrives (a page with web fonts used to shape twice).
+				font_display.wait_all();
+				font_display.tick(0.0, nullptr);
+			}
 		}
 	}
 
