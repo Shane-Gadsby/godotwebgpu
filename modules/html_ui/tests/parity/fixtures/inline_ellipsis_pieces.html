@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>inline_ellipsis_pieces</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+.card{border:3px solid #444;padding:5px;background:#fcf;box-decoration-break:clone}
+body{margin:0}
+.e{width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;background:#eee}
+</style></head><body>
+<div class="e" id="a">The quick <span id="a1" style="border:2px solid red;padding:0 4px">brown fox jumps</span> over <b id="a2">the lazy</b> dog</div>
+<div class="e" id="b">The quick brown fox <span id="b1" style="border:2px solid red;padding:0 4px">jumps over</span> <i id="b2">the</i> lazy dog</div>
+<div class="e" id="c">The <span id="c1">quick <b id="c2">brown fox jumps over</b> the</span> lazy dog</div>
+<div class="e" id="d" style="width:100px">Thequickbrownfoxjumps<span id="d1">overthelazydog</span></div>
+<div class="e" id="f"><span id="f1">The quick brown fox jumps over the lazy dog</span></div>
+</body></html>

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hyph_min_content_sweep</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.h{hyphens:auto}
+.c{display:flex;margin-bottom:2px;float:left;clear:left}
+.g{display:grid;grid-template-columns:auto auto;margin-bottom:2px;float:left;clear:left}
+.t{display:flex;flex-wrap:wrap;margin-bottom:2px;float:left;clear:left}
+.u{display:grid;grid-template-columns:repeat(2,minmax(0,max-content));margin-bottom:2px;float:left;clear:left}
+</style></head><body><div lang="en" class="h">
+<div class="c" style="width:20px"><div id="f0">dictionary</div><div id="fx0">x</div></div>
+<div class="g" style="width:20px"><div id="g0">dictionary</div><div id="gx0">x y</div></div>
+<div class="t" style="width:20px"><div id="t0" style="flex:1 1 auto">dictionary</div><div id="tx0" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:20px"><div id="u0">dictionary</div><div id="ux0">x y</div></div>
+<div class="c" style="width:33px"><div id="f1">dictionary</div><div id="fx1">x</div></div>
+<div class="g" style="width:33px"><div id="g1">dictionary</div><div id="gx1">x y</div></div>
+<div class="t" style="width:33px"><div id="t1" style="flex:1 1 auto">dictionary</div><div id="tx1" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:33px"><div id="u1">dictionary</div><div id="ux1">x y</div></div>
+<div class="c" style="width:46px"><div id="f2">dictionary</div><div id="fx2">x</div></div>
+<div class="g" style="width:46px"><div id="g2">dictionary</div><div id="gx2">x y</div></div>
+<div class="t" style="width:46px"><div id="t2" style="flex:1 1 auto">dictionary</div><div id="tx2" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:46px"><div id="u2">dictionary</div><div id="ux2">x y</div></div>
+<div class="c" style="width:59px"><div id="f3">dictionary</div><div id="fx3">x</div></div>
+<div class="g" style="width:59px"><div id="g3">dictionary</div><div id="gx3">x y</div></div>
+<div class="t" style="width:59px"><div id="t3" style="flex:1 1 auto">dictionary</div><div id="tx3" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:59px"><div id="u3">dictionary</div><div id="ux3">x y</div></div>
+<div class="c" style="width:72px"><div id="f4">dictionary</div><div id="fx4">x</div></div>
+<div class="g" style="width:72px"><div id="g4">dictionary</div><div id="gx4">x y</div></div>
+<div class="t" style="width:72px"><div id="t4" style="flex:1 1 auto">dictionary</div><div id="tx4" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:72px"><div id="u4">dictionary</div><div id="ux4">x y</div></div>
+<div class="c" style="width:85px"><div id="f5">dictionary</div><div id="fx5">x</div></div>
+<div class="g" style="width:85px"><div id="g5">dictionary</div><div id="gx5">x y</div></div>
+<div class="t" style="width:85px"><div id="t5" style="flex:1 1 auto">dictionary</div><div id="tx5" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:85px"><div id="u5">dictionary</div><div id="ux5">x y</div></div>
+<div class="c" style="width:98px"><div id="f6">dictionary</div><div id="fx6">x</div></div>
+<div class="g" style="width:98px"><div id="g6">dictionary</div><div id="gx6">x y</div></div>
+<div class="t" style="width:98px"><div id="t6" style="flex:1 1 auto">dictionary</div><div id="tx6" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:98px"><div id="u6">dictionary</div><div id="ux6">x y</div></div>
+<div class="c" style="width:111px"><div id="f7">dictionary</div><div id="fx7">x</div></div>
+<div class="g" style="width:111px"><div id="g7">dictionary</div><div id="gx7">x y</div></div>
+<div class="t" style="width:111px"><div id="t7" style="flex:1 1 auto">dictionary</div><div id="tx7" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:111px"><div id="u7">dictionary</div><div id="ux7">x y</div></div>
+<div class="c" style="width:124px"><div id="f8">dictionary</div><div id="fx8">x</div></div>
+<div class="g" style="width:124px"><div id="g8">dictionary</div><div id="gx8">x y</div></div>
+<div class="t" style="width:124px"><div id="t8" style="flex:1 1 auto">dictionary</div><div id="tx8" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:124px"><div id="u8">dictionary</div><div id="ux8">x y</div></div>
+<div class="c" style="width:137px"><div id="f9">dictionary</div><div id="fx9">x</div></div>
+<div class="g" style="width:137px"><div id="g9">dictionary</div><div id="gx9">x y</div></div>
+<div class="t" style="width:137px"><div id="t9" style="flex:1 1 auto">dictionary</div><div id="tx9" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:137px"><div id="u9">dictionary</div><div id="ux9">x y</div></div>
+<div class="c" style="width:20px"><div id="f10">extraordinarily comprehensive</div><div id="fx10">x</div></div>
+<div class="g" style="width:20px"><div id="g10">extraordinarily comprehensive</div><div id="gx10">x y</div></div>
+<div class="t" style="width:20px"><div id="t10" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx10" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:20px"><div id="u10">extraordinarily comprehensive</div><div id="ux10">x y</div></div>
+<div class="c" style="width:33px"><div id="f11">extraordinarily comprehensive</div><div id="fx11">x</div></div>
+<div class="g" style="width:33px"><div id="g11">extraordinarily comprehensive</div><div id="gx11">x y</div></div>
+<div class="t" style="width:33px"><div id="t11" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx11" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:33px"><div id="u11">extraordinarily comprehensive</div><div id="ux11">x y</div></div>
+<div class="c" style="width:46px"><div id="f12">extraordinarily comprehensive</div><div id="fx12">x</div></div>
+<div class="g" style="width:46px"><div id="g12">extraordinarily comprehensive</div><div id="gx12">x y</div></div>
+<div class="t" style="width:46px"><div id="t12" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx12" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:46px"><div id="u12">extraordinarily comprehensive</div><div id="ux12">x y</div></div>
+<div class="c" style="width:59px"><div id="f13">extraordinarily comprehensive</div><div id="fx13">x</div></div>
+<div class="g" style="width:59px"><div id="g13">extraordinarily comprehensive</div><div id="gx13">x y</div></div>
+<div class="t" style="width:59px"><div id="t13" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx13" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:59px"><div id="u13">extraordinarily comprehensive</div><div id="ux13">x y</div></div>
+<div class="c" style="width:72px"><div id="f14">extraordinarily comprehensive</div><div id="fx14">x</div></div>
+<div class="g" style="width:72px"><div id="g14">extraordinarily comprehensive</div><div id="gx14">x y</div></div>
+<div class="t" style="width:72px"><div id="t14" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx14" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:72px"><div id="u14">extraordinarily comprehensive</div><div id="ux14">x y</div></div>
+<div class="c" style="width:85px"><div id="f15">extraordinarily comprehensive</div><div id="fx15">x</div></div>
+<div class="g" style="width:85px"><div id="g15">extraordinarily comprehensive</div><div id="gx15">x y</div></div>
+<div class="t" style="width:85px"><div id="t15" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx15" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:85px"><div id="u15">extraordinarily comprehensive</div><div id="ux15">x y</div></div>
+<div class="c" style="width:98px"><div id="f16">extraordinarily comprehensive</div><div id="fx16">x</div></div>
+<div class="g" style="width:98px"><div id="g16">extraordinarily comprehensive</div><div id="gx16">x y</div></div>
+<div class="t" style="width:98px"><div id="t16" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx16" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:98px"><div id="u16">extraordinarily comprehensive</div><div id="ux16">x y</div></div>
+<div class="c" style="width:111px"><div id="f17">extraordinarily comprehensive</div><div id="fx17">x</div></div>
+<div class="g" style="width:111px"><div id="g17">extraordinarily comprehensive</div><div id="gx17">x y</div></div>
+<div class="t" style="width:111px"><div id="t17" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx17" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:111px"><div id="u17">extraordinarily comprehensive</div><div id="ux17">x y</div></div>
+<div class="c" style="width:124px"><div id="f18">extraordinarily comprehensive</div><div id="fx18">x</div></div>
+<div class="g" style="width:124px"><div id="g18">extraordinarily comprehensive</div><div id="gx18">x y</div></div>
+<div class="t" style="width:124px"><div id="t18" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx18" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:124px"><div id="u18">extraordinarily comprehensive</div><div id="ux18">x y</div></div>
+<div class="c" style="width:137px"><div id="f19">extraordinarily comprehensive</div><div id="fx19">x</div></div>
+<div class="g" style="width:137px"><div id="g19">extraordinarily comprehensive</div><div id="gx19">x y</div></div>
+<div class="t" style="width:137px"><div id="t19" style="flex:1 1 auto">extraordinarily comprehensive</div><div id="tx19" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:137px"><div id="u19">extraordinarily comprehensive</div><div id="ux19">x y</div></div>
+<div class="c" style="width:20px"><div id="f20">dictionary encyclopedia</div><div id="fx20">x</div></div>
+<div class="g" style="width:20px"><div id="g20">dictionary encyclopedia</div><div id="gx20">x y</div></div>
+<div class="t" style="width:20px"><div id="t20" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx20" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:20px"><div id="u20">dictionary encyclopedia</div><div id="ux20">x y</div></div>
+<div class="c" style="width:33px"><div id="f21">dictionary encyclopedia</div><div id="fx21">x</div></div>
+<div class="g" style="width:33px"><div id="g21">dictionary encyclopedia</div><div id="gx21">x y</div></div>
+<div class="t" style="width:33px"><div id="t21" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx21" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:33px"><div id="u21">dictionary encyclopedia</div><div id="ux21">x y</div></div>
+<div class="c" style="width:46px"><div id="f22">dictionary encyclopedia</div><div id="fx22">x</div></div>
+<div class="g" style="width:46px"><div id="g22">dictionary encyclopedia</div><div id="gx22">x y</div></div>
+<div class="t" style="width:46px"><div id="t22" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx22" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:46px"><div id="u22">dictionary encyclopedia</div><div id="ux22">x y</div></div>
+<div class="c" style="width:59px"><div id="f23">dictionary encyclopedia</div><div id="fx23">x</div></div>
+<div class="g" style="width:59px"><div id="g23">dictionary encyclopedia</div><div id="gx23">x y</div></div>
+<div class="t" style="width:59px"><div id="t23" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx23" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:59px"><div id="u23">dictionary encyclopedia</div><div id="ux23">x y</div></div>
+<div class="c" style="width:72px"><div id="f24">dictionary encyclopedia</div><div id="fx24">x</div></div>
+<div class="g" style="width:72px"><div id="g24">dictionary encyclopedia</div><div id="gx24">x y</div></div>
+<div class="t" style="width:72px"><div id="t24" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx24" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:72px"><div id="u24">dictionary encyclopedia</div><div id="ux24">x y</div></div>
+<div class="c" style="width:85px"><div id="f25">dictionary encyclopedia</div><div id="fx25">x</div></div>
+<div class="g" style="width:85px"><div id="g25">dictionary encyclopedia</div><div id="gx25">x y</div></div>
+<div class="t" style="width:85px"><div id="t25" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx25" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:85px"><div id="u25">dictionary encyclopedia</div><div id="ux25">x y</div></div>
+<div class="c" style="width:98px"><div id="f26">dictionary encyclopedia</div><div id="fx26">x</div></div>
+<div class="g" style="width:98px"><div id="g26">dictionary encyclopedia</div><div id="gx26">x y</div></div>
+<div class="t" style="width:98px"><div id="t26" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx26" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:98px"><div id="u26">dictionary encyclopedia</div><div id="ux26">x y</div></div>
+<div class="c" style="width:111px"><div id="f27">dictionary encyclopedia</div><div id="fx27">x</div></div>
+<div class="g" style="width:111px"><div id="g27">dictionary encyclopedia</div><div id="gx27">x y</div></div>
+<div class="t" style="width:111px"><div id="t27" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx27" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:111px"><div id="u27">dictionary encyclopedia</div><div id="ux27">x y</div></div>
+<div class="c" style="width:124px"><div id="f28">dictionary encyclopedia</div><div id="fx28">x</div></div>
+<div class="g" style="width:124px"><div id="g28">dictionary encyclopedia</div><div id="gx28">x y</div></div>
+<div class="t" style="width:124px"><div id="t28" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx28" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:124px"><div id="u28">dictionary encyclopedia</div><div id="ux28">x y</div></div>
+<div class="c" style="width:137px"><div id="f29">dictionary encyclopedia</div><div id="fx29">x</div></div>
+<div class="g" style="width:137px"><div id="g29">dictionary encyclopedia</div><div id="gx29">x y</div></div>
+<div class="t" style="width:137px"><div id="t29" style="flex:1 1 auto">dictionary encyclopedia</div><div id="tx29" style="flex:1 1 40px">x</div></div>
+<div class="u" style="width:137px"><div id="u29">dictionary encyclopedia</div><div id="ux29">x y</div></div>
+</div></body></html>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>hyph_min_content</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+.card{border:3px solid #444;padding:5px;background:#fcf;box-decoration-break:clone}
+body{margin:0}
+.h{hyphens:auto}
+.w{margin:0 0 6px;background:#eee}
+</style></head><body>
+<div lang="en" class="h">
+<div class="w" style="width:min-content" id="a1">internationalization dictionary</div>
+<div class="w" style="float:left;width:0" id="a2">internationalization</div><div style="clear:both"></div>
+<div class="w" style="display:inline-block;max-width:0" id="a3">internationalization</div><br>
+<div class="w" style="display:flex;width:0"><div id="a4">internationalization dictionary</div></div>
+<div class="w" style="display:flex;width:0"><div id="a5" style="flex:none;min-width:min-content">internationalization dictionary</div></div>
+<div class="w" style="display:grid;width:0;grid-template-columns:min-content"><div id="a6">internationalization dictionary</div></div>
+<div class="w" style="display:grid;width:0;grid-template-columns:auto"><div id="a7">internationalization dictionary</div></div>
+<div class="w" style="display:grid;width:0;"><div id="a8">internationalization dictionary</div></div>
+<div class="w" style="display:flex;width:0;flex-direction:column;align-items:flex-start"><div id="a9">internationalization dictionary</div></div>
+<table class="w" style="width:0"><tr><td id="a10">internationalization dictionary</td></tr></table>
+<div class="w" style="display:flex;width:60px"><div id="a11">internationalization dictionary</div><div id="a12" style="width:20px">x</div></div>
+<div class="w" style="display:flex;width:60px;flex-wrap:wrap"><div id="a13" style="flex:1 1 auto">internationalization dictionary</div></div>
+<div class="w" style="display:grid;grid-template-columns:auto auto;width:100px"><div id="a14">internationalization dictionary</div><div id="a15">ab</div></div>
+<div class="w" style="display:grid;grid-template-columns:1fr 1fr;width:100px"><div id="a16">internationalization dictionary</div><div id="a17">ab</div></div>
+<div class="w" style="display:grid;grid-template-columns:minmax(auto,1fr) 1fr;width:100px"><div id="a18">dictionary internationalization</div><div id="a19">ab</div></div>
+<div class="w" style="display:flex;width:100px"><div id="a20" style="width:1px">internationalization dictionary</div></div>
+<div class="w" style="display:flex;width:100px"><div id="a21" style="flex:1 1 0">internationalization dictionary</div><div id="a22" style="flex:1 1 0">ab</div></div>
+</div>
+</body></html>
