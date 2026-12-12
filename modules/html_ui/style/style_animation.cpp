@@ -1521,6 +1521,9 @@ bool StyleEngine::has_active_animations() const {
 bool StyleEngine::animate(Dom &p_dom, StyleResult &r_result, double p_time) {
 	Impl &I = *impl;
 	I.now = p_time;
+	if (!I.anims.is_empty()) {
+		I.computed_stamp++; // an animation may change anything that is read from a computed style
+	}
 	bool running = false;
 	LocalVector<NodeId> remove;
 	for (KeyValue<NodeId, ElementAnim> &kv : I.anims) {

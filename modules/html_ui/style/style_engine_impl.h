@@ -351,6 +351,7 @@ struct StyleEngine::Impl {
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.

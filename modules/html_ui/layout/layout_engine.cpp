@@ -808,8 +808,27 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	for (int i = 0; i < bx.inline_fragments.size(); i++) {
 		ink = ink.merge(bx.inline_fragments[i].border_rect);
 	}
-	Rect2 children_ink;
+	// Where the box can be hit itself: its border box and the pieces a hit test looks at; a text box, or an empty one, is never hit.
+	Rect2 hit_own;
+	bool hit_any = false;
+	if (bx.type != BOX_TEXT) {
+		auto add_hit = [&](const Rect2 &p_rect) {
+			if (p_rect.size.x > 0.0f && p_rect.size.y > 0.0f) {
+				hit_own = hit_any ? hit_own.merge(p_rect) : p_rect;
+				hit_any = true;
+			}
+		};
+		add_hit(bx.border_rect);
+		for (int i = 0; i < bx.inline_fragments.size(); i++) {
+			add_hit(bx.inline_fragments[i].border_rect);
+		}
+		for (int i = 0; i < bx.block_fragments.size(); i++) {
+			add_hit(bx.block_fragments[i].border_rect);
+		}
+	}
+	Rect2 children_ink, children_hit;
 	bool have_children = false;
+	bool have_hit_children = false;
 	for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
 		Rect2 ci = compute_overflow(p_ctx, c);
 		if (p_ctx.b(c).top_layer) {
@@ -820,6 +839,11 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 			have_children = true;
 		} else {
 			children_ink = children_ink.merge(ci);
+		}
+		const Rect2 &kid_hit = p_ctx.b(c).hit_ink;
+		if (kid_hit.size.x > 0.0f && kid_hit.size.y > 0.0f) {
+			children_hit = have_hit_children ? children_hit.merge(kid_hit) : kid_hit;
+			have_hit_children = true;
 		}
 	}
 	Box &bx2 = p_ctx.b(p_box);
@@ -846,6 +870,16 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
 	}
+	// A box that clips lets nothing of what is inside it be hit outside it, one that does not can be hit where its children are.
+	if ((clips && p_box != 1) || !have_hit_children) { // (a hit test does not clip at the root element: its overflow is the viewport's)
+		bx2.hit_ink = hit_any ? hit_own : Rect2();
+	} else {
+		bx2.hit_ink = hit_any ? hit_own.merge(children_hit) : children_hit;
+	}
+	if (bx2.hit_ink.size.x > 0.0f && bx2.hit_ink.size.y > 0.0f) {
+		bx2.hit_ink = bx2.hit_ink.grow(0.5f); // so that rounding in a merged edge never turns a hit away
+	}
+	bx2.hit_ink_valid = true;
 	if (clips) {
 		return ink;
 	}
@@ -925,6 +959,7 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	}
 	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;
 	tree.scroll_containers.clear();
+	tree.layout_stamp++;
 	Rect2 ink = compute_overflow(*this, 0);
 	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
 	const bool root_rtl = root_style_rtl(*this);
@@ -1417,6 +1452,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	}
 
 	r_tree.scroll_containers.clear();
+	r_tree.layout_stamp++;
 	Rect2 ink = compute_overflow(ctx, 0);
 	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
 	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left), MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y));

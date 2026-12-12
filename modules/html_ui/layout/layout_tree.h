@@ -196,6 +196,11 @@ struct Box {
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
+	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
+	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
+	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	Rect2 hit_ink;
+	bool hit_ink_valid = false;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -371,7 +376,18 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
-	BoxId hit_test(const Vector2 &p_point) const; // topmost box under the point, honouring stacking order, clips, pointer-events
+	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the computed styles
+	// (StyleEngine::get_computed_stamp()): the children a hit test may leave out depend on which boxes have a transform, and an animation
+	// can give one without a layout. The tests that build a tree by hand pass none.
+	BoxId hit_test(const Vector2 &p_point, uint32_t p_style_stamp = 0) const;
+	// Bumped by every layout (it is when each box's hit_ink was settled) and by clear().
+	uint32_t layout_stamp = 1;
+	bool hit_pruning = true; // false: a hit test visits every child (what the pruning must give the same answers as: the tests flip it)
+	// What the pruning knows (layout_tree.cpp): per box, whether the box or something under it has a transform, is fixed or sticky,
+	// which makes where it can be hit differ from its ink. Rebuilt when the layout or the styles changed.
+	mutable LocalVector<uint8_t> hit_special;
+	mutable uint32_t hit_key_layout = 0, hit_key_style = 0, hit_key_boxes = 0;
+	void refresh_hit_special(uint32_t p_style_stamp) const;
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
 };
 

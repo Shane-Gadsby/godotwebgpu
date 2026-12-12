@@ -3198,8 +3198,13 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	if (any_change) {
 		I.style_serial++;
+		I.computed_stamp++;
 	}
 	return any_change;
+}
+
+uint32_t StyleEngine::get_computed_stamp() const {
+	return impl->computed_stamp;
 }
 
 uint32_t StyleEngine::get_style_serial() const {

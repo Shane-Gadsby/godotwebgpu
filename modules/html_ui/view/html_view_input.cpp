@@ -536,7 +536,7 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 }
 
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
-	update_now();
+	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (about 12 ms on 5,000 rows), on every mouse move
 	last_mouse_pos = p_event->get_position();
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
 		accept_event();
@@ -572,7 +572,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		return;
 	}
-	update_now();
+	_update_if_pending();
 	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
 		accept_event();
 		return;
