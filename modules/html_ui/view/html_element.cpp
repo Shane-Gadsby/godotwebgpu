@@ -698,7 +698,8 @@ bool HtmlElement::toggle_popover(const Variant &p_force, const Ref<HtmlElement> 
 	if (p_source.is_valid() && p_source->_view() == view) {
 		source = p_source->node;
 	}
-	const int force = p_force.get_type() == Variant::NIL ? -1 : (bool)p_force ? 1 : 0;
+	const int force = p_force.get_type() == Variant::NIL ? -1 : (bool)p_force ? 1
+																			  : 0;
 	return view->popover_toggle(node, force, source);
 }
 

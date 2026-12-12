@@ -35,11 +35,11 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/paint/display_list.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_event.h"
 #include "modules/html_ui/view/html_screens.h"
 #include "modules/html_ui/view/html_view.h"
-#include "modules/html_ui/paint/display_list.h"
 
 // The top layer: dialogs shown modally, popovers and the parts of form controls are drawn above everything else, contained by
 // the view, each with a ::backdrop box.
