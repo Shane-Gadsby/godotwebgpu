@@ -792,6 +792,10 @@ void HtmlView::_apply_scroll_offsets() {
 	}
 	const Vector2 viewport = get_size();
 	const Vector2 max_doc(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
+	if (layout_tree.boxes[0].scroll_min != last_document_scroll_min) {
+		last_document_scroll_min = layout_tree.boxes[0].scroll_min;
+		document_scroll = -last_document_scroll_min; // a document that grows leftwards starts at its right end
+	}
 	document_scroll = document_scroll.clamp(Vector2(), max_doc);
 	layout_tree.boxes[0].scroll_offset = document_scroll;
 	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
@@ -803,6 +807,8 @@ void HtmlView::_apply_scroll_offsets() {
 		if (it) {
 			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
 			it->value = b.scroll_offset;
+		} else if (b.scroll_min != Vector2()) {
+			b.scroll_offset = (-b.scroll_min).clamp(Vector2(), _max_scroll(i)); // untouched: at the side the lines come from
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
@@ -852,7 +858,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 		if (p == 0 && fixed) {
 			break;
 		}
-		total += layout_tree.boxes[p].scroll_offset;
+		total += layout_tree.boxes[p].scroll_position();
 	}
 	return total;
 }

@@ -118,7 +118,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	if (!p_box.style || p_box.anonymous || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.type == BOX_TEXT || p_box.type == BOX_INLINE || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK) {
 		return e;
 	}
-	const ComputedStyle &s = *p_box.style;
+	const ComputedStyle &s = p_box.pstyle ? *p_box.pstyle : *p_box.style; // the bars are the page's: overflow and the edges they take are physical
 	if (p_box.node == dom->get_document_element()) {
 		return e; // the root's overflow is the viewport's, see document_scrollbar_edges()
 	}
@@ -145,7 +145,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
 		e.bottom = th;
 	}
-	return e;
+	return relabel_edges(e, FRAME_H, p_box.view_frame); // in the frame the box is being laid out in
 }
 
 EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
@@ -843,9 +843,15 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 			own = own.merge(bx2.inline_fragments[i].border_rect);
 		}
 		Rect2 all = have_children ? own.merge(children_ink) : own;
-		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
+		// Vertical text scrolls towards where its lines come from: leftwards when they stack from the right, upwards when they run up.
+		const bool rtl = bx2.style->direction == DIRECTION_RTL;
+		const bool to_left = bx2.frame == FRAME_RL;
+		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
+		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
+		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x) - bx2.scroll_min.x, MAX(pr.size.y, all.position.y + all.size.y - pr.position.y) - bx2.scroll_min.y);
 		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
+		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
 	}
 	if (clips) {
@@ -868,6 +874,15 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	assign_frames(); // vertical writing modes: every box gets its frame and the style it is seen with (layout_frame.cpp)
 	layout_root(p_viewport);
 }
+
+namespace {
+
+bool root_style_rtl(FlowCtx &p_ctx) {
+	const BoxId root = p_ctx.tree.root();
+	return root != INVALID_BOX && p_ctx.b(root).pstyle ? p_ctx.b(root).pstyle->direction == DIRECTION_RTL : false;
+}
+
+} // namespace
 
 void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	// A root element with a vertical writing-mode makes the initial containing block vertical: the page is laid out in the root's frame,
@@ -919,7 +934,19 @@ void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
 	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;
 	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
-	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(physical_icb.y, ink.position.y + ink.size.y));
+	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
+	const bool root_rtl = root_style_rtl(*this);
+	Vector2 doc_min;
+	if (tree.has_flows) {
+		if (root_frame == FRAME_RL) {
+			doc_min.x = MIN(0.0f, ink.position.x);
+		}
+		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
+			doc_min.y = MIN(0.0f, ink.position.y);
+		}
+	}
+	tree.boxes[0].scroll_min = doc_min;
+	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, ink.position.y + ink.size.y) - doc_min.y);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -182,7 +182,13 @@ struct Box {
 	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
-	Vector2 scroll_offset; // current scroll position (set by the view)
+	Vector2 scroll_offset; // current scroll position (set by the view): how far the window is from the start of the scrollable overflow
+	// Where the scrollable overflow starts, relative to the scrollport, when it reaches before it: <= 0 on an axis whose flow runs towards
+	// the top or the left (vertical-rl lines stack leftwards, vertical lines can run upwards; layout/layout_engine.cpp compute_overflow()).
+	// scroll_size includes that part; the window is `scroll_offset + scroll_min` from the scrollport's own origin, which is what
+	// scroll_position() gives and what moves the content when it is drawn, hit and measured.
+	Vector2 scroll_min;
+	Vector2 scroll_position() const { return scroll_offset + scroll_min; }
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;

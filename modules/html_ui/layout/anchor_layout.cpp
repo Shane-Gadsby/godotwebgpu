@@ -155,12 +155,12 @@ Rect2 AnchorSession::visual_rect(BoxId p_anchor) const {
 		}
 		const Box &ab = ctx.b(a);
 		if (ab.style && ab.style->is_scroll_container()) {
-			shift += ab.scroll_offset;
+			shift += ab.scroll_position();
 		}
 	}
 	const bool fixed = style->position == POSITION_FIXED || ctx.b(box).top_layer;
 	if (fixed) {
-		shift += ctx.b(0).scroll_offset;
+		shift += ctx.b(0).scroll_position();
 	}
 	r.position -= shift;
 	return r;
@@ -894,7 +894,7 @@ bool FlowCtx::anchor_clipped(BoxId p_box, const ComputedStyle *p_style) {
 			break;
 		}
 		if (ab.style->is_scroll_container()) {
-			shift += ab.scroll_offset;
+			shift += ab.scroll_position();
 		}
 		if (ab.style->overflow_x != OVERFLOW_VISIBLE || ab.style->overflow_y != OVERFLOW_VISIBLE) {
 			const Rect2 seen = Rect2(drawn.position - shift, drawn.size).intersection(ab.padding_rect());
