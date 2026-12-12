@@ -45,6 +45,8 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/theme_to_stylesheet.h"
+#include "modules/html_ui/language/lang_document.h"
+#include "modules/html_ui/language/lang_format.h"
 #include "modules/html_ui/theme/theme_stylesheet.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 
@@ -270,9 +272,9 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a theme with every kind of ite
 	theme->set_stylebox("card", "MyHud", hud);
 	theme->set_color("my_colour", "Button", Color::html("#123456"));
 
-	// What cannot come back: an empty item, and a colour a style sheet clamps.
+	// What cannot come back: an empty item, and a colour with a negative channel (one above 1 comes back: HDR).
 	theme->set_font("font", "ProgressBar", Ref<Font>());
-	theme->set_color("font_color", "ProgressBar", Color(2.0f, 0.5f, 0.5f));
+	theme->set_color("font_color", "ProgressBar", Color(-0.5f, 0.5f, 0.5f));
 
 	ThemeToStylesheet::Result result;
 	const Vector<String> diffs = round_trip_diffs(theme, "fixture", result);
@@ -291,7 +293,7 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a theme with every kind of ite
 		CHECK(names_item(result, type, item));
 	}
 	CHECK(result.unsupported.size() == 1);
-	CHECK(diffs.size() == 1); // The clamped colour.
+	CHECK(diffs.size() == 1); // The colour with a negative channel.
 	CHECK(result.exact_count == result.item_count - 1);
 
 	// Written for a person to read.
@@ -384,6 +386,58 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a state a theme does not have 
 	CHECK(css.contains("Button[item=\"font_color\"]"));
 }
 
+TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] colours above 1 (HDR) come back as they went in") {
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_color("font_color", "Label", Color(2.5f, 1.25f, 0.5f, 1.0f));
+	theme->set_color("font_color", "Button", Color(1.0f, 4.0f, 0.0f, 0.5f));
+	Ref<StyleBoxFlat> box;
+	box.instantiate();
+	box->set_bg_color(Color(3.0f, 1.5f, 1.0f, 1.0f));
+	box->set_border_width_all(1);
+	box->set_border_color(Color(1.5f, 1.5f, 1.5f, 1.0f));
+	box->set_content_margin_all(4);
+	theme->set_stylebox("panel", "PanelContainer", box);
+	ThemeToStylesheet::Result result;
+	const Vector<String> diffs = round_trip_diffs(theme, "hdr", result);
+	CHECK(diffs.is_empty());
+	CHECK(result.unsupported.is_empty());
+	const String css = read_text(OS::get_singleton()->get_user_data_dir().path_join("html_ui_theme_export/hdr/hdr.css"));
+	CHECK(css.contains("color(srgb 2.5 1.25 0.5)"));
+	// An ordinary page still clamps: the HDR value is the Theme sheet's own.
+	Ref<Theme> back = ThemeToStylesheet::import_sheet(OS::get_singleton()->get_user_data_dir().path_join("html_ui_theme_export/hdr/hdr.css"));
+	CHECK(back->get_color("font_color", "Label").r > 2.4f);
+}
+
+TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] the sheet is laid out by the formatter, and stays one") {
+	Ref<Theme> theme;
+	theme.instantiate();
+	Ref<StyleBoxFlat> normal;
+	normal.instantiate();
+	normal->set_bg_color(Color::html("#223344"));
+	normal->set_border_width_all(2);
+	normal->set_border_color(Color::html("#556677"));
+	normal->set_content_margin_all(8);
+	theme->set_stylebox("normal", "Button", normal);
+	theme->set_color("font_color", "Button", Color::html("#eeeeee"));
+	theme->set_color("font_hover_color", "Button", Color::html("#ffffff"));
+	const String dir = out_dir("formatted");
+	ThemeToStylesheet::Options options;
+	const ThemeToStylesheet::Result result = ThemeToStylesheet::convert(theme, dir.path_join("formatted.css"), options);
+	REQUIRE(result.error == OK);
+	const String css = read_text(dir.path_join("formatted.css"));
+	const Ref<LangDocument> doc = LangDocument::analyse("res://formatted.css", css);
+	LangFormatOptions defaults;
+	defaults.indent = "\t";
+	// Formatting it again changes nothing: it was formatted when it was written.
+	const LangFormatResult again = lang_format(**doc, defaults);
+	CHECK(again.error == OK);
+	CHECK_FALSE(again.changed);
+	// And it still reads back.
+	Ref<Theme> back = ThemeToStylesheet::import_sheet(dir.path_join("formatted.css"));
+	CHECK(ThemeToStylesheet::compare_themes(theme, back).is_empty());
+}
+
 TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a complete type is written as plain state rules, with what the cascade gives left out") {
 	Ref<Theme> theme;
 	theme.instantiate();
@@ -437,7 +491,7 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a variation inherits nothing i
 TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a theme made of nothing the sheet can say is reported, not dropped silently") {
 	Ref<Theme> theme;
 	theme.instantiate();
-	theme->set_color("font_color", "Label", Color(3, 0, 0));
+	theme->set_color("font_color", "Label", Color(0, -3, 0));
 	theme->set_color("lower_case", "lowercase_type", Color(1, 0, 0));
 	ThemeToStylesheet::Result result;
 	const Vector<String> diffs = round_trip_diffs(theme, "lost", result);

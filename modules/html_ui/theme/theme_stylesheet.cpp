@@ -2478,6 +2478,7 @@ public:
 			env.prefers_contrast = out.contrast;
 		}
 		env.text_scale = CLAMP(out.root_font_scale, 0.25f, 4.0f);
+		env.allow_hdr_colors = true;
 		engine.set_environment(env);
 		engine.update(dom, style, true);
 		apply_variables(index, scan, index_path);
