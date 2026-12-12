@@ -151,6 +151,10 @@ func _inspector_test() -> void:
 	_check("a name declared twice shows its selector", names.has("--surface  (:root)") and names.has("--surface  (.dark)"), str(names))
 	_check("a length is not listed", not names.has("--gap"))
 	_check("an @property's initial-value is listed", names.has("--glow"), str(names))
+	await _filter_for(picker, "glow")
+	await _pause()
+	await _shot("02b-inspector-picker-property-default")
+	await _filter_for(picker, "")
 
 	var filter: LineEdit = null
 	for edit: LineEdit in _find_all(picker, "LineEdit", []):
@@ -306,8 +310,6 @@ func _ui_screen_test() -> void:
 	if popup == null:
 		return
 	var picker: Node = _find_all(popup, "ColorPicker", [])[0]
-	# The popup opens below the swatch and the picker is tall: keep it on the screen so the clicks below land.
-	popup.position.y = maxi(0, mini(popup.position.y, DisplayServer.screen_get_size().y - popup.size.y - 10))
 	var header := _button_with(picker, "Stylesheet variables")
 	_check("it has the Stylesheet variables section", header != null)
 	if header == null:
@@ -319,6 +321,9 @@ func _ui_screen_test() -> void:
 	await _shot("09-ui-picker-open")
 	await _filter_for(picker, "brand")
 	await _pause()
+	# The popup opens below the swatch and the unfolded picker is taller than what is left of the screen: move it up so the click lands.
+	popup.position.y = 20
+	await _frames(5)
 	var brand := _name_button(picker, "--brand")
 	_check("--brand listed", brand != null)
 	if brand:
