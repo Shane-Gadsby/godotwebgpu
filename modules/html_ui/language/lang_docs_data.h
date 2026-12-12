@@ -502,7 +502,7 @@ static const PropertyRow property_rows[] = {
 	{ "field-sizing", "fixed | content", "Whether a form field grows to fit what is typed in it.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "interpolate-size", "numeric-only | allow-keywords", "Lets sizes such as `auto` animate.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "text-box-trim", "none | trim-start | trim-end | trim-both", "Trims the extra space above the first line and below the last.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
-	{ "anchor-scope", "none | all | <dashed-ident>#", "Limits which anchors a descendant can see.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
+	{ "anchor-scope", "none | all | <dashed-ident>#", "Scopes anchor names: a positioned descendant looking for one of these names (or any, with all) only finds anchors inside this element.", 6, LANG_SUPPORT_SUPPORTED, "" },
 	{ "mask-border", "<mask-border-source> || <mask-border-slice> [ / <mask-border-width>? [ / <mask-border-outset> ]? ]? || <mask-border-repeat> || <mask-border-mode>", "A mask made like a border image.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "mask-type", "luminance | alpha", "Whether an SVG mask uses luminance or alpha.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
 	{ "clip", "auto | <shape>", "The old rectangular clip of absolutely positioned elements; use `clip-path`.", 6, LANG_SUPPORT_UNSUPPORTED, "Not supported: the declaration is ignored." },
