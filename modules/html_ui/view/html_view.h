@@ -1147,7 +1147,7 @@ public:
 	// The HTML "ancestor revealing algorithm": every inclusive ancestor of p_node that has hidden="until-found" gets a bubbling
 	// `beforematch` event (the nearest first, while it still has the attribute), then loses the attribute; every closed <details> above it
 	// opens (and fires `toggle`). Run by what finds content in this engine: a fragment navigation (a click on `<a href="#id">`,
-	// scroll_to_fragment(), a `#fragment` in the base path given to load_html_string()). There is no find in page.
+	// scroll_to_fragment(), a `#fragment` in the base path given to load_html_string()) and find in page (find_text(), for a match in hidden text).
 	void _reveal_ancestors(HtmlUI::NodeId p_node);
 	// Find in page (view/html_view_find.cpp). find_text() looks for the text in what the page shows (case-insensitively unless asked
 	// otherwise), highlights every match (yellow, the current one orange) and goes to the first one: it is revealed as a fragment target is
