@@ -616,7 +616,42 @@ struct TransitionDef {
 	EasingFunction easing;
 	bool allow_discrete = false;
 };
+// animation-timeline: what drives an animation's progress instead of the document's time (scroll-driven animations).
+struct TimelineRef {
+	enum Kind : uint8_t {
+		AUTO, // the document timeline
+		NONE, // no timeline: the animation never progresses
+		SCROLL, // scroll([<scroller> || <axis>])
+		VIEW, // view([<axis> || <inset>])
+		NAMED, // a dashed ident from scroll-timeline-name or view-timeline-name
+	};
+	Kind kind = AUTO;
+	StringName name;
+	uint8_t scroller = 0; // SCROLL: 0 nearest, 1 root, 2 self
+	uint8_t axis = 0; // SCROLL, VIEW: 0 block, 1 inline, 2 x, 3 y
+	Length inset[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) }; // VIEW: start, end
+	bool operator==(const TimelineRef &p_other) const {
+		return kind == p_other.kind && name == p_other.name && scroller == p_other.scroller && axis == p_other.axis && inset[0] == p_other.inset[0] && inset[1] == p_other.inset[1];
+	}
+};
+// animation-range-start / -end: a named range of a view timeline plus an offset, or just an offset into the whole timeline.
+struct RangePoint {
+	enum Name : uint8_t {
+		NORMAL,
+		COVER,
+		CONTAIN,
+		ENTRY,
+		EXIT,
+		ENTRY_CROSSING,
+		EXIT_CROSSING,
+	};
+	Name name = NORMAL;
+	Length offset = Length::make(Length::AUTO); // AUTO: the default of the name (0% for a start, 100% for an end)
+	bool operator==(const RangePoint &p_other) const { return name == p_other.name && offset == p_other.offset; }
+};
 struct AnimationDef {
+	TimelineRef timeline;
+	RangePoint range_start, range_end;
 	StringName name;
 	float duration = 0.0f;
 	float delay = 0.0f;
@@ -847,6 +882,32 @@ struct ComputedStyle {
 	float sound_pitch_max = 1.0f;
 	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
+
+	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).
+	uint8_t scroll_snap_axis = 0; // scroll-snap-type: 0 none, 1 x, 2 y, 3 block, 4 inline, 5 both
+	uint8_t scroll_snap_strict = 0; // scroll-snap-type: 0 proximity, 1 mandatory
+	uint8_t scroll_snap_align[2] = { 0, 0 }; // scroll-snap-align block, inline: 0 none, 1 start, 2 end, 3 center
+	uint8_t scroll_snap_stop = 0; // 0 normal, 1 always
+	Length scroll_padding[4] = { Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO), Length::make(Length::AUTO) }; // top, right, bottom, left
+	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
+	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
+	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
+	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
+	Color scrollbar_thumb_color;
+	Color scrollbar_track_color;
+	StringName scroll_timeline_name; // scroll-timeline-name: empty for none
+	uint8_t scroll_timeline_axis = 0; // 0 block, 1 inline, 2 x, 3 y
+	StringName view_timeline_name;
+	uint8_t view_timeline_axis = 0;
+	Length view_timeline_inset[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
+	Vector<StringName> timeline_scope; // timeline-scope: the names, or the single name "all"
+	enum ScrollbarGutterBits : uint8_t {
+		SCROLLBAR_GUTTER_STABLE = 1 << 0,
+		SCROLLBAR_GUTTER_BOTH_EDGES = 1 << 1,
+	};
+	// The scrolling axes snapping is on for (block is y, inline is x in the horizontal writing modes this engine has).
+	bool snaps_x() const { return scroll_snap_axis == 1 || scroll_snap_axis == 4 || scroll_snap_axis == 5; }
+	bool snaps_y() const { return scroll_snap_axis == 2 || scroll_snap_axis == 3 || scroll_snap_axis == 5; }
 
 	Ref<CustomPropertyMap> custom_properties;
 

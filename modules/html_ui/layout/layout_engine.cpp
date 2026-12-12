@@ -51,6 +51,11 @@ Rect2 Box::padding_rect() const {
 			MAX(0.0f, border_rect.size.x - border.left - border.right), MAX(0.0f, border_rect.size.y - border.top - border.bottom));
 }
 
+Rect2 Box::scrollport_rect() const {
+	const Rect2 pr = padding_rect();
+	return Rect2(pr.position.x + scrollbar.left, pr.position.y + scrollbar.top, MAX(0.0f, pr.size.x - scrollbar.left - scrollbar.right), MAX(0.0f, pr.size.y - scrollbar.top - scrollbar.bottom));
+}
+
 Rect2 Box::margin_rect() const {
 	return Rect2(border_rect.position.x - margin.left, border_rect.position.y - margin.top,
 			border_rect.size.x + margin.left + margin.right, border_rect.size.y + margin.top + margin.bottom);
@@ -91,6 +96,145 @@ void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
 	if (bx.has_border_override) {
 		bx.border = bx.border_override;
 	}
+	// A scrollbar that takes room sits inside the border, outside the padding: the content box is what is left. It is added to the
+	// padding here, so everything that lays out inside a box already leaves it alone.
+	bx.scrollbar = EdgeSizes();
+	if (eng.scrollbars) {
+		const EdgeSizes sb = eng.scrollbar_edges(bx);
+		if (sb.top != 0.0f || sb.right != 0.0f || sb.bottom != 0.0f || sb.left != 0.0f) {
+			bx.scrollbar = sb;
+			bx.padding.top += sb.top;
+			bx.padding.right += sb.right;
+			bx.padding.bottom += sb.bottom;
+			bx.padding.left += sb.left;
+		}
+	}
+}
+
+// The room the scrollbars of p_box take: the vertical one where the direction puts it (left in right-to-left), the horizontal one at
+// the bottom. scrollbar-gutter: stable keeps the room even when the content fits; both-edges mirrors it on the other side.
+EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
+	EdgeSizes e;
+	if (!p_box.style || p_box.anonymous || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.type == BOX_TEXT || p_box.type == BOX_INLINE || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK) {
+		return e;
+	}
+	const ComputedStyle &s = *p_box.style;
+	if (p_box.node == dom->get_document_element()) {
+		return e; // the root's overflow is the viewport's, see document_scrollbar_edges()
+	}
+	const bool ys = s.overflow_y == OVERFLOW_SCROLL, ya = s.overflow_y == OVERFLOW_AUTO, yh = s.overflow_y == OVERFLOW_HIDDEN;
+	const bool xs = s.overflow_x == OVERFLOW_SCROLL, xa = s.overflow_x == OVERFLOW_AUTO;
+	if (!ys && !ya && !yh && !xs && !xa) {
+		return e;
+	}
+	float tv = 0.0f, th = 0.0f;
+	scrollbars->thickness(p_box.node, s, tv, th);
+	if (tv <= 0.0f && th <= 0.0f) {
+		return e;
+	}
+	const uint8_t *state = auto_bars.getptr(p_box.node);
+	const bool stable = (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool both = stable && (s.scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES) != 0;
+	const bool rtl = s.direction == DIRECTION_RTL;
+	if (tv > 0.0f && (ys || ((ya || yh) && stable) || (ya && state && (*state & 1)))) {
+		(rtl ? e.left : e.right) = tv;
+		if (both) {
+			(rtl ? e.right : e.left) = tv;
+		}
+	}
+	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
+		e.bottom = th;
+	}
+	return e;
+}
+
+EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
+	EdgeSizes e;
+	const NodeId root = p_dom.get_document_element();
+	if (!scrollbars || root == INVALID_NODE) {
+		return e;
+	}
+	const ComputedStyle *s = styles->get(p_dom, root);
+	if (!s) {
+		return e;
+	}
+	// The root's overflow is the viewport's; when the root does not scroll the body's stands in for it.
+	const ComputedStyle *vs = s;
+	if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && p_dom.get_body() != INVALID_NODE) {
+		if (const ComputedStyle *bs = styles->get(p_dom, p_dom.get_body())) {
+			vs = bs;
+		}
+	}
+	float tv = 0.0f, th = 0.0f;
+	scrollbars->thickness(INVALID_NODE, *vs, tv, th);
+	const uint8_t *state = auto_bars.getptr(INVALID_NODE);
+	const bool ys = vs->overflow_y == OVERFLOW_SCROLL, ya = vs->overflow_y == OVERFLOW_AUTO;
+	const bool xs = vs->overflow_x == OVERFLOW_SCROLL, xa = vs->overflow_x == OVERFLOW_AUTO;
+	const bool stable = (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_STABLE) != 0;
+	const bool rtl = s->direction == DIRECTION_RTL;
+	if (tv > 0.0f && (ys || ((ya || vs->overflow_y == OVERFLOW_HIDDEN) && stable) || (ya && state && (*state & 1)))) {
+		(rtl ? e.left : e.right) = tv;
+		if (stable && (vs->scrollbar_gutter & ComputedStyle::SCROLLBAR_GUTTER_BOTH_EDGES)) {
+			(rtl ? e.right : e.left) = tv;
+		}
+	}
+	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
+		e.bottom = th;
+	}
+	return e;
+}
+
+// After a layout: whether an overflow: auto container's bars (or the document's) are the ones its content needs. If not the answer is
+// stored for the next layout, which then makes room for the bar (or gives it back).
+bool LayoutEngine::settle_scrollbars(LayoutTree &r_tree) {
+	if (!scrollbars || !dom) {
+		return false;
+	}
+	bool changed = false;
+	auto settle = [&](NodeId p_key, const Box &p_box, const ComputedStyle &p_style, const Vector2 &p_port, const Vector2 &p_scroll_size) {
+		const bool ya = p_style.overflow_y == OVERFLOW_AUTO, xa = p_style.overflow_x == OVERFLOW_AUTO;
+		if (!ya && !xa) {
+			return;
+		}
+		float tv = 0.0f, th = 0.0f;
+		scrollbars->thickness(p_key, p_style, tv, th);
+		if (tv <= 0.0f && th <= 0.0f) {
+			return;
+		}
+		const uint8_t *cur_ptr = auto_bars.getptr(p_key);
+		const uint8_t cur = cur_ptr ? *cur_ptr : 0;
+		uint8_t want = cur;
+		if (ya && tv > 0.0f) {
+			want = p_scroll_size.y > p_port.y + 0.5f ? (want | 1) : (want & ~1);
+		}
+		if (xa && th > 0.0f) {
+			want = p_scroll_size.x > p_port.x + 0.5f ? (want | 2) : (want & ~2);
+		}
+		if (want != cur) {
+			auto_bars[p_key] = want;
+			changed = true;
+		}
+	};
+	for (BoxId id : r_tree.scroll_containers) {
+		const Box &bx = r_tree.boxes[id];
+		if (bx.style && bx.node != INVALID_NODE && !bx.anonymous && bx.node != dom->get_document_element()) {
+			settle(bx.node, bx, *bx.style, bx.scrollport_rect().size, bx.scroll_size);
+		}
+	}
+	const NodeId root = dom->get_document_element();
+	if (root != INVALID_NODE && r_tree.boxes.size() > 0) {
+		const ComputedStyle *s = styles->get(*dom, root);
+		if (s) {
+			const ComputedStyle *vs = s;
+			if (s->overflow_x == OVERFLOW_VISIBLE && s->overflow_y == OVERFLOW_VISIBLE && dom->get_body() != INVALID_NODE) {
+				if (const ComputedStyle *bs = styles->get(*dom, dom->get_body())) {
+					vs = bs;
+				}
+			}
+			settle(INVALID_NODE, r_tree.boxes[0], *vs, r_tree.boxes[0].scrollport_rect().size, r_tree.document_scroll_size);
+		}
+	}
+	return changed;
 }
 
 namespace {
@@ -124,7 +268,7 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 		return 0.0f; // The update is over time (dom/html_limits.h): the view throws this layout away.
 	}
 	const ComputedStyle &s = st(p_box);
-	float bp = horizontal_bp(s, -1.0f);
+	float bp = horizontal_bp(s, -1.0f) + b(p_box).scrollbar.left + b(p_box).scrollbar.right;
 	float result = 0.0f;
 	BoxType type = b(p_box).type;
 	if (type != BOX_REPLACED && (s.contained_axes() & CONTAINER_AXIS_INLINE)) {
@@ -663,8 +807,8 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	Box &bx2 = p_ctx.b(p_box);
 	bool clips = bx2.style && bx2.type != BOX_INLINE && bx2.type != BOX_TEXT && (bx2.style->overflow_x != OVERFLOW_VISIBLE || bx2.style->overflow_y != OVERFLOW_VISIBLE);
 	if (clips && bx2.style && bx2.style->is_scroll_container()) {
-		Rect2 pr = bx2.padding_rect();
-		// The scrollable overflow starts from the padding box: the border around it is not scrolled into.
+		Rect2 pr = bx2.scrollport_rect();
+		// The scrollable overflow starts from the scrollport: the border and the scrollbars around it are not scrolled into.
 		Rect2 own = pr;
 		for (int i = 0; i < bx2.text_fragments.size(); i++) {
 			own = own.merge(bx2.text_fragments[i].rect);
@@ -674,8 +818,9 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		}
 		Rect2 all = have_children ? own.merge(children_ink) : own;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
+		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
-		bx2.scroll_size = Vector2(bx2.padding_rect().size.x, bx2.padding_rect().size.y);
+		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
 	}
 	if (clips) {
 		return ink;
@@ -698,12 +843,16 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 
 void FlowCtx::layout_root(const Vector2 &p_viewport) {
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
+	// The initial containing block is the viewport less the document's scrollbars (the ones that take room).
+	b(0).scrollbar = eng.document_scrollbar_edges(dom);
+	const EdgeSizes &doc_bars = b(0).scrollbar;
+	const Vector2 icb(MAX(0.0f, p_viewport.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport.y - doc_bars.top - doc_bars.bottom));
 	BlockMargins margins;
 	bool empty = false;
 	FloatContext icb_floats; // the initial block formatting context
 	eng.float_ctx = &icb_floats;
 	eng.float_origin = Vector2();
-	layout_block_children(0, 0.0f, 0.0f, p_viewport.x, p_viewport.y, false, false, margins, empty);
+	layout_block_children(0, doc_bars.left, 0.0f, icb.x, icb.y, false, false, margins, empty);
 	eng.float_ctx = nullptr;
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	// Boxes whose containing block is the initial containing block (and fixed boxes) are placed last, in the final frame.
@@ -723,8 +872,9 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 		}
 		b(kv.key).border_rect = u;
 	}
+	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
-	tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
+	tree.document_scroll_size = Vector2(MAX(icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(icb.y, ink.position.y + ink.size.y));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1177,12 +1327,27 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		return true;
 	}
 
+	r_tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(ctx, 0);
-	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x, ink.position.x + ink.size.x), MAX(p_viewport.y, ink.position.y + ink.size.y));
+	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
+	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left), MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y));
 	return true;
 }
 
 void LayoutEngine::layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	attach(r_tree, p_dom, p_styles);
+	// Scrollbars that take room can change what a container's content needs (an overflow: auto container gets a bar once it overflows,
+	// which narrows it): lay out again, from scratch, until the bars are the ones the content asks for.
+	for (int pass = 0; pass < 3; pass++) {
+		layout_pass(p_dom, p_styles, p_viewport, r_tree);
+		if (!settle_scrollbars(r_tree)) {
+			break;
+		}
+		r_tree.retained = false;
+	}
+}
+
+void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
 	cache_pass++; // names this layout, whichever way it goes
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;

@@ -64,6 +64,8 @@ func _run() -> void:
 		view.set("content_minimum_size", false)
 		if text_rendering >= 0:
 			view.set("text_rendering", text_rendering)
+		if n.begins_with("sb_"):
+			view.set("scrollbar_style", 2) # classic: the references of sb_* fixtures were taken with scrollbars that take room
 		root.add_child(view)
 		view.position = Vector2.ZERO
 		view.custom_minimum_size = VIEW_SIZE

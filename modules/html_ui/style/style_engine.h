@@ -104,6 +104,15 @@ struct StyleEvent {
 	double elapsed_time = 0.0; // Seconds.
 };
 
+// Scroll-driven animations: where the layout and the scroll positions put an animation on its timeline.
+class TimelineProvider {
+public:
+	virtual ~TimelineProvider() {}
+	// How far along its timeline's range the animation of p_subject is: 0 at the start of the range, 1 at its end, less than 0 before
+	// it and more than 1 after it. False when the timeline is inactive: nothing to scroll, no such name, no layout yet.
+	virtual bool timeline_progress(NodeId p_subject, const AnimationDef &p_def, double &r_progress) = 0;
+};
+
 class StyleEngine {
 public:
 	struct Impl;
@@ -133,6 +142,18 @@ public:
 	// Whether any element has a transition or animation in progress. A restyle whose displayed values do not change yet (a transition that
 	// has only just started) reports no change, so the view asks this to know it must keep ticking.
 	bool has_active_animations() const;
+	// Animations that follow a scroll or view timeline (animation-timeline) are applied again when the view says a scroll position
+	// or the layout moved; they never keep animate() running by themselves.
+	void set_timeline_provider(TimelineProvider *p_provider);
+	bool has_timeline_animations() const;
+
+	// Scrollbar parts (::-webkit-scrollbar and friends) are styled on demand, in the state the caller asks for (SB_STATE_*), not
+	// by update(): a part has no element, and its states belong to the scrollbar. False when no rule matches. The serial changes
+	// whenever an update changed a style, the sheets or the environment: what the caller cached is then stale.
+	uint32_t get_style_serial() const;
+	bool has_pseudo_rules_for(PseudoElement p_pseudo);
+	bool compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style);
+
 	// Whether this element has a keyframe animation that has not ended, or a transition in progress (a view transition is over when none
 	// of its pseudo-elements does).
 	bool node_has_running_animation(NodeId p_node) const;

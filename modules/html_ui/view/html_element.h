@@ -163,6 +163,12 @@ public:
 	class VideoStreamPlayer *get_video_player() const;
 	class HtmlView *get_frame_view() const;
 
+	// scrollTo, scrollBy, scrollLeft/scrollTop, scrollWidth/scrollHeight and clientWidth/clientHeight of a scroll container.
+	void scroll_to(const Vector2 &p_position, int p_behavior = 0);
+	void scroll_by(const Vector2 &p_delta, int p_behavior = 0);
+	Vector2 get_scroll_position() const;
+	Vector2 get_scroll_size() const;
+	Vector2 get_client_size() const;
 	void set_pointer_capture(int p_pointer_id);
 	void release_pointer_capture(int p_pointer_id);
 	// Plays the element's -godot-sound-<event> (UI sounds, view/html_view_sound.cpp).

@@ -1920,13 +1920,13 @@ void StyleEngine::Impl::rebuild_index() {
 	by_class.clear();
 	by_tag.clear();
 	universal.clear();
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		pseudo_selectors[i].clear();
 	}
 	keyframes.clear();
 	font_faces.clear();
 	registered.clear();
-	for (int i = 0; i < 8; i++) {
+	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		has_pseudo_rules[i] = false;
 	}
 	has_ancestor_deps = false;
@@ -2450,6 +2450,7 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
 	impl->index_valid = false;
+	impl->style_serial++;
 }
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
@@ -2457,6 +2458,7 @@ void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
 	impl->env = p_env;
 	if (!same) {
+		impl->style_serial++;
 		impl->index_valid = false;
 	}
 }
@@ -3011,7 +3013,41 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			p_dom.mark_dirty(root, DIRTY_LAYOUT | DIRTY_PAINT);
 		}
 	}
+	if (any_change) {
+		I.style_serial++;
+	}
 	return any_change;
+}
+
+uint32_t StyleEngine::get_style_serial() const {
+	return impl->style_serial;
+}
+
+bool StyleEngine::has_pseudo_rules_for(PseudoElement p_pseudo) {
+	impl->ensure_index();
+	return impl->has_pseudo_rules[p_pseudo];
+}
+
+bool StyleEngine::compute_part_style(Dom &p_dom, const StyleResult &p_result, NodeId p_node, PseudoElement p_pseudo, uint32_t p_state, ComputedStyle &r_style) {
+	Impl &I = *impl;
+	I.ensure_index();
+	if (!I.has_pseudo_rules[p_pseudo] || !p_dom.is_alive(p_node)) {
+		return false;
+	}
+	const int32_t slot = p_dom.get(p_node).style_index;
+	if (slot < 0 || slot >= p_result.styles.size() || slot >= I.font_keyword.size()) {
+		return false;
+	}
+	I.cascade.clear();
+	css_set_scrollbar_match_state(p_state);
+	I.collect_matches(p_dom, p_node, p_pseudo, nullptr, I.cascade);
+	css_set_scrollbar_match_state(0);
+	if (I.cascade.touched.is_empty()) {
+		return false;
+	}
+	int kw = 0;
+	I.compute_style(p_dom, p_node, &p_result.styles[slot], I.font_keyword[slot], p_pseudo, I.cascade, r_style, kw);
+	return true;
 }
 
 // ---- Script-set inline style ----
