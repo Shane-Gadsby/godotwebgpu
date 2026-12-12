@@ -1121,6 +1121,7 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 		}
 	}
 	p_tree.positioned_children.erase(p_id);
+	p_tree.dropped_children.erase(p_id);
 	bx = Box();
 	p_tree.dead_boxes++;
 }
@@ -1166,56 +1167,108 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	height_memo.clear();
 	FlowCtx ctx(*this);
 
-	// 1. Owners of the dirty nodes.
-	LocalVector<NodeId> owners;
+	// 1. Owners of the dirty nodes, and which of the owner's children each of them reaches.
+	struct OwnerPlan {
+		NodeId node = INVALID_NODE;
+		BoxId box = INVALID_BOX;
+		LocalVector<NodeId> children; // the owner's children that are dirty or have a dirty descendant that reaches the owner
+		LocalVector<FlowCtx::ChildRebuild> kinds; // how each is rebuilt alone, when it can be
+		LocalVector<int> indexes;
+		bool full = false; // the owner's boxes are all rebuilt
+	};
+	LocalVector<OwnerPlan> plans;
 	for (uint32_t i = 1; i < p_dom.size(); i++) {
 		const Node &n = p_dom.get(i);
 		if (n.type == NODE_FREE || !(n.dirty & DIRTY_LAYOUT_SELF)) {
 			continue;
 		}
 		NodeId owner = n.parent;
+		NodeId cur = i; // the child of the owner that the change is below, or is
 		while (true) {
 			if (owner == INVALID_NODE || owner == 0) {
 				return false;
 			}
 			const Node &on = p_dom.get(owner);
 			if (on.dirty & DIRTY_LAYOUT_SELF) {
+				cur = owner;
 				owner = on.parent; // Its own box may change: its parent rebuilds it.
 				continue;
 			}
 			HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(owner);
 			if (!it) {
+				cur = owner;
 				owner = on.parent;
 				continue;
 			}
 			const Box &ob = r_tree.boxes[it->value];
 			if (ob.anonymous || (ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID)) {
+				cur = owner;
 				owner = on.parent;
 				continue;
 			}
 			break;
 		}
-		if (!owners.has(owner)) {
-			owners.push_back(owner);
+		int at = -1;
+		for (uint32_t pi = 0; pi < plans.size(); pi++) {
+			if (plans[pi].node == owner) {
+				at = pi;
+				break;
+			}
+		}
+		if (at < 0) {
+			OwnerPlan np;
+			np.node = owner;
+			np.box = r_tree.node_to_box[owner];
+			plans.push_back(np);
+			at = plans.size() - 1;
+		}
+		if (!plans[at].children.has(cur)) {
+			plans[at].children.push_back(cur);
 		}
 	}
-	if (owners.is_empty()) {
+	if (plans.is_empty()) {
 		return true; // Nothing in the layout changed.
 	}
-	// Drop an owner that lies below another one: its boxes are rebuilt with the outer owner's.
-	LocalVector<BoxId> owner_boxes;
-	for (NodeId o : owners) {
-		owner_boxes.push_back(r_tree.node_to_box[o]);
+	// How each owner is rebuilt: only the children the change reaches, when each of them can be built apart, else all of them.
+	for (OwnerPlan &pl : plans) {
+		for (NodeId c : pl.children) {
+			int index = -1;
+			const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1, index);
+			if (kind == FlowCtx::CHILD_REBUILD_NO) {
+				pl.full = true;
+				break;
+			}
+			pl.kinds.push_back(kind);
+			pl.indexes.push_back(index);
+		}
 	}
-	LocalVector<BoxId> kept;
-	for (BoxId ob : owner_boxes) {
-		bool nested = false;
-		for (BoxId a = ctx.b(ob).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
-			nested = owner_boxes.has(a);
+	// Drop an owner that lies below another one's rebuilt boxes: it is rebuilt with them.
+	LocalVector<BoxId> full_boxes, rebuilt_boxes;
+	for (const OwnerPlan &pl : plans) {
+		if (pl.full) {
+			full_boxes.push_back(pl.box);
+		} else {
+			for (uint32_t k = 0; k < pl.children.size(); k++) {
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(pl.children[k]);
+				if (it && pl.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT) {
+					rebuilt_boxes.push_back(it->value);
+				}
+			}
+		}
+	}
+	LocalVector<uint32_t> kept_plans;
+	for (uint32_t pi = 0; pi < plans.size(); pi++) {
+		bool nested = rebuilt_boxes.has(plans[pi].box);
+		for (BoxId a = ctx.b(plans[pi].box).parent; a != INVALID_BOX && !nested; a = ctx.b(a).parent) {
+			nested = full_boxes.has(a) || rebuilt_boxes.has(a);
 		}
 		if (!nested) {
-			kept.push_back(ob);
+			kept_plans.push_back(pi);
 		}
+	}
+	LocalVector<BoxId> kept;
+	for (uint32_t pi : kept_plans) {
+		kept.push_back(plans[pi].box);
 	}
 
 	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
@@ -1271,33 +1324,99 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	bool positioned_changed = false;
 	for (uint32_t ki = 0; ki < kept.size(); ki++) {
 		const BoxId ob = kept[ki];
-		LocalVector<BoxId> doomed;
-		for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-			doomed.push_back(c);
-		}
-		for (uint32_t i = 0; i < doomed.size(); i++) {
-			for (BoxId c = ctx.b(doomed[i]).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-				doomed.push_back(c);
+		const OwnerPlan &plan = plans[kept_plans[ki]];
+		auto doom = [&](BoxId p_root) {
+			LocalVector<BoxId> doomed;
+			doomed.push_back(p_root);
+			for (uint32_t i = 0; i < doomed.size(); i++) {
+				for (BoxId c = ctx.b(doomed[i]).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					doomed.push_back(c);
+				}
+				// What the builder left out of its list of children (white space) goes with it.
+				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(doomed[i]);
+				if (dropped) {
+					for (BoxId c : *dropped) {
+						doomed.push_back(c);
+					}
+				}
 			}
-		}
-		// Children first would be neater; order does not matter to tombstone_box().
-		for (BoxId d : doomed) {
-			const Box &db = ctx.b(d);
-			if (db.style && db.type != BOX_TEXT && (db.style->position == POSITION_ABSOLUTE || db.style->position == POSITION_FIXED)) {
-				positioned_changed = true;
+			// Children first would be neater; order does not matter to tombstone_box().
+			for (BoxId d : doomed) {
+				const Box &db = ctx.b(d);
+				if (db.style && db.type != BOX_TEXT && (db.style->position == POSITION_ABSOLUTE || db.style->position == POSITION_FIXED)) {
+					positioned_changed = true;
+				}
+				tombstone_box(r_tree, d, ts);
 			}
-			tombstone_box(r_tree, d, ts);
-		}
-		{
-			// The owner may have been a root of inline content: its lines and paragraph belong to the children just freed.
-			Box &owner_box = ctx.b(ob);
-			owner_box.lines.clear();
-			if (ts) {
-				paragraph_cache_release(owner_box.paragraph);
+		};
+		if (plan.full) {
+			r_tree.owner_rebuilds++;
+			LocalVector<BoxId> first;
+			for (BoxId c = ctx.b(ob).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				first.push_back(c);
 			}
-			owner_box.paragraph = RID();
+			{
+				const LocalVector<BoxId> *dropped = r_tree.dropped_children.getptr(ob);
+				if (dropped) {
+					for (BoxId c : *dropped) {
+						first.push_back(c);
+					}
+				}
+				r_tree.dropped_children.erase(ob);
+			}
+			for (BoxId c : first) {
+				doom(c);
+			}
+			{
+				// The owner may have been a root of inline content: its lines and paragraph belong to the children just freed.
+				Box &owner_box = ctx.b(ob);
+				owner_box.lines.clear();
+				if (ts) {
+					paragraph_cache_release(owner_box.paragraph);
+				}
+				owner_box.paragraph = RID();
+			}
+			ctx.rebuild_children(ob);
+		} else {
+			// Only the children the change reaches get new boxes; the others keep theirs (and what the layout cache holds for them).
+			r_tree.child_rebuilds++;
+			LocalVector<BoxId> kids;
+			ctx.get_child_boxes(ob, kids);
+			LocalVector<BoxId> olds;
+			for (uint32_t k = 0; k < plan.children.size(); k++) {
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(plan.children[k]);
+				olds.push_back(it && plan.kinds[k] != FlowCtx::CHILD_REBUILD_INSERT && plan.kinds[k] != FlowCtx::CHILD_REBUILD_NOTHING ? it->value : INVALID_BOX);
+			}
+			for (BoxId old : olds) {
+				if (old != INVALID_BOX) {
+					doom(old);
+				}
+			}
+			for (uint32_t k = 0; k < plan.children.size(); k++) {
+				const FlowCtx::ChildRebuild kind = plan.kinds[k];
+				if (kind == FlowCtx::CHILD_REBUILD_NOTHING) {
+					continue;
+				}
+				r_tree.child_kind_counts[kind == FlowCtx::CHILD_REBUILD_REPLACE ? 0 : (kind == FlowCtx::CHILD_REBUILD_REMOVE ? 1 : 2)]++;
+				BoxId nb = INVALID_BOX;
+				if (kind != FlowCtx::CHILD_REBUILD_REMOVE) {
+					nb = ctx.rebuild_child(ob, plan.children[k]);
+				}
+				if (kind == FlowCtx::CHILD_REBUILD_REPLACE) {
+					for (uint32_t i = 0; i < kids.size(); i++) {
+						if (kids[i] == olds[k]) {
+							kids[i] = nb;
+							break;
+						}
+					}
+				} else if (kind == FlowCtx::CHILD_REBUILD_REMOVE) {
+					kids.remove_at(plan.indexes[k]);
+				} else {
+					kids.insert(plan.indexes[k], nb);
+				}
+			}
+			ctx.set_child_boxes(ob, kids);
 		}
-		ctx.rebuild_children(ob);
 		if (r_tree.counters_author || r_tree.counters_exotic) {
 			return false; // The rebuilt part brought counters in.
 		}

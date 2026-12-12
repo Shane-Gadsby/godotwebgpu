@@ -292,6 +292,11 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 	}
 }
 
+// A box the builder leaves out of its parent's list of children (it keeps its node_to_box entry): see LayoutTree::dropped_children.
+void drop_box(FlowCtx &p_ctx, BoxId p_parent, BoxId p_box) {
+	p_ctx.tree.dropped_children[p_parent].push_back(p_box);
+}
+
 // Intrinsic size and ratio of a replaced element (content box, px).
 // An <img> whose image cannot be had: no src, a file that is not there or is not an image.
 bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
@@ -1382,6 +1387,7 @@ void fix_up_table_container(FlowCtx &p_ctx, BoxId p_box) {
 	};
 	for (BoxId k : kids) {
 		if (is_ignorable_whitespace_box(p_ctx, k)) {
+			drop_box(p_ctx, p_box, k);
 			continue;
 		}
 		if (allowed(k) || (p_ctx.is_out_of_flow(k) && !p_ctx.is_outside_marker(k))) {
@@ -1429,6 +1435,9 @@ void wrap_loose_table_parts(FlowCtx &p_ctx, BoxId p_box) {
 	};
 	for (BoxId k : kids) {
 		if (is_part(k)) {
+			for (BoxId w : pending_ws) {
+				drop_box(p_ctx, p_box, w);
+			}
 			pending_ws.clear();
 			run.push_back(k);
 		} else if (!run.is_empty() && is_ignorable_whitespace_box(p_ctx, k)) {
@@ -1460,6 +1469,8 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 				for (BoxId c : cols) {
 					if (!is_ignorable_whitespace_box(p_ctx, c)) {
 						keep.push_back(c);
+					} else {
+						drop_box(p_ctx, p_box, c);
 					}
 				}
 				relink_children(p_ctx, p_box, keep);
@@ -1516,6 +1527,8 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 					for (BoxId r : run) {
 						if (p_ctx.is_out_of_flow(r) || p_ctx.is_float(r)) {
 							result.push_back(r);
+						} else {
+							drop_box(p_ctx, p_box, r);
 						}
 					}
 					run.clear();
@@ -1564,6 +1577,7 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 					break;
 				}
 				if (!real) {
+					drop_box(p_ctx, p_box, k);
 					continue;
 				}
 			}
@@ -2028,6 +2042,191 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	for (uint32_t i = first_new; i < after; i++) {
 		apply_first_letter(*this, i);
 	}
+}
+
+// Perf package (board task 208): one child rebuilt without its siblings.
+
+namespace {
+
+// A box that is exactly what the full box tree builds for a plain element child of a block container, flex container or grid
+// container: not anonymous, no pseudo-element, a block-level container, flex or grid box. (Replaced boxes are not: they bring parts of
+// the control as siblings.)
+bool is_plain_block_child(const Box &p_box, const Dom &p_dom) {
+	return !p_box.anonymous && p_box.pseudo == PSEUDO_ELEMENT_NONE && p_box.node != INVALID_NODE && p_dom.is_alive(p_box.node) && p_dom.get(p_box.node).type == NODE_ELEMENT && !p_box.inline_level && (p_box.type == BOX_BLOCK_CONTAINER || p_box.type == BOX_FLEX || p_box.type == BOX_GRID);
+}
+
+} // namespace
+
+FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index) {
+	r_index = -1;
+	const Box &ob = b(p_owner);
+	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style || ob.style->is_multicol()) {
+		return CHILD_REBUILD_NO;
+	}
+	for (BoxId a = ob.parent; a != INVALID_BOX; a = b(a).parent) {
+		if (b(a).style && b(a).type == BOX_BLOCK_CONTAINER && b(a).style->is_multicol()) {
+			return CHILD_REBUILD_NO; // a box in a column is moved after it is laid out
+		}
+	}
+	if (!dom.is_alive(p_child) || dom.get(p_child).type != NODE_ELEMENT || dom.get(p_child).parent != ob.node) {
+		return CHILD_REBUILD_NO;
+	}
+	const bool parent_flex_or_grid = ob.type == BOX_FLEX || ob.type == BOX_GRID;
+	const ComputedStyle *cs = styles.get(dom, p_child);
+	if (!cs) {
+		return CHILD_REBUILD_NO;
+	}
+	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	// What the new box would be.
+	bool new_box = false;
+	if (d == DISPLAY_NONE) {
+		new_box = false;
+	} else if ((d == DISPLAY_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_GRID || d == DISPLAY_FLOW_ROOT || d == DISPLAY_LIST_ITEM) && cs->position != POSITION_ABSOLUTE && cs->position != POSITION_FIXED && cs->position != POSITION_STICKY && cs->float_side == 0 && !cs->uses_anchor_positioning() && cs->writing_mode == WRITING_MODE_HORIZONTAL_TB && !is_replaced_element(dom, p_child) && (dom.get(p_child).state & STATE_TOP_LAYER) == 0) {
+		new_box = true;
+		const StringName &tag = dom.get(p_child).tag;
+		if (tag == StringName("br") || tag == StringName("wbr") || tag == StringName("select") || tag == StringName("details") || tag == StringName("summary")) {
+			return CHILD_REBUILD_NO;
+		}
+		if (!cs->counter_reset.is_empty() || !cs->counter_increment.is_empty() || !cs->counter_set.is_empty() || !cs->content_items.is_empty()) {
+			return CHILD_REBUILD_NO;
+		}
+	} else {
+		return CHILD_REBUILD_NO;
+	}
+	if (is_list_container(dom.get(ob.node).tag)) {
+		// The items of a list number each other: a child that is not an item, among children that are not, changes no number.
+		if (d == DISPLAY_LIST_ITEM) {
+			return CHILD_REBUILD_NO;
+		}
+		for (NodeId c = dom.get(ob.node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (c != p_child && dom.get(c).type == NODE_ELEMENT) {
+				const ComputedStyle *ss = styles.get(dom, c);
+				if (ss && ss->display == DISPLAY_LIST_ITEM) {
+					return CHILD_REBUILD_NO;
+				}
+			}
+		}
+	}
+	// What it is now.
+	const HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_child);
+	bool old_box = false;
+	if (it) {
+		const Box &old = b(it->value);
+		if (old.parent != p_owner || old.node != p_child || !is_plain_block_child(old, dom) || old.containing_block != INVALID_BOX || old.top_layer) {
+			return CHILD_REBUILD_NO;
+		}
+		old_box = true;
+	}
+	if (old_box && new_box) {
+		return CHILD_REBUILD_REPLACE;
+	}
+	if (!old_box && !new_box) {
+		return CHILD_REBUILD_NOTHING;
+	}
+	// A box that appears or goes away: the children of the owner stay what a full build makes of them only when each of them is
+	// a plain box of an element (so there is no inline content around that the box would split or join, no pseudo-element box
+	// to be placed before or after) and the list of them follows the element children in order.
+	if (!p_allow_shape_change) {
+		return CHILD_REBUILD_NO;
+	}
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId k : kids) {
+		if (!is_plain_block_child(b(k), dom)) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	uint32_t at = 0; // the next of kids the DOM's children must meet
+	int index = -1;
+	for (NodeId c = dom.get(ob.node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const Node &cn = dom.get(c);
+		if (cn.type != NODE_ELEMENT) {
+			continue;
+		}
+		if (c == p_child) {
+			index = (int)at;
+			if (old_box) {
+				if (at >= kids.size() || b(kids[at]).node != c) {
+					return CHILD_REBUILD_NO;
+				}
+				at++;
+			}
+			continue;
+		}
+		if (at < kids.size() && b(kids[at]).node == c) {
+			at++;
+			continue;
+		}
+		const ComputedStyle *ss = styles.get(dom, c);
+		if (!ss || ss->display != DISPLAY_NONE || cn.internal) {
+			return CHILD_REBUILD_NO; // a child without a box that is not hidden (display: contents, details, ...)
+		}
+	}
+	if (index < 0 || at != kids.size()) {
+		return CHILD_REBUILD_NO;
+	}
+	if (old_box) {
+		// What is left must still hold a block in flow, or the owner would hold inline content (white space) after all.
+		bool in_flow = false;
+		for (BoxId k : kids) {
+			if (b(k).node != p_child && !is_out_of_flow(k)) {
+				in_flow = true;
+			}
+		}
+		if (!in_flow) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	r_index = index;
+	return old_box ? CHILD_REBUILD_REMOVE : CHILD_REBUILD_INSERT;
+}
+
+void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {
+	collect_children(*this, p_owner, r_out);
+}
+
+void FlowCtx::set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children) {
+	relink_children(*this, p_owner, p_children);
+}
+
+// The box of one child element, built the way build_children() builds it. It is left out of the owner's list (the caller puts it
+// in with set_child_boxes()); its own subtree gets the fix-ups. Returns INVALID_BOX when the child generates no box.
+BoxId FlowCtx::rebuild_child(BoxId p_owner, NodeId p_child) {
+	Box &ob = b(p_owner);
+	const bool parent_flex_or_grid = ob.type == BOX_FLEX || ob.type == BOX_GRID;
+	const ComputedStyle *cs = styles.get(dom, p_child);
+	ERR_FAIL_NULL_V(cs, INVALID_BOX);
+	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	const BoxId saved_first = ob.first_child;
+	const BoxId saved_last = ob.last_child;
+	// What the counters are in the owner's scope is not known here: the document has no counters of its own (layout_incremental()
+	// checks) and the owner is not a list, so a list item here is one outside a list, which is only built if it is not numbered.
+	counters.clear();
+	const uint32_t first_new = tree.boxes.size();
+	const BoxId nb = build_element_box(*this, p_owner, p_child, cs, d, parent_flex_or_grid, false);
+	// build_element_box() appended the box to the owner's list: take it out again.
+	{
+		Box &o2 = b(p_owner);
+		o2.first_child = saved_first;
+		o2.last_child = saved_last;
+		if (saved_last != INVALID_BOX) {
+			b(saved_last).next_sibling = INVALID_BOX;
+		}
+	}
+	if (nb == INVALID_BOX) {
+		return INVALID_BOX;
+	}
+	b(nb).parent = INVALID_BOX;
+	b(nb).next_sibling = INVALID_BOX;
+	const uint32_t count = tree.boxes.size();
+	for (uint32_t i = first_new; i < count; i++) {
+		fix_up_container(*this, i);
+	}
+	const uint32_t after = tree.boxes.size();
+	for (uint32_t i = first_new; i < after; i++) {
+		apply_first_letter(*this, i);
+	}
+	return nb;
 }
 
 void LayoutEngine::build_box_tree() {

@@ -92,6 +92,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); b
 .slot .tooltip { display: none; position: absolute; left: 60px; top: 0; width: 160px; padding: 6px; background: #000; color: #fff; z-index: 5; }
 .slot:hover .tooltip { display: block; }
 .slot.big .count { font-size: 15px; }
+.slot.wide { margin-left: 2px; }
 .slot.big .icon { width: 32px; height: 32px; }
 #list { flex: 1 1 auto; display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; padding: 8px; }
 .row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px; border-bottom: 1px solid #263044; }
@@ -103,6 +104,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); b
 .row .tag { color: #8a93a8; font-size: 11px; }
 .row.active .name { color: var(--accent); font-weight: bold; }
 .row.hidden { display: none; }
+.row.tall { height: 40px; }
 button { padding: 4px 10px; background: #2a3248; color: var(--text); border: 1px solid #44506c; border-radius: 4px; }
 button:hover { background: #38425e; }
 button:active { background: #202638; }
@@ -326,6 +328,10 @@ static const Op OPS[] = {
 	{ "c2", "c2 text changed in a list row (fixed height row)", 0.6 },
 	{ "d", "d  custom property set on the root (200 users)", 0.6 },
 	{ "e", "e  100 element subtree inserted into the list", 0.6 },
+	{ "g1", "g1 slot margin changed (owner: the 200 slot grid)", 0.6 },
+	{ "g2", "g2 list row height changed (owner: the 100 row list)", 0.6 },
+	{ "g3", "g3 list row hidden, shown again", 0.6 },
+	{ "g4", "g4 slot hidden, shown again", 0.6 },
 };
 
 // One run of operation p_op (index into OPS): applies the edit and runs the update; the timings are left in the page.
@@ -376,6 +382,18 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 		p.update();
 	} else if (key == "d") {
 		p.engine.set_inline_property(p.dom, p.root_element(), StringName("--slot"), (p_iter & 1) == 0 ? "#334055" : "#2b3243");
+		p.update();
+	} else if (key == "g1") {
+		p.dom.set_attribute(p.id("s45"), "class", (p_iter & 1) == 0 ? "slot wide" : "slot");
+		p.update();
+	} else if (key == "g2") {
+		p.dom.set_attribute(p.id("r61"), "class", (p_iter & 1) == 0 ? "row tall" : "row");
+		p.update();
+	} else if (key == "g3") {
+		p.dom.set_attribute(p.id("r62"), "class", (p_iter & 1) == 0 ? "row hidden" : "row");
+		p.update();
+	} else if (key == "g4") {
+		p.dom.set_attribute(p.id("s46"), "class", (p_iter & 1) == 0 ? "slot hide" : "slot");
 		p.update();
 	} else if (key == "e") {
 		static String frag;
@@ -1072,6 +1090,8 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: #e8ecf4; backg
 .who { flex: 1 1 auto; }
 .score { width: 80px; text-align: right; }
 .badge { width: 16px; height: 16px; margin-left: 8px; background: #3a4560; border-radius: 8px; }
+.entry.tall { height: 40px; }
+.entry.gone { display: none; }
 )";
 }
 
@@ -1102,6 +1122,138 @@ TEST_CASE("[HtmlUI][Perf] cold style and layout of a game UI and of a 2,000 row 
 			print_line(vformat("cold pass, %s: %d elements, style %.3f ms, style + layout %.3f ms; thread CPU time: style %.3f ms, style + layout %.3f ms (median of %d); %d elements took a shared style, %d ran the cascade", which == 0 ? "game UI" : "2,000 row list", elements, Sample::median(style) / 1000.0, Sample::median(total) / 1000.0, Sample::median(cpu_style) / 1000.0, Sample::median(cpu_total) / 1000.0, RUNS, (int)sharing.shared, (int)sharing.cascaded));
 		}
 	}
+}
+
+// Edits of the 2,000 row list (10,004 elements): the owner of every change here has 2,000 children (board task 208).
+struct ListOp {
+	const char *name;
+	const char *key;
+};
+
+static const ListOp LIST_OPS[] = {
+	{ "l1 row class toggled: bold, colour (text widths change)", "l1" },
+	{ "l2 row height changed", "l2" },
+	{ "l3 row hidden, shown again", "l3" },
+	{ "l4 text of a cell changed", "l4" },
+};
+
+static void run_list_op(Page &p_page, int p_op, int p_iter) {
+	const String key = LIST_OPS[p_op].key;
+	if (key == "l1") {
+		p_page.dom.set_attribute(p_page.id("e10"), "class", (p_iter & 1) == 0 ? "entry" : "entry me");
+	} else if (key == "l2") {
+		p_page.dom.set_attribute(p_page.id("e1000"), "class", (p_iter & 1) == 0 ? "entry tall" : "entry");
+	} else if (key == "l3") {
+		p_page.dom.set_attribute(p_page.id("e1500"), "class", (p_iter & 1) == 0 ? "entry gone" : "entry");
+	} else if (key == "l4") {
+		NodeId text = p_page.dom.get(p_page.dom.get(p_page.dom.get(p_page.id("e700")).first_child).next_sibling).first_child;
+		p_page.dom.set_text(text, vformat("Player %d", 9000 + p_iter));
+	}
+	p_page.update();
+}
+
+TEST_CASE("[HtmlUI][Perf] edits of a 2,000 row list equal a full layout") {
+	Page page(build_list_html(2000), build_list_css());
+	page.update(true);
+	for (int o = 0; o < (int)(sizeof(LIST_OPS) / sizeof(LIST_OPS[0])); o++) {
+		for (int i = 0; i < 3; i++) {
+			run_list_op(page, o, i);
+			LayoutTree fresh;
+			LayoutEngine engine;
+			engine.layout(page.dom, page.result, page.viewport, fresh);
+			const String diff = compare_trees(page.tree, fresh);
+			CHECK_MESSAGE(diff.is_empty(), vformat("list op %s #%d: %s", LIST_OPS[o].key, i, diff));
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf] list edits timing") {
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF") != "1") {
+		return;
+	}
+	Page page(build_list_html(2000), build_list_css());
+	page.update(true);
+	page.update(true);
+	print_line("");
+	print_line("html_ui perf, 2,000 row list: median of 30 runs, milliseconds");
+	print_line("| operation                                            |    total |    style |   layout |    build |    paint | layouts of 30    |");
+	for (int o = 0; o < (int)(sizeof(LIST_OPS) / sizeof(LIST_OPS[0])); o++) {
+		Sample s;
+		for (int i = 0; i < 30; i++) {
+			run_list_op(page, o, i);
+			s.add(page);
+		}
+		print_row(LIST_OPS[o].name, s);
+		page.update();
+	}
+	print_line("");
+}
+
+// What a view costs per edit with and without the control's minimum size being measured (board task 211): the second layout.
+TEST_CASE("[HtmlUI][Perf] HtmlView update with the minimum size measured") {
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF") != "1") {
+		return;
+	}
+	struct Edit {
+		const char *name;
+		const char *id;
+		const char *cls_on;
+		const char *cls_off;
+	};
+	struct Doc {
+		const char *name;
+		String html;
+		String css;
+		Vector<Edit> edits;
+	};
+	Doc docs[2];
+	docs[0].name = "game UI";
+	docs[0].html = "<html><body>" + build_html() + "</body></html>";
+	docs[0].css = build_css().replace("PerfInter", "sans-serif");
+	docs[0].edits.push_back({ "slot class (paint only)", "s43", "slot selected", "slot" });
+	docs[0].edits.push_back({ "slot big (confined)", "s44", "slot big", "slot" });
+	docs[0].edits.push_back({ "slot margin (200 slot grid owner)", "s45", "slot wide", "slot" });
+	docs[0].edits.push_back({ "row height (100 row list owner)", "r61", "row tall", "row" });
+	docs[0].edits.push_back({ "row hidden", "r62", "row hidden", "row" });
+	docs[1].name = "2,000 row list";
+	docs[1].html = "<html><body>" + build_list_html(2000) + "</body></html>";
+	docs[1].css = build_list_css().replace("PerfInter", "sans-serif");
+	docs[1].edits.push_back({ "row bold (text widths change)", "e10", "entry me", "entry" });
+	docs[1].edits.push_back({ "row height", "e1000", "entry tall", "entry" });
+	docs[1].edits.push_back({ "row hidden", "e1500", "entry gone", "entry" });
+	print_line("");
+	print_line("html_ui perf, HtmlView::update_now(): median of 30 runs, milliseconds (native)");
+	print_line("| page / edit                                          | min size measured | not measured |");
+	for (int d = 0; d < 2; d++) {
+		for (int e = 0; e < docs[d].edits.size(); e++) {
+			double med[2] = { 0, 0 };
+			for (int mode = 0; mode < 2; mode++) {
+				HtmlView *view = memnew(HtmlView);
+				view->set_size(Size2(1280, 720));
+				view->set_content_minimum_size(mode == 0);
+				view->add_stylesheet_string(docs[d].css);
+				view->load_html_string(docs[d].html);
+				view->update_now();
+				if (mode == 0) {
+					(void)view->get_combined_minimum_size();
+				}
+				Ref<HtmlElement> el = view->get_element_by_id(docs[d].edits[e].id);
+				LocalVector<double> times;
+				for (int i = 0; i < 34; i++) {
+					el->set_attribute("class", (i & 1) == 0 ? docs[d].edits[e].cls_on : docs[d].edits[e].cls_off);
+					const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+					view->update_now();
+					if (i >= 4) {
+						times.push_back(double(OS::get_singleton()->get_ticks_usec() - t0));
+					}
+				}
+				med[mode] = Sample::median(times) / 1000.0;
+				memdelete(view);
+			}
+			print_line(vformat("| %-8s %-43s | %17.3f | %12.3f |", docs[d].name, docs[d].edits[e].name, med[0], med[1]));
+		}
+	}
+	print_line("");
 }
 
 } // namespace TestHtmlUIPerf

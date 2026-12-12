@@ -62,6 +62,7 @@ void LayoutTree::clear() {
 	}
 	anonymous_styles.clear();
 	node_to_box.clear();
+	dropped_children.clear();
 	positioned_children.clear();
 	top_layer.clear();
 	anchored.clear();

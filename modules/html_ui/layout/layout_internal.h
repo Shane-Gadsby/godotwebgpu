@@ -222,6 +222,21 @@ public:
 	// ---- box_tree.cpp ----
 	void build();
 	void rebuild_children(BoxId p_box); // Perf package: rebuilds the boxes below one element's box (incremental layout).
+	// Perf package (board task 208): a child of an element's box rebuilt without its siblings. plan_child_rebuild() says whether
+	// that gives the box tree a full rebuild of the owner would give (the child is a plain in-flow block-level box before and
+	// after, and for a box that appears or goes away every other child is one too); rebuild_child() builds the new box (apart,
+	// not yet in the owner's child list) and set_child_boxes() puts the new list of boxes in.
+	enum ChildRebuild : uint8_t {
+		CHILD_REBUILD_NO, // rebuild the owner
+		CHILD_REBUILD_REPLACE, // the child has a box and gets another
+		CHILD_REBUILD_REMOVE, // the child has a box and gets none (display: none)
+		CHILD_REBUILD_INSERT, // the child has none and gets one
+		CHILD_REBUILD_NOTHING, // it has none and gets none
+	};
+	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index);
+	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
+	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
+	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);
 	ComputedStyle *make_anonymous_style(const ComputedStyle *p_parent, Display p_display);
 	// ::first-line: the ::first-line styles that reach the first line of the inline formatting context root p_root, outermost block
 	// first (a block's first line is the first line of the nested block its content starts with), each with the properties its rules declared.

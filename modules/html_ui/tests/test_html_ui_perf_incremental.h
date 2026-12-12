@@ -754,4 +754,105 @@ TEST_CASE("[HtmlUI][Perf][Incremental] localised edits on a page with no fixed s
 	}
 }
 
+
+// ---- Owners with many children: only the children a change reaches get new boxes (board task 208).
+
+static String big_item(const char *p_id_prefix, int p_i, const char *p_class = "item") {
+	return vformat("<div id='%s%d' class='%s'><span id='%st%d'>cell %d</span><div class='ib'>x</div></div>", p_id_prefix, p_i, p_class, p_id_prefix, p_i, p_i);
+}
+
+struct BigDoc {
+	const char *name;
+	String html;
+	Vector<Fixture::Edit> edits;
+};
+
+static Vector<BigDoc> make_big_owner_docs() {
+	Vector<BigDoc> docs;
+	auto add = [&](const char *p_name, const String &p_html, std::initializer_list<Fixture::Edit> p_edits) {
+		BigDoc d;
+		d.name = p_name;
+		d.html = p_html;
+		for (const Fixture::Edit &e : p_edits) {
+			d.edits.push_back(e);
+		}
+		docs.push_back(d);
+	};
+	String grid = "<div id='bg' class='card grid'>";
+	for (int i = 0; i < 14; i++) {
+		grid += big_item("bg", i);
+	}
+	grid += "</div><div id='bgafter'>after the grid</div>";
+	add("big grid", grid,
+			{ { "bg3", "c", "item pad" }, { "bg3", "c", "item" }, { "bg4", "c", "hid" }, { "bg4", "c", "item" }, { "bg5", "s", "width: 90px" }, { "bg5", "s", "" }, { "bg6", "c", "item big" }, { "bgt6", "t", LONG_TEXT }, { "bg7", "s", "margin: 9px" }, { "bg7", "s", "display: none" }, { "bg7", "s", "" }, { "bg8", "s", "grid-column: span 2" }, { "bg8", "s", "" }, { "bg0", "s", "display: none" }, { "bg0", "s", "" }, { "bg13", "s", "display: none" }, { "bg13", "s", "" }, { "bg9", "s", "position: absolute; left: 3px; top: 3px" }, { "bg9", "s", "" }, { "bg10", "s", "float: left" }, { "bg10", "s", "" }, { "bg11", "s", "display: flex" }, { "bg11", "s", "" }, { "bg", "a", "added" }, { "bg", "r", "" }, { "bg2", "s", "display: inline-block" }, { "bg2", "s", "" } });
+
+	String list = "<div id='bl' class='card'>\n";
+	for (int i = 0; i < 12; i++) {
+		list += big_item("bl", i, i % 3 == 0 ? "item" : "item pad") + "\n";
+	}
+	list += "</div><div id='blafter'>after the list</div>";
+	add("big block list with white space between", list,
+			{ { "bl2", "c", "item big" }, { "bl2", "c", "item" }, { "bl3", "c", "hid" }, { "bl3", "c", "item" }, { "bl0", "s", "display: none" }, { "bl0", "s", "" }, { "bl11", "s", "display: none" }, { "bl11", "s", "" }, { "bl5", "s", "margin: 30px 0" }, { "bl5", "s", "margin: -6px 0" }, { "bl5", "s", "" }, { "bl6", "s", "height: 70px" }, { "bl6", "s", "" }, { "blt7", "t", LONG_TEXT }, { "bl7", "s", "display: flex" }, { "bl7", "s", "" }, { "bl8", "s", "display: inline" }, { "bl8", "s", "" }, { "bl9", "s", "position: relative; top: 4px" }, { "bl9", "s", "" }, { "bl1", "s", "overflow: hidden; height: 20px" }, { "bl1", "s", "" }, { "bl4", "s", "width: 50%" }, { "bl4", "s", "" }, { "bl", "a", "tail" }, { "bl", "r", "" } });
+
+	String mixed = "<div id='bm' class='card'>leading text <div id='bm0' class='item'>first block</div> between <div id='bm1' class='item'>second</div><div id='bm2' class='item'>third</div> trailing text</div>";
+	add("blocks among inline content", mixed,
+			{ { "bm0", "c", "item big" }, { "bm0", "c", "hid" }, { "bm0", "c", "item" }, { "bm1", "c", "hid" }, { "bm1", "c", "item" }, { "bm2", "s", "display: none" }, { "bm2", "s", "" }, { "bm1", "s", "display: inline" }, { "bm1", "s", "" }, { "bm0", "s", "float: right; width: 50px" }, { "bm0", "s", "" } });
+
+	String flexlist = "<div id='bf' class='card flex col'>";
+	for (int i = 0; i < 10; i++) {
+		flexlist += big_item("bf", i, i % 2 ? "item grow" : "item");
+	}
+	flexlist += "</div><div id='bfafter'>after</div>";
+	add("big flex column", flexlist,
+			{ { "bf1", "c", "item" }, { "bf1", "c", "item grow" }, { "bf2", "c", "hid" }, { "bf2", "c", "item" }, { "bf4", "s", "flex: 0 0 90px" }, { "bf4", "s", "" }, { "bf5", "s", "order: -1" }, { "bf5", "s", "" }, { "bf6", "s", "align-self: center; width: 70px" }, { "bf6", "s", "" }, { "bf7", "s", "margin: auto" }, { "bf7", "s", "" }, { "bft3", "t", LONG_TEXT }, { "bf8", "s", "display: none" }, { "bf8", "s", "" }, { "bf9", "s", "position: absolute; right: 3px; top: 3px" }, { "bf9", "s", "" }, { "bf0", "s", "display: none" }, { "bf0", "s", "" }, { "bf", "s", "flex-direction: row" }, { "bf", "s", "" } });
+
+	String ul = "<ul id='ul2'>";
+	for (int i = 0; i < 10; i++) {
+		ul += vformat("<li id='ul2_%d' class='%s'>entry %d</li>", i, i % 4 == 0 ? "flex" : "", i);
+	}
+	ul += "</ul><ul id='ul3'>";
+	for (int i = 0; i < 6; i++) {
+		ul += vformat("<li id='ul3_%d' class='flex item'>row %d</li>", i, i);
+	}
+	ul += "</ul>";
+	add("lists", ul,
+			{ { "ul2_1", "c", "big" }, { "ul2_1", "c", "" }, { "ul2_4", "c", "flex big" }, { "ul2_4", "c", "flex" }, { "ul2_2", "s", "display: none" }, { "ul2_2", "s", "" }, { "ul2_0", "s", "display: block" }, { "ul2_0", "s", "" }, { "ul3_1", "c", "flex item pad" }, { "ul3_1", "c", "flex item" }, { "ul3_2", "c", "hid" }, { "ul3_2", "c", "flex item" }, { "ul3_3", "s", "display: list-item" }, { "ul3_3", "s", "" }, { "ul3_4", "s", "display: none" }, { "ul3_4", "s", "" }, { "ul3", "a", "extra" }, { "ul3", "r", "" } });
+
+	String nested = "<div id='bn' class='card'>";
+	for (int i = 0; i < 6; i++) {
+		nested += vformat("<div id='bn%d' class='card'><div id='bn%da' class='card'>%s</div><div id='bn%db' class='card'>b</div></div>", i, i, big_item("bnn", i), i);
+	}
+	nested += "</div>";
+	add("nested owners", nested,
+			{ { "bn1a", "c", "card big" }, { "bn1a", "c", "card" }, { "bn1", "c", "hid" }, { "bn1", "c", "card" }, { "bnn2", "c", "item pad" }, { "bnn2", "c", "item" }, { "bn3", "s", "padding: 12px" }, { "bn3a", "s", "display: none" }, { "bn3", "s", "" }, { "bn3a", "s", "" }, { "bn4b", "s", "display: none" }, { "bn4", "s", "display: none" }, { "bn4b", "s", "" }, { "bn4", "s", "" }, { "bnn5", "s", "width: 120px" }, { "bn5", "s", "margin: 10px" }, { "bnn5", "s", "" }, { "bn5", "s", "" } });
+	return docs;
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only the changed children") {
+	Vector<BigDoc> docs = make_big_owner_docs();
+	uint32_t replaced = 0, removed = 0, inserted = 0, owners = 0;
+	for (const BigDoc &d : docs) {
+		IncPage page(d.html, "");
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), d.name, ": the first layout differs from a second one");
+		for (const Fixture::Edit &e : d.edits) {
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", d.name, e.id, e.kind, e.value, diff));
+		}
+		replaced += page.tree.child_kind_counts[0];
+		removed += page.tree.child_kind_counts[1];
+		inserted += page.tree.child_kind_counts[2];
+		owners += page.tree.owner_rebuilds;
+		// The same documents with random edits.
+		static uint32_t seed = 300;
+		run_random(d.name, d.html, seed++, 150, false);
+		run_random(d.name, d.html, seed++, 100, true);
+	}
+	// The edits above reach every way of rebuilding one child alone (and the owners that cannot).
+	CHECK_MESSAGE(replaced >= 20, vformat("only %d children were replaced alone", (int)replaced));
+	CHECK_MESSAGE(removed >= 8, vformat("only %d children were removed alone", (int)removed));
+	CHECK_MESSAGE(inserted >= 8, vformat("only %d children were inserted alone", (int)inserted));
+	CHECK_MESSAGE(owners >= 5, vformat("only %d owners were rebuilt whole", (int)owners));
+}
+
 } // namespace TestHtmlUIIncremental
