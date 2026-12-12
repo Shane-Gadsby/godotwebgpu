@@ -103,6 +103,7 @@ func _run() -> void:
 	# preview then cannot load as a style sheet.
 	await _ui_screen_test()
 	await _inspector_test()
+	await _unsaved_test()
 	print("[SC-TEST] DONE %d" % failures)
 	get_tree().quit(failures)
 
@@ -135,7 +136,7 @@ func _inspector_test() -> void:
 	_check("the Stylesheet variables section is there", header != null)
 	if header == null:
 		return
-	_check("it counts the colours (8 in theme.css, 2 in page.html)", header.text == "Stylesheet variables (10)", header.text)
+	_check("it counts the colours (8 in theme.css and the @property default, 2 in page.html)", header.text == "Stylesheet variables (11)", header.text)
 	# Unfolded in the UI screen's picker earlier: the state is shared.
 	_check("it stays unfolded once the user opened it", header.button_pressed)
 	await _pause()
@@ -143,12 +144,13 @@ func _inspector_test() -> void:
 	header.button_pressed = true
 	await _pause()
 	await _shot("02-inspector-picker-open")
-	_check("all colours listed once opened", _visible_swatches(picker).size() == 10, str(_visible_swatches(picker).size()))
+	_check("all colours listed once opened", _visible_swatches(picker).size() == 11, str(_visible_swatches(picker).size()))
 	var names := []
 	for b: Button in _name_buttons(picker):
 		names.push_back(b.text)
 	_check("a name declared twice shows its selector", names.has("--surface  (:root)") and names.has("--surface  (.dark)"), str(names))
 	_check("a length is not listed", not names.has("--gap"))
+	_check("an @property's initial-value is listed", names.has("--glow"), str(names))
 
 	var filter: LineEdit = null
 	for edit: LineEdit in _find_all(picker, "LineEdit", []):
@@ -216,6 +218,42 @@ func _inspector_test() -> void:
 	await _frames(5)
 
 
+# A variable typed into theme.css in the script editor and not saved is in the picker: the code editor hands its text to the index.
+func _unsaved_test() -> void:
+	var current := EditorInterface.get_script_editor().get_current_editor()
+	var code: CodeEdit = current.get_base_editor() as CodeEdit if current else null
+	_check("theme.css is open in the script editor", code != null and code.text.contains("--danger"))
+	if code == null:
+		return
+	var before := FileAccess.get_file_as_string("res://theme.css")
+	code.set_caret_line(6)
+	code.set_caret_column(0)
+	code.insert_text_at_caret("\t--typed: #123456;\n")
+	await _frames(40)
+	_check("the buffer is not saved", FileAccess.get_file_as_string("res://theme.css") == before)
+	var root := EditorInterface.get_edited_scene_root()
+	EditorInterface.edit_node(root)
+	await _frames(10)
+	var buttons := _find_all(EditorInterface.get_inspector(), "ColorPickerButton", [])
+	_check("inspector has a colour property again", not buttons.is_empty())
+	if buttons.is_empty():
+		return
+	var button: ColorPickerButton = buttons[0]
+	await _click(button)
+	await _frames(10)
+	var picker := button.get_picker()
+	await _filter_for(picker, "typed")
+	var typed := _name_button(picker, "--typed")
+	_check("an unsaved variable is listed", typed != null)
+	await _shot("13-unsaved-variable-listed")
+	if typed:
+		await _click(typed)
+		await _frames(3)
+		_check("and can be picked", root.color.is_equal_approx(Color("#123456")), str(root.color))
+	button.get_popup().hide()
+	await _frames(5)
+
+
 func _find_item(item: TreeItem, text: String) -> TreeItem:
 	if item == null:
 		return null
@@ -268,6 +306,8 @@ func _ui_screen_test() -> void:
 	if popup == null:
 		return
 	var picker: Node = _find_all(popup, "ColorPicker", [])[0]
+	# The popup opens below the swatch and the picker is tall: keep it on the screen so the clicks below land.
+	popup.position.y = maxi(0, mini(popup.position.y, DisplayServer.screen_get_size().y - popup.size.y - 10))
 	var header := _button_with(picker, "Stylesheet variables")
 	_check("it has the Stylesheet variables section", header != null)
 	if header == null:
@@ -293,5 +333,51 @@ func _ui_screen_test() -> void:
 	await _frames(20)
 	var css2 := FileAccess.get_file_as_string("res://theme.css")
 	_check("picking a free colour writes the value", css2.contains("\tcolor: #00ff00;"), css2)
+	popup.hide()
+	await _frames(5)
+	await _shorthand_test(dom, pane)
+
+
+# A colour inside a shorthand has a swatch, and a free pick keeps the notation of the value it replaces.
+func _shorthand_test(dom: Tree, pane: Control) -> void:
+	var item := _find_item(dom.get_root(), "#edge")
+	_check("the DOM tree has #edge", item != null)
+	if item == null:
+		return
+	item.select(0)
+	await _frames(60)
+	var swatches := []
+	for s: BaseButton in _find_all(pane, "ColorPresetButton", []):
+		if s.is_visible_in_tree():
+			swatches.push_back(s)
+	await _shot("11-ui-shorthand-swatches")
+	var tips := []
+	for s: Control in swatches:
+		tips.push_back(s.get_tooltip(Vector2()))
+	var has_border := false
+	for tip: String in tips:
+		has_border = has_border or tip.begins_with("1px solid var(--brand)")
+	_check("border: 1px solid var(--brand) has a swatch", has_border, str(tips))
+	var outline: Control = null
+	for s: Control in swatches:
+		if s.get_tooltip(Vector2()).begins_with("rgb(10, 20, 30)"):
+			outline = s
+	_check("outline-color: rgb(10, 20, 30) has a swatch", outline != null, str(tips))
+	if outline == null:
+		return
+	await _click(outline)
+	await _frames(10)
+	var popup: Window = null
+	for w: Window in _find_all(pane, "PopupPanel", []):
+		popup = w
+	if popup == null or not popup.visible:
+		_check("the swatch opens a colour picker", false)
+		return
+	var picker: Node = _find_all(popup, "ColorPicker", [])[0]
+	picker.color_changed.emit(Color(0.0, 1.0, 0.0))
+	await _frames(20)
+	var css := FileAccess.get_file_as_string("res://theme.css")
+	_check("a free pick over rgb() is written as rgb()", css.contains("\toutline-color: rgb(0, 255, 0);"), css)
+	await _shot("12-ui-shorthand-picked")
 	popup.hide()
 	await _frames(5)

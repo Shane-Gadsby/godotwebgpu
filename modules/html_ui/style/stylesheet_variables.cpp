@@ -331,12 +331,15 @@ int StylesheetVariableIndex::_find_file(const String &p_path) const {
 }
 
 void StylesheetVariableIndex::clear() {
+	by_name.clear();
+	by_name_valid = false;
 	files.clear();
 	resolved_tokens.clear();
 	resolved_ok.clear();
 }
 
 void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
+	by_name_valid = false;
 	const int existing = _find_file(p_scan.path);
 	if (existing >= 0) {
 		files.write[existing] = p_scan;
@@ -353,6 +356,7 @@ void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
 }
 
 void StylesheetVariableIndex::remove_file(const String &p_path) {
+	by_name_valid = false;
 	const int existing = _find_file(p_path);
 	if (existing >= 0) {
 		files.remove_at(existing);
@@ -381,34 +385,45 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 	VarRef best[5];
 	// An @property's initial-value is the last resort: the same file's, then any.
 	VarRef initial[2];
-	for (int fi = 0; fi < files.size(); fi++) {
-		const Vector<StylesheetVariable> &vars = files[fi].variables;
-		for (int vi = 0; vi < vars.size(); vi++) {
-			const StylesheetVariable &v = vars[vi];
-			if (v.name != p_name) {
-				continue;
+	auto consider = [&](int fi, int vi) {
+		const StylesheetVariable &v = files[fi].variables[vi];
+		const bool same_file = fi == p_from_file;
+		VarRef r;
+		r.file = fi;
+		r.variable = vi;
+		if (v.initial_value) {
+			initial[same_file ? 0 : 1] = r;
+			return;
+		}
+		if (same_file && v.rule == p_from_rule) {
+			best[0] = r;
+		}
+		if (same_file && v.root_scope) {
+			best[1] = r;
+		}
+		if (v.root_scope) {
+			best[2] = r;
+		}
+		if (same_file) {
+			best[3] = r;
+		}
+		best[4] = r;
+	};
+	if (by_name_valid) {
+		HashMap<String, Vector<VarRef>>::ConstIterator it = by_name.find(p_name);
+		if (it) {
+			for (const VarRef &r : it->value) {
+				consider(r.file, r.variable);
 			}
-			const bool same_file = fi == p_from_file;
-			VarRef r;
-			r.file = fi;
-			r.variable = vi;
-			if (v.initial_value) {
-				initial[same_file ? 0 : 1] = r;
-				continue;
+		}
+	} else {
+		for (int fi = 0; fi < files.size(); fi++) {
+			const Vector<StylesheetVariable> &vars = files[fi].variables;
+			for (int vi = 0; vi < vars.size(); vi++) {
+				if (vars[vi].name == p_name) {
+					consider(fi, vi);
+				}
 			}
-			if (same_file && v.rule == p_from_rule) {
-				best[0] = r;
-			}
-			if (same_file && v.root_scope) {
-				best[1] = r;
-			}
-			if (v.root_scope) {
-				best[2] = r;
-			}
-			if (same_file) {
-				best[3] = r;
-			}
-			best[4] = r;
 		}
 	}
 	for (int i = 0; i < 5; i++) {
@@ -534,6 +549,16 @@ public:
 };
 
 void StylesheetVariableIndex::resolve() {
+	by_name.clear();
+	for (int fi = 0; fi < files.size(); fi++) {
+		for (int vi = 0; vi < files[fi].variables.size(); vi++) {
+			VarRef r;
+			r.file = fi;
+			r.variable = vi;
+			by_name[files[fi].variables[vi].name].push_back(r);
+		}
+	}
+	by_name_valid = true;
 	IndexResolver resolver(*this);
 	for (int fi = 0; fi < files.size(); fi++) {
 		for (int vi = 0; vi < files[fi].variables.size(); vi++) {

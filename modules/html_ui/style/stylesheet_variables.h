@@ -132,6 +132,11 @@ class StylesheetVariableIndex {
 		int file = -1;
 		int variable = -1;
 	};
+	// Every declaration of a name, in file and file order: what resolve() makes so a var() finds its declarations without reading every
+	// variable of the project (a project of thousands of tokens re-resolved for each edit was quadratic). Dropped by anything that
+	// changes the files; _lookup() reads the files themselves until resolve() has made it again.
+	HashMap<String, Vector<VarRef>> by_name;
+	bool by_name_valid = false;
 	VarRef _lookup(const String &p_name, int p_from_file, int p_from_rule) const;
 
 	friend class IndexResolver;

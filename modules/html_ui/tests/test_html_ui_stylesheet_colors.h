@@ -488,6 +488,7 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] an unsaved buffer's variables
 	files.push_back(theme);
 
 	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	language->set_buffer_delay(0.0);
 	Ref<EditorStylesheetColors> source;
 	source.instantiate();
 	source->set_language(language);
@@ -536,6 +537,38 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] an unsaved buffer's variables
 	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
 
 	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] typing coalesces: a buffer waits for a pause before it is patched into the index") {
+	const String dir = test_dir();
+	const String theme = dir + "/typing.css";
+	write_file(theme, ":root { --saved: #3366ff; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	language->set_buffer_delay(30.0); // Far longer than the test: only flush_buffers() puts it in.
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	source->scan_files_now(files);
+
+	for (int i = 0; i < 5; i++) {
+		language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, vformat(":root { --saved: #3366ff; --typed%d: #ff00ff; }\n", i), i + 1), true);
+	}
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
+	language->flush_buffers();
+	// One patch, with the last text.
+	const Array colors = Dictionary(source->get_groups()[0])["colors"];
+	REQUIRE(colors.size() == 2);
+	CHECK(String(Dictionary(colors[1])["name"]) == "--typed4");
+
+	// Saved while it waited: the file stays the truth.
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --other: #00ff00; }\n", 9), true);
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --other: #00ff00; }\n", 9), false);
+	language->flush_buffers();
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 2);
+	language->forget_buffer(theme);
 	memdelete(language);
 }
 

@@ -341,6 +341,107 @@ void lang_scan_script_strings(const String &p_text, Vector<LangStringUse> &r_use
 
 // ---- Scenes ----
 
+namespace {
+
+// `key="value"` inside a section header: the value, empty when there is none.
+String header_attribute(const String &p_line, const String &p_key) {
+	const String needle = " " + p_key + "=\"";
+	const int at = p_line.find(needle);
+	if (at < 0) {
+		return String();
+	}
+	const int begin = at + needle.length();
+	const int end = p_line.find_char('"', begin);
+	return end < 0 ? String() : p_line.substr(begin, end - begin);
+}
+
+// `ExtResource("id")` as the value of `key = ...` on a property line: the id, empty when the line is another property.
+String property_ext_resource(const String &p_line, const String &p_key) {
+	if (!p_line.begins_with(p_key)) {
+		return String();
+	}
+	const String rest = p_line.substr(p_key.length()).strip_edges();
+	if (!rest.begins_with("=")) {
+		return String();
+	}
+	const String value = rest.substr(1).strip_edges();
+	if (!value.begins_with("ExtResource(\"")) {
+		return String();
+	}
+	const int begin = 13;
+	const int end = value.find_char('"', begin);
+	return end < 0 ? String() : value.substr(begin, end - begin);
+}
+
+} // namespace
+
+void lang_scan_scene_screens(const String &p_text, Vector<LangSceneScreen> &r_screens) {
+	if (!p_text.contains("document")) {
+		return;
+	}
+	HashMap<String, String> resources; // id -> path
+	struct NodeInfo {
+		bool root = false;
+		String script_id;
+		String document_id;
+	};
+	Vector<NodeInfo> nodes;
+	bool in_node = false;
+	const Vector<String> lines = p_text.split("\n");
+	for (const String &raw : lines) {
+		const String line = raw.strip_edges(false, true);
+		if (line.begins_with("[")) {
+			in_node = false;
+			if (line.begins_with("[ext_resource")) {
+				const String id = header_attribute(line, "id");
+				const String path = header_attribute(line, "path");
+				if (!id.is_empty() && !path.is_empty()) {
+					resources[id] = path;
+				}
+			} else if (line.begins_with("[node ")) {
+				NodeInfo info;
+				info.root = header_attribute(line, "parent").is_empty();
+				nodes.push_back(info);
+				in_node = true;
+			}
+			continue;
+		}
+		if (!in_node || nodes.is_empty()) {
+			continue;
+		}
+		const String script = property_ext_resource(line, "script");
+		if (!script.is_empty()) {
+			nodes.write[nodes.size() - 1].script_id = script;
+		}
+		const String document = property_ext_resource(line, "document");
+		if (!document.is_empty()) {
+			nodes.write[nodes.size() - 1].document_id = document;
+		}
+	}
+	String owner_script;
+	for (const NodeInfo &n : nodes) {
+		if (n.root && resources.has(n.script_id)) {
+			owner_script = resources[n.script_id];
+			break;
+		}
+	}
+	for (const NodeInfo &n : nodes) {
+		if (!resources.has(n.document_id)) {
+			continue;
+		}
+		const String html = resources[n.document_id];
+		const String ext = html.get_extension().to_lower();
+		if (ext != "html" && ext != "htm") {
+			continue;
+		}
+		LangSceneScreen screen;
+		screen.html_path = html;
+		screen.view_script = resources.has(n.script_id) ? resources[n.script_id] : String();
+		screen.owner_script = owner_script;
+		r_screens.push_back(screen);
+	}
+}
+
 bool lang_scene_has_html_content(const String &p_text) {
 	return p_text.contains("HtmlDocument") || p_text.contains("CssStyleSheet") || p_text.contains("theme_override_links");
 }

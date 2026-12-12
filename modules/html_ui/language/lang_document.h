@@ -32,6 +32,7 @@
 
 #include "../editor/html_source_tree.h"
 #include "../style/stylesheet_variables.h"
+#include "lang_embedded.h"
 #include "lang_script.h"
 #include "lang_text.h"
 #include "lang_types.h"
@@ -74,6 +75,7 @@ class LangDocument : public RefCounted {
 	HtmlSourceTree tree; // FILE_HTML only (the root only otherwise).
 	StylesheetFileScan variables; // The custom properties, as 261's index reads them.
 	LangScriptInfo script; // FILE_SCRIPT only.
+	Vector<LangSceneScreen> screens; // FILE_SCENE only: the pages its nodes show, with the scripts around them.
 
 	// The region that holds an offset: the innermost one touching it.
 	int _region_at(int p_offset) const;
@@ -105,6 +107,7 @@ public:
 	const HtmlSourceTree &get_tree() const { return tree; }
 	const StylesheetFileScan &get_variables() const { return variables; }
 	const LangScriptInfo &get_script_info() const { return script; }
+	const Vector<LangSceneScreen> &get_screens() const { return screens; }
 
 	String get_text_in(const LangRange &p_range) const;
 

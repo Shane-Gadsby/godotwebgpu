@@ -37,6 +37,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/file_system/editor_file_system.h"
+#include "scene/main/scene_tree.h"
 
 using namespace HtmlUI;
 
@@ -271,17 +272,8 @@ void EditorHtmlLanguage::_restore_buffers() {
 	}
 }
 
-void EditorHtmlLanguage::update_buffer_document(const Ref<LangDocument> &p_document, bool p_unsaved) {
-	ERR_FAIL_COND(p_document.is_null());
+void EditorHtmlLanguage::_put_buffer(const Ref<LangDocument> &p_document) {
 	const String path = p_document->get_path();
-	if (path.is_empty() || !ProjectIndex::is_indexed_path(path)) {
-		return;
-	}
-	if (!p_unsaved) {
-		open_buffers.erase(path);
-		return;
-	}
-	open_buffers[path] = p_document;
 	const Ref<LangDocument> held = index->get_snapshot()->get_document(path);
 	if (held.is_valid() && held->get_text() == p_document->get_text()) {
 		return;
@@ -291,7 +283,48 @@ void EditorHtmlLanguage::update_buffer_document(const Ref<LangDocument> &p_docum
 	emit_signal("index_changed");
 }
 
+void EditorHtmlLanguage::flush_buffers() {
+	flush_scheduled = false;
+	Vector<String> paths;
+	for (const KeyValue<String, Ref<LangDocument>> &kv : pending_buffers) {
+		paths.push_back(kv.key);
+	}
+	pending_buffers.clear();
+	for (const String &path : paths) {
+		// Closed or saved while it waited: the file is the truth.
+		HashMap<String, Ref<LangDocument>>::Iterator it = open_buffers.find(path);
+		if (it) {
+			_put_buffer(it->value);
+		}
+	}
+}
+
+void EditorHtmlLanguage::update_buffer_document(const Ref<LangDocument> &p_document, bool p_unsaved) {
+	ERR_FAIL_COND(p_document.is_null());
+	const String path = p_document->get_path();
+	if (path.is_empty() || !ProjectIndex::is_indexed_path(path)) {
+		return;
+	}
+	if (!p_unsaved) {
+		open_buffers.erase(path);
+		pending_buffers.erase(path);
+		return;
+	}
+	open_buffers[path] = p_document;
+	SceneTree *tree = SceneTree::get_singleton();
+	if (buffer_delay <= 0.0 || !tree) {
+		_put_buffer(p_document);
+		return;
+	}
+	pending_buffers[path] = p_document;
+	if (!flush_scheduled) {
+		flush_scheduled = true;
+		tree->create_timer(buffer_delay)->connect("timeout", callable_mp(this, &EditorHtmlLanguage::flush_buffers), CONNECT_ONE_SHOT);
+	}
+}
+
 void EditorHtmlLanguage::forget_buffer(const String &p_path) {
+	pending_buffers.erase(p_path);
 	if (open_buffers.erase(p_path)) {
 		// The index holds text the user may have thrown away: the file's own text comes back with a scan (the path is dirty).
 		dirty_paths.insert(p_path);

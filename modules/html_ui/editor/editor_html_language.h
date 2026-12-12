@@ -72,6 +72,9 @@ class EditorHtmlLanguage : public Object {
 	HashMap<String, uint64_t> job_indexed;
 	HashSet<String> dirty_paths; // Pushed by update_buffer(): read again at the next scan.
 	HashMap<String, Ref<HtmlUI::LangDocument>> open_buffers; // update_buffer_document(): the unsaved text a scan must not replace with the file's.
+	HashMap<String, Ref<HtmlUI::LangDocument>> pending_buffers; // ... handed over but not yet in the index: typing coalesces to one patch.
+	bool flush_scheduled = false;
+	double buffer_delay = 0.2; // Seconds a pushed buffer waits for the next keystroke; 0 puts it in the index at once.
 
 	static void _scan_thread(void *p_self);
 	void _run_scan();
@@ -80,6 +83,7 @@ class EditorHtmlLanguage : public Object {
 	void _set_job_files(const Vector<String> &p_paths);
 	void _forget_dirty();
 	void _restore_buffers();
+	void _put_buffer(const Ref<HtmlUI::LangDocument> &p_document);
 	void _collect_files(EditorFileSystemDirectory *p_dir, Vector<FileEntry> &r_files) const;
 	void _filesystem_changed();
 	void _resources_reimported(const PackedStringArray &p_resources);
@@ -116,6 +120,11 @@ public:
 	// variables at once) and stays there across scans until the editor closes, forget_buffer(), or says it is saved. Does nothing when
 	// the index holds that very text.
 	void update_buffer_document(const Ref<HtmlUI::LangDocument> &p_document, bool p_unsaved);
+	// Patching the index costs milliseconds (every variable of the project is resolved again), so a buffer pushed while the user types
+	// waits for a pause of p_seconds; 0 patches at once (tests).
+	void set_buffer_delay(double p_seconds) { buffer_delay = p_seconds; }
+	// Puts the buffers that are waiting into the index now.
+	void flush_buffers();
 	void forget_buffer(const String &p_path);
 
 	EditorHtmlLanguage();
