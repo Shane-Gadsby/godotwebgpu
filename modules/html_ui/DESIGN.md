@@ -408,3 +408,17 @@ alive), runs the callback, captures the new state, and builds real DOM pseudo-el
 While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
 transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
 
+## Scrolling (task 184)
+
+`HtmlView` owns a `ScrollController` (`view/html_view_scroll.cpp`) and a `ViewScrollbars` (the layout's `ScrollbarProvider` and
+paint's `ScrollbarSource`). Every smooth, snapped or scripted scroll goes through `ScrollController::scroll_to`; snap candidates
+are collected per axis down to a nested scroll container; a container that scrolled is owed a snap, then `scrollsnapchange` and
+`scrollend` once idle 0.1 s or its animation ends (frame `dt` clock: tests use `process_frame_for_test`). It also owns bar drag,
+track repeat and trackpad momentum. `Box::scrollbar` folds into `Box::padding` in `resolve_edges()`, so a specified content-box
+size includes the bar; `Box::scrollport_rect()` (padding box less bars) is what scrolls and clips; `LayoutEngine::settle_scrollbars()`
+reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) and `layout()` repeats up to 3 passes, each polling
+`UpdateBudget`. Scrollbar parts are styled on demand by `StyleEngine::compute_part_style`, cached by `get_style_serial()`.
+Scroll and view timelines: `TimelineProvider` on the style engine, `ViewTimelines` in the view; `timelines_dirty` re-applies them
+after a scroll or layout, so they never keep `animate()` running. Parity: `sb_*` fixtures run Chrome without `--hide-scrollbars`
+and the Godot dump with classic bars.
+
