@@ -144,6 +144,17 @@ struct CacheEntry {
 	bool through = false;
 };
 
+// The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
+// grid-template-columns / -rows. `sizes` are the border-box-free track breadths in px, implicit tracks included; `names` is empty
+// or holds one space-separated list of line names per line (sizes.size() + 1), only for the lines the template names. A subgrid
+// axis has `sizes` only to count its lines.
+struct GridUsedAxis {
+	bool valid = false;
+	bool subgrid = false;
+	Vector<float> sizes;
+	Vector<String> names;
+};
+
 struct Box {
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool anonymous = false;
@@ -212,6 +223,8 @@ struct Box {
 	Vector<InlineFragment> block_fragments;
 	// A multicol container: the rectangles its column rules are drawn in (view space), one between each two filled columns.
 	Vector<Rect2> column_rules;
+	// A grid container: its tracks per axis (0 columns, 1 rows) as the last layout left them (layout/grid_layout.cpp).
+	GridUsedAxis grid_used[2];
 
 	// An inline box that has block-level children is split around them (CSS 2 section 9.2.1.1): the element's principal box
 	// is the first piece, each later piece is a BOX_INLINE box with split_primary set to it, and the blocks sit between the

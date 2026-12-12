@@ -1,0 +1,36 @@
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_rowspan_distribution_q</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+html{margin:0}
+table.rs{border-spacing:0;border-collapse:separate;margin-bottom:6px;float:left;clear:left} .rs td{padding:0;border:0}
+</style>
+</head>
+<body >
+<table id="t0" class="rs"><tr><td rowspan=3 style='height:170px'>x</td><td>a</td></tr><tr><td>a<br>b<br>c</td></tr><tr><td>c</td></tr></table>
+<table id="t1" class="rs"><tr><td rowspan=3 style='height:200px'>x</td><td style='height:20px'>a</td></tr><tr><td style='height:60px'>b</td></tr><tr><td>c</td></tr></table>
+<table id="t2" class="rs"><tr><td rowspan=3 style='height:200px'>x</td><td style='height:20px'>a</td></tr><tr><td style='height:60px'>b</td></tr><tr><td style='height:40px'>c</td></tr></table>
+<table id="t3" class="rs"><tr><td rowspan=3 style='height:200px'>x</td><td>a</td></tr><tr><td>b<br>b2</td></tr><tr><td style='height:40px'>c</td></tr></table>
+<table id="t4" class="rs"><tr><td rowspan=3 style='height:200px'>x</td><td style='height:40px'>a</td></tr><tr><td>b</td></tr><tr><td>c<br>d</td></tr></table>
+<table id="t5" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td rowspan=2 style='height:120px'>y</td><td>a</td></tr><tr><td>b</td></tr><tr><td colspan=3>c</td></tr></table>
+<table id="t6" class="rs"><tr><td rowspan=3 style='height:150px'>x</td><td>a</td></tr><tr></tr><tr><td>b</td></tr></table>
+<table id="t7" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td>a</td></tr><tr><td></td></tr></table>
+<table id="t8" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td></td></tr><tr><td></td></tr></table>
+<table id="t9" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td></td></tr><tr><td>a</td></tr></table>
+<table id="t10" class="rs"><tr><td rowspan=3 style='height:100px'>x</td><td></td></tr><tr><td>a</td></tr><tr><td></td></tr></table>
+<table id="t11" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td>a</td></tr><tr><td rowspan=2 style='height:150px'>y</td></tr><tr><td>c</td></tr></table>
+<table id="t12" class="rs"><tr><td rowspan=2 style='height:50px'>x</td><td>a</td></tr><tr><td rowspan=2 style='height:150px'>y</td></tr><tr><td>c</td></tr></table>
+<table id="t13" class="rs"><tr><td rowspan=2 style='height:200px'>x</td><td>a</td></tr><tr><td rowspan=2 style='height:150px'>y</td></tr><tr><td>c</td></tr></table>
+<table id="t14" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td>a</td></tr><tr><td rowspan=2 style='height:50px'>y</td></tr><tr><td>c</td></tr></table>
+<table id="t15" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td>a</td><td>a</td></tr><tr><td></td><td rowspan=2 style='height:90px'>y</td></tr><tr><td>c</td></tr></table>
+<table id="t16" class="rs"><tr><td rowspan=3>x<br>x<br>x<br>x<br>x<br>x</td><td>a</td></tr><tr><td>b<br>b</td></tr><tr><td style='height:25px'>c</td></tr></table>
+<table id="t17" class="rs"><tr><td rowspan=2>x<br>x<br>x<br>x<br>x<br>x</td><td>a</td></tr><tr><td>b</td></tr></table>
+<table id="t18" class="rs"><tr><td rowspan=2 style='height:100px'>x</td><td style='height:20px'>a</td></tr><tr><td style='height:30px'>b</td></tr></table>
+
+</body>
+</html>

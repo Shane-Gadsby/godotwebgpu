@@ -248,13 +248,13 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 		return;
 	}
 	if (n.id != StringName()) {
-		const LocalVector<int> *l = I.by_id.getptr(n.id);
+		const LocalVector<int> *l = I.by_id.getptr(I.quirk_name(n.id));
 		if (l) {
 			try_list(*l);
 		}
 	}
 	for (const StringName &c : n.classes) {
-		const LocalVector<int> *l = I.by_class.getptr(c);
+		const LocalVector<int> *l = I.by_class.getptr(I.quirk_name(c));
 		if (l) {
 			try_list(*l);
 		}
@@ -383,6 +383,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.base_path = &base_path;
 	c.dom = p_dom;
 	c.node = p_node;
+	c.quirks = quirks_mode;
 	return c;
 }
 
@@ -676,9 +677,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						break;
 					}
 					if (pass == 0 && ss.type == SEL_ID) {
-						is.hashes[is.hash_count++] = hash_id(ss.name);
+						is.hashes[is.hash_count++] = hash_id(quirk_name(ss.name));
 					} else if (pass == 1 && ss.type == SEL_CLASS) {
-						is.hashes[is.hash_count++] = hash_class(ss.name);
+						is.hashes[is.hash_count++] = hash_class(quirk_name(ss.name));
 					} else if (pass == 2 && ss.type == SEL_TYPE) {
 						is.hashes[is.hash_count++] = hash_tag(ss.name);
 					}
@@ -715,9 +716,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		if (is.pseudo != PSEUDO_ELEMENT_NONE) {
 			pseudo_selectors[is.pseudo].push_back(idx);
 		} else if (key_id) {
-			by_id[key_id->name].push_back(idx);
+			by_id[quirk_name(key_id->name)].push_back(idx);
 		} else if (key_class) {
-			by_class[key_class->name].push_back(idx);
+			by_class[quirk_name(key_class->name)].push_back(idx);
 		} else if (key_tag) {
 			by_tag[key_tag->name].push_back(idx);
 		} else {
@@ -797,9 +798,11 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 	switch (p_simple.type) {
 		case SEL_CLASS:
 			inv_class[p_simple.name] |= p_flags;
+			inv_class_union |= p_flags;
 			break;
 		case SEL_ID:
 			inv_id[p_simple.name] |= p_flags;
+			inv_id_union |= p_flags;
 			break;
 		case SEL_ATTRIBUTE:
 			if (p_simple.name == class_name) {
@@ -934,7 +937,7 @@ void StyleEngine::Impl::register_invalidation(const Selector &p_selector) {
 
 // ---- :has() invalidation ----
 
-static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name);
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks);
 
 // What one compound of a relative selector reads of its element (and what is nested in its arguments).
 static void has_collect_simple(StyleEngine::Impl::HasCompound &r_compound, const SimpleSelector &p_simple);
@@ -1086,7 +1089,7 @@ void StyleEngine::Impl::register_has_selector(const Selector &p_selector, uint8_
 // Marks what a changed :has() result of p_anchor restyles: the anchor, and what the enclosing selector reads from it.
 void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEntry &p_entry) {
 	const Node &an = p_dom.get(p_anchor);
-	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name)) {
+	if (an.type != NODE_ELEMENT || !state_set_key_matches(an, p_entry.key_type, p_entry.key_name, quirks_mode)) {
 		return;
 	}
 	p_dom.mark_dirty(p_anchor, DIRTY_STYLE);
@@ -1105,12 +1108,12 @@ void StyleEngine::Impl::mark_has_anchor(Dom &p_dom, NodeId p_anchor, const HasEn
 	}
 }
 
-static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound, const StyleInvalidation &p_entry) {
+static bool has_compound_reads(const StyleEngine::Impl::HasCompound &p_compound, const StyleInvalidation &p_entry, bool p_quirks) {
 	switch (p_entry.kind) {
 		case INVALIDATE_CLASS:
-			return p_compound.any_class || p_compound.classes.has(p_entry.name);
+			return p_compound.any_class || (p_quirks ? !p_compound.classes.is_empty() : p_compound.classes.has(p_entry.name));
 		case INVALIDATE_ID:
-			return p_compound.any_id || p_compound.ids.has(p_entry.name);
+			return p_compound.any_id || (p_quirks ? !p_compound.ids.is_empty() : p_compound.ids.has(p_entry.name));
 		case INVALIDATE_ATTRIBUTE:
 			return p_compound.any_attr || p_compound.attrs.has(p_entry.name);
 		case INVALIDATE_STATE:
@@ -1165,7 +1168,7 @@ void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidati
 		for (const HasRelative &rel : h.relatives) {
 			for (int k = 0; k < (int)rel.compounds.size(); k++) {
 				const HasCompound &hc = rel.compounds[k];
-				if (!has_compound_reads(hc, p_entry)) {
+				if (!has_compound_reads(hc, p_entry, quirks_mode)) {
 					continue;
 				}
 				LocalVector<NodeId> frontier;
@@ -1227,10 +1230,16 @@ void StyleEngine::Impl::apply_has_invalidation(Dom &p_dom, const StyleInvalidati
 uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) const {
 	switch (p_entry.kind) {
 		case INVALIDATE_CLASS: {
+			if (quirks_mode) {
+				return inv_class_any | inv_class_union; // names match without regard to case there: any class selector may read it
+			}
 			const uint8_t *f = inv_class.getptr(p_entry.name);
 			return inv_class_any | (f ? *f : 0);
 		}
 		case INVALIDATE_ID: {
+			if (quirks_mode) {
+				return inv_id_any | inv_id_union;
+			}
 			const uint8_t *f = inv_id.getptr(p_entry.name);
 			return inv_id_any | (f ? *f : 0);
 		}
@@ -1250,12 +1259,12 @@ uint8_t StyleEngine::Impl::invalidation_flags(const StyleInvalidation &p_entry) 
 }
 
 // Whether p_node is what an invalidation set's subject key names (always, when it has no key).
-static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name) {
+static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks) {
 	switch (p_type) {
 		case SEL_ID:
-			return p_node.id == p_name;
+			return p_quirks || p_node.id == p_name; // in quirks mode the case of a name does not matter: keep every candidate
 		case SEL_CLASS:
-			return p_node.classes.has(p_name);
+			return p_quirks || p_node.classes.has(p_name);
 		case SEL_TYPE:
 			return p_node.tag == p_name;
 		default:
@@ -1264,10 +1273,10 @@ static bool state_set_key_matches(const Node &p_node, SimpleSelectorType p_type,
 }
 
 // Marks the elements below p_root (not p_root) that an invalidation set's subject can be.
-static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType p_type, const StringName &p_name) {
+static void mark_keyed_descendants(Dom &p_dom, NodeId p_root, SimpleSelectorType p_type, const StringName &p_name, bool p_quirks) {
 	for (NodeId n = p_dom.next_in_tree_order(p_root, p_root); n != INVALID_NODE; n = p_dom.next_in_tree_order(n, p_root)) {
 		const Node &node = p_dom.get(n);
-		if (node.type == NODE_ELEMENT && state_set_key_matches(node, p_type, p_name)) {
+		if (node.type == NODE_ELEMENT && state_set_key_matches(node, p_type, p_name, p_quirks)) {
 			p_dom.mark_dirty(n, DIRTY_STYLE);
 		}
 	}
@@ -1308,7 +1317,7 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 			const bool keyed = set.key_type != SEL_UNIVERSAL;
 			if (set.flags & INV_DESCENDANTS) {
 				if (keyed) {
-					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name);
+					mark_keyed_descendants(p_dom, e.node, set.key_type, set.key_name, quirks_mode);
 				} else {
 					p_dom.mark_dirty(e.node, DIRTY_STYLE);
 					p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
@@ -1319,14 +1328,14 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 					if (p_dom.get(s).type != NODE_ELEMENT) {
 						continue;
 					}
-					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name)) {
+					if (state_set_key_matches(p_dom.get(s), set.key_type, set.key_name, quirks_mode)) {
 						p_dom.mark_dirty(s, DIRTY_STYLE);
 						if (!keyed && (set.flags & INV_DESCENDANTS)) {
 							p_dom.get_mut(s).dirty |= DIRTY_SUBTREE_STYLE;
 						}
 					}
 					if (keyed && (set.flags & INV_DESCENDANTS)) {
-						mark_keyed_descendants(p_dom, s, set.key_type, set.key_name);
+						mark_keyed_descendants(p_dom, s, set.key_type, set.key_name, quirks_mode);
 					}
 				}
 			}
@@ -1429,15 +1438,28 @@ void StyleEngine::Impl::fp_add_leaf(const SimpleSelector &p_simple, const Compou
 	fp_leaves.push_back(leaf);
 }
 
+// In quirks mode a bare :hover or :active (no type, class, id, attribute or other pseudo-class beside it) matches links only, so
+// whether the element is one is part of what the fingerprint of an element holds.
+void StyleEngine::Impl::fp_add_quirk_link_leaf() {
+	if (!quirks_mode) {
+		return;
+	}
+	static SimpleSelector link;
+	static CompoundSelector none;
+	link.type = SEL_PSEUDO_CLASS;
+	link.pseudo = PSEUDO_LINK;
+	fp_add_leaf(link, none);
+}
+
 void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 	for (const CompoundSelector &c : p_selector.compounds) {
 		for (const SimpleSelector &ss : c.simple) {
 			switch (ss.type) {
 				case SEL_ID:
-					fp_ids.insert(ss.name);
+					fp_ids.insert(quirk_name(ss.name));
 					break;
 				case SEL_CLASS:
-					fp_classes.insert(ss.name);
+					fp_classes.insert(quirk_name(ss.name));
 					break;
 				case SEL_ATTRIBUTE:
 					fp_add_leaf(ss, c);
@@ -1446,9 +1468,11 @@ void StyleEngine::Impl::fp_collect_selector(const Selector &p_selector) {
 					switch (ss.pseudo) {
 						case PSEUDO_HOVER:
 							fp_state_mask |= STATE_HOVER;
+							fp_add_quirk_link_leaf();
 							break;
 						case PSEUDO_ACTIVE:
 							fp_state_mask |= STATE_ACTIVE;
+							fp_add_quirk_link_leaf();
 							break;
 						case PSEUDO_FOCUS:
 							fp_state_mask |= STATE_FOCUS;
@@ -1516,10 +1540,10 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	FpNode &t = fp_tmp;
 	t.parent = p_parent_fp;
 	t.tag = n.tag;
-	t.id = (n.id != StringName() && fp_ids.has(n.id)) ? n.id : StringName();
+	t.id = (n.id != StringName() && fp_ids.has(quirk_name(n.id))) ? n.id : StringName();
 	t.classes.clear();
 	for (const StringName &c : n.classes) {
-		if (fp_classes.has(c)) {
+		if (fp_classes.has(quirk_name(c))) {
 			// Insertion into a sorted, duplicate-free list: the same set of classes always gives the same list.
 			uint32_t at = t.classes.size();
 			bool dup = false;
@@ -1559,12 +1583,14 @@ uint32_t StyleEngine::Impl::fp_node_for(const Dom &p_dom, NodeId p_node, uint32_
 	auto eval_leaves = [&](const LocalVector<int> &p_list) {
 		for (int li : p_list) {
 			const FpLeaf &leaf = fp_leaves[li];
-			if ((leaf.tag != StringName() && n.tag != leaf.tag) || (leaf.id != StringName() && n.id != leaf.id)) {
+			// In quirks mode ids and classes match without regard to case, which this exact prefilter cannot say: it is only an
+			// optimisation (the selector is matched below), so it is left out there.
+			if ((leaf.tag != StringName() && n.tag != leaf.tag) || (!quirks_mode && leaf.id != StringName() && n.id != leaf.id)) {
 				continue;
 			}
 			bool ok = true;
 			for (const StringName &c : leaf.classes) {
-				if (!p_dom.has_class(p_node, c)) {
+				if (!quirks_mode && !p_dom.has_class(p_node, c)) {
 					ok = false;
 					break;
 				}
@@ -2057,6 +2083,7 @@ void StyleEngine::Impl::rebuild_index() {
 	inv_id.clear();
 	inv_attr.clear();
 	inv_class_any = inv_id_any = inv_attr_any = 0;
+	inv_class_union = inv_id_union = 0;
 	inv_state_descendants = inv_state_siblings = 0;
 	state_sets.clear();
 	has_entries.clear();
@@ -3004,10 +3031,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				const Node &pn = p_dom.get(top.parent_node);
 				I.filter.remove(hash_tag(pn.tag));
 				if (pn.id != StringName()) {
-					I.filter.remove(hash_id(pn.id));
+					I.filter.remove(hash_id(I.quirk_name(pn.id)));
 				}
 				for (const StringName &c : pn.classes) {
-					I.filter.remove(hash_class(c));
+					I.filter.remove(hash_class(I.quirk_name(c)));
 				}
 			}
 			stack.resize(stack.size() - 1);
@@ -3300,10 +3327,10 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural && children_changed);
 			I.filter.add(hash_tag(cn2.tag));
 			if (cn2.id != StringName()) {
-				I.filter.add(hash_id(cn2.id));
+				I.filter.add(hash_id(I.quirk_name(cn2.id)));
 			}
 			for (const StringName &c : cn2.classes) {
-				I.filter.add(hash_class(c));
+				I.filter.add(hash_class(I.quirk_name(c)));
 			}
 			stack.push_back({ child, cn2.first_child, slot, force_children, true, subtree, children_customs_only, fp_enabled ? get_fp() : 0u });
 		}
