@@ -173,6 +173,15 @@ float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
 					content = MAX(content, intrinsic_contribution(c, p_mode, -1.0f));
 				}
 			}
+			if (s.is_multicol()) {
+				// The columns' widths side by side with the gaps between them (Blink: a column width that is set is a floor).
+				if (s.column_width.kind != Length::AUTO) {
+					content = MAX(content, s.column_width.px);
+				}
+				const int count = MAX(1, s.column_count);
+				const float gap = s.column_gap.kind == Length::FIXED ? MAX(0.0f, s.column_gap.resolve(0.0f)) : s.font_size;
+				content = content * (float)count + gap * (float)(count - 1);
+			}
 			result = content + bp;
 			// A box with a definite specified width contributes it, content notwithstanding (handled by the caller);
 			// the intrinsic size itself stays content-based.
@@ -593,6 +602,12 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			bx.inline_fragments.write[i].border_rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.block_fragments.size(); i++) {
+			bx.block_fragments.write[i].border_rect.position += p_delta;
+		}
+		for (int i = 0; i < bx.column_rules.size(); i++) {
+			bx.column_rules.write[i].position += p_delta;
 		}
 		for (int i = 0; i < bx.lines.size(); i++) {
 			LineBox &l = bx.lines.write[i];

@@ -102,6 +102,14 @@ static const CssKeyword kw_scroll_behavior[] = { { "auto", 0 }, { "smooth", 1 } 
 static const CssKeyword kw_forced_color_adjust[] = { { "auto", 0 }, { "none", 1 }, { "preserve-parent-color", 2 } };
 static const CssKeyword kw_image_rendering[] = { { "auto", 0 }, { "smooth", 1 }, { "high-quality", 2 }, { "crisp-edges", 3 }, { "pixelated", 4 }, { "-webkit-optimize-contrast", 3 } };
 static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }, { "stable", 2 }, { "pretty", 3 } };
+static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
+static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };
+static const CssKeyword kw_break_between[] = {
+	{ "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "always", BREAK_ALWAYS }, { "all", BREAK_ALL }, { "avoid-page", BREAK_AVOID_PAGE },
+	{ "page", BREAK_PAGE }, { "left", BREAK_LEFT }, { "right", BREAK_RIGHT }, { "recto", BREAK_RECTO }, { "verso", BREAK_VERSO },
+	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
+};
+static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };

@@ -153,6 +153,24 @@ enum BorderStyle : uint8_t {
 	BORDER_INSET,
 	BORDER_OUTSET,
 };
+// break-before, break-after and break-inside (CSS Break 3). Only the column ones act in a multi-column container (Chrome
+// ignores the page ones outside pagination); every keyword is kept so that it reads back as written.
+enum BreakValue : uint8_t {
+	BREAK_AUTO,
+	BREAK_AVOID,
+	BREAK_ALWAYS,
+	BREAK_ALL,
+	BREAK_AVOID_PAGE,
+	BREAK_PAGE,
+	BREAK_LEFT,
+	BREAK_RIGHT,
+	BREAK_RECTO,
+	BREAK_VERSO,
+	BREAK_AVOID_COLUMN,
+	BREAK_COLUMN,
+	BREAK_AVOID_REGION,
+	BREAK_REGION,
+};
 enum FontStyle : uint8_t {
 	FONT_STYLE_NORMAL,
 	FONT_STYLE_ITALIC,
@@ -640,6 +658,8 @@ struct ComputedStyle {
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
 	uint8_t text_wrap_style = 0; // text-wrap-style: 0 auto, 1 balance, 2 stable, 3 pretty
 	uint8_t hyphens = 1; // 0 none, 1 manual, 2 auto
+	int orphans = 2; // The fewest lines of a paragraph that may stay at the bottom of a column
+	int widows = 2; // ... and the fewest that may go to the top of the next
 	Vector<Shadow> text_shadow;
 
 	// Not inherited text bits.
@@ -695,6 +715,20 @@ struct ComputedStyle {
 	AlignValue justify_self = { ALIGN_AUTO };
 	Length row_gap = Length::make(Length::NORMAL);
 	Length column_gap = Length::make(Length::NORMAL);
+
+	// Multi-column layout (CSS Multicol 1) and fragmentation (CSS Break 3); layout/multicol_layout.cpp.
+	int column_count = 0; // 0 auto
+	Length column_width = Length::make(Length::AUTO);
+	uint8_t column_fill = 0; // 0 balance, 1 auto
+	uint8_t column_span = 0; // 0 none, 1 all
+	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
+	BorderStyle column_rule_style = BORDER_NONE;
+	Color column_rule_color;
+	uint8_t break_before = 0; // BreakValue
+	uint8_t break_after = 0;
+	uint8_t break_inside = 0;
+	// A box with a column width or count (and no other formatting context kind) lays its content out in columns.
+	bool is_multicol() const { return column_count > 0 || column_width.kind != Length::AUTO; }
 
 	// Grid.
 	GridTrackList grid_template_columns;

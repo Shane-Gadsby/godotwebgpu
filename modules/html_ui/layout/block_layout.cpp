@@ -577,6 +577,14 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	if (table_box) {
 		content_h = layout_table(p_box, table_min_h >= 0.0f ? MAX(0.0f, table_min_h - bp_h) : -1.0f);
 		empty = false;
+	} else if (s.is_multicol() && bx.type == BOX_BLOCK_CONTAINER && (bx.has_inline_children || bx.first_child != INVALID_BOX)) {
+		// Multi-column layout (multicol_layout.cpp). An auto height is limited by max-height, which the columns fill before they overflow.
+		float max_content_h = -1.0f;
+		if (height_auto && s.max_height.kind == Length::FIXED && !(s.max_height.has_percent() && p_cb_height < 0.0f)) {
+			const float mv = s.max_height.resolve(p_cb_height);
+			max_content_h = MAX(0.0f, border_box_sizing ? mv - bp_h : mv);
+		}
+		content_h = layout_multicol(p_box, content_left, content_top, content_w, child_cb_h, max_content_h, empty);
 	} else if (bx.has_inline_children) {
 		eng.layout_inline_content(p_box, content_w, child_cb_h);
 		Box &b2 = b(p_box);

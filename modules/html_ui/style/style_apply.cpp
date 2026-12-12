@@ -83,11 +83,13 @@ const ComputedStyle &css_initial_style() {
 		initial.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
 		initial.border_color[0] = initial.border_color[1] = initial.border_color[2] = initial.border_color[3] = initial.color;
 		initial.outline_color = initial.color;
+		initial.column_rule_color = initial.color;
 		initial.text_decoration_color = initial.color;
 		for (int i = 0; i < 4; i++) {
 			initial.border_width[i] = 3.0f;
 		}
 		initial.outline_width = 3.0f;
+		initial.column_rule_width = 3.0f;
 		done = true;
 	}
 	return initial;
@@ -204,6 +206,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
+	s.orphans = p.orphans;
+	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
 	s.visibility = p.visibility;
 	s.custom_properties = p.custom_properties;
@@ -244,6 +248,8 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.row_gap;
 		case CSS_PROP_COLUMN_GAP:
 			return &s.column_gap;
+		case CSS_PROP_COLUMN_WIDTH:
+			return &s.column_width;
 		default:
 			return nullptr;
 	}
@@ -259,6 +265,8 @@ float *css_float_field(CssProp p, ComputedStyle &s) {
 	switch (p) {
 		case CSS_PROP_OUTLINE_WIDTH:
 			return &s.outline_width;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return &s.column_rule_width;
 		case CSS_PROP_OUTLINE_OFFSET:
 			return &s.outline_offset;
 		case CSS_PROP__GODOT_MATERIAL_MARGIN:
@@ -293,6 +301,8 @@ Color *css_color_field(CssProp p, ComputedStyle &s) {
 			return &s.color;
 		case CSS_PROP_OUTLINE_COLOR:
 			return &s.outline_color;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return &s.column_rule_color;
 		case CSS_PROP_TEXT_DECORATION_COLOR:
 			return &s.text_decoration_color;
 		case CSS_PROP_BACKGROUND_COLOR:
@@ -480,6 +490,20 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_JUSTIFY_SELF, justify_self)
 			CP(CSS_PROP_ROW_GAP, row_gap)
 			CP(CSS_PROP_COLUMN_GAP, column_gap)
+			CP(CSS_PROP_COLUMN_COUNT, column_count)
+			CP(CSS_PROP_COLUMN_WIDTH, column_width)
+			CP(CSS_PROP_COLUMN_FILL, column_fill)
+			CP(CSS_PROP_COLUMN_SPAN, column_span)
+			CP(CSS_PROP_COLUMN_RULE_WIDTH, column_rule_width)
+			CP(CSS_PROP_COLUMN_RULE_STYLE, column_rule_style)
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			to.column_rule_color = from_initial ? to.color : from.column_rule_color;
+			return;
+			CP(CSS_PROP_BREAK_BEFORE, break_before)
+			CP(CSS_PROP_BREAK_AFTER, break_after)
+			CP(CSS_PROP_BREAK_INSIDE, break_inside)
+			CP(CSS_PROP_ORPHANS, orphans)
+			CP(CSS_PROP_WIDOWS, widows)
 			CP(CSS_PROP_GRID_TEMPLATE_COLUMNS, grid_template_columns)
 			CP(CSS_PROP_GRID_TEMPLATE_ROWS, grid_template_rows)
 			CP(CSS_PROP_GRID_TEMPLATE_AREAS, grid_template_areas)
@@ -1364,6 +1388,69 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return css_parse_color(r, ctx, s.outline_color) && r.at_end();
 		case CSS_PROP_OUTLINE_OFFSET:
 			return css_parse_length(r, ctx, s.outline_offset) && r.at_end();
+		case CSS_PROP_COLUMN_COUNT: {
+			if (r.accept_ident("auto")) {
+				s.column_count = 0;
+				return r.at_end();
+			}
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			s.column_count = n;
+			return true;
+		}
+		case CSS_PROP_COLUMN_WIDTH:
+			return css_parse_length_percentage(r, ctx, s.column_width, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_FILL:
+			if (!kw_only(r, kw_column_fill, v)) {
+				return false;
+			}
+			s.column_fill = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_SPAN:
+			if (!kw_only(r, kw_column_span, v)) {
+				return false;
+			}
+			s.column_span = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_WIDTH:
+			return parse_border_width(r, ctx, s.column_rule_width) && r.at_end();
+		case CSS_PROP_COLUMN_RULE_STYLE:
+			if (!kw_only(r, kw_border_style, v)) {
+				return false;
+			}
+			s.column_rule_style = (BorderStyle)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_COLOR:
+			return css_parse_color(r, ctx, s.column_rule_color) && r.at_end();
+		case CSS_PROP_BREAK_BEFORE:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_before = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_AFTER:
+			if (!kw_only(r, kw_break_between, v)) {
+				return false;
+			}
+			s.break_after = (uint8_t)v;
+			return true;
+		case CSS_PROP_BREAK_INSIDE:
+			if (!kw_only(r, kw_break_inside, v)) {
+				return false;
+			}
+			s.break_inside = (uint8_t)v;
+			return true;
+		case CSS_PROP_ORPHANS:
+		case CSS_PROP_WIDOWS: {
+			int n;
+			if (!css_parse_integer(r, ctx, n) || n < 1 || !r.at_end()) {
+				return false;
+			}
+			(p == CSS_PROP_ORPHANS ? s.orphans : s.widows) = n;
+			return true;
+		}
 		case CSS_PROP_OVERFLOW_X:
 		case CSS_PROP_OVERFLOW_Y:
 			if (!kw_only(r, kw_overflow, v)) {
@@ -2598,6 +2685,11 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 	} else {
 		s.outline_width = _snap_border_width(s.outline_width);
 	}
+	if (s.column_rule_style == BORDER_NONE || s.column_rule_style == BORDER_HIDDEN) {
+		s.column_rule_width = 0.0f;
+	} else {
+		s.column_rule_width = _snap_border_width(s.column_rule_width);
+	}
 	if (s.overflow_x != OVERFLOW_VISIBLE && s.overflow_x != OVERFLOW_CLIP && s.overflow_y == OVERFLOW_VISIBLE) {
 		s.overflow_y = OVERFLOW_AUTO;
 	} else if (s.overflow_y != OVERFLOW_VISIBLE && s.overflow_y != OVERFLOW_CLIP && s.overflow_x == OVERFLOW_VISIBLE) {
@@ -2929,6 +3021,18 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(justify_self)
 	LAYOUT(row_gap)
 	LAYOUT(column_gap)
+	LAYOUT(column_count)
+	LAYOUT(column_width)
+	LAYOUT(column_fill)
+	LAYOUT(column_span)
+	PAINT(column_rule_width)
+	PAINT(column_rule_style)
+	PAINT(column_rule_color)
+	LAYOUT(break_before)
+	LAYOUT(break_after)
+	LAYOUT(break_inside)
+	LAYOUT(orphans)
+	LAYOUT(widows)
 	LAYOUT(grid_template_columns)
 	LAYOUT(grid_template_rows)
 	LAYOUT(grid_template_areas)
