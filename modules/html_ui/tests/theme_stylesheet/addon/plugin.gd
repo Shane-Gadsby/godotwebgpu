@@ -134,11 +134,16 @@ func _run() -> void:
 	var linked_colors := _linked_count(theme, Theme.DATA_TYPE_COLOR, "Button")
 	var linked_boxes := _linked_count(theme, Theme.DATA_TYPE_STYLEBOX, "Button")
 	_check("every linked item has a Go to Rule and an Unlink button", goto_buttons.size() == unlink_buttons.size() and goto_buttons.size() >= linked_colors + linked_boxes and linked_colors > 0, "%d rows, %d colours, %d boxes" % [goto_buttons.size(), linked_colors, linked_boxes])
+	# The colour editor of every row that has a Go to Rule button is read only; a row of the default theme (no such button) is not asked.
+	var linked_rows := 0
 	var locked := 0
-	for picker: ColorPickerButton in _find_all(type_editor, "ColorPickerButton", []):
-		if picker.disabled:
-			locked += 1
-	_check("their colour editors are read only", locked >= linked_colors, str(locked))
+	for goto: Button in goto_buttons:
+		var row := goto.get_parent().get_parent()
+		for picker: ColorPickerButton in _find_all(row, "ColorPickerButton", []):
+			linked_rows += 1
+			if picker.disabled:
+				locked += 1
+	_check("their colour editors are read only", linked_rows > 0 and locked == linked_rows, "%d of %d" % [locked, linked_rows])
 	var tooltip: String = goto_buttons[0].tooltip_text if not goto_buttons.is_empty() else ""
 	_check("the tooltip says where the rule is", tooltip.contains("res://style.css:") and tooltip.contains("button"), tooltip.replace("\n", " | "))
 
@@ -220,12 +225,20 @@ func _play() -> void:
 	EditorInterface.play_main_scene()
 	await _seconds(5.0)
 
-	# The sheet in the script editor.
+	# The sheet in the script editor (the clip only: after the checks above the file was changed under the editor's buffer, and its
+	# Save would ask what to do about it).
+	if OS.get_environment("THEME_TEST_ONLY_PLAY") == "1":
+		await _edit_in_script_editor()
+	await _play_from_outside()
+
+
+func _edit_in_script_editor() -> void:
 	EditorInterface.edit_resource(load("res://style.css"))
 	await _seconds(2.0)
 	var current := EditorInterface.get_script_editor().get_current_editor()
 	var code: CodeEdit = current.get_base_editor() if current else null
 	if code:
+		code.text = FileAccess.get_file_as_string("res://style.css") # the buffer may predate the file
 		print("[THEME-TEST] EDIT 1 (script editor)")
 		await _type_edit(code, "--accent: #4f8cff;", "--accent: #ff7a1a;")
 		await _seconds(3.0)
@@ -234,20 +247,27 @@ func _play() -> void:
 		await _type_edit(code, "--accent: #ff7a1a;", "--accent: #c04bff;")
 		await _seconds(3.0)
 
-	# From outside, with the scene on screen.
+
+# From outside, with the scene on screen.
+func _play_from_outside() -> void:
 	EditorInterface.set_main_screen_editor("2D")
 	EditorInterface.open_scene_from_path("res://main.tscn")
 	await _seconds(2.5)
 	print("[THEME-TEST] EDIT 3 (from outside)")
 	await _seconds(1.2)
-	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--surface-hi: #2a303c;", "--surface-hi: #3a2a50;").replace("--surface: #1e222b;", "--surface: #2a1e33;"))
+	_write_css(_with_accent(FileAccess.get_file_as_string("res://style.css"), "#c04bff").replace("--surface-hi: #2a303c;", "--surface-hi: #3a2a50;").replace("--surface: #1e222b;", "--surface: #2a1e33;"))
 	await _seconds(4.0)
 	print("[THEME-TEST] EDIT 4 (from outside)")
-	_write_css(FileAccess.get_file_as_string("res://style.css").replace("--accent: #c04bff;", "--accent: #22cc88;").replace("--radius: 20px;", "--radius: 2px;"))
+	_write_css(_with_accent(FileAccess.get_file_as_string("res://style.css"), "#22cc88").replace("--radius: 20px;", "--radius: 2px;").replace("--radius: 8px;", "--radius: 2px;"))
 	await _seconds(4.0)
 	print("[THEME-TEST] STOP")
 	EditorInterface.stop_playing_scene()
 	await _seconds(1.0)
+
+
+func _with_accent(css: String, color: String) -> String:
+	var re := RegEx.create_from_string("--accent: #[0-9a-fA-F]{6};")
+	return re.sub(css, "--accent: %s;" % color)
 
 
 # Types the replacement in, a character at a time as far as the eye can see, then saves with Ctrl+S.

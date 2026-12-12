@@ -24,5 +24,17 @@ CFG
 if [[ -n "${SHOTS:-}" ]]; then mkdir -p "$SHOTS"; export THEME_TEST_SHOTS="$SHOTS"; fi
 [[ "${PLAY:-}" == "1" ]] && export THEME_TEST_PLAY=1
 "$EDITOR" --headless --path "$WORK/project" --import >/dev/null 2>&1 || true
-timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$EDITOR" --editor --path "$WORK/project" --resolution 1280x1000 2>&1 | grep -E "\[THEME-TEST\]|\[GAME\]|SCRIPT ERROR|ERROR:|Vulkan"
-exit "${PIPESTATUS[0]}"
+LOG="$WORK/log.txt"
+timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$EDITOR" --editor --path "$WORK/project" --resolution 1280x1000 2>&1 | grep -E -A3 "\[THEME-TEST\]|\[GAME\]|SCRIPT ERROR|ERROR:|Vulkan" | tee "$LOG"
+rc=${PIPESTATUS[0]}
+if [[ "${PLAY:-}" == "1" ]]; then
+	# Two edits from outside while the game runs: it is told of each, and its theme ends on the last one's colour (#22cc88).
+	n=$(grep -c "\[GAME\] theme changed" "$LOG")
+	if [[ "$n" -ge 2 ]] && grep -q "\[GAME\] theme changed, --accent = (0.1333, 0.8, 0.5333" "$LOG"; then
+		echo "[THEME-TEST] the running game follows the sheet PASS ($n changes)"
+	else
+		echo "[THEME-TEST] the running game follows the sheet FAIL ($n changes)"
+		rc=1
+	fi
+fi
+exit $rc
