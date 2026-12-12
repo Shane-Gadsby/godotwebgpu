@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>content_gradient_pseudo</title>
+<style>
+body{margin:0;background:#fff}
+.a::before{content:linear-gradient(#f00,#00f);display:block;width:60px;height:40px}
+.b::before{content:linear-gradient(90deg,#0c0,#fc0);display:inline-block;width:50px;height:30px;border:2px solid #000;padding:3px}
+.c::after{content:linear-gradient(#f00,#00f);display:block}
+.d::before{content:repeating-linear-gradient(45deg,#000 0 5px,#fff 5px 10px);display:block;width:70px;height:70px;border-radius:12px}
+.w{position:absolute}
+</style></head><body>
+<div class="w a" style="left:10px;top:10px"></div>
+<div class="w b" style="left:100px;top:10px"></div>
+<div class="w c" style="left:10px;top:90px;background:#ddd;width:60px">no size</div>
+<div class="w d" style="left:100px;top:90px"></div>
+</body></html>
