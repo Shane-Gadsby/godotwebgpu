@@ -382,7 +382,10 @@ TEST_CASE("[HtmlUI][Language] HTML tokens: tags, attributes, embedded style, scr
 	CHECK(token_at(doc, "disabled") == "html.attribute.name:disabled");
 	// The <style> and <script> elements.
 	CHECK(token_at(doc, "color: red }") == "css.property:color");
-	CHECK(token_at(doc, "var x = 1;") == "script.text:var x = 1;");
+	CHECK(token_at(doc, "var x = 1;") == "script.keyword:var");
+	CHECK(token_at(doc, "x = 1;") == "script.text:x");
+	CHECK(token_at(doc, "= 1;") == "script.punct:=");
+	CHECK(token_at(doc, "1;</script>") == "script.number:1");
 	CHECK(token_at(doc, "</div>") == "html.tag.punct:</");
 	CHECK(token_at(doc, "div>\n</body>") == "html.tag.name:div");
 

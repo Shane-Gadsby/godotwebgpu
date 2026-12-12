@@ -41,6 +41,7 @@
 #include "core/input/input_event.h"
 #include "core/os/os.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/popup_menu.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/display_server_mock.h"
@@ -72,7 +73,7 @@ static String match_of(const String &p_path, const String &p_marked) {
 	if (m.kind == MATCH_NONE) {
 		return "none";
 	}
-	String out = String(m.kind == MATCH_BRACKET ? "bracket" : "tag") + " '" + doc->get_text_in(m.from) + "'@" + itos(m.from.begin) + " -> ";
+	String out = String(m.kind == MATCH_BRACKET ? "bracket" : (m.kind == MATCH_QUOTE ? "quote" : "tag")) + " '" + doc->get_text_in(m.from) + "'@" + itos(m.from.begin) + " -> ";
 	if (!m.is_matched()) {
 		return out + "none";
 	}
@@ -104,6 +105,27 @@ static String toggled(const String &p_path, const String &p_marked) {
 	const Ref<LangDocument> doc = LangDocument::analyse(p_path, text);
 	const Vector<SourceEdit> edits = lang_toggle_comment(**doc, begin, end);
 	return SourceText::apply_edits(text, edits);
+}
+
+// The text and caret after p_replacement typed over the selection [..] (or at the bar) in a tag name, "<plain>" when the editor would
+// do it alone. The other tag of the pair follows.
+static String renamed(const String &p_marked, const String &p_replacement) {
+	int begin = p_marked.find("[");
+	int end = p_marked.find("]");
+	String text;
+	if (begin >= 0) {
+		text = p_marked.replace("[", "").replace("]", "");
+		end -= 1;
+	} else {
+		begin = end = p_marked.find("|");
+		text = p_marked.replace("|", "");
+	}
+	const Ref<LangDocument> doc = LangDocument::analyse("res://t.html", text);
+	const LangTyped t = lang_replace_in_tag_name(**doc, begin, end, p_replacement);
+	if (!t.handled) {
+		return "<plain>";
+	}
+	return text_with_caret(SourceText::apply_edits(text, t.edits), t.caret);
 }
 
 // The text and caret after typing p_char at the bar (or over the selection [..]), "<plain>" when the editor would insert it itself.
@@ -245,6 +267,126 @@ TEST_CASE("[HtmlUI][EditorTools][Editing] comment toggle: an offset follows the 
 	CHECK_EQ(lang_map_offset(edits, 2, true), 5);
 	CHECK_EQ(lang_map_offset(edits, 9, true), 15);
 	CHECK_EQ(lang_map_offset(edits, 20, true), 24);
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] matching: the quotes of an attribute value, a CSS string and an expression string") {
+	// Next to a closing quote it is the opening one that answers, next to an opening quote the closing one.
+	CHECK_EQ(match_of("res://t.html", "<a href=\"x\"|>y</a>"), String("quote '\"'@10 -> '\"'@8"));
+	CHECK_EQ(match_of("res://t.html", "<a href=|\"x\">y</a>"), String("quote '\"'@8 -> '\"'@10"));
+	CHECK_EQ(match_of("res://t.html", "<a href='x'|>y</a>"), String("quote '''@10 -> '''@8"));
+	CHECK_EQ(match_of("res://t.html", "<p class=\"a b\"|>y</p>"), String("quote '\"'@13 -> '\"'@9"));
+	CHECK_EQ(match_of("res://t.css", ".a { content: |\"x\" }"), String("quote '\"'@14 -> '\"'@16"));
+	CHECK_EQ(match_of("res://t.css", ".a { content: 'x'| }"), String("quote '''@16 -> '''@14"));
+	// The string of an expression inside the quotes of its attribute: the caret between the two closers goes with the nearer.
+	CHECK_EQ(match_of("res://t.html", "<p bind:text=\"'a'|\">y</p>"), String("quote '''@16 -> '''@14"));
+	// A string that is never closed has no partner, and a quote inside a string, in text or in a comment is none.
+	CHECK_EQ(match_of("res://t.css", ".a { content: |\"x }"), String("quote '\"'@14 -> none"));
+	CHECK_EQ(match_of("res://t.html", "<p>it'|s</p>"), String("none"));
+	CHECK_EQ(match_of("res://t.css", "/* \"x\"| */"), String("none"));
+	CHECK_EQ(match_of("res://t.css", ".a { content: \"it'|s\" }"), String("none"));
+	// A bracket in a tag still answers first, and the tag name when no quote is near.
+	CHECK_EQ(match_of("res://t.html", "<p on:click=\"go(|)\">y</p>"), String("bracket '('@15 -> ')'@16"));
+	CHECK_EQ(match_of("res://t.html", "<di|v class=\"a\">y</div>"), String("tag 'div'@1 -> 'div'@18"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] folding: the ranges of a document that is behind follow the lines typed since") {
+	const Ref<LangDocument> doc = LangDocument::analyse("res://t.css", ".a {\n\tx: y;\n}\n.b {\n\tx: y;\n}\n");
+	const Vector<LangFoldRange> ranges = lang_fold_ranges(**doc);
+	REQUIRE_EQ(ranges.size(), 2);
+	const auto show = [](const Vector<LangFoldRange> &p_ranges) {
+		String out;
+		for (const LangFoldRange &r : p_ranges) {
+			out += vformat("%d-%d ", r.start_line, r.end_line);
+		}
+		return out.strip_edges();
+	};
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>())), String("0-2 3-5"));
+	// A line typed above, between two rules, inside a rule.
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ -1, 0, 1, 2, 3, 4, 5 })), String("1-3 4-6"));
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 1, 2, -1, 3, 4, 5 })), String("0-2 4-6"));
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 1, -1, 2, 3, 4, 5 })), String("0-3 4-6"));
+	// A range that lost an end waits for the analysis, and a line split in two keeps its first part as the start and its last as the end.
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 1, 3, 4, 5 })), String("2-4"));
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 0, 1, 2, 3, 4, 5, 5 })), String("0-3 4-7"));
+	// ... unless one of the two is empty: then the range stays with the code (Enter at the start of a line, Enter at the end of one).
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 0, 1, 2, 3, 4, 5 }, Vector<bool>{ true, false, false, false, false, false, false })), String("1-3 4-6"));
+	CHECK_EQ(show(lang_shift_fold_ranges(ranges, Vector<int>{ 0, 0, 1, 2, 3, 4, 5 }, Vector<bool>{ false, true, false, false, false, false, false })), String("0-3 4-6"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] comment toggle: a close inside a line is written escaped, and back") {
+	// The comment already in the line would end the new one at its own `*/`.
+	CHECK_EQ(toggled("res://t.css", "[.a { color: red; } /* note */\n.b { x: y }]"), String("/* .a { color: red; } /* note *\\/ */\n/* .b { x: y } */"));
+	CHECK_EQ(toggled("res://t.css", "[/* .a { color: red; } /* note *\\/ */\n/* .b { x: y } */]"), String(".a { color: red; } /* note */\n.b { x: y }"));
+	CHECK_EQ(toggled("res://t.css", "[/* x */ .a { }]"), String("/* /* x *\\/ .a { } */"));
+	CHECK_EQ(toggled("res://t.css", "[/* /* x *\\/ .a { } */]"), String("/* x */ .a { }"));
+	CHECK_EQ(toggled("res://t.html", "[<p>a</p> <!-- b -->]"), String("<!-- <p>a</p> <!-- b --&gt; -->"));
+	CHECK_EQ(toggled("res://t.html", "[<!-- <p>a</p> <!-- b --&gt; -->]"), String("<p>a</p> <!-- b -->"));
+	// A caret in the line toggles that line the same way.
+	CHECK_EQ(toggled("res://t.css", ".a { |x: y; } /* z */"), String("/* .a { x: y; } /* z *\\/ */"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] comment toggle: a selection that enters or leaves a comment of several lines") {
+	// The selection starts inside the comment and ends after it: the comment stays whole, the code after it is commented.
+	CHECK_EQ(toggled("res://t.css", "/* one\nt[wo */ .a { x: y }\n.b { }]"), String("/* one\ntwo */ /* .a { x: y } */\n/* .b { } */"));
+	// It starts before the comment and ends inside it: the code before the comment is commented, the comment is not touched.
+	CHECK_EQ(toggled("res://t.css", "[.a { x: y } /* one\ntw]o */\n.b { }"), String("/* .a { x: y } */ /* one\ntwo */\n.b { }"));
+	// A comment of several lines the selection holds whole is taken off as one, and with code beside it the code is commented.
+	CHECK_EQ(toggled("res://t.css", "[/* one\ntwo */]"), String("one\ntwo"));
+	CHECK_EQ(toggled("res://t.css", "[.a {\n/* one\ntwo */\n}]"), String("/* .a { */\n/* one\ntwo */\n/* } */"));
+	// Lines wholly inside a comment the selection only touches are the comment's: its delimiters go.
+	CHECK_EQ(toggled("res://t.css", "/* one\n[two\nthree]\nfour */"), String("one\ntwo\nthree\nfour"));
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] tag pairs: typing in a start or end tag name renames the other one") {
+	CHECK_EQ(renamed("<div|>x</div>", "s"), String("<divs|>x</divs>"));
+	CHECK_EQ(renamed("<div>x</div|>", "s"), String("<divs>x</divs|>"));
+	CHECK_EQ(renamed("<|div>x</div>", "x"), String("<x|div>x</xdiv>"));
+	CHECK_EQ(renamed("<di|v>x</div>", "z"), String("<diz|v>x</dizv>"));
+	// A deletion, and a selection typed over.
+	CHECK_EQ(renamed("<di[v]>x</div>", ""), String("<di|>x</di>"));
+	CHECK_EQ(renamed("<[div]>x</div>", "p"), String("<p|>x</p>"));
+	CHECK_EQ(renamed("<ul>\n\t<li|>a</li>\n</ul>", "x"), String("<ul>\n\t<lix|>a</lix>\n</ul>"));
+	CHECK_EQ(renamed("<my-card|>a</my-card>", "s"), String("<my-cards|>a</my-cards>"));
+	// The caret comes out where the text is, with the partner before it too.
+	CHECK_EQ(renamed("<p>a</p|>", "r"), String("<pr>a</pr|>"));
+	// Not a name: a space, an attribute, the text, a tag with no end tag or a void one, and a name that would be empty.
+	CHECK_EQ(renamed("<div|>x</div>", " "), String("<plain>"));
+	CHECK_EQ(renamed("<div cla|ss=\"a\">x</div>", "z"), String("<plain>"));
+	CHECK_EQ(renamed("<div>x|</div>", "z"), String("<plain>"));
+	CHECK_EQ(renamed("<div|>x", "s"), String("<plain>"));
+	CHECK_EQ(renamed("<br|>", "s"), String("<plain>"));
+	CHECK_EQ(renamed("<[d]>x</d>", ""), String("<plain>"));
+	// A selection that reaches out of the name is the editor's own.
+	CHECK_EQ(renamed("<di[v>x</di]v>", "s"), String("<plain>"));
+}
+
+// The tokens of a <script> body as "kind:text" words.
+static String script_words(const String &p_html) {
+	const Ref<LangDocument> doc = LangDocument::analyse("res://t.html", p_html);
+	String out;
+	for (const LangToken &t : doc->get_tokens()) {
+		const String kind = lang_token_kind_name(t.kind);
+		if (kind.begins_with("script.")) {
+			out += (out.is_empty() ? "" : " ") + kind.substr(7) + ":" + doc->get_text_in(t.range());
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Editing] script bodies: JavaScript and JSON are coloured by word, any other type is plain") {
+	CHECK_EQ(script_words("<script>const a = \"x\"; // note\n</script>"), String("keyword:const text:a punct:= string:\"x\" punct:; comment:// note"));
+	CHECK_EQ(script_words("<script>/* one\ntwo */ f(1.5e+3, 0x1F, 'q', `t\n${a}`);</script>"), String("comment:/* one\ntwo */ text:f punct:( number:1.5e+3 punct:, number:0x1F punct:, string:'q' punct:, string:`t\n${a}` punct:) punct:;"));
+	CHECK_EQ(script_words("<script>if (a >= b && !c) { return a / 2; }</script>"), String("keyword:if punct:( text:a punct:>= text:b punct:&& punct:! text:c punct:) punct:{ keyword:return text:a punct:/ number:2 punct:; punct:}"));
+	CHECK_EQ(script_words("<script type=\"module\">import x from './x.js';</script>"), String("keyword:import text:x keyword:from string:'./x.js' punct:;"));
+	CHECK_EQ(script_words("<script type=\"application/json\" id=\"html-sample-model\">{\"a\": [1, true, null, \"b\\\"c\"]}</script>"), String("punct:{ string:\"a\" punct:: punct:[ number:1 punct:, keyword:true punct:, keyword:null punct:, string:\"b\\\"c\" punct:] punct:}"));
+	// JSON has three keywords, not JavaScript's.
+	CHECK_EQ(script_words("<script type=\"application/json\">[return, false]</script>"), String("punct:[ text:return punct:, keyword:false punct:]"));
+	// A type the engine knows nothing of is one plain run; a script with no text has no token.
+	CHECK_EQ(script_words("<script type=\"text/template\">if (a) { b }</script>"), String("text:if (a) { b }"));
+	CHECK_EQ(script_words("<script></script>"), String(""));
+	// An unterminated string or comment ends with the line or the body, and does not take the tag with it.
+	CHECK_EQ(script_words("<script>var a = 'oops\nvar b;</script><p>x</p>"), String("keyword:var text:a punct:= string:'oops keyword:var text:b punct:;"));
+	CHECK_EQ(script_words("<script>a /* open</script><p>x</p>"), String("text:a comment:/* open"));
 }
 
 // ---- Typing ----
@@ -675,6 +817,164 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] commands: toggle comment ke
 	editor->jump_to_match();
 	CHECK_EQ(edit->get_caret_line(), 0);
 	CHECK_EQ(edit->get_caret_column(), 3);
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] commands: jump goes between the two quotes of a value") {
+	CodeEdit *edit = make_focused_edit("res://t.html", "<a href=\"x\">y</a>");
+	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(edit);
+	edit->set_caret_line(0);
+	edit->set_caret_column(8);
+	editor->jump_to_match();
+	CHECK_EQ(edit->get_caret_column(), 11);
+	editor->jump_to_match();
+	CHECK_EQ(edit->get_caret_column(), 8);
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] tag pairs: typing, Backspace and Delete in a name rename the other tag, in one undo step") {
+	CodeEdit *edit = make_focused_edit("res://page.html", "<div>\n\tx\n</div>\n");
+	edit->set_caret_line(0);
+	edit->set_caret_column(4);
+	send_text("s");
+	CHECK_EQ(edit->get_text(), String("<divs>\n\tx\n</divs>\n"));
+	CHECK_EQ(edit->get_caret_column(), 5);
+	edit->undo();
+	CHECK_EQ(edit->get_text(), String("<div>\n\tx\n</div>\n"));
+	edit->redo();
+	CHECK_EQ(edit->get_text(), String("<divs>\n\tx\n</divs>\n"));
+	SEND_GUI_ACTION("ui_text_backspace");
+	CHECK_EQ(edit->get_text(), String("<div>\n\tx\n</div>\n"));
+	CHECK_EQ(edit->get_caret_column(), 4);
+
+	// The end tag leads the start tag, Delete included, and the caret stays in the name it is in.
+	edit->set_caret_line(2);
+	edit->set_caret_column(2);
+	SEND_GUI_ACTION("ui_text_delete");
+	CHECK_EQ(edit->get_text(), String("<iv>\n\tx\n</iv>\n"));
+	CHECK_EQ(edit->get_caret_line(), 2);
+	CHECK_EQ(edit->get_caret_column(), 2);
+
+	// Outside a name the editor types as it always did: a space ends the name, an attribute is no name, and the text is text.
+	edit->set_text("<p>a</p>");
+	edit->set_caret_line(0);
+	edit->set_caret_column(2);
+	send_text(" x");
+	CHECK_EQ(edit->get_text(), String("<p x>a</p>"));
+	edit->set_caret_column(5);
+	send_text("y");
+	CHECK_EQ(edit->get_text(), String("<p x>ya</p>"));
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] folding: the folds follow a line typed while the new analysis is on its way") {
+	CodeEdit *edit = make_edit("res://t.css", ".a {\n\tx: y;\n}\n.b {\n\tx: y;\n}\n");
+	SceneTree::get_singleton()->get_root()->add_child(edit);
+	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(edit);
+	REQUIRE(editor);
+	edit->set_line_folding_enabled(true);
+	CHECK(edit->can_fold_line(0));
+	CHECK(edit->can_fold_line(3));
+
+	// A line typed above both rules: the document is behind, and the folds are already on the lines the rules moved to.
+	edit->insert_text("\n", 0, 0);
+	CHECK_FALSE(editor->is_document_current());
+	CHECK_FALSE(edit->can_fold_line(0));
+	CHECK(edit->can_fold_line(1));
+	CHECK(edit->can_fold_line(4));
+	CHECK_FALSE(edit->can_fold_line(3));
+	edit->fold_line(1);
+	CHECK_EQ(edit->get_visible_line_count_in_range(1, 3), 1);
+	edit->unfold_all_lines();
+
+	// A line typed inside the first rule makes its fold longer, and Enter at the end of the line that opens one keeps it there.
+	edit->insert_text("\n", 2, 0);
+	CHECK(edit->can_fold_line(1));
+	edit->fold_line(1);
+	CHECK_EQ(edit->get_visible_line_count_in_range(1, 4), 1);
+	edit->unfold_all_lines();
+	edit->insert_text("\n", 1, 4);
+	CHECK(edit->can_fold_line(1));
+	CHECK_FALSE(edit->can_fold_line(2));
+
+	// The analysis lands on the same folds.
+	for (int i = 0; i < 400 && !editor->is_document_current(); i++) {
+		MessageQueue::get_singleton()->flush();
+		OS::get_singleton()->delay_usec(2000);
+	}
+	CHECK(editor->is_document_current());
+	CHECK(edit->can_fold_line(1));
+	CHECK_FALSE(edit->can_fold_line(2));
+	CHECK(edit->can_fold_line(6));
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Editing] the context menu of a text edit gets the commands, once") {
+	CodeEdit *edit = make_focused_edit("res://t.css", ".a {\n\tx: y;\n}\n");
+	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(edit);
+	editor->add_context_menu_entries();
+	editor->add_context_menu_entries();
+	PopupMenu *menu = edit->get_menu();
+	const auto find = [&](const String &p_text) {
+		int found = -1;
+		for (int i = 0; i < menu->get_item_count(); i++) {
+			if (menu->get_item_text(i) == p_text) {
+				CHECK_EQ(found, -1);
+				found = i;
+			}
+		}
+		return found;
+	};
+	const int toggle = find("Toggle Comment");
+	const int jump = find("Jump to Matching Bracket or Tag");
+	const int fold = find("Fold/Unfold Line");
+	const int fold_all = find("Fold All Lines");
+	const int unfold_all = find("Unfold All Lines");
+	REQUIRE_GE(toggle, 0);
+	REQUIRE_GE(jump, 0);
+	REQUIRE_GE(fold, 0);
+	REQUIRE_GE(fold_all, 0);
+	REQUIRE_GE(unfold_all, 0);
+	CHECK_GE(find("Reformat Code"), 0);
+	const auto press = [&](int p_index) {
+		menu->emit_signal(SceneStringName(id_pressed), menu->get_item_id(p_index));
+	};
+
+	// Fold/Unfold Line is for a line that can fold.
+	edit->set_caret_line(1);
+	menu->emit_signal("about_to_popup");
+	CHECK(menu->is_item_disabled(fold));
+	edit->set_caret_line(0);
+	menu->emit_signal("about_to_popup");
+	CHECK_FALSE(menu->is_item_disabled(fold));
+	press(fold);
+	CHECK(edit->is_line_folded(0));
+	press(fold);
+	CHECK_FALSE(edit->is_line_folded(0));
+	press(fold_all);
+	CHECK(edit->is_line_folded(0));
+	press(unfold_all);
+	CHECK_FALSE(edit->is_line_folded(0));
+
+	// Toggle Comment on the selection, Jump to the partner of the bracket the caret is next to.
+	edit->select(0, 0, 2, 1);
+	press(toggle);
+	CHECK_EQ(edit->get_text(), String("/* .a { */\n\t/* x: y; */\n/* } */\n"));
+	press(toggle);
+	CHECK_EQ(edit->get_text(), String(".a {\n\tx: y;\n}\n"));
+	edit->deselect();
+	edit->set_caret_line(0);
+	edit->set_caret_column(3);
+	press(jump);
+	CHECK_EQ(edit->get_caret_line(), 2);
+	edit->set_editable(false);
+	menu->emit_signal("about_to_popup");
+	CHECK(menu->is_item_disabled(toggle));
+	CHECK_FALSE(menu->is_item_disabled(jump));
 	SceneTree::get_singleton()->get_root()->remove_child(edit);
 	memdelete(edit);
 }
