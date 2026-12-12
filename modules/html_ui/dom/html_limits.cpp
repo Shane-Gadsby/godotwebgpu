@@ -30,6 +30,8 @@
 
 #include "html_limits.h"
 
+#include "html_image_header.h"
+
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 
@@ -173,6 +175,34 @@ bool ResourceGate::image_size_ok(const String &p_path, int p_width, int p_height
 		return false;
 	}
 	return true;
+}
+
+bool ResourceGate::image_data_header_ok(const String &p_name, const uint8_t *p_data, int64_t p_length, Vector2i *r_size) const {
+	Vector2i size;
+	if (!html_ui_image_header_size(p_data, p_length, size, p_name)) {
+		if (r_size) {
+			*r_size = Vector2i();
+		}
+		return true;
+	}
+	if (r_size) {
+		*r_size = size;
+	}
+	return image_size_ok(p_name, size.x, size.y);
+}
+
+bool ResourceGate::image_file_header_ok(const String &p_path, Vector2i *r_size) const {
+	Vector2i size;
+	if (!html_ui_image_file_header_size(p_path, size)) {
+		if (r_size) {
+			*r_size = Vector2i();
+		}
+		return true;
+	}
+	if (r_size) {
+		*r_size = size;
+	}
+	return image_size_ok(p_path, size.x, size.y);
 }
 
 // ---- UpdateBudget ----

@@ -287,6 +287,7 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	if (r_env.forced_colors) {
 		r_env.prefers_contrast = 3; // custom: the palette is not the author's
 	}
+	r_env.prefers_reduced_sound = is_sound_reduced();
 	r_env.text_scale = CLAMP(text_scale * project_a11y.text_scale, 0.25f, 4.0f);
 	r_env.min_font_size = MAX(min_font_size, project_a11y.min_font_size);
 }
