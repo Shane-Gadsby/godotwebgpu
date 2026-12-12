@@ -148,7 +148,7 @@ TEST_CASE("[HtmlUI][Compositing] a backdrop-filter inside an opacity or a filter
 TEST_CASE("[HtmlUI][Compositing] background-blend-mode is a list that repeats over the layers") {
 	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div>", "#a { background-image: linear-gradient(red, blue), linear-gradient(blue, red), linear-gradient(red, red); background-blend-mode: multiply, screen }"
 																" #b { background-image: linear-gradient(red, blue); background-blend-mode: wobble }");
-	CHECK(p.computed("a", "background-blend-mode") == "multiply, screen, multiply");
+	CHECK(p.computed("a", "background-blend-mode") == "multiply, screen"); // Chrome keeps the list as written, it is only cycled when painting
 	CHECK(p.computed("b", "background-blend-mode") == "normal");
 }
 

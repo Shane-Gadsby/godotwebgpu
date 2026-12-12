@@ -584,6 +584,71 @@ struct BackgroundLayer {
 	uint8_t attachment = 0; // 0 scroll, 1 fixed, 2 local
 	uint8_t blend_mode = 0; // background-blend-mode: how the layer blends with the layers below it and the background colour (BlendMode)
 };
+// What each background longhand's list was written with, for getComputedStyle only. Chrome keeps a longhand's own list as its computed
+// value (three positions for one image, one size for three images, nothing written reads as the initial value alone), where
+// background_layers has one entry per image and cycles every list over them. `count` is the number of values written (0: not
+// written, the initial value); `layers[i]` holds value i of the fields its longhand owns. IMAGE only counts, the images are the layers.
+struct BackgroundWritten {
+	enum Kind : uint8_t {
+		IMAGE,
+		POSITION_X,
+		POSITION_Y,
+		SIZE,
+		REPEAT,
+		ORIGIN,
+		CLIP,
+		ATTACHMENT,
+		BLEND_MODE,
+		KIND_COUNT
+	};
+	uint16_t count[KIND_COUNT] = {};
+	Vector<BackgroundLayer> layers;
+	// Value i of a longhand from a layer holding it.
+	void set(Kind p_kind, int p_index, const BackgroundLayer &p_src) {
+		if (layers.size() <= p_index) {
+			layers.resize(p_index + 1);
+		}
+		BackgroundLayer &d = layers.write[p_index];
+		switch (p_kind) {
+			case POSITION_X:
+				d.position[0] = p_src.position[0];
+				break;
+			case POSITION_Y:
+				d.position[1] = p_src.position[1];
+				break;
+			case SIZE:
+				d.size[0] = p_src.size[0];
+				d.size[1] = p_src.size[1];
+				d.size_keyword = p_src.size_keyword;
+				break;
+			case REPEAT:
+				d.repeat_x = p_src.repeat_x;
+				d.repeat_y = p_src.repeat_y;
+				break;
+			case ORIGIN:
+				d.origin = p_src.origin;
+				break;
+			case CLIP:
+				d.clip = p_src.clip;
+				break;
+			case ATTACHMENT:
+				d.attachment = p_src.attachment;
+				break;
+			case BLEND_MODE:
+				d.blend_mode = p_src.blend_mode;
+				break;
+			default:
+				break;
+		}
+	}
+	// A longhand's whole list from another style's (inherit, initial).
+	void copy(Kind p_kind, const BackgroundWritten &p_from) {
+		count[p_kind] = p_from.count[p_kind];
+		for (int i = 0; i < p_from.count[p_kind] && i < p_from.layers.size(); i++) {
+			set(p_kind, i, p_from.layers[i]);
+		}
+	}
+};
 struct Shadow {
 	Color color;
 	float offset_x = 0.0f;
@@ -1145,6 +1210,7 @@ struct ComputedStyle {
 	// What the background-* longhands were set to when no layer has an image: the layers are then dropped from background_layers (nothing
 	// paints, and the rest of the module reads a non-empty list as "has a background"), but getComputedStyle still answers them as Chrome does.
 	Vector<BackgroundLayer> background_layers_unpainted;
+	BackgroundWritten background_written;
 	Vector<Shadow> box_shadow;
 	Vector<TransformFunction> transform;
 	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.

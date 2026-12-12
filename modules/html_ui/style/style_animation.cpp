@@ -616,6 +616,12 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 				for (int i = 0; i < from.background_layers.size(); i++) {
 					out.background_layers.write[i].position[axis] = lerp_length(from.background_layers[i].position[axis], to.background_layers[i].position[axis], t);
 				}
+				// getComputedStyle reads the animated list, one value per image.
+				const BackgroundWritten::Kind kind = axis == 0 ? BackgroundWritten::POSITION_X : BackgroundWritten::POSITION_Y;
+				out.background_written.count[kind] = (uint16_t)out.background_layers.size();
+				for (int i = 0; i < out.background_layers.size(); i++) {
+					out.background_written.set(kind, i, out.background_layers[i]);
+				}
 				return true;
 			}
 			return discrete();

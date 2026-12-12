@@ -1201,7 +1201,8 @@ float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
 	float size;
 	if (p_ax == 0) {
 		float w = length_to_border_box(e, p_it.id, s.width, true, -1.0f, -1.0f);
-		if (p_kind == 2) {
+		// A definite preferred size is its own minimum contribution (CSS Grid 6.6): min-width: auto, overflow and the content do not lower it.
+		if (p_kind == 2 && !(w >= 0.0f && s.width.kind == Length::FIXED)) {
 			if (s.min_width.kind != Length::AUTO) {
 				const float mv = length_to_border_box(e, p_it.id, s.min_width, true, -1.0f);
 				return MAX(0.0f, mv) + margins;
@@ -1211,7 +1212,7 @@ float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
 				return margins;
 			}
 			const float content = e.min_content_width(p_it.id);
-			float m = w >= 0.0f && s.width.kind == Length::FIXED ? MIN(w, content) : content;
+			float m = content;
 			const float max_w = e.clamp_width(p_it.id, 1e9f, -1.0f);
 			if (max_w < 1e8f) {
 				m = MIN(m, max_w);
@@ -1230,7 +1231,7 @@ float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
 		size = e.clamp_width(p_it.id, w, -1.0f);
 	} else {
 		float h = length_to_border_box(e, p_it.id, s.height, false, -1.0f);
-		if (p_kind == 2) {
+		if (p_kind == 2 && !(h >= 0.0f && s.height.kind == Length::FIXED)) {
 			if (s.min_height.kind != Length::AUTO) {
 				const float mv = length_to_border_box(e, p_it.id, s.min_height, false, -1.0f);
 				return MAX(0.0f, mv) + margins;
@@ -1240,7 +1241,7 @@ float GridLayout::contribution(GridItem &p_it, int p_ax, int p_kind) {
 				return margins + p_it.shim_top + p_it.shim_bottom;
 			}
 			const float content = measure_content_height(p_it);
-			float m = h >= 0.0f && s.height.kind == Length::FIXED ? MIN(h, content) : content;
+			float m = content;
 			const float max_h = e.clamp_height(p_it.id, 1e9f, -1.0f);
 			if (max_h < 1e8f) {
 				m = MIN(m, max_h);
