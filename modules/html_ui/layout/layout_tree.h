@@ -258,6 +258,13 @@ struct Box {
 	int32_t raw_begin = 0;
 	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
+	// Text text-overflow: ellipsis cut away (Chrome keeps it where it would be: the dump and Range.getClientRects report it). Never drawn,
+	// hit or selected; `after` is how many of text_fragments come before it.
+	struct HiddenText {
+		int32_t after = 0;
+		Rect2 rect;
+	};
+	Vector<HiddenText> hidden_text;
 	Vector<InlineFragment> inline_fragments; // BOX_INLINE only, and the first line's one rectangle of an inline formatting context root with first_line_style
 	const ComputedStyle *first_line_style = nullptr; // IFC root: the background of its ::first-line (only those properties are set), painted over inline_fragments[0]
 	// Multi-column layout (multicol_layout.cpp). A block container cut over several columns has one rectangle per column it

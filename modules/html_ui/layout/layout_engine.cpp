@@ -866,6 +866,9 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 			f.baseline += f.baseline_x ? p_delta.x : p_delta.y;
 			f.alpha_baseline += f.baseline_x ? p_delta.x : p_delta.y;
 		}
+		for (int i = 0; i < bx.hidden_text.size(); i++) {
+			bx.hidden_text.write[i].rect.position += p_delta;
+		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			bx.inline_fragments.write[i].border_rect.position += p_delta;
 		}

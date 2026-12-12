@@ -1616,6 +1616,7 @@ void FlowCtx::free_ifc_results(BoxId p_root) {
 			}
 		}
 		bx.text_fragments.clear();
+		bx.hidden_text.clear();
 		bx.inline_fragments.clear();
 		bx.first_line_style = nullptr;
 		if (id == p_root) {
@@ -1763,6 +1764,9 @@ struct Piece {
 	float oh_start = 0.0f; // a ruby column: how far its annotation reaches over the text before it and after it (ruby-overhang)
 	float oh_end = 0.0f;
 	bool last_line = false; // TEXT on the last line of the paragraph
+	bool hidden = false; // text-overflow: ellipsis cut the line before this piece: it keeps its natural place beyond the ellipsis, takes no room on the line and is never drawn
+	int cut_lo = 0; // TEXT cut by an ellipsis: where the piece began and ended before the cut
+	int cut_hi = 0;
 };
 
 struct LineFragmentRec {
@@ -2776,6 +2780,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 								c--;
 							}
 							p.full_w = p.w;
+							p.cut_hi = p.hi;
 							p.hi = c;
 							p.w = a2 - acc;
 							// Recompute width for [lo, hi).
@@ -2802,11 +2807,26 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
 				}
 				if (cut_piece >= 0 || acc > limit) {
-					// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
+					// What comes after the cut is hidden, not dropped (Chrome keeps it at its natural place beyond the ellipsis, so the
+					// boxes it makes and the text it holds have the geometry they would have without the cut). A line-clamp cut and a
+					// line with bidirectional text drop it, as before.
+					const bool keep_hidden = !clamp_here && !ifc.has_bidi;
 					LocalVector<Piece> kept;
 					bool dropping = false;
 					for (int pi = 0; pi < (int)pieces.size(); pi++) {
 						Piece &p = pieces[pi];
+						const bool box_part = p.kind == PK_TEXT || p.kind == PK_ATOMIC || p.kind == PK_OPEN || p.kind == PK_CLOSE;
+						if (keep_hidden && box_part && (pi > cut_piece || (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo))) {
+							if (pi == cut_piece) {
+								p.hi = p.cut_hi; // nothing of it fits: all of it is hidden
+								p.w = p.full_w;
+								p.full_w = 0.0f;
+								p.ellipsis = false;
+							}
+							p.hidden = true;
+							kept.push_back(p);
+							continue;
+						}
 						if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
 							dropping = true;
 							continue;
@@ -2821,7 +2841,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					}
 					// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
 					for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
-						if (kept[pi].kind == PK_TEXT) {
+						if (kept[pi].kind == PK_TEXT && !kept[pi].hidden) {
 							kept[pi].ellipsis = true;
 							break;
 						}
@@ -2829,7 +2849,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					pieces = kept;
 					used = 0.0f;
 					for (const Piece &p : pieces) {
-						used += p.w;
+						if (!p.hidden) {
+							used += p.w;
+						}
 					}
 					used += line_ell_w;
 					ellipsized = true;
@@ -2859,6 +2881,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				if (p.kind == PK_TEXT) {
 					if (acc + p.w > limit) {
 						float a2 = acc;
+						p.cut_lo = p.lo;
+						p.cut_hi = p.hi;
 						if (!p.seg_rtl) {
 							int c = p.hi;
 							while (c > p.lo && a2 + ifc.adv[c - 1] <= limit) {
@@ -2905,6 +2929,19 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				LocalVector<Piece> kept;
 				for (int pi = 0; pi < (int)pieces.size(); pi++) {
 					Piece &p = pieces[pi];
+					const bool box_part = p.kind == PK_TEXT || p.kind == PK_ATOMIC || p.kind == PK_OPEN || p.kind == PK_CLOSE;
+					if (cut && !clamp_here && box_part && (pi < boundary || (pi == boundary && (p.kind == PK_ATOMIC || (p.kind == PK_TEXT && p.hi <= p.lo))))) {
+						// Cut away at the left: it stays where it would be, past the ellipsis.
+						if (pi == boundary && p.kind == PK_TEXT) {
+							p.lo = p.cut_lo;
+							p.hi = p.cut_hi;
+							p.w = p.full_w;
+							p.full_w = 0.0f;
+						}
+						p.hidden = true;
+						kept.push_back(p);
+						continue;
+					}
 					if (cut && (p.kind == PK_TEXT || p.kind == PK_ATOMIC) && (pi < boundary || (pi == boundary && (p.kind == PK_ATOMIC || p.hi <= p.lo)))) {
 						continue;
 					}
@@ -2916,7 +2953,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				pieces = kept;
 				used = 0.0f;
 				for (const Piece &p : pieces) {
-					used += p.w;
+					if (!p.hidden) {
+						used += p.w;
+					}
 				}
 				used += line_ell_w;
 				ellipsized = true;
@@ -2928,7 +2967,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			bool placed = false;
 			for (Piece &p : pieces) {
 				p.ell_leading = false;
-				if (p.kind == PK_TEXT) {
+				if (p.kind == PK_TEXT && !p.hidden) {
 					p.ellipsis = !placed;
 					p.ell_leading = !placed;
 					placed = true;
@@ -2949,6 +2988,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			auto text_beside = [&](int p_from, int p_step) {
 				for (int k = p_from; k >= 0 && k < (int)pieces.size(); k += p_step) {
 					const Piece &q = pieces[k];
+					if (q.hidden) {
+						return false;
+					}
 					if (q.kind == PK_OPEN || q.kind == PK_CLOSE) {
 						if (q.w > 0.0f) {
 							return false; // the edge of an inline box (padding, border) is in between
@@ -3037,9 +3079,38 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		// Logical x positions from the line's start edge (a leading ellipsis takes the first of it).
 		float x = ell_leading ? line_ell_w : 0.0f;
+		float natural_x = x; // where the next hidden piece goes: after the text as it was before the cut
+		if (visual && ellipsized && !pieces.is_empty() && pieces[0].hidden) {
+			// A right-to-left line cut at its left: what is hidden goes left of what is shown, back from where the shown text would begin
+			// had the cut not taken part of it.
+			int first = 0;
+			while (first < (int)pieces.size() && pieces[first].hidden) {
+				first++;
+			}
+			float end = x;
+			for (int k = first; k < (int)pieces.size(); k++) {
+				if (pieces[k].kind == PK_TEXT && !pieces[k].hidden) {
+					end -= pieces[k].full_w > pieces[k].w ? pieces[k].full_w - pieces[k].w : 0.0f;
+					break;
+				}
+			}
+			for (int k = first - 1; k >= 0; k--) {
+				end -= pieces[k].w;
+				pieces[k].x = end;
+			}
+		}
 		for (Piece &p : pieces) {
+			if (p.hidden) {
+				if (visual) {
+					continue; // placed above
+				}
+				p.x = natural_x;
+				natural_x += p.w;
+				continue;
+			}
 			p.x = x;
 			x += p.w;
+			natural_x = p.x + (p.ellipsis && p.full_w > p.w ? p.full_w : p.w);
 		}
 		const float total = x + (ellipsized ? line_ell_w : 0.0f);
 		(void)total;
@@ -3404,6 +3475,14 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					float by = box_baseline(tb.parent);
 					// Chrome reports (Range.getClientRects) a pre-wrap line's leading spaces, the spaces that hang at its end and
 					// a preserved newline as fragments of their own.
+					if (p.hidden) {
+						// Cut away by the ellipsis: where it would be, for the geometry, and nothing to draw.
+						Box::HiddenText ht;
+						ht.after = tb.text_fragments.size();
+						ht.rect = Rect2(phys_x(p.x, p.w), by - m.font_asc, ceil_lu(p.w), m.font_asc + m.font_desc);
+						tb.hidden_text.push_back(ht);
+						break;
+					}
 					auto emit = [&](int p_lo, int p_hi, float p_x, float p_w, bool p_ellipsis) {
 						TextFragment f;
 						f.shaped = ts->shaped_text_substr(ifc.para, p_lo, p_hi - p_lo);
@@ -3519,6 +3598,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case PK_ATOMIC: {
 					const Item &it = ifc.items[p.item];
 					Box &ab = b(p.box);
+					ab.position_hidden = p.hidden; // cut away by the ellipsis: placed where it would be, never painted or hit
 					const InlineMetrics &pm = get_metrics(ab.parent, get_metrics);
 					(void)pm;
 					float base_y;

@@ -419,6 +419,9 @@ void FlowCtx::map_frame_subtree(BoxId p_root, const FrameXf &p_xf) {
 			}
 			p_xf.baseline(f.baseline, was_x, f.baseline, f.baseline_x);
 		}
+		for (int i = 0; i < bx.hidden_text.size(); i++) {
+			bx.hidden_text.write[i].rect = p_xf.rect(bx.hidden_text[i].rect);
+		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			InlineFragment &f = bx.inline_fragments.write[i];
 			f.border_rect = p_xf.rect(f.border_rect);

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_ellipsis_hidden_more</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* More lines cut by text-overflow: ellipsis (Chrome 159): an inline-block after the cut, boxes with padding and border that the cut passes through or that lie past it, nested boxes, a line where nothing of the first text fits, a right-to-left line and a centred one. Everything cut away keeps its natural place. */
+div{width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+.n{width:30px}
+.r{direction:rtl}
+.c{text-align:center}
+.p{width:210px}
+span{background:#ddd}
+b{background:#bbb}
+.pb{padding:0 6px;border:2px solid #888}
+.ib{display:inline-block;width:40px;height:10px;background:#999}
+</style>
+</head>
+<body>
+<div id="f">abc def ghi jkl <span class="ib" id="f1"></span> end <b id="f2">bold</b></div>
+<div id="g">Go <span class="pb" id="g1">straddling the cut point</span> tail <span class="pb" id="g2">late</span></div>
+<div id="h">Lead <span id="h1">one <b id="h2">two</b> <u>three</u> four</span> five</div>
+<div id="i" class="n">Hello <span id="i1">world</span> <b id="i2">more</b></div>
+<div id="j" class="r">Right <span class="pb" id="j1">to left text</span> with <b id="j2">more</b> after</div>
+<div id="k" class="c">Centred <span id="k1">text that is much too long to fit</span> <b id="k2">end</b></div>
+<div id="l" class="p">Wide <span id="l1">enough for several words</span> and <b id="l2">a bold stretch of text</b> and <span class="pb" id="l3">padded</span> tail</div>
+<div id="m" class="r p">Wide <span id="m1">enough for several words</span> and <b id="m2">a bold stretch of text</b> and <span class="pb" id="m3">padded</span> tail</div>
+</body>
+</html>

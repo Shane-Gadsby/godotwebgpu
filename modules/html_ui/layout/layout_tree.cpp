@@ -433,7 +433,14 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 			continue; // Blink reports no client rects for the text of an option.
 		}
 		Array &arr = text_rects[parent];
-		for (int f = 0; f < bx.text_fragments.size(); f++) {
+		int hidden_at = 0; // the next of bx.hidden_text to report: those cut away by an ellipsis come in line order with the rest
+		for (int f = 0; f <= bx.text_fragments.size(); f++) {
+			while (hidden_at < bx.hidden_text.size() && bx.hidden_text[hidden_at].after <= f) {
+				arr.push_back(rect_array(bx.hidden_text[hidden_at++].rect));
+			}
+			if (f == bx.text_fragments.size()) {
+				break;
+			}
 			const TextFragment &tf = bx.text_fragments[f];
 			if (tf.ellipsis && tf.unclipped_width > 0.0f) {
 				const float x = tf.ellipsis_leading ? tf.rect.position.x + tf.rect.size.x - tf.unclipped_width : tf.rect.position.x; // the cut text ends where the kept text does
