@@ -1552,6 +1552,9 @@
 		<member name="text_editor/behavior/formatting/css_hex_color_case" type="int" setter="" getter="">
 			The case [b]Reformat Code[/b] gives hex colours in CSS: [b]Keep[/b] leaves each as written (Rider's default), [b]Lower Case[/b] or [b]Upper Case[/b] rewrites them. Only a value that is a colour changes; ids, urls and strings never do.
 		</member>
+		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_max" type="int" setter="" getter="">
+			The most blank lines left before a function or class in a script file (Rider's [i]Maximum blank lines around top level classes and functions[/i]). More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
+		</member>
 		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_min" type="int" setter="" getter="">
 			The blank lines [b]Reformat Code[/b] adds before a function or class in a script file when there are fewer. Rider adds none. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
 		</member>
@@ -1602,8 +1605,6 @@
 		</member>
 		<member name="text_editor/behavior/formatting/html_max_line_length" type="int" setter="" getter="">
 			The column where [b]Reformat Code[/b] wraps the attributes of a tag and the text of an element, always at a space that was already there. [code]0[/code] never wraps. A project's [code].editorconfig[/code] overrides it ([code]max_line_length[/code]).
-		<member name="text_editor/behavior/formatting/gdscript_blank_lines_before_members_max" type="int" setter="" getter="">
-			The most blank lines left before a function or class in a script file (Rider's [i]Maximum blank lines around top level classes and functions[/i]). More are removed. Changing it overrides the preset; a project's [code].editorconfig[/code] overrides it in turn.
 		</member>
 		<member name="text_editor/behavior/general/empty_selection_clipboard" type="bool" setter="" getter="">
 			If [code]true[/code], copying or cutting without a selection is performed on all lines with a caret. Otherwise, copy and cut require a selection.
