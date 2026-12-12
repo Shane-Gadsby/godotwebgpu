@@ -795,6 +795,41 @@ bool HtmlUITester::assert_text(const Variant &p_target, const String &p_expected
 	return true;
 }
 
+// What the page shows of an element's text: the text boxes below it as layout made them, so a translation applies and what a
+// binding wrote is as it was written.
+String HtmlUITester::get_shown_text(const Variant &p_target) {
+	HtmlView *v = _view();
+	const NodeId n = _resolve(p_target, "get_shown_text");
+	if (!v || n == INVALID_NODE) {
+		return String();
+	}
+	v->update_now();
+	const LayoutTree &tree = v->get_layout_tree();
+	const Dom &dom = v->get_dom();
+	String out;
+	for (NodeId t = dom.next_in_tree_order(n, n); t != INVALID_NODE; t = dom.next_in_tree_order(t, n)) {
+		if (dom.get(t).type == NODE_TEXT) {
+			const BoxId *box = tree.node_to_box.getptr(t);
+			if (box) {
+				out += tree.boxes[*box].text;
+			}
+		}
+	}
+	return out.strip_edges();
+}
+
+bool HtmlUITester::assert_shown_text(const Variant &p_target, const String &p_expected, bool p_contains) {
+	if (_resolve(p_target, "assert_shown_text") == INVALID_NODE) {
+		return false;
+	}
+	const String text = get_shown_text(p_target);
+	const bool ok = p_contains ? text.contains(p_expected.strip_edges()) : text == p_expected.strip_edges();
+	if (!ok) {
+		return _fail(vformat("assert_shown_text: %s shows \"%s\", expected %s\"%s\".", _target_text(p_target), text, p_contains ? "text containing " : "", p_expected.strip_edges()));
+	}
+	return true;
+}
+
 bool HtmlUITester::assert_visible(const Variant &p_target, bool p_visible) {
 	HtmlView *v = _view();
 	const NodeId n = _resolve(p_target, "assert_visible", p_visible);
@@ -1108,6 +1143,8 @@ void HtmlUITester::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("assert_exists", "selector", "count"), &HtmlUITester::assert_exists, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("assert_missing", "selector"), &HtmlUITester::assert_missing);
 	ClassDB::bind_method(D_METHOD("assert_text", "target", "expected", "contains"), &HtmlUITester::assert_text, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("get_shown_text", "target"), &HtmlUITester::get_shown_text);
+	ClassDB::bind_method(D_METHOD("assert_shown_text", "target", "expected", "contains"), &HtmlUITester::assert_shown_text, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("assert_visible", "target", "visible"), &HtmlUITester::assert_visible, DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("assert_style", "target", "property", "expected"), &HtmlUITester::assert_style);
 	ClassDB::bind_method(D_METHOD("assert_attribute", "target", "name", "expected"), &HtmlUITester::assert_attribute);

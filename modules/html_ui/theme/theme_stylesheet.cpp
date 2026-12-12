@@ -1765,6 +1765,12 @@ void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetRes
 	Vector<Ref<Resource>> dependencies;
 	expand_imports(sheet, 0, stack, text, segments, dependencies, r_result.warnings, true);
 	// An edit of an imported sheet is an edit of this one as far as the Theme is concerned: it listens to `changed` of its own.
+	// The sheet keeps them alive: a resource nobody holds leaves the cache, and the next load of its file would be another object.
+	Array held;
+	for (const Ref<Resource> &dependency : dependencies) {
+		held.push_back(dependency);
+	}
+	sheet->set_meta(SNAME("_theme_imports"), held);
 	for (const Ref<Resource> &dependency : dependencies) {
 		const Callable touch = Callable(sheet.ptr(), SNAME("emit_changed"));
 		if (!dependency->is_connected(SNAME("changed"), touch)) {

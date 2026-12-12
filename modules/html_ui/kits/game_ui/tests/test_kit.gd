@@ -825,3 +825,581 @@ func test_screens_are_labelled_for_a_screen_reader() -> void:
 	settings.show_tab("controls")
 	var b := settings.query_selector("ui-rebind[action=jump] button[data-slot=keyboard]")
 	_check(b.get_attribute("aria-label").begins_with("Jump"), "a binding button's name does not say its action: " + b.get_attribute("aria-label"))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Screens: what each one does
+
+
+func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
+	var view := await _open("hud")
+	var ui := _tester(view)
+	_check(view.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the HUD takes the mouse")
+	view.set_meter("health", 20, 100)
+	ui.settle()
+	_eq(ui.query("#health .ui-meter-numbers").text_content, "20 / 100", "the meter's numbers")
+	_check(ui.query("#health").has_class("-low"), "a meter under a quarter is not marked low")
+	var fill := ui.get_rect("#health .ui-meter-fill").size.x
+	var track := ui.get_rect("#health .ui-meter-track").size.x
+	_check(absf(fill / (track - 2.0) - 0.2) < 0.05, "the fill is %f of the track, expected 0.2" % (fill / track))
+	view.set_meter("health", 100, 100)
+	ui.settle()
+	_check(not ui.query("#health").has_class("-low"), "a full meter is marked low")
+	view.set_objective("Reach the lighthouse")
+	_check(ui.assert_shown_text("#objective", "Reach the lighthouse"), "objective")
+	view.set_ammo(7, 42)
+	_check(ui.assert_text("#ammo", "7") and ui.assert_text("#reserve", "/ 42"), "ammo")
+	view.show_interact("interact", "Open the door")
+	_check(ui.assert_visible("#interact"), "the interact prompt is not showing")
+	view.hide_interact()
+	_check(ui.assert_visible("#interact", false), "the interact prompt did not hide")
+	view.set_hotbar([{"icon": "S", "name": "Sword"}, {"icon": "P", "count": 3}], 1)
+	_eq(ui.query_all("#hotbar li").size(), 2, "hotbar slots")
+	_check(ui.query("#hotbar li:nth-child(2)").has_class("-selected"), "the selected slot")
+	# Notifications expire and the oldest goes when there are too many.
+	for i in 6:
+		view.notify("Line %d" % i)
+	_eq(view.get_notification_count(), view.MAX_NOTIFICATIONS, "notifications kept")
+	view._process(view.NOTIFICATION_SECONDS + 1.0)
+	_eq(view.get_notification_count(), 0, "notifications after they expire")
+	_eq(ui.query_all("#feed li").size(), 0, "feed items after they expire")
+	_drain(ui)
+
+
+func test_inventory_selects_by_focus_and_acts_on_the_selection() -> void:
+	var view := await _open("inventory")
+	var ui := _tester(view)
+	var used: Array = []
+	var equipped: Array = []
+	var dropped: Array = []
+	view.item_used.connect(func(id): used.append(id))
+	view.item_equipped.connect(func(id): equipped.append(id))
+	view.item_dropped.connect(func(id): dropped.append(id))
+	view.set_gold(250)
+	view.set_items([
+		{"id": "sword", "name": "Iron sword", "category": "weapon", "rarity": "rare", "count": 1, "equippable": true, "stats": {"Damage": 12}, "description": "Sharp."},
+		{"id": "potion", "name": "Potion", "category": "consumable", "count": 3, "usable": true},
+		{"id": "pelt", "name": "Wolf pelt", "category": "material", "count": 2, "droppable": false},
+	])
+	ui.settle()
+	_check(ui.assert_text("#gold", "250"), "gold")
+	_eq(ui.query_all(".ui-slot[data-id]").size(), 3, "item slots")
+	_check(ui.query_all(".ui-slot.-empty").size() >= 20, "empty slots fill the grid")
+	_check(ui.assert_shown_text("#item-name", "Iron sword"), "the first item is selected")
+	_check(ui.assert_shown_text("#item-stats li", "Damage12"), "stats")
+	_check(not ui.query("#equip").has_attribute("disabled"), "Equip is disabled for a weapon")
+	_check(ui.query("#use").has_attribute("disabled"), "Use is enabled for a sword")
+	# Moving the focus to a slot selects it, so a gamepad browses the details.
+	ui.focus(".ui-slot[data-id=potion]")
+	_check(ui.assert_shown_text("#item-name", "Potion"), "focus did not select the potion")
+	_check(not ui.query("#use").has_attribute("disabled") and ui.query("#equip").has_attribute("disabled"), "buttons for a consumable")
+	_check(ui.click("#use"), "click Use")
+	_eq(used, ["potion"], "item_used")
+	ui.focus(".ui-slot[data-id=pelt]")
+	_check(ui.query("#drop").has_attribute("disabled"), "a quest item can be dropped")
+	ui.focus(".ui-slot[data-id=sword]")
+	ui.click("#equip")
+	ui.click("#drop")
+	_eq(equipped, ["sword"], "item_equipped")
+	_eq(dropped, ["sword"], "item_dropped")
+	# Categories filter the grid, and the shoulder buttons step through them.
+	_check(ui.click("[data-category=consumable]"), "click a category")
+	_eq(ui.query_all(".ui-slot[data-id]").size(), 1, "slots in a category")
+	_check(ui.query("[data-category=consumable]").get_attribute("aria-selected") == "true", "the tab is not marked selected")
+	_push(InputEventAction.new())
+	var next := InputEventJoypadButton.new()
+	next.button_index = JOY_BUTTON_RIGHT_SHOULDER
+	next.pressed = true
+	_push(next)
+	_eq(view._category, "material", "the right bumper did not go to the next category")
+	# Taking an item away while it is selected leaves the grid consistent.
+	view.set_items([])
+	ui.settle()
+	_check(ui.assert_visible("#empty"), "an empty category shows no message")
+	_check(ui.query("#use").has_attribute("disabled") and ui.query("#drop").has_attribute("disabled"), "buttons with nothing selected")
+	_drain(ui)
+
+
+func test_dialogue_types_out_asks_and_finishes() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 1)
+	var view := await _open("dialogue")
+	var ui := _tester(view)
+	var chosen: Array = []
+	var finished := [false]
+	view.choice_made.connect(func(id, line): chosen.append([id, line]))
+	view.finished.connect(func(): finished[0] = true)
+	view.start([
+		{"speaker": "Marra", "text": "The lantern is failing."},
+		{"speaker": "Marra", "text": "Will you carry it?", "choices": [{"id": "yes", "text": "I will."}, {"id": "no", "text": "No.", "goto": 3}]},
+		{"speaker": "Marra", "text": "Go now."},
+		{"speaker": "Marra", "text": "Then stay."},
+	])
+	ui.settle()
+	_check(view.is_typing(), "the line did not start typing")
+	_check(ui.get_shown_text("#text").length() < "The lantern is failing.".length(), "the whole line showed at once")
+	_check(ui.assert_shown_text("#speaker", "Marra"), "speaker")
+	# Accept finishes the line, accept again moves on.
+	view.advance()
+	_check(not view.is_typing(), "accept did not finish the line")
+	_check(ui.assert_shown_text("#text", "The lantern is failing."), "the finished line")
+	_check(ui.assert_visible("#advance"), "no continue prompt")
+	view.advance()
+	view.advance()
+	_check(ui.assert_shown_text("#text", "Will you carry it?"), "second line")
+	_eq(ui.query_all("[data-choice]").size(), 2, "replies")
+	_check(ui.assert_visible("#advance", false), "the continue prompt shows while replies wait")
+	_check(ui.assert_focused("[data-choice=\"0\"]"), "the first reply has no focus")
+	# A reply can be chosen by its number.
+	_push(_key_event(KEY_2))
+	_eq(chosen, [["no", 1]], "choice_made")
+	_check(ui.assert_shown_text("#text", "") or view.is_typing(), "goto jumps to the named line")
+	view.advance()
+	_check(ui.assert_shown_text("#text", "Then stay."), "the line jumped to")
+	view.advance()
+	view.advance()
+	_check(finished[0], "finished was not emitted")
+	_drain(ui)
+	# Instant speed and reduced motion show the line whole.
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var view2 := await _open("dialogue")
+	var ui2 := _tester(view2)
+	view2.start([{"speaker": "A", "text": "All at once."}])
+	_check(not view2.is_typing(), "instant speed types")
+	_check(ui2.assert_shown_text("#text", "All at once."), "instant text")
+	_kit.settings.set_value("gameplay/text_speed", 0)
+	_kit.settings.set_value("access/reduced_motion", 2)
+	view2.start([{"speaker": "A", "text": "Reduced motion."}])
+	_check(not view2.is_typing(), "reduced motion types")
+	_drain(ui2)
+
+
+func test_shop_buys_sells_and_refuses_what_cannot_be_afforded() -> void:
+	var view := await _open("shop")
+	var ui := _tester(view)
+	var bought: Array = []
+	var sold: Array = []
+	view.bought.connect(func(id, q, c): bought.append([id, q, c]))
+	view.sold.connect(func(id, q, e): sold.append([id, q, e]))
+	view.open({"keeper": "Orrin", "gold": 100, "stock": [{"id": "potion", "name": "Potion", "price": 30, "stock": 3}, {"id": "gem", "name": "Gem", "price": 500, "stock": 1}],
+		"inventory": [{"id": "pelt", "name": "Pelt", "price": 10, "count": 4}]})
+	ui.settle()
+	_check(ui.assert_text("#gold", "100"), "gold")
+	_check(ui.query("[data-id=gem]").has_class("-cant"), "a ware that costs too much is not marked")
+	# What cannot be afforded asks for nothing.
+	ui.click("[data-id=gem]")
+	_check(ui.assert_visible("#confirm", false), "a deal opened for something unaffordable")
+	_check(ui.assert_shown_text("#message", "You cannot afford that."), "no reason given")
+	# Buy two potions: the stepper stops at what the gold buys (3 at 30 gold is 90).
+	ui.click("[data-id=potion]")
+	_check(ui.assert_visible("#confirm"), "no confirm dialog")
+	ui.click("#plus")
+	ui.click("#plus")
+	ui.click("#plus")
+	_check(ui.assert_text("#qty", "3"), "the stepper went past the stock")
+	ui.click("#minus")
+	_check(ui.assert_shown_text("#confirm-text", "Buy 2 x Potion for 60 gold?"), "confirm text")
+	ui.click("#confirm-yes")
+	_eq(bought, [["potion", 2, 60]], "bought")
+	_eq(view.get_gold(), 40, "gold after buying")
+	_check(ui.assert_text("#gold", "40"), "gold on screen")
+	_check(ui.assert_shown_text("[data-id=potion] .qty", "x1"), "stock after buying")
+	# What was bought can be sold back, and the player's list grew.
+	_check(ui.exists("[data-mode=sell][data-id=potion]"), "the potion is not on the Sell side")
+	ui.click("[data-mode=sell][data-id=pelt]")
+	ui.click("#plus")
+	ui.click("#confirm-yes")
+	_eq(sold, [["pelt", 2, 20]], "sold")
+	_eq(view.get_gold(), 60, "gold after selling")
+	# Selling the last of something removes it.
+	ui.click("[data-mode=sell][data-id=pelt]")
+	ui.click("#plus")
+	ui.click("#plus")
+	ui.click("#confirm-yes")
+	_check(not ui.exists("[data-mode=sell][data-id=pelt]"), "a sold-out item is still listed")
+	_drain(ui)
+
+
+func test_main_menu_and_pause_menu_signals() -> void:
+	var menu := await _open("main_menu")
+	var ui := _tester(menu)
+	var log: Array = []
+	menu.continue_requested.connect(func(): log.append("continue"))
+	menu.new_game_requested.connect(func(): log.append("new"))
+	menu.settings_requested.connect(func(): log.append("settings"))
+	menu.quit_requested.connect(func(): log.append("quit"))
+	ui.click("#continue")
+	ui.click("#new-game")
+	ui.click("#settings")
+	_eq(log, ["continue", "new", "settings"], "main menu signals")
+	# Quit asks first.
+	ui.click("#quit")
+	_check(ui.assert_visible("#confirm"), "Quit did not ask")
+	_eq(log.size(), 3, "Quit acted before it was confirmed")
+	ui.click("#confirm-no")
+	_check(ui.assert_visible("#confirm", false), "Stay did not close the dialog")
+	ui.click("#quit")
+	ui.click("#confirm-yes")
+	_eq(log[-1], "quit", "quit_requested")
+	# No save: Continue is disabled and the focus is on New game.
+	menu.has_save = false
+	ui.settle()
+	_check(ui.query("#continue").has_attribute("disabled"), "Continue is enabled with no save")
+	_drain(ui)
+	var pause := await _open("pause_menu")
+	var ui2 := _tester(pause)
+	var plog: Array = []
+	pause.resume.connect(func(): plog.append("resume"))
+	pause.settings_requested.connect(func(tab): plog.append(tab))
+	pause.quit_to_menu.connect(func(): plog.append("menu"))
+	ui2.click("#resume")
+	ui2.click("#settings")
+	ui2.click("#controls")
+	ui2.click("#menu")
+	_check(ui2.assert_visible("#confirm"), "Quit to the main menu did not ask")
+	ui2.click("#confirm-yes")
+	_eq(plog, ["resume", "video", "controls", "menu"], "pause signals")
+	# Cancel on the page with nothing open resumes.
+	ui2.cancel()
+	_eq(plog[-1], "resume", "cancel on the pause menu")
+	_drain(ui2)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sizes: 720p, 4K, phone portrait
+
+
+## Every control a screen draws sits inside the viewport sideways, the primary buttons inside it down, and a finger can hit each.
+func _assert_fits(screen: String, size: Vector2i, label: String, tab: String = "") -> void:
+	var view := await _open(screen, size)
+	var ui := _tester(view)
+	if tab != "":
+		view.show_tab(tab)
+		ui.settle()
+	var viewport := Vector2(size)
+	_eq(view.size, viewport, "%s/%s: the view's size" % [label, screen])
+	for e in view.query_selector_all("button, select, input, .ui-panel, .ui-row, h1, ui-rebind"):
+		var r := e.get_bounding_rect()
+		if r.size.x <= 0.0 or r.size.y <= 0.0:
+			continue
+		if e.closest("dialog") != null and not e.closest("dialog").has_attribute("open"):
+			continue
+		_check(r.position.x >= -0.5 and r.end.x <= viewport.x + 0.5, "%s/%s%s: %s sticks out sideways %s of %d" % [label, screen, tab, _key(e), str(r), size.x])
+	if screen not in ["hud", "dialogue"]:
+		# Controls of the footer (Back, Close) are on screen without scrolling the page.
+		for e in view.query_selector_all(".ui-actionbar"):
+			var r := e.get_bounding_rect()
+			_check(r.end.y <= viewport.y + 0.5, "%s/%s: the action bar is below the screen (%s)" % [label, screen, str(r)])
+	# A finger-sized target: at least 40 CSS px tall (a fingertip is about 9 mm).
+	for e in _focusables(view):
+		if e.closest(".ui-slot") != null or e.get_tag_name() == "input" or e.closest(".ui-stepper") != null:
+			continue
+		var r := e.get_bounding_rect()
+		if size.x <= 900:
+			_check(r.size.y >= 40.0, "%s/%s: %s is only %f px tall for a finger" % [label, screen, _key(e), r.size.y])
+	_drain(ui)
+	_runner.host.remove_child(view)
+	view.queue_free()
+
+
+func test_every_screen_fits_a_720p_window() -> void:
+	for screen in SCREENS:
+		await _assert_fits(screen, Vector2i(1280, 720), "720p")
+	for tab in ["video", "audio", "gameplay", "controls", "access", "language"]:
+		await _assert_fits("settings", Vector2i(1280, 720), "720p", tab)
+
+
+func test_every_screen_fits_a_phone_in_portrait() -> void:
+	for size in [Vector2i(720, 1280), Vector2i(414, 896)]:
+		for screen in SCREENS:
+			await _assert_fits(screen, size, "portrait %dx%d" % [size.x, size.y])
+		for tab in ["video", "audio", "gameplay", "controls", "access", "language"]:
+			await _assert_fits("settings", size, "portrait %dx%d" % [size.x, size.y], tab)
+
+
+## A 4K window with the project's stretch settings (canvas_items, base 1280x720) lays out exactly as 720p does, sharp at three times the pixels.
+func test_a_4k_window_with_the_stretch_settings_lays_out_as_720p() -> void:
+	var win := _runner.root
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.content_scale_size = Vector2i(1280, 720)
+	win.size = Vector2i(3840, 2160)
+	var dumps := {}
+	for screen in ["main_menu", "settings", "inventory", "shop"]:
+		var view: HtmlView = load("res://ui_kit/screens/%s.gd" % screen).new()
+		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_runner.host.add_child(view)
+		await _runner.process_frame
+		await _runner.process_frame
+		var ui := _tester(view)
+		_eq(view.size, Vector2(1280, 720), "%s: the view's size in a 4K window" % screen)
+		_check(is_equal_approx(view.get_viewport().get_final_transform().get_scale().x, 3.0), "the window is not drawn at three times: %s" % str(view.get_viewport().get_final_transform()))
+		dumps[screen] = view.dump_layout()
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	win.size = Vector2i(1280, 720)
+	for screen in dumps:
+		var view: HtmlView = load("res://ui_kit/screens/%s.gd" % screen).new()
+		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_runner.host.add_child(view)
+		await _runner.process_frame
+		await _runner.process_frame
+		_tester(view)
+		var base: Dictionary = view.dump_layout()
+		var big: Dictionary = dumps[screen]
+		_eq(big["boxes"].size(), base["boxes"].size(), "%s: boxes at 4K and 720p" % screen)
+		var worst := 0.0
+		for i in mini(big["boxes"].size(), base["boxes"].size()):
+			var a: Dictionary = big["boxes"][i]
+			var b: Dictionary = base["boxes"][i]
+			worst = maxf(worst, maxf(absf(a["x"] - b["x"]), maxf(absf(a["y"] - b["y"]), maxf(absf(a["w"] - b["w"]), absf(a["h"] - b["h"])))))
+		_check(worst < 0.5, "%s: a box differs by %f px between 4K and 720p" % [screen, worst])
+		_runner.host.remove_child(view)
+		view.queue_free()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Speed
+
+
+## Time from creating a screen to its first laid-out page, and what one more update costs once something small changes. Budgets are
+## loose (a debug editor on a busy machine): they catch a screen that got ten times slower, not a few percent. The numbers go to the
+## log and to user://ui_kit_perf.json, which tests/run.sh --perf prints.
+func test_every_screen_lays_out_quickly_and_a_change_costs_little() -> void:
+	var report := {}
+	var content := {
+		"inventory": func(v): v.set_items(_many_items(60)),
+		"shop": func(v): v.open({"gold": 500, "stock": _many_wares(30), "inventory": _many_wares(30)}),
+		"dialogue": func(v): v.start([{"speaker": "A", "text": "Hello there.", "choices": [{"id": "a", "text": "One"}, {"id": "b", "text": "Two"}]}]),
+	}
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	for screen in SCREENS:
+		var view: HtmlView = load("res://ui_kit/screens/%s.gd" % screen).new()
+		view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var t0 := Time.get_ticks_usec()
+		_runner.host.add_child(view)
+		if content.has(screen):
+			content[screen].call(view)
+		view.update_now()
+		var first := (Time.get_ticks_usec() - t0) / 1000.0
+		var ui := _tester(view)
+		# Something small changes: a class on one element, then the update that follows.
+		var target := view.query_selector("button, h1, .hud-objective, p")
+		var samples: Array[float] = []
+		for i in 12:
+			target.toggle_class("probe")
+			var t1 := Time.get_ticks_usec()
+			view.update_now()
+			samples.append((Time.get_ticks_usec() - t1) / 1000.0)
+		samples.sort()
+		var median: float = samples[samples.size() / 2]
+		report[screen] = {"first_layout_ms": snappedf(first, 0.1), "update_ms": snappedf(median, 0.01), "boxes": view.dump_layout()["boxes"].size()}
+		_check(first < 400.0, "%s: the first layout took %.1f ms" % [screen, first])
+		_check(median < 8.0, "%s: a small change costs %.2f ms to update" % [screen, median])
+		_drain(ui)
+		_runner.host.remove_child(view)
+		view.queue_free()
+	var f := FileAccess.open("user://ui_kit_perf.json", FileAccess.WRITE)
+	f.store_string(JSON.stringify(report, "\t"))
+	print("PERF ", JSON.stringify(report))
+
+
+func _many_items(n: int) -> Array:
+	var out := []
+	for i in n:
+		out.append({"id": "i%d" % i, "name": "Item %d" % i, "category": ["weapon", "consumable", "material"][i % 3], "rarity": ["common", "rare", "epic"][i % 3], "count": 1 + i % 5, "stats": {"Value": i}})
+	return out
+
+
+func _many_wares(n: int) -> Array:
+	var out := []
+	for i in n:
+		out.append({"id": "w%d" % i, "name": "Ware %d" % i, "price": 5 + i, "stock": 3, "count": 2})
+	return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# One token sheet restyles everything
+
+
+func _css_color(text: String) -> Color:
+	var m := RegEx.create_from_string("rgba?\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?").search(text)
+	if m == null:
+		return Color.TRANSPARENT
+	return Color(float(m.get_string(1)) / 255.0, float(m.get_string(2)) / 255.0, float(m.get_string(3)) / 255.0, float(m.get_string(4)) if m.get_string(4) != "" else 1.0)
+
+
+func _same_color(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.01 and absf(a.g - b.g) < 0.01 and absf(a.b - b.b) < 0.01
+
+
+## The styles are token sheets and nothing else: the same custom properties in each, no rules, and kit.css names no colour.
+func test_a_style_is_only_a_list_of_tokens_and_the_rules_name_no_colour() -> void:
+	var names := {}
+	for style in STYLES + [""]:
+		var path: String = _kit.get_style_path(style)
+		var text := FileAccess.get_file_as_string(path)
+		var sheet: CssStyleSheet = load(path)
+		var stripped := RegEx.create_from_string("(?s)/\\*.*?\\*/").sub(text, "", true).strip_edges()
+		_check(stripped.begins_with(":root {") and stripped.ends_with("}") and stripped.count("{") == 1, "%s is not one :root block" % path.get_file())
+		var found: Array = []
+		for m in RegEx.create_from_string("(--[a-z0-9-]+)\\s*:").search_all(stripped):
+			found.append(m.get_string(1))
+		for n in found:
+			_check(n.begins_with("--ui-"), "%s: %s is not a --ui- token" % [path.get_file(), n])
+		found.sort()
+		names[path.get_file()] = found
+		_check(sheet != null and sheet.get_source().length() > 100, "%s did not load" % path)
+	var clean: Array = names["clean.css"]
+	for file in names:
+		_check(names[file] == clean, "%s has other tokens than clean.css: %s" % [file, str(names[file].filter(func(n): return not clean.has(n))) + str(clean.filter(func(n): return not names[file].has(n)))])
+	var rules := FileAccess.get_file_as_string("res://ui_kit/kit.css")
+	rules = RegEx.create_from_string("(?s)/\\*.*?\\*/").sub(rules, "", true)
+	var literal := RegEx.create_from_string("#[0-9a-fA-F]{3,8}\\b|\\brgba?\\(|\\bhsla?\\(").search(rules)
+	_check(literal == null, "kit.css names a colour: " + (literal.get_string() if literal else ""))
+	# Every token the rules read exists in the sheets, and every token is read by something.
+	var used := {}
+	for m in RegEx.create_from_string("var\\((--ui-[a-z0-9-]+)").search_all(rules):
+		used[m.get_string(1)] = true
+	for n in used:
+		_check(clean.has(n), "kit.css reads %s, which no style defines" % n)
+	for n: String in clean:
+		_check(used.has(n), "the token %s is defined and nothing reads it" % n)
+
+
+func test_changing_the_style_restyles_open_screens_and_native_controls() -> void:
+	var view := await _open("main_menu")
+	var ui := _tester(view)
+	var button := view.query_selector("#continue")
+	ui.focus("#settings")  # the primary button shows its focus colour while it has the focus
+	ui.settle()  # and a transition between the two
+	var accent_clean := _css_color(view.get_computed_style(button, "background-color"))
+	_check(_same_color(accent_clean, Color.html("#4f8cff")), "clean: the primary button is not the accent: " + view.get_computed_style(button, "background-color"))
+	var native: Button = Button.new()
+	native.theme = _kit.make_theme()
+	_runner.host.add_child(native)
+	var clean_text: Color = native.get_theme_color("font_color", "Button")
+	var clean_fill: Color = (native.get_theme_stylebox("normal", "Button") as StyleBoxFlat).bg_color
+	_check(_same_color(clean_text, Color.html("#e8ebf3")), "clean: a native Button's text is not the text token: %s" % str(clean_text))
+	_check(_same_color(clean_fill, Color.html("#232938")), "clean: a native Button's fill is not the raised surface: %s" % str(clean_fill))
+	for style in ["fantasy", "scifi"]:
+		_kit.set_style(style)
+		ui.settle()
+		var accent := Color.html("#e0b050") if style == "fantasy" else Color.html("#19e3ff")
+		var shown := _css_color(view.get_computed_style(button, "background-color"))
+		_check(_same_color(shown, accent), "%s: the open screen's primary button is %s, expected %s" % [style, str(shown), str(accent)])
+		var theme: Theme = _kit.make_theme()
+		native.theme = theme
+		_check(_same_color(theme.get_stylesheet_variable("--ui-accent"), accent), "%s: the Theme's --ui-accent is %s" % [style, str(theme.get_stylesheet_variable("--ui-accent"))])
+		var fill: Color = (native.get_theme_stylebox("normal", "Button") as StyleBoxFlat).bg_color
+		_check(not _same_color(fill, clean_fill), "%s: a native Button kept the clean fill" % style)
+		_check(theme.get_stylesheet_warnings().is_empty(), "%s: the Theme sheet warns: %s" % [style, str(theme.get_stylesheet_warnings())])
+	_kit.set_style("")
+	ui.settle()
+	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), accent_clean), "going back to the project tokens did not restore the look")
+	_drain(ui)
+
+
+## The one file a game edits: change a value in tokens.css and a running page and the project Theme follow, with no other edit.
+func test_editing_a_token_changes_pages_and_the_project_theme() -> void:
+	var view := await _open("pause_menu")
+	var ui := _tester(view)
+	var tokens: CssStyleSheet = load(_kit.get_dir().path_join("tokens.css"))
+	var original := tokens.source
+	var theme := ThemeDB.get_project_theme()
+	_check(theme != null and theme.stylesheet != null, "the demo project has no project theme with a style sheet")
+	var button := view.query_selector("#resume")
+	ui.focus("#settings")
+	ui.settle()
+	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#4f8cff")), "before: the accent")
+	tokens.source = original.replace("--ui-accent: #4f8cff;", "--ui-accent: #ff3366;")
+	ui.settle()
+	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#ff3366")), "the page did not follow the edit: " + view.get_computed_style(button, "background-color"))
+	if theme:
+		_check(_same_color(theme.get_stylesheet_variable("--ui-accent"), Color.html("#ff3366")), "the project Theme did not follow the edit: " + str(theme.get_stylesheet_variable("--ui-accent")))
+	tokens.source = original
+	ui.settle()
+	_check(_same_color(_css_color(view.get_computed_style(button, "background-color")), Color.html("#4f8cff")), "the page did not come back")
+	_drain(ui)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The demo: every screen reachable from the main menu with the keyboard, and back
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await _runner.process_frame
+
+
+## Real time: screen transitions run on the clock, and a frame in a headless run is a fraction of a millisecond.
+func _wait(seconds: float) -> void:
+	await _runner.create_timer(seconds).timeout
+	await _runner.process_frame
+
+
+func test_the_demo_reaches_every_screen_from_the_main_menu() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var demo: Control = load("res://demo/demo.tscn").instantiate()
+	_runner.host.add_child(demo)
+	await _frames(4)
+	var stack: HtmlScreenStack = demo.stack
+	_eq(stack.get_depth(), 1, "screens in the stack at start")
+	var ui := _tester(stack.get_top())
+	_check(ui.assert_focused("#continue"), "the main menu has no focus")
+	ui.click("#new-game")
+	await _wait(0.45)
+	_check(demo.playing and demo.hud.visible, "the game did not start")
+	_eq(stack.get_depth(), 0, "screens over the game")
+	# Escape pauses; Resume goes back to the game.
+	_push(_key_event(KEY_ESCAPE))
+	await _wait(0.45)
+	_eq(stack.get_depth(), 1, "Escape did not open the pause menu")
+	_check(not demo.hud.visible, "the HUD stays over the pause menu")
+	ui = _tester(stack.get_top())
+	ui.click("#settings")
+	await _wait(0.45)
+	_eq(stack.get_depth(), 2, "Settings did not open over the pause menu")
+	ui = _tester(stack.get_top())
+	_check(ui.assert_shown_text("h1", "Settings"), "the settings screen")
+	stack.back()
+	await _wait(0.45)
+	_eq(stack.get_depth(), 1, "back did not close Settings")
+	ui = _tester(stack.get_top())
+	_check(ui.assert_focused("#settings"), "the pause menu did not get its focus back on Settings: " + str(ui.get_focused()))
+	ui.click("#controls")
+	await _wait(0.45)
+	ui = _tester(stack.get_top())
+	_check(ui.assert_visible("#panel-controls"), "Controls did not open on the Controls tab")
+	_check(ui.exists("ui-rebind[action=inventory]"), "the demo's actions are not listed")
+	stack.back()
+	await _wait(0.45)
+	stack.back()
+	await _wait(0.45)
+	_eq(stack.get_depth(), 0, "back from the pause menu did not resume")
+	_check(demo.hud.visible, "the HUD did not come back")
+	# I opens the inventory, T talks, B shops: each closes with back.
+	for spec in [[KEY_I, "#slots"], [KEY_T, "#text"], [KEY_B, "#stock"]]:
+		_push(_key_event(spec[0]))
+		await _wait(0.45)
+		_eq(stack.get_depth(), 1, "key %s did not open its screen" % OS.get_keycode_string(spec[0]))
+		ui = _tester(stack.get_top())
+		_check(ui.exists(spec[1]), "the screen for %s has no %s" % [OS.get_keycode_string(spec[0]), spec[1]])
+		stack.back()
+		await _wait(0.45)
+		_eq(stack.get_depth(), 0, "back did not close the screen for %s" % OS.get_keycode_string(spec[0]))
+	# The game goes on: damage shows on the HUD, and quit to menu returns to the main menu.
+	_push(_key_event(KEY_H))
+	await _frames(4)
+	var last = demo.hud.query_selector("#feed li:last-child")
+	_check(last != null and last.text_content == "You took a hit", "no notification for the hit")
+	_eq(demo.health, 70.0, "health after a hit")
+	_push(_key_event(KEY_ESCAPE))
+	await _wait(0.45)
+	ui = _tester(stack.get_top())
+	ui.click("#menu")
+	ui.click("#confirm-yes")
+	await _wait(0.45)
+	_check(not demo.playing and stack.get_top().document.resource_path.ends_with("main_menu.html"), "quit to menu did not return to the main menu")
+	_drain(ui)

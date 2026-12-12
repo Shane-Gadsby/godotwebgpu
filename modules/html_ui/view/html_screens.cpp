@@ -33,6 +33,7 @@
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 
 static const char *const state_names[] = { "entering", "active", "inactive", "leaving" };
@@ -309,19 +310,29 @@ bool HtmlScreenStack::route_action(const StringName &p_action, bool p_pressed, f
 	return _route(p_action, p_pressed, false, p_strength, Ref<InputEvent>());
 }
 
+// A screen is cleared from the handler of one of its own buttons (the click that starts the game), so it must not be freed under that
+// handler: with a main loop it goes at the end of the frame.
+static void _dispose_screen(HtmlView *p_view) {
+	if (SceneTree::get_singleton()) {
+		p_view->queue_free();
+	} else {
+		memdelete(p_view);
+	}
+}
+
 void HtmlScreenStack::clear() {
 	for (const Screen &s : screens) {
 		if (s.view->get_parent() == this) {
 			remove_child(s.view);
 		}
-		memdelete(s.view);
+		_dispose_screen(s.view);
 	}
 	screens.clear();
 	for (const Screen &s : leaving) {
 		if (s.view->get_parent() == this) {
 			remove_child(s.view);
 		}
-		memdelete(s.view);
+		_dispose_screen(s.view);
 	}
 	leaving.clear();
 }

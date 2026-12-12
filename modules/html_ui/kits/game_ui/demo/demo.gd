@@ -48,7 +48,7 @@ func _ready() -> void:
 	hud.hide()
 	stack.allow_pop_root = true
 	stack.screen_pushed.connect(func(_s): _sync_hud.call_deferred())
-	stack.screen_removed.connect(func(_s): _sync_hud.call_deferred())
+	stack.screen_popped.connect(func(_s, _r): _sync_hud.call_deferred())
 	_show_main_menu()
 
 
