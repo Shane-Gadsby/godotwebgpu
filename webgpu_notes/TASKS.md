@@ -9699,6 +9699,17 @@ and never mix the two; and compare against the same scene with only the one swit
    material that does the engine's clip-children body itself: the colour is the group's picture (`hint_screen_texture`) and
    the alpha the shape's coverage, as `mask_shader_code()` in `paint/canvas_painter.cpp` does. It is a separate shader,
    because using the screen texture makes the engine copy the back buffer for every item with that material.
+138. **Anything added to the scene colour before the exposure is multiplied by the exposure** (2026-12-12, §4.133).
+   A ProceduralSky adds one 8-bit step of noise (`render_mode use_debanding`, on by default) to the scene colour in the
+   sky pass. With auto exposure the gain is chosen from the frame and applied later, in the tonemapper: on a black sky
+   with one small bright moon it is in the hundreds, so the noise became a flat grey, diagonally hatched field over the
+   whole frame (the Wild Jam #100 "stare at the moon" report, board task 226), and metered as light it pushed the gain
+   up further. Switching the effects off one at a time looked like lens flare, starburst or cat's eye and was none of
+   them: only `auto_exposure_enabled` off, or the sky's `use_debanding` off, cured it. Dither belongs after exposure;
+   while the view uses auto exposure `RendererSceneRenderRD::_sky_debanding_is_deferred()` says so, the sky pass adds
+   none and the tonemapper adds it. Any new noise, jitter or dither written into the HDR scene colour has the same
+   problem under auto exposure (and the same amplification under a physical camera's exposure normalisation, which the
+   sky's dither ignores).
 
 ## 4. Archive: completed work
 
@@ -12995,6 +13006,46 @@ cubemap and a 3D texture as VRAM Compressed, exports a Linux preset (S3TC/BPTC, 
 options off (a Linux preset refuses to export with no texture format), and runs both packs with the Linux release template
 on lavapipe under Xvfb, checking sizes and colours. Before the plugin the Web pack loaded none of the six; with it all pass.
 Not checked in a browser: the converted files are the ones a Lossless import produces, which the web export already loads.
+
+### 4.133 Auto exposure no longer turns the sky's debanding noise into a grey field (December 2026) *(board task 226)*
+
+The user's Godot Wild Jam #100 project, looking at the moon: the whole frame went a flat mid-grey with fine diagonal
+hatching, only the glowing moon visible. The scene is a black `ProceduralSkyMaterial`, `glow_enabled`,
+`lens_flare_enabled`, and a `CameraAttributesPractical` with auto exposure, `cats_eye_strength` 1.18 and the starburst.
+Reproduced on native Vulkan Forward+ (Xvfb, the scene copied to scratch, the camera aimed at the moon) and in a WebGPU
+export in Chrome on the real adapter: same frame, mean 0.17 and neighbouring pixels 0.30 apart on the web.
+
+Bisected by switching one thing off per run: auto exposure off gave a black frame (mean 0.014), lens flare, starburst, cat's
+eye and glow off changed nothing, and neither did anything but the sky: `ProceduralSkyMaterial.use_debanding` off also
+cured it. `sky.glsl` adds `interleaved_gradient_noise()` (RGB of +-1/255, scaled by `luminance_multiplier`) to the scene
+colour; auto exposure then applies `1 / (luminance / scale)` in the tonemapper, and the luminance of that frame is the
+moon's few pixels averaged with a black sky, so the gain was in the hundreds. +-1/255 times a few hundred is +-0.4 in the
+final picture. The metering made it worse: `luminance_reduce.glsl` takes `max(r, g, b)` of every pixel, and the noise
+(`vec3(res, -res, res)`) always has a positive channel, so the sky itself read as 0.002 of light. Upstream Godot has the
+same sky code and the same gain, so this is not a fork feature (the lens effects only add their own light on top).
+
+Fix: while the view uses auto exposure the sky pass adds no noise and the tonemapper adds the same noise to the exposed
+picture. `RendererSceneRenderRD::_sky_debanding_is_deferred()` (auto exposure used, effects usable, the environment's sky
+shader has `render_mode use_debanding`, recorded as `SkyShaderData::uses_debanding`) is read by the Forward+ sky draw,
+which passes `debanding_strength` 0 in a new push constant (96 to 112 bytes; `sky.glsl`, `SkyRD::SkyPushConstant`), and by
+the tonemap and SMAA debanding switches. Manual exposure, skies without debanding and Mobile (which has no auto exposure:
+`camera_attributes_uses_auto_exposure()` is false there) are untouched, as are the half and quarter resolution and
+radiance passes. Dither on an exactly black pixel rounds to black, so the black sky stays black.
+
+Test: `webgpu_tests/auto_exposure_sky_noise/run.sh` (native Forward+ under Xvfb, about 25 s): a black sky and a bright
+moon with glow, lens flare, starburst, cat's eye and auto exposure; a dim gradient sky; a black sky with debanding off
+(control); manual exposure, where the sky's noise must still be there (more distinct colours with debanding on than off).
+A window of the frame far from the moon is judged on its mean and on how much neighbouring pixels differ. The pre-fix
+editor fails the first two (`black_moon` mean 0.269, neighbour difference 0.517; `dim_gradient` 0.529) and passes the
+controls; the fixed one passes all four (0.002 / 0.0004; 0.002). Web: the same project exported with a template built
+before and after, headed Chrome on the 4080: before mean 0.157 / neighbour difference 0.304 in the sky window, after 0.0
+and 0.0. No other tier run (a change to one push constant and two flags): the web templates built, so the sky shader still
+precompiles; the converter smoke and the Forward+ matrix were not run. Material: the before and after stills and
+side-by-side video are in `/mnt/109313D2109313D2/godot-editors/bug-reports/moon-stare/`.
+
+Still true, not fixed: `auto_exposure_min_sensitivity` is 0 by default, so there is no limit on the gain, and any other
+residue that auto exposure sees as nothing but is not exactly zero (a lens flare or glare tail, a mesh's own tiny emission)
+is amplified the same way. The sky's dither also ignores a physical camera's exposure normalisation (§3 trap 138).
 
 ## 5. References: retired docs
 
