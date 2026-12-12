@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_perf_incremental.h                                            */
+/*  test_html_ui_perf_incremental.h                                       */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -99,6 +99,7 @@ struct IncPage {
 	LayoutTree tree;
 	LayoutEngine layout;
 	Vector2 viewport = Vector2(800, 600);
+	Vector2 doc_scroll = Vector2(0, 30); // the document is scrolled, so a sticky box has shifted (the view applies them after every layout)
 	bool layout_was_incremental = false;
 	bool relaid_out = false;
 	int incremental_count = 0;
@@ -150,6 +151,8 @@ struct IncPage {
 			layout_was_incremental = tree.incremental_layouts != before;
 			update_count++;
 			incremental_count += layout_was_incremental ? 1 : 0;
+			tree.boxes[0].scroll_offset = doc_scroll;
+			layout.apply_sticky_offsets(dom, result, tree);
 		}
 		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
 		t_style = double(t1 - t0);
@@ -168,6 +171,8 @@ struct IncPage {
 		LayoutTree fresh;
 		LayoutEngine engine2;
 		engine2.layout(dom, result, viewport, fresh);
+		fresh.boxes[0].scroll_offset = doc_scroll;
+		engine2.apply_sticky_offsets(dom, result, fresh);
 		String d = TestHtmlUIPerf::compare_trees(tree, fresh);
 		if (d.is_empty()) {
 			d = more_differences(tree, fresh);
@@ -340,8 +345,38 @@ static Vector<Doc> make_docs() {
 	add("float beside text",
 			"<div class='card' id='fc1'><div class='fl' id='fl1'></div><p id='fp'>Text beside the float, enough of it to run past the bottom of the float.</p></div>"
 			"<div class='card' id='fc2'><div id='fp2'>plain after</div></div>",
-			"", false,
+			"", true,
 			{ { "fp", "t", LONG_TEXT }, { "fp", "t", "short" }, { "fl1", "s", "height: 90px" }, { "fl1", "s", "" }, { "fp2", "c", "fl" }, { "fp2", "c", "" }, { "fp2", "t", "x" } });
+
+	add("floats among blocks",
+			"<div class='card' id='fa1'><div class='fl' id='fa2'></div><p id='fa3'>Text beside the float, enough of it to run past the bottom of the float and wrap.</p><p id='fa4'>Second paragraph, also beside it.</p>"
+			"<div id='fa5' style='clear:both'>cleared</div><div class='sc' id='fa6' style='height:50px'>scroller beside nothing</div></div>"
+			"<div class='card' id='fb1'><div class='fl' id='fb2' style='float:right'></div><div id='fb3' style='display:flow-root'>flow root beside the float, with text that can wrap around</div><p id='fb4'>after</p></div>"
+			"<div class='card' id='fc1x'><p id='fc2x'>no floats here, <span id='fc3x'>just text</span></p><p id='fc4x'>and more</p></div>",
+			"", true,
+			{ { "fa3", "t", LONG_TEXT }, { "fa3", "t", "short" }, { "fa4", "t", LONG_TEXT }, { "fa2", "s", "height: 120px" }, { "fa2", "s", "" }, { "fa5", "s", "clear: none" }, { "fa5", "s", "clear: both" }, { "fa6", "s", "height: 90px" }, { "fb3", "t", LONG_TEXT }, { "fb4", "t", LONG_TEXT }, { "fb2", "s", "float: left; height: 80px" }, { "fb2", "s", "float: right" }, { "fc2x", "t", LONG_TEXT }, { "fc4x", "c", "fl" }, { "fc4x", "c", "" }, { "fc1x", "a", "appended" }, { "fa1", "a", "appended in the float card" }, { "fa1", "r", "" }, { "fb1", "s", "width: 300px" }, { "fb1", "s", "" } });
+
+	add("separate table",
+			"<table id='st' style='border-collapse:separate;border-spacing:3px'><tr><td id='sc1'>a</td><td id='sc2'>bb</td><td id='sc3'>ccc</td></tr><tr><td id='sc4'>d</td><td id='sc5' colspan='2'>e</td></tr><tr><td id='sc6'>f</td><td id='sc7'>g</td><td id='sc8'>h</td></tr></table>"
+			"<div id='sa' class='card'>after the table <span id='sax'>x</span></div><table id='st2' style='width:300px;border-collapse:separate;border-spacing:3px'><tr><td id='sd1'>one</td><td id='sd2'>two</td></tr></table>",
+			"", true,
+			{ { "sc1", "t", LONG_TEXT }, { "sc1", "t", "a" }, { "sc5", "t", LONG_TEXT }, { "sc8", "s", "width: 120px" }, { "sc8", "s", "" }, { "sc2", "s", "display: none" }, { "sc2", "s", "" }, { "sa", "t", LONG_TEXT }, { "sax", "t", "yyyyyyyy" }, { "sd1", "t", LONG_TEXT }, { "sd2", "s", "padding: 20px" }, { "sd2", "s", "" }, { "st", "s", "border-collapse:separate;border-spacing:3px;width: 400px" }, { "st", "s", "border-collapse:separate;border-spacing:3px" }, { "sc7", "a", "added" }, { "sc3", "r", "" }, { "st2", "s", "width:300px;border-collapse:separate;border-spacing:10px" }, { "st2", "s", "width:300px;border-collapse:separate;border-spacing:3px" }, { "st", "c", "flex" }, { "st", "c", "item" }, { "sc3", "c", "flex" }, { "sc3", "c", "" } });
+
+	add("sticky boxes",
+			"<div id='sk0' class='card'><div id='sk1' class='card' style='position:sticky;top:0'>sticky header</div><p id='sk2'>paragraph one</p><p id='sk3'>paragraph two</p>"
+			"<div id='sk4' style='position:sticky;top:10px;padding:4px'><span id='sk5'>second sticky</span></div><p id='sk6'>tail</p></div><div class='card' id='sk7'>after</div>",
+			"", true,
+			{ { "sk1", "t", LONG_TEXT }, { "sk1", "t", "sticky" }, { "sk2", "t", LONG_TEXT }, { "sk5", "t", LONG_TEXT }, { "sk1", "s", "position: sticky; top: 0; height: 60px" }, { "sk1", "s", "position: sticky; top: 0" }, { "sk3", "t", LONG_TEXT }, { "sk4", "s", "position: static" }, { "sk4", "s", "position: sticky; top: 10px" }, { "sk6", "t", LONG_TEXT }, { "sk7", "t", LONG_TEXT }, { "sk0", "a", "added" }, { "sk0", "r", "" } });
+
+	add("absolute child of a grid",
+			"<div id='ag' class='grid card' style='padding:2%'><div id='ag1' class='item'>first</div><div id='ag2' class='item' style='position:absolute;right:3px;bottom:3px'>abs</div><div id='ag3' class='item'>third</div></div>",
+			"", true,
+			{ { "ag2", "c", "flex" }, { "ag2", "c", "item" }, { "ag2", "c", "flex" }, { "ag2", "t", LONG_TEXT }, { "ag1", "c", "item big" }, { "ag2", "c", "item" }, { "ag3", "t", LONG_TEXT }, { "ag2", "s", "position:absolute;left:0;top:0" }, { "ag2", "c", "flex" }, { "ag2", "s", "position:absolute;right:3px;bottom:3px" } });
+
+	add("table and absolute box in a grid",
+			"<div id='tg' class='grid card' style='padding:2%'><div id='tg1' style='display:table;width:100px'><div style='display:table-cell' id='tg1c'>cell</div></div><div id='tg2' class='item' style='position:absolute;right:3px;bottom:3px'>abs</div><div id='tg3'>third</div></div>",
+			"", true,
+			{ { "tg2", "c", "flex" }, { "tg2", "c", "item" }, { "tg1c", "t", LONG_TEXT }, { "tg2", "c", "flex" }, { "tg3", "t", LONG_TEXT }, { "tg2", "c", "item" }, { "tg", "s", "padding: 2%; align-self: center" }, { "tg2", "c", "flex" }, { "tg1", "s", "display:table;width:100px;float:right" }, { "tg2", "c", "item" }, { "tg1", "s", "display:table" }, { "tg2", "c", "flex" }, { "tg1", "s", "overflow:hidden" }, { "tg2", "c", "item" }, { "tg1", "s", "display:table;position:relative" }, { "tg2", "c", "flex" } });
 
 	add("positioned boxes",
 			"<div id='pr' class='card rel'><div id='pa' class='abs item'>badge</div><div id='pt'>Some text in a relatively positioned card</div></div>"
@@ -382,11 +417,13 @@ static Vector<Doc> make_docs() {
 	return docs;
 }
 
+static void dump_both_forward(IncPage &p_page);
+
 static void run_scripted(const Doc &p_doc) {
 	IncPage page(p_doc.html, p_doc.css);
 	const String base = page.diff_from_scratch();
 	CHECK_MESSAGE(base.is_empty(), vformat("%s: the first layout differs from a second one: %s", p_doc.name, base));
-	int edits = 0, incremental = 0;
+	int edits = 0, incremental = 0, shifted = 0;
 	for (const Fixture::Edit &e : p_doc.edits) {
 		const int before = page.incremental_count;
 		apply_edit(page, e);
@@ -394,6 +431,17 @@ static void run_scripted(const Doc &p_doc) {
 		CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", p_doc.name, e.id, e.kind, e.value, diff));
 		edits++;
 		incremental += page.incremental_count - before;
+		if (String(p_doc.name) == "sticky boxes") {
+			for (uint32_t i = 0; i < page.tree.boxes.size(); i++) {
+				shifted += page.tree.boxes[i].sticky_shift != Vector2() ? 1 : 0;
+			}
+		}
+		if (page.incremental_count == before && !OS::get_singleton()->get_environment("HTML_UI_INC_DUMP").is_empty()) {
+			print_line(vformat("%s: not incremental after %s %s '%s'", p_doc.name, e.id, e.kind, String(e.value).left(20)));
+		}
+	}
+	if (String(p_doc.name) == "sticky boxes") {
+		CHECK_MESSAGE(shifted > 0, "no sticky box was ever shifted: the test would not see a stale shift");
 	}
 	if (p_doc.incremental_expected) {
 		CHECK_MESSAGE(incremental * 3 >= edits * 2, vformat("%s: only %d of %d edits were laid out incrementally", p_doc.name, incremental, edits));
@@ -509,11 +557,15 @@ static String random_edit(IncPage &p_page, RandomPCG &p_rng, bool p_risky) {
 // Both trees as text, for a failing comparison (set HTML_UI_INC_DUMP=1).
 static const Dom *dump_dom = nullptr;
 
+static String describe_static(const Box &p_b) {
+	return p_b.has_static_area ? TestHtmlUIPerf::describe_rect(p_b.static_area) : String("-");
+}
+
 static void dump_box(const LayoutTree &p_tree, BoxId p_id, int p_depth, String &r_out) {
 	const Box &b = p_tree.boxes[p_id];
 	r_out += String("  ").repeat(p_depth) + vformat("[%d] type %d node %d anon %d inl %d rect %s lines %d frags %d text '%s'\n", (int)p_id, (int)b.type, (int)b.node, (int)b.anonymous, (int)b.inline_level, TestHtmlUIPerf::describe_rect(b.border_rect), (int)b.lines.size(), (int)b.text_fragments.size(), b.text.left(10));
 	if (b.style && b.type != BOX_TEXT) {
-		r_out += String("  ").repeat(p_depth) + vformat("    position %d display %d cb %d static_area %d float %d style='%s' class='%s'\n", (int)b.style->position, (int)b.style->display, (int)b.containing_block, (int)b.has_static_area, (int)b.style->float_side, b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "style") ? *dump_dom->get_attribute(b.node, "style") : String(), b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "class") ? *dump_dom->get_attribute(b.node, "class") : String());
+		r_out += String("  ").repeat(p_depth) + vformat("    sa %s lp %d lazy %d anchor %s\n", describe_static(b), (int)b.laid_pass, (int)b.lazy_origin, TestHtmlUIPerf::describe_rect(Rect2(b.anchor, Vector2()))) + String("  ").repeat(p_depth) + vformat("    position %d display %d cb %d static_area %d float %d style='%s' class='%s'\n", (int)b.style->position, (int)b.style->display, (int)b.containing_block, (int)b.has_static_area, (int)b.style->float_side, b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "style") ? *dump_dom->get_attribute(b.node, "style") : String(), b.node != INVALID_NODE && dump_dom && dump_dom->get_attribute(b.node, "class") ? *dump_dom->get_attribute(b.node, "class") : String());
 	}
 	for (BoxId c = b.first_child; c != INVALID_BOX; c = p_tree.boxes[c].next_sibling) {
 		dump_box(p_tree, c, p_depth + 1, r_out);
@@ -532,6 +584,10 @@ static void dump_both(IncPage &p_page) {
 	dump_box(p_page.tree, 0, 0, a);
 	dump_box(fresh, 0, 0, b);
 	print_line("INCREMENTAL\n" + a + "\nFRESH\n" + b);
+}
+
+static void dump_both_forward(IncPage &p_page) {
+	dump_both(p_page);
 }
 
 struct RandomStats {
@@ -570,7 +626,8 @@ static String all_docs_html(bool p_only_incremental) {
 	Vector<Doc> docs = make_docs();
 	String h;
 	for (const Doc &d : docs) {
-		if (!p_only_incremental || d.incremental_expected) {
+		// (A style edit of the table here drops the inline border-collapse the fixture sets, and a collapsed table lays out in full.)
+		if ((!p_only_incremental || d.incremental_expected) && !(p_only_incremental && String(d.name) == "separate table")) {
 			h += String("<section>") + d.html + "</section>";
 		}
 	}
@@ -752,6 +809,106 @@ TEST_CASE("[HtmlUI][Perf][Incremental] localised edits on a page with no fixed s
 		print_line(vformat("| %-52s | %9.4f | %14.4f | %8.4f | %3d / %3d |", AUTO_OPS[op].name, TestHtmlUIPerf::Sample::median(layout_times) / 1000.0, TestHtmlUIPerf::Sample::median(full_times) / 1000.0, TestHtmlUIPerf::Sample::median(style_times) / 1000.0, incremental, relaid));
 		CHECK_MESSAGE(incremental * 100 >= relaid * AUTO_OPS[op].min_incremental_percent, vformat("%s: %d of %d layouts were full", AUTO_OPS[op].name, relaid - incremental, relaid));
 	}
+}
+
+// ---- Owners with many children: only the children a change reaches get new boxes (board task 208).
+
+static String big_item(const char *p_id_prefix, int p_i, const char *p_class = "item") {
+	return vformat("<div id='%s%d' class='%s'><span id='%st%d'>cell %d</span><div class='ib'>x</div></div>", p_id_prefix, p_i, p_class, p_id_prefix, p_i, p_i);
+}
+
+struct BigDoc {
+	const char *name;
+	String html;
+	Vector<Fixture::Edit> edits;
+};
+
+static Vector<BigDoc> make_big_owner_docs() {
+	Vector<BigDoc> docs;
+	auto add = [&](const char *p_name, const String &p_html, std::initializer_list<Fixture::Edit> p_edits) {
+		BigDoc d;
+		d.name = p_name;
+		d.html = p_html;
+		for (const Fixture::Edit &e : p_edits) {
+			d.edits.push_back(e);
+		}
+		docs.push_back(d);
+	};
+	String grid = "<div id='bg' class='card grid'>";
+	for (int i = 0; i < 14; i++) {
+		grid += big_item("bg", i);
+	}
+	grid += "</div><div id='bgafter'>after the grid</div>";
+	add("big grid", grid,
+			{ { "bg3", "c", "item pad" }, { "bg3", "c", "item" }, { "bg4", "c", "hid" }, { "bg4", "c", "item" }, { "bg5", "s", "width: 90px" }, { "bg5", "s", "" }, { "bg6", "c", "item big" }, { "bgt6", "t", LONG_TEXT }, { "bg7", "s", "margin: 9px" }, { "bg7", "s", "display: none" }, { "bg7", "s", "" }, { "bg8", "s", "grid-column: span 2" }, { "bg8", "s", "" }, { "bg0", "s", "display: none" }, { "bg0", "s", "" }, { "bg13", "s", "display: none" }, { "bg13", "s", "" }, { "bg9", "s", "position: absolute; left: 3px; top: 3px" }, { "bg9", "s", "" }, { "bg10", "s", "float: left" }, { "bg10", "s", "" }, { "bg11", "s", "display: flex" }, { "bg11", "s", "" }, { "bg", "a", "added" }, { "bg", "r", "" }, { "bg2", "s", "display: inline-block" }, { "bg2", "s", "" } });
+
+	String list = "<div id='bl' class='card'>\n";
+	for (int i = 0; i < 12; i++) {
+		list += big_item("bl", i, i % 3 == 0 ? "item" : "item pad") + "\n";
+	}
+	list += "</div><div id='blafter'>after the list</div>";
+	add("big block list with white space between", list,
+			{ { "bl2", "c", "item big" }, { "bl2", "c", "item" }, { "bl3", "c", "hid" }, { "bl3", "c", "item" }, { "bl0", "s", "display: none" }, { "bl0", "s", "" }, { "bl11", "s", "display: none" }, { "bl11", "s", "" }, { "bl5", "s", "margin: 30px 0" }, { "bl5", "s", "margin: -6px 0" }, { "bl5", "s", "" }, { "bl6", "s", "height: 70px" }, { "bl6", "s", "" }, { "blt7", "t", LONG_TEXT }, { "bl7", "s", "display: flex" }, { "bl7", "s", "" }, { "bl8", "s", "display: inline" }, { "bl8", "s", "" }, { "bl9", "s", "position: relative; top: 4px" }, { "bl9", "s", "" }, { "bl1", "s", "overflow: hidden; height: 20px" }, { "bl1", "s", "" }, { "bl4", "s", "width: 50%" }, { "bl4", "s", "" }, { "bl", "a", "tail" }, { "bl", "r", "" } });
+
+	String mixed = "<div id='bm' class='card'>leading text <div id='bm0' class='item'>first block</div> between <div id='bm1' class='item'>second</div><div id='bm2' class='item'>third</div> trailing text</div>";
+	add("blocks among inline content", mixed,
+			{ { "bm0", "c", "item big" }, { "bm0", "c", "hid" }, { "bm0", "c", "item" }, { "bm1", "c", "hid" }, { "bm1", "c", "item" }, { "bm2", "s", "display: none" }, { "bm2", "s", "" }, { "bm1", "s", "display: inline" }, { "bm1", "s", "" }, { "bm0", "s", "float: right; width: 50px" }, { "bm0", "s", "" } });
+
+	String flexlist = "<div id='bf' class='card flex col'>";
+	for (int i = 0; i < 10; i++) {
+		flexlist += big_item("bf", i, i % 2 ? "item grow" : "item");
+	}
+	flexlist += "</div><div id='bfafter'>after</div>";
+	add("big flex column", flexlist,
+			{ { "bf1", "c", "item" }, { "bf1", "c", "item grow" }, { "bf2", "c", "hid" }, { "bf2", "c", "item" }, { "bf4", "s", "flex: 0 0 90px" }, { "bf4", "s", "" }, { "bf5", "s", "order: -1" }, { "bf5", "s", "" }, { "bf6", "s", "align-self: center; width: 70px" }, { "bf6", "s", "" }, { "bf7", "s", "margin: auto" }, { "bf7", "s", "" }, { "bft3", "t", LONG_TEXT }, { "bf8", "s", "display: none" }, { "bf8", "s", "" }, { "bf9", "s", "position: absolute; right: 3px; top: 3px" }, { "bf9", "s", "" }, { "bf0", "s", "display: none" }, { "bf0", "s", "" }, { "bf", "s", "flex-direction: row" }, { "bf", "s", "" } });
+
+	String ul = "<ul id='ul2'>";
+	for (int i = 0; i < 10; i++) {
+		ul += vformat("<li id='ul2_%d' class='%s'>entry %d</li>", i, i % 4 == 0 ? "flex" : "", i);
+	}
+	ul += "</ul><ul id='ul3'>";
+	for (int i = 0; i < 6; i++) {
+		ul += vformat("<li id='ul3_%d' class='flex item'>row %d</li>", i, i);
+	}
+	ul += "</ul>";
+	add("lists", ul,
+			{ { "ul2_1", "c", "big" }, { "ul2_1", "c", "" }, { "ul2_4", "c", "flex big" }, { "ul2_4", "c", "flex" }, { "ul2_2", "s", "display: none" }, { "ul2_2", "s", "" }, { "ul2_0", "s", "display: block" }, { "ul2_0", "s", "" }, { "ul3_1", "c", "flex item pad" }, { "ul3_1", "c", "flex item" }, { "ul3_2", "c", "hid" }, { "ul3_2", "c", "flex item" }, { "ul3_3", "s", "display: list-item" }, { "ul3_3", "s", "" }, { "ul3_4", "s", "display: none" }, { "ul3_4", "s", "" }, { "ul3", "a", "extra" }, { "ul3", "r", "" } });
+
+	String nested = "<div id='bn' class='card'>";
+	for (int i = 0; i < 6; i++) {
+		nested += vformat("<div id='bn%d' class='card'><div id='bn%da' class='card'>%s</div><div id='bn%db' class='card'>b</div></div>", i, i, big_item("bnn", i), i);
+	}
+	nested += "</div>";
+	add("nested owners", nested,
+			{ { "bn1a", "c", "card big" }, { "bn1a", "c", "card" }, { "bn1", "c", "hid" }, { "bn1", "c", "card" }, { "bnn2", "c", "item pad" }, { "bnn2", "c", "item" }, { "bn3", "s", "padding: 12px" }, { "bn3a", "s", "display: none" }, { "bn3", "s", "" }, { "bn3a", "s", "" }, { "bn4b", "s", "display: none" }, { "bn4", "s", "display: none" }, { "bn4b", "s", "" }, { "bn4", "s", "" }, { "bnn5", "s", "width: 120px" }, { "bn5", "s", "margin: 10px" }, { "bnn5", "s", "" }, { "bn5", "s", "" } });
+	return docs;
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only the changed children") {
+	Vector<BigDoc> docs = make_big_owner_docs();
+	uint32_t replaced = 0, removed = 0, inserted = 0, owners = 0;
+	for (const BigDoc &d : docs) {
+		IncPage page(d.html, "");
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), d.name, ": the first layout differs from a second one");
+		for (const Fixture::Edit &e : d.edits) {
+			apply_edit(page, e);
+			const String diff = page.diff_from_scratch();
+			CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", d.name, e.id, e.kind, e.value, diff));
+		}
+		replaced += page.tree.child_kind_counts[0];
+		removed += page.tree.child_kind_counts[1];
+		inserted += page.tree.child_kind_counts[2];
+		owners += page.tree.owner_rebuilds;
+		// The same documents with random edits.
+		static uint32_t seed = 300;
+		run_random(d.name, d.html, seed++, 150, false);
+		run_random(d.name, d.html, seed++, 100, true);
+	}
+	// The edits above reach every way of rebuilding one child alone (and the owners that cannot).
+	CHECK_MESSAGE(replaced >= 20, vformat("only %d children were replaced alone", (int)replaced));
+	CHECK_MESSAGE(removed >= 8, vformat("only %d children were removed alone", (int)removed));
+	CHECK_MESSAGE(inserted >= 8, vformat("only %d children were inserted alone", (int)inserted));
+	CHECK_MESSAGE(owners >= 5, vformat("only %d owners were rebuilt whole", (int)owners));
 }
 
 } // namespace TestHtmlUIIncremental

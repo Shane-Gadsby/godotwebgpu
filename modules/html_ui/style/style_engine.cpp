@@ -836,7 +836,7 @@ void StyleEngine::Impl::register_invalidation_simple(const SimpleSelector &p_sim
 					inv_state_descendants |= STATE_INERT;
 					break;
 				case PSEUDO_DEVICE:
-					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH; // on the root: everything restyles
+					inv_state_descendants |= STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH; // on the root: everything restyles
 					break;
 				case PSEUDO_CHECKED:
 				case PSEUDO_DISABLED:

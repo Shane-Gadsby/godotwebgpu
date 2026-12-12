@@ -92,6 +92,11 @@ void ThemeDB::initialize_theme() {
 	}
 
 	_init_default_theme_context();
+
+	// A project theme linked to a style sheet was loaded before the default theme existed, which tells it which items a type has.
+	if (project_theme.is_valid() && project_theme->get_stylesheet().is_valid()) {
+		project_theme->reload_stylesheet();
+	}
 }
 
 void ThemeDB::initialize_theme_noproject() {

@@ -369,6 +369,16 @@ bool Control::_set(const StringName &p_name, const Variant &p_value) {
 		return false;
 	}
 
+	if (name == "theme_override_links") {
+		Dictionary links = p_value;
+		data.theme_override_links.clear();
+		for (const KeyValue<Variant, Variant> &kv : links) {
+			data.theme_override_links[kv.key] = kv.value;
+		}
+		_apply_theme_override_links();
+		return true;
+	}
+
 	if (p_value.get_type() == Variant::NIL || (p_value.get_type() == Variant::OBJECT && (Object *)p_value == nullptr)) {
 		if (name.begins_with("theme_override_icons/")) {
 			String dname = name.get_slicec('/', 1);
@@ -451,6 +461,15 @@ bool Control::_get(const StringName &p_name, Variant &r_ret) const {
 		return false;
 	}
 
+	if (sname == "theme_override_links") {
+		Dictionary links;
+		for (const KeyValue<String, String> &kv : data.theme_override_links) {
+			links[kv.key] = kv.value;
+		}
+		r_ret = links;
+		return true;
+	}
+
 	if (sname.begins_with("theme_override_icons/")) {
 		String name = sname.get_slicec('/', 1);
 		r_ret = data.theme_icon_override.has(name) ? Variant(data.theme_icon_override[name]) : Variant();
@@ -498,12 +517,18 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 				if (data.theme_color_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
 				}
+				if (has_theme_override_link(Theme::DATA_TYPE_COLOR, E.item_name)) {
+					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
+				}
 				p_list->push_back(PropertyInfo(Variant::COLOR, PNAME("theme_override_colors") + String("/") + E.item_name, PROPERTY_HINT_NONE, "", usage));
 			} break;
 
 			case Theme::DATA_TYPE_CONSTANT: {
 				if (data.theme_constant_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
+				}
+				if (has_theme_override_link(Theme::DATA_TYPE_CONSTANT, E.item_name)) {
+					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
 				}
 				p_list->push_back(PropertyInfo(Variant::INT, PNAME("theme_override_constants") + String("/") + E.item_name, PROPERTY_HINT_RANGE, "-16384,16384", usage));
 			} break;
@@ -518,6 +543,9 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 			case Theme::DATA_TYPE_FONT_SIZE: {
 				if (data.theme_font_size_override.has(E.item_name)) {
 					usage |= PROPERTY_USAGE_STORAGE | PROPERTY_USAGE_CHECKED;
+				}
+				if (has_theme_override_link(Theme::DATA_TYPE_FONT_SIZE, E.item_name)) {
+					usage = (usage & ~PROPERTY_USAGE_STORAGE) | PROPERTY_USAGE_READ_ONLY; // its value comes from the style sheet
 				}
 				p_list->push_back(PropertyInfo(Variant::INT, PNAME("theme_override_font_sizes") + String("/") + E.item_name, PROPERTY_HINT_RANGE, "1,256,1,or_greater,suffix:px", usage));
 			} break;
@@ -547,6 +575,10 @@ void Control::_get_property_list(List<PropertyInfo> *p_list) const {
 				// Silences warning.
 			} break;
 		}
+	}
+
+	if (!data.theme_override_links.is_empty()) {
+		p_list->push_back(PropertyInfo(Variant::DICTIONARY, "theme_override_links", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_STORAGE));
 	}
 }
 
@@ -3799,6 +3831,137 @@ void Control::_theme_changed() {
 	}
 }
 
+// Theme override links (see set_theme_override_link()).
+
+static String _override_link_key(Theme::DataType p_data_type, const StringName &p_name) {
+	const char *kind = "";
+	switch (p_data_type) {
+		case Theme::DATA_TYPE_COLOR:
+			kind = "colors";
+			break;
+		case Theme::DATA_TYPE_CONSTANT:
+			kind = "constants";
+			break;
+		case Theme::DATA_TYPE_FONT_SIZE:
+			kind = "font_sizes";
+			break;
+		default:
+			break;
+	}
+	return String(kind) + "/" + String(p_name);
+}
+
+// "--name" or "var(--name)" -> "--name"; empty when it is neither.
+static String _override_link_variable(const String &p_expression) {
+	String e = p_expression.strip_edges();
+	if (e.begins_with("var(") && e.ends_with(")")) {
+		e = e.substr(4, e.length() - 5).strip_edges();
+		const int comma = e.find_char(',');
+		if (comma >= 0) {
+			e = e.substr(0, comma).strip_edges();
+		}
+	}
+	return e.begins_with("--") ? e : String();
+}
+
+bool Control::_find_stylesheet_variable(const String &p_name, Variant &r_value) const {
+	// The themes that style this control, nearest first: its own, its ancestors', the project's, the default.
+	for (const Node *n = this; n; n = n->get_parent()) {
+		Ref<Theme> theme;
+		if (const Control *c = Object::cast_to<Control>(n)) {
+			theme = c->data.theme;
+		} else if (const Window *w = Object::cast_to<Window>(n)) {
+			theme = w->get_theme();
+		}
+		if (theme.is_valid() && theme->has_stylesheet_variable(p_name)) {
+			r_value = theme->get_stylesheet_variable(p_name);
+			return true;
+		}
+	}
+	ThemeDB *db = ThemeDB::get_singleton();
+	if (db) {
+		Ref<Theme> project = db->get_project_theme();
+		if (project.is_valid() && project->has_stylesheet_variable(p_name)) {
+			r_value = project->get_stylesheet_variable(p_name);
+			return true;
+		}
+	}
+	return false;
+}
+
+void Control::_apply_theme_override_links() {
+	if (data.theme_override_links.is_empty()) {
+		return;
+	}
+	for (const KeyValue<String, String> &kv : data.theme_override_links) {
+		const String kind = kv.key.get_slicec('/', 0);
+		const StringName name = kv.key.get_slicec('/', 1);
+		Variant value;
+		const bool found = _find_stylesheet_variable(_override_link_variable(kv.value), value);
+		if (kind == "colors") {
+			if (found && value.get_type() == Variant::COLOR) {
+				data.theme_color_override[name] = value;
+			} else if (found && value.get_type() == Variant::STRING && Color::html_is_valid(value)) {
+				data.theme_color_override[name] = Color::html(value);
+			} else {
+				data.theme_color_override.erase(name);
+			}
+		} else if (kind == "constants") {
+			if (found && (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT)) {
+				data.theme_constant_override[name] = (int)Math::round((double)value);
+			} else {
+				data.theme_constant_override.erase(name);
+			}
+		} else if (kind == "font_sizes") {
+			if (found && (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT)) {
+				data.theme_font_size_override[name] = (int)Math::round((double)value);
+			} else {
+				data.theme_font_size_override.erase(name);
+			}
+		}
+	}
+}
+
+void Control::set_theme_override_link(Theme::DataType p_data_type, const StringName &p_name, const String &p_variable) {
+	ERR_MAIN_THREAD_GUARD;
+	ERR_FAIL_COND_MSG(p_data_type != Theme::DATA_TYPE_COLOR && p_data_type != Theme::DATA_TYPE_CONSTANT && p_data_type != Theme::DATA_TYPE_FONT_SIZE, "Only colour, constant and font size overrides can follow a style sheet variable.");
+	const String key = _override_link_key(p_data_type, p_name);
+	if (p_variable.strip_edges().is_empty()) {
+		if (data.theme_override_links.erase(key)) {
+			switch (p_data_type) {
+				case Theme::DATA_TYPE_COLOR:
+					data.theme_color_override.erase(p_name);
+					break;
+				case Theme::DATA_TYPE_CONSTANT:
+					data.theme_constant_override.erase(p_name);
+					break;
+				default:
+					data.theme_font_size_override.erase(p_name);
+					break;
+			}
+			notify_property_list_changed();
+			_notify_theme_override_changed();
+		}
+		return;
+	}
+	ERR_FAIL_COND_MSG(_override_link_variable(p_variable).is_empty(), vformat("'%s' is not a custom property: write '--name' or 'var(--name)'.", p_variable));
+	data.theme_override_links[key] = p_variable.strip_edges();
+	_apply_theme_override_links();
+	notify_property_list_changed();
+	_notify_theme_override_changed();
+}
+
+String Control::get_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const {
+	ERR_READ_THREAD_GUARD_V(String());
+	const String *link = data.theme_override_links.getptr(_override_link_key(p_data_type, p_name));
+	return link ? *link : String();
+}
+
+bool Control::has_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const {
+	ERR_READ_THREAD_GUARD_V(false);
+	return data.theme_override_links.has(_override_link_key(p_data_type, p_name));
+}
+
 void Control::_notify_theme_override_changed() {
 	if (!data.bulk_theme_override && is_inside_tree()) {
 		notification(NOTIFICATION_THEME_CHANGED);
@@ -4924,6 +5087,7 @@ void Control::_notification(int p_notification) {
 		} break;
 
 		case NOTIFICATION_THEME_CHANGED: {
+			_apply_theme_override_links();
 			emit_signal(SceneStringName(theme_changed));
 
 			_invalidate_theme_cache();
@@ -5082,6 +5246,9 @@ void Control::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("remove_theme_font_override", "name"), &Control::remove_theme_font_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_font_size_override", "name"), &Control::remove_theme_font_size_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_color_override", "name"), &Control::remove_theme_color_override);
+	ClassDB::bind_method(D_METHOD("set_theme_override_link", "data_type", "name", "variable"), &Control::set_theme_override_link);
+	ClassDB::bind_method(D_METHOD("get_theme_override_link", "data_type", "name"), &Control::get_theme_override_link);
+	ClassDB::bind_method(D_METHOD("has_theme_override_link", "data_type", "name"), &Control::has_theme_override_link);
 	ClassDB::bind_method(D_METHOD("remove_theme_constant_override", "name"), &Control::remove_theme_constant_override);
 	ClassDB::bind_method(D_METHOD("remove_theme_sound_override", "name"), &Control::remove_theme_sound_override);
 
