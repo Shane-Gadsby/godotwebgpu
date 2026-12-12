@@ -1324,6 +1324,7 @@ static thread_local uint32_t g_has_evaluations = 0;
 static constexpr uint32_t MAX_MATCH_STEPS = 50000;
 static thread_local uint32_t g_match_steps = 0;
 static thread_local uint32_t g_match_depth = 0;
+static thread_local uint32_t g_has_depth = 0; // inside the relative selectors of a :has(), whose compounds are not subject to the :hover and :active quirk
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
@@ -1544,12 +1545,16 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			if (!p_simple.argument) {
 				return false;
 			}
+			bool found = false;
+			g_has_depth++;
 			for (const Selector &relative : p_simple.argument->selectors) {
 				if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_element, p_scope)) {
-					return true;
+					found = true;
+					break;
 				}
 			}
-			return false;
+			g_has_depth--;
+			return found;
 		}
 		case PSEUDO_LINK:
 			return (node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href");
@@ -1686,7 +1691,7 @@ static bool _match_scrollbar_state(const SimpleSelector &p_simple, bool p_in_scr
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
-	if (g_match_depth <= 1 && p_dom.is_quirks_mode()) {
+	if (g_match_depth <= 1 && g_has_depth == 0 && p_dom.is_quirks_mode()) {
 		// The :active and :hover quirk: in quirks mode a compound selector that holds nothing but :hover or :active (and `*`) matches
 		// links only. Selectors inside :is(), :not() and the like are not subject to it.
 		bool state = false;
@@ -1941,12 +1946,14 @@ bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, Node
 		g_match_steps = 0;
 	}
 	bool found = false;
+	g_has_depth++;
 	for (const Selector &relative : p_list.selectors) {
 		if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_anchor, p_scope)) {
 			found = true;
 			break;
 		}
 	}
+	g_has_depth--;
 	g_match_depth--;
 	return found;
 }
