@@ -666,3 +666,14 @@ when querying, and `ScriptIterator` keeps U+E0020..E007F in the emoji run. Colou
 scales a strike by its width): task 255 changes that for HtmlView only. `tests/pixel/emoji_run.sh` is the Chrome comparison and
 `tests/fonts/TestEmoji.ttf` the test colour face.
 
+## Pixel-snapped boxes and collapsed borders (task 247)
+
+Painter: `PAINT_BOX`, `PAINT_OUTLINE` and `PAINT_FOCUS_RING` rects snap to whole pixels (`snap_box_rect`, Blink's
+PixelSnappedIntRect); the display list keeps the layout's fractional geometry, so hit testing is unchanged, and gradient/image layers
+and the mask path do not snap. The border ring is `max(cov_o - cov_i, 0)` (the old `cov_o * (1 - cov_i)` left a hairline on a side
+without a border at a fractional edge). Collapsed borders: `resolve_collapsed_borders` records each grid segment's winner (widest, then
+style, then cell over table, then top/left first; `hidden` removes it) in `Box::collapsed_paint` (a bit per side); the display list
+builder emits those lines once, full width, centred on the grid line, after the table's cell backgrounds (`emit_collapsed_borders`),
+and boxes with `has_border_override` carry no border in their own op. Not done: dashed/dotted patterns as Chrome's, rowspan cells that
+win only part of a side, radius on collapsed cells' border lines.
+
