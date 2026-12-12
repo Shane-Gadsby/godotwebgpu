@@ -1352,13 +1352,36 @@ class Builder {
 				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
 			} else {
+				// background-blend-mode: the layers blend with what is under them in the element's background only (Compositing 1), so
+				// the background is an isolated picture of its own and each layer that blends is a viewport layer inside it. Only where
+				// the engine can hold a picture (not inside a canvas group).
+				bool blend_bg = false;
+				if (has_layers && real_depth == 0) {
+					for (const BackgroundLayer &l : st->background_layers) {
+						blend_bg = blend_bg || l.blend_mode != BLEND_NORMAL;
+					}
+				}
+				const int bg_viewport = blend_bg ? add_rect_viewport(border.rect, BLEND_NORMAL) : -1;
+				if (bg_viewport >= 0) {
+					push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[bg_viewport].rect, -1, bg_viewport);
+				}
 				if (has_bg_color) {
 					emit(make_box_op(fb, *st, border, true, false));
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
+						const int blend_viewport = bg_viewport >= 0 && st->background_layers[i].blend_mode != BLEND_NORMAL ? add_rect_viewport(border.rect, st->background_layers[i].blend_mode) : -1;
+						if (blend_viewport >= 0) {
+							push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[blend_viewport].rect, -1, blend_viewport);
+						}
 						emit_background_layer(st->background_layers[i], border, padding, content, st->image_rendering >= 3, st);
+						if (blend_viewport >= 0) {
+							emit_simple(PAINT_POP_LAYER, p_id);
+						}
 					}
+				}
+				if (bg_viewport >= 0) {
+					emit_simple(PAINT_POP_LAYER, p_id);
 				}
 				if (stylebox.is_valid()) {
 					PaintOp op;
@@ -2960,6 +2983,23 @@ class Builder {
 
 	// mix-blend-mode, isolation: isolate and a stacking context with something that blends below it: the element is drawn into a viewport
 	// of its own and composited by the blend shader. Returns the ViewportSpec's index, or -1 for an element with nothing to draw.
+	// A viewport layer over a rectangle of the page (an element's background), blended as p_blend, at the opacity the plain layers
+	// around it pass down. -1 when the rectangle is empty.
+	int add_rect_viewport(const Rect2 &p_rect, uint8_t p_blend) {
+		const Vector2 from(Math::floor(p_rect.position.x), Math::floor(p_rect.position.y));
+		const Vector2 to(Math::ceil(p_rect.position.x + p_rect.size.x), Math::ceil(p_rect.position.y + p_rect.size.y));
+		if (to.x - from.x < 1.0f || to.y - from.y < 1.0f) {
+			return -1;
+		}
+		ViewportSpec vs;
+		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
+		vs.opacity = inherited_alpha;
+		vs.blend = p_blend;
+		vs.hash = html_ui_hash_viewport_spec(vs);
+		out.viewports.push_back(vs);
+		return out.viewports.size() - 1;
+	}
+
 	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr) {
 		Rect2 r = ink_rect(p_id);
 		if (p_filter >= 0) {

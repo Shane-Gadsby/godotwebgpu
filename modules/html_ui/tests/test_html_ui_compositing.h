@@ -32,6 +32,7 @@
 
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_style.h"
 #include "modules/html_ui/view/html_view.h"
 
 // How opacity, filters and clips are put into canvas groups and offscreen pictures (task 224): what the display list holds for a page.
@@ -140,6 +141,25 @@ TEST_CASE("[HtmlUI][Compositing] a backdrop-filter inside an opacity or a filter
 	CHECK(c.filtered_viewports == 1);
 	CHECK(c.backdrops == 1);
 	memdelete(b);
+}
+
+TEST_CASE("[HtmlUI][Compositing] background-blend-mode is a list that repeats over the layers") {
+	TestHtmlUIStyle::Page p("<div id=a></div><div id=b></div>", "#a { background-image: linear-gradient(red, blue), linear-gradient(blue, red), linear-gradient(red, red); background-blend-mode: multiply, screen }"
+														 " #b { background-image: linear-gradient(red, blue); background-blend-mode: wobble }");
+	CHECK(p.computed("a", "background-blend-mode") == "multiply, screen, multiply");
+	CHECK(p.computed("b", "background-blend-mode") == "normal");
+}
+
+TEST_CASE("[HtmlUI][Compositing] background-blend-mode makes the background a picture with a layer per blended image") {
+	HtmlView *a = make_view("<div style='width:80px;height:60px;background-color:#c33;background-image:linear-gradient(#36c,#fc0);background-blend-mode:multiply'></div>");
+	CHECK(count(a->get_display_list()).viewports == 2); // the isolated background, and the image blending in it
+	memdelete(a);
+	HtmlView *b = make_view("<div style='width:80px;height:60px;background-color:#c33;background-image:linear-gradient(#36c,#fc0),linear-gradient(#fc0,#36c);background-blend-mode:normal,screen'></div>");
+	CHECK(count(b->get_display_list()).viewports == 2);
+	memdelete(b);
+	HtmlView *c = make_view("<div style='width:80px;height:60px;background-color:#c33;background-image:linear-gradient(#36c,#fc0)'></div>");
+	CHECK(count(c->get_display_list()).viewports == 0); // nothing blends: no picture
+	memdelete(c);
 }
 
 } // namespace TestHtmlUICompositing

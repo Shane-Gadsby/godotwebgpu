@@ -536,6 +536,7 @@ struct BackgroundLayer {
 	uint8_t origin = 1; // 0 border-box, 1 padding-box, 2 content-box
 	uint8_t clip = 0; // 0 border-box, 1 padding-box, 2 content-box, 3 text
 	uint8_t attachment = 0; // 0 scroll, 1 fixed, 2 local
+	uint8_t blend_mode = 0; // background-blend-mode: how the layer blends with the layers below it and the background colour (BlendMode)
 };
 struct Shadow {
 	Color color;
