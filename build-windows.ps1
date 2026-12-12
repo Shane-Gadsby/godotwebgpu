@@ -27,6 +27,11 @@
     Skip installing Emscripten and building the web/WebGPU export template;
     only build the native Windows editor + templates.
 
+.PARAMETER SkipWebGL
+    Leave out the WebGL 2 web templates (web_webgl_*, built with webgpu=no
+    opengl3=yes), which the Web export's "WebGL 2 (Compatibility)" and "WebGPU
+    with WebGL 2 fallback" renderers use. The WebGPU templates are unaffected.
+
 .PARAMETER Jobs
     Parallel build jobs for scons (-j). Defaults to the logical processor count.
 
@@ -52,6 +57,7 @@
 param(
     [switch]$SkipInstall,
     [switch]$SkipWeb,
+    [switch]$SkipWebGL,
     [int]$Jobs = 0,
     [string]$SconsVersion = "4.10.1",
     [string]$EmsdkDir = (Join-Path $HOME "emsdk"),
@@ -373,20 +379,25 @@ Write-Ok "wgsl_convert_cli -> $OutDir\editor_windows"
 function Build-WebTemplate {
     param(
         [Parameter(Mandatory)][ValidateSet("yes", "no")][string]$Dlink,
-        [Parameter(Mandatory)][ValidateSet("template_debug", "template_release")][string]$Target
+        [Parameter(Mandatory)][ValidateSet("template_debug", "template_release")][string]$Target,
+        [ValidateSet("webgpu", "webgl")][string]$Renderer = "webgpu"
     )
     $label = if ($Target -eq "template_release") { "release" } else { "debug" }
-    Write-Step "Building web/WebGPU export template ($label, dlink=$Dlink, threads=no)..."
-    Invoke-Native scons platform=web target=$Target dlink_enabled=$Dlink webgpu=yes opengl3=no threads=no -j $Jobs
+    # The WebGL 2 templates are builds of their own (webgpu=no opengl3=yes): platform/web/detect.py gives them a
+    # ".webgl" suffix, and the editor looks for "web_webgl*" names (WebRenderer::get_template_name()).
+    $rendererArgs = if ($Renderer -eq "webgl") { @("webgpu=no", "opengl3=yes") } else { @("webgpu=yes", "opengl3=no") }
+    Write-Step "Building web/$Renderer export template ($label, dlink=$Dlink, threads=no)..."
+    Invoke-Native scons platform=web target=$Target dlink_enabled=$Dlink @rendererArgs threads=no -j $Jobs
 
     $sconsZip = "godot.web.$Target.wasm32.nothreads"
     if ($Dlink -eq "yes") { $sconsZip += ".dlink" }
+    if ($Renderer -eq "webgl") { $sconsZip += ".webgl" }
     $sconsZip += ".zip"
     $sconsZipPath = Join-Path (Join-Path $RepoRoot "bin") $sconsZip
     if (-not (Test-Path $sconsZipPath)) {
         throw "Web template build succeeded but bin\$sconsZip wasn't found."
     }
-    $destName = "web"
+    $destName = if ($Renderer -eq "webgl") { "web_webgl" } else { "web" }
     if ($Dlink -eq "yes") { $destName += "_dlink" }
     $destName += "_nothreads_$label.zip"
     Copy-Item $sconsZipPath (Join-Path $webDest $destName) -Force
@@ -437,6 +448,10 @@ if (-not $SkipWeb) {
     New-Item -ItemType Directory -Force -Path $webDest | Out-Null
     Build-WebTemplate -Dlink no -Target template_debug
     Build-WebTemplate -Dlink no -Target template_release
+    if (-not $SkipWebGL) {
+        Build-WebTemplate -Dlink no -Target template_debug -Renderer webgl
+        Build-WebTemplate -Dlink no -Target template_release -Renderer webgl
+    }
     Write-Host ""
     Write-Ok "==> Ready to export: web_nothreads_debug.zip + web_nothreads_release.zip installed in $webDest"
     $resolvedDest = (Get-Item $webDest).FullName
@@ -478,6 +493,10 @@ if (-not $SkipWeb) {
     $env:Path = $webPath
     Build-WebTemplate -Dlink yes -Target template_debug
     Build-WebTemplate -Dlink yes -Target template_release
+    if (-not $SkipWebGL) {
+        Build-WebTemplate -Dlink yes -Target template_debug -Renderer webgl
+        Build-WebTemplate -Dlink yes -Target template_release -Renderer webgl
+    }
 }
 
 New-TpzPackage
