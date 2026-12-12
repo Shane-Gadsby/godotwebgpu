@@ -3,8 +3,8 @@
 
 analyse.py <file.wav> [--from SECONDS] [--to SECONDS]   prints "hz=<float> rms=<float>"
 """
+
 import argparse
-import struct
 import sys
 import wave
 
@@ -20,7 +20,7 @@ def load(path):
     elif width == 4:
         data = np.frombuffer(raw, dtype="<i4").astype(np.float64) / 2147483648.0
     else:
-        sys.exit("unsupported sample width %d" % width)
+        sys.exit(f"unsupported sample width {width}")
     return data.reshape(-1, channels)[:, 0], rate
 
 
@@ -30,7 +30,11 @@ def dominant_hz(samples, rate):
     index = int(np.argmax(spectrum))
     # parabolic interpolation around the peak
     if 0 < index < len(spectrum) - 1:
-        a, b, c = np.log(spectrum[index - 1] + 1e-12), np.log(spectrum[index] + 1e-12), np.log(spectrum[index + 1] + 1e-12)
+        a, b, c = (
+            np.log(spectrum[index - 1] + 1e-12),
+            np.log(spectrum[index] + 1e-12),
+            np.log(spectrum[index + 1] + 1e-12),
+        )
         index += 0.5 * (a - c) / (a - 2 * b + c)
     return index * rate / (len(samples) * 4)
 
@@ -43,8 +47,10 @@ def main():
     args = ap.parse_args()
     samples, rate = load(args.wav)
     end = int(args.end * rate) if args.end else len(samples)
-    part = samples[int(args.start * rate):end]
-    print("hz=%.2f rms=%.4f seconds=%.2f" % (dominant_hz(part, rate), float(np.sqrt(np.mean(part**2))), len(samples) / rate))
+    part = samples[int(args.start * rate) : end]
+    print(
+        f"hz={dominant_hz(part, rate):.2f} rms={float(np.sqrt(np.mean(part**2))):.4f} seconds={len(samples) / rate:.2f}"
+    )
 
 
 if __name__ == "__main__":
