@@ -49,20 +49,25 @@ func _shot(name: String) -> void:
 	if out_dir.is_empty():
 		return
 	await _frames(5)
-	EditorInterface.get_base_control().get_viewport().get_texture().get_image().save_png(out_dir.path_join(name + ".png"))
+	# The whole display: the lists are windows of their own, which the editor's viewport does not hold.
+	OS.execute("import", ["-window", "root", out_dir.path_join(name + ".png")])
 
 
-# A real pointer click at a control, delivered to the editor's window: the popup is embedded in it.
-func _click(control: Control) -> void:
-	var window := control.get_window()
-	var at := control.get_global_rect().get_center()
-	if window != get_tree().root:
-		at += Vector2(window.position)
-	var viewport := EditorInterface.get_base_control().get_viewport()
+# A real pointer click at a point of a window (its own coordinates): the list is a window of its own, not embedded.
+func _click_at(window: Window, at: Vector2) -> void:
+	if window != get_tree().root and not window.is_embedded():
+		# A window of its own: the display's pointer, as a user's.
+		var screen := Vector2(window.position) + at
+		OS.execute("xdotool", ["mousemove", "--sync", str(int(screen.x)), str(int(screen.y))])
+		await _frames(3)
+		OS.execute("xdotool", ["click", "1"])
+		await _frames(8)
+		return
 	var move := InputEventMouseMotion.new()
 	move.position = at
 	move.global_position = at
-	viewport.push_input(move, true)
+	if is_instance_valid(window):
+		window.push_input(move, true)
 	await _frames(2)
 	for pressed in [true, false]:
 		var click := InputEventMouseButton.new()
@@ -71,9 +76,18 @@ func _click(control: Control) -> void:
 		click.position = at
 		click.global_position = at
 		click.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
-		viewport.push_input(click, true)
+		if is_instance_valid(window): # The click that links frees the list it was made in.
+			window.push_input(click, true)
 		await _frames(2)
-	await _frames(4)
+	await _frames(5)
+
+
+func _click(control: Control) -> void:
+	var inspector := EditorInterface.get_inspector()
+	if control.get_window() == get_tree().root and inspector.is_ancestor_of(control):
+		inspector.ensure_control_visible(control)
+		await _frames(4)
+	await _click_at(control.get_window(), control.get_global_rect().get_center())
 
 
 func _row_of(node: Node) -> Object:
@@ -133,34 +147,21 @@ func _click_item(popup: Window, item: TreeItem) -> void:
 	tree.scroll_to_item(item)
 	await _frames(3)
 	var rect := tree.get_item_area_rect(item, 0)
-	var at := tree.get_global_rect().position + rect.position + Vector2(rect.size.x * 0.3, rect.size.y * 0.5)
-	var window := tree.get_window()
-	if window != get_tree().root:
-		at += Vector2(window.position)
-	var viewport := EditorInterface.get_base_control().get_viewport()
-	var move := InputEventMouseMotion.new()
-	move.position = at
-	move.global_position = at
-	viewport.push_input(move, true)
-	await _frames(2)
-	for pressed in [true, false]:
-		var click := InputEventMouseButton.new()
-		click.button_index = MOUSE_BUTTON_LEFT
-		click.pressed = pressed
-		click.position = at
-		click.global_position = at
-		click.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
-		viewport.push_input(click, true)
-		await _frames(2)
-	await _frames(6)
+	await _click_at(tree.get_window(), tree.get_global_rect().position + rect.position + Vector2(rect.size.x * 0.3, rect.size.y * 0.5))
+	await _frames(3)
 
 
-func _write(path: String, text: String) -> void:
+func _write(path: String, text: String, rescan := false) -> void:
+	# The editor looks at the files again only some time after the last time it did.
+	await _seconds(1.5)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(text)
 	f.close()
 	# The editor looks for changes when it gets the focus back: what switching from an outside editor does.
 	get_tree().root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	# A file no resource uses is noticed by a rescan (the script editor's save does it).
+	if rescan:
+		EditorInterface.get_resource_filesystem().update_file(path)
 
 
 func _wait_for(condition: Callable, frames := 200) -> bool:
@@ -214,7 +215,8 @@ func _run() -> void:
 	_check("the list opens", popup != null and popup.visible)
 	var names := _names(popup)
 	_check("it lists the lengths: --radius, --pad, --size-lg, --size-sm, and the other sheet's --extra-gap", names.has("--radius") and names.has("--pad") and names.has("--size-lg") and names.has("--size-sm") and names.has("--extra-gap"), str(names))
-	_check("it does not list a ratio, a colour, a font or an angle", not (names.has("--ratio") or names.has("--accent") or names.has("--font-body") or names.has("--tilt")), str(names))
+	# A theme constant or font size reads a bare number too (262), so --ratio is offered; a colour, a family or an angle never.
+	_check("it does not list a colour, a font or an angle", not (names.has("--accent") or names.has("--font-body") or names.has("--tilt")), str(names))
 	await _shot("01-size-list")
 	await _pause()
 	var item := _item_named(popup, "--size-lg")
@@ -232,7 +234,7 @@ func _run() -> void:
 	await _pause()
 
 	# ---- the sheet changes ----
-	_write("res://theme.css", original_css.replace("--size-lg: 1.5rem;", "--size-lg: 2rem;"))
+	await _write("res://theme.css", original_css.replace("--size-lg: 1.5rem;", "--size-lg: 2rem;"))
 	_check("editing the style sheet moves the linked size (24 to 32)", await _wait_for(func(): return title.get_theme_font_size("font_size") == 32), str(title.get_theme_font_size("font_size")))
 	await _show(title)
 	await _shot("03-size-followed")
@@ -251,9 +253,9 @@ func _run() -> void:
 		await _show(title)
 		gap_button = _button_for("theme_override_constants/line_spacing")
 		_check("its tooltip says it is followed in the editor only", gap_button != null and gap_button.tooltip_text.contains("editor only"), gap_button.tooltip_text if gap_button else "")
-		_write("res://extra.css", original_extra.replace("--extra-gap: 5px;", "--extra-gap: 9px;"))
+		await _write("res://extra.css", original_extra.replace("--extra-gap: 5px;", "--extra-gap: 9px;"), true)
 		_check("it follows that sheet's edit (5 to 9)", await _wait_for(func(): return title.get_theme_constant("line_spacing") == 9), str(title.get_theme_constant("line_spacing")))
-		_write("res://extra.css", original_extra)
+		await _write("res://extra.css", original_extra, true)
 
 	# ---- undo and redo ----
 	var history := EditorInterface.get_editor_undo_redo()
@@ -304,7 +306,7 @@ func _run() -> void:
 		if radius_item:
 			await _click_item(radius_popup, radius_item)
 		_check("the corner radius is 12", box.corner_radius_top_left == 12, str(box.corner_radius_top_left))
-		_write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--radius: 12px;", "--radius: 20px;"))
+		await _write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--radius: 12px;", "--radius: 20px;"))
 		_check("the stylebox follows an edit (12 to 20)", await _wait_for(func(): return box.corner_radius_top_left == 20), str(box.corner_radius_top_left))
 		await _show(box)
 		await _shot("06-stylebox-linked")
@@ -337,13 +339,13 @@ func _run() -> void:
 		await _click(unlink)
 	await _show(title)
 	size_button = _button_for("theme_override_font_sizes/font_size")
-	_check("unlinked: the size stays 32 and the row is editable again", title.get_theme_font_size("font_size") == 32 and size_button != null and size_button.text == "" and not _row_of(size_button).is_read_only())
-	_write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--size-lg: 2rem;", "--size-lg: 3rem;"))
+	_check("unlinked: the size stays 32 and the row is editable again", title.get_theme_font_size("font_size") == 32 and size_button != null and size_button.text == "" and not _row_of(size_button).is_read_only(), str(title.get_theme_font_size("font_size")) + " '" + (size_button.text if size_button else "null") + "' links " + str(title.get_meta("_stylesheet_links", {})))
+	await _write("res://theme.css", FileAccess.get_file_as_string("res://theme.css").replace("--size-lg: 2rem;", "--size-lg: 3rem;"))
 	await _seconds(2.0)
 	_check("... and an edit of the sheet no longer moves it", title.get_theme_font_size("font_size") == 32, str(title.get_theme_font_size("font_size")))
 	await _shot("08-unlinked")
 
-	_write("res://theme.css", original_css)
-	_write("res://extra.css", original_extra)
+	await _write("res://theme.css", original_css)
+	await _write("res://extra.css", original_extra, true)
 	print("[SL-TEST] DONE %d" % failures)
 	get_tree().quit(failures)

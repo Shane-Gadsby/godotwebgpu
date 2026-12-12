@@ -188,7 +188,8 @@ void StylesheetLinkPopup::_pick(TreeItem *p_item) {
 		return;
 	}
 	hide();
-	emit_signal(SNAME("link_picked"), candidates[index].expression);
+	// Linking rebuilds the inspector row this list belongs to, and so frees the list: not while its own tree is still emitting.
+	call_deferred(SNAME("emit_signal"), SNAME("link_picked"), candidates[index].expression);
 }
 
 void StylesheetLinkPopup::_item_clicked(const Vector2 &p_position, int p_button) {
@@ -214,7 +215,7 @@ void StylesheetLinkPopup::_tree_button(Object *p_item, int p_column, int p_id, i
 
 void StylesheetLinkPopup::_unlink_pressed() {
 	hide();
-	emit_signal(SNAME("unlink_requested"));
+	call_deferred(SNAME("emit_signal"), SNAME("unlink_requested"));
 }
 
 void StylesheetLinkPopup::_open_current() {
@@ -293,15 +294,18 @@ void StylesheetLinkButton::_notification(int p_what) {
 }
 
 void StylesheetLinkButton::_update() {
-	if (!popup) {
+	if (!popup || updating) {
 		return;
 	}
+	updating = true; // Setting a theme override notifies a theme change, which asks for this again.
 	set_button_icon(get_editor_theme_icon(SNAME("Theme")));
 	Object *object = ObjectDB::get_instance(object_id);
 	if (expression.is_empty() || !object) {
 		set_text(String());
 		set_modulate(Color(1, 1, 1, 0.5));
+		remove_theme_color_override(SNAME("font_color"));
 		set_tooltip_text(vformat(TTR("Link to a style sheet variable: the property follows it instead of holding a value.\n%d fit."), StylesheetLinkEditor::get_candidates(kind).size()));
+		updating = false;
 		return;
 	}
 	const LinkTarget target = StylesheetLinks::parse_expression(expression);
@@ -337,6 +341,7 @@ void StylesheetLinkButton::_update() {
 	}
 	tip += "\n" + TTR("Click for the list of variables, Unlink and Go to Definition.");
 	set_tooltip_text(tip);
+	updating = false;
 }
 
 void StylesheetLinkButton::_open_popup() {

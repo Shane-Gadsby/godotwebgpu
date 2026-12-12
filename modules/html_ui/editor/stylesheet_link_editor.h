@@ -89,6 +89,7 @@ class StylesheetLinkButton : public Button {
 	HtmlUI::LinkKind kind = HtmlUI::LINK_NONE;
 	String expression;
 	StylesheetLinkPopup *popup = nullptr;
+	bool updating = false;
 
 	void _update();
 	void _open_popup();
