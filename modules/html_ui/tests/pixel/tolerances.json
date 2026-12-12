@@ -569,8 +569,8 @@
  },
  "form_resize_rest": {
   "channel": 8,
-  "off": 0.001,
-  "mean": 0.1
+  "off": 3e-05,
+  "mean": 0.01
  },
  "form_datalist_rest": {
   "channel": 24,
@@ -579,17 +579,46 @@
  },
  "form_datalist_hover": {
   "channel": 24,
-  "off": 0.0025,
-  "mean": 0.3
+  "off": 0.08,
+  "mean": 7.0,
+  "region": [
+   140,
+   12,
+   170,
+   32
+  ]
  },
  "form_datalist_hover_big": {
   "channel": 24,
-  "off": 0.0025,
-  "mean": 0.3
+  "off": 0.045,
+  "mean": 5.2,
+  "region": [
+   280,
+   10,
+   320,
+   55
+  ]
  },
  "form_dark_datalist": {
   "channel": 24,
-  "off": 0.0025,
-  "mean": 0.3
+  "off": 0.075,
+  "mean": 5.5,
+  "region": [
+   140,
+   52,
+   170,
+   72
+  ]
+ },
+ "form_dark_resize": {
+  "channel": 24,
+  "off": 0.0029,
+  "mean": 0.5,
+  "region": [
+   90,
+   50,
+   125,
+   75
+  ]
  }
 }
