@@ -240,6 +240,7 @@
 			<description>
 				Loads HTML text. Relative [code]&lt;link href&gt;[/code] and [code]url()[/code] values resolve against [param base_path] (a [code]res://[/code] path).
 				When the page being left and the page coming both have [code]@view-transition { navigation: auto }[/code], the change is a view transition: the old page stays on screen until the new one is laid out, then they animate as with [method start_view_transition]. [signal view_transition_started] gives the transition. Loading the same source again (a reload), and a page change made by hot reload, are not navigations.
+				A page change dispatches [code]pageswap[/code] on the document element of the page being left, before it goes (the old state is captured after it, so a handler can give the element that leaves a [code]view-transition-name[/code]), and [code]pagereveal[/code] on the page that comes, after its first update. Both are [HtmlEvent]s that do not bubble; [member HtmlEvent.view_transition] is the transition, or [code]null[/code] when a page did not opt in. Add listeners on [method get_document_element] (for [code]pagereveal[/code], after this call and before the first update), or connect to [signal html_event]. The transition's types are those of [code]@view-transition { navigation: auto; types: slide forwards }[/code] on the page the event is for, and handlers can change them with [member HtmlViewTransition.types]. The first page loaded gets a [code]pagereveal[/code] too, without a transition.
 			</description>
 		</method>
 		<method name="add_stylesheet_string">
@@ -357,8 +358,10 @@
 		<method name="start_view_transition">
 			<return type="HtmlViewTransition" />
 			<param index="0" name="update" type="Callable" />
+			<param index="1" name="types" type="PackedStringArray" default="PackedStringArray()" />
 			<description>
 				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
+				As with [code]document.startViewTransition()[/code] nothing happens in the call: the transition is current at once (and [code]:active-view-transition[/code] matches the document element), and at the next frame the old state is captured, [param update] is called and the new state captured. A change you make right after the call is therefore in the old state. A transition skipped before that frame still has its [param update] called then. [param types] are the transition's [member HtmlViewTransition.types].
 				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
 				[param update] may wait: a callable that returns a [Signal], or a coroutine (a function that [code]await[/code]s), keeps the page on its old state until the signal is emitted or the coroutine returns, and the new state is captured then. It gives up after four seconds. [signal HtmlViewTransition.ready] and [signal HtmlViewTransition.finished] can be [code]await[/code]ed through [method HtmlViewTransition.wait_ready] and [method HtmlViewTransition.wait_finished], which work however late they are asked for.
 				[codeblock]

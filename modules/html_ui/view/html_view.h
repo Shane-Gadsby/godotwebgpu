@@ -833,7 +833,7 @@ public:
 	void update_now();
 	// CSS View Transitions: the page as it is now is snapshotted, p_update runs (it changes the document), and the page animates from the
 	// snapshots to its new state. Returns the transition, which says when it is ready and finished and can be skipped.
-	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update);
+	Ref<HtmlViewTransition> start_view_transition(const Callable &p_update, const PackedStringArray &p_types = PackedStringArray());
 	Ref<HtmlViewTransition> get_view_transition() const;
 	Dictionary get_update_timings() const;
 

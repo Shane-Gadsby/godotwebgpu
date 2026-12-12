@@ -798,8 +798,18 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_align, kw_text_align);
 		case CSS_PROP_TEXT_ALIGN_LAST:
 			return s.text_align_last == TEXT_ALIGN_START ? String("auto") : String(css_keyword_name(s.text_align_last, kw_text_align));
-		case CSS_PROP_TEXT_TRANSFORM:
-			return css_keyword_name(s.text_transform, kw_text_transform);
+		case CSS_PROP_TEXT_TRANSFORM: {
+			if (s.text_transform == TEXT_TRANSFORM_NONE) {
+				return "none";
+			}
+			String out;
+			for (const int bit : { s.text_transform & TEXT_TRANSFORM_CASE_MASK, s.text_transform & TEXT_TRANSFORM_FULL_WIDTH, s.text_transform & TEXT_TRANSFORM_FULL_SIZE_KANA }) {
+				if (bit) {
+					out += String(out.is_empty() ? "" : " ") + css_keyword_name(bit, kw_text_transform);
+				}
+			}
+			return out;
+		}
 		case CSS_PROP_WHITE_SPACE_COLLAPSE:
 			return css_keyword_name(s.white_space_collapse, kw_ws_collapse);
 		case CSS_PROP_TEXT_WRAP_MODE:

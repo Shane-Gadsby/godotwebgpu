@@ -251,6 +251,8 @@ public:
 	// `@view-transition { navigation: auto }` in the sheets that apply (inside @media and @supports too): the page opts in to the transition
 	// a navigation to another page of the view gets (the other page has to as well).
 	bool get_view_transition_navigation() const;
+	// `@view-transition { types: a b }`: the types the transition of a navigation has, on the page that says so.
+	const Vector<String> &get_view_transition_types() const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.
