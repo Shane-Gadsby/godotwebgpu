@@ -95,6 +95,21 @@
   "off": 0.0011,
   "mean": 0.12
  },
+ "tooltip_tail_corner_*": {
+  "channel": 24,
+  "off": 0.0011,
+  "mean": 0.12
+ },
+ "tooltip_tail_vertical_*": {
+  "channel": 24,
+  "off": 0.0011,
+  "mean": 0.12
+ },
+ "border_zero_side_rotated": {
+  "channel": 24,
+  "off": 0.012,
+  "mean": 0.6
+ },
  "t3d_flip": {
   "channel": 24,
   "off": 0.015,

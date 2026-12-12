@@ -485,6 +485,9 @@ void LayoutEngine::layout_cross(BoxId p_box, const AvailableSpace &p_space, floa
 	bx0.forced_width = fw;
 	bx0.forced_height = fh;
 	bx0.border_rect.position = Vector2();
+	// A box laid out again (a position-try fallback is tried over a box already laid out, the anchored layout repeats on a scroll) must
+	// lay its positioned boxes out again too: layout_positioned() skips a box whose flag says its own frame already did.
+	bx0.rel_done = false;
 	layout_box(p_box, sp, cbw, cbh, false);
 	ctx.apply_relative_offsets(p_box);
 	Box &bx = tree->boxes[p_box];
