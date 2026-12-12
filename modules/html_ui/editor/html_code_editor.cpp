@@ -32,10 +32,10 @@
 
 #include "html_code_colors.h"
 #include "html_code_completion.h"
-#include "html_code_snippets.h"
-#include "html_code_problems.h"
 #include "html_code_hover.h"
 #include "html_code_navigation.h"
+#include "html_code_problems.h"
+#include "html_code_snippets.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
