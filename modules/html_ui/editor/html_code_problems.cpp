@@ -45,6 +45,7 @@
 #include "scene/gui/panel_container.h"
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/tree.h"
+#include "scene/resources/style_box_flat.h"
 
 using namespace HtmlUI;
 
@@ -720,6 +721,16 @@ void HtmlCodeProblems::set_list_visible(bool p_visible) {
 		list_panel->set_offset(SIDE_RIGHT, -16 * EDSCALE);
 		list_panel->set_offset(SIDE_BOTTOM, -42 * EDSCALE);
 		list_panel->set_custom_minimum_size(Size2(0, 150 * EDSCALE));
+		// The panel is drawn over the text: it needs a background of its own.
+		Ref<StyleBoxFlat> panel_style;
+		panel_style.instantiate();
+		Color background = edit->get_theme_color(SNAME("background_color"), SNAME("CodeEdit"));
+		background.a = 1.0;
+		panel_style->set_bg_color(background.lerp(Color(1, 1, 1), 0.05));
+		panel_style->set_border_color(background.lerp(Color(1, 1, 1), 0.25));
+		panel_style->set_border_width(SIDE_TOP, 1);
+		panel_style->set_content_margin_all(4 * EDSCALE);
+		list_panel->add_theme_style_override(SceneStringName(panel), panel_style);
 		list = memnew(Tree);
 		list->set_columns(3);
 		list->set_hide_root(true);
