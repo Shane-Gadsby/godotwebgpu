@@ -436,7 +436,7 @@ static int visible_swatches(ColorPicker *p_picker) {
 	return n;
 }
 
-TEST_CASE("[SceneTree][ColorPicker] a picker lists the entries of its named colour sources, filters them and picks one") {
+TEST_CASE("[SceneTree][ColorPicker][StylesheetColors] a picker lists the entries of its named colour sources, filters them and picks one") {
 	Ref<TestColorSource> source;
 	source.instantiate();
 	Array reds;
@@ -505,7 +505,7 @@ TEST_CASE("[SceneTree][ColorPicker] a picker lists the entries of its named colo
 	memdelete(picker);
 }
 
-TEST_CASE("[SceneTree][ColorPicker] global named colour sources reach every picker unless it opts out") {
+TEST_CASE("[SceneTree][ColorPicker][StylesheetColors] global named colour sources reach every picker unless it opts out") {
 	Ref<TestColorSource> source;
 	source.instantiate();
 	Array colors;
@@ -533,6 +533,56 @@ TEST_CASE("[SceneTree][ColorPicker] global named colour sources reach every pick
 	CHECK(ColorPicker::get_global_named_color_sources().size() == 0);
 	memdelete(with);
 	memdelete(without);
+}
+
+TEST_CASE("[SceneTree][ColorPicker][StylesheetColors][EditorTools] an open picker follows the files its source reads") {
+	const String dir = test_dir();
+	const String css = dir + "/follow.css";
+	write_file(css, ":root { --one: #ff0000; --two: #00ff00; }\n");
+	Vector<String> files;
+	files.push_back(css);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->scan_files_now(files);
+
+	ColorPicker *picker = memnew(ColorPicker);
+	picker->set_use_global_named_color_sources(false);
+	picker->add_named_color_source(source);
+	SceneTree::get_singleton()->get_root()->add_child(picker);
+	MessageQueue::get_singleton()->flush();
+	Vector<ColorPresetButton *> swatches;
+	Vector<Button *> headers;
+	Vector<LineEdit *> filters;
+	collect_named(picker, swatches, headers, filters);
+	REQUIRE(headers.size() == 1);
+	CHECK(headers[0]->get_text() == "Stylesheet variables (2)");
+	headers[0]->set_pressed(true);
+	CHECK(visible_swatches(picker) == 2);
+
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(css, ":root { --one: #0000ff; --two: #00ff00; --three: #ffffff; }\n");
+	source->scan_files_now(files);
+	MessageQueue::get_singleton()->flush();
+	swatches.clear();
+	headers.clear();
+	filters.clear();
+	collect_named(picker, swatches, headers, filters);
+	REQUIRE(headers.size() == 1);
+	CHECK(headers[0]->get_text() == "Stylesheet variables (3)");
+	CHECK(visible_swatches(picker) == 3);
+	REQUIRE(swatches.size() == 3);
+	CHECK(close(swatches[0]->get_preset_color(), Color(0, 0, 1)));
+
+	// Every colour taken out of the files: the section goes.
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(css, "p { color: red; }\n");
+	source->scan_files_now(files);
+	MessageQueue::get_singleton()->flush();
+	headers.clear();
+	swatches.clear();
+	collect_named(picker, swatches, headers, filters);
+	CHECK(headers.size() == 0);
+	memdelete(picker);
 }
 
 // ---- The Styles pane ----

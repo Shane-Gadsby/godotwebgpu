@@ -2052,7 +2052,8 @@ void ColorPicker::_update_named_colors() {
 		Array item;
 		item.push_back(source->get_instance_id());
 		item.push_back(source->get_title());
-		item.push_back(groups);
+		// A copy: a source that changes its array in place must still look different the next time.
+		item.push_back(groups.duplicate(true));
 		shown.push_back(item);
 		shown_sources.push_back(source);
 		shown_groups.push_back(groups);
