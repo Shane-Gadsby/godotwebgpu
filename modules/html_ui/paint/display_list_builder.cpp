@@ -914,10 +914,18 @@ class Builder {
 		if (!st || b.anonymous) {
 			return;
 		}
-		if (st->visibility == VISIBILITY_VISIBLE) {
-			const RoundedRect border = make_border_shape(b, *st);
-			const RoundedRect padding = inset_shape(border, b.border);
-			const RoundedRect content = inset_shape(padding, b.padding);
+		// A block cut over columns paints each piece with its own edges (box-decoration-break: slice): the block-start edge on the
+		// first, the block-end edge on the last.
+		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
+			RoundedRect border = make_border_shape(fb, *st);
+			if (!piece_first) {
+				border.radii[0] = border.radii[1] = Vector2();
+			}
+			if (!piece_last) {
+				border.radii[2] = border.radii[3] = Vector2();
+			}
+			const RoundedRect padding = inset_shape(border, fb.border);
+			const RoundedRect content = inset_shape(padding, fb.padding);
 
 			emit_shadows(*st, border, false);
 
@@ -931,7 +939,7 @@ class Builder {
 			// A border image that loads replaces the border drawn from the border-style.
 			ResolvedImage bi_img;
 			const bool use_bi = prepare_border_image(*st, bi_img);
-			PaintOp border_op = make_box_op(b, *st, border, false, true);
+			PaintOp border_op = make_box_op(fb, *st, border, false, true);
 			bool has_border = false;
 			for (int i = 0; i < 4; i++) {
 				has_border = has_border || border_op.border_widths[i] > 0.0f;
@@ -944,11 +952,11 @@ class Builder {
 
 			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
-				PaintOp op = make_box_op(b, *st, border, has_bg_color, !use_bi);
+				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
 			} else {
 				if (has_bg_color) {
-					emit(make_box_op(b, *st, border, true, false));
+					emit(make_box_op(fb, *st, border, true, false));
 				}
 				if (has_layers) {
 					for (int i = st->background_layers.size() - 1; i >= 0; i--) {
@@ -972,10 +980,46 @@ class Builder {
 				}
 			}
 			if (use_bi) {
-				emit_border_image(b, *st, bi_img);
+				emit_border_image(fb, *st, bi_img);
 			}
 
-			emit_replaced_content(p_id, *st, content);
+			if (whole) {
+				emit_replaced_content(p_id, *st, content);
+			}
+		};
+		if (st->visibility == VISIBILITY_VISIBLE) {
+			if (b.block_fragments.size() >= 2) {
+				for (int piece = 0; piece < (int)b.block_fragments.size(); piece++) {
+					const InlineFragment &frag = b.block_fragments[piece];
+					Box fragment_box;
+					fragment_box.border_rect = frag.border_rect;
+					fragment_box.border = b.border;
+					fragment_box.padding = b.padding;
+					if (!frag.first) {
+						fragment_box.border.top = 0.0f;
+						fragment_box.padding.top = 0.0f;
+					}
+					if (!frag.last) {
+						fragment_box.border.bottom = 0.0f;
+						fragment_box.padding.bottom = 0.0f;
+					}
+					paint_piece(fragment_box, frag.first, frag.last, false);
+				}
+			} else {
+				paint_piece(b, true, true, true);
+			}
+		}
+		if (!b.column_rules.is_empty() && st->visibility == VISIBILITY_VISIBLE) {
+			for (const Rect2 &rule : b.column_rules) {
+				PaintOp op;
+				op.type = PAINT_BOX;
+				op.color = Color(0, 0, 0, 0);
+				op.shape.rect = rule;
+				op.border_widths[3] = rule.size.x;
+				op.border_colors[3] = st->column_rule_color;
+				op.border_styles[3] = st->column_rule_style;
+				emit(op);
+			}
 		}
 
 		// Outline / focus ring: deferred to the end of the stacking context.

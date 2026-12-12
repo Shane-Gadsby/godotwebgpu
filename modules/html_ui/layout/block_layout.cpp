@@ -447,6 +447,8 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		bx.border_rect = Rect2();
 		bx.first_baseline = NAN;
 		bx.last_baseline = NAN;
+		bx.block_fragments.clear();
+		bx.column_rules.clear();
 	}
 	const ComputedStyle &s = st(p_box);
 	resolve_edges(p_box, p_cb_width);

@@ -880,6 +880,18 @@ void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pas
 	}
 }
 
+// Whether a box sits in the content of a multicol container: such a box is moved into its column after it is laid out, so it can
+// not be laid out again on its own (the container is: layout_multicol() runs over all of its content).
+bool inside_multicol(FlowCtx &p_ctx, BoxId p_box) {
+	for (BoxId a = p_ctx.b(p_box).parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+		const Box &ab = p_ctx.b(a);
+		if (ab.style && ab.type == BOX_BLOCK_CONTAINER && ab.style->is_multicol()) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Frees the text server resources of a box and resets its slot. The slot stays in the array, unused.
 void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 	Box &bx = p_tree.boxes[p_id];
@@ -1004,7 +1016,8 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			}
 			const Box &rb = ctx.b(root);
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && length_is_fixed_px(rb.style->width) && length_is_fixed_px(rb.style->height);
-			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
+			isolated = isolated && !inside_multicol(ctx, root);
+				if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
 				// An item's automatic minimum size reads its content unless it is a scroll container.
 				isolated = rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE;
 			}

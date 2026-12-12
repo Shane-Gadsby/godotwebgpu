@@ -116,6 +116,15 @@ bool hits_self(const Box &p_box, const Vector2 &p_point) {
 	if (p_box.type == BOX_TEXT) {
 		return false;
 	}
+	if (p_box.block_fragments.size() >= 2) {
+		// A block cut over columns is only where its pieces are, not in the gaps between them.
+		for (int i = 0; i < p_box.block_fragments.size(); i++) {
+			if (p_box.block_fragments[i].border_rect.has_point(p_point)) {
+				return true;
+			}
+		}
+		return false;
+	}
 	return p_box.border_rect.has_point(p_point);
 }
 

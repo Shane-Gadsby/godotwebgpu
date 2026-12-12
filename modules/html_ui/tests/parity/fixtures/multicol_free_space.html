@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_free_space</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;margin-bottom:10px}
+.b{height:30px;background:#ccf}
+</style>
+</head>
+<body>
+<div class="mc" id="a"><div class="b" id="a1">c1</div><div class="b" id="a2">c2</div></div>
+<div class="mc" id="b"><div class="b" id="b1"></div><div class="b" id="b2"></div></div>
+<div class="mc" id="c"><div class="b" id="c1">c1</div></div>
+<div class="mc" id="d"><div id="d1" style="height:30px;border:2px solid red"><div id="d2" style="height:10px;background:#cfc"></div></div></div>
+<div class="mc" id="e" style="height:90px"><div id="e1" style="height:50px;padding:5px;background:#fcc">e1</div><div id="e2" style="height:50px;padding:5px;background:#fcc">e2</div></div>
+</body>
+</html>
