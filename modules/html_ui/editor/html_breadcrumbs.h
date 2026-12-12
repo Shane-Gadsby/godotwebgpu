@@ -69,6 +69,7 @@ protected:
 	void _notification(int p_what);
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 	virtual String get_tooltip(const Point2 &p_pos) const override;
+	static void _bind_methods();
 
 public:
 	void set_trail(const Vector<int> &p_items, const Vector<String> &p_texts, const Vector<String> &p_tooltips);
@@ -105,7 +106,7 @@ class HtmlBreadcrumbs : public Node {
 
 protected:
 	void _notification(int p_what);
-	static void _bind_methods() {}
+	static void _bind_methods();
 
 public:
 	static HtmlBreadcrumbs *attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);

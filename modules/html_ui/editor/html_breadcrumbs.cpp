@@ -58,6 +58,20 @@ HtmlBreadcrumbBar::HtmlBreadcrumbBar(HtmlBreadcrumbs *p_owner) {
 	set_mouse_filter(MOUSE_FILTER_STOP);
 }
 
+void HtmlBreadcrumbBar::_bind_methods() {
+	// For scripted drives (the looks and the windowed tests).
+	ClassDB::bind_method(D_METHOD("get_crumb_count"), &HtmlBreadcrumbBar::get_crumb_count);
+	ClassDB::bind_method(D_METHOD("get_crumb_text", "index"), &HtmlBreadcrumbBar::get_crumb_text);
+	ClassDB::bind_method(D_METHOD("get_crumb_rect", "index"), &HtmlBreadcrumbBar::get_crumb_rect);
+}
+
+void HtmlBreadcrumbs::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("get_bar"), &HtmlBreadcrumbs::get_bar);
+	ClassDB::bind_method(D_METHOD("get_trail_text"), &HtmlBreadcrumbs::get_trail_text);
+	ClassDB::bind_method(D_METHOD("get_trail_size"), &HtmlBreadcrumbs::get_trail_size);
+	ClassDB::bind_method(D_METHOD("select_crumb", "trail_index"), &HtmlBreadcrumbs::select_crumb);
+}
+
 Ref<Font> HtmlBreadcrumbBar::_get_font() const {
 	Ref<Font> font = get_theme_font(SNAME("status_source"), EditorStringName(EditorFonts));
 	return font.is_valid() ? font : get_theme_default_font();

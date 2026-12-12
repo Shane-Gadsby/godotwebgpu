@@ -165,9 +165,12 @@ void HtmlOutlineProvider::get_outline_rows(const String &p_filter, Vector<Row> &
 		row.depth = rows[i].depth;
 		row.entry = rows[i].item;
 		row.dimmed = !rows[i].matched;
-		row.tooltip = get_kind_name(item.kind) + ": " + lang_crumb_text(item, 400);
-		if (!item.detail.is_empty()) {
-			row.tooltip += "\n" + item.detail;
+		// A tooltip only where it says more than the row: a long name, a value.
+		if (!item.detail.is_empty() || item.name.length() > 40) {
+			row.tooltip = get_kind_name(item.kind) + ": " + lang_crumb_text(item, 400);
+			if (!item.detail.is_empty()) {
+				row.tooltip += "\n" + item.detail;
+			}
 		}
 	}
 }

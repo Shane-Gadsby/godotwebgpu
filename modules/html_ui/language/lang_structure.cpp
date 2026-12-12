@@ -96,24 +96,36 @@ Vector<int> lang_breadcrumb_items(const Vector<LangOutlineItem> &p_outline, int 
 }
 
 String lang_crumb_text(const LangOutlineItem &p_item, int p_max_chars) {
-	String text;
+	const String &name = p_item.name;
+	// The usual name is one clean line: no copy, no rebuilding (a page of thousands of elements asks for each of them).
+	bool clean = true;
+	for (int i = 0; i < name.length() && clean; i++) {
+		const char32_t c = name[i];
+		clean = !lang_is_space(c) || (c == ' ' && i > 0 && i < name.length() - 1 && name[i + 1] != ' ' && !lang_is_space(name[i + 1]));
+	}
+	if (clean) {
+		return (p_max_chars > 1 && name.length() > p_max_chars) ? name.substr(0, p_max_chars - 1) + String::chr(0x2026) : name;
+	}
+	Vector<char32_t> text;
 	bool space = false;
-	for (int i = 0; i < p_item.name.length(); i++) {
-		const char32_t c = p_item.name[i];
+	for (int i = 0; i < name.length(); i++) {
+		const char32_t c = name[i];
 		if (lang_is_space(c)) {
 			space = !text.is_empty();
 			continue;
 		}
 		if (space) {
-			text += " ";
+			text.push_back(' ');
 			space = false;
 		}
-		text += String::chr(c);
+		text.push_back(c);
 	}
-	if (p_max_chars > 1 && text.length() > p_max_chars) {
-		text = text.substr(0, p_max_chars - 1) + String::chr(0x2026);
+	text.push_back(0);
+	String out = String::utf32(Span(text.ptr(), text.size() - 1));
+	if (p_max_chars > 1 && out.length() > p_max_chars) {
+		out = out.substr(0, p_max_chars - 1) + String::chr(0x2026);
 	}
-	return text;
+	return out;
 }
 
 // ---- Fuzzy matching ----
@@ -318,6 +330,8 @@ const char *lang_goto_kind_name(LangGotoKind p_kind) {
 			return "rule";
 		case GOTO_AT_RULE:
 			return "at-rule";
+		case GOTO_FILE:
+			return "file";
 		default:
 			return "";
 	}
@@ -419,6 +433,26 @@ Vector<LangGotoEntry> lang_collect_goto_entries(const ProjectIndexSnapshot &p_sn
 			entry.declarations = 1;
 			entries.push_back(entry);
 		}
+	}
+	entries.sort_custom<EntryLess>();
+	return entries;
+}
+
+Vector<LangGotoEntry> lang_collect_file_entries(const ProjectIndexSnapshot &p_snapshot) {
+	Vector<LangGotoEntry> entries;
+	for (const String &path : p_snapshot.get_paths()) {
+		const Ref<LangDocument> doc = p_snapshot.get_document(path);
+		if (doc.is_null() || (doc->get_file_kind() != FILE_CSS && doc->get_file_kind() != FILE_HTML)) {
+			continue;
+		}
+		LangGotoEntry entry;
+		entry.kind = GOTO_FILE;
+		entry.file = path;
+		entry.name = path.get_file();
+		entry.display = path.begins_with("res://") ? path.trim_prefix("res://") : path;
+		entry.detail = doc->get_file_kind() == FILE_CSS ? "CSS" : "HTML";
+		entry.declarations = 1;
+		entries.push_back(entry);
 	}
 	entries.sort_custom<EntryLess>();
 	return entries;

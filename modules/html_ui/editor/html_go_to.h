@@ -52,8 +52,19 @@ class HtmlGoToDialog : public ConfirmationDialog {
 	Tree *tree = nullptr;
 	Label *status = nullptr;
 
-	Vector<HtmlUI::LangGotoEntry> entries;
-	uint64_t entries_generation = UINT64_MAX;
+public:
+	enum Mode {
+		MODE_SYMBOLS,
+		MODE_FILES,
+	};
+
+private:
+	Mode mode = MODE_SYMBOLS;
+	Vector<HtmlUI::LangGotoEntry> entries; // Of the mode on show.
+	Vector<HtmlUI::LangGotoEntry> symbol_entries;
+	Vector<HtmlUI::LangGotoEntry> file_entries;
+	uint64_t symbols_generation = UINT64_MAX;
+	uint64_t files_generation = UINT64_MAX;
 	Vector<int> shown; // Indices into entries, per tree item.
 
 	void _refresh_entries();
@@ -70,10 +81,13 @@ protected:
 
 public:
 	void popup_symbols();
+	void popup_files();
+	Mode get_mode() const { return mode; }
 	// For scripted drives and the tests.
 	void set_query(const String &p_query);
 	int get_shown_count() const { return shown.size(); }
 	const HtmlUI::LangGotoEntry &get_shown_entry(int p_index) const { return entries[shown[p_index]]; }
+	Dictionary get_shown(int p_index) const; // display, kind, file, line, column: for scripted drives.
 	int get_entry_count() const { return entries.size(); }
 	Tree *get_tree_control() const { return tree; }
 	String get_status() const;
@@ -89,6 +103,7 @@ public:
 	static void register_with_editor();
 	static HtmlGoToDialog *get_dialog(bool p_create);
 	static void show_symbols();
+	static void show_files();
 	// Opens a file at a place in the script editor, selecting p_length characters there (0: only the caret).
 	static void open_place(const String &p_file, int p_line, int p_column, int p_length);
 };

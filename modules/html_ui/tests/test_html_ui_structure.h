@@ -291,6 +291,30 @@ TEST_CASE("[HtmlUI][Structure] go to symbol searches fuzzily and ranks: a prefix
 	CHECK_EQ(lang_goto_search(entries, "", 5000).size(), entries.size());
 }
 
+TEST_CASE("[HtmlUI][Structure] go to file lists the .html and .css files by path and nothing else") {
+	const Ref<ProjectIndex> index = make_index();
+	const Vector<LangGotoEntry> files = lang_collect_file_entries(**index->get_snapshot());
+	Vector<String> shown;
+	for (const LangGotoEntry &f : files) {
+		CHECK_EQ(f.kind, GOTO_FILE);
+		shown.push_back(f.display);
+	}
+	// Sorted by path; the script is not a page or a sheet.
+	CHECK_EQ(String(",").join(shown), String("components/inventory-slot.html,page.html,theme.css"));
+	Vector<int> found = lang_goto_search(files, "inv", 10);
+	REQUIRE_EQ(found.size(), 1);
+	CHECK_EQ(files[found[0]].file, String("res://components/inventory-slot.html"));
+	CHECK_EQ(files[found[0]].detail, String("HTML"));
+	// The name beats a path that only has the letters somewhere: "theme" is the sheet, not a path that happens to contain it.
+	found = lang_goto_search(files, "theme", 10);
+	REQUIRE_GE(found.size(), 1);
+	CHECK_EQ(files[found[0]].file, String("res://theme.css"));
+	// Fuzzy: "css" is also letters in order inside the component's path, but the extension ranks first.
+	found = lang_goto_search(files, "css", 10);
+	REQUIRE_GE(found.size(), 1);
+	CHECK_EQ(files[found[0]].detail, String("CSS"));
+}
+
 TEST_CASE("[HtmlUI][Structure] go to symbol follows the index as files change") {
 	const Ref<ProjectIndex> index = make_index();
 	CHECK(!entry_named(lang_collect_goto_entries(**index->get_snapshot()), GOTO_CLASS, ".fresh"));
@@ -357,7 +381,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Structure] the provider gives the pa
 	CHECK_EQ(rows[5].depth, 2);
 	CHECK_EQ(rows[7].label, String("inventory-slot"));
 	CHECK_NE(rows[5].icon, rows[7].icon); // An element and a component look different.
-	CHECK_FALSE(rows[5].tooltip.is_empty());
+	CHECK(rows[5].tooltip.is_empty()); // A short name says it all: no tooltip to make for thousands of rows.
 	const uint32_t signature = provider->get_outline_signature();
 
 	// The caret names the innermost entry.

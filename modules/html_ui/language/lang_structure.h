@@ -96,6 +96,7 @@ enum LangGotoKind : uint8_t {
 	GOTO_MEMBER,
 	GOTO_RULE, // a style rule: its selector
 	GOTO_AT_RULE, // @media, @layer, @supports ...
+	GOTO_FILE, // an .html, .htm or .css file (go to file)
 	GOTO_KIND_COUNT,
 };
 
@@ -117,6 +118,10 @@ struct LangGotoEntry {
 // Every place a project's names are declared: one entry per class, id, custom property, keyframes, font family, component, handler
 // and script member (its first declaration), and one per style rule and at-rule of every .html and .css file. Sorted by kind, then name.
 Vector<LangGotoEntry> lang_collect_goto_entries(const ProjectIndexSnapshot &p_snapshot);
+
+// Every .html, .htm and .css file the index holds, by path without `res://` (the editor's Quick Open lists a file only when it has a
+// UID, which these text files do not), sorted by path.
+Vector<LangGotoEntry> lang_collect_file_entries(const ProjectIndexSnapshot &p_snapshot);
 
 // The entries the query matches, best first (score, then kind, then the shorter name), at most p_max_results. An empty query is the
 // first p_max_results entries in their own order.

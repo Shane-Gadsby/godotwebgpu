@@ -693,6 +693,7 @@ void DocumentOutline::update_editor_settings() {
 	members_overview_enabled = EDITOR_GET("text_editor/script_list/show_members_overview");
 	help_overview_enabled = EDITOR_GET("text_editor/help/show_help_index");
 	update_visibility();
+	update_outline(); // HTML UI: a structure outline switched on has rows to make.
 }
 
 // HTML UI (task 285): the outline of an editor that has a structure (an element tree, the rules of a style sheet).
@@ -707,10 +708,17 @@ void DocumentOutline::_provider_event(int64_t p_provider_id, int p_event) {
 		return;
 	}
 	if (p_event == DocumentOutlineProvider::EVENT_CHANGED) {
-		provider_timer->start(); // A burst of document changes makes one rebuild.
+		// A burst of document changes makes one rebuild, later on a page of thousands of rows (a rebuild is some tens of ms there).
+		provider_timer->start(provider_items.size() > 1500 ? 0.5 : 0.15);
 	} else if (provider_timer->is_stopped()) {
-		_select_provider_caret(Object::cast_to<DocumentOutlineProvider>(provider));
+		// The row follows the caret once it has rested: a caret held down the file would select and scroll a row at every frame.
+		caret_provider_id = provider->get_instance_id();
+		caret_timer->start();
 	}
+}
+
+void DocumentOutline::_caret_timeout() {
+	_select_provider_caret(Object::cast_to<DocumentOutlineProvider>(ObjectDB::get_instance(caret_provider_id)));
 }
 
 void DocumentOutline::_provider_timeout() {
@@ -765,7 +773,15 @@ bool DocumentOutline::_update_from_provider(DocumentOutlineProvider *p_provider)
 	TreeItem *root = tree->create_item();
 	provider_items.clear();
 	const Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
+	// Icons by name: looking one up in the theme for every row of a 9,000 element page costs more than the rows.
+	HashMap<StringName, Ref<Texture2D>> icons;
 	Vector<TreeItem *> stack;
+	int max_entry = -1;
+	for (const DocumentOutlineProvider::Row &row : rows) {
+		max_entry = MAX(max_entry, row.entry);
+	}
+	provider_items.resize(max_entry + 1);
+	provider_items.fill(nullptr);
 	for (const DocumentOutlineProvider::Row &row : rows) {
 		while (stack.size() > row.depth) {
 			stack.resize(stack.size() - 1);
@@ -774,18 +790,18 @@ bool DocumentOutline::_update_from_provider(DocumentOutlineProvider *p_provider)
 		TreeItem *item = tree->create_item(parent);
 		item->set_text(0, row.label);
 		if (!row.icon.is_empty()) {
-			item->set_icon(0, get_editor_theme_icon(row.icon));
+			HashMap<StringName, Ref<Texture2D>>::Iterator it = icons.find(row.icon);
+			if (!it) {
+				it = icons.insert(row.icon, get_editor_theme_icon(row.icon));
+			}
+			item->set_icon(0, it->value);
 		}
 		if (!row.tooltip.is_empty()) {
 			item->set_tooltip_text(0, row.tooltip);
 		}
 		item->set_metadata(0, row.entry);
-		item->set_meta("function", String::num_int64(row.entry));
 		if (row.dimmed) {
 			item->set_custom_color(0, disabled_color);
-		}
-		if (row.entry >= provider_items.size()) {
-			provider_items.resize(row.entry + 1);
 		}
 		provider_items.write[row.entry] = item;
 		stack.push_back(item);
@@ -798,7 +814,7 @@ bool DocumentOutline::_update_from_provider(DocumentOutlineProvider *p_provider)
 void DocumentOutline::update_outline() {
 	String selected;
 	if (tree->is_anything_selected()) {
-		selected = tree->get_selected()->get_meta("function");
+		selected = tree->get_selected()->get_meta("function", String());
 	}
 
 	Control *active_editor = document_editor_container->get_active_editor();
@@ -811,7 +827,10 @@ void DocumentOutline::update_outline() {
 	if (ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(active_editor)) {
 		DocumentOutlineProvider *provider = seb->get_outline_provider();
 		if (provider && provider->is_outline_active()) {
-			_update_from_provider(provider);
+			// A hidden panel (the setting is off) costs nothing; it catches up when it is switched on.
+			if (members_overview_enabled) {
+				_update_from_provider(provider);
+			}
 			return;
 		}
 	}
@@ -997,6 +1016,11 @@ DocumentOutline::DocumentOutline(DocumentEditorContainer *p_document_editor_cont
 	provider_timer->set_wait_time(0.15);
 	provider_timer->connect("timeout", callable_mp(this, &DocumentOutline::_provider_timeout));
 	add_child(provider_timer);
+	caret_timer = memnew(Timer);
+	caret_timer->set_one_shot(true);
+	caret_timer->set_wait_time(0.08);
+	caret_timer->connect("timeout", callable_mp(this, &DocumentOutline::_caret_timeout));
+	add_child(caret_timer);
 	provider_listener = callable_mp(this, &DocumentOutline::_provider_event);
 	DocumentOutlineProvider::add_listener(provider_listener);
 }

@@ -144,12 +144,15 @@ class DocumentOutline : public VBoxContainer {
 	String built_filter;
 	bool built_from_provider = false;
 	Timer *provider_timer = nullptr;
+	Timer *caret_timer = nullptr;
+	ObjectID caret_provider_id;
 	Callable provider_listener;
 
 	void _toggle_sort(bool p_alphabetic_sort);
 	void _tree_selected();
 	void _provider_event(int64_t p_provider_id, int p_event);
 	void _provider_timeout();
+	void _caret_timeout();
 	bool _update_from_provider(DocumentOutlineProvider *p_provider);
 	void _select_provider_caret(DocumentOutlineProvider *p_provider);
 
