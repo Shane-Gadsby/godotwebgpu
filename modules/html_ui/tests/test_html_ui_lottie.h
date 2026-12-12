@@ -354,7 +354,7 @@ struct PixelCase {
 	double mean;
 };
 
-// Measured with ThorVG 1.1.3 against lottie-web 5.12 in Chrome 159 (tests/lottie/README.md); each limit is about twice the
+// Measured with ThorVG 1.1.3 against lottie-web 5.13 in Chrome 159 (tests/lottie/README.md); each limit is about twice the
 // measurement, tight enough that a frame off by one fails (see the next case).
 static const PixelCase PIXEL_CASES[] = {
 	{ "circle", 0, Vector2i(100, 100), 0.0005, 0.1 },
@@ -486,6 +486,26 @@ TEST_CASE("[HtmlUI][Lottie] autoplay, loop, speed and the events") {
 	CHECK(looped_b.count >= 1);
 	CHECK(ended_b.count == 0);
 	CHECK_FALSE(b->is_paused());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Lottie] an <img> of a .json file plays and loops by itself") {
+	SKIP_WITHOUT_LOTTIE();
+	HtmlView *view = make_view("<body style='margin:0'><img id=a src='" + String(SAMPLES) + "circle.json'></body>");
+	view->set_manual_clock(true);
+	view->process_frame_for_test(0.0);
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	CHECK_FALSE(a->is_paused());
+	view->process_frame_for_test(2.5); // past the end of a 2 s animation
+	CHECK_FALSE(a->has_ended());
+	CHECK_FALSE(a->is_paused());
+	CHECK(a->get_current_frame() == 15.0);
+	// Pointing it at a picture takes it back to an image.
+	a->set_attribute("src", "res://modules/html_ui/tests/pixel/art/set1x.png");
+	view->update_now();
+	view->update_now();
+	CHECK(a->get_frame_count() == 0.0);
+	CHECK(border_rect_of(view, "a").size.x > 0.0f);
 	memdelete(view);
 }
 

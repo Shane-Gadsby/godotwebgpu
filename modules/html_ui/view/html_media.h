@@ -51,7 +51,7 @@ class VideoStreamPlayer;
 // - A <lottie> (and an <img> whose src is a .json file) plays a Lottie animation through a LottiePlayer (view/lottie_player.h):
 //   the page paints its texture like an image (intrinsic size from the file, object-fit, borders, radius), the clock runs in tick(),
 //   and a new frame is drawn into the same texture without repainting the page. Attributes: src, autoplay, loop, speed, marker,
-//   segment ("begin end" in frames). Events: load, error, play, pause, ended, loop.
+//   segment ("begin end" in frames). Events: load, error, play, pause, ended, loop. An <img> of a .json file plays and loops by itself.
 // - An <iframe> is a nested HtmlView, an internal child of the view placed over the iframe's content box.
 //
 // Everything a page names (a src, a poster) goes through the view's ResourceGate before it is loaded.

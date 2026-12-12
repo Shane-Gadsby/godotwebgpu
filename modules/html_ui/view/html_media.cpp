@@ -577,6 +577,8 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	}
 	Lottie &l = *slot;
 	l.seen = true;
+	// An <img> of a Lottie file plays and loops by itself, like an animated GIF; <lottie> waits for autoplay or play().
+	const bool image = dom.get(p_node).tag == tag_img();
 
 	const String *src_attr = dom.get_attribute(p_node, StringName("src"));
 	const String want = src_attr ? src_attr->strip_edges() : String();
@@ -616,7 +618,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 			}
 		}
 		if (err == OK) {
-			if (dom.has_attribute(p_node, StringName("autoplay")) || was_playing) {
+			if (image || dom.has_attribute(p_node, StringName("autoplay")) || was_playing) {
 				l.play_requested = true;
 			}
 			_queue_event(p_node, StringName("load"));
@@ -641,7 +643,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.speed_attr = speed_text;
 		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? 1.0f : speed_text.to_float());
 	}
-	l.player.set_loop(dom.has_attribute(p_node, StringName("loop")));
+	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")));
 	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
 	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
 	const String marker = marker_attr ? marker_attr->strip_edges() : String();

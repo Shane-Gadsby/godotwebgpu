@@ -4,7 +4,7 @@
 //   LOTTIE_WEB=<lottie.min.js> node reference.mjs [case ...]       # writes references/<case>_f<frame>.png
 //
 // LOTTIE_WEB is the SVG-renderer build of lottie-web (`build/player/lottie.min.js` of github.com/airbnb/lottie-web, or the npm
-// package `lottie-web`); the pictures were made with 5.12. Headless Chrome is right here (pb proc browser-headless): an SVG raster,
+// package `lottie-web`); the pictures were made with 5.13.0 (commit bede03d2). Headless Chrome is right here (pb proc browser-headless): an SVG raster,
 // no GPU involved. Playwright is found like the pixel harness finds it (PLAYWRIGHT_DIR=<node_modules>). Each frame is the animation
 // laid out in its `size` (the composition's ratio), transparent background, device scale factor 1, then screenshotted.
 
