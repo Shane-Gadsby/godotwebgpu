@@ -57,6 +57,9 @@ float inset_value(const Length &p_len, float p_basis) {
 } // namespace
 
 void FlowCtx::layout_positioned(BoxId p_cb) {
+	if (tree.has_flows && b(p_cb).rel_done) {
+		return; // a box of another flow laid its positioned boxes out in its own frame when it was done (LayoutEngine::layout_cross())
+	}
 	LocalVector<BoxId> *list = tree.positioned_children.getptr(p_cb);
 	if (!list || list->is_empty()) {
 		return;
