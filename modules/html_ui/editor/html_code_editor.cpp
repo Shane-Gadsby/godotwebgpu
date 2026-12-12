@@ -912,6 +912,27 @@ void HtmlCodeEditor::_update_menu() {
 			menu->set_item_disabled(index, p_disabled);
 		}
 	};
+	// The shortcuts of the entries, set now: the screen may have been made before the editor registered them (an entry made then has
+	// none to show).
+	if (EditorSettings *settings = EditorSettings::get_singleton()) {
+		const struct {
+			int id;
+			const char *shortcut;
+		} shortcuts[] = {
+			{ MENU_TOGGLE_COMMENT, "script_text_editor/toggle_comment" },
+			{ MENU_JUMP_TO_MATCH, "html_ui/jump_to_matching" },
+			{ MENU_TOGGLE_FOLD, "script_text_editor/toggle_fold_line" },
+			{ MENU_FOLD_ALL, "script_text_editor/fold_all_lines" },
+			{ MENU_UNFOLD_ALL, "script_text_editor/unfold_all_lines" },
+			{ MENU_REFORMAT, "script_text_editor/reformat_code" },
+		};
+		for (const auto &entry : shortcuts) {
+			const int index = menu->get_item_index(entry.id);
+			if (index >= 0 && settings->has_shortcut(entry.shortcut) && menu->get_item_shortcut(index).is_null()) {
+				menu->set_item_shortcut(index, settings->get_shortcut(entry.shortcut));
+			}
+		}
+	}
 	const int line = edit->get_caret_line();
 	disable(MENU_TOGGLE_COMMENT, !active || !editable);
 	disable(MENU_JUMP_TO_MATCH, !active);
