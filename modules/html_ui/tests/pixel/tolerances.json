@@ -871,5 +871,11 @@
   "off": 0.00172,
   "mean": 0.17,
   "worst": 70
+ },
+ "sb_color_*": {
+  "channel": 36,
+  "off": 0.0002,
+  "mean": 0.15,
+  "worst": 60
  }
 }

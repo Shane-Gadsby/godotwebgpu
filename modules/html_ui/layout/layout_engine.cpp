@@ -31,6 +31,7 @@
 #include "../dom/html_limits.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
+#include "transform_context.h"
 
 // LayoutEngine: the entry point, the layout_box dispatch, intrinsic sizes and the box-model helpers shared by every
 // formatting context.
@@ -911,6 +912,35 @@ void LayoutEngine::move_box(BoxId p_box, const Vector2 &p_delta) {
 
 namespace {
 
+// Chrome counts the transformed box of a child (the bounding box of its overflow after its transform, the perspective of its parent
+// included) in the scrollable overflow of what it is in, not where the box is laid out. A corner that lands behind the viewer
+// leaves the child as it is.
+Rect2 transformed_overflow(const LayoutTree &p_tree, BoxId p_child, const Rect2 &p_rect) {
+	const Box &cb = p_tree.boxes[p_child];
+	if (!cb.style || cb.type == BOX_TEXT) {
+		return p_rect;
+	}
+	const BoxId parent = cb.parent;
+	if (!cb.style->has_transform() && !(parent != INVALID_BOX && p_tree.boxes[parent].style && p_tree.boxes[parent].style->perspective > 0.0f)) {
+		return p_rect;
+	}
+	bool any = false;
+	const Matrix4 m = transform_box_matrix(p_tree, p_child, &any);
+	if (!any || m.is_identity()) {
+		return p_rect;
+	}
+	Rect2 out;
+	for (int i = 0; i < 4; i++) {
+		const Vector2 corner(p_rect.position.x + ((i & 1) ? p_rect.size.x : 0.0f), p_rect.position.y + ((i & 2) ? p_rect.size.y : 0.0f));
+		Vector2 mapped;
+		if (!m.project_plane_point(corner, mapped)) {
+			return p_rect;
+		}
+		out = i == 0 ? Rect2(mapped, Vector2()) : out.expand(mapped);
+	}
+	return out;
+}
+
 // Ink/scrollable overflow of a subtree in view space, and the scroll sizes of scroll containers.
 Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	Box &bx = p_ctx.b(p_box);
@@ -948,6 +978,7 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		if (p_ctx.b(c).top_layer) {
 			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
 		}
+		ci = transformed_overflow(p_ctx.tree, c, ci);
 		if (!have_children) {
 			children_ink = ci;
 			have_children = true;
@@ -988,7 +1019,13 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 				if (cb.top_layer || cb.position_hidden || cb.type == BOX_TEXT || cb.type == BOX_INLINE || cb.inline_level || !cb.style || cb.style->position == POSITION_ABSOLUTE || cb.style->position == POSITION_FIXED) {
 					continue;
 				}
-				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(cb.margin.left, cb.margin.top), cb.border_rect.size + Vector2(cb.margin.left + cb.margin.right, cb.margin.top + cb.margin.bottom)));
+				// A box wider than its right-to-left container gets a negative margin on its left from the over-constraint (it sits at the
+				// right edge and spills to the left); Chrome counts the margin the style gave it, not that one.
+				float margin_left = cb.margin.left;
+				if (bx2.style->direction == DIRECTION_RTL && margin_left < 0.0f && cb.style->margin[3].kind == Length::FIXED && !cb.style->margin[3].has_percent()) {
+					margin_left = MAX(margin_left, cb.style->margin[3].px);
+				}
+				add_inflow(Rect2(cb.border_rect.position - cb.rel_shift - Vector2(margin_left, cb.margin.top), cb.border_rect.size + Vector2(margin_left + cb.margin.right, cb.margin.top + cb.margin.bottom)));
 			}
 			for (int i = 0; i < bx2.lines.size(); i++) {
 				add_inflow(bx2.lines[i].rect);
@@ -1045,7 +1082,10 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		const bool to_left = bx2.frame == FRAME_RL || (rtl && bx2.frame == FRAME_H);
 		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
 		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
-		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x) - bx2.scroll_min.x, MAX(pr.size.y, all.position.y + all.size.y - pr.position.y) - bx2.scroll_min.y);
+		// Overflow past the origin side is unreachable (a box that scrolls from its right edge cannot be scrolled to what is beyond it).
+		const float far_x = to_left ? pr.size.x : all.position.x + all.size.x - pr.position.x;
+		const float far_y = to_top ? pr.size.y : all.position.y + all.size.y - pr.position.y;
+		bx2.scroll_size = Vector2(MAX(pr.size.x, far_x) - bx2.scroll_min.x, MAX(pr.size.y, far_y) - bx2.scroll_min.y);
 		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
 		bx2.scroll_min = Vector2();
@@ -1161,19 +1201,23 @@ void FlowCtx::finish_page(uint8_t p_root_frame, const Vector2 &p_viewport_physic
 	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
 	const bool root_rtl = root_style_rtl(*this);
 	Vector2 doc_min;
+	bool from_right = false, from_bottom = false; // the page scrolls from its right or bottom edge: what is beyond that edge is unreachable
 	if (tree.has_flows) {
 		if (root_frame == FRAME_RL) {
 			doc_min.x = MIN(0.0f, ink.position.x);
+			from_right = true;
 		}
 		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
 			doc_min.y = MIN(0.0f, ink.position.y);
+			from_bottom = true;
 		}
 	}
 	if (root_frame == FRAME_H && tree.root() != INVALID_BOX && b(tree.root()).style && b(tree.root()).style->direction == DIRECTION_RTL) {
 		doc_min.x = MIN(0.0f, ink.position.x - tree.boxes[0].scrollbar.left); // a right-to-left page scrolls from its right edge
+		from_right = true;
 	}
 	tree.boxes[0].scroll_min = doc_min;
-	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, ink.position.y + ink.size.y) - doc_min.y);
+	tree.document_scroll_size = Vector2(MAX(physical_icb.x, from_right ? physical_icb.x : ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, from_bottom ? physical_icb.y : ink.position.y + ink.size.y) - doc_min.y);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

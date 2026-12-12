@@ -82,4 +82,53 @@ def main():
         write("sb_arrows_dark_" + k, page("dark", boxes, pre + STATES[k]))
 
 
+SHORT = [14, 17, 20, 23, 26, 29, 30, 31, 33, 36, 40, 44, 50, 60]
+
+
+def short_page(thin, scheme="light"):
+    """Bars shorter than two buttons, and just longer: a column of vertical bars of each length in SHORT above a column of horizontal
+    ones (the box is the bar's length; Chrome halves the buttons between the two, and below the thumb's room draws none)."""
+    cls = " t" if thin else ""
+    boxes, actions = [], []
+    for i, n in enumerate(SHORT):
+        boxes.append((f"v{i}", "sv" + cls, 8 + i * 27, 8))
+        actions.append(f"scroll #v{i} 0 100")
+        boxes.append((f"h{i}", "sh" + cls, 8 + (i % 7) * 54, 90 + (i // 7) * 40))
+        actions.append(f"scroll #h{i} 100 0")
+    css = CSS.replace("SCHEME", scheme).replace("BG", "#202124" if scheme == "dark" else "#fff")
+    css += ".sv{overflow-x:hidden;width:20px}.sv .in{width:5px;height:600px}.sh{overflow-y:hidden;height:20px}.sh .in{height:5px;width:600px}"
+    sizes = "".join(f"#v{i}{{height:{n}px}}#h{i}{{width:{n}px}}" for i, n in enumerate(SHORT))
+    body = "\n".join(
+        f'<div class="b {c}" id="{i}" style="left:{x}px;top:{y}px"><div class="in"></div></div>'
+        for (i, c, x, y) in boxes
+    )
+    return f'<!doctype html><html><head><meta name="pixel-actions" content="{"; ".join(actions)}"><style>\n{css}\n{sizes}\n</style></head><body>\n{body}\n</body></html>\n'
+
+
+def write_short():
+    write("sb_short_bars", short_page(False))
+    write("sb_short_bars_thin", short_page(True))
+
+
+COLOURS = [
+    ("hover_thumb", "#ff0000", "#ffeeee", "move 102 44"),
+    ("hover_up", "#808080", "#ff0000", "move 102 17"),
+    ("press_down", "#2060d0", "#e0e8ff", "move 102 87; down; wait 200"),
+    ("hover_down_dark", "#ffffff", "#000000", "move 102 87"),
+]
+
+
+def write_colours():
+    """scrollbar-color: the box the pointer works on carries the pair; the other two show the pair's resting colours and a different pair."""
+    for name, thumb, track, action in COLOURS:
+        boxes, pre = (BIG, BIG_ACTIONS) if name.startswith("press") else (PAIR, PAIR_ACTIONS)
+        text = page("light", boxes, pre + action)
+        text = text.replace(
+            "</style>", f"#a,#b{{scrollbar-color:{thumb} {track}}}#f{{scrollbar-color:{track} {thumb}}}\n</style>", 1
+        )
+        write("sb_color_" + name, text)
+
+
+write_colours()
+write_short()
 main()

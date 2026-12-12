@@ -1229,11 +1229,15 @@ TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-
 }
 
 // Right-to-left snapping: start is the right edge, end the left, scroll-padding and scroll-margin are the physical sides (or the logical ones
-// that name them). The numbers are where Chrome 159 ends up (the snap positions it chooses among), as offsets from the left of the
-// scrollable area: six 130 px cards in a flex row in a 300 px container, which in right-to-left text start at the right of 900 px.
+// that name them). Six 130 px cards in an in-flow flex row in a 300 px container, which in right-to-left text start at the right and spill to
+// the left (a container scrolls from its right edge there; what is beyond its right edge cannot be scrolled to). The numbers are where Chrome 159
+// ends up: every position it rests at when asked for any of them (scrollLeft, counted from the right edge, on 780 px of content). Each is
+// checked here as an offset from the left of the scrollable area (scrollLeft + 480), the cards that clamp at the ends counted once.
 static Vector<float> snap_positions(const String &p_container, const String &p_item, int p_axis = 0, const String &p_flex = "") {
-	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;" + p_container + "} .i{flex:none;width:130px;height:130px;" + p_item + "} #in{position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;" + p_flex + "width:900px}</style>"
-																																																																								   "<div id='s'><div id='in'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div></div>");
+	const bool rtl = p_container.contains("direction:rtl");
+	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;" + p_container + "} .i{flex:none;width:130px;height:130px;" + p_item + "} #in{" +
+			(rtl ? String("display:flex;") : String("position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;width:900px;")) + p_flex + "}</style>"
+																																									 "<div id='s'><div id='in'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div></div>");
 	Vector<float> out;
 	const BoxId box = box_of(view, view->get_element_by_id("s"));
 	for (int i = 0; i < 6; i++) {
@@ -1259,22 +1263,35 @@ TEST_CASE("[HtmlUI][Scroll] snap alignment in right-to-left text starts at the r
 		}
 		return true;
 	};
-	// The cards run from the right (card 0 is at 770 to 900), which is where a right-to-left flex row puts them; they sit in a box placed at
-	// the left, so the scrollable area is to the right of the container's origin whichever way the text runs. Left to right: start is the
-	// left edge, so a card's start is at its left (card 5 at 120).
+	// The cards of the left-to-right tests run from the right (card 0 is at 770 to 900), which is where a right-to-left flex row puts them; they
+	// sit in a box placed at the left, so the scrollable area is to the right of the container's origin. Left to right: start is the left edge, so
+	// a card's start is at its left (card 5 at 120).
 	CHECK(same(snap_positions(type, "scroll-snap-align:start"), { 600, 600, 510, 380, 250, 120 }));
 	CHECK(same(snap_positions(type, "scroll-snap-align:end"), { 600, 470, 340, 210, 80, 0 }));
-	// Right to left: start is the right edge.
-	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:start"), { 600, 470, 340, 210, 80, 0 }));
-	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:end"), { 600, 600, 510, 380, 250, 120 }));
-	CHECK(same(snap_positions(type + "direction:rtl", "scroll-snap-align:center"), { 600, 555, 425, 295, 165, 35 }));
+	// Right to left: start is the right edge. The cards are in the flow and spill to the left (card 0 is at the right: 650 to 780 of 780).
+	// Chrome rests at scrollLeft 0, -130 (card 3), -260, -390 and -480 for the start edge: 480 minus those from the left of the area.
+	auto unique = [](Vector<float> p_values) {
+		p_values.sort();
+		Vector<float> r;
+		for (const float v : p_values) {
+			if (r.is_empty() || Math::abs(r[r.size() - 1] - v) > 0.01f) {
+				r.push_back(v);
+			}
+		}
+		return r;
+	};
+	// start: card 0 at 480, card 1 at 350, card 2 at 220, card 3 at 90, cards 4 and 5 clamp at 0 (Chrome: 0, -130, -260, -390, -480 from the right edge).
+	CHECK(same(unique(snap_positions(type + "direction:rtl", "scroll-snap-align:start")), { 0, 90, 220, 350, 480 }));
+	// end: the left edge of card i to the left edge of the port (Chrome: 0, -90, -220, -350, -480).
+	CHECK(same(unique(snap_positions(type + "direction:rtl", "scroll-snap-align:end")), { 0, 130, 260, 390, 480 }));
+	CHECK(same(unique(snap_positions(type + "direction:rtl", "scroll-snap-align:center")), { 0, 45, 175, 305, 435, 480 }));
 	// scroll-padding-inline-start is the right side in right-to-left text, and so is the start edge it works on (the cards' own direction is
-	// left to right here, so their margin is the physical one).
-	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-inline-start:20px", "scroll-snap-align:start;scroll-margin-right:10px"), { 600, 500, 370, 240, 110, 0 }));
-	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:start;scroll-margin-right:10px"), { 600, 500, 370, 240, 110, 0 }));
-	CHECK(same(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:end;scroll-margin-left:10px"), { 600, 600, 500, 370, 240, 110 }));
+	// right to left here too, so scroll-margin-right is their start side).
+	CHECK(same(unique(snap_positions(type + "direction:rtl;scroll-padding-inline-start:20px", "scroll-snap-align:start;scroll-margin-right:10px")), { 0, 120, 250, 380, 480 }));
+	CHECK(same(unique(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:start;scroll-margin-right:10px")), { 0, 120, 250, 380, 480 }));
+	CHECK(same(unique(snap_positions(type + "direction:rtl;scroll-padding-right:20px", "scroll-snap-align:end;scroll-margin-left:10px")), { 0, 120, 250, 380, 480 }));
 	// scroll-snap-type: inline is the horizontal axis in horizontal text, block is not.
-	CHECK(same(snap_positions("scroll-snap-type:inline mandatory;direction:rtl", "scroll-snap-align:start"), { 600, 470, 340, 210, 80, 0 }));
+	CHECK(same(unique(snap_positions("scroll-snap-type:inline mandatory;direction:rtl", "scroll-snap-align:start")), { 0, 90, 220, 350, 480 }));
 	CHECK(snap_positions("scroll-snap-type:block mandatory;direction:rtl", "scroll-snap-align:start").size() == 6);
 }
 
@@ -1305,11 +1322,11 @@ TEST_CASE("[HtmlUI][Scroll] snapping in vertical-rl follows the block axis") {
 }
 
 TEST_CASE("[HtmlUI][Scroll] a right-to-left container snaps to the right edges") {
-	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;direction:rtl;scroll-snap-type:x mandatory} .i{flex:none;width:130px;height:130px;scroll-snap-align:start} #in{position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;width:900px}</style>"
+	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;direction:rtl;scroll-snap-type:x mandatory} .i{flex:none;width:130px;height:130px;scroll-snap-align:start} #in{display:flex}</style>"
 							   "<div id='s'><div id='in'><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div><div class='i'></div></div></div>");
 	Ref<HtmlElement> s = view->get_element_by_id("s");
-	// Chrome: asked for 50 (from the left) it comes to rest at 80, for 200 at 210, for 330 at 340.
-	for (const Vector2 want : { Vector2(50, 80), Vector2(200, 210), Vector2(330, 340), Vector2(480, 470) }) {
+	// Chrome 159: scrollLeft counts from the right edge; asked for -50 it comes to rest at 0, for -200 at -260, for -330 at -390, for -470 at -480.
+	for (const Vector2 want : { Vector2(-50, 0), Vector2(-200, -260), Vector2(-330, -390), Vector2(-470, -480), Vector2(-70, -130) }) {
 		s->scroll_to(Vector2(want.x, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
 		settle(view);
 		CHECK(s->get_scroll_position().x == doctest::Approx(want.y));
@@ -1361,6 +1378,242 @@ TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap 
 	CHECK(Math::fmod(landed, 100.0f) == doctest::Approx(0.0f).epsilon(0.001)); // on a card
 	CHECK(landed >= 100.0f);
 	memdelete(view);
+}
+
+// Task 287. The numbers are Chrome 159's (tests/scroll_probe holds the same pages and the probe that reads them from Chrome).
+
+// A transformed box counts in the scrollable overflow of what it is inside where the transform puts it, perspective of its parent included;
+// the part of it that goes before the origin is not scrolled to.
+TEST_CASE("[HtmlUI][Scroll] a transform adds to the scrollable overflow") {
+	HtmlView *view = make_view("<style>body{margin:0}.s{position:absolute;overflow:auto;width:200px;height:100px}.i{width:50px;height:40px}</style>"
+							   "<div class='s' id='a'><div class='i' style='transform:translateX(400px)'></div></div>"
+							   "<div class='s' id='b'><div class='i' style='transform:translateY(300px)'></div></div>"
+							   "<div class='s' id='c'><div class='i' style='transform:scale(6)'></div></div>"
+							   "<div class='s' id='d'><div class='i' style='transform:rotate(45deg) translateX(300px)'></div></div>"
+							   "<div class='s' id='f'><div class='i' style='translate:300px 200px'></div></div>"
+							   "<div class='s' id='g'><div class='i' style='transform:translateX(-100px) translateY(-50px)'></div></div>"
+							   "<div class='s' id='h'><div style='width:100px;height:40px;transform:translateX(250px)'><div class='i' style='transform:translateY(200px)'></div></div></div>"
+							   "<div class='s' id='i'><div style='overflow:hidden;width:100px;height:40px;transform:translateX(250px)'><div class='i' style='margin-left:400px'></div></div></div>");
+	auto size = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_scroll_size(); };
+	CHECK(size("a") == Vector2(450, 100));
+	CHECK(size("b") == Vector2(200, 340));
+	CHECK(size("c") == Vector2(200, 140)); // scaled about its centre: the half before the origin is not counted
+	CHECK(size("d").x == doctest::Approx(269.0f).epsilon(0.002)); // Chrome rounds scrollWidth: 268.95
+	CHECK(size("d").y == doctest::Approx(264.0f).epsilon(0.002));
+	CHECK(size("f") == Vector2(350, 240));
+	CHECK(size("g") == Vector2(200, 100));
+	CHECK(size("h") == Vector2(350, 240)); // a transformed parent moves what is inside it, and what is inside moves again
+	CHECK(size("i") == Vector2(350, 100)); // a clipped child adds only the box that clips
+	// What can be scrolled to is what is counted.
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	a->scroll_to(Vector2(1000, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	CHECK(a->get_scroll_position().x == 250.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a transform adds to the scrollable overflow of the page") {
+	HtmlView *view = make_view("<style>body{margin:0}.i{width:100px;height:40px}</style>"
+							   "<div class='i' id='a' style='transform:translate(1200px,900px)'></div>"
+							   "<div class='i' id='b' style='transform:translate(-300px,-200px);margin-top:50px'></div>");
+	view->set_size(Size2(800, 600));
+	view->update_now();
+	view->set_scroll_offset(Vector2(1e5, 1e5));
+	CHECK(view->get_scroll_offset() == Vector2(500, 340)); // 1300 x 940 of overflow in an 800 x 600 view
+	memdelete(view);
+}
+
+// Right to left: the box scrolls from its right edge. Overflow past that edge is not scrollable (Chrome reports no overflow for it), the end
+// padding after the content and the margin the style gave a child that is wider than the box count as they do from left to right.
+TEST_CASE("[HtmlUI][Scroll] right-to-left scrollable overflow starts at the right edge") {
+	HtmlView *view = make_view("<style>body{margin:0}.s{position:absolute;overflow:auto;width:200px;height:80px}.w{width:500px;height:20px}</style>"
+							   "<div class='s' id='a' dir='rtl' style='padding-left:30px'><div class='w'></div></div>"
+							   "<div class='s' id='b' dir='rtl' style='padding:0 20px 0 30px;border:5px solid'><div class='w'></div></div>"
+							   "<div class='s' id='c' dir='rtl'><div style='position:absolute;right:-100px;top:5px;width:50px;height:20px'></div></div>"
+							   "<div class='s' id='d' dir='rtl'><div style='position:absolute;left:-100px;top:5px;width:50px;height:20px'></div></div>"
+							   "<div class='s' id='e' dir='rtl' style='padding:0 0 0 40px'><div class='w' style='margin-left:-100px'></div></div>"
+							   "<div class='s' id='f' dir='rtl' style='padding:0 0 0 40px'><div class='w' style='margin-left:30px'></div></div>");
+	auto size = [&](const char *p_id) { return view->get_element_by_id(p_id)->get_scroll_size(); };
+	auto min_x = [&](const char *p_id) {
+		Ref<HtmlElement> e = view->get_element_by_id(p_id);
+		e->scroll_to(Vector2(-1e5, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		const float x = e->get_scroll_position().x;
+		e->scroll_to(Vector2(1e5, 0), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		CHECK(e->get_scroll_position().x == 0.0f); // nothing to scroll to at the right
+		return x;
+	};
+	CHECK(size("a") == Vector2(530, 80));
+	CHECK(min_x("a") == -300.0f);
+	CHECK(size("b") == Vector2(550, 80));
+	CHECK(min_x("b") == -300.0f);
+	CHECK(size("c") == Vector2(200, 80)); // beyond the right edge: not scrollable
+	CHECK(min_x("c") == 0.0f);
+	CHECK(size("d") == Vector2(300, 80)); // beyond the left edge: it is
+	CHECK(min_x("d") == -100.0f);
+	CHECK(size("e") == Vector2(500, 80)); // a negative margin takes the end padding back
+	CHECK(size("f") == Vector2(570, 80)); // the margin the style gave counts, not the one the width left over made
+	CHECK(min_x("f") == -330.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a right-to-left page does not scroll to what is beyond its right edge") {
+	HtmlView *view = make_view("<html dir='rtl'><body style='margin:0'><div style='position:absolute;top:20px;left:-300px;width:100px;height:40px'></div>"
+							   "<div style='position:absolute;top:80px;right:-300px;width:100px;height:40px'></div><div style='height:1000px'></div></body></html>");
+	view->set_size(Size2(800, 600));
+	view->update_now();
+	view->set_scroll_offset(Vector2(-1e5, 0));
+	CHECK(view->get_scroll_offset().x == -300.0f);
+	view->set_scroll_offset(Vector2(1e5, 0));
+	CHECK(view->get_scroll_offset().x == 0.0f);
+	memdelete(view);
+}
+
+// scrollbar-color: a thumb or an arrow under the pointer or pressed is the colour Chrome works out from the thumb and the track
+// (native_theme_base.cc GetContrastingColorForScrollbarPart, 1.8 : 1 against itself then 3 : 1 against the track): the numbers are what
+// Chrome 159 paints for thumb and track.
+TEST_CASE("[HtmlUI][Scroll] scrollbar-color's hover colour is Chrome's") {
+	struct Case {
+		const char *thumb, *track;
+		uint32_t hover;
+	};
+	const Case cases[] = {
+		{ "#ff0000", "#ffeeee", 0xb00c0d },
+		{ "#ff0000", "#000000", 0xb21415 },
+		{ "#ff0000", "#0000ff", 0xd68283 },
+		{ "#808080", "#ff0000", 0x353639 },
+		{ "#808080", "#ffffff", 0x575859 },
+		{ "#2060d0", "#e0e8ff", 0x5c85cc },
+		{ "#ffffff", "#ffffff", 0x949496 },
+		{ "#ffff00", "#ffffff", 0x999910 },
+		{ "#00ff00", "#ffffff", 0x0cad0d },
+		{ "#c0c0c0", "#808080", 0x37373a },
+		{ "#202020", "#ffffff", 0x494949 },
+		{ "#ffffff", "#000000", 0xc0c0c1 },
+		{ "#000000", "#ffffff", 0x393939 },
+		{ "#606060", "#ffffff", 0x8a8a8a },
+	};
+	for (const Case &c : cases) {
+		HtmlView *view = make_view(vformat("<style>body{margin:0}</style><div id='s' style='overflow-y:scroll;height:100px;width:100px;scrollbar-color:%s %s'><div style='height:900px'></div></div>", c.thumb, c.track));
+		view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+		view->update_now();
+		ViewScrollbars::Geometry g;
+		REQUIRE(view->get_scrollbars().geometry(box_of(view, view->get_element_by_id("s")), g));
+		const Color got = view->get_scrollbars().palette(*g.style).hover;
+		const Color want = Color::from_rgba8((c.hover >> 16) & 255, (c.hover >> 8) & 255, c.hover & 255);
+		CHECK_MESSAGE(got.to_html(false) == want.to_html(false), vformat("thumb %s track %s: got %s want %s", c.thumb, c.track, got.to_html(false), want.to_html(false)));
+		memdelete(view);
+	}
+	// The thumb and the arrow take it when the pointer is on them (Chrome: both the same colour), and the rest colours are the ones set.
+	HtmlView *view = make_view("<style>body{margin:0}</style><div id='s' style='overflow-y:scroll;height:100px;width:100px;scrollbar-color:#ff0000 #ffeeee'><div style='height:900px'></div></div>");
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	const BoxId box = box_of(view, view->get_element_by_id("s"));
+	ScrollbarVisual vis;
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
+	CHECK(vis.bars[0].arrows[1].color == Color(1, 0, 0, 1));
+	view->gui_input(mouse_motion(vis.bars[0].thumb.get_center()));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].thumb_color.to_html(false) == "b00c0d");
+	CHECK(vis.bars[0].arrows[1].color == Color(1, 0, 0, 1));
+	view->gui_input(mouse_motion(vis.bars[0].button_end.get_center()));
+	REQUIRE(view->get_scrollbars().describe(box, vis));
+	CHECK(vis.bars[0].arrows[1].color.to_html(false) == "b00c0d");
+	CHECK(vis.bars[0].thumb_color == Color(1, 0, 0, 1));
+	memdelete(view);
+}
+
+// touch-action: none on the scroll container hands a finger on the bar's track or buttons to the page (Chrome 159: the page gets
+// pointerdown and pointerup, nothing pages); the thumb is still dragged whatever touch-action says, and the page sees none of that.
+TEST_CASE("[HtmlUI][Scroll] touch-action: none gives the page a finger on a scrollbar's buttons and track, not on its thumb") {
+	auto page = [](const char *p_touch_action) {
+		HtmlView *view = make_view(vformat(SCROLL_PAGE, vformat("overflow-y:scroll;touch-action:%s", p_touch_action)));
+		view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+		view->update_now();
+		return view;
+	};
+	for (const char *action : { "auto", "pan-x", "pinch-zoom", "manipulation" }) {
+		HtmlView *view = page(action);
+		Ref<HtmlElement> s = view->get_element_by_id("s");
+		Recorder rec;
+		s->add_event_listener("pointerdown", callable_mp(&rec, &Recorder::on).bind("down"));
+		view->gui_input(touch(0, Vector2(192, 93), true)); // the end button
+		CHECK(view->get_scroller().bar_touch_active(0));
+		run(view, 0.2);
+		CHECK(s->get_scroll_position().y > 20.0f);
+		view->gui_input(touch(0, Vector2(192, 93), false));
+		CHECK(rec.count("down") == 0);
+		memdelete(view);
+	}
+	HtmlView *view = page("none");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	Recorder rec;
+	s->add_event_listener("pointerdown", callable_mp(&rec, &Recorder::on).bind("down"));
+	s->add_event_listener("pointerup", callable_mp(&rec, &Recorder::on).bind("up"));
+	view->gui_input(touch(0, Vector2(192, 93), true)); // the end button
+	CHECK_FALSE(view->get_scroller().bar_touch_active(0));
+	view->gui_input(touch(0, Vector2(192, 93), false));
+	view->gui_input(touch(0, Vector2(192, 60), true)); // the track
+	CHECK_FALSE(view->get_scroller().bar_touch_active(0));
+	view->gui_input(touch(0, Vector2(192, 60), false));
+	run(view, 0.5);
+	CHECK(s->get_scroll_position().y == 0.0f);
+	CHECK(rec.joined() == "down,up,down,up");
+	// The thumb is dragged all the same, and the page sees nothing of it.
+	ViewScrollbars::Geometry g;
+	REQUIRE(view->get_scrollbars().geometry(box_of(view, s), g));
+	const Vector2 on_thumb = g.bars[0].thumb.get_center();
+	view->gui_input(touch(0, on_thumb, true));
+	CHECK(view->get_scroller().bar_touch_active(0));
+	view->gui_input(touch_drag(0, on_thumb + Vector2(0, 10), Vector2(0, 10), Vector2()));
+	CHECK(s->get_scroll_position().y > 20.0f);
+	view->gui_input(touch(0, on_thumb + Vector2(0, 10), false));
+	CHECK(rec.joined() == "down,up,down,up");
+	memdelete(view);
+}
+
+// A bar too short for two buttons has half a pixel-rounded button at each end and the track is what is left; the thumb is drawn inset 3 px (2 thin)
+// at each end of it, and as a one pixel line when the track is an odd number of pixels too short for that. The numbers are what Chrome 159 paints
+// (tests/pixel sb_short_bars, sb_short_bars_thin hold the pictures).
+TEST_CASE("[HtmlUI][Scroll] short scrollbars take Chrome's buttons, arrows and thumb") {
+	auto describe = [](int p_length, bool p_thin, ScrollbarVisual &r_vis) {
+		HtmlView *view = make_view(vformat("<style>body{margin:0}</style><div id='s' style='overflow-x:hidden;overflow-y:scroll;height:%dpx;width:60px;%s'><div style='height:900px;width:5px'></div></div>", p_length, p_thin ? "scrollbar-width:thin" : ""));
+		view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+		view->update_now();
+		REQUIRE(view->get_scrollbars().describe(box_of(view, view->get_element_by_id("s")), r_vis));
+		memdelete(view);
+	};
+	ScrollbarVisual v;
+	describe(25, false, v); // buttons of 12, a track of 1: a line for a thumb
+	CHECK(v.bars[0].button_start.size.y == 12.0f);
+	CHECK(v.bars[0].button_end.size.y == 12.0f);
+	CHECK(v.bars[0].track.size.y == 1.0f);
+	CHECK(v.bars[0].thumb.size == Vector2(9, 1));
+	CHECK(v.bars[0].thumb.position.y == 12.0f);
+	describe(26, false, v); // a track of nothing: no thumb
+	CHECK(v.bars[0].track.size.y == 0.0f);
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(35, false, v); // the track is 5: a line
+	CHECK(v.bars[0].thumb.size.y == 1.0f);
+	describe(36, false, v); // 6, inset 3 at each end: nothing
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(37, false, v); // 7: one pixel, the inset leaves
+	CHECK(v.bars[0].thumb.size.y == 1.0f);
+	describe(44, false, v);
+	CHECK(v.bars[0].thumb.size.y == 8.0f);
+	// The arrow's rows: for a bar of 20 px (buttons of 10) four rows from a tip 2 wide, starting 3 px in; the end arrow's tail is 3 as well.
+	describe(20, false, v);
+	CHECK(v.bars[0].arrows[0].tip == 2);
+	CHECK(v.bars[0].arrows[0].rect == Rect2(v.bars[0].arrows[0].rect.position.x, 3, 8, 4));
+	CHECK(v.bars[0].arrows[1].rect.position.y == 20.0f - 3.0f - 4.0f);
+	// Thin: a 10 px bar, a line for a track of 5 (inset 2 leaves 1 px), the thumb 6 wide.
+	describe(25, true, v);
+	CHECK(v.bars[0].button_start.size.y == 10.0f);
+	CHECK(v.bars[0].track.size.y == 5.0f);
+	CHECK(v.bars[0].thumb.size == Vector2(6, 1));
+	describe(24, true, v); // 4: nothing
+	CHECK(v.bars[0].thumb.size.y == 0.0f);
+	describe(26, true, v); // 6: 2 px
+	CHECK(v.bars[0].thumb.size.y == 2.0f);
 }
 
 } // namespace TestHtmlUIScroll

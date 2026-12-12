@@ -2270,8 +2270,8 @@ class Builder {
 		}
 	}
 
-	// A scrollbar button's triangle as rows (columns, for a horizontal bar) of whole pixels, as Chrome draws it: the tip row is 1 px wide
-	// (2 on a thin bar) and each row after it grows by 2; a pressed arrow loses its base row.
+	// A scrollbar button's triangle as rows (columns, for a horizontal bar) of whole pixels, as Chrome draws it: the tip row is 1 or 2 px wide
+	// and each row after it grows by 2; a pressed arrow loses its base row.
 	void emit_scrollbar_arrow(const ScrollbarArrow &p_arrow) {
 		if (p_arrow.rect.size.x <= 0.0f || p_arrow.rect.size.y <= 0.0f || p_arrow.color.a <= 0.0f) {
 			return;
@@ -2285,7 +2285,7 @@ class Builder {
 			if (p_arrow.pressed && from_tip == rows - 1) {
 				continue;
 			}
-			const float w = p_arrow.thin ? 2.0f * (from_tip + 1) : 2.0f * from_tip + 1.0f;
+			const float w = (float)(p_arrow.tip + 2 * from_tip);
 			const float off = (across - w) * 0.5f;
 			if (vertical) {
 				emit_flat(Rect2(p_arrow.rect.position.x + off, p_arrow.rect.position.y + i, w, 1.0f), p_arrow.color);

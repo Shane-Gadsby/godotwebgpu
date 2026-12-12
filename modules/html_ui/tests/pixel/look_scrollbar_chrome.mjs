@@ -26,7 +26,7 @@ if (!pwDir) {
 	throw new Error("Playwright not found; set PLAYWRIGHT_DIR");
 }
 const pw = createRequire(path.join(pwDir, "x.js"))("playwright");
-const timeline = JSON.parse(fs.readFileSync(path.join(HERE, "look", "sb_buttons.timeline.json"), "utf8"));
+const timeline = JSON.parse(fs.readFileSync(path.join(HERE, "look", `${process.env.LOOK || "sb_buttons"}.timeline.json`), "utf8"));
 const server = http.createServer((req, res) => {
 	const file = path.join(HERE, decodeURIComponent(new URL(req.url, "http://x").pathname));
 	if (!file.startsWith(HERE) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -42,7 +42,7 @@ const exe = chromeExecutable();
 const browser = await launchChrome({mode: "plain", headless: true, args: ["--mute-audio", "--force-device-scale-factor=1", "--font-render-hinting=none"], pw, ignoreDefaultArgs: ["--hide-scrollbars"], ...(fs.existsSync(exe) ? {executablePath: exe} : {})});
 const ctx = await browser.newContext({viewport: {width: 400, height: 300}, deviceScaleFactor: 1});
 const page = await ctx.newPage();
-await page.goto(`http://127.0.0.1:${server.address().port}/look/sb_buttons.html`);
+await page.goto(`http://127.0.0.1:${server.address().port}/look/${process.env.LOOK || "sb_buttons"}.html`);
 await page.waitForTimeout(300);
 const cdp = await ctx.newCDPSession(page);
 const frames = [];
