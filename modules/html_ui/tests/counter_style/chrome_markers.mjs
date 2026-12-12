@@ -30,10 +30,7 @@ function findPlaywright() {
 }
 
 const names = `decimal decimal-leading-zero arabic-indic armenian upper-armenian lower-armenian bengali cambodian khmer cjk-decimal devanagari georgian gujarati gurmukhi hebrew kannada lao malayalam mongolian myanmar oriya persian lower-roman upper-roman tamil telugu thai tibetan lower-alpha lower-latin upper-alpha upper-latin lower-greek hiragana hiragana-iroha katakana katakana-iroha disc circle square disclosure-open disclosure-closed cjk-earthly-branch cjk-heavenly-stem japanese-informal japanese-formal korean-hangul-formal korean-hanja-informal korean-hanja-formal simp-chinese-informal simp-chinese-formal trad-chinese-informal trad-chinese-formal cjk-ideographic ethiopic-numeric ethiopic-halehame ethiopic-halehame-am ethiopic-halehame-ti-er ethiopic-halehame-ti-et hangul hangul-consonant urdu`.split(/\s+/);
-const values = [-12345, -12, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 19, 20, 21, 25, 26, 27, 29, 30, 40, 49, 50, 90, 99, 100, 101, 110, 111, 123, 200, 999, 1000, 1001, 1010, 1100, 1234, 2000, 2024, 3999, 4000, 5000, 9999, 10000, 10999, 11000, 19999, 20000, 99999, 123456, 1000000];
-// Past the range the specification gives them, these styles go on with algorithms of Chrome's own (a ten-thousands group, "אפס" for 0).
-const limited = new Set(["armenian", "upper-armenian", "lower-armenian", "korean-hangul-formal", "korean-hanja-informal", "korean-hanja-formal", "japanese-informal", "japanese-formal", "simp-chinese-informal", "simp-chinese-formal", "trad-chinese-informal", "trad-chinese-formal", "cjk-ideographic"]);
-const kept = (name, v) => !(limited.has(name) && Math.abs(v) > 9999) && !(name === "hebrew" && (v === 0 || v > 10999));
+const values = [-12345, -12, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 19, 20, 21, 25, 26, 27, 29, 30, 40, 49, 50, 90, 99, 100, 101, 110, 111, 123, 200, 999, 1000, 1001, 1010, 1100, 1234, 2000, 2024, 3999, 4000, 5000, 9999, 10000, 10001, 10010, 10999, 11000, 11001, 15000, 19999, 20000, 99999, 100000, 110000, 115000, 123456, 999999, 1000000, 10001000, 30009953, 99999999, 100000000, 100000001, 100010000, 100100000, 1000000000, 2147483647];
 
 const require = createRequire(findPlaywright() + "/");
 const {chromium} = require("playwright");
@@ -60,7 +57,7 @@ let body = "static const ChromeStyle chrome_styles[] = {\n";
 names.forEach((n, i) => {
 	const lines = [];
 	values.forEach((v, j) => {
-		if (kept(n, v)) lines.push(`${v}\t${markers[i * values.length + j]}`);
+		lines.push(`${v}\t${markers[i * values.length + j]}`);
 	});
 	body += `\t{ "${n}", "${lit(lines.join("\n"))}" },\n`;
 });
