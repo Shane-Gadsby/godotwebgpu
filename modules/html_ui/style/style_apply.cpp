@@ -401,6 +401,8 @@ Length *css_length_field(CssProp p, ComputedStyle &s) {
 			return &s.column_gap;
 		case CSS_PROP_COLUMN_WIDTH:
 			return &s.column_width;
+		case CSS_PROP_COLUMN_HEIGHT:
+			return &s.column_height;
 		default:
 			return nullptr;
 	}
@@ -733,6 +735,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_COLUMN_COUNT, column_count)
 			CP(CSS_PROP_COLUMN_WIDTH, column_width)
 			CP(CSS_PROP_COLUMN_FILL, column_fill)
+			CP(CSS_PROP_COLUMN_HEIGHT, column_height)
+			CP(CSS_PROP_COLUMN_WRAP, column_wrap)
+			CP(CSS_PROP_COLUMN_RULE_BREAK, column_rule_break)
 			CP(CSS_PROP_COLUMN_SPAN, column_span)
 			CP(CSS_PROP_COLUMN_RULE_WIDTH, column_rule_width)
 			CP(CSS_PROP_COLUMN_RULE_STYLE, column_rule_style)
@@ -1937,6 +1942,20 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		}
 		case CSS_PROP_COLUMN_WIDTH:
 			return css_parse_length_percentage(r, ctx, s.column_width, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_HEIGHT:
+			return css_parse_length_percentage(r, ctx, s.column_height, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();
+		case CSS_PROP_COLUMN_WRAP:
+			if (!kw_only(r, kw_column_wrap, v)) {
+				return false;
+			}
+			s.column_wrap = (uint8_t)v;
+			return true;
+		case CSS_PROP_COLUMN_RULE_BREAK:
+			if (!kw_only(r, kw_column_rule_break, v)) {
+				return false;
+			}
+			s.column_rule_break = (uint8_t)v;
+			return true;
 		case CSS_PROP_COLUMN_FILL:
 			if (!kw_only(r, kw_column_fill, v)) {
 				return false;
@@ -4678,6 +4697,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(column_count)
 	LAYOUT(column_width)
 	LAYOUT(column_fill)
+	LAYOUT(column_height)
+	LAYOUT(column_wrap)
+	LAYOUT(column_rule_break)
 	LAYOUT(column_span)
 	PAINT(column_rule_width)
 	PAINT(column_rule_style)

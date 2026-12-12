@@ -1203,6 +1203,9 @@ struct ComputedStyle {
 	int column_count = 0; // 0 auto
 	Length column_width = Length::make(Length::AUTO);
 	uint8_t column_fill = 0; // 0 balance, 1 auto
+	Length column_height = Length::make(Length::AUTO); // CSS Multicol 2
+	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
+	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
 	uint8_t column_span = 0; // 0 none, 1 all
 	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
 	BorderStyle column_rule_style = BORDER_NONE;

@@ -315,6 +315,13 @@ struct MulticolState {
 	const LocalVector<float> *starts = nullptr;
 	float set_top = 0.0f;
 	float set_height = 0.0f;
+	// Rows of columns (column-height and column-wrap, CSS Multicol 2): with wrap_n > 0 column k sits in row k / wrap_n, at
+	// position k % wrap_n, and a row is row_pitch under the one before. Columns from last_row_first are the last row's.
+	int wrap_n = 0;
+	float row_pitch = 0.0f;
+	float col_h_full = 0.0f;
+	int last_row_first = 0;
+	float last_row_h = 0.0f;
 	float trail_slack = 0.0f; // the border-spacing after the last row of a table that ends the set: it takes no room in the last column
 
 	MulticolState(FlowCtx &p_ctx, BoxId p_box) :
@@ -336,7 +343,100 @@ struct MulticolState {
 		}
 		return lo;
 	}
-	Vector2 delta(int p_k) const { return Vector2(dx(p_k), set_top - (*starts)[p_k]); }
+	Vector2 delta(int p_k) const {
+		if (wrap_n > 0) {
+			return Vector2(dx(p_k % wrap_n), set_top + (float)(p_k / wrap_n) * row_pitch - (*starts)[p_k]);
+		}
+		return Vector2(dx(p_k), set_top - (*starts)[p_k]);
+	}
+	// Where column p_k ends, for the pieces of a box that is cut at its end.
+	float column_bottom(int p_k) const {
+		if (wrap_n > 0) {
+			return set_top + (float)(p_k / wrap_n) * row_pitch + (p_k >= last_row_first ? last_row_h : col_h_full);
+		}
+		return set_top + set_height;
+	}
+
+	// Decides the columns of one set of content (p_cands, from p_y0 to p_end) and how tall the set is: fills the columns, balances
+	// them, and with a column-height cuts them into rows. Fills r_fill, points `starts` at it, and returns the set's height.
+	float arrange(const ComputedStyle &p_style, const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing, float p_avail, bool p_final, McFill &r_fill) {
+		const bool balance = p_style.column_fill == 0;
+		wrap_n = 0;
+		row_pitch = 0.0f;
+		last_row_first = 0;
+		float height = -1.0f;
+		if (p_style.column_height.kind == Length::FIXED) {
+			height = MAX(0.0f, p_style.column_height.px);
+			if (p_avail != INFINITY) {
+				height = MIN(height, p_avail);
+			}
+		}
+		const bool wrap = p_style.column_wrap == 2 || (p_style.column_wrap == 0 && height >= 0.0f);
+		if (height < 0.0f && p_style.column_wrap == 2 && p_avail != INFINITY) {
+			height = p_avail;
+		}
+		starts = &r_fill.starts;
+		set_top = p_y0;
+		if (height < 0.0f) {
+			float hcol;
+			if (balance) {
+				hcol = mc_balance(p_cands, p_y0, p_end, p_trailing, count, p_avail, r_fill);
+			} else {
+				hcol = p_avail;
+				mc_fill(p_cands, p_y0, p_end, hcol, r_fill);
+			}
+			if (hcol == INFINITY) {
+				hcol = 0.0f;
+				for (uint32_t k = 0; k < r_fill.starts.size(); k++) {
+					const float e = k < r_fill.ends.size() ? r_fill.ends[k] : p_end;
+					hcol = MAX(hcol, e - r_fill.starts[k]);
+				}
+			}
+			set_height = hcol;
+			col_h_full = last_row_h = hcol;
+			return hcol;
+		}
+		mc_fill(p_cands, p_y0, p_end, height, r_fill);
+		const int m = (int)r_fill.starts.size();
+		const int full_rows = wrap ? (m - 1) / MAX(1, count) : 0;
+		float last_h = height;
+		if (balance && (wrap || m <= count)) {
+			// Only the last row's columns are balanced.
+			const int t = wrap ? full_rows * count : 0;
+			McFill tail;
+			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, height, tail);
+			r_fill.starts.resize(t);
+			if (r_fill.ends.size() > (uint32_t)t) {
+				r_fill.ends.resize(t);
+			}
+			for (uint32_t i = 0; i < tail.starts.size(); i++) {
+				r_fill.starts.push_back(tail.starts[i]);
+			}
+			for (uint32_t i = 0; i < tail.ends.size(); i++) {
+				r_fill.ends.push_back(tail.ends[i]);
+			}
+		}
+		const float row_gap = s_row_gap;
+		col_h_full = height;
+		last_row_h = last_h;
+		set_height = last_h;
+		if (!wrap) {
+			return p_final ? MAX(height, last_h) : last_h;
+		}
+		wrap_n = count;
+		row_pitch = height + row_gap;
+		last_row_first = full_rows * count;
+		return (float)full_rows * row_pitch + (p_final ? height : last_h);
+	}
+	float s_row_gap = 0.0f;
+	template <class T>
+	void save_rows(T &r_set) const {
+		r_set.wrap_n = wrap_n;
+		r_set.row_pitch = row_pitch;
+		r_set.col_h_full = col_h_full;
+		r_set.last_row_first = last_row_first;
+		r_set.last_row_h = last_row_h;
+	}
 
 	// ---- Where the flow may be cut ----
 
@@ -791,12 +891,12 @@ struct MulticolState {
 		// The block spans a break: one rectangle per column, and what is inside goes where it starts.
 		const Rect2 whole = bx.border_rect;
 		Vector<InlineFragment> frags;
-		const float col_bottom = set_top + set_height;
 		for (int k = k0; k <= k1; k++) {
 			InlineFragment f;
 			const Vector2 d = delta(k);
 			const float t_nat = k == k0 ? top : (*starts)[k];
 			const float t = t_nat + d.y;
+			const float col_bottom = column_bottom(k);
 			float bot = k == k1 ? top + h + d.y : MAX(col_bottom, t);
 			if (k == k1 && bot > col_bottom + MC_EPS && bot - col_bottom <= trail_slack + MC_EPS && t < col_bottom) {
 				bot = col_bottom;
@@ -904,6 +1004,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	mc.col_width = floor_lu(cw);
 	mc.content_left = p_content_left;
 	mc.rtl = s.direction == DIRECTION_RTL;
+	mc.s_row_gap = s.row_gap.kind == Length::FIXED ? MAX(0.0f, s.row_gap.resolve(p_cb_height >= 0.0f ? p_cb_height : 0.0f)) : s.font_size;
 
 	const bool saved_cache = eng.cache_enabled;
 	eng.cache_enabled = false; // what is inside is moved after it is laid out: it is never the geometry a cache could keep
@@ -919,6 +1020,11 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		float top;
 		float height;
 		LocalVector<float> starts;
+		int wrap_n = 0;
+		float row_pitch = 0.0f;
+		float col_h_full = 0.0f;
+		int last_row_first = 0;
+		float last_row_h = 0.0f;
 	};
 	LocalVector<SetOut> sets;
 
@@ -965,24 +1071,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			avail = p_max_content_h;
 		}
 		McFill fill;
-		float hcol;
-		const bool balance = s.column_fill == 0;
-		if (balance) {
-			hcol = mc_balance(cands, p_content_top, end, 0.0f, n, avail, fill);
-		} else {
-			hcol = avail;
-			mc_fill(cands, p_content_top, end, hcol, fill);
-		}
-		if (hcol == INFINITY) {
-			hcol = 0.0f;
-			for (uint32_t k = 0; k < fill.starts.size(); k++) {
-				const float e = k < fill.ends.size() ? fill.ends[k] : end;
-				hcol = MAX(hcol, e - fill.starts[k]);
-			}
-		}
-		mc.starts = &fill.starts;
-		mc.set_top = p_content_top;
-		mc.set_height = hcol;
+		const float hcol = mc.arrange(s, cands, p_content_top, end, 0.0f, avail, true, fill);
 		// The lines and everything in them go to their columns.
 		Box &xb = b(p_box);
 		LocalVector<float> line_top;
@@ -999,6 +1088,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		so.top = p_content_top;
 		so.height = hcol;
 		so.starts = fill.starts;
+		mc.save_rows(so);
 		sets.push_back(so);
 		cursor = p_content_top + hcol;
 		if (!Math::is_nan(first_bl)) {
@@ -1060,23 +1150,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
 			}
 			McFill fill;
-			float hcol;
-			if (s.column_fill == 0) {
-				hcol = mc_balance(cands, y0, end, MAX(0.0f, m.bottom.value()), n, avail, fill);
-			} else {
-				hcol = avail;
-				mc_fill(cands, y0, end, hcol, fill);
-			}
-			if (hcol == INFINITY) {
-				hcol = 0.0f;
-				for (uint32_t k = 0; k < fill.starts.size(); k++) {
-					const float e = k < fill.ends.size() ? fill.ends[k] : end;
-					hcol = MAX(hcol, e - fill.starts[k]);
-				}
-			}
-			mc.starts = &fill.starts;
-			mc.set_top = y0;
-			mc.set_height = hcol;
+			const float hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
 			for (BoxId k = c;; k = b(k).next_sibling) {
 				mc.place(k);
 				if (k == last) {
@@ -1087,6 +1161,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			so.top = y0;
 			so.height = hcol;
 			so.starts = fill.starts;
+			mc.save_rows(so);
 			sets.push_back(so);
 			cursor = y0 + hcol;
 			if (!run_empty) {
@@ -1115,14 +1190,26 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	if (s.column_rule_style != BORDER_NONE && s.column_rule_style != BORDER_HIDDEN && s.column_rule_width > 0.0f) {
 		const float rw = s.column_rule_width;
 		for (uint32_t i = 0; i < sets.size(); i++) {
-			for (uint32_t k = 1; k < sets[i].starts.size(); k++) {
+			const SetOut &so = sets[i];
+			for (uint32_t k = 1; k < so.starts.size(); k++) {
+				int col = (int)k;
+				float top = so.top;
+				float height = so.height;
+				if (so.wrap_n > 0) {
+					col = (int)k % so.wrap_n;
+					if (col == 0) {
+						continue; // the first column of a row has no rule before it
+					}
+					top += (float)((int)k / so.wrap_n) * so.row_pitch;
+					height = (int)k >= so.last_row_first ? so.last_row_h : so.col_h_full;
+				}
 				float cx;
 				if (mc.rtl) {
-					cx = p_content_left + mc.dx((int)k) + mc.col_width + gap * 0.5f;
+					cx = p_content_left + mc.dx(col) + mc.col_width + gap * 0.5f;
 				} else {
-					cx = p_content_left + mc.dx((int)k) - gap * 0.5f;
+					cx = p_content_left + mc.dx(col) - gap * 0.5f;
 				}
-				xb.column_rules.push_back(Rect2(cx - rw * 0.5f, sets[i].top, rw, sets[i].height));
+				xb.column_rules.push_back(Rect2(cx - rw * 0.5f, top, rw, height));
 			}
 		}
 	}

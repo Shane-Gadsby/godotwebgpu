@@ -322,6 +322,59 @@ TEST_CASE("[HtmlUI][Multicol] incremental layout equals a layout from scratch") 
 	CHECK(page.incremental_count > 0);
 }
 
+TEST_CASE("[HtmlUI][Multicol] column-height and column-wrap (Multicol 2): rows of columns") {
+	// Eight 30px blocks, two columns 100px tall, a 14px gap between the rows (font-size 14 is the normal row gap).
+	HtmlView *view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px}</style><div id='mc'>" + blocks(8) + "</div>");
+	// Row 1 holds 100px of blocks in each column: b1..b3 and a third of b4 in the first, the rest of b4, b5, b6 and two thirds of b7 in the second.
+	CHECK(rect_of(view, "b3").position.y == 60.0f);
+	CHECK(rect_of(view, "b5").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	CHECK(rect_of(view, "b5").position.y == 20.0f);
+	// Row 2 starts 100 + 14 below, and its columns are balanced; the container is as tall as two rows (the last one a full column-height).
+	const Box &b8 = box_of(view, "b8");
+	REQUIRE(b8.block_fragments.size() == 2);
+	CHECK(b8.block_fragments[0].border_rect.position.y == 124.0f);
+	CHECK(b8.block_fragments[1].border_rect.position.y == 114.0f);
+	CHECK(rect_of(view, "mc").size.y == 214.0f);
+	memdelete(view);
+	// column-wrap: nowrap leaves the rest in overflow columns to the right, and everything is on one row.
+	view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px;column-wrap:nowrap}</style><div id='mc'>" + blocks(8) + "</div>");
+	CHECK(rect_of(view, "b8").position.x == doctest::Approx(620.0f).epsilon(0.002));
+	CHECK(rect_of(view, "mc").size.y == 100.0f);
+	memdelete(view);
+	// column-wrap: wrap without a column-height takes the container's height, and row-gap sets the space between rows.
+	view = make_view("<style>body{margin:0}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;height:60px;column-wrap:wrap;column-fill:auto;row-gap:25px}</style><div id='mc'>" + blocks(6) + "</div>");
+	CHECK(rect_of(view, "b5").position.y == 85.0f);
+	CHECK(rect_of(view, "b5").position.x == 0.0f);
+	CHECK(rect_of(view, "b6").position.y == 115.0f);
+	CHECK(rect_of(view, "b4").position.x == doctest::Approx(310.0f).epsilon(0.002));
+	memdelete(view);
+	// The rules of a second row sit under those of the first.
+	view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:60px;column-rule:2px solid red}</style><div id='mc'>" + blocks(6) + "</div>");
+	const Box &mc = box_of(view, "mc");
+	REQUIRE(mc.column_rules.size() == 2);
+	CHECK(mc.column_rules[1].position.y > mc.column_rules[0].position.y + 59.0f);
+	CHECK(mc.column_rules[0].position.x == mc.column_rules[1].position.x);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] column-height, column-wrap and column-rule-break: values") {
+	HtmlView *view = make_view("<style>#a{column-height:50px;column-wrap:wrap;column-rule-break:intersection}#c{column-height:auto}#d{column-height:-1px;column-wrap:balance;column-rule-break:sometimes}</style><div id='a'></div><div id='b'></div><div id='c'></div><div id='d'></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	CHECK(a->get_computed_style("column-height") == "50px");
+	CHECK(a->get_computed_style("column-wrap") == "wrap");
+	CHECK(a->get_computed_style("column-rule-break") == "intersection");
+	CHECK(b->get_computed_style("column-height") == "auto");
+	CHECK(b->get_computed_style("column-wrap") == "auto");
+	CHECK(b->get_computed_style("column-rule-break") == "normal");
+	// Invalid values are dropped, which leaves the initial ones.
+	CHECK(d->get_computed_style("column-height") == "auto");
+	CHECK(d->get_computed_style("column-wrap") == "auto");
+	CHECK(d->get_computed_style("column-rule-break") == "normal");
+	memdelete(view);
+}
+
 // Items that fill their lines: 30px of text, so nothing in them can be cut but the line boxes between them.
 static const char *LINE_ITEMS = ".l{line-height:30px;font-size:14px}";
 

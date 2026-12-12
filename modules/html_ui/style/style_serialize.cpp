@@ -1066,6 +1066,12 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_length(s.column_width);
 		case CSS_PROP_COLUMN_FILL:
 			return css_keyword_name(s.column_fill, kw_column_fill);
+		case CSS_PROP_COLUMN_HEIGHT:
+			return css_serialize_length(s.column_height);
+		case CSS_PROP_COLUMN_WRAP:
+			return css_keyword_name(s.column_wrap, kw_column_wrap);
+		case CSS_PROP_COLUMN_RULE_BREAK:
+			return css_keyword_name(s.column_rule_break, kw_column_rule_break);
 		case CSS_PROP_COLUMN_SPAN:
 			return css_keyword_name(s.column_span, kw_column_span);
 		case CSS_PROP_COLUMN_RULE_WIDTH:
