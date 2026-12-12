@@ -31,6 +31,7 @@
 #include "html_code_editor.h"
 
 #include "html_code_colors.h"
+#include "html_code_navigation.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -189,6 +190,7 @@ void HtmlCodeEditor::_bind_methods() {
 
 void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
+	HtmlCodeNavigation::register_shortcuts();
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();
@@ -262,6 +264,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
 	// The colour swatches and pickers (task 276) read this editor's document.
 	HtmlCodeColors::attach(this, edit);
+	// Go to declaration, find usages and rename (task 281).
+	HtmlCodeNavigation::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
