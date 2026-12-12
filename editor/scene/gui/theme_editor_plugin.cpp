@@ -2810,7 +2810,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_COLOR, E.key);
-		color_items_list->add_child(item_control);
+			color_items_list->add_child(item_control);
 		}
 	}
 
@@ -2845,7 +2845,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_CONSTANT, E.key);
-		constant_items_list->add_child(item_control);
+			constant_items_list->add_child(item_control);
 		}
 	}
 
@@ -2886,7 +2886,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_FONT, E.key);
-		font_items_list->add_child(item_control);
+			font_items_list->add_child(item_control);
 		}
 	}
 
@@ -2921,7 +2921,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_FONT_SIZE, E.key);
-		font_size_items_list->add_child(item_control);
+			font_size_items_list->add_child(item_control);
 		}
 	}
 
@@ -2962,7 +2962,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_ICON, E.key);
-		icon_items_list->add_child(item_control);
+			icon_items_list->add_child(item_control);
 		}
 	}
 
@@ -3087,7 +3087,7 @@ void ThemeTypeEditor::_update_type_items() {
 
 			_add_focusable(item_editor);
 			_lock_if_linked(item_control, Theme::DATA_TYPE_SOUND, E.key);
-		sound_items_list->add_child(item_control);
+			sound_items_list->add_child(item_control);
 		}
 	}
 

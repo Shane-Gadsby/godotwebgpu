@@ -31,24 +31,24 @@
 #pragma once
 
 #include "core/io/file_access.h"
-#include "core/object/callable_mp.h"
-#include "core/object/message_queue.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
+#include "core/object/message_queue.h"
 #include "core/os/os.h"
+#include "scene/gui/button.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/style_box_flat.h"
 #include "scene/resources/style_box_line.h"
+#include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/theme/theme_stylesheet.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-#include "scene/gui/button.h"
-#include "scene/main/scene_tree.h"
-#include "scene/main/window.h"
-#include "scene/theme/theme_db.h"
 
 // A Theme linked to a style sheet (Theme.stylesheet): the mapping of selectors, states, declarations and custom properties to theme
 // items of every kind, var() chains, variations, warnings with their lines, what a hand edit does to a linked item, the sheet
@@ -250,16 +250,18 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every kind of item is reachable"
 
 	Ref<Theme> theme = make_theme(
 			":root { --Button-h_separation: 11; --Button-icon_normal_color: #123456; --Button-outline-size: 3px;\n"
-			"  --Button-click: url(\"" + dir + "/click.tres\"); --Button-icon: url(\"" + dir + "/icon.tres\"); }\n"
-			"Button { --icon_max_width: 24px; --font-size: 19px; }\n"
-			"Panel { -godot-stylebox: url(\"" + dir + "/box.tres\"); }\n"
-			"Tree:hover { background: #ff00ff; }\n"
-			"Button[item=\"font_outline_color\"] { color: #ab0000; }\n"
-			"Button[item=\"font\"] { font-family: \"Fira Sans\", sans-serif; font-weight: 700; }\n"
-			"Button[item=\"font_size\"] { font-size: 21px; }\n"
-			"Tree[item=\"hovered_selected_focus\"] { background: #0000ff; }\n"
-			"Label { font-size: 17px; }\n"
-			"Label[item=\"font\"] { font-family: monospace; }\n");
+			"  --Button-click: url(\"" +
+			dir + "/click.tres\"); --Button-icon: url(\"" + dir + "/icon.tres\"); }\n"
+																  "Button { --icon_max_width: 24px; --font-size: 19px; }\n"
+																  "Panel { -godot-stylebox: url(\"" +
+			dir + "/box.tres\"); }\n"
+				  "Tree:hover { background: #ff00ff; }\n"
+				  "Button[item=\"font_outline_color\"] { color: #ab0000; }\n"
+				  "Button[item=\"font\"] { font-family: \"Fira Sans\", sans-serif; font-weight: 700; }\n"
+				  "Button[item=\"font_size\"] { font-size: 21px; }\n"
+				  "Tree[item=\"hovered_selected_focus\"] { background: #0000ff; }\n"
+				  "Label { font-size: 17px; }\n"
+				  "Label[item=\"font\"] { font-family: monospace; }\n");
 
 	CHECK(theme->get_constant("h_separation", "Button") == 11); // --Type-name in :root
 	CHECK(theme->get_constant("icon_max_width", "Button") == 24); // --name in a rule for the type

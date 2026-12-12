@@ -1325,7 +1325,6 @@ public:
 				}
 			}
 		}
-
 	}
 
 	// gap and padding as the constants a container reads, so one rule sizes a native container and a page's.

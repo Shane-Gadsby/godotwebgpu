@@ -28,9 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "html_view.h"
-
 #include "../theme/theme_stylesheet.h"
+#include "html_view.h"
 
 #include "core/templates/hash_set.h"
 
