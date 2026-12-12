@@ -296,6 +296,22 @@ TEST_CASE("[HtmlUI][ShaderCss] a shader image paints, and a changed uniform is s
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][ShaderCss] a material around content that needs a canvas group of its own holds a viewport") {
+	const String shader = write_shader("nested.gdshader", "shader_type canvas_item;\nuniform sampler2D screen_texture : hint_screen_texture, filter_linear;\nvoid fragment() { COLOR = texture(screen_texture, SCREEN_UV); }\n");
+	HtmlView *view = make_view("<div style='width:80px;height:50px;-godot-material:url(" + shader + ")'><div style='width:40px;height:20px;mask-image:linear-gradient(#000,transparent)'></div></div>");
+	// The material's group holds a viewport (a group cannot hold another), and the mask group is drawn inside that.
+	String trace;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_PUSH_LAYER) {
+			trace += op.resource_index >= 0 ? "S" : (op.viewport_index >= 0 ? "V" : (op.mask_index >= 0 ? "M" : ""));
+		}
+	}
+	CHECK(trace == "SVM");
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ShaderCss] a filter shader layer takes the element, its margin and the html_* uniforms") {
 	const String shader = write_shader("filter.gdshader", "shader_type canvas_item;\nuniform sampler2D screen_texture : hint_screen_texture, filter_linear;\nuniform float amount = 0.0;\nuniform vec2 html_size;\nuniform vec4 html_box;\nvoid fragment() { COLOR = texture(screen_texture, SCREEN_UV) * (1.0 + amount); }\n");
 	HtmlView *view = make_view("<div id=a style='width:80px;height:30px;background:#333;filter:shader(url(" + shader + "), amount 0.5);-godot-material-margin:10px'>x</div>"

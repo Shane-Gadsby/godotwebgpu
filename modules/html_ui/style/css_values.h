@@ -376,7 +376,9 @@ String css_serialize_box_reflect(const BoxReflect &p_reflect, const String &p_im
 int css_apply_masking_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
 bool css_copy_masking_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
 bool css_masking_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
-bool css_serialize_masking_property(CssProp p_prop, const ComputedStyle &p_style, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images);
+bool css_serialize_masking_property(CssProp p_prop, const ComputedStyle &p_style, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images, const String &p_mask_border_source);
+// `<slice> / <width> / <outset> <repeat>`: the part of a mask box image's computed value after its source.
+String css_serialize_box_image_geometry(const BorderImageGeometry &p_geometry);
 bool css_lerp_mask_position(const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
 bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
 bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);

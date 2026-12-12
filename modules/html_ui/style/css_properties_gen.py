@@ -40,6 +40,7 @@ SHORTHAND_KINDS = [
     "columnrule",
     "positiontry",
     "mask",
+    "maskborder",
     "textstroke",
     "offset",
     "textemphasis",

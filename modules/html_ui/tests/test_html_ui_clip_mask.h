@@ -551,6 +551,78 @@ TEST_CASE("[HtmlUI][Mask] clip-path and mask-image can name an SVG clipPath or m
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Mask] mask box image longhands and shorthand compute as Chrome's -webkit-mask-box-image does") {
+	const String g = "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))";
+	TestHtmlUIStyle::Page p("<div id=a></div>", "");
+	CHECK(p.computed("a", "mask-border-source") == "none");
+	CHECK(p.computed("a", "mask-border-slice") == "0 fill");
+	CHECK(p.computed("a", "mask-border-width") == "auto");
+	CHECK(p.computed("a", "mask-border-outset") == "0");
+	CHECK(p.computed("a", "mask-border-repeat") == "stretch");
+	CHECK(p.computed("a", "mask-border-mode") == "alpha");
+	CHECK(value_of("-webkit-mask-box-image-slice", "10% 20 fill") == "10% 20 fill");
+	CHECK(value_of("-webkit-mask-box-image-slice", "fill 4") == "4 fill");
+	CHECK(value_of("-webkit-mask-box-image-slice", "30") == "30");
+	CHECK(value_of("-webkit-mask-box-image-width", "auto 10px 2 3%") == "auto 10px 2 3%");
+	CHECK(value_of("-webkit-mask-box-image-outset", "1 2px") == "1 2px");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "round space") == "round space");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "round round") == "round");
+	CHECK(value_of("mask-border-mode", "luminance") == "luminance");
+	CHECK(value_of("-webkit-mask-box-image-slice", "-1") == "<invalid>");
+	CHECK(value_of("-webkit-mask-box-image-width", "-1px") == "<invalid>");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "stretch stretch stretch") == "<invalid>");
+	// The shorthand: the slice that was written has `fill`, every part is in the value.
+	auto shorthand = [&](const char *p_prop, const char *p_value) {
+		TestHtmlUIStyle::Page q("<div id=a></div>", String("#a { ") + p_prop + ": " + p_value + " }");
+		return q.computed("a", p_prop);
+	};
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue) 30") == g + " 30 fill / auto / 0 stretch");
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue)") == g + " 0 fill / auto / 0 stretch");
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue) 10 20 / 1 2 3 4 / 5px stretch repeat") == g + " 10 20 fill / 1 2 3 4 / 5px stretch repeat");
+	CHECK(shorthand("mask-border", "linear-gradient(red, blue) 30 / 10px round luminance") == g + " 30 fill / 10px / 0 round luminance");
+	CHECK(shorthand("-webkit-mask-box-image", "none") == "none 0 fill / auto / 0 stretch");
+	TestHtmlUIStyle::Page longhands("<div id=a></div>", "#a { mask-border: linear-gradient(red, blue) 30 / 10px round luminance }");
+	CHECK(longhands.computed("a", "mask-border-slice") == "30 fill");
+	CHECK(longhands.computed("a", "mask-border-width") == "10px");
+	CHECK(longhands.computed("a", "mask-border-repeat") == "round");
+	CHECK(longhands.computed("a", "mask-border-mode") == "luminance");
+	TestHtmlUIStyle::Page invalid("<div id=a></div>", "#a { mask-border: linear-gradient(red, blue) 1 2 3 4 5 }");
+	CHECK(invalid.computed("a", "mask-border-slice") == "0 fill"); // the declaration was dropped
+	// The mask of -webkit-box-reflect is the same kind of image.
+	CHECK(value_of("-webkit-box-reflect", "below 6px linear-gradient(transparent, white)") == "below 6px linear-gradient(rgba(0, 0, 0, 0), rgb(255, 255, 255)) 0 fill / auto / 0 stretch");
+	CHECK(value_of("-webkit-box-reflect", "below 3px linear-gradient(red, blue) 30 30 30 30 fill / 5px / 1px round") == "below 3px " + g + " 30 fill / 5px / 1px round");
+	CHECK(value_of("-webkit-box-reflect", "right 0 linear-gradient(red, blue) 4 / 6px space repeat") == "right 0px " + g + " 4 fill / 6px / 0 space repeat");
+}
+
+TEST_CASE("[HtmlUI][Mask] a mask border is a mask layer: a stretched gradient directly, an image sliced into a picture") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	HtmlView *view = make_view("<div id=a style='width:100px;height:60px;-webkit-mask-box-image:linear-gradient(#000,transparent)'></div>"
+							   "<div id=b style='width:100px;height:60px;-webkit-mask-box-image:linear-gradient(#000,transparent) 3'></div>"
+							   "<div id=c style='width:100px;height:60px;-webkit-mask-box-image:url(" +
+			png + ") 4 / 4px round'></div>"
+				  "<div id=d style='width:100px;height:60px;-webkit-mask-box-image:url(" +
+			png + ");mask-image:linear-gradient(#000,#000)'></div>"
+				  "<div id=e style='width:100px;height:60px;-webkit-mask-box-image:url(nothing-here.png) 4'></div>");
+	const DisplayList &list = view->get_display_list();
+	// a: a gradient over the whole box; b: a sliced gradient has no pixels to cut, so no mask; c: a picture of the nine regions; d: the
+	// image stretched over the box, with the mask-image layer below it; e: an image that does not load is no mask.
+	REQUIRE(list.masks.size() == 3);
+	REQUIRE(list.masks[0].layers.size() == 1);
+	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::GRADIENT);
+	CHECK(list.masks[0].layers[0].tile == Rect2(0, 0, 100, 60));
+	REQUIRE(list.masks[1].layers.size() == 1);
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[1].layers[0].image_size == Vector2(100, 60)); // the picture is as big as the area (at scale 1)
+	REQUIRE(list.masks[2].layers.size() == 2);
+	CHECK(list.masks[2].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[2].layers[0].composite == 0);
+	CHECK(list.masks[2].layers[1].kind == MaskLayerSpec::GRADIENT);
+	CHECK(list.masks[0].hash != list.masks[1].hash);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Mask] a mask does not change what a pointer hits") {
 	HtmlView *view = make_view("<div id=a style='position:absolute;left:0;top:0;width:100px;height:100px;mask-image:linear-gradient(to right,transparent,transparent)'></div>");
 	CHECK(id_at(view, Vector2(50, 50)) == "a");
@@ -594,25 +666,29 @@ TEST_CASE("[HtmlUI][Mask] box-reflect paints the element again, mirrored and fad
 							   "<div style='overflow:hidden;border-radius:10px'><div id=d style='margin:10px;width:100px;height:40px;background:red;-webkit-box-reflect:above 0 linear-gradient(#000,transparent)'></div></div>");
 	const DisplayList &list = view->get_display_list();
 	// a: mirrored about the line 6px below its bottom edge (y 10..50 -> 56..96: y' = 2 * 50 + 6 - y), with a mask; b: mirrored to the right.
-	// d is inside a canvas group, where a faded reflection cannot be drawn: it has none.
-	int flips = 0, masked = 0;
+	// d is inside a canvas group (a rounded clip), where its faded reflection is drawn into a viewport of its own (and flips about its top edge).
+	int flips = 0, masked = 0, viewports = 0, below = 0;
 	for (const PaintOp &op : list.ops) {
 		if (op.type != PAINT_PUSH_LAYER) {
 			continue;
 		}
-		if (op.mask_index >= 0) {
+		if (op.viewport_index >= 0) {
+			viewports++;
+		} else if (op.mask_index >= 0) {
 			masked++;
 		} else if (op.transform.columns[1] == Vector2(0, -1)) {
 			flips++;
-			CHECK(op.transform.columns[2] == Vector2(0, 106.0f));
+			below += op.transform.columns[2] == Vector2(0, 106.0f) ? 1 : 0; // a; the other vertical flip is d's, about its top edge
 		} else if (op.transform.columns[0] == Vector2(-1, 0)) {
 			flips++;
 			CHECK(op.transform.columns[2] == Vector2(2.0f * 110.0f + 4.0f, 0));
 		}
 	}
-	CHECK(flips == 2);
-	CHECK(masked == 1);
-	CHECK(list.masks.size() == 1);
+	CHECK(flips == 3);
+	CHECK(below == 1);
+	CHECK(masked == 2);
+	CHECK(viewports == 1);
+	CHECK(list.masks.size() == 2);
 	int boxes_red = 0;
 	for (const PaintOp &op : list.ops) {
 		boxes_red += (op.type == PAINT_BOX && op.color == Color(1, 0, 0) && op.shape.rect == Rect2(10, 10, 100, 40)) ? 1 : 0;
