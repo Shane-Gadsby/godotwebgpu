@@ -383,4 +383,145 @@ TEST_CASE("[HtmlUI][Leftovers] a binding expression can call the currency and re
 	memdelete(view);
 }
 
+// Whole-paragraph translation of mixed inline content.
+struct ParagraphCatalogue {
+	Ref<Translation> fr, ja;
+	String locale_before;
+
+	ParagraphCatalogue() {
+		TranslationServer *ts = TranslationServer::get_singleton();
+		locale_before = ts->get_locale();
+		fr.instantiate();
+		fr->set_locale("fr");
+		fr->add_message("Read the [1]terms[/1] and [2]conditions[/2].", String::utf8("Lisez les [1]conditions[/1] et les [2]termes[/2]."));
+		fr->add_message("Hello [1]big [2]wide[/2][/1] world", String::utf8("Bonjour le [1]grand [2]vaste[/2][/1] monde"));
+		fr->add_message("A [1]brand[/1] and [2]more[/2]", String::utf8("Un [2]plus[/2] et [1]marque[/1]"));
+		fr->add_message("Drop [1]this[/1] please", String::utf8("Merci"));
+		fr->add_message("Closing [1]brackets[/1] [[ok]]", String::utf8("Fermer [1]crochets[/1] [[bon]]"));
+		fr->add_message("Welcome back.", "Bon retour.");
+		fr->add_message("Search", "Rechercher");
+		fr->add_message("KEY_PARA", String::utf8("Cl\xC3\xA9 [1]lien[/1] fin"));
+		fr->add_message("Broken [1]nesting[/1]", "Cass\xC3\xA9 [1]emboit\xC3\xA9");
+		fr->add_message("Open [1]door[/1]", "Ouvrir", "verb");
+		ja.instantiate();
+		ja->set_locale("ja");
+		ja->add_message("Click [1]here[/1] to continue.", String::utf8("\xE7\xB6\x9A\xE3\x81\x91\xE3\x82\x8B\xE3\x81\xAB\xE3\x81\xAF[1]\xE3\x81\x93\xE3\x81\xA1\xE3\x82\x89[/1]\xE3\x82\x92\xE3\x82\xAF\xE3\x83\xAA\xE3\x83\x83\xE3\x82\xAF"));
+		ts->add_translation(fr);
+		ts->add_translation(ja);
+	}
+	~ParagraphCatalogue() {
+		TranslationServer *ts = TranslationServer::get_singleton();
+		ts->remove_translation(fr);
+		ts->remove_translation(ja);
+		ts->set_locale(locale_before);
+	}
+};
+
+static String shown_text(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	const LayoutTree &t = p_view->get_layout_tree();
+	const Dom &dom = p_view->get_dom();
+	String out;
+	for (NodeId n = dom.next_in_tree_order(e->get_node(), e->get_node()); n != INVALID_NODE; n = dom.next_in_tree_order(n, e->get_node())) {
+		if (dom.get(n).type == NODE_TEXT) {
+			const BoxId *box = t.node_to_box.getptr(n);
+			if (box) {
+				out += t.boxes[*box].text;
+			}
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Leftovers] the message of a paragraph of mixed content has its inline elements as markers") {
+	HtmlView *view = make_view(
+			"<p id='a'>Read the <a href='#'>terms</a> and <b>conditions</b>.</p>"
+			"<p id='b'>Hello <b>big <i>wide</i></b> world</p>"
+			"<p id='c'>A <span translate='no'>brand</span> and <img src='none.png'> more <br> text</p>"
+			"<p id='d'>Closing <b>brackets</b> [ok]</p>"
+			"<p id='e'>Only text here</p>"
+			"<p id='f'><b>12</b> 34 </p>"
+			"<div id='g'>Block <div>inside</div> <b>x</b></div>"
+			"<pre id='h'>a <b>b</b></pre>");
+	const Dom &dom = view->get_dom();
+	auto message = [&](const String &p_id) { return ViewLocalization::paragraph_message_of(dom, view->get_element_by_id(p_id)->get_node()); };
+	CHECK(message("a") == "Read the [1]terms[/1] and [2]conditions[/2].");
+	CHECK(message("b") == "Hello [1]big [2]wide[/2][/1] world");
+	CHECK(message("c") == "A [1/] and [2/] more [3/] text"); // opaque: translate="no", an image, a line break
+	CHECK(message("d") == "Closing [1]brackets[/1] [[ok]]");
+	CHECK(message("e") == ""); // no inline element: translated per text node, as before
+	CHECK(message("f") == ""); // nothing to translate in it
+	CHECK(message("g") == ""); // a block inside: its own paragraphs are separate
+	CHECK(message("h") == ""); // preformatted
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Leftovers] a paragraph is translated as one message and cut back into its text nodes") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("fr");
+	HtmlView *view = make_view(
+			"<p id='a'>Read the <a id='a1' href='#'>terms</a> and <b id='a2'>conditions</b>.</p>"
+			"<p id='b'>Hello <b id='b1'>big <i id='b2'>wide</i></b> world</p>"
+			"<p id='c'>A <b id='c1'>brand</b> and <i id='c2'>more</i></p>"
+			"<p id='d'>Drop <b id='d1'>this</b> please</p>"
+			"<p id='e'>Closing <b id='e1'>brackets</b> [ok]</p>"
+			"<p id='f'>Welcome back.</p>"
+			"<p id='g'>Not <b id='g1'>in the catalogue</b> at all</p>"
+			"<p id='h' data-tr='KEY_PARA'>Source <a id='h1' href='#'>link</a> text</p>"
+			"<p id='i'>Broken <b id='i1'>nesting</b></p>");
+	// The elements keep their words: the translator moved them between the markers.
+	CHECK(shown_text(view, "a1") == "conditions");
+	CHECK(shown_text(view, "a2") == "termes");
+	CHECK(shown_text(view, "a").strip_edges() == "Lisez les conditions et les termes.");
+	CHECK(shown_text(view, "b") == "Bonjour le grand vaste monde");
+	CHECK(shown_text(view, "b2") == "vaste"); // nested
+	CHECK(shown_text(view, "c").strip_edges() == "Un marque et plus"); // text goes after the element it follows in the translation: the elements stay in order
+	CHECK(shown_text(view, "d").strip_edges() == "Merci"); // the translation leaves the element out
+	CHECK(shown_text(view, "d1") == "");
+	CHECK(shown_text(view, "e") == "Fermer crochets [bon]"); // [[ and ]] are literal brackets
+	CHECK(shown_text(view, "f") == "Bon retour."); // a paragraph of plain text: per text node, as before
+	CHECK(shown_text(view, "g") == "Not in the catalogue at all"); // no translation of the whole, none of the parts
+	CHECK(shown_text(view, "h").strip_edges() == String::utf8("Cl\xC3\xA9 lien fin")); // data-tr names the message
+	CHECK(shown_text(view, "i") == "Broken nesting"); // a translation that does not nest its markers is not used
+	// The source stays in the DOM.
+	CHECK(view->get_element_by_id("a")->get_text_content() == "Read the terms and conditions.");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Leftovers] a translated paragraph can move words around an element, in another language") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("ja");
+	HtmlView *view = make_view("<p id='a'>Click <a id='l' href='#'>here</a> to continue.</p>");
+	CHECK(shown_text(view, "a") == String::utf8("\xE7\xB6\x9A\xE3\x81\x91\xE3\x82\x8B\xE3\x81\xAB\xE3\x81\xAF\xE3\x81\x93\xE3\x81\xA1\xE3\x82\x89\xE3\x82\x92\xE3\x82\xAF\xE3\x83\xAA\xE3\x83\x83\xE3\x82\xAF"));
+	CHECK(shown_text(view, "l") == String::utf8("\xE3\x81\x93\xE3\x81\xA1\xE3\x82\x89")); // the link holds the words the translator put in it
+	TranslationServer::get_singleton()->set_locale("en");
+	memdelete(view);
+	view = make_view("<p id='a'>Click <a id='l' href='#'>here</a> to continue.</p>");
+	CHECK(shown_text(view, "a") == "Click here to continue.");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Leftovers][SceneTree] a locale switch translates a paragraph again, and a change of its text is seen") {
+	ParagraphCatalogue cat;
+	TranslationServer::get_singleton()->set_locale("en");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 400));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->load_html_string("<p id='a'>Read the <a id='a1' href='#'>terms</a> and <b id='a2'>conditions</b>.</p>");
+	view->update_now();
+	CHECK(shown_text(view, "a") == "Read the terms and conditions.");
+	TranslationServer::get_singleton()->set_locale("fr");
+	SceneTree::get_singleton()->notification(MainLoop::NOTIFICATION_TRANSLATION_CHANGED); // the main loop does this
+	view->update_now();
+	CHECK(shown_text(view, "a").strip_edges() == "Lisez les conditions et les termes.");
+	// Text of another node of the paragraph changes: the message is looked up again, and no longer matches.
+	view->get_element_by_id("a2")->set_text_content("rules");
+	view->update_now();
+	CHECK(shown_text(view, "a") == "Read the terms and rules.");
+	TranslationServer::get_singleton()->set_locale("en");
+	SceneTree::get_singleton()->notification(MainLoop::NOTIFICATION_TRANSLATION_CHANGED);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUILeftovers
