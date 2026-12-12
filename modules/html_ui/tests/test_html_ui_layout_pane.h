@@ -249,6 +249,46 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] the Changes tab
 	memdelete(editor);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a rule that applies to several elements says how many") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	HtmlUIEditor *editor = open_layout_page("layout_used_by.html");
+	const HtmlSourceTree &tree = editor->get_source_tree();
+	const int f = node_with_id(editor, "f");
+	REQUIRE(f > 0);
+	int child = -1;
+	for (int n = 1; n < tree.nodes.size(); n++) {
+		if (tree.get(n).type == HtmlSourceNode::ELEMENT && tree.get(n).parent == f && child < 0) {
+			child = n;
+		}
+	}
+	REQUIRE(child > 0);
+	editor->test_select_node(child);
+	const Array sections = editor->get_styles_pane()->get_sections();
+	REQUIRE(sections.size() >= 1);
+	const Array rules = Dictionary(sections[0]).get("rules", Array());
+	int found = -1;
+	for (int i = 0; i < rules.size(); i++) {
+		const Dictionary r = rules[i];
+		if (String(r.get("selector", String())) == "#f > div") {
+			found = int(r.get("used_by", 0));
+		}
+	}
+	CHECK(found == 3); // The three children of the flex container.
+	// A rule of a single element says nothing.
+	editor->test_select_node(node_with_id(editor, "g"));
+	const Array g_rules = Dictionary(editor->get_styles_pane()->get_sections()[0]).get("rules", Array());
+	for (int i = 0; i < g_rules.size(); i++) {
+		const Dictionary r = g_rules[i];
+		if (String(r.get("selector", String())) == "#g") {
+			CHECK(int(r.get("used_by", 0)) == 1);
+		}
+	}
+	editor->clear_document();
+	memdelete(editor);
+}
+
 TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] the overlay settings and containers are what the overlay is given") {
 	if (!ClassDB::class_exists("HtmlView")) {
 		return;
