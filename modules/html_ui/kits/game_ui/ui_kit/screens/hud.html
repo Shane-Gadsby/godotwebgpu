@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>HUD</title>
+</head>
+<body>
+	<main class="ui-hud" aria-label="Heads-up display">
+		<section class="hud-tl" aria-label="Status">
+			<ui-meter id="health" label="Health" kind="health" value="100" max="100"></ui-meter>
+			<ui-meter id="stamina" label="Stamina" kind="stamina" value="100" max="100"></ui-meter>
+			<ui-meter id="mana" label="Mana" kind="mana" value="100" max="100"></ui-meter>
+		</section>
+
+		<section class="hud-tr">
+			<div class="hud-objective" role="status">
+				<h2>Objective</h2>
+				<p id="objective"></p>
+			</div>
+			<div class="hud-minimap" role="img" aria-label="Minimap"></div>
+		</section>
+
+		<section class="hud-bl">
+			<ul id="feed" class="hud-feed" aria-live="polite" aria-label="Notifications"></ul>
+		</section>
+
+		<section class="hud-bc">
+			<div id="interact" class="hud-interact" hidden>
+				<godot-input id="interact-key" action="interact"></godot-input>
+				<span id="interact-text"></span>
+			</div>
+			<ol id="hotbar" class="hud-hotbar" aria-label="Hotbar"></ol>
+		</section>
+
+		<section class="hud-br" aria-label="Ammunition">
+			<p class="hud-ammo"><span id="ammo">0</span> <small id="reserve">/ 0</small></p>
+		</section>
+	</main>
+</body>
+</html>

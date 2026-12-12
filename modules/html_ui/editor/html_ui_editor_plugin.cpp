@@ -42,6 +42,7 @@
 #include "style_patch.h"
 #include "stylesheet_colors.h"
 #include "stylesheet_link_editor.h"
+#include "ui_kit_installer.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
@@ -1854,10 +1855,13 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	StylesheetLinkEditor::install();
 	// The HTML/CSS language service's project index (editor_html_language.h), the same way.
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
+	// Project > Tools > Add UI Kit...
+	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	StylesheetLinkEditor::uninstall();
+	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
 }

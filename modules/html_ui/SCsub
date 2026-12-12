@@ -79,6 +79,24 @@ input_glyphs_gen_target = env_html_ui.CommandNoCache(
     env.Run(input_glyphs_gen.build_input_glyph_header),
 )
 
+# The UI kit (kits/game_ui/ui_kit) as bytes in the editor, for Project > Tools > Add UI Kit (editor/ui_kit_installer.cpp).
+ui_kit_gen_target = None
+if env.editor_build:
+    sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "editor"))
+    import ui_kit_gen
+
+    ui_kit_sources = [File("kits/game_ui/ui_kit/README.md"), File("editor/ui_kit_gen.py")]
+    for folder, _dirs, names in os.walk(os.path.join(Dir(".").srcnode().abspath, "kits", "game_ui", "ui_kit")):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not path.endswith("README.md"):
+                ui_kit_sources.append(File(path))
+    ui_kit_gen_target = env_html_ui.CommandNoCache(
+        "editor/ui_kit_data.gen.h",
+        ui_kit_sources,
+        env.Run(ui_kit_gen.build_ui_kit_header),
+    )
+
 # <input type=file> on the web opens the browser's own chooser (view/form_pickers.cpp, library_godot_html_ui.js).
 if env["platform"] == "web":
     env.AddJSLibraries(["library_godot_html_ui.js"])
@@ -95,4 +113,6 @@ env.modules_sources += module_obj
 env.Depends(
     module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen, input_glyphs_gen_target]
 )
+if ui_kit_gen_target:
+    env.Depends(module_obj, ui_kit_gen_target)
 env.Depends(module_obj, thirdparty_obj)

@@ -455,6 +455,85 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] linked items are not saved, the 
 	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#000001")));
 }
 
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet's variables and rules, with their own file and line, and follows its edits") {
+	const String dir = test_dir();
+	{
+		Ref<FileAccess> f = FileAccess::open(dir.path_join("imp_tokens.css"), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string(":root {\n  --brand: #112233;\n  --edge: #445566;\n}\n");
+		Ref<FileAccess> g = FileAccess::open(dir.path_join("imp_rules.css"), FileAccess::WRITE);
+		REQUIRE(g.is_valid());
+		g->store_string("@import \"imp_tokens.css\";\n\nButton {\n  color: var(--brand);\n  background: var(--edge);\n}\n");
+		Ref<FileAccess> h = FileAccess::open(dir.path_join("imp_entry.css"), FileAccess::WRITE);
+		REQUIRE(h.is_valid());
+		h->store_string("/* the entry sheet */\n@import \"imp_rules.css\";\nLabel {\n  color: var(--brand);\n}\n");
+	}
+	Ref<CssStyleSheet> entry = ResourceLoader::load(dir.path_join("imp_entry.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(entry.is_valid());
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_stylesheet(entry);
+	CHECK(theme->get_stylesheet_warnings().is_empty());
+	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#112233")));
+	CHECK(near(theme->get_color("font_color", "Label"), Color::html("#112233")));
+	CHECK(near(flat(theme, "normal", "Button")->get_bg_color(), Color::html("#445566")));
+	CHECK(theme->has_stylesheet_variable("--brand"));
+
+	// A link names the file and the line the declaration is in, not the entry sheet's merged text.
+	Dictionary link = theme->get_theme_item_link(Theme::DATA_TYPE_COLOR, "font_color", "Button");
+	CHECK(String(link["path"]).ends_with("imp_rules.css"));
+	CHECK((int)link["line"] == 4);
+	link = theme->get_theme_item_link(Theme::DATA_TYPE_COLOR, "font_color", "Label");
+	CHECK(String(link["path"]).ends_with("imp_entry.css"));
+	CHECK((int)link["line"] == 4);
+
+	// Editing an imported sheet reaches the theme without touching the entry sheet.
+	Ref<CssStyleSheet> tokens = ResourceLoader::load(dir.path_join("imp_tokens.css"));
+	REQUIRE(tokens.is_valid());
+	tokens->set_source(":root { --brand: #aabbcc; --edge: #445566; }");
+	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#aabbcc")));
+	CHECK(near(theme->get_color("font_color", "Label"), Color::html("#aabbcc")));
+
+	// An @import after a rule is not an import, as in Chrome: the parse of the file that has it warns, with its own file and line, and the
+	// sheet it named is not read (so its variables are not there). The same holds in an imported file, and the rest still works.
+	{
+		Ref<FileAccess> f = FileAccess::open(dir.path_join("imp_late.css"), FileAccess::WRITE);
+		f->store_string("Button { color: #010203; }\n@import \"imp_tokens.css\";\nLabel { color: var(--brand); }\n");
+		Ref<FileAccess> g = FileAccess::open(dir.path_join("imp_late_entry.css"), FileAccess::WRITE);
+		g->store_string("@import \"imp_late.css\";\nCheckBox { color: #040506; }\n");
+	}
+	Ref<CssStyleSheet> late = ResourceLoader::load(dir.path_join("imp_late.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	Ref<Theme> theme_late;
+	theme_late.instantiate();
+	theme_late->set_stylesheet(late);
+	CHECK(has_warning(theme_late, "@import must come before"));
+	CHECK(has_warning(theme_late, "imp_late.css:2"));
+	CHECK_FALSE(theme_late->has_stylesheet_variable("--brand"));
+	CHECK(near(theme_late->get_color("font_color", "Button"), Color::html("#010203")));
+	Ref<CssStyleSheet> late_entry = ResourceLoader::load(dir.path_join("imp_late_entry.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	Ref<Theme> theme_nested;
+	theme_nested.instantiate();
+	theme_nested->set_stylesheet(late_entry);
+	CHECK(has_warning(theme_nested, "imp_late.css:2"));
+	CHECK_MESSAGE(!has_warning(theme_nested, "imp_late_entry.css"), String(" ").join(theme_nested->get_stylesheet_warnings()));
+	CHECK_FALSE(theme_nested->has_stylesheet_variable("--brand"));
+	CHECK(near(theme_nested->get_color("font_color", "Button"), Color::html("#010203")));
+	CHECK(near(theme_nested->get_color("font_color", "CheckBox"), Color::html("#040506")));
+
+	// A missing import and a cycle are warnings, not failures.
+	{
+		Ref<FileAccess> f = FileAccess::open(dir.path_join("imp_cycle.css"), FileAccess::WRITE);
+		f->store_string("@import \"imp_cycle.css\";\n@import \"imp_missing.css\";\nButton { color: #010203; }\n");
+	}
+	Ref<CssStyleSheet> cycle = ResourceLoader::load(dir.path_join("imp_cycle.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	Ref<Theme> theme2;
+	theme2.instantiate();
+	theme2->set_stylesheet(cycle);
+	CHECK(has_warning(theme2, "imports itself"));
+	CHECK(has_warning(theme2, "imp_missing.css"));
+	CHECK(near(theme2->get_color("font_color", "Button"), Color::html("#010203")));
+}
+
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] rules in @media and layers follow the cascade") {
 	Ref<Theme> theme = make_theme(
 			"@layer base, over;\n"
