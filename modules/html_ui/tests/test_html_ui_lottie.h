@@ -37,6 +37,7 @@
 #include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/view/lottie_player.h"
@@ -695,6 +696,7 @@ TEST_CASE("[HtmlUI][Lottie] a malformed file is an error, not a crash") {
 
 TEST_CASE("[HtmlUI][Lottie] a broken file in the page leaves an empty box and an error event") {
 	SKIP_WITHOUT_LOTTIE();
+	TestHtmlUIUserDir::ensure();
 	{
 		Ref<FileAccess> f = FileAccess::open("user://lottie_broken.json", FileAccess::WRITE);
 		REQUIRE(f.is_valid());
