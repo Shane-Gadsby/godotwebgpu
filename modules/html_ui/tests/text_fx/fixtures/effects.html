@@ -1,0 +1,27 @@
+<!doctype html>
+<meta name="textfx-shots" content="0.3 0.75 1.6">
+<style>
+body { margin: 0; background: #14161d; color: #eae6da; font: 17px sans-serif; }
+.row { display: flex; align-items: center; height: 26px; padding: 0 10px; }
+.label { width: 70px; color: #7d8bb3; font-size: 13px; }
+.fx { width: 150px; }
+.ctl { color: #5b6272; }
+#wave { -godot-text-effect: wave(); }
+#shake { -godot-text-effect: shake(); }
+#jitter { -godot-text-effect: jitter(); }
+#tornado { -godot-text-effect: tornado(); }
+#pulse { -godot-text-effect: pulse(); }
+#rainbow { -godot-text-effect: rainbow(); }
+#fade { -godot-text-effect: fade-in(600ms, 80ms); }
+#pop { -godot-text-effect: pop(0, 400ms, 60ms); }
+#custom { -godot-text-effect: transform(translateY(calc(sin(elapsed() * 6 + char-index()) * 3px)) rotate(calc(sin(elapsed() * 4 + char-index()) * 8deg))) color(hsl(calc(200 + char-index() * 12) 70% 65%)); }
+</style>
+<div class="row"><span class="label">wave</span><span class="fx" id="wave">Hello, world</span><span class="fx ctl">Hello, world</span></div>
+<div class="row"><span class="label">shake</span><span class="fx" id="shake">Hello, world</span></div>
+<div class="row"><span class="label">jitter</span><span class="fx" id="jitter">Hello, world</span></div>
+<div class="row"><span class="label">tornado</span><span class="fx" id="tornado">Hello, world</span></div>
+<div class="row"><span class="label">pulse</span><span class="fx" id="pulse">Hello, world</span></div>
+<div class="row"><span class="label">rainbow</span><span class="fx" id="rainbow">Hello, world</span></div>
+<div class="row"><span class="label">fade-in</span><span class="fx" id="fade">Hello, world</span></div>
+<div class="row"><span class="label">pop</span><span class="fx" id="pop">Hello, world</span></div>
+<div class="row"><span class="label">custom</span><span class="fx" id="custom">Hello, world</span></div>

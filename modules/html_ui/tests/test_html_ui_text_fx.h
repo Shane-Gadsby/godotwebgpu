@@ -583,4 +583,29 @@ TEST_CASE("[HtmlUI][TextFx] a script effect, registered by name, runs on every g
 	CHECK(d.glyph_states().size() == 0);
 }
 
+TEST_CASE("[HtmlUI][TextFx] a frame of a 500 character typewriter or wave records one canvas item, not the page") {
+	String text;
+	while (text.length() < 500) {
+		text += "The quick brown fox jumps over the lazy dog, again and again. ";
+	}
+	text = text.substr(0, 500);
+	String rows;
+	for (int i = 0; i < 40; i++) {
+		rows += "<div style='margin:4px;padding:4px;border:1px solid #888;background:#eee'>row " + itos(i) + " some other content</div>";
+	}
+	for (const char *style : { "-godot-typewriter: 33ms", "-godot-text-effect: wave() rainbow()", "-godot-typewriter: 33ms; -godot-text-effect: shake()" }) {
+		INFO(style);
+		Dialog d("<p style='" + String(style) + "; margin:8px; width:460px'>" + text + "</p>" + rows, Size2(500, 900));
+		d.run(0.2);
+		int most = 0, laid = 0;
+		for (int i = 0; i < 30; i++) {
+			d.run(0.016, 0.016);
+			most = MAX(most, (int)d.view->get_paint_stats()["created"]);
+			laid += (bool)d.view->get_update_stats()["laid_out"] ? 1 : 0;
+		}
+		CHECK(most <= 3); // the run of ops the text is in, not the 40 rows
+		CHECK(laid == 0);
+	}
+}
+
 } // namespace TestHtmlUITextFx
