@@ -38,7 +38,6 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
-
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/view/lottie_player.h"

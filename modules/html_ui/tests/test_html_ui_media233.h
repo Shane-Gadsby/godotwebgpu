@@ -41,9 +41,8 @@
 #include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
-#include "modules/html_ui/tests/test_html_ui_user_dir.h"
-
 #include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #ifdef TOOLS_ENABLED
 #include "modules/html_ui/editor/html_ui_export_plugin.h"
 #endif

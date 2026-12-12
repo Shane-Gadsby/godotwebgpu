@@ -41,13 +41,12 @@
 #include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
-#include "modules/html_ui/tests/test_html_ui_user_dir.h"
-
 #include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/paint/svg_raster.h"
 #include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/style_engine.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 

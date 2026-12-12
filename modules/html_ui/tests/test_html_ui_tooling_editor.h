@@ -37,14 +37,13 @@
 #include "scene/gui/tree.h"
 #include "tests/test_macros.h"
 
-#include "modules/html_ui/tests/test_html_ui_user_dir.h"
-
 #include "modules/html_ui/editor/css_source_patcher.h"
 #include "modules/html_ui/editor/html_source_patcher.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/editor/html_ui_tools.h"
 #include "modules/html_ui/editor/keyframes_source.h"
 #include "modules/html_ui/editor/visual_edit.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
