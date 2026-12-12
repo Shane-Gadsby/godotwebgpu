@@ -630,6 +630,51 @@ bool expand_textstroke(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	return true;
 }
 
+// offset: [ <offset-position>? [ <offset-path> [ <offset-distance> || <offset-rotate> ]? ]? ]! [ / <offset-anchor> ]?
+bool expand_offset(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+	TokenReader r(v.ptr(), v.size());
+	MotionStyle m;
+	bool have_any = false;
+	const CssToken *k = r.peek();
+	const bool path_first = k && (k->type == CSS_TOKEN_FUNCTION || k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_IDENT && (css_ascii_eq(k->value, "none") || String(k->value).ends_with("-box"))));
+	if (k && !path_first) {
+		if (!css_parse_offset_position(r, sc.ctx, m)) {
+			return false;
+		}
+		have_any = true;
+	}
+	if (!r.at_end() && !r.peek_delim('/')) {
+		if (!css_parse_offset_path(r, sc.ctx, m)) {
+			return false;
+		}
+		have_any = true;
+		bool have_distance = false, have_rotate = false;
+		while (!r.at_end() && !r.peek_delim('/')) {
+			if (!have_distance && css_parse_length_percentage(r, sc.ctx, m.distance, 0)) {
+				have_distance = true;
+			} else if (!have_rotate && css_parse_offset_rotate(r, sc.ctx, m.rotate_auto, m.rotate_angle)) {
+				have_rotate = true;
+			} else {
+				return false;
+			}
+		}
+	}
+	if (r.accept_delim('/')) {
+		if (!css_parse_offset_anchor(r, sc.ctx, m)) {
+			return false;
+		}
+	}
+	if (!have_any || !r.at_end()) {
+		return false;
+	}
+	put(out, CSS_PROP_OFFSET_POSITION, tok_str(css_serialize_offset_position(m)));
+	put(out, CSS_PROP_OFFSET_PATH, tok_str(css_serialize_offset_path(m)));
+	put(out, CSS_PROP_OFFSET_DISTANCE, tok_str(css_serialize_length(m.distance)));
+	put(out, CSS_PROP_OFFSET_ROTATE, tok_str(css_serialize_offset_rotate(m)));
+	put(out, CSS_PROP_OFFSET_ANCHOR, tok_str(css_serialize_offset_anchor(m)));
+	return true;
+}
+
 bool expand_bgpos(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> layers;
 	split_top(v.ptr(), v.size(), true, layers);
@@ -1722,6 +1767,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_mask(info, v, sc, r_out);
 		case CSS_SHORTHAND_TEXTSTROKE:
 			return expand_textstroke(v, sc, r_out);
+		case CSS_SHORTHAND_OFFSET:
+			return expand_offset(v, sc, r_out);
 		case CSS_SHORTHAND_BGPOS:
 			return expand_bgpos(v, sc, r_out);
 		case CSS_SHORTHAND_FONT:

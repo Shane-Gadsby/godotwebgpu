@@ -132,8 +132,9 @@ void HtmlView::_call_listener(const Callable &p_callable, const Ref<HtmlEvent> &
 }
 
 // `method`, `method()` or `method(3, 2.5, "text", true)`: the literals are passed first, then the event when the method takes
-// one more parameter than there are literals.
-static void parse_on_value(const String &p_text, String &r_method, Vector<Variant> &r_args) {
+// one more parameter than there are literals. Anything else between the commas is an expression for the row and the model
+// (`select(item.id)`, `remove($index)`): r_expressions holds its text at that position, and r_args the text as a fallback.
+static void parse_on_value(const String &p_text, String &r_method, Vector<Variant> &r_args, Vector<String> &r_expressions) {
 	const String text = p_text.strip_edges();
 	const int open = text.find_char('(');
 	if (open < 0 || !text.ends_with(")")) {
@@ -144,6 +145,7 @@ static void parse_on_value(const String &p_text, String &r_method, Vector<Varian
 	const String inner = text.substr(open + 1, text.length() - open - 2);
 	String current;
 	char32_t quote = 0;
+	int depth = 0; // commas inside (), [] and {} belong to an expression
 	Vector<String> parts;
 	for (int i = 0; i < inner.length(); i++) {
 		const char32_t c = inner[i];
@@ -157,9 +159,15 @@ static void parse_on_value(const String &p_text, String &r_method, Vector<Varian
 		} else if (c == '"' || c == '\'') {
 			quote = c;
 			current += String::chr(c);
-		} else if (c == ',') {
+		} else if (c == ',' && depth == 0) {
 			parts.push_back(current);
 			current = String();
+		} else if (c == '(' || c == '[' || c == '{') {
+			depth++;
+			current += String::chr(c);
+		} else if (c == ')' || c == ']' || c == '}') {
+			depth = MAX(0, depth - 1);
+			current += String::chr(c);
 		} else {
 			current += String::chr(c);
 		}
@@ -183,7 +191,16 @@ static void parse_on_value(const String &p_text, String &r_method, Vector<Varian
 			r_args.push_back(t.to_float());
 		} else {
 			r_args.push_back(t);
+			r_expressions.resize(r_args.size());
+			r_expressions.write[r_args.size() - 1] = t;
+			continue;
 		}
+		if (!r_expressions.is_empty()) {
+			r_expressions.resize(r_args.size());
+		}
+	}
+	if (!r_expressions.is_empty()) {
+		r_expressions.resize(r_args.size());
 	}
 }
 
@@ -196,7 +213,8 @@ HtmlView::OnHandler *HtmlView::_get_on_handler(NodeId p_node, const StringName &
 	OnHandler h;
 	h.method = p_method;
 	String method_text;
-	parse_on_value(p_method, method_text, h.literal_args);
+	h.attribute = p_attr;
+	parse_on_value(p_method, method_text, h.literal_args, h.arg_expressions);
 	const StringName method(method_text);
 	h.method_name = method;
 	Object *target = components.find_handler_object(p_node, method); // components: a template's own script first
@@ -229,6 +247,33 @@ void HtmlView::_call_on_handler(const OnHandler &p_handler, const Ref<HtmlEvent>
 	const int literals = p_handler.literal_args.size();
 	const bool pass_event = valid ? argc > literals : literals == 0;
 	Vector<Variant> values = p_handler.literal_args;
+	for (int i = 0; i < p_handler.arg_expressions.size() && i < values.size(); i++) {
+		const String &expression = p_handler.arg_expressions[i];
+		if (expression.is_empty()) {
+			continue;
+		}
+		Variant value;
+		String error;
+		bool unavailable = false;
+		if (bindings.evaluate_at(*this, p_event->current_target, expression, value, error, unavailable)) {
+			values.write[i] = value;
+			continue;
+		}
+		// A bare word that is no variable here is the text itself, as handlers took it before expressions.
+		bool bare = !expression.is_empty();
+		for (int j = 0; j < expression.length() && bare; j++) {
+			const char32_t c = expression[j];
+			bare = c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (j > 0 && c >= '0' && c <= '9');
+		}
+		if (bare) {
+			continue;
+		}
+		if (!p_handler.warned) {
+			p_handler.warned = true;
+			bindings.report_attribute_error(*this, p_event->current_target, p_handler.attribute, vformat("the argument `%s` failed: %s", expression, unavailable ? String("there is no model to read it from.") : error));
+		}
+		return; // The handler is not called with an argument that has no value.
+	}
 	if (pass_event) {
 		values.push_back(p_event);
 	}

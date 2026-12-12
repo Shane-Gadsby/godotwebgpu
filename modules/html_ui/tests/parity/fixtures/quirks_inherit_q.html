@@ -1,0 +1,21 @@
+<html>
+<head>
+<meta charset="utf-8">
+<title>quirks_inherit_q</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+</style>
+</head>
+<body >
+<div id="outer" style="font-size:20px;font-weight:bold;font-style:italic;line-height:30px;text-align:center;color:#333;letter-spacing:1px;text-indent:6px;white-space:nowrap">
+Outside text<table id="t1" border="1"><tr><td id="c1">Table text</td></tr></table>
+<form id="f1"><input id="in1" size="4"></form><div id="after">After form</div>
+<table id="t2" style="font-size:inherit;line-height:inherit"><tr><td id="c2">Inherited</td></tr></table>
+</div>
+</body>
+</html>

@@ -434,10 +434,34 @@
 				The border box in the view, with scrolling applied. Runs a pending update first.
 			</description>
 		</method>
-		<method name="get_visual_rect">
+		<method name="get_transformed_bounding_rect">
 			<return type="Rect2" />
 			<description>
-				The box the element is drawn in: the bounding box of its border box once its own transforms and those of its ancestors, 2D and 3D, are applied, with scrolling applied (what Chrome's [code]getBoundingClientRect()[/code] gives). It is the box a pointer has to be in to hit the element and where a drag image starts. [method get_bounding_rect] is the untransformed layout box. Runs a pending update first.
+				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports).
+			</description>
+		</method>
+		<method name="animate">
+			<return type="HtmlAnimation" />
+			<param index="0" name="keyframes" type="Variant" />
+			<param index="1" name="options" type="Variant" default="null" />
+			<description>
+				Starts an animation of CSS properties (Web Animations [code]element.animate()[/code]) and returns it; [code]null[/code] with an error when the keyframes or options are invalid.
+				[b]keyframes[/b] is an Array of Dictionaries, each a keyframe with CSS properties and optionally [code]offset[/code] (0 to 1, or [code]null[/code] to space the keyframes out), [code]easing[/code] and [code]composite[/code] ([code]"replace"[/code], [code]"add"[/code], [code]"accumulate"[/code]); or a Dictionary of Arrays ([code]{"opacity": [0, 1], "transform": ["none", "scale(2)"]}[/code]). Property names may be CSS ([code]background-color[/code]), camelCase or snake_case. A value is a CSS string, or a number (a bare number, px or deg, whichever the property takes), a [Color] or a [Vector2]. A keyframe that gives only some properties leaves the others alone, and a property missing at the start or end uses the value underneath.
+				[b]options[/b] is a duration in milliseconds, or a Dictionary of [code]duration[/code] (ms or [code]"auto"[/code]), [code]delay[/code], [code]endDelay[/code], [code]easing[/code] (any CSS easing: [code]"ease-out"[/code], [code]"cubic-bezier(...)"[/code], [code]"steps(4)"[/code], [code]"linear(...)"[/code]), [code]iterations[/code] (a number or [code]INF[/code]), [code]iterationStart[/code], [code]direction[/code], [code]fill[/code] ([code]"none"[/code] by default: the element goes back to its own style when the animation ends), [code]composite[/code] and [code]id[/code].
+				[codeblock]
+				var anim = menu.animate([
+					{"transform": "translateX(-100%)", "opacity": 0},
+					{"transform": "none", "opacity": 1},
+				], {"duration": 250, "easing": "ease-out", "fill": "forwards"})
+				await anim.finished
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_animations" qualifiers="const">
+			<return type="HtmlAnimation[]" />
+			<param index="0" name="subtree" type="bool" default="false" />
+			<description>
+				The animations that are running or filling on this element (and its descendants when [param subtree] is [code]true[/code]), CSS animations and transitions included, in the order the browser's [code]getAnimations()[/code] gives them: transitions, CSS animations, then script animations.
 			</description>
 		</method>
 		<method name="focus">
@@ -612,6 +636,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="css" type="HtmlCss" setter="set_css" getter="get_css">
+			The element's CSS properties as Object properties, for [Tween] and [AnimationPlayer]: [code]tween_property(element, "css:opacity", 0.0, 0.3)[/code]. See [HtmlCss]. Also reachable as [code]css/&lt;property&gt;[/code] and [code]style/&lt;property&gt;[/code] on the element itself.
+		</member>
 		<member name="model" type="Variant" setter="set_model" getter="get_model" default="null">
 			A model for the bindings of this element's descendants, taking the place of the view's [member HtmlView.model] there (and of nothing for the element's own attributes, which belong to the scope around it). A component element already uses its script object as the model of its template; setting this on it overrides that. Set it to [code]null[/code] to remove it. Its bindings are re-read when it is set.
 		</member>

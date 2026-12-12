@@ -558,3 +558,46 @@ apply live; inline `style` edits go as attribute edits. Inspector additions: edi
 `get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
 `get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
 
+## Quirks mode, legacy attributes and used values (task 206)
+
+`Dom::CompatMode` (`COMPAT_NO_QUIRKS`, `COMPAT_LIMITED_QUIRKS`, `COMPAT_QUIRKS`) is set by `html_parse_document()` from lexbor's
+doctype algorithm and read through `get_compat_mode()`, `is_quirks_mode()` and `has_line_height_quirk()`.
+`StyleEngine::set_quirks_mode()` registers a second user agent sheet (the quirks rules) after the first. `Box::content_height` (and
+the cache entry) is what a block container's content needs whatever height it was given: a table cell centres it in its row.
+`VerticalAlign::BASELINE_MIDDLE` is `-webkit-baseline-middle`. `layout/layout_used_values.*` (`layout_used_value_text()`) turns a
+property of a box into its used value for `HtmlView.get_computed_style()`, so getComputedStyle answers used values for sizes,
+margins, paddings and insets once a box exists (tests that want the declared computed value read it through the style engine).
+Link colours: `css_document_link_color()` (style/presentational_hints.h) is the colour behind `-webkit-link` and
+`-webkit-activelink`; the style engine drops its shared styles when the body's link or alink changes. Presentational hints for
+`section` and `row` carry `border-color: inherit` when the table has `border`, `rules` or `bordercolor`.
+
+## Web Animations, Tween bridge and motion path (task 202)
+
+Script API: `HtmlElement.animate()`, `get_animations()`, `css` (an `HtmlCss` proxy), `css/<prop>` and `style/<prop>`,
+`get_transformed_bounding_rect()`; `HtmlView.get_animations()`, `get_timeline_time()` and `css/<selector>/<prop>` properties (the
+editor lists `css/#id/<prop>` for the first 64 elements with an id, never stored). `HtmlAnimation` and `HtmlCss` are abstract
+handle classes. `StyleEngine` gains `create_script_animation`, `get_animation_info`, `get_animations`, `animation_command`,
+`set_animation_timing`, `set_animation_keyframes`, `get_animation_keyframes`, `get_animation_properties`, `get_timeline_time`,
+`get_script_animation_count` and `take_animation_events` (finish, cancel, remove for Animation objects, kept apart from
+`take_events()`, which stays the document's transitionend/animationend). Every animation (transition, CSS animation, script) has an
+`AnimClock` (local time, anchor, rate, paused) and a `uid`; a restyle toggles a CSS animation's pause only when
+`animation-play-state` changes, so a script pause survives. Script animations start on the next frame (pending), apply after CSS
+animations and under transitions, and sample through `anim_sample_keyframes` like CSS ones. Motion: `ComputedStyle::motion`
+(`MotionStyle`, about 0.5 KB with an embedded `BasicShape`: a candidate for a pointer in task 203), geometry in
+`style/motion_path.*`, parse/serialise/mix in `style/css_motion_path.cpp`, the matrix `T(P-o) R(theta) T(o-a)` between the
+individual transform properties and `transform` (`css_element_matrix(style, rect, const MotionBoxes *)`,
+`transform_motion_boxes()`); `has_transform()` is true for an offset path.
+
+## Binding: handler arguments, interpolation, bind:html (task 212)
+
+Handler arguments: `HtmlView::_call_on_handler` evaluates non-literal arguments through `ViewBindings::evaluate_at()` (a fresh
+Program compiled in the row scope found by `_scope_at()`, run with no observation); `$index` and `$item` are substituted in
+`_compile()` (outside quotes) with the innermost scope's names. Interpolation is a Binding with `InterpState` (K_INTERP_TEXT on a
+text node, K_INTERP_ATTR on an element); `_scan_node` collects text nodes containing `{{` only in a row clone or when the node has
+a source span, never under a bind:text parent or a bind:html ancestor. bind:html is K_HTML: `_apply_html` parses with
+html_parse_fragment, then `sanitize_html_children` (an allow-list; its output is never scanned). A row Scope records its bind:for
+binding (`for_id`, `for_serial`) so `_assign_row_variable` writes a bare row variable into the source list.
+`normalize_attribute_name()` lower-cases attribute names except after `bind:class.`; the parser recovers the original case from the
+source. `ViewBindings::_where()` gives every binding message "file:line: path", trusting an offset only if the source still holds
+the text there. Localisation skips what `{{ }}` wrote (`ViewBindings::is_interpolated`).
+

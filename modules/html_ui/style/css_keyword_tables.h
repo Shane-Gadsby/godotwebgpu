@@ -76,7 +76,7 @@ static const CssKeyword kw_float[] = { { "none", 0 }, { "left", 1 }, { "right", 
 static const CssKeyword kw_clear[] = { { "none", 0 }, { "left", 1 }, { "right", 2 }, { "both", 3 }, { "inline-start", 1 }, { "inline-end", 2 } };
 static const CssKeyword kw_vertical_align[] = {
 	{ "baseline", VerticalAlign::BASELINE }, { "sub", VerticalAlign::SUB }, { "super", VerticalAlign::SUPER }, { "text-top", VerticalAlign::TEXT_TOP },
-	{ "text-bottom", VerticalAlign::TEXT_BOTTOM }, { "middle", VerticalAlign::MIDDLE }, { "top", VerticalAlign::TOP }, { "bottom", VerticalAlign::BOTTOM }
+	{ "text-bottom", VerticalAlign::TEXT_BOTTOM }, { "middle", VerticalAlign::MIDDLE }, { "top", VerticalAlign::TOP }, { "bottom", VerticalAlign::BOTTOM }, { "-webkit-baseline-middle", VerticalAlign::BASELINE_MIDDLE }
 };
 static const CssKeyword kw_list_style_type[] = {
 	{ "disc", 0 }, { "circle", 1 }, { "square", 2 }, { "decimal", 3 }, { "none", 4 }, { "lower-alpha", 5 }, { "upper-alpha", 6 },

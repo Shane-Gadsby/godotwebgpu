@@ -320,6 +320,22 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
 // filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
 bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
+// offset-path and its companions (style/css_motion_path.cpp).
+bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_rotate(TokenReader &r_reader, const StyleContext &p_ctx, bool &r_auto, float &r_angle);
+bool css_parse_offset_position(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_anchor(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+String css_serialize_offset_path(const MotionStyle &p_motion);
+String css_serialize_offset_rotate(const MotionStyle &p_motion);
+String css_serialize_offset_anchor(const MotionStyle &p_motion);
+String css_serialize_offset_position(const MotionStyle &p_motion);
+String css_serialize_offset(const MotionStyle &p_motion); // the shorthand
+// -1: not one of the five longhands, 0: invalid value, 1: stored.
+int css_apply_motion_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
+bool css_copy_motion_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
+bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
+String css_serialize_motion_property(CssProp p_prop, const ComputedStyle &p_style);
+bool css_lerp_motion(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
 // clip-path and -webkit-box-reflect (style/css_clip_mask.cpp).
 bool css_parse_clip_path(TokenReader &r_reader, const StyleContext &p_ctx, ClipPath &r_out);
 String css_serialize_basic_shape(const BasicShape &p_shape);
