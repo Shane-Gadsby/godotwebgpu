@@ -58,6 +58,8 @@ struct TCell {
 	float fixed_w = -1.0f; // border box of a specified `width`, -1 = auto
 	float pct = -1.0f;
 	float natural_h = 0.0f; // the border box height laid out at the column width
+	float content_h = 0.0f; // the border box height its content needs, a specified height aside: what vertical-align places in the row
+	bool fixed_h = false; // a specified `height` in px: the row it is in is not given the table's extra height
 	float baseline = NAN; // from the border box top
 };
 
@@ -68,6 +70,8 @@ struct TRow {
 	float y = 0.0f;
 	float baseline = 0.0f; // of the baseline-aligned cells, from the row top
 	bool has_baseline_cells = false;
+	bool fixed_h = false; // the row or one of its cells has a `height` in px
+	float pct_h = -1.0f; // the row's `height` in percent, -1 for none
 };
 
 struct TCol {
@@ -330,6 +334,57 @@ void combine_edge(float &r_edge, float p_w) {
 
 float edge_value(float p_edge) {
 	return p_edge < 0.0f ? 0.0f : p_edge;
+}
+
+// The border that paints a grid line segment (CSS 2 17.6.2.1): the widest, then the style by priority, then a cell over the
+// table, then the one nearer the top or left (the first offered). `hidden` leaves nobody to paint it.
+struct EdgeWinner {
+	BoxId box = INVALID_BOX;
+	int side = 0;
+	float width = 0.0f;
+	int rank = 0;
+	bool hidden = false;
+};
+
+int edge_style_rank(BorderStyle p_style) {
+	switch (p_style) {
+		case BORDER_DOUBLE:
+			return 9;
+		case BORDER_SOLID:
+			return 8;
+		case BORDER_DASHED:
+			return 7;
+		case BORDER_DOTTED:
+			return 6;
+		case BORDER_RIDGE:
+			return 5;
+		case BORDER_OUTSET:
+			return 4;
+		case BORDER_GROOVE:
+			return 3;
+		case BORDER_INSET:
+			return 2;
+		default:
+			return 1;
+	}
+}
+
+void offer_edge(EdgeWinner &r_win, BoxId p_box, int p_side, const ComputedStyle &p_s, bool p_cell) {
+	if (p_s.border_style[p_side] == BORDER_HIDDEN) {
+		r_win.hidden = true;
+		return;
+	}
+	const float w = edge_width(p_s, p_side);
+	if (w <= 0.0f) {
+		return;
+	}
+	const int rank = edge_style_rank(p_s.border_style[p_side]) * 2 + (p_cell ? 1 : 0);
+	if (r_win.box == INVALID_BOX || w > r_win.width || (w == r_win.width && rank > r_win.rank)) {
+		r_win.box = p_box;
+		r_win.side = p_side;
+		r_win.width = w;
+		r_win.rank = rank;
+	}
 }
 
 // ---- Column sizing ----
@@ -603,23 +658,45 @@ void FlowCtx::resolve_collapsed_borders(BoxId p_table) {
 		hedge[i] = 0.0f;
 	}
 	const ComputedStyle &ts = *tb.style;
+	LocalVector<EdgeWinner> vwin, hwin; // who paints each segment (paint draws a line once, in full width, from its winner)
+	vwin.resize(vedge.size());
+	hwin.resize(hedge.size());
 	for (int r = 0; r < nrows; r++) {
 		combine_edge(vedge[r * (ncols + 1)], edge_width(ts, 3));
 		combine_edge(vedge[r * (ncols + 1) + ncols], edge_width(ts, 1));
+		offer_edge(vwin[r * (ncols + 1)], p_table, 3, ts, false);
+		offer_edge(vwin[r * (ncols + 1) + ncols], p_table, 1, ts, false);
 	}
 	for (int c = 0; c < ncols; c++) {
 		combine_edge(hedge[c], edge_width(ts, 0));
 		combine_edge(hedge[nrows * ncols + c], edge_width(ts, 2));
+		offer_edge(hwin[c], p_table, 0, ts, false);
+		offer_edge(hwin[nrows * ncols + c], p_table, 2, ts, false);
 	}
 	for (const TCell &cell : g.cells) {
 		const ComputedStyle &cs = *b(cell.box).style;
 		for (int r = cell.row; r < cell.row + cell.rowspan; r++) {
 			combine_edge(vedge[r * (ncols + 1) + cell.col], edge_width(cs, 3));
 			combine_edge(vedge[r * (ncols + 1) + cell.col + cell.colspan], edge_width(cs, 1));
+			offer_edge(vwin[r * (ncols + 1) + cell.col], cell.box, 3, cs, true);
+			offer_edge(vwin[r * (ncols + 1) + cell.col + cell.colspan], cell.box, 1, cs, true);
 		}
 		for (int c = cell.col; c < cell.col + cell.colspan; c++) {
 			combine_edge(hedge[cell.row * ncols + c], edge_width(cs, 0));
 			combine_edge(hedge[(cell.row + cell.rowspan) * ncols + c], edge_width(cs, 2));
+			offer_edge(hwin[cell.row * ncols + c], cell.box, 0, cs, true);
+			offer_edge(hwin[(cell.row + cell.rowspan) * ncols + c], cell.box, 2, cs, true);
+		}
+	}
+	tb.collapsed_paint = 0;
+	for (const TCell &cell : g.cells) {
+		b(cell.box).collapsed_paint = 0;
+	}
+	for (const LocalVector<EdgeWinner> *wins : { &vwin, &hwin }) {
+		for (const EdgeWinner &w : *wins) {
+			if (w.box != INVALID_BOX && !w.hidden) {
+				b(w.box).collapsed_paint |= (uint8_t)(1 << w.side);
+			}
 		}
 	}
 	for (const TCell &cell : g.cells) {
@@ -785,7 +862,10 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		eng.layout_box(c.box, sp, inner_w, -1.0f);
 		Box &cb2 = b(c.box);
 		c.natural_h = cb2.border_rect.size.y;
+		c.content_h = MAX(0.0f, cb2.content_height) + cb2.border.top + cb2.border.bottom + cb2.padding.top + cb2.padding.bottom;
 		c.baseline = cb2.first_baseline;
+		const Length &ch = st(c.box).height;
+		c.fixed_h = ch.kind == Length::FIXED && !ch.has_percent();
 	}
 
 	// ---- Row heights.
@@ -795,6 +875,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		float h = 0.0f;
 		if (rs.height.kind == Length::FIXED && !rs.height.has_percent()) {
 			h = rs.height.px;
+			row.fixed_h = true;
+		} else if (rs.height.kind == Length::FIXED && rs.height.percent > 0.0f && !rs.height.calc.is_valid()) {
+			row.pct_h = rs.height.percent;
 		}
 		float asc = 0.0f, desc = 0.0f;
 		bool any_baseline = false;
@@ -802,6 +885,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			if (c.row != ri || c.rowspan != 1) {
 				continue;
 			}
+			row.fixed_h = row.fixed_h || c.fixed_h;
 			const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
 			const bool by_baseline = va != VerticalAlign::TOP && va != VerticalAlign::MIDDLE && va != VerticalAlign::BOTTOM;
 			if (by_baseline) {
@@ -853,17 +937,57 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	if (nrows == 0 && n == 0) {
 		grid_h = 0.0f;
 	}
-	// Height asked for by the table itself: the extra goes to the rows in proportion to their heights.
+	// Height asked for by the table itself (Blink): rows with a percentage height grow towards it first, then the rows without a
+	// fixed height share what is left in proportion to their heights, and only when there are none do the fixed ones.
 	if (p_min_height >= 0.0f && nrows > 0) {
 		const float total = cap_top_h + cap_bottom_h + grid_h;
 		if (p_min_height > total) {
-			const float extra = p_min_height - total;
-			for (TRow &row : g.rows) {
-				row.height += rows_h > 0.0f ? extra * row.height / rows_h : extra / nrows;
-				row.height = snap_lu(row.height);
+			float extra = p_min_height - total;
+			const float grid_target = MAX(0.0f, p_min_height - cap_top_h - cap_bottom_h - (nrows + 1) * sp_v);
+			float want_total = 0.0f;
+			LocalVector<float> want;
+			want.resize(nrows);
+			for (int ri = 0; ri < nrows; ri++) {
+				const TRow &row = g.rows[ri];
+				want[ri] = row.pct_h >= 0.0f ? MAX(0.0f, grid_target * row.pct_h / 100.0f - row.height) : 0.0f;
+				want_total += want[ri];
+			}
+			if (want_total > 0.0f) {
+				const float granted = MIN(extra, want_total);
+				for (int ri = 0; ri < nrows; ri++) {
+					g.rows[ri].height += granted * want[ri] / want_total;
+				}
+				extra -= granted;
+			}
+			// The rest, to one class of rows: auto, else fixed, else the percentage ones.
+			int cls = -1;
+			float cls_sum = 0.0f;
+			int cls_count = 0;
+			for (int pass = 0; pass < 3 && cls < 0; pass++) {
+				cls_sum = 0.0f;
+				cls_count = 0;
+				for (const TRow &row : g.rows) {
+					const bool in = pass == 0 ? (row.pct_h < 0.0f && !row.fixed_h) : (pass == 1 ? (row.pct_h < 0.0f) : true);
+					if (in) {
+						cls_sum += row.height;
+						cls_count++;
+					}
+				}
+				if (cls_count > 0) {
+					cls = pass;
+				}
+			}
+			if (extra > 0.0f && cls >= 0) {
+				for (TRow &row : g.rows) {
+					const bool in = cls == 0 ? (row.pct_h < 0.0f && !row.fixed_h) : (cls == 1 ? (row.pct_h < 0.0f) : true);
+					if (in) {
+						row.height += cls_sum > 0.0f ? extra * row.height / cls_sum : extra / cls_count;
+					}
+				}
 			}
 			rows_h = 0.0f;
-			for (const TRow &row : g.rows) {
+			for (TRow &row : g.rows) {
+				row.height = snap_lu(row.height);
 				rows_h += row.height;
 			}
 			grid_h = rows_h + (nrows + 1) * sp_v;
@@ -888,9 +1012,9 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
 		float dy = 0.0f;
 		if (va == VerticalAlign::MIDDLE) {
-			dy = snap_lu(MAX(0.0f, h - c.natural_h) / 2.0f);
+			dy = snap_lu(MAX(0.0f, h - c.content_h) / 2.0f);
 		} else if (va == VerticalAlign::BOTTOM) {
-			dy = MAX(0.0f, h - c.natural_h);
+			dy = MAX(0.0f, h - c.content_h);
 		} else if (va != VerticalAlign::TOP && c.rowspan == 1 && row.has_baseline_cells) {
 			const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
 			dy = MAX(0.0f, row.baseline - bl);

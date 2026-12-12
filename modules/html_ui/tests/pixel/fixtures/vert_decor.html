@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_decor</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:28px}
+body{margin:0;background:#fff;color:#111;overflow:hidden}
+.c{position:absolute;background:#f2f2f2}
+.c{width:44px;height:140px;writing-mode:vertical-rl}
+#a{left:10px;top:10px;text-decoration:underline}
+#b{left:70px;top:10px;text-decoration:overline}
+#c{left:130px;top:10px;text-decoration:line-through}
+#d{left:190px;top:10px;writing-mode:sideways-lr;text-decoration:underline}
+#e{left:10px;top:160px;text-emphasis:filled dot}
+#f{left:70px;top:160px;text-emphasis:open circle}
+#g{left:130px;top:160px;text-emphasis:filled sesame}
+#h{left:190px;top:160px;text-emphasis:filled triangle;text-emphasis-position:under left}
+#i{left:250px;top:10px;height:80px;width:44px}
+#j{left:250px;top:160px;width:120px;height:44px;writing-mode:horizontal-tb;text-emphasis:filled dot}
+</style>
+</head>
+<body>
+<div class="c" id="a">日本語の縦</div><div class="c" id="b">日本語の縦</div><div class="c" id="c">日本語の縦</div><div class="c" id="d">日本語の縦</div>
+<div class="c" id="e">日本語の縦</div><div class="c" id="f">日本語の縦</div><div class="c" id="g">日本語の縦</div><div class="c" id="h">日本語の縦</div>
+<div class="c" id="i">西暦<span style="text-combine-upright:all">12</span>年<span style="text-combine-upright:all">3</span>月</div>
+<div class="c" id="j">横書きの強調</div>
+</body>
+</html>

@@ -278,6 +278,25 @@ TEST_CASE("[HtmlUI][Localisation] the text a binding writes is the data's, unles
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Localisation] text and attributes written by {{ }} are the data's too, unless translate=yes asks") {
+	Catalogue cat;
+	TranslationServer::get_singleton()->set_locale("fr");
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(800, 600));
+	Dictionary model;
+	model["greeting"] = "Welcome back.";
+	model["term"] = "Search";
+	view->set_model(model);
+	view->load_html_string("<p id='a'>{{ greeting }}</p><p id='b' translate='yes'>{{ greeting }}</p><p id='c' title='{{ term }}'>x</p><p id='d' translate='yes' title='{{ term }}'>x</p>");
+	view->update_now();
+	CHECK(shown(view, "a") == "Welcome back.");
+	CHECK(shown(view, "b") == "Bon retour.");
+	Dom &dom = view->get_dom();
+	CHECK(dom.get_display_attribute(view->get_element_by_id("c")->get_node(), "title") == "Search");
+	CHECK(dom.get_display_attribute(view->get_element_by_id("d")->get_node(), "title") == "Rechercher");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Localisation] lang on the root follows the locale, :lang() matches it, and the opt-outs") {
 	Catalogue cat;
 	TranslationServer::get_singleton()->set_locale("fr");

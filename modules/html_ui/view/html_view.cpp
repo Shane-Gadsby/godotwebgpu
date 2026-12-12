@@ -30,6 +30,9 @@
 
 #include "html_view.h"
 
+#include "../layout/hyphenation.h"
+#include "../layout/layout_used_values.h"
+#include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../style/css_values.h"
 #include "html_locale_format.h"
@@ -106,6 +109,11 @@ HtmlView::~HtmlView() {
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
+	for (const Ref<StyleBox> &sb : watched_styleboxes) {
+		if (sb.is_valid() && sb->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed))) {
+			sb->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed));
+		}
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
 	}
@@ -168,6 +176,29 @@ void HtmlView::_on_sheet_changed() {
 	queue_update();
 }
 
+// A StyleBox edited in the inspector (or by script) emits changed: draw it again.
+void HtmlView::_on_stylebox_changed() {
+	html_ui_stylebox_touched();
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::_watch_styleboxes() {
+	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
+	Vector<Ref<StyleBox>> now = display_list.styleboxes;
+	for (const Ref<StyleBox> &old : watched_styleboxes) {
+		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
+			old->disconnect(CoreStringName(changed), on_changed);
+		}
+	}
+	for (const Ref<StyleBox> &sb : now) {
+		if (sb.is_valid() && !sb->is_connected(CoreStringName(changed), on_changed)) {
+			sb->connect(CoreStringName(changed), on_changed);
+		}
+	}
+	watched_styleboxes = now;
+}
+
 void HtmlView::set_stylesheets(const TypedArray<CssStyleSheet> &p_sheets) {
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
@@ -215,6 +246,16 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	string_sheets.push_back(sheet);
 	sheets_dirty = true;
 	queue_update();
+}
+
+String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
+	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
+	if (error.is_empty()) {
+		sheets_dirty = true; // The registry is part of the style index: restyle everything.
+		queue_update();
+	}
+	return error;
 }
 
 void HtmlView::clear_stylesheet_strings() {
@@ -356,6 +397,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 		}
 	}
 	style_engine.set_document_base_path(base_path);
+	style_engine.set_quirks_mode(dom.is_quirks_mode());
 	_collect_document_sheets();
 	for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
 		_sync_form_state(n);
@@ -708,6 +750,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
 			_suspend_update("paint");
@@ -834,6 +877,9 @@ void HtmlView::_frame(double p_delta) {
 	_tooling_tick(p_delta);
 	_a11y_frame();
 	_refresh_overflow_report(); // localisation
+	for (const StyleEvent &ev : style_engine.take_animation_events()) {
+		_deliver_animation_event(ev); // finish, cancel and remove belong to the Animation object, not to the document
+	}
 	for (const StyleEvent &ev : style_engine.take_events()) {
 		if (dom.is_alive(ev.node)) {
 			Ref<HtmlEvent> e = _new_event(String(ev.type), ev.node, true, false);
@@ -848,7 +894,13 @@ void HtmlView::_apply_scroll_offsets() {
 	if (layout_tree.boxes.is_empty()) {
 		return;
 	}
-	document_scroll = document_scroll.clamp(_min_scroll(0), _max_scroll(0));
+	const Vector2 viewport = get_size();
+	const Vector2 max_doc(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
+	if (layout_tree.boxes[0].scroll_min != last_document_scroll_min) {
+		last_document_scroll_min = layout_tree.boxes[0].scroll_min;
+		document_scroll = -last_document_scroll_min; // a document that grows leftwards starts at its right end
+	}
+	document_scroll = document_scroll.clamp(Vector2(), max_doc);
 	layout_tree.boxes[0].scroll_offset = document_scroll;
 	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
 		Box &b = layout_tree.boxes[i];
@@ -857,14 +909,16 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
 		if (it) {
-			b.scroll_offset = it->value.clamp(_min_scroll(i), _max_scroll(i));
+			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
 			it->value = b.scroll_offset;
+		} else if (b.scroll_min != Vector2()) {
+			b.scroll_offset = (-b.scroll_min).clamp(Vector2(), _max_scroll(i)); // untouched: at the side the lines come from
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 }
 
-Vector2 HtmlView::_scroll_range(BoxId p_box) const {
+Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 	if (p_box >= layout_tree.boxes.size()) {
 		return Vector2();
 	}
@@ -875,29 +929,6 @@ Vector2 HtmlView::_scroll_range(BoxId p_box) const {
 	const Box &b = layout_tree.boxes[p_box];
 	const Vector2 client = b.scrollport_rect().size;
 	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
-}
-
-bool HtmlView::_scroll_rtl(BoxId p_box) const {
-	if (p_box == 0) {
-		const BoxId root = layout_tree.root();
-		return root != INVALID_BOX && layout_tree.boxes[root].style && layout_tree.boxes[root].style->direction == DIRECTION_RTL;
-	}
-	return p_box < layout_tree.boxes.size() && layout_tree.boxes[p_box].style && layout_tree.boxes[p_box].style->direction == DIRECTION_RTL;
-}
-
-Vector2 HtmlView::_max_scroll(BoxId p_box) const {
-	Vector2 r = _scroll_range(p_box);
-	if (_scroll_rtl(p_box)) {
-		r.x = 0.0f;
-	}
-	return r;
-}
-
-Vector2 HtmlView::_min_scroll(BoxId p_box) const {
-	if (_scroll_rtl(p_box)) {
-		return Vector2(-_scroll_range(p_box).x, 0.0f);
-	}
-	return Vector2();
 }
 
 Vector2 HtmlView::_scrollport_size(BoxId p_box) const {
@@ -931,7 +962,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 		if (p == 0 && fixed) {
 			break;
 		}
-		total += layout_tree.boxes[p].scroll_offset;
+		total += layout_tree.boxes[p].scroll_position();
 	}
 	return total;
 }
@@ -1134,8 +1165,28 @@ String HtmlView::format_relative_time(double p_value, const String &p_unit, cons
 	return LocaleFormat::format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
 }
 
+void HtmlView::set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+	Hyphenation::register_patterns(p_language, p_patterns);
+}
+
+void HtmlView::clear_hyphenation_dictionaries() {
+	Hyphenation::clear_registered();
+}
+
 void HtmlView::clear_fallback_fonts() {
 	FontResolver::clear_fallback_fonts();
+}
+
+void HtmlView::set_emoji_font(const Ref<Font> &p_font) {
+	FontResolver::set_emoji_font(p_font);
+}
+
+void HtmlView::set_system_fonts_enabled(bool p_enabled) {
+	FontResolver::set_system_fonts_enabled(p_enabled);
+}
+
+bool HtmlView::is_system_fonts_enabled() {
+	return FontResolver::is_system_fonts_enabled();
 }
 
 void HtmlView::_on_joy_changed(int p_device, bool p_connected) {
@@ -1389,7 +1440,22 @@ Ref<HtmlElement> HtmlView::create_element(const String &p_tag) {
 String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const String &p_property) {
 	ERR_FAIL_COND_V_MSG(p_element.is_null() || !p_element->is_valid(), String(), "The element is not valid.");
 	update_now();
-	return style_engine.get_computed_value_text(dom, style_result, p_element->node, StringName(p_property.to_lower()));
+	if (anim_dirty) {
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time); // an animation script just changed shows in what it reads
+		update_now();
+	}
+	const StringName property(p_property.to_lower());
+	// Width, height, margins, paddings and the offsets of a positioned box resolve to their used values once there is a box.
+	const CssProp prop = css_property_from_name(property);
+	if (prop != CSS_PROP_INVALID) {
+		const ComputedStyle *style = style_result.get(dom, p_element->node);
+		String used;
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+			return used;
+		}
+	}
+	return style_engine.get_computed_value_text(dom, style_result, p_element->node, property);
 }
 
 String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, const String &p_part, const String &p_property) {
@@ -1493,7 +1559,7 @@ void HtmlView::scroll_node_to(NodeId p_node, const Vector2 &p_position, ScrollBe
 	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
 		return;
 	}
-	scroller.scroll_to(*this, box, p_position, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+	scroller.scroll_to(*this, box, p_position - _scroll_origin(box), HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
 }
 
 void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehavior p_behavior) {
@@ -1502,13 +1568,20 @@ void HtmlView::scroll_node_by(NodeId p_node, const Vector2 &p_delta, ScrollBehav
 	if (box == INVALID_BOX || (box != 0 && !(layout_tree.boxes[box].style && layout_tree.boxes[box].style->is_scroll_container()))) {
 		return;
 	}
-	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior));
+	scroller.scroll_to(*this, box, scroller.destination(*this, box) + p_delta, HtmlUI::ScrollController::SOURCE_PROGRAMMATIC, to_scroll_behavior(p_behavior)); // (a delta needs no origin)
 }
 
 Vector2 HtmlView::get_node_scroll(NodeId p_node) {
 	update_now();
 	const BoxId box = scroller._box_of(*this, _scroller_node(p_node));
-	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box);
+	return box == INVALID_BOX ? Vector2() : scroller._current(*this, box) + _scroll_origin(box);
+}
+
+// Offsets the page sees (scrollLeft, scrollTop) are counted from the scroll origin, which is where the scrollable overflow starts
+// unless that reaches before the scrollport (a right-to-left box and a vertical-rl one start at their right edge): the layout's own offset
+// is from the start of the overflow, so the two differ by Box::scroll_min.
+Vector2 HtmlView::_scroll_origin(BoxId p_box) const {
+	return p_box < layout_tree.boxes.size() ? layout_tree.boxes[p_box].scroll_min : Vector2();
 }
 
 Vector2 HtmlView::get_node_scroll_size(NodeId p_node) {
@@ -1539,7 +1612,7 @@ void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
-	document_scroll = p_offset.clamp(_min_scroll(0), _max_scroll(0));
+	document_scroll = (p_offset - _scroll_origin(0)).clamp(Vector2(), _max_scroll(0));
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 	}
@@ -1591,6 +1664,47 @@ Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 		r.position -= _scroll_of_ancestors(it->value);
 	}
 	return r;
+}
+
+// The border box with the transforms of the element and of everything above it applied (getBoundingClientRect()): the box of the
+// four corners where they end up. Layout-only changes do not move it; transforms and offset-path do.
+Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
+	update_now();
+	if (anim_dirty) {
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time);
+		update_now();
+	}
+	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	LocalVector<BoxId> chain;
+	for (BoxId b = it->value; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
+		chain.push_back(b);
+	}
+	Matrix4 m;
+	for (int i = (int)chain.size() - 1; i >= 0; i--) {
+		if (layout_tree.boxes[chain[i]].style && !layout_tree.boxes[chain[i]].anonymous) {
+			bool any = false;
+			m = m * transform_box_matrix(layout_tree, chain[i], &any);
+		}
+	}
+	const Rect2 r = layout_tree.boxes[it->value].border_rect;
+	Rect2 out;
+	bool first = true;
+	for (int c = 0; c < 4; c++) {
+		Vector2 q;
+		m.project_plane_point(r.position + Vector2((c & 1) ? r.size.x : 0.0f, (c & 2) ? r.size.y : 0.0f), q);
+		if (first) {
+			out = Rect2(q, Vector2());
+			first = false;
+		} else {
+			out.expand_to(q);
+		}
+	}
+	out.position -= _scroll_of_ancestors(it->value);
+	return out;
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {
@@ -1701,6 +1815,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["value"] = value;
 		d["important"] = important;
 		d["overridden"] = m.overridden;
+		d["specificity"] = (int64_t)m.specificity;
 		int sheet_index = -1;
 		for (int i = 0; i < sheet_entries.size() && m.sheet; i++) {
 			if (sheet_entries[i].sheet == m.sheet) {
@@ -1937,6 +2052,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
+	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
+	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
+	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
@@ -1962,6 +2081,11 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_emoji_font", "font"), &HtmlView::set_emoji_font);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_system_fonts_enabled", "enabled"), &HtmlView::set_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("is_system_fonts_enabled"), &HtmlView::is_system_fonts_enabled);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::set_hyphenation_dictionary);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::clear_hyphenation_dictionaries);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
@@ -1994,6 +2118,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
+	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
 	ClassDB::bind_method(D_METHOD("get_body"), &HtmlView::get_body);
@@ -2002,6 +2127,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("query_selector_all", "selectors"), &HtmlView::query_selector_all);
 	ClassDB::bind_method(D_METHOD("create_element", "tag"), &HtmlView::create_element);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "element", "property"), &HtmlView::get_computed_style);
+	ClassDB::bind_method(D_METHOD("get_animations"), &HtmlView::get_animations);
+	ClassDB::bind_method(D_METHOD("get_timeline_time"), &HtmlView::get_timeline_time);
 	ClassDB::bind_method(D_METHOD("dump_layout"), &HtmlView::dump_layout);
 	ClassDB::bind_method(D_METHOD("update_now"), &HtmlView::update_now);
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);

@@ -81,6 +81,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
+	GDREGISTER_ABSTRACT_CLASS(HtmlAnimation);
+	GDREGISTER_ABSTRACT_CLASS(HtmlCss);
 	GDREGISTER_CLASS(HtmlEvent);
 	GDREGISTER_CLASS(HtmlDataTransfer);
 	GDREGISTER_ABSTRACT_CLASS(HtmlViewTransition);
@@ -113,6 +115,9 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/accessibility/color_vision_correction", false);
 	GLOBAL_DEF(PropertyInfo(Variant::PACKED_STRING_ARRAY, "html_ui/text/fallback_fonts"), PackedStringArray());
 	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/fallback_fonts_by_language"), Dictionary());
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/text/emoji_font", PROPERTY_HINT_FILE, "*.ttf,*.otf,*.woff,*.woff2"), String());
+	GLOBAL_DEF("html_ui/text/system_fonts", true);
+	GLOBAL_DEF(PropertyInfo(Variant::DICTIONARY, "html_ui/text/hyphenation_dictionaries"), Dictionary());
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/text/msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), 64.0f);
 	// Drag and drop and gestures (view/html_view_drag.cpp, view/html_view_gestures.cpp).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/drag/threshold", PROPERTY_HINT_RANGE, "0,64,0.5,suffix:px"), 5.0f);

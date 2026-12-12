@@ -71,6 +71,20 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
+	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
+	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
+	uint8_t flow = 0; // FlowFrame of the text's own flow: how the line runs on screen (0: horizontal)
+	bool baseline_x = false; // `baseline` is an x coordinate
+	// text-combine-upright: the run is drawn horizontally, squeezed to combine_scale of its width, centred in the one-em cell `rect` is.
+	bool combined = false;
+	float combine_scale = 1.0f;
+	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
+	float alpha_baseline = 0.0f;
+	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
+	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
+	float inset = 0.0f;
+	uint8_t orientation = 0; // TextOrientation of the text
 	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
 	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
 	// Ellipsis fragments only: the width the text had before text-overflow cut it. Paint ignores it (the cut text is all
@@ -88,6 +102,7 @@ struct InlineFragment {
 struct LineBox {
 	Rect2 rect; // view space
 	float baseline = 0.0f;
+	bool baseline_x = false; // the baseline is an x coordinate (the line runs down the page)
 };
 
 // Space offered to a box by its formatting context (CSS Sizing's available space).
@@ -124,6 +139,7 @@ struct CacheEntry {
 	float first_baseline = NAN; // relative to the top of the border box
 	float last_baseline = NAN;
 	EdgeSizes margin, padding, border;
+	float content_height = 0.0f; // Box::content_height
 	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
 	bool through = false;
 };
@@ -138,6 +154,21 @@ struct Box {
 	NodeId node = INVALID_NODE; // INVALID_NODE for anonymous boxes
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	const ComputedStyle *style = nullptr; // Anonymous boxes point at an owned anonymous style (LayoutTree::anonymous_styles)
+	// Writing modes (layout/layout_frame.h). `frame` is the box's own flow (FlowFrame of its writing-mode); while the tree is being laid
+	// out, `style` is the physical style seen from `view_frame`, the frame of the layout that places the box (its parent's, or its
+	// containing block's for an absolutely positioned box), and `pstyle` the physical one. Outside a layout, and in a tree with no
+	// vertical box, view_frame == frame == 0 and style == pstyle.
+	uint8_t frame = 0;
+	uint8_t view_frame = 0;
+	bool orthogonal = false; // frame is vertical and the parent's is not, or the other way round: the box's inline size is its physical height (or width)
+	bool frame_root = false; // frame differs from the parent's: the box starts an independent formatting context in its own frame
+	bool rel_done = false; // relative offsets below this box were applied in its own frame (positioned_layout.cpp)
+	float ruby_top = 0.0f; // a ruby column: how far its annotation reaches beyond the base block, towards the top of its frame (block start) and the bottom
+	float ruby_bottom = 0.0f;
+	uint8_t ruby = 0; // CSS Ruby: 1 a ruby column (an atomic inline), 2 its base (an anonymous block), 3 its annotation (a <rt>); see layout/ruby_layout.cpp
+	const ComputedStyle *pstyle = nullptr;
+	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
+	float cached_cross_max = -1.0f;
 
 	BoxId parent = INVALID_BOX;
 	BoxId first_child = INVALID_BOX;
@@ -150,11 +181,18 @@ struct Box {
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
 	EdgeSizes margin, border, padding; // used values, px
+	float content_height = 0.0f; // What a block container's content needed, whatever height it was given: a table cell centres this in the row
 	float first_baseline = NAN; // view-space y, NAN when none
 	bool border_edge_baseline = false; // An inline-level box whose baseline is its border box's bottom edge, not its margin box's (checkbox, radio, range: Blink).
 	float last_baseline = NAN;
 	Vector2 scroll_size; // scrollable overflow size, for scroll containers
-	Vector2 scroll_offset; // current scroll position (set by the view)
+	Vector2 scroll_offset; // current scroll position (set by the view): how far the window is from the start of the scrollable overflow
+	// Where the scrollable overflow starts, relative to the scrollport, when it reaches before it: <= 0 on an axis whose flow runs towards
+	// the top or the left (vertical-rl lines stack leftwards, vertical lines can run upwards; layout/layout_engine.cpp compute_overflow()).
+	// scroll_size includes that part; the window is `scroll_offset + scroll_min` from the scrollport's own origin, which is what
+	// scroll_position() gives and what moves the content when it is drawn, hit and measured.
+	Vector2 scroll_min;
+	Vector2 scroll_position() const { return scroll_offset + scroll_min; }
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
@@ -242,6 +280,9 @@ struct Box {
 	// collapsed grid lines and not from the box's own style (set when the box tree is built).
 	EdgeSizes border_override;
 	bool has_border_override = false;
+	// With border_override: the sides (bit 0 top, 1 right, 2 bottom, 3 left) whose collapsed line this box paints, because its
+	// border wins the grid line segment. Paint draws the line at its full width, centred on the box's edge.
+	uint8_t collapsed_paint = 0;
 
 	// position: sticky (layout/sticky_layout.cpp): the shift currently applied to the box and its subtree.
 	Vector2 sticky_shift;
@@ -313,6 +354,10 @@ public:
 
 	// Incremental layout (perf package): what the last full or incremental layout was computed from. layout() lays out
 	// only the dirty regions when none of it changed; clear() resets it.
+	// Some box is vertical, or ruby: the layout works in frames (layout/layout_frame.h) and is not incremental. Set by the layout, cleared with the tree.
+	bool has_flows = false;
+	// The physical style seen from a frame (key: style pointer + frame), made by relabel_style(). The copies are owned by anonymous_styles.
+	HashMap<uint64_t, const ComputedStyle *> frame_views;
 	bool incremental_enabled = false; // Opt in: the owner of the tree promises to clear DIRTY_LAYOUT_SELF after each layout() and to reset `retained` when it forces a full layout.
 	bool retained = false;
 	const ComputedStyle *retained_styles = nullptr; // StyleResult::styles.ptr() at the time
@@ -414,6 +459,10 @@ public:
 	// p_origin_frame: the caller has put the box's top-left at the origin and will move_box() it into place without reading
 	// its position first (block flow does); a cached subtree is then left where it is and move_box() accounts for that.
 	void layout_box(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame = false);
+	// layout_box() of a box whose flow is not the one its parent is laid out in (layout_frame.cpp): it is laid out in its own frame and
+	// the result turned into the parent's. The parent's inputs and outputs are in the parent's frame.
+	void layout_cross(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, bool p_origin_frame);
+	Vector2 phys_viewport; // the viewport as the page has it (tree.viewport_* are in the frame of the initial containing block while it is laid out)
 	void move_box(BoxId p_box, const Vector2 &p_delta); // translates a laid-out box and everything in it
 	float min_content_width(BoxId p_box); // border-box, cached
 	float max_content_width(BoxId p_box);
@@ -469,6 +518,13 @@ public:
 	// project settings `html_ui/text/fallback_fonts` and `html_ui/text/fallback_fonts_by_language` gave for it.
 	static void set_fallback_fonts(const Vector<Ref<Font>> &p_fonts, const String &p_language = String());
 	static void clear_fallback_fonts();
+	// The colour emoji face (`html_ui/text/emoji_font`): tried after every other fallback face, and the only one the TextServer
+	// takes for an emoji presentation run besides the platform's own emoji font. An empty reference forgets it.
+	static void set_emoji_font(const Ref<Font> &p_font);
+	// Whether the platform's fonts are in use (`html_ui/text/system_fonts`, true by default; always false where the platform has
+	// none, as in a web export): generic and installed families, and the TextServer's per-glyph system fallback.
+	static void set_system_fonts_enabled(bool p_enabled);
+	static bool is_system_fonts_enabled();
 
 	// MSDF text (paint/text_rendering.h). Layout always measures with the bitmap fonts of resolve(); only painting draws from
 	// the MSDF ones, with the same glyph indices and (within rounding) the same advances. Every face has a twin of itself with

@@ -30,6 +30,8 @@
 
 #include "transform_matrix.h"
 
+#include "motion_path.h"
+
 #include "core/math/math_funcs.h"
 
 namespace HtmlUI {
@@ -295,7 +297,7 @@ Matrix4 css_transform_list_matrix(const Vector<TransformFunction> &p_list, const
 	return r;
 }
 
-Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect) {
+Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes *p_motion) {
 	if (!p_style.has_transform()) {
 		return Matrix4();
 	}
@@ -312,6 +314,13 @@ Matrix4 css_element_matrix(const ComputedStyle &p_style, const Rect2 &p_border_r
 	if (p_style.scale_property.set) {
 		const ScaleProperty &s = p_style.scale_property;
 		m = m * Matrix4::scaling(s.s[0], s.s[1], s.s[2]);
+	}
+	if (p_style.motion.path != MotionStyle::PATH_NONE) {
+		// translate rotate scale offset transform: the motion along offset-path goes between the individual properties and `transform`.
+		Matrix4 motion;
+		if (css_motion_matrix(p_style, p_border_rect, p_motion ? *p_motion : MotionBoxes(), motion)) {
+			m = m * motion;
+		}
 	}
 	m = m * css_transform_list_matrix(p_style.transform, size);
 	const double ox = p_border_rect.position.x + p_style.transform_origin[0].resolve(size.x);

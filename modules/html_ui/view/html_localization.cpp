@@ -629,8 +629,8 @@ bool ViewLocalization::localize_text(const Dom &p_dom, NodeId p_text_node, Strin
 	if (!settings.enabled) {
 		return false;
 	}
-	if (p_dom.has_attribute(parent, bind_text) && !settings.explicit_yes) {
-		return false;
+	if ((p_dom.has_attribute(parent, bind_text) || p_dom.has_attribute(parent, StringName("bind:html")) || view->get_bindings().is_interpolated(p_text_node, StringName())) && !settings.explicit_yes) {
+		return false; // binding: what a binding writes is not a message
 	}
 
 	// A paragraph of mixed content is translated as one message first.
@@ -739,7 +739,7 @@ bool ViewLocalization::localize_attribute(const Dom &p_dom, NodeId p_element, co
 	if (!settings.enabled) {
 		return false;
 	}
-	if (p_dom.has_attribute(p_element, StringName("bind:attr." + String(p_name))) && !settings.explicit_yes) {
+	if ((p_dom.has_attribute(p_element, StringName("bind:attr." + String(p_name))) || view->get_bindings().is_interpolated(p_element, p_name)) && !settings.explicit_yes) {
 		return false;
 	}
 	const String msg = message_of(p_source);

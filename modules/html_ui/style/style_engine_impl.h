@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "css_counter_style.h"
 #include "css_values.h"
 
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
@@ -167,8 +168,43 @@ struct RegisteredProperty {
 	CssSyntax syntax;
 };
 
+// The local time of one animation (Web Animations "current time"), in seconds: it advances with the timeline times the playback rate,
+// or holds while paused. Every kind of animation (transition, CSS animation, script animation) keeps one, so script can pause,
+// seek and rescale them all the same way.
+struct AnimClock {
+	double local = 0.0; // The local time at `anchor`.
+	double anchor = 0.0; // The timeline time `local` was taken at.
+	double rate = 1.0;
+	bool paused = false;
+	double elapsed(double p_now) const { return paused ? local : local + (p_now - anchor) * rate; }
+	void seek(double p_now, double p_local) {
+		local = p_local;
+		anchor = p_now;
+	}
+	void pause(double p_now) {
+		if (!paused) {
+			local = elapsed(p_now);
+			anchor = p_now;
+			paused = true;
+		}
+	}
+	void resume(double p_now) {
+		if (paused) {
+			anchor = p_now;
+			paused = false;
+		}
+	}
+	void set_rate(double p_now, double p_rate) {
+		local = elapsed(p_now);
+		anchor = p_now;
+		rate = p_rate;
+	}
+};
+
 // Running transitions and animations of one element (style_animation.cpp).
 struct RunningTransition {
+	uint32_t uid = 0; // The handle script holds (StyleEngine::get_animations()).
+	AnimClock clock;
 	CssProp prop = CSS_PROP_INVALID; // CSS_PROP_CUSTOM for a custom property: `custom` names it, custom_from/custom_to are its values.
 	StringName custom;
 	CssTokenList custom_from;
@@ -177,7 +213,6 @@ struct RunningTransition {
 	bool custom_has_to = false;
 	ComputedStyle from;
 	ComputedStyle to;
-	double start_time = 0.0;
 	float duration = 0.0f;
 	float delay = 0.0f;
 	EasingFunction easing;
@@ -190,23 +225,95 @@ struct KeyframeStyle {
 	ComputedStyle style;
 	EasingFunction easing; // Timing function of the interval that starts at this keyframe.
 	bool has_easing = false;
+	int8_t composite = -1; // Script animations: -1 the effect's, 0 replace, 1 add, 2 accumulate.
 	LocalVector<uint16_t> props; // Longhands the keyframe declares.
 	HashMap<StringName, CssTokenList> customs; // Custom properties the keyframe declares (computed when registered).
 };
 
 struct RunningAnimation {
+	uint32_t uid = 0;
 	StringName name;
 	AnimationDef def;
-	double start_time = 0.0;
-	double paused_at = -1.0; // Time the animation was paused, or -1.
-	double paused_total = 0.0; // Accumulated paused duration.
+	AnimClock clock;
+	bool css_paused = false; // animation-play-state as of the last style change: script that pauses it stays paused until the property changes.
+	bool cancelled = false; // Animation.cancel(): the animation stays out of effect until animation-name changes.
 	bool ended = false; // animationend sent (or not needed).
+	bool finish_sent = false; // The `finish` event of the Animation object (script) went out.
 	Vector<KeyframeStyle> keyframes; // Sorted by offset, with implicit 0 and 1 keyframes.
 	LocalVector<uint16_t> props; // Union of animated longhands.
 	Vector<StringName> custom_props; // Union of animated custom properties.
 };
 
+// The timing of one effect, in seconds (Web Animations 1 section 3).
+struct EffectTiming {
+	double delay = 0.0;
+	double end_delay = 0.0;
+	double iteration_start = 0.0;
+	double iterations = 1.0; // INFINITY for infinite
+	double duration = 0.0; // 0 for `auto`
+	uint8_t direction = 0; // normal, reverse, alternate, alternate-reverse
+	uint8_t fill = 0; // none, forwards, backwards, both
+	EasingFunction easing; // linear for a keyframe effect unless the script says otherwise
+	double active_duration() const;
+	double end_time() const;
+};
+
+// What an effect shows at one local time (Web Animations 1 section 3.8).
+struct EffectResult {
+	enum Phase : uint8_t {
+		BEFORE,
+		ACTIVE,
+		AFTER,
+		IDLE // no local time
+	};
+	Phase phase = IDLE;
+	bool has_progress = false; // The effect is in effect (active, or filling).
+	double active_time = 0.0;
+	double overall_progress = 0.0;
+	double current_iteration = 0.0;
+	double directed_progress = 0.0;
+	double progress = 0.0; // directed progress after the effect's own easing
+};
+EffectResult css_effect_compute(const EffectTiming &p_timing, bool p_has_local, double p_local, bool p_backwards);
+// Web Animations compositing: what add and accumulate make of an effect value on top of the underlying one, for one longhand (the value
+// replaces it when the property does not add). r_out holds the underlying style on entry.
+bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const ComputedStyle &p_value, bool p_accumulate, ComputedStyle &r_out);
+
+// A keyframe as script gave it, parsed once.
+struct ScriptKeyframe {
+	double offset = 0.0; // computed
+	bool offset_given = false;
+	bool offset_user = false; // script gave it (getKeyframes() reports null for the others)
+	EasingFunction easing; // linear unless given
+	String easing_text;
+	int8_t composite = -1; // auto, replace, add, accumulate
+	Vector<CssDeclaration> decls;
+};
+
+// An animation made from script (element.animate()): a keyframe effect on one element plus its playback state.
+struct ScriptAnimation {
+	uint32_t uid = 0;
+	uint64_t order = 0; // creation order: the composite order among the script animations
+	String id;
+	AnimClock clock;
+	bool idle = true; // no current time: never played, or cancelled
+	bool pending = false; // a play is waiting for the next frame to give it a start time
+	bool pending_pause = false; // a pause is waiting for the next frame (the animation is held already; Animation.pending says so)
+	bool finish_sent = false;
+	bool persisted = false;
+	bool removed = false; // replaced by later animations (Animation.replaceState)
+	bool keyframes_dirty = true;
+	uint16_t handles = 0; // script objects that refer to it
+	int8_t composite = 0; // the effect's: replace, add, accumulate
+	EffectTiming timing;
+	Vector<ScriptKeyframe> source;
+	RunningAnimation ra; // keyframe styles, rebuilt on every style change of the element
+};
+
 struct ElementAnim {
+	Vector<ScriptAnimation> scripts;
+	bool had_scripts = false; // a script animation lived here: the entry goes when the last one does
+	bool has_base = false; // `base` was set by a style change (a script animation can make the entry first)
 	ComputedStyle base; // The cascade result, without animation values.
 	// Custom properties: transitions and animations feed their values into the cascade of the element (a var() reading one
 	// sees it, and so do the descendants that inherit it), so the element restyles whenever they change.
@@ -227,6 +334,10 @@ struct StyleEngine::Impl {
 
 	CssStyleSheetData ua_sheet;
 	bool ua_parsed = false;
+	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
+	bool ua_quirks_parsed = false;
+	bool quirks_mode = false;
+	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
 
 	// Rule index.
 	bool index_valid = false;
@@ -349,8 +460,10 @@ struct StyleEngine::Impl {
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
+	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, RegisteredProperty> script_registered; // Registered from script (CSS.registerProperty): they outlast a stylesheet change and win over @property.
 	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
 
 	// Inline style cache.
@@ -453,6 +566,7 @@ struct StyleEngine::Impl {
 	int32_t max_animations = 0; // Elements animating at once (dom/html_limits.h); 0: no limit.
 	bool warned_animations = false;
 	Vector<StyleEvent> events;
+	Vector<StyleEvent> anim_events; // finish, cancel and remove of Animation objects (uid set)
 	double now = 0.0;
 
 	// Scratch.
@@ -465,6 +579,15 @@ struct StyleEngine::Impl {
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare);
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
+	enum RegistrationError {
+		REG_OK,
+		REG_BAD_SYNTAX, // The syntax is not a valid custom property syntax.
+		REG_NO_INITIAL, // A typed syntax needs an initial value.
+		REG_BAD_INITIAL, // The initial value does not parse for the syntax.
+		REG_NOT_INDEPENDENT, // The initial value depends on its context (em, var(), ...).
+	};
+	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
+	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
@@ -482,6 +605,16 @@ struct StyleEngine::Impl {
 	// ---- animation (style_animation.cpp) ----
 	void anim_style_changed(Dom &p_dom, NodeId p_node, const ComputedStyle *p_parent, const ComputedStyle *p_old_displayed, ComputedStyle &r_new_base_and_displayed, bool p_had_old);
 	void anim_apply_overlay(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void anim_build_keyframe(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, const Vector<CssDeclaration> &p_decls, RunningAnimation &r_ra, KeyframeStyle &r_ks);
+	void anim_sample_keyframes(RunningAnimation &p_ra, ElementAnim &p_ea, ComputedStyle &r_out, double p_progress, bool p_script, int p_composite);
+	// Script animations (style_script_animation.cpp).
+	void script_apply(NodeId p_node, ElementAnim &r_anim, ComputedStyle &r_out);
+	void script_rebuild_keyframes(Dom &p_dom, NodeId p_node, const ComputedStyle &p_base, const ComputedStyle *p_parent, ElementAnim &r_anim);
+	void script_tick(ElementAnim &r_anim); // gives the animations waiting for a start time one
+	bool script_running(const ElementAnim &p_anim) const;
+	void script_cleanup(NodeId p_node, ElementAnim &r_anim);
+	uint32_t next_uid = 1;
+	uint64_t next_script_order = 1;
 	bool anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out);
 	void anim_custom_transitions(ElementAnim &r_anim, bool p_existed, const ComputedStyle &p_new_base, const ComputedStyle *p_old_displayed);
 	// After anim_style_changed(): when the animated custom properties moved since the style was computed, computes it again with them.

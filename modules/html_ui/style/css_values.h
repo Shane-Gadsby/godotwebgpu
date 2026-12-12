@@ -254,6 +254,9 @@ struct StyleContext {
 	// The direction of the element being styled, which the inline-start and inline-end properties resolve against (the
 	// cascade sets it once `direction` has been applied; validation leaves it at ltr).
 	bool rtl = false;
+	// The writing mode of the element being styled (WritingMode), which the block-start and block-end properties and the inline
+	// ones resolve against with `rtl`; set like rtl, once `writing-mode` has been applied.
+	uint8_t wm = 0;
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
 	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.
@@ -320,6 +323,22 @@ bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, boo
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
 // filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
 bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
+// offset-path and its companions (style/css_motion_path.cpp).
+bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_rotate(TokenReader &r_reader, const StyleContext &p_ctx, bool &r_auto, float &r_angle);
+bool css_parse_offset_position(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+bool css_parse_offset_anchor(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
+String css_serialize_offset_path(const MotionStyle &p_motion);
+String css_serialize_offset_rotate(const MotionStyle &p_motion);
+String css_serialize_offset_anchor(const MotionStyle &p_motion);
+String css_serialize_offset_position(const MotionStyle &p_motion);
+String css_serialize_offset(const MotionStyle &p_motion); // the shorthand
+// -1: not one of the five longhands, 0: invalid value, 1: stored.
+int css_apply_motion_longhand(CssProp p_prop, TokenReader &r_reader, const StyleContext &p_ctx, ComputedStyle &r_style);
+bool css_copy_motion_property(CssProp p_prop, const ComputedStyle &p_from, ComputedStyle &r_to);
+bool css_motion_styles_differ(const ComputedStyle &p_a, const ComputedStyle &p_b);
+String css_serialize_motion_property(CssProp p_prop, const ComputedStyle &p_style);
+bool css_lerp_motion(CssProp p_prop, const ComputedStyle &p_a, const ComputedStyle &p_b, double p_t, ComputedStyle &r_out);
 // clip-path and -webkit-box-reflect (style/css_clip_mask.cpp).
 bool css_parse_clip_path(TokenReader &r_reader, const StyleContext &p_ctx, ClipPath &r_out);
 String css_serialize_basic_shape(const BasicShape &p_shape);
@@ -406,6 +425,9 @@ bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, 
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
+// A value the universal syntax `*` takes as an initial-value: at least one token, balanced, no top-level `;`, `!` or bad token, and not
+// a CSS-wide keyword.
+bool css_value_is_valid_universal(const CssTokenList &p_value);
 // A value with em, ex, ch, ic, lh, cap and the like: its computed value changes with the element's font.
 bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // Interpolates two computed values of a typed syntax (CSS Properties and Values API, "Animation behavior of custom
@@ -431,9 +453,10 @@ const CssPropertyInfo &css_property_info(CssProp p_prop);
 // Logical properties that depend on the element's direction: margin-inline-start, border-start-end-radius, ... They have no
 // field of their own; the cascade applies each as the physical property it names for the element's `direction`.
 _FORCE_INLINE_ bool css_is_logical(CssProp p_prop) {
-	return p_prop >= CSS_PROP_MARGIN_INLINE_START && p_prop <= CSS_PROP_BORDER_END_END_RADIUS;
+	return p_prop >= CSS_PROP_MARGIN_INLINE_START && p_prop <= CSS_PROP_OVERFLOW_INLINE;
 }
-CssProp css_logical_to_physical(CssProp p_prop, bool p_rtl); // p_prop itself when it is not logical.
+// p_prop itself when it is not logical. p_wm is a WritingMode: the block axis and the side the inline axis starts on follow it.
+CssProp css_logical_to_physical(CssProp p_prop, bool p_rtl, uint8_t p_wm = 0);
 
 // One longhand's value after shorthand expansion.
 struct LonghandValue {

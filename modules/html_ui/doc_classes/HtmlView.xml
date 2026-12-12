@@ -4,7 +4,7 @@
 		Shows an HTML document laid out and painted with CSS.
 	</brief_description>
 	<description>
-		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists and form values to [member model] without script touching the document. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
+		Loads an [HtmlDocument] (or a string), applies CSS, lays it out with the CSS box model, flexbox and grid, and draws it with the engine's canvas. Input becomes DOM events; [code]on:click="method"[/code] attributes call [code]method(event)[/code] (or [code]method()[/code], or [code]method(3, "text")[/code] with the event last when the method takes one more) on the view's script, else on its scene owner. An argument that is not a literal is an expression read when the event fires: inside a [code]bind:for[/code] row, [code]on:click="select(item.id)"[/code] and [code]on:click="remove_at($index)"[/code] pass the row's values, and a name outside a row is read from [member model]. [code]bind:*[/code] attributes tie text, attributes, classes, inline styles, visibility, lists, form values and sanitised markup ([code]bind:html[/code]) to [member model] without script touching the document, and [code]{{ expression }}[/code] in a text node or an attribute value of the page is replaced by its result as text. Child [Control]s named like a [code]&lt;godot-slot name="..."&gt;[/code] are placed in that element; other child Controls are hidden. Gamepad actions [code]ui_up/down/left/right[/code] move focus spatially and [code]ui_accept[/code] clicks.
 		The page's text and its [code]placeholder[/code], [code]title[/code], [code]alt[/code], [code]aria-label[/code], button [code]value[/code] and option [code]label[/code] are translated with the [TranslationServer], as a [Control] does with [member Node.auto_translate_mode]: each text node is a message (white space collapsed), [code]data-tr-context[/code] gives the message context, [code]data-tr="KEY"[/code] makes the key the message (the page's text is the default), [code]data-tr-plural[/code] with [code]data-tr-n[/code] makes it a plural, and [code]translate="no"[/code] leaves a subtree alone. What a [code]bind:text[/code] writes is the data's and is not translated unless [code]translate="yes"[/code] is on the element. The DOM keeps the source text; layout shows the translation.
 		[b]Screens and input.[/b] The [code]inert[/code] attribute removes a subtree from focus, hit testing and events, and [code]:-godot-inert[/code] matches it. A [code]&lt;dialog&gt;[/code] opens with [method HtmlElement.show] or [method HtmlElement.show_modal]; a modal one makes the rest of the page inert, keeps Tab and the D-pad inside it, closes on Escape or [code]ui_cancel[/code] (after a cancelable [code]cancel[/code] event, then [code]close[/code]) and gives focus back to what had it. [code]-godot-focus-wrap: wrap[/code] makes a container's focus wrap at its edges; [code]-godot-focus-group: group [left] [right] [up] [down][/code] keeps the arrows inside a group (leaving by the listed directions only) and remembers its last focused child. Actions are routed as [code]action[/code] events ([code]on:action.ui_accept="_method"[/code]); [code]-godot-hold-duration[/code] (or a [code]hold-duration[/code] attribute) makes an element hold-to-confirm, with [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code] events and a [code]--hold-progress[/code] custom property from 0 to 1. [code]&lt;godot-input action="ui_accept"&gt;&lt;/godot-input&gt;[/code] draws the button or key for the action on the device in use, from an [HtmlInputGlyphs] set. A stack of screens is an [HtmlScreenStack].
 		[b]Stability.[/b] The parts of the API marked experimental (limits and sandbox, tests, drag and drop, gestures, screens and input, text rendering modes, data binding polling and preview) can change in any release; the rest changes only after a release that warns about it. [HtmlUITester] tests a view from a game's own test suite. [b]Limits.[/b] [member max_dom_nodes] and the other [code]max_*[/code] members, [member update_budget_ms] and [member sandbox] keep pages the game did not write from crashing, hanging or reading what they should not.
@@ -89,7 +89,41 @@
 		<method name="clear_fallback_fonts" qualifiers="static">
 			<return type="void" />
 			<description>
-				Forgets every list set by [method set_fallback_fonts] and by the project settings.
+				Forgets every list set by [method set_fallback_fonts] and by the project settings, and the face set by [method set_emoji_font].
+			</description>
+		</method>
+		<method name="set_emoji_font" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="font" type="Font" />
+			<description>
+				Sets the colour emoji face (the project setting [code]html_ui/text/emoji_font[/code] is its path); [code]null[/code] forgets it. Emoji presentation text (an emoji character that is emoji by default, one followed by U+FE0F, a keycap, a flag, a skin tone or a ZWJ sequence) is drawn by a colour font only, never by a text font that happens to have the character: the face given here, or on a desktop the platform's own emoji font (Noto Color Emoji, Apple Color Emoji, Segoe UI Emoji). A web export has no system fonts, so without this face emoji text falls back to monochrome glyphs from the page's fonts where they have the character and to a box with its code point where they do not. A bitmap or COLR colour font such as Noto Color Emoji works; it is tried after every other fallback face, so characters the page's fonts have stay in the page's font.
+			</description>
+		</method>
+		<method name="set_system_fonts_enabled" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Turns the platform's fonts on or off for pages (the project setting [code]html_ui/text/system_fonts[/code], on by default). Off, generic and installed families resolve to the theme's default font and no glyph comes from the system, so text looks the same on every platform and the same as a web export (which never has system fonts). Fonts the page loads with [code]@font-face[/code] and the fallback lists are switched off from the system fallback too, so call this before the first page is laid out.
+			</description>
+		</method>
+		<method name="is_system_fonts_enabled" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Whether pages use the platform's fonts: the setting is on and the platform has any (always false in a web export).
+			</description>
+		</method>
+		<method name="set_hyphenation_dictionary" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="language" type="String" />
+			<param index="1" name="patterns" type="String" />
+			<description>
+				Gives [code]hyphens: auto[/code] a dictionary for text in [param language] (the [code]lang[/code] of the element or an ancestor; [code]"de"[/code] also serves [code]de-AT[/code]). [param patterns] is a TeX hyphenation pattern file as the hyph-utf8 project ships them ([code]hyph-de-1996.pat.txt[/code] and so on), one pattern a line, such as [code].ach4[/code] or [code]a1b[/code]; lines starting with [code]%[/code] are comments. American and British English ([code]en[/code], [code]en-US[/code], [code]en-GB[/code]) are built in; every other language is not hyphenated until its patterns are registered here or named in the project setting [code]html_ui/text/hyphenation_dictionaries[/code] (language to the path of a pattern file). A word of a language without a dictionary is never hyphenated, as in a browser without that language's dictionary. The rules are the browser's: a word of at least five letters, two letters kept before the hyphen and three after it ([code]hyphenate-limit-chars[/code] can ask for more), and in English a capitalised word is left alone.
+			</description>
+		</method>
+		<method name="clear_hyphenation_dictionaries" qualifiers="static">
+			<return type="void" />
+			<description>
+				Forgets every dictionary registered with [method set_hyphenation_dictionary] and read from the project setting; the built-in English ones stay.
 			</description>
 		</method>
 		<method name="format_number" qualifiers="static">
@@ -199,6 +233,17 @@
 
 			</description>
 		</method>
+		<method name="register_property">
+			<return type="String" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="syntax" type="String" />
+			<param index="2" name="inherits" type="bool" />
+			<param index="3" name="initial_value" type="Variant" default="null" />
+			<description>
+				Registers a custom property from script, as [code]CSS.registerProperty()[/code] does in a browser: the same effect as an [code]@property[/code] rule with this [param syntax], [param inherits] and [param initial_value] (typed, animatable, inheriting as given). Leave [param initial_value] [code]null[/code] for none; the universal syntax [code]"*"[/code] is the only one that may go without. A registration made here lasts as long as the view, survives a change of stylesheets, and wins over an [code]@property[/code] rule of the same name.
+				Returns an empty string on success. On failure nothing is registered and the result is the error Chrome would throw, as [code]"Name: message"[/code]: a [code]SyntaxError[/code] (a name that does not start with [code]--[/code], a syntax that is not valid, a missing or unparsable initial value, an initial value that depends on its context such as [code]1em[/code] or [code]var()[/code]), or an [code]InvalidModificationError[/code] when the name was already registered this way.
+			</description>
+		</method>
 		<method name="clear_stylesheet_strings">
 			<return type="void" />
 			<description>
@@ -266,6 +311,18 @@
 			<param index="1" name="property" type="String" />
 			<description>
 
+			</description>
+		</method>
+		<method name="get_animations">
+			<return type="HtmlAnimation[]" />
+			<description>
+				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
+			</description>
+		</method>
+		<method name="get_timeline_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time of the document timeline in milliseconds (the clock of [member HtmlAnimation.start_time]): the seconds the view has animated for, times 1000.
 			</description>
 		</method>
 		<method name="get_matched_declarations" experimental="">

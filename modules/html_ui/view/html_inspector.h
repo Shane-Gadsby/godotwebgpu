@@ -75,11 +75,14 @@ public:
 	static Array serialize_tree(HtmlView *p_view, int p_limit = 20000);
 	// {view, node, generation, tag, id, classes, attributes, text, source {file, line, column}, box {border_box, margin_box,
 	// padding_box, content_box, margin[4], border[4], padding[4]} (view space; top, right, bottom, left), computed {property: value},
-	// matched [{selector, property, value, important, overridden, kind, file, line, column, sheet_index, rule_index, declaration_index}]}
+	// matched [{selector, property, value, important, overridden, kind, file, line, column, sheet_index, rule_index, declaration_index}],
+	// inherited [{node, tag, id, classes, entries: [matched-style entries of the ancestor that reach this element]}] (nearest first),
+	// sheets (HtmlView.get_sheet_list())}
 	static Dictionary serialize_element(HtmlView *p_view, NodeId p_node);
 	// An edit applied live to the running page:
 	//   {kind: "style", property, value}                            the element's inline style ("" takes it away)
 	//   {kind: "rule", sheet_index, rule_index, declaration_index, value}   the value of a declaration of a matched rule
+	//   {kind: "sheet_text", sheet_index, text}                     the whole text of a sheet (the editor patches the file and sends its text)
 	//   {kind: "class", name, on}                                   adds or removes a class
 	//   {kind: "attribute", name, value | remove: true}
 	//   {kind: "text", value}                                       the element's text content

@@ -1653,6 +1653,40 @@ static bool cascade_uses_customs(const CascadeResult &c) {
 	return false;
 }
 
+StyleEngine::Impl::RegistrationError StyleEngine::Impl::make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out) {
+	RegisteredProperty rp;
+	rp.inherits = p_inherits;
+	if (!css_parse_syntax(p_syntax, rp.syntax)) {
+		return REG_BAD_SYNTAX;
+	}
+	if (p_has_initial) {
+		if (rp.syntax.universal) {
+			if (css_has_var(p_initial)) {
+				return REG_NOT_INDEPENDENT;
+			}
+			if (!p_initial.is_empty() && !css_value_is_valid_universal(p_initial)) {
+				return REG_BAD_INITIAL;
+			}
+			rp.has_initial = !p_initial.is_empty();
+			rp.initial = p_initial;
+		} else {
+			ComputedStyle scratch;
+			StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
+			if (!css_syntax_compute(rp.syntax, p_initial, ctx, rp.initial)) {
+				return REG_BAD_INITIAL;
+			}
+			if (!css_value_is_computationally_independent(p_initial)) {
+				return REG_NOT_INDEPENDENT;
+			}
+			rp.has_initial = true;
+		}
+	} else if (!rp.syntax.universal) {
+		return REG_NO_INITIAL;
+	}
+	r_out = rp;
+	return REG_OK;
+}
+
 void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth) {
 	if (p_depth > 32 || p_rule < 0 || p_rule >= p_sheet->rules.size()) {
 		return;
@@ -1754,27 +1788,28 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 		case CSS_RULE_POSITION_TRY:
 			position_try[StringName(r.name)] = &r;
 			break;
+		case CSS_RULE_COUNTER_STYLE:
+			counter_styles.add_rule(r);
+			break;
 		case CSS_RULE_FONT_FACE:
 			font_faces.push_back(&r);
 			break;
 		case CSS_RULE_PROPERTY: {
 			// A registration missing `syntax` or `inherits`, with a syntax or initial-value that does not parse, or without an
 			// initial-value for a typed syntax is ignored whole, as Chrome does (the earlier registration of the name stays).
-			RegisteredProperty rp;
-			bool has_syntax = false, has_inherits = false, has_initial = false;
+			String syntax;
+			bool has_syntax = false, has_inherits = false, has_initial = false, inherits = true;
 			CssTokenList initial;
 			for (const CssDeclaration &d : r.declarations) {
 				if (d.name == StringName("syntax")) {
-					has_syntax = false;
-					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_STRING && css_parse_syntax(d.value[0].value, rp.syntax)) {
-						has_syntax = true;
-					}
+					has_syntax = d.value.size() == 1 && d.value[0].type == CSS_TOKEN_STRING;
 					if (!has_syntax) {
 						return;
 					}
+					syntax = d.value[0].value;
 				} else if (d.name == StringName("inherits")) {
 					if (d.value.size() == 1 && d.value[0].type == CSS_TOKEN_IDENT && (css_ascii_eq(d.value[0].value, "true") || css_ascii_eq(d.value[0].value, "false"))) {
-						rp.inherits = css_ascii_eq(d.value[0].value, "true");
+						inherits = css_ascii_eq(d.value[0].value, "true");
 						has_inherits = true;
 					} else {
 						return;
@@ -1784,25 +1819,8 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 					initial = d.value;
 				}
 			}
-			if (!has_syntax || !has_inherits) {
-				return;
-			}
-			if (has_initial) {
-				if (rp.syntax.universal) {
-					if (css_has_var(initial)) {
-						return;
-					}
-					rp.has_initial = !initial.is_empty();
-					rp.initial = initial;
-				} else {
-					ComputedStyle scratch;
-					StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
-					if (!css_value_is_computationally_independent(initial) || !css_syntax_compute(rp.syntax, initial, ctx, rp.initial)) {
-						return;
-					}
-					rp.has_initial = true;
-				}
-			} else if (!rp.syntax.universal) {
+			RegisteredProperty rp;
+			if (!has_syntax || !has_inherits || make_registration(syntax, inherits, has_initial, initial, rp) != REG_OK) {
 				return;
 			}
 			registered[StringName(r.name)] = rp;
@@ -1938,6 +1956,7 @@ void StyleEngine::Impl::rebuild_index() {
 	position_try.clear();
 	font_faces.clear();
 	registered.clear();
+	counter_styles.clear();
 	for (int i = 0; i < PSEUDO_ELEMENT_COUNT; i++) {
 		has_pseudo_rules[i] = false;
 	}
@@ -1981,11 +2000,24 @@ void StyleEngine::Impl::rebuild_index() {
 			ua_parsed = true;
 		}
 		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+		if (quirks_mode) {
+			if (!ua_quirks_parsed) {
+				// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
+				// keeps 3px from the text beside it
+				// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
+				css_parse_stylesheet(String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }"), ua_quirks_sheet);
+				ua_quirks_parsed = true;
+			}
+			register_sheet(&ua_quirks_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
 		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
 	}
 	compute_layer_ranks();
+	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
+		registered[kv.key] = kv.value;
+	}
 	index_valid = true;
 }
 
@@ -2320,12 +2352,13 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	int count;
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
+	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
 		// A logical property (margin-inline-start ...) applies as the physical one it names for this element's direction, unless
 		// a physical declaration (applied before it) is later in the cascade.
-		const CssProp pp = css_logical_to_physical(p, ctx.rtl);
+		const CssProp pp = css_logical_to_physical(p, ctx.rtl, ctx.wm);
 		if (w.decl && pp != p) {
 			const Winner &physical = cr.winners[pp];
 			if (physical.decl && physical.rank > w.rank) {
@@ -2411,6 +2444,9 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 		if (p == CSS_PROP_DIRECTION) {
 			ctx.rtl = s.direction == DIRECTION_RTL;
 		}
+		if (p == CSS_PROP_WRITING_MODE) {
+			ctx.wm = s.writing_mode;
+		}
 		if (p == CSS_PROP_FONT_SIZE) {
 			css_apply_font_size_keyword(s, r_kw, env.text_scale);
 			// The text server multiplies a size by 64 in an int: 1e9px (a typo, a hostile page) overflowed it. Browsers clamp too.
@@ -2462,10 +2498,63 @@ void StyleEngine::set_user_agent_sheet_enabled(bool p_enabled) {
 	}
 }
 
+void StyleEngine::set_quirks_mode(bool p_quirks) {
+	if (impl->quirks_mode != p_quirks) {
+		impl->quirks_mode = p_quirks;
+		impl->index_valid = false;
+		impl->style_serial++;
+	}
+}
+
 void StyleEngine::set_sheets(const Vector<StyleSheetEntry> &p_sheets) {
 	impl->sheets = p_sheets;
 	impl->index_valid = false;
 	impl->style_serial++;
+}
+
+String StyleEngine::register_property(const String &p_name, const String &p_syntax, bool p_inherits, bool p_has_initial, const String &p_initial_value) {
+	Impl &I = *impl;
+	const String prefix = "Failed to execute 'registerProperty' on 'CSS': ";
+	if (!p_name.begins_with("--") || p_name.length() < 3) {
+		return "SyntaxError: " + prefix + "Custom property names must start with '--'.";
+	}
+	if (I.script_registered.has(StringName(p_name))) {
+		return "InvalidModificationError: " + prefix + "The name provided has already been registered.";
+	}
+	CssTokenList initial;
+	css_tokenize(p_initial_value, initial);
+	while (!initial.is_empty() && initial[initial.size() - 1].type == CSS_TOKEN_EOF) {
+		initial.resize(initial.size() - 1);
+	}
+	// Whitespace around the value is not part of it.
+	int first = 0, last = initial.size();
+	while (first < last && initial[first].type == CSS_TOKEN_WHITESPACE) {
+		first++;
+	}
+	while (last > first && initial[last - 1].type == CSS_TOKEN_WHITESPACE) {
+		last--;
+	}
+	CssTokenList trimmed;
+	for (int i = first; i < last; i++) {
+		trimmed.push_back(initial[i]);
+	}
+	RegisteredProperty rp;
+	switch (I.make_registration(p_syntax.strip_edges(), p_inherits, p_has_initial, trimmed, rp)) {
+		case Impl::REG_OK:
+			break;
+		case Impl::REG_BAD_SYNTAX:
+			return "SyntaxError: " + prefix + "The syntax provided is not a valid custom property syntax.";
+		case Impl::REG_NO_INITIAL:
+			return "SyntaxError: " + prefix + "An initial value must be provided if the syntax is not '*'";
+		case Impl::REG_BAD_INITIAL:
+			return "SyntaxError: " + prefix + "The initial value provided does not parse for the given syntax.";
+		case Impl::REG_NOT_INDEPENDENT:
+			return "SyntaxError: " + prefix + "The initial value provided is not computationally independent.";
+	}
+	I.script_registered[StringName(p_name)] = rp;
+	I.index_valid = false;
+	I.style_serial++;
+	return String();
 }
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
@@ -2702,6 +2791,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
 	I.ensure_index();
 	r_result.position_try_rules = &I.position_try;
+	r_result.counter_styles = &I.counter_styles;
 	p_dom.set_track_tree_changes(I.has_has_selectors); // :has() reads child list changes from the ancestors
 	I.suppress_transitions = I.initial_container_restyle;
 	I.initial_container_restyle = false;
@@ -2731,6 +2821,20 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	}
 	if (I.fp_nodes.size() > 100000) {
 		I.fp_reset_tables(); // The interned fingerprints of elements that are gone.
+	}
+	{
+		// -webkit-link and -webkit-activelink read the body's link and alink attributes, which no cascade winner or fingerprint holds:
+		// a change of them must not be answered with a style shared from before.
+		uint64_t link_signature = 0;
+		for (int k = 0; k < 3; k += 2) {
+			const Color c = css_document_link_color(&p_dom, k);
+			link_signature = link_signature * 1000003ull + uint64_t(c.to_rgba32());
+		}
+		if (link_signature != I.link_colors_signature) {
+			I.link_colors_signature = link_signature;
+			I.shared_styles.clear();
+			I.element_shares.clear();
+		}
 	}
 	const ComputedStyle *styles_before = r_result.styles.ptr();
 	bool any_change = false;
@@ -2765,6 +2869,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		return false;
 	};
 	NodeId doc = p_dom.get_document();
+	static const StringName body_tag("body");
 	{
 		Node &dn = p_dom.get_mut(doc);
 		bool force = children_force(doc, full);
@@ -2819,6 +2924,7 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		bool need = parent_force || (dirty_bits & DIRTY_STYLE) || cn.style_index < 0;
 		bool changed = false;
 		bool inherits_changed = true; // Do the children have to recompute because of what this element's style became?
+		bool root_overflow_flip = false; // The root's overflow turned visible or stopped being: its children restyle (the body's depends on it).
 		bool container_restyle = false; // The element became, stopped being or changed as a query container: its subtree restyles.
 		int32_t slot = cn.style_index;
 		bool customs_only = false; // This element's children recompute only because of custom properties.
@@ -2960,6 +3066,18 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 					style_class = I.next_style_class++; // Transitions and animations made it its own.
 				}
 			}
+			// Overflow: propagation to the viewport. The body's overflow belongs to the viewport when the root's own is visible, and the
+			// body itself is then used as overflow: visible (the root's is dealt with where the viewport's overflow is read).
+			ns.overflow_propagated = false;
+			if (parent_style && p_dom.get(child).tag == body_tag && p_dom.get(parent_node).parent == doc && child == p_dom.get_body() && parent_style->overflow_x == OVERFLOW_VISIBLE && parent_style->overflow_y == OVERFLOW_VISIBLE && ns.display != DISPLAY_NONE && (ns.overflow_x != OVERFLOW_VISIBLE || ns.overflow_y != OVERFLOW_VISIBLE)) {
+				ns.overflow_propagated = true;
+				ns.propagated_overflow_x = ns.overflow_x;
+				ns.propagated_overflow_y = ns.overflow_y;
+				ns.overflow_x = OVERFLOW_VISIBLE;
+				ns.overflow_y = OVERFLOW_VISIBLE;
+			}
+			// The root's overflow turning visible, or not, changes which of the two the viewport takes it from.
+			root_overflow_flip = had_old && p_dom.get(child).parent == doc && ((r_result.styles[slot].overflow_x == OVERFLOW_VISIBLE && r_result.styles[slot].overflow_y == OVERFLOW_VISIBLE) != (ns.overflow_x == OVERFLOW_VISIBLE && ns.overflow_y == OVERFLOW_VISIBLE));
 			if (had_old) {
 				diff = css_diff_styles(r_result.styles[slot], ns);
 				bool only_custom = false;
@@ -3054,11 +3172,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		const bool subtree = parent_subtree || (dirty_bits & DIRTY_SUBTREE_STYLE) || container_restyle;
 		const bool children_changed = (dirty_bits & DIRTY_CHILDREN_CHANGED) != 0;
 		cn2.dirty &= ~STYLE_BITS;
-		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree);
+		bool descend = cn2.first_child != INVALID_NODE && (need || child_dirty || parent_force || subtree || root_overflow_flip);
 		(void)parent_node;
 		(void)changed;
 		if (descend) {
-			bool force_children = subtree || (need && (inherits_changed || I.has_structural_nonsubject)) || (I.has_structural && children_changed);
+			bool force_children = subtree || (need && (inherits_changed || I.has_structural_nonsubject)) || (I.has_structural && children_changed) || root_overflow_flip;
 			// Children of a node forced only for its custom properties keep that reason when nothing else forces them.
 			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural && children_changed);
 			I.filter.add(hash_tag(cn2.tag));

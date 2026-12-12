@@ -1,0 +1,879 @@
+/**************************************************************************/
+/*  html_ui_styles_pane.cpp                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "html_ui_styles_pane.h"
+
+#include "core/input/input_event.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "editor/editor_string_names.h"
+#include "editor/themes/editor_scale.h"
+#include "scene/gui/button.h"
+#include "scene/gui/check_box.h"
+#include "scene/gui/code_edit.h"
+#include "scene/gui/label.h"
+#include "scene/gui/scroll_container.h"
+#include "scene/gui/separator.h"
+#include "scene/gui/split_container.h"
+#include "scene/resources/style_box_flat.h"
+
+namespace {
+
+void unfocus(Control *p_control) {
+	if (p_control && p_control->is_inside_tree()) {
+		p_control->release_focus();
+	}
+}
+
+void focus(Control *p_control) {
+	if (p_control && p_control->is_inside_tree()) {
+		p_control->grab_focus();
+	}
+}
+
+bool dark_theme(const Control *p_control) {
+	return p_control->get_theme_color(SceneStringName(font_color), SNAME("Label")).get_luminance() > 0.5f;
+}
+
+Color name_color(const Control *p_control) {
+	return dark_theme(p_control) ? Color(0.55, 0.78, 1.0) : Color(0.1, 0.3, 0.7);
+}
+
+Color value_color(const Control *p_control) {
+	return dark_theme(p_control) ? Color(0.95, 0.72, 0.5) : Color(0.65, 0.3, 0.05);
+}
+
+Color dim_color(const Control *p_control) {
+	Color c = p_control->get_theme_color(SceneStringName(font_color), SNAME("Label"));
+	c.a = 0.5f;
+	return c;
+}
+
+} // namespace
+
+// ---- The field ----
+
+HtmlUIStyleField::HtmlUIStyleField() {
+	set_flat(true);
+	set_expand_to_text_length_enabled(true);
+	set_select_all_on_focus(false);
+	set_context_menu_enabled(false);
+	add_theme_constant_override("minimum_character_width", 1);
+}
+
+void HtmlUIStyleField::set_strike(bool p_strike) {
+	strike = p_strike;
+	queue_redraw();
+}
+
+void HtmlUIStyleField::set_committed(const String &p_text) {
+	committed = p_text;
+}
+
+void HtmlUIStyleField::_notification(int p_what) {
+	switch (p_what) {
+		case NOTIFICATION_ENTER_TREE: {
+			// Once: an override raises THEME_CHANGED itself.
+			if (styled) {
+				break;
+			}
+			styled = true;
+			Ref<StyleBoxEmpty> none;
+			none.instantiate();
+			none->set_content_margin_all(1);
+			Ref<StyleBoxFlat> focus;
+			focus.instantiate();
+			focus->set_bg_color(Color(1, 1, 1, 0.07));
+			focus->set_border_width(SIDE_BOTTOM, 1);
+			focus->set_border_color(get_theme_color(SNAME("accent_color"), EditorStringName(Editor)));
+			focus->set_content_margin_all(1);
+			add_theme_style_override(SNAME("normal"), none);
+			add_theme_style_override("read_only", none);
+			add_theme_style_override("focus", focus);
+		} break;
+		case NOTIFICATION_DRAW: {
+			if (strike && !get_text().is_empty()) {
+				Ref<Font> font = get_theme_font(SceneStringName(font));
+				const int fs = get_theme_font_size(SceneStringName(font_size));
+				const Size2 ts = font->get_string_size(get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs);
+				const float y = Math::round(get_size().y * 0.5f);
+				const float x = get_theme_stylebox(SNAME("normal"))->get_margin(SIDE_LEFT);
+				draw_line(Point2(x, y), Point2(x + ts.x, y), get_theme_color(SceneStringName(font_color)), MAX(1.0f, EDSCALE));
+			}
+		} break;
+	}
+}
+
+void HtmlUIStyleField::gui_input(const Ref<InputEvent> &p_event) {
+	Ref<InputEventKey> k = p_event;
+	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE && has_focus()) {
+		set_text(committed);
+		release_focus();
+		accept_event();
+		return;
+	}
+	LineEdit::gui_input(p_event);
+}
+
+// ---- The pane ----
+
+void HtmlUIStylesPane::_bind_methods() {
+	ADD_SIGNAL(MethodInfo("style_op", PropertyInfo(Variant::DICTIONARY, "edit")));
+	ADD_SIGNAL(MethodInfo("source_requested", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
+}
+
+HtmlUIStylesPane::HtmlUIStylesPane() {
+	HBoxContainer *bar = memnew(HBoxContainer);
+	add_child(bar);
+	filter = memnew(LineEdit);
+	filter->set_placeholder(TTR("Filter"));
+	filter->set_clear_button_enabled(true);
+	filter->set_h_size_flags(SIZE_EXPAND_FILL);
+	filter->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIStylesPane::_apply_filter).unbind(1));
+	bar->add_child(filter);
+	new_rule_button = memnew(Button);
+	new_rule_button->set_text(TTR("+ New rule"));
+	new_rule_button->set_tooltip_text(TTR("Add a style rule for the selected element to a stylesheet of the page. It is saved to the file as soon as it has a declaration."));
+	new_rule_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_new_rule_pressed));
+	bar->add_child(new_rule_button);
+	source_toggle = memnew(Button);
+	source_toggle->set_text(TTR("File"));
+	source_toggle->set_toggle_mode(true);
+	source_toggle->set_pressed(true);
+	source_toggle->set_tooltip_text(TTR("Show the file the last edit was saved to."));
+	source_toggle->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIStylesPane::_source_toggled));
+	bar->add_child(source_toggle);
+
+	VSplitContainer *split = memnew(VSplitContainer);
+	split->set_v_size_flags(SIZE_EXPAND_FILL);
+	add_child(split);
+	scroll = memnew(ScrollContainer);
+	scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+	scroll->set_custom_minimum_size(Size2(0, 120) * EDSCALE);
+	scroll->set_v_size_flags(SIZE_EXPAND_FILL);
+	split->add_child(scroll);
+	VBoxContainer *vb = memnew(VBoxContainer);
+	vb->set_h_size_flags(SIZE_EXPAND_FILL);
+	scroll->add_child(vb);
+	content = vb;
+
+	VBoxContainer *src = memnew(VBoxContainer);
+	src->set_custom_minimum_size(Size2(0, 100) * EDSCALE);
+	split->add_child(src);
+	source_box = src;
+	source_label = memnew(Label);
+	source_label->set_text(TTR("No edit saved yet."));
+	source_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+	src->add_child(source_label);
+	source_view = memnew(CodeEdit);
+	source_view->set_editable(false);
+	source_view->set_v_size_flags(SIZE_EXPAND_FILL);
+	source_view->set_draw_line_numbers(true);
+	source_view->set_line_folding_enabled(false);
+	src->add_child(source_view);
+
+	status = memnew(Label);
+	status->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+	add_child(status);
+}
+
+HtmlUIStylesPane::~HtmlUIStylesPane() {
+	for (Row *r : rows) {
+		memdelete(r);
+	}
+	for (Block *b : blocks) {
+		memdelete(b);
+	}
+}
+
+void HtmlUIStylesPane::_source_toggled(bool p_on) {
+	source_box->set_visible(p_on);
+}
+
+void HtmlUIStylesPane::set_status(const String &p_text, bool p_error) {
+	status->set_text(p_text);
+	status->add_theme_color_override(SceneStringName(font_color), p_error ? Color(1.0, 0.45, 0.4) : get_theme_color(SceneStringName(font_color), SNAME("Label")));
+}
+
+void HtmlUIStylesPane::clear_source() {
+	source_label->set_text(TTR("No edit saved yet."));
+	source_view->set_text(String());
+	highlighted_lines.clear();
+}
+
+void HtmlUIStylesPane::show_source(const String &p_file, const String &p_text, int p_from_line, int p_to_line) {
+	source_label->set_text(p_file);
+	if (source_view->get_text() != p_text) {
+		source_view->set_text(p_text);
+	}
+	for (int line : highlighted_lines) {
+		if (line < source_view->get_line_count()) {
+			source_view->set_line_background_color(line, Color(0, 0, 0, 0));
+		}
+	}
+	highlighted_lines.clear();
+	if (p_from_line > 0) {
+		for (int l = p_from_line; l <= MAX(p_from_line, p_to_line) && l <= source_view->get_line_count(); l++) {
+			source_view->set_line_background_color(l - 1, Color(0.3, 0.6, 0.3, 0.35));
+			highlighted_lines.push_back(l - 1);
+		}
+		source_view->set_caret_line(MIN(p_from_line - 1, source_view->get_line_count() - 1));
+		source_view->center_viewport_to_caret();
+	}
+}
+
+void HtmlUIStylesPane::show_source_at(const String &p_file, const String &p_text, int p_line) {
+	show_source(p_file, p_text, p_line, p_line);
+}
+
+bool HtmlUIStylesPane::is_editing() const {
+	for (const Row *r : rows) {
+		if ((r->name && r->name->has_focus() && r->name->is_dirty()) || (r->value && r->value->has_focus() && r->value->is_dirty())) {
+			return true;
+		}
+		if (r->is_new && r->name && (r->name->has_focus() || r->value->has_focus())) {
+			return true;
+		}
+	}
+	for (const Block *b : blocks) {
+		if (b->selector_field && b->selector_field->has_focus()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void HtmlUIStylesPane::set_sections(const Array &p_sections) {
+	if (is_editing()) {
+		deferred_sections = p_sections;
+		has_deferred = true;
+		return;
+	}
+	has_deferred = false;
+	sections = p_sections;
+	_rebuild();
+}
+
+void HtmlUIStylesPane::_flush_deferred() {
+	if (has_deferred && !is_editing()) {
+		has_deferred = false;
+		sections = deferred_sections;
+		_rebuild();
+	}
+}
+
+void HtmlUIStylesPane::_field_focus_exited() {
+	if (has_deferred) {
+		callable_mp(this, &HtmlUIStylesPane::_flush_deferred).call_deferred();
+	}
+}
+
+void HtmlUIStylesPane::_clear() {
+	for (Row *r : rows) {
+		memdelete(r);
+	}
+	rows.clear();
+	for (Block *b : blocks) {
+		memdelete(b);
+	}
+	blocks.clear();
+	while (content->get_child_count() > 0) {
+		Node *c = content->get_child(0);
+		content->remove_child(c);
+		c->queue_free();
+	}
+}
+
+void HtmlUIStylesPane::_add_section_title(const String &p_title) {
+	Label *l = memnew(Label);
+	l->set_text(p_title);
+	l->add_theme_color_override(SceneStringName(font_color), dim_color(this));
+	content->add_child(l);
+}
+
+HtmlUIStylesPane::Block *HtmlUIStylesPane::_block_for_key(const String &p_key) const {
+	for (Block *b : blocks) {
+		if (!b->is_new_rule && String(b->rule.get("key", String())) == p_key) {
+			return b;
+		}
+	}
+	return nullptr;
+}
+
+void HtmlUIStylesPane::_rebuild() {
+	rebuilding = true;
+	_clear();
+	for (int s = 0; s < sections.size(); s++) {
+		const Dictionary section = sections[s];
+		const String title = section.get("title", String());
+		const Array rules = section.get("rules", Array());
+		if (!title.is_empty() && !rules.is_empty()) {
+			_add_section_title(title);
+		}
+		for (int r = 0; r < rules.size(); r++) {
+			_add_rule_block(rules[r]);
+		}
+	}
+	rebuilding = false;
+	_apply_filter();
+
+	if (!pending_rule_key.is_empty()) {
+		Block *b = _block_for_key(pending_rule_key);
+		if (b) {
+			if (pending_new_row) {
+				_add_pressed(blocks.find(b));
+			} else {
+				for (Row *row : rows) {
+					if (row->rule.get("key", String()) == pending_rule_key && String(row->decl.get("property", String())) == pending_property) {
+						HtmlUIStyleField *f = pending_column == 1 ? row->name : row->value;
+						if (f) {
+							focus(f);
+							f->select_all();
+						}
+						break;
+					}
+				}
+			}
+		}
+	}
+	pending_rule_key = String();
+	pending_property = String();
+	pending_new_row = false;
+	pending_column = 0;
+}
+
+int HtmlUIStylesPane::_add_rule_block(const Dictionary &p_rule, bool p_new_rule) {
+	Block *b = memnew(Block);
+	b->rule = p_rule;
+	b->is_new_rule = p_new_rule;
+	b->selector = p_rule.get("selector", String());
+	const int block_index = blocks.size();
+	blocks.push_back(b);
+	const bool ua = String(p_rule.get("kind", String())) == "ua";
+	const bool editable = bool(p_rule.get("editable", false));
+
+	VBoxContainer *box = memnew(VBoxContainer);
+	box->add_theme_constant_override("separation", 0);
+	content->add_child(box);
+	b->box = box;
+	HSeparator *sep = memnew(HSeparator);
+	box->add_child(sep);
+
+	HBoxContainer *head = memnew(HBoxContainer);
+	box->add_child(head);
+	if (p_new_rule) {
+		HtmlUIStyleField *sel = memnew(HtmlUIStyleField);
+		sel->set_text(b->selector);
+		sel->add_theme_color_override(SceneStringName(font_color), value_color(this));
+		sel->set_placeholder(TTR("selector"));
+		sel->set_h_size_flags(SIZE_EXPAND_FILL);
+		head->add_child(sel);
+		b->selector_field = sel;
+		sel->connect(SceneStringName(focus_exited), callable_mp(this, &HtmlUIStylesPane::_field_focus_exited));
+	} else {
+		Label *sel = memnew(Label);
+		sel->set_text(b->selector);
+		sel->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+		sel->set_clip_text(true);
+		sel->set_h_size_flags(SIZE_EXPAND_FILL);
+		sel->set_tooltip_text(b->selector);
+		sel->add_theme_color_override(SceneStringName(font_color), ua ? dim_color(this) : value_color(this));
+		head->add_child(sel);
+	}
+	Label *open = memnew(Label);
+	open->set_text("{");
+	head->add_child(open);
+	const String location = p_rule.get("location", String());
+	if (!location.is_empty()) {
+		Button *loc = memnew(Button);
+		loc->set_flat(true);
+		loc->set_text(location);
+		loc->set_tooltip_text(String(p_rule.get("file", String())));
+		loc->add_theme_color_override(SceneStringName(font_color), dim_color(this));
+		const String file = p_rule.get("file", String());
+		const int line = p_rule.get("line", 0);
+		if (!file.is_empty() && !ua) {
+			loc->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_location_pressed).bind(file, line));
+		} else {
+			loc->set_disabled(true);
+		}
+		head->add_child(loc);
+	}
+	if (editable && !p_new_rule) {
+		Button *add = memnew(Button);
+		add->set_flat(true);
+		add->set_text("+");
+		add->set_tooltip_text(TTR("Add a declaration to this rule."));
+		add->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_add_pressed).bind(block_index));
+		head->add_child(add);
+	}
+
+	VBoxContainer *rows_box = memnew(VBoxContainer);
+	rows_box->add_theme_constant_override("separation", 0);
+	box->add_child(rows_box);
+	b->rows_parent = rows_box;
+	const Array decls = p_rule.get("decls", Array());
+	for (int i = 0; i < decls.size(); i++) {
+		_add_row(b, decls[i], false);
+	}
+	Label *close = memnew(Label);
+	close->set_text("}");
+	box->add_child(close);
+	b->closing = close;
+	return block_index;
+}
+
+int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_new) {
+	Row *row = memnew(Row);
+	row->rule = p_block->rule;
+	row->decl = p_decl;
+	row->is_new = p_new;
+	const int index = rows.size();
+	rows.push_back(row);
+	const bool ua = String(p_block->rule.get("kind", String())) == "ua";
+	const bool editable = bool(p_block->rule.get("editable", false)) && bool(p_decl.get("editable", true));
+	const bool disabled = p_decl.get("disabled", false);
+	const bool overridden = bool(p_decl.get("overridden", false)) && !disabled;
+
+	HBoxContainer *line = memnew(HBoxContainer);
+	line->add_theme_constant_override("separation", 2);
+	p_block->rows_parent->add_child(line);
+	row->line = line;
+	Control *indent = memnew(Control);
+	indent->set_custom_minimum_size(Size2(10, 0) * EDSCALE);
+	line->add_child(indent);
+
+	CheckBox *check = memnew(CheckBox);
+	check->set_pressed_no_signal(!disabled);
+	check->set_disabled(!editable || p_new);
+	check->set_tooltip_text(TTR("Switch this declaration on or off. Off, it is commented out in the file."));
+	check->connect(SceneStringName(toggled), callable_mp(this, &HtmlUIStylesPane::_toggled).bind(index));
+	line->add_child(check);
+	row->check = check;
+
+	HtmlUIStyleField *name = memnew(HtmlUIStyleField);
+	name->set_text(p_decl.get("property", String()));
+	name->set_committed(name->get_text());
+	name->set_editable(editable);
+	if (p_new) {
+		name->set_placeholder(TTR("property"));
+	}
+	name->add_theme_color_override(SceneStringName(font_color), ua || disabled ? dim_color(this) : name_color(this));
+	line->add_child(name);
+	row->name = name;
+	Label *colon = memnew(Label);
+	colon->set_text(":");
+	line->add_child(colon);
+
+	String shown = p_decl.get("value", String());
+	if (bool(p_decl.get("important", false))) {
+		shown += " !important";
+	}
+	HtmlUIStyleField *value = memnew(HtmlUIStyleField);
+	value->set_text(shown);
+	value->set_committed(shown);
+	value->set_editable(editable);
+	value->set_h_size_flags(SIZE_EXPAND_FILL);
+	if (p_new) {
+		value->set_placeholder(TTR("value"));
+	}
+	value->add_theme_color_override(SceneStringName(font_color), ua || disabled ? dim_color(this) : get_theme_color(SceneStringName(font_color), SNAME("Label")));
+	line->add_child(value);
+	row->value = value;
+	Label *semi = memnew(Label);
+	semi->set_text(";");
+	line->add_child(semi);
+	if (overridden) {
+		name->set_strike(true);
+		value->set_strike(true);
+		name->set_tooltip_text(TTR("Overridden by a rule that wins over this one."));
+		value->set_tooltip_text(TTR("Overridden by a rule that wins over this one."));
+	}
+	if (editable && !p_new) {
+		Button *rm = memnew(Button);
+		rm->set_flat(true);
+		rm->set_text(String::utf8("×"));
+		rm->set_tooltip_text(TTR("Remove this declaration from the file."));
+		rm->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_remove_row).bind(index));
+		line->add_child(rm);
+	}
+	if (editable) {
+		name->connect("text_submitted", callable_mp(this, &HtmlUIStylesPane::_name_submitted).bind(index));
+		value->connect("text_submitted", callable_mp(this, &HtmlUIStylesPane::_value_submitted).bind(index));
+		name->connect(SceneStringName(focus_exited), callable_mp(this, &HtmlUIStylesPane::_name_blur).bind(index));
+		value->connect(SceneStringName(focus_exited), callable_mp(this, &HtmlUIStylesPane::_value_blur).bind(index));
+	}
+	return index;
+}
+
+// ---- Edits ----
+
+void HtmlUIStylesPane::_emit_edit(const String &p_kind, const Dictionary &p_rule, const Dictionary &p_decl, const String &p_name, const String &p_value, const String &p_selector) {
+	Dictionary edit;
+	edit["kind"] = p_kind;
+	edit["rule"] = p_rule;
+	edit["decl"] = p_decl;
+	edit["name"] = p_name;
+	edit["value"] = p_value;
+	edit["selector"] = p_selector;
+	emit_signal(SNAME("style_op"), edit);
+}
+
+void HtmlUIStylesPane::_commit_name(int p_row, bool p_enter) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	if (row->is_new) {
+		if (p_enter) {
+			if (row->name->get_text().strip_edges().is_empty()) {
+				_cancel_new(p_row);
+			} else {
+				focus(row->value);
+			}
+		}
+		return;
+	}
+	const String text = row->name->get_text().strip_edges();
+	if (text == row->name->get_committed()) {
+		if (p_enter) {
+			focus(row->value);
+		}
+		return;
+	}
+	row->name->set_committed(text);
+	if (text.is_empty()) {
+		_emit_edit("remove", row->rule, row->decl);
+		return;
+	}
+	pending_rule_key = row->rule.get("key", String());
+	pending_property = text.to_lower();
+	pending_column = p_enter ? 2 : 0;
+	_emit_edit("rename", row->rule, row->decl, text);
+}
+
+void HtmlUIStylesPane::_commit_value(int p_row, bool p_enter) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	if (row->is_new) {
+		_commit_new(p_row, !p_enter);
+		return;
+	}
+	const String text = row->value->get_text().strip_edges();
+	if (text == row->value->get_committed()) {
+		return;
+	}
+	row->value->set_committed(text);
+	if (p_enter) {
+		unfocus(row->value);
+	}
+	_emit_edit("set_value", row->rule, row->decl, String(), text);
+}
+
+void HtmlUIStylesPane::_commit_new(int p_row, bool p_from_blur) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	if (row->committed) {
+		return;
+	}
+	const String name = row->name->get_text().strip_edges();
+	const String value = row->value->get_text().strip_edges();
+	if (name.is_empty() || value.is_empty()) {
+		if (p_from_blur && !row->name->has_focus() && !row->value->has_focus()) {
+			callable_mp(this, &HtmlUIStylesPane::_cancel_new).call_deferred(p_row);
+		}
+		return;
+	}
+	row->committed = true;
+	// A block that is a new rule has its selector in the header.
+	for (int b = 0; b < blocks.size(); b++) {
+		if (blocks[b]->is_new_rule && blocks[b]->rule == row->rule) {
+			_new_rule_commit(b, p_from_blur);
+			return;
+		}
+	}
+	pending_rule_key = row->rule.get("key", String());
+	pending_new_row = !p_from_blur; // Enter: the next declaration, as the dev tools do.
+	unfocus(row->value);
+	_emit_edit("add", row->rule, Dictionary(), name, value);
+}
+
+void HtmlUIStylesPane::_new_rule_commit(int p_block, bool p_from_blur) {
+	ERR_FAIL_INDEX(p_block, blocks.size());
+	Block *b = blocks[p_block];
+	const String selector = b->selector_field ? b->selector_field->get_text().strip_edges() : b->selector;
+	Row *row = nullptr;
+	for (Row *r : rows) {
+		if (r->is_new && r->rule == b->rule) {
+			row = r;
+		}
+	}
+	if (!row || selector.is_empty()) {
+		return;
+	}
+	Dictionary edit;
+	edit["kind"] = "new_rule";
+	edit["rule"] = b->rule;
+	edit["decl"] = Dictionary();
+	edit["selector"] = selector;
+	edit["name"] = row->name->get_text().strip_edges();
+	edit["value"] = row->value->get_text().strip_edges();
+	unfocus(row->value);
+	emit_signal(SNAME("style_op"), edit);
+}
+
+void HtmlUIStylesPane::_cancel_new(int p_row) {
+	if (p_row < 0 || p_row >= rows.size() || !rows[p_row]->is_new || rows[p_row]->committed) {
+		return;
+	}
+	Row *row = rows[p_row];
+	if (row->name->has_focus() || row->value->has_focus()) {
+		return;
+	}
+	// Dropping the transient row (or rule) is the same as rebuilding what the host last gave.
+	_rebuild();
+}
+
+void HtmlUIStylesPane::_remove_row(int p_row) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	_emit_edit("remove", row->rule, row->decl);
+}
+
+void HtmlUIStylesPane::_toggled(bool p_on, int p_row) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	if (rebuilding) {
+		return;
+	}
+	Row *row = rows[p_row];
+	const bool was_disabled = row->decl.get("disabled", false);
+	if (p_on && was_disabled) {
+		_emit_edit("enable", row->rule, row->decl);
+	} else if (!p_on && !was_disabled) {
+		_emit_edit("disable", row->rule, row->decl);
+	}
+}
+
+void HtmlUIStylesPane::_name_submitted(const String &, int p_row) {
+	_commit_name(p_row, true);
+}
+
+void HtmlUIStylesPane::_value_submitted(const String &, int p_row) {
+	_commit_value(p_row, true);
+}
+
+void HtmlUIStylesPane::_name_blur(int p_row) {
+	if (rebuilding || p_row >= rows.size()) {
+		_field_focus_exited();
+		return;
+	}
+	if (!rows[p_row]->is_new) {
+		_commit_name(p_row, false);
+	}
+	_field_focus_exited();
+}
+
+void HtmlUIStylesPane::_value_blur(int p_row) {
+	if (rebuilding || p_row >= rows.size()) {
+		_field_focus_exited();
+		return;
+	}
+	_commit_value(p_row, false);
+	_field_focus_exited();
+}
+
+void HtmlUIStylesPane::_add_pressed(int p_block) {
+	ERR_FAIL_INDEX(p_block, blocks.size());
+	Block *b = blocks[p_block];
+	// One blank row at a time.
+	for (Row *r : rows) {
+		if (r->is_new && !r->committed && r->rule == b->rule) {
+			focus(r->name);
+			return;
+		}
+	}
+	Dictionary blank;
+	blank["property"] = String();
+	blank["value"] = String();
+	blank["important"] = false;
+	blank["overridden"] = false;
+	blank["disabled"] = false;
+	blank["editable"] = true;
+	blank["declaration_index"] = -1;
+	const int index = _add_row(b, blank, true);
+	// The blank row sits before the closing brace, which the rows container already guarantees.
+	focus(rows[index]->name);
+}
+
+void HtmlUIStylesPane::_location_pressed(const String &p_file, int p_line) {
+	emit_signal(SNAME("source_requested"), p_file, p_line);
+}
+
+void HtmlUIStylesPane::_new_rule_pressed() {
+	for (Block *b : blocks) {
+		if (b->is_new_rule) {
+			focus(b->selector_field);
+			return;
+		}
+	}
+	Dictionary rule;
+	rule["key"] = "new-rule";
+	rule["kind"] = "link";
+	rule["selector"] = new_rule_selector;
+	rule["editable"] = true;
+	rule["location"] = TTR("new rule");
+	rule["decls"] = Array();
+	const int b = _add_rule_block(rule, true);
+	content->move_child(blocks[b]->box, 0);
+	_add_pressed(b);
+	focus(blocks[b]->selector_field);
+	blocks[b]->selector_field->select_all();
+}
+
+// ---- Filter and description ----
+
+void HtmlUIStylesPane::_apply_filter() {
+	const String needle = filter->get_text().strip_edges().to_lower();
+	HashMap<Control *, bool> block_has_match;
+	for (Row *r : rows) {
+		const bool show = needle.is_empty() || r->is_new || r->name->get_text().to_lower().contains(needle) || r->value->get_text().to_lower().contains(needle);
+		r->line->set_visible(show);
+		if (show) {
+			block_has_match[r->line->get_parent_control()] = true;
+		}
+	}
+	for (Block *b : blocks) {
+		const bool show = needle.is_empty() || b->is_new_rule || b->selector.to_lower().contains(needle) || block_has_match.has(b->rows_parent);
+		b->box->set_visible(show);
+	}
+}
+
+HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_row(const String &p_selector, const String &p_property, bool p_disabled) const {
+	for (Row *r : rows) {
+		if (r->is_new) {
+			continue;
+		}
+		if (String(r->rule.get("selector", String())) == p_selector && String(r->decl.get("property", String())) == p_property && bool(r->decl.get("disabled", false)) == p_disabled) {
+			return r;
+		}
+	}
+	return nullptr;
+}
+
+Vector<String> HtmlUIStylesPane::describe_rows() const {
+	Vector<String> out;
+	for (const Row *r : rows) {
+		if (r->is_new) {
+			continue;
+		}
+		String flags;
+		if (bool(r->decl.get("overridden", false)) && !bool(r->decl.get("disabled", false))) {
+			flags += " struck";
+		}
+		if (bool(r->decl.get("disabled", false))) {
+			flags += " off";
+		}
+		if (String(r->rule.get("kind", String())) == "ua") {
+			flags += " ua";
+		}
+		out.push_back(vformat("%s | %s: %s |%s", String(r->rule.get("selector", String())), r->name->get_text(), r->value->get_text(), flags));
+	}
+	return out;
+}
+
+bool HtmlUIStylesPane::test_set_value(const String &p_selector, const String &p_property, const String &p_value) {
+	Row *r = _find_row(p_selector, p_property);
+	if (!r) {
+		return false;
+	}
+	r->value->set_text(p_value);
+	_commit_value(rows.find(r), true);
+	return true;
+}
+
+bool HtmlUIStylesPane::test_set_name(const String &p_selector, const String &p_property, const String &p_name) {
+	Row *r = _find_row(p_selector, p_property);
+	if (!r) {
+		return false;
+	}
+	r->name->set_text(p_name);
+	_commit_name(rows.find(r), false);
+	return true;
+}
+
+bool HtmlUIStylesPane::test_toggle(const String &p_selector, const String &p_property) {
+	Row *r = _find_row(p_selector, p_property, false);
+	bool was_disabled = false;
+	if (!r) {
+		r = _find_row(p_selector, p_property, true);
+		was_disabled = true;
+	}
+	if (!r) {
+		return false;
+	}
+	r->check->set_pressed(was_disabled); // Emits toggled.
+	return true;
+}
+
+bool HtmlUIStylesPane::test_remove(const String &p_selector, const String &p_property) {
+	Row *r = _find_row(p_selector, p_property);
+	if (!r) {
+		return false;
+	}
+	_remove_row(rows.find(r));
+	return true;
+}
+
+bool HtmlUIStylesPane::test_add(const String &p_selector, const String &p_name, const String &p_value) {
+	for (int b = 0; b < blocks.size(); b++) {
+		if (String(blocks[b]->rule.get("selector", String())) == p_selector && !blocks[b]->is_new_rule) {
+			_add_pressed(b);
+			Row *r = rows[rows.size() - 1];
+			r->name->set_text(p_name);
+			r->value->set_text(p_value);
+			_commit_new(rows.size() - 1, false);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool HtmlUIStylesPane::test_new_rule(const String &p_selector, const String &p_name, const String &p_value) {
+	_new_rule_pressed();
+	for (int b = 0; b < blocks.size(); b++) {
+		if (blocks[b]->is_new_rule) {
+			blocks[b]->selector_field->set_text(p_selector);
+			Row *r = rows[rows.size() - 1];
+			r->name->set_text(p_name);
+			r->value->set_text(p_value);
+			_commit_new(rows.size() - 1, false);
+			return true;
+		}
+	}
+	return false;
+}

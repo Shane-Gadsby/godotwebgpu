@@ -533,3 +533,147 @@ Extension: a `::before`/`::after` with no `position-anchor` resolves its default
 tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
 on every page.
 
+## Counter styles (task 205)
+
+Counter styles live in `style/css_counter_style.{h,cpp}`: `CounterStyleDef` (the descriptors) and `CounterStyles` (the author's
+`@counter-style` rules over the predefined set: the spec's own rules in `style/ua_counter_styles.css`, generated into
+`ua_counter_styles.gen.h`, plus native Chinese longhand, `cjk-ideographic` and `ethiopic-numeric` algorithms), reached through
+`StyleResult::counter_styles`. `ComputedStyle::list_style_type` is a keyword id (0 to 14) or 15 named / 16 string / 17 `symbols()`,
+with the name, string or canonical `symbols()` text in `list_style_ref` (`ContentItem::style` and `style_ref` likewise); layout looks
+the name up when it writes a marker or evaluates `counter()`. `CounterOp` gains `reversed` and `has_value`; a reversed counter with no
+value gets its start from `ReversedScan` in `layout/box_tree.cpp`. `HtmlView.register_property()` registers into
+`StyleEngine::Impl::script_registered`, applied after every `@property` rule when the index is rebuilt (`make_registration()` is
+shared with `@property`).
+
+## Picker and Styles pane (task 230)
+
+`editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
+patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
+that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
+switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+`editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
+files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
+`HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
+apply live; inline `style` edits go as attribute edits. Inspector additions: edit kind `{kind: "sheet_text", sheet_index, text}`;
+`get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
+`get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
+
+## Quirks mode, legacy attributes and used values (task 206)
+
+`Dom::CompatMode` (`COMPAT_NO_QUIRKS`, `COMPAT_LIMITED_QUIRKS`, `COMPAT_QUIRKS`) is set by `html_parse_document()` from lexbor's
+doctype algorithm and read through `get_compat_mode()`, `is_quirks_mode()` and `has_line_height_quirk()`.
+`StyleEngine::set_quirks_mode()` registers a second user agent sheet (the quirks rules) after the first. `Box::content_height` (and
+the cache entry) is what a block container's content needs whatever height it was given: a table cell centres it in its row.
+`VerticalAlign::BASELINE_MIDDLE` is `-webkit-baseline-middle`. `layout/layout_used_values.*` (`layout_used_value_text()`) turns a
+property of a box into its used value for `HtmlView.get_computed_style()`, so getComputedStyle answers used values for sizes,
+margins, paddings and insets once a box exists (tests that want the declared computed value read it through the style engine).
+Link colours: `css_document_link_color()` (style/presentational_hints.h) is the colour behind `-webkit-link` and
+`-webkit-activelink`; the style engine drops its shared styles when the body's link or alink changes. Presentational hints for
+`section` and `row` carry `border-color: inherit` when the table has `border`, `rules` or `bordercolor`.
+
+## Web Animations, Tween bridge and motion path (task 202)
+
+Script API: `HtmlElement.animate()`, `get_animations()`, `css` (an `HtmlCss` proxy), `css/<prop>` and `style/<prop>`,
+`get_transformed_bounding_rect()`; `HtmlView.get_animations()`, `get_timeline_time()` and `css/<selector>/<prop>` properties (the
+editor lists `css/#id/<prop>` for the first 64 elements with an id, never stored). `HtmlAnimation` and `HtmlCss` are abstract
+handle classes. `StyleEngine` gains `create_script_animation`, `get_animation_info`, `get_animations`, `animation_command`,
+`set_animation_timing`, `set_animation_keyframes`, `get_animation_keyframes`, `get_animation_properties`, `get_timeline_time`,
+`get_script_animation_count` and `take_animation_events` (finish, cancel, remove for Animation objects, kept apart from
+`take_events()`, which stays the document's transitionend/animationend). Every animation (transition, CSS animation, script) has an
+`AnimClock` (local time, anchor, rate, paused) and a `uid`; a restyle toggles a CSS animation's pause only when
+`animation-play-state` changes, so a script pause survives. Script animations start on the next frame (pending), apply after CSS
+animations and under transitions, and sample through `anim_sample_keyframes` like CSS ones. Motion: `ComputedStyle::motion`
+(`MotionStyle`, about 0.5 KB with an embedded `BasicShape`: a candidate for a pointer in task 203), geometry in
+`style/motion_path.*`, parse/serialise/mix in `style/css_motion_path.cpp`, the matrix `T(P-o) R(theta) T(o-a)` between the
+individual transform properties and `transform` (`css_element_matrix(style, rect, const MotionBoxes *)`,
+`transform_motion_boxes()`); `has_transform()` is true for an offset path.
+
+## Binding: handler arguments, interpolation, bind:html (task 212)
+
+Handler arguments: `HtmlView::_call_on_handler` evaluates non-literal arguments through `ViewBindings::evaluate_at()` (a fresh
+Program compiled in the row scope found by `_scope_at()`, run with no observation); `$index` and `$item` are substituted in
+`_compile()` (outside quotes) with the innermost scope's names. Interpolation is a Binding with `InterpState` (K_INTERP_TEXT on a
+text node, K_INTERP_ATTR on an element); `_scan_node` collects text nodes containing `{{` only in a row clone or when the node has
+a source span, never under a bind:text parent or a bind:html ancestor. bind:html is K_HTML: `_apply_html` parses with
+html_parse_fragment, then `sanitize_html_children` (an allow-list; its output is never scanned). A row Scope records its bind:for
+binding (`for_id`, `for_serial`) so `_assign_row_variable` writes a bare row variable into the source list.
+`normalize_attribute_name()` lower-cases attribute names except after `bind:class.`; the parser recovers the original case from the
+source. `ViewBindings::_where()` gives every binding message "file:line: path", trusting an offset only if the source still holds
+the text there. Localisation skips what `{{ }}` wrote (`ViewBindings::is_interpolated`).
+
+## Writing modes and ruby (task 186)
+
+Layout runs in frames: flow, flex, grid and table layout are unchanged, and a box with a vertical `writing-mode` is laid out by them
+in a turned logical frame, then mapped back. `layout/layout_frame.h`: `FlowFrame` (H, RL, LR, SLR), `FrameXf` (affine maps between
+box-relative frames), `frame_to_physical`/`physical_to_frame`, `relabel_style` (a physical style seen from a frame; copies live in
+`LayoutTree::frame_views`), `char_is_upright` (UAX #50, `layout/vertical_orientation.inc` from `gen_vertical_orientation.py`),
+`upright_glyph_advance`. `Box::frame` is the box's own flow, `view_frame` the frame of `Box::style` while laying out, `pstyle` the
+physical style, plus `orthogonal`, `frame_root`, `rel_done`, `scroll_min`/`scroll_position()`. `FlowCtx::assign_frames()` relabels
+after the box tree is built and `restore_frames()` undoes it before overflow and scrollbars. `LayoutEngine::layout_cross()` lays a
+box out in its own frame (orthogonal-flow sizing, fallback inline size from `phys_viewport`), maps its subtree with
+`FlowCtx::map_frame_subtree()` and sets `rel_done`; `intrinsic_cross()` answers min/max-content across frames; `layout_root()` turns
+the page when `html` is vertical. Text fragments carry `flow`, `baseline_x`, `central`, `alpha_baseline`, `orientation`,
+`combined`/`combine_scale` and `inset`; `LineBox::baseline_x`. Ruby: `restructure_ruby()` (box_tree.cpp) groups a `display: ruby`
+element's children into columns (`Box::ruby` 1 column, 2 base, 3 annotation); `FlowCtx::layout_ruby_column()`
+(layout/ruby_layout.cpp) lays them out, and `Box::ruby_top/ruby_bottom` count only on a first or last line. A document with ruby or
+a vertical box sets `LayoutTree::has_flows` and always lays out in full (not incremental; a 203 candidate). Form controls keep
+`writing-mode: horizontal-tb` (UA rule). Contract: `ComputedStyle` gained `writing_mode`, `text_orientation`,
+`text_combine_upright`, `ruby_position`, `ruby_align`, `text_emphasis_*`; `Display` gained `DISPLAY_RUBY*`;
+`css_logical_to_physical(prop, rtl, wm)`; `StyleContext::wm`; `LayoutEngine::phys_viewport`. Harness: `<meta name="parity-tolerance"
+content="px">` in a parity fixture, and a `blur` (px) key in pixel `tolerances.json` for text. TextServer is used only for the `vert`
+feature, vertical advances and VORG; it has no per-run orientation, UAX #50 or text-combine, and no `vkrn` in horizontal shaping.
+
+## Drag and drop: Chrome's order, transformed ghosts, pads into Controls (task 216)
+
+`DragDrop::only_over` is Chrome's should_only_fire_drag_over: a step that changes the target sets it, and the next step is a bare
+dragover. `_finish` does the release update and the unaccepted path (`drag`, `dragleave`); keyboard drags skip the release update.
+The default dropEffect for `all`/uninitialized effectAllowed is copy. `ctrl_target` plus `native` is the pad's Controls state: native
+means the Viewport's drag is in progress, and put down branches on `ctrl_target` (`gui_perform_drop_at`) or the page (`_finish`, then
+`gui_cancel_drag`). A touch hand-off with emulate_mouse_from_touch off pushes `DEVICE_ID_EMULATION` mouse events from
+`DragDrop::_push_mouse`; `Touch::ignored` marks fingers put down during a touch drag. `HtmlView::_visual_rect_of(node, scroll)` is
+the transform-aware border-box bounding box (3D context participants through their plane matrix); the ghost replays ancestor layers
+and copies every display-list table. `tests/dragdrop_trace/record.mjs --out chrome_trace.json` re-records the Chrome trace that
+`[HtmlUI][DragDrop][ChromeTrace]` replays (27 scenarios). Not done: drags between HtmlView3D panels (needs a coordinator, task 252).
+
+## Viewport overflow, text-wrap, hyphenation, box-decoration-break (task 214)
+
+Overflow propagation: `ComputedStyle::overflow_propagated`, `propagated_overflow_x/y` and `specified_overflow_x()/y()`; the body's
+`overflow_x/y` is the used value (visible) when it passed its overflow to the viewport, and `StyleResult::viewport_style(dom)` is the
+style whose overflow and scrollbar properties the viewport uses (the root's or the body's). `StyleEngine::update` restyles the root's
+children when its overflow turns visible or stops being visible. `ComputedStyle` gains `box_decoration_break`, `hyphenate_character`,
+`hyphenate_limit_word/before/after`. Inline layout: `Ifc::virt` marks offsets only the dictionary breaks at, `Ifc::hyph[o - 1]` is
+the hyphen width of a line ending at `o`, `Ifc::last_word_start` is the last-word rule, `Ifc::clone_start[o]` the edge a cloned box
+repeats on a line starting at `o`; `Piece::synthetic` marks repeated edges; `score_line_breaks()` is Blink's scorer (pretty and
+balance; off when `clone_start` is non-empty); `line_width()` counts `clone_start` but not the repeated end edge. Paint:
+`emit_inline_decor` draws border-image per fragment (strip plus clip for slice); a box with `has_border_override` ignores it.
+`html_ui_stylebox_serial()`/`html_ui_stylebox_touched()` key stylebox ops, and `HtmlView::_watch_styleboxes()` connects `changed`
+of each StyleBox in the display list. `layout/hyphenation.{h,cpp}` is the dictionary; the build generates
+`layout/hyphenation_data.gen.h` from `layout/hyphenation/*.pat.txt` (licences there and in COPYRIGHT.txt). Parity fixtures named
+`hyph_*` need Chrome's hyphenation dictionaries (chrome_dump.mjs copies `hyphen-data/`). `tests/pixel/resources_check.sh` and
+`tests/pixel/resources_web/run.sh` check `-godot-stylebox` and `-godot-material` pixels per renderer.
+
+## Emoji and system fonts (task 244)
+
+Font fallback order: page families, theme font, per-language list, general list, (editor builds) the engine's Noto faces, then the
+emoji face (`html_ui/text/emoji_font`, `FontResolver::set_emoji_font`), then the TextServer's per-glyph system fallback.
+`FontResolver::is_system_fonts_enabled()` (setting `html_ui/text/system_fonts` and the platform's `system_fonts` feature) decides
+whether SystemFonts and that fallback exist: when false every FontFile in the chain gets `allow_system_fallback=false` (a private copy
+for the theme default), which is also how native tests run the web export's path. Emoji presentation runs (the text server's
+`ScriptIterator`, tag sequences included) skip text faces while a colour face is in the list or the system fallback is on. Engine
+fixes that reach Controls too: `OS_LinuxBSD::get_system_font_path_for_text()` no longer counts the terminating NUL in the fontconfig
+charset (it picked a font mapping U+0000 and drew a hex box), `_find_sys_font_for_text` ignores variation selectors, ZWJ and tags
+when querying, and `ScriptIterator` keeps U+E0020..E007F in the emoji run. Colour bitmap emoji are ~0.79x Chrome's size (Godot
+scales a strike by its width): task 255 changes that for HtmlView only. `tests/pixel/emoji_run.sh` is the Chrome comparison and
+`tests/fonts/TestEmoji.ttf` the test colour face.
+
+## Pixel-snapped boxes and collapsed borders (task 247)
+
+Painter: `PAINT_BOX`, `PAINT_OUTLINE` and `PAINT_FOCUS_RING` rects snap to whole pixels (`snap_box_rect`, Blink's
+PixelSnappedIntRect); the display list keeps the layout's fractional geometry, so hit testing is unchanged, and gradient/image layers
+and the mask path do not snap. The border ring is `max(cov_o - cov_i, 0)` (the old `cov_o * (1 - cov_i)` left a hairline on a side
+without a border at a fractional edge). Collapsed borders: `resolve_collapsed_borders` records each grid segment's winner (widest, then
+style, then cell over table, then top/left first; `hidden` removes it) in `Box::collapsed_paint` (a bit per side); the display list
+builder emits those lines once, full width, centred on the grid line, after the table's cell backgrounds (`emit_collapsed_borders`),
+and boxes with `has_border_override` carry no border in their own op. Not done: dashed/dotted patterns as Chrome's, rowspan cells that
+win only part of a side, radius on collapsed cells' border lines.
+

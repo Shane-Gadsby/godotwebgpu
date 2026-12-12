@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "css_values.h"
+#include "presentational_hints.h"
 
 #include "core/math/math_funcs.h"
 
@@ -804,6 +805,13 @@ bool parse_color_value(TokenReader &r, const StyleContext &p_ctx, Color &r_out, 
 				const bool text = css_ascii_eq(k->value, "accentcolortext");
 				const Color accent = p_ctx.style->accent_auto ? Color(0.0f, 0.4588f, 1.0f, 1.0f) : p_ctx.style->accent_color;
 				r_out = text ? (accent.get_luminance() > 0.5f ? Color(0, 0, 0, 1) : Color(1, 1, 1, 1)) : accent;
+				r.next();
+				return true;
+			}
+			// The document's link colours (the body's link and alink attributes): what the UA rules for links use. vlink has no keyword: nothing
+			// matches :visited, as nothing records a history.
+			if (css_ascii_eq(k->value, "-webkit-link") || css_ascii_eq(k->value, "-webkit-activelink")) {
+				r_out = css_document_link_color(p_ctx.dom, css_ascii_eq(k->value, "-webkit-link") ? 0 : 2);
 				r.next();
 				return true;
 			}

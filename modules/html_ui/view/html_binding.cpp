@@ -30,6 +30,7 @@
 
 #include "html_binding.h"
 
+#include "../dom/html_parser.h"
 #include "form_controls.h"
 #include "html_locale_format.h"
 #include "html_view.h"
@@ -120,6 +121,9 @@ struct ViewBindings::Scope {
 	Vector<BindDep> source_deps; // When the path is not known: what the list expression read.
 	HashSet<uint32_t> item_users;
 	HashSet<uint32_t> index_users;
+	// The bind:for binding that made this row: where a write to the bare row variable goes (bind:value="item").
+	uint32_t for_id = UINT32_MAX;
+	uint32_t for_serial = 0;
 };
 
 struct ViewBindings::Program {
@@ -168,6 +172,15 @@ struct ViewBindings::IfState {
 	bool present = true;
 };
 
+// `Hello {{ name }}, {{ count }} left`: the literal pieces around the expressions (literals.size() == programs.size() + 1).
+struct ViewBindings::InterpState {
+	Vector<String> literals;
+	LocalVector<Program> programs;
+	Vector<String> expression_texts;
+	int source_offset = -1; // Where the text or attribute value starts in the view's source (for messages), -1 when unknown.
+	String source; // ... and what it said there, so an offset into some other text is not trusted.
+};
+
 struct ViewBindings::Binding {
 	uint32_t id = 0;
 	uint32_t serial = 0;
@@ -192,6 +205,7 @@ struct ViewBindings::Binding {
 	Vector<String> applied_classes;
 	ForState *for_state = nullptr;
 	IfState *if_state = nullptr;
+	InterpState *interp = nullptr;
 	LocalVector<ObjectID> observed_objects;
 	LocalVector<StringName> root_keys;
 	LocalVector<Scope *> item_scopes; // Scopes whose item this reads / whose index this reads.
@@ -516,9 +530,57 @@ static int phase_of(int p_kind) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Compiling an expression
 
-bool ViewBindings::_compile(Program &r_program, const String &p_text, Scope *p_scope, String &r_error) {
+// `$index` and `$item` mean the innermost row's index and item whatever its bind:for called them (`remove($index)`); quoted
+// text is left alone, and so is `$` anywhere with no row around.
+template <class ScopeT>
+static String substitute_row_names(const String &p_text, const ScopeT *p_scope) {
+	if (!p_scope || p_text.find_char('$') < 0) {
+		return p_text;
+	}
+	String out;
+	const int n = p_text.length();
+	int i = 0;
+	while (i < n) {
+		const char32_t c = p_text[i];
+		if (c == '"' || c == '\'') {
+			int j = i + 1;
+			while (j < n && p_text[j] != c) {
+				if (p_text[j] == '\\') {
+					j++;
+				}
+				j++;
+			}
+			out += p_text.substr(i, MIN(j + 1, n) - i);
+			i = j + 1;
+			continue;
+		}
+		if (c == '$' && i + 1 < n && is_ident_start(p_text[i + 1]) && (i == 0 || !is_ident_char(p_text[i - 1]))) {
+			int j = i + 1;
+			while (j < n && is_ident_char(p_text[j])) {
+				j++;
+			}
+			const String name = p_text.substr(i + 1, j - i - 1);
+			if (name == "index" && !p_scope->index_names.is_empty()) {
+				out += String(p_scope->index_names[0]);
+				i = j;
+				continue;
+			}
+			if (name == "item") {
+				out += String(p_scope->item_name);
+				i = j;
+				continue;
+			}
+		}
+		out += String::chr(c);
+		i++;
+	}
+	return out;
+}
+
+bool ViewBindings::_compile(Program &r_program, const String &p_original, Scope *p_scope, String &r_error) {
 	r_program = Program();
-	r_program.text = p_text;
+	r_program.text = p_original;
+	const String p_text = substitute_row_names(p_original, p_scope);
 	if (p_text.strip_edges().is_empty()) {
 		r_error = "the expression is empty";
 		return false;
@@ -658,6 +720,9 @@ ViewBindings::~ViewBindings() {
 		if (b->if_state) {
 			memdelete(b->if_state);
 		}
+		if (b->interp) {
+			memdelete(b->interp);
+		}
 		memdelete(b);
 	}
 	if (proxy) {
@@ -700,6 +765,9 @@ void ViewBindings::clear(HtmlView &p_view) {
 		}
 		if (b->if_state) {
 			memdelete(b->if_state);
+		}
+		if (b->interp) {
+			memdelete(b->interp);
 		}
 		memdelete(b);
 	}
@@ -795,6 +863,58 @@ void ViewBindings::_mark_path(const Vector<StringName> &p_path, NodeId p_root, b
 	}
 }
 
+ViewBindings::Binding *ViewBindings::_alloc_binding(HtmlView &p_view, Kind p_kind, NodeId p_node, const StringName &p_attr, Scope *p_scope, NodeId p_root, bool p_has_context) {
+	Dom &dom = p_view.get_dom();
+	Binding *b = memnew(Binding);
+	b->kind = p_kind;
+	b->node = p_node;
+	b->node_generation = dom.get(p_node).generation;
+	b->root_node = p_has_context ? p_root : _resolve_root(p_view, p_node);
+	b->scope = p_scope;
+	b->attr_name = p_attr;
+	b->serial = next_serial++;
+	if (!free_slots.is_empty()) {
+		b->id = free_slots[free_slots.size() - 1];
+		free_slots.resize(free_slots.size() - 1);
+		slots[b->id] = b;
+	} else {
+		b->id = slots.size();
+		slots.push_back(b);
+	}
+	live_count++;
+	return b;
+}
+
+// The row scope an element sits in: the innermost row it is part of.
+ViewBindings::Scope *ViewBindings::_scope_at(HtmlView &p_view, NodeId p_node) const {
+	const Dom &dom = p_view.get_dom();
+	for (NodeId n = p_node; n != INVALID_NODE; n = dom.get(n).parent) {
+		if (HashMap<NodeId, Scope *>::ConstIterator it = row_scopes.find(n)) {
+			return it->value;
+		}
+	}
+	return nullptr;
+}
+
+// "file:line: path" for a message. The line comes from the offset of the text in the view's source, and only when the source
+// still says p_expect there (a node made by innerHTML or a component template has offsets into some other text).
+String ViewBindings::_where(HtmlView &p_view, NodeId p_node, int p_source_offset, const String &p_expect) const {
+	String file = p_view.get_base_path().is_empty() ? String("<string>") : p_view.get_base_path();
+	const String &source = p_view.html_source;
+	if (p_source_offset >= 0 && p_source_offset + p_expect.length() <= source.length() && source.substr(p_source_offset, p_expect.length()) == p_expect) {
+		int line = 1;
+		for (int i = 0; i < p_source_offset; i++) {
+			if (source[i] == '\n') {
+				line++;
+			}
+		}
+		file += ":" + itos(line);
+	}
+	const Dom &dom = p_view.get_dom();
+	const NodeId element = dom.get(p_node).type == NODE_ELEMENT || dom.get(p_node).parent == INVALID_NODE ? p_node : dom.get(p_node).parent; // a text node is named by its element
+	return vformat("%s: %s", file, element_path(dom, element));
+}
+
 void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created) {
 	Dom &dom = p_view.get_dom();
 	const String attr = String(p_attr);
@@ -811,7 +931,13 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	}
 
 	const auto warn = [&](const String &p_message) {
-		const String text = vformat("HtmlView: %s: %s: %s=\"%s\": %s", p_view.get_base_path().is_empty() ? String("<string>") : p_view.get_base_path(), element_path(dom, p_node), attr, p_text, p_message);
+		int offset = -1;
+		for (const Attribute &a : dom.get(p_node).attributes) {
+			if (a.name == p_attr) {
+				offset = a.value_span.begin;
+			}
+		}
+		const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, p_text), attr, p_text, p_message);
 		if (preview) {
 			print_verbose(text);
 		} else {
@@ -835,6 +961,8 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 		kind = K_IF;
 	} else if (rest == "show") {
 		kind = K_SHOW;
+	} else if (rest == "html") {
+		kind = K_HTML;
 	} else if (rest == "value") {
 		kind = K_VALUE;
 	} else if (rest == "checked") {
@@ -857,7 +985,7 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 			unit = "%";
 		}
 	} else {
-		warn("unknown binding; the kinds are bind:text, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:value and bind:checked.");
+		warn("unknown binding; the kinds are bind:text, bind:html, bind:attr.<name>, bind:class[.<name>], bind:style.<property>[.<unit>], bind:if, bind:show, bind:for, bind:key, bind:value and bind:checked.");
 		return;
 	}
 	if (is_template && kind != K_FOR && kind != K_IF) {
@@ -868,25 +996,9 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 		return; // Wrapped by the caller first.
 	}
 
-	Binding *b = memnew(Binding);
-	b->kind = kind;
-	b->node = p_node;
-	b->node_generation = dom.get(p_node).generation;
-	b->root_node = p_has_context ? p_root : _resolve_root(p_view, p_node);
-	b->scope = p_scope;
-	b->attr_name = p_attr;
+	Binding *b = _alloc_binding(p_view, kind, p_node, p_attr, p_scope, p_root, p_has_context);
 	b->target = target;
 	b->unit = unit;
-	b->serial = next_serial++;
-	if (!free_slots.is_empty()) {
-		b->id = free_slots[free_slots.size() - 1];
-		free_slots.resize(free_slots.size() - 1);
-		slots[b->id] = b;
-	} else {
-		b->id = slots.size();
-		slots.push_back(b);
-	}
-	live_count++;
 
 	String source_text = p_text;
 	Scope *proto_parent = p_scope;
@@ -1017,6 +1129,139 @@ void ViewBindings::_register_attribute(HtmlView &p_view, NodeId p_node, const St
 	_mark(*b);
 }
 
+// Splits `Hello {{ name }}, {{ n }} left` into the literal pieces and the expression texts. A `}}` inside quotes or inside a
+// braced dictionary literal does not end an expression. Returns false, with r_error, for a `{{` that is never closed or an
+// empty `{{ }}`.
+static bool split_interpolation(const String &p_text, Vector<String> &r_literals, Vector<String> &r_expressions, String &r_error) {
+	const int n = p_text.length();
+	String literal;
+	int i = 0;
+	while (i < n) {
+		if (i + 1 < n && p_text[i] == '{' && p_text[i + 1] == '{') {
+			int j = i + 2;
+			int depth = 0;
+			int close = -1;
+			while (j < n) {
+				const char32_t c = p_text[j];
+				if (c == '"' || c == '\'') {
+					j++;
+					while (j < n && p_text[j] != c) {
+						if (p_text[j] == '\\') {
+							j++;
+						}
+						j++;
+					}
+				} else if (c == '{') {
+					depth++;
+				} else if (c == '}') {
+					if (depth > 0) {
+						depth--;
+					} else if (j + 1 < n && p_text[j + 1] == '}') {
+						close = j;
+						break;
+					}
+				}
+				j++;
+			}
+			if (close < 0) {
+				r_error = "`{{` is never closed by `}}`.";
+				return false;
+			}
+			const String expression = p_text.substr(i + 2, close - i - 2).strip_edges();
+			if (expression.is_empty()) {
+				r_error = "`{{ }}` holds no expression.";
+				return false;
+			}
+			r_literals.push_back(literal);
+			r_expressions.push_back(expression);
+			literal = String();
+			i = close + 2;
+			continue;
+		}
+		literal += String::chr(p_text[i]);
+		i++;
+	}
+	r_literals.push_back(literal);
+	return true;
+}
+
+// `{{ expression }}` in a text node (p_attr empty) or an attribute value: one binding for the whole text or value, which
+// evaluates every expression and writes the result only when it differs. The result is text (a text node's data, or the value
+// of the attribute), never markup.
+void ViewBindings::_register_interpolation(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_text, int p_source_offset, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created) {
+	Dom &dom = p_view.get_dom();
+	const bool is_attr = !p_attr.is_empty();
+	const StringName key(is_attr ? "{{" + String(p_attr) + "}}" : String("{{text}}"));
+	if (HashMap<NodeId, LocalVector<uint32_t>>::Iterator it = by_node.find(p_node)) {
+		for (const uint32_t id : it->value) {
+			if (slots[id] && slots[id]->attr_name == key) {
+				return;
+			}
+		}
+	}
+	const auto warn = [&](const String &p_message) {
+		const String text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_node, p_source_offset, p_text), is_attr ? vformat("%s=\"%s\"", String(p_attr), p_text) : vformat("{{ }} in \"%s\"", p_text.strip_edges()), p_message);
+		if (preview) {
+			print_verbose(text);
+		} else {
+			WARN_PRINT(text);
+		}
+	};
+	Vector<String> literals, expressions;
+	String error;
+	if (!split_interpolation(p_text, literals, expressions, error)) {
+		warn(error);
+		return;
+	}
+	InterpState *state = memnew(InterpState);
+	state->literals = literals;
+	state->expression_texts = expressions;
+	state->source_offset = p_source_offset;
+	state->source = p_text;
+	state->programs.resize(expressions.size());
+	for (int i = 0; i < expressions.size(); i++) {
+		if (!_compile(state->programs[i], expressions[i], p_scope, error)) {
+			warn(vformat("cannot parse `{{ %s }}`: %s", expressions[i], error));
+			memdelete(state);
+			return;
+		}
+		if (state->programs[i].expr.is_null() && !state->programs[i].whole) {
+			warn(vformat("cannot parse `{{ %s }}`.", expressions[i]));
+			memdelete(state);
+			return;
+		}
+	}
+	Binding *b = _alloc_binding(p_view, is_attr ? K_INTERP_ATTR : K_INTERP_TEXT, p_node, key, p_scope, p_root, p_has_context);
+	b->target = p_attr;
+	b->interp = state;
+	b->prog.text = p_text;
+	b->prog.ok = true;
+	for (const Program &prog : state->programs) {
+		_build_deps(prog, false, b->deps);
+		b->prog.wide = b->prog.wide || prog.wide;
+		for (const Chain &c : prog.chains) {
+			if (c.scope) {
+				(c.is_index ? b->index_scopes : b->item_scopes).push_back(c.scope);
+				(c.is_index ? c.scope->index_users : c.scope->item_users).insert(b->id);
+			}
+		}
+	}
+	if (b->prog.wide) {
+		wide_bindings.insert(b->id);
+	}
+	for (const BindDep &d : b->deps) {
+		if (!d.path.is_empty() && !b->root_keys.has(d.path[0])) {
+			b->root_keys.push_back(d.path[0]);
+			by_root[d.path[0]].insert(b->id);
+		}
+	}
+	by_node[p_node].push_back(b->id);
+	if (r_created) {
+		r_created->push_back(b->id);
+	}
+	_mark(*b);
+}
+
 // `<li bind:for="x in xs">` becomes `<template bind:for="x in xs"><li></li></template>`, in place. Returns the template.
 NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.get_dom();
@@ -1025,6 +1270,14 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 		return INVALID_NODE;
 	}
 	const String for_text = *dom.get_attribute(p_node, StringName("bind:for"));
+	SourceSpan for_span, key_span;
+	for (const Attribute &a : dom.get(p_node).attributes) {
+		if (a.name == StringName("bind:for")) {
+			for_span = a.value_span;
+		} else if (a.name == StringName("bind:key")) {
+			key_span = a.value_span;
+		}
+	}
 	const String *key = dom.get_attribute(p_node, StringName("bind:key"));
 	const String key_text = key ? *key : String();
 	const bool has_key = key != nullptr;
@@ -1032,6 +1285,9 @@ NodeId ViewBindings::_wrap_for_element(HtmlView &p_view, NodeId p_node) {
 	dom.set_attribute(tmpl, StringName("bind:for"), for_text);
 	if (has_key) {
 		dom.set_attribute(tmpl, StringName("bind:key"), key_text);
+	}
+	for (Attribute &a : dom.get_mut(tmpl).attributes) {
+		a.value_span = a.name == StringName("bind:for") ? for_span : key_span; // messages find their line through it
 	}
 	dom.remove_attribute(p_node, StringName("bind:for"));
 	dom.remove_attribute(p_node, StringName("bind:key"));
@@ -1075,6 +1331,23 @@ void ViewBindings::_adopt_template_content(HtmlView &p_view, ForState &p_state) 
 	}
 }
 
+// Where `{{ }}` is not interpolated: text that is code or data.
+static bool interpolation_excluded_tag(const StringName &p_tag) {
+	static const char *names[] = { "script", "style", "textarea", "title", "code", "kbd", "samp", nullptr };
+	const String t = p_tag;
+	for (int i = 0; names[i]; i++) {
+		if (t == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool is_interpolated_attribute(const Attribute &p_attribute) {
+	const String &name = p_attribute.name.string();
+	return p_attribute.value.find("{{") >= 0 && !name.begins_with("bind:") && !name.begins_with("on:");
+}
+
 void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, NodeId p_root, bool p_has_context, LocalVector<uint32_t> *r_created) {
 	Dom &dom = p_view.get_dom();
 	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
@@ -1082,22 +1355,34 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 	}
 	// Collect first: wrapping an element in a <template> changes the tree.
 	LocalVector<NodeId> found;
+	LocalVector<NodeId> found_text;
 	for (NodeId n = p_node; n != INVALID_NODE;) {
 		bool skip_children = false;
 		if (dom.get(n).type == NODE_ELEMENT) {
 			bool has_bind = false;
 			bool has_for = false;
+			bool has_html = false;
 			for (const Attribute &a : dom.get(n).attributes) {
 				const String &name = a.name.string();
 				if (name.begins_with("bind:")) {
 					has_bind = true;
 					has_for = has_for || name == "bind:for";
+					has_html = has_html || name == "bind:html";
+				} else if (is_interpolated_attribute(a)) {
+					has_bind = true;
 				}
 			}
 			if (has_bind) {
 				found.push_back(n);
 			}
-			skip_children = has_for || dom.get(n).tag == tag_template();
+			// A bind:html element's content is data that was sanitised: it is never scanned for bindings.
+			skip_children = has_for || has_html || dom.get(n).tag == tag_template();
+		} else if (dom.get(n).type == NODE_TEXT && dom.get(n).text.find("{{") >= 0) {
+			// Only text that came from markup: a row's template text (p_has_context) or a parsed one. Text a script made with
+			// set_text_content() is data and is never an expression.
+			if (p_has_context || dom.get(n).span.is_valid()) {
+				found_text.push_back(n);
+			}
 		}
 		n = skip_children ? dom.next_skipping_children(n, p_node) : dom.next_in_tree_order(n, p_node);
 	}
@@ -1114,9 +1399,12 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			n = wrapped;
 		}
 		Vector<Attribute> attrs;
+		Vector<Attribute> interpolated;
 		for (const Attribute &a : dom.get(n).attributes) {
 			if (a.name.string().begins_with("bind:")) {
 				attrs.push_back(a);
+			} else if (is_interpolated_attribute(a)) {
+				interpolated.push_back(a);
 			}
 		}
 		// Structure before the rest, so a for binding exists before anything that would read its row variables.
@@ -1129,6 +1417,30 @@ void ViewBindings::_scan_node(HtmlView &p_view, NodeId p_node, Scope *p_scope, N
 			if (a.name != StringName("bind:for")) {
 				_register_attribute(p_view, n, a.name, a.value, p_scope, p_root, p_has_context, r_created);
 			}
+		}
+		if (dom.get(n).tag != tag_template()) {
+			for (const Attribute &a : interpolated) {
+				_register_interpolation(p_view, n, a.name, a.value, a.value_span.begin, p_scope, p_root, p_has_context, r_created);
+			}
+		}
+	}
+	for (NodeId n : found_text) {
+		if (!dom.is_alive(n)) {
+			continue;
+		}
+		const NodeId parent = dom.get(n).parent;
+		if (parent == INVALID_NODE || dom.get(parent).type != NODE_ELEMENT || interpolation_excluded_tag(dom.get(parent).tag) || dom.has_attribute(parent, StringName("bind:text"))) {
+			continue;
+		}
+		bool in_html = false;
+		for (NodeId a = parent; a != INVALID_NODE && dom.get(a).type == NODE_ELEMENT; a = dom.get(a).parent) {
+			if (dom.has_attribute(a, StringName("bind:html"))) {
+				in_html = true;
+				break;
+			}
+		}
+		if (!in_html) {
+			_register_interpolation(p_view, n, StringName(), dom.get(n).text, dom.get(n).span.begin, p_scope, p_root, p_has_context, r_created);
 		}
 	}
 }
@@ -1390,7 +1702,20 @@ void ViewBindings::_report(HtmlView &p_view, Binding &p_binding, const String &p
 	}
 	p_binding.warned = true;
 	const Dom &dom = p_view.get_dom();
-	const String text = vformat("HtmlView: %s: %s: %s=\"%s\": %s", p_view.get_base_path().is_empty() ? String("<string>") : p_view.get_base_path(), element_path(dom, p_binding.node), String(p_binding.attr_name), p_binding.prog.text, p_message);
+	String text;
+	if (p_binding.interp) {
+		text = vformat("HtmlView: %s: %s: %s", _where(p_view, p_binding.node, p_binding.interp->source_offset, p_binding.interp->source), p_binding.kind == K_INTERP_ATTR ? vformat("%s=\"%s\"", String(p_binding.target), p_binding.prog.text) : vformat("{{ }} in \"%s\"", p_binding.prog.text), p_message);
+	} else {
+		int offset = -1;
+		String expect;
+		for (const Attribute &a : dom.get(p_binding.node).attributes) {
+			if (a.name == p_binding.attr_name) {
+				offset = a.value_span.begin;
+				expect = a.value;
+			}
+		}
+		text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_binding.node, offset, expect), String(p_binding.attr_name), p_binding.prog.text, p_message);
+	}
 	if (preview) {
 		print_verbose(text);
 	} else {
@@ -1406,6 +1731,10 @@ void ViewBindings::_process(HtmlView &p_view, Binding &p_binding) {
 	}
 	if (p_binding.suspend > 0) {
 		p_binding.pending = true;
+		return;
+	}
+	if (p_binding.interp) {
+		_process_interpolation(p_view, p_binding);
 		return;
 	}
 	if (!p_binding.prog.ok) {
@@ -1467,6 +1796,40 @@ static bool set_class_present(Dom &p_dom, NodeId p_node, const String &p_class, 
 		p_dom.set_attribute(p_node, StringName("class"), String(" ").join(classes));
 	}
 	return true;
+}
+
+void ViewBindings::_process_interpolation(HtmlView &p_view, Binding &p_binding) {
+	InterpState &state = *p_binding.interp;
+	Dom &dom = p_view.get_dom();
+	String out = state.literals[0];
+	for (uint32_t i = 0; i < state.programs.size(); i++) {
+		Variant value;
+		String error;
+		stats.evaluations++;
+		const Status st = _run(p_view, state.programs[i], p_binding.root_node, value, error, !poll, p_binding.id);
+		if (st == ST_UNAVAILABLE) {
+			return; // No model yet: the text stays as the page wrote it.
+		}
+		if (st == ST_ERROR) {
+			stats.errors++;
+			_report(p_view, p_binding, vformat("`{{ %s }}`: %s", state.expression_texts[i], error));
+			return;
+		}
+		out += variant_to_text(value);
+		out += state.literals[i + 1];
+	}
+	if (p_binding.has_last && String(p_binding.last) == out) {
+		return;
+	}
+	p_binding.last = out;
+	p_binding.has_last = true;
+	stats.dom_writes++;
+	if (p_binding.kind == K_INTERP_ATTR) {
+		set_attribute_noting(p_view, dom, p_binding.node, p_binding.target, &out);
+	} else {
+		dom.set_text(p_binding.node, out);
+		p_view.note_node_changed(dom.get(p_binding.node).parent);
+	}
 }
 
 void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p_value) {
@@ -1602,7 +1965,164 @@ void ViewBindings::_apply(HtmlView &p_view, Binding &p_binding, const Variant &p
 		case K_CHECKED: {
 			_apply_value(p_view, p_binding, p_value);
 		} break;
+		case K_HTML: {
+			_apply_html(p_view, p_binding, p_value);
+		} break;
+		case K_INTERP_TEXT:
+		case K_INTERP_ATTR:
+			break; // _process_interpolation()
 	}
+}
+
+// ---- bind:html ----
+//
+// The markup is parsed like innerHTML, then cleaned: bind:html shows data (an item description, a chat line), not a page. The
+// page's own innerHTML does no cleaning, because there the script is the author; here the text comes from a model.
+//  - Elements outside a small list of text, list, table and link tags are unwrapped (their children stay); the ones that
+//    carry behaviour or load things are dropped with their content: script, style, link, meta, template, iframe, object, embed,
+//    forms and their controls, media, svg, math, and component tags (any tag with a dash).
+//  - Attributes are limited to class, title, lang, dir, and href (a), src, alt, width, height (img), colspan, rowspan (td, th),
+//    start, reversed (ol), datetime (time). So no `on:*`, `bind:*`, `style`, `id` or event attributes survive, and nothing
+//    in the result is ever bound or scanned for `{{ }}`.
+//  - href takes http, https, mailto, `#` anchors and relative paths; src takes http, https, `res://` and relative paths.
+//    `javascript:`, `data:` and the like are removed.
+//  - Comments are removed.
+
+static bool html_tag_allowed(const StringName &p_tag) {
+	static HashSet<StringName> allowed;
+	if (allowed.is_empty()) {
+		static const char *names[] = { "a", "abbr", "b", "bdi", "bdo", "blockquote", "br", "caption", "cite", "code", "col", "colgroup", "data", "dd", "del", "dfn", "div", "dl", "dt", "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li", "mark", "ol", "p", "pre", "q", "rp", "rt", "ruby", "s", "samp", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time", "tr", "u", "ul", "var", "wbr", nullptr };
+		for (int i = 0; names[i]; i++) {
+			allowed.insert(StringName(names[i]));
+		}
+	}
+	return allowed.has(p_tag);
+}
+
+static bool html_tag_dropped(const StringName &p_tag) {
+	static HashSet<StringName> dropped;
+	if (dropped.is_empty()) {
+		static const char *names[] = { "script", "style", "link", "meta", "template", "iframe", "object", "embed", "base", "title", "head", "noscript", "form", "input", "textarea", "select", "option", "optgroup", "button", "audio", "video", "canvas", "svg", "math", "frame", "frameset", "applet", "portal", "dialog", "godot-slot", nullptr };
+		for (int i = 0; names[i]; i++) {
+			dropped.insert(StringName(names[i]));
+		}
+	}
+	return dropped.has(p_tag) || String(p_tag).find_char('-') >= 0;
+}
+
+static bool html_url_allowed(const String &p_value, bool p_allow_res) {
+	String v;
+	for (int i = 0; i < p_value.length(); i++) {
+		const char32_t c = p_value[i];
+		if (c > 32 && c != 127) {
+			v += String::chr(c); // white space and control characters hide a scheme (`java\tscript:`)
+		}
+	}
+	v = v.to_lower();
+	const int colon = v.find_char(':');
+	if (colon < 0) {
+		return true;
+	}
+	const int slash = MIN(MIN(v.find_char('/') < 0 ? INT32_MAX : v.find_char('/'), v.find_char('?') < 0 ? INT32_MAX : v.find_char('?')), v.find_char('#') < 0 ? INT32_MAX : v.find_char('#'));
+	if (slash < colon) {
+		return true; // a relative path that has a colon later on
+	}
+	const String scheme = v.substr(0, colon);
+	return scheme == "http" || scheme == "https" || (scheme == "mailto" && !p_allow_res) || (scheme == "res" && p_allow_res);
+}
+
+static bool html_attribute_allowed(const StringName &p_tag, const String &p_name, const String &p_value) {
+	if (p_name == "class" || p_name == "title" || p_name == "lang" || p_name == "dir") {
+		return true;
+	}
+	const String tag = p_tag;
+	if (tag == "a" && p_name == "href") {
+		return html_url_allowed(p_value, false);
+	}
+	if (tag == "img") {
+		if (p_name == "src") {
+			return html_url_allowed(p_value, true);
+		}
+		return p_name == "alt" || p_name == "width" || p_name == "height";
+	}
+	if ((tag == "td" || tag == "th") && (p_name == "colspan" || p_name == "rowspan")) {
+		return true;
+	}
+	if (tag == "ol" && (p_name == "start" || p_name == "reversed")) {
+		return true;
+	}
+	return tag == "time" && p_name == "datetime";
+}
+
+static void sanitize_html_children(HtmlView &p_view, Dom &p_dom, NodeId p_parent) {
+	NodeId c = p_dom.get(p_parent).first_child;
+	while (c != INVALID_NODE) {
+		const NodeId next = p_dom.get(c).next_sibling;
+		const NodeType type = p_dom.get(c).type;
+		if (type == NODE_COMMENT) {
+			p_view.notify_subtree_removed(c);
+			p_dom.destroy_subtree(c);
+		} else if (type == NODE_ELEMENT) {
+			const StringName tag = p_dom.get(c).tag;
+			if (html_tag_dropped(tag)) {
+				p_view.notify_subtree_removed(c);
+				p_dom.destroy_subtree(c);
+			} else if (!html_tag_allowed(tag)) {
+				sanitize_html_children(p_view, p_dom, c);
+				for (NodeId g = p_dom.get(c).first_child; g != INVALID_NODE;) {
+					const NodeId g_next = p_dom.get(g).next_sibling;
+					p_dom.remove_child(g);
+					p_dom.insert_before(p_parent, g, c);
+					g = g_next;
+				}
+				p_view.notify_subtree_removed(c);
+				p_dom.destroy_subtree(c);
+			} else {
+				Vector<StringName> remove;
+				for (const Attribute &a : p_dom.get(c).attributes) {
+					if (!html_attribute_allowed(tag, a.name.string(), a.value)) {
+						remove.push_back(a.name);
+					}
+				}
+				for (const StringName &name : remove) {
+					p_dom.remove_attribute(c, name);
+				}
+				sanitize_html_children(p_view, p_dom, c);
+			}
+		}
+		c = next;
+	}
+}
+
+void ViewBindings::_apply_html(HtmlView &p_view, Binding &p_binding, const Variant &p_value) {
+	Dom &dom = p_view.get_dom();
+	const NodeId node = p_binding.node;
+	const String markup = variant_to_text(p_value);
+	if (p_binding.has_last && String(p_binding.last) == markup) {
+		return;
+	}
+	p_binding.last = markup;
+	p_binding.has_last = true;
+	stats.dom_writes++;
+	Vector<NodeId> fresh;
+	if (!markup.is_empty()) {
+		if (html_parse_fragment(markup, dom, node, fresh) != OK) {
+			_report(p_view, p_binding, "the markup could not be parsed.");
+			return;
+		}
+	}
+	NodeId c = dom.public_first_child(node);
+	while (c != INVALID_NODE) {
+		const NodeId next = dom.public_next_sibling(c);
+		p_view.notify_subtree_removed(c);
+		dom.destroy_subtree(c);
+		c = next;
+	}
+	for (const NodeId n : fresh) {
+		dom.append_child(node, n);
+	}
+	sanitize_html_children(p_view, dom, node);
+	p_view.note_node_changed(node);
 }
 
 void ViewBindings::_apply_value(HtmlView &p_view, Binding &p_binding, const Variant &p_value) {
@@ -1663,7 +2183,9 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	}
 	const NodeType type = dom.get(p_source).type;
 	if (type == NODE_TEXT) {
-		return dom.create_text(dom.get(p_source).text);
+		const NodeId text = dom.create_text(dom.get(p_source).text);
+		dom.get_mut(text).span = dom.get(p_source).span; // `{{ }}` in it and the line of an error in it
+		return text;
 	}
 	if (type != NODE_ELEMENT) {
 		return INVALID_NODE;
@@ -1673,6 +2195,9 @@ NodeId ViewBindings::_clone(HtmlView &p_view, NodeId p_source, NodeId p_like) {
 	for (uint32_t i = 0; i < dom.get(p_source).attributes.size(); i++) {
 		const Attribute a = dom.get(p_source).attributes[i];
 		dom.set_attribute(clone, a.name, a.value);
+	}
+	for (uint32_t i = 0; i < dom.get(p_source).attributes.size() && i < dom.get(clone).attributes.size(); i++) {
+		dom.get_mut(clone).attributes[i].value_span = dom.get(p_source).attributes[i].value_span; // the line of an error in it
 	}
 	p_view.components.adopt_scope(clone, p_source);
 	for (NodeId c = dom.get(p_source).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
@@ -1701,6 +2226,8 @@ ViewBindings::Row *ViewBindings::_create_row(HtmlView &p_view, Binding &p_bindin
 		s->source_deps = fs.proto.source_deps;
 		s->wild_indexes = fs.proto.wild_indexes;
 		s->wild_indexes.push_back(&s->index);
+		s->for_id = p_binding.id;
+		s->for_serial = p_binding.serial;
 		row->scope = s;
 	}
 	Scope *scope = row->scope ? row->scope : p_binding.scope;
@@ -2181,6 +2708,10 @@ void ViewBindings::_free_binding(HtmlView &p_view, Binding *p_binding, bool p_de
 		}
 		memdelete(st);
 	}
+	if (b.interp) {
+		memdelete(b.interp);
+		b.interp = nullptr;
+	}
 	memdelete(p_binding);
 }
 
@@ -2408,6 +2939,98 @@ static bool convert_for_model(const Variant &p_current, const String &p_text, co
 	return true;
 }
 
+// Writes p_value to the place a chain names. A bare row variable is written into the list the row came from.
+bool ViewBindings::_assign_chain(HtmlView &p_view, const Chain &p_chain, NodeId p_root, uint32_t p_binding_id, const Variant &p_value, String &r_error) {
+	if (p_chain.scope && p_chain.segs.is_empty()) {
+		if (p_chain.is_index) {
+			r_error = "a row's index cannot be written.";
+			return false;
+		}
+		return _assign_row_variable(p_view, p_chain.scope, p_value, r_error);
+	}
+	if (p_chain.segs.is_empty()) {
+		const Variant m = _get_model(p_view, p_root);
+		if (Object *o = m.get_validated_object()) {
+			bool valid = false;
+			o->set(p_chain.root, p_value, &valid);
+			if (valid) {
+				return true;
+			}
+		} else if (m.get_type() == Variant::DICTIONARY) {
+			Dictionary d = m;
+			d[p_chain.root] = p_value;
+			return true;
+		}
+		r_error = "the model does not accept the value (read-only or missing property).";
+		return false;
+	}
+	Variant parent;
+	BindSeg last;
+	if (_resolve_chain(p_view, p_chain, p_root, parent, r_error, false, p_binding_id, true, &last) != ST_OK) {
+		if (r_error.is_empty()) {
+			r_error = "the model is not available.";
+		}
+		return false;
+	}
+	bool valid = false;
+	if (last.is_index) {
+		parent.set(Variant(last.index), p_value, &valid);
+	} else {
+		parent.set_named(last.name, p_value, valid);
+	}
+	if (!valid) {
+		r_error = "the model does not accept the value (read-only or missing property).";
+	}
+	return valid;
+}
+
+// `<input bind:value="name">` inside `name in names`: the value goes to names[index]. The list has to be a plain path (so it
+// can be found again) holding an Array or a Packed array; a packed one is a value, so the changed copy is written back to
+// its own place.
+bool ViewBindings::_assign_row_variable(HtmlView &p_view, Scope *p_scope, const Variant &p_value, String &r_error) {
+	Binding *fb = _get(p_scope->for_id, p_scope->for_serial);
+	if (!fb || !fb->for_state || !fb->prog.ok || !fb->prog.whole) {
+		r_error = "a row variable can be written only when the list is a plain path (`bind:for=\"name in names\"`); bind to a member of it, or to the list by its path.";
+		return false;
+	}
+	const Chain &source_chain = fb->prog.chains[0];
+	Variant source;
+	const Status st = _resolve_chain(p_view, source_chain, fb->root_node, source, r_error, false, fb->id);
+	if (st != ST_OK) {
+		if (r_error.is_empty()) {
+			r_error = "the list is not available.";
+		}
+		return false;
+	}
+	const int64_t index = p_scope->index;
+	if (source.get_type() == Variant::ARRAY) {
+		Array a = source;
+		if (index < 0 || index >= a.size() || a.is_read_only()) {
+			r_error = a.is_read_only() ? String("the list is read-only.") : vformat("the row's position %d is outside the list.", index);
+			return false;
+		}
+		a[index] = p_value;
+	} else if (source.get_type() >= Variant::PACKED_BYTE_ARRAY && source.get_type() <= Variant::PACKED_VECTOR4_ARRAY) {
+		bool valid = false;
+		source.set(Variant(index), p_value, &valid);
+		if (!valid) {
+			r_error = vformat("the %s does not accept the value.", Variant::get_type_name(source.get_type()));
+			return false;
+		}
+		if (!_assign_chain(p_view, source_chain, fb->root_node, fb->id, source, r_error)) {
+			return false;
+		}
+	} else {
+		r_error = vformat("a row of a %s cannot be written; bind:for takes an Array or a Packed array for this.", Variant::get_type_name(source.get_type()));
+		return false;
+	}
+	p_scope->item = p_value;
+	for (const uint32_t u : p_scope->item_users) {
+		_mark_id(u);
+	}
+	return true;
+}
+
 bool ViewBindings::_write_back(HtmlView &p_view, Binding &p_binding) {
 	if (!p_binding.prog.ok || !p_binding.prog.whole) {
 		return false;
@@ -2449,40 +3072,9 @@ bool ViewBindings::_write_back(HtmlView &p_view, Binding &p_binding) {
 	}
 
 	// Assign through the path: the parent is read, the last step is set on it.
-	bool ok = false;
-	if (chain.scope && chain.segs.is_empty()) {
-		_report(p_view, p_binding, "a row variable itself cannot be written; bind to a member of it (`item.name`).");
-		return false;
-	}
-	if (chain.segs.is_empty()) {
-		const Variant m = _get_model(p_view, p_binding.root_node);
-		if (Object *o = m.get_validated_object()) {
-			bool valid = false;
-			o->set(chain.root, value, &valid);
-			ok = valid;
-		} else if (m.get_type() == Variant::DICTIONARY) {
-			Dictionary d = m;
-			d[chain.root] = value;
-			ok = true;
-		}
-	} else {
-		Variant parent;
-		BindSeg last;
-		if (_resolve_chain(p_view, chain, p_binding.root_node, parent, error, false, p_binding.id, true, &last) != ST_OK) {
-			_report(p_view, p_binding, error);
-			return false;
-		}
-		bool valid = false;
-		if (last.is_index) {
-			parent.set(Variant(last.index), value, &valid);
-		} else {
-			parent.set_named(last.name, value, valid);
-		}
-		ok = valid;
-	}
-	if (!ok) {
+	if (!_assign_chain(p_view, chain, p_binding.root_node, p_binding.id, value, error)) {
 		stats.errors++;
-		_report(p_view, p_binding, "the model does not accept the value (read-only or missing property).");
+		_report(p_view, p_binding, error);
 		return false;
 	}
 	stats.write_backs++;
@@ -2539,13 +3131,7 @@ void ViewBindings::form_event(HtmlView &p_view, NodeId p_target) {
 
 Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String &p_name, bool &r_found) {
 	r_found = false;
-	const Dom &dom = p_view.get_dom();
-	Scope *scope = nullptr;
-	for (NodeId n = p_node; n != INVALID_NODE && !scope; n = dom.get(n).parent) {
-		if (HashMap<NodeId, Scope *>::Iterator it = row_scopes.find(n)) {
-			scope = it->value;
-		}
-	}
+	Scope *scope = _scope_at(p_view, p_node);
 	const StringName name(p_name);
 	for (Scope *s = scope; s; s = s->parent) {
 		if (s->item_name == name) {
@@ -2558,4 +3144,61 @@ Variant ViewBindings::get_variable(HtmlView &p_view, NodeId p_node, const String
 		}
 	}
 	return Variant();
+}
+
+bool ViewBindings::evaluate_at(HtmlView &p_view, NodeId p_node, const String &p_text, Variant &r_value, String &r_error, bool &r_unavailable) {
+	r_unavailable = false;
+	if (!p_view.get_dom().is_alive(p_node)) {
+		r_error = "the element is gone.";
+		return false;
+	}
+	Program program;
+	if (!_compile(program, p_text, _scope_at(p_view, p_node), r_error)) {
+		return false;
+	}
+	if (program.expr.is_null() && !program.whole) {
+		r_error = "the expression does not parse.";
+		return false;
+	}
+	const Status st = _run(p_view, program, _resolve_root(p_view, p_node), r_value, r_error, false, UINT32_MAX);
+	r_unavailable = st == ST_UNAVAILABLE;
+	return st == ST_OK;
+}
+
+void ViewBindings::report_attribute_error(HtmlView &p_view, NodeId p_node, const StringName &p_attr, const String &p_message) {
+	const Dom &dom = p_view.get_dom();
+	if (!dom.is_alive(p_node)) {
+		return;
+	}
+	int offset = -1;
+	String value;
+	for (const Attribute &a : dom.get(p_node).attributes) {
+		if (a.name == p_attr) {
+			offset = a.value_span.begin;
+			value = a.value;
+		}
+	}
+	const String text = vformat("HtmlView: %s: %s=\"%s\": %s", _where(p_view, p_node, offset, value), String(p_attr), value, p_message);
+	if (preview) {
+		print_verbose(text);
+	} else {
+		WARN_PRINT(text);
+	}
+}
+
+bool ViewBindings::is_interpolated(NodeId p_node, const StringName &p_attr) const {
+	if (live_count == 0) {
+		return false;
+	}
+	HashMap<NodeId, LocalVector<uint32_t>>::ConstIterator it = by_node.find(p_node);
+	if (!it) {
+		return false;
+	}
+	for (const uint32_t id : it->value) {
+		const Binding *b = slots[id];
+		if (b && b->interp && (p_attr.is_empty() ? b->kind == K_INTERP_TEXT : (b->kind == K_INTERP_ATTR && b->target == p_attr))) {
+			return true;
+		}
+	}
+	return false;
 }

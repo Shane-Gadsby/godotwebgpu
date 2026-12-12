@@ -144,7 +144,7 @@ TEST_CASE("[HtmlUI][Leftovers] a right-to-left scroll container scrolls from its
 	ltr->scroll_to(Vector2(1000, 0));
 	CHECK(ltr->get_scroll_position().x == 300);
 	// What is scrolled is what is shown: the content moves right as the offset goes down.
-	CHECK(box_of(view, "rtl")->scroll_offset.x == -120);
+	CHECK(box_of(view, "rtl")->scroll_position().x == -120);
 	memdelete(view);
 }
 
