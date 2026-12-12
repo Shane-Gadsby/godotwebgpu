@@ -43,8 +43,8 @@
 // `url(x.gdshader)` as a filter or a -godot-material. This file loads a shader once (shared by every element that names it), checks that
 // it is a canvas_item shader that compiles, and turns what the cascade holds into its uniforms: the arguments of shader(), then the
 // element's `--shader-<uniform>` custom properties, typed by the uniform (a float, an int, a bool, vec2/3/4, a colour for a
-// `source_color` uniform, a url() for a sampler2D). Uniforms called html_size, html_box, html_scale and html_pointer are the element's own
-// (DESIGN.md, "Shaders in CSS").
+// `source_color` uniform, a url() for a sampler2D). Uniforms called html_size, html_box, html_scale, html_pointer and html_hover are the element's own
+// (DESIGN.md, "Shaders in CSS"). `html_hover` is true while the pointer is over what `size` spans.
 
 namespace HtmlUI {
 
@@ -76,14 +76,16 @@ struct CssShaderImplicit {
 	Vector2 size;
 	Rect2 box;
 	float scale = 1.0f; // device pixels per CSS px
-	Vector2 pointer = Vector2(-1, -1); // the pointer in UV of `size`, (-1, -1) when it is not over the element
+	Vector2 pointer = Vector2(-10000, -10000); // the pointer in UV of `size` (outside 0..1 when it is not over the element); far away without a pointer
+	bool hover = false; // the pointer is inside the rectangle `size` spans
 };
 
 struct CssShader {
 	Ref<Shader> shader;
 	Ref<ShaderMaterial> material; // what a layer draws with: one per shader, shared; its own uniforms are the defaults
 	Vector<CssShaderUniform> uniforms;
-	bool wants_pointer = false; // declares html_pointer
+	bool uses_time = false; // reads TIME: a world panel (HtmlView3D) that redraws on change has to keep drawing it
+	bool wants_pointer = false; // declares html_pointer or html_hover: the display list is built again when the pointer moves
 	String path;
 };
 
@@ -101,6 +103,9 @@ bool html_ui_css_shader_coerce(const CssShaderUniform &p_uniform, const Variant 
 // The name of the custom property that sets a uniform: `--shader-` and the name. A name with underscores is also read with hyphens
 // (`edge_width` is `--shader-edge-width`), which is what CSS authors write.
 String html_ui_css_shader_property(const StringName &p_uniform);
+
+// Forgets every shader (at module exit: they hold engine resources).
+void html_ui_clear_shader_cache();
 
 // Hash of a list of params, what the painter compares to see that a uniform changed.
 uint64_t html_ui_css_shader_hash(const Vector<ShaderParam> &p_params);

@@ -99,6 +99,14 @@ static HtmlView *make_view(const String &p_html, const String &p_css = String(),
 	return view;
 }
 
+static Ref<InputEventMouseMotion> pointer_at(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> mm;
+	mm.instantiate();
+	mm->set_position(p_pos);
+	mm->set_global_position(p_pos);
+	return mm;
+}
+
 static int count_ops(const DisplayList &p_list, PaintOpType p_type) {
 	int n = 0;
 	for (const PaintOp &op : p_list.ops) {
@@ -195,7 +203,7 @@ TEST_CASE("[HtmlUI][ShaderCss] --shader-* custom properties become the uniforms,
 	CHECK(find_param(m, "html_size")->value == Variant(Vector2(120, 60)));
 	CHECK(find_param(m, "html_box")->value == Variant(Vector4(0, 0, 120, 60)));
 	CHECK(float(find_param(m, "html_scale")->value) == doctest::Approx(1.0f));
-	CHECK(find_param(m, "html_pointer")->value == Variant(Vector2(-1, -1)));
+	CHECK(((Vector2)find_param(m, "html_pointer")->value).x < -1000.0f); // no pointer over the view yet: far away, not hovering
 	memdelete(view);
 }
 
@@ -323,6 +331,42 @@ TEST_CASE("[HtmlUI][ShaderCss] one Shader and one material for every element tha
 	memdelete(view);
 }
 
+static const char *POINTER_SHADER = "shader_type canvas_item;\nuniform vec2 html_pointer;\nuniform bool html_hover;\nuniform vec2 html_size;\nvoid fragment() { COLOR = vec4(html_hover ? 1.0 : 0.0, UV, 1.0); }\n";
+
+
+TEST_CASE("[HtmlUI][ShaderCss] html_pointer and html_hover follow the pointer, set in place") {
+	const String shader = write_shader("pointer.gdshader", POINTER_SHADER);
+	const String plain = write_shader("nopointer.gdshader", "shader_type canvas_item;\nvoid fragment() { COLOR = vec4(1.0); }\n");
+	// The second box has the shader's pointer and sits where the page is translated and scaled: the pointer is mapped back through it.
+	HtmlView *view = make_view("<div id=a style='position:absolute;left:20px;top:10px;width:100px;height:40px;background-image:shader(url(" + shader + "))'></div>"
+							   "<div id=b style='position:absolute;left:200px;top:100px;width:100px;height:40px;transform:translate(10px,20px) scale(2);transform-origin:0 0;filter:url(" + shader + ");-godot-material-margin:0px'>x</div>"
+							   "<div id=c style='position:absolute;left:0;top:200px;width:50px;height:20px;background-image:shader(url(" + plain + "))'></div>",
+			String(), Size2(400, 300), true);
+	CHECK(view->get_display_list().uses_pointer);
+	view->gui_input(pointer_at(Vector2(70, 30))); // the middle of a: UV (0.5, 0.5)
+	view->update_now();
+	const DisplayList &list = view->get_display_list();
+	REQUIRE(list.materials.size() == 3);
+	CHECK(find_param(list.materials[0], "html_pointer")->value == Variant(Vector2(0.5f, 0.5f)));
+	CHECK(bool(find_param(list.materials[0], "html_hover")->value) == true);
+	// b is drawn at 210,120 and twice its size (200 x 80 on screen): its middle is the pointer at (310, 160).
+	view->gui_input(pointer_at(Vector2(310, 160)));
+	view->update_now();
+	CHECK(((Vector2)find_param(view->get_display_list().materials[1], "html_pointer")->value).is_equal_approx(Vector2(0.5f, 0.5f)));
+	CHECK(bool(find_param(view->get_display_list().materials[1], "html_hover")->value) == true);
+	CHECK(bool(find_param(view->get_display_list().materials[0], "html_hover")->value) == false); // a is not under it any more
+	CHECK(((Vector2)find_param(view->get_display_list().materials[0], "html_pointer")->value).x > 1.0f);
+	// Nothing is recorded again for it: the uniform changes in place.
+	view->gui_input(pointer_at(Vector2(312, 162)));
+	view->update_now();
+	CHECK(view->get_painter().get_stats().created == 0);
+	// A shader that does not read the pointer does not ask for the page to be built for it.
+	HtmlView *quiet = make_view("<div style='width:50px;height:20px;background-image:shader(url(" + plain + "))'></div>");
+	CHECK_FALSE(quiet->get_display_list().uses_pointer);
+	memdelete(quiet);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ShaderCss] a shader that is missing, is not canvas_item or does not compile is skipped") {
 	const String missing = temp_file("nothere.gdshader");
 	const String spatial = write_shader("spatial.gdshader", "shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }\n");
@@ -407,6 +451,45 @@ TEST_CASE("[HtmlUI][ShaderCss] a --shader-* property animates without an @proper
 	r.set_attr("a", "class", "on");
 	tick(r, 0.5);
 	CHECK(r.computed("a", "--shader-amount") == "50%");
+}
+
+TEST_CASE("[HtmlUI][ShaderCss] a scroll-driven animation of a uniform reaches the shader") {
+	const String shader = write_shader("scroll.gdshader", ALL_KINDS);
+	HtmlView *view = make_view("<style>body{margin:0} @keyframes sweep { from { --shader-progress: 0 } to { --shader-progress: 1 } }"
+							   "#wrap{timeline-scope:--pane} #pane{overflow-y:auto;height:100px;scroll-timeline:--pane y}"
+							   "#fx{width:60px;height:30px;animation:sweep linear both;animation-timeline:--pane;background-image:shader(url(" + shader + "))}</style>"
+							   "<div id='wrap'><div id='pane'><div style='height:300px'></div></div><div id='fx'></div></div>",
+			String(), Size2(300, 400));
+	auto settle = [&]() {
+		for (int i = 0; i < 3; i++) {
+			view->process_frame_for_test(0.016);
+		}
+	};
+	settle();
+	CHECK(float(find_param(view->get_display_list().materials[0], "progress")->value) == doctest::Approx(0.0f));
+	view->get_element_by_id("pane")->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_INSTANT); // half of the 200 px it can scroll
+	settle();
+	CHECK(float(find_param(view->get_display_list().materials[0], "progress")->value) == doctest::Approx(0.5f));
+	view->get_element_by_id("pane")->scroll_to(Vector2(0, 200), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+	settle();
+	CHECK(float(find_param(view->get_display_list().materials[0], "progress")->value) == doctest::Approx(1.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ShaderCss] :hover of an element moves a uniform through a transition") {
+	const String shader = write_shader("hover.gdshader", ALL_KINDS);
+	HtmlView *view = make_view("<style>body{margin:0} #a{width:100px;height:40px;--shader-progress:0;transition:--shader-progress 1s linear;background-image:shader(url(" + shader + "))} #a:hover{--shader-progress:1}</style><div id=a></div>");
+	view->process_frame_for_test(0.0);
+	CHECK(float(find_param(view->get_display_list().materials[0], "progress")->value) == doctest::Approx(0.0f));
+	view->gui_input(pointer_at(Vector2(50, 20)));
+	view->process_frame_for_test(0.01);
+	view->process_frame_for_test(0.5);
+	const float half = find_param(view->get_display_list().materials[0], "progress")->value;
+	CHECK(half > 0.3f);
+	CHECK(half < 0.7f);
+	view->process_frame_for_test(1.0);
+	CHECK(float(find_param(view->get_display_list().materials[0], "progress")->value) == doctest::Approx(1.0f));
+	memdelete(view);
 }
 
 TEST_CASE("[HtmlUI][ShaderCss] an animating uniform reaches the shader every frame without recording again") {

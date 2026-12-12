@@ -329,6 +329,7 @@ private:
 	NodeRef pressed_target[3];
 	NodeRef active_chain;
 	Vector2 last_mouse_pos;
+	bool pointer_inside = false; // the mouse is over the view (a shader's html_pointer reads it; task 291)
 	HashSet<ObjectID> hidden_children; // child Controls this view hid because no <godot-slot> names them
 	bool slots_checked = false;
 	bool slots_dirty = false; // a child Control came, went or was renamed: re-place the slots even if layout stays as it is
@@ -577,6 +578,9 @@ private:
 	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
 	void _watch_styleboxes();
 	void _on_stylebox_changed();
+	Vector<Ref<Shader>> watched_shaders; // the shaders the display list draws with: a reload of one repaints
+	void _on_shader_changed();
+	void _watch_shaders();
 	void _on_joy_changed(int p_device, bool p_connected);
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);

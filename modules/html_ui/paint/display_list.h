@@ -200,7 +200,13 @@ struct DisplayList {
 	Vector<Ref<Texture2D>> textures; // rasters the list's image ops draw (SVG): kept alive as long as the list is
 	Vector<FilterSpec> filters;
 	Vector<ViewportSpec> viewports;
+	Vector<Ref<Shader>> shaders; // the shaders the materials draw with: a view watches them (their `changed`, a reload of the file repaints)
+	bool uses_time = false; // a shader reads TIME: a world panel redraws every frame for it
+	bool uses_pointer = false; // a shader on the page reads the pointer (html_pointer, html_hover): the view builds the list again when it moves
 	void clear() {
+		uses_pointer = false;
+		uses_time = false;
+		shaders.clear();
 		ops.clear();
 		gradients.clear();
 		styleboxes.clear();

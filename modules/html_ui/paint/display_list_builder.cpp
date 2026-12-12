@@ -704,6 +704,32 @@ class Builder {
 		emit(op);
 	}
 
+	void note_shader(const CssShader *p_shader) {
+		out.uses_time = out.uses_time || p_shader->uses_time;
+		if (p_shader->shader.is_valid() && !out.shaders.has(p_shader->shader)) {
+			out.shaders.push_back(p_shader->shader);
+		}
+	}
+
+	// html_pointer and html_hover for a shader drawing over p_area (in the space of the ops being emitted, under p_inner): the pointer in UV
+	// of the area, mapped back through the transforms of the layers around it.
+	void pointer_for(CssShaderImplicit &r_implicit, const CssShader &p_shader, const Rect2 &p_area, const Transform2D &p_inner = Transform2D()) {
+		if (!p_shader.wants_pointer) {
+			return;
+		}
+		out.uses_pointer = true;
+		if (!ctx.pointer_valid || p_area.size.x <= 0.0f || p_area.size.y <= 0.0f) {
+			return;
+		}
+		const Transform2D to_view = layer_transform * p_inner;
+		if (Math::abs(to_view.determinant()) < 1e-9f) {
+			return;
+		}
+		const Vector2 local = to_view.affine_inverse().xform(ctx.pointer);
+		r_implicit.pointer = (local - p_area.position) / p_area.size;
+		r_implicit.hover = r_implicit.pointer.x >= 0.0f && r_implicit.pointer.x <= 1.0f && r_implicit.pointer.y >= 0.0f && r_implicit.pointer.y <= 1.0f;
+	}
+
 	// A shader() background: the shader draws each tile (UV 0..1 across it), clipped to the layer's area. One MaterialSpec serves every tile.
 	void emit_shader_image(const BackgroundLayer &p_layer, const ComputedStyle *p_style, const RoundedRect &p_clip, const Vector2 &p_pos, const Vector2 &p_tile, bool p_rep_x, bool p_rep_y) {
 		if (!p_style) {
@@ -719,8 +745,11 @@ class Builder {
 		implicit.size = p_tile;
 		implicit.box = Rect2(Vector2(), p_tile);
 		implicit.scale = ctx.raster_scale;
+		// With several tiles the pointer is read against the first.
+		pointer_for(implicit, *css_shader, Rect2(p_pos, p_tile));
 		html_ui_css_shader_params(*css_shader, *p_style, p_layer.shader_args, implicit, ctx.base_path, ctx.gate, spec.params);
 		spec.params_hash = html_ui_css_shader_hash(spec.params);
+		note_shader(css_shader);
 		const Rect2 area = p_clip.rect;
 		float x0 = p_pos.x, y0 = p_pos.y;
 		if (p_rep_x) {
@@ -2207,7 +2236,7 @@ class Builder {
 	// then -godot-shader-params (or the arguments of shader()), then the script's. `-godot-material` names a ShaderMaterial or a
 	// .gdshader; a lone `url()` or `shader()` in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.gdshader)).
 	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
-	int add_material(const Box &p_box, const ComputedStyle &p_style) {
+	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true) {
 		String url = p_style.godot_material;
 		const Vector<ShaderParam> *function_args = nullptr;
 		if (url.is_empty() && p_style.filter.size() == 1 && (p_style.filter[0].kind == FilterFunction::URL || p_style.filter[0].kind == FilterFunction::SHADER)) {
@@ -2262,8 +2291,12 @@ class Builder {
 		implicit.size = p_box.border_rect.size + Vector2(margin, margin) * 2.0f;
 		implicit.box = Rect2(Vector2(margin, margin), p_box.border_rect.size);
 		implicit.scale = ctx.raster_scale;
+		if (p_pointer) {
+			pointer_for(implicit, *css_shader, p_box.border_rect.grow(margin), p_inner);
+		}
 		html_ui_css_shader_params(*css_shader, p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
 		spec.params_hash = html_ui_css_shader_hash(spec.params);
+		note_shader(css_shader);
 		out.materials.push_back(spec);
 		return out.materials.size() - 1;
 	}
@@ -2812,7 +2845,7 @@ class Builder {
 		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
 			paint_reflection(p_id, b, *st);
 		}
-		const int material = st ? add_material(b, *st) : -1;
+		const int material = st ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
 		RoundedRect own_clip;
 		if (clip && st && !st->filter.is_empty()) {

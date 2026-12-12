@@ -111,6 +111,11 @@ HtmlView::~HtmlView() {
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
+	for (const Ref<Shader> &sh : watched_shaders) {
+		if (sh.is_valid() && sh->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_shader_changed))) {
+			sh->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_shader_changed));
+		}
+	}
 	for (const Ref<StyleBox> &sb : watched_styleboxes) {
 		if (sb.is_valid() && sb->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed))) {
 			sb->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed));
@@ -185,6 +190,27 @@ void HtmlView::_on_stylebox_changed() {
 	html_ui_stylebox_touched();
 	paint_forced = true;
 	queue_update();
+}
+
+void HtmlView::_on_shader_changed() {
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::_watch_shaders() {
+	const Callable on_changed = callable_mp(this, &HtmlView::_on_shader_changed);
+	const Vector<Ref<Shader>> &now = display_list.shaders;
+	for (const Ref<Shader> &old : watched_shaders) {
+		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
+			old->disconnect(CoreStringName(changed), on_changed);
+		}
+	}
+	for (const Ref<Shader> &sh : now) {
+		if (sh.is_valid() && !sh->is_connected(CoreStringName(changed), on_changed)) {
+			sh->connect(CoreStringName(changed), on_changed);
+		}
+	}
+	watched_shaders = now;
 }
 
 void HtmlView::_watch_styleboxes() {
@@ -757,11 +783,14 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.pointer_valid = pointer_inside;
+		ctx.pointer = last_mouse_pos;
 		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
+		_watch_shaders();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
 			_suspend_update("paint");
@@ -1299,6 +1328,13 @@ void HtmlView::_notification(int p_what) {
 			queue_update();
 		} break;
 		case NOTIFICATION_MOUSE_EXIT: {
+			if (pointer_inside) {
+				pointer_inside = false;
+				if (display_list.uses_pointer) { // html_pointer of a shader: it left
+					paint_forced = true;
+					queue_update();
+				}
+			}
 			_set_hover(INVALID_NODE, Ref<InputEventMouse>());
 			drag_drop.mouse_exit(*this);
 		} break;

@@ -129,6 +129,7 @@ CssShaderUniform::Kind kind_of(const ShaderLanguage::ShaderNode::Uniform &p_unif
 bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 	r_out.uniforms.clear();
 	r_out.wants_pointer = false;
+	r_out.uses_time = false;
 	String code = p_shader->get_code();
 	String preprocessed;
 	ShaderPreprocessor preprocessor;
@@ -139,6 +140,15 @@ bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 	if (ShaderLanguage::get_shader_type(preprocessed) != "canvas_item") {
 		r_error = "it is not `shader_type canvas_item;`";
 		return false;
+	}
+	// TIME, as a word of its own (a comment that says it only costs a redraw).
+	for (int at = preprocessed.find("TIME"); at >= 0; at = preprocessed.find("TIME", at + 4)) {
+		const bool before = at > 0 && (is_ascii_alphanumeric_char(preprocessed[at - 1]) || preprocessed[at - 1] == '_');
+		const bool after = at + 4 < preprocessed.length() && (is_ascii_alphanumeric_char(preprocessed[at + 4]) || preprocessed[at + 4] == '_');
+		if (!before && !after) {
+			r_out.uses_time = true;
+			break;
+		}
 	}
 	ShaderLanguage sl;
 	ShaderLanguage::ShaderCompileInfo info;
@@ -161,7 +171,7 @@ bool reflect(const Ref<Shader> &p_shader, CssShader &r_out, String &r_error) {
 			u.kind = kind_of(kv.value);
 			u.color = kv.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_SOURCE_COLOR;
 			found.push_back(Pair<int, CssShaderUniform>(kv.value.is_texture() ? (1 << 20) + kv.value.texture_order : kv.value.order, u));
-			if (kv.key == StringName("html_pointer")) {
+			if (kv.key == StringName("html_pointer") || kv.key == StringName("html_hover")) {
 				r_out.wants_pointer = true;
 			}
 		}
@@ -207,6 +217,11 @@ const CssShader *from_shader(Entry &r_entry, const Ref<Shader> &p_shader, const 
 }
 
 } // namespace
+
+void html_ui_clear_shader_cache() {
+	path_cache().clear();
+	resource_cache().clear();
+}
 
 const CssShader *html_ui_load_css_shader(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	const String path = resolve(p_url, p_base_path);
@@ -387,6 +402,8 @@ void html_ui_css_shader_params(const CssShader &p_shader, const ComputedStyle &p
 				sp.value = p_implicit.scale;
 			} else if (name == "html_pointer") {
 				sp.value = p_implicit.pointer;
+			} else if (name == "html_hover") {
+				sp.value = p_implicit.hover;
 			} else {
 				continue;
 			}

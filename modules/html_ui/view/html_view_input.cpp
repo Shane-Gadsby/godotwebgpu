@@ -555,6 +555,11 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (about 12 ms on 5,000 rows), on every mouse move
 	last_mouse_pos = p_event->get_position();
+	pointer_inside = true;
+	if (display_list.uses_pointer) { // a shader reads html_pointer: its uniform follows the pointer (set in place, nothing is recorded again)
+		paint_forced = true;
+		queue_update();
+	}
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
 		accept_event();
 		return;
