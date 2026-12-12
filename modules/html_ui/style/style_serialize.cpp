@@ -824,6 +824,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.ruby_position, kw_ruby_position);
 		case CSS_PROP_RUBY_ALIGN:
 			return css_keyword_name(s.ruby_align, kw_ruby_align);
+		case CSS_PROP_RUBY_OVERHANG:
+			return css_keyword_name(s.ruby_overhang, kw_ruby_overhang);
 		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
 			if (s.text_emphasis_shape == 0) {
 				return "none";
@@ -1833,6 +1835,7 @@ Vector<String> css_get_keyword_vocabulary() {
 	CSS_VOCAB_TABLE(kw_emphasis_shape)
 	CSS_VOCAB_TABLE(kw_ruby_position)
 	CSS_VOCAB_TABLE(kw_ruby_align)
+	CSS_VOCAB_TABLE(kw_ruby_overhang)
 	CSS_VOCAB_TABLE(kw_content_visibility)
 	CSS_VOCAB_TABLE(kw_container_type)
 	CSS_VOCAB_TABLE(kw_text_overflow)

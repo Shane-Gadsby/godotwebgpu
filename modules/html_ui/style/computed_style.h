@@ -235,14 +235,16 @@ enum TextOrientation : uint8_t {
 enum RubyPosition : uint8_t {
 	RUBY_POSITION_OVER,
 	RUBY_POSITION_UNDER,
-	RUBY_POSITION_ALTERNATE,
-	RUBY_POSITION_INTER_CHARACTER,
 };
 enum RubyAlign : uint8_t {
 	RUBY_ALIGN_SPACE_AROUND,
 	RUBY_ALIGN_START,
 	RUBY_ALIGN_CENTER,
 	RUBY_ALIGN_SPACE_BETWEEN,
+};
+enum RubyOverhang : uint8_t {
+	RUBY_OVERHANG_AUTO,
+	RUBY_OVERHANG_NONE,
 };
 enum UnicodeBidi : uint8_t {
 	UNICODE_BIDI_NORMAL,
@@ -1005,6 +1007,7 @@ struct ComputedStyle {
 	uint8_t text_combine_upright = 0;
 	RubyPosition ruby_position = RUBY_POSITION_OVER; // inherited
 	RubyAlign ruby_align = RUBY_ALIGN_SPACE_AROUND; // inherited
+	RubyOverhang ruby_overhang = RUBY_OVERHANG_AUTO; // inherited
 	// text-emphasis (inherited): the shape of the mark (0 none, 1 dot, 2 circle, 3 double-circle, 4 triangle, 5 sesame, 6 a string), whether it is
 	// filled, the string, the colour (auto: the text's) and the side (over or under a horizontal line, right or left of a vertical one).
 	uint8_t text_emphasis_shape = 0;

@@ -105,6 +105,9 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 	const float wb = lay(base);
 	const float wa = lay(ann);
 	const float column_w = MAX(wb, wa);
+	b(p_box).ruby_base_w = wb;
+	b(p_box).ruby_ann_w = wa;
+	b(p_box).ruby_ann_size = ann != INVALID_BOX ? st(ann).font_size : 0.0f;
 	const uint8_t ruby_align = ann != INVALID_BOX ? st(ann).ruby_align : st(p_box).ruby_align;
 	auto info = [&](BoxId p_blk) -> LineInfo {
 		LineInfo li;

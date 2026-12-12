@@ -73,6 +73,7 @@
 {"name": "text-combine-upright", "inherited": 1, "initial": "none", "anim": "none"},
 {"name": "ruby-position", "inherited": 1, "initial": "over", "anim": "none"},
 {"name": "ruby-align", "inherited": 1, "initial": "space-around", "anim": "none"},
+{"name": "ruby-overhang", "inherited": 1, "initial": "auto", "anim": "none"},
 {"name": "text-emphasis-style", "inherited": 1, "initial": "none", "anim": "none"},
 {"name": "text-emphasis-color", "inherited": 1, "initial": "currentcolor", "anim": "none"},
 {"name": "text-emphasis-position", "inherited": 1, "initial": "over right", "anim": "none"},

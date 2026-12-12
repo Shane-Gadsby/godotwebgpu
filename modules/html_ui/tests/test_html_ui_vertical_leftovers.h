@@ -36,6 +36,8 @@
 
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/tests/test_html_ui_perf_incremental.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 
 // What task 186 left (board task 253): incremental layout for pages with vertical boxes or ruby, and the vertical text details
 // that followed. Every incremental check compares the retained box tree with one laid out from scratch.
@@ -166,6 +168,115 @@ TEST_CASE("[HtmlUI][Vertical][Incremental] a vertical frame root inside a page, 
 		page.update();
 		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), vformat("css %d, second edit: %s", css, page.diff_from_scratch()));
 	}
+}
+
+static HtmlView *make_view(const String &p_html, const Size2 &p_size = Size2(800, 600)) {
+	HtmlView *view = memnew(HtmlView);
+	view->set_content_minimum_size(false);
+	view->set_size(p_size);
+	view->load_html_string(p_html);
+	view->update_now();
+	return view;
+}
+
+static Rect2 rect_of(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return e->get_bounding_rect();
+}
+
+static String style_of(HtmlView *p_view, const String &p_id, const String &p_prop) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return e->get_computed_style(p_prop);
+}
+
+TEST_CASE("[HtmlUI][Ruby] ruby-overhang is inherited, and ruby-position takes over and under only, as Chrome") {
+	HtmlView *view = make_view("<div id='a' style='ruby-overhang:none'><span id='b'>x</span></div><div id='c' style='ruby-position:under'><i id='d' style='ruby-position:alternate'>x</i><i id='e' style='ruby-position:inter-character'>x</i></div><div id='f' style='ruby-overhang:sideways'></div>");
+	CHECK(style_of(view, "a", "ruby-overhang") == "none");
+	CHECK(style_of(view, "b", "ruby-overhang") == "none");
+	CHECK(style_of(view, "f", "ruby-overhang") == "auto");
+	// alternate and inter-character are invalid in Chrome 159: the declaration is dropped and the inherited value stays
+	CHECK(style_of(view, "d", "ruby-position") == "under");
+	CHECK(style_of(view, "e", "ruby-position") == "under");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Ruby] an annotation wider than its base reaches over the text beside the column, by half its font size at most") {
+	const String text = String::utf8("あい<ruby id='r'>字<rt id='t'>ながいふりがな</rt></ruby>うえ");
+	HtmlView *auto_view = make_view("<style>body{margin:0;font-size:20px;line-height:24px}rt{font-size:12px}</style><p id='p' style='margin:0'>" + text + "</p>");
+	HtmlView *none_view = make_view("<style>body{margin:0;font-size:20px;line-height:24px;ruby-overhang:none}rt{font-size:12px}</style><p id='p' style='margin:0'>" + text + "</p>");
+	const Rect2 ra = rect_of(auto_view, "r"), rn = rect_of(none_view, "r");
+	const Rect2 ta = rect_of(auto_view, "t"), tn = rect_of(none_view, "t");
+	CHECK(tn.size.x == doctest::Approx(rn.size.x)); // no overhang: the column is as wide as the annotation
+	CHECK(ra.size.x == doctest::Approx(rn.size.x - 12.0f)); // 6 px each side: half the annotation's 12 px
+	CHECK(ta.size.x == doctest::Approx(tn.size.x));
+	CHECK(ta.position.x == doctest::Approx(ra.position.x - 6.0f)); // the annotation starts over the text before the column
+	// the paragraph is that much shorter
+	CHECK(rect_of(auto_view, "p").size.x == doctest::Approx(rect_of(none_view, "p").size.x)); // (a block takes the whole line: the line is the same)
+	// a ruby with no text on one side overhangs on the other only
+	HtmlView *edge = make_view("<style>body{margin:0;font-size:20px;line-height:24px}rt{font-size:12px}</style><p style='margin:0'><ruby id='r'>" + String::utf8("字<rt id='t'>ながいふりがな</rt></ruby>うえ") + "</p>");
+	CHECK(rect_of(edge, "r").size.x == doctest::Approx(rect_of(edge, "t").size.x - 6.0f));
+	CHECK(rect_of(edge, "t").position.x == doctest::Approx(rect_of(edge, "r").position.x));
+	memdelete(auto_view);
+	memdelete(none_view);
+	memdelete(edge);
+}
+
+TEST_CASE("[HtmlUI][Vertical] vertical-align in vertical-lr: the over side is the right, as in vertical-rl") {
+	const String body = String::utf8("日<span id='a' style='vertical-align:super'>上</span>本<span id='b' style='vertical-align:sub'>下</span>");
+	HtmlView *lr = make_view("<style>body{margin:0;font-size:16px;line-height:24px}div{width:100px;height:100px}</style><div style='writing-mode:vertical-lr'>" + body + "</div>");
+	HtmlView *rl = make_view("<style>body{margin:0;font-size:16px;line-height:24px}div{width:100px;height:100px}</style><div style='writing-mode:vertical-rl'>" + body + "</div>");
+	// super is towards the right (over) and sub towards the left, in both
+	CHECK(rect_of(lr, "a").position.x > rect_of(lr, "b").position.x);
+	CHECK(rect_of(rl, "a").position.x > rect_of(rl, "b").position.x);
+	memdelete(lr);
+	memdelete(rl);
+}
+
+TEST_CASE("[HtmlUI][Vertical] percentage padding of a box of another flow is of its containing block's inline size") {
+	// A vertical box in a horizontal one: 10% of the 300 px width, on all four sides. A horizontal box in a vertical one: 10% of its height.
+	HtmlView *view = make_view("<style>body{margin:0}.o{position:absolute;width:300px;height:200px}.v{writing-mode:vertical-rl;padding:10%}</style>"
+							   "<div class='o' style='left:0;top:0'><div class='v' id='v'>x</div></div>"
+							   "<div class='o' style='left:320px;top:0;writing-mode:vertical-lr'><div id='h' style='padding:10%'>x</div></div>");
+	Ref<HtmlElement> v = view->get_element_by_id("v"), h = view->get_element_by_id("h");
+	CHECK(v->get_computed_style("padding-left") == "30px"); // the used value: 10% of the 300 px width
+	const Rect2 vr = rect_of(view, "v"), hr = rect_of(view, "h");
+	CHECK(vr.size.x > 60.0f);
+	CHECK(vr.size.x < 80.0f); // 2 * 30 + one line of text
+	CHECK(vr.size.y > 60.0f);
+	CHECK(hr.size.x > 40.0f); // 2 * 20 (10% of the 200 px height) + the text
+	CHECK(hr.size.x < 80.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Vertical] scrollLeft counts from the right end in vertical-rl: zero at the start, negative towards the later lines") {
+	const String kanji = String::utf8("日本語の縦書きの文章は右から左へ行が進みます。山川海空風花鳥月星光影人。");
+	HtmlView *view = make_view("<style>body{margin:0}.c{position:absolute;left:0;top:0;width:100px;height:100px;overflow:auto;writing-mode:vertical-rl;font-size:16px;line-height:20px}</style>"
+							   "<div class='c' id='d'>" +
+			kanji + kanji + "<span id='late'>" + String::utf8("末") + "</span></div>");
+	Ref<HtmlElement> d = view->get_element_by_id("d");
+	CHECK(d->get_scroll_position().x == doctest::Approx(0.0f));
+	const Vector2 size = d->get_scroll_size(), client = d->get_client_size();
+	CHECK(size.x > client.x + 20.0f);
+	const float far = -(size.x - client.x);
+	d->scroll_to(Vector2(-50.0f, 0.0f));
+	view->update_now();
+	CHECK(d->get_scroll_position().x == doctest::Approx(-50.0f));
+	d->scroll_to(Vector2(-100000.0f, 0.0f));
+	view->update_now();
+	CHECK(d->get_scroll_position().x == doctest::Approx(far));
+	d->scroll_to(Vector2(40.0f, 0.0f)); // positive is past the start: clamped
+	view->update_now();
+	CHECK(d->get_scroll_position().x == doctest::Approx(0.0f));
+	// an element out to the left is scrolled to
+	view->get_element_by_id("late")->scroll_into_view();
+	view->update_now();
+	CHECK(d->get_scroll_position().x < -20.0f);
+	const Rect2 late = rect_of(view, "late");
+	CHECK(late.position.x >= -1.0f);
+	CHECK(late.get_end().x <= 101.0f);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIVerticalLeftovers

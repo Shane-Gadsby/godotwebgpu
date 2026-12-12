@@ -128,7 +128,7 @@ bool is_standard_property(const String &p_name) {
 							"padding-top page page-break-after page-break-before page-break-inside paint-order perspective perspective-origin "
 							"place-content place-items place-self pointer-events position position-anchor position-area position-try "
 							"position-try-fallbacks position-try-order position-visibility print-color-adjust quotes r resize right rotate row-gap "
-							"ruby-align ruby-position rx ry scale scroll-behavior scroll-margin scroll-margin-block scroll-margin-bottom "
+							"ruby-align ruby-overhang ruby-position rx ry scale scroll-behavior scroll-margin scroll-margin-block scroll-margin-bottom "
 							"scroll-margin-inline scroll-margin-left scroll-margin-right scroll-margin-top scroll-padding scroll-padding-block "
 							"scroll-padding-bottom scroll-padding-inline scroll-padding-left scroll-padding-right scroll-padding-top scroll-snap-align "
 							"scroll-snap-stop scroll-snap-type scroll-timeline scroll-timeline-axis scroll-timeline-name scrollbar-color scrollbar-gutter "

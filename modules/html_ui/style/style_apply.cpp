@@ -289,6 +289,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.text_combine_upright = p.text_combine_upright;
 	s.ruby_position = p.ruby_position;
 	s.ruby_align = p.ruby_align;
+	s.ruby_overhang = p.ruby_overhang;
 	s.text_emphasis_shape = p.text_emphasis_shape;
 	s.text_emphasis_filled = p.text_emphasis_filled;
 	s.text_emphasis_string = p.text_emphasis_string;
@@ -592,6 +593,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_TEXT_COMBINE_UPRIGHT, text_combine_upright)
 			CP(CSS_PROP_RUBY_POSITION, ruby_position)
 			CP(CSS_PROP_RUBY_ALIGN, ruby_align)
+			CP(CSS_PROP_RUBY_OVERHANG, ruby_overhang)
 		case CSS_PROP_TEXT_EMPHASIS_STYLE:
 			to.text_emphasis_shape = from.text_emphasis_shape;
 			to.text_emphasis_filled = from.text_emphasis_filled;
@@ -2371,6 +2373,12 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			s.ruby_align = (RubyAlign)v;
+			return true;
+		case CSS_PROP_RUBY_OVERHANG:
+			if (!kw_only(r, kw_ruby_overhang, v)) {
+				return false;
+			}
+			s.ruby_overhang = (RubyOverhang)v;
 			return true;
 		case CSS_PROP_TEXT_COMBINE_UPRIGHT: {
 			// none | all | digits <integer 2..4>? (Chrome knows only none and all; digits is ours)
@@ -4554,6 +4562,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(text_combine_upright)
 	LAYOUT(ruby_position)
 	LAYOUT(ruby_align)
+	LAYOUT(ruby_overhang)
 	PAINT(text_emphasis_shape)
 	PAINT(text_emphasis_filled)
 	PAINT(text_emphasis_string)

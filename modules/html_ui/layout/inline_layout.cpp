@@ -1678,6 +1678,8 @@ struct Piece {
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
 	bool synthetic = false; // OPEN/CLOSE of box-decoration-break: clone: the edge a box repeats on a line it only continues on or only starts
 	bool line_start = false; // TEXT starting a line
+	float oh_start = 0.0f; // a ruby column: how far its annotation reaches over the text before it and after it (ruby-overhang)
+	float oh_end = 0.0f;
 	bool last_line = false; // TEXT on the last line of the paragraph
 };
 
@@ -2852,6 +2854,36 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 		}
 
+		// ---- Ruby overhang (CSS Ruby 1 section 4.3): an annotation wider than its base reaches over the text beside the column, by at most
+		// half its font size, so the column takes that much less room along the line. Over nothing at the ends of the line, or over
+		// another column or an atomic inline.
+		for (int pi = 0; pi < (int)pieces.size(); pi++) {
+			Piece &p = pieces[pi];
+			p.oh_start = p.oh_end = 0.0f;
+			if (p.kind != PK_ATOMIC || b(p.box).ruby != 1 || b(p.box).ruby_ann_w <= b(p.box).ruby_base_w || st(p.box).ruby_overhang != RUBY_OVERHANG_AUTO) {
+				continue;
+			}
+			const Box &col = b(p.box);
+			auto text_beside = [&](int p_from, int p_step) {
+				for (int k = p_from; k >= 0 && k < (int)pieces.size(); k += p_step) {
+					const Piece &q = pieces[k];
+					if (q.kind == PK_OPEN || q.kind == PK_CLOSE) {
+						if (q.w > 0.0f) {
+							return false; // the edge of an inline box (padding, border) is in between
+						}
+						continue;
+					}
+					return q.kind == PK_TEXT && q.hi > q.lo && q.w > 0.0f;
+				}
+				return false;
+			};
+			const float want = MIN((col.ruby_ann_w - col.ruby_base_w) / 2.0f, col.ruby_ann_size / 2.0f);
+			p.oh_start = text_beside(pi - 1, -1) ? want : 0.0f;
+			p.oh_end = text_beside(pi + 1, 1) ? want : 0.0f;
+			p.w -= p.oh_start + p.oh_end;
+			used -= p.oh_start + p.oh_end;
+		}
+
 		// ---- Alignment (CSS Text 3 section 7).
 		TextAlign align = rs.text_align;
 		bool last_like = is_last_line || forced_end;
@@ -3428,6 +3460,14 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					float fx = phys_x(p.x, p.w);
 					Vector2 target(fx + ab.margin.left, margin_top_y + ab.margin.top);
 					eng.move_box(p.box, target - ab.border_rect.position);
+					if (p.oh_start != 0.0f || p.oh_end != 0.0f) {
+						// A column with an annotation over the text beside it: the box is the room it takes, what is in it reaches out.
+						const float shift = (rtl && !visual ? 1.0f : -1.0f) * p.oh_start;
+						for (BoxId c = ab.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
+							shift_subtree(c, Vector2(shift, 0.0f), false);
+						}
+						b(p.box).border_rect.size.x -= p.oh_start + p.oh_end;
+					}
 				} break;
 				case PK_BREAK: {
 					Box &bb = b(p.box);
