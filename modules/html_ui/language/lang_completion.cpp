@@ -1421,7 +1421,7 @@ void add_snippet_items(const Env &e, LangCompletionResult &r) {
 				item.kind = COMPLETION_EMMET;
 				item.label = emmet.abbreviation;
 				item.insert = String("\x01emmet");
-				item.detail = "Emmet abbreviation";
+				item.detail = "abbreviation";
 				item.documentation = "`" + emmet.abbreviation + "` expands to:\n\n" + lang_snippet_preview(expansion.snippet);
 				item.rank = -10;
 				item.is_snippet = true;
@@ -1444,7 +1444,7 @@ void add_snippet_items(const Env &e, LangCompletionResult &r) {
 			item.kind = COMPLETION_TEMPLATE;
 			item.label = t.abbreviation;
 			item.insert = "\x01template:" + t.abbreviation;
-			item.detail = t.description.is_empty() ? String("live template") : "live template - " + t.description;
+			item.detail = t.description;
 			const LangSnippet snippet = lang_template_expand(t);
 			item.documentation = lang_snippet_preview(snippet);
 			item.rank = 40;

@@ -81,7 +81,8 @@ LangSnippet lang_snippet_reindent(const LangSnippet &p_snippet, const String &p_
 }
 
 String lang_snippet_preview(const LangSnippet &p_snippet, int p_max_lines) {
-	const Vector<String> lines = p_snippet.text.split("\n");
+	// Tabs are shown as spaces: a label draws them as nothing.
+	const Vector<String> lines = p_snippet.text.replace("\t", "    ").split("\n");
 	String out;
 	for (int i = 0; i < lines.size() && i < p_max_lines; i++) {
 		out += (i > 0 ? "\n" : "") + lines[i];
