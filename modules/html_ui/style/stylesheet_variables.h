@@ -50,7 +50,8 @@
 //     relative colours, light-dark() as the light scheme ...: what HtmlView computes) that does not depend on currentcolor.
 //     A var() with no value and no fallback, a cycle (every member of it is invalid, as in CSS), and any other value are not.
 //   - var(--x) looks --x up in the same rule, then in the root rules (:root, html, *, body) of the same file, then of the other
-//     files (the last one in path order wins), then in any rule of the same file, then of any file.
+//     files (the last one in path order wins), then in any rule of the same file, then of any file, and last the `initial-value`
+//     of an `@property --x` rule (same file first): a declaration anywhere beats the registered default.
 
 namespace HtmlUI {
 
@@ -66,6 +67,9 @@ struct StylesheetVariable {
 	int rule = 0; // Shared by the declarations of one rule of the file.
 	String value_text; // As written, without `!important`.
 	CssTokenList tokens;
+	// The `initial-value` of an `@property --name` rule (selector "@property --name"): what the variable is when nothing declares it, so a
+	// lookup takes any other declaration of the name before it.
+	bool initial_value = false;
 
 	// Set by StylesheetVariableIndex::resolve():
 	bool is_color = false;

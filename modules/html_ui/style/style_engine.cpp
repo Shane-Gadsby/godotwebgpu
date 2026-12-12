@@ -3046,19 +3046,21 @@ bool StyleEngine::set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredSt
 // shadow, spacing, line height, text transform and vertical alignment; the box properties (margin, padding, border, float and
 // initial-letter) only for ::first-letter.
 static bool first_part_allows(CssProp p_prop, bool p_letter) {
-	static bool built = false;
-	static bool line_table[CSS_PROP_LONGHAND_COUNT];
-	static bool letter_table[CSS_PROP_LONGHAND_COUNT];
-	if (!built) {
+	struct Tables {
+		bool line[CSS_PROP_LONGHAND_COUNT];
+		bool letter[CSS_PROP_LONGHAND_COUNT];
+	};
+	static const Tables tables = [] {
+		Tables t;
 		for (int i = 0; i < CSS_PROP_LONGHAND_COUNT; i++) {
 			const String n = css_property_table[i].name;
 			const bool common = n == "color" || n.begins_with("font") || n == "letter-spacing" || n == "word-spacing" || n == "line-height" || n == "text-transform" || n.begins_with("text-decoration") || n.begins_with("text-underline") || n == "text-shadow" || n == "vertical-align" || n.begins_with("background") || n.begins_with("-webkit-text-stroke") || n.begins_with("-webkit-text-fill");
-			line_table[i] = common;
-			letter_table[i] = common || n.begins_with("margin") || n.begins_with("padding") || (n.begins_with("border") && n != "border-collapse" && n != "border-spacing") || n == "float" || n.begins_with("initial-letter") || n == "box-shadow";
+			t.line[i] = common;
+			t.letter[i] = common || n.begins_with("margin") || n.begins_with("padding") || (n.begins_with("border") && n != "border-collapse" && n != "border-spacing") || n == "float" || n.begins_with("initial-letter") || n == "box-shadow";
 		}
-		built = true;
-	}
-	return p_prop < CSS_PROP_LONGHAND_COUNT && (p_letter ? letter_table[p_prop] : line_table[p_prop]);
+		return t;
+	}();
+	return p_prop < CSS_PROP_LONGHAND_COUNT && (p_letter ? tables.letter[p_prop] : tables.line[p_prop]);
 }
 
 static void first_part_filter(CascadeResult &r_cascade, bool p_letter) {

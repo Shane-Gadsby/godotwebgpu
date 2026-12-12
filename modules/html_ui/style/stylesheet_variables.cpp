@@ -84,6 +84,30 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 	for (int ri = 0; ri < sheet.rules.size(); ri++) {
 		const CssRule &rule = sheet.rules[ri];
 		const int rule_id = r_rule_counter + ri;
+		if (rule.type == CSS_RULE_PROPERTY) {
+			// `@property --name { initial-value: ... }`: the variable's default, listed with the rule's own selector.
+			for (const CssDeclaration &decl : rule.declarations) {
+				if (decl.name != StringName("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
+					continue;
+				}
+				StylesheetVariable v;
+				v.name = rule.name;
+				v.file = p_path;
+				v.offset = p_base + MAX(0, decl.span.begin);
+				v.end_offset = p_base + MAX(0, decl.span.end);
+				p_lines.locate(v.offset, v.line, v.column);
+				v.selector = "@property " + rule.name;
+				v.rule = rule_id;
+				v.initial_value = true;
+				v.tokens = decl.value;
+				while (!v.tokens.is_empty() && (v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_EOF || v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
+					v.tokens.resize(v.tokens.size() - 1);
+				}
+				v.value_text = css_serialize_tokens(v.tokens).strip_edges();
+				r_out.push_back(v);
+			}
+			continue;
+		}
 		if (rule.type != CSS_RULE_STYLE) {
 			continue;
 		}
@@ -355,6 +379,8 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 	// Priorities, a later declaration beating an earlier one within one: same rule, root rule of the same file, root rule of any
 	// file, any rule of the same file, any rule.
 	VarRef best[5];
+	// An @property's initial-value is the last resort: the same file's, then any.
+	VarRef initial[2];
 	for (int fi = 0; fi < files.size(); fi++) {
 		const Vector<StylesheetVariable> &vars = files[fi].variables;
 		for (int vi = 0; vi < vars.size(); vi++) {
@@ -366,6 +392,10 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 			VarRef r;
 			r.file = fi;
 			r.variable = vi;
+			if (v.initial_value) {
+				initial[same_file ? 0 : 1] = r;
+				continue;
+			}
 			if (same_file && v.rule == p_from_rule) {
 				best[0] = r;
 			}
@@ -384,6 +414,11 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 	for (int i = 0; i < 5; i++) {
 		if (best[i].file >= 0) {
 			return best[i];
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		if (initial[i].file >= 0) {
+			return initial[i];
 		}
 	}
 	return VarRef();

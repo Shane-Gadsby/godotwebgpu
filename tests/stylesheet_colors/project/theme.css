@@ -20,3 +20,14 @@
 	border-color: red;
 	padding: 12px;
 }
+
+.outlined {
+	border: 1px solid var(--brand);
+	outline-color: rgb(10, 20, 30);
+}
+
+@property --glow {
+	syntax: '<color>';
+	inherits: false;
+	initial-value: #00ffaa;
+}

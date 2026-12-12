@@ -76,6 +76,10 @@ struct LangColorSpan {
 // root rules of the file, then the project, as in StylesheetVariableIndex::substitute).
 Vector<LangColorSpan> lang_find_colors(const LangDocument &p_doc, const StylesheetVariableIndex *p_index);
 
+// The colours of one declaration's value on its own (`1px solid var(--brand)`, `0 0 4px rgb(0 0 0 / 50%)`), as lang_find_colors() finds
+// them in a file: spans measured in p_value, in order. For a swatch beside a value in the Styles pane, which has no document.
+Vector<LangColorSpan> lang_find_value_colors(const String &p_property, const String &p_value, const String &p_file, const StylesheetVariableIndex *p_index);
+
 // p_color written in the notation of p_previous_text (a colour value as it was): the same function, the same separators, the same
 // kind of numbers, hex of the same length and case. A text that cannot say what is picked (color-mix(), var(), light-dark() ...)
 // is replaced by a name when the colour has one and was named, a hex colour otherwise.

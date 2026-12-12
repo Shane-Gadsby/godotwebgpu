@@ -80,6 +80,8 @@ class HtmlUIStylesPane : public VBoxContainer {
 		Control *line = nullptr;
 		class CheckBox *check = nullptr;
 		ColorPresetButton *swatch = nullptr; // A value that is a colour (or a var() that resolves to one): click to pick another.
+		int swatch_begin = 0; // Where that colour is in the value: all of it, or one part of a shorthand.
+		int swatch_end = 0;
 		HtmlUIStyleField *name = nullptr;
 		HtmlUIStyleField *value = nullptr;
 		bool is_new = false;
