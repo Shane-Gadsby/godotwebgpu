@@ -33,6 +33,7 @@
 #include "html_code_colors.h"
 #include "html_code_completion.h"
 #include "html_code_snippets.h"
+#include "html_code_problems.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -270,6 +271,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	snippets = HtmlCodeSnippets::attach(this, edit);
 	// The colour swatches and pickers (task 276) read this editor's document.
 	HtmlCodeColors::attach(this, edit);
+	// The problems and their quick fixes (task 278) read it too, and show the colours' contrast warnings with theirs.
+	HtmlCodeProblems::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
