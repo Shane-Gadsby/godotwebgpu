@@ -71,6 +71,7 @@ class HtmlCodeProblems : public Node {
 	Vector<HtmlUI::LangDiagnostic> found; // From lang_find_problems().
 	Vector<HtmlUI::LangDiagnostic> extra; // From others (the contrast warnings).
 	Vector<HtmlUI::LangDiagnostic> merged_extra; // The extra ones for problems_doc.
+	Ref<Resource> watched_sheet; // The .css file's resource in the cache: a Theme sheet is read again when it changes, and its warnings change with it.
 
 	// The work in flight.
 	Mutex job_mutex;
@@ -98,6 +99,9 @@ class HtmlCodeProblems : public Node {
 	void _wait_for_job();
 	void _adopt(const Ref<HtmlUI::LangDocument> &p_doc, const Vector<HtmlUI::LangDiagnostic> &p_found);
 	void _rebuild_entries();
+	Vector<HtmlUI::LangDiagnostic> _theme_sheet_problems(const Ref<HtmlUI::LangDocument> &p_doc) const;
+	void _watch_sheet();
+	void _sheet_changed();
 	void _attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	void _document_changed();
 	void _colors_changed();
