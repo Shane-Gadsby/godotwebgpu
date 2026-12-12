@@ -661,6 +661,8 @@ public:
 	// The colour emoji face (`html_ui/text/emoji_font`): tried after every other fallback face, and the only one the TextServer
 	// takes for an emoji presentation run besides the platform's own emoji font. An empty reference forgets it.
 	static void set_emoji_font(const Ref<Font> &p_font);
+	// Whether an emoji face is built in (the html_ui_emoji_font build option); it is the emoji face until a project or set_emoji_font() names another.
+	static bool has_builtin_emoji_font();
 	// Whether the platform's fonts are in use (`html_ui/text/system_fonts`, true by default; always false where the platform has
 	// none, as in a web export): generic and installed families, and the TextServer's per-glyph system fallback.
 	static void set_system_fonts_enabled(bool p_enabled);

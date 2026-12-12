@@ -45,6 +45,10 @@
 #include "editor/themes/builtin_fonts.gen.h"
 #endif
 
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+#include "emoji_font_data.gen.h" // the html_ui_emoji_font build option (layout/emoji_font_gen.py)
+#endif
+
 namespace HtmlUI {
 
 // FontResolver: maps a ComputedStyle's font-family / font-weight / font-style to a Godot Font.
@@ -517,6 +521,12 @@ void read_fallback_settings(FallbackFonts &p_f) {
 			}
 		}
 	}
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+	if (p_f.emoji.is_null()) {
+		// The face built in with html_ui_emoji_font, when the project names none (its own setting and set_emoji_font() win).
+		p_f.emoji = builtin_face(_html_ui_emoji_font, _html_ui_emoji_font_size);
+	}
+#endif
 	if (ProjectSettings::get_singleton()->has_setting("html_ui/text/fallback_fonts_by_language")) {
 		const Dictionary d = GLOBAL_GET("html_ui/text/fallback_fonts_by_language");
 		for (const Variant &k : d.get_key_list()) {
@@ -525,7 +535,7 @@ void read_fallback_settings(FallbackFonts &p_f) {
 	}
 }
 
-#ifdef TOOLS_ENABLED
+#if defined(TOOLS_ENABLED) || defined(HTML_UI_EMOJI_FONT_ENABLED)
 Ref<Font> builtin_face(const uint8_t *p_data, int p_size) {
 	Ref<FontFile> f;
 	f.instantiate();
@@ -674,6 +684,14 @@ void FontResolver::release_all() {
 	// Read again (and the built-in faces made again) if the module is initialised again in this process.
 	f.settings_read = false;
 	f.builtin_made = false;
+}
+
+bool FontResolver::has_builtin_emoji_font() {
+#ifdef HTML_UI_EMOJI_FONT_ENABLED
+	return true;
+#else
+	return false;
+#endif
 }
 
 void FontResolver::set_emoji_font(const Ref<Font> &p_font) {
