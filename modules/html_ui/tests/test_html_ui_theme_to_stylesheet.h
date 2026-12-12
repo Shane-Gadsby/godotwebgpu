@@ -44,8 +44,8 @@
 #include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/editor/theme_to_stylesheet.h"
 #include "modules/html_ui/theme/theme_stylesheet.h"
-#include "modules/html_ui/theme/theme_to_stylesheet.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 
 // A Theme written out as a style sheet (task 267) and read back by Theme.stylesheet: item for item the same, on a fixture with every

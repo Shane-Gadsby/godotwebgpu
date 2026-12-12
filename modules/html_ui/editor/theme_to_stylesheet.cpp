@@ -30,8 +30,8 @@
 
 #include "theme_to_stylesheet.h"
 
+#include "../theme/theme_stylesheet.h"
 #include "../view/css_style_sheet.h"
-#include "theme_stylesheet.h"
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -235,6 +235,10 @@ bool _resource_equal(const Ref<Resource> &p_a, const Ref<Resource> &p_b, int p_d
 		if (!(pi.usage & PROPERTY_USAGE_STORAGE) || pi.name == "resource_local_to_scene" || pi.name == "resource_path" || pi.name == "resource_scene_unique_id" || pi.name == "script" || pi.name.begins_with("metadata/")) {
 			continue;
 		}
+		// A font's glyph cache is what rendering has made of it so far, not what the font is.
+		if (pi.name.begins_with("cache/")) {
+			continue;
+		}
 		if (is_box && pi.name.begins_with("content_margin_")) {
 			continue;
 		}
@@ -410,7 +414,7 @@ Ref<Theme> ThemeToStylesheet::import_sheet(const String &p_css_path) {
 }
 
 String ThemeToStylesheet::Result::summary() const {
-	String s = vformat("%d of %d theme items written and read back equal, %d rules, %d resource files", exact_count, item_count, rule_count, files.size());
+	String s = vformat("%d of %d theme items written and read back equal, %d rules, %d resource file%s", exact_count, item_count, rule_count, files.size(), files.size() == 1 ? "" : "s");
 	if (!unsupported.is_empty()) {
 		s += vformat("; %d do not round-trip:", unsupported.size());
 		for (const Note &n : unsupported) {
@@ -1852,7 +1856,7 @@ int ThemeToStylesheet::run_cli(const List<String> &p_args) {
 	}
 	OS::get_singleton()->print("wrote %s\n", out_path.utf8().get_data());
 	if (!result.files.is_empty()) {
-		OS::get_singleton()->print("wrote %d resource files in %s_assets/\n", result.files.size(), out_path.get_basename().utf8().get_data());
+		OS::get_singleton()->print("wrote %d resource file%s in %s_assets/\n", result.files.size(), result.files.size() == 1 ? "" : "s", out_path.get_basename().utf8().get_data());
 	}
 	OS::get_singleton()->print("%s\n", result.summary().utf8().get_data());
 	return 0;

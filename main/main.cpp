@@ -162,7 +162,7 @@
 #endif // MODULE_GDSCRIPT_ENABLED
 #if defined(TOOLS_ENABLED) && defined(MODULE_HTML_UI_ENABLED)
 #include "modules/html_ui/language/lang_cli.h"
-#include "modules/html_ui/theme/theme_to_stylesheet.h"
+#include "modules/html_ui/editor/theme_to_stylesheet.h"
 #endif
 
 /* Static members */
