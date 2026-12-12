@@ -69,14 +69,18 @@ def main(argv):
         cp = os.path.join(chrome_dir, n + ".png")
         gp = os.path.join(godot_dir, n + ".png")
         if not (os.path.exists(cp) and os.path.exists(gp)):
-            results.append({"fixture": n, "pass": False, "error": "missing picture (%s)" % ("chrome" if not os.path.exists(cp) else "godot")})
+            results.append({
+                "fixture": n,
+                "pass": False,
+                "error": "missing picture (%s)" % ("chrome" if not os.path.exists(cp) else "godot"),
+            })
             failed += 1
             continue
         c, g = load(cp), load(gp)
         if t.get("blur"):
             c, g = blurred(c, t["blur"]), blurred(g, t["blur"])
         if c.shape != g.shape:
-            results.append({"fixture": n, "pass": False, "error": "size %s vs %s" % (c.shape[:2], g.shape[:2])})
+            results.append({"fixture": n, "pass": False, "error": f"size {c.shape[:2]} vs {g.shape[:2]}"})
             failed += 1
             continue
         d = np.abs(c - g).max(axis=2)
@@ -85,7 +89,14 @@ def main(argv):
         mean = float(np.abs(c - g).mean())
         ok = off_share <= t["off"] and mean <= t["mean"]
         failed += 0 if ok else 1
-        results.append({"fixture": n, "pass": ok, "off": round(off_share, 5), "mean": round(mean, 4), "max": int(d.max()), "tolerance": t})
+        results.append({
+            "fixture": n,
+            "pass": ok,
+            "off": round(off_share, 5),
+            "mean": round(mean, 4),
+            "max": int(d.max()),
+            "tolerance": t,
+        })
         vis = (c * 0.35 + 255 * 0.65).astype(np.uint8)
         vis[off] = (255, 0, 0)
         Image.fromarray(vis).save(os.path.join(diff_dir, n + ".png"))
@@ -94,9 +105,20 @@ def main(argv):
     else:
         for r in results:
             if "error" in r:
-                print("FAIL %s  %s" % (r["fixture"], r["error"]))
+                print("FAIL {}  {}".format(r["fixture"], r["error"]))
             else:
-                print("%s %s  off %.3f%% (max %.3f%%)  mean %.3f (max %.3f)  worst channel diff %d" % ("PASS" if r["pass"] else "FAIL", r["fixture"], r["off"] * 100, r["tolerance"]["off"] * 100, r["mean"], r["tolerance"]["mean"], r["max"]))
+                print(
+                    "%s %s  off %.3f%% (max %.3f%%)  mean %.3f (max %.3f)  worst channel diff %d"
+                    % (
+                        "PASS" if r["pass"] else "FAIL",
+                        r["fixture"],
+                        r["off"] * 100,
+                        r["tolerance"]["off"] * 100,
+                        r["mean"],
+                        r["tolerance"]["mean"],
+                        r["max"],
+                    )
+                )
         print("%d/%d fixtures within tolerance" % (len(results) - failed, len(results)))
     return 1 if failed else 0
 
