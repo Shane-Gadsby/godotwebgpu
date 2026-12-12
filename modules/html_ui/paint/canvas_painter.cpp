@@ -686,16 +686,18 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 	vec4 im = f(b, 5);
 	vec4 reg = f(b, 6);
 	vec4 rp = f(b, 7);
+	vec4 per = f(b, 3);
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
 	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
-		lp.x = mod(lp.x, tile.z);
-	} else if (lp.x < 0.0 || lp.x > tile.z) {
-		return vec4(0.0);
+		lp.x = mod(lp.x, period.x);
 	}
 	if (rp.y > 0.5) {
-		lp.y = mod(lp.y, tile.w);
-	} else if (lp.y < 0.0 || lp.y > tile.w) {
+		lp.y = mod(lp.y, period.y);
+	}
+	// Outside the tile: before it or past it (mask-repeat: space leaves a gap between the tiles).
+	if (lp.x < 0.0 || lp.x > tile.z || lp.y < 0.0 || lp.y > tile.w) {
 		return vec4(0.0);
 	}
 	vec2 tp = lp / tile.zw * im.xy - im.zw;
@@ -710,7 +712,7 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 float mask_alpha(ivec2 b, float aa) {
 	int n = int(f(b, 0).x + 0.5);
 	float acc = 0.0;
-	for (int k = 4; k >= 0; k--) {
+	for (int k = 8; k >= 0; k--) {
 		if (k >= n) {
 			continue;
 		}
@@ -1262,6 +1264,7 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 			put4(lf, 4, l.tile.position.x, l.tile.position.y, l.tile.size.x, l.tile.size.y);
 			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
 			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
+			put4(lf, 3, l.period.x, l.period.y, 0, 0);
 			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)textures, 0);
 			put4(lf, 15, 5, 0, 0, 0);
 			rs->material_set_param(p_node->material, vformat("mask_tex%d", textures), l.texture);
@@ -2229,7 +2232,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// text server's outline of size N is such a ring N/2 px wide, in whole pixels: so N is twice the stroke width, and a width that is
 	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
 	// whether the fill covers the inner half of the ring.
-	auto draw_stroke = [&]() {
+	auto draw_stroke_of = [&](const RID &p_shaped, const Vector2 &p_origin, bool p_use_fx) {
 		if (p_op.stroke_width <= 0.0f) {
 			return;
 		}
@@ -2249,16 +2252,17 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		const Transform2D stroke_base = base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale));
 		rs_text->canvas_item_add_set_transform(run, stroke_base);
 		GlyphFxDraw stroke_fx;
-		if (fx_states) {
+		if (fx_states && p_use_fx) {
 			stroke_fx.states = fx_states;
 			stroke_fx.count = fx_count;
 			stroke_fx.base = stroke_base;
 			stroke_fx.alpha_only = true;
 			stroke_fx.all_visible = fx_all_visible;
 		}
-		_draw_glyphs(frag.shaped, run, origin, p_op.stroke_color, false, n, scale, fx_states ? &stroke_fx : nullptr);
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr);
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
+	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
 	if (p_op.stroke_first) {
 		draw_stroke();
 	}
@@ -2280,7 +2284,15 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			RID ellipsis = TS->create_shaped_text();
 			TS->shaped_text_add_string(ellipsis, String::chr(0x2026), font->get_rids(), MAX(1, (int)Math::round(style->font_size)), Dictionary(), String());
 			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
-			_draw_glyphs(ellipsis, run, origin + Vector2(ellipsis_x, 0), p_op.color, msdf);
+			// The ellipsis is text like the rest: -webkit-text-stroke strokes it, on the same side of the fill.
+			const Vector2 ellipsis_origin = origin + Vector2(ellipsis_x, 0);
+			if (p_op.stroke_first) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
+			_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			if (!p_op.stroke_first) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
 			TS->free_rid(ellipsis);
 		}
 	}

@@ -2653,7 +2653,7 @@ class Builder {
 						res.nesting = true;
 					}
 				}
-				if (st->clip_path.kind != ClipPath::NONE || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
+				if ((st->clip_path.kind != ClipPath::NONE && (id != p_id || p_own_clip_nests)) || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
 					res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
 				}
 				if (st->visibility == VISIBILITY_VISIBLE) {
@@ -2892,6 +2892,19 @@ class Builder {
 			const Vector2 pos = origin.position + Vector2(resolve_pos(position.v[0], origin.size.x - tile.x), resolve_pos(position.v[1], origin.size.y - tile.y));
 			ml.tile = Rect2(pos, tile);
 			ml.repeat_flags = (repeat.x != 1 ? 1 : 0) | (repeat.y != 1 ? 2 : 0);
+			// space: a whole number of tiles from the start of the origin box, the rest shared as gaps; with fewer than two it is no-repeat.
+			for (int axis = 0; axis < 2; axis++) {
+				if ((axis == 0 ? repeat.x : repeat.y) != 2) {
+					continue;
+				}
+				const int n = (int)Math::floor(origin.size[axis] / tile[axis] + 0.0001f);
+				if (n < 2) {
+					ml.repeat_flags &= ~(1 << axis);
+				} else {
+					ml.period[axis] = tile[axis] + (origin.size[axis] - n * tile[axis]) / (float)(n - 1);
+					ml.tile.position[axis] = origin.position[axis];
+				}
+			}
 			if (src.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 				ml.kind = MaskLayerSpec::GRADIENT;
 				ml.gradient_index = out.gradients.size();
@@ -2966,6 +2979,8 @@ class Builder {
 			mix(l.luminance ? 1 : 0);
 			mix(l.texture.get_id());
 			mix(l.repeat_flags);
+			mixf(l.period.x);
+			mixf(l.period.y);
 			for (const float f : { l.tile.position.x, l.tile.position.y, l.tile.size.x, l.tile.size.y, l.clip.rect.position.x, l.clip.rect.position.y, l.clip.rect.size.x, l.clip.rect.size.y, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y }) {
 				mixf(f);
 			}
@@ -3135,6 +3150,16 @@ class Builder {
 		return out.viewports.size() - 1;
 	}
 
+	// Grows a viewport layer's rectangle to cover p_rect too (whole pixels).
+	void merge_viewport_rect(int p_viewport, const Rect2 &p_rect) {
+		ViewportSpec &vs = out.viewports.write[p_viewport];
+		const Rect2 r = vs.rect.merge(p_rect);
+		const Vector2 from(Math::floor(r.position.x), Math::floor(r.position.y));
+		const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
+		vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
+		vs.hash = html_ui_hash_viewport_spec(vs);
+	}
+
 	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr) {
 		Rect2 r = ink_rect(p_id);
 		if (p_filter >= 0) {
@@ -3269,26 +3294,84 @@ class Builder {
 		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
 			paint_reflection(p_id, b, *st);
 		}
-		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
-		Vector<ViewportStage> chain_stages;
-		if (st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous && real_depth == 0 && st->godot_material.is_empty() && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]) && filter_is_mixed(*st)) {
-			chain_stages = build_filter_chain(p_id, b, *st, has_xf2d ? xf2d : Transform2D());
-		}
-		const bool chain = !chain_stages.is_empty();
-		const int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
-		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
-		RoundedRect own_clip;
-		if (clip && st && !st->filter.is_empty()) {
-			own_clip = inset_shape(make_border_shape(b, *st), b.border);
-		}
-		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
-		// mask-image: a canvas group like a filter or a material, so one of those on the element, or a group around it, wins over the mask.
+		// mask-image, clip-path, filter and -godot-material are each a canvas group, and the engine's groups do not nest. Inside one
+		// (a rounded clip, a filter, a mask), an element that needs a group draws into a viewport of its own, whose picture the outer
+		// group holds as any other item (`wrap`). A mask beside a filter or a shader, or around content that needs groups of its own,
+		// is a group that holds a viewport (`outer_mask`, `outer_material`), and the rest of the element is drawn inside that.
 		ResolvedClip path_clip;
 		bool has_path_clip = false;
 		if (st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind != ClipPath::NONE) {
 			has_path_clip = html_ui_resolve_clip_path(b, *st, path_clip);
 		}
-		const int mask_index = (st && material < 0 && filter_index < 0 && real_depth == 0 && b.type != BOX_TEXT && !b.anonymous && st->has_mask() && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr) : -1;
+		const bool plain_box = st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous;
+		const bool path_group = has_path_clip && (path_clip.kind == ResolvedClip::POLYGON || path_clip.shape.is_rounded());
+		const bool no_blend = plain_box && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]);
+		const bool wrap = no_blend && real_depth > 0 && (st->has_mask() || path_group || !st->filter.is_empty() || !st->godot_material.is_empty());
+		const bool eff0 = real_depth == 0 || wrap;
+		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
+		Vector<ViewportStage> chain_stages;
+		if (plain_box && eff0 && st->godot_material.is_empty() && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]) && filter_is_mixed(*st)) {
+			chain_stages = build_filter_chain(p_id, b, *st, has_xf2d ? xf2d : Transform2D());
+		}
+		const bool chain = !chain_stages.is_empty();
+		int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
+		RoundedRect own_clip;
+		if (clip && st && !st->filter.is_empty()) {
+			own_clip = inset_shape(make_border_shape(b, *st), b.border);
+		}
+		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
+		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
+		int mask_index = (st && eff0 && b.type != BOX_TEXT && !b.anonymous && st->has_mask() && p_id != root_box) ? add_mask(p_id, *st, has_path_clip ? &path_clip : nullptr) : -1;
+		const bool mask_folds_clip = has_path_clip && mask_index >= 0;
+		int outer_mask = -1;
+		int outer_material = -1;
+		if (mask_index >= 0 && (filter_index >= 0 || material >= 0 || chain || scan_opacity(p_id, 0, true).nesting)) {
+			outer_mask = mask_index;
+			mask_index = -1;
+		} else if (material >= 0 && eff0 && plain_box && scan_opacity(p_id, 0, true).nesting) {
+			outer_material = material;
+			material = -1;
+		}
+		bool taken = false; // the element's opacity and 2D transform went to an outer layer
+		int early_layers = 0;
+		if (wrap) {
+			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, has_xf2d ? xf2d : Transform2D());
+			if (vi >= 0) {
+				if (material >= 0 || outer_material >= 0) {
+					merge_viewport_rect(vi, b.border_rect.grow(MAX(st->godot_material_margin, 0.0f)));
+				}
+				push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[vi].rect, -1, vi);
+				early_layers++;
+				taken = true;
+				has_xf2d = false;
+			}
+		}
+		if (outer_mask >= 0 || outer_material >= 0) {
+			const Rect2 material_rect = b.border_rect.grow(MAX(st->godot_material_margin, 0.0f));
+			push_layer(p_id, taken ? 1.0f : st->opacity, (has_xf2d && !taken) ? xf2d : Transform2D(), outer_material, material_rect, -1, -1, outer_mask);
+			early_layers++;
+			taken = true;
+			has_xf2d = false;
+			const int vi = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D());
+			if (vi >= 0) {
+				ViewportSpec &vs = out.viewports.write[vi];
+				vs.opacity = inherited_alpha; // the group above faded it
+				if (outer_material >= 0) {
+					merge_viewport_rect(vi, material_rect);
+				}
+				vs.hash = html_ui_hash_viewport_spec(vs);
+				push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, vi);
+				early_layers++;
+			}
+		}
+		const float own_opacity = taken ? 1.0f : (st ? st->opacity : 1.0f);
+		auto fix_opacity = [&](int p_vi) {
+			if (taken && p_vi >= 0) {
+				ViewportSpec &vs = out.viewports.write[p_vi];
+				vs.opacity = inherited_alpha;
+				vs.hash = html_ui_hash_viewport_spec(vs);
+			}
+		};
 		// A projected layer, and mix-blend-mode and isolation: a viewport layer takes the element's opacity and transform (they apply
 		// to its picture as it is composited); a filter or material stays inside it.
 		const int ops_before = out.ops.size();
@@ -3305,6 +3388,7 @@ class Builder {
 			const bool isolate = st->isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]);
 			if (st->mix_blend_mode != BLEND_NORMAL || isolate) {
 				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, has_xf2d ? xf2d : Transform2D());
+				fix_opacity(viewport_index);
 			} else if (chain) {
 				viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
 				if (viewport_index >= 0) {
@@ -3312,6 +3396,7 @@ class Builder {
 					vs.stages = chain_stages;
 					vs.inherited = inherited_alpha;
 					vs.hash = html_ui_hash_viewport_spec(vs);
+					fix_opacity(viewport_index);
 				}
 			} else if (filter_index >= 0 && material < 0) {
 				// A filter around things that need canvas groups of their own (rounded clips, filters, masks, shaders, backdrop
@@ -3328,10 +3413,11 @@ class Builder {
 						vs.filter_hash = fs.hash;
 						vs.inherited = inherited_alpha;
 						vs.hash = html_ui_hash_viewport_spec(vs);
+						fix_opacity(viewport_index);
 						filter_in_viewport = true;
 					}
 				}
-			} else if (st->opacity < 1.0f && material < 0 && filter_index < 0 && mask_index < 0) {
+			} else if (own_opacity < 1.0f && material < 0 && filter_index < 0 && mask_index < 0) {
 				// Group opacity: when things inside overlap, the element is drawn once and faded as one picture. A canvas group does
 				// it; an element with a rounded clip, a filter or the like inside, which a group cannot hold, takes an offscreen
 				// picture of its own instead.
@@ -3346,7 +3432,7 @@ class Builder {
 			}
 		}
 		const bool viewport_layer = viewport_index >= 0;
-		const float inner_opacity = viewport_layer ? 1.0f : (st ? st->opacity : 1.0f);
+		const float inner_opacity = viewport_layer ? 1.0f : own_opacity;
 		const bool inner_transform = has_xf2d && !viewport_layer;
 		const int inner_filter = filter_in_viewport ? -1 : filter_index;
 		const bool layer = st && (inner_opacity < 1.0f || inner_transform || material >= 0 || inner_filter >= 0 || mask_index >= 0);
@@ -3399,7 +3485,7 @@ class Builder {
 			emit_backdrop();
 		}
 		bool path_clip_group = false;
-		if (has_path_clip && mask_index >= 0) {
+		if (mask_folds_clip) {
 			has_path_clip = false; // folded into the mask layer
 		} else if (has_path_clip) {
 			path_clip_group = push_path_clip(path_clip, p_id);
@@ -3477,6 +3563,9 @@ class Builder {
 			emit_simple(PAINT_POP_LAYER, p_id);
 		}
 		if (viewport_layer) {
+			emit_simple(PAINT_POP_LAYER, p_id);
+		}
+		for (int i = 0; i < early_layers; i++) {
 			emit_simple(PAINT_POP_LAYER, p_id);
 		}
 		if (projected) {

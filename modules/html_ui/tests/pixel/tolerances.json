@@ -115,6 +115,11 @@
   "off": 0.015,
   "mean": 1.5
  },
+ "text_stroke_ellipsis": {
+  "channel": 96,
+  "off": 0.02,
+  "mean": 1.5
+ },
  "text_stroke": {
   "channel": 96,
   "off": 0.02,

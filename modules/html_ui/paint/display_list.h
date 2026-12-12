@@ -213,12 +213,13 @@ struct MaskLayerSpec {
 	Rect2 region;
 	Rect2 tile; // one tile, view space
 	uint8_t repeat_flags = 0; // bit 0 repeats the tile in x, bit 1 in y
+	Vector2 period; // IMAGE: the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
 	RoundedRect clip; // the area the layer paints in (mask-clip)
 	uint8_t composite = 0; // 0 add, 1 subtract, 2 intersect, 3 exclude
 	bool luminance = false; // the mask value is the luminance of the colour times its alpha, not its alpha
 };
 struct MaskSpec {
-	static const int MAX_LAYERS = 4; // of mask-image; a clip-path folded in is a fifth layer
+	static const int MAX_LAYERS = 8; // of mask-image; a clip-path folded in is a ninth layer (image layers are limited by MAX_TEXTURES)
 	static const int MAX_TEXTURES = 4;
 	Vector<MaskLayerSpec> layers;
 	Rect2 rect; // what the layer's own draw covers: where the mask can let anything through

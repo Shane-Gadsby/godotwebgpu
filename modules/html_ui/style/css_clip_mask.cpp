@@ -249,8 +249,11 @@ bool parse_shape(TokenReader &r_reader, const StyleContext &p_ctx, BasicShape &r
 				return false; // ellipse() takes both radii or none
 			}
 		}
-		if (in.accept_ident("at") && !css_parse_position(in, p_ctx, r_shape.center)) {
-			return false;
+		if (in.accept_ident("at")) {
+			if (!css_parse_position(in, p_ctx, r_shape.center)) {
+				return false;
+			}
+			r_shape.center_written = true;
 		}
 		return in.at_end();
 	}
@@ -353,6 +356,11 @@ String four_text(const Length p_v[4]) {
 	return css_serialize_length(p_v[0]) + " " + css_serialize_length(p_v[1]) + " " + css_serialize_length(p_v[2]) + " " + css_serialize_length(p_v[3]);
 }
 
+// A centre component: a written 0% (or left, top) stays "0%", where a zero length is "0px".
+String position_text(const Length &p_l) {
+	return p_l.kind == Length::FIXED && p_l.calc.is_null() && p_l.percent_unit && p_l.px == 0.0f && p_l.percent == 0.0f ? String("0%") : css_serialize_length(p_l);
+}
+
 String radius_text(const BasicShape &p_s, int i) {
 	if (p_s.radius_keyword[i] == BasicShape::RADIUS_CLOSEST_SIDE) {
 		return "closest-side";
@@ -387,10 +395,21 @@ String css_serialize_basic_shape(const BasicShape &p_s) {
 			}
 			return out + ")";
 		}
-		case BasicShape::CIRCLE:
-			return "circle(" + radius_text(p_s, 0) + " at " + css_serialize_length(p_s.center[0]) + " " + css_serialize_length(p_s.center[1]) + ")";
-		case BasicShape::ELLIPSE:
-			return "ellipse(" + radius_text(p_s, 0) + " " + radius_text(p_s, 1) + " at " + css_serialize_length(p_s.center[0]) + " " + css_serialize_length(p_s.center[1]) + ")";
+		case BasicShape::CIRCLE: {
+			// Chrome leaves out a closest-side radius and a centre that was not written; a written 0% or a keyword (left, top) stays 0%.
+			String out = p_s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE ? String() : radius_text(p_s, 0);
+			if (p_s.center_written || !(p_s.center[0] == Length::make_percent(50)) || !(p_s.center[1] == Length::make_percent(50))) {
+				out += String(out.is_empty() ? "at " : " at ") + position_text(p_s.center[0]) + " " + position_text(p_s.center[1]);
+			}
+			return "circle(" + out + ")";
+		}
+		case BasicShape::ELLIPSE: {
+			String out = p_s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE && p_s.radius_keyword[1] == BasicShape::RADIUS_CLOSEST_SIDE ? String() : radius_text(p_s, 0) + " " + radius_text(p_s, 1);
+			if (p_s.center_written || !(p_s.center[0] == Length::make_percent(50)) || !(p_s.center[1] == Length::make_percent(50))) {
+				out += String(out.is_empty() ? "at " : " at ") + position_text(p_s.center[0]) + " " + position_text(p_s.center[1]);
+			}
+			return "ellipse(" + out + ")";
+		}
 		case BasicShape::POLYGON: {
 			String out = p_s.evenodd ? "polygon(evenodd, " : "polygon(";
 			for (int i = 0; i + 1 < p_s.points.size(); i += 2) {
@@ -452,6 +471,7 @@ bool css_lerp_clip_path(const ClipPath &p_a, const ClipPath &p_b, double p_t, Cl
 			}
 		}
 		s.kind = (a.kind == BasicShape::CIRCLE && b.kind == BasicShape::CIRCLE) ? BasicShape::CIRCLE : BasicShape::ELLIPSE;
+		s.center_written = a.center_written || b.center_written;
 		for (int i = 0; i < 2; i++) {
 			const Length ra = a.kind == BasicShape::CIRCLE ? a.radius[0] : a.radius[i];
 			const Length rb = b.kind == BasicShape::CIRCLE ? b.radius[0] : b.radius[i];
@@ -517,7 +537,6 @@ String css_serialize_box_reflect(const BoxReflect &p_r, const String &p_image) {
 	}
 	return out;
 }
-
 
 // ---- mask-* longhands, text stroke, paint-order ----
 

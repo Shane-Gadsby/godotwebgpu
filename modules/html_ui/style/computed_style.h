@@ -729,6 +729,7 @@ struct BasicShape {
 	Length radius[2];
 	uint8_t radius_keyword[2] = {};
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool center_written = false; // `at <position>` was written: Chrome's computed value keeps it (even as 50% 50%) and drops it when it was not. Not part of ==.
 	bool evenodd = false; // polygon(), path(): fill-rule
 	Vector<Length> points;
 	String path;
