@@ -93,6 +93,9 @@ class HtmlCodeColors : public Node {
 	void _document_changed();
 	void _project_variables_changed();
 	void _rebuild();
+	void _rebuild_later();
+	uint64_t rebuild_usec = 0; // What the last rebuild took.
+	bool rebuild_pending = false;
 	void _rebuild_index(const Ref<HtmlUI::LangDocument> &p_document);
 	void _update_gutter();
 	bool _span_is_shown(int p_span) const;

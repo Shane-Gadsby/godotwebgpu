@@ -162,6 +162,7 @@ HtmlCodeCompletion *HtmlCodeCompletion::attach(HtmlCodeEditor *p_owner, CodeEdit
 	HtmlCodeCompletion *completion = memnew(HtmlCodeCompletion);
 	completion->owner = p_owner;
 	completion->edit = p_edit;
+	p_owner->connect(SNAME("document_changed"), callable_mp(completion, &HtmlCodeCompletion::_on_document_changed));
 	p_edit->add_child(completion, false, Node::INTERNAL_MODE_FRONT);
 	p_edit->set_code_completion_enabled(true);
 	// The characters that open a list on their own: CodeEdit asks for one after them.
@@ -263,6 +264,19 @@ void HtmlCodeCompletion::_run_queued_request() {
 	request(asked);
 }
 
+void HtmlCodeCompletion::_on_document_changed() {
+	if (!waiting_for_document || !owner->is_document_current()) {
+		return; // An older result: the analysis of the latest text follows it.
+	}
+	const bool forced = waiting_forced;
+	const bool same_line = waiting_line == edit->get_caret_line();
+	waiting_for_document = false;
+	waiting_forced = false;
+	if (same_line && owner->is_active()) {
+		request(forced);
+	}
+}
+
 void HtmlCodeCompletion::_on_requested() {
 	const bool forced = forced_next;
 	forced_next = false;
@@ -323,7 +337,26 @@ void HtmlCodeCompletion::request(bool p_forced) {
 	if (!owner || !owner->is_active() || !edit->is_editable()) {
 		return;
 	}
-	const Ref<LangDocument> doc = owner->get_current_document();
+	// The text has changed since the last analysis. In a large file asking for it here would analyse the whole page on the main
+	// thread for each typed character, which has its own thread: the request waits for that result and is made again when it is
+	// adopted. A file that analyses within a frame's share is done on the spot, so its list is there with the key; that analysis is
+	// the list's own and is not adopted, the document stays one change behind until the thread brings its result (the problems
+	// keep their underlines for exactly that moment).
+	Ref<LangDocument> doc = owner->get_document();
+	if (!owner->is_document_current() && doc.is_valid()) {
+		if (!owner->is_analysis_cheap()) {
+			waiting_for_document = true;
+			waiting_forced = waiting_forced || p_forced;
+			waiting_line = edit->get_caret_line();
+			owner->request_analysis();
+			return;
+		}
+		doc = LangDocument::analyse(owner->get_path(), edit->get_text(), edit->get_version());
+	} else if (doc.is_null()) {
+		doc = owner->get_current_document();
+	}
+	waiting_for_document = false;
+	waiting_forced = false;
 	if (doc.is_null()) {
 		return;
 	}
@@ -339,7 +372,7 @@ void HtmlCodeCompletion::request(bool p_forced) {
 		}
 		return;
 	}
-	_publish(answer);
+	_publish(answer, doc);
 	edit->update_code_completion_options(p_forced);
 }
 
@@ -456,12 +489,12 @@ Color HtmlCodeCompletion::_color_for(LangCompletionKind p_kind) const {
 	}
 }
 
-void HtmlCodeCompletion::_publish(const LangCompletionResult &p_result) {
+void HtmlCodeCompletion::_publish(const LangCompletionResult &p_result, const Ref<LangDocument> &p_doc) {
 	result = p_result;
 	by_label.clear();
 	by_key.clear();
 	has_abbreviation = false;
-	const Ref<LangDocument> doc = owner->get_document();
+	const Ref<LangDocument> doc = p_doc;
 	const LineIndex &lines = doc->get_lines();
 	const LangPosition begin = lines.position_at(result.replace.begin);
 	request_line = begin.line;

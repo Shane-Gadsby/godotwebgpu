@@ -96,6 +96,13 @@ class HtmlCodeEditor : public Node {
 	uint64_t job_generation = 0;
 	Vector<int> job_map;
 	Ref<HtmlUI::LangDocument> job_result;
+	uint64_t job_usec = 0; // How long the job took (under job_mutex).
+	uint64_t analysis_usec[8] = {}; // The last analyses, on the spot or on the thread (0: none yet).
+	int analysis_next = 0;
+	void _note_analysis(uint64_t p_usec);
+	bool analysis_deferred = false;
+	void _defer_analysis();
+	void _run_deferred_analysis();
 
 	HtmlUI::LangMatch match;
 	HtmlCodeCompletion *completion = nullptr;
@@ -149,6 +156,9 @@ public:
 	Ref<HtmlUI::LangDocument> get_document() const { return document; }
 	Ref<HtmlUI::LangDocument> get_current_document();
 	bool is_document_current() const;
+	// True when analysing the text again costs so little (under 10 ms) that a key press may do it on the main thread (a small file). A large one
+	// is left to the thread, and what asks for it waits for document_changed.
+	bool is_analysis_cheap() const;
 	// Which line of get_document() a line of the text shows, -1 for none (a line typed since).
 	int get_document_line(int p_line) const;
 	void request_analysis();

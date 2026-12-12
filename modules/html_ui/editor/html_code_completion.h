@@ -65,6 +65,9 @@ class HtmlCodeCompletion : public Node {
 	int previous_line = -1; // The caret line and its length at the last change: a longer line means something was typed.
 	int previous_length = 0;
 	bool follow_up = false;
+	bool waiting_for_document = false; // A request is held until the threaded analysis of the text is back.
+	bool waiting_forced = false;
+	int waiting_line = -1;
 	Rect2 card_rect; // Where the card was drawn last (empty when it is not).
 	bool files_valid = false;
 	Vector<String> files_cache;
@@ -73,11 +76,12 @@ class HtmlCodeCompletion : public Node {
 	void _queue_request(bool p_follow_up);
 	void _run_queued_request();
 	void _on_requested();
+	void _on_document_changed();
 	void _on_files_changed();
 	Variant _word_hook(int p_line, int p_column) const;
 	bool _confirm_hook(bool p_replace, int p_index);
 	bool _can_skip_request() const;
-	void _publish(const HtmlUI::LangCompletionResult &p_result);
+	void _publish(const HtmlUI::LangCompletionResult &p_result, const Ref<HtmlUI::LangDocument> &p_doc);
 	Ref<Texture2D> _icon_for(HtmlUI::LangCompletionKind p_kind) const;
 	Color _color_for(HtmlUI::LangCompletionKind p_kind) const;
 	HtmlUI::LangCompletionEnvironment _make_environment();

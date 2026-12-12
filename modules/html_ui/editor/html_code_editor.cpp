@@ -44,6 +44,7 @@
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
@@ -374,10 +375,12 @@ int HtmlCodeEditor::get_document_line(int p_line) const {
 
 void HtmlCodeEditor::_job_thunk(void *p_self) {
 	HtmlCodeEditor *self = static_cast<HtmlCodeEditor *>(p_self);
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	Ref<LangDocument> result = LangDocument::analyse(self->job_path, self->job_text, self->job_version);
 	{
 		MutexLock lock(self->job_mutex);
 		self->job_result = result;
+		self->job_usec = OS::get_singleton()->get_ticks_usec() - start;
 	}
 	callable_mp(self, &HtmlCodeEditor::_job_done).call_deferred();
 }
@@ -408,6 +411,7 @@ void HtmlCodeEditor::_job_done() {
 		MutexLock lock(job_mutex);
 		result = job_result;
 		job_result.unref();
+		_note_analysis(job_usec);
 	}
 	if (result.is_valid() && is_active() && (document.is_null() || document_generation <= job_generation)) {
 		_adopt(result, job_generation, job_map);
@@ -433,9 +437,28 @@ void HtmlCodeEditor::_adopt(const Ref<LangDocument> &p_document, uint64_t p_gene
 	emit_signal(SNAME("document_changed"));
 }
 
+void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {
+	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, 1);
+	analysis_next = (analysis_next + 1) % 8;
+}
+
+bool HtmlCodeEditor::is_analysis_cheap() const {
+	// The least of the last few: a run that shared the cores with another reads slower than the analysis is, never faster.
+	uint64_t least = 0;
+	for (int i = 0; i < 8; i++) {
+		if (analysis_usec[i] != 0 && (least == 0 || analysis_usec[i] < least)) {
+			least = analysis_usec[i];
+		}
+	}
+	return least != 0 && least < 10000;
+}
+
 Ref<LangDocument> HtmlCodeEditor::get_current_document() {
 	if (!is_document_current()) {
-		_adopt(LangDocument::analyse(get_path(), edit->get_text(), edit->get_version()), generation, Vector<int>());
+		const uint64_t start = OS::get_singleton()->get_ticks_usec();
+		const Ref<LangDocument> analysed = LangDocument::analyse(get_path(), edit->get_text(), edit->get_version());
+		_note_analysis(OS::get_singleton()->get_ticks_usec() - start);
+		_adopt(analysed, generation, Vector<int>());
 	}
 	return document;
 }
@@ -458,6 +481,21 @@ void HtmlCodeEditor::_text_changed() {
 		}
 		return;
 	}
+	// Behind whatever answers this key (the completion list is asked for in the deferred calls this text change queued): the
+	// analysis is started after them, so its thread does not compete with them for the key's frame, and a result cannot arrive
+	// before the key's own work is done.
+	if (!analysis_deferred) {
+		analysis_deferred = true;
+		callable_mp(this, &HtmlCodeEditor::_defer_analysis).call_deferred();
+	}
+}
+
+void HtmlCodeEditor::_defer_analysis() {
+	callable_mp(this, &HtmlCodeEditor::_run_deferred_analysis).call_deferred();
+}
+
+void HtmlCodeEditor::_run_deferred_analysis() {
+	analysis_deferred = false;
 	request_analysis();
 }
 
