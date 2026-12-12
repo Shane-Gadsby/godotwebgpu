@@ -852,8 +852,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.background_layers.resize(1);
 		}
 		BackgroundLayer def;
+		// An element with no image still carries what its background-* longhands say (background_layers_unpainted).
+		const Vector<BackgroundLayer> &from_layers = from.background_layers.is_empty() ? from.background_layers_unpainted : from.background_layers;
 		for (int i = 0; i < to.background_layers.size(); i++) {
-			const BackgroundLayer &src = from.background_layers.is_empty() ? def : from.background_layers[i % from.background_layers.size()];
+			const BackgroundLayer &src = from_layers.is_empty() ? def : from_layers[i % from_layers.size()];
 			setter(to.background_layers.write[i], src);
 		}
 	};
@@ -4231,16 +4233,10 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 			s.border_width[i] = _snap_border_width(s.border_width[i]);
 		}
 	}
-	if (s.outline_style == BORDER_NONE) {
-		s.outline_width = 0.0f;
-	} else {
-		s.outline_width = _snap_border_width(s.outline_width);
-	}
-	if (s.column_rule_style == BORDER_NONE || s.column_rule_style == BORDER_HIDDEN) {
-		s.column_rule_width = 0.0f;
-	} else {
-		s.column_rule_width = _snap_border_width(s.column_rule_width);
-	}
+	// Chrome keeps the width of an outline or a column rule whose style is none (or hidden): getComputedStyle answers what was written,
+	// snapped; only borders compute to 0. Painting and layout look at the style before they read the width.
+	s.outline_width = _snap_border_width(s.outline_width);
+	s.column_rule_width = _snap_border_width(s.column_rule_width);
 	if (s.overflow_x != OVERFLOW_VISIBLE && s.overflow_x != OVERFLOW_CLIP && s.overflow_y == OVERFLOW_VISIBLE) {
 		s.overflow_y = OVERFLOW_AUTO;
 	} else if (s.overflow_y != OVERFLOW_VISIBLE && s.overflow_y != OVERFLOW_CLIP && s.overflow_x == OVERFLOW_VISIBLE) {
@@ -4284,7 +4280,16 @@ void css_style_finalize(ComputedStyle &s, const ComputedStyle *p_parent, bool p_
 		any_image = any_image || l.image_kind != BackgroundLayer::IMAGE_NONE;
 	}
 	if (!any_image) {
+		// Kept for getComputedStyle only when a layer says something other than the initial values.
+		const BackgroundLayer initial_layer;
+		bool differs = false;
+		for (const BackgroundLayer &l : s.background_layers) {
+			differs = differs || l.position[0].percent_unit != initial_layer.position[0].percent_unit || l.position[1].percent_unit != initial_layer.position[1].percent_unit || !(l.position[0] == initial_layer.position[0]) || !(l.position[1] == initial_layer.position[1]) || !(l.size[0] == initial_layer.size[0]) || !(l.size[1] == initial_layer.size[1]) || l.size_keyword != initial_layer.size_keyword || l.repeat_x != initial_layer.repeat_x || l.repeat_y != initial_layer.repeat_y || l.origin != initial_layer.origin || l.clip != initial_layer.clip || l.attachment != initial_layer.attachment;
+		}
+		s.background_layers_unpainted = differs ? s.background_layers : Vector<BackgroundLayer>();
 		s.background_layers.clear();
+	} else {
+		s.background_layers_unpainted.clear();
 	}
 }
 
@@ -4654,6 +4659,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(vertical_align)
 	PAINT(background_color)
 	PAINT(background_layers)
+	OTHER(background_layers_unpainted)
 	PAINT(box_shadow)
 	// A transform, a filter or a backdrop-filter makes its element the containing block of absolute and fixed descendants, so
 	// turning one on or off (the element going from having none of the three to having one, or back) moves them: layout. A

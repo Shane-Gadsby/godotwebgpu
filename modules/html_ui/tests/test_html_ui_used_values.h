@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_html_ui_used_values.h                                          */
+/*  test_html_ui_used_values.h                                            */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -472,6 +472,187 @@ TEST_CASE("[HtmlUI][UsedValues] a fixed margin stays as written when layout move
 	CHECK(computed(view, "b", "margin-inline-end") == "5px");
 	CHECK(computed(view, "b", "margin-inline") == "3px 5px");
 	CHECK(computed(view, "c", "height") == "40px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][UsedValues] outline-width and column-rule-width keep the written width when the style is none") {
+	HtmlView *view = make_view(String(STANDARDS) + R"HTML(<body>
+<div id="a" style="outline-style:none;outline-width:5px"></div>
+<div id="b" style="outline-width:5px"></div>
+<div id="c" style="outline-style:solid;outline-width:thin"></div>
+<div id="d" style="outline-style:none;outline-width:2.5px"></div>
+<div id="e" style="outline-style:none;outline-width:0.4px"></div>
+<div id="f" style="outline-style:none;outline-width:thick"></div>
+<div id="g" style="outline:none"></div>
+<div id="h" style="outline:5px none red"></div>
+<div id="i" style="outline-style:none;outline-width:0px"></div>
+<div id="j" style="column-rule-style:none;column-rule-width:5px"></div>
+<div id="k" style="column-rule-style:hidden;column-rule-width:5px"></div>
+<div id="l" style="border-style:none;border-width:5px;column-rule-style:none;column-rule-width:0.4px"></div>
+</body>)HTML");
+	struct Row {
+		const char *id;
+		const char *prop;
+		const char *value;
+	};
+	// Each value is what Chrome 159 answers; a border still computes to 0px when its style is none.
+	static const Row ROWS[] = {
+		{ "a", "outline-width", "5px" },
+		{ "b", "outline-width", "5px" },
+		{ "c", "outline-width", "1px" },
+		{ "d", "outline-width", "2px" },
+		{ "e", "outline-width", "1px" },
+		{ "f", "outline-width", "5px" },
+		{ "g", "outline-width", "3px" },
+		{ "h", "outline-width", "5px" },
+		{ "i", "outline-width", "0px" },
+		{ "j", "column-rule-width", "5px" },
+		{ "k", "column-rule-width", "5px" },
+		{ "l", "column-rule-width", "1px" },
+		{ "l", "border-top-width", "0px" },
+	};
+	for (const Row &r : ROWS) {
+		CHECK_MESSAGE(computed(view, r.id, r.prop) == r.value, r.id, " ", r.prop);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][UsedValues] an outline or a column rule whose style is none draws and moves nothing") {
+	HtmlView *view = make_view(String(STANDARDS) + "<style>body{margin:0}</style><div id='a' style='width:100px;column-count:2;column-gap:10px;outline:5px none red;column-rule:4px none blue'>x y</div>"
+												   "<div id='b' style='width:100px'>y</div>");
+	// The width the property reports neither paints (no outline op, no rule between the columns) nor changes the layout around it.
+	CHECK(computed(view, "a", "outline-width") == "5px");
+	CHECK(computed(view, "a", "column-rule-width") == "4px");
+	for (const HtmlUI::PaintOp &op : view->get_display_list().ops) {
+		CHECK(op.type != HtmlUI::PAINT_OUTLINE);
+	}
+	CHECK(view->get_element_by_id("a")->get_bounding_rect().size.x == 100.0);
+	CHECK(view->get_element_by_id("b")->get_bounding_rect().position.y == view->get_element_by_id("a")->get_bounding_rect().size.y);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][UsedValues] background-position reads as Chrome does with and without an image") {
+	HtmlView *view = make_view(String(STANDARDS) + R"HTML(<body>
+<div id="a" style="background-color:red"></div>
+<div id="b" style="background-image:linear-gradient(red,blue)"></div>
+<div id="c" style="background-position:10px 20px"></div>
+<div id="d" style="background-image:linear-gradient(red,blue);background-position:10px 20px"></div>
+<div id="e" style="background-position:left top"></div>
+<div id="f" style="background-position-x:center"></div>
+<div id="g" style="background-position:0 0"></div>
+<div id="h" style="background-position:0% 0%"></div>
+<div id="i" style="background:url(x.png) 0 0 / cover"></div>
+<div id="j" style="background-image:linear-gradient(red,blue);background-position:left 5px top"></div>
+<div id="k" style="background-position:50% 10px"></div>
+<div id="l" style="background-position:center"></div>
+<div id="m" style="background-image:none,none"></div>
+<div id="n" style="background-size:cover;background-repeat:no-repeat;background-origin:content-box"></div>
+<div id="o" style="background-image:linear-gradient(red,blue),none;background-position:0 0, 5px 5px"></div>
+<div id="p" style="background-position:right 10px bottom 20px"></div>
+</body>)HTML");
+	struct Row {
+		const char *id;
+		const char *position;
+	};
+	static const Row ROWS[] = {
+		{ "a", "0% 0%" },
+		{ "b", "0% 0%" },
+		{ "c", "10px 20px" },
+		{ "d", "10px 20px" },
+		{ "e", "0% 0%" },
+		{ "f", "50% 0%" },
+		{ "g", "0px 0px" },
+		{ "h", "0% 0%" },
+		{ "i", "0px 0px" },
+		{ "j", "5px 0%" },
+		{ "k", "50% 10px" },
+		{ "l", "50% 50%" },
+		{ "m", "0% 0%" },
+		{ "n", "0% 0%" },
+		{ "o", "0px 0px, 5px 5px" },
+		{ "p", "calc(100% - 10px) calc(100% - 20px)" },
+	};
+	for (const Row &r : ROWS) {
+		CHECK_MESSAGE(computed(view, r.id, "background-position") == r.position, r.id);
+	}
+	CHECK(computed(view, "f", "background-position-x") == "50%");
+	CHECK(computed(view, "c", "background-position-y") == "20px");
+	CHECK(computed(view, "o", "background-position-x") == "0px, 5px");
+	// The other longhands of a box with no image still say what they were set to.
+	CHECK(computed(view, "n", "background-size") == "cover");
+	CHECK(computed(view, "n", "background-repeat") == "no-repeat");
+	CHECK(computed(view, "n", "background-origin") == "content-box");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][UsedValues] a grid track list takes no two line-name lists in a row, except in a subgrid") {
+	HtmlView *view = make_view(String(STANDARDS) + R"HTML(<body style="margin:0">
+<div id="a" style="display:grid;grid-template-columns:[a] [b] 100px"></div>
+<div id="b" style="display:grid;grid-template-columns:[a] 100px [b] [c] 100px"></div>
+<div id="c" style="display:grid;grid-template-columns:100px [a] [b]"></div>
+<div id="d" style="display:grid;grid-template-columns:[a b] 100px [c]"></div>
+<div id="e" style="display:grid;grid-template-rows:[a] [b] 100px"></div>
+<div id="f" style="display:grid;grid-template-columns:repeat(2,[a] [b] 10px)"></div>
+<div id="g" style="display:grid;grid-template-columns:[a] repeat(2,[b] 10px) [c] [d] 5px"></div>
+<div id="h" style="display:grid;grid-template-columns:[a][b] 100px"></div>
+<div id="i" style="display:grid;grid-template-columns:repeat(2,10px [a]) [b]"></div>
+<div id="j" style="display:grid;grid-template-columns:[a] 10px [b] repeat(2,[c] 10px [d])"></div>
+<div id="k" style="display:grid;grid-template-columns:100px [a] 1fr [b] [c]"></div>
+<div id="l" style="display:grid;grid-template-columns:[a] minmax(10px,1fr) [b] [c]"></div>
+<div id="m" style="display:grid;width:300px;grid-template-columns:100px 100px 100px"><div id="s" style="display:grid;grid-template-columns:subgrid [a] [b];grid-column:1/3"><span>x</span></div></div>
+</body>)HTML");
+	// Chrome rejects the declaration (none), whatever follows; a track between the lists, a repeat() and a subgrid are fine.
+	static const char *VALID[] = { "d", "i", "j" };
+	static const char *INVALID[] = { "a", "b", "c", "e", "f", "g", "h", "k", "l" };
+	for (const char *id : INVALID) {
+		const String prop = String(id) == "e" ? "grid-template-rows" : "grid-template-columns";
+		CHECK_MESSAGE(computed(view, id, prop) == "none", id);
+	}
+	for (const char *id : VALID) {
+		CHECK_MESSAGE(computed(view, id, "grid-template-columns") != "none", id);
+	}
+	CHECK(computed(view, "s", "grid-template-columns") == "subgrid [a] [b] []");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][UsedValues] fr and percentage tracks are sized in 1/64 px the way Chrome sizes them") {
+	// Each list has as many items as tracks. The expected tracks are what Chrome 159 answers for the same markup: percentages floor, and
+	// the fr tracks of a set end at cumulative floors of the float32 size of an fr, the last set at the end of the space.
+	struct Case {
+		const char *width;
+		const char *columns;
+		const char *gap;
+		int count;
+		const char *expected;
+	};
+	static const Case CASES[] = {
+		{ "500px", "1fr 1fr 1fr", "0", 3, "166.656px 166.672px 166.672px" },
+		{ "100px", "1fr 1fr 1fr", "0", 3, "33.3281px 33.3281px 33.3281px" },
+		{ "100.3px", "1fr 1fr 1fr", "0", 3, "33.4219px 33.4375px 33.4375px" },
+		{ "333px", "repeat(3,1fr)", "7px", 3, "106.328px 106.328px 106.344px" },
+		{ "500px", "33.333% 33.333% 33.333%", "0", 3, "166.656px 166.656px 166.656px" },
+		{ "333px", "33.333% 33.333% 33.333%", "7px", 3, "110.984px 110.984px 110.984px" },
+		{ "500px", "1fr 2fr", "0", 2, "166.656px 333.344px" },
+		{ "100px", "2fr 1fr 3fr", "0", 3, "33.3281px 16.6562px 50.0156px" },
+		{ "333px", "30% 1fr 1fr", "7px", 3, "99.8906px 109.547px 109.562px" },
+		{ "100.3px", "10px 1fr 1fr", "0", 3, "10px 45.1406px 45.1562px" },
+		{ "500px", "1fr 1fr 1fr 1fr 1fr 1fr 1fr", "0", 7, "71.4219px 71.4219px 71.4375px 71.4219px 71.4375px 71.4219px 71.4375px" },
+		{ "100px", "1fr 1fr 1fr 1fr 1fr 1fr 1fr", "0", 7, "14.2812px 14.2812px 14.2812px 14.2969px 14.2812px 14.2812px 14.2812px" },
+		{ "333.3px", "1fr 1fr 1fr 1fr", "7px", 4, "78.0625px 78.0781px 78.0781px 78.0781px" },
+	};
+	String html = String(STANDARDS) + "<body style='margin:0'>";
+	for (int i = 0; i < (int)(sizeof(CASES) / sizeof(CASES[0])); i++) {
+		const Case &c = CASES[i];
+		String items;
+		for (int k = 0; k < c.count; k++) {
+			items += "<i></i>";
+		}
+		html += vformat("<div id='g%d' style='display:grid;width:%s;grid-template-columns:%s;gap:%s'>%s</div>", i, c.width, c.columns, c.gap, items);
+	}
+	HtmlView *view = make_view(html);
+	for (int i = 0; i < (int)(sizeof(CASES) / sizeof(CASES[0])); i++) {
+		CHECK_MESSAGE(computed(view, vformat("g%d", i), "grid-template-columns") == CASES[i].expected, CASES[i].width, " ", CASES[i].columns, " gap ", CASES[i].gap);
+	}
 	memdelete(view);
 }
 

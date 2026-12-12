@@ -60,6 +60,7 @@ struct TCell {
 	float natural_h = 0.0f; // the border box height laid out at the column width
 	float content_h = 0.0f; // the border box height its content needs, a specified height aside: what vertical-align places in the row
 	bool fixed_h = false; // a specified `height` in px: the row it is in is not given the table's extra height
+	bool pct_below = false; // a box below it has a percentage height (or min/max height): it is laid out again at the row's height
 	float baseline = NAN; // from the border box top
 };
 
@@ -871,6 +872,30 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 	return result;
 }
 
+// Whether any box under a table cell has a height, min-height or max-height in percent: those resolve against the cell once the row
+// has given it its final height, which only a second layout at that height reaches. A nested table's cells do the same for their
+// own content, so the walk stops at them (the nested table box itself still counts).
+static bool has_percent_height_below(FlowCtx &p_ctx, BoxId p_cell) {
+	LocalVector<BoxId> todo;
+	todo.push_back(p_cell);
+	for (uint32_t i = 0; i < todo.size(); i++) {
+		for (BoxId k = p_ctx.b(todo[i]).first_child; k != INVALID_BOX; k = p_ctx.b(k).next_sibling) {
+			const Box &kb = p_ctx.b(k);
+			if (kb.type == BOX_TEXT || !kb.style) {
+				continue;
+			}
+			const ComputedStyle &ks = *kb.style;
+			if (ks.height.has_percent() || ks.min_height.has_percent() || ks.max_height.has_percent()) {
+				return true;
+			}
+			if (ks.display != DISPLAY_TABLE_CELL) {
+				todo.push_back(k);
+			}
+		}
+	}
+	return false;
+}
+
 float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 	const ComputedStyle &s = st(p_table);
 	// The table does not place its out-of-flow children: they sit wherever a new box sits and move with the table. One laid out
@@ -956,6 +981,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		c.baseline = cb2.first_baseline;
 		const Length &ch = st(c.box).height;
 		c.fixed_h = ch.kind == Length::FIXED && !ch.has_percent();
+		c.pct_below = has_percent_height_below(*this, c.box);
 	}
 
 	// ---- Row heights.
@@ -1132,6 +1158,23 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 		}
 		const TRow &row = g.rows[c.row];
 		const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+		if (c.pct_below && h > c.natural_h + 0.01f) {
+			// Blink lays a cell the row stretched out again at the height the row gave it (one that is as tall as it measured keeps what
+			// the first layout made of a percentage height, which was auto): a percentage height below resolves against that, not
+			// against the content the first layout measured. What vertical-align places (c.content_h) stays the first layout's.
+			float w = (c.colspan - 1) * sp_h;
+			for (int k = c.col; k < c.col + c.colspan; k++) {
+				w += g.cols[k].w;
+			}
+			Box &cb0 = b(c.box);
+			cb0.border_rect = Rect2();
+			cb0.forced_width = -1.0f;
+			AvailableSpace sp2;
+			sp2.width = w;
+			sp2.forced_width = snap_lu(w);
+			sp2.forced_height = snap_lu(h);
+			eng.layout_box(c.box, sp2, inner_w, -1.0f);
+		}
 		float dy = 0.0f;
 		if (va == VerticalAlign::MIDDLE) {
 			dy = snap_lu(MAX(0.0f, h - c.content_h) / 2.0f);
