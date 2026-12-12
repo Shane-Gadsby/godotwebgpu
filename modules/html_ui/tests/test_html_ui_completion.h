@@ -243,6 +243,10 @@ TEST_CASE("[HtmlUI][EditorTools][Completion] css property names: the engine's li
 	CHECK_EQ(top[1], String("padding"));
 	CHECK_GT(item_of(used, "-godot-stylebox")->rank, item_of(used, "display")->rank);
 
+	// Between two names that match what was typed, the one a style sheet is mostly made of ranks first: `bac` is background.
+	const LangCompletionResult back = complete("res://t.css", ".a { bac| }");
+	CHECK_LT(item_of(back, "background")->rank, item_of(back, "backdrop-filter")->rank);
+
 	// Nothing typed: no list until it is asked for.
 	CHECK(complete("res://t.css", ".a { | }").items.is_empty());
 	CHECK_FALSE(complete("res://t.css", ".a { | }", true).items.is_empty());

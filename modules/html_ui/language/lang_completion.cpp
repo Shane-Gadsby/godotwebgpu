@@ -659,6 +659,7 @@ String property_doc(const String &p_name) {
 
 void complete_property_names(Builder &b, const Env &e, const String &p_prefix, bool p_after_colon_exists, bool p_for_binding) {
 	const HashMap<String, int> counts = property_use_counts(e.doc);
+	const Vector<String> common = String("display position width height margin padding color background font-size font-family font-weight border border-radius text-align line-height opacity overflow z-index top left right bottom flex gap justify-content align-items cursor transform transition box-shadow content").split(" ");
 	const bool vendor_wanted = p_prefix.begins_with("-w") || p_prefix.begins_with("-m") || p_prefix.begins_with("-o");
 	int index = 0;
 	for (const StringName &name : css_get_supported_properties()) {
@@ -669,8 +670,11 @@ void complete_property_names(Builder &b, const Env &e, const String &p_prefix, b
 		const bool is_godot = n.begins_with("-godot-");
 		const HashMap<String, int>::ConstIterator used = counts.find(n);
 		int rank = 100 + index++;
+		const int common_at = common.find(n);
 		if (used) {
 			rank = 10 - MIN(used->value, 9);
+		} else if (common_at >= 0) {
+			rank = 20 + common_at; // The properties a style sheet is mostly made of come before the rest, as `bac` means background.
 		} else if (is_godot) {
 			rank += 5000;
 		}
