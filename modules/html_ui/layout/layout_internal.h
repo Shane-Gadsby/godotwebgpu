@@ -110,6 +110,11 @@ struct FontMetricsPx {
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
 void clear_font_metrics_cache();
 
+// The em-unit numbers Blink sizes a text control from: the OS/2 xAvgCharWidth and the head table's xMax - xMin. False when the
+// font's file cannot be read (the caller estimates). layout/font_control_metrics.cpp.
+bool font_control_metrics(const Ref<Font> &p_font, float &r_avg_em, float &r_max_em);
+void clear_font_control_metrics_cache();
+
 enum IntrinsicMode : uint8_t {
 	INTRINSIC_MIN,
 	INTRINSIC_MAX,

@@ -160,12 +160,12 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		add(F_YEAR, "datetime-edit-year", "/");
 	}
 	if (p_type == "datetime-local") {
-		add(F_HOUR, "datetime-edit-hour", " ");
+		add(F_HOUR, "datetime-edit-hour", ", ");
 		add(F_MINUTE, "datetime-edit-minute", ":");
 		if (p_seconds) {
 			add(F_SECOND, "datetime-edit-second", ":");
 		}
-		add(F_AMPM, "datetime-edit-ampm", " ");
+		add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F)); // CLDR's narrow no-break space before AM and PM
 	}
 	if (p_type == "time") {
 		add(F_HOUR, "datetime-edit-hour", "");
@@ -173,7 +173,7 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		if (p_seconds) {
 			add(F_SECOND, "datetime-edit-second", ":");
 		}
-		add(F_AMPM, "datetime-edit-ampm", " ");
+		add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F));
 	}
 	if (p_type == "month") {
 		add(F_MONTHNAME, "datetime-edit-month", "");
@@ -479,6 +479,20 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 			}
 		}
 	}
+	// The area is as wide as the widest values its fields can hold, not the ones shown (Blink sizes a year for six digits and a
+	// month name for "September"): the room the shown ones leave goes after the last field.
+	{
+		int reserve = 0;
+		for (int i = 0; i < fields.size(); i++) {
+			const int len = field_text(fields[i].kind, st.dt_fields[i]).length();
+			if (fields[i].kind == F_YEAR) {
+				reserve += MAX(0, 6 - len);
+			} else if (fields[i].kind == F_MONTHNAME) {
+				reserve += MAX(0, 9 - len);
+			}
+		}
+		_set_part_style(p_view, ids[1 + fields.size() * 2], reserve > 0 ? vformat("padding-right:%dch", reserve) : String());
+	}
 	// The last separator (nothing after the last field).
 	{
 		const NodeId last = ids[1 + fields.size() * 2];
@@ -546,8 +560,8 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
-	set_text(ids[0], multiple ? "Choose Files" : "Choose File");
-	String label = "No file chosen";
+	set_text(ids[0], multiple ? "Choose files" : "Choose file");
+	String label = multiple ? "No files chosen" : "No file chosen";
 	if (files.size() == 1) {
 		label = files[0].get_file();
 	} else if (files.size() > 1) {

@@ -1130,6 +1130,9 @@ struct ComputedStyle {
 	bool caret_auto = true;
 	Color caret_color;
 	uint8_t resize = 0;
+	// -godot-edge-color: the 1px ring a native-looking control (appearance auto, see ua_stylesheet.css) draws on the edge of its border box,
+	// inside the border (Chrome's native theme paints a 1px edge in the 2px border's place). Transparent draws nothing.
+	Color edge_color = Color(0, 0, 0, 0);
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits

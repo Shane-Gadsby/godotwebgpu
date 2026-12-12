@@ -1060,6 +1060,16 @@ class Builder {
 			if (use_bi) {
 				emit_border_image(fb, *st, bi_img);
 			}
+			if (st->edge_color.a > 0.0f) {
+				// The native look's 1px edge (-godot-edge-color): a ring on the outermost pixel of the border box, over the background.
+				PaintOp edge = make_box_op(fb, *st, border, false, false);
+				for (int i = 0; i < 4; i++) {
+					edge.border_widths[i] = 1.0f;
+					edge.border_colors[i] = st->edge_color;
+					edge.border_styles[i] = BORDER_SOLID;
+				}
+				emit(edge);
+			}
 
 			if (whole) {
 				emit_replaced_content(p_id, *st, content);
@@ -1252,7 +1262,7 @@ class Builder {
 		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
-		} else if (node.tag == img_tag) {
+		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, StringName("type")) && dom->get_attribute(b.node, StringName("type"))->strip_edges().to_lower() == "image")) {
 			const String *src = dom->get_attribute(b.node, StringName("src"));
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;

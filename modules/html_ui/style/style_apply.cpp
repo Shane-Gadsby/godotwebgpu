@@ -626,6 +626,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.caret_color = from.caret_color;
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
+			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -3016,6 +3017,8 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			s.container_anchored = anchored;
 			return true;
 		}
+		case CSS_PROP__GODOT_EDGE_COLOR:
+			return css_parse_color(r, ctx, s.edge_color) && r.at_end();
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3981,6 +3984,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(caret_auto)
 	PAINT(caret_color)
 	LAYOUT(resize)
+	PAINT(edge_color)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)

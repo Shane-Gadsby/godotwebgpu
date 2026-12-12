@@ -555,6 +555,9 @@ struct InlineBuilder {
 			}
 			if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
+			} else if (Math::is_nan(base_rel) && rb.node != INVALID_NODE && ctx.dom.get(rb.node).tag == StringName("button")) {
+				// An empty <button> has no line to take a baseline from: Blink uses the bottom of its content box.
+				r_item.asc = rb.margin.top + rb.border_rect.size.y - rb.border.bottom - rb.padding.bottom;
 			} else if (Math::is_nan(base_rel)) {
 				r_item.asc = r_item.h;
 			} else {

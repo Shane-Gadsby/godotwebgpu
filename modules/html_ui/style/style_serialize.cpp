@@ -1222,6 +1222,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_CONTENT_VISIBILITY:
 			return css_keyword_name(s.content_visibility, kw_content_visibility);
+		case CSS_PROP__GODOT_EDGE_COLOR:
+			return css_serialize_color(s.edge_color);
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			return css_keyword_name(s.focus_wrap, kw_focus_wrap);
 		case CSS_PROP__GODOT_HAPTIC:
