@@ -392,6 +392,33 @@
 				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
 			</description>
 		</method>
+		<method name="show_popover">
+			<return type="void" />
+			<param index="0" name="source" type="HtmlElement" default="null" />
+			<description>
+				Shows an element that has the [code]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
+			</description>
+		</method>
+		<method name="hide_popover">
+			<return type="void" />
+			<description>
+				Hides a showing popover, and the popovers opened from it above it first. Fires [code]beforetoggle[/code] (not cancelable) and [code]toggle[/code], and gives the focus back to what had it before the popover showed, when it was inside.
+			</description>
+		</method>
+		<method name="toggle_popover">
+			<return type="bool" />
+			<param index="0" name="force" type="Variant" default="null" />
+			<param index="1" name="source" type="HtmlElement" default="null" />
+			<description>
+				Shows the popover when it is hidden and hides it when it is showing. With [param force] [code]true[/code] it only shows, with [code]false[/code] it only hides. Returns whether it is showing afterwards.
+			</description>
+		</method>
+		<method name="is_popover_open" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether this popover is showing (it matches [code]:popover-open[/code]).
+			</description>
+		</method>
 		<method name="is_inert" qualifiers="const">
 			<return type="bool" />
 			<description>
@@ -441,6 +468,9 @@
 		</member>
 		<member name="outer_html" type="String" setter="" getter="get_outer_html">
 
+		</member>
+		<member name="popover" type="String" setter="set_popover" getter="get_popover">
+			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
 		</member>
 		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
 			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.

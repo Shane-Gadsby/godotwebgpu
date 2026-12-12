@@ -649,6 +649,9 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	bool have_children = false;
 	for (BoxId c = p_ctx.b(p_box).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
 		Rect2 ci = compute_overflow(p_ctx, c);
+		if (p_ctx.b(c).top_layer) {
+			continue; // an element in the top layer adds nothing to the scrollable overflow of what it is inside
+		}
 		if (!have_children) {
 			children_ink = ci;
 			have_children = true;

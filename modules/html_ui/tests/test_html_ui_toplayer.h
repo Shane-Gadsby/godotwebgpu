@@ -205,6 +205,9 @@ TEST_CASE("[HtmlUI][TopLayer] a select's picker inside a modal dialog inside a c
 	CHECK(pr.position.y + pr.size.y > 125.0f); // lower than the panel's clip (20 + 100): the picker is not cut by it
 	// An option below the panel's edge can be hit.
 	CHECK(hit_id(view, Vector2(pr.position.x + 5, pr.position.y + pr.size.y - 5)) != "d");
+	// The picker does not make the dialog (a scroll container) scrollable.
+	const Box &db = t.boxes[t.node_to_box[view->get_element_by_id("d")->get_node()]];
+	CHECK(db.scroll_size.y <= db.padding_rect().size.y + 0.01f);
 	memdelete(view);
 }
 
