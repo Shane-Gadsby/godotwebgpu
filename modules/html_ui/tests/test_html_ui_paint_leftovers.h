@@ -37,8 +37,10 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include "modules/html_ui/layout/transform_context.h"
 #include "modules/html_ui/paint/canvas_painter.h"
 #include "modules/html_ui/paint/svg_raster.h"
+#include "modules/html_ui/style/transform_matrix.h"
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -304,6 +306,56 @@ TEST_CASE("[HtmlUI][ShaderCss] script parameters reach shader() backgrounds, and
 	};
 	CHECK_FALSE(hover(0));
 	CHECK(hover(1));
+	memdelete(view);
+	DirAccess::remove_file_or_error(shader);
+}
+
+TEST_CASE("[HtmlUI][ShaderCss] html_pointer follows the pointer onto a plane turned in 3D") {
+	const String shader = write_text("pointer3d.gdshader", "shader_type canvas_item;\nuniform vec2 html_pointer;\nuniform bool html_hover;\nvoid fragment() { COLOR = vec4(html_hover ? 1.0 : 0.0, UV, 1.0); }\n");
+	HtmlView *view = make_view("<div id=a style='position:absolute;left:100px;top:50px;width:120px;height:80px;transform:perspective(300px) rotateY(50deg);background-image:shader(url(" + shader + "))'></div>"
+																																																	"<div id=b style='position:absolute;left:100px;top:200px;width:120px;height:80px;transform:perspective(300px) rotateY(50deg);filter:url(" +
+			shader + ");-godot-material-margin:0px'>x</div>");
+	const LayoutTree &tree = view->get_layout_tree();
+	auto pointer_uv = [&](const String &p_id, const Vector2 &p_plane_point, bool &r_hover) {
+		bool any = false;
+		const Matrix4 m = transform_box_matrix(tree, *tree.node_to_box.getptr(view->get_element_by_id(p_id)->get_node()), &any);
+		REQUIRE(any);
+		Vector2 screen;
+		REQUIRE(m.project_plane_point(p_plane_point, screen));
+		Ref<InputEventMouseMotion> mm;
+		mm.instantiate();
+		mm->set_position(screen);
+		mm->set_global_position(screen);
+		view->gui_input(mm);
+		view->update_now();
+		const DisplayList &list = view->get_display_list();
+		const int index = p_id == "a" ? 0 : 1;
+		REQUIRE((int)list.materials.size() > index);
+		Vector2 uv(-1, -1);
+		for (const ShaderParam &p : list.materials[index].params) {
+			if (p.name == StringName("html_pointer")) {
+				uv = p.value;
+			} else if (p.name == StringName("html_hover")) {
+				r_hover = bool(p.value);
+			}
+		}
+		return uv;
+	};
+	// A quarter of the way across the plane is where a perspective-turned plane puts it on screen, not a quarter of the way across the
+	// picture: the pointer is mapped back through the projection.
+	bool hover = false;
+	Vector2 uv = pointer_uv("a", Vector2(100 + 30, 50 + 20), hover);
+	CHECK(uv.x == doctest::Approx(0.25f).epsilon(0.02));
+	CHECK(uv.y == doctest::Approx(0.25f).epsilon(0.02));
+	CHECK(hover);
+	uv = pointer_uv("a", Vector2(100 + 90, 50 + 60), hover);
+	CHECK(uv.x == doctest::Approx(0.75f).epsilon(0.02));
+	CHECK(uv.y == doctest::Approx(0.75f).epsilon(0.02));
+	// The same for a shader that is the element's own filter layer.
+	uv = pointer_uv("b", Vector2(100 + 30, 200 + 40), hover);
+	CHECK(uv.x == doctest::Approx(0.25f).epsilon(0.02));
+	CHECK(uv.y == doctest::Approx(0.5f).epsilon(0.02));
+	CHECK(hover);
 	memdelete(view);
 	DirAccess::remove_file_or_error(shader);
 }

@@ -445,6 +445,10 @@ class Builder {
 		int group_depth = 0;
 		int real_depth = 0;
 		float inherited_alpha = 1.0f;
+		bool proj_active = false;
+		Matrix4 proj_matrix;
+		Transform2D proj_outer;
+		Transform2D proj_base;
 	};
 	LocalVector<LayerState> layer_stack;
 	LocalVector<uint8_t> isolate_needed; // per box (only when something blends): a stacking context with a blending descendant
@@ -458,6 +462,13 @@ class Builder {
 	int group_depth = 0;
 	int real_depth = 0;
 	float inherited_alpha = 1.0f;
+	// Inside a projected layer (a 3D transform): where the plane is on the page, for mapping the pointer back onto it. `proj_outer` is the
+	// layer transform outside the projected layer, `proj_base` the one inside it before anything else is pushed (the picture's resolution
+	// scale is in it, which is not geometry).
+	bool proj_active = false;
+	Matrix4 proj_matrix;
+	Transform2D proj_outer;
+	Transform2D proj_base;
 	int reflect_depth = 0; // inside a -webkit-box-reflect's copy: what is in it is not reflected again
 	// The part of the page that can be seen at this point of the painting, in the coordinates of the boxes' border rects: the
 	// viewport, cut by every clip and moved by every scroll layer around the box being painted. It stays valid only while the
@@ -591,6 +602,10 @@ class Builder {
 			layer_transform = saved.transform;
 			group_depth = saved.group_depth;
 			real_depth = saved.real_depth;
+			proj_active = saved.proj_active;
+			proj_matrix = saved.proj_matrix;
+			proj_outer = saved.proj_outer;
+			proj_base = saved.proj_base;
 			inherited_alpha = saved.inherited_alpha;
 			layer_stack.remove_at(layer_stack.size() - 1);
 		}
@@ -683,6 +698,10 @@ class Builder {
 		saved.transform = layer_transform;
 		saved.group_depth = group_depth;
 		saved.real_depth = real_depth;
+		saved.proj_active = proj_active;
+		saved.proj_matrix = proj_matrix;
+		saved.proj_outer = proj_outer;
+		saved.proj_base = proj_base;
 		saved.inherited_alpha = inherited_alpha;
 		layer_stack.push_back(saved);
 		layer_transform = layer_transform * p_transform;
@@ -801,7 +820,9 @@ class Builder {
 
 	// html_pointer and html_hover for a shader drawing over p_area (in the space of the ops being emitted, under p_inner): the pointer in UV
 	// of the area, mapped back through the transforms of the layers around it.
-	void pointer_for(CssShaderImplicit &r_implicit, const CssShader &p_shader, const Rect2 &p_area, const Transform2D &p_inner = Transform2D()) {
+	// Inside a projected layer the pointer is mapped onto the plane first (p_projection: the matrix of the element being drawn, whose own
+	// layer is not pushed yet; otherwise the enclosing projected layer's).
+	void pointer_for(CssShaderImplicit &r_implicit, const CssShader &p_shader, const Rect2 &p_area, const Transform2D &p_inner = Transform2D(), const Matrix4 *p_projection = nullptr) {
 		if (!p_shader.wants_pointer) {
 			return;
 		}
@@ -809,11 +830,25 @@ class Builder {
 		if (!ctx.pointer_valid || p_area.size.x <= 0.0f || p_area.size.y <= 0.0f) {
 			return;
 		}
-		const Transform2D to_view = layer_transform * p_inner;
-		if (Math::abs(to_view.determinant()) < 1e-9f) {
-			return;
+		Vector2 local;
+		if (p_projection || proj_active) {
+			const Transform2D outer = p_projection ? layer_transform : proj_outer;
+			const Transform2D inner = p_projection ? p_inner : proj_base.affine_inverse() * layer_transform * p_inner;
+			if (Math::abs(outer.determinant()) < 1e-9f || Math::abs(inner.determinant()) < 1e-9f) {
+				return;
+			}
+			Vector2 plane;
+			if (!(p_projection ? *p_projection : proj_matrix).unproject_to_plane(outer.affine_inverse().xform(ctx.pointer), plane)) {
+				return; // the plane is edge on, or the pointer is on the horizon
+			}
+			local = inner.affine_inverse().xform(plane);
+		} else {
+			const Transform2D to_view = layer_transform * p_inner;
+			if (Math::abs(to_view.determinant()) < 1e-9f) {
+				return;
+			}
+			local = to_view.affine_inverse().xform(ctx.pointer);
 		}
-		const Vector2 local = to_view.affine_inverse().xform(ctx.pointer);
 		r_implicit.pointer = (local - p_area.position) / p_area.size;
 		r_implicit.hover = r_implicit.pointer.x >= 0.0f && r_implicit.pointer.x <= 1.0f && r_implicit.pointer.y >= 0.0f && r_implicit.pointer.y <= 1.0f;
 	}
@@ -2625,7 +2660,7 @@ class Builder {
 	// then -godot-shader-params (or the arguments of shader()), then the script's. `-godot-material` names a ShaderMaterial or a
 	// .gdshader; a lone `url()` or `shader()` in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.gdshader)).
 	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
-	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true, const FilterFunction *p_function = nullptr) {
+	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true, const FilterFunction *p_function = nullptr, const Matrix4 *p_projection = nullptr) {
 		String url = p_style.godot_material;
 		const Vector<ShaderParam> *function_args = nullptr;
 		if (p_function) {
@@ -2691,7 +2726,7 @@ class Builder {
 		implicit.box = Rect2(Vector2(margin, margin), p_box.border_rect.size);
 		implicit.scale = ctx.raster_scale;
 		if (p_pointer) {
-			pointer_for(implicit, *css_shader, p_box.border_rect.grow(margin), p_inner);
+			pointer_for(implicit, *css_shader, p_box.border_rect.grow(margin), p_inner, p_projection);
 		}
 		html_ui_css_shader_params(*css_shader, p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
 		spec.params_hash = html_ui_css_shader_hash(spec.params);
@@ -3919,7 +3954,7 @@ class Builder {
 			chain_stages = build_filter_chain(p_id, b, *st, has_xf2d ? xf2d : Transform2D());
 		}
 		const bool chain = !chain_stages.is_empty();
-		int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
+		int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), true, nullptr, projected ? &xf : nullptr) : -1;
 		RoundedRect own_clip;
 		if (clip && st && !st->filter.is_empty()) {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
@@ -4078,9 +4113,13 @@ class Builder {
 				// drawn at the picture's resolution.
 				visible.valid = false;
 				const float res = out.viewports[viewport_index].resolution;
+				proj_outer = layer_transform;
 				if (res > 1.0f) {
 					layer_transform = layer_transform * Transform2D().scaled(Vector2(res, res));
 				}
+				proj_base = layer_transform;
+				proj_matrix = xf;
+				proj_active = true;
 			}
 		}
 		if (layer) {
