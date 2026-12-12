@@ -752,6 +752,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
+		ctx.text_fx = text_fx.sync(*this, laid_out); // the typewriter and text effects (view/html_view_text_fx.cpp)
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();
@@ -883,11 +884,13 @@ void HtmlView::_frame(double p_delta) {
 		queue_update(); // another view saw the player switch device
 	}
 	_hold_tick(p_delta);
+	text_fx.tick(*this, p_delta); // the typewriter and -godot-text-effect (what it changes is painted by the update below)
 	_tick_scroll_comfort(p_delta);
 	scroller.tick(*this, p_delta);
 	_tick_virtual_cursor(p_delta);
 	bindings.tick(*this); // binding: poll mode compares every binding
 	_update(false);
+	text_fx.flush_events(*this);
 	view_transitions.tick(*this);
 	_tooling_tick(p_delta);
 	_a11y_frame();
@@ -2175,6 +2178,7 @@ void HtmlView::_bind_methods() {
 
 	_bind_accessibility_methods();
 	_bind_sound_methods();
+	_bind_text_fx_methods();
 	_bind_hdr_methods();
 	// Scopes, actions, prompts and gamepad comforts (view/html_view_scopes.cpp).
 	ClassDB::bind_method(D_METHOD("set_inert", "inert"), &HtmlView::set_inert);

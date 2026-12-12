@@ -987,6 +987,7 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "name"), &HtmlElement::get_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_style", "property"), &HtmlElement::get_style);
 	ClassDB::bind_method(D_METHOD("get_computed_style", "property"), &HtmlElement::get_computed_style);
+	_bind_text_fx_methods();
 
 	ClassDB::bind_method(D_METHOD("get_parent"), &HtmlElement::get_parent);
 	ClassDB::bind_method(D_METHOD("get_children"), &HtmlElement::get_children);

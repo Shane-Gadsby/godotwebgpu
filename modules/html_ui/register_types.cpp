@@ -44,6 +44,7 @@
 #include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
+#include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
@@ -92,6 +93,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
+	GDREGISTER_CLASS(HtmlGlyphFx);
+	GDREGISTER_CLASS(HtmlTextEffect);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
