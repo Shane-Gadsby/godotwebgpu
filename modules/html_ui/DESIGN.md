@@ -464,3 +464,8 @@ table and nested multicol containers are not fragmented (they move whole). A sub
 as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
 `display: grid-lanes`, which matched on two pages).
 
+When a view transition ends (its animations finish, or `skip_transition()`), `ViewTransitions::_end` frees the hidden holder and
+the page's canvas items and then updates the view synchronously, so the page is drawn into the view's own item in that same
+frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
+straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
+
