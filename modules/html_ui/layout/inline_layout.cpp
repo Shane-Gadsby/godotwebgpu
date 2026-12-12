@@ -600,6 +600,7 @@ struct InlineBuilder {
 			Dictionary features = parse_features(p_style);
 			if (upright) {
 				features["vert"] = 1;
+				features["kern"] = 0; // upright text is kerned along the vertical (vkrn), which the horizontal shaping cannot do: not at all
 			}
 			ts->shaped_text_add_string(ifc.para, p_text.substr(from, to - from), p_rids, p_size, features, lang);
 			from = to;
@@ -751,6 +752,23 @@ struct InlineBuilder {
 				}
 			}
 		}
+		// The characters of vertical text that stand upright advance by the glyph's vertical advance: the font's own, when it has vertical
+		// metrics (a full-width glyph: one em), else the height of its content area (what HarfBuzz and so Chrome use).
+		LocalVector<uint8_t> upright;
+		if (ifc.upright_ok) {
+			upright.resize(n + 1);
+			for (int i = 0; i <= n; i++) {
+				upright[i] = 0;
+			}
+			for (const Item &it : ifc.items) {
+				if (it.kind == ITEM_TEXT) {
+					const ComputedStyle &us = istyle(it);
+					for (int i = it.start; i < it.end && i < n; i++) {
+						upright[i] = char_is_upright(ifc.text[i], us.text_orientation) ? 1 : 0;
+					}
+				}
+			}
+		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
 		for (int i = 0; i < gc; i++) {
@@ -759,7 +777,12 @@ struct InlineBuilder {
 				continue;
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
-				ifc.adv[g.start] += g.advance * g.repeat;
+				float glyph_advance = g.advance;
+				if (ifc.upright_ok && upright[g.start] && g.font_rid.is_valid()) {
+					const float v = ts->font_get_glyph_advance(g.font_rid, g.font_size, g.index).y;
+					glyph_advance = Math::abs(v - (float)g.font_size) < 0.5f ? v : (float)(ts->font_get_ascent(g.font_rid, g.font_size) + ts->font_get_descent(g.font_rid, g.font_size));
+				}
+				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
 				if (g.count > 0) {
 					ifc.adv[g.start] += lsp[g.start];

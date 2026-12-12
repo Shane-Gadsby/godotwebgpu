@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_orth_auto</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:8px}
+#a{writing-mode:vertical-rl;background:#eee}
+#b{writing-mode:vertical-rl;background:#ddd;margin:10px 0 0 5px}
+#c{writing-mode:vertical-lr;background:#ccc;height:120px;padding:4px;border:2px solid #888}
+#d{writing-mode:vertical-rl;background:#eee;width:100px;height:90px;overflow:hidden}
+p{margin:6px 0}
+</style>
+</head>
+<body>
+<p id="p1">before</p>
+<div id="a">短い</div>
+<div id="b">日本語の縦書きの文章は、右から左へ行が進みます。これは長い段落のテストです。山川海空風花鳥月星光影人。</div>
+<div id="c">日本語の縦書きの文章は、右から左へ行が進みます。これは長い段落のテストです。山川海空風花鳥月星光影人。</div>
+<div id="d">The quick brown fox jumps over the lazy dog and keeps running 12345 times.</div>
+<p id="p2">after</p>
+</body>
+</html>
