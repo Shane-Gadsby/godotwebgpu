@@ -2,6 +2,7 @@
 
     python3 gen_vertical_orientation.py VerticalOrientation.txt > vertical_orientation.inc
     python3 misc/scripts/copyright_headers.py modules/html_ui/layout/vertical_orientation.inc   # the licence header every source file has
+    clang-format -i modules/html_ui/layout/vertical_orientation.inc
 
 The table lists the ranges whose Vertical_Orientation is U or Tu (class 0: upright) and Tr (class 1: rotated, but shown with the
 font's vertical form when it has one), as code point triples (first, last, class), merged within a class. Everything else (R, the
