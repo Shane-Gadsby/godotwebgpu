@@ -74,6 +74,8 @@ void LayoutTree::clear() {
 	anchor_trial_deferred.clear();
 	anchor_index.clear();
 	has_anchored = false;
+	has_flows = false;
+	frame_views.clear();
 	split_groups.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
@@ -231,10 +233,10 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 		child_clip = p_has_clip ? p_clip.intersection(pr) : pr;
 		child_has_clip = true;
 	}
-	if (bx.scroll_offset != Vector2() && bx.style && bx.style->is_scroll_container()) {
+	if (bx.scroll_position() != Vector2() && bx.style && bx.style->is_scroll_container()) {
 		// What is inside is where it is plus the scroll: the pointer and the clip move with it.
-		child_shift += bx.scroll_offset;
-		child_clip.position += bx.scroll_offset;
+		child_shift += bx.scroll_position();
+		child_clip.position += bx.scroll_position();
 	}
 	// Children in reverse paint order.
 	LocalVector<BoxId> kids;
@@ -305,7 +307,7 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 		BoxId h = INVALID_BOX;
 		if (e.box != INVALID_BOX) {
 			const bool fixed = boxes[e.box].style && boxes[e.box].style->position == POSITION_FIXED;
-			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_offset);
+			h = hit_box(ctx, e.box, false, Rect2(), fixed ? Vector2() : boxes[0].scroll_position());
 		}
 		if (h == INVALID_BOX && e.backdrop != INVALID_BOX) {
 			h = hit_box(ctx, e.backdrop, false, Rect2(), Vector2());
@@ -314,7 +316,7 @@ BoxId LayoutTree::hit_test(const Vector2 &p_point) const {
 			return h;
 		}
 	}
-	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_offset);
+	BoxId h = hit_box(ctx, 1, false, Rect2(), boxes[0].scroll_position());
 	if (h == INVALID_BOX && Rect2(0, 0, viewport_width, viewport_height).has_point(p_point)) {
 		return 1; // The canvas belongs to the root element.
 	}

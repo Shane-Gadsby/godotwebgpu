@@ -653,7 +653,7 @@ String font_variant_text(const FontVariant &v) {
 } // namespace
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
-	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
+	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL, s.writing_mode);
 	if ((p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) || p == CSS_PROP_OFFSET) {
 		return css_serialize_motion_property(p, s);
 	}
@@ -792,6 +792,32 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.overflow_wrap, kw_overflow_wrap);
 		case CSS_PROP_DIRECTION:
 			return css_keyword_name(s.direction, kw_direction);
+		case CSS_PROP_WRITING_MODE:
+			return css_keyword_name(s.writing_mode, kw_writing_mode);
+		case CSS_PROP_TEXT_ORIENTATION:
+			return css_keyword_name(s.text_orientation, kw_text_orientation);
+		case CSS_PROP_TEXT_COMBINE_UPRIGHT:
+			if (s.text_combine_upright <= 1) {
+				return s.text_combine_upright == 0 ? "none" : "all";
+			}
+			return s.text_combine_upright == 2 ? String("digits") : String("digits ") + itos(s.text_combine_upright);
+		case CSS_PROP_RUBY_POSITION:
+			return css_keyword_name(s.ruby_position, kw_ruby_position);
+		case CSS_PROP_RUBY_ALIGN:
+			return css_keyword_name(s.ruby_align, kw_ruby_align);
+		case CSS_PROP_TEXT_EMPHASIS_STYLE: {
+			if (s.text_emphasis_shape == 0) {
+				return "none";
+			}
+			if (s.text_emphasis_shape == 6) {
+				return String("\"") + s.text_emphasis_string + "\"";
+			}
+			return String(s.text_emphasis_filled ? "filled " : "open ") + css_keyword_name(s.text_emphasis_shape, kw_emphasis_shape);
+		}
+		case CSS_PROP_TEXT_EMPHASIS_COLOR:
+			return css_serialize_color(s.text_emphasis_color_auto ? s.color : s.text_emphasis_color);
+		case CSS_PROP_TEXT_EMPHASIS_POSITION:
+			return String(s.text_emphasis_under ? "under " : "over ") + (s.text_emphasis_left ? "left" : "right");
 		case CSS_PROP_TAB_SIZE:
 			return itos(s.tab_size);
 		case CSS_PROP_FONT_FEATURE_SETTINGS:

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_html_root</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+html{writing-mode:vertical-rl}
+body{margin:10px}
+h1{margin-block:12px}
+.box{border:3px solid #888;padding:5px;margin:4px 6px;background:#eef}
+#t{margin-block-start:30px;padding-inline:8px 2px;border-block-end:4px solid #a00}
+</style>
+</head>
+<body>
+<h1 id="h">見出し</h1>
+<p id="p1">日本語の縦書きの文章は、右から左へ行が進みます。これは長い段落のテストです。山川海空風花鳥月星光影人。</p>
+<div class="box" id="b1">囲み</div>
+<div class="box" id="t">囲み２ abc 123</div>
+<ul id="ul"><li id="li1">一</li><li id="li2">二</li></ul>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:20px;line-height:1.4}
+body{margin:0;width:800px;height:600px;background:linear-gradient(#1b2236,#0d1020);color:#e8e4d8;overflow:hidden}
+#menu{writing-mode:vertical-rl;position:absolute;right:60px;top:50px;height:500px;display:flex;flex-direction:column;gap:14px;align-items:flex-start}
+h1{margin:0;font-size:34px;letter-spacing:6px;padding:16px 12px;border-inline-end:2px solid #c9a24a;color:#f4d27a}
+a{display:block;padding:18px 10px;background:#27304d;border:1px solid #4a5a8a;border-radius:6px;color:#e8e4d8;text-decoration:none;letter-spacing:4px}
+a.sel{background:#c9a24a;color:#1b2236;border-color:#f4d27a}
+.sub{font-size:13px;color:#8d96b5;letter-spacing:1px}
+#side{writing-mode:vertical-lr;position:absolute;left:40px;top:50px;font-size:14px;color:#8d96b5}
+#side b{color:#f4d27a;font-weight:normal;font-size:18px}
+</style>
+</head>
+<body>
+<div id="menu">
+<h1>勇者の旅路</h1>
+<a class="sel">はじめから</a>
+<a>つづきから</a>
+<a>設定 <span class="sub">Settings</span></a>
+<a>終了 <span class="sub">Quit 12</span></a>
+</div>
+<div id="side"><b>第一章</b> 森の中で abc 123 目覚める。</div>
+</body>
+</html>

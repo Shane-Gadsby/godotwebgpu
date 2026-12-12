@@ -75,6 +75,8 @@ struct Item {
 	// where in the box's text the run starts (a box's text is cut where its first line ends).
 	const ComputedStyle *style = nullptr;
 	int box_offset = 0;
+	// TEXT: set as one upright cell in vertical text (text-combine-upright): one em along the line, the characters side by side across it.
+	bool combine = false;
 };
 
 // What ::first-line changes: the style each text and inline box has on the first line of the block (the root of an inline formatting
@@ -118,6 +120,15 @@ struct InlineMetrics {
 struct Ifc {
 	BoxId root = INVALID_BOX;
 	bool rtl = false;
+	// Vertical text (layout/layout_frame.h): the lines run down the page, so the frame is not the horizontal one. `upright_ok` is for
+	// the writing modes whose characters can stand upright (vertical-rl and vertical-lr; sideways-rl and -lr set all of them sideways),
+	// and `central` for the ones whose lines keep to the central baseline, not the alphabetic one (those with text-orientation: sideways
+	// do not).
+	uint8_t frame = 0;
+	bool vertical = false;
+	bool upright_ok = false;
+	bool central = false;
+	HashMap<int, float> combine_scale; // by the paragraph offset a combined run starts at: how much narrower than its natural width it is drawn
 	bool plaintext = false; // unicode-bidi: plaintext on the root: the paragraph direction is the first strong character's
 	bool has_bidi = false; // bidi controls or right-to-left characters: lines are reordered visually (reorder_pieces)
 	float cb_width = 0.0f;
@@ -468,7 +479,31 @@ struct InlineBuilder {
 					ifc.text += t;
 					it.end = ifc.text.length();
 					ctx.b(c).text = t;
-					if (first_line && it.start < ifc.fl_limit) {
+					if (!first_line && ifc.upright_ok && cb.style->text_combine_upright != 0 && it.end > it.start) {
+						// text-combine-upright: all of the text is one cell; `digits N` combines each run of up to N ASCII digits.
+						const int mode = cb.style->text_combine_upright;
+						if (mode == 1) {
+							it.combine = true;
+							ifc.items.push_back(it);
+						} else {
+							const int n = t.length();
+							int i = 0;
+							while (i < n) {
+								const bool digit = t[i] >= '0' && t[i] <= '9';
+								int j = i + 1;
+								while (j < n && ((t[j] >= '0' && t[j] <= '9') == digit)) {
+									j++;
+								}
+								Item part = it;
+								part.start = it.start + i;
+								part.end = it.start + j;
+								part.box_offset = it.box_offset + i;
+								part.combine = digit && j - i <= mode;
+								ifc.items.push_back(part);
+								i = j;
+							}
+						}
+					} else if (first_line && it.start < ifc.fl_limit) {
 						if (it.end <= ifc.fl_limit) {
 							it.style = first_line;
 							ifc.items.push_back(it);
@@ -553,7 +588,9 @@ struct InlineBuilder {
 					base_rel = rb.first_baseline;
 				}
 			}
-			if (rb.border_edge_baseline) {
+			if (ifc.central && rb.ruby != 1) {
+				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it)
+			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
 			} else if (Math::is_nan(base_rel)) {
 				r_item.asc = r_item.h;
@@ -570,6 +607,33 @@ struct InlineBuilder {
 	}
 
 	// ---- Shaping and the per-character tables.
+	// Adds one piece of text to the paragraph. In vertical text with upright characters it goes in runs of upright and sideways ones,
+	// the upright ones shaped with the font's vertical forms (the `vert` feature: brackets, the long vowel mark, the small kana and
+	// the punctuation of Japanese turn to their forms for vertical text).
+	void add_text_run(const String &p_text, const TypedArray<RID> &p_rids, int p_size, const ComputedStyle &p_style) {
+		const String lang = String(p_style.lang).replace("_", "-");
+		if (!ifc.upright_ok) {
+			ts->shaped_text_add_string(ifc.para, p_text, p_rids, p_size, parse_features(p_style), lang);
+			return;
+		}
+		const int n = p_text.length();
+		int from = 0;
+		while (from < n) {
+			const bool upright = char_is_upright(p_text[from], p_style.text_orientation);
+			int to = from + 1;
+			while (to < n && char_is_upright(p_text[to], p_style.text_orientation) == upright) {
+				to++;
+			}
+			Dictionary features = parse_features(p_style);
+			if (upright) {
+				features["vert"] = 1;
+				features["kern"] = 0; // upright text is kerned along the vertical (vkrn), which the horizontal shaping cannot do: not at all
+			}
+			ts->shaped_text_add_string(ifc.para, p_text.substr(from, to - from), p_rids, p_size, features, lang);
+			from = to;
+		}
+	}
+
 	const ComputedStyle &istyle(const Item &p_item) {
 		return p_item.style ? *p_item.style : ctx.st(p_item.box);
 	}
@@ -577,6 +641,9 @@ struct InlineBuilder {
 	void shape() {
 		// A paragraph shaped from the same runs before is reused (paragraph_cache.h); the signature lists what shaping reads.
 		uint64_t signature = ifc.plaintext ? 3 : (ifc.rtl ? 1 : 2);
+		if (ifc.upright_ok) {
+			signature = mix64(signature, 0x55 + ifc.frame); // the characters that stand upright are shaped apart, with the vertical forms
+		}
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_TEXT) {
 				if (it.end == it.start) {
@@ -592,6 +659,9 @@ struct InlineBuilder {
 				signature = mix64(signature, fm.font->get_instance_id());
 				signature = mix64(signature, (uint64_t)fm.size);
 				signature = mix64(signature, s.font_kerning ? 1 : 0);
+				if (ifc.upright_ok) {
+					signature = mix64(signature, 0x6F + s.text_orientation);
+				}
 				if (s.lang != StringName()) {
 					signature = mix64(signature, String(s.lang).hash64()); // the language picks glyph forms (locl) and fallback faces
 				}
@@ -650,10 +720,10 @@ struct InlineBuilder {
 					if (FontResolver::split_by_unicode_range(s, piece, uruns)) {
 						for (const FontResolver::UnicodeRun &run : uruns) {
 							ctx.tree.keep_font(run.font);
-							ts->shaped_text_add_string(ifc.para, piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+							add_text_run(piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, s);
 						}
 					} else {
-						ts->shaped_text_add_string(ifc.para, piece, fm.font->get_rids(), fm.size, parse_features(s), String(s.lang).replace("_", "-"));
+						add_text_run(piece, fm.font->get_rids(), fm.size, s);
 					}
 				} else if (it.kind == ITEM_ATOMIC) {
 					ts->shaped_text_add_object(ifc.para, (int64_t)it.box, Size2(it.w, MAX(it.h, 1.0f)), INLINE_ALIGNMENT_CENTER, 1, 0.0);
@@ -709,6 +779,23 @@ struct InlineBuilder {
 				}
 			}
 		}
+		// The characters of vertical text that stand upright advance by the glyph's vertical advance: the font's own, when it has vertical
+		// metrics (a full-width glyph: one em), else the height of its content area (what HarfBuzz and so Chrome use).
+		LocalVector<uint8_t> upright;
+		if (ifc.upright_ok) {
+			upright.resize(n + 1);
+			for (int i = 0; i <= n; i++) {
+				upright[i] = 0;
+			}
+			for (const Item &it : ifc.items) {
+				if (it.kind == ITEM_TEXT) {
+					const ComputedStyle &us = istyle(it);
+					for (int i = it.start; i < it.end && i < n; i++) {
+						upright[i] = char_is_upright(ifc.text[i], us.text_orientation) ? 1 : 0;
+					}
+				}
+			}
+		}
 		const Glyph *glyphs = ts->shaped_text_get_glyphs(ifc.para);
 		int gc = ts->shaped_text_get_glyph_count(ifc.para);
 		for (int i = 0; i < gc; i++) {
@@ -717,7 +804,11 @@ struct InlineBuilder {
 				continue;
 			}
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
-				ifc.adv[g.start] += g.advance * g.repeat;
+				float glyph_advance = g.advance;
+				if (ifc.upright_ok && upright[g.start] && g.font_rid.is_valid()) {
+					glyph_advance = upright_glyph_advance(ts.ptr(), g);
+				}
+				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).
 				if (g.count > 0) {
 					ifc.adv[g.start] += lsp[g.start];
@@ -759,6 +850,23 @@ struct InlineBuilder {
 				for (int i = it.start; i < it.end && i < n; i++) {
 					ifc.adv[i] *= k;
 				}
+			}
+		}
+		// text-combine-upright: a combined run advances one em along the line, and a line breaks nowhere inside it. Drawn horizontally in that
+		// cell, it is squeezed to fit when it is wider than that.
+		for (const Item &it : ifc.items) {
+			if (it.kind == ITEM_TEXT && it.combine && it.end > it.start) {
+				const float em = istyle(it).font_size;
+				float w = 0.0f;
+				for (int i = it.start; i < it.end && i < n; i++) {
+					w += ifc.adv[i];
+					ifc.adv[i] = 0.0f;
+					if (i > it.start) {
+						ifc.brk[i] = 0;
+					}
+				}
+				ifc.adv[it.start] = em;
+				ifc.combine_scale[it.start] = w > em * 1.1f ? em * 1.1f / w : 1.0f; // Chrome squeezes it to a little over an em (the glyphs' side bearings)
 			}
 		}
 		// Our own widths override the TextServer's for objects and newlines.
@@ -837,6 +945,10 @@ struct InlineBuilder {
 		ifc.cb_width = p_content_width;
 		ifc.rtl = ctx.st(ifc.root).direction == DIRECTION_RTL;
 		const ComputedStyle &rs = ctx.st(ifc.root);
+		ifc.frame = ctx.b(ifc.root).frame;
+		ifc.vertical = frame_vertical(ifc.frame);
+		ifc.upright_ok = ifc.vertical && (rs.writing_mode == WRITING_MODE_VERTICAL_RL || rs.writing_mode == WRITING_MODE_VERTICAL_LR);
+		ifc.central = ifc.upright_ok && rs.text_orientation != TEXT_ORIENTATION_SIDEWAYS;
 		ifc.at_line_start = true;
 		(void)rs;
 		String root_open, root_close;
@@ -1010,7 +1122,7 @@ void FlowCtx::inline_intrinsic(BoxId p_root, float &r_min, float &r_max) {
 	}
 	const int n = ifc.text.length();
 	const ComputedStyle &rs = st(p_root);
-	float indent = rs.text_indent.kind == Length::FIXED ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? (rs.text_indent.has_percent() ? 0.0f : rs.text_indent.px) : 0.0f;
 
 	// ---- min-content: the widest chunk between break opportunities.
 	{
@@ -1209,7 +1321,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	const float content_top = b(p_root).border_rect.position.y + b(p_root).border.top + b(p_root).padding.top;
 
 	// text-indent (percentages of the content width), applies to the first line only.
-	float indent = rs.text_indent.kind == Length::FIXED ? rs.text_indent.resolve(p_content_width) : 0.0f;
+	float indent = rs.text_indent.kind == Length::FIXED && b(p_root).ruby == 0 ? rs.text_indent.resolve(p_content_width) : 0.0f; // (a ruby base or annotation is not indented)
 
 	// ---- Inline box metrics (per box, shared by all lines).
 	bool fl_mode = false; // the line being laid out is the first, and ::first-line changes the boxes' styles
@@ -1225,10 +1337,32 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		InlineMetrics m;
 		m.font_asc = fm.ascent;
 		m.font_desc = fm.descent;
+		float asc_for_lead = fm.ascent, desc_for_lead = fm.descent;
+		if (ifc.central) {
+			// The central baseline: the content area is centred on it, whatever the font's ascent and descent are.
+			m.font_asc = m.font_desc = asc_for_lead = desc_for_lead = (fm.ascent + fm.descent) / 2.0f;
+		} else if (ifc.frame == FRAME_LR) {
+			// vertical-lr: the lines' over side is the physical right, which is the logical bottom here: ascent counts downwards.
+			m.font_asc = asc_for_lead = fm.descent;
+			m.font_desc = desc_for_lead = fm.ascent;
+		}
 		m.x_height = fm.x_height;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
-		leaded_extents(m.line_height, fm.ascent, fm.descent, m.asc, m.desc);
+		leaded_extents(m.line_height, asc_for_lead, desc_for_lead, m.asc, m.desc);
+		if (s.text_emphasis_shape != 0) {
+			// text-emphasis marks go beside the content area; what the line's half-leading does not give them makes the line taller on that side.
+			const float mark = Math::round(0.35f * s.font_size);
+			const float half_leading = MAX(0.0f, (m.line_height - (asc_for_lead + desc_for_lead)) / 2.0f);
+			const float extra = MAX(0.0f, mark - half_leading);
+			// Which side of the logical frame: the top of the frame is where blocks start, the physical side listed by frame_side().
+			const int physical_side = ifc.vertical ? (s.text_emphasis_left ? 3 : 1) : (s.text_emphasis_under ? 2 : 0);
+			if (physical_side == frame_side(ifc.frame, 0)) {
+				m.asc += extra;
+			} else if (physical_side == frame_side(ifc.frame, 2)) {
+				m.desc += extra;
+			}
+		}
 		if (p_box != p_root) {
 			BoxId parent = b(p_box).parent;
 			const InlineMetrics pm = self(parent, self);
@@ -1271,6 +1405,25 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		return *cache.getptr(p_box);
 	};
 	get_metrics(p_root, get_metrics);
+
+	auto ab_ruby = [&](BoxId p_box) -> bool { return b(p_box).ruby == 1; };
+	auto combine_scale_of = [&](const Item &p_item) -> float {
+		const float *k = ifc.combine_scale.getptr(p_item.start);
+		return k ? *k : 1.0f;
+	};
+
+	// What paint needs to draw a fragment of vertical text (TextFragment::flow and the rest): the central baseline the line keeps to, and
+	// where the alphabetic one is, which the glyphs set sideways sit on.
+	auto set_vertical_fields = [&](TextFragment &r_frag, float p_baseline, const ComputedStyle &p_style) {
+		r_frag.flow = ifc.frame;
+		r_frag.orientation = p_style.text_orientation;
+		r_frag.alpha_baseline = p_baseline;
+		if (ifc.central) {
+			const FontMetricsPx fm = font_metrics(p_style);
+			r_frag.central = true;
+			r_frag.alpha_baseline = p_baseline + (ifc.frame == FRAME_LR ? -1.0f : 1.0f) * (fm.ascent - fm.descent) / 2.0f;
+		}
+	};
 
 	// ---- Visual order of a line (UAX 9 L2, at the level of the line's pieces).
 	//
@@ -2145,6 +2298,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					const ComputedStyle &as = st(p.box);
 					float A = it.asc;
 					float D = it.h - it.asc;
+					if (ab_ruby(p.box)) {
+						// A ruby annotation reaches past the base's line box. It only makes the line taller where nothing else is there for it: on the
+						// first line (less what the block's padding gives it) for the top, on the last for the bottom; between lines it overlaps the
+						// room the neighbouring line leaves (Chrome).
+						const Box &col = b(p.box);
+						const Box &rb0 = b(p_root);
+						A -= first_line ? MIN(col.ruby_top, rb0.padding.top + rb0.border.top) : col.ruby_top;
+						D -= is_last_line ? MIN(col.ruby_bottom, rb0.padding.bottom + rb0.border.bottom) : col.ruby_bottom;
+					}
 					float rel = 0.0f;
 					uint8_t kind = 0;
 					switch (as.vertical_align.kind) {
@@ -2346,10 +2508,15 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						float fx = phys_x(p_x, p_w);
 						f.rect = Rect2(fx, by - m.font_asc, ceil_lu(p_w), m.font_asc + m.font_desc);
 						f.baseline = by;
+						set_vertical_fields(f, by, it.style ? *it.style : st(p.box));
 						f.text_start = p_lo - it.start + it.box_offset;
 						f.text_end = p_hi - it.start + it.box_offset;
 						f.style = it.style;
 						f.ellipsis = p_ellipsis;
+						if (it.combine) {
+							f.combined = true;
+							f.combine_scale = combine_scale_of(it);
+						}
 						f.clamped = clamp_lines > 0 && li >= clamp_lines;
 						f.unclipped_width = p_ellipsis && p.full_w > 0.0f ? MAX(p.full_w, ceil_lu(p_w)) : 0.0f; // only a cut line has a clipped part to report (a clamped line that fits its ellipsis is cut by nothing)
 						tb.text_fragments.push_back(f);
@@ -2410,6 +2577,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 							const float hx = phys_x(main_x + main_w, p.hyphen_w);
 							hf.rect = Rect2(hx, by - m.font_asc, ceil_lu(p.hyphen_w), m.font_asc + m.font_desc);
 							hf.baseline = by;
+							set_vertical_fields(hf, by, it.style ? *it.style : st(p.box));
 							hf.text_start = main_hi - it.start + it.box_offset;
 							hf.text_end = main_hi - it.start + it.box_offset;
 							hf.style = it.style;

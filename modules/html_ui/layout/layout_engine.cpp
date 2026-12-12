@@ -118,7 +118,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	if (!p_box.style || p_box.anonymous || p_box.node == INVALID_NODE || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.type == BOX_TEXT || p_box.type == BOX_INLINE || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK) {
 		return e;
 	}
-	const ComputedStyle &s = *p_box.style;
+	const ComputedStyle &s = p_box.pstyle ? *p_box.pstyle : *p_box.style; // the bars are the page's: overflow and the edges they take are physical
 	if (p_box.node == dom->get_document_element()) {
 		return e; // the root's overflow is the viewport's, see document_scrollbar_edges()
 	}
@@ -145,7 +145,7 @@ EdgeSizes LayoutEngine::scrollbar_edges(const Box &p_box) {
 	if (th > 0.0f && (xs || (xa && state && (*state & 2)))) {
 		e.bottom = th;
 	}
-	return e;
+	return relabel_edges(e, FRAME_H, p_box.view_frame); // in the frame the box is being laid out in
 }
 
 EdgeSizes LayoutEngine::document_scrollbar_edges(const Dom &p_dom) {
@@ -257,6 +257,9 @@ float vertical_bp(const ComputedStyle &p_s, float p_cb_width) { // padding perce
 // Intrinsic sizes
 
 float FlowCtx::intrinsic_border_width(BoxId p_box, IntrinsicMode p_mode) {
+	if (tree.has_flows && b(p_box).frame != b(p_box).view_frame) {
+		return intrinsic_cross(p_box, p_mode);
+	}
 	{
 		Box &bx = b(p_box);
 		float cached = p_mode == INTRINSIC_MIN ? bx.cached_min_content : bx.cached_max_content;
@@ -512,6 +515,10 @@ void LayoutEngine::layout_box(BoxId p_box, const AvailableSpace &p_space, float 
 	if (UpdateBudget::exceeded()) {
 		return; // The update is over time (dom/html_limits.h): the view throws this layout away.
 	}
+	if (tree->has_flows && tree->boxes[p_box].frame != tree->boxes[p_box].view_frame) {
+		layout_cross(p_box, p_space, p_cb_width, p_cb_height, p_origin_frame); // a box of another flow: laid out in its own frame
+		return;
+	}
 	Box &bx = tree->boxes[p_box];
 	bx.last_space = p_space;
 	bx.last_cb_width = p_cb_width;
@@ -748,7 +755,8 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		for (int i = 0; i < bx.text_fragments.size(); i++) {
 			TextFragment &f = bx.text_fragments.write[i];
 			f.rect.position += p_delta;
-			f.baseline += p_delta.y;
+			f.baseline += f.baseline_x ? p_delta.x : p_delta.y;
+			f.alpha_baseline += f.baseline_x ? p_delta.x : p_delta.y;
 		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			bx.inline_fragments.write[i].border_rect.position += p_delta;
@@ -762,7 +770,7 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		for (int i = 0; i < bx.lines.size(); i++) {
 			LineBox &l = bx.lines.write[i];
 			l.rect.position += p_delta;
-			l.baseline += p_delta.y;
+			l.baseline += l.baseline_x ? p_delta.x : p_delta.y;
 		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 			if (p_skip_foreign_positioned && b(c).style && (b(c).style->position == POSITION_ABSOLUTE || b(c).style->position == POSITION_FIXED) && b(c).type != BOX_TEXT) {
@@ -837,9 +845,15 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 			own = own.merge(bx2.inline_fragments[i].border_rect);
 		}
 		Rect2 all = have_children ? own.merge(children_ink) : own;
-		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
+		// Vertical text scrolls towards where its lines come from: leftwards when they stack from the right, upwards when they run up.
+		const bool rtl = bx2.style->direction == DIRECTION_RTL;
+		const bool to_left = bx2.frame == FRAME_RL;
+		const bool to_top = (bx2.frame == FRAME_SLR && !rtl) || ((bx2.frame == FRAME_RL || bx2.frame == FRAME_LR) && rtl);
+		bx2.scroll_min = Vector2(to_left ? MIN(0.0f, all.position.x - pr.position.x) : 0.0f, to_top ? MIN(0.0f, all.position.y - pr.position.y) : 0.0f);
+		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x) - bx2.scroll_min.x, MAX(pr.size.y, all.position.y + all.size.y - pr.position.y) - bx2.scroll_min.y);
 		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
+		bx2.scroll_min = Vector2();
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
 	}
 	if (clips) {
@@ -858,13 +872,32 @@ void FlowCtx::layout_everything(const Vector2 &p_viewport) {
 	if (tree.boxes.size() < 2) {
 		return;
 	}
+	eng.phys_viewport = p_viewport;
+	assign_frames(); // vertical writing modes: every box gets its frame and the style it is seen with (layout_frame.cpp)
 	layout_root(p_viewport);
 }
 
-void FlowCtx::layout_root(const Vector2 &p_viewport) {
+namespace {
+
+bool root_style_rtl(FlowCtx &p_ctx) {
+	const BoxId root = p_ctx.tree.root();
+	return root != INVALID_BOX && p_ctx.b(root).pstyle ? p_ctx.b(root).pstyle->direction == DIRECTION_RTL : false;
+}
+
+} // namespace
+
+void FlowCtx::layout_root(const Vector2 &p_viewport_physical) {
+	// A root element with a vertical writing-mode makes the initial containing block vertical: the page is laid out in the root's frame,
+	// where the viewport is turned, and mapped to the page at the end.
+	const uint8_t root_frame = tree.has_flows ? b(0).frame : (uint8_t)FRAME_H;
+	const Vector2 p_viewport = frame_vertical(root_frame) ? Vector2(p_viewport_physical.y, p_viewport_physical.x) : p_viewport_physical;
+	if (frame_vertical(root_frame)) {
+		tree.viewport_width = p_viewport.x;
+		tree.viewport_height = p_viewport.y;
+	}
 	b(0).border_rect = Rect2(0, 0, p_viewport.x, p_viewport.y);
 	// The initial containing block is the viewport less the document's scrollbars (the ones that take room).
-	b(0).scrollbar = eng.document_scrollbar_edges(dom);
+	b(0).scrollbar = relabel_edges(eng.document_scrollbar_edges(dom), FRAME_H, root_frame);
 	const EdgeSizes &doc_bars = b(0).scrollbar;
 	const Vector2 icb(MAX(0.0f, p_viewport.x - doc_bars.left - doc_bars.right), MAX(0.0f, p_viewport.y - doc_bars.top - doc_bars.bottom));
 	BlockMargins margins;
@@ -893,9 +926,29 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 		}
 		b(kv.key).border_rect = u;
 	}
+	if (tree.has_flows) {
+		// The page is done in the root's frame: turn it into the page's, and give the boxes their physical styles back.
+		map_frame_subtree(0, frame_to_physical(root_frame, p_viewport));
+		tree.viewport_width = p_viewport_physical.x;
+		tree.viewport_height = p_viewport_physical.y;
+		restore_frames();
+	}
+	const Vector2 physical_icb = frame_vertical(root_frame) ? Vector2(icb.y, icb.x) : icb;
 	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
-	tree.document_scroll_size = Vector2(MAX(icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(icb.y, ink.position.y + ink.size.y));
+	// A vertical root's page grows towards where its lines come from (leftwards for vertical-rl): the document scrolls that way too.
+	const bool root_rtl = root_style_rtl(*this);
+	Vector2 doc_min;
+	if (tree.has_flows) {
+		if (root_frame == FRAME_RL) {
+			doc_min.x = MIN(0.0f, ink.position.x);
+		}
+		if ((root_frame == FRAME_SLR && !root_rtl) || ((root_frame == FRAME_RL || root_frame == FRAME_LR) && root_rtl)) {
+			doc_min.y = MIN(0.0f, ink.position.y);
+		}
+	}
+	tree.boxes[0].scroll_min = doc_min;
+	tree.document_scroll_size = Vector2(MAX(physical_icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left) - doc_min.x, MAX(physical_icb.y, ink.position.y + ink.size.y) - doc_min.y);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1081,6 +1134,14 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 } // namespace
 
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
+	if (r_tree.has_flows) {
+		return false; // vertical writing modes lay out in full (layout_frame.cpp)
+	}
+	for (int i = 0; i < p_styles.styles.size(); i++) {
+		if (p_styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB || p_styles.styles[i].display == DISPLAY_RUBY) {
+			return false;
+		}
+	}
 	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_viewport != p_viewport || r_tree.retained_styles != p_styles.styles.ptr()) {
 		return false;
 	}

@@ -42,6 +42,7 @@ SHORTHAND_KINDS = [
     "mask",
     "textstroke",
     "offset",
+    "textemphasis",
 ]
 ANIM_KINDS = [
     "none",

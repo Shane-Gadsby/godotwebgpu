@@ -1,0 +1,165 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "v1",
+   "tag": "div",
+   "x": 10,
+   "y": 10,
+   "w": 260,
+   "h": 180,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a1",
+   "tag": "div",
+   "x": 192,
+   "y": 21,
+   "w": 71,
+   "h": 50,
+   "text": [
+    [
+     239,
+     30,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "s1",
+   "tag": "div",
+   "x": 159,
+   "y": 10,
+   "w": 30,
+   "h": 90,
+   "text": [
+    [
+     167,
+     10,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "v2",
+   "tag": "div",
+   "x": 290,
+   "y": 10,
+   "w": 260,
+   "h": 180,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(1)",
+   "id": "a2",
+   "tag": "div",
+   "x": 297,
+   "y": 21,
+   "w": 71,
+   "h": 50,
+   "text": [
+    [
+     301,
+     30,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>div:nth-child(2)",
+   "id": "s2",
+   "tag": "div",
+   "x": 371,
+   "y": 10,
+   "w": 30,
+   "h": 90,
+   "text": [
+    [
+     373,
+     10,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "v3",
+   "tag": "div",
+   "x": 570,
+   "y": 10,
+   "w": 260,
+   "h": 180,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(1)",
+   "id": "a3",
+   "tag": "div",
+   "x": 577,
+   "y": 129,
+   "w": 71,
+   "h": 50,
+   "text": [
+    [
+     581,
+     153.984,
+     20,
+     16.016
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)>div:nth-child(2)",
+   "id": "s3",
+   "tag": "div",
+   "x": 651,
+   "y": 100,
+   "w": 30,
+   "h": 90,
+   "text": [
+    [
+     653,
+     173.984,
+     20,
+     16.016
+    ]
+   ]
+  }
+ ],
+ "fixture": "vert_logical_props",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

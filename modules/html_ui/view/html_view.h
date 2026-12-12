@@ -606,6 +606,7 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 last_document_scroll_min; // the start of the document's overflow the last layout found: a change puts the scroll back at the origin side (vertical-rl documents start at the right)
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
 	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)

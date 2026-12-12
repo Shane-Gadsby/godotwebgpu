@@ -254,6 +254,9 @@ struct StyleContext {
 	// The direction of the element being styled, which the inline-start and inline-end properties resolve against (the
 	// cascade sets it once `direction` has been applied; validation leaves it at ltr).
 	bool rtl = false;
+	// The writing mode of the element being styled (WritingMode), which the block-start and block-end properties and the inline
+	// ones resolve against with `rtl`; set like rtl, once `writing-mode` has been applied.
+	uint8_t wm = 0;
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
 	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.
@@ -450,9 +453,10 @@ const CssPropertyInfo &css_property_info(CssProp p_prop);
 // Logical properties that depend on the element's direction: margin-inline-start, border-start-end-radius, ... They have no
 // field of their own; the cascade applies each as the physical property it names for the element's `direction`.
 _FORCE_INLINE_ bool css_is_logical(CssProp p_prop) {
-	return p_prop >= CSS_PROP_MARGIN_INLINE_START && p_prop <= CSS_PROP_BORDER_END_END_RADIUS;
+	return p_prop >= CSS_PROP_MARGIN_INLINE_START && p_prop <= CSS_PROP_OVERFLOW_INLINE;
 }
-CssProp css_logical_to_physical(CssProp p_prop, bool p_rtl); // p_prop itself when it is not logical.
+// p_prop itself when it is not logical. p_wm is a WritingMode: the block axis and the side the inline axis starts on follow it.
+CssProp css_logical_to_physical(CssProp p_prop, bool p_rtl, uint8_t p_wm = 0);
 
 // One longhand's value after shorthand expansion.
 struct LonghandValue {
