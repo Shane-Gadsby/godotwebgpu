@@ -217,7 +217,6 @@ enum ScrollbarMatchState : uint32_t {
 };
 void css_set_scrollbar_match_state(uint32_t p_state);
 
-
 struct SelectorList;
 
 struct SimpleSelector {

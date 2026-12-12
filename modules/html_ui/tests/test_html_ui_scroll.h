@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/input/input.h"
@@ -848,7 +847,8 @@ TEST_CASE("[HtmlUI][Scroll] scroll(root) and animation-range with lengths and pe
 	HtmlView *view = make_view("<style>body{margin:0} @keyframes fade { from { opacity: 0 } to { opacity: 1 } }"
 							   "#a{height:10px;position:fixed;top:0;animation:fade linear both;animation-timeline:scroll(root);animation-range:100px 300px}"
 							   "#b{height:10px;position:fixed;top:20px;animation:fade linear both;animation-timeline:scroll(root);animation-range:20% 60%}</style>"
-							   "<div id='a'></div><div id='b'></div><div style='height:1200px'></div>", Size2(300, 200));
+							   "<div id='a'></div><div id='b'></div><div style='height:1200px'></div>",
+			Size2(300, 200));
 	Ref<HtmlElement> a = view->get_element_by_id("a");
 	Ref<HtmlElement> b = view->get_element_by_id("b");
 	// The document scrolls 1000 px.
@@ -875,7 +875,8 @@ TEST_CASE("[HtmlUI][Scroll] view(): reveal on scroll with named ranges") {
 	HtmlView *view = make_view("<style>body{margin:0} @keyframes reveal { from { opacity: 0 } to { opacity: 1 } }"
 							   "#r{position:absolute;top:700px;left:0;width:100px;height:100px;animation:reveal linear both;animation-timeline:view();animation-range:entry 0% entry 100%}"
 							   "#c{position:absolute;top:700px;left:100px;width:100px;height:100px;animation:reveal linear both;animation-timeline:view()}</style>"
-							   "<div id='r'></div><div id='c'></div><div style='height:1500px'></div>", Size2(300, 200));
+							   "<div id='r'></div><div id='c'></div><div style='height:1500px'></div>",
+			Size2(300, 200));
 	Ref<HtmlElement> r = view->get_element_by_id("r");
 	Ref<HtmlElement> c = view->get_element_by_id("c");
 	// Entry of r: it starts to enter when its top reaches the bottom of the 200 px port (scroll 500) and is in at 600.
@@ -898,7 +899,8 @@ TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-
 							   "#none{height:5px;width:7px;animation:grow linear both;animation-timeline:--missing}"
 							   "#fixed{overflow-y:auto;height:100px;width:50px} #in{height:5px;width:7px;animation:grow linear both;animation-timeline:scroll()}</style>"
 							   "<div id='wrap'><div id='pane'><div style='height:300px'></div></div><div id='bar'></div></div><div id='none'></div>"
-							   "<div id='fixed'><div id='in'></div></div>", Size2(300, 400));
+							   "<div id='fixed'><div id='in'></div></div>",
+			Size2(300, 400));
 	Ref<HtmlElement> pane = view->get_element_by_id("pane");
 	Ref<HtmlElement> bar = view->get_element_by_id("bar");
 	settle(view);

@@ -29,7 +29,6 @@
 /**************************************************************************/
 
 #include "register_types.h"
-#include "core/os/os.h"
 
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
@@ -50,6 +49,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/html_ui_debugger.h"

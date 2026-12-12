@@ -1302,10 +1302,10 @@ String HtmlView::get_part_computed_style(const Ref<HtmlElement> &p_element, cons
 	for (int i = 1; i < pieces.size(); i++) {
 		const String &s = pieces[i];
 		state |= s == "hover" ? SB_STATE_HOVER : s == "active" ? SB_STATE_ACTIVE
-				: s == "vertical"                              ? SB_STATE_VERTICAL
-				: s == "horizontal"                            ? SB_STATE_HORIZONTAL
-				: s == "start" || s == "decrement"             ? SB_STATE_START
-				: s == "end" || s == "increment"               ? SB_STATE_END
+				: s == "vertical"							   ? SB_STATE_VERTICAL
+				: s == "horizontal"							   ? SB_STATE_HORIZONTAL
+				: s == "start" || s == "decrement"			   ? SB_STATE_START
+				: s == "end" || s == "increment"			   ? SB_STATE_END
 															   : 0;
 	}
 	ComputedStyle st;
