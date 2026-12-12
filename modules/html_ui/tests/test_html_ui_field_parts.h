@@ -401,4 +401,96 @@ TEST_CASE("[HtmlUI][Switch] it is a `switch` for assistive technology, with its 
 	memdelete(view);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// resize on scrollable boxes (task 221): the corner is not only a textarea's.
+
+static const char *RESIZE_PAGE = "<style>body{margin:0}.b{position:absolute;left:10px;box-sizing:border-box;width:100px;height:60px;border:2px solid #888;padding:3px}</style>";
+
+TEST_CASE("[HtmlUI][Resize] a box with resize and a scrollable overflow has a 15px corner at its padding box; visible, clip, none and replaced boxes have none") {
+	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='a' class='b' style='top:10px;overflow:auto;resize:both'></div><div id='v' class='b' style='top:80px;resize:both'></div>"
+													  "<div id='c' class='b' style='top:150px;overflow:clip;resize:both'></div><div id='n' class='b' style='top:220px;overflow:auto'></div>"
+													  "<img id='i' class='b' style='top:290px;overflow:auto;resize:both'><div id='h' class='b' style='left:130px;top:10px;overflow:hidden;resize:horizontal'></div>",
+			Size2(600, 400));
+	view->update_now();
+	view->update_now();
+	const NodeId rz = part_of(view, "a", "resizer");
+	REQUIRE(rz != INVALID_NODE);
+	const Rect2 host = el(view, "a")->get_bounding_rect();
+	CHECK(rect_of(view, rz).size == Size2(15, 15));
+	CHECK(rect_of(view, rz).position.x == doctest::Approx(host.position.x + host.size.x - 2.0f - 15.0f)); // inside the 2px border
+	CHECK(rect_of(view, rz).position.y == doctest::Approx(host.position.y + host.size.y - 2.0f - 15.0f));
+	CHECK(part_of(view, "v", "resizer") == INVALID_NODE);
+	CHECK(part_of(view, "c", "resizer") == INVALID_NODE);
+	CHECK(part_of(view, "n", "resizer") == INVALID_NODE);
+	CHECK(part_of(view, "i", "resizer") == INVALID_NODE);
+	CHECK(part_of(view, "h", "resizer") != INVALID_NODE); // hidden clips, and resize: horizontal still has the corner
+	// It comes and goes with the style.
+	el(view, "a")->set_style("resize", "none");
+	view->update_now();
+	view->update_now();
+	CHECK(part_of(view, "a", "resizer") == INVALID_NODE);
+	el(view, "a")->set_style("resize", "vertical");
+	view->update_now();
+	view->update_now();
+	CHECK(part_of(view, "a", "resizer") != INVALID_NODE);
+	el(view, "a")->set_style("display", "none");
+	view->update_now();
+	view->update_now();
+	CHECK(part_of(view, "a", "resizer") == INVALID_NODE);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Resize] dragging a scrollable box's corner resizes it along the axes resize names, content-box and border-box alike") {
+	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='a' class='b' style='top:10px;overflow:auto;resize:both'></div><div id='c' class='b' style='top:100px;box-sizing:content-box;overflow:auto;resize:both'></div>"
+													  "<div id='v' class='b' style='top:200px;overflow:auto;resize:vertical'></div>",
+			Size2(600, 400));
+	view->update_now();
+	view->update_now();
+	const auto drag = [&](const String &p_id, const Vector2 &p_by) {
+		const Vector2 grab = rect_of(view, part_of(view, p_id, "resizer")).get_center();
+		view->gui_input(mouse_button(grab, true));
+		view->gui_input(mouse_motion(grab + p_by, true));
+		view->gui_input(mouse_button(grab + p_by, false));
+		view->update_now();
+		view->update_now();
+	};
+	Rect2 before = el(view, "a")->get_bounding_rect();
+	drag("a", Vector2(30, 20));
+	CHECK(el(view, "a")->get_bounding_rect().size.x == doctest::Approx(before.size.x + 30.0f));
+	CHECK(el(view, "a")->get_bounding_rect().size.y == doctest::Approx(before.size.y + 20.0f));
+	CHECK(el(view, "a")->get_style("width") == "130px"); // border-box: the box's own width
+	before = el(view, "c")->get_bounding_rect();
+	drag("c", Vector2(-20, 15));
+	CHECK(el(view, "c")->get_bounding_rect().size.x == doctest::Approx(before.size.x - 20.0f));
+	CHECK(el(view, "c")->get_bounding_rect().size.y == doctest::Approx(before.size.y + 15.0f));
+	CHECK(el(view, "c")->get_style("width") == "80px"); // content-box: 90 across, less the 4px of border and 6px of padding
+	before = el(view, "v")->get_bounding_rect();
+	drag("v", Vector2(25, 25));
+	CHECK(el(view, "v")->get_bounding_rect().size.x == doctest::Approx(before.size.x));
+	CHECK(el(view, "v")->get_bounding_rect().size.y == doctest::Approx(before.size.y + 25.0f));
+	// The corner follows the box.
+	const Rect2 host = el(view, "a")->get_bounding_rect();
+	CHECK(rect_of(view, part_of(view, "a", "resizer")).position.x == doctest::Approx(host.position.x + host.size.x - 17.0f));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Resize] the corner stays where it is while the box scrolls") {
+	HtmlView *view = make_view(String(RESIZE_PAGE) + "<div id='a' class='b' style='top:10px;overflow:auto;resize:both'><div style='width:400px;height:400px'></div></div>", Size2(600, 400));
+	view->update_now();
+	view->update_now();
+	const NodeId rz = part_of(view, "a", "resizer");
+	const Rect2 at = rect_of(view, rz);
+	el(view, "a")->scroll_to(Vector2(0, 50), 1);
+	view->update_now();
+	CHECK(rect_of(view, rz) == at);
+	// And a press on it is a resize, not a scroll bar click.
+	const Vector2 grab = at.get_center();
+	view->gui_input(mouse_button(grab, true));
+	view->gui_input(mouse_motion(grab + Vector2(10, 0), true));
+	view->gui_input(mouse_button(grab + Vector2(10, 0), false));
+	view->update_now();
+	CHECK(el(view, "a")->get_style("width") == "110px");
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFieldParts

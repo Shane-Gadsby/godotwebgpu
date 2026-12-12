@@ -204,7 +204,7 @@ private:
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
 	LocalVector<NodeId> select_hosts; // The (non list box) selects sync_parts() saw.
 	LocalVector<NodeId> list_hosts; // The list boxes.
-	LocalVector<NodeId> textarea_hosts;
+	LocalVector<NodeId> resizer_hosts; // the elements that have a resize corner (place_resizers)
 	double last_tick_ms = 0.0;
 	int vk_height = 0; // The virtual keyboard's height last seen, in window pixels.
 	NodeId vk_node = INVALID_NODE; // The field that was last scrolled clear of it.

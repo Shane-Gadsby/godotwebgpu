@@ -222,7 +222,6 @@ void FormControls::sync_parts(HtmlView &p_view) {
 	if (dom.get_version() == parts_version) {
 		return;
 	}
-	textarea_hosts.clear();
 	LocalVector<NodeId> hosts;
 	LocalVector<NodeId> controls;
 	LocalVector<NodeId> forms_seen;
@@ -238,9 +237,6 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		if (n.tag == t_form) {
 			forms_seen.push_back(i);
 		} else if (n.tag == t_input || n.tag == t_textarea || n.tag == tag_select()) {
-			if (n.tag == t_textarea) {
-				textarea_hosts.push_back(i);
-			}
 			controls.push_back(i);
 			_remember_defaults(dom, i);
 		}
@@ -1057,42 +1053,80 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 	return changed;
 }
 
+// Every element `resize` applies to gets a corner to drag: a textarea, and a block container with an overflow other than visible or clip.
+// The corner is a `position: fixed` part (the DOM child -godot-pe-resizer, laid out as a sibling of its host's box, so the host's own scrolling
+// does not move it) put at the corner of the host's padding box once layout is known.
 bool FormControls::place_resizers(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	bool changed = false;
-	for (NodeId host : textarea_hosts) {
-		if (!dom.is_alive(host)) {
+	static const StringName resizer_tag("-godot-pe-resizer");
+	LocalVector<NodeId> hosts;
+	const LayoutTree &tree = p_view.layout_tree;
+	for (uint32_t b = 1; b < tree.boxes.size(); b++) {
+		const Box &bx = tree.boxes[b];
+		if (!bx.style || bx.node == INVALID_NODE || bx.anonymous || bx.pseudo != PSEUDO_ELEMENT_NONE || bx.style->resize == 0 || bx.type == BOX_TEXT || bx.type == BOX_INLINE || bx.top_layer) {
 			continue;
 		}
-		const ComputedStyle *st = p_view.style_result.get(dom, host);
-		if (!st) {
+		if (!dom.is_alive(bx.node) || dom.get(bx.node).internal || dom.get(bx.node).type != NODE_ELEMENT) {
 			continue;
 		}
+		const bool area = dom.get(bx.node).tag == StringName("textarea");
+		if (!area) {
+			// Not a replaced element (an image, a field), and one that clips: `resize` is for scrollable boxes.
+			const bool clips = bx.style->overflow_x != OVERFLOW_VISIBLE && bx.style->overflow_x != OVERFLOW_CLIP;
+			const bool clips_y = bx.style->overflow_y != OVERFLOW_VISIBLE && bx.style->overflow_y != OVERFLOW_CLIP;
+			if (bx.type == BOX_REPLACED || (!clips && !clips_y)) {
+				continue;
+			}
+		}
+		hosts.push_back(bx.node);
+	}
+	// Corners of hosts that no longer qualify (resize: none, overflow: visible, display: none) go.
+	for (NodeId old : resizer_hosts) {
+		if (!dom.is_alive(old) || hosts.find(old) >= 0) {
+			continue;
+		}
+		for (NodeId c = dom.get(old).first_child; c != INVALID_NODE;) {
+			const NodeId next = dom.get(c).next_sibling;
+			if (dom.get(c).internal && dom.get(c).tag == resizer_tag) {
+				p_view.notify_subtree_removed(c);
+				dom.destroy_subtree(c);
+				p_view.queue_update();
+				changed = true;
+			}
+			c = next;
+		}
+	}
+	resizer_hosts = hosts;
+	for (NodeId host : hosts) {
 		NodeId part = INVALID_NODE;
 		for (NodeId c = dom.get(host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+			if (dom.get(c).internal && dom.get(c).tag == resizer_tag) {
 				part = c;
 			}
 		}
-		const bool want = st->resize != 0 && st->display != DISPLAY_NONE;
-		if (!want) {
-			if (part != INVALID_NODE) {
-				p_view.notify_subtree_removed(part);
-				dom.destroy_subtree(part);
-				p_view.queue_update();
-			}
-			continue;
-		}
 		if (part == INVALID_NODE) {
-			dom.create_internal(host, StringName("-godot-pe-resizer"));
+			dom.create_internal(host, resizer_tag);
 			p_view.queue_update();
+			changed = true; // laid out again at once, with the corner in place
 			continue;
 		}
+		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(host);
+		if (!it) {
+			continue;
+		}
+		const Box &hb = tree.boxes[it->value];
 		const Rect2 r = p_view._rect_of(host, true);
 		if (r.size.x <= 0.0f) {
 			continue;
 		}
-		const String style = vformat("left:%spx;top:%spx", String::num(r.position.x + r.size.x - 15.0f, 2), String::num(r.position.y + r.size.y - 15.0f, 2));
+		// The corner of the padding box, inside the border. A native textarea's border is 2px of nothing around a 1px edge (the
+		// native look, view/form_controls.cpp): Blink's is the 1px.
+		const ComputedStyle *hs = p_view.style_result.get(dom, host);
+		const bool edge_only = dom.get(host).tag == StringName("textarea") && hs && hs->appearance == 0 && hb.border.right == 2.0f && hb.border.bottom == 2.0f;
+		const float bx = edge_only ? 1.0f : hb.border.right;
+		const float by = edge_only ? 1.0f : hb.border.bottom;
+		const String style = vformat("left:%spx;top:%spx", String::num(r.position.x + r.size.x - bx - 15.0f, 2), String::num(r.position.y + r.size.y - by - 15.0f, 2));
 		const String *cur = dom.get_attribute(part, attr_style());
 		if (!cur || *cur != style) {
 			dom.set_attribute(part, attr_style(), style);

@@ -1363,6 +1363,10 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
 	}
+	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == StringName("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
+		return _start_resize(p_view, dom.get(p_node).parent, p_event->get_position());
+	}
 	// The control under the pointer (or the nearest ancestor that is one).
 	NodeId node = p_node;
 	Kind kind = KIND_NONE;

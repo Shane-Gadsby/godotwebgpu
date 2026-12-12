@@ -1119,6 +1119,18 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	counters_enter(p_ctx, p_node, *p_style, p_display);
 	BoxId id = build_element_box_inner(p_ctx, p_parent, p_node, p_style, p_display, p_parent_flex_or_grid, p_is_root);
 	counters_leave(p_ctx);
+	if (id != INVALID_BOX && p_ctx.b(id).type != BOX_REPLACED) {
+		// The resize corner of a scrollable box (view/form_parts.cpp) is a fixed box beside it, not inside what scrolls.
+		const Dom &dom = p_ctx.dom;
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+				const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+				if (cs && cs->display != DISPLAY_NONE) {
+					build_element_box(p_ctx, split_tail_of(p_ctx, p_parent), c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				}
+			}
+		}
+	}
 	return id;
 }
 
@@ -1306,6 +1318,9 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 		const Node &cn = dom.get(c);
 		if (select_button != INVALID_NODE && cn.internal && cn.tag == StringName("-godot-pe-select-text")) {
 			continue; // the author's button is the face
+		}
+		if (cn.internal && cn.tag == StringName("-godot-pe-resizer")) {
+			continue; // built beside the box (build_element_box)
 		}
 		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == StringName("button") && dom.get(p_element).tag == StringName("select")) {
 			continue; // the face of a customizable select, not one of its options
