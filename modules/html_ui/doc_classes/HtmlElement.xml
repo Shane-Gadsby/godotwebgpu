@@ -646,7 +646,7 @@
 			<return type="void" />
 			<param index="0" name="source" type="HtmlElement" default="null" />
 			<description>
-				Shows an element that has the [code]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
+				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
 			</description>
 		</method>
 		<method name="hide_popover">
@@ -730,7 +730,7 @@
 
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
-			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
+			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
 		</member>
 		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
 			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.

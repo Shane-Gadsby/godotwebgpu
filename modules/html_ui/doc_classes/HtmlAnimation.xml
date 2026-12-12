@@ -58,6 +58,12 @@
 				[code]"script"[/code], [code]"css_animation"[/code] or [code]"css_transition"[/code].
 			</description>
 		</method>
+		<method name="get_replace_state" qualifiers="const">
+			<return type="String" />
+			<description>
+				[code]"active"[/code], [code]"removed"[/code] (later animations cover everything this one animates, so it was replaced) or [code]"persisted"[/code] (see [method persist]).
+			</description>
+		</method>
 		<method name="get_target" qualifiers="const">
 			<return type="HtmlElement" />
 			<description>
