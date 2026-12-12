@@ -244,7 +244,7 @@ TEST_CASE("[HtmlUI][Filter] fixed and absolute descendants are placed against th
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and up to two shadows") {
+TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and up to four shadows, in order") {
 	TestHtmlUIStyle::Page p("<div id=a></div>", "#a { filter: brightness(1.5) blur(2px) blur(2px) saturate(2) drop-shadow(#000 3px 4px 2px) }");
 	FilterSpec spec;
 	float margin[4];
@@ -255,21 +255,38 @@ TEST_CASE("[HtmlUI][Filter] the filters compile into colour stages, one blur and
 	REQUIRE(spec.shadow_count == 1);
 	CHECK(spec.shadow_params[0][0] == 3.0f);
 	CHECK(spec.shadow_params[0][1] == 4.0f);
-	CHECK(spec.shadow_params[0][2] == doctest::Approx(Math::sqrt(8.0f + 4.0f))); // a blur before a drop-shadow widens its shadow
+	CHECK(spec.shadow_params[0][2] == doctest::Approx(2.0f)); // its own blur: the shader adds the element's (and the other shadows') to it
+	// After the picture: the saturate, then the shadow (list order).
+	REQUIRE(spec.op_count == 2);
+	CHECK(spec.ops[0] == FilterSpec::OP_STAGE + 1);
+	CHECK(spec.ops[1] == 0);
 	CHECK(spec.stages[0] == doctest::Approx(1.5f)); // brightness: the red row of the matrix
-	// The result reaches past the picture by the blur and the shadow's offset and blur.
-	CHECK(margin[0] == doctest::Approx(Math::ceil(3.0f * Math::sqrt(8.0f)))); // the blur's own reach is more than the shadow's, moved 3px back
-	CHECK(margin[2] == doctest::Approx(Math::ceil(3.0f * Math::sqrt(12.0f)) + 3.0f));
-	CHECK(margin[3] == doctest::Approx(Math::ceil(3.0f * Math::sqrt(12.0f)) + 4.0f));
+	// The result reaches past the picture by the blurs together (a shadow of a blurred picture is as blurred as both), and a
+	// shadow's offset moves it further out on its side.
+	const float reach = Math::ceil(3.0f * Math::sqrt(8.0f + 4.0f));
+	CHECK(margin[0] == doctest::Approx(reach));
+	CHECK(margin[2] == doctest::Approx(reach + 3.0f));
+	CHECK(margin[3] == doctest::Approx(reach + 4.0f));
 
 	// What changes nothing compiles to nothing.
 	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { filter: blur(0px) brightness(1) contrast(1) grayscale(0) hue-rotate(360deg) invert(0) opacity(1) saturate(1) sepia(0) }");
 	CHECK_FALSE(html_ui_compile_filters(q.style("a").filter, spec, margin));
 
-	// More than two shadows: the rest are left out, not a crash.
-	TestHtmlUIStyle::Page r("<div id=a></div>", "#a { filter: drop-shadow(#000 1px 1px 1px) drop-shadow(#000 2px 2px 1px) drop-shadow(#000 3px 3px 1px) }");
+	// Four shadows, with a colour function between two of them keeping its place in the list.
+	TestHtmlUIStyle::Page r("<div id=a></div>", "#a { filter: drop-shadow(#000 1px 1px 0) drop-shadow(#000 2px 2px 0) grayscale(1) drop-shadow(#000 3px 3px 0) drop-shadow(#000 4px 4px 0) }");
 	REQUIRE(html_ui_compile_filters(r.style("a").filter, spec, margin));
-	CHECK(spec.shadow_count == 2);
+	CHECK(spec.shadow_count == 4);
+	REQUIRE(spec.op_count == 5);
+	CHECK(spec.ops[0] == 0);
+	CHECK(spec.ops[1] == 1);
+	CHECK(spec.ops[2] == FilterSpec::OP_STAGE);
+	CHECK(spec.ops[3] == 2);
+	CHECK(spec.ops[4] == 3);
+
+	// More than four: the rest are left out, not a crash.
+	TestHtmlUIStyle::Page t("<div id=a></div>", "#a { filter: drop-shadow(#000 1px 1px 1px) drop-shadow(#000 2px 2px 1px) drop-shadow(#000 3px 3px 1px) drop-shadow(#000 4px 4px 1px) drop-shadow(#000 5px 5px 1px) }");
+	REQUIRE(html_ui_compile_filters(t.style("a").filter, spec, margin));
+	CHECK(spec.shadow_count == 4);
 }
 
 TEST_CASE("[HtmlUI][Filter] the colour functions are the matrices of Filter Effects 1") {

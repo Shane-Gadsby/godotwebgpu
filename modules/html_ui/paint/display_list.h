@@ -111,16 +111,24 @@ struct MaterialSpec {
 // draw covers `rect` with that shader, which reads the group's picture as screen_texture; a backdrop filter draws `rect` over
 // the render target with the same shader reading a copy of it. The shader runs, per output pixel: the colour stages `pre` on every
 // sample, a Gaussian blur of `sigma` px (a mip level of the picture and a small kernel, so the cost does not grow with the radius),
-// up to two drop shadows (the blurred, offset, tinted alpha of the same samples) under it, then the colour stages `post`.
+// up to four drop shadows, then the colour stages `post`: the stages after the first blur or shadow and the shadows run in the order
+// of the list (`ops`), each shadow being cast by everything before it (Chrome's drop-shadow() chain), so a second shadow has a shadow
+// of the first. A shadow that is cast by a shadow is the element's picture offset by both and blurred by both, which is how the shader
+// takes it (one blur of the picture per set of shadows it passes through, 2^n in all; the blurs are taken as adding in quadrature).
 struct FilterSpec {
-	static const int MAX_STAGES = 8;
+	static constexpr int MAX_STAGES = 8;
+	static constexpr int MAX_SHADOWS = 4;
+	static constexpr int MAX_OPS = MAX_STAGES + MAX_SHADOWS;
+	static constexpr int OP_STAGE = 16; // an `ops` entry below this is a shadow's index, from here a post stage's (OP_STAGE + index into `stages`)
 	int pre_count = 0;
 	int post_count = 0;
 	float stages[MAX_STAGES * 5 * 4] = {}; // per stage 5 vec4: the rows of a 4x4 colour matrix, then the offset (straight alpha, clamped after each stage)
 	float sigma = 0.0f; // px
 	int shadow_count = 0;
-	float shadow_params[2][4] = {}; // x, y: offset px; z: blur standard deviation px
-	Color shadow_color[2];
+	float shadow_params[MAX_SHADOWS][4] = {}; // x, y: offset px; z: the shadow's own blur standard deviation px (the element's blur, and the others', come on top)
+	Color shadow_color[MAX_SHADOWS];
+	int op_count = 0;
+	int ops[MAX_OPS] = {}; // what runs after the first picture is taken, in order: a shadow's index, or OP_STAGE + a post stage's index
 	Rect2 rect; // what the layer's own draw covers (layer space)
 	float radii[4] = {}; // backdrop: the corner radii of the border box, px (top-left, top-right, bottom-right, bottom-left)
 	float clip_rect[4] = {}; // filter: the element's own rounded overflow clip (x, y, width, height from `rect`'s corner; width 0: none) and its radii

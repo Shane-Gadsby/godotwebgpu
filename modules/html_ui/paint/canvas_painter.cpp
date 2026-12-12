@@ -1411,9 +1411,9 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	rs->material_set_param(m, "shadow_count", p_spec.shadow_count);
 	PackedFloat32Array params;
 	PackedFloat32Array colors;
-	params.resize(8);
-	colors.resize(8);
-	for (int i = 0; i < 2; i++) {
+	params.resize(FilterSpec::MAX_SHADOWS * 4);
+	colors.resize(FilterSpec::MAX_SHADOWS * 4);
+	for (int i = 0; i < FilterSpec::MAX_SHADOWS; i++) {
 		for (int k = 0; k < 4; k++) {
 			params.write[i * 4 + k] = p_spec.shadow_params[i][k];
 		}
@@ -1424,6 +1424,13 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	}
 	rs->material_set_param(m, "shadow_params", params);
 	rs->material_set_param(m, "shadow_color", colors);
+	rs->material_set_param(m, "op_count", p_spec.op_count);
+	PackedFloat32Array ops;
+	ops.resize(FilterSpec::MAX_OPS);
+	for (int i = 0; i < FilterSpec::MAX_OPS; i++) {
+		ops.write[i] = (float)p_spec.ops[i];
+	}
+	rs->material_set_param(m, "fops", ops);
 	rs->material_set_param(m, "radii", Vector4(p_spec.radii[0], p_spec.radii[1], p_spec.radii[2], p_spec.radii[3]));
 	rs->material_set_param(m, "strength", p_spec.strength);
 	rs->material_set_param(m, "clip_box", Vector4(p_spec.clip_rect[0], p_spec.clip_rect[1], p_spec.clip_rect[2], p_spec.clip_rect[3]));
@@ -2519,7 +2526,11 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		p_node->material = rs->material_create();
 		rs->material_set_shader(p_node->material, get_filter_shader(false));
 		rs->canvas_item_set_material(p_node->item, p_node->material);
-		const float reach = MIN(6.0f * MAX(fs.sigma, MAX(fs.shadow_params[0][2], fs.shadow_params[1][2])), 400.0f);
+		float total2 = fs.sigma * fs.sigma;
+		for (int s = 0; s < fs.shadow_count; s++) {
+			total2 += fs.shadow_params[s][2] * fs.shadow_params[s][2];
+		}
+		const float reach = MIN(6.0f * Math::sqrt(total2), 400.0f);
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_TRANSPARENT, 5.0f + reach, false, 0.0f, fs.mipmaps);
 		_set_group_opacity(p_node->item, op);
 		_apply_filter(p_node, fs);
