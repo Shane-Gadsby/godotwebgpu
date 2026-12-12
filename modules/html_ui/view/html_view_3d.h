@@ -37,6 +37,7 @@
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/node_3d.h"
+#include "scene/3d/visible_on_screen_notifier_3d.h"
 #include "scene/gui/color_rect.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/drawable_texture_2d.h"
@@ -91,6 +92,9 @@ private:
 	HtmlView *view = nullptr;
 	ColorRect *backdrop = nullptr;
 	MeshInstance3D *mesh_instance = nullptr;
+	VisibleOnScreenNotifier3D *notifier = nullptr;
+	bool on_screen = true; // until a renderer says otherwise
+	bool redraw_when_offscreen = false;
 	Ref<ArrayMesh> built_mesh;
 	Ref<ShaderMaterial> builtin_material;
 	Ref<DrawableTexture2D> drawable;
@@ -136,6 +140,10 @@ private:
 	void _mark_dirty();
 	bool _try_redraw();
 	void _on_view_painted();
+	void _on_screen_entered();
+	void _on_screen_exited();
+	void _update_always_mode();
+	void _update_page_processing();
 	void _on_watched_changed();
 	void _watch(Node *p_node);
 	void _on_watched_child_entered(Node *p_child);
@@ -267,6 +275,11 @@ public:
 	void set_max_redraw_rate(float p_rate);
 	float get_max_redraw_rate() const { return max_redraw_rate; }
 	void request_redraw();
+	// A panel no camera sees keeps its last picture and draws nothing until it comes into view (the page itself carries on).
+	void set_redraw_when_offscreen(bool p_enabled);
+	bool get_redraw_when_offscreen() const { return redraw_when_offscreen; }
+	bool is_on_screen() const { return on_screen; }
+	void set_on_screen_for_test(bool p_on_screen); // what the renderer's visibility notifier would say
 	uint64_t get_redraw_count() const { return redraw_count; }
 	uint64_t get_blit_count() const { return blit_count; }
 	// Tests and tools: finish the copy into the mipmapped texture as the end of the frame would.

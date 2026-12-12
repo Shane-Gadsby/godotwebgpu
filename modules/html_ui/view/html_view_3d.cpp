@@ -76,6 +76,21 @@ void fragment() {
 }
 )";
 
+// False for the display servers that draw nothing (headless, and the unit tests' mock): no culling happens there, no mipmapped copy
+// can be made, and nothing tells a visibility notifier anything.
+bool has_visual_renderer() {
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (!ds || !RenderingServer::get_singleton()) {
+		return false;
+	}
+	const String name = ds->get_name();
+	if (name == "headless" || name == "mock") {
+		return false;
+	}
+	const String method = RenderingServer::get_singleton()->get_current_rendering_method();
+	return method != "dummy";
+}
+
 } //namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -113,6 +128,16 @@ HtmlView3D::HtmlView3D() {
 	mesh_instance->set_name("Surface");
 	mesh_instance->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 	add_child(mesh_instance, false, INTERNAL_MODE_FRONT);
+
+	notifier = memnew(VisibleOnScreenNotifier3D);
+	notifier->set_name("OnScreen");
+	notifier->connect("screen_entered", callable_mp(this, &HtmlView3D::_on_screen_entered));
+	notifier->connect("screen_exited", callable_mp(this, &HtmlView3D::_on_screen_exited));
+	add_child(notifier, false, INTERNAL_MODE_FRONT);
+
+	// A renderer that culls tells the notifier when a camera sees the panel; one that does not (headless) never says, so the
+	// panel counts as seen there.
+	on_screen = !has_visual_renderer();
 
 	set_process_internal(true);
 	set_process_input(true);
@@ -407,6 +432,7 @@ void HtmlView3D::_rebuild_picking() {
 void HtmlView3D::_rebuild_mesh() {
 	if (shape == SHAPE_CUSTOM) {
 		mesh_instance->set_mesh(custom_mesh);
+		notifier->set_aabb(custom_mesh.is_valid() ? custom_mesh->get_aabb().grow(0.01) : AABB(Vector3(-0.5, -0.5, -0.5), Vector3(1, 1, 1)));
 		_rebuild_picking();
 		return;
 	}
@@ -448,6 +474,7 @@ void HtmlView3D::_rebuild_mesh() {
 	built_mesh->clear_surfaces();
 	built_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
 	mesh_instance->set_mesh(built_mesh);
+	notifier->set_aabb(built_mesh->get_aabb().grow(0.01));
 }
 
 void HtmlView3D::_rebuild_material() {
@@ -505,14 +532,10 @@ void HtmlView3D::_apply_texture() {
 }
 
 bool HtmlView3D::_mipmaps_available() const {
-	if (!mipmaps || !RenderingServer::get_singleton() || !DisplayServer::get_singleton()) {
+	if (!mipmaps || !has_visual_renderer()) {
 		return false;
 	}
-	if (DisplayServer::get_singleton()->get_name() == "headless") {
-		return false;
-	}
-	const String method = RenderingServer::get_singleton()->get_current_rendering_method();
-	return method != "gl_compatibility" && method != "dummy";
+	return RenderingServer::get_singleton()->get_current_rendering_method() != "gl_compatibility";
 }
 
 void HtmlView3D::_rebuild_drawable() {
@@ -717,6 +740,49 @@ void HtmlView3D::_on_view_painted() {
 	}
 }
 
+void HtmlView3D::_on_screen_entered() {
+	on_screen = true;
+	_update_always_mode();
+	if (dirty && redraw_mode != REDRAW_ALWAYS) {
+		_try_redraw();
+	}
+}
+
+void HtmlView3D::_on_screen_exited() {
+	on_screen = false;
+	_update_always_mode();
+}
+
+void HtmlView3D::set_on_screen_for_test(bool p_on_screen) {
+	if (p_on_screen) {
+		_on_screen_entered();
+	} else {
+		_on_screen_exited();
+	}
+}
+
+// A page nobody sees does not run: its animations, bindings and layout wait (the DOM and state are kept) and carry on when it
+// is shown or comes into view. redraw_when_offscreen keeps it running.
+void HtmlView3D::_update_page_processing() {
+	const bool seen = is_visible_in_tree() && (on_screen || redraw_when_offscreen);
+	view->set_process_mode(seen ? Node::PROCESS_MODE_INHERIT : Node::PROCESS_MODE_DISABLED);
+}
+
+void HtmlView3D::_update_always_mode() {
+	_update_page_processing();
+	if (redraw_mode == REDRAW_ALWAYS) {
+		viewport->set_update_mode((on_screen || redraw_when_offscreen) ? SubViewport::UPDATE_ALWAYS : SubViewport::UPDATE_DISABLED);
+	}
+}
+
+void HtmlView3D::set_redraw_when_offscreen(bool p_enabled) {
+	redraw_when_offscreen = p_enabled;
+	_update_always_mode();
+	if (p_enabled && dirty) {
+		_try_redraw();
+	}
+}
+
 void HtmlView3D::_on_watched_changed() {
 	_mark_dirty();
 	if (dirty && redraw_mode == REDRAW_ON_CHANGE) {
@@ -749,8 +815,8 @@ void HtmlView3D::_watch(Node *p_node) {
 }
 
 bool HtmlView3D::_try_redraw() {
-	if (!is_inside_tree() || !is_visible_in_tree()) {
-		return false;
+	if (!is_inside_tree() || !is_visible_in_tree() || (!on_screen && !redraw_when_offscreen)) {
+		return false; // stays dirty: it draws when the panel is shown or comes into view
 	}
 	if (max_redraw_rate > 0.0f && since_redraw < 1.0 / max_redraw_rate) {
 		return false;
@@ -808,7 +874,7 @@ void HtmlView3D::set_redraw_mode(RedrawMode p_mode) {
 	ERR_FAIL_INDEX((int)p_mode, 3);
 	redraw_mode = p_mode;
 	if (p_mode == REDRAW_ALWAYS) {
-		viewport->set_update_mode(SubViewport::UPDATE_ALWAYS);
+		_update_always_mode();
 	} else {
 		viewport->set_update_mode(SubViewport::UPDATE_DISABLED);
 		request_redraw();
@@ -1309,6 +1375,7 @@ void HtmlView3D::_notification(int p_what) {
 			}
 			hdr_poll_time = 1e9;
 			_hdr_poll(0.0);
+			_update_page_processing();
 			request_redraw();
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
@@ -1323,6 +1390,7 @@ void HtmlView3D::_notification(int p_what) {
 			mouse_in_viewport = false;
 		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
+			_update_page_processing();
 			if (is_visible_in_tree()) {
 				request_redraw();
 			} else {
@@ -1344,7 +1412,9 @@ void HtmlView3D::_notification(int p_what) {
 			since_redraw += get_process_delta_time();
 			_hdr_poll(get_process_delta_time());
 			if (redraw_mode == REDRAW_ALWAYS) {
-				_request_blit();
+				if (on_screen || redraw_when_offscreen) {
+					_request_blit();
+				}
 			} else if (dirty) {
 				_try_redraw();
 			}
@@ -1407,6 +1477,10 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_max_redraw_rate"), &HtmlView3D::get_max_redraw_rate);
 	ClassDB::bind_method(D_METHOD("request_redraw"), &HtmlView3D::request_redraw);
 	ClassDB::bind_method(D_METHOD("get_redraw_count"), &HtmlView3D::get_redraw_count);
+	ClassDB::bind_method(D_METHOD("set_redraw_when_offscreen", "enabled"), &HtmlView3D::set_redraw_when_offscreen);
+	ClassDB::bind_method(D_METHOD("get_redraw_when_offscreen"), &HtmlView3D::get_redraw_when_offscreen);
+	ClassDB::bind_method(D_METHOD("is_on_screen"), &HtmlView3D::is_on_screen);
+	ClassDB::bind_method(D_METHOD("get_blit_count"), &HtmlView3D::get_blit_count);
 
 	ClassDB::bind_method(D_METHOD("set_mouse_input", "enabled"), &HtmlView3D::set_mouse_input);
 	ClassDB::bind_method(D_METHOD("has_mouse_input"), &HtmlView3D::has_mouse_input);
@@ -1461,6 +1535,7 @@ void HtmlView3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_bias", PROPERTY_HINT_RANGE, "-4,4,0.05"), "set_lod_bias", "get_lod_bias");
 	ADD_GROUP("Redraw", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "redraw_mode", PROPERTY_HINT_ENUM, "On Change,Always,Manual"), "set_redraw_mode", "get_redraw_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "redraw_when_offscreen"), "set_redraw_when_offscreen", "get_redraw_when_offscreen");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_redraw_rate", PROPERTY_HINT_RANGE, "0,240,1,or_greater,suffix:Hz"), "set_max_redraw_rate", "get_max_redraw_rate");
 	ADD_GROUP("Input", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "mouse_input"), "set_mouse_input", "has_mouse_input");

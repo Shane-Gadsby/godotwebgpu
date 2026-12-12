@@ -315,6 +315,32 @@ TEST_CASE("[HtmlUI][World][SceneTree] a hidden panel does not redraw, and draws 
 	CHECK(f.panel->get_redraw_count() == c + 1);
 }
 
+TEST_CASE("[HtmlUI][World][SceneTree] a panel no camera sees keeps its picture and draws when it comes into view") {
+	Fixture f;
+	f.frames(3);
+	f.panel->set_on_screen_for_test(false);
+	CHECK_FALSE(f.panel->is_on_screen());
+	CHECK(f.view()->get_process_mode() == Node::PROCESS_MODE_DISABLED); // and its page waits
+	const uint64_t c = f.panel->get_redraw_count();
+	f.el("a")->set_style("background", "#00f");
+	f.frames(3);
+	CHECK(f.panel->get_redraw_count() == c); // changed, but nobody is looking
+	f.panel->set_on_screen_for_test(true);
+	CHECK(f.view()->get_process_mode() == Node::PROCESS_MODE_INHERIT);
+	CHECK(f.panel->get_redraw_count() == c + 1); // and one draw brings it up to date
+	f.panel->set_on_screen_for_test(false);
+	f.panel->set_redraw_when_offscreen(true); // opted in: it draws anyway
+	f.el("a")->set_style("background", "#0f0");
+	f.frames(2);
+	CHECK(f.panel->get_redraw_count() == c + 2);
+	// Always mode: the viewport stops updating while it is off screen.
+	f.panel->set_redraw_when_offscreen(false);
+	f.panel->set_redraw_mode(HtmlView3D::REDRAW_ALWAYS);
+	CHECK(f.panel->get_sub_viewport()->get_update_mode() == SubViewport::UPDATE_DISABLED);
+	f.panel->set_on_screen_for_test(true);
+	CHECK(f.panel->get_sub_viewport()->get_update_mode() == SubViewport::UPDATE_ALWAYS);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Pointers: the same events and states as the 2D page
 
