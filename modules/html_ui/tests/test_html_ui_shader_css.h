@@ -254,9 +254,15 @@ TEST_CASE("[HtmlUI][ShaderCss] the tile, repeat and the area the shader image is
 	HtmlView *rep = make_view("<div id=a style='width:100px;height:40px;background-image:shader(url(" + shader + "));background-size:30px 20px'></div>");
 	CHECK(count_ops(rep->get_display_list(), PAINT_SHADER_IMAGE) == 8);
 	CHECK(count_ops(rep->get_display_list(), PAINT_PUSH_CLIP) == 1);
-	REQUIRE(rep->get_display_list().materials.size() == 1);
+	// (ALL_KINDS reads the pointer, so each tile has a material of its own to say where the pointer is in it.)
+	REQUIRE(rep->get_display_list().materials.size() == 8);
 	CHECK(find_param(rep->get_display_list().materials[0], "html_size")->value == Variant(Vector2(30, 20)));
 	memdelete(rep);
+	const String quiet_shader = write_shader("tiles_quiet.gdshader", "shader_type canvas_item;\nuniform vec2 html_size;\nvoid fragment() { COLOR = vec4(1.0); }\n");
+	HtmlView *quiet = make_view("<div id=a style='width:100px;height:40px;background-image:shader(url(" + quiet_shader + "));background-size:30px 20px'></div>");
+	CHECK(count_ops(quiet->get_display_list(), PAINT_SHADER_IMAGE) == 8);
+	CHECK(quiet->get_display_list().materials.size() == 1); // a shader that does not read the pointer: the tiles share one material
+	memdelete(quiet);
 	// no-repeat: one tile.
 	HtmlView *norep = make_view("<div id=a style='width:100px;height:40px;background:shader(url(" + shader + ")) no-repeat 10px 5px / 30px 20px'></div>");
 	CHECK(count_ops(norep->get_display_list(), PAINT_SHADER_IMAGE) == 1);

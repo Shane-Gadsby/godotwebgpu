@@ -32,6 +32,7 @@
 
 #include "display_list.h"
 
+#include "core/io/image.h"
 #include "core/templates/local_vector.h"
 
 namespace HtmlUI {
@@ -184,7 +185,7 @@ private:
 	void _draw_box(const PaintOp &p_op, bool p_snap = true);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
-	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0));
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0), const Vector2 &p_period = Vector2());
 	int _mask_rows(const MaskSpec &p_mask) const;
 	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
 	void _write_polygon(float *f, const PolygonSpec &p_poly);
@@ -265,5 +266,8 @@ public:
 private:
 	void free_resources();
 };
+
+// A gradient laid over a box of p_size as a p_px picture (RGBA8, not premultiplied), computed on the CPU; null when it has nothing to draw.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px);
 
 } // namespace HtmlUI

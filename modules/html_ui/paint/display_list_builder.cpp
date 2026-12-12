@@ -36,6 +36,7 @@
 #include "../layout/text_range_rects.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
+#include "canvas_painter.h"
 #include "clip_geometry.h"
 #include "css_shader.h"
 #include "filter_effects.h"
@@ -45,6 +46,7 @@
 
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
@@ -789,6 +791,7 @@ class Builder {
 		emit(op);
 	}
 
+	NodeId bg_node = INVALID_NODE; // the element whose own painting is being emitted (script shader parameters of its backgrounds)
 	void note_shader(const CssShader *p_shader) {
 		out.uses_time = out.uses_time || p_shader->uses_time;
 		if (p_shader->shader.is_valid() && !out.shaders.has(p_shader->shader)) {
@@ -824,16 +827,40 @@ class Builder {
 		if (!css_shader) {
 			return; // refused, missing or not a shader that compiles (said once): nothing is drawn
 		}
-		MaterialSpec spec;
-		spec.material = css_shader->material;
-		CssShaderImplicit implicit;
-		implicit.size = p_tile;
-		implicit.box = Rect2(Vector2(), p_tile);
-		implicit.scale = ctx.raster_scale;
-		// With several tiles the pointer is read against the first.
-		pointer_for(implicit, *css_shader, Rect2(p_pos, p_tile));
-		html_ui_css_shader_params(*css_shader, *p_style, p_layer.shader_args, implicit, ctx.base_path, ctx.gate, spec.params);
-		spec.params_hash = html_ui_css_shader_hash(spec.params);
+		// One spec serves every tile, unless the shader reads the pointer: then each tile has its own, with the pointer in that tile's UV.
+		auto make_spec = [&](const Rect2 &p_area) {
+			MaterialSpec spec;
+			spec.material = css_shader->material;
+			CssShaderImplicit implicit;
+			implicit.size = p_tile;
+			implicit.box = Rect2(Vector2(), p_tile);
+			implicit.scale = ctx.raster_scale;
+			pointer_for(implicit, *css_shader, p_area);
+			// HtmlElement.set_shader_parameter reaches the element's shader() backgrounds too, over what shader() gave.
+			Vector<ShaderParam> over = p_layer.shader_args;
+			if (ctx.script_shader_params && bg_node != INVALID_NODE) {
+				if (const HashMap<StringName, Variant> *script = ctx.script_shader_params->getptr(bg_node)) {
+					for (const KeyValue<StringName, Variant> &kv : *script) {
+						ShaderParam sp;
+						sp.name = kv.key;
+						sp.value = kv.value;
+						bool replaced = false;
+						for (int i = 0; i < over.size(); i++) {
+							if (over[i].name == sp.name) {
+								over.write[i] = sp;
+								replaced = true;
+							}
+						}
+						if (!replaced) {
+							over.push_back(sp);
+						}
+					}
+				}
+			}
+			html_ui_css_shader_params(*css_shader, *p_style, over, implicit, ctx.base_path, ctx.gate, spec.params);
+			spec.params_hash = html_ui_css_shader_hash(spec.params);
+			return spec;
+		};
 		note_shader(css_shader);
 		const Rect2 area = p_clip.rect;
 		float x0 = p_pos.x, y0 = p_pos.y;
@@ -869,8 +896,11 @@ class Builder {
 		for (const Rect2 &t : tiles) {
 			clipped = clipped || !area.encloses(t);
 		}
-		out.materials.push_back(spec);
-		const int index = out.materials.size() - 1;
+		const bool per_tile = css_shader->wants_pointer && tiles.size() > 1 && tiles.size() <= 256;
+		if (!per_tile) {
+			out.materials.push_back(make_spec(Rect2(p_pos, p_tile)));
+		}
+		const int shared_index = out.materials.size() - 1;
 		if (clipped) {
 			push_clip(p_clip, INVALID_BOX);
 		}
@@ -878,7 +908,12 @@ class Builder {
 			PaintOp op;
 			op.type = PAINT_SHADER_IMAGE;
 			op.shape.rect = t;
-			op.resource_index = index;
+			if (per_tile) {
+				out.materials.push_back(make_spec(t));
+				op.resource_index = out.materials.size() - 1;
+			} else {
+				op.resource_index = shared_index;
+			}
 			emit(op);
 		}
 		if (clipped) {
@@ -1355,6 +1390,15 @@ class Builder {
 		if (!st || b.anonymous) {
 			return;
 		}
+		struct NodeScope {
+			NodeId &ref;
+			NodeId saved;
+			NodeScope(NodeId &p_ref, NodeId p_node) :
+					ref(p_ref), saved(p_ref) {
+				ref = p_node;
+			}
+			~NodeScope() { ref = saved; }
+		} node_scope(bg_node, b.node);
 		// A block cut over columns paints each piece with its own edges (box-decoration-break: slice): the block-start edge on the
 		// first, the block-end edge on the last.
 		auto paint_piece = [&](const Box &fb, bool piece_first, bool piece_last, bool whole) {
@@ -2656,6 +2700,26 @@ class Builder {
 		return out.materials.size() - 1;
 	}
 
+	// Whether a box below p_id has a backdrop-filter (what is not a text or an anonymous box; a very large subtree counts as having none,
+	// which leaves such a backdrop out as it was).
+	bool subtree_has_backdrop(BoxId p_id) const {
+		LocalVector<BoxId> todo;
+		todo.push_back(p_id);
+		int budget = 4000;
+		while (!todo.is_empty() && budget-- > 0) {
+			const BoxId id = todo[todo.size() - 1];
+			todo.remove_at(todo.size() - 1);
+			const Box &bx = box(id);
+			if (id != p_id && bx.style && !bx.anonymous && bx.type != BOX_TEXT && !bx.style->backdrop_filter.is_empty()) {
+				return true;
+			}
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				todo.push_back(c);
+			}
+		}
+		return false;
+	}
+
 	// The area an element's picture can cover: its own and its descendants' border boxes, with their box shadows and outlines. A
 	// box that clips contributes its own box only (what is inside cannot reach out of it).
 	Rect2 ink_rect(BoxId p_id) const {
@@ -2960,7 +3024,27 @@ class Builder {
 	// mask-clip name; the layer's own draw covers what the layers can let through, inside the element's ink area.
 	// The raster of an SVG <clipPath> or <mask> of the document (url(#id)) over p_box: its alpha is the clip or the mask. Invalid when the
 	// document has no such element (or the page has no styles to write it out with).
+	// An element of another SVG file (`file.svg#id`): the file read through the gate like any SVG image, its content under a root of our own.
+	ResolvedImage svg_external_reference_image(const String &p_ref, bool p_mask, const Rect2 &p_box) {
+		const int hash = p_ref.rfind("#");
+		if (hash <= 0 || hash == p_ref.length() - 1 || p_box.size.x <= 0.0f || p_box.size.y <= 0.0f) {
+			return ResolvedImage();
+		}
+		const SvgFile *file = svg_load_file(p_ref.substr(0, hash), ctx.base_path, ctx.gate);
+		if (!file) {
+			return ResolvedImage();
+		}
+		const String text = svg_external_reference(file->source, p_ref.substr(hash + 1), p_mask, p_box.size);
+		if (text.is_empty()) {
+			return ResolvedImage();
+		}
+		return html_ui_resolve_image(raster_svg(text, p_box.size, Vector2(0, 0)));
+	}
+
 	ResolvedImage svg_reference_image(const String &p_ref, bool p_mask, const Rect2 &p_box) {
+		if (!p_ref.begins_with("#")) {
+			return svg_external_reference_image(p_ref, p_mask, p_box);
+		}
 		if (!ctx.styles || !dom || !p_ref.begins_with("#") || p_box.size.x <= 0.0f || p_box.size.y <= 0.0f) {
 			return ResolvedImage();
 		}
@@ -2972,8 +3056,8 @@ class Builder {
 	}
 
 	// A mask box image (mask-border, -webkit-mask-box-image, the mask of -webkit-box-reflect) as a mask layer over the border image area:
-	// a gradient that is not sliced is the layer itself; an image is cut into its nine regions and drawn into a picture of the area
-	// (cached), which is the layer's image. False when the source is not usable (a sliced gradient, an image that does not load).
+	// a gradient that is not sliced is the layer itself; an image (or a sliced gradient, rasterised first) is cut into its nine regions and
+	// drawn into a picture of the area (cached), which is the layer's image. False when the source is not usable (an image that does not load).
 	bool box_image_mask_layer(const BackgroundLayer &p_source, const BorderImageGeometry &p_geometry, const Box &p_box, MaskLayerSpec &r_layer) {
 		float outset[4];
 		edge_outsets(p_geometry.outset, p_box.border, outset);
@@ -2986,21 +3070,70 @@ class Builder {
 		r_layer.clip.rect = area;
 		r_layer.tile = area;
 		const bool whole = p_geometry.slice.fill && p_geometry.slice.value[0].px == 0.0f && p_geometry.slice.value[0].percent == 0.0f && p_geometry.slice.value[1].px == 0.0f && p_geometry.slice.value[1].percent == 0.0f && p_geometry.slice.value[2].px == 0.0f && p_geometry.slice.value[2].percent == 0.0f && p_geometry.slice.value[3].px == 0.0f && p_geometry.slice.value[3].percent == 0.0f;
-		if (p_source.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-			if (!whole) {
-				return false;
-			}
-			r_layer.kind = MaskLayerSpec::GRADIENT;
-			r_layer.gradient_index = out.gradients.size();
-			out.gradients.push_back(p_source.gradient);
-			return true;
-		}
-		if (p_source.image_kind != BackgroundLayer::IMAGE_URL) {
-			return false;
-		}
 		ResolvedImage img;
 		Vector2 isz;
-		if (svg_is_svg_path(p_source.url)) {
+		if (p_source.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+			if (whole) {
+				r_layer.kind = MaskLayerSpec::GRADIENT;
+				r_layer.gradient_index = out.gradients.size();
+				out.gradients.push_back(p_source.gradient);
+				return true;
+			}
+			// A sliced gradient: the gradient is the picture of the whole border image area, rasterised on the CPU at the page's pixel
+			// density (cached by what it was made of) and cut up like an image.
+			const float gscale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
+			const Vector2i gpx(CLAMP((int)Math::ceil(area.size.x * gscale), 1, 4096), CLAMP((int)Math::ceil(area.size.y * gscale), 1, 4096));
+			uint64_t gkey = 0x64AD1E57ULL;
+			auto gmix = [&](uint64_t v) { gkey = (gkey ^ v) * 0x100000001B3ULL; };
+			auto gmixf = [&](float v) {
+				uint32_t bits;
+				memcpy(&bits, &v, 4);
+				gmix(bits);
+			};
+			const Gradient &gr = p_source.gradient;
+			gmix((uint64_t)gr.kind | ((uint64_t)gr.repeating << 8) | ((uint64_t)gr.to_corner << 16) | ((uint64_t)gr.radial_circle << 24) | ((uint64_t)gr.radial_extent << 32));
+			gmixf(gr.angle_deg);
+			for (int i = 0; i < 2; i++) {
+				gmix((uint64_t)gr.radial_size[i].kind);
+				gmixf(gr.radial_size[i].px);
+				gmixf(gr.radial_size[i].percent);
+				gmixf(gr.center[i].px);
+				gmixf(gr.center[i].percent);
+			}
+			for (const ColorStop &cs : gr.stops) {
+				gmixf(cs.color.r);
+				gmixf(cs.color.g);
+				gmixf(cs.color.b);
+				gmixf(cs.color.a);
+				gmix((uint64_t)cs.position.kind | ((uint64_t)cs.is_hint << 8));
+				gmixf(cs.position.px);
+				gmixf(cs.position.percent);
+			}
+			gmix(gpx.x);
+			gmix(gpx.y);
+			gmixf(area.size.x);
+			gmixf(area.size.y);
+			HashMap<uint64_t, Ref<ImageTexture>> &gcache = mask_border_cache();
+			Ref<ImageTexture> *ghit = gcache.getptr(gkey);
+			Ref<ImageTexture> gtex = ghit ? *ghit : Ref<ImageTexture>();
+			if (gtex.is_null()) {
+				Ref<Image> gimg = html_ui_rasterise_gradient(gr, area.size, gpx);
+				if (gimg.is_null()) {
+					return false;
+				}
+				gtex = ImageTexture::create_from_image(gimg);
+				if (gcache.size() >= 24) {
+					gcache.clear();
+				}
+				gcache.insert(gkey, gtex);
+			}
+			out.textures.push_back(gtex);
+			img = html_ui_resolve_image(gtex);
+			isz = area.size;
+			img.css_size = area.size;
+		} else if (p_source.image_kind != BackgroundLayer::IMAGE_URL) {
+			return false;
+		} else if (svg_is_svg_path(p_source.url)) {
 			const SvgFile *file = svg_load_file(p_source.url, ctx.base_path, ctx.gate);
 			if (!file) {
 				return false;
@@ -3104,6 +3237,123 @@ class Builder {
 		return true;
 	}
 
+	// The mask shader reads at most MaskSpec::MAX_TEXTURES pictures (its samplers). A mask with more image layers has their pictures packed
+	// into one (a shelf of the layers' regions, each with its edge pixels repeated one pixel out so the filter does not blend in a
+	// neighbour), and every image layer reads its place in that. p_reserve slots are left for layers added after this (mask-border, a
+	// clip-path reference). Not packed when the pictures do not fit 4096 x 4096 or one cannot be read back.
+	void pack_mask_images(MaskSpec &r_spec, const HashMap<uint64_t, Ref<Texture2D>> &p_sources, int p_reserve) {
+		HashSet<uint64_t> distinct;
+		for (const MaskLayerSpec &l : r_spec.layers) {
+			if (l.kind == MaskLayerSpec::IMAGE) {
+				distinct.insert(l.texture.get_id());
+			}
+		}
+		if ((int)distinct.size() <= MaskSpec::MAX_TEXTURES - p_reserve) {
+			return;
+		}
+		struct Slot {
+			uint64_t rid = 0;
+			Rect2 region;
+			Vector2i at;
+			Ref<Image> image;
+		};
+		LocalVector<Slot> slots;
+		LocalVector<int> slot_of; // per layer
+		uint64_t key = 0xA71A5ULL;
+		auto mix = [&](uint64_t v) { key = (key ^ v) * 0x100000001B3ULL; };
+		auto mixf = [&](float v) {
+			uint32_t bits;
+			memcpy(&bits, &v, 4);
+			mix(bits);
+		};
+		const int MAXPX = 4096;
+		int x = 0, y = 0, row_h = 0, used_w = 0;
+		for (const MaskLayerSpec &l : r_spec.layers) {
+			int found = -1;
+			if (l.kind == MaskLayerSpec::IMAGE) {
+				for (uint32_t i = 0; i < slots.size() && found < 0; i++) {
+					found = (slots[i].rid == l.texture.get_id() && slots[i].region == l.region) ? (int)i : -1;
+				}
+				if (found < 0) {
+					const Vector2i size(MAX(1, (int)Math::ceil(l.region.size.x)), MAX(1, (int)Math::ceil(l.region.size.y)));
+					if (size.x + 2 > MAXPX) {
+						return;
+					}
+					if (x + size.x + 2 > MAXPX) {
+						x = 0;
+						y += row_h;
+						row_h = 0;
+					}
+					Slot slot;
+					slot.rid = l.texture.get_id();
+					slot.region = l.region;
+					slot.at = Vector2i(x + 1, y + 1);
+					x += size.x + 2;
+					row_h = MAX(row_h, size.y + 2);
+					used_w = MAX(used_w, x);
+					if (y + row_h > MAXPX) {
+						return;
+					}
+					found = slots.size();
+					slots.push_back(slot);
+					mix(slot.rid);
+					mixf(l.region.position.x);
+					mixf(l.region.position.y);
+					mixf(l.region.size.x);
+					mixf(l.region.size.y);
+				}
+			}
+			slot_of.push_back(found);
+		}
+		const Vector2i atlas_size(MAX(1, used_w), MAX(1, y + row_h));
+		HashMap<uint64_t, Ref<ImageTexture>> &cache = mask_border_cache();
+		Ref<ImageTexture> *hit = cache.getptr(key);
+		Ref<ImageTexture> tex = hit ? *hit : Ref<ImageTexture>();
+		if (tex.is_null()) {
+			Ref<Image> atlas = Image::create_empty(atlas_size.x, atlas_size.y, false, Image::FORMAT_RGBA8);
+			for (Slot &slot : slots) {
+				const Ref<Texture2D> *source = p_sources.getptr(slot.rid);
+				Ref<Image> image = source && source->is_valid() ? (*source)->get_image() : Ref<Image>();
+				if (image.is_null() || image->is_empty()) {
+					return;
+				}
+				image = image->duplicate();
+				if (image->is_compressed()) {
+					image->decompress();
+				}
+				image->convert(Image::FORMAT_RGBA8);
+				Rect2i from(Vector2i(Math::round(slot.region.position.x), Math::round(slot.region.position.y)), Vector2i(MAX(1, (int)Math::ceil(slot.region.size.x)), MAX(1, (int)Math::ceil(slot.region.size.y))));
+				if (image->get_size() == from.size) {
+					from.position = Vector2i(); // an AtlasTexture reads back as its region alone
+				}
+				from = from.intersection(Rect2i(Vector2i(), image->get_size()));
+				if (from.size.x <= 0 || from.size.y <= 0) {
+					return;
+				}
+				atlas->blit_rect(image, from, slot.at);
+				// the edge pixels one pixel out
+				atlas->blit_rect(image, Rect2i(from.position.x, from.position.y, from.size.x, 1), slot.at + Vector2i(0, -1));
+				atlas->blit_rect(image, Rect2i(from.position.x, from.position.y + from.size.y - 1, from.size.x, 1), slot.at + Vector2i(0, from.size.y));
+				atlas->blit_rect(image, Rect2i(from.position.x, from.position.y, 1, from.size.y), slot.at + Vector2i(-1, 0));
+				atlas->blit_rect(image, Rect2i(from.position.x + from.size.x - 1, from.position.y, 1, from.size.y), slot.at + Vector2i(from.size.x, 0));
+				slot.region.size = Vector2(from.size);
+			}
+			tex = ImageTexture::create_from_image(atlas);
+			if (cache.size() >= 24) {
+				cache.clear();
+			}
+			cache.insert(key, tex);
+		}
+		out.textures.push_back(tex);
+		for (uint32_t k = 0; k < r_spec.layers.size(); k++) {
+			if (slot_of[k] >= 0) {
+				MaskLayerSpec &l = r_spec.layers.write[k];
+				l.texture = tex->get_rid();
+				l.region = Rect2(Vector2(slots[slot_of[k]].at), l.region.size);
+			}
+		}
+	}
+
 	int add_mask(BoxId p_id, const ComputedStyle &p_style, const ResolvedClip *p_clip = nullptr, const String *p_clip_ref = nullptr) {
 		const Box &bx = box(p_id);
 		MaskSpec spec;
@@ -3111,6 +3361,8 @@ class Builder {
 		bool have_reach = false;
 		const int count = MIN((int)p_style.mask_image.size(), MaskSpec::MAX_LAYERS);
 		const Rect2 ink = ink_rect(p_id);
+		HashMap<uint64_t, Ref<Texture2D>> mask_sources; // the textures of the image layers, by RID, for pack_mask_images()
+		bool ignore_mask_image = false; // an external reference to a mask its file does not have
 		auto at = [](const auto &p_list, int p_index, const auto &p_default) { return p_list.is_empty() ? p_default : p_list[p_index % p_list.size()]; };
 		for (int i = 0; i < count; i++) {
 			const BackgroundLayer &src = p_style.mask_image[i];
@@ -3133,9 +3385,15 @@ class Builder {
 				spec.layers.push_back(ml);
 				continue;
 			}
-			if (src.image_kind == BackgroundLayer::IMAGE_URL && src.url.begins_with("#")) {
-				// mask-image: url(#id) of an SVG <mask>: its raster over the origin box is the mask (mask-type is already in it).
+			if (src.image_kind == BackgroundLayer::IMAGE_URL && (src.url.begins_with("#") || (src.url.contains("#") && svg_is_svg_path(src.url.get_slice("#", 0))))) {
+				// mask-image: url(#id) of an SVG <mask>, or of one in another file (file.svg#id): its raster over the origin box is the mask
+				// (mask-type is already in it).
 				const ResolvedImage ref = svg_reference_image(src.url, true, origin_shape.rect);
+				if (!ref.is_valid() && !src.url.begins_with("#") && svg_load_file(src.url.substr(0, src.url.rfind("#")), ctx.base_path, ctx.gate)) {
+					// A file that reads but has no such mask: Chrome leaves the whole mask-image out (a file that does not read masks
+					// everything out, as an image that does not load).
+					ignore_mask_image = true;
+				}
 				if (!ref.is_valid()) {
 					ml.kind = MaskLayerSpec::NONE; // no such mask: transparent black, as an image that does not load
 					spec.layers.push_back(ml);
@@ -3143,6 +3401,7 @@ class Builder {
 				}
 				ml.kind = MaskLayerSpec::IMAGE;
 				ml.texture = ref.rid;
+				mask_sources[ref.rid.get_id()] = ref.texture;
 				ml.image_size = ref.size;
 				ml.image_offset = ref.offset;
 				ml.region = ref.region;
@@ -3226,6 +3485,7 @@ class Builder {
 			} else {
 				ml.kind = MaskLayerSpec::IMAGE;
 				ml.texture = img.rid;
+				mask_sources[img.rid.get_id()] = img.texture;
 				ml.image_size = img.size;
 				ml.image_offset = img.offset;
 				ml.region = img.region;
@@ -3234,6 +3494,10 @@ class Builder {
 			reach = have_reach ? reach.merge(ml.clip.rect) : ml.clip.rect;
 			have_reach = true;
 		}
+		if (ignore_mask_image && !p_clip && !p_clip_ref && p_style.mask_border_source.image_kind == BackgroundLayer::IMAGE_NONE) {
+			return -1;
+		}
+		pack_mask_images(spec, mask_sources, (p_style.mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE ? 1 : 0) + (p_clip_ref ? 1 : 0));
 		// A layer that is not `none` but has nothing to show (an image that does not load, a size of 0) is transparent black: it masks
 		// everything out. Only `none` throughout is no mask.
 		bool any_source = false;
@@ -3844,6 +4108,7 @@ class Builder {
 		RoundedRect padding;
 		bool scrolled = false;
 		bool rounded_clip = false;
+		bool clip_viewport = false; // the content of a rounded clip is in a viewport (a backdrop-filter inside)
 		if (clip && st) {
 			padding = inset_shape(make_border_shape(b, *st), b.border);
 			push_clip(padding, p_id);
@@ -3851,6 +4116,24 @@ class Builder {
 			if (rounded_clip) {
 				group_depth++; // a rounded clip is a canvas group too, and groups do not nest: what is inside is one level deeper
 				real_depth++;
+				if (!contents_skipped && subtree_has_backdrop(p_id)) {
+					// A backdrop-filter reads the picture its group is drawn into, and a clip's group is not one it can read. The content
+					// is drawn into a viewport of its own (a root of the backdrop, as the layers Chrome makes one of are), and the clip
+					// group holds that picture as any other item and cuts it to the rounded padding box.
+					ViewportSpec vs;
+					const Rect2 r = padding.rect;
+					const Vector2 from(Math::floor(r.position.x), Math::floor(r.position.y));
+					const Vector2 to(Math::ceil(r.position.x + r.size.x), Math::ceil(r.position.y + r.size.y));
+					if (to.x - from.x >= 1.0f && to.y - from.y >= 1.0f) {
+						vs.rect = Rect2(from, Vector2(MIN(to.x - from.x, 8192.0f), MIN(to.y - from.y, 8192.0f)));
+						vs.opacity = inherited_alpha;
+						vs.inherited = inherited_alpha;
+						vs.hash = html_ui_hash_viewport_spec(vs);
+						out.viewports.push_back(vs);
+						push_layer(p_id, 1.0f, Transform2D(), -1, vs.rect, -1, out.viewports.size() - 1);
+						clip_viewport = true;
+					}
+				}
 			}
 			if (st->is_scroll_container() && b.scroll_position() != Vector2()) {
 				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_position()));
@@ -3880,6 +4163,9 @@ class Builder {
 				if (!emit_scrollbars(p_id)) {
 					emit_scrollbar_thumbs(padding.rect, b.scroll_size, b.scroll_offset, v, h, st->direction == DIRECTION_RTL);
 				}
+			}
+			if (clip_viewport) {
+				emit_simple(PAINT_POP_LAYER, p_id);
 			}
 			emit_simple(PAINT_POP_CLIP, p_id);
 			if (rounded_clip) {

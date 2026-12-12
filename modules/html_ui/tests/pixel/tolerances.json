@@ -912,5 +912,40 @@
   "channel": 24,
   "off": 0.005,
   "mean": 0.6
+ },
+ "backdrop_in_clip": {
+  "channel": 24,
+  "off": 0.012,
+  "mean": 1.2
+ },
+ "border_dash_ellipse": {
+  "channel": 100,
+  "off": 0.003,
+  "mean": 1.4
+ },
+ "text_ellipsis_narrow": {
+  "channel": 100,
+  "off": 0.003,
+  "mean": 0.6
+ },
+ "mask_svg_file": {
+  "channel": 24,
+  "off": 0.002,
+  "mean": 0.3
+ },
+ "mask_six_images": {
+  "channel": 24,
+  "off": 0.0005,
+  "mean": 0.3
+ },
+ "mask_repeat_space_gradient": {
+  "channel": 24,
+  "off": 0.008,
+  "mean": 0.4
+ },
+ "mask_border_gradient": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 0.4
  }
 }

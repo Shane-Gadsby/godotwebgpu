@@ -604,19 +604,21 @@ TEST_CASE("[HtmlUI][Mask] a mask border is a mask layer: a stretched gradient di
 			png + ");mask-image:linear-gradient(#000,#000)'></div>"
 				  "<div id=e style='width:100px;height:60px;-webkit-mask-box-image:url(nothing-here.png) 4'></div>");
 	const DisplayList &list = view->get_display_list();
-	// a: a gradient over the whole box; b: a sliced gradient has no pixels to cut, so no mask; c: a picture of the nine regions; d: the
-	// image stretched over the box, with the mask-image layer below it; e: an image that does not load is no mask.
-	REQUIRE(list.masks.size() == 3);
+	// a: a gradient over the whole box; b: a sliced gradient is rasterised over the area and cut like an image; c: a picture of the nine
+	// regions; d: the image stretched over the box, with the mask-image layer below it; e: an image that does not load is no mask.
+	REQUIRE(list.masks.size() == 4);
 	REQUIRE(list.masks[0].layers.size() == 1);
 	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::GRADIENT);
 	CHECK(list.masks[0].layers[0].tile == Rect2(0, 0, 100, 60));
-	REQUIRE(list.masks[1].layers.size() == 1);
-	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::IMAGE);
-	CHECK(list.masks[1].layers[0].image_size == Vector2(100, 60)); // the picture is as big as the area (at scale 1)
-	REQUIRE(list.masks[2].layers.size() == 2);
-	CHECK(list.masks[2].layers[0].kind == MaskLayerSpec::IMAGE);
-	CHECK(list.masks[2].layers[0].composite == 0);
-	CHECK(list.masks[2].layers[1].kind == MaskLayerSpec::GRADIENT);
+	for (int i = 1; i <= 2; i++) {
+		REQUIRE(list.masks[i].layers.size() == 1);
+		CHECK(list.masks[i].layers[0].kind == MaskLayerSpec::IMAGE);
+		CHECK(list.masks[i].layers[0].image_size == Vector2(100, 60)); // the picture is as big as the area (at scale 1)
+	}
+	REQUIRE(list.masks[3].layers.size() == 2);
+	CHECK(list.masks[3].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[3].layers[0].composite == 0);
+	CHECK(list.masks[3].layers[1].kind == MaskLayerSpec::GRADIENT);
 	CHECK(list.masks[0].hash != list.masks[1].hash);
 	String error;
 	CHECK(view->get_painter().check_integrity(error));

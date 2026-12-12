@@ -51,7 +51,8 @@ namespace HtmlUI {
 //             5..8 border colours t r b l, 9 border styles t r b l
 //   shadow:   0..2 the blurred shape (centre+half, radii), 3 colour, 4 (sigma, inset, 0, 0), 5..7 the mask shape
 //   gradient: 0..2 clip shape, 3 (gradient kind, repeating, stop count, 0), 4 tile rect, 5 parameters, 6 (repeat x, repeat y,
-//             first stop, last stop), 7..10 stop positions; the NEXT row holds the stop colours, one per texel.
+//             first stop, last stop), 7..10 stop positions, 11 the period of repeated tiles (0: the tile's size; mask-repeat: space);
+//             the NEXT row holds the stop colours, one per texel.
 static const char *PAINTER_SHADER = R"(
 shader_type canvas_item;
 
@@ -347,6 +348,45 @@ float quarter_len(vec2 r) {
 	return 0.25 * 3.14159265 * (3.0 * (r.x + r.y) - sqrt((3.0 * r.x + r.y) * (r.x + 3.0 * r.y)));
 }
 
+// The share (0 to 1) of an elliptical quarter's length that lies before the angle t (0 to pi / 2), for the point (a sin t, b cos t),
+// whose speed is sqrt(a^2 cos^2 t + b^2 sin^2 t); four Gauss-Legendre nodes are exact to well under a thousandth of a pixel for
+// these arcs. Skia's dash walks the true arc length, which is not linear in the angle when a != b.
+float ell_speed(float u, float a, float b) {
+	float s = sin(u);
+	float c = cos(u);
+	return sqrt(a * a * c * c + b * b * s * s);
+}
+
+float ell_arc(float t, float a, float b) {
+	float h = 0.5 * t;
+	return h * (0.3478548 * (ell_speed(h * (1.0 - 0.8611363), a, b) + ell_speed(h * (1.0 + 0.8611363), a, b)) + 0.6521452 * (ell_speed(h * (1.0 - 0.3399810), a, b) + ell_speed(h * (1.0 + 0.3399810), a, b)));
+}
+
+// The parameter t of the point (a cos t, b sin t) of an ellipse quarter nearest to d (both coordinates positive): where the dash that
+// covers d sits along the arc. Skia cuts the dashes across the curve, so they are bounded by normals, not by lines through the centre
+// (which slant on an ellipse). Newton's method from the centre's angle.
+float ell_foot(float a, float b, vec2 d) {
+	float t = atan(d.y * a, d.x * b);
+	if (abs(a - b) < 0.01) {
+		return t;
+	}
+	for (int i = 0; i < 5; i++) {
+		float s = sin(t);
+		float c = cos(t);
+		float f = (b * b - a * a) * s * c + a * d.x * s - b * d.y * c;
+		float df = (b * b - a * a) * (c * c - s * s) + a * d.x * c + b * d.y * s;
+		if (abs(df) > 1e-6) {
+			t -= f / df;
+		}
+		t = clamp(t, 0.0, 1.5707963);
+	}
+	return t;
+}
+
+float ell_share(float t, float a, float b) {
+	return ell_arc(t, a, b) / max(ell_arc(1.5707963, a, b), 1e-6);
+}
+
 // A rounded box's dashed or dotted side: Blink strokes the whole closed centre line of the border (the outer edge moved in by half
 // of each width) with one dash pattern that starts on the top edge, after the top left corner, and runs clockwise
 // (DrawCurvedDashedDottedBoxSide); the side only shows through its clip. Returns the ink share of the pixel.
@@ -372,20 +412,19 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	float q4 = quarter_len(c_tl);
 	float total = e1 + q1 + e2 + q2 + e3 + q3 + e4 + q4;
 	vec2 p = v_pos;
-	const float half_pi = 1.5707963;
 	float pos;
 	if (c_tl.x > 0.0 && c_tl.y > 0.0 && p.x < lc + c_tl.x && p.y < tc + c_tl.y) {
 		vec2 q = vec2((lc + c_tl.x - p.x) / c_tl.x, (tc + c_tl.y - p.y) / c_tl.y);
-		pos = total - q4 + atan(q.y, q.x) / half_pi * q4;
+		pos = total - q4 + ell_share(ell_foot(c_tl.x, c_tl.y, vec2(q.x * c_tl.x, q.y * c_tl.y)), c_tl.y, c_tl.x) * q4;
 	} else if (c_tr.x > 0.0 && c_tr.y > 0.0 && p.x > rc - c_tr.x && p.y < tc + c_tr.y) {
 		vec2 q = vec2((p.x - (rc - c_tr.x)) / c_tr.x, (tc + c_tr.y - p.y) / c_tr.y);
-		pos = e1 + atan(q.x, q.y) / half_pi * q1;
+		pos = e1 + ell_share(ell_foot(c_tr.y, c_tr.x, vec2(q.y * c_tr.y, q.x * c_tr.x)), c_tr.x, c_tr.y) * q1;
 	} else if (c_br.x > 0.0 && c_br.y > 0.0 && p.x > rc - c_br.x && p.y > bc - c_br.y) {
 		vec2 q = vec2((p.x - (rc - c_br.x)) / c_br.x, (p.y - (bc - c_br.y)) / c_br.y);
-		pos = e1 + q1 + e2 + atan(q.y, q.x) / half_pi * q2;
+		pos = e1 + q1 + e2 + ell_share(ell_foot(c_br.x, c_br.y, vec2(q.x * c_br.x, q.y * c_br.y)), c_br.y, c_br.x) * q2;
 	} else if (c_bl.x > 0.0 && c_bl.y > 0.0 && p.x < lc + c_bl.x && p.y > bc - c_bl.y) {
 		vec2 q = vec2((lc + c_bl.x - p.x) / c_bl.x, (p.y - (bc - c_bl.y)) / c_bl.y);
-		pos = e1 + q1 + e2 + q2 + e3 + atan(q.x, q.y) / half_pi * q3;
+		pos = e1 + q1 + e2 + q2 + e3 + ell_share(ell_foot(c_bl.y, c_bl.x, vec2(q.y * c_bl.y, q.x * c_bl.x)), c_bl.x, c_bl.y) * q3;
 	} else {
 		float dt = abs(p.y - tc);
 		float dr = abs(rc - p.x);
@@ -581,15 +620,19 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
 	// together, once, so the colour does not show through the edge pixels a second time.
 	vec4 under = vec4(f(b, 15).yzw, hd.w);
+	vec4 per = f(b, 11); // the distance between repeated tiles when it is not the tile's size (mask-repeat: space); 0 where it is
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
-		lp.x = mod(lp.x, tile.z);
-	} else if (lp.x < 0.0 || lp.x > tile.z) {
+		lp.x = mod(lp.x, period.x);
+	}
+	if (lp.x < 0.0 || lp.x > tile.z) {
 		return vec4(under.rgb, under.a * clip);
 	}
 	if (rp.y > 0.5) {
-		lp.y = mod(lp.y, tile.w);
-	} else if (lp.y < 0.0 || lp.y > tile.w) {
+		lp.y = mod(lp.y, period.y);
+	}
+	if (lp.y < 0.0 || lp.y > tile.w) {
 		return vec4(under.rgb, under.a * clip);
 	}
 	float t = 0.0;
@@ -1306,15 +1349,22 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 	put4(f, 0, (float)n, 0, 0, 0);
 	int offset = 1;
 	int textures = 0;
+	RID slot_texture[MaskSpec::MAX_TEXTURES]; // layers that read the same texture (a packed picture) share a sampler
 	for (int k = 0; k < n; k++) {
 		const MaskLayerSpec &l = p_mask.layers[k];
+		int image_slot = -1;
+		if (l.kind == MaskLayerSpec::IMAGE) {
+			for (int t = 0; t < textures && image_slot < 0; t++) {
+				image_slot = slot_texture[t] == l.texture ? t : -1;
+			}
+		}
 		float *lf = f + (size_t)offset * width;
 		int kind = 0;
 		int used = 0;
 		if (l.kind == MaskLayerSpec::GRADIENT && l.gradient_index >= 0 && l.gradient_index < list->gradients.size()) {
 			used = 2;
-			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags) ? 1 : 0;
-		} else if (l.kind == MaskLayerSpec::IMAGE && textures < MaskSpec::MAX_TEXTURES) {
+			kind = _write_gradient(lf, list->gradients[l.gradient_index], l.tile, l.clip, l.repeat_flags, Color(0, 0, 0, 0), l.period) ? 1 : 0;
+		} else if (l.kind == MaskLayerSpec::IMAGE && (image_slot >= 0 || textures < MaskSpec::MAX_TEXTURES)) {
 			used = 1;
 			kind = 2;
 			put_shape(lf, 0, l.clip);
@@ -1322,10 +1372,13 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
 			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
 			put4(lf, 3, l.period.x, l.period.y, 0, 0);
-			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)textures, 0);
+			if (image_slot < 0) {
+				image_slot = textures++;
+				slot_texture[image_slot] = l.texture;
+				rs->material_set_param(p_node->material, vformat("mask_tex%d", image_slot), l.texture);
+			}
+			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)image_slot, 0);
 			put4(lf, 15, 5, 0, 0, 0);
-			rs->material_set_param(p_node->material, vformat("mask_tex%d", textures), l.texture);
-			textures++;
 		} else if (l.kind == MaskLayerSpec::ROUNDED) {
 			used = 1;
 			kind = 4;
@@ -1495,22 +1548,19 @@ static void resolve_stops(const Gradient &p_gradient, float p_reference, bool p_
 	}
 }
 
-// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
-// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
-bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay) {
-	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
-		return false;
+// The geometry of a gradient laid over a box of `size`: what draw_gradient() reads (params), the length its stop positions in px are
+// relative to, and the kind (0 linear, 1 radial, 2 conic). Shared by the shader's rows and the CPU rasteriser.
+static void gradient_geometry(const Gradient &g, const Vector2 &size, float *params, float &reference, int &kind) {
+	for (int i = 0; i < 4; i++) {
+		params[i] = 0.0f;
 	}
-	const int width = 64 * tex_pages;
-
-	float params[4] = { 0, 0, 0, 0 };
-	float reference = 1.0f;
-	int kind = 0;
+	reference = 1.0f;
+	kind = 0;
 	if (g.kind == Gradient::LINEAR) {
 		float angle = Math::deg_to_rad(g.angle_deg);
 		if (g.to_corner != 0) {
 			// `to <corner>`: the angle whose 50% line passes through the two other corners (CSS Images 3 section 3.1.1).
-			const float base = Math::atan2(tile.size.y, tile.size.x);
+			const float base = Math::atan2(size.y, size.x);
 			const bool top = g.to_corner & 1, right = g.to_corner & 2, bottom = g.to_corner & 4, left = g.to_corner & 8;
 			if (top && right) {
 				angle = base;
@@ -1531,21 +1581,21 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 			}
 		}
 		const Vector2 dir(Math::sin(angle), -Math::cos(angle));
-		const float len = Math::abs(tile.size.x * dir.x) + Math::abs(tile.size.y * dir.y);
+		const float len = Math::abs(size.x * dir.x) + Math::abs(size.y * dir.y);
 		params[0] = dir.x;
 		params[1] = dir.y;
 		params[2] = len;
 		reference = len;
 		kind = 0;
 	} else if (g.kind == Gradient::RADIAL) {
-		const float cx = g.center[0].resolve(tile.size.x);
-		const float cy = g.center[1].resolve(tile.size.y);
+		const float cx = g.center[0].resolve(size.x);
+		const float cy = g.center[1].resolve(size.y);
 		float rx, ry;
 		if (g.radial_size[0].kind != Length::AUTO) {
-			rx = g.radial_size[0].resolve(tile.size.x);
-			ry = g.radial_circle || g.radial_size[1].kind == Length::AUTO ? rx : g.radial_size[1].resolve(tile.size.y);
+			rx = g.radial_size[0].resolve(size.x);
+			ry = g.radial_circle || g.radial_size[1].kind == Length::AUTO ? rx : g.radial_size[1].resolve(size.y);
 		} else {
-			const float dl = cx, dr = tile.size.x - cx, dt = cy, db = tile.size.y - cy;
+			const float dl = cx, dr = size.x - cx, dt = cy, db = size.y - cy;
 			const float cs_x = MIN(Math::abs(dl), Math::abs(dr)), cs_y = MIN(Math::abs(dt), Math::abs(db));
 			const float fs_x = MAX(Math::abs(dl), Math::abs(dr)), fs_y = MAX(Math::abs(dt), Math::abs(db));
 			switch (g.radial_extent) {
@@ -1582,12 +1632,26 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 		reference = params[2];
 		kind = 1;
 	} else {
-		params[0] = g.center[0].resolve(tile.size.x);
-		params[1] = g.center[1].resolve(tile.size.y);
+		params[0] = g.center[0].resolve(size.x);
+		params[1] = g.center[1].resolve(size.y);
 		params[2] = Math::deg_to_rad(g.angle_deg);
 		reference = 1.0f;
 		kind = 2;
 	}
+}
+
+// Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
+// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
+bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay, const Vector2 &p_period) {
+	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
+		return false;
+	}
+	const int width = 64 * tex_pages;
+
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(g, tile.size, params, reference, kind);
 
 	LocalVector<ResolvedStop> stops;
 	resolve_stops(g, reference, g.kind == Gradient::CONIC, stops);
@@ -1612,12 +1676,74 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 	for (int i = 0; i < 4; i++) {
 		put4(f, 7 + i, positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2], positions[i * 4 + 3]);
 	}
+	put4(f, 11, p_period.x, p_period.y, 0, 0);
 	put4(f, 15, 2, p_underlay.r, p_underlay.g, p_underlay.b);
 	float *colors = f + width;
 	for (int i = 0; i < n; i++) {
 		put_color(colors, i, stops[i].color);
 	}
 	return true;
+}
+
+// The gradient as a picture, on the CPU, the way draw_gradient() colours it (p_size is the box it is laid over, p_px the picture's size;
+// a pixel is the colour at its centre). For the places that cut a gradient up (a sliced mask-border), which the shader cannot.
+Ref<Image> html_ui_rasterise_gradient(const Gradient &p_gradient, const Vector2 &p_size, const Vector2i &p_px) {
+	if (p_size.x <= 0.0f || p_size.y <= 0.0f || p_px.x <= 0 || p_px.y <= 0 || p_gradient.stops.is_empty()) {
+		return Ref<Image>();
+	}
+	float params[4];
+	float reference;
+	int kind;
+	gradient_geometry(p_gradient, p_size, params, reference, kind);
+	LocalVector<ResolvedStop> stops;
+	resolve_stops(p_gradient, reference, p_gradient.kind == Gradient::CONIC, stops);
+	if (stops.is_empty()) {
+		return Ref<Image>();
+	}
+	const int n = stops.size();
+	Vector<uint8_t> data;
+	data.resize(p_px.x * p_px.y * 4);
+	uint8_t *w = data.ptrw();
+	for (int y = 0; y < p_px.y; y++) {
+		for (int x = 0; x < p_px.x; x++) {
+			const Vector2 lp((x + 0.5f) / p_px.x * p_size.x, (y + 0.5f) / p_px.y * p_size.y);
+			float t;
+			if (kind == 0) {
+				t = (lp - p_size * 0.5f).dot(Vector2(params[0], params[1])) / MAX(params[2], 0.0001f) + 0.5f;
+			} else if (kind == 1) {
+				t = ((lp - Vector2(params[0], params[1])) / Vector2(MAX(params[2], 0.0001f), MAX(params[3], 0.0001f))).length();
+			} else {
+				const float ang = Math::atan2(lp.x - params[0], -(lp.y - params[1]));
+				t = (ang - params[2]) / (float)Math::TAU;
+				t = t - Math::floor(t);
+			}
+			if (p_gradient.repeating) {
+				const float span = MAX(stops[n - 1].pos - stops[0].pos, 0.000001f);
+				t = stops[0].pos + Math::fposmod(t - stops[0].pos, span);
+			}
+			Color c = stops[0].color;
+			if (t > stops[0].pos) {
+				c = stops[n - 1].color;
+				for (int i = 1; i < n; i++) {
+					if (t <= stops[i].pos) {
+						const float p0 = stops[i - 1].pos, p1 = stops[i].pos;
+						const float k = (p1 - p0) <= 0.000001f ? 1.0f : (t - p0) / (p1 - p0);
+						const Color a = stops[i - 1].color, b = stops[i].color;
+						const Color pa(a.r * a.a, a.g * a.a, a.b * a.a, a.a), pb(b.r * b.a, b.g * b.a, b.b * b.a, b.a);
+						const Color m = pa.lerp(pb, k);
+						c = m.a <= 0.0f ? Color(0, 0, 0, 0) : Color(m.r / m.a, m.g / m.a, m.b / m.a, m.a);
+						break;
+					}
+				}
+			}
+			uint8_t *px = w + (y * p_px.x + x) * 4;
+			px[0] = (uint8_t)CLAMP((int)Math::round(c.r * 255.0f), 0, 255);
+			px[1] = (uint8_t)CLAMP((int)Math::round(c.g * 255.0f), 0, 255);
+			px[2] = (uint8_t)CLAMP((int)Math::round(c.b * 255.0f), 0, 255);
+			px[3] = (uint8_t)CLAMP((int)Math::round(c.a * 255.0f), 0, 255);
+		}
+	}
+	return Image::create_from_data(p_px.x, p_px.y, false, Image::FORMAT_RGBA8, data);
 }
 
 void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
