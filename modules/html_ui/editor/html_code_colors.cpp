@@ -49,7 +49,29 @@ using namespace HtmlUI;
 HtmlCodeColors::HtmlCodeColors() {
 }
 
+int HtmlCodeColors::_get_color_count() const {
+	return spans.size();
+}
+
+String HtmlCodeColors::_get_color_text(int p_span) const {
+	ERR_FAIL_INDEX_V(p_span, spans.size(), String());
+	return spans[p_span].text;
+}
+
+bool HtmlCodeColors::_open_picker_bind(int p_span) {
+	return open_picker(p_span, get_swatch_rect(p_span));
+}
+
 void HtmlCodeColors::_bind_methods() {
+	// For scripts that drive the editor (tests and the looks of the task): the swatches and the picker.
+	ClassDB::bind_method(D_METHOD("get_color_count"), &HtmlCodeColors::_get_color_count);
+	ClassDB::bind_method(D_METHOD("get_color_text", "index"), &HtmlCodeColors::_get_color_text);
+	ClassDB::bind_method(D_METHOD("get_swatch_rect", "index"), &HtmlCodeColors::get_swatch_rect);
+	ClassDB::bind_method(D_METHOD("get_gutter_swatch_rect", "line"), &HtmlCodeColors::get_gutter_swatch_rect);
+	ClassDB::bind_method(D_METHOD("open_picker", "index"), &HtmlCodeColors::_open_picker_bind);
+	ClassDB::bind_method(D_METHOD("is_picking"), &HtmlCodeColors::is_picking);
+	ClassDB::bind_method(D_METHOD("close_picker"), &HtmlCodeColors::close_picker);
+	ClassDB::bind_method(D_METHOD("get_picker"), &HtmlCodeColors::get_picker);
 	ADD_SIGNAL(MethodInfo("colors_changed"));
 }
 

@@ -108,6 +108,9 @@ class HtmlCodeColors : public Node {
 	void _popup_hidden();
 	void _color_named_picked(const String &p_name, const Ref<NamedColorSource> &p_source, const Dictionary &p_entry);
 	void _color_changed(const Color &p_color);
+	int _get_color_count() const;
+	String _get_color_text(int p_span) const;
+	bool _open_picker_bind(int p_span);
 	String _tooltip_for_span(int p_span) const;
 	int _problem_for_span(int p_span) const;
 
