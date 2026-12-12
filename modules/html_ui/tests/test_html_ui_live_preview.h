@@ -95,6 +95,9 @@ static int element_by_id(const HtmlSourceTree &p_tree, const String &p_id) {
 }
 
 static void write_text(const String &p_path, const String &p_text) {
+	// The user data folder itself may not exist yet (a run of this test alone, in a fresh home): user:// paths cannot make it, the real
+	// path can.
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir());
 	DirAccess::make_dir_recursive_absolute(p_path.get_base_dir());
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	REQUIRE(f.is_valid());
