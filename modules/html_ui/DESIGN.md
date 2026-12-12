@@ -498,3 +498,24 @@ laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_mult
 modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
 Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
 
+## Clipping and masking (task 180)
+
+A clip-path is a `PAINT_PUSH_CLIP` around the element's painting, inside its opacity, filter and transform layers.
+`paint/clip_geometry.cpp` resolves the shape against a geometry box into a rounded rectangle or a polygon (rings, at most 120
+vertices, `ResolvedClip`); hit testing uses the same resolution. A rounded shape or a polygon is a CLIP_ONLY canvas group drawn by
+the mask shader (a polygon row kind with anti-aliased edge distance); a plain rectangle is a scissor, or the mask shader when the
+layers above it rotate or skew (`PaintOp::force_mask`).
+
+`mask-*` is `DisplayList::masks` (`MaskSpec`, at most four layers plus a folded clip-path layer). A mask layer is a
+`PAINT_PUSH_LAYER` with `mask_index`: a transparent canvas group whose own draw is one quad, run by the mask-layer shader, which
+reads the layers from ops-texture rows (a header row with per-layer kind, row offset, composite and luminance; gradient layers are
+the painter's gradient rows; an image layer is one row; a folded clip-path is a rounded-shape row or polygon rows). Keys hold only
+structure; geometry is `MaskSpec::hash` and a change rewrites rows in place. A rounded clip group, a filter, a material and a mask
+each count toward `real_depth`, because the engine's canvas groups do not nest: inside one, a rounded clip is its rectangle and a
+mask is not drawn.
+
+Text stroke is `PaintOp::stroke_*`: the text server's outline ring drawn at 2 to 4 times the size and scaled back (the ring is whole
+pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element again under a flip layer with its fade as a mask
+layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
+box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
+
