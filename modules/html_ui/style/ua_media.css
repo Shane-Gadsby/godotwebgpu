@@ -34,12 +34,12 @@ video -godot-pe-media-controls-volume-control-container:hover -godot-pe-media-vo
 video::-webkit-media-controls-timeline { display: block; box-sizing: content-box; width: 288px; height: 4px; padding: 0 16px 20px 16px; cursor: pointer }
 video -godot-pe-media-controls-timeline:hover -godot-pe-media-timeline-thumb { opacity: 1 }
 video:focus-visible -godot-pe-media-timeline-thumb { opacity: 1 }
-video -godot-pe-media-controls.no-play -godot-pe-media-controls-play-button, video -godot-pe-media-controls.no-volume -godot-pe-media-controls-volume-control-container, video -godot-pe-media-controls.no-fullscreen -godot-pe-media-controls-fullscreen-button, video -godot-pe-media-controls.no-current -godot-pe-media-controls-current-time-display, video -godot-pe-media-controls.no-remaining -godot-pe-media-controls-time-remaining-display { display: none }
+video::-webkit-media-controls-play-button.hide, video::-webkit-media-controls-volume-control-container.hide, video::-webkit-media-controls-fullscreen-button.hide, video::-webkit-media-controls-current-time-display.hide, video::-webkit-media-controls-time-remaining-display.hide { display: none }
 video::-webkit-media-controls-fullscreen-button.exit { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='white'%3E%3Cpath d='M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z'/%3E%3C/svg%3E") }
 video::-godot-media-overflow-menu { display: none; position: absolute; right: 8px; bottom: 56px; flex-direction: column; min-width: 160px; padding: 8px 0; background-color: rgb(32, 33, 36); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); z-index: 2 }
 video -godot-pe-media-overflow-menu.open { display: flex }
 video::-godot-media-menu-play, video::-godot-media-menu-mute, video::-godot-media-menu-fullscreen { display: none; height: 40px; padding: 0 16px; color: #fff; font-size: 14px; line-height: 40px; white-space: nowrap; cursor: pointer; text-align: left }
 video::-godot-media-menu-play:hover, video::-godot-media-menu-mute:hover, video::-godot-media-menu-fullscreen:hover { background-color: rgba(255, 255, 255, 0.12) }
-video -godot-pe-media-controls.no-play -godot-pe-media-menu-play, video -godot-pe-media-controls.no-volume -godot-pe-media-menu-mute, video -godot-pe-media-controls.no-fullscreen -godot-pe-media-menu-fullscreen { display: block }
+video::-godot-media-menu-play.show, video::-godot-media-menu-mute.show, video::-godot-media-menu-fullscreen.show { display: block }
 /* Fullscreen: the video fills the view, in the top layer. */
 video:-godot-top-layer { position: fixed !important; left: 0 !important; top: 0 !important; right: auto !important; bottom: auto !important; width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; margin: 0 !important; background-color: #000; object-fit: contain; z-index: 2147483647 }

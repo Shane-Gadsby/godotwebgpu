@@ -105,6 +105,7 @@ private:
 		bool menu_open = false; // the overflow menu
 		int shown_menu = -1;
 		int shown_tier = -1;
+		bool hide_play = false, hide_fullscreen = false;
 		String shown_menu_play, shown_menu_mute, shown_menu_fullscreen;
 		bool on_control = false; // the pointer is on a button or slider of the bar
 		// What the parts show, to write only what changed.

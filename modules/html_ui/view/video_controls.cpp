@@ -297,8 +297,16 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 	const bool fullscreen = is_fullscreen(dom, p_video);
 	if (tier != r_state.shown_tier) {
 		r_state.shown_tier = tier;
-		const char *names[] = { "no-play no-volume no-fullscreen no-current no-remaining", "no-volume no-fullscreen no-current no-remaining", "no-fullscreen no-current no-remaining", "no-current no-remaining", "no-remaining", "" };
-		_set_class(dom, r_state.parts[P_ROOT], tier >= 0 ? names[tier] : names[0]);
+		// Classes of the parts themselves (a class on an ancestor part would make every class change on the page restyle subtrees).
+		const bool hide_play = tier < 1, hide_volume = tier < 2, hide_fullscreen = tier < 3, hide_current = tier < 4, hide_remaining = tier < 5;
+		_set_class(dom, r_state.parts[P_VOLUME_BOX], hide_volume ? "hide" : "");
+		_set_class(dom, r_state.parts[P_CURRENT], hide_current ? "hide" : "");
+		_set_class(dom, r_state.parts[P_REMAINING], hide_remaining ? "hide" : "");
+		_set_class(dom, r_state.parts[P_MENU_PLAY], hide_play ? "show" : "");
+		_set_class(dom, r_state.parts[P_MENU_MUTE], hide_volume ? "show" : "");
+		_set_class(dom, r_state.parts[P_MENU_FULLSCREEN], hide_fullscreen ? "show" : "");
+		r_state.hide_play = hide_play;
+		r_state.hide_fullscreen = hide_fullscreen;
 	}
 	const String menu_play = playing ? "Pause" : "Play";
 	const String menu_mute = muted ? "Unmute" : "Mute";
@@ -320,12 +328,12 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 		r_state.shown_menu = menu;
 		_set_class(dom, r_state.parts[P_MENU], menu ? "open" : "");
 	}
-	const int cls = (playing ? 1 : 0) | (r_state.hidden ? 2 : 0) | (fullscreen ? 4 : 0);
+	const int cls = (playing ? 1 : 0) | (r_state.hidden ? 2 : 0) | (fullscreen ? 4 : 0) | (r_state.hide_play ? 8 : 0) | (r_state.hide_fullscreen ? 16 : 0);
 	if (cls != r_state.shown_class) {
 		r_state.shown_class = cls;
-		_set_class(dom, r_state.parts[P_PLAY], playing ? "pause" : "");
+		_set_class(dom, r_state.parts[P_PLAY], String(playing ? "pause" : "") + (r_state.hide_play ? " hide" : ""));
 		_set_class(dom, r_state.parts[P_PANEL], r_state.hidden ? "hidden" : "");
-		_set_class(dom, r_state.parts[P_FULLSCREEN], fullscreen ? "exit" : "");
+		_set_class(dom, r_state.parts[P_FULLSCREEN], String(fullscreen ? "exit" : "") + (r_state.hide_fullscreen ? " hide" : ""));
 	}
 }
 
