@@ -32,7 +32,9 @@
 
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/dom/html_parser.h"
 #include "modules/html_ui/style/css_counter_style.h"
+#include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_counter_style_chrome.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -431,6 +433,31 @@ TEST_CASE("[HtmlUI][CounterStyle] a script registration works as an @property ru
 	CHECK(computed_of(v, "b", "--w") == "40px");
 	CHECK(computed_of(v, "d", "--p") == "3px");
 	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][CounterStyle] a script registration is animatable like an @property rule") {
+	Dom dom;
+	html_parse_document("<div id=a></div>", dom);
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("#a { --a: 0deg; --u: 0deg; transition: --a 1s linear, --u 1s linear } #a.on { --a: 90deg; --u: 90deg }", sheet);
+	Vector<StyleSheetEntry> sheets;
+	StyleSheetEntry e;
+	e.sheet = &sheet;
+	sheets.push_back(e);
+	StyleEngine engine;
+	engine.set_sheets(sheets);
+	CHECK(engine.register_property("--a", "<angle>", false, true, "0deg") == "");
+	StyleResult result;
+	engine.update(dom, result, true);
+	const NodeId a = dom.get_element_by_id(StringName("a"));
+	engine.animate(dom, result, 0.0);
+	engine.update(dom, result);
+	dom.set_attribute(a, StringName("class"), StringName("on"));
+	engine.update(dom, result);
+	engine.animate(dom, result, 0.5);
+	engine.update(dom, result);
+	CHECK(engine.get_computed_value_text(dom, result, a, StringName("--a")) == "45deg"); // Typed: it interpolated.
+	CHECK(engine.get_computed_value_text(dom, result, a, StringName("--u")) == "90deg"); // Not registered: it just changed.
 }
 
 } // namespace TestHtmlUICounterStyle
