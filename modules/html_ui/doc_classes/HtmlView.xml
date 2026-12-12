@@ -217,6 +217,26 @@
 				The laid-out boxes as [code]{viewport, boxes}[/code], for tests and tools.
 			</description>
 		</method>
+		<method name="start_view_transition">
+			<return type="HtmlViewTransition" />
+			<param index="0" name="update" type="Callable" />
+			<description>
+				Changes the page with a transition between the old state and the new one. The page and each element with a [code]view-transition-name[/code] are captured, [param update] is called (it changes the document: classes, styles, elements added and removed), the new state is captured and the page animates from the first to the second: a cross-fade by default, with named elements moving from their old position and size to their new ones. The pseudo-elements [code]::view-transition-group(name)[/code], [code]::view-transition-old(name)[/code] and [code]::view-transition-new(name)[/code] style the animation. See [HtmlViewTransition].
+				A transition already running is skipped. When the transition cannot run (two elements have the same name, there is no document) the update still happens and the returned transition is already finished and skipped.
+				[codeblock]
+				func open_detail(card: HtmlElement):
+				    view.start_view_transition(func():
+				        card.set_attribute("class", "detail")
+				    )
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_view_transition" qualifiers="const">
+			<return type="HtmlViewTransition" />
+			<description>
+				The view transition that is running, or [code]null[/code].
+			</description>
+		</method>
 		<method name="get_element_at_point" experimental="">
 			<return type="HtmlElement" />
 			<param index="0" name="point" type="Vector2" />
@@ -355,6 +375,31 @@
 			<return type="Vector2" />
 			<description>
 
+			</description>
+		</method>
+		<method name="scroll_to" experimental="">
+			<return type="void" />
+			<param index="0" name="position" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
+			<description>
+				Scrolls the document to [param position]. With [constant SCROLL_BEHAVIOR_AUTO] the root element's [code]scroll-behavior[/code] decides between jumping and an animation. When the document snaps ([code]scroll-snap-type[/code] on [code]html[/code] or [code]body[/code]) the scroll ends on a snap position; [code]scrollend[/code] fires when it is over.
+			</description>
+		</method>
+		<method name="scroll_by" experimental="">
+			<return type="void" />
+			<param index="0" name="delta" type="Vector2" />
+			<param index="1" name="behavior" type="int" enum="HtmlView.ScrollBehavior" default="0" />
+			<description>
+				Scrolls the document by [param delta] from where it is going (the end of the animation in progress, when there is one), so two calls add up.
+			</description>
+		</method>
+		<method name="get_part_computed_style" experimental="">
+			<return type="String" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="part" type="String" />
+			<param index="2" name="property" type="String" />
+			<description>
+				The computed value of [param property] for a scrollbar part of a scroll container. [param part] is [code]::-webkit-scrollbar[/code], [code]::-webkit-scrollbar-thumb[/code], [code]-track[/code], [code]-button[/code] or [code]-corner[/code], optionally followed by the states [code]:hover[/code], [code]:active[/code], [code]:vertical[/code], [code]:horizontal[/code], [code]:start[/code] and [code]:end[/code]. An empty string when no rule styles that part.
 			</description>
 		</method>
 		<method name="focus_next_element" experimental="">
@@ -586,6 +631,9 @@
 		<member name="sound_theme" type="HtmlSoundTheme" setter="set_sound_theme" getter="get_sound_theme" experimental="">
 			The [HtmlSoundTheme] that names the sounds [code]-godot-sound-*[/code] asks for. Without one the project's default (the setting [code]html_ui/audio/sound_theme[/code]) is used; a name found in neither plays nothing. A [code]url()[/code] needs no theme.
 		</member>
+		<member name="scrollbar_style" type="int" setter="set_scrollbar_style" getter="get_scrollbar_style" enum="HtmlView.ScrollbarStyle" default="0" experimental="">
+			Whether scrollbars take room beside the content ([constant SCROLLBAR_STYLE_CLASSIC]: a track and a thumb, 15 px wide, 10 px with [code]scrollbar-width: thin[/code]) or float over it ([constant SCROLLBAR_STYLE_OVERLAY]: a slim thumb, nothing else). [constant SCROLLBAR_STYLE_AUTO] follows the project setting [code]html_ui/scrollbars/style[/code], overlay by default. A scrollbar styled with [code]::-webkit-scrollbar[/code] takes room either way, and so does [code]scrollbar-gutter: stable[/code] where bars are classic. Changing it lays the page out again.
+		</member>
 		<member name="sounds_enabled" type="bool" setter="set_sounds_enabled" getter="get_sounds_enabled" default="true" experimental="">
 			When [code]false[/code], the [code]-godot-sound-*[/code] properties play nothing in this view; [signal ui_sound_requested] is still emitted, so a game can route the sounds to its own audio.
 		</member>
@@ -643,6 +691,24 @@
 		</constant>
 		<constant name="TEXT_RENDERING_MSDF" value="2" enum="TextRendering" experimental="">
 			Always MSDF glyphs.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_AUTO" value="0" enum="ScrollBehavior" experimental="">
+			The container's [code]scroll-behavior[/code] decides: [code]smooth[/code] animates, [code]auto[/code] jumps. Snapping containers always ease to the snap position.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_INSTANT" value="1" enum="ScrollBehavior" experimental="">
+			Jumps.
+		</constant>
+		<constant name="SCROLL_BEHAVIOR_SMOOTH" value="2" enum="ScrollBehavior" experimental="">
+			Animates, whatever [code]scroll-behavior[/code] says.
+		</constant>
+		<constant name="SCROLLBAR_STYLE_AUTO" value="0" enum="ScrollbarStyle" experimental="">
+			Follow the project setting [code]html_ui/scrollbars/style[/code].
+		</constant>
+		<constant name="SCROLLBAR_STYLE_OVERLAY" value="1" enum="ScrollbarStyle" experimental="">
+			Scrollbars float over the content and take no room.
+		</constant>
+		<constant name="SCROLLBAR_STYLE_CLASSIC" value="2" enum="ScrollbarStyle" experimental="">
+			Scrollbars take room beside the content, as in a desktop browser.
 		</constant>
 		<constant name="DEBUG_DRAW_NONE" value="0" enum="DebugDraw">
 			The page as it is.

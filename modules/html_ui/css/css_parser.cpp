@@ -946,7 +946,43 @@ class StyleSheetParser {
 	}
 
 	static bool is_conditional_group(const String &p_name) {
-		return p_name == "media" || p_name == "container" || p_name == "supports";
+		return p_name == "media" || p_name == "container" || p_name == "supports" || p_name == "starting-style";
+	}
+
+	// A layer name: identifiers joined by '.' with nothing between (`framework.base`), from tokens [p_begin, p_end) with the
+	// whitespace around trimmed. Empty when it is not one.
+	String layer_name_in(int p_begin, int p_end) const {
+		trim(p_begin, p_end);
+		String name;
+		bool want_ident = true;
+		for (int k = p_begin; k < p_end; k++) {
+			if (want_ident && T[k].type == CSS_TOKEN_IDENT) {
+				name += T[k].value;
+				want_ident = false;
+			} else if (!want_ident && T[k].type == CSS_TOKEN_DELIM && T[k].value == ".") {
+				name += ".";
+				want_ident = true;
+			} else {
+				return String();
+			}
+		}
+		return want_ident ? String() : name;
+	}
+
+	// `@layer a, b.c;` or an @import's layer list: the comma separated layer names of tokens [p_begin, p_end), false when one is invalid.
+	bool layer_names_in(int p_begin, int p_end, Vector<String> &r_names) const {
+		int part = p_begin;
+		for (int k = p_begin; k <= p_end; k++) {
+			if (k == p_end || T[k].type == CSS_TOKEN_COMMA) {
+				const String n = layer_name_in(part, k);
+				if (n.is_empty()) {
+					return false;
+				}
+				r_names.push_back(n);
+				part = k + 1;
+			}
+		}
+		return true;
 	}
 
 	// An at-rule. p_parent: the enclosing style rule's selectors for an at-rule nested in one. Returns the index after it.
@@ -994,9 +1030,95 @@ class StyleSheetParser {
 		bool keep = true;
 		const int index = new_rule();
 
-		if (is_conditional_group(name)) {
-			rule.type = name == "media" ? CSS_RULE_MEDIA : (name == "container" ? CSS_RULE_CONTAINER : CSS_RULE_SUPPORTS);
+		if (name == "layer" && !has_block) {
+			rule.type = CSS_RULE_LAYER;
+			if (!layer_names_in(prelude_begin, prelude_end, rule.layer_names) || p_parent) {
+				errors.add(begin_of(i), "@layer needs a list of layer names");
+				keep = false;
+			}
+		} else if (name == "scope" && has_block && !p_parent) {
+			rule.type = CSS_RULE_SCOPE;
+			// `(<start>)? (to (<end>))?`; the rules inside are nested in `:where(:scope)`, so a selector that does not name :scope or & is
+			// read as a descendant of the scoping root with no specificity from it (CSS Cascade 6, section 2.5).
+			int k = prelude_begin;
+			auto group = [&](int &r_from, SelectorList &r_list) {
+				if (r_from >= prelude_end || T[r_from].type != CSS_TOKEN_OPEN_PAREN) {
+					return false;
+				}
+				int depth = 0, close_at = -1;
+				for (int j = r_from; j < prelude_end; j++) {
+					if (_is_opener(T[j].type)) {
+						depth++;
+					} else if (_is_closer(T[j].type)) {
+						depth--;
+						if (depth == 0) {
+							close_at = j;
+							break;
+						}
+					}
+				}
+				if (close_at < 0 || !css_parse_selector_list_range(tokens, r_from + 1, close_at, r_list, nullptr)) {
+					return false;
+				}
+				r_from = close_at + 1;
+				while (r_from < prelude_end && T[r_from].type == CSS_TOKEN_WHITESPACE) {
+					r_from++;
+				}
+				return true;
+			};
+			bool ok = true;
+			if (k < prelude_end) {
+				if (T[k].type == CSS_TOKEN_OPEN_PAREN) {
+					ok = group(k, rule.scope_start);
+				}
+				if (ok && k < prelude_end) {
+					ok = T[k].type == CSS_TOKEN_IDENT && T[k].value.to_lower() == "to";
+					if (ok) {
+						k++;
+						while (k < prelude_end && T[k].type == CSS_TOKEN_WHITESPACE) {
+							k++;
+						}
+						ok = group(k, rule.scope_end) && k >= prelude_end;
+						rule.has_scope_end = ok;
+					}
+				}
+			}
+			if (!ok) {
+				errors.add(begin_of(i), "@scope needs (<start>) and optionally to (<end>)");
+				keep = false;
+			} else {
+				SelectorList scope_root;
+				css_parse_selector_list(":where(:scope)", scope_root);
+				CssRule inner;
+				inner.type = CSS_RULE_STYLE;
+				inner.span = rule.block_span;
+				inner.block_span = rule.block_span;
+				css_make_nesting_selector(scope_root, inner.selectors);
+				inner.selectors.scope_root = true;
+				const int inner_index = new_rule();
+				parse_block_contents(stop + 1, body_end, inner.declarations, &inner.nested_rules, &inner.selectors);
+				sheet.rules.write[inner_index] = inner;
+				rule.child_rules.push_back(inner_index);
+			}
+		} else if (name == "view-transition") {
+			rule.type = CSS_RULE_VIEW_TRANSITION;
 			if (!has_block) {
+				errors.add(begin_of(i), "@view-transition needs a block");
+				keep = false;
+			} else {
+				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
+			}
+		} else if (is_conditional_group(name) || (name == "layer" && has_block)) {
+			rule.type = name == "media" ? CSS_RULE_MEDIA : (name == "container" ? CSS_RULE_CONTAINER : (name == "layer" ? CSS_RULE_LAYER : (name == "starting-style" ? CSS_RULE_STARTING_STYLE : CSS_RULE_SUPPORTS)));
+			if (name == "layer") {
+				rule.name = layer_name_in(prelude_begin, prelude_end); // Empty: an anonymous layer.
+				if (prelude_begin < prelude_end && rule.name.is_empty()) {
+					errors.add(begin_of(i), "@layer needs a valid layer name");
+					keep = false;
+				}
+			}
+			if (!keep) {
+			} else if (!has_block) {
 				errors.add(begin_of(i), "@" + name + " needs a block");
 				keep = false;
 			} else {
@@ -1070,11 +1192,26 @@ class StyleSheetParser {
 			} else {
 				rule.name = rule.prelude[0].value;
 			}
+			if (keep) {
+				// `layer` or `layer(name)` after the url: the imported sheet's rules go into that layer.
+				for (int k = 1; k < rule.prelude.size(); k++) {
+					const CssToken &t = rule.prelude[k];
+					if (t.type == CSS_TOKEN_IDENT && t.value.to_lower() == "layer") {
+						rule.import_has_layer = true;
+					} else if (t.type == CSS_TOKEN_FUNCTION && t.value.to_lower() == "layer") {
+						rule.import_has_layer = true;
+						String name;
+						for (int m = k + 1; m < rule.prelude.size() && rule.prelude[m].type != CSS_TOKEN_CLOSE_PAREN; m++) {
+							if (rule.prelude[m].type == CSS_TOKEN_IDENT || (rule.prelude[m].type == CSS_TOKEN_DELIM && rule.prelude[m].value == ".")) {
+								name += rule.prelude[m].value;
+							}
+						}
+						rule.import_layer = name;
+					}
+				}
+			}
 		} else {
 			rule.type = CSS_RULE_UNKNOWN_AT;
-			if (name == "layer" && has_block) {
-				parse_rule_list(stop + 1, body_end, false, rule.child_rules);
-			}
 		}
 
 		if (keep) {

@@ -129,7 +129,10 @@ String HtmlView::_resolve_sheet_path(const String &p_href, const String &p_from_
 
 // Adds a sheet to the cascade after the sheets it @imports (which come first, so the importing sheet wins ties), within
 // max_import_depth and without going round in circles.
-void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, Vector<String> &r_import_stack) {
+// An import into a layer (`@import url(x.css) layer(a)`) puts all of the imported rules in that layer, inside the importing sheet's own;
+// the layers an importing sheet names before its first @import (`@layer a, b;`) are declared before the imported rules, so they keep
+// their place in the order.
+void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack) {
 	if (p_sheet.is_null()) {
 		return;
 	}
@@ -141,6 +144,19 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 	if (limits.max_style_rules > 0 && data.rules.size() > limits.max_style_rules) {
 		gate.warn_once("sheet_rules:" + data.source_path, vformat("HtmlView: a stylesheet%s has more than max_style_rules (%d) rules; it is not used.", data.source_path.is_empty() ? String() : " ('" + data.source_path + "')", limits.max_style_rules));
 		return;
+	}
+	const uint32_t first_entry = sheet_entries.size();
+	Vector<String> declared;
+	bool seen_import = false;
+	for (const int top : data.top_level) {
+		const CssRule &rule = data.rules[top];
+		if (rule.type == CSS_RULE_IMPORT) {
+			seen_import = true;
+		} else if (rule.type == CSS_RULE_LAYER && !rule.layer_names.is_empty() && !seen_import) {
+			for (const String &name : rule.layer_names) {
+				declared.push_back(p_in_layer && !p_layer.is_empty() ? p_layer + "." + name : name);
+			}
+		}
 	}
 	for (const int top : data.top_level) {
 		const CssRule &rule = data.rules[top];
@@ -168,14 +184,25 @@ void HtmlView::_add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order,
 		_connect_sheet(imported);
 		import_sheets.push_back(imported);
 		r_import_stack.push_back(path);
-		_add_sheet_entry(imported, r_order, p_import_depth + 1, r_import_stack);
+		bool layered = p_in_layer;
+		String layer = p_layer;
+		if (rule.import_has_layer) {
+			layered = true;
+			layer = rule.import_layer.is_empty() ? String() : (p_in_layer && !p_layer.is_empty() ? p_layer + "." + rule.import_layer : rule.import_layer);
+		}
+		_add_sheet_entry(imported, r_order, p_import_depth + 1, layered, layer, r_import_stack);
 		r_import_stack.resize(r_import_stack.size() - 1);
 	}
 	StyleSheetEntry e;
 	e.sheet = &data;
 	e.origin = ORIGIN_AUTHOR;
 	e.order = r_order++;
+	e.in_layer = p_in_layer;
+	e.layer = p_layer;
 	sheet_entries.push_back(e);
+	if (seen_import && !declared.is_empty()) {
+		sheet_entries.write[first_entry].declare_layers.append_array(declared);
+	}
 }
 
 // ---- Script API ----
