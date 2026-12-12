@@ -830,3 +830,18 @@ advanced by `_frame(delta)` (movie writing, pause and time scale stay in step); 
 (`HtmlView.reduced_sound`, project setting `html_ui/accessibility/reduced_sound`); `_sync_scopes` and `_sync_popovers` queue
 `ui_sound.deferred_close`, flushed at the end of `_update`.
 
+## Text leftovers (tasks 254, 257, 263)
+
+Span feature keys `precise_advances` and `text_emoji_glyphs` (HtmlView only; ignored by `TextServerFallback`, not OpenType
+features): the first makes `TextServerAdvanced` shape on an `hb_ot` font at 256 times the scale, so exact-fit widths break as
+Chrome's (Chrome also truncates the em size to 1/64 px); the second draws a page family's own glyph for an emoji codepoint unless the
+run is a sequence (VS16, ZWJ, skin tone, flag, keycap, tag). Hyphenation uses Chromium's en-US patterns and exception list
+(`hyphenation.cpp` exceptions); `Ifc::rest_points` and `virt == 2` are the rest-of-word break set (Chrome hyphenates the rest of a word
+after a break as its own word). `Piece::ell_leading`, `Piece::seg_rtl` and `TextFragment::ellipsis_leading` mark the leading
+(RTL) ellipsis; a too-long RTL line overflows at its left. `emit_inline_decor` draws a sliced inline box's layers and shadows from a
+one-line strip clipped to each fragment, and a cloned box's per fragment; the bidi reorder no longer counts a cloned CLOSE piece as a
+pop. `FontMetricsPx::line_gap` comes from `layout/font_line_gap.cpp` (hhea from TTF/WOFF/WOFF2) and `line-height: normal` adds it.
+`TextLocalizer::localize_order` and `Dom::get_display_element_order` let a translation reorder a paragraph's elements (box_tree
+iterates in that order). Currency data is generated from Chrome's Intl by `tools/gen_currency_data.mjs`.
+`FormControls::State::ell_lines` holds per-line textarea ellipsis clips.
+
