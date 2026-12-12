@@ -473,7 +473,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 }
 
 static bool env_equal(const MediaEnvironment &a, const MediaEnvironment &b) {
-	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine && a.same_env_vars(b);
+	return a.viewport_size == b.viewport_size && a.device_pixel_ratio == b.device_pixel_ratio && a.prefers_dark == b.prefers_dark && a.prefers_reduced_motion == b.prefers_reduced_motion && a.prefers_contrast == b.prefers_contrast && a.forced_colors == b.forced_colors && a.prefers_reduced_transparency == b.prefers_reduced_transparency && a.prefers_reduced_sound == b.prefers_reduced_sound && a.text_scale == b.text_scale && a.min_font_size == b.min_font_size && a.input_gamepad == b.input_gamepad && a.hover == b.hover && a.pointer_fine == b.pointer_fine && a.same_env_vars(b);
 }
 
 void HtmlView::queue_update() {
@@ -859,6 +859,7 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 
 void HtmlView::_frame(double p_delta) {
 	ui_sound.clock += p_delta;
+	ui_sound.wall_usec = OS::get_singleton()->get_ticks_usec();
 	tooltips.tick(*this, p_delta);
 	if (font_display.tick(p_delta)) {
 		layout_forced = true; // a face arrived, or a block period ended: text is measured and drawn again

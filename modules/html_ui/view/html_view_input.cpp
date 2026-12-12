@@ -1430,6 +1430,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 	bindings.subtree_removed(*this, p_root); // binding
 	static const StringName style_tag("style"), link_tag("link");
 	for (NodeId n = p_root; n != INVALID_NODE; n = dom.next_in_tree_order(n, p_root)) {
+		_sound_close_if_open(n); // a dialog or popover that goes while open sounds its close, no event: Chrome fires none
 		if (_alive(focused) && focused.id == n) {
 			_set_focus(INVALID_NODE, false);
 		}

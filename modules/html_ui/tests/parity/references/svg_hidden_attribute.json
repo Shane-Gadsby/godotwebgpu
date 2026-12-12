@@ -1,0 +1,169 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 206,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 204,
+   "text": []
+  },
+  {
+   "path": "html>body>svg:nth-child(1)",
+   "id": "s1",
+   "tag": "svg",
+   "x": 0,
+   "y": 0,
+   "w": 30,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "after1",
+   "tag": "div",
+   "x": 0,
+   "y": 22,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     22,
+     45.797,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>svg:nth-child(3)",
+   "id": "s2",
+   "tag": "svg",
+   "x": 0,
+   "y": 44,
+   "w": 60,
+   "h": 40,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "after2",
+   "tag": "div",
+   "x": 0,
+   "y": 86,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     86,
+     49.047,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "after3",
+   "tag": "div",
+   "x": 0,
+   "y": 108,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     108,
+     49.172,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(7)",
+   "id": "host",
+   "tag": "div",
+   "x": 0,
+   "y": 130,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)>svg:nth-child(1)",
+   "id": "s4",
+   "tag": "svg",
+   "x": 0,
+   "y": 134,
+   "w": 20,
+   "h": 10,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(7)>span:nth-child(2)",
+   "id": "sp",
+   "tag": "span",
+   "x": 20,
+   "y": 130,
+   "w": 36.844,
+   "h": 20,
+   "text": [
+    [
+     20,
+     130,
+     36.844,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>svg:nth-child(8)",
+   "id": "s5",
+   "tag": "svg",
+   "x": 0,
+   "y": 152,
+   "w": 40,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(9)",
+   "id": "after5",
+   "tag": "div",
+   "x": 0,
+   "y": 184,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     184,
+     48.781,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "svg_hidden_attribute",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>svg_hidden_attribute</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+div{margin-bottom:2px}
+svg{display:block;margin-bottom:2px}
+</style>
+</head>
+<body>
+<svg id="s1" width="30" height="20" hidden></svg>
+<div id="after1">after 1</div>
+<svg id="s2" width="60" height="40"></svg>
+<div id="after2">after 2</div>
+<div id="h1" hidden>hidden div</div>
+<div id="after3">after 3</div>
+<div id="host"><svg id="s4" width="20" height="10" hidden="hidden" style="display:inline"></svg><span id="sp">span</span></div>
+<svg id="s5" width="40" height="30" hidden></svg>
+<div id="after5">after 5</div>
+</body>
+</html>

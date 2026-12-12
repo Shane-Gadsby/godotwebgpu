@@ -30,11 +30,11 @@
 
 #pragma once
 
+#include "core/core_bind.h"
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
-#include "core/core_bind.h"
 #include "core/os/os.h"
 #include "tests/test_macros.h"
 

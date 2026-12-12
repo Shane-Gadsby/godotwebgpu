@@ -35,7 +35,9 @@
 #include "core/io/resource_uid.h"
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "scene/audio/audio_stream_player.h"
+#include "scene/main/scene_tree.h"
 #include "servers/audio/audio_server.h"
 
 using namespace HtmlUI;
@@ -171,6 +173,14 @@ bool HtmlView::_ui_sound_play(const String &p_key, float p_volume_db, float p_pi
 }
 
 bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node, float p_volume_db, float p_pitch, bool p_forced) {
+	if (!manual_clock && (!is_inside_tree() || (!can_process() && !get_tree()->is_paused()))) {
+		// No frames come to this view (a paused tree is not that: it keeps the clock still on purpose): the wall clock moves it.
+		const uint64_t usec = OS::get_singleton()->get_ticks_usec();
+		if (ui_sound.wall_usec != 0) {
+			ui_sound.clock += (double)(usec - ui_sound.wall_usec) / 1000000.0;
+		}
+		ui_sound.wall_usec = usec;
+	}
 	const double now = ui_sound.clock;
 	if (!p_forced) {
 		const Ref<HtmlSoundTheme> theme = _effective_sound_theme();
@@ -204,6 +214,38 @@ bool HtmlView::_ui_sound_reduced_skips(SoundEvent p_event) const {
 		return false;
 	}
 	return p_event != ComputedStyle::SOUND_PRESS && p_event != ComputedStyle::SOUND_OPEN && p_event != ComputedStyle::SOUND_CLOSE && p_event != ComputedStyle::SOUND_ERROR;
+}
+
+// The close of a popover or dialog the page took down behind the view's back. An element taken out of the document is no longer
+// styled, and the update that would end in the sound would not find its -godot-sound-close: it sounds now, from the style it had.
+// One still in the document waits for the end of the update, when its own style is final.
+void HtmlView::_sound_close_behind_back(const NodeRef &p_node) {
+	if (!_alive(p_node)) {
+		return;
+	}
+	if (_in_document(p_node.id)) {
+		ui_sound.deferred_close.push_back(p_node);
+	} else {
+		_ui_sound(ComputedStyle::SOUND_CLOSE, p_node.id);
+	}
+}
+
+// An element about to be destroyed: when it is a dialog or a popover that is open, its close sounds now, while it still has its style.
+void HtmlView::_sound_close_if_open(NodeId p_node) {
+	if (!dom.is_alive(p_node) || dom.get(p_node).type != NODE_ELEMENT) {
+		return;
+	}
+	static const StringName t_dialog("dialog");
+	bool open = false;
+	if (dom.get(p_node).tag == t_dialog) {
+		open = dialog_previous_focus.has(p_node) || dialog_is_modal(p_node);
+	}
+	for (const PopoverEntry &e : popovers) {
+		open = open || (_alive(e.node) && e.node.id == p_node);
+	}
+	if (open) {
+		_ui_sound(ComputedStyle::SOUND_CLOSE, p_node);
+	}
 }
 
 bool HtmlView::_ui_sound(SoundEvent p_event, NodeId p_node, bool p_forced) {
