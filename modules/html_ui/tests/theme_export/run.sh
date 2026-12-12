@@ -47,7 +47,7 @@ fi
 
 # The scene with the default theme, and with the starter sheet as the project's theme.
 run_scene() {
-	SHOT_OUT="$1" timeout 120 xvfb-run -a -s "-screen 0 1000x800x24" "$EDITOR" --path "$WORK/project" --resolution 860x720 res://scene.tscn 2>&1 | grep -E "\[SCENE\]|ERROR" 
+	SHOT_OUT="$1" timeout 120 xvfb-run -a -s "-screen 0 1000x800x24" "$EDITOR" --path "$WORK/project" --resolution 860x720 res://scene.tscn 2>&1 | grep -E "\[SCENE\]|ERROR"
 }
 run_scene "$SHOTS_DIR/scene_default_theme.png"
 printf '[gui]\n\ntheme/custom="res://restyled.tres"\n' > "$WORK/project/override.cfg"
