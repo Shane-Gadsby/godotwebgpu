@@ -46,6 +46,10 @@
 // A span whose OpenType feature dictionary has this key (any value) is shaped with exact advances: HarfBuzz's FreeType font rounds
 // every glyph's advance to 1/64 px, which adds up over a line (HtmlView matches a browser's line breaks, which do not round).
 static constexpr const char *PRECISE_ADVANCES_KEY = "precise_advances";
+// A span whose feature dictionary has this key draws an emoji from a text face of its font list that has the glyph, as a browser does
+// (a family with its own U+1F600 draws that one), where it would otherwise look for a colour face; emoji sequences (VS16, ZWJ, modifiers,
+// flags, keycaps, tags) still do.
+static constexpr const char *TEXT_EMOJI_KEY = "text_emoji_glyphs";
 static constexpr int PRECISE_ADVANCES_MULT = 256;
 
 // Built-in ICU data.
@@ -7285,8 +7289,8 @@ Glyph TextServerAdvanced::_shape_single_glyph(ShapedTextDataAdvanced *p_sd, char
 
 _FORCE_INLINE_ void TextServerAdvanced::_add_features(const Dictionary &p_source, Vector<hb_feature_t> &r_ftrs) {
 	for (const KeyValue<Variant, Variant> &key_value : p_source) {
-		if (key_value.key.is_string() && String(key_value.key) == PRECISE_ADVANCES_KEY) {
-			continue; // Not an OpenType feature: asks _shape_run() for exact advances.
+		if (key_value.key.is_string() && (String(key_value.key) == PRECISE_ADVANCES_KEY || String(key_value.key) == TEXT_EMOJI_KEY)) {
+			continue; // Not an OpenType feature: asks _shape_run() for exact advances or a text face's emoji.
 		}
 		int32_t value = key_value.value;
 		if (value >= 0) {
@@ -7466,6 +7470,17 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 		skip_non_color = _font_is_allow_system_fallback(p_fonts[0]);
 		for (int i = 0; i < p_fonts.size() && !skip_non_color; i++) {
 			skip_non_color = _font_is_color(p_fonts[i]);
+		}
+	}
+	if (skip_non_color && p_sd->spans[p_span_start].features.has(TEXT_EMOJI_KEY)) {
+		bool plain = true;
+		for (int64_t i = p_start; i < p_end && plain; i++) {
+			const char32_t c = p_sd->text[i];
+			plain = c != 0x200D && c != 0xFE0F && c != 0x20E3 && !(c >= 0x1F3FB && c <= 0x1F3FF) && !(c >= 0x1F1E6 && c <= 0x1F1FF) && !(c >= 0xE0020 && c <= 0xE007F);
+			plain = plain && _font_has_char(f, c);
+		}
+		if (plain && p_end > p_start) {
+			skip_non_color = false;
 		}
 	}
 	if (skip_non_color) {

@@ -226,6 +226,7 @@ Dictionary parse_features(const ComputedStyle &p_s) {
 	// Not an OpenType feature: TextServerAdvanced shapes the span with exact advances, not ones rounded to 1/64 px per glyph, so a line
 	// that exactly fits in Chrome fits here (and one that does not, does not). The other text servers ignore it.
 	d["precise_advances"] = 1;
+	d["text_emoji_glyphs"] = 1; // an emoji a family of the page has its own glyph for is drawn from it, as Chrome does (TextServerAdvanced)
 	if (!p_s.font_variant.is_default()) {
 		css_font_variant_features(p_s.font_variant, d);
 	}
