@@ -422,20 +422,70 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] the sheet is laid out by the f
 	theme->set_color("font_color", "Button", Color::html("#eeeeee"));
 	theme->set_color("font_hover_color", "Button", Color::html("#ffffff"));
 	const String dir = out_dir("formatted");
+	// The project's .editorconfig decides the layout, as it does for Reformat Code: two spaces here, where the exporter itself writes tabs.
+	Ref<FileAccess> config = FileAccess::open(dir.path_join(".editorconfig"), FileAccess::WRITE);
+	REQUIRE(config.is_valid());
+	config->store_string("root = true\n[*.css]\nindent_style = space\nindent_size = 2\n");
+	config.unref();
 	ThemeToStylesheet::Options options;
 	const ThemeToStylesheet::Result result = ThemeToStylesheet::convert(theme, dir.path_join("formatted.css"), options);
 	REQUIRE(result.error == OK);
 	const String css = read_text(dir.path_join("formatted.css"));
+	CHECK(css.contains("\n  background"));
+	CHECK_FALSE(css.contains("\n\tbackground"));
 	const Ref<LangDocument> doc = LangDocument::analyse("res://formatted.css", css);
-	LangFormatOptions defaults;
-	defaults.indent = "\t";
+	LangFormatOptions spaces;
+	spaces.indent = "  ";
 	// Formatting it again changes nothing: it was formatted when it was written.
-	const LangFormatResult again = lang_format(**doc, defaults);
+	const LangFormatResult again = lang_format(**doc, spaces);
 	CHECK(again.error == OK);
 	CHECK_FALSE(again.changed);
 	// And it still reads back.
 	Ref<Theme> back = ThemeToStylesheet::import_sheet(dir.path_join("formatted.css"));
 	CHECK(ThemeToStylesheet::compare_themes(theme, back).is_empty());
+}
+
+TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] variations of one font file save the file once, and the variations refer to it") {
+	Ref<Font> base = ThemeDB::get_singleton()->get_default_theme()->get_default_font();
+	// The default theme's font is a variation of the engine's font file: the file itself is what the variations below share.
+	while (Object::cast_to<FontVariation>(base.ptr())) {
+		base = Object::cast_to<FontVariation>(base.ptr())->get_base_font();
+	}
+	REQUIRE(Object::cast_to<FontFile>(base.ptr()));
+	Ref<Theme> theme;
+	theme.instantiate();
+	const char *types[3] = { "Button", "Label", "LineEdit" };
+	for (int i = 0; i < 3; i++) {
+		Ref<FontVariation> variation;
+		variation.instantiate();
+		variation->set_base_font(base);
+		variation->set_spacing(TextServer::SPACING_GLYPH, i + 1);
+		theme->set_font("font", types[i], variation);
+	}
+	const String dir = out_dir("font_variations");
+	const ThemeToStylesheet::Result result = ThemeToStylesheet::convert(theme, dir.path_join("fonts.css"));
+	REQUIRE(result.error == OK);
+	int bases = 0;
+	int variations = 0;
+	for (const String &file : result.files) {
+		const int64_t size = FileAccess::get_file_as_bytes(file).size();
+		if (file.ends_with("-base.res")) {
+			bases++;
+			CHECK(size > 10000); // The font file.
+		} else {
+			variations++;
+			CHECK(size < 4000); // A variation that refers to it, not one that holds a copy.
+		}
+	}
+	CHECK(bases == 1);
+	CHECK(variations == 3);
+	Ref<Theme> back = ThemeToStylesheet::import_sheet(dir.path_join("fonts.css"));
+	for (int i = 0; i < 3; i++) {
+		Ref<FontVariation> read = back->get_font("font", types[i]);
+		REQUIRE(read.is_valid());
+		CHECK(read->get_spacing(TextServer::SPACING_GLYPH) == i + 1);
+		CHECK(read->get_base_font().is_valid());
+	}
 }
 
 TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] a complete type is written as plain state rules, with what the cascade gives left out") {

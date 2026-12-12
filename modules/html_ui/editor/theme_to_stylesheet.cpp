@@ -653,6 +653,7 @@ public:
 	HashMap<String, int> type_family; // Every theme type (and variation) to its family.
 	HashMap<uint64_t, String> resource_urls;
 	HashMap<String, uint64_t> asset_names;
+	HashMap<uint64_t, Ref<Resource>> saved_assets; // What was saved for a resource, read back from its file and held (see resource_url)
 	Vector<Face> faces;
 	HashSet<String> face_names;
 	HashMap<int, BoxPlan> box_plans;
@@ -700,13 +701,33 @@ public:
 			asset_names[file.to_lower()] = id;
 			const String full = assets_dir.path_join(file);
 			DirAccess::make_dir_recursive_absolute(assets_dir);
-			const Error err = ResourceSaver::save(p_res, full);
+			// A font variation of a font file would embed the whole file, once for each variation (a dozen of them in the editor's own
+			// theme, two seconds each): the file is saved once and the variation, copied, refers to it.
+			Ref<Resource> to_save = p_res;
+			if (const FontVariation *variation = Object::cast_to<FontVariation>(p_res.ptr())) {
+				Ref<Font> base = variation->get_base_font();
+				if (Object::cast_to<FontFile>(base.ptr()) && !is_file(base)) {
+					resource_url(base, p_hint + "-base", String(), r_error);
+					if (!r_error.is_empty()) {
+						return String();
+					}
+					if (const Ref<Resource> *saved = saved_assets.getptr(base->get_instance_id())) {
+						Ref<FontVariation> copy = p_res->duplicate();
+						copy->set_base_font(*saved);
+						to_save = copy;
+					}
+				}
+			}
+			const Error err = ResourceSaver::save(to_save, full);
 			if (err != OK) {
 				r_error = vformat("could not save %s (error %d)", full, (int)err);
 				return String();
 			}
-			// A copy loaded earlier from this path must not stand in for the file just written.
-			ResourceLoader::load(full, "", ResourceLoader::CACHE_MODE_REPLACE);
+			// A copy loaded earlier from this path must not stand in for the file just written. It is kept for the whole conversion: a
+			// resource nobody holds leaves the cache, and the importer would read the file again on each of its rounds (a theme of 1,200
+			// icons spent three minutes in that).
+			Ref<Resource> loaded = ResourceLoader::load(full, "", ResourceLoader::CACHE_MODE_REPLACE);
+			saved_assets[id] = loaded;
 			result.files.push_back(full);
 			url = assets_name + "/" + file;
 		}
