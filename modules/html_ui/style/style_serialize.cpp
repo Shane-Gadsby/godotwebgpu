@@ -1502,6 +1502,19 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return r;
 		}
+		case CSS_PROP_ANCHOR_SCOPE: {
+			if (s.anchor_scope_all) {
+				return "all";
+			}
+			if (s.anchor_scope_names.is_empty()) {
+				return "none";
+			}
+			String r;
+			for (int i = 0; i < s.anchor_scope_names.size(); i++) {
+				r += (i ? ", " : "") + String(s.anchor_scope_names[i]);
+			}
+			return r;
+		}
 		case CSS_PROP_ANCHOR_NAME: {
 			if (s.anchor_names.is_empty()) {
 				return "none";

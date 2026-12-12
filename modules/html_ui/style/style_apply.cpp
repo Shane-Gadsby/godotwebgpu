@@ -778,6 +778,10 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			return;
 			CP(CSS_PROP_CONTAINER_NAME, container_names)
 			CP(CSS_PROP_ANCHOR_NAME, anchor_names)
+		case CSS_PROP_ANCHOR_SCOPE:
+			to.anchor_scope_all = from.anchor_scope_all;
+			to.anchor_scope_names = from.anchor_scope_names;
+			return;
 			CP(CSS_PROP_POSITION_AREA, position_area)
 			CP(CSS_PROP_POSITION_TRY_FALLBACKS, position_try_fallbacks)
 			CP(CSS_PROP_POSITION_TRY_ORDER, position_try_order)
@@ -4048,6 +4052,37 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.anchor_names = names;
 			return true;
 		}
+		case CSS_PROP_ANCHOR_SCOPE: {
+			// none | all | <dashed-ident>#
+			Vector<StringName> names;
+			if (r.accept_ident("none")) {
+				s.anchor_scope_all = false;
+				s.anchor_scope_names = names;
+				return r.at_end();
+			}
+			if (r.accept_ident("all")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.anchor_scope_all = true;
+				s.anchor_scope_names = names;
+				return true;
+			}
+			TokenReader part;
+			while (r.split_comma(part)) {
+				const CssToken *k = part.next();
+				if (!k || k->type != CSS_TOKEN_IDENT || !k->value.begins_with("--") || !part.at_end()) {
+					return false;
+				}
+				names.push_back(StringName(k->value));
+			}
+			if (names.is_empty()) {
+				return false;
+			}
+			s.anchor_scope_all = false;
+			s.anchor_scope_names = names;
+			return true;
+		}
 		case CSS_PROP_POSITION_ANCHOR: {
 			// normal | auto | none | <dashed-ident>
 			if (r.accept_ident("normal")) {
@@ -4753,6 +4788,8 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(container_anchored)
 	LAYOUT(container_names)
 	LAYOUT(anchor_names)
+	LAYOUT(anchor_scope_all)
+	LAYOUT(anchor_scope_names)
 	LAYOUT(position_anchor)
 	LAYOUT(position_anchor_none)
 	LAYOUT(position_anchor_auto)

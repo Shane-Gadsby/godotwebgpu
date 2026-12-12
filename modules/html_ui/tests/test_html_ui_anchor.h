@@ -150,8 +150,9 @@ TEST_CASE("[HtmlUI][Anchor] boxes anchored to each other settle in dependency or
 											  " #t2{position-anchor:--t1;left:anchor(right);top:anchor(top);width:50px;height:20px}"
 											  " #c1{position-anchor:--c2;left:anchor(left);top:anchor(bottom);anchor-name:--c1;width:10px;height:10px}"
 											  " #c2{position-anchor:--c1;left:anchor(left);top:anchor(bottom);anchor-name:--c2;width:10px;height:10px}</style>"
-											  "<div id='t2' class='t'></div><div id='t1' class='t'></div><div class='a' id='a'></div><div id='c1' class='t'></div><div id='c2' class='t'></div>");
-	// t2 comes first in the document and anchors to t1, which waits for `a`: t1 is laid out first.
+											  "<div class='a' id='a'></div><div id='t1' class='t'></div><div id='t2' class='t'></div><div id='c1' class='t'></div><div id='c2' class='t'></div>");
+	// t2 anchors to t1, which anchors to `a`: t1 is placed before t2 reads it. (Chrome ignores an absolutely positioned anchor that comes
+	// after the box in tree order, so the boxes are in dependency order in the document.)
 	CHECK(rect_of(view, "t1") == Rect2(100, 140, 50, 20));
 	CHECK(rect_of(view, "t2") == Rect2(150, 140, 50, 20));
 	// The cycle does not hang: one of the pair is placed against the other, the other has no valid anchor.

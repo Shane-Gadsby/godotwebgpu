@@ -372,11 +372,19 @@ struct AlignValue {
 // containing block make (0 start, 1 centre, 2 end; low to high, inclusive, per axis). A logical keyword (start, inline-end...)
 // is stored as it reads in a left-to-right box and flips on the x axis in a right-to-left one.
 struct PositionArea {
+	enum Kind : uint8_t {
+		PHYSICAL, // x_* is the horizontal axis, y_* the vertical one
+		BLOCK_INLINE, // x_* is the block axis and y_* the inline one, in the containing block's writing mode
+		SELF_BLOCK_INLINE, // the same in the box's own writing mode (self-start, span-self-end ...)
+	};
 	bool is_set = false;
-	bool x_logical = false;
+	Kind kind = PHYSICAL;
+	// 0, 1, 2: the start cell, the one beside the anchor, the end cell (and so left to right, top to bottom, when `*_start_based` is false).
+	// With `*_start_based` the cells count from the start of that axis in the writing mode (x-start, y-end, block-start, inline-end ...).
+	bool x_start_based = false, y_start_based = false;
 	uint8_t x_lo = 0, x_hi = 2, y_lo = 0, y_hi = 2;
 	String text; // As written, lower-cased: what getComputedStyle() reports
-	bool operator==(const PositionArea &p_o) const { return is_set == p_o.is_set && x_logical == p_o.x_logical && x_lo == p_o.x_lo && x_hi == p_o.x_hi && y_lo == p_o.y_lo && y_hi == p_o.y_hi; }
+	bool operator==(const PositionArea &p_o) const { return is_set == p_o.is_set && kind == p_o.kind && x_start_based == p_o.x_start_based && y_start_based == p_o.y_start_based && x_lo == p_o.x_lo && x_hi == p_o.x_hi && y_lo == p_o.y_lo && y_hi == p_o.y_hi; }
 };
 // One position-try-fallbacks option: a `@position-try` rule (by name), try tactics, a position-area, or a rule with tactics.
 struct PositionTryOption {
@@ -1304,6 +1312,9 @@ struct ComputedStyle {
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
 	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
 	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
+	bool anchor_scope_all = false; // anchor-scope: all
+	Vector<StringName> anchor_scope_names; // anchor-scope: the names whose anchors only this element's subtree sees
+	bool scopes_anchor_name(const StringName &p_name) const { return anchor_scope_all || anchor_scope_names.has(p_name); }
 	StringName position_anchor; // empty: normal or auto
 	bool position_anchor_none = false;
 	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)

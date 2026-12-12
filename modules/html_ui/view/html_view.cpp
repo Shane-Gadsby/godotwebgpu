@@ -1712,12 +1712,13 @@ static HtmlUI::ScrollController::Behavior to_scroll_behavior(HtmlView::ScrollBeh
 	return p_behavior == HtmlView::SCROLL_BEHAVIOR_INSTANT ? HtmlUI::ScrollController::BEHAVIOR_INSTANT : (p_behavior == HtmlView::SCROLL_BEHAVIOR_SMOOTH ? HtmlUI::ScrollController::BEHAVIOR_SMOOTH : HtmlUI::ScrollController::BEHAVIOR_AUTO);
 }
 
-// <html> and <body> stand for the document, as they do in a browser, unless the body scrolls by itself.
+// <html> stands for the document, and so does <body> in quirks mode (document.scrollingElement), unless the body scrolls by itself.
+// In standards mode the body that passed its overflow to the viewport is a box like any other: its scrollTop is 0.
 NodeId HtmlView::_scroller_node(NodeId p_node) const {
 	if (p_node == INVALID_NODE || p_node == _root_element()) {
 		return INVALID_NODE;
 	}
-	if (p_node == dom.get_body()) {
+	if (p_node == dom.get_body() && dom.is_quirks_mode()) {
 		const ComputedStyle *st = _style_of(p_node);
 		const ComputedStyle *root = _style_of(_root_element());
 		if (!st || !st->is_scroll_container() || (root && !root->is_scroll_container() && st->overflow_y == OVERFLOW_VISIBLE)) {

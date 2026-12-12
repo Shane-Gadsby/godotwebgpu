@@ -54,12 +54,120 @@ namespace HtmlUI {
 // ---------------------------------------------------------------------------------------------------------------------
 // AnchorSession
 
+// The style whose writing mode and direction the containing block of a box has: its own, or the root element's for the initial containing
+// block. Physical, not the one a frame shows it with.
+static const ComputedStyle *containing_block_style(FlowCtx &p_ctx, BoxId p_box, const ComputedStyle *p_fallback) {
+	BoxId cb_id = p_ctx.b(p_box).containing_block != INVALID_BOX ? p_ctx.b(p_box).containing_block : 0;
+	if (cb_id == 0) {
+		const BoxId root = p_ctx.tree.root();
+		cb_id = root != INVALID_BOX ? root : 0;
+	}
+	const Box &cbx = p_ctx.b(cb_id);
+	const ComputedStyle *s = cbx.pstyle ? cbx.pstyle : cbx.style;
+	return s ? s : p_fallback;
+}
+
+WritingDir WritingDir::of(const ComputedStyle *p_style) {
+	WritingDir w;
+	const bool rtl = p_style->direction == DIRECTION_RTL;
+	switch (p_style->writing_mode) {
+		case WRITING_MODE_VERTICAL_RL:
+		case WRITING_MODE_SIDEWAYS_RL:
+			w.vertical = true;
+			w.block_start_hi = true;
+			w.inline_start_hi = rtl;
+			break;
+		case WRITING_MODE_VERTICAL_LR:
+			w.vertical = true;
+			w.inline_start_hi = rtl;
+			break;
+		case WRITING_MODE_SIDEWAYS_LR:
+			w.vertical = true;
+			w.inline_start_hi = !rtl; // sideways-lr runs its lines upwards
+			break;
+		default:
+			w.inline_start_hi = rtl;
+			break;
+	}
+	return w;
+}
+
+void AnchorSession::resolve_area(const PositionArea &p_area, const WritingDir &p_cb, const WritingDir &p_self, uint8_t r_cells[4]) {
+	const WritingDir &w = p_area.kind == PositionArea::SELF_BLOCK_INLINE ? p_self : p_cb;
+	auto mirrored = [](uint8_t &r_lo, uint8_t &r_hi) {
+		const uint8_t lo = r_lo;
+		r_lo = 2 - r_hi;
+		r_hi = 2 - lo;
+	};
+	uint8_t a_lo = p_area.x_lo, a_hi = p_area.x_hi, b_lo = p_area.y_lo, b_hi = p_area.y_hi;
+	if (p_area.kind == PositionArea::PHYSICAL) {
+		if (p_area.x_start_based && w.start_is_hi(true)) {
+			mirrored(a_lo, a_hi);
+		}
+		if (p_area.y_start_based && w.start_is_hi(false)) {
+			mirrored(b_lo, b_hi);
+		}
+		r_cells[0] = a_lo;
+		r_cells[1] = a_hi;
+		r_cells[2] = b_lo;
+		r_cells[3] = b_hi;
+		return;
+	}
+	// Block first, inline second, both counted from their start.
+	if (w.block_start_hi) {
+		mirrored(a_lo, a_hi);
+	}
+	if (w.inline_start_hi) {
+		mirrored(b_lo, b_hi);
+	}
+	if (w.vertical) { // the block axis is the horizontal one
+		r_cells[0] = a_lo;
+		r_cells[1] = a_hi;
+		r_cells[2] = b_lo;
+		r_cells[3] = b_hi;
+	} else {
+		r_cells[0] = b_lo;
+		r_cells[1] = b_hi;
+		r_cells[2] = a_lo;
+		r_cells[3] = a_hi;
+	}
+}
+
+void AnchorSession::to_logical(const uint8_t p_cells[4], const WritingDir &p_cb, PositionArea &r_area) {
+	uint8_t block_lo = p_cb.vertical ? p_cells[0] : p_cells[2], block_hi = p_cb.vertical ? p_cells[1] : p_cells[3];
+	uint8_t inline_lo = p_cb.vertical ? p_cells[2] : p_cells[0], inline_hi = p_cb.vertical ? p_cells[3] : p_cells[1];
+	auto mirrored = [](uint8_t &r_lo, uint8_t &r_hi) {
+		const uint8_t lo = r_lo;
+		r_lo = 2 - r_hi;
+		r_hi = 2 - lo;
+	};
+	if (p_cb.block_start_hi) {
+		mirrored(block_lo, block_hi);
+	}
+	if (p_cb.inline_start_hi) {
+		mirrored(inline_lo, inline_hi);
+	}
+	r_area.kind = PositionArea::BLOCK_INLINE;
+	r_area.x_start_based = r_area.y_start_based = true;
+	r_area.x_lo = block_lo;
+	r_area.x_hi = block_hi;
+	r_area.y_lo = inline_lo;
+	r_area.y_hi = inline_hi;
+}
+
+const AlignValue &AnchorSession::align_value(bool p_x) const {
+	return p_x == !cbw.vertical ? style->justify_self : style->align_self;
+}
+
 AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, bool p_active) :
 		ctx(p_ctx), box(p_box), style(p_ctx.b(p_box).style), cb(p_cb), imcb(p_cb), active(p_active) {
 	if (!active) {
 		return;
 	}
-	rtl = style->direction == DIRECTION_RTL;
+	{
+		cbw = WritingDir::of(containing_block_style(ctx, box, style));
+		selfw = WritingDir::of(style);
+	}
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
 	fn_anchor_valid = anchor_valid && (style->position_anchor_auto || !style->position_anchor.is_empty() || ctx.b(box).pseudo != PSEUDO_ELEMENT_NONE);
@@ -73,13 +181,10 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 		const float y1 = CLAMP(ar.position.y, y0, y3), y2 = CLAMP(ar.position.y + ar.size.y, y1, y3);
 		const float xs[4] = { x0, x1, x2, x3 };
 		const float ys[4] = { y0, y1, y2, y3 };
-		int xlo = pa.x_lo, xhi = pa.x_hi;
-		if (pa.x_logical && rtl) {
-			xlo = 2 - pa.x_hi;
-			xhi = 2 - pa.x_lo;
-		}
-		imcb = Rect2(xs[xlo], ys[pa.y_lo], xs[xhi + 1] - xs[xlo], ys[pa.y_hi + 1] - ys[pa.y_lo]);
+		resolve_area(pa, cbw, selfw, cell);
+		imcb = Rect2(xs[cell[0]], ys[cell[2]], xs[cell[1] + 1] - xs[cell[0]], ys[cell[3] + 1] - ys[cell[2]]);
 		area_active = true;
+		used.push_back(anchor_box);
 	}
 	saved_resolver = CalcNode::anchor_resolver;
 	CalcNode::anchor_resolver = this;
@@ -93,31 +198,7 @@ AnchorSession::~AnchorSession() {
 }
 
 BoxId AnchorSession::find_anchor(const StringName &p_name) const {
-	const LocalVector<BoxId> *list = ctx.tree.anchor_index.getptr(p_name);
-	if (!list) {
-		return INVALID_BOX;
-	}
-	BoxId best_before = INVALID_BOX, best_any = INVALID_BOX;
-	for (BoxId c : *list) {
-		if (c == box) {
-			continue;
-		}
-		bool inside = false; // an anchor cannot be inside the box that is positioned against it
-		for (BoxId a = ctx.b(c).parent; a != INVALID_BOX; a = ctx.b(a).parent) {
-			if (a == box) {
-				inside = true;
-				break;
-			}
-		}
-		if (inside) {
-			continue;
-		}
-		best_any = c;
-		if (c < box) {
-			best_before = c;
-		}
-	}
-	return best_before != INVALID_BOX ? best_before : best_any;
+	return ctx.lookup_anchor(box, p_name);
 }
 
 BoxId AnchorSession::default_anchor_box() const {
@@ -143,7 +224,7 @@ BoxId AnchorSession::default_anchor_box() const {
 		const Box &origin = ctx.b(bx.parent);
 		if (origin.style && !origin.style->position_anchor_none) {
 			if (!origin.style->position_anchor.is_empty()) {
-				return find_anchor(origin.style->position_anchor);
+				return ctx.lookup_anchor(bx.parent, origin.style->position_anchor); // as the originating box sees it: the tail itself sits inside it
 			}
 			if (origin.node != INVALID_NODE && origin.pseudo == PSEUDO_ELEMENT_NONE) {
 				const NodeId implicit = ctx.dom.get_implicit_anchor(origin.node);
@@ -209,7 +290,7 @@ uint8_t AnchorSession::side_of(const Rect2 &p_box) const {
 	return ANCHOR_SIDE_OVERLAP;
 }
 
-bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect) {
+bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect, BoxId *r_box) {
 	BoxId a = anchor_box;
 	bool ok = fn_anchor_valid;
 	if (p_has_name) {
@@ -220,6 +301,9 @@ bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2
 		return false;
 	}
 	r_rect = visual_rect(a);
+	if (r_box) {
+		*r_box = a;
+	}
 	return true;
 }
 
@@ -246,8 +330,12 @@ bool AnchorSession::anchor(const StringName &p_name, bool p_has_name, uint8_t p_
 		return false; // anchor() is for the inset properties
 	}
 	Rect2 ar;
-	if (!anchor_rect(p_name, p_has_name, ar)) {
+	BoxId used_box = INVALID_BOX;
+	if (!anchor_rect(p_name, p_has_name, ar, &used_box)) {
 		return false;
+	}
+	if (!used.has(used_box)) {
+		used.push_back(used_box); // position-visibility: anchors-visible looks at the anchors the insets name
 	}
 	const bool horizontal = cur_inset == 1 || cur_inset == 3;
 	const float lo = horizontal ? ar.position.x : ar.position.y;
@@ -279,18 +367,22 @@ bool AnchorSession::anchor(const StringName &p_name, bool p_has_name, uint8_t p_
 			c = hi;
 			break;
 		case CalcNode::ANCHOR_START:
-		case CalcNode::ANCHOR_SELF_START:
-			c = horizontal && rtl ? hi : lo;
+			c = cbw.start_is_hi(horizontal) ? hi : lo;
 			break;
 		case CalcNode::ANCHOR_END:
+			c = cbw.start_is_hi(horizontal) ? lo : hi;
+			break;
+		case CalcNode::ANCHOR_SELF_START:
+			c = selfw.start_is_hi(horizontal) ? hi : lo;
+			break;
 		case CalcNode::ANCHOR_SELF_END:
-			c = horizontal && rtl ? lo : hi;
+			c = selfw.start_is_hi(horizontal) ? lo : hi;
 			break;
 		case CalcNode::ANCHOR_CENTER:
 			c = (lo + hi) * 0.5f;
 			break;
-		case CalcNode::ANCHOR_PERCENT:
-			c = lo + (hi - lo) * p_percent / 100.0f;
+		case CalcNode::ANCHOR_PERCENT: // from the start of the axis, in the containing block's writing mode
+			c = cbw.start_is_hi(horizontal) ? hi - (hi - lo) * p_percent / 100.0f : lo + (hi - lo) * p_percent / 100.0f;
 			break;
 		case CalcNode::ANCHOR_INSIDE:
 			c = (cur_inset == 0 || cur_inset == 3) ? lo : hi;
@@ -326,14 +418,22 @@ bool AnchorSession::anchor_size(const StringName &p_name, bool p_has_name, uint8
 	}
 	switch (p_size) {
 		case CalcNode::ANCHOR_SIZE_WIDTH:
-		case CalcNode::ANCHOR_SIZE_INLINE:
-		case CalcNode::ANCHOR_SIZE_SELF_INLINE:
 			r_value = ar.size.x;
 			return true;
 		case CalcNode::ANCHOR_SIZE_HEIGHT:
-		case CalcNode::ANCHOR_SIZE_BLOCK:
-		case CalcNode::ANCHOR_SIZE_SELF_BLOCK:
 			r_value = ar.size.y;
+			return true;
+		case CalcNode::ANCHOR_SIZE_INLINE:
+			r_value = cbw.vertical ? ar.size.y : ar.size.x;
+			return true;
+		case CalcNode::ANCHOR_SIZE_BLOCK:
+			r_value = cbw.vertical ? ar.size.x : ar.size.y;
+			return true;
+		case CalcNode::ANCHOR_SIZE_SELF_INLINE:
+			r_value = selfw.vertical ? ar.size.y : ar.size.x;
+			return true;
+		case CalcNode::ANCHOR_SIZE_SELF_BLOCK:
+			r_value = selfw.vertical ? ar.size.x : ar.size.y;
 			return true;
 		default:
 			return false;
@@ -341,20 +441,22 @@ bool AnchorSession::anchor_size(const StringName &p_name, bool p_has_name, uint8
 }
 
 AnchorSession::Align AnchorSession::alignment(bool p_x) const {
-	const AlignValue &v = p_x ? style->justify_self : style->align_self;
+	const AlignValue &v = align_value(p_x);
 	switch (v.value) {
 		case ALIGN_STRETCH:
 			return ALIGN_MODE_STRETCH;
 		case ALIGN_START:
 		case ALIGN_FLEX_START:
-		case ALIGN_SELF_START:
 		case ALIGN_BASELINE:
 		case ALIGN_LAST_BASELINE:
-			return p_x && rtl ? ALIGN_MODE_END : ALIGN_MODE_START;
+			return cbw.start_is_hi(p_x) ? ALIGN_MODE_END : ALIGN_MODE_START;
+		case ALIGN_SELF_START:
+			return selfw.start_is_hi(p_x) ? ALIGN_MODE_END : ALIGN_MODE_START;
 		case ALIGN_END:
 		case ALIGN_FLEX_END:
+			return cbw.start_is_hi(p_x) ? ALIGN_MODE_START : ALIGN_MODE_END;
 		case ALIGN_SELF_END:
-			return p_x && rtl ? ALIGN_MODE_START : ALIGN_MODE_END;
+			return selfw.start_is_hi(p_x) ? ALIGN_MODE_START : ALIGN_MODE_END;
 		case ALIGN_LEFT:
 			return p_x ? ALIGN_MODE_START : ALIGN_MODE_NORMAL;
 		case ALIGN_RIGHT:
@@ -370,13 +472,7 @@ AnchorSession::Align AnchorSession::alignment(bool p_x) const {
 		return ALIGN_MODE_NORMAL;
 	}
 	// `normal` in a position-area: against the anchor's side of the cell, centred on the anchor when the area spans it.
-	const PositionArea &pa = style->position_area;
-	int lo = p_x ? pa.x_lo : pa.y_lo, hi = p_x ? pa.x_hi : pa.y_hi;
-	if (p_x && pa.x_logical && rtl) {
-		const int l = 2 - hi;
-		hi = 2 - lo;
-		lo = l;
-	}
+	const int lo = p_x ? cell[0] : cell[2], hi = p_x ? cell[1] : cell[3];
 	if (hi <= 1 && lo == 0) {
 		return ALIGN_MODE_END;
 	}
@@ -392,7 +488,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 	const float range_hi = cb_size - (p_hi_auto ? 0.0f : p_inset_hi);
 	const float outer = p_size + p_margin_lo + p_margin_hi;
 	// Safe alignment (the default for an abspos box): what does not fit in the space starts at its start.
-	const AlignValue &av = p_x ? style->justify_self : style->align_self;
+	const AlignValue &av = align_value(p_x);
 	if (!av.unsafe && outer > range_hi - range_lo && p_align != ALIGN_MODE_START && p_align != ALIGN_MODE_ANCHOR_CENTER) {
 		return snap_lu(range_lo + p_margin_lo);
 	}
@@ -426,6 +522,62 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Finding an anchor
+
+// The nearest box from p_box up (p_box itself first) whose anchor-scope covers the name; INVALID_BOX when none does.
+BoxId FlowCtx::anchor_scope_of(BoxId p_box, const StringName &p_name) {
+	for (BoxId a = p_box; a != INVALID_BOX; a = b(a).parent) {
+		const ComputedStyle *as = b(a).style;
+		if (as && (as->anchor_scope_all || !as->anchor_scope_names.is_empty()) && as->scopes_anchor_name(p_name)) {
+			return a;
+		}
+	}
+	return INVALID_BOX;
+}
+
+// The anchor a positioned box finds under a name (CSS Anchor Positioning 1, 2.2 "acceptable anchor element"): a box with the name that is
+// not the box or inside it, that is inside the box's containing block, that is not absolutely positioned after the box in tree order
+// (its own place may depend on this one), and that sits in the same anchor-scope; of those, the last in tree order, which is what Chrome
+// picks whether it comes before or after the box.
+BoxId FlowCtx::lookup_anchor(BoxId p_box, const StringName &p_name) {
+	const LocalVector<BoxId> *list = tree.anchor_index.getptr(p_name);
+	if (!list) {
+		return INVALID_BOX;
+	}
+	const BoxId scope = anchor_scope_of(p_box, p_name);
+	const BoxId cb = b(p_box).containing_block != INVALID_BOX ? b(p_box).containing_block : 0;
+	BoxId best = INVALID_BOX;
+	for (BoxId c : *list) {
+		if (c == p_box) {
+			continue;
+		}
+		const Box &cbx = b(c);
+		if (cbx.style && (cbx.style->position == POSITION_ABSOLUTE || cbx.style->position == POSITION_FIXED) && c > p_box) {
+			continue;
+		}
+		bool inside = false; // an anchor cannot be inside the box that is positioned against it
+		bool in_cb = cb == 0; // and has to be inside the containing block (the viewport holds everything)
+		for (BoxId a = cbx.parent; a != INVALID_BOX; a = b(a).parent) {
+			if (a == p_box) {
+				inside = true;
+				break;
+			}
+			if (a == cb) {
+				in_cb = true;
+			}
+		}
+		if (inside || !in_cb) {
+			continue;
+		}
+		if (anchor_scope_of(c, p_name) != scope) {
+			continue;
+		}
+		best = c;
+	}
+	return best;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The pass
 
 void FlowCtx::defer_anchored(BoxId p_box) {
@@ -444,29 +596,26 @@ void FlowCtx::defer_anchored(BoxId p_box) {
 
 namespace {
 
+// What a try tactic does, in physical terms, for the writing mode of the containing block: flip-block and flip-inline mirror one axis (the
+// vertical one when the block axis is, or the inline axis is, vertical), flip-start swaps block-start with inline-start (and the ends).
+struct FlipCtx {
+	int tactic = 0;
+	bool mirror_vertical = true; // flip-block, flip-inline: the axis that is mirrored is the vertical one
+	uint8_t side_map[4] = { 0, 1, 2, 3 }; // flip-start: where each physical side (top, right, bottom, left) goes
+};
+
 // The side and size keywords of an anchor() or anchor-size() after a flip tactic (CSS Anchor Positioning 1, 5.2.1).
-uint8_t flipped_side(uint8_t p_side, int p_tactic, bool p_vertical_property) {
+uint8_t flipped_side(uint8_t p_side, const FlipCtx &p_flip, bool p_vertical_property) {
 	using N = CalcNode;
-	if (p_tactic == PositionTryOption::FLIP_BLOCK && p_vertical_property) {
+	if (p_flip.tactic == PositionTryOption::FLIP_BLOCK || p_flip.tactic == PositionTryOption::FLIP_INLINE) {
+		if (p_vertical_property != p_flip.mirror_vertical) {
+			return p_side; // the other axis keeps its sides
+		}
 		switch (p_side) {
 			case N::ANCHOR_TOP:
 				return N::ANCHOR_BOTTOM;
 			case N::ANCHOR_BOTTOM:
 				return N::ANCHOR_TOP;
-			case N::ANCHOR_START:
-				return N::ANCHOR_END;
-			case N::ANCHOR_END:
-				return N::ANCHOR_START;
-			case N::ANCHOR_SELF_START:
-				return N::ANCHOR_SELF_END;
-			case N::ANCHOR_SELF_END:
-				return N::ANCHOR_SELF_START;
-			default:
-				return p_side;
-		}
-	}
-	if (p_tactic == PositionTryOption::FLIP_INLINE && !p_vertical_property) {
-		switch (p_side) {
 			case N::ANCHOR_LEFT:
 				return N::ANCHOR_RIGHT;
 			case N::ANCHOR_RIGHT:
@@ -483,16 +632,20 @@ uint8_t flipped_side(uint8_t p_side, int p_tactic, bool p_vertical_property) {
 				return p_side;
 		}
 	}
-	if (p_tactic == PositionTryOption::FLIP_START) {
+	if (p_flip.tactic == PositionTryOption::FLIP_START) {
+		auto physical = [&](int p_index) {
+			static const uint8_t sides[4] = { N::ANCHOR_TOP, N::ANCHOR_RIGHT, N::ANCHOR_BOTTOM, N::ANCHOR_LEFT };
+			return sides[p_flip.side_map[p_index]];
+		};
 		switch (p_side) {
 			case N::ANCHOR_TOP:
-				return N::ANCHOR_LEFT;
-			case N::ANCHOR_LEFT:
-				return N::ANCHOR_TOP;
-			case N::ANCHOR_BOTTOM:
-				return N::ANCHOR_RIGHT;
+				return physical(0);
 			case N::ANCHOR_RIGHT:
-				return N::ANCHOR_BOTTOM;
+				return physical(1);
+			case N::ANCHOR_BOTTOM:
+				return physical(2);
+			case N::ANCHOR_LEFT:
+				return physical(3);
 			case N::ANCHOR_SIZE_WIDTH:
 				return N::ANCHOR_SIZE_HEIGHT;
 			case N::ANCHOR_SIZE_HEIGHT:
@@ -512,7 +665,7 @@ uint8_t flipped_side(uint8_t p_side, int p_tactic, bool p_vertical_property) {
 	return p_side;
 }
 
-Ref<CalcNode> flip_calc(const CalcNode *p_node, int p_tactic, bool p_vertical_property) {
+Ref<CalcNode> flip_calc(const CalcNode *p_node, const FlipCtx &p_flip, bool p_vertical_property) {
 	Ref<CalcNode> n;
 	n.instantiate();
 	n->op = p_node->op;
@@ -524,20 +677,20 @@ Ref<CalcNode> flip_calc(const CalcNode *p_node, int p_tactic, bool p_vertical_pr
 	n->anchor_side = p_node->anchor_side;
 	n->anchor_percent = p_node->anchor_percent;
 	if (p_node->op == CalcNode::OP_ANCHOR) {
-		n->anchor_side = flipped_side(p_node->anchor_side, p_tactic, p_vertical_property);
-		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && ((p_tactic == PositionTryOption::FLIP_BLOCK && p_vertical_property) || (p_tactic == PositionTryOption::FLIP_INLINE && !p_vertical_property))) {
+		n->anchor_side = flipped_side(p_node->anchor_side, p_flip, p_vertical_property);
+		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && p_flip.tactic != PositionTryOption::FLIP_START && p_vertical_property == p_flip.mirror_vertical) {
 			n->anchor_percent = 100.0f - p_node->anchor_percent;
 		}
 	} else if (p_node->op == CalcNode::OP_ANCHOR_SIZE) {
-		n->anchor_side = flipped_side(p_node->anchor_side, p_tactic, p_vertical_property);
+		n->anchor_side = flipped_side(p_node->anchor_side, p_flip, p_vertical_property);
 	}
 	for (const Ref<CalcNode> &a : p_node->args) {
-		n->args.push_back(flip_calc(a.ptr(), p_tactic, p_vertical_property));
+		n->args.push_back(flip_calc(a.ptr(), p_flip, p_vertical_property));
 	}
 	return n;
 }
 
-Length flip_length(const Length &p_length, int p_tactic, bool p_vertical_property) {
+Length flip_length(const Length &p_length, const FlipCtx &p_flip, bool p_vertical_property) {
 	if (p_length.calc.is_null()) {
 		return p_length;
 	}
@@ -546,7 +699,7 @@ Length flip_length(const Length &p_length, int p_tactic, bool p_vertical_propert
 		return p_length;
 	}
 	Length l = p_length;
-	l.calc = flip_calc(node, p_tactic, p_vertical_property);
+	l.calc = flip_calc(node, p_flip, p_vertical_property);
 	return l;
 }
 
@@ -582,56 +735,76 @@ AlignValue mirror_align(AlignValue p_value) {
 	return p_value;
 }
 
-void flip_style(ComputedStyle &s, int p_tactic) {
+void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const WritingDir &p_self) {
 	const ComputedStyle old = s;
-	if (p_tactic == PositionTryOption::FLIP_BLOCK) {
-		s.inset[0] = flip_length(old.inset[2], p_tactic, true);
-		s.inset[2] = flip_length(old.inset[0], p_tactic, true);
-		s.margin[0] = old.margin[2];
-		s.margin[2] = old.margin[0];
-		if (old.position_area.is_set) {
-			s.position_area.y_lo = 2 - old.position_area.y_hi;
-			s.position_area.y_hi = 2 - old.position_area.y_lo;
+	FlipCtx fc;
+	fc.tactic = p_tactic;
+	uint8_t cells[4];
+	if (old.position_area.is_set) {
+		AnchorSession::resolve_area(old.position_area, p_cb, p_self, cells);
+	}
+	if (p_tactic == PositionTryOption::FLIP_BLOCK || p_tactic == PositionTryOption::FLIP_INLINE) {
+		// The block axis is the vertical one in a horizontal writing mode, the horizontal one in a vertical mode.
+		fc.mirror_vertical = (p_tactic == PositionTryOption::FLIP_BLOCK) == !p_cb.vertical;
+		const int lo = fc.mirror_vertical ? 0 : 3, hi = fc.mirror_vertical ? 2 : 1; // top and bottom, or left and right
+		s.inset[lo] = flip_length(old.inset[hi], fc, fc.mirror_vertical);
+		s.inset[hi] = flip_length(old.inset[lo], fc, fc.mirror_vertical);
+		s.margin[lo] = old.margin[hi];
+		s.margin[hi] = old.margin[lo];
+		for (int k : { fc.mirror_vertical ? 3 : 0, fc.mirror_vertical ? 1 : 2 }) {
+			s.inset[k] = flip_length(old.inset[k], fc, !fc.mirror_vertical);
 		}
-		s.align_self = mirror_align(old.align_self);
-		s.inset[1] = flip_length(old.inset[1], p_tactic, false);
-		s.inset[3] = flip_length(old.inset[3], p_tactic, false);
-	} else if (p_tactic == PositionTryOption::FLIP_INLINE) {
-		s.inset[1] = flip_length(old.inset[3], p_tactic, false);
-		s.inset[3] = flip_length(old.inset[1], p_tactic, false);
-		s.margin[1] = old.margin[3];
-		s.margin[3] = old.margin[1];
 		if (old.position_area.is_set) {
-			s.position_area.x_lo = 2 - old.position_area.x_hi;
-			s.position_area.x_hi = 2 - old.position_area.x_lo;
+			uint8_t *c = fc.mirror_vertical ? cells + 2 : cells;
+			const uint8_t c_lo = c[0];
+			c[0] = 2 - c[1];
+			c[1] = 2 - c_lo;
 		}
-		s.justify_self = mirror_align(old.justify_self);
-		s.inset[0] = flip_length(old.inset[0], p_tactic, true);
-		s.inset[2] = flip_length(old.inset[2], p_tactic, true);
+		// justify-self runs along the inline axis, align-self along the block axis.
+		const bool mirrored_is_inline = (p_tactic == PositionTryOption::FLIP_INLINE);
+		if (mirrored_is_inline) {
+			s.justify_self = mirror_align(old.justify_self);
+		} else {
+			s.align_self = mirror_align(old.align_self);
+		}
 	} else if (p_tactic == PositionTryOption::FLIP_START) {
-		// Across the diagonal: top and left trade places, so do bottom and right, and the sizes and alignments follow.
-		s.inset[0] = flip_length(old.inset[3], p_tactic, false);
-		s.inset[3] = flip_length(old.inset[0], p_tactic, true);
-		s.inset[2] = flip_length(old.inset[1], p_tactic, false);
-		s.inset[1] = flip_length(old.inset[2], p_tactic, true);
-		s.margin[0] = old.margin[3];
-		s.margin[3] = old.margin[0];
-		s.margin[2] = old.margin[1];
-		s.margin[1] = old.margin[2];
-		s.width = flip_length(old.height, p_tactic, true);
-		s.height = flip_length(old.width, p_tactic, false);
-		s.min_width = flip_length(old.min_height, p_tactic, true);
-		s.min_height = flip_length(old.min_width, p_tactic, false);
-		s.max_width = flip_length(old.max_height, p_tactic, true);
-		s.max_height = flip_length(old.max_width, p_tactic, false);
+		// Block-start and inline-start trade places, so do the ends: across a diagonal, the sizes and alignments follow.
+		const int bs = !p_cb.vertical ? 0 : (p_cb.block_start_hi ? 1 : 3);
+		const int is = !p_cb.vertical ? (p_cb.inline_start_hi ? 1 : 3) : (p_cb.inline_start_hi ? 2 : 0);
+		fc.side_map[bs] = is;
+		fc.side_map[is] = bs;
+		fc.side_map[(bs + 2) % 4] = (is + 2) % 4;
+		fc.side_map[(is + 2) % 4] = (bs + 2) % 4;
+		for (int k = 0; k < 4; k++) {
+			s.inset[k] = flip_length(old.inset[fc.side_map[k]], fc, fc.side_map[k] % 2 == 0);
+			s.margin[k] = old.margin[fc.side_map[k]];
+		}
+		s.width = flip_length(old.height, fc, true);
+		s.height = flip_length(old.width, fc, false);
+		s.min_width = flip_length(old.min_height, fc, true);
+		s.min_height = flip_length(old.min_width, fc, false);
+		s.max_width = flip_length(old.max_height, fc, true);
+		s.max_height = flip_length(old.max_width, fc, false);
 		if (old.position_area.is_set) {
-			s.position_area.x_lo = old.position_area.y_lo;
-			s.position_area.x_hi = old.position_area.y_hi;
-			s.position_area.y_lo = old.position_area.x_lo;
-			s.position_area.y_hi = old.position_area.x_hi;
+			PositionArea logical;
+			AnchorSession::to_logical(cells, p_cb, logical);
+			const uint8_t block_lo = logical.x_lo, block_hi = logical.x_hi;
+			logical.x_lo = logical.y_lo; // the block cells become the inline ones and the other way
+			logical.x_hi = logical.y_hi;
+			logical.y_lo = block_lo;
+			logical.y_hi = block_hi;
+			AnchorSession::resolve_area(logical, p_cb, p_self, cells);
 		}
 		s.align_self = old.justify_self;
 		s.justify_self = old.align_self;
+	}
+	if (old.position_area.is_set) {
+		s.position_area.kind = PositionArea::PHYSICAL;
+		s.position_area.x_start_based = s.position_area.y_start_based = false;
+		s.position_area.x_lo = cells[0];
+		s.position_area.x_hi = cells[1];
+		s.position_area.y_lo = cells[2];
+		s.position_area.y_hi = cells[3];
 	}
 }
 
@@ -641,7 +814,7 @@ bool allowed_in_position_try(CssProp p_prop) {
 
 // The style of a box with one position-try option applied to its own: a @position-try rule's declarations, then the tactics, or
 // the option's position-area.
-bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base, const PositionTryOption &p_option, const Vector2 &p_viewport, ComputedStyle &r_out) {
+bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base, const PositionTryOption &p_option, const Vector2 &p_viewport, const WritingDir &p_cb_writing, ComputedStyle &r_out) {
 	r_out = p_base;
 	if (p_option.area.is_set) {
 		r_out.position_area = p_option.area;
@@ -685,7 +858,7 @@ bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base,
 		}
 	}
 	for (int i = 0; i < p_option.tactic_count; i++) {
-		flip_style(r_out, p_option.tactics[i]);
+		flip_style(r_out, p_option.tactics[i], p_cb_writing, WritingDir::of(&r_out));
 	}
 	return true;
 }
@@ -729,11 +902,23 @@ struct TrialResult {
 	Rect2 margin_box;
 	Rect2 avail;
 	bool failed = false;
+	LocalVector<BoxId> refs; // the anchors the box was positioned by
 };
 
 } // namespace
 
 void FlowCtx::layout_anchored_box(BoxId p_box) {
+	const uint8_t was_frame = seat_in_page_frame(p_box);
+	if (was_frame != FRAME_H && !tree.anchored_static.has(p_box) && !b(p_box).has_static_area) {
+		// The flow met the box in a vertical containing block: its static position is the corner where the flow would start the box
+		// (a vertical-rl block starts at the right, sideways-lr lines start at the bottom, right-to-left lines at the end of the column).
+		Box &sb = b(p_box);
+		const BoxId cbx = sb.containing_block != INVALID_BOX ? sb.containing_block : 0;
+		const ComputedStyle *cbs = b(cbx).pstyle ? b(cbx).pstyle : b(cbx).style;
+		const bool inline_rtl = cbs && cbs->direction == DIRECTION_RTL;
+		sb.static_corner_x = was_frame == FRAME_RL ? 2 : 0;
+		sb.static_corner_y = (was_frame == FRAME_SLR) != inline_rtl ? 2 : 0;
+	}
 	tree.anchored_state[p_box] = 2;
 	const bool saved_trial = tree.anchor_trial;
 	LocalVector<BoxId> saved_deferred;
@@ -767,6 +952,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 	const BoxId cb_id = bx.containing_block != INVALID_BOX ? bx.containing_block : 0;
 	const Rect2 cbr = positioned_cb_rect(cb_id);
 	const Vector2 viewport(tree.viewport_width, tree.viewport_height);
+	const WritingDir cb_writing = WritingDir::of(containing_block_style(*this, p_box, base));
 
 	auto trial = [&](const ComputedStyle *p_style) {
 		b(p_box).style = p_style;
@@ -779,6 +965,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		r.margin_box = Rect2(nb.border_rect.position.x - nb.margin.left, nb.border_rect.position.y - nb.margin.top, nb.border_rect.size.x + nb.margin.left + nb.margin.right, nb.border_rect.size.y + nb.margin.top + nb.margin.bottom);
 		r.avail = tree.anchor_last_avail;
 		r.failed = tree.anchor_last_failed;
+		r.refs = tree.anchor_last_refs;
 		const float eps = 0.02f;
 		r.fits = r.margin_box.position.x >= r.avail.position.x - eps && r.margin_box.position.y >= r.avail.position.y - eps && r.margin_box.position.x + r.margin_box.size.x <= r.avail.position.x + r.avail.size.x + eps && r.margin_box.position.y + r.margin_box.size.y <= r.avail.position.y + r.avail.size.y + eps;
 		return r;
@@ -798,7 +985,7 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		const bool ranked = base->position_try_order != 0;
 		for (const PositionTryOption &opt : base->position_try_fallbacks) {
 			ComputedStyle *s = memnew(ComputedStyle);
-			if (!make_option_style(styles, *base, opt, viewport, *s)) {
+			if (!make_option_style(styles, *base, opt, viewport, cb_writing, *s)) {
 				memdelete(s);
 				continue;
 			}
@@ -819,10 +1006,13 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 				const Rect2 &a = results[p_i].avail;
 				switch (base->position_try_order) {
 					case 1:
-					case 4:
 						return a.size.x;
-					default:
+					case 2:
 						return a.size.y;
+					case 3: // most-block-size: the block axis of the containing block
+						return cb_writing.vertical ? a.size.x : a.size.y;
+					default: // most-inline-size
+						return cb_writing.vertical ? a.size.y : a.size.x;
 				}
 			};
 			for (uint32_t i = 1; i < order.size(); i++) { // a stable insertion sort, the most room first
@@ -872,7 +1062,13 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 		hidden = hidden || result.failed;
 	}
 	if (vis & ComputedStyle::POSITION_VISIBILITY_ANCHORS_VISIBLE) {
-		hidden = hidden || anchor_clipped(p_box, chosen);
+		// Chrome hides the box when every anchor it is positioned by is out of sight (one that is in view keeps it, and so does a box that
+		// only names a default anchor or reads anchor-size()).
+		bool all_clipped = !result.refs.is_empty();
+		for (BoxId ref : result.refs) {
+			all_clipped = all_clipped && anchor_clipped(p_box, ref);
+		}
+		hidden = hidden || all_clipped;
 	}
 	fb.position_hidden = hidden;
 	{
@@ -913,41 +1109,22 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 	}
 }
 
-// position-visibility: anchors-visible hides the box while its anchor is clipped away by an ancestor's overflow (at no scroll;
-// layout places boxes where they sit before the scroll offset moves them).
-bool FlowCtx::anchor_clipped(BoxId p_box, const ComputedStyle *p_style) {
-	if (p_style->position_anchor_none) {
-		return false;
-	}
-	BoxId anchor = INVALID_BOX;
-	if (!p_style->position_anchor.is_empty()) {
-		const LocalVector<BoxId> *list = tree.anchor_index.getptr(p_style->position_anchor);
-		if (list && !list->is_empty()) {
-			anchor = (*list)[list->size() - 1];
-			for (BoxId c : *list) {
-				if (c < p_box) {
-					anchor = c;
-				}
-			}
-		}
-	} else if (b(p_box).node != INVALID_NODE) {
-		const NodeId implicit = dom.get_implicit_anchor(b(p_box).node);
-		if (implicit != INVALID_NODE) {
-			const HashMap<NodeId, BoxId>::Iterator it = tree.node_to_box.find(implicit);
-			if (it) {
-				anchor = it->value;
-			}
-		}
-	}
-	if (anchor == INVALID_BOX) {
-		return false;
-	}
-	// The anchor as it is drawn inside each clip: shifted by the scroll of the containers from it up to and including that clip.
-	const Rect2 drawn = b(anchor).border_rect;
+// position-visibility: anchors-visible: whether an anchor is out of sight, clipped away by an overflow of the boxes it is drawn inside
+// (from its containing block chain up to the positioned box's own ancestors), counting the scroll of the containers from the anchor up
+// to each clip. An anchor with no area is in sight while its point is in the clip (the edge included).
+bool FlowCtx::anchor_clipped(BoxId p_box, BoxId p_anchor) {
+	const Rect2 drawn = b(p_anchor).border_rect;
 	Vector2 shift;
-	for (BoxId a = b(anchor).parent; a != INVALID_BOX; a = b(a).parent) {
+	BoxId a = p_anchor;
+	while (true) {
+		const Box &cur = b(a);
+		const bool out_of_flow = cur.style && (cur.style->position == POSITION_ABSOLUTE || cur.style->position == POSITION_FIXED) && cur.containing_block != INVALID_BOX;
+		a = out_of_flow ? cur.containing_block : cur.parent; // what clips a box is the chain of its containing blocks
+		if (a == INVALID_BOX || a == 0) {
+			break;
+		}
 		const Box &ab = b(a);
-		if (!ab.style || ab.type == BOX_INLINE || ab.type == BOX_TEXT || a == 0) {
+		if (!ab.style || ab.type == BOX_INLINE || ab.type == BOX_TEXT) {
 			continue;
 		}
 		// A box the positioned one is inside of clips it too: no reason to hide it for that.
@@ -965,11 +1142,13 @@ bool FlowCtx::anchor_clipped(BoxId p_box, const ComputedStyle *p_style) {
 			shift += ab.scroll_position();
 		}
 		if (ab.style->overflow_x != OVERFLOW_VISIBLE || ab.style->overflow_y != OVERFLOW_VISIBLE) {
-			const Rect2 seen = Rect2(drawn.position - shift, drawn.size).intersection(ab.padding_rect());
-			if (drawn.has_area() ? !seen.has_area() : false) {
-				return true;
-			}
-			if (!drawn.has_area() && !ab.padding_rect().has_point(drawn.position - shift)) {
+			const Rect2 clip = ab.padding_rect();
+			const Vector2 at = drawn.position - shift;
+			if (drawn.has_area()) {
+				if (!Rect2(at, drawn.size).intersection(clip).has_area()) {
+					return true;
+				}
+			} else if (at.x < clip.position.x || at.y < clip.position.y || at.x > clip.position.x + clip.size.x || at.y > clip.position.y + clip.size.y) {
 				return true;
 			}
 		}
@@ -1025,7 +1204,12 @@ void LayoutEngine::reposition_anchored(const Dom &p_dom, const StyleResult &p_st
 		r_tree.anchored_state[id] = 1;
 		r_tree.anchored.push_back(id);
 	}
+	// A box of a vertical flow is laid out in the frames it sits in: give the boxes theirs for the length of the pass.
+	const bool framed = r_tree.has_flows && ctx.assign_frames();
 	ctx.layout_anchored();
+	if (framed) {
+		ctx.restore_frames();
+	}
 }
 
 } // namespace HtmlUI
