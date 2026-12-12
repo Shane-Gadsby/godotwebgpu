@@ -1618,6 +1618,30 @@ void build_children_in_scope(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element
 			}
 		}
 	}
+	// A <details> with no <summary> shows the one its shadow tree supplies: a disclosure marker and "Details" (Chrome 159, one line high).
+	if (dom.get(p_element).tag == StringName("details") && !dom.get(p_element).internal) {
+		bool has_summary = false;
+		for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE && !has_summary; c = dom.get(c).next_sibling) {
+			has_summary = dom.get(c).type == NODE_ELEMENT && dom.get(c).tag == StringName("summary");
+		}
+		const ComputedStyle *details_style = p_ctx.styles.get(dom, p_element);
+		if (!has_summary && details_style) {
+			BoxId parent = split_tail_of(p_ctx, p_parent_in);
+			ComputedStyle *item_style = p_ctx.make_anonymous_style(details_style, DISPLAY_LIST_ITEM);
+			item_style->list_style_type = dom.has_attribute(p_element, StringName("open")) ? 14 : 13;
+			item_style->list_style_position = 1;
+			BoxId item = add_box(p_ctx, BOX_BLOCK_CONTAINER, INVALID_NODE, p_ctx.make_anonymous_style(details_style, DISPLAY_BLOCK), PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(item).establishes_bfc = false;
+			p_ctx.b(item).has_inline_children = true;
+			append_child_box(p_ctx, parent, item);
+			build_list_marker(p_ctx, item, p_element, item_style);
+			ComputedStyle *text_style = p_ctx.make_anonymous_style(details_style, DISPLAY_INLINE);
+			BoxId text = add_box(p_ctx, BOX_TEXT, INVALID_NODE, text_style, PSEUDO_ELEMENT_NONE, true);
+			p_ctx.b(text).inline_level = true;
+			p_ctx.b(text).text = "Details";
+			append_child_box(p_ctx, item, text);
+		}
+	}
 	// The children in the order they are shown in: the DOM's, except that a translated paragraph may order its elements otherwise.
 	LocalVector<NodeId> shown_children;
 	for (NodeId c = dom.get(p_element).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {

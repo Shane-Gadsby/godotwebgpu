@@ -1298,7 +1298,7 @@ FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {
 	m.line_gap = vertical.valid ? Math::round(vertical.line_gap * fs) : 0.0f;
 	m.x_height = glyph_top(m.font, 'x', S) * k;
 	m.cap_height = glyph_top(m.font, 'H', S) * k;
-	m.zero_advance = m.font->get_char_size('0', S).x * k;
+	m.zero_advance = m.font->get_char_size('0', S).x * k * (fs > 0.0f ? Math::floor(fs * 64.0f) / 64.0f / fs : 1.0f); // Skia sizes in 26.6 fixed point: 13.333 px is 13.328 px, so `34ch` of a 0.6 em font is 271.9, not 272.04
 	if (m.x_height <= 0.0f) {
 		m.x_height = fs * 0.5f;
 	}
