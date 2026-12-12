@@ -2374,9 +2374,13 @@ class Builder {
 	// then -godot-shader-params (or the arguments of shader()), then the script's. `-godot-material` names a ShaderMaterial or a
 	// .gdshader; a lone `url()` or `shader()` in `filter` is the same thing (fork extension: filter: url(res://shaders/glow.gdshader)).
 	// Returns the index into DisplayList::materials, or -1 when the element has none that loads.
-	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true) {
+	int add_material(const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_inner = Transform2D(), bool p_pointer = true, const FilterFunction *p_function = nullptr) {
 		String url = p_style.godot_material;
 		const Vector<ShaderParam> *function_args = nullptr;
+		if (p_function) {
+			url = p_function->url; // one step of a filter list that mixes shaders and CSS functions
+			function_args = &p_function->shader_args;
+		}
 		if (url.is_empty() && p_style.filter.size() == 1 && (p_style.filter[0].kind == FilterFunction::URL || p_style.filter[0].kind == FilterFunction::SHADER)) {
 			url = p_style.filter[0].url;
 			function_args = &p_style.filter[0].shader_args;
@@ -2526,7 +2530,7 @@ class Builder {
 		bool overlap = false;
 		bool nesting = false;
 	};
-	OpacityScan scan_opacity(BoxId p_id, int p_depth = 0) {
+	OpacityScan scan_opacity(BoxId p_id, int p_depth = 0, bool p_own_clip_nests = true) {
 		struct Unit {
 			Rect2 rect;
 			BoxId owner;
@@ -2591,8 +2595,8 @@ class Builder {
 						res.nesting = true;
 					}
 				}
-				if (st->clip_path.kind != ClipPath::NONE || (clips(id) && make_border_shape(bx, *st).is_rounded())) {
-					res.nesting = true;
+				if (st->clip_path.kind != ClipPath::NONE || ((id != p_id || p_own_clip_nests) && clips(id) && make_border_shape(bx, *st).is_rounded())) {
+					res.nesting = true; // (a filter's own rounded clip is the shader's, so it does not count for a filter)
 				}
 				if (st->visibility == VISIBILITY_VISIBLE) {
 					bool image = false;
@@ -2642,6 +2646,65 @@ class Builder {
 			}
 		}
 		return res;
+	}
+
+	// Whether a filter list has a shader (url(), shader()) and a CSS function together.
+	static bool filter_is_mixed(const ComputedStyle &p_style) {
+		bool shader = false;
+		bool css = false;
+		for (const FilterFunction &f : p_style.filter) {
+			if (f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) {
+				shader = true;
+			} else {
+				css = true;
+			}
+		}
+		return shader && css;
+	}
+
+	// The steps of a filter list that mixes shaders and CSS functions: a run of CSS functions is one filter step, a shader one material
+	// step. Each step covers what its input does, grown by the blur or shadows of the step (a shader covers the element's box and the
+	// material's margin, as it does alone). Empty when no step loads.
+	Vector<ViewportStage> build_filter_chain(BoxId p_id, const Box &p_box, const ComputedStyle &p_style, const Transform2D &p_xf) {
+		Vector<ViewportStage> stages;
+		Rect2 rect = ink_rect(p_id);
+		const int n = p_style.filter.size();
+		int i = 0;
+		while (i < n) {
+			const FilterFunction &f = p_style.filter[i];
+			ViewportStage stage;
+			if (f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) {
+				const int m = add_material(p_box, p_style, p_xf, true, &f);
+				i++;
+				if (m < 0) {
+					continue; // does not load: left out (said once)
+				}
+				stage.material = m;
+				stage.hash = out.materials[m].params_hash;
+				stage.rect = p_box.border_rect.grow(MAX(p_style.godot_material_margin, 0.0f));
+			} else {
+				Vector<FilterFunction> run;
+				while (i < n && p_style.filter[i].kind != FilterFunction::URL && p_style.filter[i].kind != FilterFunction::SHADER) {
+					run.push_back(p_style.filter[i++]);
+				}
+				FilterSpec spec;
+				float margin[4];
+				if (!html_ui_compile_filters(run, spec, margin)) {
+					continue;
+				}
+				const Vector2 from(Math::floor(rect.position.x - margin[0]) - 1.0f, Math::floor(rect.position.y - margin[1]) - 1.0f);
+				const Vector2 to(Math::ceil(rect.position.x + rect.size.x + margin[2]) + 1.0f, Math::ceil(rect.position.y + rect.size.y + margin[3]) + 1.0f);
+				spec.rect = Rect2(from, to - from);
+				spec.hash = html_ui_hash_filter_spec(spec);
+				out.filters.push_back(spec);
+				stage.filter = out.filters.size() - 1;
+				stage.hash = spec.hash;
+				stage.rect = spec.rect;
+			}
+			rect = stage.rect;
+			stages.push_back(stage);
+		}
+		return stages;
 	}
 
 	// `filter`: the FilterSpec of the element's layer, or -1 when the list changes nothing. The layer's own draw covers the element's
@@ -3135,13 +3198,19 @@ class Builder {
 		if (st && !st->box_reflect.none && reflect_depth == 0 && p_id != root_box && b.type != BOX_TEXT && !b.anonymous) {
 			paint_reflection(p_id, b, *st);
 		}
-		const int material = st ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
+		// A filter list that mixes shaders and CSS functions is a chain of steps, each drawn into a viewport for the next.
+		Vector<ViewportStage> chain_stages;
+		if (st && !projected && p_id != root_box && b.type != BOX_TEXT && !b.anonymous && real_depth == 0 && st->godot_material.is_empty() && st->mix_blend_mode == BLEND_NORMAL && !st->isolation_isolate && (isolate_needed.is_empty() || !isolate_needed[p_id]) && filter_is_mixed(*st)) {
+			chain_stages = build_filter_chain(p_id, b, *st, has_xf2d ? xf2d : Transform2D());
+		}
+		const bool chain = !chain_stages.is_empty();
+		const int material = (st && !chain) ? add_material(b, *st, has_xf2d ? xf2d : Transform2D(), !projected) : -1;
 		// A -godot-material takes the layer's one material: it wins over a filter on the same element.
 		RoundedRect own_clip;
 		if (clip && st && !st->filter.is_empty()) {
 			own_clip = inset_shape(make_border_shape(b, *st), b.border);
 		}
-		const int filter_index = (st && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
+		const int filter_index = (st && !chain && material < 0 && !st->filter.is_empty()) ? add_filter(p_id, *st, &own_clip) : -1;
 		// mask-image: a canvas group like a filter or a material, so one of those on the element, or a group around it, wins over the mask.
 		ResolvedClip path_clip;
 		bool has_path_clip = false;
@@ -3165,10 +3234,18 @@ class Builder {
 			const bool isolate = st->isolation_isolate || (!isolate_needed.is_empty() && isolate_needed[p_id]);
 			if (st->mix_blend_mode != BLEND_NORMAL || isolate) {
 				viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, has_xf2d ? xf2d : Transform2D());
+			} else if (chain) {
+				viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
+				if (viewport_index >= 0) {
+					ViewportSpec &vs = out.viewports.write[viewport_index];
+					vs.stages = chain_stages;
+					vs.inherited = inherited_alpha;
+					vs.hash = html_ui_hash_viewport_spec(vs);
+				}
 			} else if (filter_index >= 0 && material < 0) {
 				// A filter around things that need canvas groups of their own (rounded clips, filters, masks, shaders, backdrop
 				// filters): the element is drawn into a viewport, and the filter's group takes its picture.
-				const OpacityScan scan = scan_opacity(p_id);
+				const OpacityScan scan = scan_opacity(p_id, 0, false);
 				if (scan.nesting || has_path_clip) {
 					viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, -1, has_xf2d ? xf2d : Transform2D());
 					if (viewport_index >= 0) {

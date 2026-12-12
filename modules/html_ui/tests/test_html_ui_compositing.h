@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_style.h"
@@ -160,6 +162,42 @@ TEST_CASE("[HtmlUI][Compositing] background-blend-mode makes the background a pi
 	HtmlView *c = make_view("<div style='width:80px;height:60px;background-color:#c33;background-image:linear-gradient(#36c,#fc0)'></div>");
 	CHECK(count(c->get_display_list()).viewports == 0); // nothing blends: no picture
 	memdelete(c);
+}
+
+TEST_CASE("[HtmlUI][Compositing] a filter list of a shader and CSS functions is a chain of steps, one picture each") {
+	const String shader = OS::get_singleton()->get_temp_path().path_join("html_ui_compositing_tint.gdshader");
+	Ref<FileAccess> f = FileAccess::open(shader, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string("shader_type canvas_item;\nvoid fragment() { COLOR = vec4(1.0, 0.0, 0.0, 1.0); }\n");
+	f.unref();
+	auto chain_of = [&](const String &p_filter) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_content_minimum_size(false);
+		view->set_size(Size2(400, 300));
+		view->set_allowed_roots(PackedStringArray({ "res://", OS::get_singleton()->get_temp_path() }));
+		view->load_html_string("<body style='margin:0'><div style='width:80px;height:60px;background:#36c;filter:" + p_filter + "'></div></body>");
+		view->update_now();
+		Vector<int> kinds; // 0 filter, 1 material
+		for (const ViewportSpec &vs : view->get_display_list().viewports) {
+			for (const ViewportStage &st : vs.stages) {
+				kinds.push_back(st.filter >= 0 ? 0 : 1);
+			}
+		}
+		memdelete(view);
+		return kinds;
+	};
+	Vector<int> kinds = chain_of("url(" + shader + ") blur(2px)");
+	REQUIRE(kinds.size() == 2);
+	CHECK(kinds[0] == 1);
+	CHECK(kinds[1] == 0);
+	kinds = chain_of("blur(2px) url(" + shader + ") drop-shadow(2px 2px 2px #000)");
+	REQUIRE(kinds.size() == 3);
+	CHECK(kinds[0] == 0);
+	CHECK(kinds[1] == 1);
+	CHECK(kinds[2] == 0);
+	// A shader alone, or CSS functions alone, is the layer it always was.
+	CHECK(chain_of("url(" + shader + ")").size() == 0);
+	CHECK(chain_of("blur(2px) saturate(2)").size() == 0);
 }
 
 } // namespace TestHtmlUICompositing

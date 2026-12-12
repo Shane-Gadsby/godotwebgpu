@@ -149,6 +149,15 @@ struct FilterSpec {
 // offscreen picture, drawn as the quad of `matrix` (column-major 4x4, layout coordinates to the coordinates of the layer's parent)
 // with the perspective division per pixel, with nothing blended and no copy of the target. `resolution` is how much finer than the
 // page the picture is rendered (the projection can enlarge it), `blend` and `transform` are not used.
+// One step of a filter list that mixes shaders (url(), shader()) with the CSS functions: a shader and a filter layer each need a canvas
+// group, which cannot hold another, so each step but the last draws into a viewport of its own and the next step takes its picture.
+struct ViewportStage {
+	int filter = -1; // into DisplayList::filters (a run of CSS functions), or
+	int material = -1; // into DisplayList::materials (a shader)
+	Rect2 rect; // what the step's picture covers, in page coordinates
+	uint64_t hash = 0; // the filter's or the material's, to tell the painter that the uniforms changed
+};
+
 struct ViewportSpec {
 	Rect2 rect;
 	Transform2D transform;
@@ -162,6 +171,7 @@ struct ViewportSpec {
 	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,
 	// which the group takes back from its picture and applies once. `filter_hash` is the filter's hash (a change redraws the group).
 	int filter = -1;
+	Vector<ViewportStage> stages; // instead of `filter`: the steps of a mixed list, in order; the last is drawn in the page
 	float inherited = 1.0f;
 	uint64_t filter_hash = 0;
 	uint64_t hash = 0; // everything above

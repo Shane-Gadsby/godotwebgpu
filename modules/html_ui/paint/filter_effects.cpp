@@ -266,6 +266,12 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	if (p_spec.filter >= 0) {
 		mix(&p_spec.filter_hash, sizeof(uint64_t));
 	}
+	for (const ViewportStage &st : p_spec.stages) {
+		mix(&st.filter, sizeof(int));
+		mix(&st.material, sizeof(int));
+		mix(&st.rect, sizeof(Rect2));
+		mix(&st.hash, sizeof(uint64_t));
+	}
 	if (p_spec.projected) {
 		mix(p_spec.matrix, sizeof(p_spec.matrix));
 		mix(&p_spec.resolution, sizeof(float));

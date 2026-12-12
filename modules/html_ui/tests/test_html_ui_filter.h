@@ -406,13 +406,15 @@ TEST_CASE("[HtmlUI][Filter] the painter updates a filter's parameters without re
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Filter] backdrop-filter is a pass before the element, in its own transform and outside a group") {
+TEST_CASE("[HtmlUI][Filter] backdrop-filter is a pass before the element, in its own transform, in the picture it is in") {
 	HtmlView *view = make_view("<div id=a style='margin:20px;width:120px;height:60px;border-radius:12px;background:rgba(255,255,255,.2);backdrop-filter:blur(8px) saturate(1.5)'></div>"
 							   "<div style='opacity:.5'><div id=b style='margin:20px;width:120px;height:60px;backdrop-filter:blur(8px)'></div></div>"
 							   "<div style='transform:rotate(5deg);transform-origin:0 0'><div id=c style='margin:20px;width:120px;height:60px;backdrop-filter:blur(8px)'></div></div>");
 	const DisplayList &list = view->get_display_list();
-	// a and c have a pass; b is inside an opacity layer, which (as in Chrome) is a backdrop root: nothing behind it to filter.
-	CHECK(count_ops(list, PAINT_BACKDROP_FILTER) == 2);
+	// All three have a pass. b is inside an opacity layer, which (as in Chrome) is a backdrop root: it filters what is in that group
+	// only, so the group is a picture of its own (a viewport layer) for the pass to read.
+	CHECK(count_ops(list, PAINT_BACKDROP_FILTER) == 3);
+	CHECK(list.viewports.size() == 1);
 	int first = -1;
 	for (int i = 0; i < list.ops.size(); i++) {
 		if (list.ops[i].type == PAINT_BACKDROP_FILTER) {
@@ -505,19 +507,33 @@ TEST_CASE("[HtmlUI][Filter] isolation and a blending child isolate the stacking 
 	memdelete(d);
 }
 
-TEST_CASE("[HtmlUI][Filter] a rounded clip inside a filter layer is a rectangle, and the shader rounds the element's own") {
+TEST_CASE("[HtmlUI][Filter] a rounded clip inside a filter layer takes the element into a viewport, where the clips are rounded") {
+	// A canvas group cannot hold another, so a filter around a rounded clip draws the element into a viewport and filters its picture.
 	HtmlView *view = make_view("<div id=a style='margin:20px;width:100px;height:60px;border-radius:20px;overflow:hidden;background:#c33;filter:drop-shadow(2px 2px 2px #000)'><div style='width:100px;height:20px;border-radius:10px;overflow:hidden;background:#36c'></div></div>");
 	const DisplayList &list = view->get_display_list();
 	REQUIRE(list.filters.size() == 1);
-	const FilterSpec &spec = list.filters[0];
-	CHECK(spec.clip_rect[2] == doctest::Approx(100.0f));
-	CHECK(spec.clip_radii[0] == doctest::Approx(20.0f));
+	REQUIRE(list.viewports.size() == 1);
+	CHECK(list.viewports[0].filter == 0);
+	CHECK(list.filters[0].clip_rect[2] == 0.0f); // the shader has no clip to round: the real one is in the picture
+	int rounded = 0;
 	for (const PaintOp &op : list.ops) {
+		rounded += (op.type == PAINT_PUSH_CLIP && op.shape.is_rounded()) ? 1 : 0;
+	}
+	CHECK(rounded == 1); // the element's own: a clip inside another clip's group is a rectangle
+	memdelete(view);
+	// With nothing inside that needs a group of its own, the filter layer is a group of the page and its shader rounds the element's clip.
+	HtmlView *plain = make_view("<div id=a style='margin:20px;width:100px;height:60px;border-radius:20px;overflow:hidden;background:#c33;filter:drop-shadow(2px 2px 2px #000)'><div style='width:100px;height:20px;background:#36c'></div></div>");
+	const DisplayList &plain_list = plain->get_display_list();
+	REQUIRE(plain_list.filters.size() == 1);
+	CHECK(plain_list.viewports.is_empty());
+	CHECK(plain_list.filters[0].clip_rect[2] == doctest::Approx(100.0f));
+	CHECK(plain_list.filters[0].clip_radii[0] == doctest::Approx(20.0f));
+	for (const PaintOp &op : plain_list.ops) {
 		if (op.type == PAINT_PUSH_CLIP) {
-			CHECK_FALSE(op.shape.is_rounded()); // the engine's canvas groups do not nest
+			CHECK_FALSE(op.shape.is_rounded());
 		}
 	}
-	memdelete(view);
+	memdelete(plain);
 }
 
 TEST_CASE("[HtmlUI][Filter] a lone url() filter is a material layer (fork extension)") {
