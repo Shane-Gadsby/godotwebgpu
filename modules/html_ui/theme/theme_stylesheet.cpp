@@ -157,25 +157,39 @@ static const TypeUniverse &_universe() {
 	MutexLock lock(build_lock);
 	static TypeUniverse universe;
 	static bool built = false;
+	static bool built_with_default = false;
 	static ThemeDB *built_for = nullptr;
 	ThemeDB *db = ThemeDB::get_singleton();
-	if (built && built_for == db && !universe.items.is_empty()) {
+	Ref<Theme> theme = db ? db->get_default_theme() : Ref<Theme>();
+	// The default theme is made after the project's theme is loaded, and the project's theme may be the one asking: what the
+	// classes bind (BIND_THEME_ITEM) is there from the start, the default theme adds its own types (FlatButton, HeaderLarge...).
+	if (built && built_for == db && built_with_default == theme.is_valid() && !universe.items.is_empty()) {
 		return universe;
 	}
 	universe = TypeUniverse();
 	built = true;
 	built_for = db;
+	built_with_default = theme.is_valid();
 
 	LocalVector<StringName> classes;
 	ClassDB::get_inheriters_from_class("Control", classes);
 	classes.push_back("Control");
 	for (const StringName &c : classes) {
 		universe.lower_to_type[String(c).to_lower()] = c;
+		if (!db) {
+			continue;
+		}
+		List<ThemeDB::ThemeItemBind> binds;
+		db->get_class_items(c, &binds, false);
+		for (const ThemeDB::ThemeItemBind &bind : binds) {
+			HashMap<String, Theme::DataType> &kinds = universe.kinds[c];
+			if (kinds.has(bind.item_name)) {
+				continue;
+			}
+			universe.items[c].push_back(ThemeStylesheet::describe_item(bind.data_type, bind.item_name));
+			kinds[bind.item_name] = bind.data_type;
+		}
 	}
-	if (!db) {
-		return universe;
-	}
-	Ref<Theme> theme = db->get_default_theme();
 	if (theme.is_null()) {
 		return universe;
 	}
@@ -189,6 +203,9 @@ static const TypeUniverse &_universe() {
 			List<StringName> names;
 			theme->get_theme_item_list((Theme::DataType)dt, type, &names);
 			for (const StringName &n : names) {
+				if (kinds.has(n)) {
+					continue;
+				}
 				items.push_back(ThemeStylesheet::describe_item((Theme::DataType)dt, n));
 				kinds[n] = (Theme::DataType)dt;
 			}
@@ -610,7 +627,8 @@ static RuleInfo _analyse_rule(const CssRule &p_rule) {
 	}
 	info.style = true;
 	for (const Selector &sel : p_rule.selectors.selectors) {
-		if (sel.compounds.is_empty()) {
+		// A selector with a context (`.page button`, `a > b`) is a page's: the stand-in elements have no ancestors to match it.
+		if (sel.compounds.size() != 1) {
 			continue;
 		}
 		const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];
@@ -836,7 +854,7 @@ public:
 			}
 			const CssRule &rule = data.rules[i];
 			for (const Selector &sel : rule.selectors.selectors) {
-				if (sel.compounds.is_empty()) {
+				if (sel.compounds.size() != 1) {
 					continue;
 				}
 				const CompoundSelector &subject = sel.compounds[sel.compounds.size() - 1];

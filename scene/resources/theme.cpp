@@ -2409,6 +2409,11 @@ void Theme::_apply_stylesheet() {
 			stylesheet_resolver(stylesheet, result);
 			stylesheet_warnings = result.warnings;
 			stylesheet_variables = result.variables;
+#ifdef DEBUG_ENABLED
+			for (const String &warning : stylesheet_warnings) {
+				WARN_PRINT(warning);
+			}
+#endif
 
 			// An item that exists and is not linked was made by hand: it wins over the sheet.
 			for (const StylesheetItem &item : result.items) {
