@@ -134,6 +134,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_import_depth", PROPERTY_HINT_RANGE, "0,64,1,or_greater"), 8);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_image_dimension", PROPERTY_HINT_RANGE, "0,65536,1,or_greater,suffix:px"), 8192);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_images", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_svg_cache_bytes", PROPERTY_HINT_RANGE, "0,1073741824,1,or_greater,suffix:B"), 32 * 1024 * 1024);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_iframe_depth", PROPERTY_HINT_RANGE, "0,16,1,or_greater"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/max_animations", PROPERTY_HINT_RANGE, "0,1000000,1,or_greater"), 2048);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/limits/update_budget_ms", PROPERTY_HINT_RANGE, "0,60000,1,or_greater,suffix:ms"), 1000);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "html_ui/security/sandbox"), false);

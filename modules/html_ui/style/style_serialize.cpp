@@ -1445,6 +1445,22 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
 		case CSS_PROP_FORCED_COLOR_ADJUST:
 			return css_keyword_name(s.forced_color_adjust, kw_forced_color_adjust);
+		case CSS_PROP_FILL:
+		case CSS_PROP_STROKE: {
+			const SvgPaint &paint = p == CSS_PROP_FILL ? s.fill : s.stroke;
+			switch (paint.kind) {
+				case SvgPaint::PAINT_NONE:
+					return "none";
+				case SvgPaint::PAINT_CURRENT_COLOR:
+					return "currentcolor";
+				case SvgPaint::PAINT_URL:
+					return "url(\"" + paint.url + "\")";
+				default:
+					return css_serialize_color(paint.color);
+			}
+		}
+		case CSS_PROP_STROKE_WIDTH:
+			return css_format_number(s.stroke_width) + "px";
 		case CSS_PROP_IMAGE_RENDERING:
 			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:

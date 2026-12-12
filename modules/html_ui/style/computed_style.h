@@ -407,6 +407,23 @@ struct Gradient {
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
 	Vector<ColorStop> stops;
 };
+// fill and stroke (inline <svg> and its shapes): a colour, none, currentcolor (kept as the keyword: it resolves against each
+// element's own colour) or a reference to a paint server in the document (`url(#id)`).
+struct SvgPaint {
+	enum Kind : uint8_t {
+		PAINT_NONE,
+		PAINT_COLOR,
+		PAINT_CURRENT_COLOR,
+		PAINT_URL
+	};
+	Kind kind = PAINT_NONE;
+	Color color = Color(0, 0, 0, 1);
+	String url; // the fragment as written, `#id`
+	bool operator==(const SvgPaint &p_other) const {
+		return kind == p_other.kind && (kind != PAINT_COLOR || color == p_other.color) && (kind != PAINT_URL || url == p_other.url);
+	}
+	bool operator!=(const SvgPaint &p_other) const { return !(*this == p_other); }
+};
 struct BackgroundLayer {
 	enum ImageKind : uint8_t {
 		IMAGE_NONE,
@@ -415,6 +432,7 @@ struct BackgroundLayer {
 	};
 	ImageKind image_kind = IMAGE_NONE;
 	String url; // Resolved res:// or uid:// path.
+	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
 	Length position[2]; // background-position x, y (percent default 0).
 	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
@@ -756,6 +774,9 @@ struct ComputedStyle {
 	uint8_t touch_action = TOUCH_ACTION_AUTO;
 	uint8_t text_rendering = 0; // -godot-text-rendering: 0 auto (the view decides), 1 bitmap, 2 msdf (HtmlView.TextRendering)
 	uint8_t forced_color_adjust = 0; // forced-color-adjust: 0 auto, 1 none, 2 preserve-parent-color (style/forced_colors.cpp)
+	SvgPaint fill = []() { SvgPaint p; p.kind = SvgPaint::PAINT_COLOR; return p; }(); // fill: black
+	SvgPaint stroke; // stroke: none
+	float stroke_width = 1.0f; // stroke-width, px (user units)
 	uint8_t image_rendering = 0; // image-rendering: 0 auto, 1 smooth, 2 high-quality, 3 crisp-edges, 4 pixelated (3 and 4 draw with nearest filtering)
 	FontVariant font_variant; // font-variant-caps, -ligatures, -numeric, -east-asian, -position
 	String font_variation_settings; // Raw: "wght" 650, "wdth" 80
