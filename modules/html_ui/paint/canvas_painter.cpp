@@ -98,8 +98,9 @@ vec4 over(vec4 src, vec4 dst) {
 }
 
 // Signed distance to a rounded rectangle with elliptical corners (negative inside). p is relative to the centre, hs the half
-// size, r this quadrant's corner radii. The ellipse corner uses the gradient-normalised approximation.
-float sd_corner_box(vec2 p, vec2 hs, vec2 r) {
+// size, r this quadrant's corner radii. The ellipse corner uses the gradient-normalised approximation. `inset` moves a curved
+// edge inwards (see shape_sd).
+float sd_corner_box(vec2 p, vec2 hs, vec2 r, float inset) {
 	vec2 a = abs(p);
 	vec2 q = a - (hs - r);
 	if (r.x <= 0.01 || r.y <= 0.01) {
@@ -108,7 +109,7 @@ float sd_corner_box(vec2 p, vec2 hs, vec2 r) {
 	if (q.x > 0.0 && q.y > 0.0) {
 		float k0 = length(q / r);
 		float k1 = length(q / (r * r));
-		return k0 * (k0 - 1.0) / max(k1, 0.000001);
+		return k0 * (k0 - 1.0) / max(k1, 0.000001) + inset;
 	}
 	return max(q.x - r.x, q.y - r.y);
 }
@@ -126,9 +127,57 @@ vec2 pick_radius(vec2 p, vec4 r1, vec4 r2) {
 	return r2.xy;
 }
 
+// One corner of a box whose radii may be longer than half a side (a lone large corner: `border-radius: 100% 0 0 0`, whose arc runs
+// on past the middle of the box). sg is the corner's direction (-1 or 1 per axis), r its radii. Outside the corner's own rectangle
+// it does not constrain the shape (-1e9).
+float corner_sd(vec2 p, vec2 hs, vec2 r, vec2 sg, float inset) {
+	if (r.x <= 0.01 || r.y <= 0.01) {
+		return -1.0e9;
+	}
+	vec2 q = (p - sg * (hs - r)) * sg;
+	if (q.x <= 0.0 || q.y <= 0.0) {
+		return -1.0e9;
+	}
+	float k0 = length(q / r);
+	float k1 = length(q / (r * r));
+	return k0 * (k0 - 1.0) / max(k1, 0.000001) + inset;
+}
+
+float shape_sd_general(vec2 p, vec2 hs, vec4 r1, vec4 r2, float inset) {
+	vec2 a = abs(p);
+	float d = max(a.x - hs.x, a.y - hs.y);
+	d = max(d, corner_sd(p, hs, r1.xy, vec2(-1.0, -1.0), inset));
+	d = max(d, corner_sd(p, hs, r1.zw, vec2(1.0, -1.0), inset));
+	d = max(d, corner_sd(p, hs, r2.xy, vec2(1.0, 1.0), inset));
+	d = max(d, corner_sd(p, hs, r2.zw, vec2(-1.0, 1.0), inset));
+	return d;
+}
+
+bool has_long_radius(vec4 s, vec4 r1, vec4 r2) {
+	return max(max(r1.x, r1.z), max(r2.x, r2.z)) > s.z + 0.01 || max(max(r1.y, r1.w), max(r2.y, r2.w)) > s.w + 0.01;
+}
+
+// The distance as the shape is (dashes, shadows, anything measured along the edge).
+float shape_sd_exact(vec2 pos, vec4 s, vec4 r1, vec4 r2) {
+	vec2 p = pos - s.xy;
+	if (has_long_radius(s, r1, r2)) {
+		return shape_sd_general(p, s.zw, r1, r2, 0.0);
+	}
+	return sd_corner_box(p, s.zw, pick_radius(p, r1, r2), 0.0);
+}
+
+// The distance a coverage is made from. Skia fills a rounded rectangle's curves as a path flattened to chords, which lie inside the
+// arc: measured against Chrome 159 (circles 10 to 200 px, radii 2 to 40 px) its curved edge sits 0.05 px inside the true one on
+// average (0.09 at the axes, 0.025 between), so a coverage taken from the true arc is a little heavier at every corner. Straight
+// edges are exact in both.
+const float ARC_INSET = 0.05;
+
 float shape_sd(vec2 pos, vec4 s, vec4 r1, vec4 r2) {
 	vec2 p = pos - s.xy;
-	return sd_corner_box(p, s.zw, pick_radius(p, r1, r2));
+	if (has_long_radius(s, r1, r2)) {
+		return shape_sd_general(p, s.zw, r1, r2, ARC_INSET);
+	}
+	return sd_corner_box(p, s.zw, pick_radius(p, r1, r2), ARC_INSET);
 }
 
 float cov(float d, float aa) {
@@ -356,7 +405,7 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	vec4 cs = vec4(0.5 * (lc + rc), 0.5 * (tc + bc), 0.5 * (rc - lc), 0.5 * (bc - tc));
 	vec4 cr1 = vec4(c_tl, c_tr);
 	vec4 cr2 = vec4(c_br, c_bl);
-	float n = shape_sd(p, cs, cr1, cr2);
+	float n = shape_sd_exact(p, cs, cr1, cr2);
 	return dash_side(pos, abs(n) + 0.5 * w, floor(total), total, w, dotted, 0.5 * aa, aa, true);
 }
 
@@ -367,7 +416,10 @@ vec4 draw_box(ivec2 b, float aa) {
 	vec4 bw = f(b, 3);
 	vec4 bg = f(b, 4);
 	float cov_o = cov(shape_sd(v_pos, s, r1, r2), aa);
-	vec4 col = vec4(bg.rgb, bg.a * cov_o);
+	// The background and the border are one picture inside the outer shape, and the outer edge's coverage applies to it once (as Blink,
+	// which clips the stack, and paints the border as the ring between two shapes): a border over a background that was each
+	// covered by the edge's partial coverage held both at the rim, a quarter again as much ink as the edge has.
+	vec4 col = bg;
 	if (bw.x + bw.y + bw.z + bw.w > 0.0) {
 		vec4 is = vec4(s.x + 0.5 * (bw.w - bw.y), s.y + 0.5 * (bw.x - bw.z), s.z - 0.5 * (bw.w + bw.y), s.w - 0.5 * (bw.x + bw.z));
 		vec4 ir1 = max(vec4(r1.x - bw.w, r1.y - bw.x, r1.z - bw.y, r1.w - bw.x), vec4(0.0));
@@ -456,9 +508,10 @@ vec4 draw_box(ivec2 b, float aa) {
 					}
 				}
 			}
-			col = over(vec4(bc.rgb, bc.a * band * sc), col);
+			col = over(vec4(bc.rgb, bc.a * (band / max(cov_o, 0.0001)) * sc), col);
 		}
 	}
+	col.a *= cov_o;
 	return col;
 }
 
@@ -472,7 +525,7 @@ vec4 draw_shadow(ivec2 b, float aa) {
 	vec4 q1 = f(b, 6);
 	vec4 q2 = f(b, 7);
 	float sigma = max(prm.x, aa * 0.5);
-	float d0 = shape_sd(v_pos, s0, r1, r2);
+	float d0 = shape_sd_exact(v_pos, s0, r1, r2);
 	float g = 1.0 / (1.0 + exp(clamp(1.702 * d0 / sigma, -30.0, 30.0)));
 	float m = cov(shape_sd(v_pos, s1, q1, q2), aa);
 	float a = prm.y > 0.5 ? (1.0 - g) * m : g * (1.0 - m);
@@ -525,16 +578,19 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	vec4 prm = f(b, 5);
 	vec4 rp = f(b, 6);
 	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
+	// A colour under the gradient (a rounded box's background colour) shares its coverage: Blink clips the colour and the bottom layer
+	// together, once, so the colour does not show through the edge pixels a second time.
+	vec4 under = vec4(f(b, 15).yzw, hd.w);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
 		lp.x = mod(lp.x, tile.z);
 	} else if (lp.x < 0.0 || lp.x > tile.z) {
-		return vec4(0.0);
+		return vec4(under.rgb, under.a * clip);
 	}
 	if (rp.y > 0.5) {
 		lp.y = mod(lp.y, tile.w);
 	} else if (lp.y < 0.0 || lp.y > tile.w) {
-		return vec4(0.0);
+		return vec4(under.rgb, under.a * clip);
 	}
 	float t = 0.0;
 	int kind = int(hd.x + 0.5);
@@ -552,6 +608,7 @@ vec4 draw_gradient(ivec2 b, float aa) {
 		t = rp.z + mod(t - rp.z, span);
 	}
 	vec4 col = gradient_at(b, t, int(hd.z + 0.5));
+	col = over(col, under);
 	col.a *= clip;
 	return col;
 }
@@ -1436,7 +1493,8 @@ static void resolve_stops(const Gradient &p_gradient, float p_reference, bool p_
 }
 
 // Fills the two rows of a gradient at f (its data, then the colours of its stops) for one tile. False when there is nothing to draw.
-bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags) {
+// p_underlay: a colour under the gradient inside the same coverage (a rounded box's background colour; alpha 0 for none).
+bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay) {
 	if (tile.size.x <= 0.0f || tile.size.y <= 0.0f || g.stops.size() < 1) {
 		return false;
 	}
@@ -1540,7 +1598,7 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 	}
 
 	put_shape(f, 0, p_shape);
-	put4(f, 3, (float)kind, g.repeating ? 1.0f : 0.0f, (float)n, 0);
+	put4(f, 3, (float)kind, g.repeating ? 1.0f : 0.0f, (float)n, p_underlay.a);
 	put4(f, 4, tile.position.x, tile.position.y, tile.size.x, tile.size.y);
 	put4(f, 5, params[0], params[1], params[2], params[3]);
 	put4(f, 6, (p_repeat_flags & 1) ? 1.0f : 0.0f, (p_repeat_flags & 2) ? 1.0f : 0.0f, stops[0].pos, stops[n - 1].pos);
@@ -1551,7 +1609,7 @@ bool CanvasPainter::_write_gradient(float *f, const Gradient &g, const Rect2 &ti
 	for (int i = 0; i < 4; i++) {
 		put4(f, 7 + i, positions[i * 4], positions[i * 4 + 1], positions[i * 4 + 2], positions[i * 4 + 3]);
 	}
-	put4(f, 15, 2, 0, 0, 0);
+	put4(f, 15, 2, p_underlay.r, p_underlay.g, p_underlay.b);
 	float *colors = f + width;
 	for (int i = 0; i < n; i++) {
 		put_color(colors, i, stops[i].color);
@@ -1568,7 +1626,7 @@ void CanvasPainter::_draw_gradient(const PaintOp &p_op) {
 	int row;
 	float *f = _alloc_rows(2, row);
 	ERR_FAIL_NULL(f);
-	if (_write_gradient(f, g, p_op.src_rect, p_op.shape, p_op.repeat_flags)) {
+	if (_write_gradient(f, g, p_op.src_rect, p_op.shape, p_op.repeat_flags, p_op.color)) {
 		_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
 	}
 }
@@ -2412,6 +2470,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
 			h = hbytes(h, &p_op.src_rect, sizeof(Rect2));
 			h = hmix(h, p_op.repeat_flags);
+			h = hbytes(h, &p_op.color, sizeof(Color));
 			if (list && p_op.gradient_index >= 0 && p_op.gradient_index < list->gradients.size()) {
 				h = hgradient(h, list->gradients[p_op.gradient_index]);
 			}

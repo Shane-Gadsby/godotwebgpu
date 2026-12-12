@@ -57,53 +57,53 @@
  },
  "tooltip_tail_above": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00026,
+  "mean": 0.06
  },
  "tooltip_tail_below": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00025,
+  "mean": 0.06
  },
  "tooltip_tail_beside_right": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00025,
+  "mean": 0.05
  },
  "tooltip_tail_beside_left": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00037,
+  "mean": 0.06
  },
  "tooltip_tail_shifted_left": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00064,
+  "mean": 0.09
  },
  "tooltip_tail_shifted_below": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00065,
+  "mean": 0.09
  },
  "tooltip_tail_shifted_right": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00064,
+  "mean": 0.09
  },
  "tooltip_tail_shifted_beside": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00048,
+  "mean": 0.09
  },
  "tooltip_tail_corner_*": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00037,
+  "mean": 0.06
  },
  "tooltip_tail_vertical_*": {
   "channel": 24,
-  "off": 0.0011,
-  "mean": 0.12
+  "off": 0.00048,
+  "mean": 0.06
  },
  "border_zero_side_rotated": {
   "channel": 24,
@@ -165,8 +165,8 @@
  },
  "form_button_active": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.00071,
+  "mean": 0.11,
   "region": [
    0,
    0,
@@ -198,8 +198,8 @@
  },
  "form_check_focus": {
   "channel": 24,
-  "off": 0.02,
-  "mean": 1.5,
+  "off": 0.01772,
+  "mean": 1.39,
   "region": [
    0,
    0,
@@ -209,8 +209,8 @@
  },
  "form_check_active": {
   "channel": 24,
-  "off": 0.019,
-  "mean": 1.1,
+  "off": 0.01542,
+  "mean": 0.93,
   "region": [
    0,
    0,
@@ -231,8 +231,8 @@
  },
  "form_check_rest": {
   "channel": 24,
-  "off": 0.015,
-  "mean": 0.8,
+  "off": 0.01189,
+  "mean": 0.67,
   "region": [
    0,
    0,
@@ -286,8 +286,8 @@
  },
  "form_button_hover": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.001,
+  "mean": 0.12,
   "region": [
    0,
    0,
@@ -297,8 +297,8 @@
  },
  "form_dark_button_hover": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.00049,
+  "mean": 0.08,
   "region": [
    0,
    0,
@@ -330,8 +330,8 @@
  },
  "form_check_hover": {
   "channel": 24,
-  "off": 0.015,
-  "mean": 0.8,
+  "off": 0.01189,
+  "mean": 0.68,
   "region": [
    0,
    0,
@@ -341,8 +341,8 @@
  },
  "form_dark_button": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.00049,
+  "mean": 0.08,
   "region": [
    0,
    0,
@@ -396,8 +396,8 @@
  },
  "form_button_focus": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.00071,
+  "mean": 0.11,
   "region": [
    0,
    0,
@@ -407,8 +407,8 @@
  },
  "form_button_rest": {
   "channel": 24,
-  "off": 0.003,
-  "mean": 0.2,
+  "off": 0.00071,
+  "mean": 0.11,
   "region": [
    0,
    0,
@@ -590,43 +590,43 @@
  },
  "form_switch_rest": {
   "channel": 24,
-  "off": 0.0036,
-  "mean": 0.6
+  "off": 0.00248,
+  "mean": 0.13
  },
  "form_switch_hover": {
   "channel": 24,
-  "off": 0.0008,
-  "mean": 0.6
+  "off": 0.00034,
+  "mean": 0.03
  },
  "form_switch_hover_on": {
   "channel": 24,
-  "off": 0.0018,
-  "mean": 0.6
+  "off": 0.00149,
+  "mean": 0.17
  },
  "form_switch_active": {
   "channel": 24,
-  "off": 0.0007,
-  "mean": 0.6
+  "off": 0.00018,
+  "mean": 0.03
  },
  "form_switch_active_on": {
   "channel": 24,
-  "off": 0.0018,
-  "mean": 0.6
+  "off": 0.00149,
+  "mean": 0.11
  },
  "form_switch_focus": {
   "channel": 24,
-  "off": 0.0015,
-  "mean": 0.6
+  "off": 0.00098,
+  "mean": 0.05
  },
  "form_dark_switch": {
   "channel": 24,
-  "off": 0.0006,
-  "mean": 0.6
+  "off": 0.00017,
+  "mean": 0.02
  },
  "form_dark_switch_on_hover": {
   "channel": 24,
   "off": 0.0064,
-  "mean": 0.6
+  "mean": 0.54
  },
  "form_resize_rest": {
   "channel": 8,
@@ -685,7 +685,7 @@
  "form_file_rest": {
   "channel": 24,
   "off": 0.0195,
-  "mean": 1.4
+  "mean": 1.41
  },
  "form_dark_file": {
   "channel": 24,
@@ -755,12 +755,12 @@
  },
  "border_dash_circles": {
   "channel": 100,
-  "off": 0.006,
+  "off": 0.0018,
   "mean": 1.4
  },
  "border_dash_circles_dotted": {
   "channel": 100,
-  "off": 0.008,
+  "off": 0.0035,
   "mean": 1.7
  },
  "border_collapse_dash": {
@@ -770,8 +770,8 @@
  },
  "border_collapse_radius": {
   "channel": 130,
-  "off": 0.0015,
-  "mean": 0.1
+  "off": 0.0001,
+  "mean": 0.07
  },
  "radial_*": {
   "channel": 4,
@@ -793,7 +793,7 @@
   "channel": 24,
   "off": 0.001,
   "mean": 0.2,
-  "worst": 40,
+  "worst": 46,
   "region": [
    0,
    0,
@@ -823,5 +823,53 @@
   "off": 0.03,
   "mean": 4.5,
   "blur": 1.5
+ },
+ "rounded_border": {
+  "channel": 24,
+  "off": 0.0032,
+  "mean": 0.32,
+  "worst": 180
+ },
+ "rounded_circle_200": {
+  "channel": 24,
+  "off": 0.00087,
+  "mean": 0.06,
+  "worst": 60
+ },
+ "rounded_circles": {
+  "channel": 24,
+  "off": 0.00153,
+  "mean": 0.17,
+  "worst": 70
+ },
+ "rounded_circles_dark": {
+  "channel": 24,
+  "off": 0.00211,
+  "mean": 0.16,
+  "worst": 75
+ },
+ "rounded_fractional": {
+  "channel": 24,
+  "off": 0.00501,
+  "mean": 0.19,
+  "worst": 80
+ },
+ "rounded_layers": {
+  "channel": 24,
+  "off": 0.00323,
+  "mean": 0.35,
+  "worst": 80
+ },
+ "rounded_layers_dark": {
+  "channel": 24,
+  "off": 0.00115,
+  "mean": 0.2,
+  "worst": 70
+ },
+ "rounded_radii": {
+  "channel": 24,
+  "off": 0.00172,
+  "mean": 0.17,
+  "worst": 70
  }
 }
