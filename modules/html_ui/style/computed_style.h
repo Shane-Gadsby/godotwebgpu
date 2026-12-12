@@ -903,6 +903,7 @@ struct ComputedStyle {
 	BorderImageEdges border_image_outset;
 	uint8_t border_image_repeat_x = 0;
 	uint8_t border_image_repeat_y = 0;
+	uint8_t box_decoration_break = 0; // 0 slice, 1 clone: what a box cut over lines (or columns) does with its edges
 
 	// Godot resources in CSS: -godot-stylebox (a StyleBox drawn behind the content), -godot-material (a ShaderMaterial on the element
 	// and everything inside it), its uniforms from CSS and the room the shader gets around the box.

@@ -1601,6 +1601,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
 		case CSS_PROP_TEXT_WRAP:
 			return s.text_wrap_style == 0 ? String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) : String(css_keyword_name(s.text_wrap_mode, kw_text_wrap_mode)) + " " + css_keyword_name(s.text_wrap_style, kw_text_wrap_style);
+		case CSS_PROP_BOX_DECORATION_BREAK:
+			return css_keyword_name(s.box_decoration_break, kw_box_decoration_break);
 		case CSS_PROP_HYPHENS:
 			return css_keyword_name(s.hyphens, kw_hyphens);
 		case CSS_PROP_HYPHENATE_CHARACTER:

@@ -124,6 +124,7 @@ static const CssKeyword kw_break_between[] = {
 	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
 };
 static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
+static const CssKeyword kw_box_decoration_break[] = { { "slice", 0 }, { "clone", 1 } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };

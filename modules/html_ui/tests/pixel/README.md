@@ -42,6 +42,8 @@ The pieces:
 | `bi_fill_width_outset` | about 0.5% | the middle, `fill` with `round`: tile edges at fractions of a pixel |
 | `bi_repeat` | about 2.3% | `round` and `space` with fractional tiles: Skia anti-aliases a tile's edge, canvas quads land on whole pixels, one column of difference per tile |
 | `image_rendering_smooth` | 0.002% (max channel 33) | upscaling with the sampler's bilinear against Skia's, a few levels along edges |
+| `bi_inline` | about 0.7% (max channel 83) | border-image on a box cut over lines: slice (the strip clipped to each fragment) and clone, with and without `fill`; what is left is the inline-blocks' edges, a pixel off vertically |
+| `bi_table_collapse` | 0.13% | collapsed borders ignore a border image (Chrome draws the collapsed border), a separated table draws it |
 
 Add a fixture: copy a small one in `fixtures/`, keep it text-free, `run.sh <name>`, look at `results/diff/<name>.png`, give it an
 entry in `tolerances.json` when it is a smooth one, and commit the fixture. Prove it can fail once (change what the Godot side draws,

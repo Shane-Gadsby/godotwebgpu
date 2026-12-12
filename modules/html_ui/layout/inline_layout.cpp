@@ -69,6 +69,7 @@ struct Item {
 	int start = 0; // paragraph offsets
 	int end = 0;
 	float edge = 0.0f; // OPEN/CLOSE: margin + border + padding on that side
+	bool clone = false; // OPEN/CLOSE: box-decoration-break: clone (each line the box is cut over gets both its edges)
 	float w = 0.0f; // ATOMIC: margin box
 	float h = 0.0f;
 	float asc = 0.0f; // ATOMIC: margin-box top to baseline
@@ -131,6 +132,9 @@ struct Ifc {
 	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
 	int last_word_start = -1; // where the last word of the text starts, when the dictionary's hyphens may not be used in it (see find_line_end()); -1 when they may
 	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
+	// box-decoration-break: clone: a line that starts at an offset inside such a box begins with its start edge (the edges of every cloned
+	// box open there, summed). Empty without a cloned box.
+	LocalVector<float> clone_start;
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
@@ -442,6 +446,7 @@ struct InlineBuilder {
 		it.box = p_box;
 		it.start = it.end = ifc.text.length();
 		it.edge = p_open ? start : end;
+		it.clone = ctx.st(p_box).box_decoration_break == 1;
 		ifc.items.push_back(it);
 	}
 
@@ -904,6 +909,34 @@ struct InlineBuilder {
 				ifc.end_edge[it.start] += it.edge;
 			}
 		}
+		ifc.clone_start.clear();
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_OPEN || !it.clone) {
+				continue;
+			}
+			// Its matching close is the next CLOSE of the same box after it.
+			int close_at = -1;
+			float close_edge = 0.0f;
+			for (const Item &c : ifc.items) {
+				if (c.kind == ITEM_CLOSE && c.box == it.box && &c > &it) {
+					close_at = c.start;
+					close_edge = c.edge;
+					break;
+				}
+			}
+			if (close_at < 0) {
+				continue;
+			}
+			if (ifc.clone_start.is_empty()) {
+				ifc.clone_start.resize(n + 1);
+				for (int i = 0; i <= n; i++) {
+					ifc.clone_start[i] = 0.0f;
+				}
+			}
+			for (int x = it.start + 1; x < close_at && x <= n; x++) {
+				ifc.clone_start[x] += it.edge;
+			}
+		}
 		ifc.cum.resize(n + 1);
 		ifc.cum[0] = 0.0f;
 		for (int i = 0; i < n; i++) {
@@ -956,7 +989,10 @@ float trim_width(const Ifc &p_ifc, int p_s, int p_e) {
 float line_width(const Ifc &p_ifc, int p_s, int p_e) {
 	// A line that ends at a soft hyphen shows a hyphen there.
 	const float hyphen = (p_e > p_s && p_e - 1 < (int)p_ifc.hyph.size()) ? p_ifc.hyph[p_e - 1] : 0.0f;
-	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen;
+	// The edges every cloned box open at the line's start and end repeats.
+	// (Blink takes only the edge a cloned box repeats at the start into the fit; the one it repeats at the end may overflow.)
+	const float cloned = p_ifc.clone_start.is_empty() ? 0.0f : p_ifc.clone_start[p_s];
+	return p_ifc.cum[p_e] - p_ifc.cum[p_s] - trim_width(p_ifc, p_s, p_e) + hyphen + cloned;
 }
 
 bool allowed_break(const Ifc &p_ifc, int p_o) {
@@ -1314,6 +1350,7 @@ struct Piece {
 	float full_w = 0.0f; // ELLIPSIS: the width the piece had before it was cut (Chrome's dump also reports that)
 	float hyphen_w = 0.0f; // TEXT ending in a soft hyphen at the end of a line: the width of the hyphen drawn there (included in w)
 	int tail_hi = 0; // TEXT reaching the line's content end: the hanging spaces and forced break after it, up to here
+	bool synthetic = false; // OPEN/CLOSE of box-decoration-break: clone: the edge a box repeats on a line it only continues on or only starts
 	bool line_start = false; // TEXT starting a line
 	bool last_line = false; // TEXT on the last line of the paragraph
 };
@@ -1852,7 +1889,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		LocalVector<int> ends;
 		const int full_count = breaks_at(p_content_width, &ends);
 		const bool justified = rs.text_align == TEXT_ALIGN_JUSTIFY;
-		const bool scoring_allowed = rs.white_space_collapse != WS_BREAK_SPACES;
+		const bool scoring_allowed = rs.white_space_collapse != WS_BREAK_SPACES && ifc.clone_start.is_empty(); // Blink turns it off with a cloned box
 		// A greedy line that overflows (a word wider than the box) turns the scorer off.
 		auto overflows = [&](int p_first_line, int p_last_line) {
 			for (int li2 = p_first_line; li2 <= p_last_line; li2++) {
@@ -2149,6 +2186,64 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				if (pieces[pi].kind == PK_TEXT || pieces[pi].kind == PK_ATOMIC) {
 					break;
 				}
+			}
+		}
+
+		// box-decoration-break: clone: a cloned box that was already open when the line began opens again at its start, one that is still
+		// open when it ends closes at its end (each with the edge on that side), as the box of its own that every fragment is.
+		if (!ifc.clone_start.is_empty()) {
+			auto clone_edge = [&](BoxId p_box, bool p_open) {
+				const Box &cb = b(p_box);
+				float start = cb.margin.left + cb.border.left + cb.padding.left;
+				float end = cb.margin.right + cb.border.right + cb.padding.right;
+				if (st(p_box).direction == DIRECTION_RTL) {
+					SWAP(start, end);
+				}
+				return p_open ? start : end;
+			};
+			LocalVector<BoxId> still_open;
+			for (BoxId ob : line_open_at_start) {
+				still_open.push_back(ob);
+			}
+			LocalVector<Piece> with_clones;
+			for (BoxId ob : line_open_at_start) {
+				if (st(ob).box_decoration_break == 1) {
+					Piece sp;
+					sp.kind = PK_OPEN;
+					sp.box = ob;
+					sp.w = clone_edge(ob, true);
+					sp.synthetic = true;
+					with_clones.push_back(sp);
+				}
+			}
+			for (const Piece &p : pieces) {
+				with_clones.push_back(p);
+				if (p.kind == PK_OPEN) {
+					still_open.push_back(p.box);
+				} else if (p.kind == PK_CLOSE) {
+					for (int k = (int)still_open.size() - 1; k >= 0; k--) {
+						if (still_open[k] == p.box) {
+							still_open.remove_at(k);
+							break;
+						}
+					}
+				}
+			}
+			if (!is_last_line) {
+				for (int k = (int)still_open.size() - 1; k >= 0; k--) {
+					if (st(still_open[k]).box_decoration_break == 1) {
+						Piece sp;
+						sp.kind = PK_CLOSE;
+						sp.box = still_open[k];
+						sp.w = clone_edge(still_open[k], false);
+						sp.synthetic = true;
+						with_clones.push_back(sp);
+					}
+				}
+			}
+			pieces.clear();
+			for (const Piece &p : with_clones) {
+				pieces.push_back(p);
 			}
 		}
 
@@ -2534,11 +2629,32 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					if (visual) {
 						break; // the stack and the fragments were settled with the order
 					}
+					if (p.synthetic) {
+						// A cloned box that was already open: it starts again here, with its start edge.
+						for (OpenRec &orc : open_recs) {
+							if (orc.box == p.box) {
+								orc.x0 = p.x;
+								orc.first = true;
+							}
+						}
+						break;
+					}
 					open_stack.push_back(p.box);
 					open_recs.push_back({ p.box, p.x, true });
 				} break;
 				case PK_CLOSE: {
 					if (visual) {
+						break;
+					}
+					if (p.synthetic) {
+						// A cloned box that goes on: its fragment ends here, with its end edge, and the box stays open.
+						for (int k = (int)open_recs.size() - 1; k >= 0; k--) {
+							if (open_recs[k].box == p.box) {
+								frag_recs.push_back({ p.box, open_recs[k].x0, p.x + p.w, open_recs[k].first, true });
+								open_recs.remove_at(k);
+								break;
+							}
+						}
 						break;
 					}
 					// Pop the box from the stack (it is the innermost open one in well-formed content).
@@ -2707,10 +2823,26 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				} break;
 			}
 		}
+		// A box inside a cloned one that goes on: its fragment lies between the cloned box's repeated edges.
+		auto inside_clone_edges = [&](BoxId p_box, bool p_open) {
+			float w = 0.0f;
+			for (const Piece &p : pieces) {
+				if (!p.synthetic || p.kind != (p_open ? PK_OPEN : PK_CLOSE) || p.box == p_box) {
+					continue;
+				}
+				for (BoxId a = b(p_box).parent; a != INVALID_BOX; a = b(a).parent) {
+					if (a == p.box) {
+						w += p.w;
+						break;
+					}
+				}
+			}
+			return w;
+		};
 		// Boxes still open at the end of the line continue on the next one.
 		for (const OpenRec &orc : open_recs) {
 			if (!visual) {
-				frag_recs.push_back({ orc.box, orc.x0, used - 0.0f, orc.first, false });
+				frag_recs.push_back({ orc.box, orc.x0, used - inside_clone_edges(orc.box, false), orc.first, false });
 			}
 		}
 		if (ellipsized && !ellipsis_placed) {
@@ -2729,7 +2861,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 			}
 			if (!opened_here) {
-				fr.x0 = 0.0f;
+				fr.x0 = inside_clone_edges(fr.box, true);
 				fr.first = false;
 			}
 		}

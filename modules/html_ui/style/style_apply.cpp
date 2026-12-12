@@ -537,6 +537,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.border_image_repeat_y = from.border_image_repeat_y;
 			return;
 			CP(CSS_PROP__GODOT_STYLEBOX, godot_stylebox)
+			CP(CSS_PROP_BOX_DECORATION_BREAK, box_decoration_break)
 			CP(CSS_PROP__GODOT_MATERIAL, godot_material)
 			CP(CSS_PROP__GODOT_SHADER_PARAMS, godot_shader_params)
 			CP(CSS_PROP__GODOT_MATERIAL_MARGIN, godot_material_margin)
@@ -2622,6 +2623,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.text_wrap_style = (uint8_t)v;
 			return true;
+		case CSS_PROP_BOX_DECORATION_BREAK:
+			if (!kw_only(r, kw_box_decoration_break, v)) {
+				return false;
+			}
+			s.box_decoration_break = (uint8_t)v;
+			return true;
 		case CSS_PROP_HYPHENS:
 			if (!kw_only(r, kw_hyphens, v)) {
 				return false;
@@ -3845,6 +3852,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(font_variation_settings)
 	LAYOUT(text_wrap_style)
 	LAYOUT(hyphens)
+	LAYOUT(box_decoration_break)
 	LAYOUT(hyphenate_character)
 	LAYOUT(hyphenate_limit_word)
 	LAYOUT(hyphenate_limit_before)
