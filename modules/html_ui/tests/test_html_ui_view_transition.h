@@ -316,4 +316,47 @@ TEST_CASE("[HtmlUI][ViewTransition] @view-transition and view-transition-name pa
 	CHECK_FALSE(css_parse_selector_list("div::view-transition-group(a)", list)); // only the root has them
 }
 
+TEST_CASE("[HtmlUI][ViewTransition] the old and the new image add (plus-lighter) inside an isolated image pair") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:100px;height:50px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:100px;top:0;width:100px;height:50px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-old(card)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-new(card)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-old(root)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-image-pair(card)", "isolation") == "isolate");
+	CHECK(value(view, "::view-transition-group(card)", "mix-blend-mode") == "normal");
+	t->skip_transition();
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the new state is live: the group moves towards where the new element is now") {
+	// The new element grows for a second after the change. Captured once, the group would end where it stood at the start (100px wide,
+	// the same as before, so it would not move at all); following the element it widens as the element does.
+	const String css = "@keyframes grow { from { width: 100px } to { width: 300px } }"
+					   "::view-transition-group(card) { animation-duration: 1s; animation-timing-function: linear }"
+					   "::view-transition-old(card), ::view-transition-new(card), ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 1s }";
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:100px;height:50px'></div>", css);
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:0;top:0;width:100px;height:50px;animation:grow 1s linear forwards";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-group(card)", "width") == "100px");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	// Half way: the element is 200px wide, the group is half way from 100 to that.
+	const float width = value(view, "::view-transition-group(card)", "width").trim_suffix("px").to_float();
+	CHECK(width > 140.0f);
+	CHECK(width < 160.0f);
+	// The new image keeps the element's own ratio, which changed with it.
+	CHECK(view->query_selector("::view-transition-new(card)")->get_attribute("data-vt-w").to_float() > 150.0f);
+	view->process_frame_for_test(0.4);
+	CHECK(value(view, "::view-transition-group(card)", "width").trim_suffix("px").to_float() > 250.0f);
+	t->skip_transition();
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIViewTransition

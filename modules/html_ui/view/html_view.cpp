@@ -749,6 +749,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		display_list_serial++;
 		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {

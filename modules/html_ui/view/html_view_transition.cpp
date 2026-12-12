@@ -36,6 +36,7 @@
 #include "html_view.h"
 
 #include "core/object/class_db.h"
+#include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 
 using namespace HtmlUI;
@@ -123,6 +124,11 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 		by_box[p_named[i].box] = i;
 	}
 	r_out.clear();
+	BoxId overlay_box = INVALID_BOX;
+	if (overlay_root != INVALID_NODE) {
+		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(overlay_root);
+		overlay_box = it ? it->value : INVALID_BOX;
+	}
 	LocalVector<bool> included;
 	for (int i = 0; i < list.ops.size(); i++) {
 		const PaintOp &op = list.ops[i];
@@ -140,6 +146,10 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 					owner = *found;
 					break;
 				}
+				if (b == overlay_box) {
+					owner = -2; // the transition's own pseudo-elements are not part of any state of the page
+					break;
+				}
 			}
 			if (op.box == INVALID_BOX && op.type != PAINT_PUSH_CLIP && op.type != PAINT_PUSH_LAYER && op.type != PAINT_FOCUS_RING) {
 				// Backgrounds, borders, shadows and images are not tied to a box: they belong to the innermost named element they lie in.
@@ -152,7 +162,7 @@ void ViewTransitions::_extract(HtmlView &p_view, const LocalVector<Named> &p_nam
 					}
 				}
 			}
-			inc = p_only < 0 ? owner < 0 : owner == p_only;
+			inc = owner == -2 ? false : (p_only < 0 ? owner < 0 : owner == p_only);
 			if (op.type == PAINT_SLOT) {
 				inc = false;
 			}
@@ -177,25 +187,78 @@ void ViewTransitions::_free_snapshot(Snapshot &p_snapshot) {
 		p_snapshot.painter = nullptr;
 	}
 	if (rs) {
-		if (p_snapshot.holder.is_valid()) {
-			rs->free_rid(p_snapshot.holder);
-		}
-		if (p_snapshot.item.is_valid()) {
-			rs->free_rid(p_snapshot.item);
+		for (const RID &rid : { p_snapshot.holder, p_snapshot.item, p_snapshot.material, p_snapshot.canvas, p_snapshot.viewport }) {
+			if (rid.is_valid()) {
+				rs->free_rid(rid);
+			}
 		}
 	}
 	p_snapshot.holder = RID();
 	p_snapshot.item = RID();
+	p_snapshot.material = RID();
+	p_snapshot.canvas = RID();
+	p_snapshot.viewport = RID();
 	p_snapshot.list.clear();
 	p_snapshot.fonts.clear();
 }
 
-// One snapshot: the ops of p_only recorded into canvas items of their own.
-void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot) {
-	r_snapshot.rect = p_rect;
-	_extract(p_view, p_named, p_only, r_snapshot.list);
+// The shaders the images composite with. Both read the viewport's texture, which is premultiplied. `over` is the ordinary composite of one
+// image with an opacity. `pair` is mix-blend-mode: plus-lighter inside the image pair's own isolated group: one quad covers both images and each
+// fragment adds what the old image and what the new one give there (each found through the inverse of its own placement), so a cross-fade
+// of complementary opacities is exactly a mix of the two, and where only one image is, that one at its own opacity.
+void ViewTransitions::_ensure_shaders() {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (!rs || r_snapshot.list.ops.is_empty()) {
+	if (!rs || over_shader.is_valid()) {
+		return;
+	}
+	over_shader = rs->shader_create();
+	rs->shader_set_code(over_shader, R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+uniform float opacity = 1.0;
+void fragment() {
+	COLOR = texture(TEXTURE, UV) * opacity;
+}
+)");
+	pair_shader = rs->shader_create();
+	rs->shader_set_code(pair_shader, R"(
+shader_type canvas_item;
+render_mode unshaded, blend_premul_alpha;
+uniform sampler2D old_tex : filter_linear, repeat_disable;
+uniform sampler2D new_tex : filter_linear, repeat_disable;
+uniform vec3 old_row0;
+uniform vec3 old_row1;
+uniform vec3 new_row0;
+uniform vec3 new_row1;
+uniform vec2 old_size = vec2(1.0);
+uniform vec2 new_size = vec2(1.0);
+uniform float old_opacity = 1.0;
+uniform float new_opacity = 1.0;
+uniform float opacity = 1.0;
+varying vec2 group_pos;
+void vertex() {
+	group_pos = VERTEX;
+}
+vec4 image(sampler2D tex, vec3 row0, vec3 row1, vec2 size, vec2 pos) {
+	vec2 local = vec2(dot(row0, vec3(pos, 1.0)), dot(row1, vec3(pos, 1.0)));
+	vec2 uv = local / size;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+		return vec4(0.0);
+	}
+	return texture(tex, uv);
+}
+void fragment() {
+	vec4 o = image(old_tex, old_row0, old_row1, old_size, group_pos) * old_opacity;
+	vec4 n = image(new_tex, new_row0, new_row1, new_size, group_pos) * new_opacity;
+	COLOR = min(o + n, vec4(1.0)) * opacity;
+}
+)");
+}
+
+// The recorded list of a snapshot drawn into a texture of its own, shown by a quad under p_parent.
+void ViewTransitions::_record(HtmlView &p_view, Snapshot &r_snapshot, RID p_parent) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || r_snapshot.list.ops.is_empty() || r_snapshot.rect.size.x <= 0.0f || r_snapshot.rect.size.y <= 0.0f) {
 		return;
 	}
 	r_snapshot.painter = memnew(CanvasPainter);
@@ -204,18 +267,53 @@ void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_nam
 		r_snapshot.painter = nullptr;
 		return;
 	}
+	_ensure_shaders();
+	const Vector2 size = r_snapshot.rect.size;
+	float scale = p_view._raster_scale();
+	scale = MIN(scale, 8192.0f / MAX(size.x, size.y)); // a texture the card can make
+	r_snapshot.scale = scale;
+	r_snapshot.viewport = rs->viewport_create();
+	r_snapshot.canvas = rs->canvas_create();
+	rs->viewport_attach_canvas(r_snapshot.viewport, r_snapshot.canvas);
+	rs->viewport_set_size(r_snapshot.viewport, MAX(1, (int)Math::ceil(size.x * scale)), MAX(1, (int)Math::ceil(size.y * scale)));
+	rs->viewport_set_transparent_background(r_snapshot.viewport, true);
+	rs->viewport_set_update_mode(r_snapshot.viewport, RSE::VIEWPORT_UPDATE_ONCE);
+	rs->viewport_set_clear_mode(r_snapshot.viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
+	rs->viewport_set_disable_3d(r_snapshot.viewport, true);
+	rs->viewport_set_active(r_snapshot.viewport, true);
+	RID parent_viewport;
+	if (p_view.is_inside_tree()) {
+		parent_viewport = p_view.get_viewport()->get_viewport_rid();
+		rs->viewport_set_parent_viewport(r_snapshot.viewport, parent_viewport); // drawn before the page that shows it
+	}
+	r_snapshot.holder = rs->canvas_item_create();
+	rs->canvas_item_set_parent(r_snapshot.holder, r_snapshot.canvas);
+	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(Vector2(scale, 0.0f), Vector2(0.0f, scale), -r_snapshot.rect.position * scale));
+	r_snapshot.painter->set_environment(r_snapshot.viewport, scale);
+	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, true);
+	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
+	r_snapshot.item = rs->canvas_item_create();
+	rs->canvas_item_set_parent(r_snapshot.item, p_parent);
+	r_snapshot.material = rs->material_create();
+	rs->material_set_shader(r_snapshot.material, over_shader);
+	rs->canvas_item_set_material(r_snapshot.item, r_snapshot.material);
+	rs->canvas_item_add_texture_rect(r_snapshot.item, Rect2(Vector2(), size), rs->viewport_get_texture(r_snapshot.viewport));
+}
+
+// One snapshot: the ops of p_only recorded into a texture of their own.
+void ViewTransitions::_capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot) {
+	r_snapshot.rect = p_rect;
+	_extract(p_view, p_named, p_only, r_snapshot.list);
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || r_snapshot.list.ops.is_empty()) {
+		return;
+	}
 	if (!overlay_item.is_valid()) {
 		overlay_item = rs->canvas_item_create();
 		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
 		rs->canvas_item_set_visible(overlay_item, false);
 	}
-	r_snapshot.item = rs->canvas_item_create();
-	rs->canvas_item_set_parent(r_snapshot.item, overlay_item);
-	r_snapshot.holder = rs->canvas_item_create();
-	rs->canvas_item_set_parent(r_snapshot.holder, r_snapshot.item);
-	rs->canvas_item_set_transform(r_snapshot.holder, Transform2D(0.0f, -p_rect.position));
-	r_snapshot.painter->replay(p_view.layout_tree, r_snapshot.list, r_snapshot.holder, true);
-	r_snapshot.fonts = p_view.layout_tree.fonts_in_use;
+	_record(p_view, r_snapshot, overlay_item);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -231,15 +329,17 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 	String css;
 	css += "godot-view-transition { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }\n";
 	css += "godot-vt-group { display: block; position: absolute; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
-	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100% }\n";
-	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; isolation: isolate }\n";
+	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; mix-blend-mode: plus-lighter; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
 	css += "@keyframes -godot-vt-fade-out { to { opacity: 0 } }\n";
 	css += "@keyframes -godot-vt-fade-in { from { opacity: 0 } }\n";
 	for (uint32_t i = 0; i < entries.size(); i++) {
 		const Entry &e = entries[i];
 		const Rect2 to = e.has_new ? e.new_viewport_rect : e.old_viewport_rect;
 		const String selector = e.is_root ? String("godot-vt-group[data-vt-name=\"root\"]") : "godot-vt-group[data-vt-name=\"" + e.name + "\"]";
-		css += selector + " { left: " + px(to.position.x) + "; top: " + px(to.position.y) + "; width: " + px(to.size.x) + "; height: " + px(to.size.y);
+		// Where the new element is comes from custom properties of the group's style attribute (_set_geometry()): the new image is live, so
+		// its rectangle moves while the group animates towards it.
+		css += selector + " { left: var(--godot-vt-left, " + px(to.position.x) + "); top: var(--godot-vt-top, " + px(to.position.y) + "); width: var(--godot-vt-width, " + px(to.size.x) + "); height: var(--godot-vt-height, " + px(to.size.y) + ")";
 		if (e.has_old && e.has_new) {
 			css += "; animation-name: -godot-vt-group-" + itos(i) + " }\n";
 			css += "@keyframes -godot-vt-group-" + itos(i) + " { from { left: " + px(e.old_viewport_rect.position.x) + "; top: " + px(e.old_viewport_rect.position.y) + "; width: " + px(e.old_viewport_rect.size.x) + "; height: " + px(e.old_viewport_rect.size.y) + " } }\n";
@@ -289,6 +389,72 @@ void ViewTransitions::_build_tree(HtmlView &p_view) {
 	}
 }
 
+// Tells the pseudo-elements where the new element is now: the group's end rectangle (custom properties of its style attribute, which the user
+// agent rules read) and the size of the new image (its ratio).
+void ViewTransitions::_set_geometry(HtmlView &p_view, Entry &r_entry) {
+	Dom &dom = p_view.dom;
+	if (!r_entry.has_new || r_entry.group == INVALID_NODE || !dom.is_alive(r_entry.group)) {
+		return;
+	}
+	const Rect2 to = r_entry.new_viewport_rect;
+	static const StringName style_name("style");
+	const String value = "--godot-vt-left:" + px(to.position.x) + ";--godot-vt-top:" + px(to.position.y) + ";--godot-vt-width:" + px(to.size.x) + ";--godot-vt-height:" + px(to.size.y);
+	const String *now = dom.get_attribute(r_entry.group, style_name);
+	if (!now || *now != value) {
+		dom.set_attribute(r_entry.group, style_name, value);
+	}
+	if (r_entry.new_element != INVALID_NODE && dom.is_alive(r_entry.new_element)) {
+		const String w = rtos(r_entry.new_snapshot.rect.size.x);
+		const String h = rtos(r_entry.new_snapshot.rect.size.y);
+		const StringName w_name("data-vt-w"), h_name("data-vt-h");
+		const String *old_w = dom.get_attribute(r_entry.new_element, w_name);
+		const String *old_h = dom.get_attribute(r_entry.new_element, h_name);
+		if (!old_w || *old_w != w) {
+			dom.set_attribute(r_entry.new_element, w_name, w);
+		}
+		if (!old_h || *old_h != h) {
+			dom.set_attribute(r_entry.new_element, h_name, h);
+		}
+	}
+}
+
+// The new state is live: whatever the page does while the transition runs (a script, an animation, a hover) shows in the new images, and the
+// groups move towards where the elements are now. Called after an update that built a new display list.
+void ViewTransitions::_refresh_new(HtmlView &p_view) {
+	LocalVector<Named> now;
+	if (!_collect_named(p_view, now)) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Vector2 view_size = p_view.get_size();
+	for (Entry &e : entries) {
+		if (!e.has_new) {
+			continue;
+		}
+		int index = -1;
+		Rect2 rect = Rect2(Vector2(), view_size);
+		if (!e.is_root) {
+			for (uint32_t i = 0; i < now.size(); i++) {
+				if (now[i].name == e.name) {
+					index = i;
+					break;
+				}
+			}
+			if (index < 0) {
+				continue; // gone from the page: the new image stays as it was
+			}
+			rect = now[index].rect;
+		}
+		_free_snapshot(e.new_snapshot);
+		_capture(p_view, now, index, rect, e.new_snapshot);
+		e.new_viewport_rect = e.is_root ? rect : Rect2(rect.position - p_view.document_scroll, rect.size);
+		if (rs && e.new_snapshot.item.is_valid() && e.group_item.is_valid()) {
+			rs->canvas_item_set_parent(e.new_snapshot.item, e.group_item);
+		}
+		_set_geometry(p_view, e);
+	}
+}
+
 // Puts each snapshot where its pseudo-element is, as big and as see-through as the pseudo-element's style says.
 void ViewTransitions::_sync_visuals(HtmlView &p_view) {
 	RenderingServer *rs = RenderingServer::get_singleton();
@@ -311,25 +477,74 @@ void ViewTransitions::_sync_visuals(HtmlView &p_view) {
 			rs->canvas_item_set_visible(e.group_item, shown);
 			if (shown) {
 				rs->canvas_item_set_transform(e.group_item, html_ui_build_transform(*gs, group->border_rect));
-				rs->canvas_item_set_modulate(e.group_item, Color(1, 1, 1, gs->opacity));
 			}
 		}
+		// Old and new add (mix-blend-mode: plus-lighter inside the image pair's isolated group): one quad draws the sum of both. Otherwise
+		// each draws over what is below it.
+		const Box *old_box = box_of(e.old_element);
+		const Box *new_box = box_of(e.new_element);
+		const bool adds = e.old_snapshot.item.is_valid() && e.new_snapshot.item.is_valid() && old_box && new_box && old_box->style && new_box->style && old_box->style->mix_blend_mode == BLEND_PLUS_LIGHTER && new_box->style->mix_blend_mode == BLEND_PLUS_LIGHTER;
+		const float group_opacity = gs ? gs->opacity : 1.0f;
+		Transform2D placed[2];
+		bool shown_at[2] = { false, false };
 		for (int which = 0; which < 2; which++) {
 			Snapshot &snap = which == 0 ? e.old_snapshot : e.new_snapshot;
-			const Box *el = box_of(which == 0 ? e.old_element : e.new_element);
+			const Box *el = which == 0 ? old_box : new_box;
 			if (!snap.item.is_valid()) {
 				continue;
 			}
 			const ComputedStyle *es = el ? el->style : nullptr;
 			const bool shown = el && es && es->display != DISPLAY_NONE && es->visibility == VISIBILITY_VISIBLE && snap.rect.size.x > 0.0f && snap.rect.size.y > 0.0f;
-			rs->canvas_item_set_visible(snap.item, shown);
-			if (!shown) {
-				continue;
+			shown_at[which] = shown;
+			if (shown) {
+				const Rect2 r = el->border_rect;
+				const Transform2D place(Vector2(r.size.x / snap.rect.size.x, 0.0f), Vector2(0.0f, r.size.y / snap.rect.size.y), r.position);
+				placed[which] = html_ui_build_transform(*es, r) * place;
+				rs->canvas_item_set_transform(snap.item, placed[which]);
+				rs->material_set_param(snap.material, "opacity", es->opacity * group_opacity);
 			}
-			const Rect2 r = el->border_rect;
-			const Transform2D place(Vector2(r.size.x / snap.rect.size.x, 0.0f), Vector2(0.0f, r.size.y / snap.rect.size.y), r.position);
-			rs->canvas_item_set_transform(snap.item, html_ui_build_transform(*es, r) * place);
-			rs->canvas_item_set_modulate(snap.item, Color(1, 1, 1, es->opacity));
+			rs->canvas_item_set_visible(snap.item, shown && !adds);
+		}
+		if (adds && !e.pair_item.is_valid() && e.group_item.is_valid()) {
+			_ensure_shaders();
+			e.pair_item = rs->canvas_item_create();
+			rs->canvas_item_set_parent(e.pair_item, e.group_item);
+			e.pair_material = rs->material_create();
+			rs->material_set_shader(e.pair_material, pair_shader);
+			rs->canvas_item_set_material(e.pair_item, e.pair_material);
+		}
+		if (e.pair_item.is_valid()) {
+			const bool show_pair = adds && (shown_at[0] || shown_at[1]);
+			rs->canvas_item_set_visible(e.pair_item, show_pair);
+			if (show_pair) {
+				Rect2 bounds;
+				bool have = false;
+				for (int which = 0; which < 2; which++) {
+					if (!shown_at[which]) {
+						continue;
+					}
+					const Snapshot &snap = which == 0 ? e.old_snapshot : e.new_snapshot;
+					const Transform2D inverse = placed[which].affine_inverse();
+					const String prefix = which == 0 ? "old_" : "new_";
+					const Rect2 covers = placed[which].xform(Rect2(Vector2(), snap.rect.size));
+					bounds = have ? bounds.merge(covers) : covers;
+					have = true;
+					rs->material_set_param(e.pair_material, prefix + "tex", rs->viewport_get_texture(snap.viewport));
+					rs->material_set_param(e.pair_material, prefix + "row0", Vector3(inverse.columns[0].x, inverse.columns[1].x, inverse.columns[2].x));
+					rs->material_set_param(e.pair_material, prefix + "row1", Vector3(inverse.columns[0].y, inverse.columns[1].y, inverse.columns[2].y));
+					rs->material_set_param(e.pair_material, prefix + "size", snap.rect.size);
+					const Box *el = which == 0 ? old_box : new_box;
+					rs->material_set_param(e.pair_material, prefix + "opacity", el->style->opacity);
+				}
+				for (int which = 0; which < 2; which++) {
+					if (!shown_at[which]) {
+						rs->material_set_param(e.pair_material, which == 0 ? "old_opacity" : "new_opacity", 0.0f);
+					}
+				}
+				rs->material_set_param(e.pair_material, "opacity", group_opacity);
+				rs->canvas_item_clear(e.pair_item);
+				rs->canvas_item_add_rect(e.pair_item, bounds, Color(1, 1, 1, 1));
+			}
 		}
 	}
 }
@@ -474,9 +689,13 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 	sheet.instantiate();
 	sheet->set_source(_make_sheet(p_view));
 	_build_tree(p_view);
+	for (Entry &e : entries) {
+		_set_geometry(p_view, e);
+	}
 	p_view.sheets_dirty = true;
 	_build_visuals(p_view);
 	p_view.update_now();
+	live_serial = p_view.display_list_serial;
 	_sync_visuals(p_view);
 	transition->call_deferred(SNAME("emit_signal"), SNAME("ready"));
 	transition->ready_emitted = true;
@@ -486,6 +705,11 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 void ViewTransitions::tick(HtmlView &p_view) {
 	if (!active) {
 		return;
+	}
+	if (p_view.display_list_serial != live_serial) {
+		live_serial = p_view.display_list_serial;
+		_refresh_new(p_view);
+		p_view.update_now(); // the groups' new geometry
 	}
 	_sync_visuals(p_view);
 	frames++;
@@ -523,8 +747,12 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	for (Entry &e : entries) {
 		_free_snapshot(e.old_snapshot);
 		_free_snapshot(e.new_snapshot);
-		if (rs && e.group_item.is_valid()) {
-			rs->free_rid(e.group_item);
+		if (rs) {
+			for (const RID &rid : { e.pair_item, e.pair_material, e.group_item }) {
+				if (rid.is_valid()) {
+					rs->free_rid(rid);
+				}
+			}
 		}
 	}
 	entries.clear();
@@ -562,5 +790,14 @@ void ViewTransitions::clear(HtmlView &p_view) {
 	if (active) {
 		overlay_root = INVALID_NODE; // The DOM is gone with the document.
 		_end(p_view, true, false);
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs) {
+		for (RID *shader : { &over_shader, &pair_shader }) {
+			if (shader->is_valid()) {
+				rs->free_rid(*shader);
+			}
+			*shader = RID();
+		}
 	}
 }

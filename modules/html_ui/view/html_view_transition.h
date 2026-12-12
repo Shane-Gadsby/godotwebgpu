@@ -85,8 +85,15 @@ class ViewTransitions {
 	struct Snapshot {
 		Rect2 rect; // Where the element was, in the unscrolled document.
 		CanvasPainter *painter = nullptr;
-		RID item; // Moved, scaled and faded each frame.
-		RID holder; // The recorded snapshot, its top left at the origin.
+		// The recorded snapshot is drawn once into a texture (a transparent viewport of its own, `scale` device pixels per CSS pixel), and the
+		// image is that texture on a quad: the image fades as the one picture it is (its parts do not blend with each other), and scales the way
+		// a browser's snapshot does.
+		RID viewport;
+		RID canvas;
+		RID holder; // The recorded items, in the viewport's canvas, the snapshot's top left at the origin.
+		RID item; // The quad: moved, scaled and faded each frame.
+		RID material; // Its shader: how the image composites (see ViewTransitions::_sync_visuals()).
+		float scale = 1.0f;
 		DisplayList list; // What was recorded (the painter keeps pointing at it).
 		// The fonts the text was drawn with: the glyph atlases the recorded items sample go with them, and the view frees its fonts when it
 		// reloads its @font-face rules (as the transition's own stylesheet makes it do).
@@ -106,6 +113,9 @@ class ViewTransitions {
 		NodeId old_element = INVALID_NODE;
 		NodeId new_element = INVALID_NODE;
 		RID group_item;
+		// old and new add (plus-lighter, in the pair's own isolated group): one quad draws both, a shader sums them.
+		RID pair_item;
+		RID pair_material;
 	};
 	struct Named {
 		String name;
@@ -120,14 +130,21 @@ class ViewTransitions {
 	NodeId overlay_root = INVALID_NODE;
 	RID content_holder; // The page's own canvas items go here while a transition runs, hidden.
 	RID overlay_item;
+	RID over_shader; // premultiplied image over what is below, with an opacity
+	RID pair_shader; // the sum of the old and the new image, each placed by its own transform (mix-blend-mode: plus-lighter)
 	bool active = false;
 	bool update_running = false;
 	int frames = 0;
+	uint64_t live_serial = 0; // the display list the new images were last recorded from
 
 	bool _collect_named(HtmlView &p_view, LocalVector<Named> &r_out) const;
 	void _capture(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, const Rect2 &p_rect, Snapshot &r_snapshot);
 	void _extract(HtmlView &p_view, const LocalVector<Named> &p_named, int p_only, DisplayList &r_out) const;
 	void _free_snapshot(Snapshot &p_snapshot);
+	void _record(HtmlView &p_view, Snapshot &r_snapshot, RID p_parent);
+	void _ensure_shaders();
+	void _refresh_new(HtmlView &p_view);
+	void _set_geometry(HtmlView &p_view, Entry &r_entry);
 	void _build_tree(HtmlView &p_view);
 	void _build_visuals(HtmlView &p_view);
 	void _sync_visuals(HtmlView &p_view);
