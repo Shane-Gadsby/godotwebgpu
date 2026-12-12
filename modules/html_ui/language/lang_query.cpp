@@ -331,11 +331,38 @@ void LangDocument::_query_expression(int p_offset, const LangRegion &p_region, L
 	}
 	if (at < 0) {
 		for (int i = 1; i < toks.size(); i++) {
-			if (toks[i].kind == TOKEN_EXPR_PUNCT && toks[i].text == "." && toks[i].end == p_offset && toks[i - 1].kind == TOKEN_EXPR_IDENT) {
-				// `a.|`: the path so far is `a`, and the member being typed is empty.
+			if (toks[i].kind == TOKEN_EXPR_PUNCT && toks[i].text == "." && toks[i].end == p_offset) {
+				// `a.|`, `a[0].|`, `a.get(1).|`: the path so far, and the member being typed is empty. A group of brackets before the dot is
+				// walked back over to the name it hangs on (task 314: the type of `items[0]` is the type of what the path ends in).
+				int k = i - 1;
+				bool grouped = false;
+				while (k >= 0 && toks[k].kind == TOKEN_EXPR_PUNCT && (toks[k].text == "]" || toks[k].text == ")")) {
+					const String close = toks[k].text;
+					const String open = close == "]" ? "[" : "(";
+					int depth = 0;
+					for (; k >= 0; k--) {
+						if (toks[k].kind == TOKEN_EXPR_PUNCT && toks[k].text == close) {
+							depth++;
+						} else if (toks[k].kind == TOKEN_EXPR_PUNCT && toks[k].text == open) {
+							depth--;
+							if (depth == 0) {
+								break;
+							}
+						}
+					}
+					k--;
+					grouped = true;
+				}
+				if (k < 0 || toks[k].kind != TOKEN_EXPR_IDENT) {
+					return;
+				}
 				LangRange range;
 				String expr_path;
-				if (LangExpression::path_through(toks, i - 1, text, range, expr_path) >= 0) {
+				if (LangExpression::path_through(toks, k, text, range, expr_path) >= 0) {
+					if (grouped) {
+						range.end = toks[i - 1].end;
+						expr_path = text.substr(range.begin, range.end - range.begin);
+					}
 					r_info.expression_path = expr_path;
 					r_info.expression_path_range = range;
 					r_info.expression_owner = expr_path;

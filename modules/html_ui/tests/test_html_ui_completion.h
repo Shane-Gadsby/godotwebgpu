@@ -568,9 +568,11 @@ TEST_CASE("[HtmlUI][EditorTools][Completion] handlers and model paths: the scrip
 
 	// {{ }} reads the same names.
 	CHECK(has(complete("res://pages/p.html", "<p>{{ sc| }}</p>"), "score"));
-	// A member of an object: the engine's Expression has no types to read them from, so nothing is guessed.
-	CHECK(complete("res://pages/p.html", "<p>{{ items.| }}</p>", true).items.is_empty());
-	CHECK(complete("res://pages/p.html", "<p>{{ items.le| }}</p>", true).items.is_empty());
+	// A member of an object: its type is read from the script (`var items := []` is an Array), and a name no script has is not guessed
+	// (the types are tested in test_html_ui_completion_types.h).
+	CHECK(has(complete("res://pages/p.html", "<p>{{ items.| }}</p>", true), "size"));
+	CHECK(complete("res://pages/p.html", "<p>{{ nothing.| }}</p>", true).items.is_empty());
+	CHECK(complete("res://pages/p.html", "<p>{{ nothing.le| }}</p>", true).items.is_empty());
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Completion] a component's own script comes first") {
