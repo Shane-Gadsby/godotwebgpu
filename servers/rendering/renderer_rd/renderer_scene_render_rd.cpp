@@ -1036,6 +1036,8 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RendererRD::ToneMapper::TonemapSettings tonemap;
 
 		bool using_hdr = texture_storage->render_target_is_using_hdr(render_target);
+		// The sky pass left out its debanding noise (_sky_debanding_is_deferred()): the output gets it here.
+		const bool use_debanding = rb->get_use_debanding() || _sky_debanding_is_deferred(p_render_data);
 
 		tonemap.exposure_texture = luminance->get_current_luminance_buffer(rb);
 		if (can_use_effects && RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && tonemap.exposure_texture.is_valid()) {
@@ -1192,7 +1194,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 
 		tonemap.debanding_mode = RendererRD::ToneMapper::TonemapSettings::DebandingMode::DEBANDING_MODE_DISABLED;
-		if (rb->get_use_debanding() && !using_hdr) {
+		if (use_debanding && !using_hdr) {
 			if (use_smaa) {
 				// SMAA will apply 8-bit debanding.
 				if (!can_use_storage) {
@@ -1221,6 +1223,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		RD::get_singleton()->draw_command_begin_label("SMAA");
 
 		bool using_hdr = texture_storage->render_target_is_using_hdr(render_target);
+		const bool use_debanding = rb->get_use_debanding() || _sky_debanding_is_deferred(p_render_data);
 
 		RID dest_fb;
 		if (using_scaling_pass) {
@@ -1238,7 +1241,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 				dest_fb = FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
 
-				smaa->process(rb, source_texture, dest_fb, rb->get_use_debanding() && !using_hdr);
+				smaa->process(rb, source_texture, dest_fb, use_debanding && !using_hdr);
 			}
 		} else {
 			RID source_texture = rb->get_texture(SNAME("Tonemapper"), SNAME("destination"));
@@ -1255,7 +1258,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 				}
 			}
 
-			smaa->process(rb, source_texture, dest_fb, rb->get_use_debanding() && !using_hdr);
+			smaa->process(rb, source_texture, dest_fb, use_debanding && !using_hdr);
 		}
 
 		RD::get_singleton()->draw_command_end_label();
@@ -1300,6 +1303,18 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	}
 
 	texture_storage->render_target_disable_clear_request(render_target);
+}
+
+bool RendererSceneRenderRD::_sky_debanding_is_deferred(const RenderDataRD *p_render_data) {
+	if (p_render_data->environment.is_null() || p_render_data->camera_attributes.is_null() || p_render_data->render_buffers.is_null()) {
+		return false;
+	}
+	// The conditions the post process applies auto exposure under (_render_buffers_post_process_and_tonemap()).
+	const Size2i target_size = p_render_data->render_buffers->get_target_size();
+	if (target_size.x < 8 || target_size.y < 8 || !_debug_draw_can_use_effects(debug_draw)) {
+		return false;
+	}
+	return RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && sky.sky_uses_debanding(p_render_data->environment);
 }
 
 void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_framebuffer, const RenderDataRD *p_render_data) {
