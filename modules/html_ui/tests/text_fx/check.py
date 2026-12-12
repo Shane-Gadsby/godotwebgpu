@@ -140,7 +140,7 @@ def check_reduced(results=None):
     # the typed line is whole at the first time: ink at the row's right end
     row = a[10:46]
     right = (np.abs(row[:, 150:260] - row[0, 0]).max(axis=2) > 60).any()
-    print("%-4s reduced motion: the typed line is whole at once" % ("ok" if right else "FAIL"))
+    print("{:<4} reduced motion: the typed line is whole at once".format("ok" if right else "FAIL"))
     return n == 0 and right
 
 
