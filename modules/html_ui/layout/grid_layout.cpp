@@ -357,7 +357,7 @@ public:
 	bool nth_named(int p_ax, const StringName &p_name, int p_n, int &r_line);
 	void place_items();
 	void fetch_imports();
-	void apply_subgrid_edges();
+	void apply_subgrid_edges(uint32_t p_from = 0);
 	void mark_subgrid_items();
 	void make_import(const GridItem &p_it, int p_ax, bool p_placeholder, SubgridImport &r_out);
 	void append_virtual_items(int p_ax);
@@ -968,7 +968,7 @@ void GridLayout::prepare() {
 
 // An item of a subgrid that touches the start or end of the subgrid's tracks keeps clear of the subgrid's own margin, border and
 // padding: they count as extra margin of the item (CSS Grid 2 section 2).
-void GridLayout::apply_subgrid_edges() {
+void GridLayout::apply_subgrid_edges(uint32_t p_from) {
 	for (int ax = 0; ax < 2; ax++) {
 		if (!sub_axis[ax]) {
 			continue;
@@ -976,7 +976,8 @@ void GridLayout::apply_subgrid_edges() {
 		const int start_side = ax == 0 ? (rtl ? 1 : 3) : 0;
 		const int end_side = ax == 0 ? (rtl ? 3 : 1) : 2;
 		const int n = (int)import_[ax].sizes.size();
-		for (GridItem &it : items) {
+		for (uint32_t ii = p_from; ii < items.size(); ii++) {
+			GridItem &it = items[ii];
 			if (it.start[ax] <= 0 && it.end(ax) > 0) {
 				it.xm[start_side] += import_[ax].edge_start;
 				it.m[start_side] += import_[ax].edge_start;
@@ -1081,6 +1082,16 @@ void GridLayout::append_virtual_items(int p_ax) {
 		}
 		nested.fetch_imports();
 		nested.prepare();
+		{
+			// A subgrid inside it (any depth) sizes the same tracks: its items count as items of the nested grid first.
+			bool deeper = false;
+			for (const GridItem &ni : nested.items) {
+				deeper = deeper || ni.sub[p_ax];
+			}
+			if (deeper) {
+				nested.append_virtual_items(p_ax);
+			}
+		}
 		if (p_ax == 1) {
 			// The heights of its items depend on the widths they get: its columns (its own, or ours).
 			for (int ax = 0; ax < 1; ax++) {
@@ -1099,6 +1110,9 @@ void GridLayout::append_virtual_items(int p_ax) {
 		}
 		const int n = sub_item.span[p_ax];
 		for (const GridItem &ni : nested.items) {
+			if (ni.sub[p_ax]) {
+				continue; // a subgrid inside it: its items stand in for it (appended above), it sizes nothing itself
+			}
 			GridItem v = ni;
 			v.virt = true;
 			v.sub[0] = v.sub[1] = false;

@@ -1625,6 +1625,9 @@ bool expand_grid_template(const Toks &v, Vector<LonghandValue> &out, bool p_rese
 				if (!pending_size) {
 					return false;
 				}
+				if (comp.size() == 1 && comp[0].type == CSS_TOKEN_IDENT && css_ascii_eq(comp[0].value, "subgrid")) {
+					return false; // rows named by area strings are not a subgrid's
+				}
 				if (!row_list.is_empty()) {
 					row_list.push_back(ws_token());
 				}

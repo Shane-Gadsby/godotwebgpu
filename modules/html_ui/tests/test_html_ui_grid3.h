@@ -160,6 +160,34 @@ TEST_CASE("[HtmlUI][Subgrid] `subgrid` parses with names and reads back; elsewhe
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Subgrid] a subgrid inside a subgrid sizes the root's tracks, and keeps clear of every edge it touches") {
+	HtmlView *view = make_view("<style>body{margin:0}#g{display:grid;grid-template-columns:auto auto auto;width:fit-content;gap:4px}"
+							   "#s{display:grid;grid-template-columns:subgrid;grid-column:1 / 4;padding:0 3px;border:2px solid}"
+							   "#t{display:grid;grid-template-columns:subgrid;grid-column:2 / 4;padding:0 2px}"
+							   "#u{display:grid;grid-template-columns:subgrid;grid-column:2 / 3}#a,#b,#c{height:10px}#a{width:20px}#b{width:30px}#c{width:90px}</style>"
+							   "<div id='g'><div id='s'><div id='a'></div><div id='t'><div id='b'></div><div id='u'><div id='c'></div></div></div></div></div>");
+	// Column 1 is a (20) and the 5px edge of s; column 2 is b (30) and t's 2px; column 3 is c (90) and the edges t (2) and s (5) share at
+	// the end. Only the grandchild c (three levels down) makes the third one 97 wide: the numbers of the parity fixture subgrid_deep.
+	check_rect(view, "g", 0, 0, 162, 14);
+	check_rect(view, "a", 5, 2, 20, 10);
+	check_rect(view, "b", 31, 2, 30, 10);
+	check_rect(view, "u", 65, 2, 90, 10);
+	check_rect(view, "c", 65, 2, 90, 10);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Subgrid] a grid-template with area strings has no subgrid rows") {
+	HtmlView *view = make_view("<style>#a{display:grid;grid-template:subgrid / 1fr 1fr}#b{display:grid;grid-template:'x y' subgrid / subgrid}#c{display:grid;grid-template:1fr 1fr / subgrid}</style>"
+							   "<div id='a'></div><div id='b'></div><div id='c'></div>");
+	// The first and the last are valid: subgrid rows with two columns, two rows with subgrid columns.
+	CHECK(view->get_element_by_id("a")->get_computed_style("grid-template-rows") == "subgrid");
+	CHECK(view->get_element_by_id("c")->get_computed_style("grid-template-columns") == "subgrid");
+	// Area strings name the rows themselves: `subgrid` after one makes the declaration invalid, so everything stays `none`.
+	CHECK(view->get_element_by_id("b")->get_computed_style("grid-template-areas") == "none");
+	CHECK(view->get_element_by_id("b")->get_computed_style("grid-template-rows") == "none");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Subgrid] incremental layout equals a layout from scratch") {
 	using namespace TestHtmlUIIncremental;
 	IncPage page("<div id='g' style='display:grid;grid-template-columns:70px auto 1fr;width:420px;gap:6px'><div id='top' class='card' style='grid-column:1/4'>head</div>"
