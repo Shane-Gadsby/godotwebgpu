@@ -30,9 +30,11 @@
 
 #include "projection_layer.h"
 
+#include "filter_effects.h"
+
 namespace HtmlUI {
 
-ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect) {
+ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect, const Vector<Vector3> *p_piece) {
 	ProjectedQuad out;
 	double h[9];
 	p_matrix.plane_homography(h);
@@ -52,33 +54,44 @@ ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect)
 
 	struct H3 {
 		double x, y, w;
+		double edge; // 1: the edge to the next vertex is the plane's own (fades in the shader), 0: a cut
 	};
-	const Vector2 corner[4] = { p_rect.position, p_rect.position + Vector2(p_rect.size.x, 0), p_rect.position + p_rect.size, p_rect.position + Vector2(0, p_rect.size.y) };
-	H3 poly[8];
+	H3 poly[16];
 	int n = 0;
-	for (int k = 0; k < 4; k++) {
-		poly[n++] = { h[0] * corner[k].x + h[1] * corner[k].y + h[2], h[3] * corner[k].x + h[4] * corner[k].y + h[5], h[6] * corner[k].x + h[7] * corner[k].y + h[8] };
+	auto project = [&](const Vector2 &p_c, double p_edge) {
+		return H3{ h[0] * p_c.x + h[1] * p_c.y + h[2], h[3] * p_c.x + h[4] * p_c.y + h[5], h[6] * p_c.x + h[7] * p_c.y + h[8], p_edge };
+	};
+	if (p_piece && p_piece->size() >= 3) {
+		for (int k = 0; k < p_piece->size() && n < 15; k++) {
+			poly[n++] = project(Vector2((*p_piece)[k].x, (*p_piece)[k].y), (*p_piece)[k].z);
+		}
+	} else {
+		const Vector2 corner[4] = { p_rect.position, p_rect.position + Vector2(p_rect.size.x, 0), p_rect.position + p_rect.size, p_rect.position + Vector2(0, p_rect.size.y) };
+		for (int k = 0; k < 4; k++) {
+			poly[n++] = project(corner[k], 1.0);
+		}
 	}
 	// Clip against w >= W_MIN: what is nearer to the viewer's eye than this is behind it or stretched past meaning.
 	const double W_MIN = 0.02;
-	H3 clipped[8];
+	H3 clipped[16];
 	int m = 0;
 	for (int k = 0; k < n; k++) {
 		const H3 &p = poly[k];
 		const H3 &q = poly[(k + 1) % n];
 		const bool pin = p.w >= W_MIN, qin = q.w >= W_MIN;
-		if (pin) {
+		if (pin && m < 15) {
 			clipped[m++] = p;
 		}
-		if (pin != qin && m < 8) {
+		if (pin != qin && m < 15) {
 			const double t = (W_MIN - p.w) / (q.w - p.w);
-			clipped[m++] = { p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, W_MIN };
+			// Leaving: the edge that follows is the clip's, which is drawn like the plane's own. Entering: the rest of the edge is p's.
+			clipped[m++] = { p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, W_MIN, pin ? 1.0 : p.edge };
 		}
 	}
 	if (m < 3) {
 		return out;
 	}
-	Vector2 pts[8];
+	Vector2 pts[16];
 	for (int k = 0; k < m; k++) {
 		pts[k] = Vector2((real_t)(clipped[k].x / clipped[k].w), (real_t)(clipped[k].y / clipped[k].w));
 	}
@@ -91,12 +104,12 @@ ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect)
 		return out; // under a hundredth of a pixel: a plane seen edge on
 	}
 	const double sign = area > 0.0 ? 1.0 : -1.0;
-	// Grow the polygon by one pixel: the shader fades the picture's edge over the pixel inside it, so the pixels around the true edge
-	// need to be drawn for the edge to be anti-aliased like the page's.
-	const real_t grow = 1.0f;
+	// Grow the polygon by one pixel along the plane's own edges: the shader fades the picture's edge over the pixel inside it, so the
+	// pixels around the true edge need to be drawn for the edge to be anti-aliased like the page's. A cut edge is not grown.
 	Vector<Vector2> grown;
 	for (int k = 0; k < m; k++) {
 		const Vector2 prev = pts[(k + m - 1) % m], cur = pts[k], next = pts[(k + 1) % m];
+		const real_t g1 = (real_t)clipped[(k + m - 1) % m].edge, g2 = (real_t)clipped[k].edge;
 		Vector2 e1 = cur - prev, e2 = next - cur;
 		if (e1.length_squared() < 1e-12f || e2.length_squared() < 1e-12f) {
 			grown.push_back(cur);
@@ -106,11 +119,20 @@ ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect)
 		e2 = e2.normalized();
 		const Vector2 n1 = sign > 0 ? Vector2(e1.y, -e1.x) : Vector2(-e1.y, e1.x);
 		const Vector2 n2 = sign > 0 ? Vector2(e2.y, -e2.x) : Vector2(-e2.y, e2.x);
-		Vector2 miter = (n1 + n2) / MAX(1.0f + n1.dot(n2), 0.25f);
+		Vector2 miter;
+		const real_t det = n1.x * n2.y - n1.y * n2.x;
+		if (g1 == g2) {
+			miter = (n1 + n2) / MAX(1.0f + n1.dot(n2), 0.25f) * g1;
+		} else if (Math::abs(det) > 0.2f) {
+			// n1 . o = g1 and n2 . o = g2.
+			miter = Vector2(g1 * n2.y - g2 * n1.y, g2 * n1.x - g1 * n2.x) / det;
+		} else {
+			miter = g1 > g2 ? n1 * g1 : n2 * g2;
+		}
 		if (miter.length() > 3.0f) {
 			miter = miter.normalized() * 3.0f;
 		}
-		grown.push_back(cur + miter * grow);
+		grown.push_back(cur + miter);
 	}
 	out.points = grown;
 	out.visible = true;
@@ -119,14 +141,17 @@ ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect)
 
 static const char *PROJECTION_SHADER = R"(
 shader_type canvas_item;
-render_mode unshaded;
+render_mode unshaded@RENDER_MODE@;
 
 uniform sampler2D picture : filter_linear, repeat_disable;
 uniform vec3 inv0;
 uniform vec3 inv1;
 uniform vec3 inv2;
 uniform vec4 tex_rect = vec4(0.0, 0.0, 1.0, 1.0); // the plane coordinates the texture covers: x, y, width, height
+@BLEND_UNIFORMS@
 varying vec2 v_pos;
+
+@BLEND_FUNCTIONS@
 
 void vertex() {
 	v_pos = VERTEX;
@@ -142,13 +167,15 @@ void fragment() {
 	vec2 dx = dFdx(uv);
 	vec2 dy = dFdy(uv);
 	vec2 ts = vec2(textureSize(picture, 0));
+	// How many of the picture's pixels one screen pixel spans. Up to four, one bilinear tap is what Chrome draws a plane with, and what keeps
+	// text on a card turned away sharp: averaging a footprint of two blurs every stem.
 	float foot = max(length(dx * ts), length(dy * ts));
 	vec4 c;
-	if (foot <= 1.25) {
+	if (foot <= 4.0) {
 		c = textureLod(picture, uv, 0.0);
 	} else {
-		// Seen smaller than its pixels (a card turning away): the footprint of the pixel is averaged, not one point of it.
-		int n = foot > 2.5 ? 3 : 2;
+		// Seen under a quarter of its size (a card almost edge on): the footprint of the pixel is averaged, not one point of it.
+		int n = 3;
 		c = vec4(0.0);
 		for (int i = 0; i < n; i++) {
 			for (int j = 0; j < n; j++) {
@@ -162,15 +189,41 @@ void fragment() {
 	vec2 w = max(abs(dx) + abs(dy), vec2(1e-6));
 	vec2 cov2 = clamp(uv / w + 0.5, 0.0, 1.0) * clamp((vec2(1.0) - uv) / w + 0.5, 0.0, 1.0);
 	float cov = cov2.x * cov2.y;
+@FINISH@
+}
+)";
+
+static const char *PROJECTION_FINISH_NORMAL = R"(
 	if (c.a > 0.0) {
 		c.rgb /= c.a;
 	}
 	COLOR *= vec4(c.rgb, c.a * cov);
-}
 )";
 
-String html_ui_projection_shader_code() {
-	return String(PROJECTION_SHADER);
+// mix-blend-mode on the plane: the picture (premultiplied, faded by the item's alpha) over the copy of the target made just before,
+// with the blend function where both have colour, written over the target as the blend shader does it.
+static const char *PROJECTION_FINISH_BLEND = R"(
+	vec4 src = c * cov * COLOR.a; // premultiplied
+	vec4 b = textureLod(screen_texture, SCREEN_UV, 0.0); // premultiplied
+	if (blend_mode == 16) { // plus-lighter
+		COLOR = min(src + b, vec4(1.0));
+	} else {
+		float sa = src.a;
+		float ba = b.a;
+		vec3 cs = sa > 0.0 ? src.rgb / sa : vec3(0.0);
+		vec3 cb = ba > 0.0 ? b.rgb / ba : vec3(0.0);
+		vec3 mixed = blend_mode == 0 ? cs : blend(blend_mode, cb, cs);
+		COLOR = vec4(src.rgb * (1.0 - ba) + b.rgb * (1.0 - sa) + sa * ba * mixed, sa + ba - sa * ba);
+	}
+)";
+
+String html_ui_projection_shader_code(bool p_blend) {
+	String code = PROJECTION_SHADER;
+	code = code.replace("@RENDER_MODE@", p_blend ? ", blend_disabled" : "");
+	code = code.replace("@BLEND_UNIFORMS@", p_blend ? "uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;\nuniform int blend_mode = 0;" : "");
+	code = code.replace("@BLEND_FUNCTIONS@", p_blend ? html_ui_blend_functions_code() : String());
+	code = code.replace("@FINISH@", p_blend ? PROJECTION_FINISH_BLEND : PROJECTION_FINISH_NORMAL);
+	return code;
 }
 
 } // namespace HtmlUI

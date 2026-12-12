@@ -947,5 +947,20 @@
   "channel": 24,
   "off": 0.005,
   "mean": 0.4
+ },
+ "t3d_bsp_cycle": {
+  "channel": 24,
+  "off": 0.016,
+  "mean": 1.2
+ },
+ "t3d_text": {
+  "channel": 24,
+  "off": 0.04,
+  "mean": 2.9
+ },
+ "t3d_text_steep": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 1.5
  }
 }

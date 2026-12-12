@@ -1191,9 +1191,11 @@ Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
 			}
 			if (has) {
 				for (Vector2 &pt : pts) {
-					Vector2 projected;
-					if (m.project_plane_point(pt, projected)) {
-						pt = projected;
+					// Where the point lands, divided by w whatever its sign (a plane brought past the viewer's eye is mirrored, which is
+					// what getBoundingClientRect() reports; only a point on the eye's own plane has no place).
+					const double w = m.m[3] * pt.x + m.m[7] * pt.y + m.m[15];
+					if (Math::abs(w) > 1e-9) {
+						pt = Vector2((real_t)((m.m[0] * pt.x + m.m[4] * pt.y + m.m[12]) / w), (real_t)((m.m[1] * pt.x + m.m[5] * pt.y + m.m[13]) / w));
 					}
 				}
 			}

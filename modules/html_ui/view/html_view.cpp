@@ -1892,32 +1892,10 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 	if (!it) {
 		return Rect2();
 	}
-	LocalVector<BoxId> chain;
-	for (BoxId b = it->value; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
-		chain.push_back(b);
-	}
-	Matrix4 m;
-	for (int i = (int)chain.size() - 1; i >= 0; i--) {
-		if (layout_tree.boxes[chain[i]].style && !layout_tree.boxes[chain[i]].anonymous) {
-			bool any = false;
-			m = m * transform_box_matrix(layout_tree, chain[i], &any);
-		}
-	}
-	const Rect2 r = layout_tree.boxes[it->value].border_rect;
-	Rect2 out;
-	bool first = true;
-	for (int c = 0; c < 4; c++) {
-		Vector2 q;
-		m.project_plane_point(r.position + Vector2((c & 1) ? r.size.x : 0.0f, (c & 2) ? r.size.y : 0.0f), q);
-		if (first) {
-			out = Rect2(q, Vector2());
-			first = false;
-		} else {
-			out.expand_to(q);
-		}
-	}
-	out.position -= _scroll_of_ancestors(it->value);
-	return out;
+	// _visual_rect_of() takes the four corners up through every ancestor's matrix, projecting to the screen at each (which is the flattening
+	// Chrome does at an element that is not preserve-3d), through the planes' own matrices inside a 3D rendering context, and moves them by the
+	// scroll of the containers on the way.
+	return _visual_rect_of(p_node, true);
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {

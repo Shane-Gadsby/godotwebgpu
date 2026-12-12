@@ -173,6 +173,13 @@ struct ViewportSpec {
 	bool projected = false;
 	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 	float resolution = 1.0f;
+	// A plane of a 3D rendering context that another plane crosses is cut along the line, and this is one piece of it (task 236): a convex
+	// polygon of the plane's own coordinates, z of a vertex 1 when the edge to the next is the plane's own and 0 when it is a cut. The picture
+	// is the whole plane's (a piece's rect is only as large as the piece needs); the quad drawn is the polygon.
+	Vector<Vector3> piece;
+	// A projected plane whose picture changes only when the display list does (nothing inside plays a video or a Lottie, shows a canvas, or
+	// runs a shader that reads TIME or the pointer): the painter renders its viewport once per change (UPDATE_ONCE), not every frame.
+	bool is_static = false;
 	// A filter of the element whose picture the viewport is (DisplayList::filters, or -1): what is inside the element needs canvas groups
 	// of its own (rounded clips, filters, masks), which cannot be inside the filter's canvas group, so the element is drawn here and a filter
 	// group of its own takes the viewport's picture as its only content. `inherited` is the opacity of the plain layers around it,

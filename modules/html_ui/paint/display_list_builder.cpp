@@ -811,8 +811,14 @@ class Builder {
 	}
 
 	NodeId bg_node = INVALID_NODE; // the element whose own painting is being emitted (script shader parameters of its backgrounds)
+	// Counts what was drawn that changes without the display list changing (a shader reading TIME or the pointer, a Lottie, a canvas, a
+	// video): a projected plane whose painting leaves it as it was is static (ViewportSpec::is_static).
+	int dynamic_marks = 0;
 	void note_shader(const CssShader *p_shader) {
 		out.uses_time = out.uses_time || p_shader->uses_time;
+		if (p_shader->uses_time || p_shader->wants_pointer) {
+			dynamic_marks++;
+		}
 		if (p_shader->shader.is_valid() && !out.shaders.has(p_shader->shader)) {
 			out.shaders.push_back(p_shader->shader);
 		}
@@ -827,6 +833,7 @@ class Builder {
 			return;
 		}
 		out.uses_pointer = true;
+		dynamic_marks++;
 		if (!ctx.pointer_valid || p_area.size.x <= 0.0f || p_area.size.y <= 0.0f) {
 			return;
 		}
@@ -1785,6 +1792,7 @@ class Builder {
 		if (tex.is_null()) {
 			return;
 		}
+		dynamic_marks++;
 		out.textures.push_back(tex);
 		const bool overflows = ds.x > c.size.x + 0.01f || ds.y > c.size.y + 0.01f;
 		if (overflows || p_content.is_rounded()) {
@@ -2006,6 +2014,7 @@ class Builder {
 			if (!img.is_valid()) {
 				return;
 			}
+			dynamic_marks++; // a canvas or a video frame is drawn into that texture without a repaint
 			// A canvas is as big as its width and height say; the texture is stretched to that, then object-fit applies.
 			Vector2 natural = b.intrinsic_size.x > 0.0f && b.intrinsic_size.y > 0.0f ? b.intrinsic_size : img.size;
 			emit_fitted_image(p_id, p_style, p_content, img, natural);
@@ -3797,7 +3806,7 @@ class Builder {
 		vs.hash = html_ui_hash_viewport_spec(vs);
 	}
 
-	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr) {
+	int add_viewport_layer(BoxId p_id, const ComputedStyle &p_style, uint8_t p_blend, int p_filter, const Transform2D &p_transform, const Matrix4 *p_projection = nullptr, const TransformPlane *p_piece = nullptr) {
 		Rect2 r = ink_rect(p_id);
 		if (p_filter >= 0) {
 			r = r.merge(out.filters[p_filter].rect);
@@ -3817,9 +3826,17 @@ class Builder {
 			// A projected layer is drawn like any item: what its ancestors' opacity does comes through the item, so only its own is here.
 			vs.projected = true;
 			vs.opacity = CLAMP(p_style.opacity, 0.0f, 1.0f);
-			vs.blend = 0;
+			// mix-blend-mode: the plane's picture is blended with what is behind it as it is put on the screen (the projection shader reads
+			// a copy of the target), which a canvas group has not got.
+			vs.blend = real_depth == 0 && p_blend != BLEND_NORMAL && p_id != root_box ? p_blend : 0;
 			vs.transform = Transform2D();
 			p_projection->to_floats(vs.matrix);
+			if (p_piece && p_piece->is_piece()) {
+				cut_plane_piece(vs, *p_piece);
+				if (vs.piece.is_empty()) {
+					return -1;
+				}
+			}
 			vs.resolution = projection_resolution(*p_projection, vs.rect);
 		}
 		vs.hash = html_ui_hash_viewport_spec(vs);
@@ -3827,9 +3844,64 @@ class Builder {
 		return out.viewports.size() - 1;
 	}
 
+	// A plane another crosses (task 236): the rect of the picture is cut to the piece's polygon, and the picture only as large as that.
+	static void cut_plane_piece(ViewportSpec &r_spec, const TransformPlane &p_piece) {
+		struct V {
+			Vector2 p;
+			float edge;
+		};
+		LocalVector<V> poly;
+		const Rect2 &r = r_spec.rect;
+		poly.push_back({ r.position, 1.0f });
+		poly.push_back({ r.position + Vector2(r.size.x, 0), 1.0f });
+		poly.push_back({ r.position + r.size, 1.0f });
+		poly.push_back({ r.position + Vector2(0, r.size.y), 1.0f });
+		for (int c = 0; c < p_piece.cuts.size() && poly.size() >= 3; c++) {
+			const PlaneCut &cut = p_piece.cuts[c];
+			LocalVector<V> next;
+			const uint32_t n = poly.size();
+			for (uint32_t i = 0; i < n; i++) {
+				const V &p = poly[i];
+				const V &q = poly[(i + 1) % n];
+				const double fp = cut.a * p.p.x + cut.b * p.p.y + cut.c;
+				const double fq = cut.a * q.p.x + cut.b * q.p.y + cut.c;
+				if (fp >= 0.0) {
+					next.push_back(p);
+				}
+				if ((fp >= 0.0) != (fq >= 0.0)) {
+					const double t = fp / (fp - fq);
+					const Vector2 x((real_t)(p.p.x + (q.p.x - p.p.x) * t), (real_t)(p.p.y + (q.p.y - p.p.y) * t));
+					next.push_back({ x, fp >= 0.0 ? 0.0f : p.edge });
+				}
+			}
+			poly = next;
+		}
+		if (poly.size() < 3) {
+			return;
+		}
+		Rect2 box(poly[0].p, Vector2());
+		for (const V &v : poly) {
+			box.expand_to(v.p);
+		}
+		// A pixel more than the polygon, so the fade at the picture's edge never lands on a cut; whole pixels, inside the whole plane's rect.
+		const Rect2 clipped = box.grow(1.0f).intersection(r);
+		const Vector2 from(Math::floor(clipped.position.x), Math::floor(clipped.position.y));
+		const Vector2 to(Math::ceil(clipped.position.x + clipped.size.x), Math::ceil(clipped.position.y + clipped.size.y));
+		if (to.x - from.x < 1.0f || to.y - from.y < 1.0f || clipped.size.x <= 0.0f || clipped.size.y <= 0.0f) {
+			return;
+		}
+		r_spec.rect = Rect2(from, to - from);
+		r_spec.piece.clear();
+		for (const V &v : poly) {
+			r_spec.piece.push_back(Vector3(v.p.x, v.p.y, v.edge));
+		}
+	}
+
 	// How much finer than the page a projected picture is drawn: the projection can enlarge it (a card turned towards the viewer under
 	// a strong perspective), and a picture stretched past its pixels is blurred. Rounded up to quarters (a viewport resized every
-	// frame of an animation would be a texture allocated every frame) and held to 2.
+	// frame of an animation would be a texture allocated every frame) and held to 2. Never under 1: a plane seen smaller is drawn from
+	// the page's own raster, which the shader samples with one bilinear tap as Chrome does, so a card turned away keeps its text sharp
+	// (a raster at the projected scale was measured against Chrome and is further from it, task 236).
 	static float projection_resolution(const Matrix4 &p_matrix, const Rect2 &p_rect) {
 		const Vector2 c = p_rect.get_center();
 		Vector2 o, ex, ey;
@@ -3870,10 +3942,10 @@ class Builder {
 	// projected layers.
 	void paint_context(BoxId p_root) {
 		LocalVector<TransformPlane> planes;
-		transform_collect_planes(tree, p_root, planes);
+		transform_collect_planes(tree, p_root, planes, true);
 		for (const TransformPlane &pl : planes) {
 			if (pl.in_front) {
-				paint_atomic(pl.box, &pl.matrix);
+				paint_atomic(pl.box, &pl.matrix, &pl);
 			}
 		}
 	}
@@ -3881,7 +3953,7 @@ class Builder {
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context"). p_plane: the box is a plane of a 3D rendering
 	// context and this is its whole matrix (paint_context()); without it, such a box is skipped here (its context draws it) and the
 	// root of a context draws the whole context.
-	void paint_atomic(BoxId p_id, const Matrix4 *p_plane = nullptr) {
+	void paint_atomic(BoxId p_id, const Matrix4 *p_plane = nullptr, const TransformPlane *p_piece = nullptr) {
 		if (UpdateBudget::exceeded()) {
 			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
 		}
@@ -4016,11 +4088,12 @@ class Builder {
 		// to its picture as it is composited); a filter or material stays inside it.
 		const int ops_before = out.ops.size();
 		const int viewports_before = out.viewports.size();
+		const int dynamic_before = dynamic_marks;
 		int viewport_index = -1;
 		bool opacity_group = false;
 		bool filter_in_viewport = false;
 		if (projected) {
-			viewport_index = add_viewport_layer(p_id, *st, BLEND_NORMAL, filter_index, Transform2D(), &xf);
+			viewport_index = add_viewport_layer(p_id, *st, st->mix_blend_mode, filter_index, Transform2D(), &xf, p_piece);
 			if (viewport_index < 0) {
 				return;
 			}
@@ -4225,6 +4298,11 @@ class Builder {
 				group_depth--;
 				real_depth--;
 			}
+		}
+		if (projected && viewport_index >= 0 && dynamic_marks == dynamic_before) {
+			ViewportSpec &vs = out.viewports.write[viewport_index];
+			vs.is_static = true;
+			vs.hash = html_ui_hash_viewport_spec(vs);
 		}
 		if (layer) {
 			emit_simple(PAINT_POP_LAYER, p_id);

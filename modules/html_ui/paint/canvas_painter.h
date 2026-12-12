@@ -91,6 +91,10 @@ private:
 		uint64_t key = 0; // what this node itself draws (a run: its ops; a group: the push op)
 		uint64_t content = 0; // key and the keys of everything below (and, for a layer, its params)
 		uint64_t params = 0; // LAYER: the transform and the exact opacity, which a match updates in place instead of recording again
+		uint64_t kids = 0; // VIEWPORT: what is drawn into its viewport (the keys of everything below), apart from the node's own spec
+		int vp_width = 0; // VIEWPORT, projected: the size its viewport was last given (a new size is a new texture, which is empty)
+		int vp_height = 0;
+		bool vp_static = false; // its viewport renders once per change (UPDATE_ONCE), not every frame
 		uint64_t digest = 0; // only with record_digest: what was recorded
 		uint64_t rows_digest = 0; // only with record_digest: the contents of its rows when it was recorded
 		int row_start = 0;
@@ -115,6 +119,7 @@ private:
 		uint64_t key = 0;
 		uint64_t content = 0;
 		uint64_t params = 0; // LAYER: see Node::params
+		uint64_t kids = 0; // groups: the content of what is inside, alone
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op

@@ -87,7 +87,7 @@
 			<return type="Rect2" />
 			<param index="0" name="target" type="Variant" />
 			<description>
-				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied.
+				The border box of [param target] (a selector or an [HtmlElement]) in the view's coordinates, scroll applied, where it is drawn: the box of its corners with every transform and perspective applied (what [code]getBoundingClientRect()[/code] reports). [method click] and [method hover] aim at the centre of the part of this box inside the view.
 			</description>
 		</method>
 		<method name="hover">

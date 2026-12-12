@@ -590,13 +590,13 @@
 		<method name="get_bounding_rect">
 			<return type="Rect2" />
 			<description>
-				The border box in the view, with scrolling applied. Runs a pending update first.
+				The border box in the view, with scrolling applied but no transform (its layout position and size, as [code]offsetLeft[/code] and [code]offsetWidth[/code] give them). Runs a pending update first. For the box where it is drawn, see [method get_transformed_bounding_rect].
 			</description>
 		</method>
 		<method name="get_transformed_bounding_rect">
 			<return type="Rect2" />
 			<description>
-				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports).
+				The box of the border box's corners where they end up, with the transforms of the element and of its ancestors applied, including the motion along an [code]offset-path[/code] (what [code]getBoundingClientRect()[/code] reports). A 3D transform and a perspective count: the corners are projected, a child of an element that is not [code]preserve-3d[/code] is flattened into it first, and a plane brought past the viewer's eye is mirrored, as Chrome does.
 			</description>
 		</method>
 		<method name="animate">

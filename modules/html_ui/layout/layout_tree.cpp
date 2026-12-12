@@ -157,6 +157,13 @@ BoxId hit_context(const HitCtx &p_ctx_in, BoxId p_root, bool p_has_clip, const R
 		if (!planes[i].in_front) {
 			continue;
 		}
+		if (planes[i].is_piece()) {
+			// A plane another one crosses was cut along the line: only its piece answers where the pointer is on it.
+			Vector2 local;
+			if (!planes[i].matrix.unproject_to_plane(p_ctx_in.point + p_shift, local) || !planes[i].contains(local)) {
+				continue;
+			}
+		}
 		const BoxId h = hit_box(p_ctx_in, planes[i].box, p_has_clip, p_clip, p_shift, &planes[i].matrix);
 		if (h != INVALID_BOX) {
 			return h;
