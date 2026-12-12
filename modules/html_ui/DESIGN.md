@@ -706,3 +706,20 @@ views. `MediaProvider` gained `is_lottie`, `get_lottie_texture(node, px)` and `m
 `fit_object` size times `raster_scale`, capped at 8 M px. Cost: +127 KB wasm (55 KB in the zip). Not done: offscreen culling (a
 playing animation redraws while its box exists), dotLottie zips, expressions, text layers.
 
+## Motion path and binding leftovers (tasks 250, 251)
+
+`ComputedStyle::motion_box` is a `Ref<MotionStyleBox>`: null when all five offset-* longhands are initial, copy-on-write through
+`motion_mut()`, read through `motion()` (a static default when null); `sizeof(ComputedStyle)` 4832 to 4184. `offset-path: url(#id)`
+is resolved lazily when the matrix is built: `MotionBoxes::url_path` is filled by `transform_motion_boxes()` from `LayoutTree::dom`
+(set in `LayoutEngine::attach`; `Dom::get_element_by_id` is const, `id_index` mutable), taking a path's `d` or a basic shape's
+outline, ignoring its `transform`; anything else is an empty path, another file nothing. `ray(... contain)` takes half the element's
+longer side off the length (Chrome's rule, whatever the angle). `Length::percent_unit` (not in `==`) is OR-ed through
+`css_lerp_motion` so a mixed % and px distance serialises as `calc(0% + 25px)`; `border-box` is dropped after a shape, ray or url.
+Ended transition handles report `finished` at delay plus duration (`StyleEvent::elapsed_time`); `anim_drop_transition` cancels a
+replaced one. Handlers: `HtmlView::_get_on_handler` looks in the component script, the view script, the scene owner, then the
+nearest `HtmlElement.model` and `HtmlView.model` (`OnHandler::via_model`, `ViewBindings::find_model_method`, looked up again each
+event). `evaluate_at(..., const Variant *p_event)` passes `$event` as the `__html_event__` Expression input and runs handler
+arguments with `const_calls_only=false` (bindings stay const; Expression only enforces that on built-in types). `Node::from_template`
+marks component-template text so `_scan_node` interpolates it in the component's scope. `normalize_attribute_name` keeps case after
+`bind:class.` and `bind:style.--`, and `HtmlElement.set_style`/`get_style` keep custom property names as written.
+
