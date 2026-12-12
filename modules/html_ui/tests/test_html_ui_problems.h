@@ -738,6 +738,55 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] cost: typing in a 3000 lin
 	close_edit(edit);
 }
 
+// A misplaced @import (task 312): the parser drops it, the language service still sees the file it names and says why it is ignored.
+TEST_CASE("[HtmlUI][EditorTools][Problems] a misplaced @import is a problem at its line, still a use of its file, and can be moved to the top") {
+	const String css =
+			"@charset \"utf-8\";\n"
+			"@import \"a.css\";\n"
+			".x { color: red; }\n"
+			"@import url(\"b.css\");\n"
+			"@import \"c.css\" layer(base);\n"
+			".y { color: blue; }\n";
+	const Ref<LangDocument> doc = LangDocument::analyse("res://main.css", css);
+	const Vector<LangDiagnostic> problems = find(doc, Ref<ProjectIndex>());
+	int misplaced = 0;
+	for (const LangDiagnostic &d : problems) {
+		if (d.code == "css.syntax" && d.message.begins_with("@import must come before")) {
+			misplaced++;
+			CHECK(d.severity == SEVERITY_ERROR);
+			CHECK(doc->get_text_in(d.range) == "@import");
+			CHECK(d.range.begin >= css.find(".x"));
+		}
+	}
+	CHECK(misplaced == 2);
+	// The files are still found: go to file, links, and the project index's uses.
+	int paths = 0;
+	for (const LangSymbol &sym : doc->get_symbols()) {
+		if (sym.kind == SYMBOL_PATH && sym.role == ROLE_USAGE && (sym.name == "a.css" || sym.name == "b.css" || sym.name == "c.css")) {
+			paths++;
+			CHECK(doc->get_text_in(sym.range) == sym.name);
+		}
+	}
+	CHECK(paths == 3);
+	const LangSymbol *at_b = doc->get_symbol_at(css.find("b.css") + 1);
+	REQUIRE(at_b != nullptr);
+	CHECK(at_b->kind == SYMBOL_PATH);
+	// The fix: out of where it is, after the leading @charset and @import rules, in the order they were written.
+	CHECK(fixed("res://main.css", css, Ref<ProjectIndex>(), "css.syntax", "Move @import to the top", 0) ==
+			"@charset \"utf-8\";\n"
+			"@import \"a.css\";\n"
+			"@import url(\"b.css\");\n"
+			".x { color: red; }\n"
+			"@import \"c.css\" layer(base);\n"
+			".y { color: blue; }\n");
+	// With no leading rule, the import goes to the very start, and in an HTML file's <style> it goes to the start of that sheet.
+	CHECK(fixed("res://n.css", ".x { color: red; }\n@import \"m.css\";\n", Ref<ProjectIndex>(), "css.syntax", "Move @import to the top") == "@import \"m.css\";\n.x { color: red; }\n");
+	const String html = "<html><head><style>\n  .x { color: red; }\n  @import \"m.css\";\n</style></head></html>";
+	CHECK(fixed("res://p.html", html, Ref<ProjectIndex>(), "css.syntax", "Move @import to the top") == "<html><head><style>\n  @import \"m.css\";\n  .x { color: red; }\n</style></head></html>");
+	// A well placed import has no problem, and the quick fix is not offered for other syntax errors.
+	CHECK_FALSE(problems_of("res://ok.css", "@import \"a.css\";\n.x { color: red; }\n").contains("css.syntax"));
+}
+
 } // namespace TestHtmlUIProblems
 
 #endif // TOOLS_ENABLED
