@@ -14,6 +14,7 @@ var passes := 0
 var project_dir := ""
 var original_css := ""
 var original_html := ""
+var debugger_split: SplitContainer
 
 func _enter_tree() -> void:
 	base = EditorInterface.get_base_control()
@@ -58,6 +59,15 @@ func find_one(type: String, pred := func(n): return true) -> Node:
 		if n.is_visible_in_tree() and pred.call(n):
 			return n
 	return null
+
+# A screenshot of the editor window, when SHOTS names a folder (the looks).
+func shot(name: String) -> void:
+	var dir := OS.get_environment("SHOTS")
+	if dir == "":
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	base.get_viewport().get_texture().get_image().save_png(dir.path_join(name + ".png"))
 
 func file_text(path: String) -> String:
 	return FileAccess.get_file_as_string(path)
@@ -181,6 +191,17 @@ func toggle(selector: String, prop: String, on: bool, inherited := false) -> voi
 	r["check"].button_pressed = on
 	await wait(1.0)
 
+# The Styles pane scrolled to its end, where the Inherited sections are.
+func scroll_styles_to_end() -> void:
+	var pane := styles_pane()
+	if pane == null:
+		return
+	var scrolls: Array = []
+	find_all(pane, "ScrollContainer", scrolls)
+	for sc in scrolls:
+		sc.scroll_vertical = 100000
+	await get_tree().process_frame
+
 func status_text() -> String:
 	var pane := styles_pane()
 	if pane == null:
@@ -221,6 +242,7 @@ func open_debugger() -> bool:
 				while p:
 					if p is SplitContainer and p.vertical:
 						p.split_offset = -640
+						debugger_split = p
 						break
 					p = p.get_parent()
 				return true
@@ -312,6 +334,7 @@ func _run() -> void:
 	check("the file has them commented out", file_text("res://theme.css").contains("/* color: limegreen; */") and file_text("res://theme.css").contains("/* margin: 6px 0; */"))
 	check("the game stopped using them", await wait_for(func(): return game_state().get("note_color", "") != "rgb(50, 205, 50)", 5.0))
 	await wait(1.0)
+	await shot("debugger_emptied_rule")
 
 	# 3. Undo and redo through the editor's own undo manager (Ctrl+Z, Ctrl+Shift+Z).
 	await undo()
@@ -338,6 +361,9 @@ func _run() -> void:
 	check("the file has the panel's new colour", file_text("res://ui.html").contains("color: hotpink; margin: 40px;"))
 	check("the game's hint is pink", await wait_for(func(): return game_state().get("hint_color", "") == "rgb(255, 105, 180)", 5.0), str(game_state().get("hint_color")))
 	await wait(1.0)
+	await scroll_styles_to_end()
+	await wait(0.5)
+	await shot("debugger_inherited_edit")
 	await undo()
 	check("undo puts the attribute back in the file", file_text("res://ui.html") == original_html)
 	check("and in the game", await wait_for(func(): return game_state().get("hint_color", "") == "rgb(255, 215, 0)", 5.0))
@@ -374,6 +400,7 @@ func _run() -> void:
 			await wait(0.8)
 			var child := row.get_first_child()
 			check("it opens to the declaration that sets it", child != null and child.get_text(0) == ".note", child.get_text(0) if child else "")
+			await shot("debugger_computed")
 			if child:
 				child.select(0)
 				tree.item_activated.emit()
@@ -402,13 +429,88 @@ func _run() -> void:
 	await edit_value(".hint", "font-style", "normal")
 	check("the file has the edit and none of the game's", file_text("res://ui.html") == original_html.replace("font-style: italic", "font-style: normal"))
 	check("the pane says the game's copy was not the file's", status_text().contains("not the file's"), status_text())
+	await shot("debugger_drift_notice")
 	check("the game has the file's text", await wait_for(func(): return game_state().get("hint_font_style", "") == "normal" and game_state().get("hint_line_height", "") != "44px", 5.0))
 	await wait(1.0)
 	await undo()
 	check("undo gives the file back", file_text("res://ui.html") == original_html)
 	check("and the game its own copy back, drift included", await wait_for(func(): return game_state().get("hint_line_height", "") == "44px" and game_state().get("hint_font_style", "") == "italic", 5.0))
 	await wait(1.0)
+	if OS.get_environment("DEVTOOLS_UI") != "0":
+		await _ui_part()
 	_finish()
+
+# The same panes on the UI main screen, where the preview is the file.
+func _ui_part() -> void:
+	EditorInterface.stop_playing_scene()
+	await wait(1.5)
+	scope = null
+	if debugger_split:
+		debugger_split.split_offset = 0 # The debugger panel gives the room back to the UI screen.
+	EditorInterface.edit_resource(load("res://ui.html"))
+	EditorInterface.set_main_screen_editor("UI")
+	EditorInterface.distraction_free_mode = true # The docks give the room to the UI screen.
+	var bottom := find_one("Button", func(n): return n.text == "Debugger") as Button
+	if bottom and bottom.button_pressed:
+		bottom.button_pressed = false # And the debugger panel, closed.
+	await wait(2.5)
+	var ui := find_one("HtmlUIEditor")
+	check("the UI main screen is there", ui != null)
+	if ui == null:
+		return
+	scope = ui
+	check("the note can be selected in the UI tab", select_dom("#note"))
+	check("its rule is in the UI tab's Styles pane", await wait_for(func(): return not row_of(".note", "color").is_empty(), 10.0))
+	await toggle(".note", "color", false)
+	await toggle(".note", "margin", false)
+	await wait(1.0)
+	var emptied := block_of(".note")
+	var off := 0
+	for r in emptied.get("rows", []):
+		off += 0 if r["check"].button_pressed else 1
+	check("the emptied rule stays listed in the UI tab", not emptied.is_empty() and off == 2, str(off))
+	check("the UI tab's file has them commented out", file_text("res://theme.css").contains("/* color: limegreen; */"))
+	var file_toggle := find_one("Button", func(n): return n.text == "File") as Button
+	if file_toggle and file_toggle.button_pressed:
+		file_toggle.button_pressed = false # The file view takes room this look wants for the rules.
+	await wait(0.8)
+	await shot("ui_emptied_rule")
+	await toggle(".note", "color", true)
+	await toggle(".note", "margin", true)
+	await wait(1.0)
+	check("switched back on, the file is as it was", file_text("res://theme.css") == original_css)
+	select_dom("#hint")
+	check("the hint lists the panel's style attribute in the UI tab", await wait_for(func(): return not row_of("element.style", "color", true).is_empty(), 10.0))
+	await edit_value("element.style", "color", "hotpink", true)
+	check("the UI tab edits the panel's style attribute", file_text("res://ui.html").contains("color: hotpink; margin: 40px;"))
+	await wait(1.0)
+	pane_tab("Computed")
+	await wait(1.0)
+	var cpane := find_one("HtmlUIComputedPane") as Control
+	check("the UI tab has the Computed pane", cpane != null)
+	if cpane:
+		var filter := cpane.get_child(0).get_child(0) as LineEdit
+		filter.text = "color"
+		filter.text_changed.emit("color")
+		await wait(0.6)
+		var trees: Array = []
+		find_all(cpane, "Tree", trees)
+		var tree: Tree = trees[0]
+		var it := tree.get_root().get_first_child()
+		var opened := false
+		while it:
+			if it.get_text(0) == "color":
+				it.collapsed = false
+				opened = true
+				await wait(0.5)
+				var inherited_child := it.get_first_child()
+				check("a property opens to where it comes from", inherited_child != null and inherited_child.get_text(0).contains("inherited from"), inherited_child.get_text(0) if inherited_child else "")
+			it = it.get_next()
+		check("the UI tab's Computed pane lists color", opened)
+		await wait(0.8)
+		await shot("ui_computed")
+	pane_tab("Styles")
+	await wait(0.5)
 
 func _finish() -> void:
 	log_("SUMMARY %d passed, %d failed" % [passes, failures])
