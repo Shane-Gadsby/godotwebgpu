@@ -2462,7 +2462,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {

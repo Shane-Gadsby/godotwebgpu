@@ -1028,6 +1028,7 @@ static const NameRow pseudo_class_rows[] = {
 	{ "modal", "", "A `dialog` shown with `showModal()`.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "scope", "", "The scoping root: the element a query or `@scope` rule starts from.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "open", "", "A `select` or `details` that is open.", LANG_SUPPORT_SUPPORTED, "" },
+	{ "active-view-transition", "", "The document element while a view transition is running.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "popover-open", "", "A popover that is showing.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "required", "", "A form control that must be filled in.", LANG_SUPPORT_SUPPORTED, "" },
 	{ "optional", "", "A form control that does not have to be filled in.", LANG_SUPPORT_SUPPORTED, "" },
