@@ -249,7 +249,7 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	const Vector2 kid_point = base.point + child_shift;
 	LocalVector<BoxId> classes[4];
 	// content-visibility: hidden skips what is inside: nothing in it can be hit (the box itself still can).
-	const bool contents_skipped = bx.style && bx.style->content_visibility == CONTENT_VISIBILITY_HIDDEN;
+	const bool contents_skipped = bx.contents_skipped || (bx.style && bx.style->content_visibility == CONTENT_VISIBILITY_HIDDEN);
 	for (BoxId c = contents_skipped ? INVALID_BOX : bx.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
 		const Box &kb = tree.boxes[c];
 		if (kb.top_layer) { // the top layer is tested first, on its own (LayoutTree::hit_test())
@@ -466,9 +466,9 @@ Dictionary LayoutTree::dump(const Dom &p_dom) const {
 				sc.push_back(bx.scroll_size.y);
 				e["scroll"] = sc;
 			}
-			// content-visibility: hidden: Chrome lays the contents out of no one's sight and reports nothing for them, so the dump (and the
-			// reference's) stops at the box itself, with no text and no descendants.
-			const bool skipped = bx.style && bx.style->content_visibility == CONTENT_VISIBILITY_HIDDEN;
+			// content-visibility: hidden, or auto and away: the contents are skipped, so the dump (and the reference's) stops at the box
+			// itself, with no text and no descendants.
+			const bool skipped = bx.contents_skipped || (bx.style && bx.style->content_visibility == CONTENT_VISIBILITY_HIDDEN);
 			const Array *tr = skipped ? nullptr : text_rects.getptr(bx.node);
 			e["text"] = tr ? *tr : Array();
 			list.push_back(e);

@@ -399,8 +399,12 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	media.clear(); // the players and frames of the old document
 	video_controls.clear();
 	painter.clear();
+	layout_tree.reset_content_visibility();
 	layout_tree.clear();
+	measure_tree.reset_content_visibility();
 	measure_tree.clear();
+	cv_pinned = HtmlUI::INVALID_NODE;
+	cv_signature = 0;
 	display_list.clear();
 	style_result.styles.clear();
 	style_result.pseudo_styles.clear();
@@ -412,8 +416,19 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	document_scroll = Vector2();
 	touch = TouchScroll();
 	html_source = p_html;
+	has_pending_fragment = false;
+	pending_fragment = String();
 	if (!p_base_path.is_empty()) {
-		base_path = p_base_path;
+		// A URL's fragment is not part of the document's path: `res://pages/help.html#install` loads help.html and navigates to #install
+		// once it is laid out. (A path with a `#` in a folder name needs the fragment spelled out, `#`, to keep it.)
+		const int hash = p_base_path.rfind("#");
+		if (hash >= 0 && p_base_path.find("/", hash) < 0) {
+			base_path = p_base_path.substr(0, hash);
+			pending_fragment = p_base_path.substr(hash + 1);
+			has_pending_fragment = true;
+		} else {
+			base_path = p_base_path;
+		}
 	} else if (document.is_valid()) {
 		base_path = document->get_path();
 	} else {
@@ -767,6 +782,7 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		_content_visibility_pass(size, true); // content-visibility: auto elements that became relevant (or stopped being) are laid out again
 		if (layout_tree.has_anchored && style_engine.has_container_queries()) {
 			// The scroll moved the anchors, which can put a tooltip on another side of its anchor than at scroll 0: report that too.
 			int pass = 0;
@@ -788,9 +804,17 @@ void HtmlView::_update(bool p_force) {
 	} else if (root != INVALID_NODE && slots_dirty) {
 		_position_slots();
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
+		layout_tree.reset_content_visibility();
 		layout_tree.clear();
 		display_list.clear();
 		painter.clear();
+	}
+	if (!laid_out && root != INVALID_NODE && _content_visibility_pass(size, false)) {
+		// A scroll, a resize or a change of focus made another content-visibility: auto element relevant: it was laid out in place.
+		laid_out = true;
+		scroller.after_layout(*this);
+		timelines_dirty = true;
+		_position_slots();
 	}
 	if (!laid_out && root != INVALID_NODE && forms.popup_needs_placing()) {
 		// The highlighted option of an open picker moved: scroll it into view (nothing else changed, so no layout ran).
@@ -892,6 +916,10 @@ void HtmlView::_update(bool p_force) {
 	}
 	if (autofocus_pending && root != INVALID_NODE) {
 		_apply_autofocus();
+	}
+	if (has_pending_fragment && root != INVALID_NODE && laid_out_size.x > 0.0f) {
+		has_pending_fragment = false;
+		scroll_to_fragment(pending_fragment); // the URL's #fragment, once there is a layout to scroll in
 	}
 }
 
@@ -1832,6 +1860,7 @@ HtmlView::NodeRef HtmlView::_ref(NodeId p_node) const {
 
 Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 	update_now();
+	_force_geometry(p_node); // inside content-visibility skipped contents: laid out for this question, as Chrome does
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
@@ -1852,6 +1881,7 @@ Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
 		style_engine.animate(dom, style_result, anim_time);
 		update_now();
 	}
+	_force_geometry(p_node);
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return Rect2();
@@ -2420,6 +2450,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_scrollbar_style"), &HtmlView::get_scrollbar_style);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scrollbar_style", PROPERTY_HINT_ENUM, "Auto,Overlay,Classic"), "set_scrollbar_style", "get_scrollbar_style");
 	ClassDB::bind_method(D_METHOD("get_part_computed_style", "element", "part", "property"), &HtmlView::get_part_computed_style);
+	ClassDB::bind_method(D_METHOD("scroll_to_fragment", "fragment"), &HtmlView::scroll_to_fragment);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlView::scroll_to, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("scroll_by", "delta", "behavior"), &HtmlView::scroll_by, DEFVAL(SCROLL_BEHAVIOR_AUTO));
 	ClassDB::bind_method(D_METHOD("focus_next_element", "backward"), &HtmlView::navigate_tab, DEFVAL(false));

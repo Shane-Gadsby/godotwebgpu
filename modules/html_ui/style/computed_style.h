@@ -278,12 +278,24 @@ enum TextOverflow : uint8_t {
 	TEXT_OVERFLOW_CLIP,
 	TEXT_OVERFLOW_ELLIPSIS
 };
-// content-visibility (CSS Containment 2). AUTO skips painting an element that is off screen and clips what it paints to its padding
-// box (paint containment); HIDDEN never paints its contents. Layout is not skipped (no contain-intrinsic-size yet).
+// content-visibility (CSS Containment 2). HIDDEN skips the element's contents: they are neither laid out nor painted, and the box is
+// size contained (contain-intrinsic-size gives its size). AUTO skips them the same way while the element is not relevant to the user
+// (off screen by more than a viewport and a half, with no focus, target or top layer content inside; HtmlView decides, see
+// LayoutTree::cv_relevant) and lays out and paints them as usual when it is; both clip what they paint to the padding box.
 enum ContentVisibility : uint8_t {
 	CONTENT_VISIBILITY_VISIBLE,
 	CONTENT_VISIBILITY_AUTO,
 	CONTENT_VISIBILITY_HIDDEN
+};
+// contain-intrinsic-width and -height (CSS Sizing 4): the size a box with size containment has in an axis, in place of its contents'.
+// `none` is 0; `auto <length>` is the size the box had when it was last laid out with its contents (the last remembered size), the
+// length until there is one.
+struct ContainIntrinsicSize {
+	float px = 0.0f;
+	bool none = true; // keyword none: px is 0 (this tells `none` from `0px` for getComputedStyle)
+	bool is_auto = false;
+	bool operator==(const ContainIntrinsicSize &p_other) const { return px == p_other.px && none == p_other.none && is_auto == p_other.is_auto; }
+	bool operator!=(const ContainIntrinsicSize &p_other) const { return !(*this == p_other); }
 };
 // container-type (CSS Containment 3). SIZE contains both axes, INLINE_SIZE the inline one.
 enum ContainerType : uint8_t {
@@ -1291,6 +1303,7 @@ struct ComputedStyle {
 	Vector<StringName> container_names;
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
+	ContainIntrinsicSize contain_intrinsic[2]; // [0] width, [1] height (the physical axes: the logical properties map onto them)
 
 	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto; 3 is auto with the native look taken away by an
 	// author border or background, which reads back as auto), accent-color and caret-color
@@ -1422,10 +1435,15 @@ struct ComputedStyle {
 	// contents (Chrome: size, layout, style and paint containment), so the box has no size of its contents on either axis. It applies to
 	// the same boxes as container-type does.
 	uint8_t size_contained_axes() const {
-		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && !is_table_part()) {
+		if (content_visibility == CONTENT_VISIBILITY_HIDDEN && can_skip_contents()) {
 			return CONTAINER_AXIS_INLINE | CONTAINER_AXIS_BLOCK;
 		}
 		return contained_axes();
+	}
+	// content-visibility applies to the boxes that can have size containment, and skipping their contents needs a container that lays
+	// children out itself: not an inline, a table (or its parts), nor a display: none or contents element.
+	bool can_skip_contents() const {
+		return display != DISPLAY_INLINE && display != DISPLAY_NONE && display != DISPLAY_CONTENTS && display != DISPLAY_TABLE && display != DISPLAY_INLINE_TABLE && !is_table_part();
 	}
 	// What @container conditions can ask of this box: contained_axes() plus CONTAINER_AXIS_ANCHORED. An anchored container needs no
 	// size containment, only a box (it is positioned against an anchor, which layout reports).

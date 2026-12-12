@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cv_auto_offscreen</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+.sec{content-visibility:auto;border:2px solid #333;padding:4px 6px;margin:6px 0;background:#eee}
+.sec p{margin:0 0 10px}
+#gap{height:1500px}
+#near{contain-intrinsic-size:auto 400px}
+#far1{contain-intrinsic-height:250px}
+#far2{}
+#far3{contain-intrinsic-size:auto 180px}
+#far4{display:flex;contain-intrinsic-block-size:90px}
+#far5{display:grid;contain-intrinsic-height:70px}
+#far6{display:inline-block;contain-intrinsic-size:150px 60px}
+#far7{overflow:hidden;height:50px}
+#after{height:40px}
+</style>
+</head>
+<body>
+<div id="top" style="height:100px">top</div>
+<div id="near" class="sec"><p id="n1">Near section, on screen, so it is laid out in full.</p><p id="n2">Second paragraph of the near section.</p><p id="n3">Third.</p></div>
+<div id="gap"></div>
+<div id="far1" class="sec"><p>Far one: the box is its intrinsic height.</p><p>More.</p></div>
+<div id="far2" class="sec"><p>Far two has no intrinsic size: zero content height.</p></div>
+<div id="far3" class="sec"><p>Far three: auto with no remembered size yet.</p></div>
+<div id="far4" class="sec"><div>flex one</div><div>flex two</div></div>
+<div id="far5" class="sec"><div>grid one</div><div>grid two</div></div>
+<div><span id="far6" class="sec"><p>inline-block, 150 by 60</p></span> and text after it</div>
+<div id="far7" class="sec"><p>Overflow hidden with a height of its own.</p></div>
+<div id="after">end</div>
+</body>
+</html>
