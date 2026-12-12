@@ -416,6 +416,25 @@ enum AnchorSide : uint8_t {
 	ANCHOR_SIDE_OVERLAP // the box covers the anchor
 };
 
+// A box placed diagonally from its anchor (a corner position-area such as `top left`, or a fallback that ends there) is beside it on two
+// sides at once. `-godot-side` then answers the nearer one (the edge of the box whose gap to the anchor is smaller; the vertical one when
+// they are equal), which is where a tail goes, and `-godot-corner` names the pair. NONE for a box that is beside the anchor on one side.
+enum AnchorCorner : uint8_t {
+	ANCHOR_CORNER_NONE,
+	ANCHOR_CORNER_TOP_LEFT,
+	ANCHOR_CORNER_TOP_RIGHT,
+	ANCHOR_CORNER_BOTTOM_LEFT,
+	ANCHOR_CORNER_BOTTOM_RIGHT
+};
+
+// The writing mode of the positioned box, packed for the style engine, so `-godot-side: block-start | block-end | inline-start |
+// inline-end` can be answered in the box's own flow (what WritingDir says in layout).
+enum AnchorWriting : uint8_t {
+	ANCHOR_WRITING_VERTICAL = 1, // the inline axis runs up and down
+	ANCHOR_WRITING_BLOCK_START_HI = 2, // block-start is the right (vertical) or bottom (horizontal) side
+	ANCHOR_WRITING_INLINE_START_HI = 4 // inline-start is the right (horizontal) or bottom (vertical) side
+};
+
 // Grid.
 struct GridTrackSize {
 	enum Kind : uint8_t {

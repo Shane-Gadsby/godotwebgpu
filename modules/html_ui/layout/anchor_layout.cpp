@@ -269,25 +269,46 @@ Rect2 AnchorSession::visual_rect(BoxId p_anchor) const {
 	return r;
 }
 
-uint8_t AnchorSession::side_of(const Rect2 &p_box) const {
+void AnchorSession::side_of(const Rect2 &p_box, uint8_t &r_side, uint8_t &r_corner) const {
+	r_corner = ANCHOR_CORNER_NONE;
 	if (!anchor_valid) {
-		return ANCHOR_SIDE_NONE;
+		r_side = ANCHOR_SIDE_NONE;
+		return;
 	}
 	const Rect2 a = visual_rect(anchor_box);
 	const float eps = 0.05f;
-	if (p_box.position.y + p_box.size.y <= a.position.y + eps) {
-		return ANCHOR_SIDE_TOP;
+	// The gap to the anchor on each axis, when the box is clear of it on that axis (a box in the anchor's row has no vertical gap).
+	const bool above = p_box.position.y + p_box.size.y <= a.position.y + eps;
+	const bool below = !above && p_box.position.y >= a.position.y + a.size.y - eps;
+	const bool left = p_box.position.x + p_box.size.x <= a.position.x + eps;
+	const bool right = !left && p_box.position.x >= a.position.x + a.size.x - eps;
+	const float gap_y = above ? a.position.y - (p_box.position.y + p_box.size.y) : (below ? p_box.position.y - (a.position.y + a.size.y) : 0.0f);
+	const float gap_x = left ? a.position.x - (p_box.position.x + p_box.size.x) : (right ? p_box.position.x - (a.position.x + a.size.x) : 0.0f);
+	const bool vertical = above || below;
+	const bool horizontal = left || right;
+	if (!vertical && !horizontal) {
+		r_side = ANCHOR_SIDE_OVERLAP;
+		return;
 	}
-	if (p_box.position.y >= a.position.y + a.size.y - eps) {
-		return ANCHOR_SIDE_BOTTOM;
+	if (vertical && horizontal) {
+		// Diagonal: the corner names the pair, the side is the nearer edge, the vertical one on a tie.
+		r_corner = above ? (left ? ANCHOR_CORNER_TOP_LEFT : ANCHOR_CORNER_TOP_RIGHT) : (left ? ANCHOR_CORNER_BOTTOM_LEFT : ANCHOR_CORNER_BOTTOM_RIGHT);
+		if (gap_x + eps < gap_y) {
+			r_side = left ? ANCHOR_SIDE_LEFT : ANCHOR_SIDE_RIGHT;
+		} else {
+			r_side = above ? ANCHOR_SIDE_TOP : ANCHOR_SIDE_BOTTOM;
+		}
+		return;
 	}
-	if (p_box.position.x + p_box.size.x <= a.position.x + eps) {
-		return ANCHOR_SIDE_LEFT;
+	if (vertical) {
+		r_side = above ? ANCHOR_SIDE_TOP : ANCHOR_SIDE_BOTTOM;
+		return;
 	}
-	if (p_box.position.x >= a.position.x + a.size.x - eps) {
-		return ANCHOR_SIDE_RIGHT;
-	}
-	return ANCHOR_SIDE_OVERLAP;
+	r_side = left ? ANCHOR_SIDE_LEFT : ANCHOR_SIDE_RIGHT;
+}
+
+uint8_t AnchorSession::pack_writing(const WritingDir &p_w) {
+	return (p_w.vertical ? ANCHOR_WRITING_VERTICAL : 0) | (p_w.block_start_hi ? ANCHOR_WRITING_BLOCK_START_HI : 0) | (p_w.inline_start_hi ? ANCHOR_WRITING_INLINE_START_HI : 0);
 }
 
 bool AnchorSession::anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect, BoxId *r_box) {
@@ -1079,7 +1100,12 @@ void FlowCtx::layout_anchored_box(BoxId p_box) {
 			placement.fallback = *chosen_source;
 		}
 		AnchorSession session(*this, p_box, cbr, chosen->uses_anchor_positioning());
-		placement.side = session.active ? session.side_of(fb.border_rect) : (uint8_t)ANCHOR_SIDE_NONE;
+		if (session.active) {
+			session.side_of(fb.border_rect, placement.side, placement.corner);
+		} else {
+			placement.side = ANCHOR_SIDE_NONE;
+		}
+		placement.writing = AnchorSession::pack_writing(WritingDir::of(chosen));
 		tree.anchor_placement[p_box] = placement;
 	}
 

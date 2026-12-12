@@ -421,8 +421,10 @@ Tri eval_feature(TokenReader inner, MediaEval &me) {
 
 Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or);
 
-// anchored(fallback: <try option> | none) and the engine's anchored(-godot-side: top | right | bottom | left | overlap | none): which
-// position-try fallback the anchored container uses, and on which side of its anchor it ended up.
+// anchored(fallback: <try option> | none) and the engine's anchored(-godot-side: top | right | bottom | left | overlap | none), which
+// asks which position-try fallback the anchored container uses, and on which side of its anchor it ended up. A box placed diagonally
+// answers the side it is nearer to; anchored(-godot-corner: top-left | top-right | bottom-left | bottom-right | none) says which diagonal.
+// -godot-side also takes block-start, block-end, inline-start and inline-end: the same side as the box's own writing mode flows it.
 Tri eval_anchored(TokenReader inner, MediaEval &me) {
 	if (!me.cq || !me.cq->anchored_known) {
 		return T_FALSE;
@@ -442,6 +444,42 @@ Tri eval_anchored(TokenReader inner, MediaEval &me) {
 		for (int i = 0; i < 6; i++) {
 			if (want == names[i]) {
 				return me.cq->side == i ? T_TRUE : T_FALSE;
+			}
+		}
+		// The logical names: the physical side the box is on, seen from its own writing mode. The block axis is the vertical one in a
+		// horizontal writing mode and the horizontal one in a vertical mode; a side is on the start of its axis when the box is on the
+		// low (top, left) end of the anchor and the axis starts low, or the high end and it starts high.
+		static const char *logical[] = { "block-start", "block-end", "inline-start", "inline-end" };
+		for (int i = 0; i < 4; i++) {
+			if (want != logical[i]) {
+				continue;
+			}
+			const uint8_t side = me.cq->side;
+			if (side != ANCHOR_SIDE_TOP && side != ANCHOR_SIDE_RIGHT && side != ANCHOR_SIDE_BOTTOM && side != ANCHOR_SIDE_LEFT) {
+				return T_FALSE;
+			}
+			const bool vertical_mode = me.cq->writing & ANCHOR_WRITING_VERTICAL;
+			const bool horizontal_side = side == ANCHOR_SIDE_LEFT || side == ANCHOR_SIDE_RIGHT;
+			const bool high = side == ANCHOR_SIDE_RIGHT || side == ANCHOR_SIDE_BOTTOM;
+			const bool block_axis = horizontal_side == vertical_mode;
+			const bool start_high = (me.cq->writing & (block_axis ? ANCHOR_WRITING_BLOCK_START_HI : ANCHOR_WRITING_INLINE_START_HI)) != 0;
+			const bool at_start = high == start_high;
+			const bool want_block = i < 2;
+			const bool want_start = (i % 2) == 0;
+			return (want_block == block_axis && want_start == at_start) ? T_TRUE : T_FALSE;
+		}
+		return T_UNKNOWN;
+	}
+	if (n == "-godot-corner") {
+		const CssToken *v = inner.next();
+		if (!v || v->type != CSS_TOKEN_IDENT || !inner.at_end()) {
+			return T_UNKNOWN;
+		}
+		static const char *corners[] = { "none", "top-left", "top-right", "bottom-left", "bottom-right" };
+		const String want = v->value.to_lower();
+		for (int i = 0; i < 5; i++) {
+			if (want == corners[i]) {
+				return me.cq->corner == i ? T_TRUE : T_FALSE;
 			}
 		}
 		return T_UNKNOWN;

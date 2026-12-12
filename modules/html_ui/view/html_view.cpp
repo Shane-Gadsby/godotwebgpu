@@ -921,6 +921,8 @@ bool HtmlView::_sync_container_sizes() {
 				state.fallback_used = pl->value.fallback_used;
 				state.fallback = pl->value.fallback;
 				state.side = pl->value.side;
+				state.corner = pl->value.corner;
+				state.writing = pl->value.writing;
 			}
 			if (style_engine.set_anchored_state(dom, n, state)) {
 				restyle = true;

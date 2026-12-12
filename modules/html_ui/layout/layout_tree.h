@@ -387,7 +387,9 @@ public:
 	struct AnchorPlacement {
 		bool fallback_used = false; // a position-try fallback (not the box's own styles) placed it
 		PositionTryOption fallback; // which
-		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on
+		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on (the nearer one for a box placed diagonally)
+		uint8_t corner = 0; // AnchorCorner
+		uint8_t writing = 0; // AnchorWriting bits of the box's own writing mode
 	};
 	HashMap<BoxId, AnchorPlacement> anchor_placement;
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred

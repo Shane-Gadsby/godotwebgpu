@@ -116,8 +116,12 @@ public:
 	static void to_logical(const uint8_t p_cells[4], const WritingDir &p_cb, PositionArea &r_area);
 
 	bool has_default_anchor() const { return anchor_valid; }
-	// Which side of the default anchor a box with this border rect (in layout space) is on, as AnchorSide.
-	uint8_t side_of(const Rect2 &p_box) const;
+	// Which side of the default anchor a box with this border rect (in layout space) is on, as AnchorSide, and for a box that is beside
+	// it on two sides at once (a corner placement) which corner, as AnchorCorner. The side is then the one the box is nearer to the
+	// anchor on (the vertical one when the gaps are equal): the edge a tooltip's tail goes on.
+	void side_of(const Rect2 &p_box, uint8_t &r_side, uint8_t &r_corner) const;
+	// The box's writing mode as AnchorWriting bits.
+	static uint8_t pack_writing(const WritingDir &p_w);
 };
 
 } // namespace HtmlUI
