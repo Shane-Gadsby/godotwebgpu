@@ -294,6 +294,9 @@ TEST_CASE("[SceneTree][HtmlUI][Leaks] the editor preview: open, reload from disk
 		}
 		editor->clear_document();
 		memdelete(editor);
+		// The Styles pane frees its old rows with queue_free() (a row may be the one whose signal rebuilt it); in the editor the next
+		// frame deletes them, so one frame runs here too, or they count as a leak.
+		SceneTree::get_singleton()->process(0);
 	},
 			20);
 }
