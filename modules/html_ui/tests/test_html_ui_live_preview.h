@@ -122,6 +122,9 @@ TEST_CASE("[HtmlUI][EditorTools][LivePreview] an offset in a page is an element,
 	// Just after the closing tag still belongs to the element.
 	p = PreviewMap::at_offset(**doc, offset_of(page, "One</p></div>", 13));
 	CHECK_EQ(p.node, first);
+	// Right after a start tag: that element, not the child that begins there.
+	p = PreviewMap::at_offset(**doc, offset_of(page, "<p class=\"title\">One", 0));
+	CHECK_EQ(p.node, first);
 	// style="" is its element.
 	p = PreviewMap::at_offset(**doc, offset_of(page, "padding: 3px", 4));
 	CHECK_EQ(p.kind, PreviewPoint::ELEMENT);
@@ -238,23 +241,31 @@ TEST_CASE("[HtmlUI][EditorTools][LivePreview] the layout keeps the preview a usa
 	PreviewLayout wide = PreviewLayout::compute(1600, true, true, true);
 	CHECK(wide.source_beside);
 	CHECK(wide.show_dom);
-	CHECK_GE(wide.preview_width, PreviewLayout::MIN_PREVIEW);
-	// Narrower: the source goes under the preview first, the element list next.
+	CHECK(wide.panels_beside);
+	CHECK_GE(wide.preview_width, PreviewLayout::MIN_PREVIEW_BESIDE);
+	// Narrower: the source goes under the preview first (it would leave the preview under MIN_PREVIEW_BESIDE), then the element
+	// list goes, then the Styles pane goes under the preview.
+	CHECK_FALSE(PreviewLayout::compute(1200, true, true, true).source_beside);
 	PreviewLayout medium = PreviewLayout::compute(1000, true, true, true);
 	CHECK_FALSE(medium.source_beside);
 	CHECK(medium.show_dom);
 	CHECK_GE(medium.preview_width, PreviewLayout::MIN_PREVIEW);
 	PreviewLayout narrow = PreviewLayout::compute(800, true, true, true);
-	CHECK_FALSE(narrow.source_beside);
 	CHECK_FALSE(narrow.show_dom);
+	CHECK(narrow.panels_beside);
 	CHECK_GE(narrow.preview_width, PreviewLayout::MIN_PREVIEW);
+	PreviewLayout tiny = PreviewLayout::compute(600, true, true, true);
+	CHECK_FALSE(tiny.show_dom);
+	CHECK_FALSE(tiny.panels_beside);
+	CHECK_GE(tiny.preview_width, PreviewLayout::MIN_PREVIEW);
 	// The user's choice stands when it fits, and a hidden source takes no room.
 	CHECK_FALSE(PreviewLayout::compute(1600, false, true, true).source_beside);
 	CHECK(PreviewLayout::compute(1000, true, false, true).show_dom);
-	// Every width from 700 to 2400 gives the preview its minimum, or all of what is left.
-	for (int w = 700; w <= 2400; w += 25) {
+	// Every width from 360 up gives the preview its minimum.
+	for (int w = 360; w <= 2400; w += 20) {
 		const PreviewLayout l = PreviewLayout::compute(w, true, true, true);
-		CHECK_GE(l.preview_width, MIN((float)PreviewLayout::MIN_PREVIEW, w - PreviewLayout::MIN_PANELS));
+		CHECK_GE(l.preview_width, PreviewLayout::MIN_PREVIEW);
+		CHECK_LE(l.preview_width, (float)w);
 	}
 }
 

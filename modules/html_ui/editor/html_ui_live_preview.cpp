@@ -33,11 +33,10 @@
 // rule in the page. Everything is read from the code editor's own LangDocument, which the language service made on a worker
 // thread: the preview never analyses the text again.
 
-#include "html_ui_editor_plugin.h"
-
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
+#include "html_ui_editor_plugin.h"
 #include "html_ui_styles_pane.h"
 #include "style_files.h"
 
@@ -52,6 +51,7 @@
 #include "scene/gui/option_button.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/tab_container.h"
 #include "scene/main/timer.h"
 
 using HtmlUI::LangDocument;
@@ -122,11 +122,12 @@ void HtmlUIEditor::_preview_timeout() {
 	preview_pending = false;
 	if (code_role == CODE_STYLESHEET && !code_path.is_empty()) {
 		// The page reads the sheet from its file.
-		_write_file(code_path, code_text);
+		_write_keeping_focus(code_path, code_text);
 		stats.writes++;
 	}
 	_reload_preview();
 	_refresh_dom_tree();
+	_fill_files();
 	_refresh_selection_panels();
 	_sync_from_caret();
 }
@@ -136,9 +137,18 @@ void HtmlUIEditor::_save_timeout() {
 		return;
 	}
 	code_dirty = false;
-	const String text = code_edit->get_text();
-	_write_file(code_path, text);
+	_write_keeping_focus(code_path, code_edit->get_text());
 	stats.writes++;
+}
+
+// Writing a file the script editor has open makes it reload and take the keyboard: the one typing here keeps it.
+void HtmlUIEditor::_write_keeping_focus(const String &p_file, const String &p_text) {
+	const bool had_focus = code_edit->has_focus();
+	_write_file(p_file, p_text);
+	if (had_focus) {
+		code_edit->grab_focus();
+		callable_mp((Control *)code_edit, &Control::grab_focus).call_deferred(false);
+	}
 }
 
 void HtmlUIEditor::_set_code_text(const String &p_text) {
@@ -174,7 +184,8 @@ void HtmlUIEditor::_sync_from_caret() {
 	if (doc.is_null()) {
 		return;
 	}
-	const int offset = doc->get_lines().offset_at(code_edit->get_caret_line(), code_edit->get_caret_column(), doc->get_text());
+	// A selection (the start tag a click selected) is where its first character is.
+	const int offset = code_edit->has_selection() ? doc->get_lines().offset_at(code_edit->get_selection_from_line(), code_edit->get_selection_from_column(), doc->get_text()) : doc->get_lines().offset_at(code_edit->get_caret_line(), code_edit->get_caret_column(), doc->get_text());
 	const PreviewPoint point = PreviewMap::at_offset(**doc, offset);
 	if (point.kind == PreviewPoint::RULE) {
 		_show_matches(point.rule);
@@ -289,7 +300,13 @@ void HtmlUIEditor::_update_layout() {
 	const PreviewLayout layout = PreviewLayout::compute(width, prefer_beside, source_toggle->is_pressed(), true, true);
 	layout_beside = layout.source_beside;
 	layout_dom = layout.show_dom;
+	layout_panels_beside = layout.panels_beside;
 	left_column->set_visible(layout_dom);
+	if (panels_split->is_vertical() == layout_panels_beside) {
+		panels_split->set_vertical(!layout_panels_beside);
+	}
+	tabs->set_custom_minimum_size(Size2(PreviewLayout::MIN_PANELS, layout_panels_beside ? 0 : 200) * EDSCALE);
+	preview_scroll->set_custom_minimum_size(Size2(200, layout_panels_beside ? 160 : 260) * EDSCALE);
 	code_edit->set_visible(source_toggle->is_pressed());
 	if (centre->is_vertical() == layout_beside) {
 		centre->set_vertical(!layout_beside);
@@ -397,12 +414,85 @@ void HtmlUIEditor::_page_selected(int p_index) {
 	_load_page(page_paths[p_index]);
 }
 
+// ---- Which file of a page the source holds ----
+
+void HtmlUIEditor::_fill_files() {
+	Vector<String> files;
+	if (document.is_valid() && !document->is_class("CssStyleSheet") && !path.is_empty()) {
+		files.push_back(path);
+		Vector<int> elements;
+		tree.get_elements(elements);
+		for (int n : elements) {
+			const HtmlUI::HtmlSourceNode &node = tree.get(n);
+			const HtmlUI::HtmlSourceNode::Attr *rel = node.find_attribute("rel");
+			const HtmlUI::HtmlSourceNode::Attr *href = node.find_attribute("href");
+			if (node.tag != "link" || !rel || !href || !rel->value.to_lower().contains("stylesheet") || href->value.begins_with("http") || href->value.begins_with("data:")) {
+				continue;
+			}
+			const String file = PreviewMap::resolve_path(path, href->value);
+			if (!files.has(file) && FileAccess::exists(file)) {
+				files.push_back(file);
+			}
+		}
+	}
+	bool same = files.size() == file_paths.size() && file_option->get_item_count() == files.size();
+	for (int i = 0; same && i < files.size(); i++) {
+		same = files[i] == file_paths[i];
+	}
+	if (same) {
+		return;
+	}
+	file_paths = files;
+	file_option->clear();
+	for (const String &f : files) {
+		file_option->add_item(f == path ? vformat(TTR("%s (page)"), f.get_file()) : f.get_file());
+	}
+	file_option->set_visible(files.size() > 1);
+	const int at = file_paths.find(code_path);
+	if (!files.is_empty()) {
+		file_option->select(at >= 0 ? at : 0);
+	}
+}
+
+void HtmlUIEditor::_file_selected(int p_index) {
+	if (p_index >= 0 && p_index < file_paths.size()) {
+		_open_code_file(file_paths[p_index]);
+	}
+}
+
+// The Source view shows another file of the page: the page itself, or a style sheet it links. The preview stays on the page.
+void HtmlUIEditor::_open_code_file(const String &p_file) {
+	if (p_file.is_empty() || p_file == code_path || path.is_empty()) {
+		return;
+	}
+	_save_timeout(); // What was typed into the file being left.
+	if (preview_pending) {
+		_preview_timeout();
+	}
+	code_path = p_file;
+	code_role = p_file == path ? CODE_PAGE : CODE_STYLESHEET;
+	code_text = p_file == path ? source : FileAccess::get_file_as_string(p_file);
+	code_dirty = false;
+	_clear_rule_tint();
+	overlay->clear_matches();
+	updating_ui = true;
+	html_code_editor->set_path(code_path);
+	code_edit->set_text(code_text);
+	updating_ui = false;
+	const int at = file_paths.find(code_path);
+	if (at >= 0) {
+		file_option->select(at);
+	}
+	_sync_from_caret();
+}
+
 // ---- For the tests ----
 
 Dictionary HtmlUIEditor::get_preview_state() const {
 	Dictionary d;
 	d["role"] = code_role == CODE_PAGE ? "page" : "stylesheet";
 	d["code_path"] = code_path;
+	d["files"] = file_paths;
 	d["page_path"] = path;
 	d["selected_node"] = selected_node;
 	d["selected_tag"] = tree.is_valid_node(selected_node) ? tree.get(selected_node).tag : String();
@@ -422,7 +512,12 @@ Dictionary HtmlUIEditor::get_preview_state() const {
 	d["match_count"] = rects.size();
 	d["source_beside"] = layout_beside;
 	d["dom_shown"] = layout_dom;
+	d["panels_beside"] = layout_panels_beside;
 	d["preview_rect"] = preview_scroll->get_global_rect();
+	d["screen_rect"] = main_split->get_global_rect();
+	d["source_rect"] = code_edit->is_visible_in_tree() ? code_edit->get_global_rect() : Rect2();
+	d["panels_rect"] = tabs->get_global_rect();
+	d["dom_rect"] = left_column->is_visible_in_tree() ? left_column->get_global_rect() : Rect2();
 	d["reloads"] = stats.reloads;
 	d["scans"] = stats.scans;
 	d["writes"] = stats.writes;

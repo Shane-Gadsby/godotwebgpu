@@ -322,7 +322,26 @@ int PreviewMap::element_at_offset(const HtmlSourceTree &p_tree, int p_offset) {
 			touching_length = length;
 		}
 	}
-	return touching >= 0 && !(best >= 0 && p_tree.nodes[best].span.begin == p_offset) ? touching : best;
+	if (touching >= 0 && !(best >= 0 && p_tree.nodes[best].span.begin == p_offset)) {
+		best = touching;
+	}
+	// A caret right after a start tag is in that element, not in the child that begins there.
+	int opened = -1;
+	int opened_length = INT32_MAX;
+	for (int i = 1; i < p_tree.nodes.size(); i++) {
+		const HtmlSourceNode &n = p_tree.nodes[i];
+		if (n.type != HtmlSourceNode::ELEMENT || !n.span.is_valid() || !n.start_tag_span.is_valid() || n.start_tag_span.end != p_offset) {
+			continue;
+		}
+		if (n.span.end - n.span.begin < opened_length) {
+			opened = i;
+			opened_length = n.span.end - n.span.begin;
+		}
+	}
+	if (opened >= 0 && (best < 0 || (p_tree.nodes[opened].span.begin <= p_tree.nodes[best].span.begin && p_tree.nodes[opened].span.end >= p_tree.nodes[best].span.end))) {
+		best = opened;
+	}
+	return best;
 }
 
 PreviewPoint PreviewMap::at_offset(const LangDocument &p_document, int p_offset) {
@@ -482,20 +501,24 @@ Vector<String> PreviewMap::pages_using_component(const Vector<Ref<LangDocument>>
 
 PreviewLayout PreviewLayout::compute(float p_width, bool p_prefer_beside, bool p_source, bool p_panels, bool p_prefer_dom) {
 	PreviewLayout layout;
-	float panels = p_panels ? MIN_PANELS : 0;
-	float dom = p_prefer_dom ? MIN_DOM : 0;
-	float source = p_source && p_prefer_beside ? MIN_SOURCE : 0;
 	layout.source_beside = p_prefer_beside;
 	layout.show_dom = p_prefer_dom;
-	if (MIN_PREVIEW + panels + dom + source > p_width && source > 0) {
-		source = 0;
+	layout.panels_beside = p_panels;
+	bool beside = p_prefer_beside && p_source;
+	auto need = [&]() {
+		return (beside ? MIN_PREVIEW_BESIDE + MIN_SOURCE : MIN_PREVIEW) + (layout.panels_beside ? MIN_PANELS : 0) + (layout.show_dom ? MIN_DOM : 0);
+	};
+	if (need() > p_width && beside) {
+		beside = false;
 		layout.source_beside = false;
 	}
-	if (MIN_PREVIEW + panels + dom + source > p_width && dom > 0) {
-		dom = 0;
+	if (need() > p_width && layout.show_dom) {
 		layout.show_dom = false;
 	}
-	layout.preview_width = MAX(p_width - panels - dom - source, 0.0f);
+	if (need() > p_width && layout.panels_beside) {
+		layout.panels_beside = false;
+	}
+	layout.preview_width = MAX(p_width - (layout.panels_beside ? MIN_PANELS : 0) - (layout.show_dom ? MIN_DOM : 0) - (beside ? MIN_SOURCE : 0), 0.0f);
 	return layout;
 }
 

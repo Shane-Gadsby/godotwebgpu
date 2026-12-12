@@ -61,6 +61,7 @@
 #include "scene/gui/button.h"
 #include "scene/gui/check_button.h"
 #include "scene/gui/code_edit.h"
+#include "scene/gui/flow_container.h"
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
@@ -430,11 +431,13 @@ void HtmlUIEditor::_build_ui() {
 	add_child(root);
 
 	// Toolbar.
-	HBoxContainer *bar = memnew(HBoxContainer);
+	// A flow, so a narrow window wraps the toolbar instead of making the whole screen wider than the window.
+	HFlowContainer *bar = memnew(HFlowContainer);
 	root->add_child(bar);
 	file_label = memnew(Label);
 	file_label->set_text(TTR("No HTML document open. Open an .html file to edit it here."));
 	file_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+	file_label->set_custom_minimum_size(Size2(160, 0) * EDSCALE);
 	file_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	bar->add_child(file_label);
 
@@ -476,6 +479,14 @@ void HtmlUIEditor::_build_ui() {
 	page_option->hide();
 	page_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_page_selected));
 	bar->add_child(page_option);
+
+	file_option = memnew(OptionButton);
+	file_option->set_tooltip_text(TTR("The file the source shows: this page, or a style sheet it links. The preview stays on the page."));
+	file_option->set_fit_to_longest_item(false);
+	file_option->set_auto_translate_mode(Node::AUTO_TRANSLATE_MODE_DISABLED);
+	file_option->hide();
+	file_option->connect(SceneStringName(item_selected), callable_mp(this, &HtmlUIEditor::_file_selected));
+	bar->add_child(file_option);
 
 	source_toggle = memnew(CheckButton);
 	source_toggle->set_text(TTR("Source"));
@@ -566,9 +577,10 @@ void HtmlUIEditor::_build_ui() {
 	palette_buttons->add_child(after);
 
 	// Centre: preview over the source.
-	HSplitContainer *right_split = memnew(HSplitContainer);
+	SplitContainer *right_split = memnew(SplitContainer);
 	right_split->set_h_size_flags(Control::SIZE_EXPAND_FILL);
 	main_split->add_child(right_split);
+	panels_split = right_split;
 
 	// The preview and the source: side by side, or one over the other when the window is too narrow to keep the preview usable.
 	centre = memnew(SplitContainer);
@@ -579,7 +591,7 @@ void HtmlUIEditor::_build_ui() {
 	preview_scroll = memnew(ScrollContainer);
 	preview_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	preview_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	preview_scroll->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_PREVIEW, 240) * EDSCALE);
+	preview_scroll->set_custom_minimum_size(Size2(200, 160) * EDSCALE); // The layout (PreviewLayout) keeps it larger.
 	preview_scroll->connect(SceneStringName(resized), callable_mp(this, &HtmlUIEditor::_preview_resized));
 	centre->add_child(preview_scroll);
 
@@ -623,7 +635,7 @@ void HtmlUIEditor::_build_ui() {
 	code_edit->set_indent_size(4);
 	code_edit->set_auto_indent_enabled(true);
 	code_edit->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	code_edit->set_custom_minimum_size(Size2(HtmlUI::PreviewLayout::MIN_SOURCE, 120) * EDSCALE);
+	code_edit->set_custom_minimum_size(Size2(160, 100) * EDSCALE);
 	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_code_text_changed));
 	code_edit->connect("caret_changed", callable_mp(this, &HtmlUIEditor::_caret_moved));
 	centre->add_child(code_edit);
@@ -817,6 +829,7 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	code_edit->set_text(code_text);
 	updating_ui = false;
 	loaded_path = String();
+	_fill_files();
 	_refresh_all();
 	if (html_code_editor->is_document_current()) {
 		_sync_from_caret();
@@ -831,6 +844,7 @@ void HtmlUIEditor::clear_document() {
 	code_text = String();
 	code_role = CODE_PAGE;
 	page_option->hide();
+	file_option->hide();
 	selected_node = -1;
 	_clear_rule_tint();
 	overlay->clear_matches();
@@ -1092,7 +1106,8 @@ void HtmlUIEditor::_apply_zoom() {
 		if (size.x > 0 && size.y > 0 && avail.x > 0 && avail.y > 0) {
 			z = MIN(1.0f, MIN(avail.x / size.x, avail.y / size.y));
 		}
-		zoom = CLAMP(z, 0.05f, 1.0f);
+		// Fit never goes below what stays legible: a narrow preview scrolls instead of shrinking the page to a postage stamp.
+		zoom = CLAMP(z, 0.4f, 1.0f);
 	}
 	stage->set_scale(Vector2(zoom, zoom));
 	holder->set_custom_minimum_size(size * zoom);

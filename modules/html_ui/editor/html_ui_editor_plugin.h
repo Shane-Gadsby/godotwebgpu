@@ -226,6 +226,8 @@ private:
 	Vector<String> page_candidates_override; // The tests' pages instead of the project index's.
 	bool page_candidates_overridden = false;
 	OptionButton *page_option = nullptr;
+	OptionButton *file_option = nullptr; // A page: which of its files the Source view holds (the page, the style sheets it links).
+	Vector<String> file_paths;
 	Button *beside_button = nullptr;
 	SplitContainer *centre = nullptr;
 	Control *left_column = nullptr;
@@ -235,6 +237,8 @@ private:
 	bool prefer_beside = true;
 	bool layout_beside = true;
 	bool layout_dom = true;
+	bool layout_panels_beside = true;
+	SplitContainer *panels_split = nullptr;
 	bool preview_pending = false;
 	bool code_dirty = false; // The Source view has text the file does not.
 	double reload_ms = 0; // Smoothed cost of a reload: how long the preview waits after typing.
@@ -250,6 +254,7 @@ private:
 	void _schedule_preview();
 	void _preview_timeout();
 	void _save_timeout();
+	void _write_keeping_focus(const String &p_file, const String &p_text);
 	void _adopt_page_text(const String &p_text, const HtmlUI::HtmlSourceTree &p_tree);
 	void _set_code_text(const String &p_text);
 	void _reveal_rule();
@@ -259,6 +264,9 @@ private:
 	void _beside_toggled(bool p_on);
 	void _fill_pages();
 	void _page_selected(int p_index);
+	void _fill_files();
+	void _file_selected(int p_index);
+	void _open_code_file(const String &p_file);
 	void _load_page(const String &p_page_path);
 	Vector<Ref<HtmlUI::LangDocument>> _project_documents() const;
 
@@ -365,6 +373,7 @@ public:
 	ScrollContainer *get_preview_scroll() const { return preview_scroll; }
 	bool is_source_beside() const { return layout_beside; }
 	bool is_dom_shown() const { return layout_dom; }
+	bool are_panels_beside() const { return layout_panels_beside; }
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
 	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.

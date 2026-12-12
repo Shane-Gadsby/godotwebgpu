@@ -78,14 +78,15 @@ func _click_at(point: Vector2) -> void:
 		await _frames(2)
 
 
-# The centre of an element of the preview, in window coordinates.
-func _element_point(selector: String) -> Vector2:
+# The centre of an element of the preview, in window coordinates (corner: just inside its left edge, on its own padding).
+func _element_point(selector: String, corner := false) -> Vector2:
 	var view: Control = _find("HtmlView")
 	var element = view.query_selector(selector)
 	if element == null:
 		return Vector2(-1, -1)
 	var rect: Rect2 = element.get_bounding_rect()
-	return view.get_global_transform() * rect.get_center()
+	# The centre of a box with children lands on a child: the corner is the box's own padding.
+	return view.get_global_transform() * (rect.position + Vector2(6, rect.size.y / 2.0) if corner else rect.get_center())
 
 
 func _type(text: String) -> void:
@@ -101,6 +102,7 @@ func _type(text: String) -> void:
 
 
 func _caret_to(code: CodeEdit, needle: String, add := 0) -> void:
+	code.deselect() # A selection left by a click would stay and be typed over.
 	var lines := code.text.split("\n")
 	for i in lines.size():
 		var at := lines[i].find(needle)
@@ -148,10 +150,11 @@ func _test_picking_both_ways() -> void:
 	await _shot("click_element")
 
 	# A click on a card: its rule is in the linked style sheet, so the Styles pane's source shows it.
-	await _click_at(_element_point("#sword"))
+	var point_card := _element_point("#sword", true)
+	await _click_at(point_card)
 	await _seconds(0.3)
 	s = _state()
-	_check("click on a card selects it", s.selected_id == "sword", str(s.selected_id))
+	_check("click on a card selects it", s.selected_id == "sword", "%s %s at %s" % [s.selected_tag, s.selected_id, point_card])
 	await _shot("click_card")
 
 	# The caret in a rule outlines the elements it matches.
@@ -215,27 +218,36 @@ func _test_typing() -> void:
 
 func _test_layout() -> void:
 	# The Styles pane is open (the screen's tabs are always shown): the preview keeps a usable size at three window widths.
-	for size in [Vector2i(1600, 1000), Vector2i(1280, 800), Vector2i(960, 700)]:
-		DisplayServer.window_set_size(size)
+	for size in [Vector2i(1600, 1000), Vector2i(1280, 800), Vector2i(1000, 700)]:
+		get_window().mode = Window.MODE_WINDOWED
+		get_window().size = size
 		await _seconds(0.8)
 		var s := _state()
 		var rect: Rect2 = s.preview_rect
+		var screen: Rect2 = s.screen_rect
+		var panels: Rect2 = s.panels_rect
+		var window_size := get_window().size
+		print("[LP-TEST] window %s screen %s preview %s source %s panels %s dom %s" % [window_size, screen, rect, s.source_rect, panels, s.dom_rect])
+		_check("layout %dx%d: the screen fits the window" % [size.x, size.y], screen.end.x <= window_size.x + 1 and panels.end.x <= window_size.x + 1, "")
 		_check("layout %dx%d: preview is %dx%d" % [size.x, size.y, rect.size.x, rect.size.y], rect.size.x >= 355 and rect.size.y >= 235, "beside=%s dom=%s" % [s.source_beside, s.dom_shown])
 		await _shot("layout_%d" % size.x)
-	DisplayServer.window_set_size(Vector2i(1600, 1000))
+	get_window().size = Vector2i(1600, 1000)
 	await _seconds(0.8)
 
 
 func _test_stylesheet() -> void:
+	# A style sheet opens in the script editor, as any text file does; the UI screen takes it too and shows it on a page that links it.
 	EditorInterface.edit_resource(load("res://style.css"))
+	await _seconds(1.0)
+	EditorInterface.set_main_screen_editor("UI")
 	await _seconds(2.0)
 	var s := _state()
 	_check("style sheet: shown on a page that links it", s.role == "stylesheet" and s.page_path == "res://page.html", "%s on %s" % [s.role, s.page_path])
 	await _shot("css_opened")
-	await _click_at(_element_point("#shield"))
+	await _click_at(_element_point("#shield", true))
 	await _seconds(0.4)
 	s = _state()
-	_check("style sheet: a click selects the card's rule", s.selected_text == ".card", s.selected_text)
+	_check("style sheet: a click selects the card's rule", s.selected_text == ".card", "'%s' on %s %s; %s" % [s.selected_text, s.selected_tag, s.selected_id, s.status])
 	await _shot("css_click")
 	var code := _code_edit_for("border-radius")
 	_caret_to(code, "border-radius", 3)

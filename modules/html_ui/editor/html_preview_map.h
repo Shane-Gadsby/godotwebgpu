@@ -105,13 +105,17 @@ public:
 };
 
 // How the UI screen divides its width (the screen is `p_width` px wide; every size in px at scale 1): the preview keeps a usable
-// size, so the side that gives is chosen in order: the source goes under the preview, then the element list is hidden.
+// size, so the sides give way in order: the source goes under the preview, then the element list is hidden, then the Styles pane's
+// tabs go under the preview too. A narrow window is never made to scroll sideways: the minimum sizes of the parts stay small and
+// this decides, from the width the screen is given.
 struct PreviewLayout {
 	bool source_beside = true;
 	bool show_dom = true;
+	bool panels_beside = true;
 	float preview_width = 0; // What the preview gets.
 
 	static constexpr float MIN_PREVIEW = 360;
+	static constexpr float MIN_PREVIEW_BESIDE = 480; // The source goes beside the preview only when that leaves it this much.
 	static constexpr float MIN_SOURCE = 280;
 	static constexpr float MIN_DOM = 200;
 	static constexpr float MIN_PANELS = 300;

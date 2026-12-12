@@ -56,6 +56,7 @@ class TabContainer;
 class Timer;
 class Tree;
 class HBoxContainer;
+class Container;
 
 // Over the preview: draws the handles of the selected element and turns drags into CSS. Mouse events are only taken while editing.
 class HtmlUIVisualOverlay : public Control {
@@ -171,7 +172,7 @@ public:
 	// Writes the properties on the selected element: to its style attribute, or to the rule that already styles it (the one that
 	// sets most of them). One undo step. False, and the status line says why, when it could not.
 	bool write_properties(const Vector<HtmlUI::StyleProperty> &p_properties, const String &p_action, bool p_to_rule);
-	void build_toolbar(HBoxContainer *p_bar);
+	void build_toolbar(Container *p_bar);
 	void build_overlay(Control *p_stage);
 	void build_tabs(TabContainer *p_tabs);
 	void document_reloaded();
