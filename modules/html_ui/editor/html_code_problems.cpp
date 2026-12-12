@@ -335,6 +335,12 @@ Point2i HtmlCodeProblems::get_problem_position(int p_index) const {
 	return line < 0 ? Point2i(-1, -1) : Point2i(line, entries[p_index].column);
 }
 
+bool HtmlCodeProblems::is_problem_shown(int p_index) const {
+	ERR_FAIL_INDEX_V(p_index, entries.size(), false);
+	const int line = _text_line_of(entries[p_index]);
+	return line >= 0 && (owner_is_current() || line != edit->get_caret_line());
+}
+
 Rect2 HtmlCodeProblems::get_problem_rect(int p_index) const {
 	ERR_FAIL_INDEX_V(p_index, entries.size(), Rect2());
 	return entries[p_index].rect;
@@ -757,7 +763,7 @@ void HtmlCodeProblems::_update_list() {
 	for (int i = 0; i < entries.size(); i++) {
 		const Entry &e = entries[i];
 		TreeItem *item = list->create_item(root);
-		item->set_text(0, lang_severity_name(e.problem.severity));
+		item->set_text(0, e.problem.severity == SEVERITY_INFORMATION ? "note" : lang_severity_name(e.problem.severity));
 		item->set_custom_color(0, _severity_color(e.problem.severity));
 		item->set_text(1, e.problem.message);
 		item->set_tooltip_text(1, e.problem.message);

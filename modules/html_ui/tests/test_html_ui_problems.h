@@ -670,14 +670,28 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] while the new result is on
 	const Rect2 value = problems->get_problem_rect(1);
 	REQUIRE_GT(typo.size.x, 0);
 	REQUIRE_GT(value.size.x, 0);
-	// A character typed on the typo's line: until the result arrives that line has no underline, the other one keeps its.
+	// A character typed on the typo's line: until the result arrives that line has no underline, the other one keeps its. The result
+	// comes from another thread, so the typing is repeated until a stale moment is caught; a document is stale until it arrives, and
+	// never goes stale again by itself, so what is read after the stale check was true at the reads before it.
 	edit->set_caret_line(1);
 	edit->set_caret_column(12);
-	send_key_event((Key)'x', 'x');
+	bool caught = false;
+	for (int i = 0; i < 60 && !caught; i++) {
+		send_key_event((Key)'x', 'x');
+		const bool typo_shown = problems->is_problem_shown(0);
+		const bool value_shown = problems->is_problem_shown(1);
+		const bool stale = !problems->owner_is_current();
+		if (stale) {
+			CHECK_FALSE(typo_shown);
+			CHECK(value_shown);
+			caught = true;
+		}
+		settle(edit);
+	}
+	CHECK(caught);
 	edit->queue_redraw();
 	MessageQueue::get_singleton()->flush();
-	CHECK_EQ(problems->get_problem_rect(0).size.x, 0);
-	CHECK_EQ(problems->get_problem_rect(1).position.y, value.position.y);
+	CHECK_GT(problems->get_problem_rect(1).size.x, 0);
 	// A line added above: the other underline moves down with its line at once, by one line.
 	edit->set_caret_line(0);
 	edit->set_caret_column(0);

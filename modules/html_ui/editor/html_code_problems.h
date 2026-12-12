@@ -137,6 +137,9 @@ public:
 	Point2i get_problem_position(int p_index) const;
 	// Where the problem's underline was drawn at the last frame, in the CodeEdit's coordinates (empty before one was).
 	Rect2 get_problem_rect(int p_index) const;
+	// Whether the problem's underline is drawn now: it has a line in the text, and is not on the caret's line while the document is a
+	// change behind (the line being typed in).
+	bool is_problem_shown(int p_index) const;
 	// The text the CodeEdit shows as the tooltip on a problem.
 	String get_problem_tooltip(int p_index) const;
 	bool is_ready() const { return task_id == WorkerThreadPool::INVALID_TASK_ID && !again && problems_doc.is_valid() && owner_is_current(); }
