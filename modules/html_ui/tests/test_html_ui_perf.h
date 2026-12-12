@@ -844,6 +844,26 @@ TEST_CASE("[HtmlUI][Perf] HtmlView at its minimum width derives its minimum size
 	}
 	CHECK_MESSAGE(derived_steps >= 3, vformat("only %d steps took the size from the main layout (first %d)", derived_steps, (int)first));
 	memdelete(view);
+
+	// A view wider than its content needs: the height at the minimum width is not the layout's, so a second layout measures it.
+	HtmlView *wide = memnew(HtmlView);
+	wide->set_size(Size2(640, 480));
+	wide->add_stylesheet_string("body{margin:0;font:14px sans-serif} p{margin:0}");
+	wide->load_html_string("<p id='p'>some words that wrap when the view is narrow but not when it is wide supercalifragilistic</p><p id='q'>tail</p>");
+	wide->update_now();
+	(void)wide->get_combined_minimum_size();
+	const char *texts[] = { "a second paragraph of words that wrap at the minimum width of this view", "short", "and one more that wraps at a narrow width but sits on a line here" };
+	const uint32_t derived_before = wide->get_min_size_derived_count();
+	for (const char *t : texts) {
+		wide->get_element_by_id("p")->set_text_content(t);
+		wide->update_now();
+		const Size2 got = wide->get_measured_min_size();
+		const Size2 expected = wide->measure_min_size_for_test();
+		CHECK_MESSAGE(got == expected, vformat("wide view, '%s': minimum size %s, a second layout gives %s", t, String(Variant(got)), String(Variant(expected))));
+		CHECK(expected.y > 40.0f || String(t) == "short");
+	}
+	CHECK(wide->get_min_size_derived_count() == derived_before);
+	memdelete(wide);
 }
 
 // ---- Incremental style must give exactly what a full restyle gives.
