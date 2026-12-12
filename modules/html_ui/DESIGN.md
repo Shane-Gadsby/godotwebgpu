@@ -652,3 +652,17 @@ of each StyleBox in the display list. `layout/hyphenation.{h,cpp}` is the dictio
 `hyph_*` need Chrome's hyphenation dictionaries (chrome_dump.mjs copies `hyphen-data/`). `tests/pixel/resources_check.sh` and
 `tests/pixel/resources_web/run.sh` check `-godot-stylebox` and `-godot-material` pixels per renderer.
 
+## Emoji and system fonts (task 244)
+
+Font fallback order: page families, theme font, per-language list, general list, (editor builds) the engine's Noto faces, then the
+emoji face (`html_ui/text/emoji_font`, `FontResolver::set_emoji_font`), then the TextServer's per-glyph system fallback.
+`FontResolver::is_system_fonts_enabled()` (setting `html_ui/text/system_fonts` and the platform's `system_fonts` feature) decides
+whether SystemFonts and that fallback exist: when false every FontFile in the chain gets `allow_system_fallback=false` (a private copy
+for the theme default), which is also how native tests run the web export's path. Emoji presentation runs (the text server's
+`ScriptIterator`, tag sequences included) skip text faces while a colour face is in the list or the system fallback is on. Engine
+fixes that reach Controls too: `OS_LinuxBSD::get_system_font_path_for_text()` no longer counts the terminating NUL in the fontconfig
+charset (it picked a font mapping U+0000 and drew a hex box), `_find_sys_font_for_text` ignores variation selectors, ZWJ and tags
+when querying, and `ScriptIterator` keeps U+E0020..E007F in the emoji run. Colour bitmap emoji are ~0.79x Chrome's size (Godot
+scales a strike by its width): task 255 changes that for HtmlView only. `tests/pixel/emoji_run.sh` is the Chrome comparison and
+`tests/fonts/TestEmoji.ttf` the test colour face.
+
