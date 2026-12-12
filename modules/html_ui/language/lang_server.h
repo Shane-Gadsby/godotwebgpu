@@ -122,6 +122,7 @@ private:
 	bool client_prepare_rename = false;
 	bool client_watch_files = false;
 	bool client_markdown_hover = true;
+	bool client_rename_files = false; // workspace.workspaceEdit: documentChanges with the rename resource operation (a component's file).
 	int unresolved_severity = -1; // initializationOptions.unresolvedUsages: -1 off, else a LangSeverity.
 
 	Vector<String> roots; // Absolute folders.
@@ -182,6 +183,8 @@ private:
 	LangServerReply _hover(const Dictionary &p_params);
 	LangServerReply _completion(const Dictionary &p_params);
 	LangServerReply _formatting(const Dictionary &p_params);
+	LangServerReply _code_action(const Dictionary &p_params);
+	LangServerReply _workspace_symbol(const Dictionary &p_params);
 	LangServerReply _status(const Dictionary &p_params);
 
 	// Hover pieces.

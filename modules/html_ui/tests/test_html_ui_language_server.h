@@ -396,28 +396,158 @@ TEST_CASE("[HtmlUI][LanguageServer] definition, references, highlights, rename a
 	CHECK(hover.contains("`display`"));
 	CHECK(hover.contains("Initial value: `inline`"));
 	CHECK(hover.contains("Inherited: no"));
-	CHECK(hover.contains("implemented"));
+	CHECK(hover.contains("Support:"));
 	// A property the engine does not know says so.
 	open_text(talk, css_uri, "a { frobnicate: 1; }\n", 2);
 	r = talk.request("textDocument/hover", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":6}}", css_uri));
 	CHECK(String(Dictionary(Dictionary(talk.result(r))["contents"])["value"]).contains("ignored"));
 }
 
-TEST_CASE("[HtmlUI][LanguageServer] completion and formatting answer empty until their tasks land, document symbols nest") {
+TEST_CASE("[HtmlUI][LanguageServer] document symbols nest") {
 	const String root = make_project("lsp_empty");
 	write_file(root.path_join("a.html"), "<div><p>x</p></div>\n");
 	Talk talk;
 	start(talk, root);
 	const String uri = LangServer::path_to_uri(root.path_join("a.html"));
-	Dictionary r = talk.request("textDocument/completion", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":3}}", uri));
-	CHECK(Array(Dictionary(talk.result(r))["items"]).is_empty());
-	CHECK(Dictionary(talk.result(r))["isIncomplete"] == Variant(false));
-	CHECK(Array(talk.result(talk.request("textDocument/formatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"options\":{}}", uri)))).is_empty());
-	r = talk.request("textDocument/documentSymbol", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri));
+	const Dictionary r = talk.request("textDocument/documentSymbol", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri));
 	const Array symbols = talk.result(r);
 	REQUIRE(symbols.size() == 1);
 	CHECK(Dictionary(symbols[0])["name"] == "div");
 	CHECK(Array(Dictionary(symbols[0])["children"]).size() == 1);
+}
+
+static bool has_label(const Array &p_items, const String &p_label) {
+	for (int i = 0; i < p_items.size(); i++) {
+		if (Dictionary(p_items[i])["label"] == p_label) {
+			return true;
+		}
+	}
+	return false;
+}
+
+TEST_CASE("[HtmlUI][LanguageServer] completion, formatting, code actions and workspace symbols are the editor's own (task 322)") {
+	const String root = make_project("lsp_features");
+	write_file(root.path_join("ui/style.css"), ".card { color: red; }\n.card-title { color: blue; }\n");
+	write_file(root.path_join("ui/main.html"), "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"card nothing-styles-this\">x</div>\n");
+	write_file(root.path_join("ui/messy.css"), "a{color:red}\n");
+	Talk talk;
+	start(talk, root);
+	const String css_uri = LangServer::path_to_uri(root.path_join("ui/style.css"));
+	const String html_uri = LangServer::path_to_uri(root.path_join("ui/main.html"));
+	const String messy_uri = LangServer::path_to_uri(root.path_join("ui/messy.css"));
+	CHECK(Dictionary(talk.result(talk.request("godotHtml/status", "")))["documents"] == Variant(3));
+
+	// Completion: a property being typed, by the editor's own completion, replacing the typed part.
+	open_text(talk, css_uri, ".card { disp }\n", 2);
+	Dictionary r = talk.request("textDocument/completion", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":12},\"context\":{\"triggerKind\":1}}", css_uri));
+	REQUIRE(talk.error_code(r) == 0);
+	const Array items = Dictionary(talk.result(r))["items"];
+	CHECK(has_label(items, "display"));
+	for (int i = 0; i < items.size(); i++) {
+		const Dictionary item = items[i];
+		if (item["label"] == "display") {
+			const Dictionary edit = item["textEdit"];
+			CHECK(int(Dictionary(Dictionary(edit["range"])["start"])["character"]) == 8);
+			CHECK(int(Dictionary(Dictionary(edit["range"])["end"])["character"]) == 12);
+			CHECK(int(item["kind"]) == 10);
+		}
+	}
+	// A class in a page names the classes the project's sheets declare.
+	open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"ca\">x</div>\n", 2);
+	r = talk.request("textDocument/completion", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":1,\"character\":14},\"context\":{\"triggerKind\":1}}", html_uri));
+	CHECK(has_label(Dictionary(talk.result(r))["items"], "card"));
+
+	// Formatting: the formatter of Reformat Code; a formatted file answers no edits.
+	r = talk.request("textDocument/formatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"options\":{}}", messy_uri));
+	REQUIRE(talk.error_code(r) == 0);
+	const Array formatting = talk.result(r);
+	REQUIRE(formatting.size() == 1);
+	CHECK_MESSAGE(String(Dictionary(formatting[0])["newText"]).contains("color: red"), String(Dictionary(formatting[0])["newText"]));
+	CHECK(String(Dictionary(formatting[0])["newText"]).contains("\n"));
+	open_text(talk, messy_uri, String(Dictionary(formatting[0])["newText"]), 2);
+	CHECK(Array(talk.result(talk.request("textDocument/formatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"options\":{}}", messy_uri)))).is_empty());
+	// Only the lines asked for.
+	open_text(talk, messy_uri, "a{color:red}\nb{color:blue}\n", 3);
+	r = talk.request("textDocument/rangeFormatting", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":12}},\"options\":{}}", messy_uri));
+	REQUIRE(talk.error_code(r) == 0);
+	const Array ranged = talk.result(r);
+	REQUIRE(ranged.size() == 1);
+	CHECK(int(Dictionary(Dictionary(ranged[0])["range"])["start"].operator Dictionary()["line"]) == 1);
+
+	// Code actions: the quick fixes of the editor, including the one that writes a rule into the linked sheet.
+	open_text(talk, html_uri, "<link rel=\"stylesheet\" href=\"style.css\">\n<div class=\"card nothing-styles-this\">x</div>\n", 3);
+	r = talk.request("textDocument/codeAction", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":1,\"character\":20},\"end\":{\"line\":1,\"character\":24}},\"context\":{\"diagnostics\":[]}}", html_uri));
+	REQUIRE(talk.error_code(r) == 0);
+	const Array actions = talk.result(r);
+	bool in_sheet = false;
+	for (int i = 0; i < actions.size(); i++) {
+		const Dictionary action = actions[i];
+		CHECK(action["kind"] == "quickfix");
+		if (String(action["title"]).begins_with("Create the rule '.nothing-styles-this' in style.css")) {
+			const Dictionary changes = Dictionary(action["edit"])["changes"];
+			in_sheet = changes.has(css_uri) && !changes.has(html_uri);
+		}
+	}
+	CHECK(in_sheet);
+
+	// Workspace symbols: the names of the project, fuzzy matched.
+	open_text(talk, css_uri, ".card { color: red; }\n.card-title { color: blue; }\n", 3);
+	r = talk.request("workspace/symbol", "{\"query\":\"cardt\"}");
+	REQUIRE(talk.error_code(r) == 0);
+	const Array symbols = talk.result(r);
+	bool found = false;
+	for (int i = 0; i < symbols.size(); i++) {
+		found = found || Dictionary(symbols[i])["name"] == ".card-title";
+	}
+	CHECK(found);
+}
+
+TEST_CASE("[HtmlUI][LanguageServer] handlers, script variables and components are renamed (task 322)") {
+	const String root = make_project("lsp_rename");
+	write_file(root.path_join("ui/page.html"), "<button on:click=\"_pick\">{{ score }}</button><my-card></my-card>\n");
+	write_file(root.path_join("ui/page.gd"), "var score = 0\nfunc _pick(event):\n\tscore += 1\n");
+	write_file(root.path_join("ui/components/my-card.html"), "<div>c</div>\n");
+	write_file(root.path_join("project.godot"), "config_version=5\n[html_ui]\ncomponents/folder=\"res://ui/components\"\n");
+	Talk talk;
+	start(talk, root);
+	const String html_uri = LangServer::path_to_uri(root.path_join("ui/page.html"));
+	const String gd_uri = LangServer::path_to_uri(root.path_join("ui/page.gd"));
+	const String html = FileAccess::get_file_as_string(root.path_join("ui/page.html"));
+
+	Dictionary r = talk.request("textDocument/rename", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s,\"newName\":\"_choose\"}", html_uri, position_json(html, "_pick", 2)));
+	REQUIRE(talk.error_code(r) == 0);
+	Dictionary changes = Dictionary(talk.result(r))["changes"];
+	CHECK(Array(changes[html_uri]).size() == 1);
+	CHECK(Array(changes[gd_uri]).size() == 1);
+	r = talk.request("textDocument/rename", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s,\"newName\":\"points\"}", html_uri, position_json(html, "score", 2)));
+	REQUIRE(talk.error_code(r) == 0);
+	changes = Dictionary(talk.result(r))["changes"];
+	CHECK(Array(changes[html_uri]).size() == 1);
+	CHECK(Array(changes[gd_uri]).size() == 2); // the declaration and `score += 1`
+	// A component's rename moves its file: a client that cannot rename files is told so.
+	r = talk.request("textDocument/rename", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s,\"newName\":\"info-card\"}", html_uri, position_json(html, "my-card", 2)));
+	CHECK(talk.error_code(r) == LangServer::ERROR_REQUEST_FAILED);
+
+	Talk files;
+	const Dictionary init = files.request("initialize", vformat("{\"rootUri\":\"%s\",\"capabilities\":{\"workspace\":{\"workspaceEdit\":{\"documentChanges\":true,\"resourceOperations\":[\"rename\"]}}}}", LangServer::path_to_uri(root)));
+	REQUIRE(files.error_code(init) == 0);
+	files.notify("initialized", "{}");
+	files.server.flush();
+	r = files.request("textDocument/rename", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":%s,\"newName\":\"info-card\"}", html_uri, position_json(html, "my-card", 2)));
+	REQUIRE(files.error_code(r) == 0);
+	const Array operations = Dictionary(files.result(r))["documentChanges"];
+	bool renamed_file = false;
+	bool edited_page = false;
+	for (int i = 0; i < operations.size(); i++) {
+		const Dictionary op = operations[i];
+		if (op.get("kind", "") == "rename") {
+			renamed_file = String(op["oldUri"]).ends_with("my-card.html") && String(op["newUri"]).ends_with("info-card.html");
+		} else if (Dictionary(op["textDocument"])["uri"] == html_uri) {
+			edited_page = Array(op["edits"]).size() == 2;
+		}
+	}
+	CHECK(renamed_file);
+	CHECK(edited_page);
 }
 
 TEST_CASE("[HtmlUI][LanguageServer] the unresolved usages option reports names nothing declares, and is off by default") {
