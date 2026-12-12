@@ -32,6 +32,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -217,6 +218,11 @@ TEST_CASE("[HtmlUI][Cascade] layers and @import parse") {
 	CHECK(after_import.top_level.size() == 3);
 }
 
+// A temp file of this test run only: two runs at the same moment (another worktree's, say) must not write one another's sheets.
+static String unique_temp_path(const String &p_name) {
+	return TestUtils::get_temp_path(itos(OS::get_singleton()->get_process_id()) + "_" + p_name);
+}
+
 static void write_text(const String &p_path, const String &p_text) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	REQUIRE(f.is_valid());
@@ -224,8 +230,8 @@ static void write_text(const String &p_path, const String &p_text) {
 }
 
 TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and nested") {
-	const String lib = TestUtils::get_temp_path("html_ui_import_lib.css");
-	const String sub = TestUtils::get_temp_path("html_ui_import_sub.css");
+	const String lib = unique_temp_path("html_ui_import_lib.css");
+	const String sub = unique_temp_path("html_ui_import_sub.css");
 	write_text(sub, "p { color: green }");
 	write_text(lib, "@import url('" + sub + "') layer(sub); p { color: red }");
 	auto color_with = [&](const String &p_css) {
@@ -256,8 +262,8 @@ TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and
 }
 
 TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query list, checked as the view changes") {
-	const String sheet = TestUtils::get_temp_path("html_ui_import_cond.css");
-	const String nested = TestUtils::get_temp_path("html_ui_import_cond_nested.css");
+	const String sheet = unique_temp_path("html_ui_import_cond.css");
+	const String nested = unique_temp_path("html_ui_import_cond_nested.css");
 	write_text(nested, "#n { color: green }");
 	write_text(sheet, "@import url('" + nested + "') (max-width: 100px); #x { color: red }");
 	auto make = [&](const String &p_css) {
@@ -306,7 +312,7 @@ TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query li
 }
 
 TEST_CASE("[HtmlUI][Cascade] @import grammar as Chrome 159 reads it: the order of layer, supports and media, and where an import may sit") {
-	const String sheet = TestUtils::get_temp_path("html_ui_import_grammar.css");
+	const String sheet = unique_temp_path("html_ui_import_grammar.css");
 	write_text(sheet, "#x { color: red }");
 	auto applied = [&](const String &p_css) {
 		HtmlView *view = memnew(HtmlView);

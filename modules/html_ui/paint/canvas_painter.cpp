@@ -1168,7 +1168,7 @@ static uint64_t hshadow(uint64_t p_h, const Shadow &p_s) {
 	p_h = hfloat(p_h, p_s.offset_y);
 	p_h = hfloat(p_h, p_s.blur);
 	p_h = hfloat(p_h, p_s.spread);
-	return hmix(p_h, p_s.inset ? 1 : 0);
+	return hmix(p_h, (p_s.inset ? 1 : 0) | (p_s.current_color ? 2 : 0));
 }
 
 static uint64_t hlength(uint64_t p_h, const Length &p_l) {
@@ -2028,7 +2028,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 // frame of its flow, and placed it by what it measured; here every glyph is put where the line puts it: along the page's y axis from
 // the line's start (its end, bottom to top, for sideways-lr), upright glyphs with the vertical origin the text server gives a glyph
 // shaped for vertical text (the middle of the cell across the line, and the font's vertical origin along it).
-void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx) {
+void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx, bool p_alpha_only) {
 	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
 	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
 	if (count <= 0 || !glyphs) {
@@ -2101,6 +2101,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	bool is_turned = false;
 	float u = p_frag.inset;
 	RID last_from, last_to;
+	bool has_fx_t = false;
 	for (int i = 0; i < count; i++) {
 		const Glyph &g = glyphs[i];
 		const Cell &cell = cells[i];
@@ -2108,8 +2109,8 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		const GlyphFx *gfx = p_fx ? &p_fx[i] : nullptr;
 		Color glyph_color = p_color;
 		if (gfx) {
-			if (p_offset != Vector2()) {
-				glyph_color.a *= gfx->tint.a; // a text-shadow takes the opacity of the effects, not their colour
+			if (p_alpha_only) {
+				glyph_color.a *= gfx->tint.a; // a text-shadow of its own colour takes the opacity of the effects, not their colour
 			} else if (gfx->replace_rgb) {
 				glyph_color = Color(gfx->tint.r, gfx->tint.g, gfx->tint.b, p_color.a * gfx->tint.a);
 			} else {
@@ -2119,6 +2120,19 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 		if (gfx && !gfx->visible) {
 			// not shown yet: it keeps its place in the line
 		} else if (g.font_rid.is_valid() && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+			// What the effects do to the glyph's place, turn and size: about the middle of its cell, in the page's axes (so a glyph that
+			// stands upright and one that lies on its side turn the same way, and a lift is a lift).
+			Transform2D fx_t;
+			if (gfx && gfx->has_transform() && (cell.upright ? gfx->has_linear_transform() : true)) {
+				const Vector2 pivot = cell.upright ? Vector2(p_frag.baseline, y0 + (u + cell.advance * 0.5f) * stretch) + p_offset : turned.xform(Vector2((u + cell.advance * 0.5f) * stretch, -(float)g.font_size * 0.35f));
+				const float c = Math::cos(gfx->rotation), sn = Math::sin(gfx->rotation);
+				fx_t.columns[0] = Vector2(c * gfx->sx, sn * gfx->sx);
+				fx_t.columns[1] = Vector2(-sn * gfx->sy, c * gfx->sy);
+				fx_t.columns[2] = pivot + Vector2(gfx->dx, gfx->dy) - fx_t.basis_xform(pivot);
+				has_fx_t = true;
+			} else {
+				has_fx_t = false;
+			}
 			if (g.font_rid != last_from) {
 				last_from = g.font_rid;
 				last_to = p_msdf ? FontResolver::msdf_twin_rid(g.font_rid) : RID();
@@ -2146,14 +2160,27 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 						TS->free_rid(one);
 						upright_origins[key] = origin;
 					}
-					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset + (gfx ? Vector2(gfx->dx, gfx->dy) : Vector2());
+					// (a translation alone moves the glyph; a turn or a scale goes through a transform of its own)
+					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset + (gfx && !has_fx_t ? Vector2(gfx->dx, gfx->dy) : Vector2());
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, fx_t);
+					}
 					TS->font_draw_glyph(font, p_canvas, g.font_size, pos, g.index, glyph_color);
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+					}
 				} else {
 					if (!is_turned) {
 						rs->canvas_item_add_set_transform(p_canvas, turned);
 						is_turned = true;
 					}
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, fx_t * turned);
+					}
 					TS->font_draw_glyph(font, p_canvas, g.font_size, Vector2(u * stretch + g.x_off, g.y_off), g.index, glyph_color);
+					if (has_fx_t) {
+						rs->canvas_item_add_set_transform(p_canvas, turned);
+					}
 				}
 				if (g.repeat > 1) {
 					u += cell.advance / (float)g.repeat;
@@ -2394,7 +2421,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		if (style) {
 			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 				const Shadow &sh = style->text_shadow[i];
-				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style, fx_states);
+				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style, fx_states, !sh.current_color);
 			}
 		}
 		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style, fx_states);
@@ -2480,11 +2507,11 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			shadow_fx.states = fx_states;
 			shadow_fx.count = fx_count;
 			shadow_fx.base = base_transform;
-			shadow_fx.alpha_only = true;
 			shadow_fx.all_visible = fx_all_visible;
 		}
 		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 			const Shadow &sh = style->text_shadow[i];
+			shadow_fx.alpha_only = !sh.current_color; // a shadow in the text's own colour takes an effect's colour; one of its own colour only its opacity
 			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf, 0.0f, 1.0f, fx_states ? &shadow_fx : nullptr);
 		}
 	}

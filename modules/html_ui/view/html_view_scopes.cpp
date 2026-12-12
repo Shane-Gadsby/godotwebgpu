@@ -726,6 +726,16 @@ bool HtmlView::_route_input_actions(const Ref<InputEvent> &p_event) {
 	return consumed;
 }
 
+// ui_html_typewriter_accept when the project defines it (a game that keeps ui_accept for something else), otherwise ui_accept.
+bool HtmlView::_is_typewriter_accept(const StringName &p_action) const {
+	static const StringName custom("ui_html_typewriter_accept");
+	InputMap *map = InputMap::get_singleton();
+	if (map && map->has_action(custom)) {
+		return p_action == custom;
+	}
+	return String(p_action) == ACTION_ACCEPT;
+}
+
 bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event) {
 	if (view_inert) {
 		return false;
@@ -776,6 +786,11 @@ bool HtmlView::_on_action(const StringName &p_action, bool p_pressed, bool p_ech
 		mb->set_global_position(cursor_pos);
 		mb->set_pressed(true);
 		_mouse_button(mb);
+		return true;
+	}
+	// The accept of a dialogue: a typewriter that is still typing, or waiting for it, takes the press, and nothing else does (the
+	// focused button is not also activated); with none running it goes on to whatever accept does.
+	if (typewriter_accept && text_fx.has_running() && _is_typewriter_accept(p_action) && text_fx.advance_all(*this)) {
 		return true;
 	}
 	if (String(p_action) == "html_ui_context_menu") {

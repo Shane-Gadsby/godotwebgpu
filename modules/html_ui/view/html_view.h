@@ -396,6 +396,7 @@ private:
 	Ref<HtmlSoundTheme> sound_theme;
 	StringName sound_bus;
 	bool sounds_enabled = true;
+	bool typewriter_accept = true;
 	SoundPreference reduced_sound = SOUNDS_AUTO;
 	struct UiSoundState {
 		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
@@ -548,6 +549,7 @@ private:
 	HtmlUI::NodeId _entry_redirect(HtmlUI::NodeId p_from, HtmlUI::NodeId p_to) const;
 	void _remember_group_focus(HtmlUI::NodeId p_node);
 	bool _route_input_actions(const Ref<InputEvent> &p_event);
+	bool _is_typewriter_accept(const StringName &p_action) const;
 	bool _cursor_joy_click(const Ref<InputEvent> &p_event);
 	bool _on_action(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
 	bool _hold_start(HtmlUI::NodeId p_node, const StringName &p_action, bool p_mouse);
@@ -928,6 +930,10 @@ public:
 	void register_text_effect(const StringName &p_name, const Ref<HtmlTextEffect> &p_effect) { text_fx.register_effect(p_name, p_effect); }
 	void unregister_text_effect(const StringName &p_name) { text_fx.unregister_effect(p_name); }
 	bool advance_typewriters() { return text_fx.advance_all(*this); }
+	// The accept action (ui_accept, a pad's bottom face button, or ui_html_typewriter_accept when the project defines it) answers a running
+	// typewriter on its own, unless the page handled the `action` event: the focused button does not also activate.
+	void set_typewriter_accept(bool p_enabled) { typewriter_accept = p_enabled; }
+	bool get_typewriter_accept() const { return typewriter_accept; }
 	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
 	double get_ui_sound_clock() const { return ui_sound.clock; }
 	// The time the interaction windows run on (a double click's 600 ms, typing that is one undo step, the type-ahead buffer, how long a

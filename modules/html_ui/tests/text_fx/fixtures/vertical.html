@@ -1,0 +1,21 @@
+<!doctype html>
+<meta name="textfx-shots" content="0.3 0.9">
+<style>
+body { margin: 0; background: #14161d; color: #eae6da; font: 22px sans-serif; }
+.cols { display: flex; padding: 14px 10px; gap: 10px; }
+.col { width: 50px; height: 200px; writing-mode: vertical-rl; }
+.up { text-orientation: upright; }
+#side-ctl, #up-ctl { }
+#side-rot { -godot-text-effect: transform(rotate(calc(sin(elapsed() * 5 + char-index()) * 28deg))); }
+#up-rot { -godot-text-effect: transform(rotate(calc(sin(elapsed() * 5 + char-index()) * 28deg))); }
+#side-big { -godot-text-effect: transform(scale(1.7)); }
+#up-big { -godot-text-effect: transform(scale(1.7)); }
+</style>
+<div class="cols">
+	<div class="col" id="side-ctl">Control</div>
+	<div class="col" id="side-rot">Rotated</div>
+	<div class="col" id="side-big">Scaled</div>
+	<div class="col up" id="up-ctl">Control</div>
+	<div class="col up" id="up-rot">Rotated</div>
+	<div class="col up" id="up-big">Scaled</div>
+</div>

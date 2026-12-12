@@ -664,6 +664,7 @@ struct Shadow {
 	float blur = 0.0f;
 	float spread = 0.0f;
 	bool inset = false;
+	bool current_color = false; // text-shadow: the colour was left out (or is `currentcolor`): a text effect's colour is the shadow's too
 };
 struct BorderRadius {
 	Length horizontal;

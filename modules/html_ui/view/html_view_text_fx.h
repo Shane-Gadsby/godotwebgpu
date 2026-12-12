@@ -36,6 +36,7 @@
 
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
 class HtmlView;
@@ -62,6 +63,16 @@ class TextFx : public TextFxScriptHost {
 		BoxId box = INVALID_BOX;
 		int base_char = 0;
 		int chars = 0;
+	};
+	// A run of graphemes [start, end) of a root that is the text of a nested typewriter: the outer one stops at `start` until the nested
+	// one has typed it, then goes on at `end`.
+	struct Delegate {
+		NodeId node = INVALID_NODE;
+		uint32_t generation = 0;
+		int start = 0;
+		int end = 0;
+		int synced = 0; // graphemes of the run whose time of appearing the outer root has copied from the nested one
+		double activated_at = 0.0; // the outer root's elapsed time when the nested one was let go
 	};
 	struct Root {
 		uint32_t generation = 0;
@@ -92,6 +103,11 @@ class TextFx : public TextFxScriptHost {
 		bool finished = false;
 		bool settled = false;
 		Vector<float> revealed_at;
+		// Nested typewriters.
+		Vector<Delegate> delegates;
+		int next_delegate = 0; // the first run the root has not been through
+		NodeId parent = INVALID_NODE; // the typewriter this one is nested in
+		bool held = false; // nested, and the outer typewriter has not reached it yet: it has not begun
 	};
 	struct PendingEvent {
 		NodeId node = INVALID_NODE;
@@ -113,13 +129,18 @@ class TextFx : public TextFxScriptHost {
 	// Script effect call context.
 	Vector<int> frame_index; // root node -> index in frame.roots, rebuilt with the structure
 	HashMap<NodeId, int> frame_of;
+	HashMap<NodeId, LocalVector<BoxId>> before_boxes; // the ::before and ::after boxes of the elements, for the walk of a root's text
+	HashMap<NodeId, LocalVector<BoxId>> after_boxes;
 
 	void _read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_changed);
 	void _build(HtmlView &p_view, const Vector<NodeId> &p_found);
 	void _build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_root_index);
 	void _build_schedule(HtmlView &p_view, Root &r_root);
 	void _refresh_frame();
-	void _restart(Root &r_root);
+	void _restart(HtmlView &p_view, Root &r_root);
+	void _link_nested(HtmlView &p_view);
+	bool _delegate_active(HtmlView &p_view, const Root &p_root, int &r_index) const;
+	static bool _in_run(const Root &p_root, int p_grapheme);
 	void _reveal_to(HtmlView &p_view, NodeId p_node, Root &r_root, int p_to, bool p_events);
 	void _finish(HtmlView &p_view, NodeId p_node, Root &r_root, const String &p_how);
 	void _advance(HtmlView &p_view, NodeId p_node, Root &r_root, double p_delta);
@@ -136,6 +157,8 @@ public:
 	void flush_events(HtmlView &p_view);
 	void clear();
 	bool has_roots() const { return !roots.is_empty(); }
+	// A typewriter that has not typed all of its text yet, whether it is typing or waiting for the reader.
+	bool has_running() const;
 
 	// The API (HtmlElement, HtmlView): p_node is the element that has the typewriter.
 	bool is_typewriter(HtmlView &p_view, NodeId p_node);

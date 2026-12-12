@@ -4559,7 +4559,7 @@ bool eq(const Ref<TextFxProgram> &a, const Ref<TextFxProgram> &b) {
 	return a.is_valid() == b.is_valid() && (a.is_null() || a->source == b->source);
 }
 bool eq(const Shadow &a, const Shadow &b) {
-	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset;
+	return a.color == b.color && a.offset_x == b.offset_x && a.offset_y == b.offset_y && a.blur == b.blur && a.spread == b.spread && a.inset == b.inset && a.current_color == b.current_color;
 }
 bool eq(const ShaderParam &a, const ShaderParam &b) {
 	return a == b;
