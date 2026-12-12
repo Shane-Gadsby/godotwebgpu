@@ -35,6 +35,7 @@
 #include "scene/gui/named_color_source.h"
 
 class Button;
+class MenuButton;
 class CodeEdit;
 class ColorPicker;
 class ColorPresetButton;
@@ -106,6 +107,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	Button *new_rule_button = nullptr;
 	Button *source_toggle = nullptr;
 	Button *copy_all_button = nullptr;
+	MenuButton *force_menu = nullptr;
 	ScrollContainer *scroll = nullptr;
 	Control *content = nullptr;
 	Label *status = nullptr;
@@ -159,6 +161,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	void _value_stepped(int p_row);
 	void _copy_rule(int p_block);
 	void _copy_all();
+	void _force_menu_pressed(int p_id);
 	void _name_blur(int p_row);
 	void _value_blur(int p_row);
 	void _add_pressed(int p_block);
@@ -225,6 +228,10 @@ public:
 	bool test_get_swatch(const String &p_selector, const String &p_property, Color &r_color) const;
 	ColorPicker *get_color_picker() const { return color_picker; }
 
+	// The ":hov" menu: hold :hover, :active or :focus on the selected element of the page (the host asks the view). The checks go back to
+	// off, without a signal, when another element is selected.
+	void clear_forced_state();
+	void test_set_forced_state(bool p_hover, bool p_active, bool p_focus);
 	HtmlUIStylesPane();
 	~HtmlUIStylesPane();
 };

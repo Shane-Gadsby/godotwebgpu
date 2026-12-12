@@ -178,3 +178,43 @@ func _scenario() -> void:
 			child = child.get_next()
 		_check(struck >= 1, "a losing margin declaration is drawn struck (%d)" % struck)
 		await _shot("computed_struck")
+	await _forced_state(view)
+
+
+func _force_menu() -> MenuButton:
+	for b in _find_all(_find("HtmlUIEditor"), "MenuButton", []):
+		if b.text == ":hov":
+			return b
+	return null
+
+
+func _forced_state(view: Control) -> void:
+	await _show_tab("Styles")
+	var element = view.query_selector("#hero")
+	# The pointer is on #hero from the click that selected it: move it away, so :hover is only what the menu holds.
+	var motion := InputEventMouseMotion.new()
+	motion.position = Vector2(30, 30)
+	motion.global_position = Vector2(30, 30)
+	Input.parse_input_event(motion)
+	await _wait(1.6) # #hero has a 1s colour transition
+	var before: String = element.get_computed_style("color")
+	_check(before == "rgb(138, 59, 0)", "without the pointer #hero has its own colour (%s)" % before)
+	var menu := _force_menu()
+	_check(menu != null, "the Styles pane has the :hov menu")
+	if menu == null:
+		return
+	menu.get_popup().id_pressed.emit(0) # :hover
+	await _wait(1.6)
+	var state: Dictionary = view.get_forced_state()
+	_check(state.hover and not state.active and not state.focus, "the :hover item holds :hover on the page (%s)" % str(state))
+	_check(element.get_computed_style("color") != before and element.get_computed_style("color") == "rgb(0, 170, 102)", "#hero is green while :hover is held (%s, was %s)" % [element.get_computed_style("color"), before])
+	await _shot("forced_hover")
+	# Selecting another element lets go.
+	for t in _find_all(_find("HtmlUIEditor"), "Tree", []):
+		var item: TreeItem = t.get_root().get_first_child() if t.get_root() else null
+		if item != null and item.get_text(0) == "html":
+			item.select(0)
+			t.item_selected.emit()
+	await _wait(1.6)
+	state = view.get_forced_state()
+	_check(not state.hover and element.get_computed_style("color") == before, "another selection lets go of the held state (%s)" % str(state))

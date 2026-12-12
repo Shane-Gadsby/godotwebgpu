@@ -855,6 +855,7 @@ void HtmlUIEditor::_build_ui() {
 	styles_pane->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	styles_pane->connect("style_op", callable_mp(this, &HtmlUIEditor::_style_op));
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
+	styles_pane->connect("forced_state_changed", callable_mp(this, &HtmlUIEditor::_forced_state_changed));
 	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_editable(true);
@@ -1533,7 +1534,22 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 	_show_status(vformat(TTR("<%s> at %s:%d"), tree.get(p_node).tag, path.get_file(), l1));
 }
 
+// The :hov menu of the Styles pane: the page holds the state on the selected element.
+void HtmlUIEditor::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
+	if (view && selected_node >= 0) {
+		view->call("set_forced_state", _element_for_node(selected_node), p_hover, p_active, p_focus);
+	}
+}
+
 void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
+	const int previous = selected_node;
+	if (previous != p_node && styles_pane) {
+		// What was forced was on the element that is no longer selected.
+		styles_pane->clear_forced_state();
+		if (view) {
+			view->call("set_forced_state", Variant(), false, false, false);
+		}
+	}
 	selected_node = tree.is_valid_node(p_node) && tree.get(p_node).type == HtmlSourceNode::ELEMENT ? p_node : -1;
 	if (p_update_tree) {
 		updating_ui = true;

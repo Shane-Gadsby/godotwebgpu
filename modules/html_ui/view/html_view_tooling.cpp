@@ -304,6 +304,89 @@ void HtmlView::_tooling_after_update(uint64_t p_restyled_before, bool p_laid_out
 // ---------------------------------------------------------------------------------------------------------------------
 // Debug draw and the inspector's highlight
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Forced element state (the dev tools' :hov menu)
+
+static void forced_chain(const Dom &p_dom, NodeId p_node, LocalVector<NodeId> &r_chain) {
+	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n); n = p_dom.get(n).parent) {
+		if (p_dom.get(n).type == NODE_ELEMENT) {
+			r_chain.push_back(n);
+		}
+	}
+}
+
+static bool forced_has(const LocalVector<NodeId> &p_chain, NodeId p_node) {
+	for (NodeId n : p_chain) {
+		if (n == p_node) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Brings the held element and its ancestors to what is forced or what the pointer and the keyboard really have, so letting go
+// leaves an element the pointer is on hovered.
+void HtmlView::_sync_forced_state() {
+	if (!_alive(tooling.forced)) {
+		tooling.forced = NodeRef();
+		tooling.forced_hover = tooling.forced_active = tooling.forced_focus = false;
+		return;
+	}
+	LocalVector<NodeId> chain, real_hover, real_active, real_focus;
+	forced_chain(dom, tooling.forced.id, chain);
+	if (_alive(hovered)) {
+		forced_chain(dom, hovered.id, real_hover);
+	}
+	if (_alive(active_chain)) {
+		forced_chain(dom, active_chain.id, real_active);
+	}
+	const NodeId focus_node = _alive(focused) ? focused.id : INVALID_NODE;
+	if (focus_node != INVALID_NODE) {
+		forced_chain(dom, focus_node, real_focus);
+	}
+	for (NodeId n : chain) {
+		dom.set_state(n, STATE_HOVER, tooling.forced_hover || forced_has(real_hover, n));
+		dom.set_state(n, STATE_ACTIVE, tooling.forced_active || forced_has(real_active, n));
+		if (n == tooling.forced.id) {
+			const bool really = focus_node == n;
+			dom.set_state(n, STATE_FOCUS, tooling.forced_focus || really);
+			if (tooling.forced_focus) {
+				dom.set_state(n, STATE_FOCUS_VISIBLE, true);
+			} else if (!really) {
+				dom.set_state(n, STATE_FOCUS_VISIBLE, false);
+			}
+		} else {
+			dom.set_state(n, STATE_FOCUS_WITHIN, tooling.forced_focus || (focus_node != n && forced_has(real_focus, n)));
+		}
+	}
+}
+
+void HtmlView::set_forced_state(const Ref<HtmlElement> &p_element, bool p_hover, bool p_active, bool p_focus) {
+	if (_alive(tooling.forced)) {
+		tooling.forced_hover = tooling.forced_active = tooling.forced_focus = false;
+		_sync_forced_state(); // lets go of the old element
+	}
+	tooling.forced = NodeRef();
+	tooling.forced_hover = tooling.forced_active = tooling.forced_focus = false;
+	if (p_element.is_valid() && p_element->is_valid() && (p_hover || p_active || p_focus)) {
+		tooling.forced = _ref(p_element->node);
+		tooling.forced_hover = p_hover;
+		tooling.forced_active = p_active;
+		tooling.forced_focus = p_focus;
+		_sync_forced_state();
+	}
+	queue_update();
+}
+
+Dictionary HtmlView::get_forced_state() const {
+	Dictionary d;
+	d["hover"] = tooling.forced_hover;
+	d["active"] = tooling.forced_active;
+	d["focus"] = tooling.forced_focus;
+	d["node"] = _alive(tooling.forced) ? int64_t(tooling.forced.id) : int64_t(-1);
+	return d;
+}
+
 void HtmlView::set_debug_draw(DebugDraw p_mode) {
 	if (tooling.draw == p_mode) {
 		return;

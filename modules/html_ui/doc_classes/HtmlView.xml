@@ -444,6 +444,22 @@
 				Everything in the page's stylesheets and [code]style[/code] attributes that the engine ignores, one dictionary each: [code]file[/code] (the .css file, or the document for a [code]&lt;style&gt;[/code] element or a style attribute), [code]line[/code] and [code]column[/code] (1-based), [code]kind[/code] ([code]"unknown_property"[/code], [code]"invalid_value"[/code], [code]"invalid_selector"[/code], [code]"unsupported_at_rule"[/code], [code]"unknown_media_feature"[/code] (a [code]@media[/code] condition the engine cannot evaluate, so it is never true) or [code]"syntax"[/code]), [code]message[/code], [code]property[/code], [code]value[/code], [code]selector[/code] and [code]severity[/code]. The cascade drops exactly these declarations, so a property that is not listed has an effect.
 			</description>
 		</method>
+		<method name="set_forced_state" experimental="">
+			<return type="void" />
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="hover" type="bool" />
+			<param index="2" name="active" type="bool" />
+			<param index="3" name="focus" type="bool" />
+			<description>
+				Holds [code]:hover[/code], [code]:active[/code] and [code]:focus[/code] on [param element], as the browsers' dev tools do with their forced element state: [code]:hover[/code] and [code]:active[/code] on its ancestors too, and [code]:focus-within[/code] for [code]:focus[/code]. The pointer and the keyboard go on working. Only one element is held at a time, so calling this again, with a null element or with all three [code]false[/code], lets go of the last one (an element the pointer is really on stays hovered).
+			</description>
+		</method>
+		<method name="get_forced_state" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				What [method set_forced_state] holds, as [code]{hover, active, focus, node}[/code] ([code]node[/code] is -1 when nothing is held).
+			</description>
+		</method>
 		<method name="set_debug_draw" experimental="">
 			<return type="void" />
 			<param index="0" name="mode" type="int" enum="HtmlView.DebugDraw" />

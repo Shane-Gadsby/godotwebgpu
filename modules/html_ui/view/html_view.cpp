@@ -682,6 +682,9 @@ void HtmlView::_update(bool p_force) {
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	if (tooling.forced.id != INVALID_NODE) {
+		_sync_forced_state(); // the pointer may have let go of what the inspector holds
+	}
 	_sync_theme_variant_attribute();
 	_sync_scopes();
 	_sync_device();
@@ -2534,6 +2537,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_update_stats"), &HtmlView::get_update_stats);
 	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::get_css_warnings);
+	ClassDB::bind_method(D_METHOD("set_forced_state", "element", "hover", "active", "focus"), &HtmlView::set_forced_state);
+	ClassDB::bind_method(D_METHOD("get_forced_state"), &HtmlView::get_forced_state);
 	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
 	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);

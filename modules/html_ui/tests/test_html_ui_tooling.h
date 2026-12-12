@@ -562,6 +562,47 @@ TEST_CASE("[HtmlUI][Tooling][SceneTree][Profiler] stats go out for every view wh
 
 // ---- Overdraw ----
 
+TEST_CASE("[HtmlUI][Tooling][ForcedState] set_forced_state holds :hover, :active and :focus on an element and lets go") {
+	HtmlView *view = make_view("<style>#a:hover { color: red; } #a:hover #b { width: 50px; } #b:active { height: 30px; } #b:focus { margin-left: 7px; } #a:focus-within { margin-top: 9px; }</style>"
+							   "<div id=a><p id=b>x</p></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)");
+	// :hover on b is held on its ancestor a too, as a real pointer does.
+	view->set_forced_state(b, true, false, false);
+	view->update_now();
+	CHECK(a->get_computed_style("color") == "rgb(255, 0, 0)");
+	CHECK(b->get_computed_style("width") == "50px");
+	CHECK(b->get_computed_style("height") != "30px");
+	Dictionary forced = view->get_forced_state();
+	CHECK(bool(forced["hover"]));
+	CHECK_FALSE(bool(forced["active"]));
+	// :active and :focus: focus-within on the ancestor too.
+	view->set_forced_state(b, false, true, true);
+	view->update_now();
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)"); // hover let go
+	CHECK(b->get_computed_style("height") == "30px");
+	CHECK(b->get_computed_style("margin-left") == "7px");
+	CHECK(a->get_computed_style("margin-top") == "9px");
+	// Another element: the first is let go.
+	view->set_forced_state(a, true, false, false);
+	view->update_now();
+	CHECK(b->get_computed_style("height") != "30px");
+	CHECK(b->get_computed_style("margin-left") != "7px");
+	CHECK(a->get_computed_style("color") == "rgb(255, 0, 0)");
+	// Nothing held.
+	view->set_forced_state(Ref<HtmlElement>(), false, false, false);
+	view->update_now();
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)");
+	CHECK(int64_t(view->get_forced_state()["node"]) == -1);
+	// The held state survives the page restyling for other reasons.
+	view->set_forced_state(b, true, false, false);
+	a->set_style("padding", "2px");
+	view->update_now();
+	CHECK(b->get_computed_style("width") == "50px");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Tooling][Overdraw] layers are counted per cell, clips and transparent boxes honoured") {
 	// B sits inside A: A's area is one layer, B's two.
 	HtmlView *view = make_view("<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;background:red'><div style='position:absolute;left:50px;top:50px;width:50px;height:50px;background:blue'></div></div>"

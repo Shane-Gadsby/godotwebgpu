@@ -46,7 +46,9 @@
 #include "scene/gui/code_edit.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/label.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/popup.h"
+#include "scene/gui/popup_menu.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
@@ -188,6 +190,29 @@ void HtmlUIStylesPane::_notification(int p_what) {
 void HtmlUIStylesPane::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("style_op", PropertyInfo(Variant::DICTIONARY, "edit")));
 	ADD_SIGNAL(MethodInfo("source_requested", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
+	ADD_SIGNAL(MethodInfo("forced_state_changed", PropertyInfo(Variant::BOOL, "hover"), PropertyInfo(Variant::BOOL, "active"), PropertyInfo(Variant::BOOL, "focus")));
+}
+
+void HtmlUIStylesPane::clear_forced_state() {
+	PopupMenu *popup = force_menu->get_popup();
+	for (int i = 0; i < popup->get_item_count(); i++) {
+		popup->set_item_checked(i, false);
+	}
+}
+
+void HtmlUIStylesPane::_force_menu_pressed(int p_id) {
+	PopupMenu *popup = force_menu->get_popup();
+	const int index = popup->get_item_index(p_id);
+	popup->set_item_checked(index, !popup->is_item_checked(index));
+	emit_signal(SNAME("forced_state_changed"), popup->is_item_checked(popup->get_item_index(0)), popup->is_item_checked(popup->get_item_index(1)), popup->is_item_checked(popup->get_item_index(2)));
+}
+
+void HtmlUIStylesPane::test_set_forced_state(bool p_hover, bool p_active, bool p_focus) {
+	PopupMenu *popup = force_menu->get_popup();
+	popup->set_item_checked(popup->get_item_index(0), p_hover);
+	popup->set_item_checked(popup->get_item_index(1), p_active);
+	popup->set_item_checked(popup->get_item_index(2), p_focus);
+	emit_signal(SNAME("forced_state_changed"), p_hover, p_active, p_focus);
 }
 
 // Copy puts text on the clipboard; the tests read it back from the returned string.
@@ -233,6 +258,16 @@ HtmlUIStylesPane::HtmlUIStylesPane() {
 	copy_all_button->set_tooltip_text(TTR("Copy every declaration that applies to the selected element, as CSS."));
 	copy_all_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_all));
 	bar->add_child(copy_all_button);
+	force_menu = memnew(MenuButton);
+	force_menu->set_text(":hov");
+	force_menu->set_flat(false);
+	force_menu->set_tooltip_text(TTR("Hold :hover, :active or :focus on the selected element, to see and edit the rules that only apply then. Selecting another element lets go."));
+	PopupMenu *force_popup = force_menu->get_popup();
+	force_popup->add_check_item(":hover", 0);
+	force_popup->add_check_item(":active", 1);
+	force_popup->add_check_item(":focus", 2);
+	force_popup->connect(SceneStringName(id_pressed), callable_mp(this, &HtmlUIStylesPane::_force_menu_pressed));
+	bar->add_child(force_menu);
 
 	VSplitContainer *split = memnew(VSplitContainer);
 	split->set_v_size_flags(SIZE_EXPAND_FILL);

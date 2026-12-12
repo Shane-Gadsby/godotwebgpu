@@ -354,6 +354,7 @@ private:
 	void _select_node(int p_node, bool p_update_tree = true, bool p_reveal = true);
 
 	void _style_op(const Dictionary &p_edit);
+	void _forced_state_changed(bool p_hover, bool p_active, bool p_focus);
 	Dictionary _style_context() const;
 	void _refresh_computed();
 	void _computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line);
