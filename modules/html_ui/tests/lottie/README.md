@@ -15,6 +15,8 @@ A build with `lottie=no` skips them all (each case says so).
 
 | file | what | licence |
 |---|---|---|
+| `circle.lottie`, `image.lottie` | dotLottie zips made by `gen_samples.py` (version 1: `animations/`; version 2: `a/` and `i/`, with a PNG kept as a file in the zip) | CC0 |
+| `text.json`, `text_bad_glyph.json` | a text layer set in embedded glyph outlines (`chars`), and the same with a fill inside each glyph (ThorVG cast it to a path and crashed: `thirdparty/thorvg/patches/0003`) | CC0 |
 | `circle.json`, `loader.json`, `heart.json`, `tiles.json` | made for this repo by `gen_samples.py` (a moving circle with two markers; a rotating arc with a trim path; a bezier heart; gradient tiles) | CC0 |
 | `adrock.json`, `dalek.json`, `starfish.json` | `test/animations/` of [airbnb/lottie-web](https://github.com/airbnb/lottie-web) at commit `bede03d2` (5.13.0), `LICENSE-lottie-web.txt` | MIT (the repository's licence; the files carry none of their own) |
 
@@ -39,12 +41,15 @@ more than 40/255 away, and the mean channel difference. Measured (ThorVG 1.1.3, 
 | `heart` 64 px (bezier fill, colour, scale and opacity keyframes) | 0, 15, 30 | 0.000% | 0.26 | 0.1%, 0.6 |
 | `tiles` 96 px (rounded rectangles, linear gradient, rotation) | 0, 12, 24, 47 | 0 to 0.02% | 0.15 to 0.31 | 0.1%, 0.7 |
 | `tiles` 256 px | 24 | 0.000% | 0.10 | 0.1%, 0.3 |
-| `dalek` 480x270 (masks) | 0, 200 | 0.000%, 0.46% | 0, 0.57 | 0.1%, 0.05 and 1%, 1.2 |
+| `dalek` 480x270 (masks) | 0, 100, 200 | 0.000%, 0.09%, 0.46% | 0, 0.18, 0.57 | 0.1%, 0.05; 0.2%, 0.4 and 1%, 1.2 |
+| `adrock` 345x456 (merge paths) | 0 | 0.58% | 0.21 | 1%, 0.5 |
 
 The limits are tight enough that the same comparison one frame off fails (the case "the pixel check fails for a frame off by one" holds
-that for `circle`, `loader`, `heart` and `tiles`). Known differences left out of the table, because they are ThorVG's and not ours:
-`adrock.json` is drawn with another background colour at every frame, and `dalek.json` at frame 100 has its body white where
-lottie-web draws it black (masks and solids); neither has a reference here.
+that for `circle`, `loader`, `heart` and `tiles`). Known differences left out of the table: `adrock.json` at frame 100 is 21% off, because it uses merge paths (38 of them), which
+ThorVG 1.1.3 logs as "not supported yet" and skips. `dalek.json` at frame 100 and `adrock.json` used to differ at every frame too, and
+that was ours to fix: files made before 4.1.9 keep the colours of fills and strokes as 0 to 255 (alpha included), lottie-web divides
+them by 255 on load and ThorVG did not, so a black body came out white. `LottieJson::normalise_legacy_colours()`
+(`view/lottie_json.*`) does what lottie-web's `checkColors` does, for files whose `"v"` is below 4.1.9.
 
 ## Look (`look.html`, `look.gd`, `project.godot`)
 

@@ -41,6 +41,7 @@
 #include "modules/html_ui/view/dotlottie.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
+#include "modules/html_ui/view/lottie_json.h"
 #include "modules/html_ui/view/lottie_player.h"
 
 // Task 245: Lottie animations (ThorVG's loader without expressions) as <lottie> and <img src="x.json">. The samples are in
@@ -375,7 +376,9 @@ static const PixelCase PIXEL_CASES[] = {
 	{ "tiles", 47, Vector2i(96, 96), 0.001, 0.7 },
 	{ "tiles_big", 24, Vector2i(256, 256), 0.001, 0.3 },
 	{ "dalek", 0, Vector2i(480, 270), 0.001, 0.05 },
+	{ "dalek", 100, Vector2i(480, 270), 0.002, 0.4 }, // a v3.1.6 file: its 0..255 colours (LottieJson::normalise_legacy_colours)
 	{ "dalek", 200, Vector2i(480, 270), 0.01, 1.2 },
+	{ "adrock", 0, Vector2i(345, 456), 0.01, 0.5 }, // a v4.0.0 file. Frame 100 is not here: its merge paths (38) are ThorVG's "not supported yet"
 };
 
 TEST_CASE("[HtmlUI][Lottie] fixed frames match lottie-web's in Chrome") {
@@ -402,7 +405,7 @@ TEST_CASE("[HtmlUI][Lottie] the pixel check fails for a frame off by one") {
 	// The same comparison with ThorVG's frame 16 against lottie-web's frame 15 must be over the limit, or the cases above could not
 	// tell a seek that lands a frame early or late.
 	for (const PixelCase &c : PIXEL_CASES) {
-		if (c.frame == 0 || c.frame == 47 || c.frame == 59 || String(c.name) == "tiles_big" || String(c.name) == "dalek") {
+		if (c.frame == 0 || c.frame == 47 || c.frame == 59 || String(c.name) == "tiles_big" || String(c.name) == "dalek" || String(c.name) == "adrock") {
 			continue;
 		}
 		Ref<Image> got = draw_frame(String(c.name), c.frame + 1, c.size);
@@ -742,6 +745,32 @@ TEST_CASE("[HtmlUI][Lottie] a broken file in the page leaves an empty box and an
 	CHECK(border_rect_of(view, "a").size == Size2(300, 150));
 	CHECK(view->get_element_by_id("a")->get_frame_count() == 0.0);
 	memdelete(view);
+}
+
+// Task 258: files from before 4.1.9 keep fill and stroke colours as 0 to 255, which lottie-web divides by 255 and ThorVG did not.
+TEST_CASE("[HtmlUI][Lottie] the colours of an old file are put on a 0 to 1 scale, a newer file is left alone") {
+	const char *old_file = "{\"v\":\"4.0.0\",\"fr\":30,\"ip\":0,\"op\":30,\"w\":10,\"h\":10,\"layers\":[{\"ty\":4,\"shapes\":[{\"ty\":\"gr\",\"it\":[{\"ty\":\"fl\",\"c\":{\"k\":[255,0,51,255]}},{\"ty\":\"st\",\"c\":{\"k\":[{\"i\":{},\"t\":0,\"s\":[0,255,0,255],\"e\":[255,255,255,255]}]}}]}]}]}";
+	Vector<uint8_t> out;
+	const CharString text = String(old_file).utf8();
+	REQUIRE(LottieJson::normalise_legacy_colours((const uint8_t *)text.get_data(), text.length(), out));
+	const String fixed = String::utf8((const char *)out.ptr(), out.size());
+	CHECK(fixed.contains("\"k\":[1,0,0.2,1]"));
+	CHECK(fixed.contains("\"s\":[0,1,0,1]"));
+	CHECK(fixed.contains("\"e\":[1,1,1,1]"));
+	CHECK(fixed.contains("\"ty\":4")); // integers stay integers
+	CHECK_FALSE(fixed.contains("\"ty\":4.0"));
+	// 4.1.9 and later, and a file with no version, keep their colours.
+	for (const char *keep : { "4.1.9", "4.4.0", "5.7.0", "" }) {
+		const CharString newer = String(old_file).replace("4.0.0", keep).utf8();
+		CHECK_FALSE(LottieJson::normalise_legacy_colours((const uint8_t *)newer.get_data(), newer.length(), out));
+	}
+	for (const char *below : { "3.1.6", "4.1.8", "4.0.9" }) {
+		const CharString older = String(old_file).replace("4.0.0", below).utf8();
+		CHECK(LottieJson::normalise_legacy_colours((const uint8_t *)older.get_data(), older.length(), out));
+	}
+	// A path's vertices are "v" too, but arrays: the version is only the string one.
+	const Vector<uint8_t> circle = read_sample("circle");
+	CHECK_FALSE(LottieJson::normalise_legacy_colours(circle.ptr(), circle.size(), out));
 }
 
 // Task 258: a text layer set in glyph outlines kept in the file ("chars": the way exporters embed a font) draws; a font that is only

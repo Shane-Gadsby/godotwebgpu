@@ -30,6 +30,8 @@
 
 #include "dotlottie.h"
 
+#include "lottie_json.h"
+
 #include "core/crypto/crypto_core.h"
 #include "core/io/json.h"
 #include "core/variant/dictionary.h"
@@ -64,43 +66,6 @@ static String image_mime(const String &p_name) {
 		return "image/svg+xml";
 	}
 	return "image/png";
-}
-
-// Godot's JSON reads every number as a float and writes "2.0" back, which ThorVG's reader takes for something other than the integer
-// a layer type or a flag is: put back the integers (a number outside a string that ends in ".0").
-static Vector<uint8_t> integers_restored(const String &p_json) {
-	const CharString in = p_json.utf8();
-	const int len = in.length();
-	Vector<uint8_t> out;
-	bool in_string = false;
-	for (int i = 0; i < len; i++) {
-		const char c = in[i];
-		if (in_string) {
-			out.push_back(c);
-			if (c == '\\' && i + 1 < len) {
-				out.push_back(in[++i]);
-			} else if (c == '"') {
-				in_string = false;
-			}
-			continue;
-		}
-		if (c == '"') {
-			in_string = true;
-		} else if (c == '.' && i > 0 && in[i - 1] >= '0' && in[i - 1] <= '9' && i + 1 < len && in[i + 1] == '0') {
-			// A fraction that is only zeros: drop it.
-			int j = i + 1;
-			while (j < len && in[j] == '0') {
-				j++;
-			}
-			const bool more = j < len && ((in[j] >= '1' && in[j] <= '9') || in[j] == 'e' || in[j] == 'E');
-			if (!more) {
-				i = j - 1;
-				continue;
-			}
-		}
-		out.push_back(c);
-	}
-	return out;
 }
 
 Error DotLottie::read(const String &p_path, Vector<uint8_t> &r_json) {
@@ -183,7 +148,7 @@ Error DotLottie::read(const String &p_path, Vector<uint8_t> &r_json) {
 		return OK;
 	}
 	root["assets"] = assets;
-	r_json = integers_restored(JSON::stringify(root, "", true, true));
+	r_json = LottieJson::stringify(root);
 	return OK;
 }
 

@@ -30,6 +30,8 @@
 
 #include "lottie_player.h"
 
+#include "lottie_json.h"
+
 #ifdef LOTTIE_ENABLED
 #include "modules/svg/lottie_renderer.h"
 #endif
@@ -75,6 +77,12 @@ void LottiePlayer::unload() {
 Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimension) {
 	unload();
 
+	// A file from before 4.1.9 keeps its colours as 0 to 255 (lottie-web converts them on load, ThorVG does not).
+	Vector<uint8_t> legacy;
+	if (LottieJson::normalise_legacy_colours(p_data, p_size, legacy)) {
+		p_data = legacy.ptr();
+		p_size = legacy.size();
+	}
 	LottieRenderer *r = memnew(LottieRenderer);
 	const Error err = r->load(p_data, p_size);
 	if (err != OK) {
