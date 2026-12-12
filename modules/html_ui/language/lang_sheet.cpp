@@ -656,13 +656,15 @@ void SheetPass::emit_tokens() {
 	}
 	if (sheet.declarations_only) {
 		// Keep what sits inside the attribute's value; the wrapper `*{` and `}` are not in the file.
-		Vector<LangToken> kept;
-		for (int i = 0; i < b.tokens.size(); i++) {
-			if (i < before || (b.tokens[i].begin >= clip.begin && b.tokens[i].end <= clip.end)) {
-				kept.push_back(b.tokens[i]);
+		// Only this sheet's tokens (from `before` on) are looked at, and compacted in place: a file with a style attribute on every
+		// element used to copy all the tokens so far once per attribute, which made analysing it quadratic (task 286).
+		int out = before;
+		for (int i = before; i < b.tokens.size(); i++) {
+			if (b.tokens[i].begin >= clip.begin && b.tokens[i].end <= clip.end) {
+				b.tokens.write[out++] = b.tokens[i];
 			}
 		}
-		b.tokens = kept;
+		b.tokens.resize(out);
 	}
 }
 

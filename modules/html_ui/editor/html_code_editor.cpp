@@ -30,13 +30,22 @@
 
 #include "html_code_editor.h"
 
+#include "html_breadcrumbs.h"
 #include "html_code_colors.h"
+#include "html_code_completion.h"
+#include "html_code_hover.h"
+#include "html_code_navigation.h"
 #include "html_code_problems.h"
+#include "html_code_snippets.h"
+#include "html_go_to.h"
+#include "html_outline.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
+#include "editor/gui/editor_toaster.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/gui/code_edit.h"
@@ -189,12 +198,34 @@ void HtmlCodeEditor::_bind_methods() {
 }
 
 void HtmlCodeEditor::register_with_editor() {
+	HtmlCodeHover::register_shortcut();
+	// Behavior > Formatting: what Reformat Code does with .html and .css, named as the GDScript formatter's settings are. Rider's own
+	// defaults; a project's .editorconfig overrides them (language/lang_format.h).
+	EDITOR_DEF("text_editor/behavior/formatting/html_max_line_length", 120);
+	EDITOR_DEF("text_editor/behavior/formatting/html_blank_lines_max", 2);
+	EDITOR_DEF("text_editor/behavior/formatting/html_do_not_indent_children_of", "html, body, thead, tbody, tfoot");
+	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_max", 2);
+	EDITOR_DEF("text_editor/behavior/formatting/css_blank_lines_between_rules_min", 0);
+	EDITOR_DEF("text_editor/behavior/formatting/css_hex_color_case", 0);
+	if (EditorSettings::get_singleton()) {
+		EditorSettings *settings = EditorSettings::get_singleton();
+		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/html_max_line_length", PROPERTY_HINT_RANGE, "0,400,1,or_greater"));
+		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/html_blank_lines_max", PROPERTY_HINT_RANGE, "0,5,1"));
+		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_blank_lines_max", PROPERTY_HINT_RANGE, "0,5,1"));
+		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_blank_lines_between_rules_min", PROPERTY_HINT_RANGE, "0,5,1"));
+		settings->add_property_hint(PropertyInfo(Variant::INT, "text_editor/behavior/formatting/css_hex_color_case", PROPERTY_HINT_ENUM, "Keep,Lower Case,Upper Case"));
+	}
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
+	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
+	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
+	HtmlCodeSnippets::register_with_editor();
+	HtmlCodeNavigation::register_shortcuts();
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();
 		ScriptEditor::get_singleton()->register_syntax_highlighter(highlighter);
 	}
+	HtmlGoTo::register_with_editor(); // Go to symbol (task 285).
 }
 
 HtmlCodeEditor *HtmlCodeEditor::get_for(const CodeEdit *p_edit) {
@@ -261,10 +292,21 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SNAME("caret_changed"), callable_mp(this, &HtmlCodeEditor::_caret_changed));
 	edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlCodeEditor::_gui_input));
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
+	completion = HtmlCodeCompletion::attach(this, edit);
+	// Emmet, live templates and Wrap with Abbreviation (task 284).
+	snippets = HtmlCodeSnippets::attach(this, edit);
 	// The colour swatches and pickers (task 276) read this editor's document.
 	HtmlCodeColors::attach(this, edit);
 	// The problems and their quick fixes (task 278) read it too, and show the colours' contrast warnings with theirs.
 	HtmlCodeProblems::attach(this, edit);
+	// The hover documentation (task 280) does too.
+	HtmlCodeHover::attach(this, edit);
+	// Go to declaration, find usages and rename (task 281).
+	HtmlCodeNavigation::attach(this, edit);
+	edit->set_meta(SNAME("reformat_code"), callable_mp(this, &HtmlCodeEditor::reformat_code));
+	// The outline panel's structure and the breadcrumbs under the code (task 285).
+	HtmlOutlineProvider::attach(this, edit);
+	HtmlBreadcrumbs::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
@@ -333,10 +375,12 @@ int HtmlCodeEditor::get_document_line(int p_line) const {
 
 void HtmlCodeEditor::_job_thunk(void *p_self) {
 	HtmlCodeEditor *self = static_cast<HtmlCodeEditor *>(p_self);
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	Ref<LangDocument> result = LangDocument::analyse(self->job_path, self->job_text, self->job_version);
 	{
 		MutexLock lock(self->job_mutex);
 		self->job_result = result;
+		self->job_usec = OS::get_singleton()->get_ticks_usec() - start;
 	}
 	callable_mp(self, &HtmlCodeEditor::_job_done).call_deferred();
 }
@@ -367,6 +411,7 @@ void HtmlCodeEditor::_job_done() {
 		MutexLock lock(job_mutex);
 		result = job_result;
 		job_result.unref();
+		_note_analysis(job_usec);
 	}
 	if (result.is_valid() && is_active() && (document.is_null() || document_generation <= job_generation)) {
 		_adopt(result, job_generation, job_map);
@@ -392,9 +437,28 @@ void HtmlCodeEditor::_adopt(const Ref<LangDocument> &p_document, uint64_t p_gene
 	emit_signal(SNAME("document_changed"));
 }
 
+void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {
+	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, 1);
+	analysis_next = (analysis_next + 1) % 8;
+}
+
+bool HtmlCodeEditor::is_analysis_cheap() const {
+	// The least of the last few: a run that shared the cores with another reads slower than the analysis is, never faster.
+	uint64_t least = 0;
+	for (int i = 0; i < 8; i++) {
+		if (analysis_usec[i] != 0 && (least == 0 || analysis_usec[i] < least)) {
+			least = analysis_usec[i];
+		}
+	}
+	return least != 0 && least < 10000;
+}
+
 Ref<LangDocument> HtmlCodeEditor::get_current_document() {
 	if (!is_document_current()) {
-		_adopt(LangDocument::analyse(get_path(), edit->get_text(), edit->get_version()), generation, Vector<int>());
+		const uint64_t start = OS::get_singleton()->get_ticks_usec();
+		const Ref<LangDocument> analysed = LangDocument::analyse(get_path(), edit->get_text(), edit->get_version());
+		_note_analysis(OS::get_singleton()->get_ticks_usec() - start);
+		_adopt(analysed, generation, Vector<int>());
 	}
 	return document;
 }
@@ -417,6 +481,21 @@ void HtmlCodeEditor::_text_changed() {
 		}
 		return;
 	}
+	// Behind whatever answers this key (the completion list is asked for in the deferred calls this text change queued): the
+	// analysis is started after them, so its thread does not compete with them for the key's frame, and a result cannot arrive
+	// before the key's own work is done.
+	if (!analysis_deferred) {
+		analysis_deferred = true;
+		callable_mp(this, &HtmlCodeEditor::_defer_analysis).call_deferred();
+	}
+}
+
+void HtmlCodeEditor::_defer_analysis() {
+	callable_mp(this, &HtmlCodeEditor::_run_deferred_analysis).call_deferred();
+}
+
+void HtmlCodeEditor::_run_deferred_analysis() {
+	analysis_deferred = false;
 	request_analysis();
 }
 
@@ -507,6 +586,12 @@ void HtmlCodeEditor::_update_match() {
 }
 
 void HtmlCodeEditor::_draw_overlay() {
+	if (snippets) {
+		snippets->draw_fields();
+	}
+	if (completion) {
+		completion->draw_card();
+	}
 	if (match.kind == MATCH_NONE || !is_active() || !is_document_current()) {
 		return;
 	}
@@ -629,6 +714,83 @@ void HtmlCodeEditor::toggle_comment() {
 	edit->end_complex_operation();
 }
 
+static Variant formatting_setting(const String &p_name, const Variant &p_default) {
+	const String path = "text_editor/behavior/formatting/" + p_name;
+	EditorSettings *settings = EditorSettings::get_singleton();
+	return settings && settings->has_setting(path) ? settings->get(path) : p_default;
+}
+
+LangFormatOptions HtmlCodeEditor::get_format_options() const {
+	const LangFormatOptions standard;
+	LangFormatOptions defaults;
+	defaults.indent = _indent_unit();
+	defaults.tab_width = MAX(edit->get_tab_size(), 1);
+	defaults.max_line_length = formatting_setting("html_max_line_length", standard.max_line_length);
+	defaults.html_blank_lines_max = formatting_setting("html_blank_lines_max", standard.html_blank_lines_max);
+	defaults.html_no_indent_children = formatting_setting("html_do_not_indent_children_of", standard.html_no_indent_children);
+	defaults.css_blank_lines_max = formatting_setting("css_blank_lines_max", standard.css_blank_lines_max);
+	defaults.css_blank_lines_between_rules_min = formatting_setting("css_blank_lines_between_rules_min", standard.css_blank_lines_between_rules_min);
+	defaults.hex_case = (LangHexCase)(int)formatting_setting("css_hex_color_case", (int)standard.hex_case);
+	LangFormatOptions options = lang_format_options_for_path(get_path(), defaults);
+	options.eol = "\n"; // A text edit holds its lines with a "\n"; the file is written as it is.
+	return options;
+}
+
+void HtmlCodeEditor::reformat_code(bool p_report_errors) {
+	if (!edit || !is_active() || !edit->is_editable()) {
+		return;
+	}
+	const String text = edit->get_text();
+	const Ref<LangDocument> doc = LangDocument::analyse(get_path(), text);
+
+	// The selected lines (a selection that ends at the start of a line does not include it), else the whole file.
+	Vector<Vector2i> ranges;
+	if (p_report_errors && edit->has_selection()) {
+		const int from = edit->get_selection_from_line();
+		int to = edit->get_selection_to_line();
+		if (to > from && edit->get_selection_to_column() == 0) {
+			to--;
+		}
+		ranges.push_back(Vector2i(from + 1, to + 1));
+	}
+	const LangFormatResult result = lang_format(**doc, get_format_options(), ranges);
+	if (result.error != OK) {
+		if (p_report_errors && EditorToaster::get_singleton()) {
+			EditorToaster::get_singleton()->popup_str(vformat(TTR("Line %d: %s"), result.line, result.message), EditorToaster::SEVERITY_WARNING);
+		}
+		return;
+	}
+	if (!result.changed) {
+		return;
+	}
+
+	int sel_begin = 0;
+	int sel_end = 0;
+	const bool selected = _get_selection_offsets(doc, sel_begin, sel_end);
+
+	// Only the middle that differs is replaced, so folds, bookmarks and breakpoints on the lines around it stay.
+	const String &formatted = result.text;
+	int prefix = 0;
+	while (prefix < text.length() && prefix < formatted.length() && text[prefix] == formatted[prefix]) {
+		prefix++;
+	}
+	int suffix = 0;
+	while (suffix < text.length() - prefix && suffix < formatted.length() - prefix && text[text.length() - 1 - suffix] == formatted[formatted.length() - 1 - suffix]) {
+		suffix++;
+	}
+	Vector<SourceEdit> edits;
+	edits.push_back(SourceEdit(prefix, text.length() - suffix, formatted.substr(prefix, formatted.length() - suffix - prefix)));
+
+	edit->begin_complex_operation();
+	_apply_edits(doc, edits);
+	edit->end_complex_operation();
+	if (selected) {
+		_set_caret_offsets(result.map_offset(sel_begin), result.map_offset(sel_end));
+	} else {
+		_set_caret_offsets(-1, result.map_offset(sel_begin));
+	}
+}
+
 void HtmlCodeEditor::jump_to_match() {
 	if (!edit || !is_active()) {
 		return;
@@ -649,10 +811,24 @@ void HtmlCodeEditor::jump_to_match() {
 }
 
 bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
-	if (!is_active() || !edit->is_editable() || edit->get_caret_count() != 1) {
+	if (!is_active() || !edit->is_editable()) {
 		return false;
 	}
+	if (completion && completion->handle_key(p_key)) {
+		return false; // An open list takes Enter and Tab: they accept an item, they do not start a line.
+	}
+	if (snippets && snippets->handle_key(p_key)) {
+		return true;
+	}
 	const EditorSettings *settings = EditorSettings::get_singleton();
+	// The script editor's Reformat Code shortcut (Ctrl+Alt+L), the one GDScript uses.
+	if (settings && settings->has_shortcut("script_text_editor/reformat_code") && settings->is_shortcut("script_text_editor/reformat_code", p_key)) {
+		reformat_code(true);
+		return true;
+	}
+	if (edit->get_caret_count() != 1) {
+		return false;
+	}
 	if (settings && settings->has_shortcut("script_text_editor/toggle_comment") && settings->is_shortcut("script_text_editor/toggle_comment", p_key)) {
 		toggle_comment();
 		return true;

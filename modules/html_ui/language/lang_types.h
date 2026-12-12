@@ -74,6 +74,7 @@ enum LangFileKind : uint8_t {
 	FILE_HTML, // .html, .htm
 	FILE_CSS, // .css
 	FILE_SCRIPT, // .gd, .gdb: only the declarations the index needs (handlers, members, signals) are read
+	FILE_SCENE, // .tscn, .tres: only the HTML and CSS a scene names or holds (style sheet paths, inline sources, variable links)
 };
 
 // An embedded language: where one file's text changes language. Region 0 is the whole file.
@@ -200,6 +201,7 @@ enum LangSymbolSite : uint8_t {
 	SITE_EXPRESSION, // bind:, on: and {{ }}
 	SITE_SCRIPT,
 	SITE_FILE, // the file itself (a component's declaration)
+	SITE_STRING, // inside a string literal of a script or scene: querySelector(".card"), a sub-resource's source, a variable link
 };
 
 struct LangSymbol {
