@@ -148,7 +148,7 @@ TEST_CASE("[HtmlUI][Property] registrations that Chrome ignores") {
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: red }", // initial-value does not match
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: 1em }", // not computationally independent
 		"@property --x { syntax: '<length>'; inherits: false; initial-value: var(--y) }",
-		"@property --x { syntax: '<lenght>'; inherits: false; initial-value: 1px }", // unknown data type
+		"@property --x { syntax: '<lengthy>'; inherits: false; initial-value: 1px }", // unknown data type
 		"@property --x { syntax: 'length'; inherits: false; initial-value: 1px }", // an ident, so `1px` does not match
 		"@property --x { syntax: '<length> |'; inherits: false; initial-value: 1px }",
 		"@property --x { syntax: '<transform-list>+'; inherits: false; initial-value: none }",

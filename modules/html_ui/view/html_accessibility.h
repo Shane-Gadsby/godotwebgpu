@@ -122,7 +122,13 @@ struct A11yNode {
 	NodeId active_descendant = INVALID_NODE;
 
 	// What the sync keys this node by: the DOM node, and for generated content which side of it.
-	uint64_t key() const { return (uint64_t)node | (is_pseudo ? ((uint64_t)(is_marker ? 3 : pseudo_before ? 1 : 2) << 32) : 0); }
+	uint64_t key() const {
+		if (!is_pseudo) {
+			return (uint64_t)node;
+		}
+		const uint64_t which = is_marker ? 3 : (pseudo_before ? 1 : 2);
+		return (uint64_t)node | (which << 32);
+	}
 
 	uint64_t signature = 0; // over everything above but parent and child_index; two builds that agree here need no update
 };

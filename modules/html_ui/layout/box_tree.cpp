@@ -1148,7 +1148,12 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 			ComputedStyle *is = p_ctx.make_anonymous_style(ms, DISPLAY_INLINE);
 			// A disclosure triangle is a text marker in Blink ("▸ " in a fallback font, the 16.94 px of Chrome at 16 px, plus the glyph box the shaper adds); its advance is
 			// fixed here so it does not depend on which font the platform falls back to.
-			const float total = p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14 ? ms->font_size * 1.1192f : failed_image ? symbol_w + 7.0f : symbol_w - 1.0f + ms->font_size;
+			float total = symbol_w - 1.0f + ms->font_size;
+			if (p_li_style->list_style_type >= 13 && p_li_style->list_style_type <= 14) {
+				total = ms->font_size * 1.1192f;
+			} else if (failed_image) {
+				total = symbol_w + 7.0f;
+			}
 			is->margin[1] = Length::make_px(failed_image ? total - bullet_w : MAX(0.0f, total - bullet_w)); // (A glyph wider than the bullet Blink draws is pulled in.)
 			inl_style = is;
 		}
