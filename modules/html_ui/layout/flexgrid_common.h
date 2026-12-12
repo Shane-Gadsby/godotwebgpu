@@ -56,6 +56,10 @@ namespace FlexGrid {
 inline float snap(float p_value) {
 	return Math::round(p_value * 64.0f) / 64.0f;
 }
+// The same by truncation, which is what Blink does to a specified length (layout_internal.h's floor_lu()).
+inline float snap_floor(float p_value) {
+	return Math::floor(p_value * 64.0f) / 64.0f;
+}
 
 inline float pb_horizontal(const Box &p_box) {
 	return p_box.padding.left + p_box.padding.right + p_box.border.left + p_box.border.right;
@@ -88,7 +92,8 @@ inline float length_to_border_box(LayoutEngine &e, BoxId p_box, const Length &p_
 			if (p_length.has_percent() && p_basis < 0.0f) {
 				return -1.0f;
 			}
-			const float v = MAX(0.0f, p_length.resolve(p_basis));
+			// A specified length becomes a LayoutUnit by truncation (777.7px is 777.6875), as block_layout.cpp does for a block's width.
+			const float v = snap_floor(MAX(0.0f, p_length.resolve(p_basis)));
 			if (b.style->box_sizing == BOX_SIZING_BORDER_BOX) {
 				return MAX(v, p_horizontal ? pb_horizontal(b) : pb_vertical(b));
 			}

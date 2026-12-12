@@ -614,6 +614,65 @@ static const Vector<BackgroundLayer> &bg_layers_of(const ComputedStyle &s) {
 	return s.background_layers.is_empty() ? s.background_layers_unpainted : s.background_layers;
 }
 
+// One value of a background longhand's list.
+static String bg_layer_text(BackgroundWritten::Kind p_kind, const BackgroundLayer &l) {
+	switch (p_kind) {
+		case BackgroundWritten::POSITION_X:
+			return bg_position_text(l.position[0]);
+		case BackgroundWritten::POSITION_Y:
+			return bg_position_text(l.position[1]);
+		case BackgroundWritten::SIZE: {
+			if (l.size_keyword == 1) {
+				return "cover";
+			}
+			if (l.size_keyword == 2) {
+				return "contain";
+			}
+			// `auto auto` is `auto`; any other pair prints both, a lone width as `10px auto`.
+			if (l.size[0].kind == Length::AUTO && l.size[1].kind == Length::AUTO) {
+				return "auto";
+			}
+			return css_serialize_length(l.size[0]) + " " + css_serialize_length(l.size[1]);
+		}
+		case BackgroundWritten::REPEAT:
+			if (l.repeat_x == 0 && l.repeat_y == 1) {
+				return "repeat-x";
+			}
+			if (l.repeat_x == 1 && l.repeat_y == 0) {
+				return "repeat-y";
+			}
+			if (l.repeat_x == l.repeat_y) {
+				return css_keyword_name(l.repeat_x, kw_bg_repeat1);
+			}
+			return String(css_keyword_name(l.repeat_x, kw_bg_repeat1)) + " " + css_keyword_name(l.repeat_y, kw_bg_repeat1);
+		case BackgroundWritten::ORIGIN:
+			return css_keyword_name(l.origin, kw_bg_box);
+		case BackgroundWritten::CLIP:
+			return css_keyword_name(l.clip, kw_bg_box);
+		case BackgroundWritten::ATTACHMENT:
+			return css_keyword_name(l.attachment, kw_bg_attachment);
+		case BackgroundWritten::BLEND_MODE:
+			return css_keyword_name(l.blend_mode, kw_blend_mode);
+		default:
+			return String();
+	}
+}
+
+// A background longhand as Chrome computes it: the list it was written with, whatever the number of images, and the initial value alone
+// when it was not written.
+static String bg_written_text(const ComputedStyle &s, BackgroundWritten::Kind p_kind) {
+	const BackgroundWritten &w = s.background_written;
+	const int n = w.count[p_kind];
+	if (n == 0 || w.layers.size() < n) {
+		return bg_layer_text(p_kind, BackgroundLayer());
+	}
+	String r;
+	for (int i = 0; i < n; i++) {
+		r += (i ? ", " : "") + bg_layer_text(p_kind, w.layers[i]);
+	}
+	return r;
+}
+
 String image_source_text(const BackgroundLayer &l) {
 	if (l.image_kind == BackgroundLayer::IMAGE_SHADER) {
 		return shader_function_text(l.url, l.shader_args);
@@ -950,7 +1009,12 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_serialize_color(s.background_color);
 		case CSS_PROP_BACKGROUND_IMAGE: {
 			if (bg_layers_of(s).is_empty()) {
-				return "none";
+				// `none, none` keeps both entries, which no layer is kept for.
+				String r = "none";
+				for (int i = 1; i < s.background_written.count[BackgroundWritten::IMAGE]; i++) {
+					r += ", none";
+				}
+				return r;
 			}
 			String r;
 			for (int i = 0; i < bg_layers_of(s).size(); i++) {
@@ -961,87 +1025,21 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return r;
 		}
 		case CSS_PROP_BACKGROUND_POSITION_X:
-		case CSS_PROP_BACKGROUND_POSITION_Y: {
-			int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;
-			if (bg_layers_of(s).is_empty()) {
-				return "0%";
-			}
-			String r;
-			for (int i = 0; i < bg_layers_of(s).size(); i++) {
-				r += (i ? ", " : "") + bg_position_text(bg_layers_of(s)[i].position[axis]);
-			}
-			return r;
-		}
-		case CSS_PROP_BACKGROUND_SIZE: {
-			if (bg_layers_of(s).is_empty()) {
-				return "auto";
-			}
-			String r;
-			for (int i = 0; i < bg_layers_of(s).size(); i++) {
-				const BackgroundLayer &l = bg_layers_of(s)[i];
-				r += i ? ", " : "";
-				if (l.size_keyword == 1) {
-					r += "cover";
-				} else if (l.size_keyword == 2) {
-					r += "contain";
-				} else {
-					r += css_serialize_length(l.size[0]);
-					if (l.size[1].kind != Length::AUTO) {
-						r += " " + css_serialize_length(l.size[1]);
-					}
-				}
-			}
-			return r;
-		}
-		case CSS_PROP_BACKGROUND_REPEAT: {
-			if (bg_layers_of(s).is_empty()) {
-				return "repeat";
-			}
-			String r;
-			for (int i = 0; i < bg_layers_of(s).size(); i++) {
-				const BackgroundLayer &l = bg_layers_of(s)[i];
-				r += i ? ", " : "";
-				if (l.repeat_x == 0 && l.repeat_y == 1) {
-					r += "repeat-x";
-				} else if (l.repeat_x == 1 && l.repeat_y == 0) {
-					r += "repeat-y";
-				} else if (l.repeat_x == l.repeat_y) {
-					r += css_keyword_name(l.repeat_x, kw_bg_repeat1);
-				} else {
-					r += String(css_keyword_name(l.repeat_x, kw_bg_repeat1)) + " " + css_keyword_name(l.repeat_y, kw_bg_repeat1);
-				}
-			}
-			return r;
-		}
+			return bg_written_text(s, BackgroundWritten::POSITION_X);
+		case CSS_PROP_BACKGROUND_POSITION_Y:
+			return bg_written_text(s, BackgroundWritten::POSITION_Y);
+		case CSS_PROP_BACKGROUND_SIZE:
+			return bg_written_text(s, BackgroundWritten::SIZE);
+		case CSS_PROP_BACKGROUND_REPEAT:
+			return bg_written_text(s, BackgroundWritten::REPEAT);
 		case CSS_PROP_BACKGROUND_ORIGIN:
+			return bg_written_text(s, BackgroundWritten::ORIGIN);
 		case CSS_PROP_BACKGROUND_CLIP:
-		case CSS_PROP_BACKGROUND_ATTACHMENT: {
-			if (bg_layers_of(s).is_empty()) {
-				return p == CSS_PROP_BACKGROUND_ORIGIN ? "padding-box" : (p == CSS_PROP_BACKGROUND_CLIP ? "border-box" : "scroll");
-			}
-			String r;
-			for (int i = 0; i < bg_layers_of(s).size(); i++) {
-				const BackgroundLayer &l = bg_layers_of(s)[i];
-				r += i ? ", " : "";
-				if (p == CSS_PROP_BACKGROUND_ATTACHMENT) {
-					r += css_keyword_name(l.attachment, kw_bg_attachment);
-				} else {
-					r += css_keyword_name(p == CSS_PROP_BACKGROUND_ORIGIN ? l.origin : l.clip, kw_bg_box);
-				}
-			}
-			return r;
-		}
-		case CSS_PROP_BACKGROUND_BLEND_MODE: {
-			if (s.background_layers.is_empty()) {
-				return "normal";
-			}
-			String r;
-			for (int i = 0; i < s.background_layers.size(); i++) {
-				r += i ? ", " : "";
-				r += css_keyword_name(s.background_layers[i].blend_mode, kw_blend_mode);
-			}
-			return r;
-		}
+			return bg_written_text(s, BackgroundWritten::CLIP);
+		case CSS_PROP_BACKGROUND_ATTACHMENT:
+			return bg_written_text(s, BackgroundWritten::ATTACHMENT);
+		case CSS_PROP_BACKGROUND_BLEND_MODE:
+			return bg_written_text(s, BackgroundWritten::BLEND_MODE);
 		case CSS_PROP_BOX_SHADOW:
 			return shadow_text(s.box_shadow, true);
 		case CSS_PROP_TRANSFORM:
@@ -1751,13 +1749,16 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_TEXT_DECORATION:
 			return css_serialize_property(CSS_PROP_TEXT_DECORATION_LINE, s) + " " + css_serialize_property(CSS_PROP_TEXT_DECORATION_STYLE, s) + " " + css_serialize_color(s.text_decoration_color);
 		case CSS_PROP_BACKGROUND_POSITION: {
-			const Vector<BackgroundLayer> &layers = bg_layers_of(s);
-			if (layers.is_empty()) {
-				return "0% 0%";
-			}
+			// One `x y` pair per entry of the longer list, the shorter one cycling.
+			const BackgroundWritten &w = s.background_written;
+			const int nx = w.layers.size() < w.count[BackgroundWritten::POSITION_X] ? 0 : w.count[BackgroundWritten::POSITION_X];
+			const int ny = w.layers.size() < w.count[BackgroundWritten::POSITION_Y] ? 0 : w.count[BackgroundWritten::POSITION_Y];
+			const int n = MAX(MAX(nx, ny), 1);
 			String r;
-			for (int i = 0; i < layers.size(); i++) {
-				r += (i ? ", " : "") + bg_position_text(layers[i].position[0]) + " " + bg_position_text(layers[i].position[1]);
+			for (int i = 0; i < n; i++) {
+				const BackgroundLayer &lx = nx ? w.layers[i % nx] : BackgroundLayer();
+				const BackgroundLayer &ly = ny ? w.layers[i % ny] : BackgroundLayer();
+				r += (i ? ", " : "") + bg_position_text(lx.position[0]) + " " + bg_position_text(ly.position[1]);
 			}
 			return r;
 		}

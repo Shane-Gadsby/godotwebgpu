@@ -167,6 +167,9 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 	{
 		cbw = WritingDir::of(containing_block_style(ctx, box, style));
 		selfw = WritingDir::of(style);
+		BoxId cb_id = ctx.b(box).containing_block != INVALID_BOX ? ctx.b(box).containing_block : 0;
+		const Box &cb_box = ctx.b(cb_id);
+		cb_scrolls = cb_id == 0 || cb_id == ctx.tree.root() || (cb_box.style && cb_box.style->is_scroll_container());
 	}
 	anchor_box = default_anchor_box();
 	anchor_valid = anchor_box != INVALID_BOX && ctx.anchored_ready(anchor_box);
@@ -508,11 +511,14 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 	const float range_lo = p_lo_auto ? 0.0f : p_inset_lo;
 	const float range_hi = cb_size - (p_hi_auto ? 0.0f : p_inset_hi);
 	const float outer = p_size + p_margin_lo + p_margin_hi;
-	// Safe alignment (the default for an abspos box): what does not fit in the space starts at its start.
 	const AlignValue &av = align_value(p_x);
-	if (!av.unsafe && outer > range_hi - range_lo && p_align != ALIGN_MODE_START && p_align != ALIGN_MODE_ANCHOR_CENTER) {
-		return snap_lu(range_lo + p_margin_lo);
+	// A `normal` alignment with exactly one inset set is no alignment in Chrome: the box sits at that inset, however far it overflows.
+	// Without an area the same holds for every alignment but anchor-center: a box with one auto inset has no area to align in.
+	const bool normal_align = av.value == ALIGN_NORMAL || av.value == ALIGN_AUTO;
+	if (p_lo_auto != p_hi_auto && (area_active ? normal_align : p_align != ALIGN_MODE_ANCHOR_CENTER)) {
+		return snap_lu(p_lo_auto ? range_hi - p_margin_hi - p_size : range_lo + p_margin_lo);
 	}
+	const bool fits = outer <= range_hi - range_lo;
 	float pos;
 	switch (p_align) {
 		case ALIGN_MODE_END:
@@ -530,7 +536,7 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 			const float center = p_x ? ar.position.x + ar.size.x * 0.5f - imcb.position.x : ar.position.y + ar.size.y * 0.5f - imcb.position.y;
 			pos = center - outer * 0.5f + p_margin_lo;
 			// A box that fits stays inside the cell, however far off the anchor's middle that puts it.
-			if (!av.unsafe && outer <= range_hi - range_lo) {
+			if (!av.unsafe && fits) {
 				pos = CLAMP(pos, range_lo + p_margin_lo, range_hi - p_margin_hi - p_size);
 			}
 			break;
@@ -539,6 +545,27 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 			pos = range_lo + p_margin_lo;
 			break;
 	}
+	if (av.unsafe) {
+		return snap_lu(pos); // where the alignment says, whatever it overflows
+	}
+	if (av.safe) {
+		// An explicit `safe` is safe against the cell: what does not fit in it starts at its start.
+		return snap_lu(!fits ? range_lo + p_margin_lo : pos);
+	}
+	// The default is unsafe against the cell, but the box is kept inside the containing block (Chrome 159): shifted back by what it
+	// overflows, its start winning when it is bigger than the block.
+	float cb_lo = p_x ? cb.position.x - imcb.position.x : cb.position.y - imcb.position.y;
+	float cb_hi = cb_lo + (p_x ? cb.size.x : cb.size.y);
+	if (cb_scrolls) {
+		// A scroll container can be scrolled to what overflows it on the side its content grows towards (right and bottom in a
+		// left-to-right horizontal mode), so only the other side is kept.
+		if (cbw.start_is_hi(p_x)) {
+			cb_lo = -Math::INF;
+		} else {
+			cb_hi = Math::INF;
+		}
+	}
+	pos = MAX(cb_lo + p_margin_lo, MIN(pos, cb_hi - p_margin_hi - p_size));
 	return snap_lu(pos);
 }
 
@@ -617,13 +644,31 @@ void FlowCtx::defer_anchored(BoxId p_box) {
 
 namespace {
 
-// What a try tactic does, in physical terms, for the writing mode of the containing block: flip-block and flip-inline mirror one axis (the
-// vertical one when the block axis is, or the inline axis is, vertical), flip-start swaps block-start with inline-start (and the ends).
+// What a try tactic does, in physical terms: flip-block and flip-inline mirror one axis (the vertical one when the block axis is, or the
+// inline axis is, vertical), flip-start swaps block-start with inline-start (and the ends). Chrome 159 reads two writing modes for it:
+// the box's own one picks the insets and margins that trade places, the containing block's picks the anchor() and anchor-size()
+// keywords that are mirrored, the position-area cells (a self-* area uses the box's own again) and the alignment. Where the two modes
+// agree, which is nearly always, there is no difference.
 struct FlipCtx {
 	int tactic = 0;
-	bool mirror_vertical = true; // flip-block, flip-inline: the axis that is mirrored is the vertical one
-	uint8_t side_map[4] = { 0, 1, 2, 3 }; // flip-start: where each physical side (top, right, bottom, left) goes
+	bool mirror_vertical = true; // flip-block, flip-inline: the axis that is mirrored is the vertical one (the keywords' and the area's)
+	uint8_t side_map[4] = { 0, 1, 2, 3 }; // flip-start: where each physical side (top, right, bottom, left) goes (the keywords')
+	bool prop_mirror_vertical = true; // the same two, for the insets and margins
+	uint8_t prop_side_map[4] = { 0, 1, 2, 3 };
 };
+
+// The sides flip-start trades for a writing mode: block-start with inline-start, and the ends (top, right, bottom, left).
+void flip_start_map(const WritingDir &p_w, uint8_t r_map[4]) {
+	const int bs = !p_w.vertical ? 0 : (p_w.block_start_hi ? 1 : 3);
+	const int is = !p_w.vertical ? (p_w.inline_start_hi ? 1 : 3) : (p_w.inline_start_hi ? 2 : 0);
+	for (int k = 0; k < 4; k++) {
+		r_map[k] = k;
+	}
+	r_map[bs] = is;
+	r_map[is] = bs;
+	r_map[(bs + 2) % 4] = (is + 2) % 4;
+	r_map[(is + 2) % 4] = (bs + 2) % 4;
+}
 
 // The side and size keywords of an anchor() or anchor-size() after a flip tactic (CSS Anchor Positioning 1, 5.2.1).
 uint8_t flipped_side(uint8_t p_side, const FlipCtx &p_flip, bool p_vertical_property) {
@@ -764,19 +809,20 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 	if (old.position_area.is_set) {
 		AnchorSession::resolve_area(old.position_area, p_cb, p_self, cells);
 	}
+	const bool self_area = old.position_area.is_set && old.position_area.kind == PositionArea::SELF_BLOCK_INLINE;
 	if (p_tactic == PositionTryOption::FLIP_BLOCK || p_tactic == PositionTryOption::FLIP_INLINE) {
 		// The block axis is the vertical one in a horizontal writing mode, the horizontal one in a vertical mode.
-		fc.mirror_vertical = (p_tactic == PositionTryOption::FLIP_BLOCK) == !p_cb.vertical;
-		const int lo = fc.mirror_vertical ? 0 : 3, hi = fc.mirror_vertical ? 2 : 1; // top and bottom, or left and right
-		s.inset[lo] = flip_length(old.inset[hi], fc, fc.mirror_vertical);
-		s.inset[hi] = flip_length(old.inset[lo], fc, fc.mirror_vertical);
+		const bool block = p_tactic == PositionTryOption::FLIP_BLOCK;
+		fc.mirror_vertical = block == !p_cb.vertical;
+		fc.prop_mirror_vertical = block == !p_self.vertical;
+		const int lo = fc.prop_mirror_vertical ? 0 : 3, hi = fc.prop_mirror_vertical ? 2 : 1; // top and bottom, or left and right
+		s.inset[lo] = flip_length(old.inset[hi], fc, fc.prop_mirror_vertical);
+		s.inset[hi] = flip_length(old.inset[lo], fc, fc.prop_mirror_vertical);
 		s.margin[lo] = old.margin[hi];
 		s.margin[hi] = old.margin[lo];
-		for (int k : { fc.mirror_vertical ? 3 : 0, fc.mirror_vertical ? 1 : 2 }) {
-			s.inset[k] = flip_length(old.inset[k], fc, !fc.mirror_vertical);
-		}
+		// The insets of the other axis stay as they are, their anchor() sides too.
 		if (old.position_area.is_set) {
-			uint8_t *c = fc.mirror_vertical ? cells + 2 : cells;
+			uint8_t *c = (self_area ? fc.prop_mirror_vertical : fc.mirror_vertical) ? cells + 2 : cells;
 			const uint8_t c_lo = c[0];
 			c[0] = 2 - c[1];
 			c[1] = 2 - c_lo;
@@ -790,15 +836,11 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		}
 	} else if (p_tactic == PositionTryOption::FLIP_START) {
 		// Block-start and inline-start trade places, so do the ends: across a diagonal, the sizes and alignments follow.
-		const int bs = !p_cb.vertical ? 0 : (p_cb.block_start_hi ? 1 : 3);
-		const int is = !p_cb.vertical ? (p_cb.inline_start_hi ? 1 : 3) : (p_cb.inline_start_hi ? 2 : 0);
-		fc.side_map[bs] = is;
-		fc.side_map[is] = bs;
-		fc.side_map[(bs + 2) % 4] = (is + 2) % 4;
-		fc.side_map[(is + 2) % 4] = (bs + 2) % 4;
+		flip_start_map(p_cb, fc.side_map);
+		flip_start_map(p_self, fc.prop_side_map);
 		for (int k = 0; k < 4; k++) {
-			s.inset[k] = flip_length(old.inset[fc.side_map[k]], fc, fc.side_map[k] % 2 == 0);
-			s.margin[k] = old.margin[fc.side_map[k]];
+			s.inset[k] = flip_length(old.inset[fc.prop_side_map[k]], fc, fc.prop_side_map[k] % 2 == 0);
+			s.margin[k] = old.margin[fc.prop_side_map[k]];
 		}
 		s.width = flip_length(old.height, fc, true);
 		s.height = flip_length(old.width, fc, false);
@@ -808,7 +850,8 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		s.max_height = flip_length(old.max_width, fc, false);
 		if (old.position_area.is_set) {
 			PositionArea logical;
-			AnchorSession::to_logical(cells, p_cb, logical);
+			AnchorSession::to_logical(cells, self_area ? p_self : p_cb, logical);
+			logical.kind = self_area ? PositionArea::SELF_BLOCK_INLINE : PositionArea::BLOCK_INLINE;
 			const uint8_t block_lo = logical.x_lo, block_hi = logical.x_hi;
 			logical.x_lo = logical.y_lo; // the block cells become the inline ones and the other way
 			logical.x_hi = logical.y_hi;

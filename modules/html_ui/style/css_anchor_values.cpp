@@ -43,6 +43,7 @@ enum AreaGroup : uint8_t {
 	GROUP_BLOCK_INLINE, // block-start ..., inline-start ...: each names an axis of the containing block's writing mode
 	GROUP_START_END, // start, end, span-start, span-end: the first is the block axis, the second the inline one (one: both)
 	GROUP_SELF_START_END, // the same in the box's own writing mode
+	GROUP_SELF_BLOCK_INLINE, // self-block-start ..., self-inline-start ...: each names an axis of the box's own writing mode
 };
 
 struct AreaKeyword {
@@ -78,6 +79,14 @@ const AreaKeyword area_keywords[] = {
 	{ "inline-end", GROUP_BLOCK_INLINE, 1, 2, 2, true },
 	{ "span-inline-start", GROUP_BLOCK_INLINE, 1, 0, 1, true },
 	{ "span-inline-end", GROUP_BLOCK_INLINE, 1, 1, 2, true },
+	{ "self-block-start", GROUP_SELF_BLOCK_INLINE, 0, 0, 0, true },
+	{ "self-block-end", GROUP_SELF_BLOCK_INLINE, 0, 2, 2, true },
+	{ "span-self-block-start", GROUP_SELF_BLOCK_INLINE, 0, 0, 1, true },
+	{ "span-self-block-end", GROUP_SELF_BLOCK_INLINE, 0, 1, 2, true },
+	{ "self-inline-start", GROUP_SELF_BLOCK_INLINE, 1, 0, 0, true },
+	{ "self-inline-end", GROUP_SELF_BLOCK_INLINE, 1, 2, 2, true },
+	{ "span-self-inline-start", GROUP_SELF_BLOCK_INLINE, 1, 0, 1, true },
+	{ "span-self-inline-end", GROUP_SELF_BLOCK_INLINE, 1, 1, 2, true },
 	{ "center", GROUP_ANY, 2, 1, 1, false },
 	{ "span-all", GROUP_ANY, 2, 0, 2, false },
 	{ "start", GROUP_START_END, 2, 0, 0, true },
@@ -150,7 +159,7 @@ bool css_parse_position_area(TokenReader &r_reader, PositionArea &r_out) {
 		group = kw[i]->group;
 	}
 	const AreaKeyword *first_axis = nullptr, *second_axis = nullptr; // for the first axis (x, or block), and the second (y, or inline)
-	if (group == GROUP_PHYSICAL || group == GROUP_BLOCK_INLINE) {
+	if (group == GROUP_PHYSICAL || group == GROUP_BLOCK_INLINE || group == GROUP_SELF_BLOCK_INLINE) {
 		// Each keyword names an axis; a neutral one takes the one left.
 		const AreaKeyword *slot[2] = { nullptr, nullptr };
 		for (int i = 0; i < count; i++) {
@@ -181,7 +190,7 @@ bool css_parse_position_area(TokenReader &r_reader, PositionArea &r_out) {
 		first_axis = kw[0];
 		second_axis = count == 2 ? kw[1] : kw[0];
 	}
-	area.kind = group == GROUP_PHYSICAL ? PositionArea::PHYSICAL : (group == GROUP_SELF_START_END ? PositionArea::SELF_BLOCK_INLINE : PositionArea::BLOCK_INLINE);
+	area.kind = group == GROUP_PHYSICAL ? PositionArea::PHYSICAL : ((group == GROUP_SELF_START_END || group == GROUP_SELF_BLOCK_INLINE) ? PositionArea::SELF_BLOCK_INLINE : PositionArea::BLOCK_INLINE);
 	if (first_axis) {
 		area.x_lo = first_axis->lo;
 		area.x_hi = first_axis->hi;

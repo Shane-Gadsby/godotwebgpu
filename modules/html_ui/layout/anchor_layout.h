@@ -79,6 +79,7 @@ private:
 	bool installed = false;
 	WritingDir cbw; // the containing block's writing mode
 	WritingDir selfw; // the box's own
+	bool cb_scrolls = false; // the containing block is a scroll container (the viewport is one): a box may overflow it where it scrolls
 	uint8_t cell[4] = { 0, 2, 0, 2 }; // the position-area as physical cells: x_lo, x_hi, y_lo, y_hi (0 left or top, 2 right or bottom)
 
 	BoxId find_anchor(const StringName &p_name) const;

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_try_wm_area</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* Try tactics on a position-area box in mixed writing modes: the area, its alignment and flip-start follow the containing block's mode, a self-* area the box's own. */
+.w{position:absolute;width:190px;height:190px;background:#eee}
+.a{position:absolute;width:60px;height:30px;background:#ccc}
+.t{position:absolute;width:40px;height:80px;background:#aaa}
+.v{writing-mode:vertical-rl}
+.h{writing-mode:horizontal-tb}
+</style>
+</head>
+<body>
+<div class="w h" style="left:0px;top:0px"><div class="a" style="left:125px;top:60px;anchor-name:--a0"></div><div class="t v" id="t0" style="position-anchor:--a0;position-area:right;position-try-fallbacks:flip-inline"></div></div>
+<div class="w h" style="left:200px;top:0px"><div class="a" style="left:60px;top:155px;anchor-name:--a1"></div><div class="t v" id="t1" style="position-anchor:--a1;position-area:bottom;position-try-fallbacks:flip-block"></div></div>
+<div class="w h" style="left:400px;top:0px"><div class="a" style="left:125px;top:60px;anchor-name:--a2"></div><div class="t v" id="t2" style="position-anchor:--a2;position-area:self-block-end;position-try-fallbacks:flip-block"></div></div>
+<div class="w h" style="left:600px;top:0px"><div class="a" style="left:60px;top:155px;anchor-name:--a3"></div><div class="t v" id="t3" style="position-anchor:--a3;position-area:self-block-end;position-try-fallbacks:flip-block"></div></div>
+<div class="w h" style="left:0px;top:200px"><div class="a" style="left:60px;top:155px;anchor-name:--a4"></div><div class="t v" id="t4" style="position-anchor:--a4;position-area:self-inline-end;position-try-fallbacks:flip-inline"></div></div>
+<div class="w h" style="left:200px;top:200px"><div class="a" style="left:125px;top:60px;anchor-name:--a5"></div><div class="t v" id="t5" style="position-anchor:--a5;position-area:self-inline-end;position-try-fallbacks:flip-start"></div></div>
+<div class="w v" style="left:400px;top:200px"><div class="a" style="left:125px;top:60px;anchor-name:--a6"></div><div class="t h" id="t6" style="position-anchor:--a6;position-area:right;position-try-fallbacks:flip-block"></div></div>
+<div class="w v" style="left:600px;top:200px"><div class="a" style="left:60px;top:155px;anchor-name:--a7"></div><div class="t h" id="t7" style="position-anchor:--a7;position-area:self-block-end;position-try-fallbacks:flip-block"></div></div>
+<div class="w v" style="left:0px;top:400px"><div class="a" style="left:125px;top:60px;anchor-name:--a8"></div><div class="t h" id="t8" style="position-anchor:--a8;position-area:self-inline-end;position-try-fallbacks:flip-inline"></div></div>
+<div class="w v" style="left:200px;top:400px"><div class="a" style="left:125px;top:60px;anchor-name:--a9"></div><div class="t h" id="t9" style="position-anchor:--a9;position-area:self-inline-end;position-try-fallbacks:flip-start"></div></div>
+<div class="w v" style="left:400px;top:400px"><div class="a" style="left:125px;top:60px;anchor-name:--a10"></div><div class="t v" id="t10" style="position-anchor:--a10;position-area:block-end;position-try-fallbacks:flip-block"></div></div>
+<div class="w v" style="left:600px;top:400px"><div class="a" style="left:60px;top:155px;anchor-name:--a11"></div><div class="t v" id="t11" style="position-anchor:--a11;position-area:inline-end;position-try-fallbacks:flip-inline"></div></div>
+
+</body></html>

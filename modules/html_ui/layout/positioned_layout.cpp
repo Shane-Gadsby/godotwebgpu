@@ -168,6 +168,7 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	float top = inset_of(0, cb_h);
 	float bottom = inset_of(2, cb_h);
 	// With a position-area an auto inset is the edge of the cell: the box is aligned inside it, not at its static position.
+	const bool l_auto_raw = Math::is_nan(left), r_auto_raw = Math::is_nan(right), t_auto_raw = Math::is_nan(top), b_auto_raw = Math::is_nan(bottom);
 	if (as && as->area_set()) {
 		left = Math::is_nan(left) ? 0.0f : left;
 		right = Math::is_nan(right) ? 0.0f : right;
@@ -337,10 +338,10 @@ void FlowCtx::layout_one_positioned(BoxId p_box, const Rect2 &p_cbr_in) {
 	// Alignment of a box smaller than the space it has (position-area, anchor-center, justify-self / align-self): the auto margins
 	// are 0 there, the box goes where its alignment says.
 	if (as && align_x != AnchorSession::ALIGN_MODE_NORMAL && align_x != AnchorSession::ALIGN_MODE_STRETCH) {
-		x_border = as->place(true, align_x, border_w, ml, mr, left, right, l_auto, r_auto);
+		x_border = as->place(true, align_x, border_w, ml, mr, left, right, l_auto_raw, r_auto_raw);
 	}
 	if (as && align_y != AnchorSession::ALIGN_MODE_NORMAL && align_y != AnchorSession::ALIGN_MODE_STRETCH) {
-		y_border = as->place(false, align_y, border_h, mt, mb, top, bottom, t_auto, b_auto);
+		y_border = as->place(false, align_y, border_h, mt, mb, top, bottom, t_auto_raw, b_auto_raw);
 	}
 	bxf.margin.left = ml;
 	bxf.margin.right = mr;
