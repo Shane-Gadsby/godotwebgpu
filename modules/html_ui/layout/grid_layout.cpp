@@ -357,7 +357,7 @@ public:
 	bool nth_named(int p_ax, const StringName &p_name, int p_n, int &r_line);
 	void place_items();
 	void fetch_imports();
-	void apply_subgrid_edges();
+	void apply_subgrid_edges(uint32_t p_from = 0);
 	void mark_subgrid_items();
 	void make_import(const GridItem &p_it, int p_ax, bool p_placeholder, SubgridImport &r_out);
 	void append_virtual_items(int p_ax);
@@ -968,7 +968,7 @@ void GridLayout::prepare() {
 
 // An item of a subgrid that touches the start or end of the subgrid's tracks keeps clear of the subgrid's own margin, border and
 // padding: they count as extra margin of the item (CSS Grid 2 section 2).
-void GridLayout::apply_subgrid_edges() {
+void GridLayout::apply_subgrid_edges(uint32_t p_from) {
 	for (int ax = 0; ax < 2; ax++) {
 		if (!sub_axis[ax]) {
 			continue;
@@ -976,7 +976,8 @@ void GridLayout::apply_subgrid_edges() {
 		const int start_side = ax == 0 ? (rtl ? 1 : 3) : 0;
 		const int end_side = ax == 0 ? (rtl ? 3 : 1) : 2;
 		const int n = (int)import_[ax].sizes.size();
-		for (GridItem &it : items) {
+		for (uint32_t ii = p_from; ii < items.size(); ii++) {
+			GridItem &it = items[ii];
 			if (it.start[ax] <= 0 && it.end(ax) > 0) {
 				it.xm[start_side] += import_[ax].edge_start;
 				it.m[start_side] += import_[ax].edge_start;
@@ -1081,6 +1082,16 @@ void GridLayout::append_virtual_items(int p_ax) {
 		}
 		nested.fetch_imports();
 		nested.prepare();
+		{
+			// A subgrid inside it (any depth) sizes the same tracks: its items count as items of the nested grid first.
+			bool deeper = false;
+			for (const GridItem &ni : nested.items) {
+				deeper = deeper || ni.sub[p_ax];
+			}
+			if (deeper) {
+				nested.append_virtual_items(p_ax);
+			}
+		}
 		if (p_ax == 1) {
 			// The heights of its items depend on the widths they get: its columns (its own, or ours).
 			for (int ax = 0; ax < 1; ax++) {
@@ -1099,6 +1110,9 @@ void GridLayout::append_virtual_items(int p_ax) {
 		}
 		const int n = sub_item.span[p_ax];
 		for (const GridItem &ni : nested.items) {
+			if (ni.sub[p_ax]) {
+				continue; // a subgrid inside it: its items stand in for it (appended above), it sizes nothing itself
+			}
 			GridItem v = ni;
 			v.virt = true;
 			v.sub[0] = v.sub[1] = false;
@@ -2156,7 +2170,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	// resulting content height for placement (without growing the container).
 	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
-	if (style.grid_template_rows.masonry && !style.grid_template_columns.masonry) {
+	// `grid-template-rows: masonry` (the draft's spelling), or display: grid-lanes with lanes that are columns (the default direction).
+	const bool lanes = style.display_grid_lanes && style.grid_lanes_direction != 1;
+	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
 		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
 		run_masonry(p_cb_h);
 		return;
@@ -2351,16 +2367,18 @@ void GridLayout::run_masonry(float p_cb_h) {
 	for (int i = 0; i < (int)items.size(); i++) {
 		order.push_back(i);
 	}
-	const float tolerance = style.font_size;
+	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
 	LocalVector<float> top;
 	top.resize(items.size());
 	float tallest = 0.0f;
 	bool any = false;
+	int prev_lane = -1; // the column the previous item went to
 	for (int idx : order) {
 		GridItem &it = items[idx];
 		it.align[1] = POS_START; // nothing to stretch to: the item is as tall as its content
 		if (!it.def[0]) {
-			// The column where the item would start highest, the earliest of those within the tolerance.
+			// The column where the item would start highest, or one within the tolerance of it: of those the first after the column the
+			// previous item went to (as Chrome's flagged display: grid-lanes does), the first of all for the first item.
 			float best = INF;
 			for (int c = 0; c + it.span[0] <= count[0]; c++) {
 				float at = 0.0f;
@@ -2370,7 +2388,12 @@ void GridLayout::run_masonry(float p_cb_h) {
 				best = MIN(best, at);
 			}
 			int chosen = 0;
-			for (int c = 0; c + it.span[0] <= count[0]; c++) {
+			const int lanes_n = MAX(1, count[0]);
+			for (int o = 1; o <= lanes_n; o++) {
+				const int c = (prev_lane + o) % lanes_n;
+				if (c + it.span[0] > count[0]) {
+					continue;
+				}
 				float at = 0.0f;
 				for (int k = c; k < c + it.span[0]; k++) {
 					at = MAX(at, running[k]);
@@ -2391,6 +2414,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 			at = MAX(at, running[k]);
 		}
 		top[idx] = at;
+		prev_lane = it.start[0];
 		const float outer = it.m[0] + it.used_h + it.m[2];
 		for (int k = it.start[0]; k < it.end(0); k++) {
 			running[k] = at + outer + gap[1];

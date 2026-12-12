@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_column_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{width:420px;background:#eee;margin-bottom:10px;overflow:visible}
+.b{height:30px;margin:0;background:#ccf}
+</style>
+</head>
+<body>
+<div class="c" id="a" style="columns:2;column-height:100px"><div class="b" id="a1"></div><div class="b" id="a2"></div><div class="b" id="a3"></div><div class="b" id="a4"></div><div class="b" id="a5"></div><div class="b" id="a6"></div><div class="b" id="a7"></div><div class="b" id="a8"></div></div>
+<div class="c" id="b" style="columns:2;column-height:100px;column-wrap:wrap"><div class="b" id="b1"></div><div class="b" id="b2"></div><div class="b" id="b3"></div><div class="b" id="b4"></div><div class="b" id="b5"></div><div class="b" id="b6"></div><div class="b" id="b7"></div><div class="b" id="b8"></div></div>
+<div class="c" id="c" style="column-count:2;column-height:100px;column-wrap:nowrap"><div class="b" id="c1"></div><div class="b" id="c2"></div><div class="b" id="c3"></div><div class="b" id="c4"></div><div class="b" id="c5"></div><div class="b" id="c6"></div><div class="b" id="c7"></div><div class="b" id="c8"></div></div>
+<div class="c" id="d" style="column-width:100px;column-height:70px;column-wrap:wrap;column-gap:10px"><div class="b" id="d1"></div><div class="b" id="d2"></div><div class="b" id="d3"></div><div class="b" id="d4"></div><div class="b" id="d5"></div><div class="b" id="d6"></div><div class="b" id="d7"></div><div class="b" id="d8"></div><div class="b" id="d9"></div><div class="b" id="d10"></div></div>
+<div class="c" id="e" style="columns:2;column-height:100px;column-wrap:wrap"><div class="b" id="e1"></div><div class="b" id="e2"></div><div class="b" id="e3"></div></div>
+<div class="c" id="g" style="columns:2;height:200px;column-height:60px"><div class="b" id="g1"></div><div class="b" id="g2"></div><div class="b" id="g3"></div><div class="b" id="g4"></div><div class="b" id="g5"></div><div class="b" id="g6"></div></div>
+<div class="c" id="h" style="columns:2;height:100px;column-fill:auto;column-wrap:wrap"><div class="b" id="h1"></div><div class="b" id="h2"></div><div class="b" id="h3"></div><div class="b" id="h4"></div><div class="b" id="h5"></div><div class="b" id="h6"></div><div class="b" id="h7"></div><div class="b" id="h8"></div></div>
+<div class="c" id="i" style="columns:2;column-height:90px;column-fill:auto"><div class="b" id="i1"></div><div class="b" id="i2"></div><div class="b" id="i3"></div><div class="b" id="i4"></div><div class="b" id="i5"></div></div>
+<div class="c" id="j" style="columns:2;column-height:60px;row-gap:30px"><div class="b" id="j1"></div><div class="b" id="j2"></div><div class="b" id="j3"></div><div class="b" id="j4"></div><div class="b" id="j5"></div><div class="b" id="j6"></div><div class="b" id="j7"></div></div>
+<div class="c" id="k" style="columns:2;column-height:60px;column-rule:2px solid red;column-gap:20px"><div class="b" id="k1"></div><div class="b" id="k2"></div><div class="b" id="k3"></div><div class="b" id="k4"></div><div class="b" id="k5"></div></div>
+</body>
+</html>
