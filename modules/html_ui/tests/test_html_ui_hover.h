@@ -176,7 +176,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] every pseudo-class, pseudo-element, at-r
 		INFO(tag);
 		CHECK_FALSE(LangDocs::get_element(tag).description.is_empty());
 	}
-	CHECK_EQ(LangDocs::get_element("canvas").support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(LangDocs::get_element("canvas").support, LANG_SUPPORT_PARTIAL); // shows what a script hands it, no getContext()
 	for (const char *unit : { "px", "em", "rem", "%", "vw", "vh", "fr", "deg", "turn", "s", "ms", "cqw", "ch", "lh" }) {
 		INFO(unit);
 		CHECK_FALSE(LangDocs::get_unit(unit).description.is_empty());
@@ -458,7 +458,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] HTML: elements, components, attributes, 
 	CHECK_EQ(component.get_fact("Template"), String("res://components/inventory-slot.html"));
 	CHECK_EQ(component.get_fact("Script"), String("res://components/inventory-slot.gd"));
 	CHECK_EQ(component.get_fact("Slots"), String("`(default)`, `icon`"));
-	CHECK_EQ(hover("res://page.html", html, "canvas", 0, 0, context).support, LANG_SUPPORT_UNSUPPORTED);
+	CHECK_EQ(hover("res://page.html", html, "canvas", 0, 0, context).support, LANG_SUPPORT_PARTIAL);
 	// A tag the engine and the project do not know.
 	CHECK(hover("res://t.html", "<foo-bar></foo-bar>", "foo-bar").description.contains("component"));
 

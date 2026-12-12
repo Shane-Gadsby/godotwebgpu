@@ -99,7 +99,7 @@ static Ref<ProjectIndexSnapshot> shop_project() {
 }
 
 static LangCompletionResult complete(const String &p_marked, const LangCompletionEnvironment &p_env = LangCompletionEnvironment(), const String &p_path = "res://pages/shop.html", bool p_forced = false) {
-	static Ref<ProjectIndexSnapshot> snapshot = shop_project();
+	Ref<ProjectIndexSnapshot> snapshot = shop_project(); // never a static Ref: freed after ObjectDB (TASKS.md trap 145)
 	const int caret = p_marked.find("|");
 	REQUIRE(caret >= 0);
 	const Ref<LangDocument> doc = LangDocument::analyse(p_path, p_marked.replace("|", ""));
