@@ -519,3 +519,17 @@ pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element
 layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
 box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
 
+## Anchored containers and tooltip tails (task 235)
+
+`container-type: anchored` (`ComputedStyle::container_anchored`, bit `CONTAINER_AXIS_ANCHORED` in `query_axes()`) makes a box answer
+`@container anchored(fallback: ...)` (Chrome's: the `PositionTryOption` layout used, or `none`) and the engine's
+`anchored(-godot-side: top|right|bottom|left|overlap|none)` (the side of its default anchor the final border box is on, from
+`AnchorSession::side_of()`). `layout_anchored_box` records both in `LayoutTree::anchor_placement` after the last trial;
+`HtmlView::_sync_container_sizes()` reports them to `StyleEngine::set_anchored_state()` in the container-size loop (after layout,
+again after `_apply_scroll_offsets()`, and at the start of `_update()` for a pending scroll), and descendants and pseudo-elements
+restyle only when an answer changes. Re-placement on scroll starts from `LayoutTree::anchored_base` (the style before any fallback).
+Extension: a `::before`/`::after` with no `position-anchor` resolves its default anchor to its originating box's
+(`AnchorSession::default_anchor_box()`), so `anchor(center)` in a tail aims at the item and follows a shifted tooltip. The tooltip
+tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
+on every page.
+
