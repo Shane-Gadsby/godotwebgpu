@@ -38,6 +38,52 @@ class MenuButton;
 class VSplitContainer;
 class DocumentEditorContainer;
 
+// HTML UI (task 285): what a text editor puts in the document outline panel when it has a structure to show (the element tree of
+// an HTML file, the rules of a style sheet) where a script has a flat list of functions. The provider is a Node child of the
+// editor's CodeEdit (so the script editor needs no knowledge of the module that makes it); the panel asks it for rows, follows its
+// caret and calls back when a row is picked. Everything is reached through ScriptEditorBase::get_outline_provider().
+class DocumentOutlineProvider : public Node {
+	GDCLASS(DocumentOutlineProvider, Node);
+
+public:
+	struct Row {
+		String label;
+		String tooltip;
+		StringName icon; // An editor theme icon name, empty for none.
+		int depth = 0;
+		int entry = 0; // What go_to_outline_entry() and get_outline_caret_entry() call this row.
+		bool dimmed = false; // Shown only because a row under it matches the filter.
+	};
+
+	enum Event {
+		EVENT_CHANGED, // The rows may differ (also: the provider has just come to be).
+		EVENT_CARET, // The caret moved to another entry.
+	};
+
+private:
+	static inline Vector<Callable> listeners;
+
+protected:
+	void _notification(int p_what);
+
+public:
+	// The outline panels register here to hear of events: the callable gets the provider's instance id and the Event.
+	static void add_listener(const Callable &p_listener);
+	static void remove_listener(const Callable &p_listener);
+	void notify_outline(Event p_event);
+
+	virtual bool is_outline_active() const { return false; }
+	virtual String get_outline_placeholder() const { return String(); }
+	// Changes when the rows differ in anything the panel shows, and only then: it lets the panel skip a rebuild (and the work of
+	// making the rows) when only the document moved. Cheap.
+	virtual uint32_t get_outline_signature() const { return 0; }
+	// Rows for the filter text (empty: all of them), in tree order.
+	virtual void get_outline_rows(const String &p_filter, Vector<Row> &r_rows) const {}
+	// The entry the caret is in, -1 for none.
+	virtual int get_outline_caret_entry() const { return -1; }
+	virtual void go_to_outline_entry(int p_entry) {}
+};
+
 class ScriptEditorBase : public VBoxContainer {
 	GDCLASS(ScriptEditorBase, VBoxContainer);
 
@@ -71,7 +117,8 @@ public:
 	virtual String get_doc_url_path() { return "/"; }
 	virtual Ref<Texture2D> get_theme_icon();
 
-	virtual bool show_members_overview() { return false; }
+	virtual bool show_members_overview();
+	DocumentOutlineProvider *get_outline_provider() const; // HTML UI: null when the editor has none.
 
 	virtual void ensure_focus() = 0;
 

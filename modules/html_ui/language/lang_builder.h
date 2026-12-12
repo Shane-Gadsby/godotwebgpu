@@ -31,6 +31,7 @@
 #pragma once
 
 #include "lang_document.h"
+#include "lang_embedded.h"
 #include "lang_expression.h"
 
 namespace HtmlUI {
@@ -63,6 +64,8 @@ public:
 	void run_css_file();
 	void run_html_file();
 	void run_script_file();
+	void run_scene_file();
+	void add_string_uses(const Vector<LangStringUse> &p_uses);
 	void finish();
 
 	// ---- CSS (language/lang_sheet.cpp) ----
