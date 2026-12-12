@@ -911,4 +911,50 @@ TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Scroll] a trackpad pan coasts on after it stops, and a snap container lands on a card") {
+	HtmlView *view = make_view("<div id='s' style='overflow-y:auto;height:100px;width:200px'><div style='height:3000px'></div></div>");
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const Vector2 inside = s->get_bounding_rect().get_center();
+	for (int i = 0; i < 6; i++) {
+		Ref<InputEventPanGesture> pan;
+		pan.instantiate();
+		pan->set_position(inside);
+		pan->set_delta(Vector2(0, 0.5f));
+		view->gui_input(pan);
+		view->process_frame_for_test(0.016);
+	}
+	const float during = s->get_scroll_position().y;
+	CHECK(during == doctest::Approx(6 * 20.0f));
+	run(view, 0.1);
+	const float after_stop = s->get_scroll_position().y;
+	run(view, 1.0);
+	CHECK(after_stop > during); // the coasting began
+	CHECK(s->get_scroll_position().y > after_stop + 20.0f);
+	run(view, 3.0);
+	const float rest = s->get_scroll_position().y;
+	run(view, 1.0);
+	CHECK(s->get_scroll_position().y == doctest::Approx(rest)); // and it came to rest
+	memdelete(view);
+
+	String cards;
+	for (int i = 0; i < 12; i++) {
+		cards += "<div style='height:100px;scroll-snap-align:start'></div>";
+	}
+	view = make_view("<div id='s' style='overflow-y:auto;height:300px;width:200px;scroll-snap-type:y mandatory'>" + cards + "</div>");
+	s = view->get_element_by_id("s");
+	for (int i = 0; i < 6; i++) {
+		Ref<InputEventPanGesture> pan;
+		pan.instantiate();
+		pan->set_position(s->get_bounding_rect().get_center());
+		pan->set_delta(Vector2(0, 0.5f));
+		view->gui_input(pan);
+		view->process_frame_for_test(0.016);
+	}
+	run(view, 2.0);
+	const float landed = s->get_scroll_position().y;
+	CHECK(Math::fmod(landed, 100.0f) == doctest::Approx(0.0f).epsilon(0.001)); // on a card
+	CHECK(landed >= 100.0f);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIScroll

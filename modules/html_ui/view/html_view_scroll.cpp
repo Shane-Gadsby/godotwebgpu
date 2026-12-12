@@ -413,6 +413,18 @@ bool ScrollController::fling(HtmlView &p_view, BoxId p_box, const Vector2 &p_vel
 	return true;
 }
 
+void ScrollController::pan_step(HtmlView &p_view, BoxId p_box, const Vector2 &p_step) {
+	if (pan.box != p_box) {
+		pan = Pan();
+	}
+	pan.box = p_box;
+	pan.active = true;
+	pan.coasting = false;
+	pan.idle = 0.0;
+	pan.accum += p_step;
+	scroll_by(p_view, p_box, p_step, SOURCE_WHEEL, BEHAVIOR_INSTANT);
+}
+
 void ScrollController::moved(HtmlView &p_view, BoxId p_box) {
 	const NodeId node = _node_of(p_view, p_box);
 	Activity *a = _activity(node);
@@ -507,6 +519,31 @@ void ScrollController::_finish(HtmlView &p_view, Activity &p_activity, bool &r_r
 
 void ScrollController::tick(HtmlView &p_view, double p_delta) {
 	clock += p_delta;
+	if (pan.active && p_delta > 0.0) {
+		if (pan.accum != Vector2()) {
+			pan.velocity = pan.velocity.lerp(pan.accum / (float)p_delta, 0.5f);
+			pan.accum = Vector2();
+			pan.idle = 0.0;
+		} else {
+			pan.idle += p_delta;
+			if (pan.idle >= 0.06) {
+				pan.active = false;
+				const bool momentum = ProjectSettings::get_singleton() && (bool)GLOBAL_GET("html_ui/scrolling/trackpad_momentum");
+				if (momentum && pan.velocity.length() > FLING_MIN_SPEED && pan.box < p_view.layout_tree.boxes.size()) {
+					if (!fling(p_view, pan.box, -pan.velocity)) { // a snapping container picks where to land; the rest coasts
+						pan.coasting = true;
+					}
+				}
+			}
+		}
+	}
+	if (pan.coasting) {
+		const bool moved_on = p_view._scroll_box_by(pan.box, pan.velocity * (float)p_delta);
+		pan.velocity *= Math::exp(-FLING_DECAY * (float)p_delta);
+		if (!moved_on || pan.velocity.length() < 12.0f) {
+			pan = Pan();
+		}
+	}
 	if (drag.repeating && clock - drag.press_time >= 0.4 && clock - drag.last_repeat >= 0.08) {
 		drag.last_repeat = clock; // a held track click or button keeps going
 		_repeat_step(p_view);

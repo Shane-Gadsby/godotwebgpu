@@ -140,6 +140,16 @@ private:
 		double last_repeat = 0.0;
 		Vector2 press_point;
 	} drag;
+	// A trackpad's pan gesture drives the scroll directly; when it stops the content coasts on (the system's own momentum events, where there are
+	// any, make this unnecessary: project setting html_ui/scrolling/trackpad_momentum).
+	struct Pan {
+		bool active = false; // pan events are arriving
+		bool coasting = false;
+		BoxId box = INVALID_BOX;
+		Vector2 accum; // moved since the last tick
+		Vector2 velocity; // px per second
+		double idle = 0.0;
+	} pan;
 	BarHit hover;
 	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit);
 	void _set_hover(HtmlView &p_view, const BarHit &p_hit);
@@ -173,6 +183,8 @@ public:
 	bool scroll_to(HtmlView &p_view, BoxId p_box, const Vector2 &p_position, Source p_source, Behavior p_behavior = BEHAVIOR_AUTO);
 	// A touch released at p_velocity (px/s, the finger's): the snap position it lands on, or false when the container does not snap.
 	bool fling(HtmlView &p_view, BoxId p_box, const Vector2 &p_velocity);
+	// One pan gesture step of the trackpad over p_box.
+	void pan_step(HtmlView &p_view, BoxId p_box, const Vector2 &p_step);
 	// Where p_box is going: the end of its animation, else where it is.
 	Vector2 destination(HtmlView &p_view, BoxId p_box);
 	void cancel(HtmlView &p_view, BoxId p_box);
