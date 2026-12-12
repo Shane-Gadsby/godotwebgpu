@@ -1324,9 +1324,12 @@ class Builder {
 
 	// The scrollbars of p_box (0 is the document), over its content. False when the view draws none for it.
 	bool emit_scrollbars(BoxId p_box) {
-		ScrollbarVisual vis;
-		if (!ctx.scrollbars || !ctx.scrollbars->describe(p_box, vis)) {
+		if (!ctx.scrollbars) {
 			return false;
+		}
+		ScrollbarVisual vis;
+		if (!ctx.scrollbars->describe(p_box, vis)) {
+			return true; // the view has the say, and draws none (scrollbar-width: none, overflow that does not scroll)
 		}
 		for (int i = 0; i < 2; i++) {
 			const ScrollbarBarVisual &bar = vis.bars[i];
