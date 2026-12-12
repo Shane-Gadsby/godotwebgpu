@@ -38,6 +38,7 @@
 #include "modules/html_ui/layout/layout_internal.h"
 #include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_screens.h"
 #include "modules/html_ui/view/html_ui_tester.h"
@@ -279,6 +280,7 @@ TEST_CASE("[SceneTree][HtmlUI][Leaks] the editor preview: open, reload from disk
 	const String file = "user://html_ui_leak_test.html";
 	const String text_a = "<body><div id='a'><p>one</p></div></body>";
 	const String text_b = "<body><div id='b'><p>two</p><ul><li>x</li><li>y</li></ul></div></body>";
+	TestHtmlUIUserDir::ensure();
 	check_no_leak([&]() {
 		{
 			Ref<FileAccess> f = FileAccess::open(file, FileAccess::WRITE);

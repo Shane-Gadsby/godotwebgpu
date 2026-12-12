@@ -7,6 +7,7 @@ A `<meta name="pixel-actions">` says what to do to the page before the picture, 
     move <x> <y>                 the pointer moves there
     down | up                    the left button
     wait <ms>
+    tick <ms>                    a wait on the animation clock (task 344): the animations the last `up` started are held at exactly <ms>
 Both halves read it (chrome_shot.mjs with Playwright's mouse, shot.gd with events pushed into the window)."""
 
 import os

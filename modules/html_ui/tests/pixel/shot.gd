@@ -14,7 +14,9 @@ func _initialize() -> void:
 	_run()
 
 # <meta name="pixel-actions" content="scroll #a 0 50; move 10 20; down; wait 200">: what to do to the page before its picture (the Chrome half,
-# chrome_shot.mjs, reads the same steps; make_scrollbar_fixtures.py describes them).
+# chrome_shot.mjs, reads the same steps; make_scrollbar_fixtures.py describes them). `tick <ms>` is a `wait` on the animation clock: the
+# page's animations are held at exactly <ms> after they started (Godot steps the view's own clock, Chrome pauses its animations and seeks them),
+# so a shot in the middle of an animation does not depend on how busy the machine is.
 func _run_actions(view: Control, source: String) -> void:
 	var re := RegEx.create_from_string("name=\"pixel-actions\" content=\"([^\"]*)\"")
 	var m := re.search(source)
@@ -22,6 +24,12 @@ func _run_actions(view: Control, source: String) -> void:
 		return
 	var pos := Vector2(-1, -1)
 	var down := false
+	# A page with a `tick` step is shot at a pinned point of its animations (task 344): from here on the view's clock is ours, so a `wait` or a
+	# `tick` advances it by exactly that many milliseconds in 60 Hz steps, however long the machine takes over each frame.
+	var manual: bool = m.get_string(1).contains("tick ")
+	if manual:
+		view.call("update_now")
+		view.call("set_manual_clock", true)
 	for step in m.get_string(1).split(";"):
 		var a := step.strip_edges().split(" ", false)
 		if a.is_empty():
@@ -47,8 +55,16 @@ func _run_actions(view: Control, source: String) -> void:
 				ev.pressed = down
 				ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
 				root.push_input(ev)
-			"wait":
-				await create_timer(float(a[1]) / 1000.0).timeout
+			"wait", "tick":
+				if manual:
+					var left := float(a[1]) / 1000.0
+					while left > 0.0001:
+						var dt := minf(left, 1.0 / 60.0)
+						view.call("process_frame_for_test", dt)
+						left -= dt
+					view.call("update_now")
+				else:
+					await create_timer(float(a[1]) / 1000.0).timeout
 			_:
 				printerr("shot: unknown pixel action: ", step)
 		await process_frame

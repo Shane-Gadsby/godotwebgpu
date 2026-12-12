@@ -42,6 +42,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #ifdef TOOLS_ENABLED
 #include "modules/html_ui/editor/html_ui_export_plugin.h"
 #endif
@@ -126,6 +127,7 @@ static String b64(const Vector<uint8_t> &p_bytes) {
 }
 
 static void write_png(const String &p_path, int p_size) {
+	TestHtmlUIUserDir::ensure();
 	Ref<Image> img = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBA8);
 	img->fill(Color(0.2f, 0.6f, 0.9f));
 	REQUIRE(img->save_png(p_path) == OK);
@@ -683,6 +685,7 @@ static int text_ops(HtmlView *p_view) {
 static HtmlView *font_page(const String &p_display, float p_delay) {
 	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Bold.woff2", FileAccess::READ);
 	REQUIRE(in.is_valid());
+	TestHtmlUIUserDir::ensure();
 	Ref<FileAccess> out = FileAccess::open("user://m233_late.woff2", FileAccess::WRITE);
 	REQUIRE(out.is_valid());
 	out->store_buffer(in->get_buffer(in->get_length()));
