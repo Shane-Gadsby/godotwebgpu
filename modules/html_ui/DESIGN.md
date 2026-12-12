@@ -1000,3 +1000,31 @@ width (`measure_tree`); when the view is already that wide and no box has scroll
 layout (`style_full` dirties everything on a size change). Since 229, `compute_overflow` runs the whole-tree `hit_ink` pass after
 every incremental layout (O(boxes)).
 
+## Text effects and the typewriter (task 292)
+
+Add a section "Text effects and the typewriter (task 292)":
+
+`style/text_effects.{h,cpp}`: `TextFxExpr` (compiled CSS math with kinds NUM, LEN, TIME, ANGLE and PCT so a wrong channel is refused at
+parse time), `TextFxEffect` / `TextFxProgram` (the computed `-godot-text-effect`, shared by the styles that have it, compared by its
+serialised source), `text_fx_eval()` (one glyph, all effects), `text_fx_settle_time()`. The presets are template strings in
+`text_effects.cpp` parsed by the same parser with `p0` to `p3` standing for the arguments. `ComputedStyle` has `text_effect`,
+`typewriter_interval`, `typewriter_unit`, `typewriter_pauses` and the inherited `typewriter_speed`, all PAINT in `css_diff_styles()`;
+`SOUND_TYPE` is the tenth sound event (`-godot-sound-type` must stay right after `-godot-sound-error` in `properties.json`).
+
+`view/html_view_text_fx.{h,cpp}` (`HtmlUI::TextFx`, a friend of `HtmlView`, member `text_fx`): `sync()` (in `_update`, before the display
+list is built: finds the elements with either property from the boxes, rebuilds the graphemes of each root's text when layout ran or the
+set changed, writes the per-root state into a `TextFxFrame`), `tick()` (in `_frame`: advances `elapsed` and the typewriter, forces a
+paint while anything changes), `flush_events()` (after `_update`). State is per root element (a `HashMap<NodeId, Root>` checked by node
+generation); a root without a box is forgotten, so it starts again when it comes back. Text identity is a hash of the boxes' text: a
+change restarts a typewriter. `HtmlView::advance_typewriters()`, `register_text_effect()`, `HtmlElement::typewriter_*` are the API;
+`view/html_text_effect.{h,cpp}` are `HtmlTextEffect` and `HtmlGlyphFx`.
+
+Paint: `paint/text_fx_frame.h` and `text_fx_paint.cpp` turn the frame into one `GlyphFx` per glyph of a text fragment (the glyph's code
+point to its grapheme through `TextFxBox::grapheme_of_char`; virtual glyphs such as a hyphen follow the whole fragment), stored in
+`DisplayList::glyph_fx` and named by `PaintOp::fx_begin` / `fx_count`. `CanvasPainter::_draw_glyphs()` draws glyph by glyph under a
+per-glyph transform when it has them (the fast `shaped_text_draw()` path is untouched without), `_hash_op()` hashes the states, so a run is
+recorded again only when a glyph's state changed (a frame of a 500 character page records one canvas item). Text with a scaling or
+turning effect draws from MSDF glyphs in Auto (`TextRenderingFacts::glyph_transforms`).
+Underlines, emphasis marks and the ellipsis follow what is shown.
+
+`-godot-sound-type` must stay directly after `-godot-sound-error` in `properties.json`: the sound parser indexes by `p - CSS_PROP__GODOT_SOUND_HOVER`.
