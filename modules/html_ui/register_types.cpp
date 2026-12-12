@@ -34,6 +34,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
 #include "view/html_component.h"
@@ -121,6 +122,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();
+	HtmlUI::StylesheetLinks::install();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/input/glyph_style", PROPERTY_HINT_ENUM, "Icons,Text"), 0);
@@ -213,6 +215,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 		ResourceSaver::remove_resource_format_saver(resource_saver_html_ui);
 		resource_saver_html_ui.unref();
 	}
+	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::clear_font_faces();

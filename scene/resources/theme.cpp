@@ -2113,6 +2113,7 @@ void Theme::clear() {
 	default_font_linked = false;
 	default_font_size_linked = false;
 	stylesheet_variables.clear();
+	stylesheet_variable_texts.clear();
 	stylesheet_warnings.clear();
 	if (stylesheet.is_valid()) {
 		stylesheet->disconnect_changed(callable_mp(this, &Theme::_stylesheet_changed));
@@ -2398,6 +2399,7 @@ void Theme::_apply_stylesheet() {
 
 	_remove_linked_items();
 	stylesheet_variables.clear();
+	stylesheet_variable_texts.clear();
 	stylesheet_warnings.clear();
 
 	if (stylesheet.is_valid()) {
@@ -2409,6 +2411,7 @@ void Theme::_apply_stylesheet() {
 			stylesheet_resolver(stylesheet, result);
 			stylesheet_warnings = result.warnings;
 			stylesheet_variables = result.variables;
+			stylesheet_variable_texts = result.variable_texts;
 #ifdef DEBUG_ENABLED
 			for (const String &warning : stylesheet_warnings) {
 				WARN_PRINT(warning);
@@ -2500,6 +2503,11 @@ bool Theme::has_stylesheet_variable(const String &p_name) const {
 Variant Theme::get_stylesheet_variable(const String &p_name) const {
 	const Variant *v = stylesheet_variables.getptr(p_name);
 	return v ? *v : Variant();
+}
+
+String Theme::get_stylesheet_variable_text(const String &p_name) const {
+	const String *v = stylesheet_variable_texts.getptr(p_name);
+	return v ? *v : String();
 }
 
 PackedStringArray Theme::get_stylesheet_variable_names() const {

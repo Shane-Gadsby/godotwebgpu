@@ -392,6 +392,10 @@ static bool _single_length(const CssTokenList &p_tokens, float &r_px) {
 	return false;
 }
 
+bool ThemeStylesheet::length_to_px(const CssTokenList &p_tokens, float &r_px) {
+	return _single_length(p_tokens, r_px);
+}
+
 Variant ThemeStylesheet::tokens_to_variant(const CssTokenList &p_tokens) {
 	Color c;
 	if (StylesheetVariables::parse_color(p_tokens, c)) {
@@ -1432,6 +1436,7 @@ public:
 				continue;
 			}
 			out.variables[v.name] = ThemeStylesheet::tokens_to_variant(tokens);
+			out.variable_texts[v.name] = css_serialize_tokens(_trimmed(tokens));
 
 			const String rest = v.name.substr(2);
 			const int dash = rest.find_char('-');

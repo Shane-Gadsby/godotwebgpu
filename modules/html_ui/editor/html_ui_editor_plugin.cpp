@@ -41,6 +41,7 @@
 #include "style_model.h"
 #include "style_patch.h"
 #include "stylesheet_colors.h"
+#include "stylesheet_link_editor.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
@@ -1849,11 +1850,14 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
 	// starting, since it reads EditorFileSystem.
 	callable_mp_static(&EditorStylesheetColors::create).call_deferred();
+	// A property can follow one of those variables (stylesheet_link_editor.h): the link button in the inspector's rows.
+	StylesheetLinkEditor::install();
 	// The HTML/CSS language service's project index (editor_html_language.h), the same way.
 	callable_mp_static(&EditorHtmlLanguage::create).call_deferred();
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	StylesheetLinkEditor::uninstall();
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
 }

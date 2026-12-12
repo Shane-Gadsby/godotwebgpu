@@ -99,6 +99,8 @@ public:
 		// Every custom property of the sheet as a value other things can read: Color, float (a number or a length in px) or
 		// String (any other value as CSS text), keyed by its name with the dashes ("--accent").
 		HashMap<String, Variant> variables;
+		// The same values as CSS text with their units (`1.5rem`, `50%`, `#fff`): what a link needs to tell a length from a number.
+		HashMap<String, String> variable_texts;
 		Vector<String> warnings; // "path:line: message"
 	};
 	typedef void (*StylesheetResolver)(const Ref<Resource> &p_sheet, StylesheetResult &r_result);
@@ -159,6 +161,7 @@ protected:
 	ItemLink default_font_link;
 	ItemLink default_font_size_link;
 	HashMap<String, Variant> stylesheet_variables;
+	HashMap<String, String> stylesheet_variable_texts;
 	Vector<String> stylesheet_warnings;
 	bool stylesheet_applying = false;
 
@@ -328,6 +331,8 @@ public:
 	// The sheet's custom properties (see StylesheetResult::variables).
 	bool has_stylesheet_variable(const String &p_name) const;
 	Variant get_stylesheet_variable(const String &p_name) const;
+	// The value as CSS text, with its units; empty when the variable is not there.
+	String get_stylesheet_variable_text(const String &p_name) const;
 	PackedStringArray get_stylesheet_variable_names() const;
 	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
 

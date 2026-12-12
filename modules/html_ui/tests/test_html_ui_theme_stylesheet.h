@@ -540,7 +540,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	CHECK(button->get_theme_constant("h_separation") == 3);
 	CHECK(button->get_theme_font_size("font_size") == 30);
 
-	// The link is saved, the value it made is not; and it survives the node being saved and loaded.
+	// The link is saved, and the value it made beside it (a project that cannot read the sheet loads that value).
 	Dictionary links = button->get("theme_override_links");
 	CHECK(links.size() == 3);
 	bool stored = false;
@@ -551,16 +551,21 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 			stored = pi.usage & PROPERTY_USAGE_STORAGE;
 		}
 	}
-	CHECK_FALSE(stored);
+	CHECK(stored);
 
-	// Removing the link removes the value it made.
+	// Removing the link keeps the value it made, as an ordinary override.
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "");
-	CHECK_FALSE(button->has_theme_color_override("font_color"));
-	CHECK(near(button->get_theme_color("font_color"), Color(1, 0, 0)) == false);
+	CHECK(button->has_theme_color_override("font_color"));
+	CHECK_FALSE(button->has_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color"));
+	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	sheet->set_source(":root { --accent: #0000ff; --pad: 3px; --size: 30px; }\n");
+	MessageQueue::get_singleton()->flush();
+	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 
-	// A variable no theme has leaves the item to the theme.
+	// A variable no theme has leaves the override as it is.
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "--nothing");
-	CHECK_FALSE(button->has_theme_color_override("font_color"));
+	CHECK(button->has_theme_color_override("font_color"));
+	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 	memdelete(button);
 }
 
