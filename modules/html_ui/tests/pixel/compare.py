@@ -4,7 +4,9 @@
 
 A pixel is "off" when any channel differs by more than the fixture's `channel` tolerance. A fixture passes when the share of off
 pixels is at most its `off` tolerance (a fraction of all pixels) and the mean absolute difference is at most its `mean`
-(of 255), after both pictures are blurred by its `blur` (a radius in px, for text) when it has one. tolerances.json holds the numbers; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
+(of 255), and, when it has a `worst`, no pixel differs by more than that in any channel (for pictures that are a few flat pixels, where a
+wrong arrow colour must not hide in a mean); both pictures are blurred by its `blur` (a radius in px, for text) first when it has one.
+tolerances.json holds the numbers; a name ending in `*` is a prefix for every fixture that begins so; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
 and Godot (a bilinear sampler) differ by a few levels along edges, so the smooth fixtures carry the looser numbers and the
 nearest ones (pixelated, sprites) the strict ones. A difference image (off pixels in red over a faint copy of Chrome's) is
 written to --diff for every fixture. Exit status 1 when any fixture fails, or has no picture on either side."""
@@ -90,7 +92,9 @@ def main(argv):
         off = d > t["channel"]
         off_share = float(off.mean())
         mean = float(np.abs(c - g).mean())
-        ok = off_share <= t["off"] and mean <= t["mean"]
+        # "worst": the largest difference any channel of any pixel may have (for pictures that are a few flat pixels: a bar's arrow, drawn in
+        # one colour or another, must not hide in a mean).
+        ok = off_share <= t["off"] and mean <= t["mean"] and int(d.max()) <= t.get("worst", 255)
         failed += 0 if ok else 1
         results.append({
             "fixture": n,
@@ -110,19 +114,13 @@ def main(argv):
             if "error" in r:
                 print("FAIL {}  {}".format(r["fixture"], r["error"]))
             else:
+                verdict = "PASS" if r["pass"] else "FAIL"
+                tol_r = r["tolerance"]
                 print(
-                    "%s %s  off %.3f%% (max %.3f%%)  mean %.3f (max %.3f)  worst channel diff %d"
-                    % (
-                        "PASS" if r["pass"] else "FAIL",
-                        r["fixture"],
-                        r["off"] * 100,
-                        r["tolerance"]["off"] * 100,
-                        r["mean"],
-                        r["tolerance"]["mean"],
-                        r["max"],
-                    )
+                    f"{verdict} {r['fixture']}  off {r['off'] * 100:.3f}% (max {tol_r['off'] * 100:.3f}%)"
+                    f"  mean {r['mean']:.3f} (max {tol_r['mean']:.3f})  worst channel diff {r['max']}"
                 )
-        print("%d/%d fixtures within tolerance" % (len(results) - failed, len(results)))
+        print(f"{len(results) - failed}/{len(results)} fixtures within tolerance")
     return 1 if failed else 0
 
 

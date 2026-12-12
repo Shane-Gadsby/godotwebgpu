@@ -5,9 +5,10 @@
   "mean": 1.5
  },
  "sb_*": {
-  "channel": 40,
-  "off": 0.0002,
-  "mean": 0.15
+  "channel": 36,
+  "off": 2e-05,
+  "mean": 0.15,
+  "worst": 38
  },
  "bi_repeat": {
   "channel": 24,
