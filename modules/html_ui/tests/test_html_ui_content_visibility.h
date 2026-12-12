@@ -152,7 +152,9 @@ TEST_CASE("[HtmlUI][ContentVisibility] contain-intrinsic-size gives a skipped bo
 			"<div id='hh' class='c' style='height:30px;contain-intrinsic-height:90px'><p>x</p></div>"
 			"<div id='mh' class='c' style='min-height:50px;contain-intrinsic-height:33px'><p>x</p></div>"
 			"<div id='fresh' class='c' style='contain-intrinsic-height:auto 55px'><p>x</p></div>"
-			"<div id='seen' style='contain-intrinsic-height:auto 55px'><p>x</p></div>");
+			"<div id='seen' style='contain-intrinsic-height:auto 55px'><p>x</p></div>"
+			"<div id='ct' style='container-type:size;contain-intrinsic-size:100px 50px;display:inline-block'><p style='width:300px'>x</p></div>"
+			"<div id='ci' style='container-type:inline-size;contain-intrinsic-size:100px 50px;display:inline-block'><p style='width:300px'>x</p></div>");
 	CHECK(box_of(view, "b").border_rect.size == Vector2(400, 70)); // a block fills its width; the intrinsic width only matters shrink to fit
 	CHECK(box_of(view, "ib").border_rect.size == Vector2(120, 40));
 	CHECK(box_of(view, "fl").border_rect.size == Vector2(50, 30));
@@ -162,6 +164,9 @@ TEST_CASE("[HtmlUI][ContentVisibility] contain-intrinsic-size gives a skipped bo
 	CHECK(box_of(view, "mh").border_rect.size.y == doctest::Approx(50.0f));
 	CHECK(box_of(view, "fresh").border_rect.size.y == doctest::Approx(55.0f)); // never shown: the fallback
 	CHECK(box_of(view, "seen").border_rect.size.y == doctest::Approx(80.0f)); // not contained: its contents' size
+	// Size containment of any origin takes contain-intrinsic-size: container-type: size contains both axes, inline-size the inline one.
+	CHECK(box_of(view, "ct").border_rect.size == Vector2(100, 50));
+	CHECK(box_of(view, "ci").border_rect.size == Vector2(100, 80));
 	// What was shown is remembered, whatever content-visibility says after.
 	view->get_element_by_id("seen")->set_attribute("class", "c");
 	view->update_now();
@@ -267,6 +272,35 @@ TEST_CASE("[HtmlUI][ContentVisibility] an auto element in a scroll container is 
 	view->update_now();
 	// Seen from 1200 to 1400, relevant 750 to 1850 (rows 12 to 30).
 	CHECK(laid_out_rows(view, 40) == "0000000000001111111111111111111000000000");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ContentVisibility] rows of a positioned scroll container, a fixed one and one inside a transform are judged by where their containing block puts them") {
+	// The list of the benchmark: an absolutely positioned scroller of rows.
+	String rows;
+	for (int i = 0; i < 40; i++) {
+		rows += vformat("<section><p id='a%d'>row %d</p></section>", i, i);
+	}
+	const String css = "<style>body{margin:0} #box{position:absolute;left:10px;top:20px;width:300px;height:200px;overflow:auto} section{content-visibility:auto;contain-intrinsic-size:60px;height:60px} section p{margin:0}</style>";
+	HtmlView *view = make_view(css + "<div id='box'>" + rows + "</div>");
+	// Scrollport from 20 to 220; relevant to 220 + 450 = 670: rows whose top is within 650 px of the scroller's top (0 to 10).
+	CHECK(laid_out_rows(view, 40) == "1111111111100000000000000000000000000000");
+	view->get_element_by_id("box")->scroll_to(Vector2(0, 1200), 1);
+	view->update_now();
+	CHECK(laid_out_rows(view, 40) == "0000000000001111111111111111111000000000");
+	memdelete(view);
+	// Fixed: held by the viewport, so the document's scroll does not move it.
+	view = make_view("<style>body{margin:0} #f{position:fixed;left:0;top:0;width:100px} section{content-visibility:auto;contain-intrinsic-size:60px;height:60px} section p{margin:0} #page{height:5000px}</style><div id='page'></div><div id='f'>" + rows + "</div>");
+	const String before = laid_out_rows(view, 40);
+	view->set_scroll_offset(Vector2(0, 3000));
+	view->update_now();
+	CHECK(laid_out_rows(view, 40) == before);
+	CHECK(before.substr(0, 11) == "11111111111");
+	CHECK(before.substr(15) == "0000000000000000000000000");
+	memdelete(view);
+	// Inside a transform nothing is skipped (where it ends up is not known from its box).
+	view = make_view(css + "<div style='transform:translateY(0px)'><div id='box'>" + rows + "</div></div>");
+	CHECK(laid_out_rows(view, 40) == "1111111111111111111111111111111111111111");
 	memdelete(view);
 }
 

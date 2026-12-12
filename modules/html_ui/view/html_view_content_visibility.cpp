@@ -51,38 +51,52 @@ const int CV_MAX_PASSES = 8;
 } // namespace
 
 // Whether the box is, or is near enough to, a part of the page that can be seen: its border box moved by the scroll of every container
-// around it and cut by their clips, then against the viewport, all widened by p_margin. A box that takes its place from something
-// other than its parents (positioned, transformed) is taken as on screen: it is never skipped, which is always correct.
+// that holds it and cut by their clips, then against the viewport, all widened by p_margin. "Holds" follows containing blocks, as clips
+// and scrolling do: an absolutely positioned box is held by its containing block, not by the boxes between. A box that moves by something
+// else (a transform, position: sticky, the top layer) is taken as on screen: never skipped, which is always correct.
 bool HtmlView::_cv_on_screen(BoxId p_box, const Vector2 &p_margin) const {
-	const Box &bx = layout_tree.boxes[p_box];
-	Rect2 r = bx.border_rect.grow_individual(0.5f, 0.5f, 0.5f, 0.5f); // a box with no area still counts where it touches
-	for (BoxId a = p_box; a != INVALID_BOX && a != 0; a = layout_tree.boxes[a].parent) {
-		const Box &ab = layout_tree.boxes[a];
-		const ComputedStyle *st = ab.style;
-		if (!st || ab.type == BOX_TEXT) {
-			continue;
-		}
-		if (st->position != POSITION_STATIC && st->position != POSITION_RELATIVE) {
-			return true;
-		}
-		if (st->has_transform_family() || ab.top_layer) {
-			return true;
-		}
-		if (a == p_box || ab.type == BOX_INLINE || ab.anonymous) {
-			continue;
-		}
-		if (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE) {
-			if (st->is_scroll_container()) {
-				r.position -= ab.scroll_position();
+	// The chain of boxes that hold it: the containing block of a positioned box, the parent of the others.
+	LocalVector<BoxId> chain;
+	chain.push_back(p_box);
+	bool fixed = false; // held by the viewport itself: the document's scroll does not move it
+	for (BoxId cur = p_box; chain.size() < 4096;) {
+		const Box &cb = layout_tree.boxes[cur];
+		const ComputedStyle *st = cb.style;
+		BoxId next = cb.parent;
+		if (st && cb.type != BOX_TEXT) {
+			if (st->has_transform_family() || st->position == POSITION_STICKY || cb.top_layer) {
+				return true;
 			}
-			const Rect2 clip = ab.padding_rect().grow_individual(p_margin.x, p_margin.y, p_margin.x, p_margin.y);
+			if (st->position == POSITION_FIXED) {
+				fixed = true;
+			}
+			if ((st->position == POSITION_ABSOLUTE || st->position == POSITION_FIXED) && cb.containing_block != INVALID_BOX) {
+				next = cb.containing_block;
+			}
+		}
+		if (next == INVALID_BOX || next == 0) {
+			break;
+		}
+		chain.push_back(next);
+		cur = next;
+	}
+	Rect2 r = layout_tree.boxes[p_box].border_rect.grow_individual(0.5f, 0.5f, 0.5f, 0.5f); // a box with no area still counts where it touches
+	for (uint32_t i = 1; i < chain.size(); i++) {
+		const Box &hb = layout_tree.boxes[chain[i]];
+		if (hb.style && hb.type != BOX_INLINE && !hb.anonymous && hb.type != BOX_TEXT && (hb.style->overflow_x != OVERFLOW_VISIBLE || hb.style->overflow_y != OVERFLOW_VISIBLE)) {
+			if (hb.style->is_scroll_container()) {
+				r.position -= hb.scroll_position();
+			}
+			const Rect2 clip = hb.padding_rect().grow_individual(p_margin.x, p_margin.y, p_margin.x, p_margin.y);
 			if (!clip.intersects(r, true)) {
 				return false;
 			}
 			r = r.intersection(clip);
 		}
 	}
-	r.position -= layout_tree.boxes[0].scroll_offset;
+	if (!fixed) {
+		r.position -= layout_tree.boxes[0].scroll_offset;
+	}
 	const Rect2 view = Rect2(Vector2(), get_size()).grow_individual(p_margin.x, p_margin.y, p_margin.x, p_margin.y);
 	return view.intersects(r, true);
 }
