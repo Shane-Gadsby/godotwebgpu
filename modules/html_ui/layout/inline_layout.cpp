@@ -779,8 +779,7 @@ struct InlineBuilder {
 			if (!(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 				float glyph_advance = g.advance;
 				if (ifc.upright_ok && upright[g.start] && g.font_rid.is_valid()) {
-					const float v = ts->font_get_glyph_advance(g.font_rid, g.font_size, g.index).y;
-					glyph_advance = Math::abs(v - (float)g.font_size) < 0.5f ? v : (float)(ts->font_get_ascent(g.font_rid, g.font_size) + ts->font_get_descent(g.font_rid, g.font_size));
+					glyph_advance = upright_glyph_advance(ts.ptr(), g);
 				}
 				ifc.adv[g.start] += glyph_advance * g.repeat;
 				// letter-spacing after every glyph cluster, word-spacing on every space (CSS Text 3 section 8).

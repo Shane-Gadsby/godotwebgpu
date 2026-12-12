@@ -213,6 +213,17 @@ bool char_is_upright(char32_t p_c, uint8_t p_text_orientation) {
 	}
 }
 
+float upright_glyph_advance(TextServer *p_ts, const Glyph &p_glyph) {
+	if (!p_glyph.font_rid.is_valid()) {
+		return p_glyph.advance;
+	}
+	const float v = p_ts->font_get_glyph_advance(p_glyph.font_rid, p_glyph.font_size, p_glyph.index).y;
+	if (Math::abs(v - (float)p_glyph.font_size) < 0.5f) {
+		return v;
+	}
+	return (float)(p_ts->font_get_ascent(p_glyph.font_rid, p_glyph.font_size) + p_ts->font_get_descent(p_glyph.font_rid, p_glyph.font_size));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The style of a box in a frame
 

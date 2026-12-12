@@ -3,6 +3,8 @@
 
 #include "layout_tree.h"
 
+#include "servers/text/text_server.h"
+
 // Writing modes: how the layout runs a vertical box (task 186).
 //
 // Every layout algorithm in this module (block, inline, flex, grid, table, positioned) works with a horizontal inline axis and a block
@@ -82,10 +84,14 @@ EdgeSizes relabel_edges(const EdgeSizes &p_edges, uint8_t p_from, uint8_t p_to);
 
 // ---- Text orientation (CSS Writing Modes 4 section 5.1, UAX #50) ----
 
-// A character that stays upright in vertical text with `text-orientation: mixed` (Vertical_Orientation U, Tu or Tr; Tr only when
-// p_tr_upright is set, which the layout does for languages that have the vertical forms).
+// A character that stays upright in vertical text with `text-orientation: mixed` (Vertical_Orientation U, Tu or Tr: Tr characters
+// are shown with the font's vertical form, which the shaping asks for with the `vert` feature).
 bool vertical_char_upright(char32_t p_c);
 // Whether a character is set upright for a text-orientation. Sideways: never; upright: always except where the text server cannot.
 bool char_is_upright(char32_t p_c, uint8_t p_text_orientation);
+
+// The advance of an upright glyph along the line: the font's vertical advance when it has vertical metrics (a full-width glyph: one
+// em), else the height of its content area, as HarfBuzz (and so Chrome) takes it. Layout and paint both ask.
+float upright_glyph_advance(class TextServer *p_ts, const Glyph &p_glyph);
 
 } // namespace HtmlUI

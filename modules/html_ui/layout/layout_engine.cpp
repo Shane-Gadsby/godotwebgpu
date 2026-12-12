@@ -753,7 +753,8 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		for (int i = 0; i < bx.text_fragments.size(); i++) {
 			TextFragment &f = bx.text_fragments.write[i];
 			f.rect.position += p_delta;
-			f.baseline += p_delta.y;
+			f.baseline += f.baseline_x ? p_delta.x : p_delta.y;
+			f.alpha_baseline += f.baseline_x ? p_delta.x : p_delta.y;
 		}
 		for (int i = 0; i < bx.inline_fragments.size(); i++) {
 			bx.inline_fragments.write[i].border_rect.position += p_delta;
@@ -767,7 +768,7 @@ void FlowCtx::shift_subtree(BoxId p_box, const Vector2 &p_delta, bool p_skip_for
 		for (int i = 0; i < bx.lines.size(); i++) {
 			LineBox &l = bx.lines.write[i];
 			l.rect.position += p_delta;
-			l.baseline += p_delta.y;
+			l.baseline += l.baseline_x ? p_delta.x : p_delta.y;
 		}
 		for (BoxId c = bx.first_child; c != INVALID_BOX; c = b(c).next_sibling) {
 			if (p_skip_foreign_positioned && b(c).style && (b(c).style->position == POSITION_ABSOLUTE || b(c).style->position == POSITION_FIXED) && b(c).type != BOX_TEXT) {

@@ -31,6 +31,7 @@
 #include "canvas_painter.h"
 
 #include "filter_effects.h"
+#include "../layout/layout_frame.h"
 #include "paint_debug.h"
 
 #include "core/io/image.h"
@@ -1101,7 +1102,125 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 	}
 }
 
+// The text of a fragment laid out in a vertical frame, drawn in its own flow. Layout shaped the text horizontally, as a line in the
+// frame of its flow, and placed it by what it measured; here every glyph is put where the line puts it: along the page's y axis from
+// the line's start (its end, bottom to top, for sideways-lr), upright glyphs with the vertical origin the text server gives a glyph
+// shaped for vertical text (the middle of the cell across the line, and the font's vertical origin along it).
+void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf) {
+	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
+	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
+	if (count <= 0 || !glyphs) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const bool slr = p_frag.flow == FRAME_SLR;
+	const float y0 = (slr ? p_frag.rect.position.y + p_frag.rect.size.y : p_frag.rect.position.y);
+	const Vector2i range = TS->shaped_text_get_range(p_frag.shaped);
+	const float letter = p_style ? p_style->letter_spacing : 0.0f;
+	const float word = p_style ? p_style->word_spacing : 0.0f;
+	// Per glyph: is it upright, and how far does it advance the line.
+	struct Cell {
+		bool upright;
+		float advance;
+	};
+	LocalVector<Cell> cells;
+	cells.resize(count);
+	float total = 0.0f;
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		const int ci = p_frag.text_start + (g.start - range.x);
+		const char32_t ch = ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' ';
+		const bool virtual_glyph = (g.flags & TextServer::GRAPHEME_IS_VIRTUAL) != 0; // the line-break and justification marks the text server adds
+		const bool upright = !virtual_glyph && p_frag.central && g.font_rid.is_valid() && char_is_upright(ch, p_frag.orientation);
+		float adv = virtual_glyph ? 0.0f : upright ? upright_glyph_advance(TS.ptr(), g) : g.advance;
+		if (g.count > 0 && !virtual_glyph) {
+			adv += letter;
+			if (ch == 0x20 || ch == 0xA0) {
+				adv += word;
+			}
+		}
+		cells[i] = { upright, adv * (float)MAX(1, (int)g.repeat) };
+		total += cells[i].advance;
+	}
+	// The glyphs were shaped at a whole-pixel size: stretch the line to the length layout gave it, for the small differences that makes.
+	float stretch = 1.0f;
+	if (!p_frag.ellipsis && total > 1.0f && p_frag.rect.size.y > 1.0f) {
+		const float ratio = p_frag.rect.size.y / total;
+		if (Math::abs(ratio - 1.0f) > 0.0005f && Math::abs(ratio - 1.0f) < 0.03f) {
+			stretch = ratio;
+		}
+	}
+	// Local coordinates of a sideways glyph: u along the line, v across it towards the line's under side. Sideways text is turned a
+	// quarter clockwise (vertical-rl, vertical-lr, sideways-rl) or counter-clockwise (sideways-lr), its alphabetic baseline on the
+	// alphabetic baseline of the fragment.
+	Transform2D turned;
+	if (slr) {
+		turned.columns[0] = Vector2(0, -1);
+		turned.columns[1] = Vector2(1, 0);
+	} else {
+		turned.columns[0] = Vector2(0, 1);
+		turned.columns[1] = Vector2(-1, 0);
+	}
+	turned.columns[2] = Vector2(p_frag.alpha_baseline, y0) + p_offset;
+	bool is_turned = false;
+	float u = 0.0f;
+	RID last_from, last_to;
+	for (int i = 0; i < count; i++) {
+		const Glyph &g = glyphs[i];
+		const Cell &cell = cells[i];
+		if (g.font_rid.is_valid() && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+			if (g.font_rid != last_from) {
+				last_from = g.font_rid;
+				last_to = p_msdf ? FontResolver::msdf_twin_rid(g.font_rid) : RID();
+			}
+			const RID font = last_to.is_valid() ? last_to : g.font_rid;
+			for (int j = 0; j < MAX(1, (int)g.repeat); j++) {
+				if (cell.upright) {
+					if (is_turned) {
+						rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+						is_turned = false;
+					}
+					const uint64_t key = (g.font_rid.get_id() * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)g.index << 12) ^ (uint64_t)g.font_size;
+					Vector2 origin;
+					if (const Vector2 *found = upright_origins.getptr(key)) {
+						origin = *found;
+					} else {
+						// What the text server's own vertical shaping gives this glyph: shape the character alone, upright.
+						const int ci = p_frag.text_start + (g.start - range.x);
+						RID one = TS->create_shaped_text(TextServer::DIRECTION_LTR, TextServer::ORIENTATION_VERTICAL);
+						TypedArray<RID> chain;
+						chain.push_back(g.font_rid);
+						TS->shaped_text_add_string(one, String::chr(ci >= 0 && ci < p_box.text.length() ? p_box.text[ci] : (char32_t)' '), chain, g.font_size);
+						const Glyph *vg = TS->shaped_text_get_glyphs(one);
+						origin = TS->shaped_text_get_glyph_count(one) > 0 && vg ? Vector2(vg[0].x_off, vg[0].y_off) : Vector2(-g.advance / 2.0f, g.font_size * 0.88f);
+						TS->free_rid(one);
+						upright_origins[key] = origin;
+					}
+					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset;
+					TS->font_draw_glyph(font, p_canvas, g.font_size, pos, g.index, p_color);
+				} else {
+					if (!is_turned) {
+						rs->canvas_item_add_set_transform(p_canvas, turned);
+						is_turned = true;
+					}
+					TS->font_draw_glyph(font, p_canvas, g.font_size, Vector2(u * stretch + g.x_off, g.y_off), g.index, p_color);
+				}
+				if (g.repeat > 1) {
+					u += cell.advance / (float)g.repeat;
+				}
+			}
+		}
+		if (g.repeat <= 1) {
+			u += cell.advance;
+		}
+	}
+	if (is_turned) {
+		rs->canvas_item_add_set_transform(p_canvas, Transform2D());
+	}
+}
+
 void CanvasPainter::_draw_text(const PaintOp &p_op) {
+
 	ERR_FAIL_UNSIGNED_INDEX(p_op.box, tree->boxes.size());
 	const Box &box = tree->boxes[p_op.box];
 	ERR_FAIL_INDEX(p_op.text_fragment, box.text_fragments.size());
@@ -1111,6 +1230,16 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
 	RID run = _run();
+	if (frag.flow != FRAME_H) {
+		if (style) {
+			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
+				const Shadow &sh = style->text_shadow[i];
+				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style);
+			}
+		}
+		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style);
+		return;
+	}
 	const Vector2 origin(frag.rect.position.x, frag.baseline);
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
@@ -1273,6 +1402,10 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			h = hbytes(h, &frag.rect, sizeof(Rect2));
 			h = hfloat(h, frag.baseline);
 			h = hmix(h, frag.ellipsis ? 1 : 0);
+			if (frag.flow != 0) {
+				h = hmix(h, (uint64_t)frag.flow | (frag.central ? 0x100 : 0) | (frag.baseline_x ? 0x200 : 0) | ((uint64_t)frag.orientation << 12));
+				h = hfloat(h, frag.alpha_baseline);
+			}
 			// The glyphs themselves, not the shaped text's RID: a layout from scratch makes every RID new and draws the same.
 			if (frag.shaped.is_valid()) {
 				const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
