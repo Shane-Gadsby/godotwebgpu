@@ -30,10 +30,15 @@
 
 #pragma once
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
+#ifdef TOOLS_ENABLED
+#include "modules/html_ui/editor/html_ui_export_plugin.h"
+#endif
 #include "modules/html_ui/layout/image_source.h"
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/paint/svg_raster.h"
@@ -317,5 +322,25 @@ TEST_CASE("[HtmlUI][Media233] an svg is rasterised at the size it is drawn at un
 	CHECK(widest_raster(view) >= 160); // the device scale and the transform multiply
 	memdelete(view);
 }
+
+#ifdef TOOLS_ENABLED
+TEST_CASE("[HtmlUI][Media233] the export plugin finds the .svg files a document or style sheet names") {
+	DirAccess::make_dir_recursive_absolute(ProjectSettings::get_singleton()->globalize_path("user://m233_ui/icons"));
+	for (const char *name : { "user://m233_ui/a.svg", "user://m233_ui/icons/b.svg", "user://m233_ui/c.svg" }) {
+		Ref<FileAccess> f = FileAccess::open(name, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("<svg xmlns='http://www.w3.org/2000/svg'/>");
+	}
+	Vector<String> found;
+	HtmlUIExportPlugin::find_svg_references("<img src=\"a.svg\"><img src='icons/b.svg#frag'> <div style=\"background:url(c.svg?v=2)\"></div> <img src=\"missing.svg\"> <img src=\"data:image/svg+xml;utf8,<svg/>\"> <img src=\"a.svg\"> <a href=\"d.svgz\">", "user://m233_ui", found);
+	CHECK(found.size() == 3);
+	CHECK(found.has("user://m233_ui/a.svg"));
+	CHECK(found.has("user://m233_ui/icons/b.svg"));
+	CHECK(found.has("user://m233_ui/c.svg"));
+	found.clear();
+	HtmlUIExportPlugin::find_svg_references(".x{background:url(\"../icons/b.svg\")} .y{background:url(user://m233_ui/a.svg)}", "user://m233_ui/sub", found);
+	CHECK(found.size() == 2);
+}
+#endif
 
 } // namespace TestHtmlUIMedia233
