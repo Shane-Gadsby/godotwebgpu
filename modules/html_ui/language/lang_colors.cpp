@@ -147,7 +147,8 @@ int matching_close(const CssTokenList &p_tokens, int p_open) {
 }
 
 struct FindContext {
-	const LangDocument &doc;
+	const String &text; // The text the spans are cut from (the file's, or one declaration value's).
+	const String &path; // The file the values are in, for var().
 	const StylesheetVariableIndex &index;
 	Vector<LangColorSpan> &out;
 	// Where the declaration's tokens are in the file.
@@ -162,7 +163,7 @@ struct FindContext {
 void emit(FindContext &p_ctx, const CssTokenList &p_tokens, int p_from, int p_to, const Color &p_color, LangColorNotation p_notation, const String &p_variable, bool p_direct) {
 	LangColorSpan s;
 	s.range = LangRange(p_tokens[p_from].span.begin + p_ctx.base, p_tokens[p_to].span.end + p_ctx.base);
-	s.text = p_ctx.doc.get_text_in(s.range);
+	s.text = p_ctx.text.substr(s.range.begin, s.range.end - s.range.begin);
 	s.color = p_color;
 	s.notation = p_notation;
 	s.variable = p_variable;
@@ -180,7 +181,7 @@ bool slice_color(FindContext &p_ctx, const CssTokenList &p_tokens, int p_from, i
 	}
 	if (css_has_var(slice)) {
 		CssTokenList substituted;
-		if (!p_ctx.index.substitute(slice, p_ctx.doc.get_path(), substituted, p_ctx.rule)) {
+		if (!p_ctx.index.substitute(slice, p_ctx.path, substituted, p_ctx.rule)) {
 			return false;
 		}
 		slice = substituted;
@@ -323,7 +324,7 @@ Vector<LangColorSpan> lang_find_colors(const LangDocument &p_doc, const Styleshe
 		return out;
 	}
 	static const StylesheetVariableIndex empty_index;
-	FindContext ctx{ p_doc, p_index ? *p_index : empty_index, out };
+	FindContext ctx{ p_doc.get_text(), p_doc.get_path(), p_index ? *p_index : empty_index, out };
 	int rule_counter = 0; // As StylesheetVariables::scan_parsed numbers rules: across the sheets that are not style attributes.
 	const Vector<LangSheet> &sheets = p_doc.get_sheets();
 	for (int si = 0; si < sheets.size(); si++) {
@@ -360,6 +361,24 @@ Vector<LangColorSpan> lang_find_colors(const LangDocument &p_doc, const Styleshe
 		}
 		out.write[j] = s;
 	}
+	return out;
+}
+
+Vector<LangColorSpan> lang_find_value_colors(const String &p_property, const String &p_value, const String &p_file, const StylesheetVariableIndex *p_index) {
+	Vector<LangColorSpan> out;
+	static const StylesheetVariableIndex empty_index;
+	CssTokenList tokens;
+	css_tokenize(p_value, tokens);
+	while (!tokens.is_empty() && tokens[tokens.size() - 1].type == CSS_TOKEN_EOF) {
+		tokens.resize(tokens.size() - 1);
+	}
+	if (tokens.is_empty()) {
+		return out;
+	}
+	FindContext ctx{ p_value, p_file, p_index ? *p_index : empty_index, out };
+	ctx.property = p_property.to_lower().begins_with("--") ? p_property : p_property.to_lower();
+	ctx.holds_colors = property_holds_colors(ctx.property);
+	find_in_tokens(ctx, tokens, 0, tokens.size() - 1, 0);
 	return out;
 }
 

@@ -86,6 +86,18 @@ void lang_scan_script_strings(const String &p_text, Vector<LangStringUse> &r_use
 // and the values of `theme_override_links`.
 void lang_scan_scene_strings(const String &p_text, Vector<LangStringUse> &r_uses);
 
+// A page of a scene and the scripts that answer its on:* handlers and bind: paths: the HtmlView's own script, then the scene's root
+// node's (HtmlView looks in its component, its own script, its scene owner, then its models). A node that gives a `document` and
+// neither has no script of its own to name: the field is empty.
+struct LangSceneScreen {
+	String html_path;
+	String view_script;
+	String owner_script;
+};
+
+// The pages a .tscn gives to nodes (`document = ExtResource("..")` of a .html or .htm) with the scripts around them.
+void lang_scan_scene_screens(const String &p_text, Vector<LangSceneScreen> &r_screens);
+
 // Whether a scene's text has anything the scanner reads (a cheap test, so a project's many scenes cost a substring search each).
 bool lang_scene_has_html_content(const String &p_text);
 

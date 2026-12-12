@@ -30,73 +30,46 @@
 
 #pragma once
 
-#include "../style/stylesheet_variables.h"
+#include "../language/project_index.h"
 
-#include "core/object/worker_thread_pool.h"
-#include "core/os/mutex.h"
-#include "core/templates/hash_map.h"
+#include "core/object/object.h"
 #include "scene/gui/named_color_source.h"
 
-class EditorFileSystemDirectory;
+class EditorHtmlLanguage;
 
 // The colour variables of the project's style sheets, as the "Stylesheet variables" section of every ColorPicker in the editor
 // (registered as a global NamedColorSource), and the project-wide variable index other editor features read (a Theme linked to a
-// style sheet, the Styles pane's colour swatches).
+// style sheet, the Styles pane's colour swatches, the code editor's swatches).
 //
-// The files are the .css and .html files EditorFileSystem knows. Each is read and parsed on a worker thread, once per
-// modification time; the index is built there too and handed to the main thread whole, so a big project never stalls the editor.
-// A scan is asked for by EditorFileSystem's filesystem_changed and resources_reimported signals, and by refresh(); requests that
-// arrive during a scan make one more scan after it, not one each. An unsaved script editor buffer is not read: a variable shows up
-// when its file is saved.
+// It owns no scan. The variables are the ones EditorHtmlLanguage's project index holds (language/project_index.h,
+// ProjectIndexSnapshot::get_variable_index()): that service reads every .css and .html file on a worker thread, once per
+// modification time, patches the index file by file, and takes an unsaved script editor buffer as it is typed (update_buffer()),
+// so a variable shows up here as soon as it is written. This class listens to the service's `index_changed`, turns the snapshot's
+// variables into the picker's groups, and says `changed` only when the groups differ.
 class EditorStylesheetColors : public NamedColorSource {
 	GDCLASS(EditorStylesheetColors, NamedColorSource);
 
 	static inline EditorStylesheetColors *singleton = nullptr;
 
-	struct Cached {
-		uint64_t modified_time = 0;
-		HtmlUI::StylesheetFileScan scan;
-	};
-	struct FileEntry {
-		String path;
-		uint64_t modified_time = 0;
-	};
-
-	// Main thread.
-	HtmlUI::StylesheetVariableIndex index;
+	ObjectID language_id;
+	Ref<HtmlUI::ProjectIndexSnapshot> snapshot; // Held, so get_index() stays valid until the next change.
 	TypedArray<Dictionary> groups;
-	bool filesystem_connected = false;
-	bool scan_running = false;
-	bool scan_again = false;
-	bool scanned_once = false;
 
-	// The scan: owned by the worker thread while scan_running, by the main thread otherwise.
-	HashMap<String, Cached> cache;
-	Vector<FileEntry> job_files;
-	HtmlUI::StylesheetVariableIndex job_index;
-	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
-	Mutex handoff;
-
-	static void _scan_thread(void *p_self);
-	void _run_scan();
-	void _scan_done();
-	void _start_scan(bool p_wait);
-	void _set_job_files(const Vector<String> &p_paths);
-	void _collect_files(EditorFileSystemDirectory *p_dir, Vector<FileEntry> &r_files) const;
-	void _filesystem_changed();
-	void _resources_reimported(const PackedStringArray &p_resources);
+	void _index_changed();
 	void _rebuild_groups();
-	void _connect_filesystem();
+	EditorHtmlLanguage *_get_language() const;
 
 protected:
 	static void _bind_methods();
 
 public:
 	static EditorStylesheetColors *get_singleton() { return singleton; }
-	// Registers the source with every ColorPicker and starts the first scan. Safe to call twice.
+	// Registers the source with every ColorPicker (and starts the language service it reads, when it is not running). Safe to call twice.
 	static void create();
 	static void destroy();
 
+	// Reads from this service instead of the editor's one (the singleton by default): for tests, which run one of their own.
+	void set_language(EditorHtmlLanguage *p_language);
 	// Asks for a scan of the project's files; the answer arrives with `changed`.
 	void refresh();
 	// Scans the given files now, on the calling thread, and publishes the result: for tests and tools that know the files.
@@ -104,15 +77,22 @@ public:
 	// The same on the worker thread; the result arrives with `changed`.
 	void scan_files_async(const Vector<String> &p_paths);
 	// True while a scan is running.
-	bool is_scanning() const { return scan_running; }
+	bool is_scanning() const;
 
-	// The variables as of the last scan, var() chains resolved: what other editor features read.
-	const HtmlUI::StylesheetVariableIndex &get_index() const { return index; }
+	// The variables as of the last index change, var() chains resolved: what other editor features read.
+	const HtmlUI::StylesheetVariableIndex &get_index() const;
 	// A CSS value written in a file (`#fff`, `var(--brand)`, `color-mix(in srgb, var(--a), red)`) as a colour, with the project's
 	// variables substituted. Works without a singleton (then without variables).
 	static bool value_to_color(const String &p_value, const String &p_file, Color &r_color);
 	// The text a picker writes where the value was a colour: `var(--name)` for a named pick, else a hex colour.
 	static String color_to_text(const Color &p_color);
+	// The colour a declaration's value shows a swatch for: the whole value when it is one colour (value_to_color), else the first colour
+	// inside it (a shorthand's `1px solid var(--brand)`, a shadow's colour, a gradient's first stop). r_begin and r_end are its range in
+	// p_value, in code points.
+	static bool find_color_in_value(const String &p_property, const String &p_value, const String &p_file, Color &r_color, int &r_begin, int &r_end);
+	// p_value with the colour at [p_begin, p_end) replaced by a pick: `var(p_variable)` for a stylesheet variable, otherwise p_color
+	// written in the notation the old text had (a name stays a name, rgb() stays rgb(), the hex case and length stay).
+	static String write_color_in_value(const String &p_value, int p_begin, int p_end, const Color &p_color, const String &p_variable);
 
 	virtual String get_title() const override;
 	virtual TypedArray<Dictionary> get_groups() const override;

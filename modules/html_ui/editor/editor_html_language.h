@@ -46,9 +46,10 @@ class EditorFileSystemDirectory;
 // The finished snapshot is what features read (completion, hover, problems, usages, outline): get_snapshot() is safe from any
 // thread and never changes under a reader.
 //
-// An unsaved script editor buffer is not read by the scan: a feature that has the live text analyses it itself with
-// analyse_buffer() (a LangDocument for that one text, nothing indexed) or pushes it into the index with update_buffer() so other
-// files see its classes before it is saved.
+// An unsaved script editor buffer is not read by the scan: the code editor (html_code_editor) pushes the text it has analysed with
+// update_buffer_document() whenever it differs from the file's, so other files, the colour pickers and the Styles pane see its
+// classes and variables before it is saved; the service puts it back after each scan. A feature that has live text of its own
+// analyses it with analyse_buffer() (a LangDocument for that one text, nothing indexed) or pushes it with update_buffer().
 class EditorHtmlLanguage : public Object {
 	GDCLASS(EditorHtmlLanguage, Object);
 
@@ -70,6 +71,10 @@ class EditorHtmlLanguage : public Object {
 	Mutex handoff;
 	HashMap<String, uint64_t> job_indexed;
 	HashSet<String> dirty_paths; // Pushed by update_buffer(): read again at the next scan.
+	HashMap<String, Ref<HtmlUI::LangDocument>> open_buffers; // update_buffer_document(): the unsaved text a scan must not replace with the file's.
+	HashMap<String, Ref<HtmlUI::LangDocument>> pending_buffers; // ... handed over but not yet in the index: typing coalesces to one patch.
+	bool flush_scheduled = false;
+	double buffer_delay = 0.2; // Seconds a pushed buffer waits for the next keystroke; 0 puts it in the index at once.
 
 	static void _scan_thread(void *p_self);
 	void _run_scan();
@@ -77,6 +82,8 @@ class EditorHtmlLanguage : public Object {
 	void _start_scan(bool p_wait);
 	void _set_job_files(const Vector<String> &p_paths);
 	void _forget_dirty();
+	void _restore_buffers();
+	void _put_buffer(const Ref<HtmlUI::LangDocument> &p_document);
 	void _collect_files(EditorFileSystemDirectory *p_dir, Vector<FileEntry> &r_files) const;
 	void _filesystem_changed();
 	void _resources_reimported(const PackedStringArray &p_resources);
@@ -95,6 +102,8 @@ public:
 	// Scans exactly the given files now, on the calling thread (for tests and tools that know the files): the index then holds
 	// those files and no others.
 	void scan_files_now(const Vector<String> &p_paths);
+	// The same on the worker thread; `index_changed` arrives when the index has the result.
+	void scan_files_async(const Vector<String> &p_paths);
 	bool is_scanning() const { return scan_running; }
 	bool has_scanned() const { return scanned_once; }
 
@@ -106,6 +115,17 @@ public:
 	// classes at once); the saved file replaces it at the next scan. analyse_buffer() does not touch the index.
 	void update_buffer(const String &p_path, const String &p_text, uint64_t p_version = 0);
 	static Ref<HtmlUI::LangDocument> analyse_buffer(const String &p_path, const String &p_text, uint64_t p_version = 0);
+	// A code editor's own analysis of its text (it has made the LangDocument already, so nothing is analysed twice). With p_unsaved the
+	// text differs from the file's: the document goes into the index (other files and the colour pickers see its classes and
+	// variables at once) and stays there across scans until the editor closes, forget_buffer(), or says it is saved. Does nothing when
+	// the index holds that very text.
+	void update_buffer_document(const Ref<HtmlUI::LangDocument> &p_document, bool p_unsaved);
+	// Patching the index costs milliseconds (every variable of the project is resolved again), so a buffer pushed while the user types
+	// waits for a pause of p_seconds; 0 patches at once (tests).
+	void set_buffer_delay(double p_seconds) { buffer_delay = p_seconds; }
+	// Puts the buffers that are waiting into the index now.
+	void flush_buffers();
+	void forget_buffer(const String &p_path);
 
 	EditorHtmlLanguage();
 	~EditorHtmlLanguage();

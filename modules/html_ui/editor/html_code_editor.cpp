@@ -30,6 +30,7 @@
 
 #include "html_code_editor.h"
 
+#include "editor_html_language.h"
 #include "html_breadcrumbs.h"
 #include "html_code_colors.h"
 #include "html_code_completion.h"
@@ -191,6 +192,9 @@ HtmlCodeEditor::HtmlCodeEditor() {
 
 HtmlCodeEditor::~HtmlCodeEditor() {
 	_wait_for_job();
+	if (!pushed_path.is_empty() && EditorHtmlLanguage::get_singleton()) {
+		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path);
+	}
 }
 
 void HtmlCodeEditor::_bind_methods() {
@@ -434,7 +438,23 @@ void HtmlCodeEditor::_adopt(const Ref<LangDocument> &p_document, uint64_t p_gene
 	_update_folds();
 	_update_match();
 	edit->queue_redraw();
+	_share_unsaved_text();
 	emit_signal(SNAME("document_changed"));
+}
+
+void HtmlCodeEditor::_share_unsaved_text() {
+	// The project index reads files, not buffers: an unsaved edit is handed to it from here, so a class or a variable typed in this
+	// editor is known to the colour pickers, the Styles pane and every other file at once.
+	EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
+	if (!language || document.is_null() || document->get_path().is_empty() || !edit) {
+		return;
+	}
+	const bool unsaved = edit->get_version() != edit->get_saved_version();
+	if (!unsaved && pushed_path != document->get_path()) {
+		return;
+	}
+	language->update_buffer_document(document, unsaved);
+	pushed_path = document->get_path();
 }
 
 void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {

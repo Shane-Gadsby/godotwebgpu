@@ -506,7 +506,7 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	String shown = p_decl.get("value", String());
 	if (!p_new) {
 		Color swatch_color;
-		if (EditorStylesheetColors::value_to_color(shown, p_block->rule.get("file", String()), swatch_color)) {
+		if (EditorStylesheetColors::find_color_in_value(p_decl.get("property", String()), shown, p_block->rule.get("file", String()), swatch_color, row->swatch_begin, row->swatch_end)) {
 			const int swatch_size = int(14 * EDSCALE);
 			ColorPresetButton *swatch = memnew(ColorPresetButton(swatch_color, swatch_size, true));
 			swatch->set_toggle_mode(false);
@@ -867,7 +867,7 @@ void HtmlUIStylesPane::_color_changed(const Color &p_color) {
 	if (!row || !bool(row->rule.get("editable", false))) {
 		return;
 	}
-	String text = variable.is_empty() ? EditorStylesheetColors::color_to_text(p_color) : vformat("var(%s)", variable);
+	String text = EditorStylesheetColors::write_color_in_value(row->decl.get("value", String()), row->swatch_begin, row->swatch_end, p_color, variable);
 	if (bool(row->decl.get("important", false))) {
 		text += " !important";
 	}

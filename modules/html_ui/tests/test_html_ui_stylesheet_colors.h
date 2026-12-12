@@ -35,17 +35,24 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/line_edit.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/editor/editor_html_language.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/editor/html_ui_styles_pane.h"
 #include "modules/html_ui/editor/stylesheet_colors.h"
+#include "modules/html_ui/language/lang_colors.h"
+#include "modules/html_ui/language/lang_document.h"
+#include "modules/html_ui/style/css_values.h"
 #include "modules/html_ui/style/stylesheet_variables.h"
 #include "modules/html_ui/view/html_view.h"
+
+#include <atomic>
 
 // The colour variables of style sheets: the scan (files, <style> blocks, lines), the resolution of var() chains, cycles and
 // invalid values, the index changing with its files, the editor's source and the picker section it feeds, and picking a variable
@@ -300,6 +307,99 @@ TEST_CASE("[HtmlUI][StylesheetColors] the index follows its files: a file replac
 	CHECK(index.get_variable_count() == 0);
 }
 
+TEST_CASE("[HtmlUI][StylesheetColors] an @property's initial-value is a variable, which any declaration of the name beats") {
+	const String registered = "@property --glow {\n\tsyntax: '<color>';\n\tinherits: false;\n\tinitial-value: #00ffaa;\n}\n"
+							  "@property --size {\n\tsyntax: '<length>';\n\tinherits: false;\n\tinitial-value: 4px;\n}\n"
+							  "@property --no-default {\n\tsyntax: '<color>';\n\tinherits: false;\n}\n"
+							  ".use { --copy: var(--glow); }\n";
+	const StylesheetFileScan scan = StylesheetVariables::scan_text(registered, "res://reg.css");
+	const StylesheetVariable *glow = find(scan, "--glow");
+	REQUIRE(glow);
+	CHECK(glow->initial_value);
+	CHECK(glow->selector == "@property --glow");
+	CHECK(glow->line == 4);
+	CHECK(glow->value_text == "#00ffaa");
+	CHECK(find(scan, "--size"));
+	// No initial-value, nothing to list.
+	CHECK(find(scan, "--no-default") == nullptr);
+
+	StylesheetVariableIndex index;
+	index.set_file(scan);
+	index.resolve();
+	Color c;
+	REQUIRE(index.resolve_color("--glow", "res://reg.css", c));
+	CHECK(close(c, Color::html("#00ffaa")));
+	// A variable that reads it gets its colour.
+	REQUIRE(index.resolve_color("--copy", "res://reg.css", c));
+	CHECK(close(c, Color::html("#00ffaa")));
+	CHECK_FALSE(index.find_variable("--size", "res://reg.css")->is_color);
+	CHECK(index.get_color_variables().size() == 2);
+
+	// A declaration of the name, in any rule of any file, is the answer instead; the default stays listed.
+	index.set_file(StylesheetVariables::scan_text(".dark { --glow: #ff0000; }\n", "res://other.css"));
+	index.resolve();
+	REQUIRE(index.resolve_color("--glow", "res://reg.css", c));
+	CHECK(close(c, Color(1, 0, 0)));
+	REQUIRE(index.resolve_color("--copy", "res://reg.css", c));
+	CHECK(close(c, Color(1, 0, 0)));
+	CHECK(index.get_color_variables().size() == 3);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors] a declaration's value gives the colour inside a shorthand and writes a pick back as it was written") {
+	Color c;
+	int begin = 0;
+	int end = 0;
+	// The whole value is one colour: as before.
+	REQUIRE(EditorStylesheetColors::find_color_in_value("color", "  red ", "", c, begin, end));
+	CHECK(close(c, Color(1, 0, 0)));
+	CHECK(begin == 2);
+	CHECK(end == 5);
+	// A shorthand: the colour among its parts.
+	REQUIRE(EditorStylesheetColors::find_color_in_value("border", "1px solid #3366ff", "", c, begin, end));
+	CHECK(close(c, Color::html("#3366ff")));
+	CHECK(begin == 10);
+	CHECK(end == 17);
+	REQUIRE(EditorStylesheetColors::find_color_in_value("box-shadow", "0 0 4px rgb(0 0 0 / 50%), 1px 1px blue", "", c, begin, end));
+	CHECK(close(c, Color(0, 0, 0, 0.5)));
+	CHECK(begin == 8);
+	CHECK(end == 24);
+	REQUIRE(EditorStylesheetColors::find_color_in_value("background", "url(a.png) no-repeat, linear-gradient(red, blue)", "", c, begin, end));
+	CHECK(close(c, Color(1, 0, 0)));
+	// Not colours: a name is only a colour where the property takes one, lengths and keywords never.
+	CHECK_FALSE(EditorStylesheetColors::find_color_in_value("margin", "1px 2px", "", c, begin, end));
+	CHECK_FALSE(EditorStylesheetColors::find_color_in_value("font-family", "red, sans-serif", "", c, begin, end));
+	CHECK_FALSE(EditorStylesheetColors::find_color_in_value("border", "1px solid", "", c, begin, end));
+	// With a var() inside, the colour is the variable's.
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	source->set_language(language);
+	const String dir = test_dir();
+	write_file(dir + "/shorthand.css", ":root { --brand: #3366ff; }\n");
+	Vector<String> files;
+	files.push_back(dir + "/shorthand.css");
+	source->scan_files_now(files);
+	// value_to_color and find_color_in_value read the editor's singleton, which this test does not have; the index is the source's.
+	StylesheetVariableIndex index = source->get_index();
+	const Vector<LangColorSpan> spans = lang_find_value_colors("border", "2px dashed var(--brand)", dir + "/shorthand.css", &index);
+	REQUIRE(spans.size() == 1);
+	CHECK(close(spans[0].color, Color::html("#3366ff")));
+	CHECK(spans[0].notation == COLOR_NOTATION_VAR);
+	CHECK(spans[0].range.begin == 11);
+	CHECK(spans[0].range.end == 23);
+	memdelete(language);
+
+	// Writing: the notation of the text replaced stays.
+	CHECK(EditorStylesheetColors::write_color_in_value("1px solid red", 10, 13, Color(0, 1, 0), "") == "1px solid lime");
+	CHECK(EditorStylesheetColors::write_color_in_value("1px solid red", 10, 13, Color::html("#123456"), "") == "1px solid #123456");
+	CHECK(EditorStylesheetColors::write_color_in_value("1px solid #AABBCC", 10, 17, Color::html("#abcdef"), "") == "1px solid #ABCDEF");
+	CHECK(EditorStylesheetColors::write_color_in_value("rgb(10, 20, 30)", 0, 15, Color(0, 1, 0), "") == "rgb(0, 255, 0)");
+	CHECK(EditorStylesheetColors::write_color_in_value("rgb(10 20 30 / 50%)", 0, 19, Color(0, 1, 0, 0.5), "") == "rgb(0 255 0 / 50%)");
+	CHECK(EditorStylesheetColors::write_color_in_value("hsl(200deg 50% 50%)", 0, 19, Color(0, 1, 0), "") == "hsl(120deg 100% 50%)");
+	CHECK(EditorStylesheetColors::write_color_in_value("0 0 4px var(--brand) inset", 8, 20, Color::html("#123456"), "") == "0 0 4px #123456 inset");
+	CHECK(EditorStylesheetColors::write_color_in_value("1px solid red", 10, 13, Color(0, 1, 0), "--brand") == "1px solid var(--brand)");
+}
+
 TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the project's colour variables by file and follows a changed file") {
 	const String dir = test_dir();
 	const String theme = dir + "/theme.css";
@@ -313,8 +413,11 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the
 	files.push_back(page);
 	files.push_back(dull);
 
+	// The source reads the language service's index: a service of its own, not the editor's.
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
 	Ref<EditorStylesheetColors> source;
 	source.instantiate();
+	source->set_language(language);
 	source->scan_files_now(files);
 	TypedArray<Dictionary> groups = source->get_groups();
 	// A file without a colour variable has no group.
@@ -374,6 +477,99 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the
 	CHECK(recorder->changed);
 	CHECK(source->get_groups().size() == 2);
 	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] an unsaved buffer's variables are listed at once, survive a scan, and go when the editor lets go of it") {
+	const String dir = test_dir();
+	const String theme = dir + "/buffer.css";
+	write_file(theme, ":root { --saved: #3366ff; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	language->set_buffer_delay(0.0);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	Recorder *recorder = memnew(Recorder);
+	source->connect("changed", callable_mp(recorder, &Recorder::on_changed));
+	source->scan_files_now(files);
+	REQUIRE(source->get_groups().size() == 1);
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
+
+	// The user types a variable and has not saved: the code editor hands its analysed text over.
+	const String typed = ":root { --saved: #3366ff; --typed: #ff00ff; }\n";
+	const Ref<LangDocument> buffer = EditorHtmlLanguage::analyse_buffer(theme, typed, 5);
+	recorder->changed = false;
+	language->update_buffer_document(buffer, true);
+	CHECK(recorder->changed);
+	TypedArray<Dictionary> groups = source->get_groups();
+	REQUIRE(groups.size() == 1);
+	const Array colors = Dictionary(groups[0])["colors"];
+	REQUIRE(colors.size() == 2);
+	CHECK(String(Dictionary(colors[1])["name"]) == "--typed");
+	CHECK(close(Dictionary(colors[1])["color"], Color::html("#ff00ff")));
+	// The same text again changes nothing.
+	recorder->changed = false;
+	language->update_buffer_document(buffer, true);
+	CHECK_FALSE(recorder->changed);
+
+	// A scan reads the file from disk, which has no such variable: the buffer is newer than the file and stays.
+	source->scan_files_now(files);
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 2);
+	// An unrelated file changing does not touch the pickers' lists.
+	recorder->changed = false;
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(dir + "/unrelated.html", "<p class=\"x\">hi</p>", 1), true);
+	CHECK_FALSE(recorder->changed);
+	language->forget_buffer(dir + "/unrelated.html");
+
+	// The editor closes the buffer without saving: the file's own variables come back with the next scan.
+	language->forget_buffer(theme);
+	source->scan_files_now(files);
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
+
+	// Saved: the editor says the text is the file's, so the index follows the file again.
+	language->update_buffer_document(buffer, true);
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 2);
+	language->update_buffer_document(buffer, false);
+	source->scan_files_now(files);
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
+
+	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] typing coalesces: a buffer waits for a pause before it is patched into the index") {
+	const String dir = test_dir();
+	const String theme = dir + "/typing.css";
+	write_file(theme, ":root { --saved: #3366ff; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	language->set_buffer_delay(30.0); // Far longer than the test: only flush_buffers() puts it in.
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	source->scan_files_now(files);
+
+	for (int i = 0; i < 5; i++) {
+		language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, vformat(":root { --saved: #3366ff; --typed%d: #ff00ff; }\n", i), i + 1), true);
+	}
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
+	language->flush_buffers();
+	// One patch, with the last text.
+	const Array colors = Dictionary(source->get_groups()[0])["colors"];
+	REQUIRE(colors.size() == 2);
+	CHECK(String(Dictionary(colors[1])["name"]) == "--typed4");
+
+	// Saved while it waited: the file stays the truth.
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --other: #00ff00; }\n", 9), true);
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --other: #00ff00; }\n", 9), false);
+	language->flush_buffers();
+	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 2);
+	language->forget_buffer(theme);
+	memdelete(language);
 }
 
 // ---- The picker ----
@@ -542,8 +738,10 @@ TEST_CASE("[SceneTree][ColorPicker][StylesheetColors][EditorTools] an open picke
 	write_file(css, ":root { --one: #ff0000; --two: #00ff00; }\n");
 	Vector<String> files;
 	files.push_back(css);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
 	Ref<EditorStylesheetColors> source;
 	source.instantiate();
+	source->set_language(language);
 	source->scan_files_now(files);
 
 	ColorPicker *picker = memnew(ColorPicker);
@@ -584,6 +782,7 @@ TEST_CASE("[SceneTree][ColorPicker][StylesheetColors][EditorTools] an open picke
 	collect_named(picker, swatches, headers, filters);
 	CHECK(headers.size() == 0);
 	memdelete(picker);
+	memdelete(language);
 }
 
 // ---- The Styles pane ----
@@ -652,7 +851,11 @@ TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] the Styles pane's 
 	REQUIRE(pane->test_get_swatch(".card", "background", c));
 	CHECK(close(c, Color::html("#ff8800")));
 
-	// A free colour is written as hex.
+	// A free colour is written as the value it replaces was: a name stays a name when the colour has one, a hex colour otherwise.
+	REQUIRE(pane->test_pick_color(".card", "color", Color(0, 1, 0)));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(PICK_CSS).replace("color: red;", "color: lime;"));
+	REQUIRE(pane->test_pick_color(".card", "color", Color::html("#123456")));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(PICK_CSS).replace("color: red;", "color: #123456;"));
 	REQUIRE(pane->test_pick_color(".card", "color", Color(0, 1, 0)));
 	CHECK(FileAccess::get_file_as_string(css_path) == String(PICK_CSS).replace("color: red;", "color: #00ff00;"));
 
@@ -669,6 +872,137 @@ TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] the Styles pane's 
 	editor->clear_document();
 	memdelete(editor);
 	EditorStylesheetColors::destroy();
+	EditorHtmlLanguage::destroy();
+}
+
+static const char *EDGE_CSS = ":root {\n"
+							  "\t--brand: #3366ff;\n"
+							  "\t--accent: #ff8800;\n"
+							  "}\n"
+							  ".card {\n"
+							  "\tborder: 1px solid var(--brand);\n"
+							  "\toutline-color: rgb(10, 20, 30);\n"
+							  "\tbox-shadow: 0 0 4px red !important;\n"
+							  "\tmargin: 1px 2px;\n"
+							  "}\n";
+
+TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] a colour inside a shorthand has a swatch, and a pick keeps the notation of the colour it replaces") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	const String dir = test_dir();
+	const String css_path = dir + "/edge_colors.css";
+	const String page_path = dir + "/edge_page.html";
+	write_file(css_path, EDGE_CSS);
+	write_file(page_path, String(PICK_PAGE).replace("pick_colors.css", "edge_colors.css"));
+
+	EditorStylesheetColors::create();
+	REQUIRE(EditorStylesheetColors::get_singleton());
+	Vector<String> files;
+	files.push_back(css_path);
+	EditorStylesheetColors::get_singleton()->scan_files_now(files);
+
+	HtmlUIEditor *editor = memnew(HtmlUIEditor);
+	Ref<Resource> doc;
+	doc.instantiate();
+	doc->set_path(page_path, true);
+	editor->edit_document(doc);
+	HtmlUIStylesPane *pane = editor->get_styles_pane();
+	REQUIRE(pane != nullptr);
+	const HtmlSourceTree &tree = editor->get_source_tree();
+	Vector<int> elements;
+	tree.get_elements(elements);
+	int box = -1;
+	for (int n : elements) {
+		const HtmlSourceNode::Attr *id = tree.get(n).find_attribute("id");
+		if (id && id->value == "box") {
+			box = n;
+		}
+	}
+	REQUIRE(box > 0);
+	editor->test_select_node(box);
+
+	Color c;
+	// The colour of `border: 1px solid var(--brand)`, which is no colour as a whole.
+	REQUIRE(pane->test_get_swatch(".card", "border", c));
+	CHECK(close(c, Color::html("#3366ff")));
+	REQUIRE(pane->test_get_swatch(".card", "outline-color", c));
+	CHECK(close(c, Color(10 / 255.0f, 20 / 255.0f, 30 / 255.0f)));
+	REQUIRE(pane->test_get_swatch(".card", "box-shadow", c));
+	CHECK(close(c, Color(1, 0, 0)));
+	CHECK_FALSE(pane->test_get_swatch(".card", "margin", c));
+
+	// A variable replaces the colour part only.
+	REQUIRE(pane->test_pick_color(".card", "border", Color::html("#ff8800"), "--accent"));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid var(--accent)"));
+	// A free colour over a var() is a hex colour; over rgb(), rgb(); over a name, a name; !important stays.
+	REQUIRE(pane->test_pick_color(".card", "border", Color(0, 1, 0)));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00"));
+	REQUIRE(pane->test_pick_color(".card", "outline-color", Color(0, 1, 0)));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00").replace("rgb(10, 20, 30)", "rgb(0, 255, 0)"));
+	REQUIRE(pane->test_pick_color(".card", "box-shadow", Color(0, 0, 1)));
+	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00").replace("rgb(10, 20, 30)", "rgb(0, 255, 0)").replace("4px red !important", "4px blue !important"));
+
+	editor->clear_document();
+	memdelete(editor);
+	EditorStylesheetColors::destroy();
+	EditorHtmlLanguage::destroy();
+}
+
+// The language service analyses files on worker threads while the main thread styles a page: the tables both build on first use must
+// be built once, whoever asks first. The tables are built by the first call of the process, so this case is only a test of that when
+// it runs alone (`--test-case="*first lookups*"`); after another case has used them it checks the answers only.
+struct ThreadJob {
+	std::atomic<bool> *go = nullptr;
+	Thread thread;
+	int wrong = 0;
+};
+
+static void thread_job(void *p_job) {
+	ThreadJob *job = static_cast<ThreadJob *>(p_job);
+	while (!job->go->load()) {
+	}
+	const Vector<StringName> names = css_get_supported_properties();
+	for (const StringName &name : names) {
+		if (css_property_from_name(name) == CSS_PROP_INVALID) {
+			job->wrong++;
+		}
+	}
+	if (css_property_from_name(StringName("no-such-property")) != CSS_PROP_INVALID) {
+		job->wrong++;
+	}
+	if (css_initial_style().border_width[0] != 3.0f || css_initial_style().grid_auto_columns.size() != 1) {
+		job->wrong++;
+	}
+	int count = 0;
+	const uint16_t *order = css_property_apply_order(count);
+	if (count != CSS_PROP_LONGHAND_COUNT || order[0] != CSS_PROP_DIRECTION) {
+		job->wrong++;
+	}
+	// The whole analysis: parser, lint, variables.
+	const Ref<LangDocument> doc = LangDocument::analyse("res://t.css", ":root { --a: #fff; }\n.card { color: var(--a); margin: 1px; nonsense: 2; }\n@property --b { syntax: '<color>'; inherits: false; initial-value: red; }\n", 1);
+	if (doc.is_null() || doc->get_variables().variables.size() != 2) {
+		job->wrong++;
+	}
+}
+
+TEST_CASE("[HtmlUI][Language][Threads] the first lookups of the property table and the initial style are safe from many threads at once") {
+	std::atomic<bool> go(false);
+	Vector<ThreadJob *> jobs;
+	for (int i = 0; i < 12; i++) {
+		ThreadJob *job = memnew(ThreadJob);
+		job->go = &go;
+		job->thread.start(thread_job, job);
+		jobs.push_back(job);
+	}
+	go.store(true);
+	int wrong = 0;
+	for (ThreadJob *job : jobs) {
+		job->thread.wait_to_finish();
+		wrong += job->wrong;
+		memdelete(job);
+	}
+	CHECK(wrong == 0);
 }
 
 } // namespace TestHtmlUIStylesheetColors

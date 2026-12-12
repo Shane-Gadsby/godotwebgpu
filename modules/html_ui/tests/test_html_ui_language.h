@@ -1437,6 +1437,76 @@ TEST_CASE("[HtmlUI][Language][Index] one thread updates while another reads: sna
 	CHECK(p.index->get_snapshot()->find_declarations(SYMBOL_CLASS, "title").size() == 1);
 }
 
+// ---- A screen's scripts come from the scenes that show it ----
+
+TEST_CASE("[HtmlUI][Language][Index] a page's handler and member candidates start with the scripts of the scenes that show it") {
+	const String scene = "[gd_scene load_steps=4 format=3 uid=\"uid://abc\"]\n\n"
+						 "[ext_resource type=\"Script\" uid=\"uid://s1\" path=\"res://menu/menu_root.gd\" id=\"1_aaa\"]\n"
+						 "[ext_resource type=\"HtmlDocument\" path=\"res://menu/menu.html\" id=\"2_bbb\"]\n"
+						 "[ext_resource type=\"Script\" path=\"res://menu/menu_view.gd\" id=\"3_ccc\"]\n"
+						 "[ext_resource type=\"HtmlDocument\" path=\"res://hud/hud.html\" id=\"4_ddd\"]\n\n"
+						 "[node name=\"Menu\" type=\"Control\"]\n"
+						 "layout_mode = 3\n"
+						 "script = ExtResource(\"1_aaa\")\n\n"
+						 "[node name=\"View\" type=\"HtmlView\" parent=\".\"]\n"
+						 "layout_mode = 1\n"
+						 "script = ExtResource(\"3_ccc\")\n"
+						 "document = ExtResource(\"2_bbb\")\n\n"
+						 "[node name=\"Hud\" type=\"HtmlView\" parent=\".\"]\n"
+						 "document = ExtResource(\"4_ddd\")\n";
+	Vector<LangSceneScreen> screens;
+	lang_scan_scene_screens(scene, screens);
+	REQUIRE(screens.size() == 2);
+	CHECK(screens[0].html_path == "res://menu/menu.html");
+	CHECK(screens[0].view_script == "res://menu/menu_view.gd");
+	CHECK(screens[0].owner_script == "res://menu/menu_root.gd");
+	CHECK(screens[1].html_path == "res://hud/hud.html");
+	CHECK(screens[1].view_script == "");
+	CHECK(screens[1].owner_script == "res://menu/menu_root.gd");
+	// A scene without a page, or a page that is not a .html, gives nothing.
+	screens.clear();
+	lang_scan_scene_screens("[gd_scene]\n[node name=\"A\" type=\"Control\"]\n", screens);
+	CHECK(screens.is_empty());
+	lang_scan_scene_screens("[gd_scene]\n[ext_resource type=\"X\" path=\"res://a.txt\" id=\"1\"]\n[node name=\"A\" type=\"Control\"]\ndocument = ExtResource(\"1\")\n", screens);
+	CHECK(screens.is_empty());
+
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	Vector<Ref<LangDocument>> docs;
+	docs.push_back(LangDocument::analyse("res://menu/menu.tscn", scene));
+	docs.push_back(LangDocument::analyse("res://menu/menu.html", "<button on:click=\"_start\">Go</button>\n"));
+	docs.push_back(LangDocument::analyse("res://hud/hud.html", "<p>{{ score }}</p>\n"));
+	docs.push_back(LangDocument::analyse("res://menu/menu_view.gd", "extends HtmlView\nvar view_state := 1\nfunc _start() -> void:\n\tpass\n"));
+	docs.push_back(LangDocument::analyse("res://menu/menu_root.gd", "extends Control\nvar score := 0\nfunc _quit() -> void:\n\tpass\n"));
+	docs.push_back(LangDocument::analyse("res://other/a_other.gd", "extends Node\nvar other_member := 0\nfunc _other() -> void:\n\tpass\n"));
+	index->update_documents(docs);
+	const Ref<ProjectIndexSnapshot> s = index->get_snapshot();
+
+	CHECK(s->get_screen_scripts("res://menu/menu.html") == Vector<String>({ "res://menu/menu_view.gd", "res://menu/menu_root.gd" }));
+	CHECK(s->get_screen_scripts("res://hud/hud.html") == Vector<String>({ "res://menu/menu_root.gd" }));
+	CHECK(s->get_screen_scripts("res://none.html").is_empty());
+
+	// The scenes' scripts come before the rest; the rest is still offered (a page can be loaded from code).
+	const Vector<LangSymbolLocation> handlers = s->get_handler_candidates("res://menu/menu.html");
+	REQUIRE(handlers.size() == 3);
+	CHECK(handlers[0].symbol.name == "_start");
+	CHECK(handlers[1].symbol.name == "_quit");
+	CHECK(handlers[2].symbol.name == "_other");
+	const Vector<LangSymbolLocation> members = s->get_member_candidates("res://hud/hud.html");
+	REQUIRE(members.size() == 3);
+	CHECK(members[0].symbol.name == "score");
+	// A page no scene shows: every script, in path order, as before.
+	const Vector<LangSymbolLocation> plain = s->get_handler_candidates("res://none.html");
+	REQUIRE(plain.size() == 3);
+	CHECK(plain[0].symbol.name == "_quit"); // path order: menu_root.gd before menu_view.gd before the others
+
+	// Editing the scene (the page moves to another view script) follows.
+	index->update_file("res://menu/menu.tscn", String(scene).replace("res://menu/menu_view.gd", "res://other/a_other.gd"));
+	CHECK(index->get_snapshot()->get_screen_scripts("res://menu/menu.html") == Vector<String>({ "res://other/a_other.gd", "res://menu/menu_root.gd" }));
+	index->remove_file("res://menu/menu.tscn");
+	CHECK(index->get_snapshot()->get_screen_scripts("res://menu/menu.html").is_empty());
+}
+
 // ---- Cost ----
 
 // A project of p_html + p_css + p_scripts files that looks like a real one: pages of nested elements with classes, ids,
@@ -1475,6 +1545,65 @@ static String make_script(int p_seed, int p_funcs) {
 		gd += vformat("func _on_%d(event: HtmlEvent) -> void:\n\tvar x = %d + %d\n\tprint(x)\n\n", f, p_seed, f);
 	}
 	return gd;
+}
+
+// A design-system sized project: many files of custom properties, as the colour pickers and the code editor's swatches read them. The
+// code editor hands the index its text after every analysis of an unsaved buffer, so a single-file patch is what typing costs.
+static String make_tokens(int p_seed, int p_vars) {
+	String css = ":root {\n";
+	for (int v = 0; v < p_vars; v++) {
+		if (v % 3 == 0) {
+			css += vformat("\t--t%d-%d: #%06x;\n", p_seed, v, (p_seed * 977 + v * 4093) & 0xffffff);
+		} else if (v % 3 == 1) {
+			css += vformat("\t--t%d-%d: var(--t%d-%d);\n", p_seed, v, p_seed, v - 1);
+		} else {
+			css += vformat("\t--t%d-%d: color-mix(in srgb, var(--t%d-%d) 40%%, white);\n", p_seed, v, p_seed, v - 2);
+		}
+	}
+	css += "}\n";
+	return css;
+}
+
+TEST_CASE("[HtmlUI][Language][Index] cost of patching one file of a project with many custom properties") {
+	// 30 files of 300 custom properties: 9,000, a third of them colour mixes through var() chains.
+	Vector<String> paths;
+	Vector<String> texts;
+	Vector<Ref<LangDocument>> docs;
+	for (int i = 0; i < 30; i++) {
+		paths.push_back(vformat("res://tokens/t%d.css", i));
+		texts.push_back(make_tokens(i, 300));
+		docs.push_back(LangDocument::analyse(paths[i], texts[i]));
+	}
+	for (int i = 0; i < 40; i++) {
+		paths.push_back(vformat("res://pages/page%d.html", i));
+		texts.push_back(make_html(i, 40));
+		docs.push_back(LangDocument::analyse(paths[paths.size() - 1], texts[texts.size() - 1]));
+	}
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	index->update_documents(docs);
+
+	Vector<double> analyse_ms;
+	Vector<double> patch_ms;
+	for (int i = 0; i < 20; i++) {
+		const int which = i % 30;
+		const uint64_t a = OS::get_singleton()->get_ticks_usec();
+		const Ref<LangDocument> doc = LangDocument::analyse(paths[which], texts[which] + vformat("\n/* %d */\n", i));
+		const uint64_t b = OS::get_singleton()->get_ticks_usec();
+		index->update_documents(Vector<Ref<LangDocument>>{ doc });
+		const uint64_t c = OS::get_singleton()->get_ticks_usec();
+		analyse_ms.push_back((b - a) / 1000.0);
+		patch_ms.push_back((c - b) / 1000.0);
+	}
+	analyse_ms.sort();
+	patch_ms.sort();
+	StylesheetVariableIndex copy = index->get_snapshot()->get_variable_index();
+	const uint64_t r0 = OS::get_singleton()->get_ticks_usec();
+	copy.resolve();
+	const double resolve_ms = (OS::get_singleton()->get_ticks_usec() - r0) / 1000.0;
+	print_line(vformat("[language perf] %d custom properties in %d files: analyse one file median %.2f ms, patch the index median %.2f ms (worst %.2f), of which resolving every variable %.2f ms", copy.get_variable_count(), copy.get_files().size(), analyse_ms[analyse_ms.size() / 2], patch_ms[patch_ms.size() / 2], patch_ms[patch_ms.size() - 1], resolve_ms));
+	// A bound that holds on a loaded machine, not the target: the number printed above is the one to read.
+	CHECK(patch_ms[patch_ms.size() / 2] < 500.0);
 }
 
 TEST_CASE("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {

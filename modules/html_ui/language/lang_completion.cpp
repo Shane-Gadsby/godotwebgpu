@@ -40,6 +40,7 @@
 #include "lang_model.h"
 #include "lang_values.h"
 
+#include "core/os/mutex.h"
 #include "core/templates/hash_set.h"
 
 namespace HtmlUI {
@@ -569,6 +570,9 @@ bool selector_parses(const String &p_selector) {
 }
 
 const PseudoLists &pseudo_lists() {
+	// Built by whichever thread asks first (the language service runs on workers); the lock is held to the end, so nobody reads half.
+	static Mutex build_lock;
+	MutexLock lock(build_lock);
 	static PseudoLists lists;
 	static bool done = false;
 	if (done) {
@@ -604,6 +608,8 @@ const PseudoLists &pseudo_lists() {
 // ---- At-rules the parser takes ----
 
 Vector<LangCompletionItem> at_rule_items() {
+	static Mutex build_lock; // As in pseudo_lists().
+	MutexLock lock(build_lock);
 	static Vector<LangCompletionItem> items;
 	static bool done = false;
 	if (done) {

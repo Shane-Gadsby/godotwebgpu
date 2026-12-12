@@ -692,20 +692,22 @@ static const CssSyntax *implicit_shader_syntax(const StringName &p_name, const C
 	if (!String(p_name).begins_with("--shader-")) {
 		return nullptr;
 	}
-	static CssSyntax syntaxes[4];
-	static bool parsed = false;
-	if (!parsed) {
-		parsed = true;
-		css_parse_syntax("<number>+", syntaxes[0]);
-		css_parse_syntax("<length>+", syntaxes[1]);
-		css_parse_syntax("<percentage>+", syntaxes[2]);
-		css_parse_syntax("<color>", syntaxes[3]);
-	}
+	struct Syntaxes {
+		CssSyntax list[4];
+	};
+	static const Syntaxes parsed = [] {
+		Syntaxes s;
+		css_parse_syntax("<number>+", s.list[0]);
+		css_parse_syntax("<length>+", s.list[1]);
+		css_parse_syntax("<percentage>+", s.list[2]);
+		css_parse_syntax("<color>", s.list[3]);
+		return s;
+	}();
 	ComputedStyle scratch;
 	StyleContext ctx;
 	ctx.style = &scratch;
 	ctx.font_basis = &scratch;
-	for (const CssSyntax &syntax : syntaxes) {
+	for (const CssSyntax &syntax : parsed.list) {
 		CssTokenList a, b;
 		if (css_syntax_compute(syntax, p_from, ctx, a) && css_syntax_compute(syntax, p_to, ctx, b)) {
 			return &syntax;

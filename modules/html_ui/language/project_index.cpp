@@ -147,6 +147,21 @@ void ProjectIndexSnapshot::_remove(const String &p_path) {
 
 void ProjectIndexSnapshot::_finish() {
 	variables.resolve();
+	screen_scripts.clear();
+	for (const String &path : get_paths()) {
+		const Ref<LangDocument> scene = documents[path];
+		if (scene->get_file_kind() != FILE_SCENE) {
+			continue;
+		}
+		for (const LangSceneScreen &screen : scene->get_screens()) {
+			Vector<String> &scripts = screen_scripts[screen.html_path];
+			for (const String &script : { screen.view_script, screen.owner_script }) {
+				if (!script.is_empty() && !scripts.has(script)) {
+					scripts.push_back(script);
+				}
+			}
+		}
+	}
 	components.clear();
 	// A component is a .html under the folder; its script is the .gd (else .gdb) beside it with the same name.
 	Vector<String> paths = get_paths();
@@ -396,24 +411,46 @@ static void append_script_items(const Ref<LangDocument> &p_doc, bool p_funcs, Ve
 	}
 }
 
-Vector<LangSymbolLocation> ProjectIndexSnapshot::get_handler_candidates(const String &p_html_path) const {
-	Vector<LangSymbolLocation> out;
+Vector<String> ProjectIndexSnapshot::get_screen_scripts(const String &p_html_path) const {
+	HashMap<String, Vector<String>>::ConstIterator it = screen_scripts.find(p_html_path);
+	return it ? it->value : Vector<String>();
+}
+
+// The scripts to read candidates from, in the order they are offered: a component's own, a screen's, then every other.
+Vector<String> ProjectIndexSnapshot::_candidate_scripts(const String &p_html_path) const {
+	Vector<String> ordered;
 	HashSet<String> seen;
-	String own_script;
+	auto add = [&](const String &p_path) {
+		if (p_path.is_empty() || seen.has(p_path)) {
+			return;
+		}
+		HashMap<String, Ref<LangDocument>>::ConstIterator doc = documents.find(p_path);
+		if (!doc || doc->value->get_file_kind() != FILE_SCRIPT) {
+			return;
+		}
+		seen.insert(p_path);
+		ordered.push_back(p_path);
+	};
 	String tag;
 	if (_component_tag_for(p_html_path, tag)) {
 		if (const LangComponentInfo *c = find_component(tag)) {
-			own_script = c->script_path;
+			add(c->script_path);
 		}
 	}
-	if (!own_script.is_empty()) {
-		append_script_items(documents[own_script], true, out, seen);
+	for (const String &path : get_screen_scripts(p_html_path)) {
+		add(path);
 	}
 	for (const String &path : get_paths()) {
-		const Ref<LangDocument> doc = documents[path];
-		if (doc->get_file_kind() == FILE_SCRIPT && path != own_script) {
-			append_script_items(doc, true, out, seen);
-		}
+		add(path);
+	}
+	return ordered;
+}
+
+Vector<LangSymbolLocation> ProjectIndexSnapshot::get_handler_candidates(const String &p_html_path) const {
+	Vector<LangSymbolLocation> out;
+	HashSet<String> seen;
+	for (const String &path : _candidate_scripts(p_html_path)) {
+		append_script_items(documents[path], true, out, seen);
 	}
 	return out;
 }
@@ -421,21 +458,8 @@ Vector<LangSymbolLocation> ProjectIndexSnapshot::get_handler_candidates(const St
 Vector<LangSymbolLocation> ProjectIndexSnapshot::get_member_candidates(const String &p_html_path) const {
 	Vector<LangSymbolLocation> out;
 	HashSet<String> seen;
-	String own_script;
-	String tag;
-	if (_component_tag_for(p_html_path, tag)) {
-		if (const LangComponentInfo *c = find_component(tag)) {
-			own_script = c->script_path;
-		}
-	}
-	if (!own_script.is_empty()) {
-		append_script_items(documents[own_script], false, out, seen);
-	}
-	for (const String &path : get_paths()) {
-		const Ref<LangDocument> doc = documents[path];
-		if (doc->get_file_kind() == FILE_SCRIPT && path != own_script) {
-			append_script_items(doc, false, out, seen);
-		}
+	for (const String &path : _candidate_scripts(p_html_path)) {
+		append_script_items(documents[path], false, out, seen);
 	}
 	return out;
 }

@@ -31,6 +31,7 @@
 #include "lang_snippet.h"
 
 #include "core/io/json.h"
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/variant.h"
 
@@ -211,6 +212,8 @@ static Vector<LangTemplateVariable> vars(std::initializer_list<const char *> p_p
 }
 
 const Vector<LangTemplate> &lang_builtin_templates() {
+	static Mutex build_lock; // Built by whichever thread asks first; held to the end, so nobody reads half.
+	MutexLock lock(build_lock);
 	static Vector<LangTemplate> templates;
 	if (!templates.is_empty()) {
 		return templates;

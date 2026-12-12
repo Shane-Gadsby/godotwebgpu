@@ -50,7 +50,8 @@
 //     relative colours, light-dark() as the light scheme ...: what HtmlView computes) that does not depend on currentcolor.
 //     A var() with no value and no fallback, a cycle (every member of it is invalid, as in CSS), and any other value are not.
 //   - var(--x) looks --x up in the same rule, then in the root rules (:root, html, *, body) of the same file, then of the other
-//     files (the last one in path order wins), then in any rule of the same file, then of any file.
+//     files (the last one in path order wins), then in any rule of the same file, then of any file, and last the `initial-value`
+//     of an `@property --x` rule (same file first): a declaration anywhere beats the registered default.
 
 namespace HtmlUI {
 
@@ -66,6 +67,9 @@ struct StylesheetVariable {
 	int rule = 0; // Shared by the declarations of one rule of the file.
 	String value_text; // As written, without `!important`.
 	CssTokenList tokens;
+	// The `initial-value` of an `@property --name` rule (selector "@property --name"): what the variable is when nothing declares it, so a
+	// lookup takes any other declaration of the name before it.
+	bool initial_value = false;
 
 	// Set by StylesheetVariableIndex::resolve():
 	bool is_color = false;
@@ -128,6 +132,11 @@ class StylesheetVariableIndex {
 		int file = -1;
 		int variable = -1;
 	};
+	// Every declaration of a name, in file and file order: what resolve() makes so a var() finds its declarations without reading every
+	// variable of the project (a project of thousands of tokens re-resolved for each edit was quadratic). Dropped by anything that
+	// changes the files; _lookup() reads the files themselves until resolve() has made it again.
+	HashMap<String, Vector<VarRef>> by_name;
+	bool by_name_valid = false;
 	VarRef _lookup(const String &p_name, int p_from_file, int p_from_rule) const;
 
 	friend class IndexResolver;

@@ -30,13 +30,13 @@
 
 #include "stylesheet_colors.h"
 
+#include "../language/lang_colors.h"
 #include "../style/css_values.h"
+#include "editor_html_language.h"
 
-#include "core/io/file_access.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/string/translation_server.h"
-#include "editor/file_system/editor_file_system.h"
 #include "editor/script/script_editor_plugin.h"
 #include "scene/gui/color_picker.h"
 
@@ -46,9 +46,6 @@ EditorStylesheetColors::EditorStylesheetColors() {
 }
 
 EditorStylesheetColors::~EditorStylesheetColors() {
-	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
-	}
 	if (singleton == this) {
 		singleton = nullptr;
 	}
@@ -58,13 +55,14 @@ void EditorStylesheetColors::create() {
 	if (singleton) {
 		return;
 	}
+	// The variables are the language service's: it has to be running (a second call is a no-op).
+	EditorHtmlLanguage::create();
 	Ref<EditorStylesheetColors> source;
 	source.instantiate();
 	singleton = source.ptr();
 	// The global list keeps it alive (and ColorPicker::clear_global_named_color_sources() lets go of it at shutdown).
 	ColorPicker::add_global_named_color_source(source);
-	source->_connect_filesystem();
-	source->refresh();
+	source->set_language(EditorHtmlLanguage::get_singleton());
 }
 
 void EditorStylesheetColors::destroy() {
@@ -77,155 +75,65 @@ void EditorStylesheetColors::destroy() {
 void EditorStylesheetColors::_bind_methods() {
 }
 
-void EditorStylesheetColors::_connect_filesystem() {
-	EditorFileSystem *fs = EditorFileSystem::get_singleton();
-	if (filesystem_connected || !fs) {
-		return;
-	}
-	filesystem_connected = true;
-	fs->connect("filesystem_changed", callable_mp(this, &EditorStylesheetColors::_filesystem_changed));
-	fs->connect("resources_reimported", callable_mp(this, &EditorStylesheetColors::_resources_reimported));
+EditorHtmlLanguage *EditorStylesheetColors::_get_language() const {
+	return Object::cast_to<EditorHtmlLanguage>(ObjectDB::get_instance(language_id));
 }
 
-void EditorStylesheetColors::_filesystem_changed() {
-	refresh();
-}
-
-void EditorStylesheetColors::_resources_reimported(const PackedStringArray &p_resources) {
-	for (const String &path : p_resources) {
-		if (StylesheetVariables::is_stylesheet_path(path)) {
-			refresh();
-			return;
-		}
+void EditorStylesheetColors::set_language(EditorHtmlLanguage *p_language) {
+	if (EditorHtmlLanguage *old = _get_language()) {
+		old->disconnect("index_changed", callable_mp(this, &EditorStylesheetColors::_index_changed));
 	}
-}
-
-void EditorStylesheetColors::_collect_files(EditorFileSystemDirectory *p_dir, Vector<FileEntry> &r_files) const {
-	for (int i = 0; i < p_dir->get_file_count(); i++) {
-		const String path = p_dir->get_file_path(i);
-		if (StylesheetVariables::is_stylesheet_path(path)) {
-			FileEntry entry;
-			entry.path = path;
-			entry.modified_time = p_dir->get_file_modified_time(i);
-			r_files.push_back(entry);
-		}
-	}
-	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
-		_collect_files(p_dir->get_subdir(i), r_files);
+	language_id = p_language ? p_language->get_instance_id() : ObjectID();
+	if (p_language) {
+		p_language->connect("index_changed", callable_mp(this, &EditorStylesheetColors::_index_changed));
+		// What the service has already: a first scan that finished before this source existed.
+		_index_changed();
 	}
 }
 
 void EditorStylesheetColors::refresh() {
-	_connect_filesystem();
-	EditorFileSystem *fs = EditorFileSystem::get_singleton();
-	if (!fs || !fs->get_filesystem()) {
-		return;
-	}
-	if (scan_running) {
-		scan_again = true;
-		return;
-	}
-	job_files.clear();
-	_collect_files(fs->get_filesystem(), job_files);
-	_start_scan(false);
-}
-
-void EditorStylesheetColors::_set_job_files(const Vector<String> &p_paths) {
-	job_files.clear();
-	for (const String &path : p_paths) {
-		FileEntry entry;
-		entry.path = path;
-		entry.modified_time = FileAccess::get_modified_time(path);
-		job_files.push_back(entry);
+	if (EditorHtmlLanguage *l = _get_language()) {
+		l->refresh();
 	}
 }
 
 void EditorStylesheetColors::scan_files_now(const Vector<String> &p_paths) {
-	ERR_FAIL_COND_MSG(scan_running, "A scan is running.");
-	_set_job_files(p_paths);
-	_start_scan(true);
+	EditorHtmlLanguage *l = _get_language();
+	ERR_FAIL_NULL(l);
+	l->scan_files_now(p_paths);
 }
 
 void EditorStylesheetColors::scan_files_async(const Vector<String> &p_paths) {
-	ERR_FAIL_COND_MSG(scan_running, "A scan is running.");
-	_set_job_files(p_paths);
-	_start_scan(false);
+	EditorHtmlLanguage *l = _get_language();
+	ERR_FAIL_NULL(l);
+	l->scan_files_async(p_paths);
 }
 
-void EditorStylesheetColors::_start_scan(bool p_wait) {
-	scan_running = true;
-	if (p_wait) {
-		_run_scan();
-		_scan_done();
+bool EditorStylesheetColors::is_scanning() const {
+	EditorHtmlLanguage *l = _get_language();
+	return l && l->is_scanning();
+}
+
+const StylesheetVariableIndex &EditorStylesheetColors::get_index() const {
+	static const StylesheetVariableIndex empty;
+	return snapshot.is_valid() ? snapshot->get_variable_index() : empty;
+}
+
+void EditorStylesheetColors::_index_changed() {
+	EditorHtmlLanguage *l = _get_language();
+	if (!l) {
 		return;
 	}
-	task_id = WorkerThreadPool::get_singleton()->add_native_task(&EditorStylesheetColors::_scan_thread, this, false, "Scan style sheet variables");
-}
-
-void EditorStylesheetColors::_scan_thread(void *p_self) {
-	EditorStylesheetColors *self = static_cast<EditorStylesheetColors *>(p_self);
-	self->_run_scan();
-	callable_mp(self, &EditorStylesheetColors::_scan_done).call_deferred();
-}
-
-// On the worker (or the caller's thread, for scan_files_now): reads what changed, builds the index.
-void EditorStylesheetColors::_run_scan() {
-	HashSet<String> present;
-	for (const FileEntry &file : job_files) {
-		present.insert(file.path);
-		HashMap<String, Cached>::Iterator it = cache.find(file.path);
-		if (it && it->value.modified_time == file.modified_time) {
-			continue;
-		}
-		Cached entry;
-		entry.modified_time = file.modified_time;
-		Error err = OK;
-		const String text = FileAccess::get_file_as_string(file.path, &err);
-		entry.scan.path = file.path;
-		// No custom property can be declared without two hyphens, no font face without its at-keyword.
-		if (err == OK && (text.contains("--") || text.contains("@font-face"))) {
-			entry.scan = StylesheetVariables::scan_text(text, file.path);
-		}
-		cache[file.path] = entry;
+	const Ref<ProjectIndexSnapshot> now = l->get_snapshot();
+	if (snapshot.is_valid() && now.is_valid() && snapshot->get_generation() == now->get_generation()) {
+		return;
 	}
-	Vector<String> gone;
-	for (const KeyValue<String, Cached> &kv : cache) {
-		if (!present.has(kv.key)) {
-			gone.push_back(kv.key);
-		}
-	}
-	for (const String &path : gone) {
-		cache.erase(path);
-	}
-
-	StylesheetVariableIndex built;
-	for (const KeyValue<String, Cached> &kv : cache) {
-		if (!kv.value.scan.variables.is_empty() || !kv.value.scan.font_faces.is_empty()) {
-			built.set_file(kv.value.scan);
-		}
-	}
-	built.resolve();
-	MutexLock lock(handoff);
-	job_index = built;
-}
-
-void EditorStylesheetColors::_scan_done() {
-	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
-		task_id = WorkerThreadPool::INVALID_TASK_ID;
-	}
-	{
-		MutexLock lock(handoff);
-		index = job_index;
-		job_index.clear();
-	}
-	scan_running = false;
-	scanned_once = true;
+	snapshot = now;
+	// The snapshot changes with every .gd and .html edit: the pickers are told only when the variables they list did.
+	const TypedArray<Dictionary> before = groups;
 	_rebuild_groups();
-	notify_changed();
-	if (scan_again) {
-		scan_again = false;
-		refresh();
+	if (!groups.recursive_equal(before, 0)) {
+		notify_changed();
 	}
 }
 
@@ -238,8 +146,8 @@ TypedArray<Dictionary> EditorStylesheetColors::get_groups() const {
 }
 
 void EditorStylesheetColors::_rebuild_groups() {
-	groups.clear();
-	for (const StylesheetFileScan &file : index.get_files()) {
+	groups = TypedArray<Dictionary>();
+	for (const StylesheetFileScan &file : get_index().get_files()) {
 		HashMap<String, int> name_count;
 		for (const StylesheetVariable &v : file.variables) {
 			if (v.is_color) {
@@ -309,7 +217,7 @@ bool EditorStylesheetColors::value_to_color(const String &p_value, const String 
 	}
 	if (singleton && css_has_var(tokens)) {
 		CssTokenList substituted;
-		if (!singleton->index.substitute(tokens, p_file, substituted)) {
+		if (!singleton->get_index().substitute(tokens, p_file, substituted)) {
 			return false;
 		}
 		tokens = substituted;
@@ -319,4 +227,46 @@ bool EditorStylesheetColors::value_to_color(const String &p_value, const String 
 
 String EditorStylesheetColors::color_to_text(const Color &p_color) {
 	return StylesheetVariables::color_to_css(p_color);
+}
+
+bool EditorStylesheetColors::find_color_in_value(const String &p_property, const String &p_value, const String &p_file, Color &r_color, int &r_begin, int &r_end) {
+	int begin = 0;
+	int end = p_value.length();
+	while (begin < end && p_value[begin] <= ' ') {
+		begin++;
+	}
+	while (end > begin && p_value[end - 1] <= ' ') {
+		end--;
+	}
+	if (begin >= end) {
+		return false;
+	}
+	if (value_to_color(p_value, p_file, r_color)) {
+		r_begin = begin;
+		r_end = end;
+		return true;
+	}
+	const StylesheetVariableIndex *index = singleton ? &singleton->get_index() : nullptr;
+	const Vector<LangColorSpan> spans = lang_find_value_colors(p_property, p_value, p_file, index);
+	if (spans.is_empty()) {
+		return false;
+	}
+	int pick = 0;
+	for (int i = 0; i < spans.size(); i++) {
+		if (spans[i].direct) {
+			pick = i;
+			break;
+		}
+	}
+	r_color = spans[pick].color;
+	r_begin = spans[pick].range.begin;
+	r_end = spans[pick].range.end;
+	return true;
+}
+
+String EditorStylesheetColors::write_color_in_value(const String &p_value, int p_begin, int p_end, const Color &p_color, const String &p_variable) {
+	p_begin = CLAMP(p_begin, 0, p_value.length());
+	p_end = CLAMP(p_end, p_begin, p_value.length());
+	const String written = p_variable.is_empty() ? lang_format_color(p_color, p_value.substr(p_begin, p_end - p_begin)) : vformat("var(%s)", p_variable);
+	return p_value.substr(0, p_begin) + written + p_value.substr(p_end);
 }

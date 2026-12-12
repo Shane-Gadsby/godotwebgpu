@@ -79,6 +79,7 @@ class HtmlCodeEditor : public Node {
 	CodeEdit *edit = nullptr;
 	ObjectID highlighter_id;
 	String explicit_path;
+	String pushed_path; // The file whose unsaved text this editor put into the project index (editor_html_language.h).
 
 	// The document being painted, and which of its lines the text's lines are (empty: the same). generation counts the text's
 	// changes; a document is current when it was made at the generation the text has.
@@ -112,6 +113,7 @@ class HtmlCodeEditor : public Node {
 	void _start_job();
 	void _job_done();
 	void _adopt(const Ref<HtmlUI::LangDocument> &p_document, uint64_t p_generation, const Vector<int> &p_map);
+	void _share_unsaved_text();
 	void _wait_for_job();
 
 	void _attach(CodeEdit *p_edit);

@@ -93,14 +93,15 @@ bool css_declaration_sets_property(const String &p_declared, const String &p_pro
 }
 
 CssProp css_property_from_name(const StringName &p_name) {
-	static HashMap<StringName, CssProp> map;
-	static bool built = false;
-	if (!built) {
+	// Built once, by the first caller on any thread (the language service looks properties up from worker threads while the page is
+	// being styled on the main one): a function-local static is initialised under the compiler's lock, a flag would race.
+	static const HashMap<StringName, CssProp> map = [] {
+		HashMap<StringName, CssProp> built;
 		for (int i = 0; i < css_property_names_count; i++) {
-			map[StringName(css_property_names[i].name)] = (CssProp)css_property_names[i].prop;
+			built[StringName(css_property_names[i].name)] = (CssProp)css_property_names[i].prop;
 		}
-		built = true;
-	}
+		return built;
+	}();
 	const CssProp *p = map.getptr(p_name);
 	return p ? *p : CSS_PROP_INVALID;
 }
@@ -118,24 +119,24 @@ Vector<StringName> css_get_supported_properties() {
 }
 
 const ComputedStyle &css_initial_style() {
-	static ComputedStyle initial;
-	static bool done = false;
-	if (!done) {
-		initial.grid_auto_columns.push_back(GridTrackSize());
-		initial.grid_auto_rows.push_back(GridTrackSize());
-		initial.grid_auto_columns.write[0].min = Length::make(Length::AUTO);
-		initial.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
-		initial.border_color[0] = initial.border_color[1] = initial.border_color[2] = initial.border_color[3] = initial.color;
-		initial.outline_color = initial.color;
-		initial.column_rule_color = initial.color;
-		initial.text_decoration_color = initial.color;
+	// Thread safe for the reason css_property_from_name() says.
+	static const ComputedStyle initial = [] {
+		ComputedStyle s;
+		s.grid_auto_columns.push_back(GridTrackSize());
+		s.grid_auto_rows.push_back(GridTrackSize());
+		s.grid_auto_columns.write[0].min = Length::make(Length::AUTO);
+		s.grid_auto_rows.write[0].min = Length::make(Length::AUTO);
+		s.border_color[0] = s.border_color[1] = s.border_color[2] = s.border_color[3] = s.color;
+		s.outline_color = s.color;
+		s.column_rule_color = s.color;
+		s.text_decoration_color = s.color;
 		for (int i = 0; i < 4; i++) {
-			initial.border_width[i] = 3.0f;
+			s.border_width[i] = 3.0f;
 		}
-		initial.outline_width = 3.0f;
-		initial.column_rule_width = 3.0f;
-		done = true;
-	}
+		s.outline_width = 3.0f;
+		s.column_rule_width = 3.0f;
+		return s;
+	}();
 	return initial;
 }
 
@@ -289,26 +290,31 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 }
 
 const uint16_t *css_property_apply_order(int &r_count) {
-	static uint16_t order[CSS_PROP_LONGHAND_COUNT];
-	static int count = 0;
-	if (count == 0) {
+	struct Order {
+		uint16_t order[CSS_PROP_LONGHAND_COUNT];
+		int count = 0;
+	};
+	// Thread safe for the reason css_property_from_name() says.
+	static const Order table = [] {
+		Order o;
 		static const uint16_t first[] = {
 			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR_SCHEME, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
 		for (uint16_t p : first) {
-			order[count++] = p;
+			o.order[o.count++] = p;
 			used[p] = true;
 		}
 		for (int p = 0; p < CSS_PROP_LONGHAND_COUNT; p++) {
 			if (!used[p]) {
-				order[count++] = (uint16_t)p;
+				o.order[o.count++] = (uint16_t)p;
 			}
 		}
-	}
-	r_count = count;
-	return order;
+		return o;
+	}();
+	r_count = table.count;
+	return table.order;
 }
 
 void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {

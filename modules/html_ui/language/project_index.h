@@ -91,6 +91,8 @@ class ProjectIndexSnapshot : public RefCounted {
 	HashMap<String, Vector<LangSymbolLocation>> by_name[SYMBOL_KIND_COUNT];
 	StylesheetVariableIndex variables;
 	Vector<LangComponentInfo> components;
+	// Per page: the scripts the scenes that show it give it (the HtmlView's own, then its scene root's), in the order the scenes sort.
+	HashMap<String, Vector<String>> screen_scripts;
 	// The words in the scripts' string literals, made when first asked (a snapshot never changes, so it is made once).
 	mutable Mutex script_words_lock;
 	mutable bool script_words_made = false;
@@ -102,6 +104,7 @@ class ProjectIndexSnapshot : public RefCounted {
 	void _remove(const String &p_path);
 	void _finish();
 	bool _component_tag_for(const String &p_path, String &r_tag) const;
+	Vector<String> _candidate_scripts(const String &p_html_path) const;
 	void _remove_from_buckets(const String &p_path, const Vector<LangSymbol> &p_symbols, const String &p_component_tag);
 
 protected:
@@ -141,10 +144,13 @@ public:
 	// ---- Components and handlers ----
 	const Vector<LangComponentInfo> &get_components() const { return components; }
 	const LangComponentInfo *find_component(const String &p_tag) const;
-	// Handlers a page may name: the funcs of its component's script first (when the file is a component), then every func of every
-	// script in the project. The script of a screen is not known to the index (a scene holds it), so the rest is offered too.
+	// The scripts of the scenes that show a page, as HtmlView finds handlers and bind: paths in them (the HtmlView's own script, then
+	// its scene root's); empty when no scene of the project shows it, as for a component.
+	Vector<String> get_screen_scripts(const String &p_html_path) const;
+	// Handlers a page may name: the funcs of its component's script first (when the file is a component), then those of the scripts of
+	// the scenes that show it, then every func of every script in the project (a page can be loaded from code, so the rest is offered too).
 	Vector<LangSymbolLocation> get_handler_candidates(const String &p_html_path) const;
-	// Variables, constants and signals a bind: path may start with: the component's script first, then every script's.
+	// Variables, constants and signals a bind: path may start with: the component's script first, then the scenes' scripts, then every script's.
 	Vector<LangSymbolLocation> get_member_candidates(const String &p_html_path) const;
 
 	// ---- Custom properties ----

@@ -1609,7 +1609,8 @@ public:
 		HashSet<String> done;
 		const TypeUniverse &uni = _universe();
 		for (const StylesheetVariable &v : p_scan.variables) {
-			if (done.has(v.name)) {
+			// An @property's initial-value is the variable's default for the index, not a declaration of the theme's.
+			if (v.initial_value || done.has(v.name)) {
 				continue;
 			}
 			done.insert(v.name);

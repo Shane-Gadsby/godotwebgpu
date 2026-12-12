@@ -350,6 +350,7 @@ void LangBuilder::run_script_file() {
 
 void LangBuilder::run_scene_file() {
 	add_region(REGION_HTML, LangRange(0, src.length()), -1, String());
+	lang_scan_scene_screens(src, doc.screens);
 	if (!lang_scene_has_html_content(src)) {
 		return;
 	}

@@ -84,6 +84,30 @@ void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_l
 	for (int ri = 0; ri < sheet.rules.size(); ri++) {
 		const CssRule &rule = sheet.rules[ri];
 		const int rule_id = r_rule_counter + ri;
+		if (rule.type == CSS_RULE_PROPERTY) {
+			// `@property --name { initial-value: ... }`: the variable's default, listed with the rule's own selector.
+			for (const CssDeclaration &decl : rule.declarations) {
+				if (decl.name != StringName("initial-value") || !String(rule.name).begins_with("--") || rule.name.length() <= 2) {
+					continue;
+				}
+				StylesheetVariable v;
+				v.name = rule.name;
+				v.file = p_path;
+				v.offset = p_base + MAX(0, decl.span.begin);
+				v.end_offset = p_base + MAX(0, decl.span.end);
+				p_lines.locate(v.offset, v.line, v.column);
+				v.selector = "@property " + rule.name;
+				v.rule = rule_id;
+				v.initial_value = true;
+				v.tokens = decl.value;
+				while (!v.tokens.is_empty() && (v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_EOF || v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
+					v.tokens.resize(v.tokens.size() - 1);
+				}
+				v.value_text = css_serialize_tokens(v.tokens).strip_edges();
+				r_out.push_back(v);
+			}
+			continue;
+		}
 		if (rule.type != CSS_RULE_STYLE) {
 			continue;
 		}
@@ -307,12 +331,15 @@ int StylesheetVariableIndex::_find_file(const String &p_path) const {
 }
 
 void StylesheetVariableIndex::clear() {
+	by_name.clear();
+	by_name_valid = false;
 	files.clear();
 	resolved_tokens.clear();
 	resolved_ok.clear();
 }
 
 void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
+	by_name_valid = false;
 	const int existing = _find_file(p_scan.path);
 	if (existing >= 0) {
 		files.write[existing] = p_scan;
@@ -329,6 +356,7 @@ void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
 }
 
 void StylesheetVariableIndex::remove_file(const String &p_path) {
+	by_name_valid = false;
 	const int existing = _find_file(p_path);
 	if (existing >= 0) {
 		files.remove_at(existing);
@@ -355,35 +383,57 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 	// Priorities, a later declaration beating an earlier one within one: same rule, root rule of the same file, root rule of any
 	// file, any rule of the same file, any rule.
 	VarRef best[5];
-	for (int fi = 0; fi < files.size(); fi++) {
-		const Vector<StylesheetVariable> &vars = files[fi].variables;
-		for (int vi = 0; vi < vars.size(); vi++) {
-			const StylesheetVariable &v = vars[vi];
-			if (v.name != p_name) {
-				continue;
+	// An @property's initial-value is the last resort: the same file's, then any.
+	VarRef initial[2];
+	auto consider = [&](int fi, int vi) {
+		const StylesheetVariable &v = files[fi].variables[vi];
+		const bool same_file = fi == p_from_file;
+		VarRef r;
+		r.file = fi;
+		r.variable = vi;
+		if (v.initial_value) {
+			initial[same_file ? 0 : 1] = r;
+			return;
+		}
+		if (same_file && v.rule == p_from_rule) {
+			best[0] = r;
+		}
+		if (same_file && v.root_scope) {
+			best[1] = r;
+		}
+		if (v.root_scope) {
+			best[2] = r;
+		}
+		if (same_file) {
+			best[3] = r;
+		}
+		best[4] = r;
+	};
+	if (by_name_valid) {
+		HashMap<String, Vector<VarRef>>::ConstIterator it = by_name.find(p_name);
+		if (it) {
+			for (const VarRef &r : it->value) {
+				consider(r.file, r.variable);
 			}
-			const bool same_file = fi == p_from_file;
-			VarRef r;
-			r.file = fi;
-			r.variable = vi;
-			if (same_file && v.rule == p_from_rule) {
-				best[0] = r;
+		}
+	} else {
+		for (int fi = 0; fi < files.size(); fi++) {
+			const Vector<StylesheetVariable> &vars = files[fi].variables;
+			for (int vi = 0; vi < vars.size(); vi++) {
+				if (vars[vi].name == p_name) {
+					consider(fi, vi);
+				}
 			}
-			if (same_file && v.root_scope) {
-				best[1] = r;
-			}
-			if (v.root_scope) {
-				best[2] = r;
-			}
-			if (same_file) {
-				best[3] = r;
-			}
-			best[4] = r;
 		}
 	}
 	for (int i = 0; i < 5; i++) {
 		if (best[i].file >= 0) {
 			return best[i];
+		}
+	}
+	for (int i = 0; i < 2; i++) {
+		if (initial[i].file >= 0) {
+			return initial[i];
 		}
 	}
 	return VarRef();
@@ -499,6 +549,16 @@ public:
 };
 
 void StylesheetVariableIndex::resolve() {
+	by_name.clear();
+	for (int fi = 0; fi < files.size(); fi++) {
+		for (int vi = 0; vi < files[fi].variables.size(); vi++) {
+			VarRef r;
+			r.file = fi;
+			r.variable = vi;
+			by_name[files[fi].variables[vi].name].push_back(r);
+		}
+	}
+	by_name_valid = true;
 	IndexResolver resolver(*this);
 	for (int fi = 0; fi < files.size(); fi++) {
 		for (int vi = 0; vi < files[fi].variables.size(); vi++) {

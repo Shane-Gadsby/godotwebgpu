@@ -35,6 +35,7 @@
 #include "lang_completion.h"
 #include "lang_values.h"
 
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 
@@ -1348,6 +1349,8 @@ struct PropertyList {
 };
 
 const PropertyList &property_list() {
+	static Mutex build_lock; // Built by whichever thread asks first; held to the end, so nobody reads half.
+	MutexLock lock(build_lock);
 	static PropertyList list;
 	if (list.ordered.is_empty()) {
 		for (const StringName &name : css_get_supported_properties()) {
