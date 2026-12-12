@@ -663,4 +663,100 @@ TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome
 	}
 }
 
+// ---- font-display ----
+
+static int text_ops(HtmlView *p_view) {
+	int n = 0;
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		n += op.type == PAINT_TEXT ? 1 : 0;
+	}
+	return n;
+}
+
+// A page with one face (family Late) set at p_display and p_delay seconds to arrive; returns the view with the clock stopped.
+static HtmlView *font_page(const String &p_display, float p_delay) {
+	Ref<FileAccess> in = FileAccess::open("thirdparty/fonts/Inter_Bold.woff2", FileAccess::READ);
+	REQUIRE(in.is_valid());
+	Ref<FileAccess> out = FileAccess::open("user://m233_late.woff2", FileAccess::WRITE);
+	REQUIRE(out.is_valid());
+	out->store_buffer(in->get_buffer(in->get_length()));
+	out.unref();
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 200));
+	view->set_manual_clock(true);
+	view->set_font_load_delay(p_delay);
+	view->load_html_string("<style>@font-face { font-family: Late; src: url(user://m233_late.woff2); font-display: " + p_display + " } body { margin: 0; font-family: Late, monospace; font-size: 24px } #t { display: inline-block }</style><span id=t>Waiting for the font</span>");
+	view->update_now();
+	return view;
+}
+
+static void run_clock(HtmlView *p_view, double p_seconds) {
+	for (int i = 0; i < 10; i++) {
+		p_view->process_frame_for_test(p_seconds / 10.0);
+	}
+	p_view->update_now();
+}
+
+TEST_CASE("[HtmlUI][Media233] font-display: block hides the text until the font is there, swap shows the fallback at once") {
+	for (const char *display : { "auto", "block", "swap" }) {
+		HtmlView *view = font_page(display, 1.0f);
+		const float fallback = border_rect_of(view, "t").size.x;
+		const bool hidden_first = String(display) != "swap";
+		CHECK_MESSAGE((text_ops(view) == 0) == hidden_first, display);
+		run_clock(view, 0.5);
+		CHECK_MESSAGE((text_ops(view) == 0) == hidden_first, display); // inside the 3 s block period
+		CHECK(border_rect_of(view, "t").size.x == doctest::Approx(fallback)); // laid out in the fallback font all along
+		run_clock(view, 0.6);
+		CHECK_MESSAGE(text_ops(view) > 0, display); // the font arrived
+		CHECK_MESSAGE(border_rect_of(view, "t").size.x != doctest::Approx(fallback), display);
+		memdelete(view);
+	}
+	// A font that takes longer than the block period: text shows in the fallback font, and the font swaps in later.
+	HtmlView *view = font_page("block", 4.0f);
+	const float fallback = border_rect_of(view, "t").size.x;
+	run_clock(view, 3.2);
+	CHECK(text_ops(view) > 0);
+	CHECK(border_rect_of(view, "t").size.x == doctest::Approx(fallback));
+	run_clock(view, 1.0);
+	CHECK(border_rect_of(view, "t").size.x != doctest::Approx(fallback));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] font-display: fallback swaps in within three seconds, optional only inside the first 100 ms") {
+	HtmlView *view = font_page("fallback", 1.0f);
+	float fallback = border_rect_of(view, "t").size.x;
+	CHECK(text_ops(view) == 0); // 100 ms of block period
+	run_clock(view, 0.2);
+	CHECK(text_ops(view) > 0); // then the fallback
+	CHECK(border_rect_of(view, "t").size.x == doctest::Approx(fallback));
+	run_clock(view, 1.0);
+	CHECK(border_rect_of(view, "t").size.x != doctest::Approx(fallback)); // it arrived inside the swap period
+	memdelete(view);
+
+	view = font_page("fallback", 5.0f);
+	fallback = border_rect_of(view, "t").size.x;
+	run_clock(view, 6.0);
+	CHECK(border_rect_of(view, "t").size.x == doctest::Approx(fallback)); // too late: never
+	memdelete(view);
+
+	view = font_page("optional", 1.0f);
+	fallback = border_rect_of(view, "t").size.x;
+	run_clock(view, 0.2);
+	CHECK(text_ops(view) > 0);
+	run_clock(view, 5.0);
+	CHECK(border_rect_of(view, "t").size.x == doctest::Approx(fallback)); // for the next page
+	memdelete(view);
+
+	view = font_page("optional", 0.05f);
+	fallback = border_rect_of(view, "t").size.x;
+	run_clock(view, 0.2);
+	CHECK(border_rect_of(view, "t").size.x != doctest::Approx(fallback)); // there before the period ended: used
+	memdelete(view);
+
+	// Without a delay the face is there at once, whatever the display says.
+	view = font_page("optional", 0.0f);
+	CHECK(text_ops(view) > 0);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMedia233

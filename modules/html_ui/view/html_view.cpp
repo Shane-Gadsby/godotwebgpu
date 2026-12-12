@@ -845,6 +845,11 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 
 void HtmlView::_frame(double p_delta) {
 	tooltips.tick(*this, p_delta);
+	if (font_display.tick(p_delta)) {
+		layout_forced = true; // a face arrived, or a block period ended: text is measured and drawn again
+		paint_forced = true;
+		queue_update();
+	}
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
@@ -1845,8 +1850,10 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 // layout and paint both use.
 void HtmlView::_register_font_faces() {
 	FontResolver::clear_font_faces();
+	font_display.begin();
 	for (const CssRule *rule : style_engine.get_font_face_rules()) {
 		String family, url;
+		FontDisplay::Display display = FontDisplay::AUTO;
 		int weight = 400;
 		FontStyle fstyle = FONT_STYLE_NORMAL;
 		Vector<Vector2i> ranges;
@@ -1867,7 +1874,7 @@ void HtmlView::_register_font_faces() {
 				ranges.clear();
 				bad_range = !FontResolver::parse_unicode_range(text, ranges);
 			} else if (decl.name == StringName("font-display")) {
-				// Accepted and ignored: a face loads synchronously with the document, so there is no block or swap period to choose.
+				display = FontDisplay::parse(decl.value); // the periods run when the font takes time to arrive (view/html_font_display.h)
 			} else if (decl.name == StringName("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
@@ -1933,8 +1940,14 @@ void HtmlView::_register_font_faces() {
 				continue;
 			}
 		}
-		FontResolver::register_font_face(family, weight, fstyle, font, ranges);
+		font_display.add(family, weight, fstyle, font, ranges, display);
 	}
+}
+
+void HtmlView::set_font_load_delay(float p_seconds) {
+	font_display.set_load_delay(MAX(0.0f, p_seconds));
+	fonts_dirty = true;
+	queue_update();
 }
 
 void HtmlView::_apply_autofocus() {
@@ -2059,6 +2072,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
+	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
+	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
 	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
@@ -2103,6 +2118,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);

@@ -76,6 +76,7 @@ struct FaceEntry {
 struct State {
 	HashMap<String, Vector<FaceEntry>> faces; // lower-case family -> faces
 	HashSet<String> ranged_families; // the families with a unicode-range face
+	HashMap<String, int> blocked_families; // font-display: families in their block period (lower case -> views waiting)
 	HashMap<String, Ref<Font>> cache;
 	HashMap<uint64_t, Ref<Font>> fast_cache; // The same fonts by the family names' hashes, without building the key string (perf).
 	HashMap<String, bool> system_family_exists;
@@ -322,6 +323,21 @@ void FontResolver::register_font_face(const String &p_family, int p_weight, Font
 	s.cache.clear();
 	s.fast_cache.clear();
 	clear_font_metrics_cache();
+}
+
+void FontResolver::block_family(const String &p_family, bool p_blocked) {
+	State &s = state();
+	const String key = p_family.strip_edges().to_lower();
+	int &count = s.blocked_families[key];
+	count = MAX(0, count + (p_blocked ? 1 : -1));
+	if (count == 0) {
+		s.blocked_families.erase(key);
+	}
+}
+
+bool FontResolver::is_first_family_blocked(const ComputedStyle &p_style) {
+	State &s = state();
+	return !s.blocked_families.is_empty() && !p_style.font_family.is_empty() && s.blocked_families.has(String(p_style.font_family[0]).strip_edges().to_lower());
 }
 
 void FontResolver::clear_font_faces() {

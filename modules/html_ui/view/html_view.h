@@ -46,6 +46,7 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_font_display.h" // font-display
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
@@ -332,6 +333,7 @@ private:
 	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
+	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _apply_autofocus();
@@ -676,6 +678,8 @@ public:
 	TextRendering get_text_rendering() const { return text_rendering; }
 	void set_msdf_min_size(float p_size);
 	float get_msdf_min_size() const { return msdf_min_size; }
+	void set_font_load_delay(float p_seconds);
+	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }

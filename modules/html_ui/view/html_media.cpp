@@ -266,7 +266,12 @@ bool MediaHost::media_shows_poster(NodeId p_node) const {
 		return false;
 	}
 	if (!v->started) {
-		return true;
+		// The poster, unless there is none and the first frame is there.
+		if (view->dom.has_attribute(p_node, StringName("poster"))) {
+			return true;
+		}
+		Ref<Texture2D> first = get_media_texture(p_node);
+		return first.is_null() || first->get_width() <= 0;
 	}
 	Ref<Texture2D> t = get_media_texture(p_node);
 	return t.is_null() || t->get_width() <= 0; // no frame decoded yet
@@ -326,6 +331,12 @@ void MediaHost::_sync_video(NodeId p_node) {
 		p->set_volume(v.muted ? 0.0f : v.volume);
 		if (stream.is_valid() && dom.has_attribute(p_node, StringName("autoplay"))) {
 			video_play(p_node);
+		} else if (stream.is_valid()) {
+			// The first frame is what a video with no poster shows before it plays: the player decodes only while it plays, so it plays,
+			// paused, at 0. `started` stays false (a poster still comes first).
+			p->play();
+			p->set_paused(true);
+			p->set_stream_position(0.0);
 		}
 		_request_layout();
 	}

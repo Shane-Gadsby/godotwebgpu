@@ -1538,7 +1538,7 @@ class Builder {
 	void emit_text(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!st || st->visibility != VISIBILITY_VISIBLE) {
+		if (!st || st->visibility != VISIBILITY_VISIBLE || FontResolver::is_first_family_blocked(*st)) { // (font-display: the block period draws nothing)
 			return;
 		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {

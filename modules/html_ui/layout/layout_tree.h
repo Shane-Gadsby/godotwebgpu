@@ -500,6 +500,10 @@ public:
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
 	static void clear_font_faces();
+	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
+	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
+	static void block_family(const String &p_family, bool p_blocked);
+	static bool is_first_family_blocked(const ComputedStyle &p_style);
 	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
 	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the
 	// caller then uses resolve() for the whole text.
