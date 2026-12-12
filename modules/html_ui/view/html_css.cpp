@@ -44,7 +44,7 @@ namespace HtmlUI {
 
 namespace {
 
-bool as_number(const String &p_text, double &r_value, const char *p_unit) {
+bool css_proxy_as_number(const String &p_text, double &r_value, const char *p_unit) {
 	String s = p_text.strip_edges();
 	const String unit(p_unit);
 	if (!unit.is_empty()) {
@@ -61,7 +61,7 @@ bool as_number(const String &p_text, double &r_value, const char *p_unit) {
 }
 
 // translate: none | <length> [<length>], scale: none | <number> [<number>]: always a Vector2, so a track keeps its type.
-Vector2 pair_value(const String &p_text, bool p_scale) {
+Vector2 css_proxy_pair_value(const String &p_text, bool p_scale) {
 	const String text = p_text.strip_edges();
 	const Vector2 none = p_scale ? Vector2(1, 1) : Vector2();
 	if (text.is_empty() || text == "none") {
@@ -69,10 +69,10 @@ Vector2 pair_value(const String &p_text, bool p_scale) {
 	}
 	const Vector<String> parts = text.split(" ", false);
 	double x = 0.0, y = 0.0;
-	if (!parts.is_empty() && (as_number(parts[0], x, p_scale ? "" : "px") || as_number(parts[0], x, ""))) {
+	if (!parts.is_empty() && (css_proxy_as_number(parts[0], x, p_scale ? "" : "px") || css_proxy_as_number(parts[0], x, ""))) {
 		y = p_scale ? x : 0.0;
 		if (parts.size() > 1) {
-			if (!as_number(parts[1], y, p_scale ? "" : "px") && !as_number(parts[1], y, "")) {
+			if (!css_proxy_as_number(parts[1], y, p_scale ? "" : "px") && !css_proxy_as_number(parts[1], y, "")) {
 				return none;
 			}
 		}
@@ -87,24 +87,24 @@ Variant html_css_typed_value(const StringName &p_property, const String &p_text,
 	const String name = p_property;
 	if (name == "translate" || name == "transform-origin" || name == "object-position") {
 		if (name == "translate") {
-			return pair_value(p_text, false);
+			return css_proxy_pair_value(p_text, false);
 		}
 		const Vector<String> parts = p_text.strip_edges().split(" ", false);
 		double x = 0.0, y = 0.0;
-		if (parts.size() == 2 && as_number(parts[0], x, "px") && as_number(parts[1], y, "px")) {
+		if (parts.size() == 2 && css_proxy_as_number(parts[0], x, "px") && css_proxy_as_number(parts[1], y, "px")) {
 			return Vector2((float)x, (float)y);
 		}
 		return p_text;
 	}
 	if (name == "scale") {
-		return pair_value(p_text, true);
+		return css_proxy_pair_value(p_text, true);
 	}
 	if (name == "rotate") {
 		double a = 0.0;
 		if (p_text.strip_edges() == "none") {
 			return 0.0;
 		}
-		return as_number(p_text, a, "deg") ? Variant(a) : Variant(p_text);
+		return css_proxy_as_number(p_text, a, "deg") ? Variant(a) : Variant(p_text);
 	}
 	if ((name == "width" || name == "height") && !p_text.strip_edges().ends_with("px")) {
 		return name == "width" ? p_size.x : p_size.y;

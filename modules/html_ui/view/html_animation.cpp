@@ -49,7 +49,7 @@ namespace HtmlUI {
 
 namespace {
 
-bool value_is_valid(const StringName &p_property, const String &p_text) {
+bool animation_value_is_valid(const StringName &p_property, const String &p_text) {
 	CssTokenList toks;
 	css_tokenize(p_text, toks);
 	while (!toks.is_empty() && (toks[toks.size() - 1].type == CSS_TOKEN_EOF || toks[toks.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
@@ -59,11 +59,11 @@ bool value_is_valid(const StringName &p_property, const String &p_text) {
 }
 
 // The first of the candidates the property accepts (a bare number for opacity, px for a width, deg for a rotation).
-String number_text(const StringName &p_property, double p_value) {
+String animation_number_text(const StringName &p_property, double p_value) {
 	const String n = css_format_number(p_value);
 	static const char *units[3] = { "", "px", "deg" };
 	for (int i = 0; i < 3; i++) {
-		if (value_is_valid(p_property, n + units[i])) {
+		if (animation_value_is_valid(p_property, n + units[i])) {
 			return n + units[i];
 		}
 	}
@@ -114,7 +114,7 @@ String html_css_value_text(const StringName &p_property, const Variant &p_value)
 			return String(p_value);
 		case Variant::INT:
 		case Variant::FLOAT:
-			return number_text(p_property, (double)p_value);
+			return animation_number_text(p_property, (double)p_value);
 		case Variant::BOOL:
 			return (bool)p_value ? "1" : "0";
 		case Variant::COLOR: {
@@ -124,7 +124,7 @@ String html_css_value_text(const StringName &p_property, const Variant &p_value)
 		case Variant::VECTOR2: {
 			const Vector2 v = p_value;
 			const String px = css_format_number(v.x) + "px " + css_format_number(v.y) + "px";
-			if (value_is_valid(p_property, px)) {
+			if (animation_value_is_valid(p_property, px)) {
 				return px;
 			}
 			return css_format_number(v.x) + " " + css_format_number(v.y);
@@ -189,7 +189,7 @@ Variant html_css_value_variant(const String &p_text) {
 namespace {
 
 // A key of an options dictionary under either spelling.
-bool option(const Dictionary &p_dict, const char *p_camel, const char *p_snake, Variant &r_value) {
+bool dictionary_option(const Dictionary &p_dict, const char *p_camel, const char *p_snake, Variant &r_value) {
 	if (p_dict.has(String(p_camel))) {
 		r_value = p_dict[String(p_camel)];
 		return true;
@@ -201,7 +201,7 @@ bool option(const Dictionary &p_dict, const char *p_camel, const char *p_snake, 
 	return false;
 }
 
-double number_value(const Variant &p_value, bool &r_ok) {
+double animation_number_value(const Variant &p_value, bool &r_ok) {
 	r_ok = true;
 	switch (p_value.get_type()) {
 		case Variant::INT:
@@ -240,53 +240,53 @@ String html_parse_timing(const Variant &p_options, AnimationTimingSpec &r_timing
 	const Dictionary d = p_options;
 	Variant v;
 	bool ok = true;
-	if (option(d, "duration", "duration", v)) {
+	if (dictionary_option(d, "duration", "duration", v)) {
 		if (v.get_type() == Variant::STRING && String(v) == "auto") {
 			r_timing.duration = -1.0;
 		} else {
-			r_timing.duration = number_value(v, ok);
+			r_timing.duration = animation_number_value(v, ok);
 			if (!ok || r_timing.duration < 0.0) {
 				return "TypeError: duration must be a non-negative number or 'auto'.";
 			}
 		}
 	}
-	if (option(d, "delay", "delay", v)) {
-		r_timing.delay = number_value(v, ok);
+	if (dictionary_option(d, "delay", "delay", v)) {
+		r_timing.delay = animation_number_value(v, ok);
 		if (!ok) {
 			return "TypeError: delay must be a number.";
 		}
 	}
-	if (option(d, "endDelay", "end_delay", v)) {
-		r_timing.end_delay = number_value(v, ok);
+	if (dictionary_option(d, "endDelay", "end_delay", v)) {
+		r_timing.end_delay = animation_number_value(v, ok);
 		if (!ok) {
 			return "TypeError: endDelay must be a number.";
 		}
 	}
-	if (option(d, "iterations", "iterations", v)) {
-		r_timing.iterations = number_value(v, ok);
+	if (dictionary_option(d, "iterations", "iterations", v)) {
+		r_timing.iterations = animation_number_value(v, ok);
 		if (!ok) {
 			return "TypeError: iterations must be a number or INF.";
 		}
 	}
-	if (option(d, "iterationStart", "iteration_start", v)) {
-		r_timing.iteration_start = number_value(v, ok);
+	if (dictionary_option(d, "iterationStart", "iteration_start", v)) {
+		r_timing.iteration_start = animation_number_value(v, ok);
 		if (!ok) {
 			return "TypeError: iterationStart must be a number.";
 		}
 	}
-	if (option(d, "direction", "direction", v)) {
+	if (dictionary_option(d, "direction", "direction", v)) {
 		r_timing.direction = String(v);
 	}
-	if (option(d, "fill", "fill", v)) {
+	if (dictionary_option(d, "fill", "fill", v)) {
 		r_timing.fill = String(v);
 	}
-	if (option(d, "easing", "easing", v)) {
+	if (dictionary_option(d, "easing", "easing", v)) {
 		r_timing.easing = String(v);
 	}
-	if (option(d, "composite", "composite", v)) {
+	if (dictionary_option(d, "composite", "composite", v)) {
 		r_timing.composite = String(v);
 	}
-	if (r_id && option(d, "id", "id", v)) {
+	if (r_id && dictionary_option(d, "id", "id", v)) {
 		*r_id = String(v);
 	}
 	return String();
@@ -302,7 +302,7 @@ String keyframe_from_dictionary(const Dictionary &p_dict, AnimationKeyframeSpec 
 		if (key == "offset") {
 			if (value.get_type() != Variant::NIL) {
 				bool ok = true;
-				r_out.offset = number_value(value, ok);
+				r_out.offset = animation_number_value(value, ok);
 				if (!ok) {
 					return "TypeError: a keyframe offset must be a number or null.";
 				}
@@ -397,7 +397,7 @@ String html_parse_keyframes(const Variant &p_keyframes, Vector<AnimationKeyframe
 	for (int i = 0; i < count; i++) {
 		Variant o = pick(offsets, i);
 		bool ok = true;
-		double off = o.get_type() == Variant::NIL ? -1.0 : number_value(o, ok);
+		double off = o.get_type() == Variant::NIL ? -1.0 : animation_number_value(o, ok);
 		if (!ok) {
 			return "TypeError: a keyframe offset must be a number or null.";
 		}
@@ -510,7 +510,7 @@ void HtmlAnimation::set_current_time(const Variant &p_time) {
 		_report(view->style_engine.animation_command(view->dom, node, uid, ANIM_CLEAR_CURRENT_TIME));
 	} else {
 		bool ok = true;
-		const double t = number_value(p_time, ok);
+		const double t = animation_number_value(p_time, ok);
 		ERR_FAIL_COND_MSG(!ok, "HtmlAnimation: the current time is a number of milliseconds or null.");
 		_report(view->style_engine.animation_command(view->dom, node, uid, ANIM_SET_CURRENT_TIME, t));
 	}
@@ -532,7 +532,7 @@ void HtmlAnimation::set_start_time(const Variant &p_time) {
 		_report(view->style_engine.animation_command(view->dom, node, uid, ANIM_CLEAR_START_TIME));
 	} else {
 		bool ok = true;
-		const double t = number_value(p_time, ok);
+		const double t = animation_number_value(p_time, ok);
 		ERR_FAIL_COND_MSG(!ok, "HtmlAnimation: the start time is a number of milliseconds or null.");
 		_report(view->style_engine.animation_command(view->dom, node, uid, ANIM_SET_START_TIME, t));
 	}
@@ -707,7 +707,7 @@ HtmlAnimation::~HtmlAnimation() {
 		if (it && it->value == this) {
 			view->animation_handles.remove(it);
 		}
-		view->style_engine.animation_command(view->dom, node, uid, ANIM_RELEASE);
+		(void)view->style_engine.animation_command(view->dom, node, uid, ANIM_RELEASE);
 	}
 }
 
@@ -805,7 +805,7 @@ Ref<HtmlAnimation> HtmlView::get_animation_handle(NodeId p_node, uint32_t p_uid,
 	a->uid = p_uid;
 	a->kind = p_kind;
 	animation_handles[p_uid] = a.ptr();
-	style_engine.animation_command(dom, p_node, p_uid, ANIM_RETAIN);
+	(void)style_engine.animation_command(dom, p_node, p_uid, ANIM_RETAIN);
 	return a;
 }
 

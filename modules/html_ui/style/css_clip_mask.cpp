@@ -518,7 +518,6 @@ String css_serialize_box_reflect(const BoxReflect &p_r, const String &p_image) {
 	return out;
 }
 
-
 // ---- mask-* longhands, text stroke, paint-order ----
 
 namespace {

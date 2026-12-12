@@ -141,7 +141,7 @@ EffectResult css_effect_compute(const EffectTiming &p_timing, bool p_has_local, 
 
 namespace {
 
-Length add_lengths(const Length &p_a, const Length &p_b) {
+Length script_add_lengths(const Length &p_a, const Length &p_b) {
 	if (p_a.kind != Length::FIXED || p_b.kind != Length::FIXED) {
 		return p_b;
 	}
@@ -176,7 +176,7 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 		case CSS_ANIM_NUMBER: {
 			if (Length *lu = css_length_field(p_prop, under)) {
 				if (Length *lv = css_length_field(p_prop, value)) {
-					*css_length_field(p_prop, r_out) = add_lengths(*lu, *lv);
+					*css_length_field(p_prop, r_out) = script_add_lengths(*lu, *lv);
 					return true;
 				}
 			}
@@ -219,8 +219,8 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 						TransformFunction &f = list.write[i];
 						const TransformFunction &g = p_value.transform[i];
 						if (f.kind == TransformFunction::TRANSLATE) {
-							f.args[0] = add_lengths(f.args[0], g.args[0]);
-							f.args[1] = add_lengths(f.args[1], g.args[1]);
+							f.args[0] = script_add_lengths(f.args[0], g.args[0]);
+							f.args[1] = script_add_lengths(f.args[1], g.args[1]);
 						} else if (f.kind == TransformFunction::SCALE) {
 							f.args[0].px = f.args[0].px + g.args[0].px - 1.0f;
 							f.args[1].px = f.args[1].px + g.args[1].px - 1.0f;
@@ -275,8 +275,8 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 			if (i < 0 || i > 3) {
 				break;
 			}
-			r_out.border_radius[i].horizontal = add_lengths(p_under.border_radius[i].horizontal, p_value.border_radius[i].horizontal);
-			r_out.border_radius[i].vertical = add_lengths(p_under.border_radius[i].vertical, p_value.border_radius[i].vertical);
+			r_out.border_radius[i].horizontal = script_add_lengths(p_under.border_radius[i].horizontal, p_value.border_radius[i].horizontal);
+			r_out.border_radius[i].vertical = script_add_lengths(p_under.border_radius[i].vertical, p_value.border_radius[i].vertical);
 			return true;
 		}
 		default:
@@ -290,7 +290,7 @@ bool css_composite_property(CssProp p_prop, const ComputedStyle &p_under, const 
 
 namespace {
 
-bool parse_direction(const String &p_text, uint8_t &r_out) {
+bool script_parse_direction(const String &p_text, uint8_t &r_out) {
 	if (p_text == "normal") {
 		r_out = 0;
 	} else if (p_text == "reverse") {
@@ -305,12 +305,12 @@ bool parse_direction(const String &p_text, uint8_t &r_out) {
 	return true;
 }
 
-String direction_name(uint8_t p_value) {
+String script_direction_name(uint8_t p_value) {
 	static const char *names[4] = { "normal", "reverse", "alternate", "alternate-reverse" };
 	return names[p_value & 3];
 }
 
-bool parse_fill(const String &p_text, uint8_t &r_out) {
+bool script_parse_fill(const String &p_text, uint8_t &r_out) {
 	if (p_text == "none" || p_text == "auto") {
 		r_out = 0;
 	} else if (p_text == "forwards") {
@@ -325,12 +325,12 @@ bool parse_fill(const String &p_text, uint8_t &r_out) {
 	return true;
 }
 
-String fill_name(uint8_t p_value) {
+String script_fill_name(uint8_t p_value) {
 	static const char *names[4] = { "none", "forwards", "backwards", "both" };
 	return names[p_value & 3];
 }
 
-int8_t parse_composite(const String &p_text) {
+int8_t script_parse_composite(const String &p_text) {
 	if (p_text.is_empty() || p_text == "auto") {
 		return -1;
 	}
@@ -346,12 +346,12 @@ int8_t parse_composite(const String &p_text) {
 	return -2;
 }
 
-String composite_name(int8_t p_value) {
+String script_composite_name(int8_t p_value) {
 	static const char *names[3] = { "replace", "add", "accumulate" };
 	return p_value < 0 ? String("auto") : String(names[p_value % 3]);
 }
 
-void trim_tokens(CssTokenList &r_tokens) {
+void script_trim_tokens(CssTokenList &r_tokens) {
 	while (!r_tokens.is_empty() && (r_tokens[r_tokens.size() - 1].type == CSS_TOKEN_EOF || r_tokens[r_tokens.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
 		r_tokens.remove_at(r_tokens.size() - 1);
 	}
@@ -368,7 +368,7 @@ bool parse_easing_text(const String &p_text, EasingFunction &r_out) {
 	}
 	CssTokenList toks;
 	css_tokenize(p_text, toks);
-	trim_tokens(toks);
+	script_trim_tokens(toks);
 	ComputedStyle dummy;
 	StyleContext ctx;
 	ctx.style = &dummy;
@@ -398,16 +398,16 @@ String timing_from_spec(const AnimationTimingSpec &p_spec, EffectTiming &r_timin
 		return "TypeError: duration must be a non-negative number or auto.";
 	}
 	r_timing.duration = p_spec.duration < 0.0 ? 0.0 : p_spec.duration / 1000.0;
-	if (!parse_direction(p_spec.direction, r_timing.direction)) {
+	if (!script_parse_direction(p_spec.direction, r_timing.direction)) {
 		return "TypeError: direction must be normal, reverse, alternate or alternate-reverse.";
 	}
-	if (!parse_fill(p_spec.fill, r_timing.fill)) {
+	if (!script_parse_fill(p_spec.fill, r_timing.fill)) {
 		return "TypeError: fill must be none, forwards, backwards, both or auto.";
 	}
 	if (!parse_easing_text(p_spec.easing, r_timing.easing)) {
 		return "TypeError: easing is not a valid CSS easing function.";
 	}
-	r_composite = parse_composite(p_spec.composite);
+	r_composite = script_parse_composite(p_spec.composite);
 	if (r_composite < -1) {
 		return "TypeError: composite must be replace, add or accumulate.";
 	}
@@ -439,14 +439,14 @@ String keyframes_from_spec(const Vector<AnimationKeyframeSpec> &p_specs, Vector<
 			return "TypeError: A keyframe easing is not a valid CSS easing function.";
 		}
 		k.easing_text = spec.easing;
-		k.composite = parse_composite(spec.composite);
+		k.composite = script_parse_composite(spec.composite);
 		if (k.composite < -1) {
 			return "TypeError: A keyframe composite must be replace, add, accumulate or auto.";
 		}
 		for (const Pair<StringName, String> &prop : spec.properties) {
 			CssTokenList toks;
 			css_tokenize(prop.second, toks);
-			trim_tokens(toks);
+			script_trim_tokens(toks);
 			if (toks.is_empty() || !css_declaration_is_valid(prop.first, toks)) {
 				continue; // a value the property does not take is left out, as the browsers do
 			}
@@ -501,7 +501,7 @@ Vector<AnimationKeyframeSpec> keyframes_to_spec(const Vector<ScriptKeyframe> &p_
 		spec.offset = k.offset_user ? k.offset : -1.0;
 		spec.computed_offset = k.offset;
 		spec.easing = k.easing_text.is_empty() ? String("linear") : css_serialize_easing(k.easing);
-		spec.composite = composite_name(k.composite);
+		spec.composite = script_composite_name(k.composite);
 		for (const CssDeclaration &d : k.decls) {
 			spec.properties.push_back(Pair<StringName, String>(d.name, css_serialize_tokens(d.value)));
 		}
@@ -522,7 +522,7 @@ struct AnimTarget {
 	EffectTiming timing;
 };
 
-AnimTarget find_target(HashMap<NodeId, ElementAnim> &p_anims, NodeId p_node, uint32_t p_uid) {
+AnimTarget script_find_target(HashMap<NodeId, ElementAnim> &p_anims, NodeId p_node, uint32_t p_uid) {
 	AnimTarget t;
 	ElementAnim *ea = p_anims.getptr(p_node);
 	if (!ea) {
@@ -803,7 +803,7 @@ double StyleEngine::get_timeline_time() const {
 
 bool StyleEngine::get_animation_info(NodeId p_node, uint32_t p_uid, AnimationInfo &r_info) const {
 	Impl &I = *impl;
-	AnimTarget t = find_target(I.anims, p_node, p_uid);
+	AnimTarget t = script_find_target(I.anims, p_node, p_uid);
 	if (!t.found) {
 		return false;
 	}
@@ -843,13 +843,13 @@ bool StyleEngine::get_animation_info(NodeId p_node, uint32_t p_uid, AnimationInf
 	ts.iteration_start = t.timing.iteration_start;
 	ts.iterations = t.timing.iterations;
 	ts.duration = t.timing.duration * 1000.0;
-	ts.direction = direction_name(t.timing.direction);
-	ts.fill = t.rt ? String("backwards") : fill_name(t.timing.fill);
+	ts.direction = script_direction_name(t.timing.direction);
+	ts.fill = t.rt ? String("backwards") : script_fill_name(t.timing.fill);
 	if (t.sa && t.sa->timing.fill == 0) {
 		ts.fill = "auto";
 	}
 	ts.easing = css_serialize_easing(t.timing.easing);
-	ts.composite = t.sa ? composite_name(t.sa->composite) : String("replace");
+	ts.composite = t.sa ? script_composite_name(t.sa->composite) : String("replace");
 	r_info.end_time = t.timing.end_time() * 1000.0;
 	r_info.active_duration = t.timing.active_duration() * 1000.0;
 	if (!idle) {
@@ -935,7 +935,7 @@ Vector<AnimationHandle> StyleEngine::get_animations(const Dom &p_dom, NodeId p_n
 			}
 		}
 		for (const RunningAnimation &ra : ea->animations) {
-			AnimTarget t = find_target(I.anims, n, ra.uid);
+			AnimTarget t = script_find_target(I.anims, n, ra.uid);
 			if (t.found && relevant(t)) {
 				AnimationHandle h;
 				h.node = n;
@@ -945,7 +945,7 @@ Vector<AnimationHandle> StyleEngine::get_animations(const Dom &p_dom, NodeId p_n
 			}
 		}
 		for (const ScriptAnimation &sa : ea->scripts) {
-			AnimTarget t = find_target(I.anims, n, sa.uid);
+			AnimTarget t = script_find_target(I.anims, n, sa.uid);
 			if (t.found && relevant(t)) {
 				AnimationHandle h;
 				h.node = n;
@@ -959,7 +959,7 @@ Vector<AnimationHandle> StyleEngine::get_animations(const Dom &p_dom, NodeId p_n
 }
 
 Vector<AnimationKeyframeSpec> StyleEngine::get_animation_keyframes(NodeId p_node, uint32_t p_uid) const {
-	AnimTarget t = find_target(impl->anims, p_node, p_uid);
+	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found || !t.sa) {
 		return Vector<AnimationKeyframeSpec>();
 	}
@@ -968,7 +968,7 @@ Vector<AnimationKeyframeSpec> StyleEngine::get_animation_keyframes(NodeId p_node
 
 Vector<StringName> StyleEngine::get_animation_properties(NodeId p_node, uint32_t p_uid) const {
 	Vector<StringName> out;
-	AnimTarget t = find_target(impl->anims, p_node, p_uid);
+	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found) {
 		return out;
 	}
@@ -989,7 +989,7 @@ Vector<StringName> StyleEngine::get_animation_properties(NodeId p_node, uint32_t
 // ---- Changing ----
 
 String StyleEngine::set_animation_timing(NodeId p_node, uint32_t p_uid, const AnimationTimingSpec &p_timing) {
-	AnimTarget t = find_target(impl->anims, p_node, p_uid);
+	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found) {
 		return "InvalidStateError: the animation is gone.";
 	}
@@ -1009,7 +1009,7 @@ String StyleEngine::set_animation_timing(NodeId p_node, uint32_t p_uid, const An
 }
 
 String StyleEngine::set_animation_id(NodeId p_node, uint32_t p_uid, const String &p_id) {
-	AnimTarget t = find_target(impl->anims, p_node, p_uid);
+	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found || !t.sa) {
 		return "InvalidStateError: only an animation made from script has an id of its own.";
 	}
@@ -1018,7 +1018,7 @@ String StyleEngine::set_animation_id(NodeId p_node, uint32_t p_uid, const String
 }
 
 String StyleEngine::set_animation_keyframes(Dom &p_dom, NodeId p_node, uint32_t p_uid, const Vector<AnimationKeyframeSpec> &p_keyframes) {
-	AnimTarget t = find_target(impl->anims, p_node, p_uid);
+	AnimTarget t = script_find_target(impl->anims, p_node, p_uid);
 	if (!t.found || !t.sa) {
 		return "InvalidStateError: only the keyframes of an animation made from script can change.";
 	}
@@ -1035,7 +1035,7 @@ String StyleEngine::set_animation_keyframes(Dom &p_dom, NodeId p_node, uint32_t 
 
 String StyleEngine::animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid, AnimationCommand p_command, double p_value) {
 	Impl &I = *impl;
-	AnimTarget t = find_target(I.anims, p_node, p_uid);
+	AnimTarget t = script_find_target(I.anims, p_node, p_uid);
 	if (!t.found) {
 		return (p_command == ANIM_RETAIN || p_command == ANIM_RELEASE) ? String() : String("InvalidStateError: the animation is not running any more.");
 	}

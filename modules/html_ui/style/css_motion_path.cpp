@@ -42,7 +42,7 @@ namespace {
 const char *RAY_SIZES[5] = { "closest-side", "closest-corner", "farthest-side", "farthest-corner", "sides" };
 const char *BOX_NAMES[6] = { "border-box", "padding-box", "content-box", "fill-box", "stroke-box", "view-box" };
 
-bool read_box(TokenReader &r, uint8_t &r_box) {
+bool motion_read_box(TokenReader &r, uint8_t &r_box) {
 	const CssToken *k = r.peek();
 	if (!k || k->type != CSS_TOKEN_IDENT) {
 		return false;
@@ -146,7 +146,7 @@ bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, Mot
 	m.box_written = false;
 	uint8_t box = 0;
 	bool have_box = false;
-	if (read_box(r_reader, box)) {
+	if (motion_read_box(r_reader, box)) {
 		have_box = true;
 	}
 	const CssToken *p = r_reader.peek();
@@ -182,7 +182,7 @@ bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, Mot
 	} else {
 		m.path = MotionStyle::PATH_BOX;
 	}
-	if (!have_box && read_box(r_reader, box)) {
+	if (!have_box && motion_read_box(r_reader, box)) {
 		have_box = true;
 	}
 	if (have_box) {

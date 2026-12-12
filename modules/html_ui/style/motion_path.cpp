@@ -39,7 +39,7 @@ namespace HtmlUI {
 
 namespace {
 
-struct Contour {
+struct MotionContour {
 	LocalVector<Vector2> pts;
 	LocalVector<uint8_t> smooth; // per vertex: 1 inside a curve (the direction there is the mean of its two chords), 0 at a corner
 	LocalVector<double> cum; // cum[i]: the length up to pts[i]
@@ -76,12 +76,12 @@ struct Contour {
 	}
 };
 
-struct Outline {
-	LocalVector<Contour> contours;
+struct MotionOutline {
+	LocalVector<MotionContour> contours;
 	bool wraps = false; // a closed outline on its own: the distance goes round
 	double length() const {
 		double l = 0.0;
-		for (const Contour &c : contours) {
+		for (const MotionContour &c : contours) {
 			l += c.length();
 		}
 		return l;
@@ -102,7 +102,7 @@ struct Outline {
 			d = CLAMP(d, 0.0, total);
 		}
 		for (uint32_t ci = 0; ci < contours.size(); ci++) {
-			const Contour &c = contours[ci];
+			const MotionContour &c = contours[ci];
 			const double len = c.length();
 			if (d > len && ci + 1 < contours.size()) {
 				d -= len;
@@ -145,10 +145,10 @@ struct Outline {
 
 // ---- SVG path data ----
 
-struct PathReader {
+struct MotionPathReader {
 	const String &s;
 	int i = 0;
-	PathReader(const String &p_s) :
+	MotionPathReader(const String &p_s) :
 			s(p_s) {}
 	void skip() {
 		while (i < s.length() && (s[i] == ' ' || s[i] == ',' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) {
@@ -216,7 +216,7 @@ struct PathReader {
 	}
 };
 
-void add_cubic(Contour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2 &p2, const Vector2 &p3) {
+void motion_add_cubic(MotionContour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2 &p2, const Vector2 &p3) {
 	const double hull = p0.distance_to(p1) + p1.distance_to(p2) + p2.distance_to(p3);
 	const int n = CLAMP((int)Math::ceil(hull / 2.0), 12, 400);
 	for (int k = 1; k <= n; k++) {
@@ -226,7 +226,7 @@ void add_cubic(Contour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2
 	}
 }
 
-void add_quad(Contour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2 &p2) {
+void motion_add_quad(MotionContour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2 &p2) {
 	const double hull = p0.distance_to(p1) + p1.distance_to(p2);
 	const int n = CLAMP((int)Math::ceil(hull / 2.0), 10, 400);
 	for (int k = 1; k <= n; k++) {
@@ -236,7 +236,7 @@ void add_quad(Contour &r_c, const Vector2 &p0, const Vector2 &p1, const Vector2 
 }
 
 // SVG arc (F.6.5): the endpoint form to a centre and angles, then sampled.
-void add_arc(Contour &r_c, const Vector2 &p_from, double rx, double ry, double p_rot_deg, bool p_large, bool p_sweep, const Vector2 &p_to) {
+void motion_add_arc(MotionContour &r_c, const Vector2 &p_from, double rx, double ry, double p_rot_deg, bool p_large, bool p_sweep, const Vector2 &p_to) {
 	if (p_from == p_to) {
 		return;
 	}
@@ -284,9 +284,9 @@ void add_arc(Contour &r_c, const Vector2 &p_from, double rx, double ry, double p
 	}
 }
 
-bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_out) {
-	PathReader r(p_data);
-	Contour cur;
+bool motion_parse_svg_path(const String &p_data, const Vector2 &p_origin, MotionOutline &r_out) {
+	MotionPathReader r(p_data);
+	MotionContour cur;
 	bool have_cur = false;
 	Vector2 pos, start, last_ctrl;
 	char32_t cmd = 0, prev = 0;
@@ -295,7 +295,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 			cur.finish();
 			r_out.contours.push_back(cur);
 		}
-		cur = Contour();
+		cur = MotionContour();
 		have_cur = false;
 	};
 	auto begin_at = [&](const Vector2 &p) {
@@ -380,7 +380,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 					return false;
 				}
 				const Vector2 c1 = base + Vector2((float)v[0], (float)v[1]), c2 = base + Vector2((float)v[2], (float)v[3]), e = base + Vector2((float)v[4], (float)v[5]);
-				add_cubic(cur, pos, c1, c2, e);
+				motion_add_cubic(cur, pos, c1, c2, e);
 				last_ctrl = c2;
 				pos = e;
 			} break;
@@ -390,7 +390,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 				}
 				const Vector2 c1 = (prev == 'C' || prev == 'S') ? pos * 2.0f - last_ctrl : pos;
 				const Vector2 c2 = base + Vector2((float)v[0], (float)v[1]), e = base + Vector2((float)v[2], (float)v[3]);
-				add_cubic(cur, pos, c1, c2, e);
+				motion_add_cubic(cur, pos, c1, c2, e);
 				last_ctrl = c2;
 				pos = e;
 			} break;
@@ -399,7 +399,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 					return false;
 				}
 				const Vector2 c1 = base + Vector2((float)v[0], (float)v[1]), e = base + Vector2((float)v[2], (float)v[3]);
-				add_quad(cur, pos, c1, e);
+				motion_add_quad(cur, pos, c1, e);
 				last_ctrl = c1;
 				pos = e;
 			} break;
@@ -409,7 +409,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 				}
 				const Vector2 c1 = (prev == 'Q' || prev == 'T') ? pos * 2.0f - last_ctrl : pos;
 				const Vector2 e = base + Vector2((float)v[0], (float)v[1]);
-				add_quad(cur, pos, c1, e);
+				motion_add_quad(cur, pos, c1, e);
 				last_ctrl = c1;
 				pos = e;
 			} break;
@@ -419,7 +419,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 					return false;
 				}
 				const Vector2 e = base + Vector2((float)v[3], (float)v[4]);
-				add_arc(cur, pos, v[0], v[1], v[2], large, sweep, e);
+				motion_add_arc(cur, pos, v[0], v[1], v[2], large, sweep, e);
 				pos = e;
 				last_ctrl = pos;
 			} break;
@@ -435,7 +435,7 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 			r_out.contours.remove_at(i);
 		}
 	}
-	for (Contour &c : r_out.contours) {
+	for (MotionContour &c : r_out.contours) {
 		for (Vector2 &p : c.pts) {
 			p += p_origin;
 		}
@@ -446,8 +446,8 @@ bool parse_svg_path(const String &p_data, const Vector2 &p_origin, Outline &r_ou
 
 // ---- Basic shapes ----
 
-void add_ellipse(Outline &r_out, const Vector2 &c, double rx, double ry) {
-	Contour k;
+void motion_add_ellipse(MotionOutline &r_out, const Vector2 &c, double rx, double ry) {
+	MotionContour k;
 	const int n = 720;
 	for (int i = 0; i <= n; i++) {
 		const double t = Math::TAU * i / n;
@@ -459,7 +459,7 @@ void add_ellipse(Outline &r_out, const Vector2 &c, double rx, double ry) {
 	r_out.wraps = true;
 }
 
-void add_rounded_rect(Outline &r_out, const Rect2 &p_rect, const Vector2 p_radii[4]) {
+void motion_add_rounded_rect(MotionOutline &r_out, const Rect2 &p_rect, const Vector2 p_radii[4]) {
 	// The corners are quarter ellipses; the outline starts at the end of the top left corner and goes clockwise.
 	Vector2 rad[4];
 	for (int i = 0; i < 4; i++) {
@@ -478,7 +478,7 @@ void add_rounded_rect(Outline &r_out, const Rect2 &p_rect, const Vector2 p_radii
 	for (int i = 0; i < 4; i++) {
 		rad[i] *= (float)f;
 	}
-	Contour k;
+	MotionContour k;
 	const float l = p_rect.position.x, t = p_rect.position.y, r = l + p_rect.size.x, b = t + p_rect.size.y;
 	auto arc = [&](float cx, float cy, float rx, float ry, double a0) {
 		if (rx <= 0.0f || ry <= 0.0f) {
@@ -509,7 +509,7 @@ void add_rounded_rect(Outline &r_out, const Rect2 &p_rect, const Vector2 p_radii
 	}
 	k.add(Vector2(l + rad[0].x, t));
 	// Drop repeated points: they would give a segment no direction.
-	Contour clean;
+	MotionContour clean;
 	for (const Vector2 &p : k.pts) {
 		if (clean.pts.is_empty() || clean.pts[clean.pts.size() - 1].distance_squared_to(p) > 1e-10f) {
 			clean.add(p);
@@ -521,13 +521,13 @@ void add_rounded_rect(Outline &r_out, const Rect2 &p_rect, const Vector2 p_radii
 	r_out.wraps = true;
 }
 
-bool build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_element, Outline &r_out) {
+bool motion_build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_element, MotionOutline &r_out) {
 	const BasicShape &s = m.shape;
 	const Vector2 size = p_ref.size;
 	switch (s.kind) {
 		case BasicShape::PATH:
 			// A path() is measured from the element's own box (Chrome), whatever the coordinate box.
-			return parse_svg_path(s.path, p_element.position, r_out);
+			return motion_parse_svg_path(s.path, p_element.position, r_out);
 		case BasicShape::CIRCLE:
 		case BasicShape::ELLIPSE: {
 			const Vector2 c = p_ref.position + Vector2(s.center[0].resolve(size.x), s.center[1].resolve(size.y));
@@ -551,7 +551,7 @@ bool build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_elemen
 				}
 				rad[a] = MAX(rad[a], 0.0);
 			}
-			add_ellipse(r_out, c, rad[0], s.kind == BasicShape::CIRCLE ? rad[0] : rad[1]);
+			motion_add_ellipse(r_out, c, rad[0], s.kind == BasicShape::CIRCLE ? rad[0] : rad[1]);
 			return true;
 		}
 		case BasicShape::INSET: {
@@ -561,14 +561,14 @@ bool build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_elemen
 			for (int i = 0; i < 4; i++) {
 				radii[i] = Vector2(s.corner[i][0].resolve(box.size.x), s.corner[i][1].resolve(box.size.y));
 			}
-			add_rounded_rect(r_out, box, radii);
+			motion_add_rounded_rect(r_out, box, radii);
 			return true;
 		}
 		case BasicShape::POLYGON: {
 			if (s.points.size() < 4) {
 				return false;
 			}
-			Contour k;
+			MotionContour k;
 			for (int i = 0; i + 1 < s.points.size(); i += 2) {
 				k.add(p_ref.position + Vector2(s.points[i].resolve(size.x), s.points[i + 1].resolve(size.y)));
 			}
@@ -583,14 +583,14 @@ bool build_shape(const MotionStyle &m, const Rect2 &p_ref, const Rect2 &p_elemen
 	return false;
 }
 
-struct Motion {
+struct MotionSample {
 	Vector2 point; // layout coordinates
 	double angle = 0.0; // degrees, clockwise from +x
 	double length = 0.0; // what a percentage distance is of
 	bool ok = false;
 };
 
-Rect2 reference_box(const MotionStyle &m, const MotionBoxes &p_boxes) {
+Rect2 motion_reference_box(const MotionStyle &m, const MotionBoxes &p_boxes) {
 	switch (m.box) {
 		case 1:
 			return p_boxes.padding;
@@ -602,14 +602,14 @@ Rect2 reference_box(const MotionStyle &m, const MotionBoxes &p_boxes) {
 	}
 }
 
-Motion compute(const ComputedStyle &p_style, const Rect2 &p_rect, const MotionBoxes &p_boxes_in, Vector2 *r_ext_dir_extent) {
+MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, const MotionBoxes &p_boxes_in) {
 	const MotionStyle &m = p_style.motion;
-	Motion out;
+	MotionSample out;
 	MotionBoxes boxes = p_boxes_in;
 	if (!boxes.valid) {
 		boxes.border = boxes.padding = boxes.content = p_rect;
 	}
-	const Rect2 ref = reference_box(m, boxes);
+	const Rect2 ref = motion_reference_box(m, boxes);
 	const Vector2 own_size = p_rect.size;
 	Vector2 anchor(p_style.transform_origin[0].resolve(own_size.x), p_style.transform_origin[1].resolve(own_size.y));
 	if (!m.anchor_auto) {
@@ -678,14 +678,14 @@ Motion compute(const ComputedStyle &p_style, const Rect2 &p_rect, const MotionBo
 		}
 		case MotionStyle::PATH_SHAPE:
 		case MotionStyle::PATH_BOX: {
-			Outline o;
+			MotionOutline o;
 			bool ok;
 			if (m.path == MotionStyle::PATH_BOX) {
 				Vector2 zero[4];
-				add_rounded_rect(o, ref, zero);
+				motion_add_rounded_rect(o, ref, zero);
 				ok = true;
 			} else {
-				ok = build_shape(m, ref, p_rect, o);
+				ok = motion_build_shape(m, ref, p_rect, o);
 			}
 			if (!ok || o.contours.is_empty()) {
 				return out;
@@ -704,7 +704,7 @@ Motion compute(const ComputedStyle &p_style, const Rect2 &p_rect, const MotionBo
 } // namespace
 
 bool css_motion_point(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes &p_boxes, Vector2 &r_point, double &r_angle, double &r_length) {
-	const Motion mo = compute(p_style, p_border_rect, p_boxes, nullptr);
+	const MotionSample mo = compute_motion(p_style, p_border_rect, p_boxes);
 	if (!mo.ok) {
 		return false;
 	}
@@ -715,7 +715,7 @@ bool css_motion_point(const ComputedStyle &p_style, const Rect2 &p_border_rect, 
 }
 
 String css_svg_path_canonical(const String &p_data) {
-	PathReader r(p_data);
+	MotionPathReader r(p_data);
 	String out;
 	Vector2 pos, start;
 	char32_t cmd = 0;
@@ -873,7 +873,7 @@ bool css_svg_path_lerp(const String &p_a, const String &p_b, double p_t, String 
 }
 
 bool css_motion_matrix(const ComputedStyle &p_style, const Rect2 &p_border_rect, const MotionBoxes &p_boxes, Matrix4 &r_matrix) {
-	const Motion mo = compute(p_style, p_border_rect, p_boxes, nullptr);
+	const MotionSample mo = compute_motion(p_style, p_border_rect, p_boxes);
 	if (!mo.ok) {
 		return false;
 	}
