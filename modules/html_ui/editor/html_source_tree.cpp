@@ -118,6 +118,7 @@ struct Scanner {
 	// Sets the end of an element closed without an end tag: after its last non-blank content.
 	void close_implicitly(int p_node) {
 		HtmlSourceNode &n = tree.nodes.write[p_node];
+		n.implicit_end = true;
 		int end = n.start_tag_span.end;
 		for (int i = n.children.size() - 1; i >= 0; i--) {
 			const HtmlSourceNode &c = tree.nodes[n.children[i]];
@@ -137,13 +138,14 @@ struct Scanner {
 		n.span.end = end;
 	}
 
-	void pop_to(int p_stack_index, int p_end_of_closed) {
+	void pop_to(int p_stack_index, int p_end_of_closed, int p_end_tag_begin) {
 		// Closes stack[p_stack_index] with an explicit end at p_end_of_closed, the elements above it implicitly.
 		while (stack.size() - 1 > p_stack_index) {
 			close_implicitly(stack[stack.size() - 1]);
 			stack.resize(stack.size() - 1);
 		}
 		tree.nodes.write[stack[p_stack_index]].span.end = p_end_of_closed;
+		tree.nodes.write[stack[p_stack_index]].end_tag_span = { p_end_tag_begin, p_end_of_closed };
 		stack.resize(p_stack_index);
 	}
 
@@ -181,6 +183,7 @@ struct Scanner {
 			i++;
 		}
 		String tag = src.substr(name_begin, i - name_begin).to_lower();
+		const int name_end = i;
 		int gt = find_tag_end(i);
 		int tag_end = MIN(gt + 1, len);
 
@@ -195,6 +198,9 @@ struct Scanner {
 			n.tag = tag;
 			n.start_tag_span = { p_pos, tag_end };
 			n.span = { p_pos, tag_end };
+			n.name_span = { name_begin, name_end };
+			n.start_tag_unterminated = gt >= len;
+			n.self_closing = gt < len && gt > p_pos + 1 && src[gt - 1] == '/';
 		}
 
 		// Attributes.
@@ -214,6 +220,7 @@ struct Scanner {
 				i++; // A stray '='.
 				continue;
 			}
+			attr.name_span = { ab, i };
 			attr.name = src.substr(ab, i - ab).to_lower();
 			int j = i;
 			while (j < gt && SourceText::is_space(src[j])) {
@@ -221,6 +228,7 @@ struct Scanner {
 			}
 			int ae = i;
 			if (j < gt && src[j] == '=') {
+				attr.has_value = true;
 				j++;
 				while (j < gt && SourceText::is_space(src[j])) {
 					j++;
@@ -228,6 +236,7 @@ struct Scanner {
 				int vb, ve;
 				if (j < gt && (src[j] == '"' || src[j] == '\'')) {
 					char32_t q = src[j];
+					attr.quote = q;
 					vb = j + 1;
 					ve = vb;
 					while (ve < gt && src[ve] != q) {
@@ -236,6 +245,7 @@ struct Scanner {
 					ae = MIN(ve + 1, len);
 					if (ve >= gt && !(ve < len && src[ve] == q)) {
 						ae = ve;
+						attr.unterminated = true;
 					}
 				} else {
 					vb = j;
@@ -279,10 +289,12 @@ struct Scanner {
 			}
 			if (close >= 0) {
 				int gt2 = find_tag_end(close + 2);
+				tree.nodes.write[node].end_tag_span = { close, MIN(gt2 + 1, len) };
 				tree.nodes.write[node].span.end = MIN(gt2 + 1, len);
 				pos = MIN(gt2 + 1, len);
 			} else {
 				tree.nodes.write[node].span.end = len;
+				tree.nodes.write[node].implicit_end = true;
 				pos = len;
 			}
 			return;
@@ -302,12 +314,15 @@ struct Scanner {
 					int end = e < 0 ? len : e + 3;
 					int c = tree.add_node(HtmlSourceNode::COMMENT, current_parent());
 					tree.nodes.write[c].span = { pos, end };
+					tree.nodes.write[c].unterminated = e < 0;
 					pos = end;
 					continue;
 				}
 				if (n == '!' || n == '?') {
 					int gt = find_tag_end(pos);
-					pos = MIN(gt + 1, len);
+					const int directive_end = MIN(gt + 1, len);
+					tree.directives.push_back({ pos, directive_end });
+					pos = directive_end;
 					continue;
 				}
 				if (n == '/') {
@@ -319,11 +334,19 @@ struct Scanner {
 					String tag = src.substr(nb, i - nb).to_lower();
 					int gt = find_tag_end(i);
 					int end = MIN(gt + 1, len);
+					bool matched = false;
 					for (int s = stack.size() - 1; s >= 0; s--) {
 						if (tree.nodes[stack[s]].tag == tag) {
-							pop_to(s, end);
+							pop_to(s, end, pos);
+							matched = true;
 							break;
 						}
+					}
+					if (!matched) {
+						HtmlStrayEndTag stray;
+						stray.span = { pos, end };
+						stray.tag = tag;
+						tree.stray_end_tags.push_back(stray);
 					}
 					pos = end;
 					continue;

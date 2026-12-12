@@ -32,6 +32,7 @@
 
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
+#include "scene/gui/named_color_source.h"
 #include "scene/gui/popup.h"
 #include "scene/resources/shader.h"
 
@@ -45,6 +46,7 @@ class Label;
 class LineEdit;
 class MarginContainer;
 class MenuButton;
+class ScrollContainer;
 class OptionButton;
 class PopupMenu;
 class SpinBox;
@@ -56,6 +58,7 @@ class ColorPresetButton : public BaseButton {
 
 	Color preset_color;
 	bool recent = false;
+	String tooltip_override;
 
 	struct ThemeCache {
 		Ref<StyleBox> foreground_style;
@@ -72,6 +75,8 @@ protected:
 public:
 	void set_preset_color(const Color &p_color);
 	Color get_preset_color() const;
+	// A tooltip that replaces the colour's own (the named colours of a NamedColorSource).
+	void set_tooltip_override(const String &p_tooltip) { tooltip_override = p_tooltip; }
 
 	virtual String get_tooltip(const Point2 &p_pos) const override;
 
@@ -208,6 +213,17 @@ private:
 	VBoxContainer *swatches_vbc = nullptr;
 	GridContainer *preset_container = nullptr;
 	HBoxContainer *recent_preset_hbc = nullptr;
+	VBoxContainer *named_colors_vbc = nullptr;
+	PopupMenu *named_color_menu = nullptr;
+	Vector<Ref<NamedColorSource>> named_color_sources;
+	static inline Vector<Ref<NamedColorSource>> global_named_color_sources;
+	bool use_global_named_color_sources = true;
+	bool named_colors_update_queued = false;
+	Array named_colors_shown; // What the sections were built from: [[source, title, groups]...].
+	HashMap<ObjectID, String> named_colors_filters;
+	static inline HashSet<ObjectID> named_colors_open; // Sections the user unfolded; shared, so every picker keeps them open.
+	Ref<NamedColorSource> named_color_menu_source;
+	Dictionary named_color_menu_entry;
 	Button *btn_add_preset = nullptr;
 	Button *btn_pick = nullptr;
 	Label *palette_name = nullptr;
@@ -382,6 +398,15 @@ private:
 	void _slider_or_spin_input(const Ref<InputEvent> &p_event);
 	void _line_edit_input(const Ref<InputEvent> &p_event);
 	void _preset_input(const Ref<InputEvent> &p_event, const Color &p_color);
+	void _queue_named_colors_update();
+	void _update_named_colors();
+	void _build_named_color_section(const Ref<NamedColorSource> &p_source, const TypedArray<Dictionary> &p_groups);
+	void _named_color_chosen(const Ref<NamedColorSource> &p_source, const Dictionary &p_entry);
+	void _named_color_gui_input(const Ref<InputEvent> &p_event, const Ref<NamedColorSource> &p_source, const Dictionary &p_entry);
+	void _named_color_menu_id_pressed(int p_id);
+	void _named_colors_filter_changed(const String &p_text, ObjectID p_source, ObjectID p_list);
+	void _named_colors_section_toggled(bool p_pressed, ObjectID p_source, ObjectID p_button, ObjectID p_body);
+	void _fit_named_colors_scroll(ObjectID p_scroll, ObjectID p_list);
 	void _recent_preset_pressed(const bool pressed, ColorPresetButton *p_preset);
 	void _text_changed(const String &p_new_text);
 	void _add_preset_pressed();
@@ -487,6 +512,18 @@ public:
 
 	void set_presets_visible(bool p_visible);
 	bool are_presets_visible() const;
+
+	// Named colours (NamedColorSource): sections under the swatches, one per source. A picker shows its own sources and, unless
+	// told not to, the global ones; choosing an entry emits `named_color_picked` and then `color_changed`.
+	void add_named_color_source(const Ref<NamedColorSource> &p_source);
+	void remove_named_color_source(const Ref<NamedColorSource> &p_source);
+	TypedArray<NamedColorSource> get_named_color_sources() const;
+	void set_use_global_named_color_sources(bool p_enabled);
+	bool is_using_global_named_color_sources() const;
+	static void add_global_named_color_source(const Ref<NamedColorSource> &p_source);
+	static void remove_global_named_color_source(const Ref<NamedColorSource> &p_source);
+	static TypedArray<NamedColorSource> get_global_named_color_sources();
+	static void clear_global_named_color_sources();
 
 	void set_modes_visible(bool p_visible);
 	bool are_modes_visible() const;

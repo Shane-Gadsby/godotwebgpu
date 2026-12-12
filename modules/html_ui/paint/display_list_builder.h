@@ -42,8 +42,18 @@ namespace HtmlUI {
 // One scrollbar of a scroll container as the painter draws it: where its parts are and what they look like. The view works it out
 // (view/html_view_scroll.cpp) because it knows the scrollbar style, the styles of the ::-webkit-scrollbar parts and which part the
 // pointer is on. A part with no style of its own is drawn as a plain filled box in the colour given.
+// The triangle in a button of Chrome's own scrollbar: drawn as rows of whole pixels, as Chrome's is.
+struct ScrollbarArrow {
+	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar); zero size draws none
+	int direction = 0; // 0 up, 1 down, 2 left, 3 right
+	bool pressed = false; // a pressed arrow loses its base row
+	bool thin = false;
+	Color color;
+};
+
 struct ScrollbarBarVisual {
 	bool present = false;
+	ScrollbarArrow arrows[2]; // the start button's and the end button's
 	bool vertical = true;
 	bool overlay = false; // floats over the content: only the thumb is drawn
 	Rect2 bar; // the whole bar, buttons included
@@ -89,6 +99,7 @@ struct DisplayListContext {
 	const struct StyleResult *styles = nullptr; // computed styles: an inline <svg> is written out with its fill, stroke and colour
 	const class MediaProvider *media = nullptr; // the textures of <canvas> and <video>
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
+	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.
@@ -120,6 +131,7 @@ struct ResolvedImage {
 	Vector2 size;
 	Rect2 region; // the pixels' rectangle in the texture rid names
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
+	Vector2 css_size; // the CSS px the image covers when that is not `size` (image-set() picked a denser file, an SVG raster); zero: `size`
 	Ref<Texture2D> texture; // the texture the image was loaded as
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };

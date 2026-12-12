@@ -151,7 +151,13 @@ private:
 		double idle = 0.0;
 	} pan;
 	BarHit hover;
-	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit);
+	static constexpr float OVERLAY_THUMB_SLOP = 3.0f; // px a pointer may miss a slim overlay thumb by
+	static constexpr float TOUCH_THUMB_SLOP = 12.0f; // and a finger
+	int touch_index = -1; // the finger that has a bar (its part is in `drag`), or -1
+	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit, float p_slop = OVERLAY_THUMB_SLOP);
+	bool _bar_press(HtmlView &p_view, const Vector2 &p_position, float p_slop);
+	bool _bar_release(HtmlView &p_view);
+	void _bar_drag_to(HtmlView &p_view, const Vector2 &p_position);
 	void _set_hover(HtmlView &p_view, const BarHit &p_hit);
 	void _repeat_step(HtmlView &p_view);
 
@@ -202,6 +208,12 @@ public:
 	// in its :hover state. Each returns true when it took the event.
 	bool bar_button(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
 	bool bar_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	// The same for a finger: one that goes down on a bar's thumb drags it (a finger's width of room round a slim overlay thumb), on a track or
+	// a button it pages or steps and repeats while held. True while the finger belongs to a bar; the touch handler then leaves it alone.
+	bool bar_touch_press(HtmlView &p_view, int p_index, const Vector2 &p_position);
+	bool bar_touch_drag(HtmlView &p_view, int p_index, const Vector2 &p_position);
+	bool bar_touch_release(HtmlView &p_view, int p_index);
+	bool bar_touch_active(int p_index) const { return touch_index == p_index; }
 	bool bar_dragging() const { return drag.active; }
 	const BarHit &bar_hover() const { return hover; }
 	const BarDrag &bar_drag() const { return drag; }
@@ -242,6 +254,9 @@ public:
 		bool vertical = true;
 		bool overlay = false;
 		Rect2 bar, track, thumb, button_start, button_end;
+		Rect2 thumb_visual; // what is drawn of the thumb; the same as `thumb` except on Chrome's own bar, where the thumb is inset in the bar it is hit across
+		bool thin = false; // scrollbar-width: thin on the plain bar
+		bool start_disabled = false, end_disabled = false; // scrolled all the way to that end: its button does nothing
 		float track_length = 0.0f; // along the bar
 		float thumb_length = 0.0f;
 		float range = 0.0f; // scrollable distance
@@ -254,6 +269,12 @@ public:
 		bool custom = false;
 	};
 	bool geometry(BoxId p_box, Geometry &r_geometry);
+	// The colours of Chrome's own bar (and of the ones scrollbar-color sets) in the scheme of p_style.
+	struct ScrollbarPalette {
+		Color track, thumb, hover;
+	};
+	ScrollbarPalette palette(const ComputedStyle &p_style) const;
+	static Rect2 _arrow_rect(const BarGeometry &p_bar, bool p_start);
 	uint32_t part_state(BoxId p_box, bool p_vertical, int p_part) const;
 	void clear_cache() { cache.clear(); }
 };

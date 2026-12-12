@@ -1169,6 +1169,13 @@ bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<Longhan
 			case CSS_PROP_ANIMATION_FILL_MODE:
 				s = fills;
 				break;
+			case CSS_PROP_ANIMATION_TIMELINE:
+				s = "auto"; // the shorthand takes no timeline: it resets it, as Chrome's does (a later animation-timeline sets it)
+				break;
+			case CSS_PROP_ANIMATION_RANGE_START:
+			case CSS_PROP_ANIMATION_RANGE_END:
+				s = "normal"; // ... and the range, which is reset-only too
+				break;
 			default:
 				s = states;
 				break;
@@ -1184,24 +1191,37 @@ bool expand_liststyle(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	if (c.is_empty() || c.size() > 3) {
 		return false;
 	}
-	Toks type = initial_value(), pos = initial_value();
-	bool ht = false, hp = false;
+	Toks type = initial_value(), pos = initial_value(), image = initial_value();
+	bool ht = false, hp = false, hi = false;
 	for (const Toks &comp : c) {
 		if (!hp && sc.ok(CSS_PROP_LIST_STYLE_POSITION, comp)) {
 			pos = comp;
 			hp = true;
+		} else if (is_ident(comp, "none") && (ht || hi)) {
+			// `none` is the image or the type, whichever the value has not named yet.
+			if (ht) {
+				image = comp;
+				hi = true;
+			} else {
+				type = comp;
+				ht = true;
+			}
+		} else if (!hi && !comp.is_empty() && !is_ident(comp, "none") && sc.ok(CSS_PROP_LIST_STYLE_IMAGE, comp)) {
+			image = comp;
+			hi = true;
 		} else if (!ht && sc.ok(CSS_PROP_LIST_STYLE_TYPE, comp)) {
 			type = comp;
 			ht = true;
-		} else if (!comp.is_empty() && (comp[0].type == CSS_TOKEN_URL || comp[0].type == CSS_TOKEN_FUNCTION)) {
-			// list-style-image: not supported, ignored.
-		} else if (is_ident(comp, "none")) {
+		} else if (is_ident(comp, "none") && !hi) {
+			image = comp;
+			hi = true;
 		} else {
 			return false;
 		}
 	}
 	put(out, CSS_PROP_LIST_STYLE_TYPE, type);
 	put(out, CSS_PROP_LIST_STYLE_POSITION, pos);
+	put(out, CSS_PROP_LIST_STYLE_IMAGE, image);
 	return true;
 }
 

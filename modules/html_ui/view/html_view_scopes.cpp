@@ -31,12 +31,15 @@
 // HtmlView, part three: focus scopes (inert, dialogs, focus groups, wrap), input actions, hold to confirm, device aware input
 // prompts, and the gamepad comforts (stick scrolling, smooth scrolling, the virtual cursor, haptics).
 
+#include "../dom/html_parser.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/input/input_map.h"
+#include "core/string/translation_server.h"
+#include "core/templates/hashfuncs.h"
 #include "scene/main/node.h"
 
 using namespace HtmlUI;
@@ -46,7 +49,8 @@ struct ScopeNames {
 	StringName inert{ "inert" }, open{ "open" }, dialog{ "dialog" }, autofocus{ "autofocus" }, hold_duration{ "hold-duration" }, hold_action{ "hold-action" };
 	StringName action{ "action" }, device{ "device" }, godot_input{ "godot-input" }, cursor_tag{ "godot-virtual-cursor" }, hidden{ "hidden" };
 	StringName class_attr{ "class" }, src{ "src" }, alt{ "alt" }, span{ "span" }, img{ "img" };
-	StringName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" };
+	StringName glyph_kind{ "data-glyph-kind" }, glyph_family{ "data-glyph-family" }, glyph_token{ "data-glyph-token" }, glyph_label{ "data-glyph-label" };
+	StringName family{ "family" }, bindings{ "bindings" }, aria_hidden{ "aria-hidden" }, aria_label{ "aria-label" }, role{ "role" };
 };
 const ScopeNames &sn() {
 	static ScopeNames n;
@@ -166,6 +170,7 @@ void HtmlView::_sync_scopes() {
 			if (_alive(d)) {
 				dom.set_state(d.id, STATE_MODAL, false);
 				dom.top_layer_remove(d.id);
+				ui_sound.deferred_close.push_back(d);
 			}
 			modals.remove_at(i);
 		}
@@ -947,8 +952,25 @@ void HtmlView::_sync_device() {
 		return;
 	}
 	const uint32_t serial = HtmlInputDevice::get_serial();
-	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH;
-	const uint32_t want = HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (HtmlInputDevice::get_device() == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
+	const uint32_t all = STATE_DEVICE_KEYBOARD | STATE_DEVICE_GAMEPAD | STATE_DEVICE_TOUCH | STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
+	const HtmlInputDevice::Device device = HtmlInputDevice::get_device();
+	uint32_t want = device == HtmlInputDevice::DEVICE_GAMEPAD ? STATE_DEVICE_GAMEPAD : (device == HtmlInputDevice::DEVICE_TOUCH ? STATE_DEVICE_TOUCH : STATE_DEVICE_KEYBOARD);
+	if (device == HtmlInputDevice::DEVICE_GAMEPAD) {
+		// :-godot-device(xbox) and its kin only match while a pad of that family is the device in use; "generic" is a pad of no family.
+		switch (HtmlInputDevice::get_family()) {
+			case HtmlInputDevice::FAMILY_XBOX:
+				want |= STATE_FAMILY_XBOX;
+				break;
+			case HtmlInputDevice::FAMILY_PLAYSTATION:
+				want |= STATE_FAMILY_PLAYSTATION;
+				break;
+			case HtmlInputDevice::FAMILY_SWITCH:
+				want |= STATE_FAMILY_SWITCH;
+				break;
+			default:
+				break;
+		}
+	}
 	if (serial == device_serial_seen && (dom.get(root).state & all) == want) {
 		return;
 	}
@@ -958,6 +980,14 @@ void HtmlView::_sync_device() {
 		dom.set_state(root, want, true);
 	}
 	prompts_seen_version = UINT64_MAX; // glyphs follow the device
+	if (emitted_device != (int)device || emitted_family != (int)HtmlInputDevice::get_family()) {
+		const bool first = emitted_device < 0;
+		emitted_device = (int)device;
+		emitted_family = (int)HtmlInputDevice::get_family();
+		if (!first) {
+			emit_signal(SNAME("input_device_changed"), HtmlInputDevice::device_name(device), HtmlInputDevice::family_name(HtmlInputDevice::get_family()));
+		}
+	}
 }
 
 String HtmlView::get_input_device() {
@@ -972,11 +1002,87 @@ void HtmlView::set_input_device(const String &p_device, const String &p_family) 
 	HtmlInputDevice::set_device(HtmlInputDevice::device_from_name(p_device), HtmlInputDevice::family_from_name(p_family));
 }
 
+void HtmlView::set_input_device_locked(bool p_locked) {
+	HtmlInputDevice::set_locked(p_locked);
+}
+
+bool HtmlView::is_input_device_locked() {
+	return HtmlInputDevice::is_locked();
+}
+
+uint32_t HtmlView::_prompt_environment() const {
+	// What every prompt depends on besides its action: the glyph set in use (and its edits), icons or text, the language.
+	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
+	uint32_t h = hash_murmur3_one_32((uint32_t)(uint64_t)glyphs->get_instance_id(), 3);
+	h = hash_murmur3_one_32(glyphs->get_revision(), h);
+	h = hash_murmur3_one_32(HtmlInputGlyphs::icons_enabled() ? 1 : 0, h);
+	TranslationServer *ts = TranslationServer::get_singleton();
+	return hash_murmur3_one_32(ts ? ts->get_locale().hash() : 0, h);
+}
+
+bool HtmlView::_prompts_stale() const {
+	if (!dom.has_seen_input_prompt() || prompt_states.is_empty()) {
+		return false;
+	}
+	if (prompts_env_seen != _prompt_environment()) {
+		return true;
+	}
+	for (const KeyValue<NodeId, PromptState> &kv : prompt_states) {
+		if (HtmlInputGlyphs::bindings_signature(kv.value.action) != kv.value.signature) {
+			return true; // the action was remapped
+		}
+	}
+	return false;
+}
+
+// One glyph of a prompt (a key cap, a button, one modifier): an inline <svg> parsed from the glyph's markup, an <img> for a
+// texture, else the label as text.
+void HtmlView::_build_prompt_glyph(NodeId p_parent, const Dictionary &p_part) {
+	const String kind = p_part["kind"];
+	const String label = tr(String(p_part["label"]));
+	if (kind == "svg") {
+		Vector<NodeId> fresh;
+		if (html_parse_fragment(String(p_part["svg"]), dom, p_parent, fresh) == OK) {
+			bool placed = false;
+			for (const NodeId c : fresh) {
+				if (!placed && dom.get(c).type == NODE_ELEMENT) {
+					dom.set_attribute(c, sn().class_attr, "-godot-glyph");
+					dom.set_attribute(c, sn().aria_hidden, "true");
+					dom.append_child(p_parent, c);
+					placed = true;
+				} else {
+					notify_subtree_removed(c);
+					dom.destroy_subtree(c);
+				}
+			}
+			if (placed) {
+				return;
+			}
+		}
+	}
+	Ref<Texture2D> tex = p_part.has("texture") ? Ref<Texture2D>(p_part["texture"]) : Ref<Texture2D>();
+	if (kind == "texture" && tex.is_valid()) {
+		const String url = vformat("godot-glyph://%s/%s/%d", String(p_part["family"]), String(p_part["token"]), (int64_t)tex->get_instance_id());
+		html_ui_register_image(url, tex);
+		const NodeId img = dom.create_element(sn().img);
+		dom.set_attribute(img, sn().class_attr, "-godot-glyph");
+		dom.set_attribute(img, sn().src, url);
+		dom.set_attribute(img, sn().alt, label);
+		dom.append_child(p_parent, img);
+	} else if (!label.is_empty()) {
+		const NodeId span = dom.create_element(sn().span);
+		dom.set_attribute(span, sn().class_attr, "-godot-glyph");
+		dom.append_child(span, dom.create_text(label));
+		dom.append_child(p_parent, span);
+	}
+}
+
 void HtmlView::_sync_prompts() {
 	if (!dom.has_seen_input_prompt()) {
 		return;
 	}
-	if (dom.get_version() == prompts_seen_version) {
+	const uint32_t env_signature = _prompt_environment();
+	if (dom.get_version() == prompts_seen_version && env_signature == prompts_env_seen && !_prompts_stale()) {
 		return;
 	}
 	Ref<HtmlInputGlyphs> glyphs = HtmlInputGlyphs::get_active();
@@ -989,43 +1095,103 @@ void HtmlView::_sync_prompts() {
 		}
 	}
 	for (NodeId n : prompts) {
-		const String *action = dom.get_attribute(n, sn().action);
+		const String *action_attr = dom.get_attribute(n, sn().action);
+		const StringName action = action_attr ? action_attr->strip_edges() : String();
+		// `device` and `family` pin a prompt to one device (a menu that always shows the pad's buttons); `bindings="all"` shows every binding.
 		const String *forced = dom.get_attribute(n, sn().device);
+		const String *forced_family = dom.get_attribute(n, sn().family);
+		const String *which = dom.get_attribute(n, sn().bindings);
 		const String dev = forced && !forced->strip_edges().is_empty() ? forced->strip_edges().to_lower() : device;
-		const Dictionary d = glyphs->describe_action(action ? action->strip_edges() : String(), dev, family);
-		Ref<Texture2D> tex = d.has("texture") ? Ref<Texture2D>(d["texture"]) : Ref<Texture2D>();
-		const String kind = d["kind"];
-		const String key = vformat("%s|%s|%s|%s|%d", kind, String(d["family"]), String(d["token"]), String(d["label"]), tex.is_valid() ? (int64_t)tex->get_instance_id() : 0);
-		HashMap<NodeId, String>::Iterator it = prompt_keys.find(n);
-		if (it && it->value == key && dom.get(n).first_child != INVALID_NODE) {
+		const String fam = forced_family && !forced_family->strip_edges().is_empty() ? forced_family->strip_edges().to_lower() : family;
+		const bool all = which && which->strip_edges().to_lower() == "all";
+		const Array shown = glyphs->describe_bindings(action, dev, fam, all);
+		String key = vformat("%d|%d|%s|%s|%d", (int64_t)env_signature, all ? 1 : 0, dev, fam, shown.size());
+		for (const Variant &b : shown) {
+			const Dictionary d = b;
+			Ref<Texture2D> tex = d.has("texture") ? Ref<Texture2D>(d["texture"]) : Ref<Texture2D>();
+			key += vformat("|%s/%s/%s/%s/%d/%d", String(d["kind"]), String(d["family"]), String(d["token"]), String(d["label"]), tex.is_valid() ? (int64_t)tex->get_instance_id() : 0, String(d.get("svg", String())).hash());
+			for (const Variant &m : Array(d["modifiers"])) {
+				key += "+" + String(Dictionary(m)["token"]);
+			}
+		}
+		PromptState &state = prompt_states[n];
+		state.action = action;
+		state.signature = HtmlInputGlyphs::bindings_signature(action);
+		if (state.key == key && dom.get(n).first_child != INVALID_NODE) {
 			continue;
 		}
-		prompt_keys[n] = key;
+		if (state.key == key && shown.is_empty()) {
+			continue; // nothing to show, nothing changed
+		}
+		state.key = key;
 		while (dom.get(n).first_child != INVALID_NODE) {
 			const NodeId c = dom.get(n).first_child;
 			notify_subtree_removed(c);
 			dom.destroy_subtree(c);
 		}
-		dom.set_attribute(n, sn().glyph_kind, kind);
-		dom.set_attribute(n, sn().glyph_family, String(d["family"]));
-		dom.set_attribute(n, sn().glyph_token, String(d["token"]));
-		const String label = d["label"];
-		if (kind == "texture" && tex.is_valid()) {
-			const String url = vformat("godot-glyph://%s/%s/%d", String(d["family"]), String(d["token"]), (int64_t)tex->get_instance_id());
-			html_ui_register_image(url, tex);
-			const NodeId img = dom.create_element(sn().img);
-			dom.set_attribute(img, sn().class_attr, "-godot-glyph");
-			dom.set_attribute(img, sn().src, url);
-			dom.set_attribute(img, sn().alt, label);
-			dom.append_child(n, img);
-		} else if (kind == "text") {
-			const NodeId span = dom.create_element(sn().span);
-			dom.set_attribute(span, sn().class_attr, "-godot-glyph");
-			dom.append_child(span, dom.create_text(label));
-			dom.append_child(n, span);
+		String names; // what a screen reader says for the keys: "Ctrl+S or Enter"
+		String visible_text;
+		for (int i = 0; i < shown.size(); i++) {
+			const Dictionary d = shown[i];
+			if (i > 0) {
+				const NodeId sep = dom.create_element(sn().span);
+				dom.set_attribute(sep, sn().class_attr, "-godot-glyph-separator");
+				dom.append_child(sep, dom.create_text("/"));
+				dom.set_attribute(sep, sn().aria_hidden, "true");
+				dom.append_child(n, sep);
+				names += tr(" or ");
+				visible_text += " / ";
+			}
+			const Array modifiers = d["modifiers"];
+			String combo;
+			for (const Variant &m : modifiers) {
+				_build_prompt_glyph(n, m);
+				const NodeId plus = dom.create_element(sn().span);
+				dom.set_attribute(plus, sn().class_attr, "-godot-glyph-separator");
+				dom.set_attribute(plus, sn().aria_hidden, "true");
+				dom.append_child(plus, dom.create_text("+"));
+				dom.append_child(n, plus);
+				combo += tr(String(Dictionary(m)["label"])) + "+";
+			}
+			_build_prompt_glyph(n, d);
+			combo += tr(String(d["label"]));
+			names += combo;
+			visible_text += combo;
+		}
+		if (!shown.is_empty()) {
+			const Dictionary first = shown[0];
+			dom.set_attribute(n, sn().glyph_kind, String(first["kind"]));
+			dom.set_attribute(n, sn().glyph_family, String(first["family"]));
+			dom.set_attribute(n, sn().glyph_token, String(first["token"]));
+		} else {
+			dom.set_attribute(n, sn().glyph_kind, "none");
+			dom.set_attribute(n, sn().glyph_family, "");
+			dom.set_attribute(n, sn().glyph_token, "");
+		}
+		dom.set_attribute(n, sn().glyph_label, visible_text);
+		// The accessible name, "Press A to accept", unless the author wrote an aria-label or a role of their own.
+		const String *current_label = dom.get_attribute(n, sn().aria_label);
+		const bool author_label = current_label && *current_label != state.written_label;
+		if (!author_label) {
+			if (shown.is_empty()) {
+				if (current_label) {
+					dom.remove_attribute(n, sn().aria_label);
+				}
+				state.written_label = String();
+			} else {
+				Dictionary values;
+				values["keys"] = names;
+				values["action"] = tr(HtmlInputGlyphs::action_verb(action));
+				state.written_label = tr("Press {keys} to {action}").format(values);
+				dom.set_attribute(n, sn().aria_label, state.written_label);
+			}
+		}
+		if (!dom.has_attribute(n, sn().role)) {
+			dom.set_attribute(n, sn().role, "img");
 		}
 	}
 	prompts_seen_version = dom.get_version();
+	prompts_env_seen = env_signature;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1254,7 +1420,8 @@ void HtmlView::_tick_virtual_cursor(double p_delta) {
 		return;
 	}
 	const Vector2 v = input->get_vector(names[0], names[1], names[2], names[3]);
-	const NodeId under = _focusable_ancestor(_node_at(cursor_pos));
+	// A scrollbar thumb held with the cursor is dragged by it: the cursor neither slows nor settles onto the container.
+	const NodeId under = scroller.bar_dragging() ? INVALID_NODE : _focusable_ancestor(_node_at(cursor_pos));
 	Vector2 pos = cursor_pos;
 	if (v != Vector2()) {
 		cursor_idle = 0.0f;

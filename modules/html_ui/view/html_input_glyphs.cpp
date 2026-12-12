@@ -30,11 +30,21 @@
 
 #include "html_input_glyphs.h"
 
+#include "input_glyphs/input_glyph_data.gen.h"
+
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/input/input_map.h"
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
+#include "core/os/keyboard.h"
+#include "core/os/os.h"
+#include "core/templates/hash_set.h"
+#include "core/templates/hashfuncs.h"
+#include "servers/display/display_server.h"
+
+using namespace HtmlUI;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The device in use
@@ -44,6 +54,22 @@ HtmlInputDevice::Device g_device = HtmlInputDevice::DEVICE_KEYBOARD;
 HtmlInputDevice::Family g_family = HtmlInputDevice::FAMILY_GENERIC;
 int g_joypad = -1;
 uint32_t g_serial = 1;
+bool g_locked = false;
+// Motion that is not yet a switch (see note_event()).
+float g_mouse_accum = 0.0f;
+uint64_t g_mouse_last_msec = 0;
+HashSet<uint32_t> g_axes_past_threshold;
+// The last mouse motion counted: a view sees an event twice, as its node's input and as its control's gui_input (a copy, in the
+// control's coordinates), and every view of an HtmlScreenStack sees it again, so the same motion in the same frame counts once.
+// (The engine merges the motions of one frame into one event, so a second equal one is a second sight of the first.)
+uint64_t g_last_motion_frame = UINT64_MAX;
+Vector2 g_last_motion_relative;
+Vector2 g_last_motion_position;
+
+float setting_float(const char *p_name, float p_default) {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	return ps && ps->has_setting(p_name) ? (float)(double)ps->get_setting(p_name) : p_default;
+}
 } // namespace
 
 HtmlInputDevice::Device HtmlInputDevice::get_device() {
@@ -94,7 +120,7 @@ HtmlInputDevice::Device HtmlInputDevice::device_from_name(const String &p_name) 
 	if (n == "touch") {
 		return DEVICE_TOUCH;
 	}
-	return DEVICE_KEYBOARD;
+	return DEVICE_KEYBOARD; // "keyboard", and "mouse": the keyboard and mouse are one device here
 }
 
 HtmlInputDevice::Family HtmlInputDevice::family_from_name(const String &p_name) {
@@ -214,9 +240,30 @@ static HtmlInputDevice::Family joypad_family(int p_device) {
 	return HtmlInputDevice::get_family();
 }
 
-bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event) {
-	if (p_event.is_null()) {
+void HtmlInputDevice::set_locked(bool p_locked) {
+	g_locked = p_locked;
+}
+
+bool HtmlInputDevice::is_locked() {
+	return g_locked;
+}
+
+void HtmlInputDevice::reset_hysteresis() {
+	g_mouse_accum = 0.0f;
+	g_mouse_last_msec = 0;
+	g_axes_past_threshold.clear();
+	g_last_motion_frame = UINT64_MAX;
+}
+
+bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event, uint64_t p_now_msec) {
+	if (p_event.is_null() || g_locked) {
 		return false;
+	}
+	if (p_event->get_device() == InputEvent::DEVICE_ID_EMULATION) {
+		return false; // the touch screen's mouse, or the mouse's touch: not a second device
+	}
+	if (p_now_msec == 0 && OS::get_singleton()) {
+		p_now_msec = OS::get_singleton()->get_ticks_msec();
 	}
 	const uint32_t before = g_serial;
 	Ref<InputEventJoypadButton> jb = p_event;
@@ -228,15 +275,61 @@ bool HtmlInputDevice::note_event(const Ref<InputEvent> &p_event) {
 	}
 	Ref<InputEventJoypadMotion> jm = p_event;
 	if (jm.is_valid()) {
-		if (Math::abs(jm->get_axis_value()) > 0.5f) { // stick drift is not the player
+		// A Schmitt trigger per axis: the stick counts as moved when it goes past `engage` after it was back under `release`, so
+		// one that rests off centre, or drifts around the threshold, switches the device once at most.
+		const float engage = setting_float("html_ui/input/device_switch/axis_engage", 0.5f);
+		const float release = MIN(setting_float("html_ui/input/device_switch/axis_release", 0.25f), engage);
+		const float v = Math::abs(jm->get_axis_value());
+		const uint32_t key = (uint32_t(jm->get_device() + 2) << 8) | uint32_t(jm->get_axis());
+		if (v <= release) {
+			g_axes_past_threshold.erase(key);
+		} else if (v >= engage && !g_axes_past_threshold.has(key)) {
+			g_axes_past_threshold.insert(key);
 			set_device(DEVICE_GAMEPAD, joypad_family(jm->get_device()), jm->get_device());
+		}
+		return g_serial != before;
+	}
+	Ref<InputEventMouseMotion> mm = p_event;
+	if (mm.is_valid()) {
+		if (g_device == DEVICE_KEYBOARD) {
+			g_mouse_accum = 0.0f;
+			return false;
+		}
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (frame == g_last_motion_frame && mm->get_relative() == g_last_motion_relative && mm->get_position() == g_last_motion_position) {
+			return false;
+		}
+		g_last_motion_frame = frame;
+		g_last_motion_relative = mm->get_relative();
+		g_last_motion_position = mm->get_position();
+		// A burst of motion, not a nudge: a desk that shakes, a hand brushing the mouse or a cursor that warps moves a few pixels.
+		if (p_now_msec - g_mouse_last_msec > 300) {
+			g_mouse_accum = 0.0f;
+		}
+		g_mouse_last_msec = p_now_msec;
+		g_mouse_accum += mm->get_relative().length();
+		if (g_mouse_accum >= setting_float("html_ui/input/device_switch/mouse_distance", 12.0f)) {
+			g_mouse_accum = 0.0f;
+			set_device(DEVICE_KEYBOARD, g_family);
+		}
+		return g_serial != before;
+	}
+	Ref<InputEventKey> key = p_event;
+	if (key.is_valid()) {
+		if (key->is_pressed() && !key->is_echo()) {
+			set_device(DEVICE_KEYBOARD, g_family);
+		}
+		return g_serial != before;
+	}
+	Ref<InputEventMouseButton> mb = p_event;
+	if (mb.is_valid()) {
+		if (mb->is_pressed()) {
+			set_device(DEVICE_KEYBOARD, g_family);
 		}
 		return g_serial != before;
 	}
 	if (p_event->is_class("InputEventScreenTouch") || p_event->is_class("InputEventScreenDrag")) {
 		set_device(DEVICE_TOUCH, g_family);
-	} else if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouseButton") || p_event->is_class("InputEventMouseMotion")) {
-		set_device(DEVICE_KEYBOARD, g_family);
 	}
 	return g_serial != before;
 }
@@ -322,6 +415,10 @@ String HtmlInputGlyphs::builtin_label(const String &p_family, const String &p_to
 void HtmlInputGlyphs::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_textures", "textures"), &HtmlInputGlyphs::set_textures);
 	ClassDB::bind_method(D_METHOD("get_textures"), &HtmlInputGlyphs::get_textures);
+	ClassDB::bind_method(D_METHOD("set_svgs", "svgs"), &HtmlInputGlyphs::set_svgs);
+	ClassDB::bind_method(D_METHOD("get_svgs"), &HtmlInputGlyphs::get_svgs);
+	ClassDB::bind_method(D_METHOD("set_svg", "family", "token", "svg"), &HtmlInputGlyphs::set_svg);
+	ClassDB::bind_method(D_METHOD("get_svg", "family", "token"), &HtmlInputGlyphs::get_svg);
 	ClassDB::bind_method(D_METHOD("set_labels", "labels"), &HtmlInputGlyphs::set_labels);
 	ClassDB::bind_method(D_METHOD("get_labels"), &HtmlInputGlyphs::get_labels);
 	ClassDB::bind_method(D_METHOD("set_texture", "family", "token", "texture"), &HtmlInputGlyphs::set_texture);
@@ -329,21 +426,49 @@ void HtmlInputGlyphs::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_label", "family", "token", "label"), &HtmlInputGlyphs::set_label);
 	ClassDB::bind_method(D_METHOD("get_label", "family", "token"), &HtmlInputGlyphs::get_label);
 	ClassDB::bind_method(D_METHOD("describe_action", "action", "device", "family"), &HtmlInputGlyphs::describe_action);
+	ClassDB::bind_method(D_METHOD("describe_bindings", "action", "device", "family", "all"), &HtmlInputGlyphs::describe_bindings, DEFVAL(true));
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_default"), &HtmlInputGlyphs::get_default);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("get_active"), &HtmlInputGlyphs::get_active);
 	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("token_for_event", "event"), &HtmlInputGlyphs::token_for_event);
+	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("builtin_svg", "family", "token"), &HtmlInputGlyphs::builtin_svg);
+	ClassDB::bind_static_method("HtmlInputGlyphs", D_METHOD("action_verb", "action"), &HtmlInputGlyphs::action_verb);
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "textures"), "set_textures", "get_textures");
+	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "svgs"), "set_svgs", "get_svgs");
 	ADD_PROPERTY(PropertyInfo(Variant::DICTIONARY, "labels"), "set_labels", "get_labels");
 }
 
 void HtmlInputGlyphs::set_textures(const Dictionary &p_textures) {
 	textures = p_textures;
+	revision++;
+	emit_changed();
+}
+
+void HtmlInputGlyphs::set_svgs(const Dictionary &p_svgs) {
+	svgs = p_svgs;
+	revision++;
 	emit_changed();
 }
 
 void HtmlInputGlyphs::set_labels(const Dictionary &p_labels) {
 	labels = p_labels;
+	revision++;
 	emit_changed();
+}
+
+void HtmlInputGlyphs::set_svg(const String &p_family, const String &p_token, const String &p_svg) {
+	const String key = p_family + "/" + p_token;
+	if (p_svg.is_empty()) {
+		svgs.erase(key);
+	} else {
+		svgs[key] = p_svg;
+	}
+	revision++;
+	emit_changed();
+}
+
+String HtmlInputGlyphs::get_svg(const String &p_family, const String &p_token) const {
+	const String key = p_family + "/" + p_token;
+	return svgs.has(key) ? String(svgs[key]) : String();
 }
 
 void HtmlInputGlyphs::set_texture(const String &p_family, const String &p_token, const Ref<Texture2D> &p_texture) {
@@ -353,6 +478,7 @@ void HtmlInputGlyphs::set_texture(const String &p_family, const String &p_token,
 	} else {
 		textures[key] = p_texture;
 	}
+	revision++;
 	emit_changed();
 }
 
@@ -366,6 +492,7 @@ Ref<Texture2D> HtmlInputGlyphs::get_texture(const String &p_family, const String
 
 void HtmlInputGlyphs::set_label(const String &p_family, const String &p_token, const String &p_label) {
 	labels[p_family + "/" + p_token] = p_label;
+	revision++;
 	emit_changed();
 }
 
@@ -386,20 +513,34 @@ Ref<HtmlInputGlyphs> HtmlInputGlyphs::get_default() {
 	return default_glyphs;
 }
 
+static String active_path;
+static Ref<HtmlInputGlyphs> active_set;
+
 void HtmlInputGlyphs::free_default() {
 	default_glyphs.unref();
+	active_set.unref();
 }
 
 Ref<HtmlInputGlyphs> HtmlInputGlyphs::get_active() {
+	// Every view asks every frame (a prompt notices a changed set), so the answer for one path is kept.
 	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/input/glyphs")) {
 		const String path = GLOBAL_GET("html_ui/input/glyphs");
-		if (!path.is_empty() && ResourceLoader::exists(path)) {
-			Ref<HtmlInputGlyphs> set = ResourceLoader::load(path, "HtmlInputGlyphs");
-			if (set.is_valid()) {
-				return set;
+		if (!path.is_empty()) {
+			if (path == active_path && active_set.is_valid()) {
+				return active_set;
+			}
+			if (ResourceLoader::exists(path)) {
+				Ref<HtmlInputGlyphs> set = ResourceLoader::load(path, "HtmlInputGlyphs");
+				if (set.is_valid()) {
+					active_path = path;
+					active_set = set;
+					return set;
+				}
 			}
 		}
 	}
+	active_path = String();
+	active_set.unref();
 	return get_default();
 }
 
@@ -444,16 +585,47 @@ static const char *joy_button_token(JoyButton p_button) {
 	}
 }
 
+// The key the player sees on the cap: the keycode, else the physical key as the current layout prints it (an AZERTY player who
+// bound the physical W sees Z), else the key label. Without modifiers; those are drawn as keys of their own.
+static Key resolved_key(const Ref<InputEventKey> &p_key) {
+	Key code = p_key->get_keycode();
+	if (code == Key::NONE) {
+		code = p_key->get_physical_keycode();
+		DisplayServer *ds = DisplayServer::get_singleton();
+		if (code != Key::NONE && ds) {
+			const Key printed = ds->keyboard_get_keycode_from_physical(code);
+			if (printed != Key::NONE) {
+				code = printed;
+			}
+		}
+	}
+	if (code == Key::NONE) {
+		code = p_key->get_key_label();
+	}
+	return (Key)((int64_t)code & (int64_t)KeyModifierMask::CODE_MASK);
+}
+
+static void key_modifier_tokens(const Ref<InputEventKey> &p_key, Vector<String> &r_tokens) {
+	const bool apple = OS::get_singleton() && OS::get_singleton()->get_name() == "macOS";
+	const bool autoremap = p_key->is_command_or_control_autoremap();
+	if (p_key->is_ctrl_pressed() || (autoremap && !apple)) {
+		r_tokens.push_back(keycode_get_string(Key::CTRL));
+	}
+	if (p_key->is_shift_pressed()) {
+		r_tokens.push_back(keycode_get_string(Key::SHIFT));
+	}
+	if (p_key->is_alt_pressed()) {
+		r_tokens.push_back(keycode_get_string(Key::ALT));
+	}
+	if (p_key->is_meta_pressed() || (autoremap && apple)) {
+		r_tokens.push_back(keycode_get_string(Key::META));
+	}
+}
+
 String HtmlInputGlyphs::token_for_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> k = p_event;
 	if (k.is_valid()) {
-		if (k->get_keycode() != Key::NONE) {
-			return k->as_text_keycode();
-		}
-		if (k->get_physical_keycode() != Key::NONE) {
-			return k->as_text_physical_keycode();
-		}
-		return k->as_text_key_label();
+		return keycode_get_string(resolved_key(k));
 	}
 	Ref<InputEventMouseButton> mb = p_event;
 	if (mb.is_valid()) {
@@ -499,65 +671,225 @@ String HtmlInputGlyphs::token_for_event(const Ref<InputEvent> &p_event) {
 	return String();
 }
 
-Dictionary HtmlInputGlyphs::describe_action(const String &p_action, const String &p_device, const String &p_family) const {
-	Dictionary result;
-	result["kind"] = "none";
-	result["label"] = String();
-	result["token"] = String();
-	result["family"] = String();
+// ---------------------------------------------------------------------------------------------------------------------
+// The built-in vector glyphs (Kenney's Input Prompts, CC0; view/input_glyphs/input_glyphs_gen.py)
+
+String HtmlInputGlyphs::builtin_svg(const String &p_family, const String &p_token) {
+	static const HashMap<String, int> index = [] {
+		HashMap<String, int> m;
+		for (int i = 0; i < (int)(sizeof(input_glyph_table) / sizeof(input_glyph_table[0])); i++) {
+			m[String(input_glyph_table[i].family) + "/" + String(input_glyph_table[i].token)] = i;
+		}
+		return m;
+	}();
+	// A pad that is none of the three families (SDL's standard layout, named after the Xbox one) draws the Xbox art.
+	HashMap<String, int>::ConstIterator it = index.find((p_family == "generic" ? String("xbox") : p_family) + "/" + p_token);
+	if (!it) {
+		return String();
+	}
+	String svg = String("<svg viewBox=\"") + input_glyph_view_box + "\">";
+	for (const String &line : String(input_glyph_table[it->value].paths).split("\n")) {
+		const int colon = line.find_char(':');
+		if (colon < 0) {
+			continue;
+		}
+		svg += "<path d=\"" + line.substr(colon + 1) + "\"" + (colon > 0 ? " fill=\"#" + line.substr(0, colon) + "\"" : String()) + "/>";
+	}
+	return svg + "</svg>";
+}
+
+bool HtmlInputGlyphs::icons_enabled() {
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+	return !(ps && ps->has_setting("html_ui/input/glyph_style") && (int)ps->get_setting("html_ui/input/glyph_style") == 1);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Describing bindings
+
+static bool is_pad_event(const Ref<InputEvent> &p_event) {
+	return p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion");
+}
+
+static bool is_key_or_mouse_event(const Ref<InputEvent> &p_event) {
+	return p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouseButton");
+}
+
+Dictionary HtmlInputGlyphs::_describe_glyph(const String &p_family, const String &p_token, bool p_pad) const {
+	Dictionary d;
+	d["family"] = p_family;
+	d["token"] = p_token;
+	d["kind"] = "none";
+	String label = get_label(p_family, p_token);
+	if (label.is_empty() && p_pad) {
+		label = get_label("generic", p_token);
+	}
+	const bool have_label = !label.is_empty();
+	d["label"] = have_label ? label : p_token;
+	const String key = p_family + "/" + p_token;
+	Ref<Texture2D> tex = get_texture(p_family, p_token);
+	if (tex.is_null() && p_pad && p_family != "generic") {
+		tex = get_texture("generic", p_token);
+	}
+	if (tex.is_valid()) {
+		d["kind"] = "texture";
+		d["texture"] = tex;
+		return d;
+	}
+	String svg = get_svg(p_family, p_token);
+	if (svg.is_empty() && p_pad && p_family != "generic") {
+		svg = get_svg("generic", p_token);
+	}
+	if (svg.is_empty() && !labels.has(key) && icons_enabled()) {
+		svg = builtin_svg(p_family, p_token); // a set that spells the input out in text keeps its text
+	}
+	if (!svg.is_empty()) {
+		d["kind"] = "svg";
+		d["svg"] = svg;
+		return d;
+	}
+	d["kind"] = have_label ? "text" : "none";
+	return d;
+}
+
+Dictionary HtmlInputGlyphs::_describe_event(const Ref<InputEvent> &p_event, const String &p_pad_family) const {
+	const bool pad = is_pad_event(p_event);
+	Ref<InputEventKey> k = p_event;
+	const String family = pad ? (p_pad_family.is_empty() ? String("generic") : p_pad_family) : (p_event->is_class("InputEventMouseButton") ? String("mouse") : String("keyboard"));
+	Dictionary d = _describe_glyph(family, token_for_event(p_event), pad);
+	d["device"] = pad ? "gamepad" : "keyboard";
+	Array modifiers;
+	if (k.is_valid()) {
+		Vector<String> tokens;
+		key_modifier_tokens(k, tokens);
+		for (const String &t : tokens) {
+			modifiers.push_back(_describe_glyph("keyboard", t, false));
+		}
+	}
+	d["modifiers"] = modifiers;
+	return d;
+}
+
+static String binding_identity(const Dictionary &p_binding) {
+	String id = String(p_binding["family"]) + "/" + String(p_binding["token"]);
+	for (const Variant &m : Array(p_binding["modifiers"])) {
+		id += "+" + String(Dictionary(m)["token"]);
+	}
+	return id;
+}
+
+Array HtmlInputGlyphs::describe_bindings(const String &p_action, const String &p_device, const String &p_family, bool p_all) const {
+	Array result;
 	InputMap *map = InputMap::get_singleton();
 	if (!map || !map->has_action(p_action)) {
 		return result;
 	}
-	const bool want_gamepad = p_device == "gamepad";
+	const bool want_pad = p_device == "gamepad";
+	Vector<Ref<InputEvent>> primary; // on the device asked for
+	Vector<Ref<InputEvent>> other; // on the other one: shown when the action has nothing for this device, rather than nothing
 	const List<Ref<InputEvent>> *events = map->action_get_events(p_action);
-	Ref<InputEvent> chosen;
-	Ref<InputEvent> fallback;
 	if (events) {
 		for (const Ref<InputEvent> &e : *events) {
-			const bool is_pad = e->is_class("InputEventJoypadButton") || e->is_class("InputEventJoypadMotion");
-			const bool is_kb = e->is_class("InputEventKey") || e->is_class("InputEventMouseButton");
-			if (!is_pad && !is_kb) {
+			const bool pad = is_pad_event(e);
+			if ((!pad && !is_key_or_mouse_event(e)) || token_for_event(e).is_empty()) {
 				continue;
 			}
-			if (is_pad == want_gamepad) {
-				if (chosen.is_null() && !token_for_event(e).is_empty()) {
-					chosen = e;
-				}
-			} else if (fallback.is_null() && !token_for_event(e).is_empty()) {
-				fallback = e;
+			(pad == want_pad ? primary : other).push_back(e);
+		}
+	}
+	if (want_pad && primary.is_empty()) {
+		Ref<InputEvent> implied = HtmlInputDevice::implied_gamepad_event(p_action);
+		if (implied.is_valid()) {
+			primary.push_back(implied);
+		}
+	}
+	const Vector<Ref<InputEvent>> &use = primary.is_empty() ? other : primary;
+	HashSet<String> seen;
+	for (const Ref<InputEvent> &e : use) {
+		const Dictionary d = _describe_event(e, p_family);
+		if (!seen.has(binding_identity(d))) {
+			seen.insert(binding_identity(d));
+			result.push_back(d);
+			if (!p_all) {
+				break;
 			}
 		}
 	}
-	if (chosen.is_null() && want_gamepad) {
-		chosen = HtmlInputDevice::implied_gamepad_event(p_action);
-	}
-	if (chosen.is_null()) {
-		chosen = fallback; // an action with no binding for this device shows the other one rather than nothing
-	}
-	if (chosen.is_null()) {
-		return result;
-	}
-	const bool pad = chosen->is_class("InputEventJoypadButton") || chosen->is_class("InputEventJoypadMotion");
-	const String family = pad ? (p_family.is_empty() ? String("generic") : p_family) : (chosen->is_class("InputEventMouseButton") ? String("mouse") : String("keyboard"));
-	const String token = token_for_event(chosen);
-	result["token"] = token;
-	result["family"] = family;
-	Ref<Texture2D> tex = get_texture(family, token);
-	if (tex.is_null() && pad && family != "generic") {
-		tex = get_texture("generic", token);
-	}
-	if (tex.is_valid()) {
-		result["kind"] = "texture";
-		result["texture"] = tex;
-		result["label"] = get_label(family, token);
-		return result;
-	}
-	String label = get_label(family, token);
-	if (label.is_empty() && pad) {
-		label = get_label("generic", token);
-	}
-	result["kind"] = label.is_empty() ? "none" : "text";
-	result["label"] = label.is_empty() ? token : label;
 	return result;
+}
+
+Dictionary HtmlInputGlyphs::describe_action(const String &p_action, const String &p_device, const String &p_family) const {
+	const Array first = describe_bindings(p_action, p_device, p_family, false);
+	if (!first.is_empty()) {
+		return first[0];
+	}
+	Dictionary none;
+	none["kind"] = "none";
+	none["label"] = String();
+	none["token"] = String();
+	none["family"] = String();
+	none["modifiers"] = Array();
+	return none;
+}
+
+uint32_t HtmlInputGlyphs::bindings_signature(const StringName &p_action) {
+	InputMap *map = InputMap::get_singleton();
+	if (!map || !map->has_action(p_action)) {
+		return 0;
+	}
+	uint32_t h = 17;
+	const List<Ref<InputEvent>> *events = map->action_get_events(p_action);
+	if (!events) {
+		return h;
+	}
+	for (const Ref<InputEvent> &e : *events) {
+		uint32_t v = (uint32_t)e->get_device();
+		Ref<InputEventKey> k = e;
+		Ref<InputEventMouseButton> mb = e;
+		Ref<InputEventJoypadButton> jb = e;
+		Ref<InputEventJoypadMotion> jm = e;
+		if (k.is_valid()) {
+			v = hash_murmur3_one_32((uint32_t)k->get_keycode(), v);
+			v = hash_murmur3_one_32((uint32_t)k->get_physical_keycode(), v);
+			v = hash_murmur3_one_32((uint32_t)k->get_key_label(), v);
+			v = hash_murmur3_one_32((uint32_t)(int64_t)k->get_modifiers_mask(), v);
+			v = hash_murmur3_one_32(k->is_command_or_control_autoremap() ? 1 : 0, v);
+		} else if (mb.is_valid()) {
+			v = hash_murmur3_one_32((uint32_t)mb->get_button_index() + 1000, v);
+		} else if (jb.is_valid()) {
+			v = hash_murmur3_one_32((uint32_t)jb->get_button_index() + 2000, v);
+		} else if (jm.is_valid()) {
+			v = hash_murmur3_one_32((uint32_t)jm->get_axis() + 3000, v);
+			v = hash_murmur3_one_32(jm->get_axis_value() < 0 ? 1 : 2, v);
+		} else {
+			v = hash_murmur3_one_32(e->as_text().hash(), v);
+		}
+		h = hash_murmur3_one_32(v, h);
+	}
+	return hash_murmur3_one_32((uint32_t)events->size(), h);
+}
+
+String HtmlInputGlyphs::action_verb(const StringName &p_action) {
+	static const char *verbs[][2] = {
+		{ "ui_accept", "accept" },
+		{ "ui_select", "select" },
+		{ "ui_cancel", "cancel" },
+		{ "ui_up", "move up" },
+		{ "ui_down", "move down" },
+		{ "ui_left", "move left" },
+		{ "ui_right", "move right" },
+		{ "ui_focus_next", "go to the next item" },
+		{ "ui_focus_prev", "go to the previous item" },
+		{ "ui_page_up", "page up" },
+		{ "ui_page_down", "page down" },
+		{ "ui_home", "go to the start" },
+		{ "ui_end", "go to the end" },
+		{ "ui_menu", "open the menu" },
+	};
+	const String action = p_action;
+	for (const auto &v : verbs) {
+		if (action == v[0]) {
+			return v[1];
+		}
+	}
+	return (action.begins_with("ui_") ? action.substr(3) : action).replace("_", " ");
 }

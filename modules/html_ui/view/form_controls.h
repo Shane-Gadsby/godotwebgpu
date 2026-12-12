@@ -161,8 +161,15 @@ private:
 		bool shaped_ok = false; // False when no font was available: nothing to draw.
 		// text-overflow: ellipsis on a single-line control that is not being edited: only ell_clip of the line is drawn, and the
 		// ellipsis is the fragment after the lines (Box::text_fragments[lines.size()]).
+		// A textarea that does not wrap (wrap=off, white-space: pre or nowrap) has one for each line that is wider than the box:
+		// ell_lines holds those lines and the clip each is drawn in, and the ellipses follow the lines in the same order.
 		bool ell_active = false;
 		Rect2 ell_clip;
+		struct EllLine {
+			int line = 0;
+			Rect2 clip;
+		};
+		Vector<EllLine> ell_lines;
 		Vector<Line> lines;
 		RID full; // == Box::paragraph while the layout it was built for is alive.
 		Vector<Rect2> selection_rects;

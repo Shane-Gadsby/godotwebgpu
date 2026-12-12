@@ -43,9 +43,20 @@ ua_gen = env_html_ui.CommandNoCache(
     env.Run(css_properties_gen.build_ua_header),
 )
 
+ua_media_gen = env_html_ui.CommandNoCache(
+    "style/ua_media.gen.h",
+    ["style/ua_media.css", "style/css_properties_gen.py"],
+    env.Run(css_properties_gen.build_ua_media_header),
+)
+
 hyphenation_gen = env_html_ui.CommandNoCache(
     "layout/hyphenation_data.gen.h",
-    ["layout/hyphenation/en-us.pat.txt", "layout/hyphenation/en-gb.pat.txt", "style/css_properties_gen.py"],
+    [
+        "layout/hyphenation/en-us.pat.txt",
+        "layout/hyphenation/en-us.hyp.txt",
+        "layout/hyphenation/en-gb.pat.txt",
+        "style/css_properties_gen.py",
+    ],
     env.Run(css_properties_gen.build_hyphenation_header),
 )
 ua_counters_gen = env_html_ui.CommandNoCache(
@@ -54,16 +65,34 @@ ua_counters_gen = env_html_ui.CommandNoCache(
     env.Run(css_properties_gen.build_ua_counter_styles_header),
 )
 
+# Built-in input glyphs (view/input_glyphs/input_glyphs_gen.py): Kenney's Input Prompts (CC0, thirdparty/kenney_input_prompts) as a
+# table of path data, drawn by <godot-input> as inline SVG in the element's own colour.
+sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "view", "input_glyphs"))
+import input_glyphs_gen
+
+glyph_sources = [File("#thirdparty/kenney_input_prompts/License.txt"), File("view/input_glyphs/input_glyphs_gen.py")]
+for folder in ["keyboard", "xbox", "playstation", "switch"]:
+    glyph_sources += Glob("#thirdparty/kenney_input_prompts/" + folder + "/*.svg")
+input_glyphs_gen_target = env_html_ui.CommandNoCache(
+    "view/input_glyphs/input_glyph_data.gen.h",
+    glyph_sources,
+    env.Run(input_glyphs_gen.build_input_glyph_header),
+)
+
 # <input type=file> on the web opens the browser's own chooser (view/form_pickers.cpp, library_godot_html_ui.js).
 if env["platform"] == "web":
     env.AddJSLibraries(["library_godot_html_ui.js"])
 
 module_obj = []
-for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/"]:
+for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")
 if env.editor_build:
     env_html_ui.add_source_files(module_obj, "editor/*.cpp")
+    # The HTML/CSS language service (DESIGN.md, "Language service"): editor tooling, so it is not in a game's export template.
+    env_html_ui.add_source_files(module_obj, "language/*.cpp")
 
 env.modules_sources += module_obj
-env.Depends(module_obj, [properties_gen, ua_gen, hyphenation_gen, ua_counters_gen])
+env.Depends(
+    module_obj, [properties_gen, ua_gen, ua_media_gen, hyphenation_gen, ua_counters_gen, input_glyphs_gen_target]
+)
 env.Depends(module_obj, thirdparty_obj)

@@ -71,6 +71,7 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	bool ellipsis_leading = false; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
 	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
 	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
 	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
@@ -142,6 +143,7 @@ struct CacheEntry {
 	float content_height = 0.0f; // Box::content_height
 	float margins[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // block containers: the BlockMargins reported to the parent (top pos/neg, bottom pos/neg)
 	bool through = false;
+	bool float_dependent = false; // laid out beside floats of the formatting context it is in (they are not part of the key)
 };
 
 // The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
@@ -212,6 +214,12 @@ struct Box {
 	// The room the scrollbars of a scroll container take inside its padding box (classic scrollbars only; the padding above already
 	// includes it). Zero for overlay scrollbars.
 	EdgeSizes scrollbar;
+	Vector2 rel_shift; // how far position: relative moved the box from where the flow put it (positioned_layout.cpp): the scrollable overflow counts it where it was
+	// Where this box, and what is inside it that is not clipped away, can be hit (the ink of its subtree in view space, without any
+	// transform), set at the end of every layout by compute_overflow(). A hit test leaves out the children whose ink does not hold the
+	// pointer, which is what keeps it from walking a list of thousands of rows. hit_ink_valid is false for a box no layout reached.
+	Rect2 hit_ink;
+	bool hit_ink_valid = false;
 
 	// Text boxes: the processed text (after white-space collapsing and text-transform) and its fragments.
 	String text;
@@ -318,8 +326,13 @@ public:
 	// The document the boxes were made from, set when a layout starts (LayoutEngine::attach) and kept: what offset-path: url(#id) reads
 	// to find its SVG element when the matrix of a box is made. Null for a hand-built tree.
 	const Dom *dom = nullptr;
+	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
+	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
+	// Boxes the box tree builder made and then left out of their parent's list of children (white space between blocks, white space
+	// only items of a flex container), by parent. They keep their node_to_box entry; an incremental rebuild frees them with the parent.
+	HashMap<BoxId, LocalVector<BoxId>> dropped_children;
 	float viewport_width = 0.0f;
 	float viewport_height = 0.0f;
 	Vector2 document_scroll_size;
@@ -387,6 +400,9 @@ public:
 	uint32_t incremental_layouts = 0; // Statistics: layouts that took the incremental path / the full one. Not reset by clear().
 	uint32_t full_layouts = 0;
 	uint32_t dead_boxes = 0; // Slots of boxes dropped by incremental rebuilds; a full layout compacts them.
+	uint32_t child_rebuilds = 0; // Statistics: owners whose changed children were rebuilt alone / all of whose children were rebuilt. Not reset by clear().
+	uint32_t owner_rebuilds = 0;
+	uint32_t child_kind_counts[3] = { 0, 0, 0 }; // ... of which children replaced, removed (display: none) and inserted (shown)
 	// CSS counters (layout/css_counters.h) depend on everything before an element in document order, which a rebuild of one
 	// subtree cannot know: a document that sets counters itself, or numbers a list item outside a list, lays out in full.
 	bool counters_author = false;
@@ -396,7 +412,18 @@ public:
 	void clear(); // frees shaped text RIDs and anonymous styles
 	~LayoutTree() { clear(); }
 
-	BoxId hit_test(const Vector2 &p_point) const; // topmost box under the point, honouring stacking order, clips, pointer-events
+	// Topmost box under the point, honouring stacking order, clips, pointer-events. p_style_stamp names the state of the computed styles
+	// (StyleEngine::get_computed_stamp()): the children a hit test may leave out depend on which boxes have a transform, and an animation
+	// can give one without a layout. The tests that build a tree by hand pass none.
+	BoxId hit_test(const Vector2 &p_point, uint32_t p_style_stamp = 0) const;
+	// Bumped by every layout (it is when each box's hit_ink was settled) and by clear().
+	uint32_t layout_stamp = 1;
+	bool hit_pruning = true; // false: a hit test visits every child (what the pruning must give the same answers as: the tests flip it)
+	// What the pruning knows (layout_tree.cpp): per box, whether the box or something under it has a transform, is fixed or sticky,
+	// which makes where it can be hit differ from its ink. Rebuilt when the layout or the styles changed.
+	mutable LocalVector<uint8_t> hit_special;
+	mutable uint32_t hit_key_layout = 0, hit_key_style = 0, hit_key_boxes = 0;
+	void refresh_hit_special(uint32_t p_style_stamp) const;
 	Dictionary dump(const Dom &p_dom) const; // the parity harness's JSON shape, see DESIGN.md "Layout dump"
 };
 
@@ -449,6 +476,7 @@ public:
 	String base_path;
 	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
 	const class MediaProvider *media = nullptr; // sizes of <canvas> and <video> content (layout/media_provider.h); null: the default 300x150
+	const struct MediaEnvironment *media_env = nullptr; // the viewport and device pixel ratio an <img>'s srcset and sizes are chosen for (layout/image_source.h); null: 1280x720 at 1
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
@@ -460,6 +488,7 @@ public:
 	// nearest scroll container and bounded by its containing block. The view calls it after layout and whenever a scroll
 	// offset changes; boxes keep their static position plus Box::sticky_shift.
 	void apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
+	void undo_sticky_offsets(LayoutTree &r_tree); // (sticky_layout.cpp) the offsets of the last apply_sticky_offsets() taken off again
 	bool layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
 
 	// Points the engine at a tree, DOM and styles without running the pipeline (hand-built trees in tests, embedders that
@@ -468,6 +497,7 @@ public:
 		tree = &p_tree;
 		dom = &p_dom;
 		p_tree.dom = &p_dom;
+		p_tree.styles = &p_styles;
 		styles = &p_styles;
 	}
 
@@ -522,6 +552,10 @@ public:
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
 	static void clear_font_faces();
+	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
+	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
+	static void block_family(const String &p_family, bool p_blocked);
+	static bool is_first_family_blocked(const ComputedStyle &p_style);
 	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
 	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the
 	// caller then uses resolve() for the whole text.

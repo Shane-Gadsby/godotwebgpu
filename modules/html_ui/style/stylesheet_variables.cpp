@@ -1,0 +1,495 @@
+/**************************************************************************/
+/*  stylesheet_variables.cpp                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "stylesheet_variables.h"
+
+#include "../dom/html_dom.h"
+#include "../dom/html_parser.h"
+#include "computed_style.h"
+#include "css_values.h"
+
+namespace HtmlUI {
+
+namespace {
+
+// Where the lines of a text start, for offset to line and column.
+struct LineTable {
+	Vector<int> starts;
+	LineTable(const String &p_text) {
+		starts.push_back(0);
+		for (int i = 0; i < p_text.length(); i++) {
+			if (p_text[i] == '\n') {
+				starts.push_back(i + 1);
+			}
+		}
+	}
+	// 1-based line and column of an offset.
+	void locate(int p_offset, int &r_line, int &r_column) const {
+		int lo = 0;
+		int hi = starts.size() - 1;
+		while (lo < hi) {
+			const int mid = (lo + hi + 1) / 2;
+			if (starts[mid] <= p_offset) {
+				lo = mid;
+			} else {
+				hi = mid - 1;
+			}
+		}
+		r_line = lo + 1;
+		r_column = p_offset - starts[lo] + 1;
+	}
+};
+
+bool is_root_selector(const String &p_selector) {
+	const Vector<String> parts = p_selector.split(",");
+	for (const String &part : parts) {
+		const String s = part.strip_edges().to_lower();
+		if (s == ":root" || s == "html" || s == "*" || s == "body") {
+			return true;
+		}
+	}
+	return false;
+}
+
+// One style sheet's custom properties; p_base is the offset of the sheet's text in the file.
+void scan_sheet(const CssStyleSheetData &sheet, int p_base, const LineTable &p_lines, const String &p_path, int &r_rule_counter, Vector<StylesheetVariable> &r_out) {
+	const String &p_css = sheet.source;
+	for (int ri = 0; ri < sheet.rules.size(); ri++) {
+		const CssRule &rule = sheet.rules[ri];
+		const int rule_id = r_rule_counter + ri;
+		if (rule.type != CSS_RULE_STYLE) {
+			continue;
+		}
+		String selector;
+		if (rule.prelude_span.is_valid() && rule.prelude_span.end <= p_css.length()) {
+			selector = p_css.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+		}
+		for (const CssDeclaration &decl : rule.declarations) {
+			const String name = decl.name;
+			if (!name.begins_with("--") || name.length() <= 2) {
+				continue;
+			}
+			StylesheetVariable v;
+			v.name = name;
+			v.file = p_path;
+			v.offset = p_base + MAX(0, decl.span.begin);
+			v.end_offset = p_base + MAX(0, decl.span.end);
+			p_lines.locate(v.offset, v.line, v.column);
+			v.selector = selector;
+			v.root_scope = is_root_selector(selector);
+			v.rule = rule_id;
+			v.tokens = decl.value;
+			while (!v.tokens.is_empty() && (v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_EOF || v.tokens[v.tokens.size() - 1].type == CSS_TOKEN_WHITESPACE)) {
+				v.tokens.resize(v.tokens.size() - 1);
+			}
+			v.value_text = css_serialize_tokens(v.tokens).strip_edges();
+			r_out.push_back(v);
+		}
+	}
+	r_rule_counter += sheet.rules.size();
+}
+
+bool parse_color_with(const CssTokenList &p_tokens, const Color &p_current, Color &r_color) {
+	if (p_tokens.is_empty()) {
+		return false;
+	}
+	ComputedStyle style;
+	style.color = p_current;
+	StyleContext ctx;
+	ctx.style = &style;
+	TokenReader reader(p_tokens);
+	return css_parse_color(reader, ctx, r_color) && reader.at_end();
+}
+
+} // namespace
+
+bool StylesheetVariables::is_html_path(const String &p_path) {
+	const String ext = p_path.get_extension().to_lower();
+	return ext == "html" || ext == "htm";
+}
+
+bool StylesheetVariables::is_stylesheet_path(const String &p_path) {
+	return p_path.get_extension().to_lower() == "css" || is_html_path(p_path);
+}
+
+StylesheetFileScan StylesheetVariables::scan_text(const String &p_text, const String &p_path) {
+	StylesheetFileScan scan;
+	scan.path = p_path;
+	const LineTable lines(p_text);
+	int rule_counter = 0;
+	if (!is_html_path(p_path)) {
+		CssStyleSheetData sheet;
+		css_parse_stylesheet(p_text, sheet);
+		scan_sheet(sheet, 0, lines, p_path, rule_counter, scan.variables);
+		return scan;
+	}
+	Dom dom;
+	if (html_parse_document(p_text, dom) != OK) {
+		return scan;
+	}
+	for (uint32_t i = 0; i < dom.size(); i++) {
+		if (!dom.is_alive(i)) {
+			continue;
+		}
+		const Node &n = dom.get(i);
+		if (n.type != NODE_ELEMENT || n.tag != StringName("style")) {
+			continue;
+		}
+		// A <style> holds one text node: raw text, so its source is what the CSS parser reads.
+		for (NodeId c = n.first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			const Node &t = dom.get(c);
+			if (t.type == NODE_TEXT && t.span.is_valid()) {
+				CssStyleSheetData sheet;
+				css_parse_stylesheet(t.text, sheet);
+				scan_sheet(sheet, t.span.begin, lines, p_path, rule_counter, scan.variables);
+			}
+		}
+	}
+	return scan;
+}
+
+StylesheetFileScan StylesheetVariables::scan_parsed(const String &p_file_text, const String &p_path, const Vector<ParsedSheet> &p_sheets) {
+	StylesheetFileScan scan;
+	scan.path = p_path;
+	const LineTable lines(p_file_text);
+	int rule_counter = 0;
+	for (const ParsedSheet &parsed : p_sheets) {
+		if (parsed.sheet) {
+			scan_sheet(*parsed.sheet, parsed.base, lines, p_path, rule_counter, scan.variables);
+		}
+	}
+	return scan;
+}
+
+bool StylesheetVariables::parse_color(const CssTokenList &p_tokens, Color &r_color) {
+	// Once with a black currentcolor and once with a white one: a colour that differs depends on it, and is not a fixed colour.
+	Color black_result;
+	Color white_result;
+	if (!parse_color_with(p_tokens, Color(0, 0, 0, 1), black_result) || !parse_color_with(p_tokens, Color(1, 1, 1, 1), white_result)) {
+		return false;
+	}
+	if (!black_result.is_equal_approx(white_result)) {
+		return false;
+	}
+	r_color = black_result;
+	return true;
+}
+
+bool StylesheetVariables::parse_color_text(const String &p_text, Color &r_color) {
+	CssTokenList tokens;
+	css_tokenize(p_text, tokens);
+	while (!tokens.is_empty() && tokens[tokens.size() - 1].type == CSS_TOKEN_EOF) {
+		tokens.resize(tokens.size() - 1);
+	}
+	return parse_color(tokens, r_color);
+}
+
+String StylesheetVariables::color_to_css(const Color &p_color) {
+	const String hex = "#" + p_color.to_html(p_color.a < 1.0f);
+	return hex;
+}
+
+// ---- Index ----
+
+int StylesheetVariableIndex::_find_file(const String &p_path) const {
+	for (int i = 0; i < files.size(); i++) {
+		if (files[i].path == p_path) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void StylesheetVariableIndex::clear() {
+	files.clear();
+	resolved_tokens.clear();
+	resolved_ok.clear();
+}
+
+void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
+	const int existing = _find_file(p_scan.path);
+	if (existing >= 0) {
+		files.write[existing] = p_scan;
+		return;
+	}
+	int at = files.size();
+	for (int i = 0; i < files.size(); i++) {
+		if (p_scan.path < files[i].path) {
+			at = i;
+			break;
+		}
+	}
+	files.insert(at, p_scan);
+}
+
+void StylesheetVariableIndex::remove_file(const String &p_path) {
+	const int existing = _find_file(p_path);
+	if (existing >= 0) {
+		files.remove_at(existing);
+	}
+}
+
+Vector<String> StylesheetVariableIndex::get_paths() const {
+	Vector<String> paths;
+	for (const StylesheetFileScan &f : files) {
+		paths.push_back(f.path);
+	}
+	return paths;
+}
+
+int StylesheetVariableIndex::get_variable_count() const {
+	int n = 0;
+	for (const StylesheetFileScan &f : files) {
+		n += f.variables.size();
+	}
+	return n;
+}
+
+StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p_name, int p_from_file, int p_from_rule) const {
+	// Priorities, a later declaration beating an earlier one within one: same rule, root rule of the same file, root rule of any
+	// file, any rule of the same file, any rule.
+	VarRef best[5];
+	for (int fi = 0; fi < files.size(); fi++) {
+		const Vector<StylesheetVariable> &vars = files[fi].variables;
+		for (int vi = 0; vi < vars.size(); vi++) {
+			const StylesheetVariable &v = vars[vi];
+			if (v.name != p_name) {
+				continue;
+			}
+			const bool same_file = fi == p_from_file;
+			VarRef r;
+			r.file = fi;
+			r.variable = vi;
+			if (same_file && v.rule == p_from_rule) {
+				best[0] = r;
+			}
+			if (same_file && v.root_scope) {
+				best[1] = r;
+			}
+			if (v.root_scope) {
+				best[2] = r;
+			}
+			if (same_file) {
+				best[3] = r;
+			}
+			best[4] = r;
+		}
+	}
+	for (int i = 0; i < 5; i++) {
+		if (best[i].file >= 0) {
+			return best[i];
+		}
+	}
+	return VarRef();
+}
+
+// Substitutes var() in a file's declarations one at a time, remembering the results; a reference to a declaration that is being
+// resolved is a cycle, and every declaration on the way round is invalid.
+class IndexResolver : public VarLookup {
+public:
+	StylesheetVariableIndex &index;
+	Vector<Vector<uint8_t>> state; // 0 not yet, 1 in progress, 2 done
+	struct Frame {
+		int file;
+		int variable;
+		bool in_cycle = false;
+	};
+	Vector<Frame> stack;
+	int cur_file = 0;
+	int cur_rule = 0;
+	bool failed_by_cycle = false;
+
+	IndexResolver(StylesheetVariableIndex &p_index) :
+			index(p_index) {
+		state.resize(index.files.size());
+		index.resolved_tokens.resize(index.files.size());
+		index.resolved_ok.resize(index.files.size());
+		for (int i = 0; i < index.files.size(); i++) {
+			const int n = index.files[i].variables.size();
+			state.write[i].resize(n);
+			state.write[i].fill(0);
+			index.resolved_tokens.write[i].resize(n);
+			index.resolved_ok.write[i].resize(n);
+			index.resolved_ok.write[i].fill(0);
+			for (int v = 0; v < n; v++) {
+				index.resolved_tokens.write[i].write[v].clear();
+			}
+		}
+	}
+
+	// False when the declaration is invalid.
+	bool resolve(int p_file, int p_variable) {
+		if (state[p_file][p_variable] == 2) {
+			return index.resolved_ok[p_file][p_variable] != 0;
+		}
+		if (state[p_file][p_variable] == 1) {
+			// A cycle: everything from that declaration up is part of it.
+			for (int i = stack.size() - 1; i >= 0; i--) {
+				stack.write[i].in_cycle = true;
+				if (stack[i].file == p_file && stack[i].variable == p_variable) {
+					break;
+				}
+			}
+			return false;
+		}
+		state.write[p_file].write[p_variable] = 1;
+		Frame frame;
+		frame.file = p_file;
+		frame.variable = p_variable;
+		stack.push_back(frame);
+
+		StylesheetVariable &var = index.files.write[p_file].variables.write[p_variable];
+		CssTokenList out;
+		bool ok = true;
+		if (css_has_var(var.tokens)) {
+			const int saved_file = cur_file;
+			const int saved_rule = cur_rule;
+			cur_file = p_file;
+			cur_rule = var.rule;
+			ok = css_substitute_var(var.tokens.ptr(), var.tokens.size(), *this, out);
+			cur_file = saved_file;
+			cur_rule = saved_rule;
+		} else {
+			out = var.tokens;
+		}
+
+		const bool in_cycle = stack[stack.size() - 1].in_cycle;
+		stack.resize(stack.size() - 1);
+		state.write[p_file].write[p_variable] = 2;
+
+		var.is_color = false;
+		var.problem = String();
+		if (in_cycle) {
+			ok = false;
+			var.problem = "cycle";
+		} else if (!ok) {
+			var.problem = "unresolved var()";
+		}
+		if (ok) {
+			index.resolved_tokens.write[p_file].write[p_variable] = out;
+			index.resolved_ok.write[p_file].write[p_variable] = 1;
+			Color c;
+			if (StylesheetVariables::parse_color(out, c)) {
+				var.is_color = true;
+				var.color = c;
+			} else {
+				var.problem = "not a colour";
+			}
+		}
+		return ok;
+	}
+
+	virtual const CssTokenList *lookup(const StringName &p_name) override {
+		const StylesheetVariableIndex::VarRef r = index._lookup(String(p_name), cur_file, cur_rule);
+		if (r.file < 0) {
+			return nullptr;
+		}
+		// resolve() changes cur_file and cur_rule for its own substitution and puts them back.
+		if (!resolve(r.file, r.variable)) {
+			return nullptr;
+		}
+		return &index.resolved_tokens[r.file][r.variable];
+	}
+};
+
+void StylesheetVariableIndex::resolve() {
+	IndexResolver resolver(*this);
+	for (int fi = 0; fi < files.size(); fi++) {
+		for (int vi = 0; vi < files[fi].variables.size(); vi++) {
+			resolver.resolve(fi, vi);
+		}
+	}
+}
+
+Vector<StylesheetVariable> StylesheetVariableIndex::get_color_variables() const {
+	Vector<StylesheetVariable> out;
+	for (const StylesheetFileScan &f : files) {
+		for (const StylesheetVariable &v : f.variables) {
+			if (v.is_color) {
+				out.push_back(v);
+			}
+		}
+	}
+	return out;
+}
+
+bool StylesheetVariableIndex::substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens) const {
+	if (!css_has_var(p_tokens)) {
+		r_tokens = p_tokens;
+		return true;
+	}
+	struct Lookup : VarLookup {
+		const StylesheetVariableIndex &index;
+		int from_file;
+		Lookup(const StylesheetVariableIndex &p_index, int p_from_file) :
+				index(p_index), from_file(p_from_file) {}
+		virtual const CssTokenList *lookup(const StringName &p_name) override {
+			const VarRef r = index._lookup(String(p_name), from_file, -1);
+			if (r.file < 0 || r.file >= index.resolved_ok.size() || r.variable >= index.resolved_ok[r.file].size() || !index.resolved_ok[r.file][r.variable]) {
+				return nullptr;
+			}
+			return &index.resolved_tokens[r.file][r.variable];
+		}
+	} lookup(*this, _find_file(p_from_file));
+	CssTokenList out;
+	if (!css_substitute_var(p_tokens.ptr(), p_tokens.size(), lookup, out)) {
+		return false;
+	}
+	r_tokens = out;
+	return true;
+}
+
+const StylesheetVariable *StylesheetVariableIndex::find_variable(const String &p_name, const String &p_from_file) const {
+	const VarRef r = _lookup(p_name, _find_file(p_from_file), -1);
+	if (r.file < 0) {
+		return nullptr;
+	}
+	return &files[r.file].variables[r.variable];
+}
+
+bool StylesheetVariableIndex::resolve_tokens(const String &p_name, const String &p_from_file, CssTokenList &r_tokens) const {
+	const VarRef r = _lookup(p_name, _find_file(p_from_file), -1);
+	if (r.file < 0 || r.file >= resolved_ok.size() || r.variable >= resolved_ok[r.file].size() || !resolved_ok[r.file][r.variable]) {
+		return false;
+	}
+	r_tokens = resolved_tokens[r.file][r.variable];
+	return true;
+}
+
+bool StylesheetVariableIndex::resolve_color(const String &p_name, const String &p_from_file, Color &r_color) const {
+	const StylesheetVariable *v = find_variable(p_name, p_from_file);
+	if (!v || !v->is_color) {
+		return false;
+	}
+	r_color = v->color;
+	return true;
+}
+
+} // namespace HtmlUI

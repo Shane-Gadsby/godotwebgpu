@@ -322,6 +322,8 @@ private:
 		StringName theme_type_variation;
 
 		bool bulk_theme_override = false;
+		// Overrides whose value is a custom property of a style sheet (Theme.stylesheet): "colors/font_color" -> "var(--accent)".
+		HashMap<String, String> theme_override_links;
 		Theme::ThemeIconMap theme_icon_override;
 		Theme::ThemeStyleMap theme_style_override;
 		Theme::ThemeFontMap theme_font_override;
@@ -423,6 +425,8 @@ private:
 
 	void _theme_changed();
 	void _notify_theme_override_changed();
+	void _apply_theme_override_links();
+	bool _find_stylesheet_variable(const String &p_name, Variant &r_value) const;
 	void _invalidate_theme_cache();
 
 	void _ensure_allocated_offset_transform();
@@ -825,6 +829,13 @@ public:
 	void remove_theme_color_override(const StringName &p_name);
 	void remove_theme_constant_override(const StringName &p_name);
 	void remove_theme_sound_override(const StringName &p_name);
+
+	// An override that follows a custom property of the style sheet the control's theme is linked to (Theme.stylesheet): the
+	// value is read again whenever the theme changes, so editing the sheet moves it. Colours, constants and font sizes.
+	// p_variable is "--name" or "var(--name)"; an empty one removes the link (and the value it made).
+	void set_theme_override_link(Theme::DataType p_data_type, const StringName &p_name, const String &p_variable);
+	String get_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const;
+	bool has_theme_override_link(Theme::DataType p_data_type, const StringName &p_name) const;
 
 	Ref<Texture2D> get_theme_icon(const StringName &p_name, const StringName &p_theme_type = StringName()) const;
 	Ref<StyleBox> get_theme_stylebox(const StringName &p_name, const StringName &p_theme_type = StringName()) const;

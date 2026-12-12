@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  transform_context.cpp                                                    */
+/*  transform_context.cpp                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -132,6 +132,50 @@ String svg_element_path_data(const Dom &p_dom, NodeId p_node) {
 	return String();
 }
 
+// Chrome follows a url(#id) only to an element it renders (probed in 59 scenarios, url_hidden_* in offset_path.json): one that is
+// display: none or display: contents itself, or inside one that is display: none (an <svg>, a <defs>, a <symbol>, a <clipPath>, an
+// <a>, an HTML ancestor, ...), except under a <g> or a <marker>, which hide their contents without taking away the reference. The
+// presentation attribute display="none" counts as the property on SVG elements. Visibility, opacity and being in a <defs> do not matter.
+bool svg_target_is_rendered(const LayoutTree &p_tree, NodeId p_target) {
+	if (!p_tree.styles || !p_tree.dom) {
+		return true;
+	}
+	const Dom &dom = *p_tree.dom;
+	static const StringName t_g("g"), t_marker("marker"), t_svg("svg"), a_display("display");
+	auto display_none = [&](NodeId p_node, bool p_in_svg) {
+		const ComputedStyle *st = p_tree.styles->get(dom, p_node);
+		if (st && st->display == DISPLAY_NONE) {
+			return true;
+		}
+		if (p_in_svg) {
+			const String *attr = dom.get_attribute(p_node, a_display);
+			return attr && attr->strip_edges().to_lower() == "none";
+		}
+		return false;
+	};
+	bool in_svg = false;
+	for (NodeId n = p_target; n != INVALID_NODE; n = dom.get(n).parent) {
+		if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == t_svg) {
+			in_svg = true;
+			break;
+		}
+	}
+	const ComputedStyle *own = p_tree.styles->get(dom, p_target);
+	if ((own && own->display == DISPLAY_CONTENTS) || display_none(p_target, in_svg)) {
+		return false;
+	}
+	for (NodeId n = dom.get(p_target).parent; n != INVALID_NODE && n != dom.get_document(); n = dom.get(n).parent) {
+		const HtmlUI::Node &node = dom.get(n);
+		if (node.type != NODE_ELEMENT || node.tag == t_g || node.tag == t_marker) {
+			continue;
+		}
+		if (display_none(n, in_svg)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 } // namespace
 
 BoxId transform_logical_parent(const LayoutTree &p_tree, BoxId p_box) {
@@ -173,7 +217,7 @@ MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box) {
 	const Box &b = p_tree.boxes[p_box];
 	if (b.style && b.style->motion().path == MotionStyle::PATH_URL && p_tree.dom && b.style->motion().url.begins_with("#")) {
 		const NodeId target = p_tree.dom->get_element_by_id(StringName(b.style->motion().url.substr(1)));
-		if (target != INVALID_NODE) {
+		if (target != INVALID_NODE && svg_target_is_rendered(p_tree, target)) {
 			mb.url_path = svg_element_path_data(*p_tree.dom, target);
 		}
 	}
@@ -188,6 +232,7 @@ MotionBoxes transform_motion_boxes(const LayoutTree &p_tree, BoxId p_box) {
 	}
 	const Box &c = p_tree.boxes[cb];
 	mb.valid = true;
+	mb.initial_containing_block = cb == 0;
 	mb.border = c.border_rect;
 	mb.padding = c.padding_rect();
 	mb.content = c.content_rect();

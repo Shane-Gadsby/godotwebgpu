@@ -1,0 +1,639 @@
+/**************************************************************************/
+/*  test_html_ui_theme_stylesheet.h                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
+#include "core/object/message_queue.h"
+#include "core/os/os.h"
+#include "scene/gui/button.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "scene/resources/image_texture.h"
+#include "scene/resources/style_box_flat.h"
+#include "scene/resources/style_box_line.h"
+#include "scene/theme/theme_db.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/theme/theme_stylesheet.h"
+#include "modules/html_ui/view/css_style_sheet.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// A Theme linked to a style sheet (Theme.stylesheet): the mapping of selectors, states, declarations and custom properties to theme
+// items of every kind, var() chains, variations, warnings with their lines, what a hand edit does to a linked item, the sheet
+// changing under the theme, and what is saved.
+
+namespace TestHtmlUIThemeStylesheet {
+
+using namespace HtmlUI;
+
+class ChangeCounter : public Object {
+	GDCLASS(ChangeCounter, Object);
+
+public:
+	int changes = 0;
+	void on_changed() { changes++; }
+};
+
+static Ref<Theme> make_theme(const String &p_css, Ref<CssStyleSheet> *r_sheet = nullptr) {
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_source(p_css);
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_stylesheet(sheet);
+	if (r_sheet) {
+		*r_sheet = sheet;
+	}
+	return theme;
+}
+
+static Ref<StyleBoxFlat> flat(const Ref<Theme> &p_theme, const String &p_name, const String &p_type) {
+	REQUIRE(p_theme->has_stylebox(p_name, p_type));
+	Ref<StyleBoxFlat> box = p_theme->get_stylebox(p_name, p_type);
+	REQUIRE(box.is_valid());
+	return box;
+}
+
+static bool has_warning(const Ref<Theme> &p_theme, const String &p_part) {
+	for (const String &w : p_theme->get_stylesheet_warnings()) {
+		if (w.contains(p_part)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool near(const Color &p_a, const Color &p_b) {
+	return Math::abs(p_a.r - p_b.r) < 0.01f && Math::abs(p_a.g - p_b.g) < 0.01f && Math::abs(p_a.b - p_b.b) < 0.01f && Math::abs(p_a.a - p_b.a) < 0.01f;
+}
+
+static String test_dir() {
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_theme_stylesheet"));
+	return "user://html_ui_theme_stylesheet";
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] item names say their states and whether a type selector reaches them") {
+	ThemeItemInfo info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_STYLEBOX, "hover_pressed");
+	CHECK(info.primary);
+	CHECK(info.states == (THEME_STATE_HOVER | THEME_STATE_PRESSED));
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_STYLEBOX, "normal");
+	CHECK(info.primary);
+	CHECK(info.states == 0);
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_STYLEBOX, "read_only");
+	CHECK(info.primary);
+	CHECK(info.states == THEME_STATE_READONLY);
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_STYLEBOX, "panel");
+	CHECK(info.primary);
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_STYLEBOX, "title_button_hover");
+	CHECK_FALSE(info.primary);
+	CHECK(info.part == "title_button");
+	CHECK(info.states == THEME_STATE_HOVER);
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_COLOR, "font_hover_pressed_color");
+	CHECK(info.primary);
+	CHECK(info.states == (THEME_STATE_HOVER | THEME_STATE_PRESSED));
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_COLOR, "font_outline_color");
+	CHECK_FALSE(info.primary);
+	CHECK(info.part == "outline");
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_COLOR, "caret_color");
+	CHECK_FALSE(info.primary);
+	info = ThemeStylesheet::describe_item(Theme::DATA_TYPE_COLOR, "font_uneditable_color");
+	CHECK(info.primary);
+	CHECK(info.states == THEME_STATE_READONLY);
+	CHECK(ThemeStylesheet::describe_item(Theme::DATA_TYPE_FONT_SIZE, "font_size").primary);
+	CHECK_FALSE(ThemeStylesheet::describe_item(Theme::DATA_TYPE_FONT_SIZE, "title_font_size").primary);
+
+	CHECK(ThemeStylesheet::canonical_type("button") == "Button");
+	CHECK(ThemeStylesheet::canonical_type("HBOXCONTAINER") == "HBoxContainer");
+	CHECK(ThemeStylesheet::canonical_type("div") == "");
+	CHECK(ThemeStylesheet::variation_name("big-red", "Button", false) == "big_red");
+	CHECK(ThemeStylesheet::variation_name("danger", "Label", true) == "Label_danger");
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a type selector and its states fill the styleboxes and the text colours") {
+	Ref<Theme> theme = make_theme(
+			"Button { background: #202830; color: #eeeeee; border: 2px solid #405060; border-radius: 6px; padding: 4px 10px; }\n"
+			"Button:hover { background: #304050; color: white; }\n"
+			"Button:active { background: #101820; }\n"
+			"Button:disabled { color: #808080; }\n");
+
+	Ref<StyleBoxFlat> normal = flat(theme, "normal", "Button");
+	CHECK(near(normal->get_bg_color(), Color::html("#202830")));
+	CHECK(normal->get_border_width(SIDE_LEFT) == 2);
+	CHECK(near(normal->get_border_color(), Color::html("#405060")));
+	CHECK(normal->get_corner_radius(CORNER_TOP_LEFT) == 6);
+	// A content margin is the border plus the padding, so a native button measures what a page's does.
+	CHECK(normal->get_content_margin(SIDE_LEFT) == 12.0f);
+	CHECK(normal->get_content_margin(SIDE_TOP) == 6.0f);
+
+	CHECK(near(flat(theme, "hover", "Button")->get_bg_color(), Color::html("#304050")));
+	// The hover look inherits the rest of the base rule, as on a page.
+	CHECK(flat(theme, "hover", "Button")->get_corner_radius(CORNER_TOP_LEFT) == 6);
+	CHECK(near(flat(theme, "pressed", "Button")->get_bg_color(), Color::html("#101820")));
+
+	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#eeeeee")));
+	CHECK(near(theme->get_color("font_hover_color", "Button"), Color(1, 1, 1)));
+	CHECK(near(theme->get_color("font_disabled_color", "Button"), Color::html("#808080")));
+	// :focus has no rule of its own: the base rule's colour still applies to it, as on a page.
+	CHECK(near(theme->get_color("font_focus_color", "Button"), Color::html("#eeeeee")));
+	// A box rule never touched the focus stylebox: it has no rule that declares a box property for :focus alone... except the base.
+	// The focus box is drawn over the others: no rule names :focus, so there is none.
+	CHECK_FALSE(theme->has_stylebox("focus", "Button"));
+
+	// hover_pressed is hover and pressed at once: both rules apply, :active last.
+	Ref<Theme> check = make_theme("CheckBox:hover { background: #111111; } CheckBox:active { background: #222222; }");
+	CHECK(near(flat(check, "hover_pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
+	CHECK(near(flat(check, "hover", "CheckBox")->get_bg_color(), Color::html("#111111")));
+	CHECK(near(flat(check, "pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
+	CHECK_FALSE(check->has_stylebox("normal", "CheckBox"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] only what a rule declares is set, and rules for a page alone are left alone") {
+	Ref<Theme> theme = make_theme(
+			"Label { color: red; }\n"
+			".card { background: blue; padding: 10px; }\n"
+			"h1 { color: green; }\n"
+			"* { padding: 0; }\n"
+			"div.big > span { font-size: 40px; }\n");
+	CHECK(theme->has_color("font_color", "Label"));
+	CHECK_FALSE(theme->has_stylebox("normal", "Label"));
+	CHECK_FALSE(theme->has_stylebox("normal", "Button"));
+	CHECK_FALSE(theme->has_stylebox("panel", "Panel"));
+	CHECK(theme->get_stylesheet_warnings().is_empty());
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a class beside a type is a type variation that holds only what it changes") {
+	Ref<Theme> theme = make_theme(
+			"Button { background: #222222; color: white; border-radius: 4px; }\n"
+			"Button.danger { background: #aa0000; }\n"
+			"Button.danger:hover { background: #cc2222; }\n"
+			"Label.danger { color: #ff4444; }\n");
+	// The class is used with two types, so each variation carries its type.
+	CHECK(theme->is_type_variation("Button_danger", "Button"));
+	CHECK(theme->is_type_variation("Label_danger", "Label"));
+	CHECK(near(flat(theme, "normal", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
+	// Inherited from the base rule by the cascade, as the page would see it.
+	CHECK(flat(theme, "normal", "Button_danger")->get_corner_radius(CORNER_TOP_LEFT) == 4);
+	CHECK(near(flat(theme, "hover", "Button_danger")->get_bg_color(), Color::html("#cc2222")));
+	CHECK(near(theme->get_color("font_color", "Label_danger"), Color::html("#ff4444")));
+	// A rule for the class applies in every state, as on a page.
+	CHECK(near(flat(theme, "pressed", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
+	CHECK(theme->has_stylebox("disabled", "Button_danger"));
+	CHECK_FALSE(theme->has_stylebox("focus", "Button_danger")); // no :focus rule
+	CHECK_FALSE(theme->has_stylebox("normal", "Label_danger"));
+
+	Ref<Theme> single = make_theme("Button.big { padding: 8px; }\n");
+	CHECK(single->is_type_variation("big", "Button"));
+	CHECK(single->has_stylebox("normal", "big"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] var() chains, calc and units are the style engine's") {
+	Ref<Theme> theme = make_theme(
+			":root { --base: #336699; --accent: var(--base); --pad: 3px; --gap: calc(var(--pad) * 2); }\n"
+			"Button { background: var(--accent); padding: var(--gap); border: 1px solid var(--missing, #ff00ff); }\n"
+			"Panel { background: color-mix(in srgb, var(--base) 50%, black); }\n");
+	Ref<StyleBoxFlat> normal = flat(theme, "normal", "Button");
+	CHECK(near(normal->get_bg_color(), Color::html("#336699")));
+	CHECK(normal->get_content_margin(SIDE_LEFT) == 7.0f);
+	CHECK(near(normal->get_border_color(), Color::html("#ff00ff")));
+	CHECK(near(flat(theme, "panel", "Panel")->get_bg_color(), Color::html("#336699").lerp(Color(0, 0, 0), 0.5)));
+	// The sheet's custom properties, resolved, are what other things read.
+	REQUIRE(theme->has_stylesheet_variable("--accent"));
+	CHECK(near(theme->get_stylesheet_variable("--accent"), Color::html("#336699")));
+	CHECK((float)theme->get_stylesheet_variable("--gap") == 6.0f);
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every kind of item is reachable") {
+	// An icon and a sound to name.
+	const String dir = test_dir();
+	Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 0, 0));
+	ResourceSaver::save(ImageTexture::create_from_image(image), dir.path_join("icon.tres"));
+	Ref<AudioStreamWAV> wav;
+	wav.instantiate();
+	ResourceSaver::save(wav, dir.path_join("click.tres"));
+	Ref<StyleBoxFlat> custom_box;
+	custom_box.instantiate();
+	custom_box->set_bg_color(Color(0, 1, 0));
+	ResourceSaver::save(custom_box, dir.path_join("box.tres"));
+
+	Ref<Theme> theme = make_theme(
+			":root { --Button-h_separation: 11; --Button-icon_normal_color: #123456; --Button-outline-size: 3px;\n"
+			"  --Button-click: url(\"" +
+			dir + "/click.tres\"); --Button-icon: url(\"" + dir + "/icon.tres\"); }\n"
+																  "Button { --icon_max_width: 24px; --font-size: 19px; }\n"
+																  "Panel { -godot-stylebox: url(\"" +
+			dir + "/box.tres\"); }\n"
+				  "Tree:hover { background: #ff00ff; }\n"
+				  "Button[item=\"font_outline_color\"] { color: #ab0000; }\n"
+				  "Button[item=\"font\"] { font-family: \"Fira Sans\", sans-serif; font-weight: 700; }\n"
+				  "Button[item=\"font_size\"] { font-size: 21px; }\n"
+				  "Tree[item=\"hovered_selected_focus\"] { background: #0000ff; }\n"
+				  "Label { font-size: 17px; }\n"
+				  "Label[item=\"font\"] { font-family: monospace; }\n");
+
+	CHECK(theme->get_constant("h_separation", "Button") == 11); // --Type-name in :root
+	CHECK(theme->get_constant("icon_max_width", "Button") == 24); // --name in a rule for the type
+	CHECK(theme->get_constant("outline_size", "Button") == 3); // dashes are underscores
+	CHECK(near(theme->get_color("icon_normal_color", "Button"), Color::html("#123456")));
+	CHECK(near(theme->get_color("font_outline_color", "Button"), Color::html("#ab0000"))); // [item=] reads `color`
+	CHECK(theme->get_font_size("font_size", "Button") == 21);
+	CHECK(theme->get_font_size("font_size", "Label") == 17);
+	REQUIRE(theme->has_font("font", "Button"));
+	Ref<SystemFont> sys = theme->get_font("font", "Button");
+	REQUIRE(sys.is_valid());
+	CHECK(sys->get_font_weight() == 700);
+	CHECK(sys->get_font_names().size() == 2);
+	CHECK(sys->get_font_names()[0] == "Fira Sans");
+	CHECK(theme->has_sound("click", "Button"));
+	CHECK(theme->has_icon("icon", "Button"));
+	CHECK(theme->has_stylebox("panel", "Panel"));
+	Ref<StyleBoxFlat> external = theme->get_stylebox("panel", "Panel");
+	REQUIRE(external.is_valid());
+	CHECK(near(external->get_bg_color(), Color(0, 1, 0)));
+	// Any single stylebox by its name.
+	CHECK(near(flat(theme, "hovered_selected_focus", "Tree")->get_bg_color(), Color(0, 0, 1)));
+	CHECK_FALSE(theme->has_stylebox("selected", "Tree")); // a row look, not a state of the tree
+	CHECK_FALSE(theme->has_stylebox("hovered", "Tree"));
+	CHECK_FALSE(theme->has_stylebox("focus", "Tree"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] shadows, corner detail, an invisible box and a separator") {
+	Ref<Theme> theme = make_theme(
+			"PanelContainer { background: #202020; box-shadow: 2px 3px 8px #00000080; --godot-corner-detail: 12; --godot-skew: 5px 0; }\n"
+			"Panel { padding: 5px; }\n"
+			"HSeparator { border-top: 3px solid #ff8800; }\n");
+	Ref<StyleBoxFlat> p = flat(theme, "panel", "PanelContainer");
+	CHECK(p->get_shadow_size() == 8);
+	CHECK(p->get_shadow_offset() == Vector2(2, 3));
+	CHECK(near(p->get_shadow_color(), Color::html("#00000080")));
+	CHECK(p->get_corner_detail() == 12);
+	CHECK(p->get_skew() == Vector2(5, 0));
+	// Nothing visible: an empty box that still has its content margins.
+	Ref<StyleBoxEmpty> empty = theme->get_stylebox("panel", "Panel");
+	REQUIRE(empty.is_valid());
+	CHECK(empty->get_content_margin(SIDE_LEFT) == 5.0f);
+	Ref<StyleBoxLine> sep = theme->get_stylebox("separator", "HSeparator");
+	REQUIRE(sep.is_valid());
+	CHECK(sep->get_thickness() == 3);
+	CHECK(near(sep->get_color(), Color::html("#ff8800")));
+	CHECK_FALSE(sep->is_vertical());
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] the root rule sets the theme's default font and size, gap and padding set containers") {
+	Ref<Theme> theme = make_theme(
+			":root { font-family: \"Some Face\"; font-size: 15px; }\n"
+			"VBoxContainer { gap: 9px; }\n"
+			"MarginContainer { padding: 4px 5px 6px 7px; }\n"
+			"GridContainer { column-gap: 3px; row-gap: 12px; }\n");
+	CHECK(theme->get_default_font_size() == 15);
+	Ref<SystemFont> font = theme->get_default_font();
+	REQUIRE(font.is_valid());
+	CHECK(font->get_font_names()[0] == "Some Face");
+	CHECK(theme->get_constant("separation", "VBoxContainer") == 9);
+	CHECK(theme->get_constant("margin_top", "MarginContainer") == 4);
+	CHECK(theme->get_constant("margin_right", "MarginContainer") == 5);
+	CHECK(theme->get_constant("margin_bottom", "MarginContainer") == 6);
+	CHECK(theme->get_constant("margin_left", "MarginContainer") == 7);
+	CHECK(theme->get_constant("h_separation", "GridContainer") == 3);
+	CHECK(theme->get_constant("v_separation", "GridContainer") == 12);
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning with its line") {
+	Ref<Theme> theme = make_theme(
+			"Button {\n"
+			"  color: red;\n"
+			"  display: flex;\n"
+			"  transition: all 1s;\n"
+			"  --h-separation: banana;\n"
+			"  background: linear-gradient(red, blue);\n"
+			"}\n"
+			"Button:hover { box-shadow: inset 0 0 4px red; }\n"
+			".x { display: none; }\n"
+			"Button.a.b { color: blue; }\n"
+			"Tree { -godot-stylebox: url(\"res://does/not/exist.tres\"); }\n");
+	CHECK(has_warning(theme, ":3: 'display'"));
+	CHECK(has_warning(theme, ":4: 'transition'"));
+	CHECK(has_warning(theme, ":5:"));
+	CHECK(has_warning(theme, "background image or gradient"));
+	CHECK(has_warning(theme, "inset box-shadow"));
+	CHECK(has_warning(theme, "more than one class"));
+	CHECK(has_warning(theme, "is not a StyleBox resource"));
+	// Not for a rule that names no theme type.
+	CHECK_FALSE(has_warning(theme, ":9:"));
+	// The good declaration of a bad rule is still used.
+	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK_FALSE(theme->has_constant("h_separation", "Button"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] an item knows the rule that made it, and a hand edit unlinks it") {
+	Ref<Theme> theme = make_theme(
+			"/* first */\n"
+			"Button {\n"
+			"  color: #112233;\n"
+			"  background: #445566;\n"
+			"}\n");
+	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
+	Dictionary link = theme->get_theme_item_link(Theme::DATA_TYPE_COLOR, "font_color", "Button");
+	CHECK((int)link["line"] == 3);
+	CHECK(String(link["selector"]) == "Button");
+	CHECK(String(link["declaration"]) == "color: #112233");
+	link = theme->get_theme_item_link(Theme::DATA_TYPE_STYLEBOX, "normal", "Button");
+	CHECK((int)link["line"] == 4);
+
+	// A hand edit takes the item out of the sheet's hands.
+	theme->set_color("font_color", "Button", Color(0, 1, 0));
+	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
+	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_STYLEBOX, "normal", "Button"));
+	Ref<CssStyleSheet> sheet = theme->get_stylesheet();
+	sheet->set_source("Button { color: #ff0000; background: #000000; }\n");
+	CHECK(near(theme->get_color("font_color", "Button"), Color(0, 1, 0)));
+	CHECK(near(flat(theme, "normal", "Button")->get_bg_color(), Color(0, 0, 0)));
+
+	// Relinking gives the item back.
+	theme->relink_theme_item(Theme::DATA_TYPE_COLOR, "font_color", "Button");
+	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
+
+	// unlink keeps the value.
+	theme->unlink_theme_item(Theme::DATA_TYPE_STYLEBOX, "normal", "Button");
+	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_STYLEBOX, "normal", "Button"));
+	sheet->set_source("Label { color: #00ff00; }\n");
+	CHECK(theme->has_stylebox("normal", "Button"));
+	CHECK_FALSE(theme->has_color("font_color", "Button"));
+	CHECK(theme->has_color("font_color", "Label"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] an item made by hand wins over the sheet, and the sheet changing updates the theme") {
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_color("font_color", "Button", Color(0, 0, 1));
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_source("Button { color: red; } Label { color: red; }");
+	theme->set_stylesheet(sheet);
+	CHECK(near(theme->get_color("font_color", "Button"), Color(0, 0, 1)));
+	CHECK(near(theme->get_color("font_color", "Label"), Color(1, 0, 0)));
+
+	ChangeCounter counter;
+	theme->connect_changed(callable_mp(&counter, &ChangeCounter::on_changed));
+	sheet->set_source("Label { color: #00ff00; }");
+	CHECK(counter.changes > 0);
+	CHECK(near(theme->get_color("font_color", "Label"), Color(0, 1, 0)));
+	theme->disconnect_changed(callable_mp(&counter, &ChangeCounter::on_changed));
+
+	// Dropping the sheet drops what it made, and only that.
+	theme->set_stylesheet(Ref<Resource>());
+	CHECK_FALSE(theme->has_color("font_color", "Label"));
+	CHECK(theme->has_color("font_color", "Button"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] linked items are not saved, the sheet is a dependency, and a load makes them again") {
+	const String dir = test_dir();
+	{
+		Ref<FileAccess> f = FileAccess::open(dir.path_join("saved.css"), FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("Button { color: #abcdef; }\nButton:hover { background: #123456; }\n");
+	}
+	Ref<CssStyleSheet> sheet = ResourceLoader::load(dir.path_join("saved.css"));
+	REQUIRE(sheet.is_valid());
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_stylesheet(sheet);
+	theme->set_color("font_pressed_color", "Button", Color(1, 0, 1)); // a hand edit is saved
+	CHECK(theme->has_color("font_color", "Button"));
+	REQUIRE(ResourceSaver::save(theme, dir.path_join("saved.tres")) == OK);
+
+	const String text = FileAccess::get_file_as_string(dir.path_join("saved.tres"));
+	CHECK(text.contains("CssStyleSheet"));
+	CHECK(text.contains("saved.css"));
+	CHECK(text.contains("font_pressed_color"));
+	CHECK_FALSE(text.contains("font_color"));
+	CHECK_FALSE(text.contains("/styles/hover"));
+
+	Ref<Theme> loaded = ResourceLoader::load(dir.path_join("saved.tres"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded.is_valid());
+	CHECK(near(loaded->get_color("font_color", "Button"), Color::html("#abcdef")));
+	CHECK(near(loaded->get_color("font_pressed_color", "Button"), Color(1, 0, 1)));
+	CHECK(loaded->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
+	CHECK_FALSE(loaded->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_pressed_color", "Button"));
+	CHECK(loaded->has_stylebox("hover", "Button"));
+
+	// The same sheet in memory is shared, so a change to it reaches both themes.
+	sheet->set_source("Button { color: #000001; }");
+	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#000001")));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] rules in @media and layers follow the cascade") {
+	Ref<Theme> theme = make_theme(
+			"@layer base, over;\n"
+			"@layer over { Button { color: #00ff00; } }\n"
+			"@layer base { Button { color: #ff0000 !important; } }\n"
+			"@media (min-width: 100px) { Label { color: #0000ff; } }\n"
+			"@media (max-width: 10px) { Label { background: red; } }\n");
+	// !important in the earlier layer beats the later layer.
+	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK(near(theme->get_color("font_color", "Label"), Color(0, 0, 1)));
+	CHECK_FALSE(theme->has_stylebox("normal", "Label"));
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a page reads the theme's items as --theme-<Type>-<item> custom properties") {
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_color("font_color", "Button", Color::html("#336699"));
+	theme->set_constant("h_separation", "Button", 9);
+	theme->set_font_size("font_size", "Label", 21);
+
+	HtmlView *view = memnew(HtmlView);
+	view->set_theme(theme);
+	view->set_size(Size2(300, 200));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->load_html_string(
+			"<style>#a { color: var(--theme-Button-font_color); margin-left: var(--theme-Button-h_separation); font-size: var(--theme-Label-font-size);"
+			" background-color: var(--theme-Button-font_color_nothing, #010203); }"
+			" #b { --theme-Button-font_color: #ff0000; color: var(--theme-Button-font_color); }</style><p id='a'>a</p><p id='b'>b</p>");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	REQUIRE(a.is_valid());
+	CHECK(a->get_computed_style("color") == "rgb(51, 102, 153)");
+	CHECK(a->get_computed_style("margin-left") == "9px");
+	CHECK(a->get_computed_style("font-size") == "21px");
+	CHECK(a->get_computed_style("background-color") == "rgb(1, 2, 3)"); // an item the theme does not have: the fallback
+	// An author rule is above the theme.
+	CHECK(b->get_computed_style("color") == "rgb(255, 0, 0)");
+
+	// The theme changing restyles the page.
+	theme->set_color("font_color", "Button", Color::html("#00ff00"));
+	MessageQueue::get_singleton()->flush(); // a theme tells its controls at the end of the frame
+	view->update_now();
+	CHECK(a->get_computed_style("color") == "rgb(0, 255, 0)");
+
+	// A theme that follows a style sheet: its items reach the page, and so does the sheet changing.
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_source("Button { color: #0000ff; }");
+	theme->set_stylesheet(sheet);
+	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button") == false); // the hand-made colour stays
+	theme->clear_color("font_color", "Button");
+	theme->reload_stylesheet();
+	MessageQueue::get_singleton()->flush();
+	view->update_now();
+	CHECK(a->get_computed_style("color") == "rgb(0, 0, 255)");
+	sheet->set_source("Button { color: #123456; }");
+	MessageQueue::get_singleton()->flush();
+	view->update_now();
+	CHECK(a->get_computed_style("color") == "rgb(18, 52, 86)");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a custom property of the style sheet") {
+	Ref<CssStyleSheet> sheet;
+	Ref<Theme> theme = make_theme(":root { --accent: #ff8800; --pad: 7px; --size: 22px; }\nButton { color: red; }\n", &sheet);
+
+	Button *button = memnew(Button);
+	button->set_theme(theme);
+	SceneTree::get_singleton()->get_root()->add_child(button);
+	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "var(--accent)");
+	button->set_theme_override_link(Theme::DATA_TYPE_CONSTANT, "h_separation", "--pad");
+	button->set_theme_override_link(Theme::DATA_TYPE_FONT_SIZE, "font_size", "var(--size)");
+	CHECK(near(button->get_theme_color("font_color"), Color::html("#ff8800")));
+	CHECK(button->get_theme_constant("h_separation") == 7);
+	CHECK(button->get_theme_font_size("font_size") == 22);
+	CHECK(button->get_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color") == "var(--accent)");
+
+	// The sheet changing moves it.
+	sheet->set_source(":root { --accent: #00ff00; --pad: 3px; --size: 30px; }\n");
+	MessageQueue::get_singleton()->flush();
+	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	CHECK(button->get_theme_constant("h_separation") == 3);
+	CHECK(button->get_theme_font_size("font_size") == 30);
+
+	// The link is saved, the value it made is not; and it survives the node being saved and loaded.
+	Dictionary links = button->get("theme_override_links");
+	CHECK(links.size() == 3);
+	bool stored = false;
+	List<PropertyInfo> props;
+	button->get_property_list(&props);
+	for (const PropertyInfo &pi : props) {
+		if (pi.name == "theme_override_colors/font_color") {
+			stored = pi.usage & PROPERTY_USAGE_STORAGE;
+		}
+	}
+	CHECK_FALSE(stored);
+
+	// Removing the link removes the value it made.
+	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "");
+	CHECK_FALSE(button->has_theme_color_override("font_color"));
+	CHECK(near(button->get_theme_color("font_color"), Color(1, 0, 0)) == false);
+
+	// A variable no theme has leaves the item to the theme.
+	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "--nothing");
+	CHECK_FALSE(button->has_theme_color_override("font_color"));
+	memdelete(button);
+}
+
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every item of the default theme can be set from a style sheet") {
+	const String dir = test_dir();
+	Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	ResourceSaver::save(ImageTexture::create_from_image(image), dir.path_join("all_icon.tres"));
+	Ref<AudioStreamWAV> wav;
+	wav.instantiate();
+	ResourceSaver::save(wav, dir.path_join("all_sound.tres"));
+	const String icon_url = "url(\"" + dir + "/all_icon.tres\")";
+	const String sound_url = "url(\"" + dir + "/all_sound.tres\")";
+
+	Ref<Theme> reference = ThemeDB::get_singleton()->get_default_theme();
+	REQUIRE(reference.is_valid());
+
+	// One rule for each item, by the way a sheet reaches that kind of item.
+	String css;
+	int expected = 0;
+	List<StringName> types;
+	reference->get_type_list(&types);
+	for (const StringName &type : types) {
+		for (int dt = 0; dt < Theme::DATA_TYPE_MAX; dt++) {
+			List<StringName> names;
+			reference->get_theme_item_list((Theme::DataType)dt, type, &names);
+			for (const StringName &name : names) {
+				expected++;
+				switch (dt) {
+					case Theme::DATA_TYPE_STYLEBOX:
+						css += String(type) + "[item=\"" + name + "\"] { background: #123456; }\n";
+						break;
+					case Theme::DATA_TYPE_COLOR:
+						css += String(type) + "[item=\"" + name + "\"] { color: #123456; }\n";
+						break;
+					case Theme::DATA_TYPE_CONSTANT:
+						css += ":root { --" + type + "-" + name + ": 3; }\n";
+						break;
+					case Theme::DATA_TYPE_FONT_SIZE:
+						css += ":root { --" + type + "-" + name + ": 13px; }\n";
+						break;
+					case Theme::DATA_TYPE_FONT:
+						css += ":root { --" + type + "-" + name + ": \"Some Face\", sans-serif; }\n";
+						break;
+					case Theme::DATA_TYPE_ICON:
+						css += ":root { --" + type + "-" + name + ": " + icon_url + "; }\n";
+						break;
+					case Theme::DATA_TYPE_SOUND:
+						css += ":root { --" + type + "-" + name + ": " + sound_url + "; }\n";
+						break;
+				}
+			}
+		}
+	}
+	REQUIRE(expected > 500);
+	Ref<Theme> theme = make_theme(css);
+
+	int missing = 0;
+	String first_missing;
+	for (const StringName &type : types) {
+		for (int dt = 0; dt < Theme::DATA_TYPE_MAX; dt++) {
+			List<StringName> names;
+			reference->get_theme_item_list((Theme::DataType)dt, type, &names);
+			for (const StringName &name : names) {
+				if (!theme->is_theme_item_linked((Theme::DataType)dt, name, type)) {
+					if (missing++ == 0) {
+						first_missing = vformat("%s/%d/%s", type, dt, name);
+					}
+				}
+			}
+		}
+	}
+	CHECK_MESSAGE(missing == 0, vformat("%d of %d items not reached, first: %s", missing, expected, first_missing));
+	CHECK(theme->get_stylesheet_warnings().is_empty());
+}
+
+} // namespace TestHtmlUIThemeStylesheet

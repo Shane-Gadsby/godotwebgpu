@@ -1,0 +1,22 @@
+/* The project's design tokens. */
+:root {
+	--brand: #3366ff;
+	--brand-dark: color-mix(in srgb, var(--brand) 60%, black);
+	--accent: #ff8800;
+	--danger: #d62828;
+	--surface: light-dark(#f4f4f8, #1c1c24);
+	--text: #202030;
+	--gap: 8px;
+}
+
+.dark {
+	--surface: #101018;
+	--text: #e8e8f0;
+}
+
+.card {
+	color: var(--text);
+	background-color: var(--surface);
+	border-color: red;
+	padding: 12px;
+}

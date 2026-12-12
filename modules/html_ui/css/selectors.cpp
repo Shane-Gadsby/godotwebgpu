@@ -527,6 +527,12 @@ class SelectorParser {
 				return true;
 			}
 		}
+		// Chrome's names for the parts of a video's controls that authors may style: `-webkit-media-controls`, `-webkit-media-controls-panel`
+		// ... (the engine's own parts of the bar are `-godot-media-*`, below).
+		if (p_name.begins_with("-webkit-media-controls") && p_name.length() > 8) {
+			r_tag = StringName(String("-godot-pe-") + p_name.substr(8));
+			return true;
+		}
 		if (p_name.begins_with("-godot-") && p_name.length() > 7) {
 			r_tag = StringName(String("-godot-pe-") + p_name.substr(7));
 			return true;
@@ -812,7 +818,7 @@ class SelectorParser {
 				return false;
 			}
 			simple.value = T[k].value.to_lower();
-			if (simple.value != "keyboard" && simple.value != "gamepad" && simple.value != "touch") {
+			if (simple.value != "keyboard" && simple.value != "mouse" && simple.value != "gamepad" && simple.value != "touch" && simple.value != "xbox" && simple.value != "playstation" && simple.value != "switch" && simple.value != "generic") {
 				return false;
 			}
 		} else if (name == "dir") {
@@ -1533,7 +1539,8 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 				return false;
 			}
 			const uint32_t state = p_dom.get(root).state;
-			return (p_simple.value == "keyboard" && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH));
+			const uint32_t families = STATE_FAMILY_XBOX | STATE_FAMILY_PLAYSTATION | STATE_FAMILY_SWITCH;
+			return ((p_simple.value == "keyboard" || p_simple.value == "mouse") && (state & STATE_DEVICE_KEYBOARD)) || (p_simple.value == "gamepad" && (state & STATE_DEVICE_GAMEPAD)) || (p_simple.value == "touch" && (state & STATE_DEVICE_TOUCH)) || (p_simple.value == "xbox" && (state & STATE_FAMILY_XBOX)) || (p_simple.value == "playstation" && (state & STATE_FAMILY_PLAYSTATION)) || (p_simple.value == "switch" && (state & STATE_FAMILY_SWITCH)) || (p_simple.value == "generic" && (state & STATE_DEVICE_GAMEPAD) && !(state & families));
 		}
 		case PSEUDO_DISABLED:
 			return (node.state & STATE_DISABLED) || (_is_form_control(node.tag) && p_dom.has_attribute(p_element, "disabled"));

@@ -46,7 +46,7 @@ function findPlaywright() {
 }
 
 function serve(rootDir) {
-	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"};
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".mp4": "video/mp4"};
 	const server = http.createServer((req, res) => {
 		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
 		const file = path.join(rootDir, rel);
@@ -55,10 +55,46 @@ function serve(rootDir) {
 			res.end("not found");
 			return;
 		}
-		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store"});
+		// Byte ranges, which a <video> asks for.
+		const size = fs.statSync(file).size;
+		const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+		if (range) {
+			const start = +range[1];
+			const end = range[2] ? +range[2] : size - 1;
+			res.writeHead(206, {"content-type": types[path.extname(file)] || "application/octet-stream", "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": end - start + 1});
+			fs.createReadStream(file, {start, end}).pipe(res);
+			return;
+		}
+		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store", "accept-ranges": "bytes", "content-length": size});
 		fs.createReadStream(file).pipe(res);
 	});
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+// <meta name="pixel-actions" content="scroll #a 0 50; move 10 20; down; wait 200">: what to do to the page before its picture
+// (make_scrollbar_fixtures.py describes the steps; shot.gd does the same on the engine's side).
+async function runActions(page) {
+	const text = await page.evaluate(() => document.querySelector('meta[name="pixel-actions"]')?.content ?? "");
+	for (const step of text.split(";").map((s) => s.trim()).filter(Boolean)) {
+		const [op, ...a] = step.split(/\s+/);
+		if (op === "scroll") {
+			await page.evaluate(([sel, x, y]) => document.querySelector(sel).scrollTo(x, y), [a[0], +a[1], +a[2]]);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the scroll lands before the next step
+		} else if (op === "move") {
+			await page.mouse.move(+a[0], +a[1]);
+		} else if (op === "down") {
+			await page.mouse.down();
+		} else if (op === "up") {
+			await page.mouse.up();
+		} else if (op === "wait") {
+			await page.waitForTimeout(+a[0]);
+		} else {
+			throw new Error("unknown pixel action: " + step);
+		}
+	}
+	if (text) {
+		await page.waitForTimeout(60);
+	}
 }
 
 // A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
@@ -132,6 +168,9 @@ const pw = createRequire(path.join(findPlaywright(), "x.js"))("playwright");
 const server = await serve(HERE);
 const port = server.address().port;
 const baseArgs = ["--hide-scrollbars", "--mute-audio", "--disable-lcd-text", "--font-render-hinting=none"];
+// A fixture named sb_* is about classic scrollbars: Playwright's headless default hides them, so those run in a Chrome without
+// --hide-scrollbars (the same split as the parity harness).
+const classicArgs = ["--mute-audio", "--disable-lcd-text", "--font-render-hinting=none", "--force-device-scale-factor=1"];
 const args = [...baseArgs, "--force-device-scale-factor=1"];
 const systemChrome = chromeExecutable();
 let browser, which;
@@ -145,7 +184,14 @@ if (fs.existsSync(systemChrome)) {
 console.log(`chrome_shot: ${which} ${browser.version()}, headless, ${VIEWPORT.width}x${VIEWPORT.height} dsf 1, ${todo.length} fixtures`);
 // A fixture whose name ends in _2x is shot at device scale factor 2 (800x600 pixels): the Godot half draws it in an 800x600 window with
 // the canvas scaled 2x, so the SVG and image-set() cases can be judged at the density they exist for.
-const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x"))}];
+const shots = [{scale: 1, browser, names: todo.filter((n) => !n.endsWith("_2x") && !n.startsWith("sb_"))}];
+const wantsClassic = todo.filter((n) => n.startsWith("sb_"));
+if (wantsClassic.length) {
+	const browserClassic = fs.existsSync(systemChrome)
+		? await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, executablePath: systemChrome, ignoreDefaultArgs: ["--hide-scrollbars"]})
+		: await launchChrome({mode: "plain", headless: true, args: classicArgs, pw, ignoreDefaultArgs: ["--hide-scrollbars"]});
+	shots.push({scale: 1, browser: browserClassic, names: wantsClassic, close: true});
+}
 const wants2x = todo.filter((n) => n.endsWith("_2x"));
 if (wants2x.length) {
 	const args2 = [...baseArgs, "--force-device-scale-factor=2"];
@@ -165,7 +211,13 @@ for (const group of shots) {
 			const twin = fs.existsSync(path.join(HERE, "fixtures", "chrome_twins", n + ".html")) ? "chrome_twins/" : "";
 			await page.goto(`http://127.0.0.1:${port}/fixtures/${twin}${n}.html`, {waitUntil: "load"});
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+			// A <video> shows its bar once it knows its length: wait for the first frame.
+			await page.evaluate(() => Promise.all([...document.querySelectorAll("video")].map((v) => (v.readyState >= 2 ? 1 : new Promise((r) => { v.addEventListener("loadeddata", r, {once: true}); setTimeout(r, 5000); })))));
+			if (await page.evaluate(() => document.querySelector("video") !== null)) {
+				await page.waitForTimeout(800); // the loading spinner of a video's controls fades out
+			}
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			await runActions(page);
 			await applyStates(page);
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
@@ -176,7 +228,7 @@ for (const group of shots) {
 		}
 		await page.close();
 	}
-	if (group.scale !== 1) {
+	if (group.scale !== 1 || group.close) {
 		await group.browser.close();
 	}
 }

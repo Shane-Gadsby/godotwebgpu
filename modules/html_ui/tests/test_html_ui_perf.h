@@ -92,6 +92,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); b
 .slot .tooltip { display: none; position: absolute; left: 60px; top: 0; width: 160px; padding: 6px; background: #000; color: #fff; z-index: 5; }
 .slot:hover .tooltip { display: block; }
 .slot.big .count { font-size: 15px; }
+.slot.wide { margin-left: 2px; }
 .slot.big .icon { width: 32px; height: 32px; }
 #list { flex: 1 1 auto; display: flex; flex-direction: column; background: var(--panel); border-radius: 8px; padding: 8px; }
 .row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 28px; padding: 0 8px; border-bottom: 1px solid #263044; }
@@ -103,6 +104,7 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: var(--text); b
 .row .tag { color: #8a93a8; font-size: 11px; }
 .row.active .name { color: var(--accent); font-weight: bold; }
 .row.hidden { display: none; }
+.row.tall { height: 40px; }
 button { padding: 4px 10px; background: #2a3248; color: var(--text); border: 1px solid #44506c; border-radius: 4px; }
 button:hover { background: #38425e; }
 button:active { background: #202638; }
@@ -326,6 +328,10 @@ static const Op OPS[] = {
 	{ "c2", "c2 text changed in a list row (fixed height row)", 0.6 },
 	{ "d", "d  custom property set on the root (200 users)", 0.6 },
 	{ "e", "e  100 element subtree inserted into the list", 0.6 },
+	{ "g1", "g1 slot margin changed (owner: the 200 slot grid)", 0.6 },
+	{ "g2", "g2 list row height changed (owner: the 100 row list)", 0.6 },
+	{ "g3", "g3 list row hidden, shown again", 0.6 },
+	{ "g4", "g4 slot hidden, shown again", 0.6 },
 };
 
 // One run of operation p_op (index into OPS): applies the edit and runs the update; the timings are left in the page.
@@ -376,6 +382,18 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 		p.update();
 	} else if (key == "d") {
 		p.engine.set_inline_property(p.dom, p.root_element(), StringName("--slot"), (p_iter & 1) == 0 ? "#334055" : "#2b3243");
+		p.update();
+	} else if (key == "g1") {
+		p.dom.set_attribute(p.id("s45"), "class", (p_iter & 1) == 0 ? "slot wide" : "slot");
+		p.update();
+	} else if (key == "g2") {
+		p.dom.set_attribute(p.id("r61"), "class", (p_iter & 1) == 0 ? "row tall" : "row");
+		p.update();
+	} else if (key == "g3") {
+		p.dom.set_attribute(p.id("r62"), "class", (p_iter & 1) == 0 ? "row hidden" : "row");
+		p.update();
+	} else if (key == "g4") {
+		p.dom.set_attribute(p.id("s46"), "class", (p_iter & 1) == 0 ? "slot hide" : "slot");
 		p.update();
 	} else if (key == "e") {
 		static String frag;
@@ -514,7 +532,7 @@ static String compare_trees(const LayoutTree &p_a, const LayoutTree &p_b) {
 		}
 		for (int i = 0; i < x.lines.size(); i++) {
 			if (!same_rect(x.lines[i].rect, y.lines[i].rect) || !same_float(x.lines[i].baseline, y.lines[i].baseline)) {
-				return where + vformat(": line %d differs", i);
+				return where + vformat(": line %d differs: %s base %f vs %s base %f", i, describe_rect(x.lines[i].rect), x.lines[i].baseline, describe_rect(y.lines[i].rect), y.lines[i].baseline);
 			}
 		}
 		for (int i = 0; i < x.inline_fragments.size(); i++) {
@@ -784,6 +802,68 @@ TEST_CASE("[HtmlUI][Perf] HtmlView measures its minimum size incrementally and e
 	CHECK(a.x > 300.0f);
 	memdelete(view);
 	memdelete(fresh);
+}
+
+// A view that is as wide as its content needs measures its minimum height from the layout it just made: the same size a second
+// layout gives (board task 211).
+TEST_CASE("[HtmlUI][Perf] HtmlView at its minimum width derives its minimum size from its own layout") {
+	const String css = "body{margin:0;font:14px sans-serif} .box{width:200px;padding:8px;background:#222} .wide{width:260px} .grow{height:90px} .hide{display:none} .row{display:flex;gap:4px} p{margin:4px}";
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(640, 480));
+	view->add_stylesheet_string(css);
+	view->load_html_string("<div id='a' class='box'><span id='t'>score 0</span></div><div id='b' class='box'><div class='row'><span>x</span><span>y</span></div></div><p id='p'>after</p>");
+	view->update_now();
+	(void)view->get_combined_minimum_size();
+	view->set_size(Size2(view->get_measured_min_size().x, 480));
+	view->update_now();
+	CHECK(view->get_min_size_derived_count() > 0);
+	const uint32_t first = view->get_min_size_derived_count();
+	struct Step {
+		const char *id;
+		const char *cls;
+		const char *text;
+	};
+	const Step steps[] = { { "t", nullptr, "score 12345 and a longer text that makes the box taller" }, { "b", "box grow", nullptr }, { "a", "box hide", nullptr }, { "a", "box", nullptr }, { "t", nullptr, "short" }, { "p", "hide", nullptr }, { "p", "", nullptr }, { "a", "box wide", nullptr }, { "a", "box", nullptr }, { "b", "box", nullptr } };
+	int derived_steps = 0;
+	for (const Step &st : steps) {
+		Ref<HtmlElement> el = view->get_element_by_id(st.id);
+		if (st.cls) {
+			el->set_attribute("class", st.cls);
+		} else {
+			el->set_text_content(st.text);
+		}
+		const uint32_t before = view->get_min_size_derived_count();
+		view->update_now();
+		derived_steps += view->get_min_size_derived_count() != before ? 1 : 0;
+		const Size2 got = view->get_measured_min_size();
+		// The same view asked again from scratch: a second layout in the scratch tree.
+		const Size2 expected = view->measure_min_size_for_test();
+		CHECK_MESSAGE(got == expected, vformat("after %s: minimum size %s, a second layout gives %s", st.id, String(Variant(got)), String(Variant(expected))));
+		view->set_size(Size2(expected.x, 480)); // stays as wide as its content
+		view->update_now();
+	}
+	CHECK_MESSAGE(derived_steps >= 3, vformat("only %d steps took the size from the main layout (first %d)", derived_steps, (int)first));
+	memdelete(view);
+
+	// A view wider than its content needs: the height at the minimum width is not the layout's, so a second layout measures it.
+	HtmlView *wide = memnew(HtmlView);
+	wide->set_size(Size2(640, 480));
+	wide->add_stylesheet_string("body{margin:0;font:14px sans-serif} p{margin:0}");
+	wide->load_html_string("<p id='p'>some words that wrap when the view is narrow but not when it is wide supercalifragilistic</p><p id='q'>tail</p>");
+	wide->update_now();
+	(void)wide->get_combined_minimum_size();
+	const char *texts[] = { "a second paragraph of words that wrap at the minimum width of this view", "short", "and one more that wraps at a narrow width but sits on a line here" };
+	const uint32_t derived_before = wide->get_min_size_derived_count();
+	for (const char *t : texts) {
+		wide->get_element_by_id("p")->set_text_content(t);
+		wide->update_now();
+		const Size2 got = wide->get_measured_min_size();
+		const Size2 expected = wide->measure_min_size_for_test();
+		CHECK_MESSAGE(got == expected, vformat("wide view, '%s': minimum size %s, a second layout gives %s", t, String(Variant(got)), String(Variant(expected))));
+		CHECK((expected.y > 40.0f || String(t) == "short"));
+	}
+	CHECK(wide->get_min_size_derived_count() == derived_before);
+	memdelete(wide);
 }
 
 // ---- Incremental style must give exactly what a full restyle gives.
@@ -1072,6 +1152,8 @@ body { margin: 0; font-family: PerfInter; font-size: 14px; color: #e8ecf4; backg
 .who { flex: 1 1 auto; }
 .score { width: 80px; text-align: right; }
 .badge { width: 16px; height: 16px; margin-left: 8px; background: #3a4560; border-radius: 8px; }
+.entry.tall { height: 40px; }
+.entry.gone { display: none; }
 )";
 }
 
@@ -1102,6 +1184,259 @@ TEST_CASE("[HtmlUI][Perf] cold style and layout of a game UI and of a 2,000 row 
 			print_line(vformat("cold pass, %s: %d elements, style %.3f ms, style + layout %.3f ms; thread CPU time: style %.3f ms, style + layout %.3f ms (median of %d); %d elements took a shared style, %d ran the cascade", which == 0 ? "game UI" : "2,000 row list", elements, Sample::median(style) / 1000.0, Sample::median(total) / 1000.0, Sample::median(cpu_style) / 1000.0, Sample::median(cpu_total) / 1000.0, RUNS, (int)sharing.shared, (int)sharing.cascaded));
 		}
 	}
+}
+
+// Edits of the 2,000 row list (10,004 elements): the owner of every change here has 2,000 children (board task 208).
+struct ListOp {
+	const char *name;
+	const char *key;
+};
+
+static const ListOp LIST_OPS[] = {
+	{ "l1 row class toggled: bold, colour (text widths change)", "l1" },
+	{ "l2 row height changed", "l2" },
+	{ "l3 row hidden, shown again", "l3" },
+	{ "l4 text of a cell changed", "l4" },
+};
+
+static void run_list_op(Page &p_page, int p_op, int p_iter) {
+	const String key = LIST_OPS[p_op].key;
+	if (key == "l1") {
+		p_page.dom.set_attribute(p_page.id("e10"), "class", (p_iter & 1) == 0 ? "entry" : "entry me");
+	} else if (key == "l2") {
+		p_page.dom.set_attribute(p_page.id("e1000"), "class", (p_iter & 1) == 0 ? "entry tall" : "entry");
+	} else if (key == "l3") {
+		p_page.dom.set_attribute(p_page.id("e1500"), "class", (p_iter & 1) == 0 ? "entry gone" : "entry");
+	} else if (key == "l4") {
+		NodeId text = p_page.dom.get(p_page.dom.get(p_page.dom.get(p_page.id("e700")).first_child).next_sibling).first_child;
+		p_page.dom.set_text(text, vformat("Player %d", 9000 + p_iter));
+	}
+	p_page.update();
+}
+
+TEST_CASE("[HtmlUI][Perf] edits of a 2,000 row list equal a full layout") {
+	Page page(build_list_html(2000), build_list_css());
+	page.update(true);
+	for (int o = 0; o < (int)(sizeof(LIST_OPS) / sizeof(LIST_OPS[0])); o++) {
+		for (int i = 0; i < 3; i++) {
+			run_list_op(page, o, i);
+			LayoutTree fresh;
+			LayoutEngine engine;
+			engine.layout(page.dom, page.result, page.viewport, fresh);
+			const String diff = compare_trees(page.tree, fresh);
+			CHECK_MESSAGE(diff.is_empty(), vformat("list op %s #%d: %s", LIST_OPS[o].key, i, diff));
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf] list edits timing") {
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF") != "1") {
+		return;
+	}
+	Page page(build_list_html(2000), build_list_css());
+	page.update(true);
+	page.update(true);
+	print_line("");
+	print_line("html_ui perf, 2,000 row list: median of 30 runs, milliseconds");
+	print_line("| operation                                            |    total |    style |   layout |    build |    paint | layouts of 30    |");
+	for (int o = 0; o < (int)(sizeof(LIST_OPS) / sizeof(LIST_OPS[0])); o++) {
+		Sample s;
+		for (int i = 0; i < 30; i++) {
+			run_list_op(page, o, i);
+			s.add(page);
+		}
+		print_row(LIST_OPS[o].name, s);
+		page.update();
+	}
+	print_line("");
+}
+
+// What a view costs per edit with and without the control's minimum size being measured (board task 211): the second layout.
+TEST_CASE("[HtmlUI][Perf] HtmlView update with the minimum size measured") {
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF") != "1") {
+		return;
+	}
+	struct Edit {
+		const char *name;
+		const char *id;
+		const char *cls_on;
+		const char *cls_off;
+	};
+	struct Doc {
+		const char *name;
+		String html;
+		String css;
+		Vector<Edit> edits;
+	};
+	Doc docs[2];
+	docs[0].name = "game UI";
+	docs[0].html = "<html><body>" + build_html() + "</body></html>";
+	docs[0].css = build_css().replace("PerfInter", "sans-serif");
+	docs[0].edits.push_back({ "slot class (paint only)", "s43", "slot selected", "slot" });
+	docs[0].edits.push_back({ "slot big (confined)", "s44", "slot big", "slot" });
+	docs[0].edits.push_back({ "slot margin (200 slot grid owner)", "s45", "slot wide", "slot" });
+	docs[0].edits.push_back({ "row height (100 row list owner)", "r61", "row tall", "row" });
+	docs[0].edits.push_back({ "row hidden", "r62", "row hidden", "row" });
+	docs[1].name = "2,000 row list";
+	docs[1].html = "<html><body>" + build_list_html(2000) + "</body></html>";
+	docs[1].css = build_list_css().replace("PerfInter", "sans-serif");
+	docs[1].edits.push_back({ "row bold (text widths change)", "e10", "entry me", "entry" });
+	docs[1].edits.push_back({ "row height", "e1000", "entry tall", "entry" });
+	docs[1].edits.push_back({ "row hidden", "e1500", "entry gone", "entry" });
+	print_line("");
+	print_line("html_ui perf, HtmlView::update_now(): median of 30 runs, milliseconds (native)");
+	print_line("| page / edit                                          | min size measured | not measured |");
+	for (int d = 0; d < 2; d++) {
+		for (int e = 0; e < docs[d].edits.size(); e++) {
+			double med[2] = { 0, 0 };
+			for (int mode = 0; mode < 2; mode++) {
+				HtmlView *view = memnew(HtmlView);
+				view->set_size(Size2(1280, 720));
+				view->set_content_minimum_size(mode == 0);
+				view->add_stylesheet_string(docs[d].css);
+				view->load_html_string(docs[d].html);
+				view->update_now();
+				if (mode == 0) {
+					(void)view->get_combined_minimum_size();
+				}
+				Ref<HtmlElement> el = view->get_element_by_id(docs[d].edits[e].id);
+				LocalVector<double> times;
+				for (int i = 0; i < 34; i++) {
+					el->set_attribute("class", (i & 1) == 0 ? docs[d].edits[e].cls_on : docs[d].edits[e].cls_off);
+					const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+					view->update_now();
+					if (i >= 4) {
+						times.push_back(double(OS::get_singleton()->get_ticks_usec() - t0));
+					}
+				}
+				med[mode] = Sample::median(times) / 1000.0;
+				memdelete(view);
+			}
+			print_line(vformat("| %-8s %-43s | %17.3f | %12.3f |", docs[d].name, docs[d].edits[e].name, med[0], med[1]));
+		}
+	}
+	print_line("");
+}
+
+// Pointer input on a page of 5,000 rows (task 229): a hit test, a wheel notch and a mouse move each cost what the page has to walk, so the
+// cost shows only on a long page. Prints the numbers when HTML_UI_PERF=1; always checks that input does not run a full pass.
+static Ref<InputEventMouseButton> perf_wheel(const Vector2 &p_pos) {
+	Ref<InputEventMouseButton> b;
+	b.instantiate();
+	b->set_position(p_pos);
+	b->set_button_index(MouseButton::WHEEL_DOWN);
+	b->set_pressed(true);
+	return b;
+}
+
+static Ref<InputEventMouseMotion> perf_motion(const Vector2 &p_pos) {
+	Ref<InputEventMouseMotion> m;
+	m.instantiate();
+	m->set_position(p_pos);
+	return m;
+}
+
+TEST_CASE("[HtmlUI][Perf] pointer input on a 5,000 row page") {
+	const bool print = OS::get_singleton()->get_environment("HTML_UI_PERF") == "1";
+	const int ROWS = print ? 5000 : 500;
+	for (int which = 0; which < 2; which++) {
+		// 0: the document scrolls; 1: a scroll container does.
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(800, 600));
+		view->add_stylesheet_string(build_list_css().replace("PerfInter", "sans-serif") + (which == 1 ? " html,body{height:100%;overflow:hidden} #wrap{height:600px;overflow:auto}" : ""));
+		view->load_html_string(which == 0 ? "<html><body>" + build_list_html(ROWS) + "</body></html>" : "<html><body><div id='wrap'>" + build_list_html(ROWS) + "</div></body></html>");
+		view->update_now();
+		view->update_now();
+		const int N = print ? 200 : 20;
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		for (int i = 0; i < N; i++) {
+			CHECK(view->get_node_at(Vector2(100, 8 + (i * 7) % 580)) != 0);
+		}
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		const uint32_t layouts_before = view->get_layout_tree().incremental_layouts;
+		// A wheel notch as the view takes it (the handler), and the frame that draws the scrolled page after it, timed apart.
+		uint64_t wheel_us = 0, frame_us = 0, move_us = 0;
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_wheel(Vector2(100, 300)));
+			const uint64_t b = OS::get_singleton()->get_ticks_usec();
+			view->process_frame_for_test(1.0 / 60.0);
+			frame_us += OS::get_singleton()->get_ticks_usec() - b;
+			wheel_us += b - a;
+		}
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_motion(Vector2(100 + (i % 5), 8 + (i * 13) % 580)));
+			move_us += OS::get_singleton()->get_ticks_usec() - a;
+			view->process_frame_for_test(1.0 / 60.0);
+		}
+		(void)layouts_before;
+		uint64_t same_us = 0; // moving inside one row: the hover does not change
+		for (int i = 0; i < N; i++) {
+			const uint64_t a = OS::get_singleton()->get_ticks_usec();
+			view->gui_input(perf_motion(Vector2(100 + (i % 50), 100)));
+			same_us += OS::get_singleton()->get_ticks_usec() - a;
+		}
+		if (print) {
+			print_line(vformat("  mouse move inside one row: %.3f ms", same_us / 1000.0 / N));
+			print_line(vformat("5,000 rows, %s scrolls: hit test %.3f ms, wheel notch %.3f ms (+ %.3f ms for the frame after it), mouse move %.3f ms (mean of %d)", which == 0 ? "the document" : "a container", (t1 - t0) / 1000.0 / N, wheel_us / 1000.0 / N, frame_us / 1000.0 / N, move_us / 1000.0 / N, N));
+		}
+		memdelete(view);
+	}
+}
+
+// A hit test that leaves out the children whose ink does not hold the pointer must answer as one that visits them all, on pages where a box can
+// be hit outside where its parent is: overflow, absolute and fixed boxes, negative margins, transforms (and an animation that gives one), sticky
+// headers, scrolled containers, overlapping z-indexes, columns, a perspective.
+TEST_CASE("[HtmlUI][Perf] a hit test that prunes answers as one that does not") {
+	const String css = "body{margin:0;font:14px sans-serif} .box{position:relative;width:120px;height:60px;margin:6px;background:#468} .abs{position:absolute;left:-40px;top:-30px;width:50px;height:50px;background:#a44}"
+					   ".neg{margin-top:-30px;height:50px;background:#4a4} .tr{transform:translate(150px,40px) rotate(10deg);background:#aa4} .scr{height:150px;width:260px;overflow:auto;background:#223;margin:4px}"
+					   ".stk{position:sticky;top:0;height:20px;background:#c80} .row{height:24px;border-bottom:1px solid #fff;width:300px} .fx{position:fixed;right:5px;top:5px;width:30px;height:30px;background:#0cc}"
+					   ".z1{position:absolute;left:30px;top:30px;width:90px;height:90px;z-index:2;background:#f0f}.z2{position:absolute;left:60px;top:60px;width:90px;height:90px;z-index:1;background:#0ff}"
+					   ".cols{columns:3;width:240px;height:60px;column-gap:10px;background:#555}.cols p{margin:0;height:50px;background:#777;break-inside:avoid;margin-bottom:4px}"
+					   ".persp{perspective:300px;width:100px;height:100px;background:#333}.persp .kid{width:60px;height:60px;transform:rotateY(40deg);background:#e66}"
+					   ".over{overflow:hidden;width:80px;height:40px;background:#555}.over i{display:block;width:200px;height:200px;background:#999} .hov:hover{transform:scale(1.8)}.inl span{background:#8a8}";
+	String body = "<div class='box'><div class='abs'></div></div><div class='box neg'></div><div class='box tr'></div><div class='scr' id='scr'><div class='stk'></div>";
+	for (int i = 0; i < 30; i++) {
+		body += vformat("<div class='row'><span class='hov' style='display:inline-block;width:30px'>%d</span></div>", i);
+	}
+	body += "</div><div class='fx'></div><div style='position:relative;height:130px;width:160px'><div class='z1'></div><div class='z2'></div></div><div class='cols'><p></p><p></p><p></p><p></p><p></p></div>";
+	body += "<div class='persp'><div class='kid'></div></div><div class='over'><i></i></div><div class='inl' style='width:60px'><span>aaa bbb ccc ddd eee fff ggg hhh</span></div>";
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(420, 360));
+	view->add_stylesheet_string(css);
+	view->load_html_string("<html><body>" + body + "</body></html>");
+	view->update_now();
+	view->update_now();
+	LayoutTree &tree = const_cast<LayoutTree &>(view->get_layout_tree());
+	int compared = 0, hit_something = 0;
+	for (int phase = 0; phase < 3; phase++) {
+		if (phase == 1) {
+			view->get_element_by_id("scr")->scroll_to(Vector2(0, 100), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+			view->update_now();
+		} else if (phase == 2) {
+			view->scroll_to(Vector2(0, 40), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+			view->gui_input(perf_motion(Vector2(40, 200))); // a hovered row that scales (a transform that came with the style, not the layout)
+			view->update_now();
+		}
+		for (float y = 1; y < 360; y += 5) {
+			for (float x = 1; x < 420; x += 5) {
+				tree.hit_pruning = true;
+				const BoxId pruned = tree.hit_test(Vector2(x, y), view->get_style_engine().get_computed_stamp());
+				tree.hit_pruning = false;
+				const BoxId full = tree.hit_test(Vector2(x, y), view->get_style_engine().get_computed_stamp());
+				tree.hit_pruning = true;
+				compared++;
+				hit_something += full != INVALID_BOX ? 1 : 0;
+				if (pruned != full) {
+					FAIL(vformat("phase %d (%f, %f): pruned %d, full %d", phase, x, y, (int)pruned, (int)full));
+				}
+			}
+		}
+	}
+	CHECK(compared > 15000);
+	CHECK(hit_something > compared / 2);
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIPerf

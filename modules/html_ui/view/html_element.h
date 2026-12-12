@@ -175,6 +175,8 @@ public:
 	double get_duration() const;
 	void set_muted(bool p_muted);
 	bool is_muted() const;
+	void set_fullscreen(bool p_fullscreen); // a <video> fills the view (the top layer) or goes back; `fullscreenchange` follows
+	bool is_fullscreen() const;
 	void set_volume(float p_volume);
 	float get_volume() const;
 	class VideoStreamPlayer *get_video_player() const;

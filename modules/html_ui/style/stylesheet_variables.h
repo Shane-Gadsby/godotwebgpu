@@ -1,0 +1,146 @@
+/**************************************************************************/
+/*  stylesheet_variables.h                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../css/css_types.h"
+
+#include "core/math/color.h"
+#include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/vector.h"
+
+// The custom properties (`--name: value`) of a project's style sheets, and which of them are colours: what the colour picker's
+// "Stylesheet variables" section lists (editor/stylesheet_colors) and what a Theme linked to a style sheet reads.
+//
+// Pure: nothing here touches the disk, the editor or a node, so it runs on any thread. A file is scanned on its own
+// (StylesheetVariables::scan_text), and the scans are put into an index, which resolves var() chains across files.
+//
+//   - A `.css` file is one style sheet, an `.html`/`.htm` file has one per <style> element; lines are those of the file.
+//   - Every declaration of a custom property is listed, `.dark { --bg: #111 }` after `:root { --bg: #fff }` included, with the
+//     selector of its rule.
+//   - A value is a colour when, with var() substituted, it is one <color> (named, hex, rgb(), hsl(), oklch(), color-mix(),
+//     relative colours, light-dark() as the light scheme ...: what HtmlView computes) that does not depend on currentcolor.
+//     A var() with no value and no fallback, a cycle (every member of it is invalid, as in CSS), and any other value are not.
+//   - var(--x) looks --x up in the same rule, then in the root rules (:root, html, *, body) of the same file, then of the other
+//     files (the last one in path order wins), then in any rule of the same file, then of any file.
+
+namespace HtmlUI {
+
+struct StylesheetVariable {
+	String name; // "--brand", as written.
+	String file; // The path the scan was given.
+	int line = 1; // 1-based, in the file.
+	int column = 1;
+	int offset = 0; // Code point offset in the file of the declaration's start.
+	int end_offset = 0; // ... and of its end (after the `;` when there is one).
+	String selector; // The rule's selector text, "" when unknown.
+	bool root_scope = false; // The selector is :root, html, * or body.
+	int rule = 0; // Shared by the declarations of one rule of the file.
+	String value_text; // As written, without `!important`.
+	CssTokenList tokens;
+
+	// Set by StylesheetVariableIndex::resolve():
+	bool is_color = false;
+	Color color; // sRGB, straight alpha.
+	String problem; // Why it is not a colour: "cycle", "unresolved var()", "not a colour", "depends on currentcolor".
+};
+
+struct StylesheetFileScan {
+	String path;
+	Vector<StylesheetVariable> variables; // In file order.
+};
+
+class StylesheetVariables {
+public:
+	// `.css`, `.html` and `.htm`.
+	static bool is_stylesheet_path(const String &p_path);
+	static bool is_html_path(const String &p_path);
+
+	// The custom properties of the style sheet(s) in the text: p_path decides how it is read (an html path scans its <style> elements).
+	static StylesheetFileScan scan_text(const String &p_text, const String &p_path);
+	// The same from sheets that are parsed already (the language service parses each once): p_file_text is the whole file (its lines are
+	// the file's lines), each sheet starts at `base` in it. A sheet's rules are numbered in the order given, as scan_text() does.
+	struct ParsedSheet {
+		const CssStyleSheetData *sheet = nullptr;
+		int base = 0;
+	};
+	static StylesheetFileScan scan_parsed(const String &p_file_text, const String &p_path, const Vector<ParsedSheet> &p_sheets);
+
+	// Whether tokens (var() already substituted) are one colour.
+	static bool parse_color(const CssTokenList &p_tokens, Color &r_color);
+	static bool parse_color_text(const String &p_text, Color &r_color);
+	// A colour as CSS text (#rrggbb, or #rrggbbaa with alpha): what is written where a variable is not used.
+	static String color_to_css(const Color &p_color);
+};
+
+class StylesheetVariableIndex {
+	Vector<StylesheetFileScan> files; // Sorted by path.
+	// What resolve() made: per file and variable, the value with var() substituted (empty when invalid).
+	Vector<Vector<CssTokenList>> resolved_tokens;
+	Vector<Vector<uint8_t>> resolved_ok;
+
+	int _find_file(const String &p_path) const;
+	struct VarRef {
+		int file = -1;
+		int variable = -1;
+	};
+	VarRef _lookup(const String &p_name, int p_from_file, int p_from_rule) const;
+
+	friend class IndexResolver;
+
+public:
+	void clear();
+	// Adds the scan, or replaces the scan of the same path. The index needs resolve() before it is read.
+	void set_file(const StylesheetFileScan &p_scan);
+	void remove_file(const String &p_path);
+	bool has_file(const String &p_path) const { return _find_file(p_path) >= 0; }
+	Vector<String> get_paths() const;
+
+	// Fills is_color, color and problem of every variable.
+	void resolve();
+
+	const Vector<StylesheetFileScan> &get_files() const { return files; }
+	int get_variable_count() const;
+	// Every variable that is a colour, files in path order and variables in file order.
+	Vector<StylesheetVariable> get_color_variables() const;
+
+	// What var(--name) means to a rule of the file (p_from_file "" for none, the root rules first): the colour, or the tokens of
+	// any value (a length, a font) with var() substituted. False when there is no such variable or it is invalid.
+	bool resolve_color(const String &p_name, const String &p_from_file, Color &r_color) const;
+	bool resolve_tokens(const String &p_name, const String &p_from_file, CssTokenList &r_tokens) const;
+	// A value written in a file (a declaration of its own, not one the index holds) with its var() references substituted. False
+	// when a reference has no value and no fallback.
+	bool substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens) const;
+	// The declaration var(--name) reads, null when there is none.
+	const StylesheetVariable *find_variable(const String &p_name, const String &p_from_file) const;
+};
+
+} // namespace HtmlUI

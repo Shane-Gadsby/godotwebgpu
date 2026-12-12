@@ -830,6 +830,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref);
 		case CSS_PROP_LIST_STYLE_POSITION:
 			return css_keyword_name(s.list_style_position, kw_list_style_position);
+		case CSS_PROP_LIST_STYLE_IMAGE:
+			return image_source_text(s.list_style_image);
 		case CSS_PROP_BORDER_COLLAPSE:
 			return s.border_collapse ? "collapse" : "separate";
 		case CSS_PROP_CAPTION_SIDE:
@@ -1318,6 +1320,21 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return box4_text(v);
 		}
+		case CSS_PROP_SCROLL_MARGIN_INLINE:
+		case CSS_PROP_SCROLL_MARGIN_BLOCK:
+		case CSS_PROP_SCROLL_PADDING_INLINE:
+		case CSS_PROP_SCROLL_PADDING_BLOCK: {
+			// The shorthand of two logical sides: each is read from the physical side it is for this element's direction and writing mode.
+			const bool inline_axis = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_PADDING_INLINE;
+			const bool margin = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_MARGIN_BLOCK;
+			String v[2];
+			for (int i = 0; i < 2; i++) {
+				const CssProp logical = margin ? (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_MARGIN_INLINE_START : CSS_PROP_SCROLL_MARGIN_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_MARGIN_BLOCK_START : CSS_PROP_SCROLL_MARGIN_BLOCK_END))
+											   : (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_PADDING_INLINE_START : CSS_PROP_SCROLL_PADDING_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_PADDING_BLOCK_START : CSS_PROP_SCROLL_PADDING_BLOCK_END));
+				v[i] = css_serialize_property(logical, s);
+			}
+			return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
+		}
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
@@ -1598,7 +1615,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_PLACE_SELF:
 			return align_text(s.align_self) + " " + align_text(s.justify_self);
 		case CSS_PROP_LIST_STYLE:
-			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref) + " " + css_keyword_name(s.list_style_position, kw_list_style_position);
+			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref) + " " + css_keyword_name(s.list_style_position, kw_list_style_position) + " " + image_source_text(s.list_style_image);
 		case CSS_PROP_WHITE_SPACE: {
 			bool nowrap = s.text_wrap_mode == TEXT_NOWRAP;
 			switch (s.white_space_collapse) {
@@ -1651,6 +1668,32 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		}
 		case CSS_PROP_STROKE_WIDTH:
 			return css_format_number(s.stroke_width) + "px";
+		case CSS_PROP_FILL_OPACITY:
+			return css_format_number(s.fill_opacity);
+		case CSS_PROP_STROKE_OPACITY:
+			return css_format_number(s.stroke_opacity);
+		case CSS_PROP_STROKE_LINECAP:
+			return css_keyword_name(s.stroke_linecap, kw_stroke_linecap);
+		case CSS_PROP_STROKE_LINEJOIN:
+			return css_keyword_name(s.stroke_linejoin, kw_stroke_linejoin);
+		case CSS_PROP_FILL_RULE:
+			return css_keyword_name(s.fill_rule, kw_fill_rule);
+		case CSS_PROP_CLIP_RULE:
+			return css_keyword_name(s.clip_rule, kw_fill_rule);
+		case CSS_PROP_STROKE_MITERLIMIT:
+			return css_format_number(s.stroke_miterlimit);
+		case CSS_PROP_STROKE_DASHOFFSET:
+			return css_format_number(s.stroke_dashoffset) + "px";
+		case CSS_PROP_STROKE_DASHARRAY: {
+			if (s.stroke_dasharray.is_empty()) {
+				return "none";
+			}
+			String out;
+			for (int i = 0; i < s.stroke_dasharray.size(); i++) {
+				out += (i ? ", " : "") + css_format_number(s.stroke_dasharray[i]);
+			}
+			return out;
+		}
 		case CSS_PROP_IMAGE_RENDERING:
 			return css_keyword_name(s.image_rendering, kw_image_rendering);
 		case CSS_PROP__GODOT_STYLEBOX:

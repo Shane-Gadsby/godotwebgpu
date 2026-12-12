@@ -553,7 +553,7 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 }
 
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
-	update_now();
+	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (about 12 ms on 5,000 rows), on every mouse move
 	last_mouse_pos = p_event->get_position();
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
 		accept_event();
@@ -580,6 +580,8 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_fire_mouse("mousemove", target, true, false, p_event, 0);
 	forms.mouse_motion(*this, p_event); // forms: drag selection, range drag
+	video_controls.pointer_over(*this, node);
+	video_controls.mouse_motion(*this, p_event); // <video controls>: the timeline and volume are dragged
 }
 
 void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
@@ -590,7 +592,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		return;
 	}
-	update_now();
+	_update_if_pending();
 	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
 		accept_event();
 		return;
@@ -652,6 +654,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		if (ok && button == 0) {
 			forms.mouse_press(*this, node, node, p_event); // forms: caret, range thumb, select popup
+			video_controls.mouse_press(*this, node, p_event); // <video controls>
 		}
 		if (ok && button == 0) {
 			// Hold to confirm: an element (or an ancestor of it) with a hold duration takes the press as the start of a hold.
@@ -687,6 +690,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			pointers.mouse_up(*this, p_event->get_button_mask().is_empty());
 		}
 		forms.mouse_release(*this, p_event); // forms
+		video_controls.mouse_release(*this, p_event); // <video controls>
 		if (button == 0) {
 			_popover_pointer_up(node); // light dismiss
 		}
@@ -859,6 +863,22 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
+	// A finger on a scrollbar works the bar: the thumb is dragged, a track or button pages or steps. The page sees nothing of it, as with a mouse.
+	if (t.is_valid() && t->is_pressed()) {
+		_update_if_pending();
+		if (scroller.bar_touch_press(*this, t->get_index(), t->get_position())) {
+			accept_event();
+			return;
+		}
+	} else if (t.is_valid()) {
+		if (scroller.bar_touch_release(*this, t->get_index())) {
+			accept_event();
+			return;
+		}
+	} else if (d.is_valid() && scroller.bar_touch_drag(*this, d->get_index(), d->get_position())) {
+		accept_event();
+		return;
+	}
 	// Pointer events, gestures, touch-action and touch drags (view/html_view_pointer.cpp): what the touch may scroll.
 	const uint8_t allowed = pointers.touch_event(*this, p_event);
 	if (t.is_valid()) {
@@ -1013,6 +1033,8 @@ int HtmlView::_tab_index(NodeId p_node) const {
 		native = !type || type->to_lower() != "hidden";
 	} else if (dom.has_attribute(p_node, names().contenteditable)) {
 		native = true;
+	} else if (n.tag == StringName("video")) {
+		native = dom.has_attribute(p_node, StringName("controls")); // the control bar takes the keyboard
 	}
 	return native ? 0 : INT32_MIN;
 }
@@ -1448,7 +1470,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		group_memory.erase(n);
 		dialog_return_values.erase(n);
 		dialog_previous_focus.erase(n);
-		prompt_keys.erase(n);
+		prompt_states.erase(n);
 		listeners.erase(n);
 		on_handlers.erase(n);
 		drag_drop.node_removed(*this, n);
@@ -1479,7 +1501,7 @@ void HtmlView::_clear_interaction_state() {
 	dialog_previous_focus.clear();
 	dialog_return_values.clear();
 	group_memory.clear();
-	prompt_keys.clear();
+	prompt_states.clear();
 	prompts_seen_version = UINT64_MAX;
 	scroller.clear();
 	hold = Hold();
@@ -1703,6 +1725,10 @@ void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
 			return;
 		}
 		if (f != INVALID_NODE && forms.key_down(*this, f, p_event)) { // forms
+			accept_event();
+			return;
+		}
+		if (f != INVALID_NODE && video_controls.key_down(*this, f, p_event)) { // <video controls>
 			accept_event();
 			return;
 		}

@@ -311,6 +311,7 @@ public:
 	virtual void clear() override;
 
 	HtmlUIEditorPlugin();
+	~HtmlUIEditorPlugin();
 };
 
 // register_types.cpp adds the plugin with EditorPlugins::add_by_type<HtmlUIEditorPlugin>() at

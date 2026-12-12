@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+<link rel="stylesheet" href="style.css">
+<style>
+	body { margin: 0; background: transparent; color: var(--text); }
+	.page { padding: 16px; display: flex; flex-direction: column; gap: var(--gap); }
+	.row { display: flex; gap: var(--gap); align-items: center; }
+	h2 { margin: 0 0 4px; font-size: 24px; }
+	p { margin: 0; color: var(--muted); }
+	.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; box-shadow: 0 4px 12px #00000066; }
+	/* The reverse direction: the project theme's own items as custom properties. */
+	.swatch { width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--border); }
+	.from-theme { background: var(--theme-Button-font_color); }
+	.from-theme-hover { background: var(--theme-Button-font_hover_color); }
+	.sep { width: var(--theme-VBoxContainer-separation); height: 28px; background: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+	<h2>The same sheet, in a page</h2>
+	<div class="card">
+		<p>These buttons are HTML. The ones on the left are native Controls. One file styles both.</p>
+		<div class="row" style="margin-top: 10px">
+			<button>Button</button>
+			<button class="accent">Accent</button>
+			<button class="danger">Danger</button>
+			<button disabled>Disabled</button>
+		</div>
+		<div class="row" style="margin-top: 10px">
+			<input type="text" value="A text field">
+		</div>
+	</div>
+	<div class="card">
+		<p>Read from the project theme: the Button font colour, its hover colour, and a box container's separation as a width.</p>
+		<div class="row" style="margin-top: 10px">
+			<div class="swatch from-theme"></div>
+			<div class="swatch from-theme-hover"></div>
+			<div class="sep"></div>
+		</div>
+	</div>
+</div>
+</body>
+</html>
