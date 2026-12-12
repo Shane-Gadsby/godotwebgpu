@@ -172,7 +172,7 @@ def generate_hyphenation(dir_path, out_path):
         with open(os.path.join(dir_path, n), "rb") as f:
             lines = [l.strip() for l in f.read().split(b"\n")]
         data = b"\n".join(l for l in lines if l and not l.startswith(b"%")) + b"\n"
-        out.append("static const char hyphenation_patterns_%s[] = {\n" % ident)
+        out.append(f"static const char hyphenation_patterns_{ident}[] = {{\n")
         for i in range(0, len(data), 24):
             out.append("\t" + ", ".join(str(b) for b in data[i : i + 24]) + ",\n")
         out.append("\t0\n};\n\n")
@@ -180,7 +180,7 @@ def generate_hyphenation(dir_path, out_path):
     out.append("struct HyphenationBuiltin {\n\tconst char *language;\n\tconst char *patterns;\n};\n\n")
     out.append("static const HyphenationBuiltin hyphenation_builtins[] = {\n")
     for lang, ident in table:
-        out.append('\t{ "%s", hyphenation_patterns_%s },\n' % (lang, ident))
+        out.append(f'\t{{ "{lang}", hyphenation_patterns_{ident} }},\n')
     out.append("};\n\n} // namespace HtmlUI\n")
     _write(out_path, "".join(out))
 
