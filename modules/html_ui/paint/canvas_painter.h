@@ -184,7 +184,7 @@ private:
 	void _draw_box(const PaintOp &p_op, bool p_snap = true);
 	void _draw_shadow(const PaintOp &p_op);
 	void _draw_polygon(const PaintOp &p_op);
-	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags);
+	bool _write_gradient(float *f, const Gradient &p_gradient, const Rect2 &p_tile, const RoundedRect &p_shape, uint8_t p_repeat_flags, const Color &p_underlay = Color(0, 0, 0, 0));
 	int _mask_rows(const MaskSpec &p_mask) const;
 	int _mask_layer_rows(const MaskLayerSpec &p_layer) const;
 	void _write_polygon(float *f, const PolygonSpec &p_poly);

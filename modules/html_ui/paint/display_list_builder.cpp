@@ -371,7 +371,14 @@ ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
 // ---- Geometry helpers ----
 
 static RoundedRect make_border_shape(const Box &p_box, const ComputedStyle &p_style) {
-	return html_ui_make_border_shape(p_box, p_style);
+	// The painter draws the box on whole pixels (snap_box_rect in canvas_painter.cpp), and Blink resolves the radii against that box.
+	const Rect2 &r = p_box.border_rect;
+	const float x = layout_unit_floor(r.position.x), y = layout_unit_floor(r.position.y);
+	const Vector2 snapped(Math::round(x + layout_unit_floor(r.size.x)) - Math::round(x), Math::round(y + layout_unit_floor(r.size.y)) - Math::round(y));
+	if (snapped.x <= 0.0f || snapped.y <= 0.0f) {
+		return html_ui_make_border_shape(p_box, p_style);
+	}
+	return html_ui_make_border_shape(r, snapped, p_style);
 }
 
 // The shape inset by edge sizes (top, right, bottom, left): the padding edge for the border widths, then the content edge.
@@ -867,7 +874,12 @@ class Builder {
 		}
 	}
 
-	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false, const ComputedStyle *p_style = nullptr) {
+	// p_underlay: a colour this layer carries under itself (the background colour of a rounded box under its bottom layer). Blink paints the
+	// colour and the bottom layer inside one anti-aliased clip, so the edge's coverage is applied to both together once; two separate draws
+	// would each apply it, and the colour would show through the layer's partly covered edge pixels. Only a gradient and a url() image
+	// take it (set underlay_used when they have); a layer that draws nothing leaves it to the caller.
+	bool underlay_used = false;
+	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false, const ComputedStyle *p_style = nullptr, const Color *p_underlay = nullptr) {
 		const RoundedRect &clip = p_layer.clip == 1 ? p_padding : (p_layer.clip == 2 ? p_content : p_border);
 		const RoundedRect &origin_shape = p_layer.origin == 0 ? p_border : (p_layer.origin == 2 ? p_content : p_padding);
 		// The positioning area is snapped to whole pixels, as Blink snaps the box a background is placed in: a box that starts between two
@@ -958,6 +970,10 @@ class Builder {
 			op.repeat_flags = (rep_x ? 1 : 0) | (rep_y ? 2 : 0);
 			op.gradient_index = out.gradients.size();
 			out.gradients.push_back(p_layer.gradient);
+			if (p_underlay) {
+				op.color = *p_underlay;
+				underlay_used = true;
+			}
 			emit(op);
 			return;
 		}
@@ -982,6 +998,14 @@ class Builder {
 			push_clip(clip, INVALID_BOX);
 		}
 		const Rect2 area = clip.rect;
+		if (rounded && p_underlay) {
+			PaintOp under;
+			under.type = PAINT_BOX;
+			under.shape.rect = area;
+			under.color = *p_underlay;
+			emit(under);
+			underlay_used = true;
+		}
 		float x0 = pos.x, y0 = pos.y;
 		if (rep_x) {
 			x0 = pos.x - Math::ceil((pos.x - area.position.x) / tile.x) * tile.x;
@@ -1388,7 +1412,14 @@ class Builder {
 				if (bg_viewport >= 0) {
 					push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[bg_viewport].rect, -1, bg_viewport);
 				}
-				if (has_bg_color) {
+				// The colour goes under the bottom layer, inside that layer's own coverage, when both clip to the rounded border box.
+				const Color fold_colour = st->background_color;
+				bool fold_underlay = has_bg_color && has_layers && bg_viewport < 0 && border.is_rounded();
+				if (fold_underlay) {
+					const BackgroundLayer &bottom = st->background_layers[st->background_layers.size() - 1];
+					fold_underlay = bottom.clip == 0 && bottom.blend_mode == BLEND_NORMAL && (bottom.image_kind == BackgroundLayer::IMAGE_GRADIENT || bottom.image_kind == BackgroundLayer::IMAGE_URL);
+				}
+				if (has_bg_color && !fold_underlay) {
 					emit(make_box_op(fb, *st, inner_border, true, false));
 				}
 				if (has_layers) {
@@ -1397,7 +1428,12 @@ class Builder {
 						if (blend_viewport >= 0) {
 							push_layer(p_id, 1.0f, Transform2D(), -1, out.viewports[blend_viewport].rect, -1, blend_viewport);
 						}
-						emit_background_layer(st->background_layers[i], inner_border, inner_padding, inner_content, st->image_rendering >= 3, st);
+						const bool fold = fold_underlay && i == st->background_layers.size() - 1;
+						underlay_used = false;
+						emit_background_layer(st->background_layers[i], inner_border, inner_padding, inner_content, st->image_rendering >= 3, st, fold ? &fold_colour : nullptr);
+						if (fold && !underlay_used) {
+							emit(make_box_op(fb, *st, inner_border, true, false)); // the layer drew nothing: only the colour is left
+						}
 						if (blend_viewport >= 0) {
 							emit_simple(PAINT_POP_LAYER, p_id);
 						}

@@ -97,9 +97,13 @@ bool ResolvedClip::contains(const Vector2 &p_point) const {
 }
 
 RoundedRect html_ui_make_border_shape(const Box &p_box, const ComputedStyle &p_style) {
+	return html_ui_make_border_shape(p_box.border_rect, p_box.border_rect.size, p_style);
+}
+
+RoundedRect html_ui_make_border_shape(const Rect2 &p_rect, const Vector2 &p_radius_size, const ComputedStyle &p_style) {
 	RoundedRect shape;
-	shape.rect = p_box.border_rect;
-	const float w = shape.rect.size.x, h = shape.rect.size.y;
+	shape.rect = p_rect;
+	const float w = p_radius_size.x, h = p_radius_size.y;
 	for (int i = 0; i < 4; i++) {
 		shape.radii[i] = Vector2(MAX(p_style.border_radius[i].horizontal.resolve(w), 0.0f), MAX(p_style.border_radius[i].vertical.resolve(h), 0.0f));
 	}
