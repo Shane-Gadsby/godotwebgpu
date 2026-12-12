@@ -170,6 +170,8 @@ TEST_CASE("[HtmlUI][Structure] fuzzy matching: in order, any case, starts of wor
 	CHECK(lang_fuzzy_match("cd", "div#main.card.d")); // c ... d exists in order.
 	CHECK(!lang_fuzzy_match("xyz", "div#main"));
 	CHECK(!lang_fuzzy_match("nm", "main-nav"));
+	CHECK(!lang_fuzzy_match("abc", "a-c-b")); // The third character has to come after the second, not anywhere.
+	CHECK(lang_fuzzy_match("abc", "a-b-c"));
 	CHECK(lang_fuzzy_match("mn", "main-nav"));
 	CHECK(lang_fuzzy_match("", "anything"));
 
