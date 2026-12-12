@@ -154,7 +154,8 @@ select { display: inline-flex; align-items: center; white-space: pre }
 select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: inherit }
 select::-godot-select-text, select::-godot-select-line { line-height: normal }
 select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
-select:-godot-native::-godot-select-text { padding: 1px 0; margin-left: 4px }
+/* Blink's select text sits half a pixel above the middle of the box (its baseline is 2.5px plus the descent above the bottom edge: measured over font sizes 8 to 32 in Chrome 159; 11, 14 and 20px are the ones that come out at 2px) */
+select:-godot-native::-godot-select-text { padding: 0.5px 0 1.5px; margin-left: 4px }
 select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
 select::-godot-select-list { display: block; overflow: auto; white-space: pre }
 select:-godot-native::picker-icon { display: block; flex: none; width: 16px; position: relative }
@@ -168,7 +169,7 @@ select:open::picker(select) { display: block }
 select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }
 option, optgroup { display: block }
 option { padding: 0 2px 1px; min-height: 1.2em; white-space: pre }
-optgroup { font-weight: bold }
+optgroup { font-weight: bolder }
 optgroup > option { font-weight: normal; padding-left: 20px }
 optgroup::before { content: attr(label); display: block; padding: 0 2px 1px; font-weight: bold }
 option:-godot-native-auto:hover, option:-godot-native-auto:focus-visible { background-color: highlight; color: highlighttext }

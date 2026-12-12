@@ -493,4 +493,112 @@ TEST_CASE("[HtmlUI][Resize] the corner stays where it is while the box scrolls")
 	memdelete(view);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Select pickers (task 221)
+
+TEST_CASE("[HtmlUI][SelectPicker] the options of a customizable select inherit from its ::picker(select), a classic select's from the select") {
+	HtmlView *view = make_view("<style>select,::picker(select){appearance:base-select}select::picker(select){color:rgb(255,0,0);font-size:20px;font-weight:700}#c{color:rgb(0,0,255)}#c::picker(select){color:rgb(0,128,0)}"
+							   "#k{appearance:auto;color:rgb(0,0,255);font-size:13px}#k::picker(select){appearance:auto}</style>"
+							   "<select id='a'><option id='o1'>One</option><optgroup id='g1' label='g'><option id='o2'>Two</option></optgroup></select>"
+							   "<select id='c'><option id='o4'>Four</option></select>"
+							   "<select id='k'><option id='o3'>Three</option></select>");
+	CHECK(el(view, "o1")->get_computed_style("color") == "rgb(255, 0, 0)");
+	CHECK(el(view, "o1")->get_computed_style("font-size") == "20px");
+	CHECK(el(view, "o1")->get_computed_style("font-weight") == "700");
+	CHECK(el(view, "g1")->get_computed_style("font-weight") == "900"); // bolder than the picker's 700
+	CHECK(el(view, "o2")->get_computed_style("color") == "rgb(255, 0, 0)"); // through the group
+	CHECK(el(view, "o4")->get_computed_style("color") == "rgb(0, 128, 0)"); // the id rule wins over the select's own colour
+	CHECK(el(view, "c")->get_computed_style("color") == "rgb(0, 0, 255)"); // the select itself is not the picker
+	// A classic select: the option has the select's colour and size.
+	CHECK(el(view, "o3")->get_computed_style("color") == "rgb(0, 0, 255)");
+	CHECK(el(view, "o3")->get_computed_style("font-size") == "13px");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][SelectPicker] the checkmark of a customizable select follows the selection in the same update") {
+	HtmlView *view = make_view("<style>body{margin:0}select{appearance:base-select;position:absolute;left:10px;top:10px}</style><select id='s'><option id='a' value='a'>A</option><option id='b' value='b'>B</option><option id='c' value='c'>C</option></select>");
+	const auto shown = [&](const char *p_option) {
+		const NodeId mark = part_of(view, p_option, "checkmark");
+		return mark != INVALID_NODE && style_of(view, mark)->display != DISPLAY_NONE;
+	};
+	click_at(view, Vector2(30, 20)); // opens the picker, which makes the marks
+	view->update_now();
+	CHECK(view->get_forms().popup_open());
+	CHECK(shown("a"));
+	CHECK_FALSE(shown("b"));
+	// Script changes the value with the picker open: one update shows it.
+	el(view, "s")->set_value("b");
+	view->update_now();
+	CHECK_FALSE(shown("a"));
+	CHECK(shown("b"));
+	// A choice made by a click in it, and one by the keyboard.
+	click_at(view, rect_of(view, el(view, "c")->get_node()).get_center());
+	view->update_now();
+	CHECK(el(view, "s")->get_value() == "c");
+	click_at(view, Vector2(30, 20));
+	view->update_now();
+	CHECK(shown("c"));
+	CHECK_FALSE(shown("b"));
+	press(view, Key::UP);
+	press(view, Key::ENTER);
+	view->update_now();
+	CHECK(el(view, "s")->get_value() == "b");
+	CHECK(shown("b"));
+	CHECK_FALSE(shown("c"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][SelectPicker] a picker opened inside a modal dialog is above the dialog and its backdrop, and its options can be chosen") {
+	HtmlView *view = make_view("<style>body{margin:0}dialog{width:200px;height:60px;padding:10px;border:1px solid #888}select{margin:0}</style><p>behind</p><dialog id='d'><select id='s'><option id='a' value='a'>Apple</option><option id='b' value='b'>Banana</option><option id='c' value='c'>Cherry</option></select></dialog>");
+	el(view, "d")->show_modal();
+	view->update_now();
+	const Rect2 sel = el(view, "s")->get_bounding_rect();
+	const auto click_on = [&](const Vector2 &p_at) {
+		view->gui_input(mouse_motion(p_at)); // the pointer comes from somewhere: what is under it decides who gets the press
+		view->gui_input(mouse_button(p_at, true));
+		view->gui_input(mouse_button(p_at, false));
+		view->update_now();
+	};
+	click_on(sel.get_center());
+	REQUIRE(view->get_forms().popup_open());
+	const NodeId picker = part_of(view, "s", "picker");
+	const NodeId dialog = el(view, "d")->get_node();
+	// Both are in the top layer, the picker after the dialog: painted and hit later.
+	const LocalVector<NodeId> &layer = view->get_dom().get_top_layer();
+	int dialog_at = -1, picker_at = -1;
+	for (uint32_t i = 0; i < layer.size(); i++) {
+		dialog_at = layer[i] == dialog ? i : dialog_at;
+		picker_at = layer[i] == picker ? i : picker_at;
+	}
+	CHECK(dialog_at >= 0);
+	CHECK(picker_at > dialog_at);
+	// An option that hangs below the dialog's own box is still the thing under the pointer.
+	const Rect2 cherry = rect_of(view, el(view, "c")->get_node());
+	CHECK(cherry.position.y + cherry.size.y > el(view, "d")->get_bounding_rect().position.y + el(view, "d")->get_bounding_rect().size.y - 1.0f);
+	click_on(cherry.get_center());
+	CHECK(el(view, "s")->get_value() == "c");
+	CHECK_FALSE(view->get_forms().popup_open());
+	// Escape with the picker open closes the picker, not the dialog.
+	click_on(sel.get_center());
+	REQUIRE(view->get_forms().popup_open());
+	press(view, Key::ESCAPE);
+	CHECK_FALSE(view->get_forms().popup_open());
+	CHECK(el(view, "d")->matches(":modal"));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][SelectPicker] a select's baseline is 2.5px plus its descent above its bottom edge, an input's 3px plus the descent") {
+	// Blink (measured in Chrome 159 at 8 to 32px): the select's text sits half a pixel higher in its box than centring puts it. Whatever the font,
+	// the distance from the baseline to the bottom edge is a whole number of pixels (the rounded descent) plus 2.5 for a select, plus 3 for a field.
+	HtmlView *view = make_view("<style>body{margin:0}select,input{margin:0}</style><div style='font-size:16px'>Ag <select id='s' style='font-size:10px'><option>Mg</option></select> <input id='i' style='font-size:10px' value='Mg'></div>");
+	const LayoutTree &t = view->get_layout_tree();
+	const Box &sb = t.boxes[t.node_to_box[el(view, "s")->get_node()]];
+	const Box &ib = t.boxes[t.node_to_box[el(view, "i")->get_node()]];
+	const float s_below = sb.border_rect.position.y + sb.border_rect.size.y - sb.first_baseline;
+	const float i_below = ib.border_rect.position.y + ib.border_rect.size.y - ib.first_baseline;
+	CHECK(Math::fmod(s_below - 2.5f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
+	CHECK(Math::fmod(i_below - 3.0f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFieldParts

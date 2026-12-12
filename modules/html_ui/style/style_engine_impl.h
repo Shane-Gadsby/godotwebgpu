@@ -577,6 +577,13 @@ struct StyleEngine::Impl {
 		uint8_t parent_kw = 0;
 		bool sibling_dependent = false;
 	};
+	// The options of a customizable select inherit from its ::picker(select), a part that is no ancestor of theirs in the DOM: the style of
+	// that part, made once for the options that follow, is the parent style they are cascaded under (style_engine.cpp, update()).
+	NodeId picker_parent_select = INVALID_NODE;
+	uint32_t picker_parent_class = 0;
+	bool picker_parent_used = false; // the picker is base-select: the options inherit from it
+	ComputedStyle picker_parent_style;
+	int picker_parent_kw = 3;
 	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
 	StyleEngine::SharingStats sharing_stats;
 	void fp_collect_selector(const Selector &p_selector);

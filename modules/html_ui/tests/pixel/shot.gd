@@ -113,6 +113,17 @@ func _apply_states(view: Control) -> void:
 				_mouse_move(c)
 				await process_frame
 				_mouse_button(c, true)
+			"click":
+				_mouse_move(r.position + r.size / 2.0)
+				for k in 3:
+					await process_frame
+				_mouse_move(c)
+				_mouse_button(c, true)
+				await process_frame
+				_mouse_button(c, false)
+				await process_frame
+			"modal":
+				e.call("show_modal")
 			"focus":
 				e.focus()
 			"focusvisible":

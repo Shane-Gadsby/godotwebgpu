@@ -62,7 +62,7 @@ function serve(rootDir) {
 }
 
 // A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
-// focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time. `hover:#a@dx,dy` and `active:#a@dx,dy` point dx, dy from the element's centre.
+// focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time. `click:#a` (press and release at the centre), `modal:#dialog` (showModal()), `hover:#a@dx,dy` and `active:#a@dx,dy` point dx, dy from the element's centre.
 async function applyStates(page) {
 	const content = await page.evaluate(() => document.querySelector('meta[name="godot-state"]')?.content ?? "");
 	for (const item of content.split(";").map((s) => s.trim()).filter(Boolean)) {
@@ -91,6 +91,14 @@ async function applyStates(page) {
 			const c = await point();
 			await page.mouse.move(c.x, c.y);
 			await page.mouse.down();
+		} else if (kind === "click") {
+			const c = await point();
+			await page.mouse.move(c.x, c.y);
+			await page.mouse.down();
+			await page.mouse.up();
+			await page.waitForTimeout(150);
+		} else if (kind === "modal") {
+			await page.evaluate((s) => document.querySelector(s).showModal(), sel);
 		} else if (kind === "focus") {
 			await page.focus(sel);
 		} else if (kind === "focusvisible") {
