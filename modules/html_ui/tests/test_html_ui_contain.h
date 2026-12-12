@@ -146,6 +146,18 @@ TEST_CASE("[HtmlUI][Contain] contain: size lays the box out as if it were empty,
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Contain] the block size of a size-contained flex container is definite: its items stretch to it") {
+	HtmlView *view = make_view(
+			"<div id='e' style='contain:size;display:flex;contain-intrinsic-height:44px'><div id='i'>a</div><div id='j'>b</div></div>"
+			"<div id='f' style='contain:size;display:flex'><div id='k'>a</div></div>"
+			"<div id='g' style='contain:size;display:grid;contain-intrinsic-height:36px'><div id='l'>a</div></div>");
+	CHECK(rect_of(view, "i").size.y == doctest::Approx(44.0f));
+	CHECK(rect_of(view, "j").size.y == doctest::Approx(44.0f));
+	CHECK(rect_of(view, "k").size.y == doctest::Approx(0.0f));
+	CHECK(rect_of(view, "l").size.y == doctest::Approx(36.0f));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Contain] contain: inline-size ignores the contents' width only") {
 	HtmlView *view = make_view(
 			"<div id='a' style='contain:inline-size;display:inline-block'>some text here<br>and more</div>"
