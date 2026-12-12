@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>list_style_image</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:24px}
+body{margin:0;background:#fff}
+ul{position:absolute;margin:0;padding:0}
+li{height:24px}
+/* outside: the marker hangs off the left of the list's content box */
+#a{left:40px;top:4px;list-style:url(../art/frame24.png)}
+#b{left:40px;top:44px;list-style:url(../art/frame48.png)}
+#c{left:40px;top:104px;list-style:url(../art/icon8.png)}
+#d{left:40px;top:144px;list-style:linear-gradient(90deg,#e33,#33e)}
+#e{left:40px;top:184px;list-style:url(../art/missing.png) circle}
+#f{left:40px;top:224px;list-style:url(../art/missing.png) disc}
+/* inside: the marker is the first thing in the line */
+#g{left:200px;top:4px;list-style:url(../art/frame24.png) inside}
+#h{left:200px;top:44px;list-style:url(../art/frame48.png) inside}
+#i{left:200px;top:104px;list-style:url(../art/icon8.png) inside}
+#j{left:200px;top:144px;list-style:linear-gradient(#e33,#33e) inside;font-size:32px}
+#k{left:200px;top:204px;list-style:url(../art/missing.png) circle inside}
+#l{left:200px;top:244px;list-style:image-set(url(../art/icon8.png) 1x, url(../art/frame48.png) 2x) inside}
+</style>
+</head>
+<body>
+<ul id="a"><li></li></ul><ul id="b"><li></li></ul><ul id="c"><li></li></ul><ul id="d"><li></li></ul><ul id="e"><li></li></ul><ul id="f"><li></li></ul>
+<ul id="g"><li></li></ul><ul id="h"><li></li></ul><ul id="i"><li></li></ul><ul id="j"><li></li></ul><ul id="k"><li></li></ul><ul id="l"><li></li></ul>
+</body>
+</html>
