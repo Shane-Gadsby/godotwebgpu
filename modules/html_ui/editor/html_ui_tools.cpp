@@ -637,6 +637,10 @@ void HtmlUIEditorTools::_visual_commit(const PackedStringArray &p_names, const P
 	write_properties(props, vformat(TTR("Move or resize: %s"), p_description), write_target->get_selected() == 1);
 }
 
+bool HtmlUIEditorTools::is_writing_to_rule() const {
+	return write_target && write_target->get_selected() == 1;
+}
+
 bool HtmlUIEditorTools::write_properties(const Vector<StyleProperty> &p_properties, const String &p_action, bool p_to_rule) {
 	if (editor->selected_node < 0 || !editor->tree.is_valid_node(editor->selected_node)) {
 		return false;

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Layout pane</title>
+<style>
+	body { margin: 16px; font: 14px/1.3 sans-serif; background: #fff; color: #223; }
+	.grid { display: grid; grid-template-columns: [full-start] 120px [main-start] 1fr [main-end] 80px [full-end]; grid-template-rows: 50px auto 40px; gap: 10px 14px; grid-template-areas: "head head head" "nav main side" "foot foot foot"; padding: 12px; margin: 20px 20px 20px 24px; border: 3px solid #567; width: 540px; }
+	.grid > div { background: #cde; padding: 6px; }
+	.h { grid-area: head; }
+	.n { grid-area: nav; }
+	.m { grid-area: main; }
+	.s { grid-area: side; }
+	.f { grid-area: foot; }
+	.flex { display: flex; gap: 12px; padding: 10px; margin: 20px; width: 540px; justify-content: space-between; align-items: center; height: 110px; border: 2px solid #765; }
+	.flex > div { background: #edc; padding: 8px; }
+	.wrap { display: flex; flex-wrap: wrap; gap: 8px; width: 300px; margin: 20px; padding: 8px; }
+	.wrap > div { background: #dec; padding: 8px; width: 90px; }
+	#box { margin: 12px 20px; padding: 10px 14px; border: 3px solid #567; background: #dfe9f5; width: 200px; height: 50px; }
+</style>
+</head>
+<body>
+	<div class="grid" id="g"><div class="h">head</div><div class="n">nav</div><div class="m">main</div><div class="s">side</div><div class="f">foot</div></div>
+	<div class="flex" id="f"><div>one</div><div style="flex: 1 1 60px">two</div><div style="height: 70px">three</div></div>
+	<div class="wrap" id="w"><div>a</div><div>b</div><div>c</div><div>d</div></div>
+	<div id="box">Box</div>
+</body>
+</html>

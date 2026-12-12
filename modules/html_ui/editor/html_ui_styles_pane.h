@@ -49,14 +49,19 @@ class HtmlUIStyleField : public LineEdit {
 
 	bool strike = false;
 	bool styled = false;
+	bool steppable = false;
 	String committed;
 
 protected:
 	void _notification(int p_what);
+	static void _bind_methods();
 
 public:
 	virtual void gui_input(const Ref<InputEvent> &p_event) override;
 	void set_strike(bool p_strike);
+	// A value field steps the number at the caret with Up and Down (1; Shift 10, Alt 0.1, Ctrl 100) and says so with `stepped`.
+	void set_steppable(bool p_steppable) { steppable = p_steppable; }
+	bool step(double p_amount); // What a key press does; false when the text has no number.
 	// The text the page has: what Esc brings back, and what a blur compares with.
 	void set_committed(const String &p_text);
 	const String &get_committed() const { return committed; }
@@ -100,6 +105,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	LineEdit *filter = nullptr;
 	Button *new_rule_button = nullptr;
 	Button *source_toggle = nullptr;
+	Button *copy_all_button = nullptr;
 	ScrollContainer *scroll = nullptr;
 	Control *content = nullptr;
 	Label *status = nullptr;
@@ -129,6 +135,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	String pending_rule_key;
 	String pending_property;
 	int pending_column = 0; // 1 name, 2 value.
+	int pending_caret = -1; // With a column: put the caret here instead of selecting the text (an arrow key stepped the number).
 	bool pending_new_row = false;
 
 	void _clear();
@@ -149,6 +156,9 @@ class HtmlUIStylesPane : public VBoxContainer {
 	void _toggled(bool p_on, int p_row);
 	void _name_submitted(const String &p_text, int p_row);
 	void _value_submitted(const String &p_text, int p_row);
+	void _value_stepped(int p_row);
+	void _copy_rule(int p_block);
+	void _copy_all();
 	void _name_blur(int p_row);
 	void _value_blur(int p_row);
 	void _add_pressed(int p_block);
@@ -167,6 +177,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 
 protected:
 	static void _bind_methods();
+	void _notification(int p_what);
 
 public:
 	void set_sections(const Array &p_sections);
@@ -198,6 +209,13 @@ public:
 	bool test_set_name(const String &p_selector, const String &p_property, const String &p_name, bool p_inherited = false);
 	bool test_toggle(const String &p_selector, const String &p_property, bool p_inherited = false);
 	bool test_remove(const String &p_selector, const String &p_property, bool p_inherited = false);
+	// The arrow key on a value: steps the number at the caret by p_amount and commits it, like Up (+1) or Shift+Down (-10).
+	bool test_step(const String &p_selector, const String &p_property, double p_amount, bool p_inherited = false);
+	// What the tooltip of a declaration's name says (why it lost, or what its selector weighs), "" when there is no such row.
+	String test_get_tooltip(const String &p_selector, const String &p_property, bool p_inherited = false) const;
+	// The text Copy puts on the clipboard for a rule, and for all of the element's declarations.
+	String test_copy_rule(const String &p_selector, bool p_inherited = false);
+	String test_copy_all();
 	bool test_add(const String &p_selector, const String &p_name, const String &p_value, bool p_inherited = false);
 	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
 	// The pick a user makes in the swatch's colour picker: a free colour, or (p_variable not empty) a stylesheet variable, which

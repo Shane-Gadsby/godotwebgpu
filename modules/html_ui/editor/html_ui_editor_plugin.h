@@ -64,6 +64,9 @@ class SplitContainer;
 class HtmlUIEditorTools;
 class HtmlUIStylesPane;
 class HtmlUIComputedPane;
+class HtmlUILayoutPane;
+class HtmlUIChangesPane;
+class HtmlUILayoutOverlay;
 
 // Draws the devtools-style highlight of the selected element in the preview's coordinate space.
 class HtmlUIOverlay : public Control {
@@ -84,11 +87,6 @@ private:
 	Box hover_box;
 	String hover_label;
 	String label;
-	Rect2 container_content; // Flex and grid overlays.
-	Vector<Rect2> flex_items;
-	bool is_flex = false;
-	Vector<float> grid_column_lines; // Absolute x.
-	Vector<float> grid_row_lines; // Absolute y.
 	Vector<Rect2> matches; // The elements the style rule under the code's caret applies to.
 	String matches_label;
 	float zoom = 1.0;
@@ -105,9 +103,6 @@ public:
 	// The pointer is over an element: its margin, border, padding and content, and its name tag, as the dev tools draw them.
 	void set_hover_box(const Box &p_box, const String &p_label);
 	void clear_hover();
-	void set_flex(const Rect2 &p_content, const Vector<Rect2> &p_items);
-	void set_grid(const Rect2 &p_content, const Vector<float> &p_columns, const Vector<float> &p_rows);
-	void clear_layout_overlays();
 	void set_zoom(float p_zoom);
 	// The elements of the style rule the caret is in, outlined in a second colour (live preview, DESIGN.md "Live preview and picking").
 	void set_matches(const Vector<Rect2> &p_rects, const String &p_label);
@@ -117,20 +112,53 @@ public:
 	HtmlUIOverlay();
 };
 
-// The margin / border / padding / content numbers of the selected element.
+// The margin / border / padding / content numbers of the selected element. With set_editable(true) each number is a field, as in the
+// browsers' dev tools: click it, type a value, Enter writes it (Esc puts the old one back, "-" removes the declaration), and the owner
+// turns `field_edited(property, text)` into a declaration (layout_model.h, LayoutModel::box_edit).
 class HtmlUIBoxModel : public Control {
 	GDCLASS(HtmlUIBoxModel, Control);
 
+	struct Field {
+		Rect2 rect;
+		String property; // margin-top, border-left-width, padding-bottom, width, height.
+		String text;
+	};
+
 	HtmlUIOverlay::Box box;
 	bool valid = false;
+	bool editable = false;
+	int hover_field = -1;
+	LineEdit *field_editor = nullptr;
+	int edit_field = -1;
+	String edit_original;
+
+	void _layout(Rect2 *r_layers, Vector<Field> &r_fields) const;
+	int _field_at(const Point2 &p_point) const;
+	void _begin_edit(int p_field);
+	void _end_edit(bool p_commit);
+	void _editor_submitted(const String &p_text);
+	void _editor_focus_exited();
+	void _editor_gui_input(const Ref<InputEvent> &p_event);
 
 protected:
 	void _notification(int p_what);
+	static void _bind_methods();
 
 public:
 	void set_box(const HtmlUIOverlay::Box &p_box);
 	void clear();
+	void set_editable(bool p_editable);
+	bool is_editable() const { return editable; }
 	virtual Size2 get_minimum_size() const override;
+	virtual void gui_input(const Ref<InputEvent> &p_event) override;
+	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2i()) const override;
+
+	// The fields as `property=text`, for the tests, and the centre of one in this control's own coordinates (the harness clicks it).
+	Vector<String> describe_fields() const;
+	bool get_field_center(const String &p_property, Point2 &r_center) const;
+	// A user types p_text into the field: emits field_edited. False when no such field is shown or the box is not editable.
+	bool test_edit(const String &p_property, const String &p_text);
+	bool is_editing() const { return edit_field >= 0; }
 	HtmlUIBoxModel();
 };
 
@@ -190,6 +218,10 @@ private:
 	HtmlUIStylesPane *styles_pane = nullptr;
 	HtmlUIBoxModel *box_model = nullptr;
 	HtmlUIComputedPane *computed_pane = nullptr;
+	HtmlUILayoutPane *layout_pane = nullptr;
+	HtmlUIChangesPane *changes_pane = nullptr;
+	HashMap<String, String> change_originals; // What each file said when this session first opened or edited it.
+	HtmlUILayoutOverlay *layout_overlay = nullptr;
 	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
 	bool pick_active = false;
@@ -286,6 +318,15 @@ private:
 	void _audit_run();
 	void _audit_selected(int p_index);
 	void _refresh_overlay();
+	void _refresh_selection_overlay();
+	// The Layout pane (html_ui_layout_edit.cpp): the page's grid and flex containers, the overlays of the ones switched on, and
+	// the box model's edits.
+	void _refresh_layout(bool p_force = false);
+	void _layout_overlays_changed();
+	void _refresh_changes();
+	void _revert_changes();
+	void _layout_reveal(int p_node);
+	void _box_edit(const String &p_property, const String &p_text);
 	void _update_stage_size();
 	void _apply_zoom();
 	void _show_status(const String &p_message, bool p_error = false);
@@ -355,6 +396,13 @@ public:
 	HtmlUIEditorTools *get_tools() const { return tools; }
 	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
 	HtmlUIComputedPane *get_computed_pane() const { return computed_pane; }
+	HtmlUILayoutPane *get_layout_pane() const { return layout_pane; }
+	HtmlUIChangesPane *get_changes_pane() const { return changes_pane; }
+	HtmlUILayoutOverlay *get_layout_overlay() const { return layout_overlay; }
+	HtmlUIBoxModel *get_box_model() const { return box_model; }
+	Control *get_view() const { return view; }
+	// The Layout pane lists the page's containers while it is shown; the tests ask for it.
+	void test_refresh_layout() { _refresh_layout(true); }
 	bool is_picking() const { return pick_active; }
 	// What the pointer does over the preview, for the tests: it is over the element of the source tree (-1: over nothing).
 	void test_hover_node(int p_node) { _show_hover(p_node); }
@@ -370,6 +418,8 @@ public:
 	void test_set_page_candidates(const Vector<String> &p_paths);
 	const PreviewStats &get_preview_stats() const { return stats; }
 	Dictionary get_preview_state() const;
+	// The Layout pane and its overlays as one Dictionary (bound, for the windowed test of tests/layout_harness).
+	Dictionary get_layout_state() const;
 	bool is_code_page() const { return code_role == CODE_PAGE; }
 	const String &get_code_path() const { return code_path; }
 	const String &get_page_path() const { return path; }
