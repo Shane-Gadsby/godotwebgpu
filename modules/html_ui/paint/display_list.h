@@ -61,6 +61,7 @@ enum PaintOpType : uint8_t {
 	PAINT_OUTLINE,
 	PAINT_FOCUS_RING,
 	PAINT_STYLEBOX, // a StyleBox (-godot-stylebox) drawn into shape.rect: DisplayList::styleboxes[resource_index]
+	PAINT_SHADER_IMAGE, // a shader() image (task 291): shape.rect is one tile, drawn by the canvas_item shader of DisplayList::materials[resource_index] (UV 0..1 across it)
 	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
@@ -84,6 +85,8 @@ struct PaintOp {
 	Color stroke_color; // PAINT_TEXT
 	bool stroke_first = false; // PAINT_TEXT: paint-order puts the stroke under the fill
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
+	int fx_begin = -1; // PAINT_TEXT: the fragment's glyphs have each a GlyphFx, fx_count of them from here in DisplayList::glyph_fx (a typewriter or -godot-text-effect, paint/text_fx_frame.h)
+	int fx_count = 0;
 	float opacity = 1.0f; // PAINT_PUSH_LAYER
 	Transform2D transform; // PAINT_PUSH_LAYER
 	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
@@ -199,7 +202,14 @@ struct DisplayList {
 	Vector<Ref<Texture2D>> textures; // rasters the list's image ops draw (SVG): kept alive as long as the list is
 	Vector<FilterSpec> filters;
 	Vector<ViewportSpec> viewports;
+	Vector<GlyphFx> glyph_fx; // what text effects and a typewriter made of each glyph, for the ops that name a range of it
+	Vector<Ref<Shader>> shaders; // the shaders the materials draw with: a view watches them (their `changed`, a reload of the file repaints)
+	bool uses_time = false; // a shader reads TIME: a world panel redraws every frame for it
+	bool uses_pointer = false; // a shader on the page reads the pointer (html_pointer, html_hover): the view builds the list again when it moves
 	void clear() {
+		uses_pointer = false;
+		uses_time = false;
+		shaders.clear();
 		ops.clear();
 		gradients.clear();
 		styleboxes.clear();
@@ -209,6 +219,7 @@ struct DisplayList {
 		viewports.clear();
 		polygons.clear();
 		masks.clear();
+		glyph_fx.clear();
 	}
 };
 

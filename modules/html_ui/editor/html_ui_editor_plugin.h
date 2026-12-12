@@ -48,6 +48,7 @@
 class Button;
 class CheckButton;
 class CodeEdit;
+class HtmlCodeEditor;
 class ItemList;
 class LineEdit;
 class OptionButton;
@@ -187,6 +188,7 @@ class HtmlUIEditor : public EditorDock {
 	// Source.
 	CheckButton *source_toggle = nullptr;
 	CodeEdit *code_edit = nullptr;
+	HtmlCodeEditor *html_code_editor = nullptr;
 	Timer *source_timer = nullptr;
 	Label *file_label = nullptr;
 	Label *status_label = nullptr;

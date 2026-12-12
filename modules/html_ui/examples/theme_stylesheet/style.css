@@ -21,6 +21,11 @@
 	--danger: #e5484d;
 	--radius: 8px;
 	--gap: 8px;
+	/* A button's text is centred on the line box (ascent plus descent), which is how Chrome and Godot both place it. The font's
+	 * descent is deeper than a letter's x-height is tall, so the letters sit about a pixel low in the box: a pixel less above and
+	 * a pixel more below puts them in the middle. The numbers belong to this font and size (Noto Sans, 15px). */
+	--button-pad-top: 5px;
+	--button-pad-bottom: 7px;
 
 	/* The theme's default font and size. */
 	font-family: "Noto Sans", "Inter", sans-serif;
@@ -34,9 +39,10 @@ button {
 	color: var(--text);
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-	padding: 6px 14px;
+	padding: var(--button-pad-top) 14px var(--button-pad-bottom);
 }
 button:hover {
+	color: #ffffff;
 	background: #343b4a;
 	border-color: var(--accent);
 }

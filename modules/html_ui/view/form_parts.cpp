@@ -88,6 +88,9 @@ StringName part_tag(const char *p_name) {
 }
 
 bool is_list_box(const Dom &p_dom, NodeId p_select) {
+	if (p_dom.get(p_select).tag != tag_select()) {
+		return false; // a text field's `size` is its width in characters
+	}
 	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
 		return true;
 	}
@@ -222,7 +225,6 @@ void FormControls::sync_parts(HtmlView &p_view) {
 	if (dom.get_version() == parts_version) {
 		return;
 	}
-	textarea_hosts.clear();
 	LocalVector<NodeId> hosts;
 	LocalVector<NodeId> controls;
 	LocalVector<NodeId> forms_seen;
@@ -238,9 +240,6 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		if (n.tag == t_form) {
 			forms_seen.push_back(i);
 		} else if (n.tag == t_input || n.tag == t_textarea || n.tag == tag_select()) {
-			if (n.tag == t_textarea) {
-				textarea_hosts.push_back(i);
-			}
 			controls.push_back(i);
 			_remember_defaults(dom, i);
 		}
@@ -282,8 +281,14 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 	switch (kind_of(dom, p_node)) {
 		case KIND_CHECKBOX:
 		case KIND_RADIO: {
-			static const PartSpec specs[] = { { "checkmark", -1 } };
 			LocalVector<NodeId> ids;
+			if (kind_of(dom, p_node) == KIND_CHECKBOX && dom.has_attribute(p_node, StringName("switch"))) {
+				// A switch: its track, and the thumb that slides along it.
+				static const PartSpec switch_specs[] = { { "switch-track", -1 }, { "switch-thumb", 0 } };
+				_ensure_parts(p_view, p_node, switch_specs, 2, ids);
+				break;
+			}
+			static const PartSpec specs[] = { { "checkmark", -1 } };
 			_ensure_parts(p_view, p_node, specs, 1, ids);
 		} break;
 		case KIND_RANGE:
@@ -299,6 +304,41 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			_sync_file(p_view, p_node);
 			break;
 		default: {
+			// The number field's spin button and the search field's cancel button (Blink's ::-webkit-inner-spin-button and
+			// ::-webkit-search-cancel-button), which the text field's layout leaves room for, and the list indicator and the suggestions
+			// of a field with a <datalist> (::-webkit-calendar-picker-indicator).
+			const bool text = kind_of(dom, p_node) == KIND_TEXT;
+			const String type = text ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
+			const char *want = type == "number" ? "inner-spin-button" : (type == "search" ? "search-cancel-button" : nullptr);
+			const bool listed = text && _datalist_of(dom, p_node) != INVALID_NODE;
+			if (want || listed) {
+				PartSpec specs[3];
+				int count = 0;
+				if (want) {
+					specs[count++] = { want, -1 };
+				}
+				if (listed) {
+					specs[count++] = { "calendar-picker-indicator", -1 };
+					specs[count++] = { "picker", -1 };
+				}
+				LocalVector<NodeId> ids;
+				_ensure_parts(p_view, p_node, specs, count, ids);
+				if (type == "search") {
+					// The cancel button shows only over text (`[data-godot-filled]`).
+					const bool filled = !attr_text(dom, p_node, "value").is_empty();
+					if (dom.has_attribute(ids[0], StringName("data-godot-filled")) != filled) {
+						if (filled) {
+							dom.set_attribute(ids[0], StringName("data-godot-filled"), String());
+						} else {
+							dom.remove_attribute(ids[0], StringName("data-godot-filled"));
+						}
+					}
+				}
+				if (!listed && popup_node == p_node) {
+					close_popup(p_view);
+				}
+				break;
+			}
 			bool has_parts = false;
 			for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !has_parts; c = dom.get(c).next_sibling) {
 				has_parts = dom.get(c).internal && dom.get(c).tag != StringName("-godot-pe-validation-bubble");
@@ -903,6 +943,13 @@ void FormControls::popup_hover(HtmlView &p_view, NodeId p_node) {
 	if (popup_node == INVALID_NODE || !dom.is_alive(popup_node, popup_generation)) {
 		return;
 	}
+	if (kind_of(dom, popup_node) == KIND_TEXT) {
+		const NodeId row = _dl_row_of(dom, p_node);
+		if (row != INVALID_NODE && row != dl_highlight) {
+			_dl_set_highlight(p_view, row);
+		}
+		return;
+	}
 	for (NodeId o = p_node; o != INVALID_NODE && o != popup_node; o = dom.get(o).parent) {
 		if (dom.get(o).tag == tag_option() && !dom.get(o).internal) {
 			if (o != popup_highlight && _option_usable(dom, o)) {
@@ -919,6 +966,9 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 	}
 	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse")) {
 		return false; // The keys come through key_down().
+	}
+	if (kind_of(p_view.dom, popup_node) == KIND_TEXT) {
+		return false; // suggestions: the keys come through key_down() (_dl_key)
 	}
 	if (kind_of(p_view.dom, popup_node) != KIND_SELECT) {
 		// A calendar, a time picker, a colour area: the same actions move the cursor in it.
@@ -959,6 +1009,241 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		return false;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// <datalist> suggestions
+
+// The <datalist> a field's `list` attribute names, or INVALID_NODE.
+NodeId FormControls::_datalist_of(const Dom &p_dom, NodeId p_field) const {
+	const String *id = p_dom.get_attribute(p_field, StringName("list"));
+	if (!id || id->strip_edges().is_empty()) {
+		return INVALID_NODE;
+	}
+	const NodeId list = p_dom.get_element_by_id(StringName(id->strip_edges()));
+	return list != INVALID_NODE && p_dom.get(list).tag == StringName("datalist") ? list : INVALID_NODE;
+}
+
+namespace {
+struct Suggestion {
+	NodeId option = INVALID_NODE;
+	String value;
+	String label;
+};
+} // namespace
+
+// The options of the field's datalist that suggest something: not disabled, with a value, and (when filtering) the typed text a
+// case-insensitive part of the value or the label.
+void FormControls::_dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filter, LocalVector<NodeId> &r_options) const {
+	r_options.clear();
+	const NodeId list = _datalist_of(p_dom, p_field);
+	if (list == INVALID_NODE) {
+		return;
+	}
+	const String typed = _get_text_value(p_dom, p_field).to_lower();
+	for (NodeId o = p_dom.next_in_tree_order(list, list); o != INVALID_NODE; o = p_dom.next_in_tree_order(o, list)) {
+		if (p_dom.get(o).type != NODE_ELEMENT || p_dom.get(o).tag != tag_option() || p_dom.get(o).internal || p_dom.has_attribute(o, attr_disabled())) {
+			continue;
+		}
+		const String *vattr = p_dom.get_attribute(o, StringName("value"));
+		const String value = vattr ? *vattr : p_dom.get_text_content(o).strip_edges();
+		if (value.is_empty()) {
+			continue;
+		}
+		const String *lattr = p_dom.get_attribute(o, StringName("label"));
+		const String label = lattr ? *lattr : (vattr ? p_dom.get_text_content(o).strip_edges() : String());
+		if (p_filter && !typed.is_empty() && !value.to_lower().contains(typed) && !label.to_lower().contains(typed)) {
+			continue;
+		}
+		r_options.push_back(o);
+	}
+}
+
+NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
+	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n); n = p_dom.get(n).parent) {
+		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-dl-option")) {
+			return n;
+		}
+		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-picker")) {
+			break;
+		}
+	}
+	return INVALID_NODE;
+}
+
+// Shows the suggestions for what is typed (or all of them): the rows are made again for the matches. No match closes it.
+void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
+	Dom &dom = p_view.dom;
+	const NodeId picker = _find_part(dom, p_field, "picker");
+	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, StringName("readonly"))) {
+		return;
+	}
+	LocalVector<NodeId> options;
+	_dl_candidates(dom, p_field, !p_all, options);
+	if (options.is_empty()) {
+		if (popup_node == p_field) {
+			close_popup(p_view);
+		}
+		return;
+	}
+	if (popup_node != INVALID_NODE && popup_node != p_field) {
+		close_popup(p_view);
+	}
+	// Rows: made again, so what was typed decides them.
+	for (NodeId c = dom.get(picker).first_child; c != INVALID_NODE;) {
+		const NodeId next = dom.get(c).next_sibling;
+		p_view.notify_subtree_removed(c);
+		dom.destroy_subtree(c);
+		c = next;
+	}
+	dl_highlight = INVALID_NODE;
+	for (NodeId o : options) {
+		const String *vattr = dom.get_attribute(o, StringName("value"));
+		const String value = vattr ? *vattr : dom.get_text_content(o).strip_edges();
+		const String *lattr = dom.get_attribute(o, StringName("label"));
+		const String label = lattr ? *lattr : (vattr ? dom.get_text_content(o).strip_edges() : String());
+		const NodeId row = dom.create_internal(picker, StringName("-godot-pe-dl-option"));
+		dom.set_attribute(row, StringName("data-godot-value"), value);
+		const NodeId text = dom.create_internal(row, StringName("-godot-pe-dl-value"));
+		const NodeId tn = dom.create_text(value);
+		dom.get_mut(tn).internal = true;
+		dom.append_child(text, tn);
+		if (!label.is_empty() && label != value) {
+			const NodeId lab = dom.create_internal(row, StringName("-godot-pe-dl-label"));
+			const NodeId ln = dom.create_text(label);
+			dom.get_mut(ln).internal = true;
+			dom.append_child(lab, ln);
+		}
+	}
+	if (popup_node != p_field) {
+		popup_node = p_field;
+		popup_generation = dom.get(p_field).generation;
+		popup_highlight = INVALID_NODE;
+		dom.set_state(p_field, STATE_OPEN, true);
+		p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_field);
+	}
+	set_picker_open(dom, picker, true);
+	p_view.queue_update();
+}
+
+// Typing: the suggestions follow the text while the field has the focus; an open list with no match closes, a closed one opens only
+// when something typed matches.
+void FormControls::_dl_refresh(HtmlView &p_view, NodeId p_field) {
+	Dom &dom = p_view.dom;
+	if (!p_view._alive(p_view.focused) || p_view.focused.id != p_field || _datalist_of(dom, p_field) == INVALID_NODE) {
+		return;
+	}
+	if (_get_text_value(dom, p_field).is_empty()) {
+		if (popup_node == p_field) {
+			close_popup(p_view);
+		}
+		return; // nothing typed: the list opens on the arrow or a click on the indicator
+	}
+	_dl_show(p_view, p_field, false);
+}
+
+void FormControls::_dl_set_highlight(HtmlView &p_view, NodeId p_row) {
+	Dom &dom = p_view.dom;
+	if (dl_highlight != INVALID_NODE && dl_highlight != p_row && dom.is_alive(dl_highlight)) {
+		dom.set_state(dl_highlight, STATE_FOCUS | STATE_FOCUS_VISIBLE, false);
+	}
+	dl_highlight = p_row;
+	if (p_row != INVALID_NODE && dom.is_alive(p_row)) {
+		dom.set_state(p_row, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
+		// Into view in the list, from the layout the rows have now.
+		const NodeId picker = dom.get(p_row).parent;
+		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+		HashMap<NodeId, BoxId>::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
+		if (pit && rit) {
+			const Box &pb = p_view.layout_tree.boxes[pit->value];
+			const Rect2 view_rect = pb.scrollport_rect();
+			const Rect2 row = p_view.layout_tree.boxes[rit->value].border_rect;
+			const float top = row.position.y - pb.scroll_offset.y;
+			const float bottom = top + row.size.y;
+			if (top < view_rect.position.y) {
+				p_view._scroll_box_by(pit->value, Vector2(0.0f, top - view_rect.position.y));
+			} else if (bottom > view_rect.position.y + view_rect.size.y) {
+				p_view._scroll_box_by(pit->value, Vector2(0.0f, bottom - view_rect.position.y - view_rect.size.y));
+			}
+		}
+	}
+	p_view.queue_update();
+}
+
+void FormControls::_dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row) {
+	Dom &dom = p_view.dom;
+	const String *value = p_row != INVALID_NODE && dom.is_alive(p_row) ? dom.get_attribute(p_row, StringName("data-godot-value")) : nullptr;
+	if (!value) {
+		return;
+	}
+	const String chosen = *value;
+	close_popup(p_view);
+	State &st = _state(dom, p_field);
+	_write_text_value(p_view, p_field, chosen);
+	st.caret = st.anchor = chosen.length();
+	st.want_scroll = true;
+	_touch(p_view, p_field);
+	p_view._fire("input", p_field, true, false);
+	p_view._fire("change", p_field, true, false);
+}
+
+// Keys of a field with suggestions: the arrows open the list and move in it, Enter takes the highlighted one, Escape closes it.
+bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event) {
+	Dom &dom = p_view.dom;
+	if (_datalist_of(dom, p_field) == INVALID_NODE || p_event->is_ctrl_pressed() || p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+	const Key kc = p_event->get_keycode();
+	const bool open = popup_node == p_field && dom.is_alive(popup_node, popup_generation);
+	if (!open) {
+		if (kc == Key::DOWN && !p_event->is_shift_pressed()) {
+			_dl_show(p_view, p_field, false);
+			if (popup_node == p_field) {
+				const NodeId picker = _find_part(dom, p_field, "picker");
+				if (picker != INVALID_NODE && dom.get(picker).first_child != INVALID_NODE) {
+					_dl_set_highlight(p_view, dom.get(picker).first_child);
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+	const NodeId picker = _find_part(dom, p_field, "picker");
+	if (picker == INVALID_NODE) {
+		return false;
+	}
+	LocalVector<NodeId> rows;
+	for (NodeId c = dom.get(picker).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		rows.push_back(c);
+	}
+	int at = -1;
+	for (uint32_t i = 0; i < rows.size(); i++) {
+		at = rows[i] == dl_highlight ? (int)i : at;
+	}
+	switch (kc) {
+		case Key::DOWN:
+			_dl_set_highlight(p_view, rows[CLAMP(at + 1, 0, (int)rows.size() - 1)]);
+			return true;
+		case Key::UP:
+			_dl_set_highlight(p_view, rows[at <= 0 ? (int)rows.size() - 1 : at - 1]);
+			return true;
+		case Key::ENTER:
+		case Key::KP_ENTER:
+			if (dl_highlight != INVALID_NODE) {
+				_dl_choose(p_view, p_field, dl_highlight);
+				return true;
+			}
+			close_popup(p_view);
+			return false; // no suggestion chosen: Enter is the field's own (submit)
+		case Key::ESCAPE:
+			close_popup(p_view);
+			return true;
+		case Key::TAB:
+			close_popup(p_view);
+			return false;
+		default:
+			return false;
+	}
 }
 
 bool FormControls::fit_parts(HtmlView &p_view) {
@@ -1030,42 +1315,90 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 	return changed;
 }
 
+// Every element `resize` applies to gets a corner to drag: a textarea, and a block container with an overflow other than visible or clip.
+// The corner is a `position: fixed` part (the DOM child -godot-pe-resizer, laid out as a sibling of its host's box, so the host's own scrolling
+// does not move it) put at the corner of the host's padding box once layout is known.
 bool FormControls::place_resizers(HtmlView &p_view) {
 	Dom &dom = p_view.dom;
 	bool changed = false;
-	for (NodeId host : textarea_hosts) {
-		if (!dom.is_alive(host)) {
+	static const StringName resizer_tag("-godot-pe-resizer");
+	LocalVector<NodeId> hosts;
+	const LayoutTree &tree = p_view.layout_tree;
+	for (uint32_t b = 1; b < tree.boxes.size(); b++) {
+		const Box &bx = tree.boxes[b];
+		if (!bx.style || bx.node == INVALID_NODE || bx.anonymous || bx.pseudo != PSEUDO_ELEMENT_NONE || bx.style->resize == 0 || bx.type == BOX_TEXT || bx.type == BOX_INLINE || bx.top_layer) {
 			continue;
 		}
-		const ComputedStyle *st = p_view.style_result.get(dom, host);
-		if (!st) {
+		if (!dom.is_alive(bx.node) || dom.get(bx.node).internal || dom.get(bx.node).type != NODE_ELEMENT) {
 			continue;
 		}
+		const bool area = dom.get(bx.node).tag == StringName("textarea");
+		if (!area) {
+			// Not a replaced element (an image, a field), and one that clips: `resize` is for scrollable boxes.
+			const bool clips = bx.style->overflow_x != OVERFLOW_VISIBLE && bx.style->overflow_x != OVERFLOW_CLIP;
+			const bool clips_y = bx.style->overflow_y != OVERFLOW_VISIBLE && bx.style->overflow_y != OVERFLOW_CLIP;
+			if (bx.type == BOX_REPLACED || (!clips && !clips_y)) {
+				continue;
+			}
+		}
+		hosts.push_back(bx.node);
+	}
+	// Corners of hosts that no longer qualify (resize: none, overflow: visible, display: none) go.
+	for (NodeId old : resizer_hosts) {
+		if (!dom.is_alive(old) || hosts.find(old) >= 0) {
+			continue;
+		}
+		for (NodeId c = dom.get(old).first_child; c != INVALID_NODE;) {
+			const NodeId next = dom.get(c).next_sibling;
+			if (dom.get(c).internal && dom.get(c).tag == resizer_tag) {
+				p_view.notify_subtree_removed(c);
+				dom.destroy_subtree(c);
+				p_view.queue_update();
+				changed = true;
+			}
+			c = next;
+		}
+	}
+	resizer_hosts = hosts;
+	for (NodeId host : hosts) {
 		NodeId part = INVALID_NODE;
 		for (NodeId c = dom.get(host).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
-			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+			if (dom.get(c).internal && dom.get(c).tag == resizer_tag) {
 				part = c;
 			}
 		}
-		const bool want = st->resize != 0 && st->display != DISPLAY_NONE;
-		if (!want) {
-			if (part != INVALID_NODE) {
-				p_view.notify_subtree_removed(part);
-				dom.destroy_subtree(part);
-				p_view.queue_update();
-			}
-			continue;
-		}
 		if (part == INVALID_NODE) {
-			dom.create_internal(host, StringName("-godot-pe-resizer"));
+			dom.create_internal(host, resizer_tag);
 			p_view.queue_update();
+			changed = true; // laid out again at once, with the corner in place
 			continue;
 		}
+		HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(host);
+		if (!it) {
+			continue;
+		}
+		const Box &hb = tree.boxes[it->value];
 		const Rect2 r = p_view._rect_of(host, true);
 		if (r.size.x <= 0.0f) {
 			continue;
 		}
-		const String style = vformat("left:%spx;top:%spx", String::num(r.position.x + r.size.x - 15.0f, 2), String::num(r.position.y + r.size.y - 15.0f, 2));
+		// The corner of the padding box, inside the border. A native textarea's border is 2px of nothing around a 1px edge (the
+		// native look, view/form_controls.cpp): Blink's is the 1px.
+		const ComputedStyle *hs = p_view.style_result.get(dom, host);
+		const bool edge_only = dom.get(host).tag == StringName("textarea") && hs && hs->appearance == 0 && hb.border.right == 2.0f && hb.border.bottom == 2.0f;
+		const bool rtl = hs && hs->direction == DIRECTION_RTL; // the corner is at the end of the line: the left, with the strokes mirrored
+		const float bx = edge_only ? 1.0f : (rtl ? hb.border.left : hb.border.right);
+		const float by = edge_only ? 1.0f : hb.border.bottom;
+		const float corner_x = rtl ? r.position.x + bx : r.position.x + r.size.x - bx - 15.0f;
+		const String style = vformat("left:%spx;top:%spx", String::num(corner_x, 2), String::num(r.position.y + r.size.y - by - 15.0f, 2));
+		if (dom.has_attribute(part, StringName("data-godot-rtl")) != rtl) {
+			if (rtl) {
+				dom.set_attribute(part, StringName("data-godot-rtl"), String());
+			} else {
+				dom.remove_attribute(part, StringName("data-godot-rtl"));
+			}
+			changed = true;
+		}
 		const String *cur = dom.get_attribute(part, attr_style());
 		if (!cur || *cur != style) {
 			dom.set_attribute(part, attr_style(), style);
@@ -1098,7 +1431,10 @@ void FormControls::_resize_to(HtmlView &p_view, const Vector2 &p_pos) {
 		return;
 	}
 	const Box &bx = p_view.layout_tree.boxes[it->value];
-	const Vector2 d = p_pos - resize_press;
+	Vector2 d = p_pos - resize_press;
+	if (st->direction == DIRECTION_RTL) {
+		d.x = -d.x; // the corner is at the left: pulling it left makes the box wider
+	}
 	// The box becomes what the pointer made it, at least a few pixels, and only along the axes `resize` names.
 	const Size2 border_size(MAX(24.0f, resize_start.x + d.x), MAX(24.0f, resize_start.y + d.y));
 	const float extra_x = st->box_sizing == BOX_SIZING_BORDER_BOX ? 0.0f : bx.border.left + bx.border.right + bx.padding.left + bx.padding.right;

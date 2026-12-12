@@ -50,7 +50,7 @@ using namespace HtmlUI;
 
 namespace {
 
-const char *const sound_event_names[ComputedStyle::SOUND_EVENT_COUNT] = { "hover", "press", "focus", "open", "close", "change", "drag", "drop", "error" };
+const char *const sound_event_names[ComputedStyle::SOUND_EVENT_COUNT] = { "hover", "press", "focus", "open", "close", "change", "drag", "drop", "error", "type" };
 
 const int MAX_UI_PLAYERS = 16;
 const float DEFAULT_MIN_INTERVAL = 0.08f;

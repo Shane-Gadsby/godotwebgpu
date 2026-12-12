@@ -99,6 +99,13 @@ Rect2 FlowCtx::positioned_cb_rect(BoxId p_cb) {
 		if (!any) {
 			cbr = cb.scrollport_rect();
 		}
+	} else if (cb.field_parts && cb.field_line > 0.0f) {
+		// A text field's parts sit in its text-field container: the content box, one line tall, centred in it.
+		cbr = cb.content_rect();
+		if (cb.field_line < cbr.size.y) {
+			cbr.position.y += (cbr.size.y - cb.field_line) / 2.0f;
+			cbr.size.y = cb.field_line;
+		}
 	} else {
 		cbr = cb.scrollport_rect();
 	}

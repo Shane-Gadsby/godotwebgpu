@@ -1,0 +1,16 @@
+; Text effects harness project (modules/html_ui/tests/text_fx/run.sh): run with --path on this folder so res://fixtures exists.
+
+config_version=5
+
+[application]
+
+config/name="html_ui text fx"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=240
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

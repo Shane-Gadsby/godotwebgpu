@@ -1,0 +1,16 @@
+; Shaders in CSS (task 291) pixel harness: run with --path on this folder so res://shaders, res://fixtures and res://art exist.
+
+config_version=5
+
+[application]
+
+config/name="html_ui shader css"
+
+[display]
+
+window/size/viewport_width=400
+window/size/viewport_height=300
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
