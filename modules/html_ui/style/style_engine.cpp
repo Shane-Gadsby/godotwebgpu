@@ -610,6 +610,22 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		expand_declaration(rule.declarations[i], i, base, set.decls);
 	}
 	if (set.decls.is_empty()) {
+		// Nothing to cascade, but the styles inspector still lists the rule on the elements it matches.
+		if (!set.starting) {
+			const int empty_index = empty_sets.size();
+			empty_sets.push_back(set);
+			for (const Selector &sel : rule.selectors.selectors) {
+				if (sel.compounds.is_empty()) {
+					continue;
+				}
+				IndexedSelector is;
+				is.selector = &sel;
+				is.set = empty_index;
+				is.specificity = sel.specificity;
+				is.pseudo = sel.pseudo_element;
+				empty_selectors.push_back(is);
+			}
+		}
 		return;
 	}
 	bool rule_styles_elements = false;
@@ -2065,6 +2081,8 @@ bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Sele
 void StyleEngine::Impl::rebuild_index() {
 	sets.clear();
 	selectors.clear();
+	empty_sets.clear();
+	empty_selectors.clear();
 	by_id.clear();
 	by_class.clear();
 	by_tag.clear();
@@ -3722,6 +3740,54 @@ Vector<MatchedDeclaration> StyleEngine::get_matched_declarations(const Dom &p_do
 	Vector<MatchedDeclaration> out;
 	for (const Entry &e : entries) {
 		out.push_back(e.md);
+	}
+	return out;
+}
+
+Vector<MatchedRule> StyleEngine::get_matched_rules(const Dom &p_dom, NodeId p_node) const {
+	Impl &I = *impl;
+	I.ensure_index();
+	Vector<MatchedRule> out;
+	// One entry per rule: the strongest selector of it that matches.
+	auto add = [&](const DeclSet &p_set, uint32_t p_specificity) {
+		for (MatchedRule &m : out) {
+			if (m.sheet == p_set.sheet && m.rule_index == p_set.rule_index) {
+				m.specificity = MAX(m.specificity, p_specificity);
+				return;
+			}
+		}
+		MatchedRule m;
+		m.sheet = p_set.sheet;
+		m.rule_index = p_set.rule_index;
+		m.specificity = p_specificity;
+		m.origin = p_set.origin;
+		m.declaration_count = p_set.decls.size();
+		out.push_back(m);
+	};
+	each_match(I, p_dom, p_node, PSEUDO_ELEMENT_NONE, nullptr, [&](const IndexedSelector &s, const DeclSet &set, uint32_t) {
+		if (!set.starting) {
+			add(set, s.specificity);
+		}
+	});
+	// The rules with no declarations are in no bucket: test their selectors one by one (there are few).
+	const Node &n = p_dom.get(p_node);
+	for (const IndexedSelector &s : I.empty_selectors) {
+		if (s.pseudo != PSEUDO_ELEMENT_NONE || n.internal) {
+			continue;
+		}
+		const DeclSet &set = I.empty_sets[s.set];
+		uint32_t distance = UINT32_MAX;
+		if (set.scope_conds.is_empty()) {
+			if (!css_selector_matches(*s.selector, p_dom, p_node)) {
+				continue;
+			}
+		} else if (!I.scoped_match(p_dom, p_node, *s.selector, set, distance)) {
+			continue;
+		}
+		if (!set.container_conds.is_empty() && !I.container_conditions_match(p_dom, p_node, PSEUDO_ELEMENT_NONE, set)) {
+			continue;
+		}
+		add(set, s.specificity);
 	}
 	return out;
 }

@@ -101,6 +101,15 @@ struct MatchedDeclaration {
 	bool overridden = false;
 };
 
+// A style rule that matches an element, whatever it declares (the styles inspector's view: an emptied rule is still listed).
+struct MatchedRule {
+	const CssStyleSheetData *sheet = nullptr;
+	int rule_index = -1;
+	uint32_t specificity = 0; // Of the strongest selector of the rule that matches.
+	CascadeOrigin origin = ORIGIN_AUTHOR;
+	int declaration_count = 0; // Longhands it sets; 0 for a rule with no declaration at all.
+};
+
 // A transition or animation that finished (CSS Transitions / Animations: transitionend, animationend). Contract addition.
 struct StyleEvent {
 	NodeId node = INVALID_NODE;
@@ -270,6 +279,9 @@ public:
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
 	String get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const;
 	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node) const;
+	// Every style rule that matches the element (an @media or @layer inside it counted as it is in force), with or without
+	// declarations, one entry per rule: what get_matched_declarations() cannot say about a rule with none.
+	Vector<MatchedRule> get_matched_rules(const Dom &p_dom, NodeId p_node) const;
 
 	// Relative url() in inline style and <style> blocks resolve against this (the document's path). Contract addition.
 	void set_document_base_path(const String &p_path);
