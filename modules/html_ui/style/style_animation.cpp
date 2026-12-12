@@ -222,7 +222,7 @@ bool css_property_is_animatable(CssProp p, bool p_allow_discrete) {
 			return false;
 		case CSS_ANIM_DISCRETE:
 		case CSS_ANIM_LIST:
-			return p_allow_discrete || p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y;
+			return p_allow_discrete || p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y || p == CSS_PROP_MASK_POSITION;
 		default:
 			return true;
 	}
@@ -361,6 +361,14 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			(backdrop ? out.backdrop_filter : out.filter) = r;
 			return true;
 		}
+		case CSS_ANIM_CLIP_PATH: {
+			ClipPath r;
+			if (!css_lerp_clip_path(from.clip_path, to.clip_path, t, r)) {
+				return discrete();
+			}
+			out.clip_path = r;
+			return true;
+		}
 		case CSS_ANIM_FONT_WEIGHT:
 			out.font_weight = (int)CLAMP(Math::round(lerp_value((double)from.font_weight, (double)to.font_weight, t)), 1.0, 1000.0);
 			return true;
@@ -438,6 +446,9 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			return true;
 		}
 		case CSS_ANIM_LIST: {
+			if (p == CSS_PROP_MASK_POSITION) {
+				return css_lerp_mask_position(from, to, t, out) || discrete();
+			}
 			if ((p == CSS_PROP_BACKGROUND_POSITION_X || p == CSS_PROP_BACKGROUND_POSITION_Y) && from.background_layers.size() == to.background_layers.size() && out.background_layers.size() == from.background_layers.size()) {
 				int axis = p == CSS_PROP_BACKGROUND_POSITION_X ? 0 : 1;
 				for (int i = 0; i < from.background_layers.size(); i++) {

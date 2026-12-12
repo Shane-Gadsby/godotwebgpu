@@ -327,10 +327,61 @@ void fragment() {
 // shader with the engine's clip-children body: the colour is the group's picture (screen texture), the alpha the rounded
 // shape's coverage. It is a separate shader because using the screen texture makes the engine copy the back buffer for every
 // item that has the material.
+// A clip-path polygon, drawn analytically: row 0 holds (vertex count, 1 for even-odd, 0, 0) and kind 3, the vertices follow, two to a
+// vec4, 30 to a row, on the rows below it. A vertex at 1e30 ends a ring. The shape is anti-aliased by its distance to the nearest edge.
+static const char *POLYGON_SHADER_CODE = R"(
+vec4 draw_polygon(ivec2 b, float aa) {
+	vec4 h = f(b, 0);
+	int n = int(h.x + 0.5);
+	vec2 p = v_pos;
+	float d2 = 1.0e20;
+	int winding = 0;
+	int crossings = 0;
+	vec2 prev = vec2(0.0);
+	bool have = false;
+	for (int i = 0; i < 120; i++) {
+		if (i >= n) {
+			break;
+		}
+		int k = i % 30;
+		vec4 s = f(b + ivec2(0, 1 + i / 30), k / 2);
+		vec2 v = (k % 2 == 0) ? s.xy : s.zw;
+		if (v.x > 1.0e29) {
+			have = false;
+			continue;
+		}
+		if (have) {
+			vec2 e = v - prev;
+			vec2 w = p - prev;
+			float t = clamp(dot(w, e) / max(dot(e, e), 1.0e-12), 0.0, 1.0);
+			vec2 dd = w - e * t;
+			d2 = min(d2, dot(dd, dd));
+			float cr = e.x * w.y - w.x * e.y;
+			if (prev.y <= p.y) {
+				if (v.y > p.y && cr > 0.0) {
+					winding++;
+					crossings++;
+				}
+			} else if (v.y <= p.y && cr < 0.0) {
+				winding--;
+				crossings++;
+			}
+		}
+		prev = v;
+		have = true;
+	}
+	bool inside = h.y > 0.5 ? (crossings % 2 != 0) : (winding != 0);
+	return vec4(1.0, 1.0, 1.0, cov(sqrt(d2) * (inside ? -1.0 : 1.0), aa));
+}
+
+)";
+
 static String mask_shader_code() {
 	String code = PAINTER_SHADER;
 	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
-	code = code.replace("COLOR = res * v_mod;", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, res.a * v_mod.a);");
+	code = code.replace("COLOR = res * v_mod;", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, res.a);");
+	code = code.replace("res = draw_gradient(b, aa);", "res = kind == 3 ? draw_polygon(b, aa) : draw_gradient(b, aa);");
+	code = code.replace("void fragment() {", String(POLYGON_SHADER_CODE) + "void fragment() {");
 	return code;
 }
 
@@ -691,6 +742,36 @@ void CanvasPainter::_draw_box(const PaintOp &p_op) {
 	put4(f, 9, p_op.border_styles[0], p_op.border_styles[1], p_op.border_styles[2], p_op.border_styles[3]);
 	put4(f, 15, 0, 0, 0, 0);
 	_draw_quad(_run(), p_op.shape.rect.grow(1.0f), row);
+}
+
+// The rows a clip's mask item needs: one for a rounded shape; a polygon a header and its vertices, which may not straddle a page.
+int CanvasPainter::_clip_rows(const PaintOp &p_op) const {
+	if (p_op.polygon_index < 0 || !list || p_op.polygon_index >= list->polygons.size()) {
+		return 1;
+	}
+	const int rows = 1 + ((int)list->polygons[p_op.polygon_index].points.size() + 29) / 30;
+	return rows + rows - 1;
+}
+
+void CanvasPainter::_draw_polygon(const PaintOp &p_op) {
+	ERR_FAIL_INDEX(p_op.polygon_index, list->polygons.size());
+	const PolygonSpec &poly = list->polygons[p_op.polygon_index];
+	const int n = MIN((int)poly.points.size(), 120);
+	const int rows = 1 + (n + 29) / 30;
+	int row;
+	float *f = _alloc_rows(rows, row);
+	ERR_FAIL_NULL(f);
+	const int width = 64 * tex_pages;
+	put4(f, 0, (float)n, poly.evenodd ? 1.0f : 0.0f, 0, 0);
+	put4(f, 15, 3, 0, 0, 0);
+	for (int i = 0; i < n; i++) {
+		float *r = f + (size_t)(1 + i / 30) * width;
+		const int k = i % 30;
+		float *slot = r + (k / 2) * 4 + (k % 2) * 2;
+		slot[0] = poly.points[i].x;
+		slot[1] = poly.points[i].y;
+	}
+	_draw_quad(_run(), poly.bounds.grow(1.0f), row);
 }
 
 void CanvasPainter::_draw_shadow(const PaintOp &p_op) {
@@ -1301,6 +1382,14 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		} break;
 		case PAINT_PUSH_CLIP:
 			h = hbytes(h, &p_op.shape, sizeof(RoundedRect));
+			h = hmix(h, p_op.force_mask ? 0xF0CE : 0);
+			if (list && p_op.polygon_index >= 0 && p_op.polygon_index < list->polygons.size()) {
+				const PolygonSpec &poly = list->polygons[p_op.polygon_index];
+				h = hmix(h, poly.evenodd ? 0xE0E0 : 0xB0B0);
+				for (const Vector2 &v : poly.points) {
+					h = hfloat(hfloat(h, v.x), v.y);
+				}
+			}
 			break;
 		case PAINT_BACKDROP_FILTER:
 			// Its params change the item, not the key (FilterSpec::hash is the spec's `extra`); only the shader's variant is structural.
@@ -1543,7 +1632,7 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (p_spec.kind == Node::CLIP) {
-		if (!op.shape.is_rounded()) {
+		if (!op.shape.is_rounded() && !op.force_mask && op.polygon_index < 0) {
 			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
 			rs->canvas_item_set_clip(p_node->item, true);
 			rs->canvas_item_set_custom_rect(p_node->item, true, op.shape.rect);
@@ -1560,18 +1649,23 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		}
 		rs->canvas_item_set_material(p_node->item, mask_material);
 		rs->canvas_item_set_canvas_group_mode(p_node->item, RSE::CANVAS_GROUP_MODE_CLIP_ONLY, 5.0f, false, 0.0f, false);
-		const int start = _alloc_range(1);
+		const int count = _clip_rows(op);
+		const int start = _alloc_range(count);
 		if (start < 0) {
 			alloc_failed = true;
 			return;
 		}
 		p_node->row_start = start;
-		p_node->row_count = 1;
-		PaintOp mask;
-		mask.shape = op.shape;
-		mask.color = Color(1, 1, 1, 1);
-		_begin_record(p_node->item, start, 1);
-		_draw_box(mask);
+		p_node->row_count = count;
+		_begin_record(p_node->item, start, count);
+		if (op.polygon_index >= 0) {
+			_draw_polygon(op);
+		} else {
+			PaintOp mask;
+			mask.shape = op.shape;
+			mask.color = Color(1, 1, 1, 1);
+			_draw_box(mask);
+		}
 		_end_record(p_node);
 		return;
 	}
@@ -2037,7 +2131,7 @@ void CanvasPainter::replay(const LayoutTree &p_tree, const DisplayList &p_list, 
 		alloc_failed = false;
 		int rows = 1;
 		for (const Spec &spec : specs) {
-			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? 1 : 0);
+			rows += spec.kind == Node::RUN ? _run_rows(spec.op_begin, spec.op_end) : (spec.kind == Node::CLIP ? _clip_rows(list->ops[spec.op_begin]) : 0);
 		}
 		_ensure_capacity(rows + rows / 4 + 16);
 		root = memnew(Node);

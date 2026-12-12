@@ -586,6 +586,9 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		default:
 			break;
 	}
+	if (css_copy_masking_property(p, from, to)) {
+		return;
+	}
 	// List-valued properties: cycle the source list over the destination's layer count.
 	auto layers = [&](auto setter) {
 		if (to.background_layers.is_empty()) {
@@ -1442,6 +1445,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 	TokenReader r(p_tokens, p_count);
 	int v = 0;
 
+	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
+		const int handled = css_apply_masking_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
 	if (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) {
 		return css_parse_length_percentage(r, ctx, s.inset[p - CSS_PROP_TOP], LP_AUTO) && r.at_end();
 	}
@@ -3363,6 +3372,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
+	if (css_masking_styles_differ(a, b)) {
+		d |= STYLE_DIFF_PAINT;
+	}
 	PAINT(transform_origin[0])
 	PAINT(transform_origin[1])
 	PAINT(object_fit)

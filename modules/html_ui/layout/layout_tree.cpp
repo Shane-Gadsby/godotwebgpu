@@ -31,6 +31,7 @@
 #include "layout_tree.h"
 
 #include "../dom/html_dom.h"
+#include "../paint/clip_geometry.h"
 #include "paragraph_cache.h"
 
 #include "core/variant/array.h"
@@ -92,7 +93,7 @@ int paint_class(const Box &p_box) {
 	}
 	bool positioned = s->position != POSITION_STATIC;
 	// A transform, a filter, a backdrop-filter, a blend mode or isolation make a stacking context painted like a positioned z-index: 0 one.
-	if (!positioned && s->transform.is_empty() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate) {
+	if (!positioned && s->transform.is_empty() && s->filter.is_empty() && s->backdrop_filter.is_empty() && s->mix_blend_mode == BLEND_NORMAL && !s->isolation_isolate && s->clip_path.kind == ClipPath::NONE && !s->has_mask()) {
 		return 1;
 	}
 	if (s->z_index_auto || s->z_index == 0) {
@@ -138,6 +139,13 @@ BoxId hit_box(const HitCtx &p_ctx_in, BoxId p_id, bool p_has_clip, const Rect2 &
 	HitCtx p_ctx{ p_ctx_in.tree, p_ctx_in.point + p_shift };
 	if (p_has_clip && !p_clip.has_point(p_ctx.point)) {
 		return INVALID_BOX;
+	}
+	if (bx.style && bx.style->clip_path.kind != ClipPath::NONE) {
+		// clip-path: what is outside the shape cannot be hit, nor can anything inside the box that is.
+		ResolvedClip shape;
+		if (html_ui_resolve_clip_path(bx, *bx.style, shape) && !shape.contains(p_ctx.point)) {
+			return INVALID_BOX;
+		}
 	}
 	bool clips = bx.style && bx.type != BOX_INLINE && (bx.style->overflow_x != OVERFLOW_VISIBLE || bx.style->overflow_y != OVERFLOW_VISIBLE);
 	bool child_has_clip = p_has_clip;

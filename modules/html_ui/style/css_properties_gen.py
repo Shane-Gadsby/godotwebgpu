@@ -36,6 +36,8 @@ SHORTHAND_KINDS = [
     "fontvariant",
     "animrange",
     "timeline",
+    "mask",
+    "textstroke",
 ]
 ANIM_KINDS = [
     "none",
@@ -52,6 +54,7 @@ ANIM_KINDS = [
     "radius",
     "shader-params",
     "filter",
+    "clip-path",
 ]
 
 

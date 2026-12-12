@@ -178,6 +178,8 @@ private:
 
 	void _draw_box(const PaintOp &p_op);
 	void _draw_shadow(const PaintOp &p_op);
+	void _draw_polygon(const PaintOp &p_op);
+	int _clip_rows(const PaintOp &p_op) const;
 	void _draw_gradient(const PaintOp &p_op);
 	void _draw_image(const PaintOp &p_op);
 	void _draw_stylebox(const PaintOp &p_op);

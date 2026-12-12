@@ -32,6 +32,7 @@
 
 #include "../dom/html_limits.h"
 #include "../view/form_controls.h"
+#include "clip_geometry.h"
 #include "filter_effects.h"
 
 #include "core/io/image.h"
@@ -273,53 +274,12 @@ ResolvedImage html_ui_resolve_image(const Ref<Texture2D> &p_texture) {
 // ---- Geometry helpers ----
 
 static RoundedRect make_border_shape(const Box &p_box, const ComputedStyle &p_style) {
-	RoundedRect shape;
-	shape.rect = p_box.border_rect;
-	const float w = shape.rect.size.x, h = shape.rect.size.y;
-	for (int i = 0; i < 4; i++) {
-		shape.radii[i] = Vector2(MAX(p_style.border_radius[i].horizontal.resolve(w), 0.0f), MAX(p_style.border_radius[i].vertical.resolve(h), 0.0f));
-	}
-	// CSS Backgrounds 3 section 5.5: when adjacent radii overflow a side, all radii scale down together.
-	float f = 1.0f;
-	const float top = shape.radii[0].x + shape.radii[1].x;
-	const float bottom = shape.radii[3].x + shape.radii[2].x;
-	const float left = shape.radii[0].y + shape.radii[3].y;
-	const float right = shape.radii[1].y + shape.radii[2].y;
-	if (top > w && top > 0.0f) {
-		f = MIN(f, w / top);
-	}
-	if (bottom > w && bottom > 0.0f) {
-		f = MIN(f, w / bottom);
-	}
-	if (left > h && left > 0.0f) {
-		f = MIN(f, h / left);
-	}
-	if (right > h && right > 0.0f) {
-		f = MIN(f, h / right);
-	}
-	if (f < 1.0f) {
-		for (int i = 0; i < 4; i++) {
-			shape.radii[i] *= f;
-		}
-	}
-	return shape;
+	return html_ui_make_border_shape(p_box, p_style);
 }
 
 // The shape inset by edge sizes (top, right, bottom, left): the padding edge for the border widths, then the content edge.
 static RoundedRect inset_shape(const RoundedRect &p_shape, const EdgeSizes &p_edges) {
-	RoundedRect r;
-	r.rect = Rect2(p_shape.rect.position + Vector2(p_edges.left, p_edges.top), p_shape.rect.size - Vector2(p_edges.left + p_edges.right, p_edges.top + p_edges.bottom));
-	if (r.rect.size.x < 0.0f) {
-		r.rect.size.x = 0.0f;
-	}
-	if (r.rect.size.y < 0.0f) {
-		r.rect.size.y = 0.0f;
-	}
-	r.radii[0] = Vector2(MAX(p_shape.radii[0].x - p_edges.left, 0.0f), MAX(p_shape.radii[0].y - p_edges.top, 0.0f));
-	r.radii[1] = Vector2(MAX(p_shape.radii[1].x - p_edges.right, 0.0f), MAX(p_shape.radii[1].y - p_edges.top, 0.0f));
-	r.radii[2] = Vector2(MAX(p_shape.radii[2].x - p_edges.right, 0.0f), MAX(p_shape.radii[2].y - p_edges.bottom, 0.0f));
-	r.radii[3] = Vector2(MAX(p_shape.radii[3].x - p_edges.left, 0.0f), MAX(p_shape.radii[3].y - p_edges.bottom, 0.0f));
-	return r;
+	return html_ui_inset_shape(p_shape, p_edges);
 }
 
 static RoundedRect grow_shape(const RoundedRect &p_shape, float p_amount) {
@@ -458,6 +418,10 @@ class Builder {
 		if (!st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate) {
 			return true;
 		}
+		// clip-path and mask-image: a stacking context each (CSS Masking 1).
+		if (st->clip_path.kind != ClipPath::NONE || st->has_mask()) {
+			return true;
+		}
 		if (!st->z_index_auto && parent_is_flex_or_grid(p_id)) {
 			return true;
 		}
@@ -539,6 +503,49 @@ class Builder {
 		if (visible.valid) {
 			visible.rect = visible.rect.intersection(p_shape.rect);
 		}
+	}
+
+	// clip-path: the shape clips the element and everything in it. A rounded shape or a polygon is a canvas group like a rounded
+	// overflow clip; a rectangle is a scissor unless the layers around it rotate or skew. Returns whether it is a group.
+	bool push_path_clip(const ResolvedClip &p_clip, BoxId p_box) {
+		PaintOp op;
+		op.type = PAINT_PUSH_CLIP;
+		op.box = p_box;
+		bool group = false;
+		if (p_clip.kind == ResolvedClip::ROUNDED) {
+			op.shape = p_clip.shape;
+			if (real_depth > 0) {
+				for (int i = 0; i < 4; i++) {
+					op.shape.radii[i] = Vector2(); // a group inside a group draws wrongly: a rectangle
+				}
+			} else if (!op.shape.is_rounded() && (layer_transform.columns[0] != Vector2(1, 0) || layer_transform.columns[1] != Vector2(0, 1))) {
+				op.force_mask = true;
+			}
+			group = real_depth == 0 && (op.shape.is_rounded() || op.force_mask);
+		} else {
+			op.shape.rect = p_clip.bounds;
+			if (real_depth == 0) {
+				PolygonSpec poly;
+				for (const Vector2 &v : p_clip.points) {
+					poly.points.push_back(v);
+				}
+				poly.evenodd = p_clip.evenodd;
+				poly.bounds = p_clip.bounds;
+				op.polygon_index = out.polygons.size();
+				out.polygons.push_back(poly);
+				group = true;
+			}
+		}
+		emit(op);
+		visible_stack.push_back(visible);
+		if (visible.valid) {
+			visible.rect = visible.rect.intersection(op.shape.rect);
+		}
+		if (group) {
+			group_depth++;
+			real_depth++;
+		}
+		return group;
 	}
 
 	void push_layer(BoxId p_box, float p_opacity, const Transform2D &p_transform, int p_material = -1, const Rect2 &p_material_rect = Rect2(), int p_filter = -1, int p_viewport = -1) {
@@ -1691,6 +1698,15 @@ class Builder {
 		if (backdrop_index >= 0 && !layer_is_group && !viewport_layer) {
 			emit_backdrop();
 		}
+		bool path_clip_group = false;
+		bool has_path_clip = false;
+		if (st && b.type != BOX_TEXT && !b.anonymous && st->clip_path.kind != ClipPath::NONE) {
+			ResolvedClip path_clip;
+			if (html_ui_resolve_clip_path(b, *st, path_clip)) {
+				path_clip_group = push_path_clip(path_clip, p_id);
+				has_path_clip = true;
+			}
+		}
 		emit_own(p_id);
 
 		Lists lists;
@@ -1708,7 +1724,8 @@ class Builder {
 			push_clip(padding, p_id);
 			rounded_clip = padding.is_rounded() && real_depth == 0;
 			if (rounded_clip) {
-				group_depth++; // a rounded clip is a canvas group too
+				group_depth++; // a rounded clip is a canvas group too, and groups do not nest: what is inside is one level deeper
+				real_depth++;
 			}
 			if (st->is_scroll_container() && (b.scroll_offset.x != 0.0f || b.scroll_offset.y != 0.0f)) {
 				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_offset));
@@ -1738,6 +1755,7 @@ class Builder {
 			emit_simple(PAINT_POP_CLIP, p_id);
 			if (rounded_clip) {
 				group_depth--;
+				real_depth--;
 			}
 		}
 
@@ -1746,6 +1764,13 @@ class Builder {
 				emit(op);
 			}
 			outline_ops = saved_outlines;
+		}
+		if (has_path_clip) {
+			emit_simple(PAINT_POP_CLIP, p_id);
+			if (path_clip_group) {
+				group_depth--;
+				real_depth--;
+			}
 		}
 		if (layer) {
 			emit_simple(PAINT_POP_LAYER, p_id);

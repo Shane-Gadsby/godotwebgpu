@@ -86,6 +86,9 @@ struct PaintOp {
 	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
 	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
 	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
+	int polygon_index = -1; // PAINT_PUSH_CLIP: into DisplayList::polygons: the clip is that polygon (shape.rect is its bounds), not a rounded rectangle.
+	bool force_mask = false; // PAINT_PUSH_CLIP: clip with the mask shader even when the shape is a plain rectangle (a scissor cannot follow a rotation).
+	int mask_index = -1; // PAINT_PUSH_LAYER: into DisplayList::masks: the layer is a canvas group that a mask shader composites (see MaskSpec).
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
@@ -134,8 +137,46 @@ struct ViewportSpec {
 	uint64_t hash = 0; // everything above
 };
 
+// A clip-path polygon (or a flattened path()): rings of vertices, each ending on its first vertex and followed by a break
+// (x >= 1e30), at most 120 entries in all. Drawn analytically by the mask shader, with edges anti-aliased.
+struct PolygonSpec {
+	Vector<Vector2> points;
+	bool evenodd = false;
+	Rect2 bounds;
+};
+
+// `mask-image` and friends: the layers of an element's mask, which its layer (a canvas group) is composited through (paint/canvas_painter.cpp,
+// the mask shader). Each layer is a gradient or an image placed as a background layer is (a tile in view space, repeating or not,
+// inside the layer's mask-clip area) and contributes an alpha or luminance; the layers combine with mask-composite, the last one
+// being the bottom. At most MAX_LAYERS count.
+struct MaskLayerSpec {
+	enum Kind : uint8_t {
+		GRADIENT,
+		IMAGE,
+	};
+	Kind kind = GRADIENT;
+	int gradient_index = -1; // GRADIENT: into DisplayList::gradients
+	RID texture; // IMAGE: the texture, and how the image CSS sees maps onto it
+	Vector2 image_size;
+	Vector2 image_offset;
+	Rect2 region;
+	Rect2 tile; // one tile, view space
+	uint8_t repeat_flags = 0; // bit 0 repeats the tile in x, bit 1 in y
+	RoundedRect clip; // the area the layer paints in (mask-clip)
+	uint8_t composite = 0; // 0 add, 1 subtract, 2 intersect, 3 exclude
+	bool luminance = false; // the mask value is the luminance of the colour times its alpha, not its alpha
+};
+struct MaskSpec {
+	static const int MAX_LAYERS = 4;
+	Vector<MaskLayerSpec> layers;
+	Rect2 rect; // what the layer's own draw covers: where the mask can let anything through
+	uint64_t hash = 0; // everything above
+};
+
 struct DisplayList {
 	Vector<PaintOp> ops;
+	Vector<PolygonSpec> polygons;
+	Vector<MaskSpec> masks;
 	Vector<Gradient> gradients;
 	Vector<Ref<StyleBox>> styleboxes;
 	Vector<MaterialSpec> materials;
@@ -148,6 +189,8 @@ struct DisplayList {
 		materials.clear();
 		filters.clear();
 		viewports.clear();
+		polygons.clear();
+		masks.clear();
 	}
 };
 
