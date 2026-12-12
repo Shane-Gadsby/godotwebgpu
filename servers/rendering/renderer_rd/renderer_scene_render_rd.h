@@ -143,6 +143,14 @@ protected:
 	virtual void _update_shader_quality_settings() {}
 	static bool _debug_draw_can_use_effects(RSE::ViewportDebugDraw p_debug_draw);
 
+	// The sky's debanding noise (render_mode use_debanding, which ProceduralSkyMaterial turns on by default) is one 8-bit
+	// step of the picture the player sees, but the sky pass adds it to the scene color, before the exposure. Auto exposure
+	// then multiplies it by the gain it chose (hundreds on a dark frame such as a black sky with one bright moon), so the
+	// noise became a grey, hatched field over the whole frame, and metered as light made the gain larger still. While
+	// auto exposure is used the sky pass therefore adds none, and the tonemapper adds the same noise to the exposed
+	// picture instead, as the viewport's debanding does.
+	bool _sky_debanding_is_deferred(const RenderDataRD *p_render_data);
+
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	static RendererSceneRenderRD *singleton;
