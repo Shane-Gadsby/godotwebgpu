@@ -564,6 +564,31 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	memdelete(button);
 }
 
+TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] content margins are border plus padding, side by side, so text can be centred optically") {
+	// A button whose text must sit a pixel higher than the line box puts: less padding above than below (the example sheet).
+	Ref<Theme> theme = make_theme(
+			":root { --pt: 5px; --pb: 7px; }\n"
+			"Button { background: #202830; border: 1px solid #405060; padding: var(--pt) 14px var(--pb); }\n"
+			"Button:hover { border-width: 2px 1px 3px 4px; }\n"
+			"Button.big { padding: 1px 2px 3px 4px; border: 0; }\n");
+	Ref<StyleBoxFlat> normal = flat(theme, "normal", "Button");
+	CHECK(normal->get_content_margin(SIDE_TOP) == 6.0f);
+	CHECK(normal->get_content_margin(SIDE_BOTTOM) == 8.0f);
+	CHECK(normal->get_content_margin(SIDE_LEFT) == 15.0f);
+	CHECK(normal->get_content_margin(SIDE_RIGHT) == 15.0f);
+	// Each side has its own border, and the padding is added to that side's.
+	Ref<StyleBoxFlat> hover = flat(theme, "hover", "Button");
+	CHECK(hover->get_content_margin(SIDE_TOP) == 7.0f);
+	CHECK(hover->get_content_margin(SIDE_BOTTOM) == 10.0f);
+	CHECK(hover->get_content_margin(SIDE_LEFT) == 18.0f);
+	CHECK(hover->get_content_margin(SIDE_RIGHT) == 15.0f);
+	Ref<StyleBoxFlat> big = flat(theme, "normal", "big");
+	CHECK(big->get_content_margin(SIDE_TOP) == 1.0f);
+	CHECK(big->get_content_margin(SIDE_RIGHT) == 2.0f);
+	CHECK(big->get_content_margin(SIDE_BOTTOM) == 3.0f);
+	CHECK(big->get_content_margin(SIDE_LEFT) == 4.0f);
+}
+
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every item of the default theme can be set from a style sheet") {
 	const String dir = test_dir();
 	Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
