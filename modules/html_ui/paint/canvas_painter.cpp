@@ -743,16 +743,18 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 	vec4 im = f(b, 5);
 	vec4 reg = f(b, 6);
 	vec4 rp = f(b, 7);
+	vec4 per = f(b, 3);
+	vec2 period = vec2(per.x > 0.0 ? per.x : tile.z, per.y > 0.0 ? per.y : tile.w);
 	float clip = cov(shape_sd(v_pos, s, r1, r2), aa);
 	vec2 lp = v_pos - tile.xy;
 	if (rp.x > 0.5) {
-		lp.x = mod(lp.x, tile.z);
-	} else if (lp.x < 0.0 || lp.x > tile.z) {
-		return vec4(0.0);
+		lp.x = mod(lp.x, period.x);
 	}
 	if (rp.y > 0.5) {
-		lp.y = mod(lp.y, tile.w);
-	} else if (lp.y < 0.0 || lp.y > tile.w) {
+		lp.y = mod(lp.y, period.y);
+	}
+	// Outside the tile: before it or past it (mask-repeat: space leaves a gap between the tiles).
+	if (lp.x < 0.0 || lp.x > tile.z || lp.y < 0.0 || lp.y > tile.w) {
 		return vec4(0.0);
 	}
 	vec2 tp = lp / tile.zw * im.xy - im.zw;
@@ -767,7 +769,7 @@ vec4 draw_mask_image(ivec2 b, float aa, int k) {
 float mask_alpha(ivec2 b, float aa) {
 	int n = int(f(b, 0).x + 0.5);
 	float acc = 0.0;
-	for (int k = 4; k >= 0; k--) {
+	for (int k = 8; k >= 0; k--) {
 		if (k >= n) {
 			continue;
 		}
@@ -1319,6 +1321,7 @@ void CanvasPainter::_write_mask(Node *p_node, const MaskSpec &p_mask) {
 			put4(lf, 4, l.tile.position.x, l.tile.position.y, l.tile.size.x, l.tile.size.y);
 			put4(lf, 5, l.image_size.x, l.image_size.y, l.image_offset.x, l.image_offset.y);
 			put4(lf, 6, l.region.position.x, l.region.position.y, l.region.size.x, l.region.size.y);
+			put4(lf, 3, l.period.x, l.period.y, 0, 0);
 			put4(lf, 7, (l.repeat_flags & 1) ? 1.0f : 0.0f, (l.repeat_flags & 2) ? 1.0f : 0.0f, (float)textures, 0);
 			put4(lf, 15, 5, 0, 0, 0);
 			rs->material_set_param(p_node->material, vformat("mask_tex%d", textures), l.texture);
@@ -1759,6 +1762,160 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 	p_node->material_hash = p_spec.hash;
 }
 
+// The outline of a glyph as closed polylines in px (y down, from the glyph's origin): the font's own contours, with the curves
+// flattened. Empty for a font with no outlines (a bitmap font). A stroke drawn along them has miter joins, as Chrome's text stroke does.
+static void glyph_outline_polylines(const RID &p_font, int p_size, int64_t p_index, Vector<PackedVector2Array> &r_out) {
+	const Dictionary contours = TS->font_get_glyph_contours(p_font, p_size, p_index);
+	if (!contours.has("points") || !contours.has("contours")) {
+		return;
+	}
+	const PackedVector3Array points = contours["points"];
+	const PackedInt32Array ends = contours["contours"];
+	int begin = 0;
+	for (int c = 0; c < ends.size(); c++) {
+		const int end = ends[c];
+		const int n = end - begin + 1;
+		if (n < 2 || end >= points.size()) {
+			begin = end + 1;
+			continue;
+		}
+		auto at = [&](int i) { return Vector2(points[begin + i % n].x, points[begin + i % n].y); };
+		auto tag = [&](int i) { return (int)points[begin + i % n].z & 3; }; // 1 on the curve, 0 a conic control, 2 a cubic control
+		// Start on a point of the curve: the first, else the last, else the middle of the two controls round the seam. The walk then
+		// covers the points after the start up to the one before it again.
+		Vector2 start;
+		int first;
+		int count;
+		if (tag(0) == 1) {
+			start = at(0);
+			first = 1;
+			count = n - 1;
+		} else if (tag(n - 1) == 1) {
+			start = at(n - 1);
+			first = 0;
+			count = n - 1;
+		} else {
+			start = (at(0) + at(n - 1)) * 0.5f;
+			first = 0;
+			count = n;
+		}
+		PackedVector2Array line;
+		line.push_back(start);
+		Vector2 cur = start;
+		auto conic = [&](const Vector2 &p_c, const Vector2 &p_to) {
+			const float len = (p_c - cur).length() + (p_to - p_c).length();
+			const int steps = CLAMP((int)(len / 1.5f) + 2, 3, 24);
+			for (int k = 1; k <= steps; k++) {
+				const float t = (float)k / steps;
+				line.push_back(cur * ((1 - t) * (1 - t)) + p_c * (2 * (1 - t) * t) + p_to * (t * t));
+			}
+			cur = p_to;
+		};
+		auto cubic = [&](const Vector2 &p_c1, const Vector2 &p_c2, const Vector2 &p_to) {
+			const float len = (p_c1 - cur).length() + (p_c2 - p_c1).length() + (p_to - p_c2).length();
+			const int steps = CLAMP((int)(len / 1.5f) + 2, 3, 32);
+			for (int k = 1; k <= steps; k++) {
+				const float t = (float)k / steps;
+				const float u = 1 - t;
+				line.push_back(cur * (u * u * u) + p_c1 * (3 * u * u * t) + p_c2 * (3 * u * t * t) + p_to * (t * t * t));
+			}
+			cur = p_to;
+		};
+		int i = first;
+		const int stop = first + count;
+		while (i < stop) {
+			const int t0 = tag(i);
+			if (t0 == 1) {
+				cur = at(i);
+				line.push_back(cur);
+				i++;
+			} else if (t0 == 0) {
+				const Vector2 control = at(i);
+				if (i + 1 < stop && tag(i + 1) == 0) {
+					conic(control, (control + at(i + 1)) * 0.5f); // two controls in a row: the curve ends halfway between them
+					i++;
+				} else if (i + 1 < stop) {
+					conic(control, at(i + 1));
+					i += 2;
+				} else {
+					conic(control, start); // the last control: the curve closes on the start
+					i++;
+				}
+			} else if (i + 1 < stop) {
+				cubic(at(i), at(i + 1), i + 2 < stop ? at(i + 2) : start);
+				i += 3;
+			} else {
+				i++;
+			}
+		}
+		if (!cur.is_equal_approx(start)) {
+			line.push_back(start);
+		}
+		if (line.size() >= 3) {
+			r_out.push_back(line);
+		}
+		begin = end + 1;
+	}
+}
+
+// The text server strokes a glyph with round joins; Chrome's text stroke has miter joins (limit 4). The sharp corners of the outline
+// get the wedge between the round join and the miter tip, in the stroke's colour: p_half is half the stroke's width, and the glyph is
+// drawn p_scale times its size under a transform that scales it back (as the ring is).
+static void draw_miter_corners(const RID &p_font, const RID &p_canvas, int p_size, const Vector2 &p_origin, int64_t p_index, const Color &p_color, float p_half, float p_scale) {
+	Vector<PackedVector2Array> lines;
+	glyph_outline_polylines(p_font, p_size, p_index, lines);
+	if (lines.is_empty() || p_half <= 0.0f) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const Vector2 anchor(Math::floor(4.0f * (p_origin.x * p_scale + 0.125f)) / 4.0f, Math::floor(p_origin.y * p_scale));
+	const float h = p_half * p_scale;
+	Vector<Color> colors;
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	colors.push_back(p_color);
+	for (const PackedVector2Array &line : lines) {
+		const int n = line.size() - 1; // the last point is the first again
+		for (int i = 0; i < n; i++) {
+			const Vector2 prev = line[(i + n - 1) % n], at = line[i], next = line[i + 1];
+			Vector2 d1 = at - prev, d2 = next - at;
+			if (d1.length_squared() < 0.0001f || d2.length_squared() < 0.0001f) {
+				continue;
+			}
+			d1 = d1.normalized();
+			d2 = d2.normalized();
+			// A corner is a turn of more than about 30 degrees: the smaller steps of a flattened curve are smooth.
+			if (d1.dot(d2) > 0.87f) {
+				continue;
+			}
+			// The normals on the outer side of the turn (the side the join opens on).
+			Vector2 o1(d1.y, -d1.x), o2(d2.y, -d2.x);
+			if (o1.dot(d2) > 0.0f) {
+				o1 = -o1;
+			}
+			if (o2.dot(d1) < 0.0f) {
+				o2 = -o2;
+			}
+			const float denom = 1.0f + o1.dot(o2);
+			if (denom < 0.0001f) {
+				continue;
+			}
+			const Vector2 tip = (o1 + o2) * (1.0f / denom); // in units of the half width
+			if (tip.length() > 4.0f) {
+				continue; // past the miter limit: the join stays as the text server drew it
+			}
+			const Vector2 c = anchor + at * p_scale;
+			Vector<Vector2> wedge;
+			wedge.push_back(c + o1 * h);
+			wedge.push_back(c + tip * h);
+			wedge.push_back(c + o2 * h);
+			wedge.push_back(c);
+			rs->canvas_item_add_polygon(p_canvas, wedge, colors);
+		}
+	}
+}
+
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
@@ -1829,6 +1986,9 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 						// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
 						// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
 						TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), glyph_pos * p_scale, p_glyph.index, color);
+						if (color.a >= 0.999f) {
+							draw_miter_corners(font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color, p_outline * 0.25f, p_scale);
+						}
 					} else {
 						TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color);
 					}
@@ -2332,7 +2492,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	// text server's outline of size N is such a ring N/2 px wide, in whole pixels: so N is twice the stroke width, and a width that is
 	// not a half pixel multiple is made at 2, 3 or 4 times the size, whichever gets nearest, and scaled back. paint-order says
 	// whether the fill covers the inner half of the ring.
-	auto draw_stroke = [&]() {
+	auto draw_stroke_of = [&](const RID &p_shaped, const Vector2 &p_origin, bool p_use_fx) {
 		if (p_op.stroke_width <= 0.0f) {
 			return;
 		}
@@ -2352,16 +2512,17 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		const Transform2D stroke_base = base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale));
 		rs_text->canvas_item_add_set_transform(run, stroke_base);
 		GlyphFxDraw stroke_fx;
-		if (fx_states) {
+		if (fx_states && p_use_fx) {
 			stroke_fx.states = fx_states;
 			stroke_fx.count = fx_count;
 			stroke_fx.base = stroke_base;
 			stroke_fx.alpha_only = true;
 			stroke_fx.all_visible = fx_all_visible;
 		}
-		_draw_glyphs(frag.shaped, run, origin, p_op.stroke_color, false, n, scale, fx_states ? &stroke_fx : nullptr);
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr);
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
+	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
 	if (p_op.stroke_first) {
 		draw_stroke();
 	}
@@ -2383,7 +2544,15 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			RID ellipsis = TS->create_shaped_text();
 			TS->shaped_text_add_string(ellipsis, String::chr(0x2026), font->get_rids(), MAX(1, (int)Math::round(style->font_size)), Dictionary(), String());
 			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
-			_draw_glyphs(ellipsis, run, origin + Vector2(ellipsis_x, 0), p_op.color, msdf);
+			// The ellipsis is text like the rest: -webkit-text-stroke strokes it, on the same side of the fill.
+			const Vector2 ellipsis_origin = origin + Vector2(ellipsis_x, 0);
+			if (p_op.stroke_first) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
+			_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
+			if (!p_op.stroke_first) {
+				draw_stroke_of(ellipsis, ellipsis_origin, false);
+			}
 			TS->free_rid(ellipsis);
 		}
 	}

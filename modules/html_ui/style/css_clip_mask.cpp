@@ -72,7 +72,7 @@ bool BoxReflect::operator==(const BoxReflect &p_other) const {
 	if (none) {
 		return true;
 	}
-	return direction == p_other.direction && offset == p_other.offset && mask.image_kind == p_other.mask.image_kind && mask.url == p_other.mask.url && (mask.image_kind != BackgroundLayer::IMAGE_GRADIENT || mask.gradient.stops.size() == p_other.mask.gradient.stops.size());
+	return direction == p_other.direction && offset == p_other.offset && mask.image_kind == p_other.mask.image_kind && mask.url == p_other.mask.url && (mask.image_kind != BackgroundLayer::IMAGE_GRADIENT || mask.gradient.stops.size() == p_other.mask.gradient.stops.size()) && mask_geometry == p_other.mask_geometry;
 }
 
 namespace {
@@ -249,8 +249,11 @@ bool parse_shape(TokenReader &r_reader, const StyleContext &p_ctx, BasicShape &r
 				return false; // ellipse() takes both radii or none
 			}
 		}
-		if (in.accept_ident("at") && !css_parse_position(in, p_ctx, r_shape.center)) {
-			return false;
+		if (in.accept_ident("at")) {
+			if (!css_parse_position(in, p_ctx, r_shape.center)) {
+				return false;
+			}
+			r_shape.center_written = true;
 		}
 		return in.at_end();
 	}
@@ -353,6 +356,11 @@ String four_text(const Length p_v[4]) {
 	return css_serialize_length(p_v[0]) + " " + css_serialize_length(p_v[1]) + " " + css_serialize_length(p_v[2]) + " " + css_serialize_length(p_v[3]);
 }
 
+// A centre component: a written 0% (or left, top) stays "0%", where a zero length is "0px".
+String position_text(const Length &p_l) {
+	return p_l.kind == Length::FIXED && p_l.calc.is_null() && p_l.percent_unit && p_l.px == 0.0f && p_l.percent == 0.0f ? String("0%") : css_serialize_length(p_l);
+}
+
 String radius_text(const BasicShape &p_s, int i) {
 	if (p_s.radius_keyword[i] == BasicShape::RADIUS_CLOSEST_SIDE) {
 		return "closest-side";
@@ -387,10 +395,21 @@ String css_serialize_basic_shape(const BasicShape &p_s) {
 			}
 			return out + ")";
 		}
-		case BasicShape::CIRCLE:
-			return "circle(" + radius_text(p_s, 0) + " at " + css_serialize_length(p_s.center[0]) + " " + css_serialize_length(p_s.center[1]) + ")";
-		case BasicShape::ELLIPSE:
-			return "ellipse(" + radius_text(p_s, 0) + " " + radius_text(p_s, 1) + " at " + css_serialize_length(p_s.center[0]) + " " + css_serialize_length(p_s.center[1]) + ")";
+		case BasicShape::CIRCLE: {
+			// Chrome leaves out a closest-side radius and a centre that was not written; a written 0% or a keyword (left, top) stays 0%.
+			String out = p_s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE ? String() : radius_text(p_s, 0);
+			if (p_s.center_written || !(p_s.center[0] == Length::make_percent(50)) || !(p_s.center[1] == Length::make_percent(50))) {
+				out += String(out.is_empty() ? "at " : " at ") + position_text(p_s.center[0]) + " " + position_text(p_s.center[1]);
+			}
+			return "circle(" + out + ")";
+		}
+		case BasicShape::ELLIPSE: {
+			String out = p_s.radius_keyword[0] == BasicShape::RADIUS_CLOSEST_SIDE && p_s.radius_keyword[1] == BasicShape::RADIUS_CLOSEST_SIDE ? String() : radius_text(p_s, 0) + " " + radius_text(p_s, 1);
+			if (p_s.center_written || !(p_s.center[0] == Length::make_percent(50)) || !(p_s.center[1] == Length::make_percent(50))) {
+				out += String(out.is_empty() ? "at " : " at ") + position_text(p_s.center[0]) + " " + position_text(p_s.center[1]);
+			}
+			return "ellipse(" + out + ")";
+		}
 		case BasicShape::POLYGON: {
 			String out = p_s.evenodd ? "polygon(evenodd, " : "polygon(";
 			for (int i = 0; i + 1 < p_s.points.size(); i += 2) {
@@ -452,6 +471,7 @@ bool css_lerp_clip_path(const ClipPath &p_a, const ClipPath &p_b, double p_t, Cl
 			}
 		}
 		s.kind = (a.kind == BasicShape::CIRCLE && b.kind == BasicShape::CIRCLE) ? BasicShape::CIRCLE : BasicShape::ELLIPSE;
+		s.center_written = a.center_written || b.center_written;
 		for (int i = 0; i < 2; i++) {
 			const Length ra = a.kind == BasicShape::CIRCLE ? a.radius[0] : a.radius[i];
 			const Length rb = b.kind == BasicShape::CIRCLE ? b.radius[0] : b.radius[i];
@@ -471,6 +491,181 @@ bool css_lerp_clip_path(const ClipPath &p_a, const ClipPath &p_b, double p_t, Cl
 	r_out = p_a;
 	r_out.shape = s;
 	return true;
+}
+
+namespace {
+
+bool is_slash(const CssToken *p_token) {
+	return p_token && p_token->type == CSS_TOKEN_DELIM && p_token->value == "/";
+}
+
+// <number>{1,4} || fill: numbers (px of the image) and percentages (of it). Stops at anything else. False when there is no number.
+bool box_image_slice(TokenReader &r, BorderImageSlice &r_out) {
+	Length v[4];
+	int count = 0;
+	bool fill = false;
+	for (;;) {
+		const CssToken *k = r.peek();
+		if (k && k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "fill")) {
+			if (fill) {
+				return false;
+			}
+			fill = true;
+			r.next();
+		} else if (k && (k->type == CSS_TOKEN_NUMBER || k->type == CSS_TOKEN_PERCENTAGE)) {
+			if (count >= 4 || k->number < 0.0) {
+				return false;
+			}
+			v[count++] = k->type == CSS_TOKEN_NUMBER ? Length::make_px((float)k->number) : Length::make_percent((float)k->number);
+			r.next();
+		} else {
+			break;
+		}
+	}
+	if (count == 0) {
+		return false;
+	}
+	static const int map[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+	for (int i = 0; i < 4; i++) {
+		r_out.value[i] = v[map[count - 1][i]];
+	}
+	r_out.fill = fill;
+	return true;
+}
+
+// The width (auto, numbers, lengths, percentages) or outset (numbers, lengths) of a box image, up to a `/`, a repeat keyword or the end.
+bool box_image_edges(TokenReader &r, const StyleContext &p_ctx, bool p_width, BorderImageEdges &r_out) {
+	BorderImageEdge v[4];
+	int count = 0;
+	for (;;) {
+		const CssToken *k = r.peek();
+		if (!k || is_slash(k) || (k->type == CSS_TOKEN_IDENT && !(p_width && css_ascii_eq(k->value, "auto")))) {
+			break;
+		}
+		if (count >= 4) {
+			return false;
+		}
+		BorderImageEdge e;
+		if (p_width && r.accept_ident("auto")) {
+			e.kind = BorderImageEdge::AUTO;
+		} else if (k->type == CSS_TOKEN_NUMBER) {
+			if (k->number < 0.0) {
+				return false;
+			}
+			e.kind = BorderImageEdge::NUMBER;
+			e.number = (float)k->number;
+			r.next();
+		} else {
+			e.kind = BorderImageEdge::LENGTH;
+			if (!css_parse_length_percentage(r, p_ctx, e.length, LP_NON_NEGATIVE | (p_width ? 0 : LP_NO_PERCENT))) {
+				return false;
+			}
+		}
+		v[count++] = e;
+	}
+	if (count == 0) {
+		return false;
+	}
+	static const int map[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+	for (int i = 0; i < 4; i++) {
+		r_out.side[i] = v[map[count - 1][i]];
+	}
+	return true;
+}
+
+bool box_image_repeat(TokenReader &r, uint8_t &r_x, uint8_t &r_y) {
+	auto read = [&](int &r_value) {
+		const CssToken *k = r.peek();
+		const int i = k && k->type == CSS_TOKEN_IDENT ? css_find_keyword(k->value, kw_border_image_repeat, 4) : -1;
+		if (i < 0) {
+			return false;
+		}
+		r.next();
+		r_value = kw_border_image_repeat[i].value;
+		return true;
+	};
+	int a = 0, b = 0;
+	if (!read(a)) {
+		return false;
+	}
+	b = a;
+	read(b);
+	r_x = (uint8_t)a;
+	r_y = (uint8_t)b;
+	return true;
+}
+
+// What follows the image of a mask box image: <slice> [/ <width>? [/ <outset>]?]? <repeat>?, in the order of the border-image
+// shorthand (as Chrome's -webkit-mask-box-image and -webkit-box-reflect take it). A written slice has `fill`, as Chrome computes it.
+bool css_parse_box_image_tail(TokenReader &r, const StyleContext &p_ctx, BorderImageGeometry &r_out) {
+	r_out = BorderImageGeometry();
+	const CssToken *k = r.peek();
+	if (k && (k->type == CSS_TOKEN_NUMBER || k->type == CSS_TOKEN_PERCENTAGE || (k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "fill")))) {
+		if (!box_image_slice(r, r_out.slice)) {
+			return false;
+		}
+		r_out.slice.fill = true;
+	}
+	if (is_slash(r.peek())) {
+		r.next();
+		const CssToken *w = r.peek();
+		if (w && !is_slash(w) && !(w->type == CSS_TOKEN_IDENT && !css_ascii_eq(w->value, "auto"))) {
+			if (!box_image_edges(r, p_ctx, true, r_out.width)) {
+				return false;
+			}
+		}
+		if (is_slash(r.peek())) {
+			r.next();
+			if (!box_image_edges(r, p_ctx, false, r_out.outset)) {
+				return false;
+			}
+		}
+	}
+	if (!r.at_end() && !box_image_repeat(r, r_out.repeat_x, r_out.repeat_y)) {
+		return false;
+	}
+	return r.at_end();
+}
+
+String box_image_four_text(const Vector<String> &p_sides) {
+	if (p_sides[0] == p_sides[1] && p_sides[1] == p_sides[2] && p_sides[2] == p_sides[3]) {
+		return p_sides[0];
+	}
+	if (p_sides[0] == p_sides[2] && p_sides[1] == p_sides[3]) {
+		return p_sides[0] + " " + p_sides[1];
+	}
+	if (p_sides[1] == p_sides[3]) {
+		return p_sides[0] + " " + p_sides[1] + " " + p_sides[2];
+	}
+	return p_sides[0] + " " + p_sides[1] + " " + p_sides[2] + " " + p_sides[3];
+}
+
+String box_image_slice_text(const BorderImageSlice &p_slice) {
+	Vector<String> sides;
+	for (int i = 0; i < 4; i++) {
+		sides.push_back(p_slice.value[i].percent != 0.0f ? css_format_number(p_slice.value[i].percent) + "%" : css_format_number(p_slice.value[i].px));
+	}
+	return box_image_four_text(sides) + (p_slice.fill ? " fill" : "");
+}
+
+String box_image_edges_text(const BorderImageEdges &p_edges) {
+	Vector<String> sides;
+	for (int i = 0; i < 4; i++) {
+		const BorderImageEdge &e = p_edges.side[i];
+		sides.push_back(e.kind == BorderImageEdge::AUTO ? String("auto") : (e.kind == BorderImageEdge::NUMBER ? css_format_number(e.number) : css_serialize_length(e.length)));
+	}
+	return box_image_four_text(sides);
+}
+
+String box_image_repeat_text(const BorderImageGeometry &p_g) {
+	const String x = css_keyword_name(p_g.repeat_x, kw_border_image_repeat);
+	return p_g.repeat_x == p_g.repeat_y ? x : x + " " + css_keyword_name(p_g.repeat_y, kw_border_image_repeat);
+}
+
+} // namespace
+
+String css_serialize_box_image_geometry(const BorderImageGeometry &p_g) {
+	return box_image_slice_text(p_g.slice) + " / " + box_image_edges_text(p_g.width) + " / " + box_image_edges_text(p_g.outset) + " " + box_image_repeat_text(p_g);
 }
 
 // -webkit-box-reflect: none | [above | below | left | right]? <length-percentage>? <image>?
@@ -502,6 +697,8 @@ bool css_parse_box_reflect(TokenReader &r_reader, const StyleContext &p_ctx, Box
 		if (!css_parse_image(r_reader, p_ctx, r_out.mask)) {
 			return false;
 		}
+		// A mask box image: the image, and how it is sliced over the border box.
+		return css_parse_box_image_tail(r_reader, p_ctx, r_out.mask_geometry);
 	}
 	return r_reader.at_end();
 }
@@ -513,11 +710,10 @@ String css_serialize_box_reflect(const BoxReflect &p_r, const String &p_image) {
 	static const char *dirs[] = { "below", "above", "left", "right" };
 	String out = String(dirs[p_r.direction]) + " " + css_serialize_length(p_r.offset);
 	if (!p_image.is_empty()) {
-		out += " " + p_image;
+		out += " " + p_image + " " + css_serialize_box_image_geometry(p_r.mask_geometry);
 	}
 	return out;
 }
-
 
 // ---- mask-* longhands, text stroke, paint-order ----
 
@@ -670,6 +866,41 @@ int css_apply_masking_longhand(CssProp p, TokenReader &r, const StyleContext &ct
 			(composite ? s.mask_composite : s.mask_mode) = items;
 			return 1;
 		}
+		case CSS_PROP_MASK_BORDER_SOURCE: {
+			BackgroundLayer l;
+			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+				return 0;
+			}
+			s.mask_border_source = l;
+			return 1;
+		}
+		case CSS_PROP_MASK_BORDER_SLICE:
+			return box_image_slice(r, s.mask_border.slice) && r.at_end() ? 1 : 0;
+		case CSS_PROP_MASK_BORDER_WIDTH:
+			return box_image_edges(r, ctx, true, s.mask_border.width) && r.at_end() ? 1 : 0;
+		case CSS_PROP_MASK_BORDER_OUTSET:
+			return box_image_edges(r, ctx, false, s.mask_border.outset) && r.at_end() ? 1 : 0;
+		case CSS_PROP_MASK_BORDER_REPEAT:
+			return box_image_repeat(r, s.mask_border.repeat_x, s.mask_border.repeat_y) && r.at_end() ? 1 : 0;
+		case CSS_PROP_MASK_BORDER_MODE:
+			if (r.accept_ident("alpha")) {
+				s.mask_border_mode = 0;
+			} else if (r.accept_ident("luminance")) {
+				s.mask_border_mode = 1;
+			} else {
+				return 0;
+			}
+			return r.at_end() ? 1 : 0;
+		case CSS_PROP_MASK_TYPE: {
+			if (r.accept_ident("luminance")) {
+				s.mask_type = 0;
+			} else if (r.accept_ident("alpha")) {
+				s.mask_type = 1;
+			} else {
+				return 0;
+			}
+			return r.at_end() ? 1 : 0;
+		}
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH: {
 			if (r.accept_ident("thin")) {
 				s.text_stroke_width = 1.0f;
@@ -776,6 +1007,28 @@ bool css_copy_masking_property(CssProp p, const ComputedStyle &from, ComputedSty
 		case CSS_PROP_MASK_MODE:
 			to.mask_mode = from.mask_mode;
 			return true;
+		case CSS_PROP_MASK_TYPE:
+			to.mask_type = from.mask_type;
+			return true;
+		case CSS_PROP_MASK_BORDER_SOURCE:
+			to.mask_border_source = from.mask_border_source;
+			return true;
+		case CSS_PROP_MASK_BORDER_SLICE:
+			to.mask_border.slice = from.mask_border.slice;
+			return true;
+		case CSS_PROP_MASK_BORDER_WIDTH:
+			to.mask_border.width = from.mask_border.width;
+			return true;
+		case CSS_PROP_MASK_BORDER_OUTSET:
+			to.mask_border.outset = from.mask_border.outset;
+			return true;
+		case CSS_PROP_MASK_BORDER_REPEAT:
+			to.mask_border.repeat_x = from.mask_border.repeat_x;
+			to.mask_border.repeat_y = from.mask_border.repeat_y;
+			return true;
+		case CSS_PROP_MASK_BORDER_MODE:
+			to.mask_border_mode = from.mask_border_mode;
+			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			to.text_stroke_width = from.text_stroke_width;
 			return true;
@@ -829,11 +1082,14 @@ bool css_masking_styles_differ(const ComputedStyle &a, const ComputedStyle &b) {
 		}
 		return true;
 	};
-	return !(a.clip_path == b.clip_path) || !(a.box_reflect == b.box_reflect) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
+	Vector<BackgroundLayer> border_a, border_b;
+	border_a.push_back(a.mask_border_source);
+	border_b.push_back(b.mask_border_source);
+	return !(a.clip_path == b.clip_path) || !(a.box_reflect == b.box_reflect) || !same_layers(a.mask_image, b.mask_image) || !same(a.mask_position, b.mask_position) || !same(a.mask_size, b.mask_size) || !same(a.mask_repeat, b.mask_repeat) || !same(a.mask_origin, b.mask_origin) || !same(a.mask_clip, b.mask_clip) || !same(a.mask_composite, b.mask_composite) || !same(a.mask_mode, b.mask_mode) || a.mask_type != b.mask_type || a.mask_border_mode != b.mask_border_mode || !(a.mask_border == b.mask_border) || a.mask_border_source.image_kind != b.mask_border_source.image_kind || a.mask_border_source.url != b.mask_border_source.url || !same_layers(border_a, border_b) || a.text_stroke_width != b.text_stroke_width || a.text_stroke_color != b.text_stroke_color || a.text_fill_color != b.text_fill_color || a.text_stroke_current != b.text_stroke_current || a.text_fill_current != b.text_fill_current || a.paint_order != b.paint_order;
 }
 
 // getComputedStyle for them. False when p is not one.
-bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images) {
+bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r_out, const String &p_reflect_image, const Vector<String> &p_mask_images, const String &p_mask_border_source) {
 	static const char *boxes[] = { "border-box", "padding-box", "content-box", "margin-box", "no-clip" };
 	auto join = [&](const Vector<String> &v, const char *p_default) {
 		if (v.is_empty()) {
@@ -902,6 +1158,27 @@ bool css_serialize_masking_property(CssProp p, const ComputedStyle &s, String &r
 				parts.push_back(names[b % 3]);
 			}
 			r_out = join(parts, "match-source");
+			return true;
+		case CSS_PROP_MASK_BORDER_SOURCE:
+			r_out = p_mask_border_source.is_empty() ? String("none") : p_mask_border_source;
+			return true;
+		case CSS_PROP_MASK_BORDER_SLICE:
+			r_out = box_image_slice_text(s.mask_border.slice);
+			return true;
+		case CSS_PROP_MASK_BORDER_WIDTH:
+			r_out = box_image_edges_text(s.mask_border.width);
+			return true;
+		case CSS_PROP_MASK_BORDER_OUTSET:
+			r_out = box_image_edges_text(s.mask_border.outset);
+			return true;
+		case CSS_PROP_MASK_BORDER_REPEAT:
+			r_out = box_image_repeat_text(s.mask_border);
+			return true;
+		case CSS_PROP_MASK_BORDER_MODE:
+			r_out = s.mask_border_mode == 1 ? "luminance" : "alpha";
+			return true;
+		case CSS_PROP_MASK_TYPE:
+			r_out = s.mask_type == 1 ? "alpha" : "luminance";
 			return true;
 		case CSS_PROP__WEBKIT_TEXT_STROKE_WIDTH:
 			r_out = css_serialize_length(Length::make_px(s.text_stroke_width));

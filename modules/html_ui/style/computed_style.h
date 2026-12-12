@@ -710,6 +710,26 @@ struct BorderImageEdges {
 	}
 };
 
+// The slicing of a mask border image (mask-border-*, -webkit-mask-box-image-*, and the mask image of -webkit-box-reflect): as for
+// border-image, but the initial slice is 0 fill (Chrome: the image is stretched over the whole box) and the initial width is auto.
+struct BorderImageGeometry {
+	BorderImageSlice slice;
+	BorderImageEdges width;
+	BorderImageEdges outset;
+	uint8_t repeat_x = 0; // 0 stretch, 1 repeat, 2 round, 3 space
+	uint8_t repeat_y = 0;
+	BorderImageGeometry() {
+		for (int i = 0; i < 4; i++) {
+			slice.value[i] = Length::make_px(0.0f);
+			width.side[i].kind = BorderImageEdge::AUTO;
+		}
+		slice.fill = true;
+	}
+	bool operator==(const BorderImageGeometry &p_other) const {
+		return slice == p_other.slice && width == p_other.width && outset == p_other.outset && repeat_x == p_other.repeat_x && repeat_y == p_other.repeat_y;
+	}
+};
+
 inline BorderImageEdges default_border_image_width() {
 	BorderImageEdges e;
 	for (int i = 0; i < 4; i++) {
@@ -814,6 +834,7 @@ struct BasicShape {
 	Length radius[2];
 	uint8_t radius_keyword[2] = {};
 	Length center[2] = { Length::make_percent(50), Length::make_percent(50) };
+	bool center_written = false; // `at <position>` was written: Chrome's computed value keeps it (even as 50% 50%) and drops it when it was not. Not part of ==.
 	bool evenodd = false; // polygon(), path(): fill-rule
 	Vector<Length> points;
 	String path;
@@ -907,6 +928,7 @@ struct BoxReflect {
 	Direction direction = BELOW;
 	Length offset;
 	BackgroundLayer mask; // image_kind NONE: no mask
+	BorderImageGeometry mask_geometry; // how the mask image is sliced over the border box (the initial value stretches it over the whole box)
 	bool operator==(const BoxReflect &p_other) const;
 };
 
@@ -1267,8 +1289,15 @@ struct ComputedStyle {
 	Vector<uint8_t> mask_clip; // the same, and 4 no-clip
 	Vector<uint8_t> mask_composite; // 0 add, 1 subtract, 2 intersect, 3 exclude
 	Vector<uint8_t> mask_mode; // 0 match-source, 1 alpha, 2 luminance
+	uint8_t mask_type = 0; // mask-type on an SVG <mask>: 0 luminance, 1 alpha (read when the element is written out as SVG)
+	BackgroundLayer mask_border_source; // mask-border-source (-webkit-mask-box-image-source); image_kind NONE: no mask border
+	BorderImageGeometry mask_border;
+	uint8_t mask_border_mode = 0; // 0 alpha, 1 luminance
 	BoxReflect box_reflect;
 	bool has_mask() const {
+		if (mask_border_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+			return true;
+		}
 		for (const BackgroundLayer &l : mask_image) {
 			if (l.image_kind != BackgroundLayer::IMAGE_NONE) {
 				return true;

@@ -81,11 +81,20 @@ TEST_CASE("[HtmlUI][Clip] clip-path parses the basic shapes and geometry boxes")
 	CHECK(value_of("clip-path", "inset(1px 2px 3px 4px)") == "inset(1px 2px 3px 4px)");
 	CHECK(value_of("clip-path", "inset(5% round 10px)") == "inset(5% round 10px)");
 	CHECK(value_of("clip-path", "inset(0 round 4px 8px / 2px 6px)") == "inset(0px round 4px 8px / 2px 6px)");
-	CHECK(value_of("clip-path", "circle(40%)") == "circle(40% at 50% 50%)");
-	CHECK(value_of("clip-path", "circle()") == "circle(closest-side at 50% 50%)");
-	CHECK(value_of("clip-path", "circle(farthest-side at left top)") == "circle(farthest-side at 0px 0px)");
+	CHECK(value_of("clip-path", "circle(40%)") == "circle(40%)");
+	CHECK(value_of("clip-path", "circle()") == "circle()");
+	CHECK(value_of("clip-path", "circle(farthest-side at left top)") == "circle(farthest-side at 0% 0%)");
+	// Chrome 159: closest-side and an unwritten centre are left out, a written centre stays, keywords are percentages, 0 is 0px.
+	CHECK(value_of("clip-path", "circle(at left top)") == "circle(at 0% 0%)");
+	CHECK(value_of("clip-path", "circle(closest-side at 10px 20px)") == "circle(at 10px 20px)");
+	CHECK(value_of("clip-path", "circle(at center)") == "circle(at 50% 50%)");
+	CHECK(value_of("clip-path", "circle(at 0 0)") == "circle(at 0px 0px)");
+	CHECK(value_of("clip-path", "circle(at right bottom)") == "circle(at 100% 100%)");
+	CHECK(value_of("clip-path", "ellipse(at left top)") == "ellipse(at 0% 0%)");
+	CHECK(value_of("clip-path", "ellipse(closest-side closest-side)") == "ellipse()");
+	CHECK(value_of("clip-path", "ellipse(10px 20px at left top)") == "ellipse(10px 20px at 0% 0%)");
 	CHECK(value_of("clip-path", "circle(10px at 20px 30%)") == "circle(10px at 20px 30%)");
-	CHECK(value_of("clip-path", "ellipse(30px 40px)") == "ellipse(30px 40px at 50% 50%)");
+	CHECK(value_of("clip-path", "ellipse(30px 40px)") == "ellipse(30px 40px)");
 	CHECK(value_of("clip-path", "ellipse(closest-side 20% at 10% 90%)") == "ellipse(closest-side 20% at 10% 90%)");
 	CHECK(value_of("clip-path", "polygon(0 0, 100% 0, 50% 100%)") == "polygon(0px 0px, 100% 0px, 50% 100%)");
 	CHECK(value_of("clip-path", "polygon(evenodd, 0 0, 10px 0, 0 10px)") == "polygon(evenodd, 0px 0px, 10px 0px, 0px 10px)");
@@ -96,9 +105,9 @@ TEST_CASE("[HtmlUI][Clip] clip-path parses the basic shapes and geometry boxes")
 	CHECK(value_of("clip-path", "fill-box") == "content-box");
 	CHECK(value_of("clip-path", "stroke-box") == "border-box");
 	CHECK(value_of("clip-path", "view-box") == "border-box");
-	CHECK(value_of("clip-path", "circle(50%) content-box") == "circle(50% at 50% 50%) content-box");
+	CHECK(value_of("clip-path", "circle(50%) content-box") == "circle(50%) content-box");
 	CHECK(value_of("clip-path", "margin-box inset(1px)") == "inset(1px) margin-box");
-	CHECK(value_of("-webkit-clip-path", "circle(5px)") == "circle(5px at 50% 50%)");
+	CHECK(value_of("-webkit-clip-path", "circle(5px)") == "circle(5px)");
 	// rect() and xywh() are insets from the edges.
 	CHECK(value_of("clip-path", "rect(10px 80px 60px 20px)") == "inset(10px calc(100% - 80px) calc(100% - 60px) 20px)");
 	CHECK(value_of("clip-path", "xywh(10px 20px 50px 40px round 5px)") == "inset(20px calc(100% - 60px) calc(100% - 60px) 10px round 5px)");
@@ -145,7 +154,7 @@ TEST_CASE("[HtmlUI][Clip] clip-path shapes interpolate and others flip halfway")
 	f.engine.animate(f.dom, f.result, 0.0);
 	f.set_attr("a", "class", "on");
 	f.engine.animate(f.dom, f.result, 0.25);
-	CHECK(f.computed("a", "clip-path") == "circle(10px at 50% 50%)");
+	CHECK(f.computed("a", "clip-path") == "circle(10px)");
 	f.engine.animate(f.dom, f.result, 0.75);
 	CHECK(f.computed("a", "clip-path") == "inset(3px)");
 
@@ -282,7 +291,6 @@ TEST_CASE("[HtmlUI][Clip] a clip-path is a stacking context and puts a clip in t
 	memdelete(view);
 }
 
-
 TEST_CASE("[HtmlUI][Mask] mask longhands parse and compute as lists") {
 	CHECK(value_of("mask-image", "none") == "none");
 	CHECK(value_of("mask-image", "linear-gradient(black, transparent)") == "linear-gradient(rgb(0, 0, 0), rgba(0, 0, 0, 0))");
@@ -386,7 +394,8 @@ TEST_CASE("[HtmlUI][Mask] -webkit-text-stroke, -webkit-text-fill-color and paint
 
 TEST_CASE("[HtmlUI][Mask] a mask is a layer with its own rows, and changing only its geometry updates it in place") {
 	HtmlView *view = make_view("<div id=a style='margin:20px;width:120px;height:80px;background:red;mask-image:linear-gradient(#000, transparent);mask-size:100% 100%;mask-position:0 0'></div>"
-							   "<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>", true);
+							   "<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>",
+			true);
 	const DisplayList &list = view->get_display_list();
 	REQUIRE(list.masks.size() == 1);
 	CHECK(count_ops(list, PAINT_PUSH_LAYER) == 1);
@@ -411,7 +420,8 @@ TEST_CASE("[HtmlUI][Mask] a mask is a layer with its own rows, and changing only
 	CHECK(view->get_painter().check_integrity(error));
 	const uint64_t digest = view->get_painter().get_recorded_digest();
 	HtmlView *fresh = make_view("<div id=a style='margin:20px;width:120px;height:80px;background:red;mask-image:linear-gradient(#000, transparent);mask-size:100% 100%;mask-position:30px 0'></div>"
-								"<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>", true);
+								"<div id=b style='margin:20px;width:120px;height:80px;background:blue;mask-image:none'></div>",
+			true);
 	fresh->get_painter().replay(fresh->get_layout_tree(), fresh->get_display_list(), fresh->get_canvas_item(), true);
 	CHECK(fresh->get_painter().get_recorded_digest() == digest);
 	memdelete(fresh);
@@ -421,7 +431,7 @@ TEST_CASE("[HtmlUI][Mask] a mask is a layer with its own rows, and changing only
 TEST_CASE("[HtmlUI][Mask] mask layers: gradient, none, composite, mode, a layer with nothing to show, and the cap") {
 	HtmlView *view = make_view("<div id=a style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent),none,linear-gradient(#fff,#000);mask-composite:subtract,add,intersect;mask-mode:alpha,alpha,luminance'></div>"
 							   "<div id=b style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent);mask-size:0 0'></div>"
-							   "<div id=c style='width:100px;height:100px;mask-image:linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000)'></div>"
+							   "<div id=c style='width:100px;height:100px;mask-image:linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000),linear-gradient(#000,#000)'></div>"
 							   "<div id=d style='width:100px;height:100px;mask-image:none, none'></div>");
 	const DisplayList &list = view->get_display_list();
 	REQUIRE(list.masks.size() == 3); // d has none throughout: no mask
@@ -435,27 +445,179 @@ TEST_CASE("[HtmlUI][Mask] mask layers: gradient, none, composite, mode, a layer 
 	CHECK_FALSE(a.layers[0].luminance);
 	// A layer that is not `none` but has no size is transparent black, which masks everything out (it is not "no mask").
 	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::NONE);
-	// Six layers: the first four count.
+	// Ten layers: the first eight count.
 	CHECK(list.masks[2].layers.size() == (uint32_t)MaskSpec::MAX_LAYERS);
 	String error;
 	CHECK(view->get_painter().check_integrity(error));
 	memdelete(view);
 }
 
-TEST_CASE("[HtmlUI][Mask] a mask beside a clip-path folds the clip in, and beside a filter or in a group falls back") {
+TEST_CASE("[HtmlUI][Mask] a mask beside a clip-path folds the clip in") {
 	HtmlView *view = make_view("<div id=a style='width:100px;height:100px;clip-path:circle(40px);mask-image:linear-gradient(#000,transparent)'></div>"
-							   "<div id=b style='width:100px;height:100px;clip-path:polygon(0 0,100% 0,0 100%);mask-image:linear-gradient(#000,transparent)'></div>"
-							   "<div id=c style='width:100px;height:100px;filter:blur(2px);mask-image:linear-gradient(#000,transparent)'></div>"
-							   "<div style='width:100px;height:100px;overflow:hidden;border-radius:20px'><div id=d style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'></div></div>");
+							   "<div id=b style='width:100px;height:100px;clip-path:polygon(0 0,100% 0,0 100%);mask-image:linear-gradient(#000,transparent)'></div>");
 	const DisplayList &list = view->get_display_list();
-	// a and b fold their clip into the mask (no clip op of their own), c keeps its filter and loses its mask, d is inside a group.
+	// a and b fold their clip into the mask (no clip op of their own).
 	REQUIRE(list.masks.size() == 2);
 	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::ROUNDED);
 	CHECK(list.masks[0].layers[0].composite == 2);
 	CHECK(list.masks[0].layers.size() == 2);
 	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::POLYGON);
-	CHECK(count_ops(list, PAINT_PUSH_CLIP) == 1); // the overflow clip of d's parent
-	CHECK(list.filters.size() == 1);
+	CHECK(count_ops(list, PAINT_PUSH_CLIP) == 0);
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+// The kinds of the layers a display list pushes, in order: M a mask group, V a viewport, F a filter group, S a material group, L another layer, C a clip.
+static String layer_trace(const DisplayList &p_list) {
+	String out;
+	for (const PaintOp &op : p_list.ops) {
+		if (op.type == PAINT_PUSH_CLIP) {
+			out += op.shape.is_rounded() || op.polygon_index >= 0 ? "C" : "";
+		} else if (op.type == PAINT_PUSH_LAYER) {
+			out += op.mask_index >= 0 ? "M" : (op.viewport_index >= 0 ? "V" : (op.filter_index >= 0 ? "F" : (op.resource_index >= 0 ? "S" : "")));
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Mask] canvas groups do not nest, so a group inside a group gets a viewport of its own") {
+	// A mask beside a filter: the mask group holds a viewport, and the filter group is drawn inside that.
+	HtmlView *a = make_view("<div style='width:100px;height:100px;filter:blur(2px);mask-image:linear-gradient(#000,transparent)'></div>");
+	CHECK(layer_trace(a->get_display_list()) == "MVF");
+	CHECK(a->get_display_list().masks.size() == 1);
+	String error;
+	CHECK(a->get_painter().check_integrity(error));
+	memdelete(a);
+	// A mask in a rounded clip: the clip is a group, so the masked element is a viewport whose inside holds the mask group.
+	HtmlView *b = make_view("<div style='width:100px;height:100px;overflow:hidden;border-radius:20px'><div style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'></div></div>");
+	CHECK(layer_trace(b->get_display_list()) == "CVM");
+	CHECK(b->get_painter().check_integrity(error));
+	memdelete(b);
+	// The same for a clip-path that is a group of its own.
+	HtmlView *c = make_view("<div style='width:100px;height:100px;overflow:hidden;border-radius:20px'><div style='width:100px;height:100px;clip-path:circle(30px)'></div></div>");
+	CHECK(layer_trace(c->get_display_list()) == "CVC");
+	CHECK(c->get_painter().check_integrity(error));
+	memdelete(c);
+	// A mask around content that needs groups itself (a rounded clip, a mask): the mask group holds a viewport.
+	HtmlView *d = make_view("<div style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'><div style='width:80px;height:80px;overflow:hidden;border-radius:20px'></div></div>");
+	CHECK(layer_trace(d->get_display_list()) == "MVC");
+	CHECK(d->get_painter().check_integrity(error));
+	memdelete(d);
+	HtmlView *e = make_view("<div style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'><div style='width:80px;height:80px;mask-image:linear-gradient(to right,#000,transparent)'></div></div>");
+	CHECK(layer_trace(e->get_display_list()) == "MVM");
+	CHECK(e->get_painter().check_integrity(error));
+	memdelete(e);
+	// A mask on its own over plain content stays one group.
+	HtmlView *f = make_view("<div style='width:100px;height:100px;mask-image:linear-gradient(#000,transparent)'><div style='width:80px;height:80px;background:red'></div></div>");
+	CHECK(layer_trace(f->get_display_list()) == "M");
+	memdelete(f);
+}
+
+TEST_CASE("[HtmlUI][Mask] mask-type parses and computes") {
+	CHECK(value_of("mask-type", "alpha") == "alpha");
+	CHECK(value_of("mask-type", "luminance") == "luminance");
+	CHECK(value_of("mask-type", "none") == "<invalid>");
+	CHECK(value_of("mask-type", "alpha luminance") == "<invalid>");
+	TestHtmlUIStyle::Page p("<div id=a></div>", "");
+	CHECK(p.computed("a", "mask-type") == "luminance");
+}
+
+TEST_CASE("[HtmlUI][Mask] clip-path and mask-image can name an SVG clipPath or mask of the page") {
+	HtmlView *view = make_view("<svg width=0 height=0><defs><clipPath id=c><circle cx=50 cy=50 r=30 /></clipPath>"
+							   "<mask id=m><rect width=100 height=100 fill='#fff' /></mask>"
+							   "<mask id=am mask-type=alpha><rect width=100 height=100 fill='#000' /></mask></defs></svg>"
+							   "<div id=a style='width:100px;height:100px;clip-path:url(#c)'></div>"
+							   "<div id=b style='width:100px;height:100px;mask-image:url(#m)'></div>"
+							   "<div id=c2 style='width:100px;height:100px;mask:url(#am)'></div>"
+							   "<div id=d style='width:100px;height:100px;clip-path:url(#nothing)'></div>"
+							   "<div id=e style='width:100px;height:100px;clip-path:url(#m)'></div>"
+							   "<div id=f style='width:100px;height:100px;clip-path:url(#c);mask-image:linear-gradient(#000,transparent)'></div>");
+	const DisplayList &list = view->get_display_list();
+	// a, b, c2 and f have a mask; d names nothing and e names the wrong kind of element, so they are not clipped.
+	REQUIRE(list.masks.size() == 4);
+	REQUIRE(list.masks[0].layers.size() == 1);
+	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::IMAGE); // a: the clipPath's raster
+	CHECK(list.masks[0].layers[0].tile == Rect2(0, 0, 100, 100));
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::IMAGE); // b: the mask's raster
+	CHECK(list.masks[2].layers[0].kind == MaskLayerSpec::IMAGE);
+	REQUIRE(list.masks[3].layers.size() == 2); // f: the gradient and, above it, the clip that intersects it
+	CHECK(list.masks[3].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[3].layers[0].composite == 2);
+	CHECK(list.masks[3].layers[1].kind == MaskLayerSpec::GRADIENT);
+	CHECK(value_of("clip-path", "url(#c)") == "url(\"#c\")");
+	String error;
+	CHECK(view->get_painter().check_integrity(error));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Mask] mask box image longhands and shorthand compute as Chrome's -webkit-mask-box-image does") {
+	const String g = "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))";
+	TestHtmlUIStyle::Page p("<div id=a></div>", "");
+	CHECK(p.computed("a", "mask-border-source") == "none");
+	CHECK(p.computed("a", "mask-border-slice") == "0 fill");
+	CHECK(p.computed("a", "mask-border-width") == "auto");
+	CHECK(p.computed("a", "mask-border-outset") == "0");
+	CHECK(p.computed("a", "mask-border-repeat") == "stretch");
+	CHECK(p.computed("a", "mask-border-mode") == "alpha");
+	CHECK(value_of("-webkit-mask-box-image-slice", "10% 20 fill") == "10% 20 fill");
+	CHECK(value_of("-webkit-mask-box-image-slice", "fill 4") == "4 fill");
+	CHECK(value_of("-webkit-mask-box-image-slice", "30") == "30");
+	CHECK(value_of("-webkit-mask-box-image-width", "auto 10px 2 3%") == "auto 10px 2 3%");
+	CHECK(value_of("-webkit-mask-box-image-outset", "1 2px") == "1 2px");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "round space") == "round space");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "round round") == "round");
+	CHECK(value_of("mask-border-mode", "luminance") == "luminance");
+	CHECK(value_of("-webkit-mask-box-image-slice", "-1") == "<invalid>");
+	CHECK(value_of("-webkit-mask-box-image-width", "-1px") == "<invalid>");
+	CHECK(value_of("-webkit-mask-box-image-repeat", "stretch stretch stretch") == "<invalid>");
+	// The shorthand: the slice that was written has `fill`, every part is in the value.
+	auto shorthand = [&](const char *p_prop, const char *p_value) {
+		TestHtmlUIStyle::Page q("<div id=a></div>", String("#a { ") + p_prop + ": " + p_value + " }");
+		return q.computed("a", p_prop);
+	};
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue) 30") == g + " 30 fill / auto / 0 stretch");
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue)") == g + " 0 fill / auto / 0 stretch");
+	CHECK(shorthand("-webkit-mask-box-image", "linear-gradient(red, blue) 10 20 / 1 2 3 4 / 5px stretch repeat") == g + " 10 20 fill / 1 2 3 4 / 5px stretch repeat");
+	CHECK(shorthand("mask-border", "linear-gradient(red, blue) 30 / 10px round luminance") == g + " 30 fill / 10px / 0 round luminance");
+	CHECK(shorthand("-webkit-mask-box-image", "none") == "none 0 fill / auto / 0 stretch");
+	TestHtmlUIStyle::Page longhands("<div id=a></div>", "#a { mask-border: linear-gradient(red, blue) 30 / 10px round luminance }");
+	CHECK(longhands.computed("a", "mask-border-slice") == "30 fill");
+	CHECK(longhands.computed("a", "mask-border-width") == "10px");
+	CHECK(longhands.computed("a", "mask-border-repeat") == "round");
+	CHECK(longhands.computed("a", "mask-border-mode") == "luminance");
+	TestHtmlUIStyle::Page invalid("<div id=a></div>", "#a { mask-border: linear-gradient(red, blue) 1 2 3 4 5 }");
+	CHECK(invalid.computed("a", "mask-border-slice") == "0 fill"); // the declaration was dropped
+	// The mask of -webkit-box-reflect is the same kind of image.
+	CHECK(value_of("-webkit-box-reflect", "below 6px linear-gradient(transparent, white)") == "below 6px linear-gradient(rgba(0, 0, 0, 0), rgb(255, 255, 255)) 0 fill / auto / 0 stretch");
+	CHECK(value_of("-webkit-box-reflect", "below 3px linear-gradient(red, blue) 30 30 30 30 fill / 5px / 1px round") == "below 3px " + g + " 30 fill / 5px / 1px round");
+	CHECK(value_of("-webkit-box-reflect", "right 0 linear-gradient(red, blue) 4 / 6px space repeat") == "right 0px " + g + " 4 fill / 6px / 0 space repeat");
+}
+
+TEST_CASE("[HtmlUI][Mask] a mask border is a mask layer: a stretched gradient directly, an image sliced into a picture") {
+	const String png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAYAAABWdVznAAAAJklEQVR4nGNkYGD4z0ACYCJFMX00sGARY0Tjo/hxEPqBkWHoxwMAiWwDF2pfmbUAAAAASUVORK5CYII=";
+	HtmlView *view = make_view("<div id=a style='width:100px;height:60px;-webkit-mask-box-image:linear-gradient(#000,transparent)'></div>"
+							   "<div id=b style='width:100px;height:60px;-webkit-mask-box-image:linear-gradient(#000,transparent) 3'></div>"
+							   "<div id=c style='width:100px;height:60px;-webkit-mask-box-image:url(" +
+			png + ") 4 / 4px round'></div>"
+				  "<div id=d style='width:100px;height:60px;-webkit-mask-box-image:url(" +
+			png + ");mask-image:linear-gradient(#000,#000)'></div>"
+				  "<div id=e style='width:100px;height:60px;-webkit-mask-box-image:url(nothing-here.png) 4'></div>");
+	const DisplayList &list = view->get_display_list();
+	// a: a gradient over the whole box; b: a sliced gradient has no pixels to cut, so no mask; c: a picture of the nine regions; d: the
+	// image stretched over the box, with the mask-image layer below it; e: an image that does not load is no mask.
+	REQUIRE(list.masks.size() == 3);
+	REQUIRE(list.masks[0].layers.size() == 1);
+	CHECK(list.masks[0].layers[0].kind == MaskLayerSpec::GRADIENT);
+	CHECK(list.masks[0].layers[0].tile == Rect2(0, 0, 100, 60));
+	REQUIRE(list.masks[1].layers.size() == 1);
+	CHECK(list.masks[1].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[1].layers[0].image_size == Vector2(100, 60)); // the picture is as big as the area (at scale 1)
+	REQUIRE(list.masks[2].layers.size() == 2);
+	CHECK(list.masks[2].layers[0].kind == MaskLayerSpec::IMAGE);
+	CHECK(list.masks[2].layers[0].composite == 0);
+	CHECK(list.masks[2].layers[1].kind == MaskLayerSpec::GRADIENT);
+	CHECK(list.masks[0].hash != list.masks[1].hash);
 	String error;
 	CHECK(view->get_painter().check_integrity(error));
 	memdelete(view);
@@ -466,7 +628,6 @@ TEST_CASE("[HtmlUI][Mask] a mask does not change what a pointer hits") {
 	CHECK(id_at(view, Vector2(50, 50)) == "a");
 	memdelete(view);
 }
-
 
 TEST_CASE("[HtmlUI][Mask] text stroke and fill colour reach the text ops, paint-order says which is first") {
 	HtmlView *view = make_view("<p style='margin:0;font-size:40px;color:#00f;-webkit-text-stroke:3px #f00'>AB</p>"
@@ -505,25 +666,29 @@ TEST_CASE("[HtmlUI][Mask] box-reflect paints the element again, mirrored and fad
 							   "<div style='overflow:hidden;border-radius:10px'><div id=d style='margin:10px;width:100px;height:40px;background:red;-webkit-box-reflect:above 0 linear-gradient(#000,transparent)'></div></div>");
 	const DisplayList &list = view->get_display_list();
 	// a: mirrored about the line 6px below its bottom edge (y 10..50 -> 56..96: y' = 2 * 50 + 6 - y), with a mask; b: mirrored to the right.
-	// d is inside a canvas group, where a faded reflection cannot be drawn: it has none.
-	int flips = 0, masked = 0;
+	// d is inside a canvas group (a rounded clip), where its faded reflection is drawn into a viewport of its own (and flips about its top edge).
+	int flips = 0, masked = 0, viewports = 0, below = 0;
 	for (const PaintOp &op : list.ops) {
 		if (op.type != PAINT_PUSH_LAYER) {
 			continue;
 		}
-		if (op.mask_index >= 0) {
+		if (op.viewport_index >= 0) {
+			viewports++;
+		} else if (op.mask_index >= 0) {
 			masked++;
 		} else if (op.transform.columns[1] == Vector2(0, -1)) {
 			flips++;
-			CHECK(op.transform.columns[2] == Vector2(0, 106.0f));
+			below += op.transform.columns[2] == Vector2(0, 106.0f) ? 1 : 0; // a; the other vertical flip is d's, about its top edge
 		} else if (op.transform.columns[0] == Vector2(-1, 0)) {
 			flips++;
 			CHECK(op.transform.columns[2] == Vector2(2.0f * 110.0f + 4.0f, 0));
 		}
 	}
-	CHECK(flips == 2);
-	CHECK(masked == 1);
-	CHECK(list.masks.size() == 1);
+	CHECK(flips == 3);
+	CHECK(below == 1);
+	CHECK(masked == 2);
+	CHECK(viewports == 1);
+	CHECK(list.masks.size() == 2);
 	int boxes_red = 0;
 	for (const PaintOp &op : list.ops) {
 		boxes_red += (op.type == PAINT_BOX && op.color == Color(1, 0, 0) && op.shape.rect == Rect2(10, 10, 100, 40)) ? 1 : 0;

@@ -757,7 +757,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			mask_images.push_back(image_source_text(l));
 		}
 		String out;
-		if (css_serialize_masking_property(p, s, out, image_source_text(s.box_reflect.mask) == "none" ? String() : image_source_text(s.box_reflect.mask), mask_images)) {
+		if (css_serialize_masking_property(p, s, out, image_source_text(s.box_reflect.mask) == "none" ? String() : image_source_text(s.box_reflect.mask), mask_images, image_source_text(s.mask_border_source) == "none" ? String() : image_source_text(s.mask_border_source))) {
 			return out;
 		}
 	}
@@ -1795,6 +1795,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return border_image_edges_text(s.border_image_outset);
 		case CSS_PROP_BORDER_IMAGE_REPEAT:
 			return border_image_repeat_text(s);
+		case CSS_PROP_MASK_BORDER:
+			return (image_source_text(s.mask_border_source) == "none" ? String("none") : image_source_text(s.mask_border_source)) + " " + css_serialize_box_image_geometry(s.mask_border) + (s.mask_border_mode == 1 ? String(" luminance") : String());
 		case CSS_PROP_BORDER_IMAGE:
 			return image_source_text(s.border_image_source) + " " + border_image_slice_text(s.border_image_slice) + " / " + border_image_edges_text(s.border_image_width) + " / " + border_image_edges_text(s.border_image_outset) + " " + border_image_repeat_text(s);
 		case CSS_PROP_FORCED_COLOR_ADJUST:

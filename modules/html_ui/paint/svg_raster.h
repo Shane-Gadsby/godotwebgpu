@@ -94,6 +94,11 @@ void svg_clear_files();
 
 // The SVG text of the inline <svg> element p_node: its subtree, every shape with the fill, stroke, stroke-width and colour the
 // cascade computed for it (so `currentColor`, CSS rules, :hover and inherited values all apply), without <style> and scripts.
+// A drawing that uses an SVG <clipPath> or <mask> of the document (clip-path: url(#id), mask-image: url(#id)): a p_size rectangle filled
+// white, clipped or masked by the element with that id, which is written into the <svg> from where it lives (with what it refers to).
+// Rasterised, its alpha is the clip or the mask. Empty when no element of that kind has the id.
+String svg_serialize_reference(const Dom &p_dom, const StyleResult &p_styles, const String &p_id, bool p_mask, const Vector2 &p_size);
+
 String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &p_styles);
 
 } // namespace HtmlUI

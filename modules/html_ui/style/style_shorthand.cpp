@@ -1295,8 +1295,16 @@ bool ok_or_initial(Scratch &sc, CssProp p_prop, const Toks &p_value) {
 	return (p_value.size() == 1 && p_value[0].type == CSS_TOKEN_IDENT && css_ascii_eq(p_value[0].value, "initial")) || sc.ok(p_prop, p_value);
 }
 
-// border-image: <source> || <slice> [/ <width>? [/ <outset>]?]? || <repeat>, each part optional and in any order.
-bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
+// border-image: <source> || <slice> [/ <width>? [/ <outset>]?]? || <repeat>, each part optional and in any order. The same grammar
+// is mask-border's (with a mode keyword) and Chrome's -webkit-mask-box-image (whose slice always has `fill`): p_mask_mode names the mode
+// longhand there, and the five properties are the ones the shorthand sets.
+bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out, bool p_mask = false) {
+	const CssProp p_source = p_mask ? CSS_PROP_MASK_BORDER_SOURCE : CSS_PROP_BORDER_IMAGE_SOURCE;
+	const CssProp p_slice = p_mask ? CSS_PROP_MASK_BORDER_SLICE : CSS_PROP_BORDER_IMAGE_SLICE;
+	const CssProp p_width = p_mask ? CSS_PROP_MASK_BORDER_WIDTH : CSS_PROP_BORDER_IMAGE_WIDTH;
+	const CssProp p_outset = p_mask ? CSS_PROP_MASK_BORDER_OUTSET : CSS_PROP_BORDER_IMAGE_OUTSET;
+	const CssProp p_repeat = p_mask ? CSS_PROP_MASK_BORDER_REPEAT : CSS_PROP_BORDER_IMAGE_REPEAT;
+	Toks mode;
 	Vector<Toks> c;
 	split_components_slash(v, c);
 	if (c.is_empty()) {
@@ -1314,7 +1322,12 @@ bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) 
 			continue;
 		}
 		const bool is_function = comp[0].type == CSS_TOKEN_FUNCTION || comp[0].type == CSS_TOKEN_URL;
-		if (is_kw(comp, kw_border_image_repeat)) {
+		if (p_mask && (is_ident(comp, "alpha") || is_ident(comp, "luminance"))) {
+			if (!mode.is_empty()) {
+				return false;
+			}
+			mode = comp;
+		} else if (is_kw(comp, kw_border_image_repeat)) {
 			if (++repeat_count > 2) {
 				return false;
 			}
@@ -1335,15 +1348,15 @@ bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) 
 			groups[phase].append_array(comp);
 		}
 	}
-	if (!ok_or_initial(sc, CSS_PROP_BORDER_IMAGE_SOURCE, source)) {
+	if (!ok_or_initial(sc, p_source, source)) {
 		return false;
 	}
 	if (repeat.is_empty()) {
 		repeat = initial_value();
-	} else if (!sc.ok(CSS_PROP_BORDER_IMAGE_REPEAT, repeat)) {
+	} else if (!sc.ok(p_repeat, repeat)) {
 		return false;
 	}
-	const CssProp props[3] = { CSS_PROP_BORDER_IMAGE_SLICE, CSS_PROP_BORDER_IMAGE_WIDTH, CSS_PROP_BORDER_IMAGE_OUTSET };
+	const CssProp props[3] = { p_slice, p_width, p_outset };
 	for (int i = 0; i < 3; i++) {
 		if (groups[i].is_empty()) {
 			if (i == 0 && phase > 0) {
@@ -1354,11 +1367,27 @@ bool expand_borderimage(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) 
 			return false;
 		}
 	}
-	put(out, CSS_PROP_BORDER_IMAGE_SOURCE, source);
-	put(out, CSS_PROP_BORDER_IMAGE_SLICE, groups[0]);
-	put(out, CSS_PROP_BORDER_IMAGE_WIDTH, groups[1]);
-	put(out, CSS_PROP_BORDER_IMAGE_OUTSET, groups[2]);
-	put(out, CSS_PROP_BORDER_IMAGE_REPEAT, repeat);
+	if (p_mask && !mode.is_empty()) {
+		put(out, CSS_PROP_MASK_BORDER_MODE, mode);
+	} else if (p_mask) {
+		put(out, CSS_PROP_MASK_BORDER_MODE, initial_value());
+	}
+	if (p_mask && !groups[0].is_empty() && groups[0][0].type != CSS_TOKEN_IDENT) {
+		// A slice that was written carries `fill`, as Chrome computes -webkit-mask-box-image.
+		bool has_fill = false;
+		for (const CssToken &t : groups[0]) {
+			has_fill = has_fill || (t.type == CSS_TOKEN_IDENT && css_ascii_eq(t.value, "fill"));
+		}
+		if (!has_fill) {
+			groups[0].push_back(ws_token());
+			groups[0].append_array(tok("fill"));
+		}
+	}
+	put(out, p_source, source);
+	put(out, p_slice, groups[0]);
+	put(out, p_width, groups[1]);
+	put(out, p_outset, groups[2]);
+	put(out, p_repeat, repeat);
 	return true;
 }
 
@@ -1931,6 +1960,8 @@ bool expand_shorthand_impl(CssProp sh, const CssTokenList &p_value, const StyleC
 			return expand_whitespace(v, r_out);
 		case CSS_SHORTHAND_BORDERIMAGE:
 			return expand_borderimage(v, sc, r_out);
+		case CSS_SHORTHAND_MASKBORDER:
+			return expand_borderimage(v, sc, r_out, true);
 		case CSS_SHORTHAND_TEXTWRAP:
 			return expand_textwrap(v, r_out);
 		case CSS_SHORTHAND_FONTVARIANT:
