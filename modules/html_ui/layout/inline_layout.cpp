@@ -1832,6 +1832,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			stack_after.push_back(ob);
 		}
 		for (const Piece &p : pieces) {
+			if (p.synthetic) {
+				continue; // the edge a cloned box repeats: the box stays open, as it was
+			}
 			if (p.kind == PK_OPEN) {
 				stack_after.push_back(p.box);
 			} else if (p.kind == PK_CLOSE) {
@@ -2752,7 +2755,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		bool justify = false;
 		switch (align) {
 			case TEXT_ALIGN_START:
-				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				offset = rtl ? line_width_avail - used : 0.0f; // a right-to-left line that is too long overflows at its left (Chrome): the offset is negative
 				break;
 			case TEXT_ALIGN_END:
 				offset = rtl ? 0.0f : MAX(0.0f, line_width_avail - used);
@@ -2771,7 +2774,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				break;
 			case TEXT_ALIGN_JUSTIFY:
 				justify = true;
-				offset = rtl ? MAX(0.0f, line_width_avail - used) : 0.0f;
+				offset = rtl ? line_width_avail - used : 0.0f;
 				break;
 		}
 		if (justify) {
