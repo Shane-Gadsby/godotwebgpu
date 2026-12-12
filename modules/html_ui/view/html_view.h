@@ -564,6 +564,12 @@ private:
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
 	void _rebuild_sheet_entries();
+	// The theme as --theme-<Type>-<item> custom properties (view/html_view_theme.cpp).
+	Ref<CssStyleSheet> theme_variables_sheet;
+	String _make_theme_variable_source();
+	bool theme_variables_used = false; // The page spells out a --theme-* name.
+	bool theme_variables_pending = false; // ... and was asked before the view was in a tree.
+	void _sync_theme_variables();
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 

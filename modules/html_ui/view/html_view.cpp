@@ -346,6 +346,7 @@ void HtmlView::_rebuild_sheet_entries() {
 	for (const Ref<CssStyleSheet> &s : string_sheets) {
 		_add_sheet_entry(s, order, 0, false, String(), import_stack);
 	}
+	_sync_theme_variables();
 	if (CssStyleSheet *transition_sheet = view_transitions.get_sheet()) {
 		// The user agent rules of a running view transition's pseudo-elements: below every author rule that styles them.
 		StyleSheetEntry e;
@@ -1240,6 +1241,13 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_RESIZED: {
 			layout_forced = true;
 			queue_update();
+		} break;
+		case NOTIFICATION_THEME_CHANGED: {
+			// A page that reads --theme-* variables styles again with the theme's new values.
+			if (theme_variables_used || theme_variables_pending) {
+				sheets_dirty = true;
+				queue_update();
+			}
 		} break;
 		case NOTIFICATION_VISIBILITY_CHANGED: {
 			if (is_visible_in_tree()) {

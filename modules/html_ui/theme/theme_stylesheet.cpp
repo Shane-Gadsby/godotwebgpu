@@ -39,6 +39,7 @@
 
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
+#include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "scene/resources/font.h"
@@ -152,6 +153,8 @@ struct TypeUniverse {
 };
 
 static const TypeUniverse &_universe() {
+	static Mutex build_lock;
+	MutexLock lock(build_lock);
 	static TypeUniverse universe;
 	static bool built = false;
 	static ThemeDB *built_for = nullptr;
@@ -219,6 +222,17 @@ Vector<ThemeItemInfo> ThemeStylesheet::get_items(const String &p_type) {
 		}
 	}
 	return items;
+}
+
+bool ThemeStylesheet::get_item_kind(const String &p_type, const String &p_item, Theme::DataType &r_kind) {
+	const TypeUniverse &uni = _universe();
+	const HashMap<String, Theme::DataType> *kinds = uni.kinds.getptr(p_type);
+	const Theme::DataType *kind = kinds ? kinds->getptr(p_item) : nullptr;
+	if (!kind) {
+		return false;
+	}
+	r_kind = *kind;
+	return true;
 }
 
 String ThemeStylesheet::variation_name(const String &p_class, const String &p_type, bool p_ambiguous) {

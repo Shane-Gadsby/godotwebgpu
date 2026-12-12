@@ -93,6 +93,8 @@ public:
 	static bool is_known_type(const String &p_type);
 	static String canonical_type(const String &p_type); // "" when it is not a theme type; matches case insensitively.
 	static Vector<ThemeItemInfo> get_items(const String &p_type);
+	// The kind of item the default theme has under that name, false when it has none.
+	static bool get_item_kind(const String &p_type, const String &p_item, Theme::DataType &r_kind);
 	static ThemeItemInfo describe_item(Theme::DataType p_data_type, const String &p_name);
 	// The name of the type variation `Type.klass` makes: the class, or Type_class when the class is used with more than one type.
 	static String variation_name(const String &p_class, const String &p_type, bool p_ambiguous);
