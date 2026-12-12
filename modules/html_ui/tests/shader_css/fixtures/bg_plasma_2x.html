@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #1b1b24; font: 14px sans-serif; color: #fff }
+.card { position: absolute; background-image: shader(url(../shaders/plasma.gdshader)); }
+#a { left: 20px; top: 20px; width: 220px; height: 120px; border-radius: 28px; }
+#b { left: 260px; top: 20px; width: 120px; height: 120px; border-radius: 60px; --shader-color-a: #ff3366; --shader-color-b: #ffd23f; --shader-scale: 16px; --shader-phase: 1.5 }
+#c { left: 20px; top: 160px; width: 360px; height: 120px; background-size: 60px 60px; --shader-color-a: #0b3d2e; --shader-color-b: #7bffb0; --shader-scale: 10px; border: 3px solid #fff; border-radius: 10px }
+</style>
+<div class=card id=a></div><div class=card id=b></div><div class=card id=c></div>

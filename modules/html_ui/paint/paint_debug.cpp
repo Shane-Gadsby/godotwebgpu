@@ -59,6 +59,7 @@ Rect2 paint_op_bounds(const LayoutTree &p_tree, const PaintOp &p_op) {
 		case PAINT_GRADIENT:
 		case PAINT_IMAGE:
 		case PAINT_STYLEBOX:
+		case PAINT_SHADER_IMAGE:
 			return p_op.shape.rect;
 		case PAINT_TEXT: {
 			if (p_op.box == INVALID_BOX || (uint32_t)p_op.box >= p_tree.boxes.size()) {

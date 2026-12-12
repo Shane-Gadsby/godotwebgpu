@@ -507,6 +507,8 @@ class SelectorParser {
 			{ "-webkit-file-upload-button", "file-selector-button" },
 			{ "picker-icon", "picker-icon" },
 			{ "checkmark", "checkmark" },
+			{ "track", "switch-track" },
+			{ "thumb", "switch-thumb" },
 			{ "-webkit-datetime-edit", "datetime-edit" },
 			{ "-webkit-datetime-edit-fields-wrapper", "datetime-edit-fields" },
 			{ "-webkit-datetime-edit-text", "datetime-edit-text" },

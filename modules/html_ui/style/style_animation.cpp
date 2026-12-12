@@ -134,7 +134,7 @@ bool lerp_filters(const Vector<FilterFunction> &a, const Vector<FilterFunction> 
 	for (int i = 0; i < n; i++) {
 		FilterFunction fa = i < a.size() ? a[i] : neutral_filter_like(b[i]);
 		FilterFunction fb = i < b.size() ? b[i] : neutral_filter_like(a[i]);
-		if (fa.kind != fb.kind || fa.kind == FilterFunction::URL) {
+		if (fa.kind != fb.kind || fa.kind == FilterFunction::URL || fa.kind == FilterFunction::SHADER) {
 			return false;
 		}
 		FilterFunction f;
@@ -679,6 +679,35 @@ struct MapLookup : VarLookup {
 
 // The value of a custom property between two (computed) values: typed for a registered syntax, discrete (switching at 50%) for
 // the rest. False when there is no value, which a keyframe's missing underlying value can cause.
+// Shader uniforms in CSS (task 291): a `--shader-*` custom property that no @property registers still animates, as if registered with
+// the first of these syntaxes both of its values match, so `transition: --shader-progress 1s` and keyframes of a uniform need no
+// @property rule (a registered one wins). Anything else flips halfway, as an unregistered custom property does.
+static const CssSyntax *implicit_shader_syntax(const StringName &p_name, const CssTokenList &p_from, const CssTokenList &p_to) {
+	if (!String(p_name).begins_with("--shader-")) {
+		return nullptr;
+	}
+	static CssSyntax syntaxes[4];
+	static bool parsed = false;
+	if (!parsed) {
+		parsed = true;
+		css_parse_syntax("<number>+", syntaxes[0]);
+		css_parse_syntax("<length>+", syntaxes[1]);
+		css_parse_syntax("<percentage>+", syntaxes[2]);
+		css_parse_syntax("<color>", syntaxes[3]);
+	}
+	ComputedStyle scratch;
+	StyleContext ctx;
+	ctx.style = &scratch;
+	ctx.font_basis = &scratch;
+	for (const CssSyntax &syntax : syntaxes) {
+		CssTokenList a, b;
+		if (css_syntax_compute(syntax, p_from, ctx, a) && css_syntax_compute(syntax, p_to, ctx, b)) {
+			return &syntax;
+		}
+	}
+	return nullptr;
+}
+
 bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const CssTokenList *p_from, const CssTokenList *p_to, double p_t, const Color &p_current, CssTokenList &r_out) {
 	if (!p_from || !p_to) {
 		const CssTokenList *only = p_t < 0.5 ? p_from : p_to;
@@ -691,6 +720,15 @@ bool StyleEngine::Impl::anim_interpolate_custom(const StringName &p_name, const 
 	const RegisteredProperty *rp = registered.getptr(p_name);
 	if (rp && !rp->syntax.universal) {
 		css_syntax_interpolate(rp->syntax, *p_from, *p_to, p_t, p_current, r_out);
+	} else if (const CssSyntax *implicit = rp ? nullptr : implicit_shader_syntax(p_name, *p_from, *p_to)) {
+		ComputedStyle scratch;
+		StyleContext ctx;
+		ctx.style = &scratch;
+		ctx.font_basis = &scratch;
+		CssTokenList a, b;
+		css_syntax_compute(*implicit, *p_from, ctx, a);
+		css_syntax_compute(*implicit, *p_to, ctx, b);
+		css_syntax_interpolate(*implicit, a, b, p_t, p_current, r_out);
 	} else {
 		r_out = p_t < 0.5 ? *p_from : *p_to;
 	}
@@ -1340,7 +1378,7 @@ void StyleEngine::Impl::anim_custom_transitions(ElementAnim &ea, bool p_existed,
 			continue;
 		}
 		const RegisteredProperty *rp = registered.getptr(name);
-		const bool typed = rp && !rp->syntax.universal;
+		const bool typed = (rp && !rp->syntax.universal) || (!rp && ov && nv && implicit_shader_syntax(name, *ov, *nv));
 		if (!def->allow_discrete && !(typed && ov && nv)) {
 			continue; // Only a typed property transitions smoothly; the others are discrete and need transition-behavior: allow-discrete.
 		}

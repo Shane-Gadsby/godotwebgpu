@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #202020 }
+.t { position: absolute; width: 170px; height: 130px; background-image: shader(url(../shaders/tint_texture.gdshader)); --shader-tex: url(../art/noise.png); }
+#a { left: 20px; top: 20px; --shader-tint: #ffffff; }
+#b { left: 210px; top: 20px; --shader-tint: #ff8844; --shader-tiles: 8; border-radius: 20px }
+#c { left: 20px; top: 170px; width: 360px; height: 110px; background: shader(url(../shaders/tint_texture.gdshader), tiles 16, tint #88aaff) repeat; --shader-tex: url(../art/noise.png); }
+</style>
+<div class=t id=a></div><div class=t id=b></div><div class=t id=c></div>

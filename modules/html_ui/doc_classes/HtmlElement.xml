@@ -322,7 +322,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets a uniform of the shader material this element has through the CSS property [code]-godot-material[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code] and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has no [code]-godot-material[/code].
+				Sets a uniform of the shader this element draws with through the CSS property [code]-godot-material[/code], through [code]filter: url(...)[/code] or [code]filter: shader(...)[/code] with a shader or a ShaderMaterial, or through [code]background-image: shader(...)[/code]. The value wins over the same uniform set by [code]-godot-shader-params[/code], by the arguments of [code]shader()[/code], by the element's [code]--shader-*[/code] custom properties and by the material resource. A [Texture2D] works for a sampler uniform. Passing [code]null[/code] takes the script's value back, and the CSS or resource value applies again. Does nothing when the element has none of those.
 			</description>
 		</method>
 		<method name="get_shader_parameter" experimental="">
@@ -676,10 +676,24 @@
 				[code]clientWidth[/code] and [code]clientHeight[/code]: what the container shows of its content, which is its padding box less the scrollbars that take room.
 			</description>
 		</method>
+		<method name="get_files" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The files chosen in an [code]input type="file"[/code], as paths (on the web, paths of copies in the engine's in-memory file system, named as the files were). Empty for any other element, and until a file is chosen.
+			</description>
+		</method>
 		<method name="get_selected_text">
 			<return type="String" />
 			<description>
 				The text selected in a text field ([code]input[/code] or [code]textarea[/code]), or an empty string.
+			</description>
+		</method>
+		<method name="set_files">
+			<return type="void" />
+			<param index="0" name="paths" type="PackedStringArray" />
+			<param index="1" name="emit_events" type="bool" default="true" />
+			<description>
+				Chooses [param paths] in an [code]input type="file"[/code], as if the player had picked them: the field shows the file name (or the count), and [code]input[/code] and [code]change[/code] are dispatched when [param emit_events] is [code]true[/code]. This is how a page's own chooser answers [signal HtmlView.file_dialog_requested]; dropping files on the field does the same.
 			</description>
 		</method>
 		<method name="get_selection_range">

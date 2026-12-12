@@ -435,5 +435,241 @@
   "channel": 32,
   "off": 0.03,
   "mean": 2.0
+ },
+ "form_spin_rest": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 0.5,
+  "region": [
+   136,
+   0,
+   172,
+   160
+  ]
+ },
+ "form_spin_hover": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_spin_up": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_spin_down": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_dark_spin": {
+  "channel": 8,
+  "off": 0.002,
+  "mean": 0.2,
+  "region": [
+   148,
+   12,
+   165,
+   30
+  ]
+ },
+ "form_search_hover": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_search_active": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_dark_search": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   136,
+   40,
+   172,
+   68
+  ]
+ },
+ "form_spin_big": {
+  "channel": 24,
+  "off": 0.03,
+  "mean": 2.0,
+  "region": [
+   290,
+   5,
+   325,
+   50
+  ]
+ },
+ "form_spin_tall": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 1.0,
+  "region": [
+   262,
+   55,
+   302,
+   112
+  ]
+ },
+ "form_search_big": {
+  "channel": 24,
+  "off": 0.06,
+  "mean": 4.0,
+  "region": [
+   286,
+   115,
+   325,
+   152
+  ]
+ },
+ "form_spin_padded": {
+  "channel": 24,
+  "off": 0.01,
+  "mean": 0.5,
+  "region": [
+   236,
+   165,
+   280,
+   203
+  ]
+ },
+ "form_switch_rest": {
+  "channel": 24,
+  "off": 0.0036,
+  "mean": 0.6
+ },
+ "form_switch_hover": {
+  "channel": 24,
+  "off": 0.0008,
+  "mean": 0.6
+ },
+ "form_switch_hover_on": {
+  "channel": 24,
+  "off": 0.0018,
+  "mean": 0.6
+ },
+ "form_switch_active": {
+  "channel": 24,
+  "off": 0.0007,
+  "mean": 0.6
+ },
+ "form_switch_active_on": {
+  "channel": 24,
+  "off": 0.0018,
+  "mean": 0.6
+ },
+ "form_switch_focus": {
+  "channel": 24,
+  "off": 0.0015,
+  "mean": 0.6
+ },
+ "form_dark_switch": {
+  "channel": 24,
+  "off": 0.0006,
+  "mean": 0.6
+ },
+ "form_dark_switch_on_hover": {
+  "channel": 24,
+  "off": 0.0064,
+  "mean": 0.6
+ },
+ "form_resize_rest": {
+  "channel": 8,
+  "off": 3e-05,
+  "mean": 0.01
+ },
+ "form_datalist_rest": {
+  "channel": 24,
+  "off": 0.002,
+  "mean": 0.2
+ },
+ "form_datalist_hover": {
+  "channel": 24,
+  "off": 0.08,
+  "mean": 7.0,
+  "region": [
+   140,
+   12,
+   170,
+   32
+  ]
+ },
+ "form_datalist_hover_big": {
+  "channel": 24,
+  "off": 0.045,
+  "mean": 5.2,
+  "region": [
+   280,
+   10,
+   320,
+   55
+  ]
+ },
+ "form_dark_datalist": {
+  "channel": 24,
+  "off": 0.075,
+  "mean": 5.5,
+  "region": [
+   140,
+   52,
+   170,
+   72
+  ]
+ },
+ "form_dark_resize": {
+  "channel": 24,
+  "off": 0.0029,
+  "mean": 0.5,
+  "region": [
+   90,
+   50,
+   125,
+   75
+  ]
+ },
+ "form_file_rest": {
+  "channel": 24,
+  "off": 0.0195,
+  "mean": 1.4
+ },
+ "form_dark_file": {
+  "channel": 24,
+  "off": 0.019,
+  "mean": 1.25
  }
 }

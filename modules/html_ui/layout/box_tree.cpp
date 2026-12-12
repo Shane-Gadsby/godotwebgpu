@@ -422,6 +422,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	} else if (tag == StringName("input")) {
 		String type = attr_or_empty(dom, p_node, "type").to_lower();
 		float line = MAX(fm.ascent + fm.descent + fm.line_gap, s.line_height.kind == LineHeight::NORMAL ? 0.0f : s.computed_line_height()); // the inner editor takes the line-height
+		p_ctx.b(p_box).field_line = line;
 		if (type == "image") {
 			// An image button: the picture it loads, else the room its alt text (or "Submit") and a 16px broken-image icon take.
 			String src = attr_or_empty(dom, p_node, "src");
@@ -1222,6 +1223,18 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 	counters_enter(p_ctx, p_node, *p_style, p_display);
 	BoxId id = build_element_box_inner(p_ctx, p_parent, p_node, p_style, p_display, p_parent_flex_or_grid, p_is_root);
 	counters_leave(p_ctx);
+	if (id != INVALID_BOX && p_ctx.b(id).type != BOX_REPLACED) {
+		// The resize corner of a scrollable box (view/form_parts.cpp) is a fixed box beside it, not inside what scrolls.
+		const Dom &dom = p_ctx.dom;
+		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			if (dom.get(c).internal && dom.get(c).tag == StringName("-godot-pe-resizer")) {
+				const ComputedStyle *cs = p_ctx.styles.get(dom, c);
+				if (cs && cs->display != DISPLAY_NONE) {
+					build_element_box(p_ctx, split_tail_of(p_ctx, p_parent), c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				}
+			}
+		}
+	}
 	return id;
 }
 
@@ -1324,7 +1337,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 			if (cs && cs->display != DISPLAY_NONE) {
-				if (tag == StringName("video")) {
+				if (tag == StringName("input") && cs->position == POSITION_ABSOLUTE) {
+					// The number spin button, the search cancel button: positioned against the field's content box, so boxes of the
+					// field itself (it is their containing block), laid out and moved with it.
+					p_ctx.b(id).field_parts = true;
+					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
+				} else if (tag == StringName("video")) {
 					// The control bar: the video's own children, laid out over its picture against its box (a positioned containing block).
 					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
 				} else {
@@ -1423,6 +1441,9 @@ void build_children(FlowCtx &p_ctx, BoxId p_parent_in, NodeId p_element, bool p_
 		const Node &cn = dom.get(c);
 		if (select_button != INVALID_NODE && cn.internal && cn.tag == StringName("-godot-pe-select-text")) {
 			continue; // the author's button is the face
+		}
+		if (cn.internal && cn.tag == StringName("-godot-pe-resizer")) {
+			continue; // built beside the box (build_element_box)
 		}
 		if (mode == CHILDREN_PUBLIC && cn.type == NODE_ELEMENT && !cn.internal && cn.tag == StringName("button") && dom.get(p_element).tag == StringName("select")) {
 			continue; // the face of a customizable select, not one of its options
@@ -2043,8 +2064,8 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	// A replaced box with children is a <video> with controls: its bar is positioned against it.
-	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block() || (bx.type == BOX_REPLACED && bx.first_child != INVALID_BOX);
+	// A replaced box with children is a <video> with controls (its bar) or a text field with parts: they are positioned against it.
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block() || bx.field_parts || (bx.type == BOX_REPLACED && bx.first_child != INVALID_BOX);
 }
 
 // The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and
