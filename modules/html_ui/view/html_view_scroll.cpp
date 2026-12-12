@@ -1375,7 +1375,7 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 	const float max = view->_max_scroll(src.scroller)[axis];
 	// The named ranges of the timeline, as scroll offsets: {start, end}.
 	float whole[2] = { 0.0f, max };
-	float cover[2], contain[2], entry[2], exit_range[2];
+	float cover[2], contain[2], entry[2], exit_range[2], entry_crossing[2], exit_crossing[2];
 	if (src.view) {
 		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(src.subject);
 		if (!it) {
@@ -1393,10 +1393,16 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 		const float o1 = s1 - (port - b), o2 = s0 - a;
 		contain[0] = MIN(o1, o2);
 		contain[1] = MAX(o1, o2);
-		entry[0] = s0 - port + b;
-		entry[1] = s1 - (port - b);
-		exit_range[0] = s0 - a;
-		exit_range[1] = s1 - a;
+		// entry runs from the start of the cover range to the start of the contain range, exit from the end of contain to the end of cover;
+		// the crossings are the box's edges passing the view's edges, which for a box taller than the view is longer than entry and exit.
+		entry[0] = cover[0];
+		entry[1] = contain[0];
+		exit_range[0] = contain[1];
+		exit_range[1] = cover[1];
+		entry_crossing[0] = s0 - port + b;
+		entry_crossing[1] = s1 - (port - b);
+		exit_crossing[0] = s0 - a;
+		exit_crossing[1] = s1 - a;
 		whole[0] = cover[0];
 		whole[1] = cover[1];
 	} else if (max <= 0.0f) {
@@ -1413,12 +1419,16 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 					range = contain;
 					break;
 				case RangePoint::ENTRY:
-				case RangePoint::ENTRY_CROSSING:
 					range = entry;
 					break;
+				case RangePoint::ENTRY_CROSSING:
+					range = entry_crossing;
+					break;
 				case RangePoint::EXIT:
-				case RangePoint::EXIT_CROSSING:
 					range = exit_range;
+					break;
+				case RangePoint::EXIT_CROSSING:
+					range = exit_crossing;
 					break;
 				default:
 					break;

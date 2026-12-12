@@ -1116,6 +1116,45 @@ TEST_CASE("[HtmlUI][Scroll] view(): reveal on scroll with named ranges") {
 	memdelete(view);
 }
 
+// Every named range of a view timeline, for a box shorter and a box taller than the view: where Chrome 159 starts and ends each (measured by
+// bisecting the scroll position at which the animation's opacity leaves 0 and reaches 1). Entry and exit are the parts of cover outside
+// contain; the crossings are the box's edges passing the view's edges, which for a tall box are longer.
+TEST_CASE("[HtmlUI][Scroll] view(): cover, contain, entry, exit, entry-crossing and exit-crossing") {
+	const char *names[6] = { "cover", "contain", "entry", "exit", "entry-crossing", "exit-crossing" };
+	// A 200 px view; the boxes start at 700 and are 100 and 500 tall, with no inset and with an inset of 20px 30px.
+	struct Case {
+		float height;
+		const char *inset;
+		float range[6][2];
+	};
+	const Case cases[4] = {
+		{ 100, "auto", { { 500, 800 }, { 600, 700 }, { 500, 600 }, { 700, 800 }, { 500, 600 }, { 700, 800 } } },
+		{ 500, "auto", { { 500, 1200 }, { 700, 1000 }, { 500, 700 }, { 1000, 1200 }, { 500, 1000 }, { 700, 1200 } } },
+		{ 100, "20px 30px", { { 530, 780 }, { 630, 680 }, { 530, 630 }, { 680, 780 }, { 530, 630 }, { 680, 780 } } },
+		{ 500, "20px 30px", { { 530, 1180 }, { 680, 1030 }, { 530, 680 }, { 1030, 1180 }, { 530, 1030 }, { 680, 1180 } } },
+	};
+	for (const Case &cs : cases) {
+		String css = "body{margin:0} @keyframes k { from { opacity: 0 } to { opacity: 1 } } .t{position:absolute;top:700px;width:10px;animation:k linear both;animation-duration:auto}";
+		String body;
+		for (int i = 0; i < 6; i++) {
+			css += vformat("#r%d{left:%dpx;height:%dpx;animation-timeline:view(block %s);animation-range:%s 0%% %s 100%%}", i, i * 12, (int)cs.height, cs.inset, names[i], names[i]);
+			body += vformat("<div class='t' id='r%d'></div>", i);
+		}
+		HtmlView *view = make_view("<style>" + css + "</style>" + body + "<div style='height:3000px'></div>", Size2(300, 200));
+		for (int i = 0; i < 6; i++) {
+			Ref<HtmlElement> e = view->get_element_by_id(vformat("r%d", i));
+			const float start = cs.range[i][0], end = cs.range[i][1];
+			for (const float at : { start - 20.0f, start + (end - start) * 0.5f, end + 20.0f }) {
+				view->scroll_to(Vector2(0, at), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+				settle(view);
+				const float expect = CLAMP((at - start) / (end - start), 0.0f, 1.0f);
+				CHECK_MESSAGE(num(view->get_computed_style(e, "opacity")) == doctest::Approx(expect).epsilon(0.02), vformat("%s of a %d px box, inset %s, at scroll %d", names[i], (int)cs.height, cs.inset, (int)at));
+			}
+		}
+		memdelete(view);
+	}
+}
+
 TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-scope; an inactive timeline leaves the base value") {
 	HtmlView *view = make_view("<style>body{margin:0} @keyframes grow { from { width: 0px } to { width: 100px } }"
 							   "#wrap{timeline-scope:--pane} #pane{overflow-y:auto;height:100px;scroll-timeline:--pane y} #bar{height:5px;width:7px;animation:grow linear both;animation-timeline:--pane}"
