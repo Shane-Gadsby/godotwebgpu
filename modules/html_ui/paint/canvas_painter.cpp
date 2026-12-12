@@ -1796,33 +1796,58 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
 			const float line = MAX(1.0f, em * 0.06f);
 			switch (p_style->text_emphasis_shape) {
-				case 1: { // dot
-					const float r = em * 0.1f;
+				case 1: { // dot: the sizes are the glyphs' (U+2022 and U+25E6 at half the font size), measured against Chrome
+					const float r = em * 0.079f;
 					if (filled > 0.0f) {
 						rs->canvas_item_add_circle(p_canvas, c, r, color);
 					} else {
-						ring(c, r, 16, line);
+						ring(c, em * 0.07f, 16, MAX(0.6f, em * 0.03f));
 					}
 				} break;
-				case 2: { // circle
+				case 2: { // circle (U+25CF and U+25CB)
+					const float r = em * 0.18f;
+					if (filled > 0.0f) {
+						rs->canvas_item_add_circle(p_canvas, c, r, color);
+					} else {
+						const float stroke = MAX(0.7f, em * 0.04f);
+						ring(c, r - stroke * 0.5f, 24, stroke);
+					}
+				} break;
+				case 3: { // double circle: a ring with a dot in it (U+25C9 and U+25CE)
 					const float r = em * 0.2f;
-					if (filled > 0.0f) {
-						rs->canvas_item_add_circle(p_canvas, c, r, color);
-					} else {
-						ring(c, r - line * 0.5f, 24, line);
-					}
-				} break;
-				case 3: { // double circle: a ring with a dot in it
-					const float r = em * 0.22f;
-					ring(c, r - line * 0.5f, 24, line);
+					const float stroke = MAX(0.7f, em * 0.04f);
+					ring(c, r - stroke * 0.5f, 24, stroke);
 					if (filled > 0.0f) {
 						rs->canvas_item_add_circle(p_canvas, c, r * 0.55f, color);
 					} else {
-						ring(c, r * 0.55f, 16, line);
+						ring(c, r * 0.55f, 16, stroke);
 					}
 				} break;
+				case 6: { // a string: its first character, in the text's font at half the size (Blink's emphasis mark font)
+					Ref<Font> mark_font = FontResolver::resolve(*p_style);
+					if (mark_font.is_null() || mark_font->get_rids().is_empty() || p_style->text_emphasis_string.is_empty()) {
+						break;
+					}
+					RID mark = TS->create_shaped_text();
+					TS->shaped_text_add_string(mark, p_style->text_emphasis_string.substr(0, 1), mark_font->get_rids(), MAX(1, (int)Math::round(em * 0.5f)), Dictionary(), String());
+					TS->shaped_text_shape(mark);
+					const float mark_adv = (float)TS->shaped_text_get_size(mark).x;
+					const float mark_asc = (float)TS->shaped_text_get_ascent(mark), mark_desc = (float)TS->shaped_text_get_descent(mark);
+					Vector2 origin;
+					if (vertical) {
+						// beside the content area on the side the marks go, the mark's box centred on the character
+						const float side = p_style->text_emphasis_left ? -1.0f : 1.0f;
+						const float edge = p_style->text_emphasis_left ? p_frag.rect.position.x : p_frag.rect.get_end().x;
+						origin = Vector2(edge + side * (mark_asc + mark_desc) * 0.5f - mark_adv * 0.5f, mid + (mark_asc - mark_desc) * 0.5f);
+					} else {
+						// Blink: the mark's descent (its ascent under) clears the text's content area
+						origin = Vector2(mid - mark_adv * 0.5f, p_style->text_emphasis_under ? p_frag.rect.get_end().y + mark_asc : p_frag.rect.position.y - mark_desc);
+					}
+					TS->shaped_text_draw(mark, p_canvas, origin, -1, -1, color);
+					TS->free_rid(mark);
+				} break;
 				case 4: { // triangle: the glyph is ▲, pointing up whichever way the text runs
-					const float w = em * 0.2f, h = em * 0.34f;
+					const float w = em * 0.211f, h = em * 0.359f;
 					Vector<Vector2> pts;
 					pts.push_back(c + Vector2(0, -h * 0.5f));
 					pts.push_back(c + Vector2(-w, h * 0.5f));
@@ -1833,7 +1858,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 						rs->canvas_item_add_polygon(p_canvas, pts, cols);
 					} else {
 						pts.push_back(pts[0]);
-						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), line, true);
+						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.7f, em * 0.035f), true);
 					}
 				} break;
 				default: { // sesame, and a string drawn as a small glyph: a tilted drop
