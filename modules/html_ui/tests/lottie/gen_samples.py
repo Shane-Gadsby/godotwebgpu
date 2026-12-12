@@ -11,6 +11,8 @@ circle.lottie the circle as a version 1 dotLottie (manifest.json, animations/cir
 text.json     a text layer drawn from embedded glyph outlines ("chars"): two letters made of straight edges, no font file
 text_bad_glyph.json  the same with a fill inside each glyph, which no exporter writes (a robustness case)
 image.lottie  a version 2 dotLottie (a/, i/) whose one layer is a PNG kept as a file inside the zip
+themed.lottie a version 2 dotLottie with a still circle whose colour and opacity are slots, three themes (t/), a state machine (s/)
+              and a manifest that says autoplay, loop and speed 2
 """
 
 import json
@@ -400,5 +402,51 @@ write_zip(
         ("manifest.json", json.dumps({"version": "2", "animations": [{"id": "picture"}]})),
         ("a/picture.json", json.dumps(picture, separators=(",", ":"))),
         ("i/green.png", png(20, 20, (0, 200, 0, 255))),
+    ],
+)
+
+# A still circle whose fill colour ("dot_color") and opacity ("dot_opacity") are Lottie slots, for the dotLottie themes.
+themed_fill = fill((1, 0, 0))
+themed_fill["c"]["sid"] = "dot_color"
+themed_fill["o"]["sid"] = "dot_opacity"
+themed = comp(
+    "themed",
+    100,
+    100,
+    30,
+    60,
+    [layer(1, "dot", [group([ellipse(60, 60, (50, 50)), themed_fill, transform()])])],
+)
+themed["slots"] = {"dot_color": {"p": static([1, 0, 0, 1])}, "dot_opacity": {"p": static(100)}}
+write_zip(
+    "themed.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps(
+                {
+                    "version": "2",
+                    "animations": [{"id": "themed", "autoplay": True, "loop": True, "speed": 2, "initialTheme": "green"}],
+                    "themes": [{"id": "green"}, {"id": "blue", "animations": ["themed"]}, {"id": "elsewhere", "animations": ["other"]}],
+                    "stateMachines": [{"id": "idle"}],
+                }
+            ),
+        ),
+        ("a/themed.json", json.dumps(themed, separators=(",", ":"))),
+        ("t/green.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [0, 1, 0]}]})),
+        (
+            "t/blue.json",
+            json.dumps(
+                {
+                    "rules": [
+                        {"id": "dot_color", "type": "Color", "value": [0, 0, 1]},
+                        {"id": "dot_opacity", "type": "Scalar", "value": 50},
+                        {"id": "no_such_slot", "type": "Scalar", "value": 1},
+                    ]
+                }
+            ),
+        ),
+        ("t/elsewhere.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [1, 1, 0]}]})),
+        ("s/idle.json", json.dumps({"initial": "a", "states": [{"name": "a", "type": "PlaybackState"}]})),
     ],
 )

@@ -80,6 +80,11 @@ public:
 	// (FORMAT_RGBA8, straight alpha, created or resized when it is null or another size). The frame is clamped to the animation.
 	Error render(float p_frame, const Vector2i &p_size, Ref<Image> &r_image);
 
+	// Replaces the values of the file's slots (named properties a theme may override) with p_slots_json, the Lottie slot
+	// format: {"slot_id": {"p": {"a": 0, "k": [1, 0, 0]}}, ...}. An empty string puts the file's own values back. False when
+	// the file has no slot of those names (or nothing is loaded); the file's values stay then. The next render() shows it.
+	bool set_slots(const String &p_slots_json);
+
 	// Whether expressions are compiled in (never in this fork).
 	static bool has_expressions();
 };

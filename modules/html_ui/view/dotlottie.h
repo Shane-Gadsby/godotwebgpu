@@ -32,23 +32,44 @@
 
 #include "core/error/error_list.h"
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/vector.h"
 
 // A dotLottie file (.lottie, the zip the LottieFiles tools export: a manifest.json naming the animations, each animation's JSON and
 // the images it uses) turned into the plain Lottie JSON ThorVG reads: the first animation of the manifest (an animation listed under
 // "animations" in version 1, or "a/" in version 2), with the images it names as embedded data URIs. Version 1 puts files under
-// animations/ and images/, version 2 under a/ and i/. Themes, state machines and the per-animation autoplay, loop and speed of the
-// manifest are not read: the element's own attributes steer the clock. Needs the zip module (is_supported()).
+// animations/ and images/, version 2 under a/ and i/. The manifest's autoplay, loop, speed and direction for that animation come back
+// as defaults (Info), and so do its themes (version 2, under t/, or themes/): each theme file is a list of rules naming Lottie slots,
+// turned into the slot JSON ThorVG applies. State machines (s/) are only counted: nothing plays them. Needs the zip module.
 
 namespace HtmlUI {
 
 class DotLottie {
 public:
+	// What the manifest says about the animation that was read. Each has_* tells a value that is there from the default of the field.
+	struct Info {
+		bool has_autoplay = false;
+		bool autoplay = false;
+		bool has_loop = false;
+		bool loop = false;
+		bool has_speed = false;
+		float speed = 1.0f; // negative for a reversed animation (direction -1 or playMode "reverse")
+		bool bounce = false; // playMode "bounce": back and forth, which the player has no mode for (it loops)
+		String initial_theme; // the id the manifest names for the animation (initialTheme, or defaultTheme in version 1), when that theme exists
+		Vector<String> theme_ids; // the themes that apply to the animation, in the manifest's order
+		HashMap<String, String> themes; // theme id -> Lottie slot JSON ("" for a theme that holds no rule this file can use)
+		int state_machine_count = 0; // state machine files in the zip (s/ or states/): read nowhere, counted so a caller can say so
+	};
+
 	static bool is_supported();
 	// True for the first bytes of a zip file (a dotLottie is one; a Lottie JSON starts with "{" after any white space).
 	static bool is_zip(const uint8_t *p_data, size_t p_size);
 	// Reads the animation out of the file at p_path. ERR_PARSE_ERROR: not a dotLottie; ERR_UNAVAILABLE: built without the zip module.
-	static Error read(const String &p_path, Vector<uint8_t> &r_json);
+	static Error read(const String &p_path, Vector<uint8_t> &r_json, Info *r_info = nullptr);
+	// A theme file's rules as Lottie slot JSON, {"slot_id": {"p": {"a": 0, "k": value}}, ...}: Color, Scalar and Vector rules, with a
+	// value or keyframes; p_animation_id filters rules that name animations. Gradient, Text and Image rules are left out (no slot
+	// type of ThorVG's that a plain value fills). "" when no rule is usable.
+	static String theme_to_slots(const Variant &p_theme, const String &p_animation_id);
 };
 
 } // namespace HtmlUI
