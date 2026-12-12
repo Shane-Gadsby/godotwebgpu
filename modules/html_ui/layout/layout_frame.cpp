@@ -339,6 +339,28 @@ bool FlowCtx::assign_frames() {
 	return true;
 }
 
+uint8_t FlowCtx::seat_in_page_frame(BoxId p_box) {
+	Box &bx = b(p_box);
+	if (!tree.has_flows || !bx.pstyle || bx.view_frame == FRAME_H) {
+		return FRAME_H;
+	}
+	const uint8_t was = bx.view_frame;
+	if (frame_vertical(bx.view_frame)) {
+		transpose_intrinsics(bx);
+	}
+	bx.style = bx.pstyle;
+	bx.view_frame = FRAME_H;
+	bx.frame_root = bx.frame != FRAME_H;
+	bx.orthogonal = frame_vertical(bx.frame);
+	if (bx.frame_root && bx.type != BOX_TEXT && bx.type != BOX_INLINE) {
+		bx.establishes_bfc = true;
+	}
+	bx.rel_done = false;
+	bx.cached_cross_min = -1.0f;
+	bx.cached_cross_max = -1.0f;
+	return was;
+}
+
 void FlowCtx::restore_frames() {
 	if (!tree.has_flows) {
 		return;

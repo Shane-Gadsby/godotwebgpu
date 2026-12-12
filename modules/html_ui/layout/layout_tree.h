@@ -271,6 +271,10 @@ struct Box {
 	Rect2 static_area;
 	uint8_t static_align_x = 0;
 	uint8_t static_align_y = 0;
+	// An anchored box that the flow met in a vertical containing block: its static position (border_rect.position) is the corner the flow
+	// starts a box at, which is the box's far edge on an axis (2) when the lines or the blocks start from the right or the bottom.
+	uint8_t static_corner_x = 0;
+	uint8_t static_corner_y = 0;
 	// A grid container that is the containing block of a grid-placed out-of-flow child: the grid area (view space, the
 	// padding box the child is positioned in) replaces the container's own padding box as that child's containing block.
 	bool has_abspos_cb = false;
@@ -365,6 +369,7 @@ public:
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
 	LocalVector<BoxId> anchor_trial_deferred;
 	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
+	LocalVector<BoxId> anchor_last_refs; // the anchors it was positioned by (position-visibility: anchors-visible)
 	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
 	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
 	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then

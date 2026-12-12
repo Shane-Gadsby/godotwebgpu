@@ -39,6 +39,18 @@
 
 namespace HtmlUI {
 
+// Which way text and blocks flow in a box: the logical sides of anchor() and of position-area keywords resolve against it (the containing
+// block's for start and end, the box's own for self-start and self-end).
+struct WritingDir {
+	bool vertical = false; // the inline axis runs up and down, so the block axis is the horizontal one
+	bool block_start_hi = false; // block-start is the right (vertical) or bottom (horizontal) side
+	bool inline_start_hi = false; // inline-start is the right (horizontal) or bottom (vertical) side
+
+	static WritingDir of(const ComputedStyle *p_style);
+	// Whether the start of the horizontal (p_horizontal) or vertical physical axis is its far end (right, bottom).
+	bool start_is_hi(bool p_horizontal) const { return p_horizontal == !vertical ? inline_start_hi : block_start_hi; }
+};
+
 // One absolutely positioned box being laid out against its anchors. While it lives it is the CalcNode anchor resolver, so
 // every anchor() and anchor-size() the box's lengths evaluate (insets, sizes, margins) reads the anchor's final box.
 class AnchorSession : public CalcNode::AnchorResolver {
@@ -65,16 +77,20 @@ private:
 	int cur_inset = -1; // 0 top, 1 right, 2 bottom, 3 left: the inset being resolved; -1 anything else
 	CalcNode::AnchorResolver *saved_resolver = nullptr;
 	bool installed = false;
-	bool rtl = false;
+	WritingDir cbw; // the containing block's writing mode
+	WritingDir selfw; // the box's own
+	uint8_t cell[4] = { 0, 2, 0, 2 }; // the position-area as physical cells: x_lo, x_hi, y_lo, y_hi (0 left or top, 2 right or bottom)
 
 	BoxId find_anchor(const StringName &p_name) const;
 	BoxId default_anchor_box() const;
-	bool anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect);
+	const AlignValue &align_value(bool p_x) const; // justify-self runs along the inline axis of the containing block, align-self along the block axis
+	bool anchor_rect(const StringName &p_name, bool p_has_name, Rect2 &r_rect, BoxId *r_box = nullptr);
 	Rect2 visual_rect(BoxId p_anchor) const; // where the anchor is drawn: its box, less the scroll of the containers it is in
 
 public:
 	bool active = false; // false: the box has no anchor positioning, nothing here applies
 	bool any_failed = false; // an anchor() or anchor-size() found no anchor (and had no fallback)
+	LocalVector<BoxId> used; // the anchors the box is positioned by: the ones its insets name, and the default anchor of a position-area
 	bool failed_any() const { return any_failed || failed; }
 
 	AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, bool p_active);
@@ -93,6 +109,11 @@ public:
 
 	bool anchor(const StringName &p_name, bool p_has_name, uint8_t p_side, float p_percent, float &r_value) override;
 	bool anchor_size(const StringName &p_name, bool p_has_name, uint8_t p_size, float &r_value) override;
+
+	// The cells a position-area covers, as physical cells (x_lo, x_hi, y_lo, y_hi), for the writing modes of the containing block and the box.
+	static void resolve_area(const PositionArea &p_area, const WritingDir &p_cb, const WritingDir &p_self, uint8_t r_cells[4]);
+	// The same cells as a block-inline area of the containing block's writing mode (what a flip tactic works on).
+	static void to_logical(const uint8_t p_cells[4], const WritingDir &p_cb, PositionArea &r_area);
 
 	bool has_default_anchor() const { return anchor_valid; }
 	// Which side of the default anchor a box with this border rect (in layout space) is on, as AnchorSide.
