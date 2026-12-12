@@ -543,7 +543,7 @@ struct BackgroundLayer {
 	Vector<ShaderParam> shader_args; // IMAGE_SHADER: the arguments after the url, which win over the element's --shader-* properties
 	float image_resolution = 1.0f; // image-set(): the picked option's resolution (dppx); the image's natural size is its pixels / this
 	Gradient gradient;
-	Length position[2]; // background-position x, y (percent default 0).
+	Length position[2] = { Length::make_percent(0.0f), Length::make_percent(0.0f) }; // background-position x, y (0% initial, which getComputedStyle keeps as 0%).
 	Length size[2] = { Length::make(Length::AUTO), Length::make(Length::AUTO) };
 	uint8_t size_keyword = 0; // 0 explicit, 1 cover, 2 contain
 	uint8_t repeat_x = 0; // 0 repeat, 1 no-repeat, 2 space, 3 round
@@ -1111,6 +1111,9 @@ struct ComputedStyle {
 	// Background and effects.
 	Color background_color = Color(0, 0, 0, 0);
 	Vector<BackgroundLayer> background_layers;
+	// What the background-* longhands were set to when no layer has an image: the layers are then dropped from background_layers (nothing
+	// paints, and the rest of the module reads a non-empty list as "has a background"), but getComputedStyle still answers them as Chrome does.
+	Vector<BackgroundLayer> background_layers_unpainted;
 	Vector<Shadow> box_shadow;
 	Vector<TransformFunction> transform;
 	// Filter Effects 1 and Compositing 1: filter and backdrop-filter lists, mix-blend-mode, isolation: isolate.
@@ -1228,7 +1231,7 @@ struct ComputedStyle {
 	uint8_t column_wrap = 0; // 0 auto, 1 nowrap, 2 wrap
 	uint8_t column_rule_break = 1; // 0 none, 1 normal, 2 intersection (kept for the computed value: rules are drawn the same)
 	uint8_t column_span = 0; // 0 none, 1 all
-	float column_rule_width = 0.0f; // Computed: 0 when the style is none/hidden.
+	float column_rule_width = 0.0f; // Computed: the written width, snapped; it stays when the style is none/hidden (unlike a border), so readers check the style first.
 	BorderStyle column_rule_style = BORDER_NONE;
 	Color column_rule_color;
 	uint8_t break_before = 0; // BreakValue
