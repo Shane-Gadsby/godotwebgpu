@@ -597,6 +597,7 @@ private:
 	void _watch_styleboxes();
 	void _on_stylebox_changed();
 	void _on_joy_changed(int p_device, bool p_connected);
+	void _on_files_dropped(const Vector<String> &p_files); // Window.files_dropped: files dropped on a file input
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();

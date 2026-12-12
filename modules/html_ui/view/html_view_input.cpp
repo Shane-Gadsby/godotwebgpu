@@ -573,6 +573,7 @@ void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
 	}
 	_set_hover(node, p_event);
 	forms.popup_hover(*this, node); // forms: the option under the pointer is the highlighted one
+	forms.hover_parts(*this, node, p_event->get_position()); // forms: the spin button's half under the pointer
 	const NodeId target = pointers.retarget(*this, 1, node); // pointer capture
 	if (!Pointers::is_emulated(p_event)) {
 		_fire_mouse("pointermove", target, true, false, p_event, 0);
@@ -1104,6 +1105,27 @@ void HtmlView::_collect_focusable(bool p_tab_order_only, LocalVector<NodeId> &r_
 	}
 }
 
+// Files dropped on the window land on the file input under the pointer, if there is one (Chrome: not on a label or a hidden input, a field
+// without `multiple` takes exactly one file, and `accept` does not filter a drop).
+void HtmlView::_on_files_dropped(const Vector<String> &p_files) {
+	if (p_files.is_empty() || !is_visible_in_tree()) {
+		return;
+	}
+	// Where the pointer is: the window's own idea of it, else where the view last saw it (a window that has had no pointer event yet).
+	Vector2 at = get_local_mouse_position();
+	if (!Rect2(Vector2(), get_size()).has_point(at)) {
+		at = last_mouse_pos;
+	}
+	if (!Rect2(Vector2(), get_size()).has_point(at)) {
+		return;
+	}
+	NodeId node = _node_at(at);
+	if (node != INVALID_NODE && _is_inert(node)) {
+		return;
+	}
+	forms.drop_files(*this, node, p_files);
+}
+
 Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
@@ -1545,6 +1567,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 			const String *type_attr = dom.get_attribute(n, names().type);
 			const String type = type_attr ? type_attr->to_lower() : String("text");
 			if (type == "checkbox") {
+				if (forms.take_switch_drag(n)) {
+					return; // a switch dragged to its state: the drag has set it
+				}
 				_set_checked(n, !(node.state & STATE_CHECKED));
 				_fire("input", n, true, false);
 				_fire("change", n, true, false);

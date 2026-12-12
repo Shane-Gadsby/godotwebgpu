@@ -1,0 +1,6 @@
+; Project for the file input FileDialog fallback check (run.sh).
+config_version=5
+
+[application]
+
+config/name="html_ui file dialog fallback"

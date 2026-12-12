@@ -884,6 +884,14 @@
 				Emitted, while the view updates, when the device in use ([method get_input_device]) or the family of the pad in use ([method get_gamepad_family]) changes: the player picked up the pad, or went back to the keyboard. Not emitted for what the view saw when it started.
 			</description>
 		</signal>
+		<signal name="file_dialog_requested" experimental="">
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="multiple" type="bool" />
+			<param index="2" name="accept" type="String" />
+			<description>
+				Emitted when the player activates an [code]input type="file"[/code] (a click, Space or Enter) and something is connected to this signal: the view then shows no chooser of its own, and the page answers with [method HtmlElement.set_files]. [param accept] is the element's [code skip-lint]accept[/code] attribute and [param multiple] whether it has [code skip-lint]multiple[/code]. Without a connection the view uses the system's native file dialog, or the engine's [FileDialog] where there is none, and on the web the browser's own chooser.
+			</description>
+		</signal>
 		<signal name="haptic_requested" experimental="">
 			<param index="0" name="preset" type="String" />
 			<param index="1" name="device" type="int" />
