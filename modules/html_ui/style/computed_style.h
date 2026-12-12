@@ -1206,7 +1206,8 @@ struct ComputedStyle {
 	StringName view_transition_name; // view-transition-name: empty is none; HtmlView.start_view_transition() gives the element its own snapshot
 	ContentVisibility content_visibility = CONTENT_VISIBILITY_VISIBLE;
 
-	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto), accent-color and caret-color
+	// Form controls: appearance (0 auto, 1 none, 2 base-select; the other keywords are auto; 3 is auto with the native look taken away by an
+	// author border or background, which reads back as auto), accent-color and caret-color
 	// (inherited; `auto` leaves the colour to the control), resize (0 none, 1 both, 2 horizontal, 3 vertical).
 	uint8_t appearance = 0;
 	bool accent_auto = true;
@@ -1214,6 +1215,17 @@ struct ComputedStyle {
 	bool caret_auto = true;
 	Color caret_color;
 	uint8_t resize = 0;
+	// color-scheme (inherited): COLOR_SCHEME_LIGHT / _DARK bits of the keywords, _ONLY when `only` was given; scheme_dark is the scheme the
+	// element is drawn with (dark only when the keywords say so, or name both and the user prefers dark): what the system colours, light-dark()
+	// and the UA sheet's control colours follow.
+	enum { COLOR_SCHEME_LIGHT = 1,
+		COLOR_SCHEME_DARK = 2,
+		COLOR_SCHEME_ONLY = 4 };
+	uint8_t color_scheme = 0;
+	bool scheme_dark = false;
+	// -godot-edge-color: the 1px ring a native-looking control (appearance auto, see ua_stylesheet.css) draws on the edge of its border box,
+	// inside the border (Chrome's native theme paints a 1px edge in the 2px border's place). Transparent draws nothing.
+	Color edge_color = Color(0, 0, 0, 0);
 	// Focus scopes, input and scrolling extensions for game UIs (view/html_view_scopes.cpp).
 	uint8_t focus_wrap = 0; // -godot-focus-wrap: 0 none, 1 wrap
 	uint8_t focus_group = 0; // -godot-focus-group: FOCUS_GROUP_* bits
@@ -1267,20 +1279,6 @@ struct ComputedStyle {
 	uint8_t overscroll_behavior[2] = { 0, 0 }; // x, y: 0 auto, 1 contain, 2 none
 	uint8_t scrollbar_width = 0; // 0 auto, 1 thin, 2 none
 	uint8_t scrollbar_gutter = 0; // SCROLLBAR_GUTTER_* bits
-	// color-scheme (inherited): COLOR_SCHEME_* bits; 0 is `normal`. The scheme a classic scrollbar draws in (and a native control, where it takes one).
-	enum {
-		COLOR_SCHEME_LIGHT = 1,
-		COLOR_SCHEME_DARK = 2,
-		COLOR_SCHEME_ONLY = 4,
-	};
-	uint8_t color_scheme = 0;
-	// Whether this element draws in the dark scheme: `dark` alone does, `light dark` follows the page's preference, anything else is light.
-	bool uses_dark_scheme(bool p_prefers_dark) const {
-		if (color_scheme & COLOR_SCHEME_DARK) {
-			return !(color_scheme & COLOR_SCHEME_LIGHT) || p_prefers_dark;
-		}
-		return false;
-	}
 	bool scrollbar_color_auto = true; // scrollbar-color (inherited): auto, or a thumb and a track colour
 	Color scrollbar_thumb_color;
 	Color scrollbar_track_color;

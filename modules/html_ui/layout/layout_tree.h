@@ -221,7 +221,8 @@ struct Box {
 	int32_t raw_begin = 0;
 	int32_t raw_end = -1;
 	Vector<TextFragment> text_fragments;
-	Vector<InlineFragment> inline_fragments; // BOX_INLINE only
+	Vector<InlineFragment> inline_fragments; // BOX_INLINE only, and the first line's one rectangle of an inline formatting context root with first_line_style
+	const ComputedStyle *first_line_style = nullptr; // IFC root: the background of its ::first-line (only those properties are set), painted over inline_fragments[0]
 	// Multi-column layout (multicol_layout.cpp). A block container cut over several columns has one rectangle per column it
 	// reaches here (border_rect is their union, as getBoundingClientRect() reports it); `first` and `last` say which carry the
 	// block-start and block-end edges (box-decoration-break: slice). Empty for a box that sits in one column.

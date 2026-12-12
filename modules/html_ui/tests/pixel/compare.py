@@ -9,7 +9,8 @@ wrong arrow colour must not hide in a mean); both pictures are blurred by its `b
 tolerances.json holds the numbers; a name ending in `*` is a prefix for every fixture that begins so; `default` applies to a fixture with no entry. Smooth scaling is where Chrome (Skia)
 and Godot (a bilinear sampler) differ by a few levels along edges, so the smooth fixtures carry the looser numbers and the
 nearest ones (pixelated, sprites) the strict ones. A difference image (off pixels in red over a faint copy of Chrome's) is
-written to --diff for every fixture. Exit status 1 when any fixture fails, or has no picture on either side."""
+written to --diff for every fixture. A tolerance entry may carry a "region" [x0, y0, x1, y1]: only that part of both pictures is judged (the form
+fixtures are a few small controls on a 400x300 page, where a share of the whole picture would hide a wrong control). Exit status 1 when any fixture fails, or has no picture on either side."""
 
 import json
 import os
@@ -88,6 +89,12 @@ def main(argv):
             results.append({"fixture": n, "pass": False, "error": f"size {c.shape[:2]} vs {g.shape[:2]}"})
             failed += 1
             continue
+        region = t.get(
+            "region"
+        )  # [x0, y0, x1, y1]: judge this part of the picture only (a fixture that is a few small controls on a large page)
+        if region:
+            x0, y0, x1, y1 = region
+            c, g = c[y0:y1, x0:x1], g[y0:y1, x0:x1]
         d = np.abs(c - g).max(axis=2)
         off = d > t["channel"]
         off_share = float(off.mean())

@@ -1,0 +1,15 @@
+<!doctype html><html><head>
+<meta name="vt-change" content="#box|class|go">
+<meta name="vt-times" content="0,100,250,400,550,800">
+<style>
+html,body{margin:0;height:100%;background:#263238}
+#box{position:absolute;left:20px;top:30px;width:100px;height:60px;background:#ef5350;view-transition-name:box}
+#box.go{left:180px;top:120px;width:150px;background:#42a5f5;animation:grow 0.8s linear forwards}
+#bar{position:absolute;left:0;top:0;bottom:0;width:14px;background:#fff}
+.go #bar{animation:slide 0.8s linear forwards}
+@keyframes grow{from{width:150px;height:60px}to{width:220px;height:110px}}
+@keyframes slide{from{left:0}to{left:130px}}
+::view-transition-group(box){animation-duration:0.8s;animation-timing-function:linear}
+::view-transition-old(box),::view-transition-new(box){animation-duration:0.8s;animation-timing-function:linear}
+::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation-duration:0.01s}
+</style></head><body><div id="box"><div id="bar"></div></div></body></html>

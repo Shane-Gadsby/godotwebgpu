@@ -1036,10 +1036,12 @@ class StyleSheetParser {
 				errors.add(begin_of(i), "@layer needs a list of layer names");
 				keep = false;
 			}
-		} else if (name == "scope" && has_block && !p_parent) {
+		} else if (name == "scope" && has_block) {
 			rule.type = CSS_RULE_SCOPE;
 			// `(<start>)? (to (<end>))?`; the rules inside are nested in `:where(:scope)`, so a selector that does not name :scope or & is
 			// read as a descendant of the scoping root with no specificity from it (CSS Cascade 6, section 2.5).
+			// Nested in a style rule, the prelude's selectors are relative to it: `.card { @scope (.in) {} }` is the roots `.card .in`, and
+			// `&` in them is `.card`. Chrome 159 gives a prelude-less @scope in a style rule no root at all, and so do we.
 			int k = prelude_begin;
 			auto group = [&](int &r_from, SelectorList &r_list) {
 				if (r_from >= prelude_end || T[r_from].type != CSS_TOKEN_OPEN_PAREN) {
@@ -1057,7 +1059,7 @@ class StyleSheetParser {
 						}
 					}
 				}
-				if (close_at < 0 || !css_parse_selector_list_range(tokens, r_from + 1, close_at, r_list, nullptr)) {
+				if (close_at < 0 || !css_parse_selector_list_range(tokens, r_from + 1, close_at, r_list, p_parent)) {
 					return false;
 				}
 				r_from = close_at + 1;
@@ -1082,6 +1084,9 @@ class StyleSheetParser {
 						rule.has_scope_end = ok;
 					}
 				}
+			}
+			if (ok && p_parent && rule.scope_start.selectors.is_empty()) {
+				css_parse_selector_list(":not(*)", rule.scope_start); // no root: nothing is in the scope
 			}
 			if (!ok) {
 				errors.add(begin_of(i), "@scope needs (<start>) and optionally to (<end>)");

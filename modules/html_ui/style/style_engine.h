@@ -85,6 +85,9 @@ struct StyleSheetEntry {
 	// Layers a sheet that imports others names with `@layer a, b;` before its first @import, as absolute dotted names: declared (so they
 	// get their place in the order) before this entry's rules, which come before those of the importing sheet.
 	Vector<String> declare_layers;
+	// The @import rules this sheet was pulled in by, outermost first: `@import url(x.css) supports(display: grid) (min-width: 600px)` puts
+	// the sheet's rules in only while both conditions hold, checked each time the index is built (the media one follows the view's size).
+	Vector<const CssRule *> import_rules;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.
@@ -235,6 +238,9 @@ public:
 	// Whether this element has a keyframe animation that has not ended, or a transition in progress (a view transition is over when none
 	// of its pseudo-elements does).
 	bool node_has_running_animation(NodeId p_node) const;
+	// `@view-transition { navigation: auto }` in the sheets that apply (inside @media and @supports too): the page opts in to the transition
+	// a navigation to another page of the view gets (the other page has to as well).
+	bool get_view_transition_navigation() const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

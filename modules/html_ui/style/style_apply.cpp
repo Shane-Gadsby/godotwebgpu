@@ -246,7 +246,7 @@ const uint16_t *css_property_apply_order(int &r_count) {
 	static int count = 0;
 	if (count == 0) {
 		static const uint16_t first[] = {
-			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
+			CSS_PROP_DIRECTION, CSS_PROP_WRITING_MODE, CSS_PROP_FONT_FAMILY, CSS_PROP_FONT_WEIGHT, CSS_PROP_FONT_STYLE, CSS_PROP_FONT_STRETCH, CSS_PROP_FONT_SIZE, CSS_PROP_COLOR_SCHEME, CSS_PROP_COLOR, CSS_PROP_ACCENT_COLOR,
 			CSS_PROP_LINE_HEIGHT, CSS_PROP_BACKGROUND_IMAGE, CSS_PROP_TRANSITION_PROPERTY, CSS_PROP_ANIMATION_NAME
 		};
 		bool used[CSS_PROP_LONGHAND_COUNT] = {};
@@ -310,6 +310,8 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.cursor = p.cursor;
 	s.pointer_events = p.pointer_events;
 	s.user_select = p.user_select;
+	s.color_scheme = p.color_scheme;
+	s.scheme_dark = p.scheme_dark;
 	s.accent_auto = p.accent_auto;
 	s.accent_color = p.accent_color;
 	s.caret_auto = p.caret_auto;
@@ -317,7 +319,6 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.text_rendering = p.text_rendering;
 	s.haptic = p.haptic;
 	s.scrollbar_color_auto = p.scrollbar_color_auto;
-	s.color_scheme = p.color_scheme;
 	s.scrollbar_thumb_color = p.scrollbar_thumb_color;
 	s.scrollbar_track_color = p.scrollbar_track_color;
 	for (int i = 0; i < ComputedStyle::SOUND_EVENT_COUNT; i++) {
@@ -771,6 +772,11 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.caret_color = from.caret_color;
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
+			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
+		case CSS_PROP_COLOR_SCHEME:
+			to.color_scheme = from.color_scheme;
+			to.scheme_dark = from.scheme_dark;
+			return;
 			CP(CSS_PROP__GODOT_FOCUS_WRAP, focus_wrap)
 			CP(CSS_PROP__GODOT_FOCUS_GROUP, focus_group)
 			CP(CSS_PROP__GODOT_HOLD_DURATION, hold_duration)
@@ -788,7 +794,6 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_SCROLL_BEHAVIOR, scroll_behavior)
 			CP(CSS_PROP_SCROLL_SNAP_STOP, scroll_snap_stop)
 			CP(CSS_PROP_SCROLLBAR_WIDTH, scrollbar_width)
-			CP(CSS_PROP_COLOR_SCHEME, color_scheme)
 			CP(CSS_PROP_SCROLLBAR_GUTTER, scrollbar_gutter)
 			CP(CSS_PROP_SCROLL_TIMELINE_NAME, scroll_timeline_name)
 			CP(CSS_PROP_SCROLL_TIMELINE_AXIS, scroll_timeline_axis)
@@ -3463,6 +3468,42 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.container_anchored = anchored;
 			return true;
 		}
+		case CSS_PROP__GODOT_EDGE_COLOR:
+			return css_parse_color(r, ctx, s.edge_color) && r.at_end();
+		case CSS_PROP_COLOR_SCHEME: {
+			// normal | [ light | dark | <custom-ident> ]+ && only?
+			uint8_t bits = 0;
+			if (r.accept_ident("normal")) {
+				if (!r.at_end()) {
+					return false;
+				}
+			} else {
+				bool any = false;
+				while (!r.at_end()) {
+					const CssToken *k = r.next();
+					if (!k || k->type != CSS_TOKEN_IDENT) {
+						return false;
+					}
+					const String w = k->value.to_lower();
+					if (w == "light") {
+						bits |= ComputedStyle::COLOR_SCHEME_LIGHT;
+					} else if (w == "dark") {
+						bits |= ComputedStyle::COLOR_SCHEME_DARK;
+					} else if (w == "only") {
+						bits |= ComputedStyle::COLOR_SCHEME_ONLY;
+					} else if (is_css_wide_keyword(w) || w == "normal" || w == "default") {
+						return false;
+					}
+					any = true;
+				}
+				if (!any) {
+					return false;
+				}
+			}
+			s.color_scheme = bits;
+			s.scheme_dark = css_resolve_scheme_dark(bits, ctx.prefers_dark);
+			return true;
+		}
 		case CSS_PROP__GODOT_FOCUS_WRAP:
 			if (!kw_only(r, kw_focus_wrap, v)) {
 				return false;
@@ -3583,39 +3624,6 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.scrollbar_width = (uint8_t)v;
 			return true;
-		case CSS_PROP_COLOR_SCHEME: {
-			// normal | [ light | dark | <custom-ident> ]+ && only?
-			uint8_t bits = 0;
-			bool any = false;
-			if (r.accept_ident("normal")) {
-				if (!r.at_end()) {
-					return false;
-				}
-				s.color_scheme = 0;
-				return true;
-			}
-			while (!r.at_end()) {
-				const CssToken *k = r.next();
-				if (k->type != CSS_TOKEN_IDENT) {
-					return false;
-				}
-				if (css_ascii_eq(k->value, "light")) {
-					bits |= ComputedStyle::COLOR_SCHEME_LIGHT;
-				} else if (css_ascii_eq(k->value, "dark")) {
-					bits |= ComputedStyle::COLOR_SCHEME_DARK;
-				} else if (css_ascii_eq(k->value, "only")) {
-					bits |= ComputedStyle::COLOR_SCHEME_ONLY;
-				} else if (css_ascii_eq(k->value, "inherit") || css_ascii_eq(k->value, "initial") || css_ascii_eq(k->value, "unset") || css_ascii_eq(k->value, "revert") || css_ascii_eq(k->value, "default")) {
-					return false;
-				}
-				any = true;
-			}
-			if (!any) {
-				return false;
-			}
-			s.color_scheme = bits;
-			return true;
-		}
 		case CSS_PROP_SCROLLBAR_COLOR: {
 			if (r.accept_ident("auto")) {
 				if (!r.at_end()) {
@@ -4492,6 +4500,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(caret_auto)
 	PAINT(caret_color)
 	LAYOUT(resize)
+	PAINT(edge_color)
+	PAINT(color_scheme)
+	PAINT(scheme_dark)
 	OTHER(focus_wrap)
 	OTHER(focus_group)
 	OTHER(hold_duration)
@@ -4516,7 +4527,6 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	OTHER(overscroll_behavior[1])
 	LAYOUT(scrollbar_width)
 	LAYOUT(scrollbar_gutter)
-	PAINT(color_scheme)
 	PAINT(scrollbar_color_auto)
 	PAINT(scrollbar_thumb_color)
 	PAINT(scrollbar_track_color)

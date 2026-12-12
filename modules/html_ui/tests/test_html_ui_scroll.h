@@ -174,6 +174,10 @@ TEST_CASE("[HtmlUI][Scroll] a wheel notch does not force a style and layout pass
 	Ref<HtmlElement> s = view->get_element_by_id("s");
 	const Vector2 inside = s->get_bounding_rect().get_center();
 	view->process_frame_for_test(0.016);
+	// The first input after another test used touch or the gamepad switches the input device (a static), which restyles once: settle that first.
+	view->gui_input(wheel(inside));
+	view->process_frame_for_test(0.016);
+	view->process_frame_for_test(0.016);
 	const int64_t before = view->get_paint_stats()["updates"];
 	view->gui_input(wheel(inside));
 	CHECK((int64_t)view->get_paint_stats()["updates"] == before); // the pass the scroll queued runs in the frame, not in the handler
@@ -1229,7 +1233,7 @@ TEST_CASE("[HtmlUI][Scroll] named timelines, also across siblings with timeline-
 // scrollable area: six 130 px cards in a flex row in a 300 px container, which in right-to-left text start at the right of 900 px.
 static Vector<float> snap_positions(const String &p_container, const String &p_item, int p_axis = 0, const String &p_flex = "") {
 	HtmlView *view = make_view("<style>body{margin:0} #s{position:relative;width:300px;height:300px;overflow:auto;" + p_container + "} .i{flex:none;width:130px;height:130px;" + p_item + "} #in{position:absolute;left:0;top:0;direction:ltr;display:flex;flex-direction:row-reverse;" + p_flex + "width:900px}</style>"
-																																													   "<div id='s'><div id='in'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div></div>");
+																																																																								   "<div id='s'><div id='in'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div></div>");
 	Vector<float> out;
 	const BoxId box = box_of(view, view->get_element_by_id("s"));
 	for (int i = 0; i < 6; i++) {
@@ -1280,7 +1284,7 @@ TEST_CASE("[HtmlUI][Scroll] snapping in vertical-rl follows the block axis") {
 	auto positions = [](const char *p_align) {
 		HtmlView *view = make_view(vformat("<style>body{margin:0} #s{width:300px;height:300px;overflow:auto;writing-mode:vertical-rl;scroll-snap-type:block mandatory} .i{width:130px;height:130px;scroll-snap-align:%s}</style>"
 										   "<div id='s'><div class='i' id='i0'></div><div class='i' id='i1'></div><div class='i' id='i2'></div><div class='i' id='i3'></div><div class='i' id='i4'></div><div class='i' id='i5'></div></div>",
-								 p_align));
+				p_align));
 		const BoxId box = box_of(view, view->get_element_by_id("s"));
 		Vector<float> out;
 		for (int i = 0; i < 6; i++) {

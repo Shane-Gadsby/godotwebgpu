@@ -378,6 +378,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.root_font_size = root_font_size;
 	c.text_scale = env.text_scale;
 	c.device_pixel_ratio = env.device_pixel_ratio;
+	c.prefers_dark = env.prefers_dark;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -511,6 +512,10 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	e.decl_index = p_index;
 	e.base_path = p_base;
 	e.uses_cq = tokens_use_cq_units(d.value);
+	{
+		int which = -1;
+		e.revert_layer = is_css_wide(d.value.ptr(), d.value.size(), &which) && which == 4;
+	}
 	if (e.uses_cq) {
 		has_cq_units = true;
 	}
@@ -647,6 +652,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						is.native_mask |= 2;
 					} else if (ss.pseudo == PSEUDO_NATIVE_BASE) {
 						is.native_mask |= 4;
+					} else if (ss.pseudo == PSEUDO_THEMED) {
+						is.native_mask |= 8;
 					}
 				}
 			}
@@ -1808,6 +1815,17 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			container_stack.resize(container_stack.size() - 1);
 			break;
 		}
+		case CSS_RULE_VIEW_TRANSITION:
+			for (const CssDeclaration &d : r.declarations) {
+				if (d.name == StringName("navigation")) {
+					for (const CssToken &t : d.value) {
+						if (t.type == CSS_TOKEN_IDENT) {
+							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
+						}
+					}
+				}
+			}
+			break;
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
@@ -1857,13 +1875,78 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 	}
 }
 
-void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare) {
+// Whether the conditions after the url of an @import hold: `@import url(x.css) layer(a) supports(display: grid) screen and (min-width: 600px)`.
+// The layer is not a condition. supports() takes a condition or one declaration; what follows is a media query list.
+bool StyleEngine::Impl::import_conditions_match(const CssRule &p_import) const {
+	const CssTokenList &t = p_import.prelude;
+	const int n = t.size();
+	auto skip_args = [&](int p_open) { // the index after the matching close paren of the function at p_open
+		int depth = 0;
+		for (int k = p_open; k < n; k++) {
+			if (t[k].type == CSS_TOKEN_FUNCTION || t[k].type == CSS_TOKEN_OPEN_PAREN) {
+				depth++;
+			} else if (t[k].type == CSS_TOKEN_CLOSE_PAREN && --depth == 0) {
+				return k + 1;
+			}
+		}
+		return n;
+	};
+	CssTokenList media;
+	for (int k = n > 0 && t[0].type == CSS_TOKEN_FUNCTION ? skip_args(0) : 1; k < n;) { // (past url("..."))
+		const CssToken &tok = t[k];
+		if (tok.type == CSS_TOKEN_WHITESPACE || (tok.type == CSS_TOKEN_IDENT && tok.value.to_lower() == "layer" && media.is_empty())) {
+			k++;
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "layer") {
+			k = skip_args(k);
+		} else if (tok.type == CSS_TOKEN_FUNCTION && media.is_empty() && tok.value.to_lower() == "supports") {
+			const int end = skip_args(k);
+			CssTokenList inner;
+			for (int m = k + 1; m < end - 1; m++) {
+				inner.push_back(t[m]);
+			}
+			int first = 0;
+			while (first < inner.size() && inner[first].type == CSS_TOKEN_WHITESPACE) {
+				first++;
+			}
+			// A condition starts with `not`, a parenthesis or a function (selector()); anything else is a declaration: `supports(display: grid)`.
+			const bool condition = first < inner.size() && (inner[first].type == CSS_TOKEN_OPEN_PAREN || inner[first].type == CSS_TOKEN_FUNCTION || (inner[first].type == CSS_TOKEN_IDENT && inner[first].value.to_lower() == "not"));
+			if (!condition) {
+				CssToken open, close;
+				open.type = CSS_TOKEN_OPEN_PAREN;
+				close.type = CSS_TOKEN_CLOSE_PAREN;
+				inner.insert(0, open);
+				inner.push_back(close);
+			}
+			if (!css_supports_condition_matches(inner)) {
+				return false;
+			}
+			k = end;
+		} else {
+			media.push_back(tok);
+			k++;
+		}
+	}
+	bool any = false;
+	for (const CssToken &tok : media) {
+		any = any || tok.type != CSS_TOKEN_WHITESPACE;
+	}
+	return !any || css_media_query_matches(media, env);
+}
+
+void StyleEngine::Impl::register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports) {
 	if (!p_sheet) {
 		return;
 	}
 	if (p_declare) {
 		for (const String &name : *p_declare) {
 			layer_path(0, name);
+		}
+	}
+	if (p_imports) {
+		for (const CssRule *rule : *p_imports) {
+			if (!import_conditions_match(*rule)) {
+				return;
+			}
 		}
 	}
 	const int saved = current_layer;
@@ -1995,6 +2078,7 @@ void StyleEngine::Impl::rebuild_index() {
 	container_conditions.clear();
 	container_stack.clear();
 	has_container_rules = false;
+	view_transition_navigation = false;
 	has_container_pseudo_rules = false;
 	has_cq_units = false;
 	custom_cq = false;
@@ -2039,7 +2123,7 @@ void StyleEngine::Impl::rebuild_index() {
 		}
 	}
 	for (const StyleSheetEntry &e : sheets) {
-		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers);
+		register_sheet(e.sheet, e.origin, e.in_layer, e.layer, &e.declare_layers, &e.import_rules);
 	}
 	compute_layer_ranks();
 	for (const KeyValue<StringName, RegisteredProperty> &kv : script_registered) {
@@ -2107,6 +2191,12 @@ const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) 
 // proximity of the @scope root (nearer wins), then source order. A presentational hint is an author declaration of specificity
 // zero in a layer below every other author one, ordered below every real author rule (their numbers start at 256).
 // Bits: tier 63-61, inline 60, layer 59-52, specificity 51-28 (8 bits each of ids, classes and types), proximity 27-20, order 19-0.
+// What `revert-layer` compares: the origin and importance tier and the cascade layer of a declaration, nothing of where in the layer.
+// (Element-attached style is in the unlayered layer, so it rolls back with it.)
+static uint32_t layer_key(uint64_t p_rank) {
+	return (uint32_t(p_rank >> 61) << 8) | uint32_t((p_rank >> 52) & 0xFF);
+}
+
 static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline, uint32_t p_layer_rank, uint32_t p_scope_distance) {
 	const bool ua = p_origin == ORIGIN_USER_AGENT;
 	const int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
@@ -2125,6 +2215,9 @@ uint64_t StyleEngine::Impl::rank_of(const ExpandedDecl &d, const DeclSet &p_set,
 void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) {
 	bool ua = p_set->origin == ORIGIN_USER_AGENT;
 	uint64_t rank = rank_of(d, *p_set, p_specificity, p_inline, p_scope_distance);
+	if (d.revert_layer) {
+		c.revert_layer_seen = true;
+	}
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -2135,6 +2228,9 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 		return;
 	}
 	auto take = [&](uint16_t p) {
+		if (revert_cap_prop == (int)p && layer_key(rank) >= revert_cap_key) {
+			return; // rolled back by `revert-layer`
+		}
 		Winner &w = c.winners[p];
 		if (!w.decl) {
 			c.touched.push_back(p);
@@ -2184,6 +2280,81 @@ static bool appearance_follows_parent(const Dom &p_dom, NodeId p_node) {
 	return n.tag == selectedcontent && pt == button && p_dom.get(n.parent).parent != INVALID_NODE && p_dom.get(p_dom.get(n.parent).parent).tag == select;
 }
 
+// Chrome's theme gives a text field, button, select, textarea, colour well, progress bar or meter up when the author styles its border or
+// its background (LayoutTheme::IsControlStyled): the control is then drawn from its CSS, the UA sheet's own border and background.
+// Buttons and the colour well also give up on a border-radius, text fields and selects on a box-shadow. Checkboxes, radio buttons, ranges
+// and file inputs keep their native look whatever the author says short of `appearance: none`.
+static bool author_styled_control(const Dom &p_dom, NodeId p_node, const CascadeResult &p_cr) {
+	const Node &n = p_dom.get(p_node);
+	if (n.internal) {
+		return false;
+	}
+	static const StringName input("input"), button("button"), textarea("textarea"), select("select"), progress("progress"), meter("meter");
+	enum { NONE,
+		TEXT,
+		BUTTON,
+		BAR } kind = NONE;
+	if (n.tag == input) {
+		const String *t = p_dom.get_attribute(p_node, StringName("type"));
+		const String type = t ? t->strip_edges().to_lower() : String();
+		if (type == "button" || type == "submit" || type == "reset" || type == "color") {
+			kind = BUTTON;
+		} else if (!(type == "checkbox" || type == "radio" || type == "range" || type == "file" || type == "image" || type == "hidden")) {
+			kind = TEXT;
+		}
+	} else if (n.tag == button) {
+		kind = BUTTON;
+	} else if (n.tag == textarea || n.tag == select) {
+		kind = TEXT;
+	} else if (n.tag == progress || n.tag == meter) {
+		kind = BAR;
+	}
+	if (kind == NONE) {
+		return false;
+	}
+	static const CssProp props[] = {
+		CSS_PROP_BACKGROUND_COLOR,
+		CSS_PROP_BACKGROUND_IMAGE,
+		CSS_PROP_BACKGROUND_POSITION_X,
+		CSS_PROP_BACKGROUND_POSITION_Y,
+		CSS_PROP_BACKGROUND_SIZE,
+		CSS_PROP_BACKGROUND_REPEAT,
+		CSS_PROP_BACKGROUND_ORIGIN,
+		CSS_PROP_BACKGROUND_CLIP,
+		CSS_PROP_BACKGROUND_ATTACHMENT,
+		CSS_PROP_BORDER_TOP_WIDTH,
+		CSS_PROP_BORDER_RIGHT_WIDTH,
+		CSS_PROP_BORDER_BOTTOM_WIDTH,
+		CSS_PROP_BORDER_LEFT_WIDTH,
+		CSS_PROP_BORDER_TOP_STYLE,
+		CSS_PROP_BORDER_RIGHT_STYLE,
+		CSS_PROP_BORDER_BOTTOM_STYLE,
+		CSS_PROP_BORDER_LEFT_STYLE,
+		CSS_PROP_BORDER_TOP_COLOR,
+		CSS_PROP_BORDER_RIGHT_COLOR,
+		CSS_PROP_BORDER_BOTTOM_COLOR,
+		CSS_PROP_BORDER_LEFT_COLOR,
+		CSS_PROP_BORDER_IMAGE_SOURCE,
+		CSS_PROP_BORDER_IMAGE_SLICE,
+		CSS_PROP_BORDER_IMAGE_WIDTH,
+		CSS_PROP_BORDER_IMAGE_OUTSET,
+		CSS_PROP_BORDER_IMAGE_REPEAT,
+	};
+	const auto author = [&](CssProp p_prop) {
+		const Winner &w = p_cr.winners[p_prop];
+		return w.decl && w.set && w.set->origin != ORIGIN_USER_AGENT;
+	};
+	for (CssProp p : props) {
+		if (author(p)) {
+			return true;
+		}
+	}
+	if (kind == BUTTON) {
+		return author(CSS_PROP_BORDER_TOP_LEFT_RADIUS) || author(CSS_PROP_BORDER_TOP_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS) || author(CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS);
+	}
+	return kind == TEXT && author(CSS_PROP_BOX_SHADOW);
+}
+
 void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const AncestorFilter *p_filter, CascadeResult &r_out, const ComputedStyle *p_parent, bool p_starting) {
 	// The native look of a control (rules with :-godot-native) is left out when its appearance is none, which only the other
 	// rules and the author can say: they go first, the native ones after.
@@ -2192,6 +2363,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		uint32_t distance;
 	};
 	LocalVector<NativeMatch> native;
+	r_out.starting = p_starting;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
@@ -2231,10 +2403,14 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 					appearance = 2;
 				}
 			}
+			if (appearance == 0 && p_pseudo == PSEUDO_ELEMENT_NONE && author_styled_control(p_dom, p_node, r_out)) {
+				appearance = 3; // auto, but the author's border or background is what draws the control
+				r_out.styled_control = true;
+			}
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {
@@ -2301,6 +2477,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	bool is_root = !p_parent && p_pseudo == PSEUDO_ELEMENT_NONE;
 	if (p_parent) {
 		css_style_inherit_from(*p_parent, s);
+		s.scheme_dark = css_resolve_scheme_dark(s.color_scheme, env.prefers_dark); // the user's preference may have changed since the parent was styled
 		if (p_parent->appearance != 0 && (p_pseudo != PSEUDO_ELEMENT_NONE || appearance_follows_parent(p_dom, p_node))) {
 			s.appearance = p_parent->appearance; // The parts of a control have its appearance.
 		}
@@ -2380,6 +2557,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
+	Winner rolled_back; // the declaration `revert-layer` rolled the property back to
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
@@ -2440,7 +2618,23 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				int which = -1;
 				if (is_css_wide(toks, n, &which)) {
-					if (which >= 3) { // revert, revert-layer
+					if (which == 4) { // revert-layer: what the cascade gives without this declaration's layer, and the layers above it
+						if (depth < 256) {
+							rolled_back = *cur;
+							revert_cap_prop = (int)p;
+							revert_cap_key = layer_key(rolled_back.rank);
+							rollback_cascade.clear();
+							collect_matches(p_dom, p_node, p_pseudo, nullptr, rollback_cascade, p_parent, cr.starting);
+							revert_cap_prop = -1;
+							if (rollback_cascade.winners[p].decl) {
+								rolled_back = rollback_cascade.winners[p];
+								cur = &rolled_back;
+								depth++;
+								continue;
+							}
+						}
+						which = 2; // unset
+					} else if (which == 3) { // revert
 						const Winner &ua = cr.ua_winners[p];
 						if (cur->set->origin != ORIGIN_USER_AGENT && ua.decl && depth == 0) {
 							cur = &ua;
@@ -2501,6 +2695,12 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	}
 	if (p_pseudo == PSEUDO_ELEMENT_NONE && p_node != INVALID_NODE && (p_dom.get(p_node).state & STATE_TOP_LAYER) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED) {
 		s.position = POSITION_ABSOLUTE; // An element in the top layer is positioned (Position 4, Top Layer).
+	}
+	if (is_root && s.scheme_dark && !cr.winners[CSS_PROP_COLOR].decl) {
+		s.color = Color(1, 1, 1, 1); // the initial `color` is CanvasText, which a dark scheme makes white
+	}
+	if (cr.styled_control && s.appearance == 0) {
+		s.appearance = 3; // see author_styled_control(): reads back as auto, but the parts and the native rules take it as none
 	}
 	css_style_finalize(s, p_parent, is_root);
 	if (env.forced_colors) {
@@ -2639,6 +2839,11 @@ const CssRule *StyleEngine::find_keyframes(const StringName &p_name) const {
 Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	impl->ensure_index();
 	return impl->font_faces;
+}
+
+bool StyleEngine::get_view_transition_navigation() const {
+	impl->ensure_index();
+	return impl->view_transition_navigation;
 }
 
 bool StyleEngine::has_container_queries() const {
@@ -3017,6 +3222,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.sharing_stats.cascaded++;
 				I.cascade.clear();
 				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
+				if (I.cascade.revert_layer_seen) {
+					shareable = false;
+				}
 				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
 					shareable = false;
 				}

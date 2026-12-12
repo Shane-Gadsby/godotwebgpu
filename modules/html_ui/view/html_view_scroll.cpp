@@ -1025,7 +1025,7 @@ ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_
 		// Chrome mixes the thumb with something that depends on the track; a darkening (a brightening on a dark track) is close enough.
 		const bool dark_track = p.track.get_luminance() < 0.4f;
 		p.hover = p.thumb.lerp(dark_track ? Color(1, 1, 1, p.thumb.a) : Color(0, 0, 0, p.thumb.a), 0.3f);
-	} else if (p_style.uses_dark_scheme(view->last_env.prefers_dark)) {
+	} else if (p_style.scheme_dark) {
 		p.track = Color::from_rgba8(44, 44, 44);
 		p.thumb = Color::from_rgba8(159, 159, 159);
 		p.hover = Color::from_rgba8(209, 209, 209);

@@ -74,3 +74,34 @@ Mobile (raster mip filter) `filter_nested` and `backdrop_blur` are about 0.1 ove
 `look/fx_*.html` and `look_fx.gd` / `look_chrome.mjs <page>` make the look hand-off pictures (800x600 side by side with Chrome);
 `look_fx.gd --video fx_hover --toggle c1,c2,c3,t1,t2,t3` plays a hover transition of filter and backdrop-filter for
 `--write-movie`.
+
+## Controls in states (task 248)
+
+The `form_*` fixtures put controls in Chrome's default look and its states (`form_text_hover`, `form_button_active`, `form_check_focus`,
+`form_dark_*` for `color-scheme: dark`). A fixture names its state in `<meta name="godot-state" content="hover:#a">` (`hover`, `active` =
+held down, `focus`, `focusvisible` = reached from the keyboard, so a button shows its ring; several are joined with `;`); `chrome_shot.mjs`
+does it with Playwright's mouse and keyboard, `shot.gd` with input events and `focus_next_element()`. A form fixture is a few small
+controls on a large page, so its tolerance entry has a `region` ([x0, y0, x1, y1]): `compare.py` judges that part only, with 0.3% to
+2.6% of its pixels off (rounded corners, an anti-aliased ring, the thumb of a range; the text-free controls are 0.07 to 0.12%) and
+a mean of 0.2 to 1.7 levels; each is 1.35 times what it measured, so a control drawn with another edge colour or radius fails
+(tried: an edge of #a0a0a0 and a button radius of 8 px took form_text_rest to 3.2% and form_button_rest to 1.1%). The pages are
+text-free where they can be (a select or a button with a label would compare two rasterisers of the same glyphs), and every box sits
+on a whole pixel: Chrome snaps boxes to the pixel grid when it paints, HtmlView does not, so a control at a fractional position is
+blurred on one side only.
+## View transition frames (task 228)
+
+`vt_run.sh <page> ...` compares a view transition frame by frame with Chrome. A page in `vt/` carries its own script as meta tags:
+`<meta name="vt-change" content="selector|attribute|value">` (what the update callback does), `vt-times` (milliseconds to shoot at) and
+`vt-navigate` (instead of a change: leave for that page, both having `@view-transition { navigation: auto }`). `vt_chrome.mjs` starts the
+transition in Chrome, pauses every animation and sets them all to each time; `vt_shot.gd` does the same in a window with the view's clock
+driven by hand (`set_manual_clock`, `process_frame_for_test`). Results are `<page>_t<ms>.png` in `results/chrome` and `results/godot`, compared
+by `compare.py` with the default tolerance. `--size WxH --fps N` (both halves, `--out <dir>`) shoots every frame at that rate instead, for a video.
+
+| page | what it covers | off pixels |
+|---|---|---|
+| `vt_fade` | the root cross-fade (plus-lighter), a named element moving and changing size and colour | 0.3% at most |
+| `vt_live` | a new element that animates while the transition runs: its image and its group's end rectangle follow it | 0.4% at most |
+| `vt_nav` | the same across two pages loaded into the view | 0.3% at most |
+
+Proved to fail without the change: with the old and new image drawn over each other (no plus-lighter) `vt_fade` is 3.9% off with a mean of 14;
+with the new image captured once, `vt_live` is 14% off at the end; without navigation, `vt_nav` shows the new page at once (100% off).

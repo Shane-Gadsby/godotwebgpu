@@ -1,0 +1,269 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 600,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "r0",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>fieldset:nth-child(1)",
+   "id": "a",
+   "tag": "fieldset",
+   "x": 2,
+   "y": 0,
+   "w": 228,
+   "h": 57.594,
+   "text": [
+    [
+     16,
+     25.594,
+     59.828,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>fieldset:nth-child(1)>legend:nth-child(1)",
+   "id": "b",
+   "tag": "legend",
+   "x": 16,
+   "y": 0,
+   "w": 60.766,
+   "h": 20,
+   "text": [
+    [
+     18,
+     0,
+     56.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "r1",
+   "tag": "div",
+   "x": 0,
+   "y": 56,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>fieldset:nth-child(1)",
+   "id": "c",
+   "tag": "fieldset",
+   "x": 2,
+   "y": 56,
+   "w": 796,
+   "h": 41.594,
+   "text": [
+    [
+     239,
+     63.594,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>fieldset:nth-child(1)>input:nth-child(1)",
+   "id": "d",
+   "tag": "input",
+   "x": 16,
+   "y": 63.594,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>fieldset:nth-child(1)>button:nth-child(2)",
+   "id": "e",
+   "tag": "button",
+   "x": 243.5,
+   "y": 63.594,
+   "w": 33.938,
+   "h": 22,
+   "text": [
+    [
+     251.5,
+     66.594,
+     17.938,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "r2",
+   "tag": "div",
+   "x": 0,
+   "y": 112,
+   "w": 800,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>details:nth-child(1)",
+   "id": "f",
+   "tag": "details",
+   "x": 0,
+   "y": 112,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>details:nth-child(1)>summary:nth-child(1)",
+   "id": "g",
+   "tag": "summary",
+   "x": 0,
+   "y": 112,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     16.938,
+     112,
+     72.016,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "r3",
+   "tag": "div",
+   "x": 0,
+   "y": 146,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>details:nth-child(1)",
+   "id": "h",
+   "tag": "details",
+   "x": 0,
+   "y": 146,
+   "w": 800,
+   "h": 56,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>details:nth-child(1)>summary:nth-child(1)",
+   "id": "i",
+   "tag": "summary",
+   "x": 0,
+   "y": 146,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     16.938,
+     146,
+     115.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>details:nth-child(1)>p:nth-child(2)",
+   "id": "j",
+   "tag": "p",
+   "x": 0,
+   "y": 182,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     0,
+     182,
+     71.766,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "r4",
+   "tag": "div",
+   "x": 0,
+   "y": 202,
+   "w": 800,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>label:nth-child(1)",
+   "id": "k",
+   "tag": "label",
+   "x": 0,
+   "y": 202,
+   "w": 268.531,
+   "h": 20,
+   "text": [
+    [
+     0,
+     202,
+     45.531,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)>label:nth-child(1)>input:nth-child(1)",
+   "id": "l",
+   "tag": "input",
+   "x": 45.531,
+   "y": 202,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>hr:nth-child(2)",
+   "id": "m",
+   "tag": "hr",
+   "x": 0,
+   "y": 224,
+   "w": 102,
+   "h": 2,
+   "text": []
+  }
+ ],
+ "fixture": "form_default_group_quirks",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

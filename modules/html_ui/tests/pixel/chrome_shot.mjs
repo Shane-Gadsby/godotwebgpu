@@ -69,6 +69,7 @@ async function runActions(page) {
 		const [op, ...a] = step.split(/\s+/);
 		if (op === "scroll") {
 			await page.evaluate(([sel, x, y]) => document.querySelector(sel).scrollTo(x, y), [a[0], +a[1], +a[2]]);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the scroll lands before the next step
 		} else if (op === "move") {
 			await page.mouse.move(+a[0], +a[1]);
 		} else if (op === "down") {
@@ -83,6 +84,28 @@ async function runActions(page) {
 	}
 	if (text) {
 		await page.waitForTimeout(60);
+	}
+}
+
+// A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
+// focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time.
+async function applyStates(page) {
+	const content = await page.evaluate(() => document.querySelector('meta[name="godot-state"]')?.content ?? "");
+	for (const item of content.split(";").map((s) => s.trim()).filter(Boolean)) {
+		const [kind, sel] = item.split(":");
+		if (kind === "hover") {
+			await page.hover(sel, {force: true});
+		} else if (kind === "active") {
+			await page.hover(sel, {force: true});
+			await page.mouse.down();
+		} else if (kind === "focus") {
+			await page.focus(sel);
+		} else if (kind === "focusvisible") {
+			await page.keyboard.press("Shift");
+			await page.focus(sel);
+		} else {
+			throw new Error("unknown godot-state " + kind);
+		}
 	}
 }
 
@@ -153,6 +176,8 @@ for (const group of shots) {
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await runActions(page);
+			await applyStates(page);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
 			console.log("  " + n);
 		} catch (e) {

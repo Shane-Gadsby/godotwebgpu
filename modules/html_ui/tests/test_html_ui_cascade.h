@@ -247,6 +247,51 @@ TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and
 	DirAccess::remove_file_or_error(sub);
 }
 
+TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query list, checked as the view changes") {
+	const String sheet = TestUtils::get_temp_path("html_ui_import_cond.css");
+	const String nested = TestUtils::get_temp_path("html_ui_import_cond_nested.css");
+	write_text(nested, "#n { color: green }");
+	write_text(sheet, "@import url('" + nested + "') (max-width: 100px); #x { color: red }");
+	auto make = [&](const String &p_css) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(300, 200));
+		PackedStringArray roots;
+		roots.push_back(sheet.get_base_dir());
+		view->set_allowed_roots(roots);
+		view->load_html_string("<p id='x'>t</p><p id='n'>t</p>");
+		view->add_stylesheet_string(p_css);
+		view->update_now();
+		return view;
+	};
+	auto color = [](HtmlView *p_view, const String &p_id) { return p_view->get_element_by_id(p_id)->get_computed_style("color"); };
+	const String plain = color(make(""), "x");
+	CHECK(plain != RED);
+	HtmlView *view = make("@import url('" + sheet + "') supports(display: grid) (min-width: 250px);");
+	CHECK(color(view, "x") == RED);
+	CHECK(color(view, "n") != GREEN); // the nested import has a condition of its own
+	view->set_size(Size2(200, 200)); // the media query list follows the view's width
+	view->update_now();
+	CHECK(color(view, "x") != RED);
+	view->set_size(Size2(300, 200));
+	view->update_now();
+	CHECK(color(view, "x") == RED);
+	memdelete(view);
+	view = make("@import url('" + sheet + "') supports(display: bogus);");
+	CHECK(color(view, "x") != RED);
+	memdelete(view);
+	view = make("@import url('" + sheet + "') supports((display: grid) and (not (bogus: 1))) layer(l) screen;");
+	CHECK(color(view, "x") == RED);
+	memdelete(view);
+	// A condition on the import above makes the nested one conditional on both: it applies once both hold.
+	view = make("@import url('" + sheet + "') (min-width: 250px);");
+	view->set_size(Size2(90, 200));
+	view->update_now();
+	CHECK(color(view, "n") != GREEN); // the outer condition fails
+	memdelete(view);
+	DirAccess::remove_file_or_error(sheet);
+	DirAccess::remove_file_or_error(nested);
+}
+
 // ---- @scope ----
 
 TEST_CASE("[HtmlUI][Cascade] @scope: the root, the limit, :scope and &") {
@@ -447,6 +492,81 @@ TEST_CASE("[HtmlUI][Cascade] @starting-style rules are not part of the ordinary 
 		own += d.sheet == &p.sheet ? 1 : 0;
 	}
 	CHECK(own == 1); // the starting-style declaration is not among the ones the inspector shows
+}
+
+TEST_CASE("[HtmlUI][Cascade] revert-layer rolls the value back to the layer below, not to the user agent") {
+	const String html = "<p id='x'>t</p><p id='y' style='color: revert-layer'>t</p>";
+	{
+		// From a layer: the next lower layer's value; from unlayered style: the highest layer's.
+		Page p(html, "@layer base, theme, utils; @layer base { #x { color: red } } @layer theme { #x { color: blue } } @layer utils { #x { color: revert-layer } }");
+		CHECK(color_of(p, "x") == BLUE);
+		Page q(html, "@layer base, theme; @layer base { #x { color: red } } @layer theme { #x { color: blue } } #x { color: revert-layer }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		// A chain of them reaches through every layer that rolls back.
+		Page p(html, "@layer a, b, c; @layer a { #x { color: red } } @layer b { #x { color: revert-layer } } @layer c { #x { color: revert-layer } }");
+		CHECK(color_of(p, "x") == RED);
+		// Nothing lower, not even the user agent: the property is unset (colour inherits).
+		Page q(html, "@layer a { #x { color: revert-layer } } body { color: green }");
+		CHECK(color_of(q, "x") == GREEN);
+	}
+	{
+		// What revert-layer left out is a different set per element, so elements with the same winner do not share a style.
+		Page p("<p id='x' class='k'>t</p><p id='y' class='k' data-low='1'>t</p>",
+				"@layer a, b; @layer a { .k { color: red } [data-low] { color: blue } } @layer b { .k { color: revert-layer } }");
+		CHECK(color_of(p, "x") == RED);
+		CHECK(color_of(p, "y") == BLUE);
+	}
+	{
+		// Style attribute: it is in the unlayered layer, so it rolls back to the layers.
+		Page p(html, "@layer a { p { color: red } }");
+		CHECK(color_of(p, "y") == RED);
+	}
+	{
+		// !important reverses the layers: rolling back from an important declaration goes to the layers that came after it.
+		Page p(html, "@layer a, b; @layer a { #x { color: red !important } } @layer b { #x { color: blue !important } #x { color: green } }");
+		CHECK(color_of(p, "x") == RED);
+		Page q(html, "@layer a, b; @layer a { #x { color: revert-layer !important } } @layer b { #x { color: blue !important } }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		// A shorthand rolls back its longhands one by one.
+		Page p("<div id='x'>t</div>", "@layer a { #x { margin-left: 5px; margin-top: 9px } } #x { margin: revert-layer; margin-top: 2px }");
+		CHECK(p.computed("x", "margin-left") == "5px");
+		CHECK(p.computed("x", "margin-top") == "2px");
+	}
+}
+
+TEST_CASE("[HtmlUI][Cascade] @scope nested in a style rule: the prelude is relative to the rule, & is the rule") {
+	const String html = "<div class='in' id='out'><div class='card' id='c'><p id='a'>t</p><div class='in' id='i'><p id='b'>t</p></div></div></div>";
+	{
+		// `.in` means `.card .in`: the .in outside the card is no scope root.
+		Page p(html, ".card { @scope (.in) { p { color: red } } }");
+		CHECK(color_of(p, "a") != RED);
+		CHECK(color_of(p, "b") == RED);
+	}
+	{
+		// `(&)`: the rule itself is the root; :scope in the body is it.
+		Page p(html, ".card { @scope (&) { :scope > p { color: red } } }");
+		CHECK(color_of(p, "a") == RED);
+		CHECK(color_of(p, "b") != RED);
+	}
+	{
+		// The limit is relative too, and declarations directly in the block go to the root.
+		Page p(html, ".card { @scope (&) to (.in) { p { color: red } } }");
+		CHECK(color_of(p, "a") == RED);
+		CHECK(color_of(p, "b") != RED);
+		Page q(html, ".card { @scope (.in) { color: blue } }");
+		CHECK(color_of(q, "i") == BLUE);
+		CHECK(color_of(q, "c") != BLUE);
+	}
+	{
+		// Without a prelude, Chrome 159 gives a @scope in a style rule no root: nothing matches.
+		Page p(html, ".card { @scope { p { color: red } :scope { color: red } } }");
+		CHECK(color_of(p, "a") != RED);
+		CHECK(color_of(p, "c") != RED);
+	}
 }
 
 } // namespace TestHtmlUICascade

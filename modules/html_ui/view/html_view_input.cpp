@@ -1245,7 +1245,8 @@ void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
 		// focus() on an element that cannot take focus does nothing, like the DOM method.
 		return;
 	}
-	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node);
+	// Like Chrome: what takes keyboard input (a text field, a select) shows its ring however it was focused; a button or a link only after a key.
+	const bool focus_visible = p_focus_visible || keyboard_modality || _is_text_input(p_node) || (dom.is_alive(p_node) && dom.get(p_node).tag == names().select);
 	_set_focus(p_node, focus_visible);
 	if (!has_focus() && is_inside_tree() && focus_on_click) {
 		grab_focus();
