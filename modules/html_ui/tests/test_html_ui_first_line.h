@@ -197,4 +197,97 @@ TEST_CASE("[HtmlUI][FirstLine] ::first-letter floated is a drop cap the text wra
 	memdelete(view);
 }
 
+static const Box &box_of(HtmlView *p_view, const String &p_id) {
+	const LayoutTree &tree = p_view->get_layout_tree();
+	const NodeId node = p_view->get_dom().get_element_by_id(StringName(p_id));
+	const BoxId *id = tree.node_to_box.getptr(node);
+	REQUIRE(id != nullptr);
+	return tree.boxes[*id];
+}
+
+TEST_CASE("[HtmlUI][FirstLine] a ::first-line background is one rectangle behind the first line, in the first line's own font") {
+	HtmlView *view = make("<p id='a'>First line with a background and then more words so that the paragraph wraps onto a second line.</p><p id='b'>Plain paragraph that wraps over several lines, with no first line background at all in it.</p>",
+			"#a::first-line{background:#ff0000} #a{background:#0000ff} #a::first-line{font-size:30px}");
+	const Box &a = box_of(view, "a");
+	REQUIRE(a.first_line_style != nullptr);
+	REQUIRE(a.inline_fragments.size() == 1);
+	CHECK(a.first_line_style->background_color == Color(1, 0, 0)); // the block's own blue is not the first line's
+	const Rect2 rect = a.inline_fragments[0].border_rect;
+	const Vector<TextRun> runs = runs_of(view, "a");
+	// It covers the content of the first line, at the height of a 30px font's content area (taller than the 20px line).
+	CHECK(rect.position.x == runs[0].fragments[0].rect.position.x);
+	CHECK(rect.size.x == doctest::Approx(runs[0].fragments[0].rect.size.x).epsilon(0.02));
+	CHECK(rect.size.y > 30.0f);
+	CHECK(box_of(view, "b").first_line_style == nullptr);
+	CHECK(box_of(view, "b").inline_fragments.is_empty());
+	// No background declared: no rectangle, even when the block has one.
+	memdelete(view);
+	view = make("<p id='a'>Only the block has a background and the first line is bigger than the rest of the text of it.</p>", "#a{background:#0000ff} #a::first-line{font-size:30px}");
+	CHECK(box_of(view, "a").first_line_style == nullptr);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FirstLine] a ::first-line background paints before the text, once, and not on the other lines") {
+	HtmlView *view = make("<p id='a'>First line with a background and then more words so that the paragraph wraps onto a second line.</p>", "#a::first-line{background:#ff0000;background-image:linear-gradient(red,blue)}");
+	view->set_size(Size2(300, 400));
+	view->update_now();
+	const DisplayList &list = view->get_display_list();
+	int boxes = 0;
+	int texts = 0;
+	int first_text = -1;
+	int first_box = -1;
+	for (int i = 0; i < (int)list.ops.size(); i++) {
+		if (list.ops[i].type == PAINT_BOX && list.ops[i].color == Color(1, 0, 0)) {
+			boxes++;
+			first_box = first_box < 0 ? i : first_box;
+		} else if (list.ops[i].type == PAINT_TEXT) {
+			texts++;
+			first_text = first_text < 0 ? i : first_text;
+		}
+	}
+	CHECK(boxes == 1);
+	CHECK(texts >= 2);
+	CHECK(first_box < first_text);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FirstLine] text-transform maps with the full case mapping, so the first line's length can differ from the text's") {
+	HtmlView *view = make("<p id='a'>stra&szlig;e</p><p id='b'>&szlig;</p><p id='c'>&#304;</p><p id='d'>&#931;&#931;</p>",
+			"#a{text-transform:uppercase} #b{text-transform:capitalize} #c{text-transform:lowercase} #d{text-transform:lowercase}");
+	CHECK(runs_of(view, "a")[0].text == "STRASSE");
+	CHECK(runs_of(view, "b")[0].text == "Ss");
+	CHECK(runs_of(view, "c")[0].text == String("i") + String::chr(0x307));
+	CHECK(runs_of(view, "d")[0].text == String::chr(0x3C3) + String::chr(0x3C2)); // the last sigma of a word is the final form
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FirstLine] a ::first-line that changes the text's length ends the first line where its own text ends") {
+	// In upper case the first line is "GROSSE STRASSE UND" (the sharp s is two letters); the rest of the text is not transformed.
+	HtmlView *view = make("<p id='a'>Gro&szlig;e Stra&szlig;e und fu&szlig;ball spielen die Mei&szlig;ner Stra&szlig;enkinder.</p>", "#a::first-line{text-transform:uppercase} #a{width:200px}");
+	const Vector<TextRun> runs = runs_of(view, "a");
+	REQUIRE(runs.size() == 1);
+	REQUIRE(runs[0].fragments.size() >= 2);
+	const String text = runs[0].text;
+	CHECK(text.begins_with("GROSSE STRASSE UND "));
+	CHECK(text.substr(19, 4) == "fu" + String::chr(0xDF) + "b");
+	CHECK(runs[0].fragments[0].text_end <= 19);
+	CHECK(runs[0].fragments[1].text_start >= 18);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FirstLine] a ::first-line text-transform applies on top of the box's own, as Chrome composes them") {
+	HtmlView *view = make("<p id='a'>mixed case words here and there and more words follow in this paragraph.</p>"
+						  "<p id='b'>mixed case words here and there and more words follow in this paragraph.</p>"
+						  "<p id='c'>Mixed Case Words here and there and more words follow in this paragraph.</p>",
+			"#a{text-transform:uppercase} #a::first-line{text-transform:capitalize} #b{text-transform:uppercase} #b::first-line{text-transform:none} #c{text-transform:uppercase} #c::first-line{text-transform:lowercase}");
+	// Capitalising upper case text, or saying `none`, leaves the first line upper case; the lines below are upper case too.
+	CHECK(runs_of(view, "a")[0].text.begins_with("MIXED CASE WORDS HERE AND THERE AND MORE WORDS FOLLOW"));
+	CHECK(runs_of(view, "b")[0].text.begins_with("MIXED CASE WORDS HERE AND THERE AND MORE WORDS FOLLOW"));
+	// Lower casing upper case text lowers it, on the first line only.
+	const TextRun c = runs_of(view, "c")[0];
+	CHECK(c.text.begins_with("mixed case words here and there"));
+	CHECK(c.text.ends_with("PARAGRAPH."));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIFirstLine

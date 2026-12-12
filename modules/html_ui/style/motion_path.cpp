@@ -609,6 +609,13 @@ MotionSample compute_motion(const ComputedStyle &p_style, const Rect2 &p_rect, c
 	if (!boxes.valid) {
 		boxes.border = boxes.padding = boxes.content = p_rect;
 	}
+	// Chrome 159 measures against a containing block of no size, sitting at its origin, when the element's border box is exactly at
+	// the origin of its containing block's border box (to 1/64 px, the layout unit): a ray with no `at` and a normal offset-position
+	// starts at that corner instead of at the centre, `closest-side` and the like are 0, percentages of a shape or a coord-box path are
+	// of 0. Not so when the containing block is the initial one (probed with 66 scenarios: rayq_* in offset_path.json).
+	if (boxes.valid && !boxes.initial_containing_block && Math::abs(p_rect.position.x - boxes.border.position.x) < 1.0f / 64.0f && Math::abs(p_rect.position.y - boxes.border.position.y) < 1.0f / 64.0f) {
+		boxes.border = boxes.padding = boxes.content = Rect2(boxes.border.position, Vector2());
+	}
 	const Rect2 ref = motion_reference_box(m, boxes);
 	const Vector2 own_size = p_rect.size;
 	switch (m.path) {

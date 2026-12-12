@@ -1076,6 +1076,24 @@ class Builder {
 			if (!piece_last) {
 				border.radii[2] = border.radii[3] = Vector2();
 			}
+			// A fieldset's rendered legend (HTML Rendering 15.5.12): the border starts at the middle of the legend and is broken where it is.
+			bool legend_gap = false;
+			Rect2 legend_rect;
+			if (dom && b.node != INVALID_NODE && dom->is_alive(b.node) && dom->get(b.node).tag == StringName("fieldset") && piece_first) {
+				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					const Box &cb = box(c);
+					if (cb.node != INVALID_NODE && !cb.anonymous && dom->get(cb.node).type == NODE_ELEMENT && dom->get(cb.node).tag == StringName("legend")) {
+						legend_rect = cb.border_rect;
+						const float dy = (legend_rect.size.y - fb.border.top) * 0.5f;
+						if (dy > 0.0f && cb.style && cb.style->position != POSITION_ABSOLUTE && cb.style->position != POSITION_FIXED && cb.style->float_side == 0) {
+							border.rect.position.y += dy;
+							border.rect.size.y -= dy;
+							legend_gap = fb.border.top > 0.0f;
+						}
+						break;
+					}
+				}
+			}
 			const RoundedRect padding = inset_shape(border, fb.border);
 			const RoundedRect content = inset_shape(padding, fb.padding);
 
@@ -1103,7 +1121,7 @@ class Builder {
 				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path, ctx.gate);
 			}
 
-			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
+			if (!legend_gap && !has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
 				// The common case in one op: background and borders of the same SDF.
 				PaintOp op = make_box_op(fb, *st, border, has_bg_color, !use_bi);
 				emit(op);
@@ -1128,12 +1146,41 @@ class Builder {
 				if (has_inset) {
 					emit_shadows(*st, padding, true);
 				}
-				if (has_border) {
+				if (has_border && legend_gap) {
+					// Three pieces of the one border: left of the legend, right of it, and under the top edge where the legend is.
+					const Rect2 r = border.rect.grow(1.0f);
+					const float band = border.rect.position.y + fb.border.top;
+					const Rect2 pieces[3] = {
+						Rect2(r.position, Vector2(legend_rect.position.x - r.position.x, r.size.y)),
+						Rect2(Vector2(legend_rect.position.x + legend_rect.size.x, r.position.y), Vector2(r.position.x + r.size.x - legend_rect.position.x - legend_rect.size.x, r.size.y)),
+						Rect2(Vector2(legend_rect.position.x, band), Vector2(legend_rect.size.x, r.position.y + r.size.y - band)),
+					};
+					for (const Rect2 &piece : pieces) {
+						if (piece.size.x <= 0.0f || piece.size.y <= 0.0f) {
+							continue;
+						}
+						RoundedRect clip;
+						clip.rect = piece;
+						push_clip(clip, p_id);
+						emit(border_op);
+						emit_simple(PAINT_POP_CLIP, p_id);
+					}
+				} else if (has_border) {
 					emit(border_op);
 				}
 			}
 			if (use_bi) {
 				emit_border_image(fb, *st, bi_img);
+			}
+			if (st->edge_color.a > 0.0f) {
+				// The native look's 1px edge (-godot-edge-color): a ring on the outermost pixel of the border box, over the background.
+				PaintOp edge = make_box_op(fb, *st, border, false, false);
+				for (int i = 0; i < 4; i++) {
+					edge.border_widths[i] = 1.0f;
+					edge.border_colors[i] = st->edge_color;
+					edge.border_styles[i] = BORDER_SOLID;
+				}
+				emit(edge);
 			}
 
 			if (whole) {
@@ -1388,7 +1435,7 @@ class Builder {
 		static const StringName img_tag = StringName("img"), slot_tag = StringName("godot-slot"), input_tag = StringName("input"), svg_tag = StringName("svg"), canvas_tag = StringName("canvas"), video_tag = StringName("video"), lottie_tag = StringName("lottie"), iframe_tag = StringName("iframe");
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
-		} else if (node.tag == img_tag) {
+		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, StringName("type")) && dom->get_attribute(b.node, StringName("type"))->strip_edges().to_lower() == "image")) {
 			const String *src = dom->get_attribute(b.node, StringName("src"));
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
@@ -1797,6 +1844,31 @@ class Builder {
 		}
 	}
 
+	// A scrollbar button's triangle as rows (columns, for a horizontal bar) of whole pixels, as Chrome draws it: the tip row is 1 px wide
+	// (2 on a thin bar) and each row after it grows by 2; a pressed arrow loses its base row.
+	void emit_scrollbar_arrow(const ScrollbarArrow &p_arrow) {
+		if (p_arrow.rect.size.x <= 0.0f || p_arrow.rect.size.y <= 0.0f || p_arrow.color.a <= 0.0f) {
+			return;
+		}
+		const bool vertical = p_arrow.direction < 2;
+		const bool tip_first = p_arrow.direction == 0 || p_arrow.direction == 2; // up and left: the base is the last row
+		const int rows = (int)(vertical ? p_arrow.rect.size.y : p_arrow.rect.size.x);
+		const float across = vertical ? p_arrow.rect.size.x : p_arrow.rect.size.y;
+		for (int i = 0; i < rows; i++) {
+			const int from_tip = tip_first ? i : rows - 1 - i;
+			if (p_arrow.pressed && from_tip == rows - 1) {
+				continue;
+			}
+			const float w = p_arrow.thin ? 2.0f * (from_tip + 1) : 2.0f * from_tip + 1.0f;
+			const float off = (across - w) * 0.5f;
+			if (vertical) {
+				emit_flat(Rect2(p_arrow.rect.position.x + off, p_arrow.rect.position.y + i, w, 1.0f), p_arrow.color);
+			} else {
+				emit_flat(Rect2(p_arrow.rect.position.x + i, p_arrow.rect.position.y + off, 1.0f, w), p_arrow.color);
+			}
+		}
+	}
+
 	// The scrollbars of p_box (0 is the document), over its content. False when the view draws none for it.
 	bool emit_scrollbars(BoxId p_box) {
 		if (!ctx.scrollbars) {
@@ -1820,6 +1892,10 @@ class Builder {
 				emit_flat(bar.track, bar.track_color);
 			}
 			emit_scrollbar_part(bar.thumb, bar.thumb_style, bar.thumb_color, bar.thumb_radius, p_box);
+			if (!bar.overlay) {
+				emit_scrollbar_arrow(bar.arrows[0]);
+				emit_scrollbar_arrow(bar.arrows[1]);
+			}
 		}
 		if (vis.corner.size.x > 0.0f && vis.corner.size.y > 0.0f) {
 			emit_scrollbar_part(vis.corner, vis.corner_style, vis.corner_color, 0.0f, p_box);
@@ -1905,6 +1981,27 @@ class Builder {
 		}
 	}
 
+	// The background of a block's ::first-line: one rectangle behind the line's content, painted before the inline content like the
+	// background of an inline box around that line would be.
+	void emit_first_line_decor(BoxId p_id) {
+		const Box &b = box(p_id);
+		const ComputedStyle *st = b.style;
+		if (!b.first_line_style || b.inline_fragments.is_empty() || !st || st->visibility != VISIBILITY_VISIBLE) {
+			return;
+		}
+		const ComputedStyle &fl = *b.first_line_style;
+		RoundedRect shape;
+		shape.rect = b.inline_fragments[0].border_rect;
+		if (fl.background_color.a > 0.0f) {
+			Box tmp;
+			tmp.border_rect = shape.rect;
+			emit(make_box_op(tmp, fl, shape, true, false));
+		}
+		for (int i = fl.background_layers.size() - 1; i >= 0; i--) {
+			emit_background_layer(fl.background_layers[i], shape, shape, shape, st->image_rendering >= 3);
+		}
+	}
+
 	void walk_inline(BoxId p_parent) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
 			if (skipped_in_flow(c)) {
@@ -1926,6 +2023,7 @@ class Builder {
 				case BOX_BLOCK_CONTAINER:
 				case BOX_FLEX:
 				case BOX_GRID:
+					emit_first_line_decor(c);
 					walk_inline(c);
 					break;
 				default:
@@ -2660,6 +2758,7 @@ class Builder {
 			if (b.has_border_override && st && st->border_collapse) {
 				emit_collapsed_borders(p_id);
 			}
+			emit_first_line_decor(p_id);
 			walk_inline(p_id);
 			paint_list(lists.zero);
 			paint_list(lists.pos);

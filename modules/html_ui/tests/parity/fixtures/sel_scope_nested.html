@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_scope_nested</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+p{margin:0;height:10px;width:50px;background:#ddd}
+div{overflow:visible}
+
+
+.t1 { @scope (.in) { p { width: 61px } } }
+.t2 { @scope { p { width: 62px } } }
+.t3 { @scope { :scope p { width: 63px } } }
+.t4 { @scope { :scope { width: 64px } } }
+.t5 { @scope (.q) { :scope p { width: 65px } & { height: 15px } } }
+.t6 { @scope { @media all { p { width: 66px } } } }
+.t7 { color: red; @scope (.in) { color: blue; } }
+.t8 { @scope (.in) { & > p { width: 68px } } }
+.t9 { @scope (&) { p { width: 69px } } }
+.t10 { @scope (&) to (.lim) { p { width: 70px } } }
+.t11 { & > div { @scope (.in) { p { width: 71px } } } }
+.t12 { @scope (:scope) { p { width: 72px } } }
+</style>
+</head>
+<body>
+<div class=in><p id=o1>x</p></div>
+<div class=t1><p id=a1>x</p><div class=in><p id=b1>x</p></div></div>
+<div class=t2 id=r2><p id=a2>x</p><div class=in><p id=b2>x</p></div></div>
+<div class=t3 id=r3><p id=a3>x</p><div class=in><p id=b3>x</p></div></div>
+<div class=t4 id=r4>x</div>
+<div class=t5><div class=q id=q5><p id=a5>x</p></div></div>
+<div class=t6><p id=a6>x</p></div>
+<div class=t7 id=r7><div class=in id=a7>x</div><p>x</p></div>
+<div class=t8><div class=in><p id=a8>x</p></div><p id=b8>x</p></div>
+<div class=t9><p id=a9>x</p><div class=lim></div></div>
+<div class=t10><p id=a10>x</p><div class=lim><p id=b10>x</p></div></div>
+<div class=t11><div><div class=in><p id=a11>x</p></div></div></div>
+<div class=t12><p id=a12>x</p></div>
+</body>
+</html>

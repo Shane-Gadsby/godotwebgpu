@@ -32,9 +32,13 @@
 
 #include "scene/gui/box_container.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/named_color_source.h"
 
 class Button;
 class CodeEdit;
+class ColorPicker;
+class ColorPresetButton;
+class PopupPanel;
 class Label;
 class ScrollContainer;
 
@@ -75,6 +79,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 		Dictionary decl;
 		Control *line = nullptr;
 		class CheckBox *check = nullptr;
+		ColorPresetButton *swatch = nullptr; // A value that is a colour (or a var() that resolves to one): click to pick another.
 		HtmlUIStyleField *name = nullptr;
 		HtmlUIStyleField *value = nullptr;
 		bool is_new = false;
@@ -99,6 +104,14 @@ class HtmlUIStylesPane : public VBoxContainer {
 	Label *source_label = nullptr;
 	CodeEdit *source_view = nullptr;
 	Control *source_box = nullptr;
+
+	// The colour picker of the swatches: one popup for the pane, so it survives the rows being rebuilt after every edit. It targets a
+	// declaration by its rule's key and property. Choosing a stylesheet variable writes var(--name), any other colour a hex value.
+	PopupPanel *color_popup = nullptr;
+	ColorPicker *color_picker = nullptr;
+	String color_rule_key;
+	String color_property;
+	String color_named_variable; // Set by named_color_picked, used (and cleared) by the color_changed that follows it.
 
 	Array sections;
 	Array deferred_sections;
@@ -142,6 +155,11 @@ class HtmlUIStylesPane : public VBoxContainer {
 	void _field_focus_exited();
 	void _flush_deferred();
 	void _source_toggled(bool p_on);
+	void _color_swatch_pressed(int p_row);
+	void _color_named_picked(const String &p_name, const Ref<NamedColorSource> &p_source, const Dictionary &p_entry);
+	void _color_changed(const Color &p_color);
+	Row *_find_color_row() const;
+	void _ensure_color_popup();
 	Row *_find_row(const String &p_selector, const String &p_property, bool p_disabled = false) const;
 
 protected:
@@ -170,6 +188,12 @@ public:
 	bool test_remove(const String &p_selector, const String &p_property);
 	bool test_add(const String &p_selector, const String &p_name, const String &p_value);
 	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
+	// The pick a user makes in the swatch's colour picker: a free colour, or (p_variable not empty) a stylesheet variable, which
+	// the picker offers with the colour it has. False when no such row has a swatch.
+	bool test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable = String());
+	// Whether the row shows a colour swatch, and its colour.
+	bool test_get_swatch(const String &p_selector, const String &p_property, Color &r_color) const;
+	ColorPicker *get_color_picker() const { return color_picker; }
 
 	HtmlUIStylesPane();
 	~HtmlUIStylesPane();

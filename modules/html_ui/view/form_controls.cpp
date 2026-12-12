@@ -622,6 +622,9 @@ NodeId FormControls::selected_option(const Dom &p_dom, NodeId p_select) {
 	if (selected != INVALID_NODE) {
 		return selected;
 	}
+	if (is_list_box_select(p_dom, p_select)) {
+		return INVALID_NODE; // a list box starts with nothing selected; only a drop-down picks its first option
+	}
 	for (NodeId o : options) {
 		if (!p_dom.has_attribute(o, names().disabled)) {
 			return o;
@@ -1241,11 +1244,12 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 	const NodeId thumb = _find_part(dom, p_node, "slider-thumb");
 	HashMap<NodeId, BoxId>::ConstIterator tit = track != INVALID_NODE ? p_view.layout_tree.node_to_box.find(track) : HashMap<NodeId, BoxId>::ConstIterator();
 	if (tit) {
-		c = p_view.layout_tree.boxes[tit->value].border_rect;
+		c = p_view.layout_tree.boxes[tit->value].content_rect(); // the thumb travels inside the track's border
 	}
 	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
 	if (hit) {
-		thumb_w = p_view.layout_tree.boxes[hit->value].border_rect.size.x;
+		const Box &tb = p_view.layout_tree.boxes[hit->value];
+		thumb_w = tb.border_rect.size.x + tb.margin.left + tb.margin.right; // the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
 	}
 	const float r = thumb_w * 0.5f;
 	const float usable = MAX(1.0f, c.size.x - 2.0f * r);
@@ -2160,7 +2164,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			break;
 		case KIND_BUTTON: {
 			value = p_dom.get_display_attribute(p_node, names().value); // localisation
-			if (value.is_empty()) {
+			if (value.is_empty() && !p_dom.has_attribute(p_node, names().value)) { // value="" is an empty label, not the default one
 				const String t = attr_of(p_dom, p_node, names().type).strip_edges().to_lower();
 				value = t == "submit" ? "Submit" : (t == "reset" ? "Reset" : "");
 			}
@@ -2244,11 +2248,19 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			return;
 		}
 		const int size = MAX(1, (int)Math::round(style->font_size));
-		float asc = Math::round(font->get_ascent(size));
-		float desc = Math::round(font->get_descent(size));
-		if (desc < font->get_descent(size) && asc >= 1.0f) {
-			desc += 1.0f;
-			asc -= 1.0f;
+		// The primary face's metrics, as the layout measures them (Font::get_ascent() is the maximum over the fallback faces too, which a
+		// text field's line is not: it would sit a pixel or two off the line the layout made room for).
+		float asc = 0.0f, desc = 0.0f;
+		{
+			TypedArray<RID> rids = font->get_rids();
+			if (!rids.is_empty()) {
+				const float k = style->font_size / 1000.0f;
+				asc = Math::round(ts->font_get_ascent(rids[0], 1000) * k);
+				desc = Math::round(ts->font_get_descent(rids[0], 1000) * k);
+			} else {
+				asc = Math::round(font->get_ascent(size));
+				desc = Math::round(font->get_descent(size));
+			}
 		}
 		st.ascent = asc;
 		st.text_height = asc + desc;

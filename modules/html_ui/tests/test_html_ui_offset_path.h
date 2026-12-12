@@ -34,6 +34,8 @@
 #include "core/io/json.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/paint/display_list.h"
 #include "modules/html_ui/view/html_animation.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -173,6 +175,125 @@ TEST_CASE("[HtmlUI][OffsetPath] a style keeps no MotionStyle until an offset pro
 	CHECK(css_copy_motion_property(CSS_PROP_OFFSET_PATH, other, copy));
 	CHECK(copy.motion_box.is_null());
 	CHECK_FALSE(copy.has_transform());
+}
+
+// What a url(#id) follows is the live document: the box moves when the path's data changes, when the target stops being rendered
+// (display: none, or removed) and when it comes back.
+TEST_CASE("[HtmlUI][OffsetPath] a url(#id) path follows its target's d, display and removal") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>body{margin:0}#a{position:absolute;left:0;top:0;width:40px;height:20px;offset-path:url(#p);offset-distance:50px;offset-rotate:0deg;offset-anchor:left top}</style>"
+						   "<div id=a></div><svg width=300 height=100><defs><path id=p d='M 10 20 L 210 20'/></defs></svg>");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(60, 20)));
+	// The data changes: the element moves without anything else being touched.
+	view->get_element_by_id("p")->set_attribute("d", "M 10 100 L 210 100");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(60, 100)));
+	// Not rendered: as a missing target, the element sits with its anchor on the origin of an empty path (its own position).
+	view->get_element_by_id("p")->set_style("display", "none");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(0, 0)));
+	view->get_element_by_id("p")->set_style("display", "");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(60, 100)));
+	// An ancestor that is not rendered counts the same, and display: contents (no box of its own) too.
+	view->get_element_by_id("p")->set_style("display", "contents");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(0, 0)));
+	view->get_element_by_id("p")->set_style("display", "");
+	view->get_element_by_id("p")->get_parent()->set_style("display", "none");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(0, 0)));
+	view->get_element_by_id("p")->get_parent()->set_style("display", "");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(60, 100)));
+	// Hidden and transparent are still rendered.
+	view->get_element_by_id("p")->set_style("visibility", "hidden");
+	view->get_element_by_id("p")->set_style("opacity", "0");
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(60, 100)));
+	view->get_element_by_id("p")->remove();
+	view->update_now();
+	CHECK(a->get_transformed_bounding_rect().position.is_equal_approx(Vector2(0, 0)));
+	memdelete(view);
+}
+
+// Where the element is drawn, read from the display list the painter was given (not from the geometry queries, which work the matrix
+// out again): the origin of the transform of its layer, or the origin when the element has none.
+static bool painted_origin(HtmlView *p_view, const Ref<HtmlElement> &p_element, Vector2 &r_origin) {
+	const LayoutTree &tree = p_view->get_layout_tree();
+	HashMap<NodeId, BoxId>::ConstIterator it = tree.node_to_box.find(p_element->get_node());
+	if (!it) {
+		return false;
+	}
+	r_origin = Vector2(); // no layer: nothing moves it
+	for (const PaintOp &op : p_view->get_display_list().ops) {
+		if (op.type == PAINT_PUSH_LAYER && op.box == it->value) {
+			r_origin = op.transform.get_origin();
+			break;
+		}
+	}
+	return true;
+}
+
+// The element is repainted where the path now is, not only when its own style or layout changed.
+TEST_CASE("[HtmlUI][OffsetPath] a url(#id) element is repainted when its path's data, display or presence changes") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<style>body{margin:0}#a{position:absolute;left:0;top:0;width:40px;height:20px;background:red;offset-path:url(#p);offset-distance:50px;offset-rotate:0deg;offset-anchor:left top}</style>"
+						   "<div id=a></div><svg width=300 height=100><defs><path id=p d='M 10 20 L 210 20'/></defs></svg>");
+	view->update_now();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> p = view->get_element_by_id("p");
+	Vector2 origin;
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK(origin.is_equal_approx(Vector2(60, 20)));
+	p->set_attribute("d", "M 10 100 L 210 100");
+	view->update_now();
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK_MESSAGE(origin.is_equal_approx(Vector2(60, 100)), "after d changed: ", String(Variant(origin)));
+	p->set_style("display", "none");
+	view->update_now();
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK_MESSAGE(origin.is_equal_approx(Vector2(0, 0)), "after display: none: ", String(Variant(origin)));
+	p->set_style("display", "");
+	view->update_now();
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK_MESSAGE(origin.is_equal_approx(Vector2(60, 100)), "after display came back: ", String(Variant(origin)));
+	// A target that appears later (the element named a path that did not exist yet).
+	a->set_style("offset-path", "url(#later)");
+	view->update_now();
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK(origin.is_equal_approx(Vector2(0, 0)));
+	Ref<HtmlElement> svg = view->query_selector("svg");
+	svg->set_inner_html("<path id='later' d='M 0 150 L 200 150'/>");
+	view->update_now();
+	REQUIRE(painted_origin(view, a, origin));
+	CHECK_MESSAGE(origin.is_equal_approx(Vector2(50, 150)), "after the target was added: ", String(Variant(origin)));
+	memdelete(view);
+}
+
+// The same inside layers the painter keeps (an opacity group, a scroller), with the path in another part of the page.
+TEST_CASE("[HtmlUI][OffsetPath] a url(#id) element in a kept layer is repainted when its path's data changes") {
+	const char *wrappers[] = { "opacity:0.5", "overflow:auto;height:150px", "will-change:transform", "position:relative;z-index:2" };
+	for (const char *w : wrappers) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(400, 300));
+		view->load_html_string(String("<style>body{margin:0}#a{position:relative;width:40px;height:20px;background:red;offset-path:url(#p);offset-distance:50px;offset-rotate:0deg;offset-anchor:left top}</style>") +
+				"<div id=w style='" + w + "'><div id=a></div></div><div id=other>text</div><svg width=300 height=100><defs><path id=p d='M 10 20 L 210 20'/></defs></svg>");
+		view->update_now();
+		Ref<HtmlElement> a = view->get_element_by_id("a");
+		Vector2 before;
+		REQUIRE(painted_origin(view, a, before));
+		view->get_element_by_id("p")->set_attribute("d", "M 10 90 L 210 90");
+		view->update_now();
+		Vector2 after;
+		REQUIRE(painted_origin(view, a, after));
+		CHECK_MESSAGE(Math::is_equal_approx(after.y - before.y, 70.0f), w, ": the element moved from ", String(Variant(before)), " to ", String(Variant(after)), ", the path moved 70 px");
+		memdelete(view);
+	}
 }
 
 TEST_CASE("[HtmlUI][OffsetPath] a percentage that is written or mixed in stays one at zero, as in Chrome") {

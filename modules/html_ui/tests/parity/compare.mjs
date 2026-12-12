@@ -57,6 +57,15 @@ export function compareDump(ref, res, tol = 0.5) {
 				geom.push({path: k, id: rb.id, what: a, expected: rb[a], actual: gb[a], delta: Number.isNaN(d) ? Infinity : d});
 			}
 		}
+		if (rb.scroll) {
+			// scrollWidth and scrollHeight are whole numbers in Chrome (rounded from 1/64 px): compared like a box edge.
+			for (let i = 0; i < 2; i++) {
+				const d = Math.abs((gb.scroll?.[i] ?? NaN) - rb.scroll[i]);
+				if (!(d <= tol + EPS + 0.5)) {
+					geom.push({path: k, id: rb.id, what: i === 0 ? "scrollWidth" : "scrollHeight", expected: rb.scroll[i], actual: gb.scroll?.[i], delta: Number.isNaN(d) ? Infinity : d});
+				}
+			}
+		}
 		const rt = rb.text || [];
 		const gt = gb.text || [];
 		if (rt.length !== gt.length) {

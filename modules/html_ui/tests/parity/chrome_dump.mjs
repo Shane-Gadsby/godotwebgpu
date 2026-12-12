@@ -57,6 +57,10 @@ function findPlaywright() {
 function pageWalker() {
 	const r3 = (v) => Math.round(v * 1000) / 1000;
 	const sx = window.scrollX, sy = window.scrollY;
+	// <meta name="parity-scroll">: the fixture is about scrollable overflow, so every scroll container (overflow hidden, scroll or auto,
+	// html and body aside) also reports scrollWidth and scrollHeight; compare.mjs checks them when the reference has them.
+	const wantScroll = !!document.querySelector('meta[name="parity-scroll"]');
+	const SCROLLY = new Set(["hidden", "scroll", "auto"]);
 	const boxes = [];
 	const SKIP_TAGS = new Set(["head", "br", "wbr", "script", "style", "link", "meta", "title", "template", "noscript"]);
 	function nth(el) {
@@ -93,7 +97,11 @@ function pageWalker() {
 					text.push([r3(q.x + sx), r3(q.y + sy), r3(q.width), r3(q.height)]);
 				}
 			}
-			boxes.push({path: p, id: el.id || "", tag: tag, x: r3(b.x + sx), y: r3(b.y + sy), w: r3(b.width), h: r3(b.height), text: text});
+			const entry = {path: p, id: el.id || "", tag: tag, x: r3(b.x + sx), y: r3(b.y + sy), w: r3(b.width), h: r3(b.height), text: text};
+			if (wantScroll && tag !== "html" && tag !== "body" && (SCROLLY.has(cs.overflowX) || SCROLLY.has(cs.overflowY))) {
+				entry.scroll = [el.scrollWidth, el.scrollHeight];
+			}
+			boxes.push(entry);
 		}
 		for (const c of el.children) {
 			walk(c, p);
@@ -230,7 +238,10 @@ export async function main(argv) {
 		}
 		let browser, ctx, channelUsed, version, profile;
 		// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
-		const args = ["--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
+		// The engine formats dates and times as en-US does (12-hour times, month first), so the references do too, whatever the machine's locale is.
+		process.env.LANG = "en_US.UTF-8";
+		process.env.LANGUAGE = "en_US:en";
+		const args = ["--lang=en-US", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
 		if (!classic) {
 			args.unshift("--hide-scrollbars");
 		}

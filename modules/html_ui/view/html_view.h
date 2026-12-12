@@ -48,11 +48,11 @@
 #include "html_event.h"
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
-#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_media.h" // <canvas>, <video>, <iframe>
 #include "html_sound_theme.h" // UI sounds
 #include "html_view_interaction.h" // drag and drop, pointers, gestures
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
+#include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
 
 #include "core/templates/hash_map.h"
@@ -119,6 +119,12 @@ public:
 		MOTION_AUTO,
 		MOTION_NO_PREFERENCE,
 		MOTION_REDUCE,
+	};
+	// Whether the incidental UI sounds (hover, focus, drag, drop, change) play; press, open, close and error always do (view/html_view_sound.cpp).
+	enum SoundPreference {
+		SOUNDS_AUTO,
+		SOUNDS_NORMAL,
+		SOUNDS_REDUCED,
 	};
 	enum ContrastPreference {
 		CONTRAST_AUTO,
@@ -204,6 +210,8 @@ private:
 	HtmlUI::LayoutTree layout_tree;
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
+	bool suppress_navigation_transition = false; // a hot reload of the page that is shown is not a navigation
+	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
@@ -238,7 +246,7 @@ private:
 	void _limits_changed();
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
-	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack);
+	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
 	static void _bind_limits_methods();
 
@@ -359,7 +367,7 @@ private:
 	Ref<ShaderMaterial> color_vision_material;
 	class ColorRect *color_vision_rect = nullptr;
 	struct ProjectAccessibility { // html_ui/accessibility/* as last read
-		int color_scheme = 0, reduced_motion = 0, contrast = 0, forced_colors = 0, color_vision = 0;
+		int color_scheme = 0, reduced_motion = 0, reduced_sound = 0, contrast = 0, forced_colors = 0, color_vision = 0;
 		float text_scale = 1.0f, min_font_size = 0.0f;
 		bool color_vision_correction = false;
 	} project_a11y;
@@ -374,11 +382,16 @@ private:
 	Ref<HtmlSoundTheme> sound_theme;
 	StringName sound_bus;
 	bool sounds_enabled = true;
+	SoundPreference reduced_sound = SOUNDS_AUTO;
 	struct UiSoundState {
-		HashMap<String, uint64_t> last_played; // sound key -> time of the last request (usec)
+		// The view's own clock, in seconds of the time its frames were given (`_frame`'s delta: the engine's, so a --write-movie run,
+		// a paused tree and a time scale all keep the rate limit in step with what is shown, which the wall clock does not).
+		double clock = 0.0;
+		HashMap<String, double> last_played; // sound key -> `clock` at the last request
 		HashMap<String, Ref<AudioStream>> streams; // url -> loaded stream
 		LocalVector<ObjectID> players; // the AudioStreamPlayers this view made (internal children)
 		NodeRef hover_target; // the element the pointer last made a hover sound for
+		Vector<NodeRef> deferred_close; // popovers and dialogs the page closed behind the view's back (an attribute taken away): their close sound waits for the update to end
 		bool quiet_focus = false; // a dialog moving the focus into or out of itself: its open/close sound is the cue
 	} ui_sound;
 	Ref<HtmlSoundTheme> _effective_sound_theme() const;
@@ -386,7 +399,9 @@ private:
 	bool _ui_sound(SoundEvent p_event, HtmlUI::NodeId p_node, bool p_forced = false);
 	bool _ui_sound_request(const String &p_key, int p_event, HtmlUI::NodeId p_node, float p_volume_db, float p_pitch, bool p_forced);
 	bool _ui_sound_play(const String &p_key, float p_volume_db, float p_pitch);
+	// The stream a key names: a theme name, or a path (url(), res://, user://, uid://) that passes the resource gate. Null for none.
 	Ref<AudioStream> _ui_sound_stream(const String &p_key);
+	bool _ui_sound_reduced_skips(SoundEvent p_event) const;
 	// The element that owns the sound for a pointer event on p_node: the nearest focusable ancestor, else the nearest one whose
 	// own value for the event differs from its parent's (a rule written for it). INVALID_NODE for none, or a disabled control.
 	HtmlUI::NodeId _sound_target(HtmlUI::NodeId p_node, SoundEvent p_event) const;
@@ -821,8 +836,14 @@ public:
 	StringName get_sound_bus() const { return sound_bus; }
 	void set_sounds_enabled(bool p_enabled) { sounds_enabled = p_enabled; }
 	bool get_sounds_enabled() const { return sounds_enabled; }
+	void set_reduced_sound(SoundPreference p_preference) { reduced_sound = p_preference; }
+	SoundPreference get_reduced_sound() const { return reduced_sound; }
+	bool is_sound_reduced() const; // what the preference resolves to: the view's own, else the project's html_ui/accessibility/reduced_sound
+	double get_ui_sound_clock() const { return ui_sound.clock; }
 	StringName get_ui_sound_bus() const;
 	bool play_ui_sound(const String &p_sound, float p_volume_db = 0.0f, float p_pitch_scale = 1.0f);
+	// The stream a sound name or path plays here, or null: what a page's -godot-sound-* value, or play_ui_sound(), would play.
+	Ref<AudioStream> get_ui_sound_stream(const String &p_sound) { return _ui_sound_stream(p_sound); }
 	bool play_element_sound(HtmlUI::NodeId p_node, const String &p_event);
 	void set_stick_scroll_enabled(bool p_enabled) { stick_scroll_enabled = p_enabled; }
 	bool get_stick_scroll_enabled() const { return stick_scroll_enabled; }
@@ -1043,6 +1064,7 @@ VARIANT_ENUM_CAST(HtmlView::ScrollbarStyle);
 VARIANT_ENUM_CAST(HtmlView::DebugDraw);
 VARIANT_ENUM_CAST(HtmlView::ColorScheme);
 VARIANT_ENUM_CAST(HtmlView::MotionPreference);
+VARIANT_ENUM_CAST(HtmlView::SoundPreference);
 VARIANT_ENUM_CAST(HtmlView::ContrastPreference);
 VARIANT_ENUM_CAST(HtmlView::ForcedColors);
 VARIANT_ENUM_CAST(HtmlView::ColorVision);

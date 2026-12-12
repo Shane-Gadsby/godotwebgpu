@@ -243,6 +243,7 @@ struct StyleContext {
 	float root_font_size = 16.0f;
 	float text_scale = 1.0f; // MediaEnvironment::text_scale
 	float device_pixel_ratio = 1.0f; // MediaEnvironment::device_pixel_ratio (image-set() picks by it)
+	bool prefers_dark = false; // MediaEnvironment::prefers_dark (color-scheme: light dark follows it)
 	float absolute_scale = 1.0f; // Multiplies absolute and viewport lengths; set to text_scale only while font-size is parsed
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;
@@ -257,6 +258,10 @@ struct StyleContext {
 	// The writing mode of the element being styled (WritingMode), which the block-start and block-end properties and the inline
 	// ones resolve against with `rtl`; set like rtl, once `writing-mode` has been applied.
 	uint8_t wm = 0;
+	// The document is in quirks mode: width, margin, padding, border-width and a few more take a unitless length (px), and color,
+	// background-color and border-color a hex colour without its `#` (the Quirks Mode Standard's unitless length and hashless hex
+	// colour quirks); css_apply_longhand() handles both, shorthands only for margin, padding, border-width and border-color.
+	bool quirks = false;
 	const Dom *dom = nullptr; // For attr().
 	NodeId node = INVALID_NODE;
 	// Written by the font-size property: 0..7 for xx-small..xxx-large, 8 for any other value, -1 untouched.
@@ -303,6 +308,9 @@ bool css_parse_position(TokenReader &r_reader, const StyleContext &p_ctx, Length
 bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_out);
 String css_serialize_color(const Color &p_color); // "rgb(0, 0, 0)" / "rgba(0, 0, 0, 0.5)" as getComputedStyle does.
 bool css_named_color(const String &p_name, Color &r_out);
+// The scheme a style is drawn with: dark when color-scheme says dark alone, or light and dark while the user prefers dark.
+bool css_resolve_scheme_dark(uint8_t p_scheme, bool p_prefers_dark);
+bool css_dark_system_color(const String &p_name, Color &r_out); // the system colours Chrome changes under color-scheme: dark
 Color css_srgb_to_linear(const Color &p_c);
 Color css_linear_to_srgb(const Color &p_c);
 

@@ -193,18 +193,32 @@ vec4 draw_box(ivec2 b, float aa) {
 					sc = 0.0;
 				}
 			} else if (st >= 6) {
+				// groove, ridge, inset and outset (Blink's BoxBorderPainter): each band is the colour made darker or lighter,
+				// by the same rules as Color::Dark() and Color::Light(); black is the one special case (dark 0x54, light 0xa8).
+				bool tl = (side == 0 || side == 3);
 				bool dark = false;
 				if (st == 6) {
-					dark = u < 0.5;
+					dark = tl ? u < 0.5 : u >= 0.5;
 				} else if (st == 7) {
-					dark = u >= 0.5;
+					dark = tl ? u >= 0.5 : u < 0.5;
 				} else if (st == 8) {
-					dark = (side == 0 || side == 3);
+					dark = tl;
 				} else {
-					dark = (side == 1 || side == 2);
+					dark = !tl;
 				}
-				if (dark) {
-					bc.rgb *= 0.55;
+				float v = max(bc.r, max(bc.g, bc.b));
+				if (v <= 0.0) {
+					bc.rgb = vec3(dark ? 0.3294 : 0.6588);
+				} else if (dark) {
+					// Too dark already (nearer black than 0x202020): left alone, as Blink does.
+					if (dot(bc.rgb, bc.rgb) > 3.0 * 0.0156) {
+						bc.rgb *= max(0.0, (v - 0.33) / v);
+					}
+				} else {
+					vec3 w = vec3(1.0) - bc.rgb;
+					if (dot(w, w) > 3.0 * 0.0062) { // not nearer white than 0xEBEBEB
+						bc.rgb *= min(1.0, v + 0.33) / v;
+					}
 				}
 			}
 			col = over(vec4(bc.rgb, bc.a * band * sc), col);

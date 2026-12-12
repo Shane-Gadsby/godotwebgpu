@@ -378,6 +378,7 @@ void FlowCtx::apply_relative_offsets(BoxId p_root) {
 			} else if (!Math::is_nan(bottom)) {
 				dy = -bottom;
 			}
+			bx.rel_shift = Vector2(dx, dy);
 			if (dx != 0.0f || dy != 0.0f) {
 				shift_subtree(id, Vector2(dx, dy), true);
 				// The blocks a split inline holds between its pieces move with it (the later pieces are visited themselves).

@@ -32,9 +32,9 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
+#include "core/io/resource_uid.h"
 #include "core/math/math_funcs.h"
 #include "core/object/class_db.h"
-#include "core/os/os.h"
 #include "scene/audio/audio_stream_player.h"
 #include "servers/audio/audio_server.h"
 
@@ -95,18 +95,25 @@ StringName HtmlView::get_ui_sound_bus() const {
 
 Ref<AudioStream> HtmlView::_ui_sound_stream(const String &p_key) {
 	if (p_key.contains("://")) {
-		HashMap<String, Ref<AudioStream>>::Iterator it = ui_sound.streams.find(p_key);
+		// A file the page (or a script) names goes through the same gate as every other file a page reads, before the cache: a page
+		// that may not read res://secret.ogg gets no sound from it, whoever loaded it first. A uid:// is looked at as the path it names.
+		const String path = p_key.begins_with("uid://") ? ResourceUID::ensure_path(p_key) : p_key;
+		if (!gate.allows_path(path)) {
+			gate.warn_once("sound:" + path, vformat("HtmlView: the UI sound '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			return Ref<AudioStream>();
+		}
+		HashMap<String, Ref<AudioStream>>::Iterator it = ui_sound.streams.find(path);
 		if (it) {
 			return it->value;
 		}
 		Ref<AudioStream> stream;
-		if (ResourceLoader::exists(p_key)) {
-			stream = ResourceLoader::load(p_key, "AudioStream");
+		if (ResourceLoader::exists(path)) {
+			stream = ResourceLoader::load(path, "AudioStream");
 		}
 		if (stream.is_null()) {
-			WARN_PRINT_ONCE(vformat("HtmlView: the UI sound '%s' is not an audio stream.", p_key));
+			WARN_PRINT_ONCE(vformat("HtmlView: the UI sound '%s' is not an audio stream.", path));
 		}
-		ui_sound.streams[p_key] = stream;
+		ui_sound.streams[path] = stream;
 		return stream;
 	}
 	if (sound_theme.is_valid() && sound_theme->has_sound(p_key)) {
@@ -164,12 +171,12 @@ bool HtmlView::_ui_sound_play(const String &p_key, float p_volume_db, float p_pi
 }
 
 bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node, float p_volume_db, float p_pitch, bool p_forced) {
-	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	const double now = ui_sound.clock;
 	if (!p_forced) {
 		const Ref<HtmlSoundTheme> theme = _effective_sound_theme();
 		const double interval = theme.is_valid() ? theme->get_min_interval() : DEFAULT_MIN_INTERVAL;
-		HashMap<String, uint64_t>::ConstIterator it = ui_sound.last_played.find(p_key);
-		if (it && (double)(now - it->value) < interval * 1000000.0) {
+		HashMap<String, double>::ConstIterator it = ui_sound.last_played.find(p_key);
+		if (it && now - it->value < interval) {
 			return false; // the same sound a moment ago: a held D-pad or a fast wiggle of the pointer
 		}
 	}
@@ -185,8 +192,22 @@ bool HtmlView::_ui_sound_request(const String &p_key, int p_event, NodeId p_node
 	return true;
 }
 
+bool HtmlView::is_sound_reduced() const {
+	const SoundPreference preference = reduced_sound != SOUNDS_AUTO ? reduced_sound : (SoundPreference)project_a11y.reduced_sound;
+	return preference == SOUNDS_REDUCED;
+}
+
+// With the reduced preference the cues that come with every move of the pointer, the focus or a value (hover, focus, change, drag,
+// drop) are left out; the ones that answer a decision (press, open, close, error) stay.
+bool HtmlView::_ui_sound_reduced_skips(SoundEvent p_event) const {
+	if (!is_sound_reduced()) {
+		return false;
+	}
+	return p_event != ComputedStyle::SOUND_PRESS && p_event != ComputedStyle::SOUND_OPEN && p_event != ComputedStyle::SOUND_CLOSE && p_event != ComputedStyle::SOUND_ERROR;
+}
+
 bool HtmlView::_ui_sound(SoundEvent p_event, NodeId p_node, bool p_forced) {
-	if (p_node == INVALID_NODE || !dom.is_alive(p_node)) {
+	if (p_node == INVALID_NODE || !dom.is_alive(p_node) || _ui_sound_reduced_skips(p_event)) {
 		return false;
 	}
 	const ComputedStyle *st = _style_of(p_node);
@@ -290,10 +311,18 @@ void HtmlView::_bind_sound_methods() {
 	ClassDB::bind_method(D_METHOD("get_sound_bus"), &HtmlView::get_sound_bus);
 	ClassDB::bind_method(D_METHOD("set_sounds_enabled", "enabled"), &HtmlView::set_sounds_enabled);
 	ClassDB::bind_method(D_METHOD("get_sounds_enabled"), &HtmlView::get_sounds_enabled);
+	ClassDB::bind_method(D_METHOD("set_reduced_sound", "preference"), &HtmlView::set_reduced_sound);
+	ClassDB::bind_method(D_METHOD("get_reduced_sound"), &HtmlView::get_reduced_sound);
+	ClassDB::bind_method(D_METHOD("is_sound_reduced"), &HtmlView::is_sound_reduced);
 	ClassDB::bind_method(D_METHOD("get_ui_sound_bus"), &HtmlView::get_ui_sound_bus);
+	ClassDB::bind_method(D_METHOD("get_ui_sound_stream", "sound"), &HtmlView::get_ui_sound_stream);
 	ClassDB::bind_method(D_METHOD("play_ui_sound", "sound", "volume_db", "pitch_scale"), &HtmlView::play_ui_sound, DEFVAL(0.0f), DEFVAL(1.0f));
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "sound_theme", PROPERTY_HINT_RESOURCE_TYPE, "HtmlSoundTheme"), "set_sound_theme", "get_sound_theme");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING_NAME, "sound_bus"), "set_sound_bus", "get_sound_bus");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sounds_enabled"), "set_sounds_enabled", "get_sounds_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "reduced_sound", PROPERTY_HINT_ENUM, "Auto,Normal,Reduced"), "set_reduced_sound", "get_reduced_sound");
+	BIND_ENUM_CONSTANT(SOUNDS_AUTO);
+	BIND_ENUM_CONSTANT(SOUNDS_NORMAL);
+	BIND_ENUM_CONSTANT(SOUNDS_REDUCED);
 	ADD_SIGNAL(MethodInfo("ui_sound_requested", PropertyInfo(Variant::STRING, "sound"), PropertyInfo(Variant::STRING, "event"), PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::FLOAT, "volume_db"), PropertyInfo(Variant::FLOAT, "pitch_scale")));
 }
