@@ -363,7 +363,7 @@ static String generated(HtmlView *p_view) {
 			continue;
 		}
 		const char *kind = b.pseudo == PSEUDO_ELEMENT_MARKER ? "m" : (b.pseudo == PSEUDO_ELEMENT_BEFORE ? "b" : "a");
-		s += (s.is_empty() ? "" : "|") + String(kind) + ":" + b.text;
+		s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.marker_symbol.is_empty() ? b.text : b.marker_symbol);
 	}
 	return s;
 }

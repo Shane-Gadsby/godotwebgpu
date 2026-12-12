@@ -239,6 +239,7 @@ struct Box {
 	// any other box. The glyph in the box is never painted; marker_ascent is the font's rounded ascent the shape's size and place come from
 	// (ListMarker::RelativeSymbolMarkerRect), and marker_start_shift how far Blink's marker fragment starts from this box's start edge.
 	uint8_t marker_shape = 0;
+	String marker_symbol; // the bullet the shape stands for ("\u2022"), what the box would have written; the box itself holds a zero width space
 	int32_t marker_ascent = 0;
 	float marker_start_shift = 0.0f;
 	// Text boxes of a DOM text node: the part of the node's text this box shows (code points [raw_begin, raw_end) of it; raw_end -1 is to
