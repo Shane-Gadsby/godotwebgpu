@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "../dom/html_limits.h"
 #include "../layout/layout_tree.h"
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
@@ -184,12 +185,30 @@ private:
 	void _refresh_overflow_report();
 	void _clear_overflow_overlay();
 
+	// ---- Limits and sandbox (view/html_view_limits.cpp; DESIGN.md "Limits and sandbox") ----
+	HtmlUI::Limits limits;
+	HtmlUI::ResourceGate gate;
+	Vector<Ref<CssStyleSheet>> import_sheets; // what @import rules loaded, in cascade order (kept alive and watched)
+	bool update_suspended = false; // an update ran over its time budget: nothing runs until the page, a sheet or the size changes
+	uint64_t suspended_version = 0;
+	Size2 suspended_size;
+	bool warned_budget = false;
+	void _limits_changed();
+	void _suspend_update(const char *p_stage);
+	bool _update_blocked(bool p_force);
+	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack);
+	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
+	static void _bind_limits_methods();
+
+	// ---- Test support (view/html_view_test_support.cpp; HtmlUITester) ----
+	bool manual_clock = false; // the view does not advance itself: the caller does, with process_frame_for_test()
+	static void _bind_test_methods();
+
 	// Bumped whenever the DOM is replaced, so handles to the old one go invalid even when node ids repeat.
 	uint32_t epoch = 1;
 
 	Vector<Ref<CssStyleSheet>> string_sheets; // add_stylesheet_string()
 	Vector<Ref<CssStyleSheet>> document_sheets; // <link> and <style>, document order
-	Vector<Ref<CssStyleSheet>> imported_sheets; // @import of the sheets above, loaded by _append_sheet_entries()
 	Vector<HtmlUI::StyleSheetEntry> sheet_entries;
 	bool sheets_dirty = true;
 
@@ -415,7 +434,6 @@ private:
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _collect_document_sheets();
-	void _append_sheet_entries(const Ref<CssStyleSheet> &p_sheet, int &r_order, bool p_in_layer, const String &p_layer, int p_depth);
 	void _rebuild_sheet_entries();
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
@@ -668,6 +686,41 @@ public:
 	void set_scroll_offset(const Vector2 &p_offset);
 	Vector2 get_scroll_offset() const { return document_scroll; }
 
+	// Limits and sandbox: what user and mod content may cost and read. The defaults are the html_ui/limits/* and
+	// html_ui/security/* project settings.
+#define HTML_VIEW_LIMIT_ACCESSORS(m_name) \
+	void set_##m_name(int p_value) { \
+		limits.m_name = p_value; \
+		_limits_changed(); \
+	} \
+	int get_##m_name() const { \
+		return limits.m_name; \
+	}
+	HTML_VIEW_LIMIT_ACCESSORS(max_dom_nodes)
+	HTML_VIEW_LIMIT_ACCESSORS(max_dom_depth)
+	HTML_VIEW_LIMIT_ACCESSORS(max_stylesheet_bytes)
+	HTML_VIEW_LIMIT_ACCESSORS(max_style_rules)
+	HTML_VIEW_LIMIT_ACCESSORS(max_selector_complexity)
+	HTML_VIEW_LIMIT_ACCESSORS(max_import_depth)
+	HTML_VIEW_LIMIT_ACCESSORS(max_image_dimension)
+	HTML_VIEW_LIMIT_ACCESSORS(max_images)
+	HTML_VIEW_LIMIT_ACCESSORS(max_animations)
+	HTML_VIEW_LIMIT_ACCESSORS(update_budget_ms)
+#undef HTML_VIEW_LIMIT_ACCESSORS
+	void set_sandbox(bool p_sandbox);
+	bool get_sandbox() const { return limits.sandbox; }
+	void set_allowed_roots(const PackedStringArray &p_roots);
+	PackedStringArray get_allowed_roots() const;
+	const HtmlUI::Limits &get_limits() const { return limits; }
+	const HtmlUI::ResourceGate &get_resource_gate() const { return gate; }
+	// The element under a point of the view (elementFromPoint), null over nothing.
+	Ref<HtmlElement> get_element_at_point(const Vector2 &p_point);
+	// Manual clock: the view stops running its own frames (animations, transitions, caret, long presses, drags) and moves only when
+	// process_frame_for_test() or HtmlUITester say so, which makes a run repeatable. Off by default.
+	void set_manual_clock(bool p_manual);
+	bool is_manual_clock() const { return manual_clock; }
+	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.
+	bool is_update_suspended() const { return update_suspended; }
 	// ---- Accessibility (view/html_view_accessibility.cpp; DESIGN.md "Accessibility") ----
 	void set_color_scheme(ColorScheme p_scheme);
 	ColorScheme get_color_scheme() const { return color_scheme; }

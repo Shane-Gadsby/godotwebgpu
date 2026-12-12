@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "../style/css_values.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
@@ -1127,12 +1128,18 @@ static void build_first_line_plan(FlowCtx &p_ctx, BoxId p_root, FirstLinePlan &r
 		}
 	}
 	r_plan.styles[p_root] = root_fl;
+	if (UpdateBudget::exceeded()) {
+		return; // the root's own first line is all there is time for
+	}
 	HashMap<const ComputedStyle *, const ComputedStyle *> variants;
 	LocalVector<BoxId> stack;
 	for (BoxId c = p_ctx.b(p_root).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
 		stack.push_back(c);
 	}
 	while (!stack.is_empty()) {
+		if (UpdateBudget::exceeded()) {
+			return;
+		}
 		const BoxId id = stack[stack.size() - 1];
 		stack.resize(stack.size() - 1);
 		const Box &bx = p_ctx.b(id);
@@ -1721,7 +1728,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			}
 			break;
 		}
-		if (fl_mode && n > 0) {
+		if (fl_mode && n > 0 && !UpdateBudget::exceeded()) {
 			// The first line's end is known: build the paragraph again with the first line's styles on the text before it only.
 			paragraph_cache_release(ifc.para);
 			ifc = Ifc();
@@ -2523,6 +2530,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 }
 
 void LayoutEngine::layout_inline_content(BoxId p_ifc_root, float p_content_width, float p_content_height) {
+	if (UpdateBudget::exceeded()) {
+		return;
+	}
 	FlowCtx ctx(*this);
 	ctx.layout_inline(p_ifc_root, p_content_width, p_content_height);
 }

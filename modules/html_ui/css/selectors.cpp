@@ -94,6 +94,28 @@ static bool _is_nth_pseudo(PseudoClass p_pseudo) {
 	return p_pseudo == PSEUDO_NTH_CHILD || p_pseudo == PSEUDO_NTH_LAST_CHILD || p_pseudo == PSEUDO_NTH_OF_TYPE || p_pseudo == PSEUDO_NTH_LAST_OF_TYPE;
 }
 
+static thread_local int32_t g_selector_complexity_limit = 0;
+
+// The number of simple selectors of a selector, arguments included; stops counting once it passes p_cap (a nesting selector can
+// make the full count exponential).
+static int32_t _selector_complexity(const SelectorList &p_list, int32_t p_cap, int p_depth = 0) {
+	int32_t total = 0;
+	for (const Selector &sel : p_list.selectors) {
+		for (const CompoundSelector &c : sel.compounds) {
+			for (const SimpleSelector &s : c.simple) {
+				total++;
+				if (s.argument && p_depth < 32) {
+					total += _selector_complexity(*s.argument, p_cap - total, p_depth + 1);
+				}
+				if (total > p_cap) {
+					return total;
+				}
+			}
+		}
+	}
+	return total;
+}
+
 class SelectorParser {
 	const CssToken *T;
 	int i;
@@ -103,6 +125,8 @@ class SelectorParser {
 	int nesting_count = 0; // '&' met so far, in this parser and the ones it spawned for arguments.
 	bool relative = false; // Parsing a :has() argument: each selector may start with a combinator, relative to the anchor.
 	bool in_has = false; // Inside a :has() argument (at any depth): :has() cannot nest.
+	int argument_depth = 0; // :is(:is(:is(...))): how many parsers deep this one is.
+	static constexpr int MAX_ARGUMENT_DEPTH = 16;
 
 	_FORCE_INLINE_ bool at_end() const { return i >= end; }
 
@@ -299,8 +323,12 @@ class SelectorParser {
 	}
 
 	bool parse_selector_argument(int p_begin, int p_end, bool p_forgiving, SimpleSelector &r_simple) {
+		if (argument_depth >= MAX_ARGUMENT_DEPTH) {
+			return false;
+		}
 		SelectorParser sub(T, p_begin, p_end, parent);
 		sub.in_has = in_has;
+		sub.argument_depth = argument_depth + 1;
 		Ref<CssSelectorListHolder> holder;
 		holder.instantiate();
 		if (!sub.parse_list(holder->list, p_forgiving)) {
@@ -1268,14 +1296,25 @@ static thread_local uint32_t g_sibling_combinator_steps = 0;
 
 static thread_local uint32_t g_has_evaluations = 0;
 
+// The step budget of one match (see _matches_selector()): :has() walks descendants and siblings, so it spends it too.
+static constexpr uint32_t MAX_MATCH_STEPS = 50000;
+static thread_local uint32_t g_match_steps = 0;
+static thread_local uint32_t g_match_depth = 0;
+
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope);
 
 // Whether compound p_index of the relative selector matches below or beside p_base (through its combinator) and the rest of the
 // selector matches from there on (:has() looks forward from the anchor, the reverse of every other selector).
 static bool _has_match_from(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_base, NodeId p_scope) {
+	if (++g_match_steps > MAX_MATCH_STEPS) {
+		return false;
+	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
 	const bool last = p_index == p_selector.compounds.size() - 1;
 	auto candidate = [&](NodeId p_node) {
+		if (++g_match_steps > MAX_MATCH_STEPS) {
+			return false; // a walk below an anchor with thousands of descendants
+		}
 		return _match_compound(compound, p_dom, p_node, p_scope) && (last || _has_match_from(p_selector, p_index + 1, p_dom, p_node, p_scope));
 	};
 	switch (compound.combinator) {
@@ -1612,7 +1651,14 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 }
 
 // Compound p_index of the selector must match p_element; then the combinator to its left is tried from there.
+// A selector such as `a b c d e f g` tried against a deep tree backtracks through every combination of ancestors. Each match
+// (outermost call; :is() and friends nest) gets this many steps, then it fails: a hostile stylesheet costs a wrong answer for
+// itself, not a frozen game.
+
 static bool _matches_selector(const Selector &p_selector, int p_index, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
+	if (++g_match_steps > MAX_MATCH_STEPS) {
+		return false;
+	}
 	const CompoundSelector &compound = p_selector.compounds[p_index];
 	if (!_match_compound(compound, p_dom, p_element, p_scope)) {
 		return false;
@@ -1655,11 +1701,33 @@ static bool _matches_selector(const Selector &p_selector, int p_index, const Dom
 
 } // namespace
 
+CssSelectorLimitScope::CssSelectorLimitScope(int32_t p_max) :
+		previous(g_selector_complexity_limit) {
+	g_selector_complexity_limit = p_max;
+}
+
+CssSelectorLimitScope::~CssSelectorLimitScope() {
+	g_selector_complexity_limit = previous;
+}
+
 bool css_parse_selector_list_range(const CssTokenList &p_tokens, int p_begin, int p_end, SelectorList &r_list, const SelectorList *p_parent) {
 	r_list.selectors.clear();
 	ERR_FAIL_COND_V(p_begin < 0 || p_end > p_tokens.size() || p_begin > p_end, false);
 	SelectorParser parser(p_tokens.ptr(), p_begin, p_end, p_parent);
-	return parser.parse_list(r_list, false);
+	if (!parser.parse_list(r_list, false)) {
+		return false;
+	}
+	if (g_selector_complexity_limit > 0) {
+		for (const Selector &sel : r_list.selectors) {
+			SelectorList one;
+			one.selectors.push_back(sel);
+			if (_selector_complexity(one, g_selector_complexity_limit) > g_selector_complexity_limit) {
+				r_list.selectors.clear();
+				return false; // "invalid selector, rule ignored"
+			}
+		}
+	}
+	return true;
 }
 
 void css_make_nesting_selector(const SelectorList &p_parent, SelectorList &r_list) {
@@ -1712,7 +1780,12 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 			return false;
 		}
 	}
-	return _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	if (g_match_depth++ == 0) {
+		g_match_steps = 0;
+	}
+	const bool result = _matches_selector(p_selector, p_selector.compounds.size() - 1, p_dom, p_element, p_scope);
+	g_match_depth--;
+	return result;
 }
 
 bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_dom, NodeId p_element) {
@@ -1722,8 +1795,14 @@ bool css_simple_selector_matches(const SimpleSelector &p_simple, const Dom &p_do
 	switch (p_simple.type) {
 		case SEL_ATTRIBUTE:
 			return _match_attribute(p_simple, p_dom, p_element);
-		case SEL_PSEUDO_CLASS:
-			return _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+		case SEL_PSEUDO_CLASS: {
+			if (g_match_depth++ == 0) {
+				g_match_steps = 0;
+			}
+			const bool result = _match_pseudo_class(p_simple, p_dom, p_element, INVALID_NODE);
+			g_match_depth--;
+			return result;
+		}
 		default:
 			return false;
 	}
@@ -1741,12 +1820,18 @@ bool css_has_relative_matches(const SelectorList &p_list, const Dom &p_dom, Node
 	if (!p_dom.is_alive(p_anchor) || p_dom.get(p_anchor).type != NODE_ELEMENT) {
 		return false;
 	}
+	if (g_match_depth++ == 0) {
+		g_match_steps = 0;
+	}
+	bool found = false;
 	for (const Selector &relative : p_list.selectors) {
 		if (!relative.compounds.is_empty() && _has_match_from(relative, 0, p_dom, p_anchor, p_scope)) {
-			return true;
+			found = true;
+			break;
 		}
 	}
-	return false;
+	g_match_depth--;
+	return found;
 }
 
 bool css_selector_list_matches(const SelectorList &p_list, const Dom &p_dom, NodeId p_element, NodeId p_scope) {

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/io/image.h"
+#include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "core/os/os.h"
 #include "scene/resources/atlas_texture.h"
@@ -56,6 +57,8 @@ static HtmlView *make_view(const String &p_html, Size2 p_size = Size2(400, 300),
 	view->get_painter().set_record_digest(p_digest);
 	view->set_content_minimum_size(false);
 	view->set_size(p_size);
+	// The pictures these tests draw are files in the temp folder: outside the default allowed roots (res://).
+	view->set_allowed_roots(PackedStringArray({ "res://", OS::get_singleton()->get_temp_path() }));
 	view->load_html_string("<body style='margin:0'>" + p_html + "</body>");
 	view->update_now();
 	return view;

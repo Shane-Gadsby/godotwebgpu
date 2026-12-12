@@ -244,6 +244,10 @@ struct Converter {
 	size_t length;
 	bool ascii = true;
 	Vector<int32_t> byte_to_cp; // Only when the source is not plain ASCII.
+	// Limits (Dom::set_limits): nodes past them are left out, and the caller says so once.
+	int32_t base_depth = 0; // Levels above the first node converted.
+	int32_t skipped_too_many = 0;
+	int32_t skipped_too_deep = 0;
 
 	Converter(Dom &p_dom, const lxb_char_t *p_base, size_t p_length) :
 			dom(p_dom), base(p_base), length(p_length) {
@@ -425,6 +429,14 @@ struct Converter {
 			lxb_dom_node_t *node = stack[top].iterator;
 			stack[top].iterator = node->next;
 			const NodeId parent = stack[top].dom_node;
+			if (dom.is_full()) {
+				skipped_too_many++;
+				continue; // Nothing below it either: the node is not made, so the frame is never pushed.
+			}
+			if ((int64_t)base_depth + (int64_t)stack.size() > dom.get_max_depth()) {
+				skipped_too_deep++;
+				continue;
+			}
 
 			NodeId id = INVALID_NODE;
 			int32_t leaf_end = -1;
@@ -470,6 +482,23 @@ struct Converter {
 		}
 	}
 };
+
+static void _report_skipped(const Converter &p_converter, Vector<String> *r_errors) {
+	if (p_converter.skipped_too_many > 0) {
+		const String message = vformat("The page has more than %d nodes (html_ui/limits/max_dom_nodes); %d more were left out.", p_converter.dom.get_max_nodes(), p_converter.skipped_too_many);
+		WARN_PRINT(message);
+		if (r_errors) {
+			r_errors->push_back("1:1: " + message);
+		}
+	}
+	if (p_converter.skipped_too_deep > 0) {
+		const String message = vformat("The page nests deeper than %d levels (html_ui/limits/max_dom_depth); %d nodes below that were left out.", p_converter.dom.get_max_depth(), p_converter.skipped_too_deep);
+		WARN_PRINT(message);
+		if (r_errors) {
+			r_errors->push_back("1:1: " + message);
+		}
+	}
+}
 
 // ---- Errors ----
 
@@ -575,6 +604,7 @@ Error html_parse_document(const String &p_source, Dom &r_dom, Vector<String> *r_
 		if (r_errors) {
 			_collect_errors(parser, converter, p_source, *r_errors);
 		}
+		_report_skipped(converter, r_errors);
 	}
 
 	lxb_html_document_destroy(document);
@@ -631,7 +661,9 @@ Error html_parse_fragment(const String &p_source, Dom &r_dom, NodeId p_context_e
 
 	if (result == OK) {
 		Converter converter(r_dom, buffer, length);
+		converter.base_depth = r_dom.get_depth(p_context_element);
 		converter.convert(root->first_child, INVALID_NODE, &r_new_children);
+		_report_skipped(converter, nullptr);
 	}
 
 	lxb_html_document_destroy(document);

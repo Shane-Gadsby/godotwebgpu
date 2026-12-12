@@ -705,6 +705,13 @@ void StyleEngine::Impl::anim_style_changed(Dom &p_dom, NodeId p_node, const Comp
 		have_old = false;
 	}
 	if (!existed) {
+		if (max_animations > 0 && anims.size() >= (uint32_t)max_animations) {
+			if (!warned_animations) {
+				warned_animations = true;
+				WARN_PRINT(vformat("HtmlView: more than %d elements animate at once (html_ui/limits/max_animations); the rest jump to their end state.", max_animations));
+			}
+			return;
+		}
 		ea = &anims[p_node];
 	}
 	ea->base = ns;
@@ -1144,8 +1151,14 @@ bool StyleEngine::node_has_running_animation(NodeId p_node) const {
 
 bool StyleEngine::has_active_animations() const {
 	for (const KeyValue<NodeId, ElementAnim> &kv : impl->anims) {
-		if (!kv.value.transitions.is_empty() || !kv.value.animations.is_empty()) {
+		if (!kv.value.transitions.is_empty()) {
 			return true;
+		}
+		// An animation that ended and only holds its last frame (`animation-fill-mode: forwards`) has nothing left to run.
+		for (const RunningAnimation &a : kv.value.animations) {
+			if (!a.ended) {
+				return true;
+			}
 		}
 	}
 	return false;

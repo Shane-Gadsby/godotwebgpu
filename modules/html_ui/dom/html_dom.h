@@ -189,6 +189,8 @@ class Dom {
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
 	bool invalidations_overflowed = false;
+	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
+	int32_t max_depth = INT32_MAX;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
 	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
 	void _invalidate_dir_auto_from(NodeId p_element);
@@ -218,6 +220,18 @@ public:
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
+	// Limits. The Dom never fails a create_*() call itself (too much of the view assumes they work); the code that makes nodes
+	// from outside content asks is_full() first, and insertions that would nest deeper than max_depth are refused.
+	void set_limits(int32_t p_max_nodes, int32_t p_max_depth) {
+		max_nodes = p_max_nodes;
+		max_depth = p_max_depth;
+	}
+	int32_t get_max_nodes() const { return max_nodes; }
+	int32_t get_max_depth() const { return max_depth; }
+	uint32_t get_live_node_count() const { return nodes.size() - free_list.size(); }
+	bool is_full() const { return (int64_t)get_live_node_count() >= (int64_t)max_nodes; }
+	int32_t get_depth(NodeId p_node) const; // Elements between the node and the document: <html> is 1.
+	int32_t get_subtree_height(NodeId p_node) const; // 1 for a node with no children.
 	_FORCE_INLINE_ bool is_alive(NodeId p_node) const { return p_node < nodes.size() && nodes[p_node].type != NODE_FREE; }
 	_FORCE_INLINE_ bool is_alive(NodeId p_node, uint32_t p_generation) const { return is_alive(p_node) && nodes[p_node].generation == p_generation; }
 	_FORCE_INLINE_ const Node &get(NodeId p_node) const { return nodes[p_node]; }

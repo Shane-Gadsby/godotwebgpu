@@ -31,6 +31,7 @@
 #include "html_dom.h"
 
 #include "core/error/error_macros.h"
+#include "core/variant/variant.h"
 
 namespace HtmlUI {
 
@@ -256,6 +257,37 @@ NodeId Dom::get_body() const {
 	return INVALID_NODE;
 }
 
+int32_t Dom::get_depth(NodeId p_node) const {
+	int32_t d = 0;
+	for (NodeId n = p_node; n != INVALID_NODE && n < nodes.size() && nodes[n].type != NODE_DOCUMENT; n = nodes[n].parent) {
+		d++;
+	}
+	return d;
+}
+
+int32_t Dom::get_subtree_height(NodeId p_node) const {
+	// Iterative: the subtree may be as deep as the caller made it.
+	int32_t best = 0, depth = 0;
+	NodeId n = p_node;
+	while (n != INVALID_NODE) {
+		depth++;
+		best = MAX(best, depth);
+		if (nodes[n].first_child != INVALID_NODE) {
+			n = nodes[n].first_child;
+			continue;
+		}
+		while (n != INVALID_NODE && n != p_node && nodes[n].next_sibling == INVALID_NODE) {
+			n = nodes[n].parent;
+			depth--;
+		}
+		if (n == INVALID_NODE || n == p_node) {
+			break;
+		}
+		n = nodes[n].next_sibling;
+	}
+	return best;
+}
+
 NodeId Dom::create_element(const StringName &p_tag) {
 	const NodeId id = _alloc_node(NODE_ELEMENT);
 	nodes[id].tag = _lower_name(p_tag);
@@ -305,6 +337,9 @@ bool Dom::_can_insert(NodeId p_parent, NodeId p_child) const {
 	ERR_FAIL_COND_V_MSG(nodes[p_parent].type != NODE_ELEMENT && nodes[p_parent].type != NODE_DOCUMENT, false, "Dom: only elements and the document take children.");
 	ERR_FAIL_COND_V_MSG(nodes[p_child].type == NODE_DOCUMENT, false, "Dom: the document cannot be a child.");
 	ERR_FAIL_COND_V_MSG(is_inclusive_ancestor(p_child, p_parent), false, "Dom: a node cannot be inserted into itself or its descendants.");
+	if (max_depth != INT32_MAX) {
+		ERR_FAIL_COND_V_MSG((int64_t)get_depth(p_parent) + get_subtree_height(p_child) > max_depth, false, vformat("Dom: nesting would pass the limit of %d levels (html_ui/limits/max_dom_depth).", max_depth));
+	}
 	return true;
 }
 
@@ -702,7 +737,7 @@ void Dom::set_text_content(NodeId p_node, const String &p_text) {
 	while (public_first_child(p_node) != INVALID_NODE) {
 		destroy_subtree(public_first_child(p_node));
 	}
-	if (!p_text.is_empty()) {
+	if (!p_text.is_empty() && !is_full()) { // max_dom_nodes: text that would not fit is left out
 		append_child(p_node, create_text(p_text));
 	}
 }

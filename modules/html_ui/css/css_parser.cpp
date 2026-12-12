@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "../dom/html_limits.h"
 #include "css_types.h"
 #include "selector_parser.h"
 
@@ -244,7 +245,23 @@ class Tokenizer {
 			}
 		}
 		r_repr = String::utf32(Span(s + start, pos - start));
-		return r_repr.to_float();
+		// String::to_float() adds up the exponent's digits in an int: `1e777777777` overflowed it. Anything past four digits is
+		// infinity or zero already, so it is cut to four.
+		const int e = MAX(r_repr.find_char('e'), r_repr.find_char('E'));
+		if (e >= 0) {
+			String exponent = r_repr.substr(e + 1);
+			const bool negative = exponent.begins_with("-");
+			if (negative || exponent.begins_with("+")) {
+				exponent = exponent.substr(1);
+			}
+			while (exponent.length() > 1 && exponent.begins_with("0")) {
+				exponent = exponent.substr(1);
+			}
+			if (exponent.length() > 4) {
+				return CLAMP((r_repr.substr(0, e) + (negative ? "e-9999" : "e9999")).to_float(), -3.4e38, 3.4e38);
+			}
+		}
+		return CLAMP(r_repr.to_float(), -3.4e38, 3.4e38); // 1e400 is infinity to strtod; CSS numbers are floats
 	}
 
 	// 4.3.5, after the opening quote has been consumed. Returns false for a bad string.
@@ -568,6 +585,51 @@ class StyleSheetParser {
 	int count; // Excluding the final EOF token.
 	ErrorSink &errors;
 	int source_length;
+	// Limits (dom/html_limits.h): rules past the cap and blocks nested deeper than the cap are skipped, with one error each.
+	int32_t max_rules = INT32_MAX;
+	static constexpr int MAX_NESTING = 32;
+	int nest_depth = 0;
+	bool warned_rules = false;
+	bool warned_nesting = false;
+
+	struct NestScope {
+		int &depth;
+		NestScope(int &p_depth) :
+				depth(p_depth) { depth++; }
+		~NestScope() { depth--; }
+	};
+
+	// The index after the rule that starts at i, without parsing it.
+	int skip_rule(int i, int p_end, bool p_at_rule) const {
+		const int stop = scan_prelude(p_at_rule ? i + 1 : i, p_end, p_at_rule);
+		if (stop >= p_end) {
+			return p_end;
+		}
+		if (T[stop].type != CSS_TOKEN_OPEN_CURLY) {
+			return stop + 1;
+		}
+		const int close = find_block_end(stop, p_end);
+		return close < p_end ? close + 1 : p_end;
+	}
+
+	// True when the rule at i must not be parsed (too many rules, or nested too deep); says so once.
+	bool refuse_rule(int i) {
+		if (nest_depth >= MAX_NESTING) {
+			if (!warned_nesting) {
+				warned_nesting = true;
+				errors.add(begin_of(i), vformat("rules nested more than %d levels deep are ignored", MAX_NESTING));
+			}
+			return true;
+		}
+		if (sheet.rules.size() >= max_rules) {
+			if (!warned_rules) {
+				warned_rules = true;
+				errors.add(begin_of(i), vformat("the stylesheet has more than %d rules (html_ui/limits/max_style_rules), the rest are ignored", max_rules));
+			}
+			return true;
+		}
+		return false;
+	}
 
 	_FORCE_INLINE_ int begin_of(int p_token) const { return T[p_token].span.begin; }
 	_FORCE_INLINE_ int end_of(int p_token) const { return T[p_token].span.end; }
@@ -776,6 +838,10 @@ class StyleSheetParser {
 
 	// A qualified rule, here always a style rule: prelude { block }. Returns the index after it.
 	int parse_qualified_rule(int i, int p_end, const SelectorList *p_parent, Vector<int> &r_out) {
+		if (refuse_rule(i)) {
+			return skip_rule(i, p_end, false);
+		}
+		NestScope nest(nest_depth);
 		const int stop = scan_prelude(i, p_end, false);
 		int prelude_begin = i;
 		int prelude_end = stop;
@@ -921,6 +987,10 @@ class StyleSheetParser {
 
 	// An at-rule. p_parent: the enclosing style rule's selectors for an at-rule nested in one. Returns the index after it.
 	int parse_at_rule(int i, int p_end, const SelectorList *p_parent, Vector<int> &r_out) {
+		if (refuse_rule(i)) {
+			return skip_rule(i, p_end, true);
+		}
+		NestScope nest(nest_depth);
 		const String name = T[i].value.to_lower();
 		const int stop = scan_prelude(i + 1, p_end, true);
 		int prelude_begin = i + 1;
@@ -1158,6 +1228,7 @@ public:
 	StyleSheetParser(CssStyleSheetData &r_sheet, const CssTokenList &p_tokens, ErrorSink &p_errors) :
 			sheet(r_sheet), tokens(p_tokens), T(p_tokens.ptr()), count(p_tokens.size() - 1), errors(p_errors), source_length(r_sheet.source.length()) {}
 
+	void set_max_rules(int32_t p_max) { max_rules = p_max; }
 	void parse() {
 		parse_rule_list(0, count, true, sheet.top_level);
 	}
@@ -1175,7 +1246,7 @@ void css_tokenize(const String &p_source, CssTokenList &r_tokens) {
 	tokenizer.run();
 }
 
-void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet) {
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, const Limits *p_limits) {
 	r_sheet.source = p_source;
 	r_sheet.rules.clear();
 	r_sheet.top_level.clear();
@@ -1186,11 +1257,23 @@ void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet) {
 	errors.length = p_source.length();
 	errors.out = &r_sheet.errors;
 
+	const Limits limits = p_limits ? *p_limits : Limits::from_project_settings();
+	if (limits.max_stylesheet_bytes > 0) {
+		const int64_t length = p_source.length();
+		// The cap is on bytes; length() counts characters, which are at most four bytes each.
+		if (length > limits.max_stylesheet_bytes || (length * 4 > limits.max_stylesheet_bytes && p_source.utf8().length() > limits.max_stylesheet_bytes)) {
+			errors.add(0, vformat("the stylesheet is larger than %d bytes (html_ui/limits/max_stylesheet_bytes) and is not parsed", limits.max_stylesheet_bytes));
+			return;
+		}
+	}
+	CssSelectorLimitScope selector_limit(limits.max_selector_complexity);
+
 	CssTokenList tokens;
 	Tokenizer tokenizer(p_source, tokens, &errors);
 	tokenizer.run();
 
 	StyleSheetParser parser(r_sheet, tokens, errors);
+	parser.set_max_rules(limits.max_style_rules > 0 ? limits.max_style_rules : INT32_MAX);
 	parser.parse();
 }
 

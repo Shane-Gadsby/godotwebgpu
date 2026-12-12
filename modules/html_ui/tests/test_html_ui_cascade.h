@@ -35,11 +35,11 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
-#include "modules/html_ui/view/html_element.h"
-#include "modules/html_ui/view/html_view.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_style.h"
 #include "modules/html_ui/tests/test_html_ui_style_sharing.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 
 // Cascade layers, scoping and starting styles: @layer (named, anonymous, nested, ordered by a statement, imported into a layer, the
 // order of !important reversed), @scope (root, limit, :scope, proximity), @starting-style (the first style of an element, display
@@ -223,6 +223,9 @@ TEST_CASE("[HtmlUI][Cascade] the view resolves @import, into a layer or not, and
 	auto color_with = [&](const String &p_css) {
 		HtmlView *view = memnew(HtmlView);
 		view->set_size(Size2(300, 200));
+		PackedStringArray roots; // the temp folder is outside the default res:// and user://
+		roots.push_back(lib.get_base_dir());
+		view->set_allowed_roots(roots);
 		view->load_html_string("<p id='x'>t</p>");
 		view->add_stylesheet_string(p_css);
 		view->update_now();

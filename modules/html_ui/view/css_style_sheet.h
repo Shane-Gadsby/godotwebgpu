@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../css/css_types.h"
+#include "../dom/html_limits.h"
 
 #include "core/io/resource.h"
 
@@ -42,6 +43,8 @@ class CssStyleSheet : public Resource {
 	String source;
 	mutable HtmlUI::CssStyleSheetData data;
 	mutable bool data_valid = false;
+	bool has_limits = false; // Set by the view that made the sheet (<style>, add_stylesheet_string()): its caps, not the project's.
+	HtmlUI::Limits limits;
 
 	void _parse() const;
 
@@ -50,6 +53,7 @@ protected:
 
 public:
 	void set_source(const String &p_source);
+	void set_limits(const HtmlUI::Limits &p_limits); // Before set_source(): the caps the sheet is parsed under.
 	String get_source() const { return source; }
 
 	// The parsed sheet. The reference stays valid until the source changes (the engine is told through `changed`).

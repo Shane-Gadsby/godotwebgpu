@@ -342,3 +342,17 @@ layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repa
 `DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
 (move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
 Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS transforms outside the display list's layers.
+
+## Test automation, limits and sandbox (task 201)
+
+`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView.set_manual_clock`,
+`get_element_at_point`; the caret does not blink when deterministic) and compares golden pictures. `dom/html_limits.{h,cpp}`
+holds `Limits` (project settings `html_ui/limits/*`, `html_ui/security/*`, also HtmlView properties), `ResourceGate` (every
+file a page names, `url()`, `<img>`, `<link>`, `@import`, `@font-face`, passes it before any cache; default roots `res://`
+and `user://`, sandboxed pages set their own and lose `-godot-stylebox`/`-godot-material`) and `UpdateBudget`, polled by
+style, layout, inline layout and paint: a stage that sees it exceeded returns early and the view suspends the update,
+keeping the last frame, until something changes. New loops over the page must poll it. Fixed caps: CSS blocks 32 deep,
+selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped to float range (`Length::resolve` maps NaN
+to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
+`tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
+API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.
