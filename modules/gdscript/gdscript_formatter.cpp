@@ -1934,7 +1934,7 @@ GDScriptFormatter::Result GDScriptFormatter::_format(const String &p_source, con
 				blank = previous_code_line >= 0 && lines[previous_code_line].class_header ? 0 : MIN(pending_blank, p_options.blank_max_in_suite);
 			} else if (info.blank_max >= 0) {
 				blank = CLAMP(pending_blank, info.blank_min, info.blank_max);
-			} else if (first.enclosing >= 0 || closes_first) {
+			} else if ((first.enclosing >= 0 && pieces[first.enclosing].opens != BRACKET_BLOCK) || (closes_first && first.closes != BRACKET_BLOCK)) {
 				blank = MIN(pending_blank, p_options.blank_max_in_brackets);
 			} else {
 				blank = MIN(pending_blank, p_options.blank_max_in_suite);
