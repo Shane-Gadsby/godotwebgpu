@@ -36,6 +36,7 @@
 #include "html_view.h"
 
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "scene/main/viewport.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -49,19 +50,89 @@ void HtmlViewTransition::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_finished"), &HtmlViewTransition::is_finished);
 	ClassDB::bind_method(D_METHOD("is_skipped"), &HtmlViewTransition::is_skipped);
 	ClassDB::bind_method(D_METHOD("get_names"), &HtmlViewTransition::get_names);
+	ClassDB::bind_method(D_METHOD("is_ready"), &HtmlViewTransition::is_ready);
+	ClassDB::bind_method(D_METHOD("is_update_callback_done"), &HtmlViewTransition::is_update_callback_done);
+	ClassDB::bind_method(D_METHOD("wait_update_callback_done"), &HtmlViewTransition::wait_update_callback_done);
+	ClassDB::bind_method(D_METHOD("wait_ready"), &HtmlViewTransition::wait_ready);
+	ClassDB::bind_method(D_METHOD("wait_finished"), &HtmlViewTransition::wait_finished);
+	ClassDB::bind_vararg_method(METHOD_FLAGS_DEFAULT, "_update_awaited", &HtmlViewTransition::_update_awaited, MethodInfo("_update_awaited"));
 	ADD_SIGNAL(MethodInfo("ready"));
 	ADD_SIGNAL(MethodInfo("update_callback_done"));
 	ADD_SIGNAL(MethodInfo("finished"));
+}
+
+Variant HtmlViewTransition::_update_awaited(const Variant **p_args, int p_argcount, Callable::CallError &r_error) {
+	r_error.error = Callable::CallError::CALL_OK;
+	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
+	pending_result = Variant();
+	if (view) {
+		view->view_transitions.update_finished(*view, this);
+	} else {
+		_mark_update_done();
+	}
+	return Variant();
+}
+
+bool HtmlViewTransition::_is_settled(Promise p_which) const {
+	return p_which == PROMISE_UPDATE_DONE ? update_done : (p_which == PROMISE_READY ? (ready_emitted || skipped) : finished);
+}
+
+Signal HtmlViewTransition::_wait(Promise p_which) {
+	Ref<RefCounted> awaiter;
+	awaiter.instantiate();
+	awaiter->add_user_signal(MethodInfo("done"));
+	if (_is_settled(p_which)) {
+		retired.push_back(awaiter);
+		awaiter->call_deferred(SNAME("emit_signal"), SNAME("done"));
+	} else {
+		waiting[p_which].push_back(awaiter);
+	}
+	return Signal(awaiter.ptr(), SNAME("done"));
+}
+
+void HtmlViewTransition::_settle(Promise p_which) {
+	for (const Ref<RefCounted> &awaiter : waiting[p_which]) {
+		retired.push_back(awaiter);
+		awaiter->call_deferred(SNAME("emit_signal"), SNAME("done"));
+	}
+	waiting[p_which].clear();
+}
+
+void HtmlViewTransition::_mark_update_done() {
+	if (update_done) {
+		return;
+	}
+	update_done = true;
+	call_deferred(SNAME("emit_signal"), SNAME("update_callback_done"));
+	_settle(PROMISE_UPDATE_DONE);
+}
+
+void HtmlViewTransition::_mark_ready() {
+	if (ready_emitted) {
+		return;
+	}
+	ready_emitted = true;
+	call_deferred(SNAME("emit_signal"), SNAME("ready"));
+	_settle(PROMISE_READY);
+}
+
+void HtmlViewTransition::_mark_finished(bool p_skipped) {
+	if (finished) {
+		return;
+	}
+	finished = true;
+	skipped = p_skipped;
+	emit_signal(SNAME("finished"));
+	_settle(PROMISE_READY); // a transition skipped before it was ready never will be
+	_settle(PROMISE_FINISHED);
 }
 
 void HtmlViewTransition::skip_transition() {
 	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(view_id));
 	if (view) {
 		view->view_transitions.skip(*view, this);
-	} else if (!finished) {
-		finished = true;
-		skipped = true;
-		emit_signal(SNAME("finished"));
+	} else {
+		_mark_finished(true);
 	}
 }
 
@@ -570,15 +641,37 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 	}
 	rs->canvas_item_set_visible(overlay_item, true);
 	// The page itself goes to a holder of its own, which stays hidden while the transition draws.
-	content_holder = rs->canvas_item_create();
-	rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
-	rs->canvas_item_set_visible(content_holder, false);
+	if (!content_holder.is_valid()) {
+		content_holder = rs->canvas_item_create();
+		rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
+		rs->canvas_item_set_visible(content_holder, false);
+	}
 	p_view.painter.clear();
 	p_view.paint_forced = true;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running
+
+// What an update callback returned that says it is not done: a Signal to wait for, or the state a GDScript coroutine returns when it awaits
+// (`func change(): await get_tree().create_timer(0.3).timeout ...`), which emits `completed`.
+static bool awaitable_result(const Variant &p_result, Object *&r_object, StringName &r_signal) {
+	if (p_result.get_type() == Variant::SIGNAL) {
+		const Signal signal = p_result;
+		r_object = signal.get_object();
+		r_signal = signal.get_name();
+		return r_object != nullptr;
+	}
+	if (p_result.get_type() == Variant::OBJECT) {
+		Object *object = p_result;
+		if (object && object->has_signal(SNAME("completed"))) {
+			r_object = object;
+			r_signal = SNAME("completed");
+			return true;
+		}
+	}
+	return false;
+}
 
 Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable &p_update) {
 	if (active) {
@@ -592,15 +685,15 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 		if (p_update.is_valid()) {
 			p_update.call();
 		}
-		transition->finished = true;
-		transition->skipped = true;
+		transition->_mark_update_done();
+		transition->_mark_finished(true);
 		return transition;
 	}
 	p_view.update_now();
 
 	// The old state.
 	LocalVector<Named> before;
-	const bool before_ok = _collect_named(p_view, before);
+	before_ok = _collect_named(p_view, before);
 	entries.clear();
 	Entry root;
 	root.name = "root";
@@ -623,20 +716,85 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 		}
 	}
 
-	// The change.
+	// The change. A callback that returns something to wait for (a coroutine that awaits, a Signal) keeps the page on the old state until it is
+	// done: the new state is only captured then.
 	update_running = true;
+	Variant result;
 	if (p_update.is_valid()) {
-		p_update.call();
+		result = p_update.call();
 	}
 	update_running = false;
-	transition->call_deferred(SNAME("emit_signal"), SNAME("update_callback_done"));
-	p_view.update_now();
+	Object *awaited = nullptr;
+	StringName awaited_signal;
+	if (before_ok && awaitable_result(result, awaited, awaited_signal)) {
+		transition->pending_result = result;
+		if (awaited->connect(awaited_signal, Callable(transition.ptr(), SNAME("_update_awaited")), Object::CONNECT_ONE_SHOT) == OK) {
+			current = transition;
+			active = true;
+			pending_update = true;
+			pending_since = OS::get_singleton()->get_ticks_msec();
+			_freeze(p_view);
+			return transition;
+		}
+		transition->pending_result = Variant();
+	}
+	transition->_mark_update_done();
+	_begin_animation(p_view, transition);
+	return transition;
+}
 
-	// The new state.
+// The page stays as it was while the update callback is not done: the old images are drawn where the elements were, the page itself, which
+// carries on changing, goes to a holder that is not shown.
+void ViewTransitions::_freeze(HtmlView &p_view) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs) {
+		return;
+	}
+	if (!overlay_item.is_valid()) {
+		overlay_item = rs->canvas_item_create();
+		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
+	}
+	rs->canvas_item_set_visible(overlay_item, true);
+	for (Entry &e : entries) {
+		if (e.old_snapshot.item.is_valid()) {
+			rs->canvas_item_set_transform(e.old_snapshot.item, Transform2D(0.0f, e.old_viewport_rect.position));
+			rs->material_set_param(e.old_snapshot.material, "opacity", 1.0f);
+			rs->canvas_item_set_visible(e.old_snapshot.item, true);
+		}
+	}
+	if (!content_holder.is_valid()) {
+		content_holder = rs->canvas_item_create();
+		rs->canvas_item_set_parent(content_holder, p_view.get_canvas_item());
+		rs->canvas_item_set_visible(content_holder, false);
+	}
+	p_view.painter.clear();
+	p_view.paint_forced = true;
+	p_view.queue_update();
+}
+
+void ViewTransitions::update_finished(HtmlView &p_view, HtmlViewTransition *p_transition) {
+	p_transition->_mark_update_done();
+	if (!pending_update || current.ptr() != p_transition) {
+		return; // skipped meanwhile: the page has its new state, nothing animates
+	}
+	pending_update = false;
+	Ref<HtmlViewTransition> transition = current;
+	p_view.update_now();
+	_begin_animation(p_view, transition);
+}
+
+// The new state: captured, the pseudo-elements built, the animations on their way.
+void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTransition> &p_transition) {
+	const Vector2 view_size = p_view.get_size();
+	p_view.update_now();
 	LocalVector<Named> after;
 	const bool after_ok = before_ok && _collect_named(p_view, after);
 	if (!after_ok) {
 		// A name twice (or the document is gone): no transition, the page shows its new state.
+		if (active) {
+			_end(p_view, true, true);
+			return;
+		}
 		for (Entry &e : entries) {
 			_free_snapshot(e.old_snapshot);
 			_free_snapshot(e.new_snapshot);
@@ -647,9 +805,8 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 			rs->free_rid(overlay_item);
 		}
 		overlay_item = RID();
-		transition->finished = true;
-		transition->skipped = true;
-		return transition;
+		p_transition->_mark_finished(true);
+		return;
 	}
 	const Vector2 scroll_after = p_view.document_scroll;
 	{
@@ -680,10 +837,10 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 	for (const Entry &e : entries) {
 		names.push_back(e.name);
 	}
-	transition->names = names;
+	p_transition->names = names;
 
 	// The pseudo-elements: rules, tree, style, snapshots in place.
-	current = transition;
+	current = p_transition;
 	active = true;
 	frames = 0;
 	sheet.instantiate();
@@ -697,13 +854,19 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 	p_view.update_now();
 	live_serial = p_view.display_list_serial;
 	_sync_visuals(p_view);
-	transition->call_deferred(SNAME("emit_signal"), SNAME("ready"));
-	transition->ready_emitted = true;
-	return transition;
+	p_transition->_mark_ready();
 }
 
 void ViewTransitions::tick(HtmlView &p_view) {
 	if (!active) {
+		return;
+	}
+	if (pending_update) {
+		// A callback that never completes would hold the page on the old state for good: browsers give up after four seconds.
+		if (OS::get_singleton()->get_ticks_msec() - pending_since > 4000) {
+			WARN_PRINT("HtmlView: the view transition's update callback did not complete in four seconds; the transition is skipped.");
+			_end(p_view, true, true);
+		}
 		return;
 	}
 	if (p_view.display_list_serial != live_serial) {
@@ -729,10 +892,8 @@ void ViewTransitions::tick(HtmlView &p_view) {
 void ViewTransitions::skip(HtmlView &p_view, HtmlViewTransition *p_transition) {
 	if (active && current.ptr() == p_transition) {
 		_end(p_view, true, true);
-	} else if (!p_transition->finished) {
-		p_transition->finished = true;
-		p_transition->skipped = true;
-		p_transition->emit_signal(SNAME("finished"));
+	} else {
+		p_transition->_mark_finished(true);
 	}
 }
 
@@ -779,10 +940,13 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 		// frame's update the frame this ends in would show nothing at all (task 231).
 		p_view._update(false);
 	}
-	if (transition.is_valid() && !transition->finished) {
-		transition->finished = true;
-		transition->skipped = p_skipped;
-		transition->emit_signal(SNAME("finished"));
+	const bool was_pending = pending_update;
+	pending_update = false;
+	if (transition.is_valid()) {
+		if (!was_pending) {
+			transition->_mark_update_done();
+		}
+		transition->_mark_finished(p_skipped);
 	}
 }
 

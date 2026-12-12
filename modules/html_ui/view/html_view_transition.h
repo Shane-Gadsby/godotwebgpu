@@ -56,10 +56,28 @@ class HtmlViewTransition : public RefCounted {
 	friend class HtmlUI::ViewTransitions;
 
 	ObjectID view_id;
+	bool update_done = false;
 	bool ready_emitted = false;
 	bool finished = false;
 	bool skipped = false;
 	PackedStringArray names;
+	// What an update callback returned that the transition waits for (a coroutine's state, a Signal's object), kept alive until it is done.
+	Variant pending_result;
+	// The objects the wait_*() Signals belong to: each emits "done" once when its event has happened (now, if it already had).
+	enum Promise { PROMISE_UPDATE_DONE,
+		PROMISE_READY,
+		PROMISE_FINISHED,
+		PROMISE_COUNT };
+	LocalVector<Ref<RefCounted>> waiting[PROMISE_COUNT];
+	LocalVector<Ref<RefCounted>> retired; // emitted, and alive until the deferred emission ran
+
+	Variant _update_awaited(const Variant **p_args, int p_argcount, Callable::CallError &r_error);
+	Signal _wait(Promise p_which);
+	bool _is_settled(Promise p_which) const;
+	void _settle(Promise p_which);
+	void _mark_update_done(); // the update callback is done (it returned, or what it returned completed)
+	void _mark_ready();
+	void _mark_finished(bool p_skipped);
 
 protected:
 	static void _bind_methods();
@@ -70,6 +88,14 @@ public:
 	void skip_transition();
 	bool is_finished() const { return finished; }
 	bool is_skipped() const { return skipped; }
+	bool is_ready() const { return ready_emitted; }
+	bool is_update_callback_done() const { return update_done; }
+	// Signals to `await` that work however late they are asked for: each emits once when the event has happened, at once (next idle frame) if it
+	// already had. `ready` is never emitted by a transition that was skipped before its animations started; wait_ready() then fires as well, and
+	// is_skipped() says why.
+	Signal wait_update_callback_done() { return _wait(PROMISE_UPDATE_DONE); }
+	Signal wait_ready() { return _wait(PROMISE_READY); }
+	Signal wait_finished() { return _wait(PROMISE_FINISHED); }
 	// The names of the groups the transition has: "root" first, then the elements with a view-transition-name.
 	PackedStringArray get_names() const { return names; }
 };
@@ -134,6 +160,9 @@ class ViewTransitions {
 	RID pair_shader; // the sum of the old and the new image, each placed by its own transform (mix-blend-mode: plus-lighter)
 	bool active = false;
 	bool update_running = false;
+	bool pending_update = false; // the update callback returned something to wait for: the page is frozen on the old state meanwhile
+	bool before_ok = false;
+	uint64_t pending_since = 0;
 	int frames = 0;
 	uint64_t live_serial = 0; // the display list the new images were last recorded from
 
@@ -150,12 +179,16 @@ class ViewTransitions {
 	void _sync_visuals(HtmlView &p_view);
 	String _make_sheet(HtmlView &p_view) const;
 	void _end(HtmlView &p_view, bool p_skipped, bool p_repaint);
+	void _freeze(HtmlView &p_view);
+	void _begin_animation(HtmlView &p_view, const Ref<HtmlViewTransition> &p_transition);
 
 public:
 	// Starts a transition: captures the old state, runs p_update, captures the new one and starts the animations.
 	Ref<HtmlViewTransition> start(HtmlView &p_view, const Callable &p_update);
 	// After each update: places the snapshots, ends the transition when its pseudo-elements stopped animating.
 	void tick(HtmlView &p_view);
+	// What the update callback returned has completed: the new state is captured and the animations start.
+	void update_finished(HtmlView &p_view, HtmlViewTransition *p_transition);
 	void skip(HtmlView &p_view, HtmlViewTransition *p_transition);
 	// The canvas item the page's own items are recorded under.
 	RID paint_parent(RID p_default) const { return content_holder.is_valid() ? content_holder : p_default; }
