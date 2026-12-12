@@ -268,6 +268,7 @@ struct VerticalAlign {
 		MIDDLE,
 		TOP,
 		BOTTOM,
+		BASELINE_MIDDLE, // -webkit-baseline-middle: the box's middle on the parent's baseline (what `<img align=middle>` is)
 		LENGTH, // `length` (percent is of line-height)
 	};
 	Kind kind = BASELINE;
@@ -649,6 +650,40 @@ struct BasicShape {
 	String path;
 	bool operator==(const BasicShape &p_other) const;
 };
+// Motion along a path (CSS Motion Path 1): offset-path, offset-distance, offset-rotate, offset-anchor and offset-position, together
+// (style/css_motion_path.cpp parses and mixes them, style/motion_path.cpp turns them into a matrix).
+struct MotionStyle {
+	enum PathKind : uint8_t {
+		PATH_NONE,
+		PATH_RAY, // ray(): angle, size, contain, at
+		PATH_SHAPE, // a basic shape (circle, ellipse, inset, polygon) or path(), in `box` of the containing block
+		PATH_BOX, // a geometry box alone: its outline
+		PATH_URL, // url(): parsed, moves nothing
+	};
+	enum PositionKind : uint8_t {
+		POSITION_NORMAL,
+		POSITION_AUTO,
+		POSITION_VALUE,
+	};
+	PathKind path = PATH_NONE;
+	float ray_angle = 0.0f; // degrees, 0 is up and it turns clockwise
+	uint8_t ray_size = 0; // closest-side, closest-corner, farthest-side, farthest-corner, sides
+	bool ray_contain = false;
+	bool ray_has_at = false;
+	Length ray_at[2] = { Length::make_percent(50), Length::make_percent(50) };
+	BasicShape shape;
+	String url;
+	uint8_t box = 0; // coord-box: 0 border-box, 1 padding-box, 2 content-box
+	bool box_written = false;
+	Length distance;
+	bool rotate_auto = true; // `auto` (reverse is auto and 180deg)
+	float rotate_angle = 0.0f;
+	bool anchor_auto = true;
+	Length anchor[2] = { Length::make_percent(50), Length::make_percent(50) };
+	PositionKind position_kind = POSITION_NORMAL;
+	Length position[2] = { Length::make_percent(50), Length::make_percent(50) };
+};
+
 struct ClipPath {
 	enum Kind : uint8_t {
 		NONE,
@@ -961,7 +996,8 @@ struct ComputedStyle {
 	bool transform_style_preserve_3d = false; // the computed value; used_preserve_3d() is what applies
 	bool backface_hidden = false;
 	float transform_origin_z = 0.0f;
-	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set; }
+	MotionStyle motion;
+	bool has_transform() const { return !transform.is_empty() || translate_property.set || rotate_property.set || scale_property.set || motion.path != MotionStyle::PATH_NONE; }
 	// The used value of transform-style: preserve-3d is flat for anything that has to be drawn as one picture (CSS Transforms 2,
 	// "grouping property values"): opacity, a filter or backdrop filter, a blend mode, isolation, an overflow that clips, a material.
 	bool used_preserve_3d() const {

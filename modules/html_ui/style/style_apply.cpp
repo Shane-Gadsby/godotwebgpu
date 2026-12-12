@@ -653,7 +653,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 		default:
 			break;
 	}
-	if (css_copy_masking_property(p, from, to)) {
+	if (css_copy_masking_property(p, from, to) || css_copy_motion_property(p, from, to)) {
 		return;
 	}
 	// List-valued properties: cycle the source list over the destination's layer count.
@@ -1525,6 +1525,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 
 	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
 		const int handled = css_apply_masking_longhand(p, r, ctx, s);
+		if (handled >= 0) {
+			return handled == 1;
+		}
+	}
+	if (p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) {
+		const int handled = css_apply_motion_longhand(p, r, ctx, s);
 		if (handled >= 0) {
 			return handled == 1;
 		}
@@ -3882,7 +3888,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(backdrop_filter)
 	PAINT(mix_blend_mode)
 	PAINT(isolation_isolate)
-	if (css_masking_styles_differ(a, b)) {
+	if (css_masking_styles_differ(a, b) || css_motion_styles_differ(a, b)) {
 		d |= STYLE_DIFF_PAINT;
 	}
 	PAINT(transform_origin[0])

@@ -35,6 +35,7 @@
 #include "core/math/vector2.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "core/templates/pair.h"
 
 // Cascade, inheritance and computed values for one Dom. Owned by the style work package.
 // Contract file: changing a public declaration here needs the lead's agreement (modules/html_ui/DESIGN.md).
@@ -102,6 +103,75 @@ struct StyleEvent {
 	StringName type; // "transitionend" or "animationend"
 	StringName name; // The property name (transitionend) or animation name (animationend).
 	double elapsed_time = 0.0; // Seconds.
+	// "finish", "cancel" and "remove" are events of an Animation object (Web Animations), not of the document: uid says which.
+	uint32_t uid = 0;
+};
+
+// ---- Web Animations ----
+// A keyframe as script gave it: CSS property names in kebab-case and their values as CSS text. Times are in milliseconds, as in
+// the Web Animations API.
+struct AnimationKeyframeSpec {
+	double offset = -1.0; // < 0: none given (the engine spaces the keyframes out)
+	double computed_offset = -1.0; // get_animation_keyframes(): where the keyframe really is
+	String easing; // "" is linear
+	String composite; // "", "auto", "replace", "add" or "accumulate"
+	Vector<Pair<StringName, String>> properties;
+};
+struct AnimationTimingSpec {
+	double delay = 0.0;
+	double end_delay = 0.0;
+	double iteration_start = 0.0;
+	double iterations = 1.0; // INFINITY for infinite
+	double duration = -1.0; // < 0: auto
+	String direction = "normal";
+	String fill = "auto";
+	String easing = "linear";
+	String composite = "replace";
+};
+struct AnimationHandle {
+	enum Kind : uint8_t {
+		SCRIPT,
+		CSS_ANIMATION,
+		CSS_TRANSITION
+	};
+	NodeId node = INVALID_NODE;
+	uint32_t uid = 0;
+	Kind kind = SCRIPT;
+};
+struct AnimationInfo {
+	AnimationHandle::Kind kind = AnimationHandle::SCRIPT;
+	String id;
+	StringName name; // CSS_ANIMATION: animation-name; CSS_TRANSITION: the property
+	String play_state; // idle, running, paused, finished
+	bool pending = false;
+	bool has_current_time = false;
+	double current_time = 0.0; // ms
+	bool has_start_time = false;
+	double start_time = 0.0; // ms
+	double playback_rate = 1.0;
+	AnimationTimingSpec timing;
+	double end_time = 0.0; // ms: computed timing
+	double active_duration = 0.0;
+	bool has_progress = false;
+	double progress = 0.0;
+	double current_iteration = 0.0;
+	String replace_state = "active";
+	bool in_effect = false;
+};
+enum AnimationCommand : uint8_t {
+	ANIM_PLAY,
+	ANIM_PAUSE,
+	ANIM_REVERSE,
+	ANIM_FINISH,
+	ANIM_CANCEL,
+	ANIM_SET_CURRENT_TIME, // the value is ms
+	ANIM_CLEAR_CURRENT_TIME,
+	ANIM_SET_START_TIME, // the value is ms
+	ANIM_CLEAR_START_TIME,
+	ANIM_SET_PLAYBACK_RATE,
+	ANIM_PERSIST,
+	ANIM_RETAIN, // a script object now refers to it
+	ANIM_RELEASE,
 };
 
 // Scroll-driven animations: where the layout and the scroll positions put an animation on its timeline.
@@ -127,6 +197,7 @@ public:
 	// Elements that may run transitions or animations at once (0: no limit); one past it jumps to the end state.
 	void set_max_animations(int32_t p_max);
 	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
+	void set_quirks_mode(bool p_quirks); // The document is in quirks mode: the quirks UA rules apply (tables do not inherit the font, forms have a margin)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
 	void set_environment(const MediaEnvironment &p_env);
 	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
@@ -166,6 +237,22 @@ public:
 	// when it can (paint/text_rendering.h). Empties r_nodes first.
 	void get_font_size_animating(HashSet<NodeId> &r_nodes) const;
 
+	// Web Animations (style/style_script_animation.cpp). The engine keeps every animation's state; HtmlAnimation objects are handles
+	// (node, uid). An error is the text of the exception the browser would throw ("" when it worked).
+	uint32_t create_script_animation(Dom &p_dom, NodeId p_node, const Vector<AnimationKeyframeSpec> &p_keyframes, const AnimationTimingSpec &p_timing, const String &p_id, String &r_error);
+	bool get_animation_info(NodeId p_node, uint32_t p_uid, AnimationInfo &r_info) const;
+	// getAnimations(): the relevant animations of p_node (and its subtree when p_subtree; INVALID_NODE is the whole document), in composite order.
+	Vector<AnimationHandle> get_animations(const Dom &p_dom, NodeId p_node, bool p_subtree) const;
+	String animation_command(Dom &p_dom, NodeId p_node, uint32_t p_uid, AnimationCommand p_command, double p_value = 0.0);
+	String set_animation_timing(NodeId p_node, uint32_t p_uid, const AnimationTimingSpec &p_timing);
+	String set_animation_id(NodeId p_node, uint32_t p_uid, const String &p_id);
+	String set_animation_keyframes(Dom &p_dom, NodeId p_node, uint32_t p_uid, const Vector<AnimationKeyframeSpec> &p_keyframes);
+	Vector<AnimationKeyframeSpec> get_animation_keyframes(NodeId p_node, uint32_t p_uid) const;
+	// The longhands (and custom properties) the animation's effect changes.
+	Vector<StringName> get_animation_properties(NodeId p_node, uint32_t p_uid) const;
+	double get_timeline_time() const; // ms: document.timeline.currentTime
+	uint32_t get_script_animation_count() const; // tests: the animations made from script the engine still keeps
+
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;
@@ -178,6 +265,8 @@ public:
 	void set_document_base_path(const String &p_path);
 	// transitionend/animationend events produced by update()/animate() since the last call, in order. Contract addition.
 	Vector<StyleEvent> take_events();
+	// The finish, cancel and remove events of animations (StyleEvent::uid says which one), apart from the document's events above.
+	Vector<StyleEvent> take_animation_events();
 
 	// Style sharing (perf; never changes a result). Elements whose selector-visible features and ancestry are the same, and
 	// whose parent style is the same, take the style of one that was already computed instead of running the cascade

@@ -1252,6 +1252,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				case VerticalAlign::MIDDLE:
 					rel = -pm.x_height / 2.0f + (m.asc - m.desc) / 2.0f;
 					break;
+				case VerticalAlign::BASELINE_MIDDLE:
+					rel = (m.asc - m.desc) / 2.0f;
+					break;
 				case VerticalAlign::LENGTH:
 					rel = -resolve_len(va.length, m.line_height);
 					break;
@@ -2066,10 +2069,44 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		};
 		float top_rel = 0.0f;
 		float bottom_rel = 0.0f;
-		{
+		// The line height quirk (quirks and limited quirks mode): an inline box, the line's own included, counts for the height of the
+		// line only when it holds text of its own on the line or has side padding or border; a line of images is as tall as them.
+		const bool lh_quirk = dom.has_line_height_quirk();
+		HashMap<BoxId, bool> quirk_text; // the boxes with text of their own on this line
+		bool quirk_atomic = false;
+		bool quirk_break = false;
+		if (lh_quirk) {
+			for (const Piece &p : pieces) {
+				if (p.kind == PK_TEXT) {
+					if (p.hi > p.lo) {
+						quirk_text[b(p.box).parent] = true;
+					}
+				} else if (p.kind == PK_ATOMIC) {
+					quirk_atomic = true;
+				} else if (p.kind == PK_BREAK) {
+					quirk_break = true;
+				}
+			}
+		}
+		auto quirk_counts = [&](BoxId p_box) {
+			if (!lh_quirk || quirk_text.has(p_box)) {
+				return true;
+			}
+			const Box &qb = b(p_box);
+			if (p_box == p_root) {
+				// A line of nothing but a break is a line of the block's own height; so is the first line of a list item (its marker).
+				return (quirk_break && !quirk_atomic && quirk_text.is_empty()) || (st(p_root).display == DISPLAY_LIST_ITEM && first_line);
+			}
+			return qb.border.left + qb.border.right + qb.padding.left + qb.padding.right > 0.0f;
+		};
+		if (quirk_counts(p_root)) {
 			const InlineMetrics &rm = get_metrics(p_root, get_metrics);
 			top_rel = -rm.asc;
 			bottom_rel = rm.desc;
+		} else {
+			// No strut: the line is what its content spans, which may lie wholly on one side of the baseline.
+			top_rel = 1e30f;
+			bottom_rel = -1e30f;
 		}
 		struct AlignedBox {
 			float height;
@@ -2128,6 +2165,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 						case VerticalAlign::MIDDLE:
 							rel = -pm.x_height / 2.0f + (A - D) / 2.0f;
 							break;
+						case VerticalAlign::BASELINE_MIDDLE:
+							rel = (A - D) / 2.0f;
+							break;
 						case VerticalAlign::LENGTH: {
 							FontMetricsPx fm = font_metrics(as);
 							rel = -resolve_len(as.vertical_align.length, resolve_line_height(as, fm));
@@ -2154,7 +2194,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		if (has_content) {
 			for (const KeyValue<BoxId, bool> &kv : active) {
-				if (kv.key == p_root) {
+				if (kv.key == p_root || !quirk_counts(kv.key)) {
 					continue;
 				}
 				const InlineMetrics &m = get_metrics(kv.key, get_metrics);
@@ -2165,6 +2205,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					aligned.push_back({ m.asc + m.desc, m.align_kind, kv.key, -1 });
 				}
 			}
+			if (top_rel > bottom_rel) {
+				top_rel = bottom_rel = 0.0f; // nothing but top or bottom aligned boxes
+			}
 			for (const AlignedBox &ab : aligned) {
 				if (ab.kind == 1) {
 					bottom_rel = MAX(bottom_rel, top_rel + ab.height);
@@ -2172,6 +2215,9 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 					top_rel = MIN(top_rel, bottom_rel - ab.height);
 				}
 			}
+		}
+		if (top_rel > bottom_rel) {
+			top_rel = bottom_rel = 0.0f;
 		}
 		if (forced_end) {
 			has_content = true; // A line that ends with a preserved newline or <br> is never empty.
@@ -2510,6 +2556,21 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			lb.baseline = baseline_y;
 			lines_out.push_back(lb);
 			y_cursor += line_h;
+		}
+		// A <br clear> (a break with `clear`): the next line starts below the floats it names.
+		if (forced_end && fc && !fc->floats.is_empty()) {
+			for (const Item &bi : ifc.items) {
+				if (bi.kind == ITEM_BREAK && bi.start == e - 1 && st(bi.box).clear != 0) {
+					const float clear_to = fc->clear_bottom(st(bi.box).clear) - flo.y;
+					if (clear_to > y_cursor) {
+						if (e >= n && !lines_out.is_empty()) {
+							lines_out.write[lines_out.size() - 1].rect.size.y += clear_to - y_cursor; // the last line: the block ends below the floats
+						}
+						y_cursor = clear_to;
+					}
+					break;
+				}
+			}
 		}
 	}
 

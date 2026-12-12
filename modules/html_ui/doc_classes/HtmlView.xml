@@ -258,6 +258,18 @@
 
 			</description>
 		</method>
+		<method name="get_animations">
+			<return type="HtmlAnimation[]" />
+			<description>
+				Every animation that is running or filling in the document, CSS animations and transitions included (Web Animations [code]document.getAnimations()[/code]), in document order.
+			</description>
+		</method>
+		<method name="get_timeline_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				The time of the document timeline in milliseconds (the clock of [member HtmlAnimation.start_time]): the seconds the view has animated for, times 1000.
+			</description>
+		</method>
 		<method name="get_matched_declarations" experimental="">
 			<return type="Array" />
 			<param index="0" name="element" type="HtmlElement" />
