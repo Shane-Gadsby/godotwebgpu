@@ -349,4 +349,44 @@ TEST_CASE("[HtmlUI][Paint] a collapsed line is drawn by the border that wins it:
 	memdelete(view);
 }
 
+// An inline box's outline (the focus ring of a link) was never painted: emit_own() is not run for inline boxes (task 218).
+TEST_CASE("[HtmlUI][Paint] an inline box has an outline round each line it is on") {
+	HtmlView *view = make_view("<body style='margin:0;width:90px'><p style='margin:0'>aa <span id='s' style='outline:2px solid red'>bb cc dd ee ff gg</span></p><a id='l' href='#'>x</a></body>");
+	Vector<Rect2> rings;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_OUTLINE && view->get_layout_tree().boxes[op.box].node == view->get_element_by_id("s")->get_node()) {
+			rings.push_back(op.shape.rect);
+		}
+	}
+	CHECK(rings.size() >= 2); // the span wraps, a ring on each line
+	for (const Rect2 &r : rings) {
+		CHECK(r.size.x > 4.0f);
+		CHECK(r.size.y > 4.0f);
+	}
+	// A link that has the keyboard focus gets the engine's ring, which is an outline of the UA stylesheet's.
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK((view->get_dom().get(view->get_element_by_id("l")->get_node()).state & STATE_FOCUS_VISIBLE) != 0);
+	int ring_on_link = 0;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if ((op.type == PAINT_OUTLINE || op.type == PAINT_FOCUS_RING) && view->get_layout_tree().boxes[op.box].node == view->get_element_by_id("l")->get_node()) {
+			ring_on_link++;
+		}
+	}
+	CHECK(ring_on_link >= 1);
+	memdelete(view);
+}
+
+// Chrome draws its focus ring (outline: auto) straddling the box edge moved out by the offset, so 2px wide it covers the pixel inside
+// the edge and the one outside; a link's offset is 1px. The UA stylesheet's solid outline lies outside the edge: offsets one less.
+TEST_CASE("[HtmlUI][Paint] the default focus ring lies where Chrome's does") {
+	HtmlView *view = make_view("<body><div id='d' tabindex='0'>d</div><a id='a' href='#'>a</a></body>");
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK(view->get_element_by_id("d")->get_computed_style("outline-offset") == "-1px");
+	view->navigate_tab(false);
+	view->update_now();
+	CHECK(view->get_element_by_id("a")->get_computed_style("outline-offset") == "0px");
+	memdelete(view);
+}
 } // namespace TestHtmlUIPaint

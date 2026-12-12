@@ -475,6 +475,7 @@ String FormControls::_display_string(const Dom &p_dom, NodeId p_node, const Stri
 void FormControls::_touch(HtmlView &p_view, NodeId p_node) {
 	p_view.dom.mark_dirty(p_node, DIRTY_PAINT);
 	p_view.queue_update();
+	p_view.a11y.mark_dirty(); // the caret and the selection are in the accessibility tree
 	if (will_validate(p_view.dom, p_node)) {
 		refresh_validity(p_view, p_node);
 	}
@@ -2182,6 +2183,54 @@ Vector2i FormControls::get_selection(HtmlView &p_view, NodeId p_node) {
 	State &st = _state(dom, p_node);
 	const int len = _get_text_value(dom, p_node).length();
 	return Vector2i(CLAMP(MIN(st.caret, st.anchor), 0, len), CLAMP(MAX(st.caret, st.anchor), 0, len));
+}
+
+bool FormControls::get_text_access(const Dom &p_dom, NodeId p_node, TextAccess &r_access) const {
+	if (!is_text_field(p_dom, p_node)) {
+		return false;
+	}
+	const State *st = _find_state(p_dom, p_node);
+	if (!st || !st->full.is_valid() || !st->shaped_ok || st->lines.is_empty()) {
+		return false;
+	}
+	r_access = TextAccess();
+	r_access.full = st->full;
+	r_access.line_height = st->line_height;
+	r_access.multiline = kind_of(p_dom, p_node) == KIND_TEXTAREA;
+	if (st->placeholder_shown) {
+		// The placeholder is not the field's text: one empty line, and the caret in it.
+		r_access.shown = String();
+		TextAccess::Line a;
+		a.origin = Point2(st->lines[0].x, st->lines[0].top);
+		r_access.lines.push_back(a);
+		r_access.caret = 0;
+		r_access.anchor = 0;
+	} else {
+		r_access.shown = st->shown;
+		const int len = st->shown.length();
+		for (const Line &l : st->lines) {
+			TextAccess::Line a;
+			a.start = l.start;
+			// A line that ends in a hard break holds the break in its range; the assistive technology adds its own.
+			a.end = (l.end > l.start && l.end <= len && st->shown[l.end - 1] == '\n') ? l.end - 1 : l.end;
+			a.origin = Point2(l.x, l.top);
+			a.width = l.width;
+			r_access.lines.push_back(a);
+		}
+		// With a composition the pre-edit text is in `shown`, at the caret.
+		const int shift = st->has_ime ? CLAMP(st->ime_selection.x, 0, st->ime_text.length()) : 0;
+		r_access.caret = CLAMP(st->caret + shift, 0, len);
+		r_access.anchor = st->has_ime ? r_access.caret : CLAMP(st->anchor, 0, len);
+	}
+	uint64_t h = st->shown.hash();
+	for (const TextAccess::Line &l : r_access.lines) {
+		h = hash_murmur3_one_32((uint32_t)l.start, (uint32_t)h);
+		h = hash_murmur3_one_32((uint32_t)l.end, (uint32_t)h);
+		h = hash_murmur3_one_real(l.origin.x, (uint32_t)h);
+		h = hash_murmur3_one_real(l.origin.y, (uint32_t)h);
+	}
+	r_access.signature = h;
+	return true;
 }
 
 String FormControls::get_selected_text(HtmlView &p_view, NodeId p_node) {

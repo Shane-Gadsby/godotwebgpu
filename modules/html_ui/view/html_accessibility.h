@@ -90,6 +90,8 @@ struct A11yNode {
 	int8_t expanded = -1;
 	int8_t selected = -1;
 	int8_t popup = -1; // AccessibilityPopupType
+	int8_t current = -1; // aria-current: AccessibilityCurrent minus 1 (0 true, 1 page, 2 step, 3 location, 4 date, 5 time); -1 none
+	int8_t orientation = -1; // aria-orientation, with the default of the roles that have one: 0 horizontal, 1 vertical; -1 none
 	bool disabled = false;
 	bool readonly = false;
 	bool required = false;
@@ -118,6 +120,13 @@ struct A11yNode {
 	uint32_t actions = 0; // bit per AccessibilityServerEnums::AccessibilityAction
 
 	Vector<NodeId> labelled_by, described_by, controls, flow_to;
+	// A native text field (input, textarea) laid out: where the caret and the other end of the selection are, as indices into the string
+	// its lines were shaped from (a field that shows its placeholder has an empty text, and the caret in it), and a hash of that string and the lines, so the
+	// server's text elements are made again only when they changed. The sink reads the lines from the view.
+	bool text_laid_out = false;
+	int text_caret = -1;
+	int text_anchor = -1;
+	uint64_t text_signature = 0;
 	NodeId error_message = INVALID_NODE;
 	NodeId active_descendant = INVALID_NODE;
 
@@ -162,6 +171,18 @@ public:
 	virtual void free(const RID &p_rid) = 0;
 	// Sets every property of the element. Elements are rebuilt wholesale by the server on any change, so the whole node is sent.
 	virtual void push(const RID &p_rid, const A11yNode &p_node, const class Accessibility &p_owner) = 0;
+	// Makes something the screen reader says at once: a live element under p_parent whose text is p_text, set in the same update
+	// that creates it (a screen reader hears a live element when it appears or when its text changes, and a fresh element each time
+	// is how the same text can be said twice). Returns the element, which the caller frees a little later; an invalid RID says the
+	// sink cannot speak. Called inside the update.
+	virtual RID speak(const RID &p_parent, const String &p_text, bool p_assertive) { return RID(); }
+	// The text of a native text field, for the assistive technology's text interface (caret, selection, words, character bounds). A line
+	// is an element under p_field made from a shaped text (p_shaped may be invalid for an empty line); p_last is the last line of the
+	// field. Called outside the update. An invalid RID says the sink has no text elements.
+	virtual RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) { return RID(); }
+	// Where each line is (view space) and the selection of the field, inside the update: p_start_line and p_end_line index p_lines, -1
+	// for no selection; the characters are indices into the string the lines were shaped from. Caret = both ends the same.
+	virtual void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) {}
 	virtual ~A11ySink() {}
 };
 
@@ -188,7 +209,23 @@ class Accessibility {
 	HashMap<uint64_t, Synced> synced;
 	HashSet<uint64_t> pending; // keys of the nodes whose element must be sent again
 	Vector<A11yAnnouncement> announced; // live region changes not yet handed out
-	RID announcer_polite, announcer_assertive;
+	// Speech: what is waiting to be said, and the live elements already made for it (freed after speech_hold_ms).
+	Vector<A11yAnnouncement> speech;
+	struct Spoken {
+		RID rid;
+		uint64_t at_ms = 0;
+	};
+	Vector<Spoken> spoken;
+
+	// The text elements made for a text field: the line elements, and what they were made from.
+	struct TextEdit {
+		uint64_t signature = 0;
+		Vector<RID> lines;
+		Vector<Point2> origins;
+		Vector<Vector2i> ranges; // each line's [start, end] in the shaped string
+	};
+	HashMap<uint64_t, TextEdit> text_edits;
+	void _free_text_edit(A11ySink &p_sink, uint64_t p_key, bool p_free_elements);
 
 	void _rebuild();
 
@@ -212,6 +249,9 @@ public:
 	// Creates, frees and orders the elements so the sink holds exactly the tree's nodes; returns how many it created and freed.
 	// Call outside the accessibility update. Nodes that are new or changed are queued for push_pending().
 	int sync_structure(A11ySink &p_sink, const RID &p_root);
+	// Makes, replaces and frees the line elements of the text fields (outside the update, after sync_structure()): a field whose text or
+	// lines changed gets new ones and is queued for push_pending(). Returns how many fields changed.
+	int sync_text(A11ySink &p_sink);
 	// Sends the queued nodes (whole). Returns the count.
 	int push_pending(A11ySink &p_sink);
 	bool has_pending() const { return !pending.is_empty(); }
@@ -222,6 +262,16 @@ public:
 	RID focus_rid() const;
 	// Live region text that changed since the last sync_structure(): handed out once.
 	Vector<A11yAnnouncement> take_announcements();
+	// ---- Speech (live regions and HtmlView.announce()) ----
+	// A screen reader on AT-SPI hears a live element that appears or changes its text; a container whose text changed (what a live
+	// region is in the DOM) says nothing there. So every announcement becomes a short-lived element: queue_speech() while anything,
+	// push_speech() inside the update (creates and fills them), release_speech() outside it (frees the ones that were heard).
+	static constexpr uint64_t speech_hold_ms = 1500;
+	static constexpr int MAX_QUEUED_SPEECH = 16;
+	void queue_speech(const String &p_text, bool p_assertive);
+	bool has_speech() const { return !speech.is_empty(); }
+	int push_speech(A11ySink &p_sink, const RID &p_root);
+	int release_speech(A11ySink &p_sink, bool p_all = false);
 
 	// ---- Actions (what a screen reader asks for) ----
 	void perform_action(NodeId p_node, uint32_t p_generation, int p_action, const Variant &p_data);

@@ -173,6 +173,7 @@ public:
 	void update_set_list_item_selected(const RID &p_id, bool p_selected) override;
 	void update_set_list_item_expanded(const RID &p_id, bool p_expanded) override;
 	void update_set_popup_type(const RID &p_id, AccessibilityServerEnums::AccessibilityPopupType p_popup) override;
+	void update_set_current(const RID &p_id, AccessibilityServerEnums::AccessibilityCurrent p_current) override;
 	void update_set_checked(const RID &p_id, bool p_checekd) override;
 	void update_set_num_value(const RID &p_id, double p_position) override;
 	void update_set_num_range(const RID &p_id, double p_min, double p_max) override;

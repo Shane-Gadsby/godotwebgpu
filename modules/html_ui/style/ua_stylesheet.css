@@ -69,7 +69,8 @@ q::after { content: close-quote }
 
 a[href] { color: -webkit-link; text-decoration: underline; cursor: pointer }
 a[href]:active { color: -webkit-activelink }
-:focus-visible { outline: 2px solid light-dark(#101010, #eeeeee); outline-offset: 0 }
+:focus-visible { outline: 2px solid light-dark(#101010, #eeeeee); outline-offset: -1px }
+a[href]:focus-visible { outline-offset: 0 }
 
 img { overflow: clip }
 svg:not(:root) { overflow: hidden }

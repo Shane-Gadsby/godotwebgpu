@@ -24,14 +24,14 @@
 			<param index="0" name="text" type="String" />
 			<param index="1" name="assertive" type="bool" default="false" />
 			<description>
-				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. The platform layer announces it with the priority of a notification whatever [param assertive] says; the flag is passed on to the signal.
+				Has a screen reader say [param text] (a score change, "Checkpoint reached"), whatever has focus. It is also emitted as [signal accessibility_announced] so a game can show it as a caption. It is made a live element of its own under the view's, which the screen reader hears when it appears (and which is removed again a moment later), so the same text twice is said twice; on AT-SPI the politeness reaches the screen reader as the event's detail. The flag is also passed on to the signal.
 			</description>
 		</method>
 		<method name="audit_accessibility" experimental="">
 			<return type="Array" />
 			<description>
 				Looks for accessibility problems that a tool can find and returns them as an array of dictionaries, each with [code]type[/code], [code]severity[/code] ([code]"error"[/code] or [code]"warning"[/code]), [code]message[/code], [code]selector[/code] (such as [code]button#apply.secondary[/code]), [code]element[/code] (an [HtmlElement]), [code]rect[/code] and, for measured findings, [code]measured[/code] and [code]required[/code]. The types are:
-				- [code]target-size[/code]: an interactive target under 24 x 24 px (WCAG 2.2 success criterion 2.5.8). Links inside a sentence are exempt, and a control that its [code]label[/code] also activates counts as big as the two together.
+				- [code]target-size[/code]: an interactive target under 24 x 24 px (WCAG 2.2 success criterion 2.5.8). Links inside a sentence are exempt, and a control that its [code]label[/code] also activates counts as big as the two together, and the target is what a pointer hits, so an [code]::after[/code] or a child that reaches past the box adds to it (unless something clips it, it ignores the pointer or it is hidden).
 				- [code]target-size-comfortable[/code] (a warning): a target under 44 x 44 px, the size consoles and touch guidelines ask for.
 				- [code skip-lint]contrast[/code]: text under the WCAG AA contrast ratio (4.5:1, or 3:1 for text of 24 px, or 18.66 px and bold) against its computed background. The background is the nearest opaque [code]background-color[/code] behind it (white when the page sets none); text on a background image or gradient cannot be measured and is skipped; disabled controls are exempt.
 				- [code]image-alt[/code]: an [code]img[/code] without [code]alt[/code] (use [code]alt=""[/code] for a decorative one), or a [code]role="img"[/code] without a name.

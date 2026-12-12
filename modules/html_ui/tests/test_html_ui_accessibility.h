@@ -87,7 +87,40 @@ struct RecordingSink : public A11ySink {
 		creates++;
 		return RID::from_uint64(next++);
 	}
-	void free(const RID &p_rid) override { frees++; }
+	void free(const RID &p_rid) override {
+		frees++;
+		freed.push_back(p_rid.get_id());
+	}
+	Vector<String> spoken; // what speak() was asked to say, in order
+	Vector<bool> spoken_assertive;
+	Vector<uint64_t> freed;
+	RID speak(const RID &p_parent, const String &p_text, bool p_assertive) override {
+		spoken.push_back(p_text);
+		spoken_assertive.push_back(p_assertive);
+		return RID::from_uint64(next++);
+	}
+	int text_lines_made = 0;
+	Vector<int> text_line_last; // for each line made: 1 when it was the last of its field
+	struct TextPush {
+		int lines = 0, start_line = -1, start_char = 0, end_line = -1, end_char = 0;
+		Point2 first_origin;
+	};
+	HashMap<uint64_t, TextPush> text_pushes; // field -> the last push_text
+	RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) override {
+		text_lines_made++;
+		text_line_last.push_back(p_last);
+		return RID::from_uint64(next++);
+	}
+	void push_text(const RID &p_field, const Vector<RID> &p_lines, const Vector<Point2> &p_origins, int p_start_line, int p_start_char, int p_end_line, int p_end_char) override {
+		TextPush t;
+		t.lines = p_lines.size();
+		t.start_line = p_start_line;
+		t.start_char = p_start_char;
+		t.end_line = p_end_line;
+		t.end_char = p_end_char;
+		t.first_origin = p_origins.is_empty() ? Point2() : p_origins[0];
+		text_pushes[p_field.get_id()] = t;
+	}
 	void push(const RID &p_rid, const A11yNode &p_node, const Accessibility &p_owner) override {
 		pushes++;
 		pushed.push_back(p_node.node);
@@ -103,6 +136,7 @@ static int sync_all(HtmlView *p_view, RecordingSink &p_sink) {
 	p_view->update_now();
 	Accessibility &a = p_view->get_accessibility();
 	a.sync_structure(p_sink, RID::from_uint64(1000000));
+	a.sync_text(p_sink);
 	return a.push_pending(p_sink);
 }
 
@@ -399,6 +433,267 @@ TEST_CASE("[HtmlUI][Accessibility] live regions announce what changed") {
 	memdelete(v);
 }
 
+TEST_CASE("[HtmlUI][Accessibility] announcements become live elements that are heard once and freed later") {
+	// A screen reader on AT-SPI hears an element that appears with live text or changes it; the container of a live region says nothing
+	// there (task 218), so every announcement is made into an element of its own, even the same text twice.
+	HtmlView *v = make_view(R"(<body><div id="p" aria-live="polite">Score 1</div><div id="a" role="alert">Fine</div></body>)");
+	Accessibility &acc = v->get_accessibility();
+	acc.get_tree(true);
+	acc.take_announcements();
+	RecordingSink sink;
+	const RID root = RID::from_uint64(1000000);
+	CHECK_FALSE(acc.has_speech());
+
+	v->get_element_by_id("p")->set_text_content("Score 2");
+	v->get_element_by_id("a")->set_text_content("Disk full");
+	v->update_now();
+	acc.get_tree(true);
+	REQUIRE(acc.has_speech());
+	CHECK(acc.push_speech(sink, root) == 2);
+	REQUIRE(sink.spoken.size() == 2);
+	CHECK(sink.spoken[0] == "Score 2");
+	CHECK_FALSE(sink.spoken_assertive[0]);
+	CHECK(sink.spoken[1] == "Disk full");
+	CHECK(sink.spoken_assertive[1]);
+	CHECK_FALSE(acc.has_speech()); // said once
+
+	SUBCASE("the same text twice is two elements") {
+		acc.queue_speech("Same", false);
+		acc.push_speech(sink, root);
+		acc.queue_speech("Same", false);
+		acc.push_speech(sink, root);
+		CHECK(sink.spoken.size() == 4);
+		CHECK(sink.spoken[2] == "Same");
+		CHECK(sink.spoken[3] == "Same");
+	}
+	SUBCASE("an element is freed only once it was held long enough") {
+		CHECK(acc.release_speech(sink) == 0);
+		CHECK(sink.frees == 0);
+		CHECK(acc.release_speech(sink, true) == 2);
+		CHECK(sink.frees == 2);
+		CHECK(acc.release_speech(sink, true) == 0); // nothing is freed twice
+	}
+	SUBCASE("a blank text says nothing, and a hidden view's queue stays bounded") {
+		acc.queue_speech("   ", true);
+		CHECK_FALSE(acc.has_speech());
+		for (int i = 0; i < 40; i++) {
+			acc.queue_speech(String::num_int64(i), false);
+		}
+		sink.spoken.clear();
+		acc.push_speech(sink, root);
+		REQUIRE(sink.spoken.size() == Accessibility::MAX_QUEUED_SPEECH);
+		CHECK(sink.spoken[sink.spoken.size() - 1] == "39"); // the newest are kept
+	}
+	SUBCASE("losing the server's elements forgets them") {
+		acc.reset_sync();
+		CHECK(acc.release_speech(sink, true) == 0);
+	}
+	memdelete(v);
+}
+
+// The tree as Chrome 159 builds it (Accessibility.getFullAXTree on the same markup, task 218): `orientation` there is the
+// aria-orientation, or the role's default for the roles that have one, and nothing for any other role.
+TEST_CASE("[HtmlUI][Accessibility] aria-orientation is exposed as Chrome exposes it") {
+	HtmlView *v = make_view(R"(<body>
+<div id="toolbar" role="toolbar"></div><div id="tablist" role="tablist"></div><div id="listbox" role="listbox"></div><div id="menu" role="menu"></div>
+<div id="menubar" role="menubar"></div><div id="scrollbar" role="scrollbar" aria-valuenow="1" tabindex="0"></div><div id="separator" role="separator"></div>
+<div id="slider" role="slider" aria-valuenow="1" tabindex="0"></div><div id="tree" role="tree"></div><input id="range" type="range">
+<div id="toolbar_v" role="toolbar" aria-orientation="vertical"></div><div id="listbox_h" role="listbox" aria-orientation="horizontal"></div>
+<div id="separator_v" role="separator" aria-orientation="vertical"></div><div id="listbox_bogus" role="listbox" aria-orientation="bogus"></div>
+<div id="tablist_v" role="tablist" aria-orientation="VERTICAL"></div>
+<div id="progress" role="progressbar" aria-orientation="vertical" aria-valuenow="2"></div><div id="group" role="group" aria-orientation="vertical"></div>
+<div id="button" role="button" aria-orientation="vertical"></div><ul id="list" aria-orientation="horizontal"><li>x</li></ul><div id="grid" role="grid" aria-orientation="vertical"></div>
+</body>)");
+	const char *const horizontal[] = { "toolbar", "tablist", "menubar", "slider", "separator", "range", "listbox_h", nullptr };
+	for (int i = 0; horizontal[i]; i++) {
+		const A11yNode *n = node_of(v, horizontal[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == 0, horizontal[i]);
+	}
+	const char *const vertical[] = { "listbox", "menu", "scrollbar", "tree", "toolbar_v", "separator_v", "listbox_bogus", "tablist_v", nullptr };
+	for (int i = 0; vertical[i]; i++) {
+		const A11yNode *n = node_of(v, vertical[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == 1, vertical[i]);
+	}
+	const char *const none[] = { "progress", "group", "button", "list", "grid", nullptr };
+	for (int i = 0; none[i]; i++) {
+		const A11yNode *n = node_of(v, none[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->orientation == -1, none[i]);
+	}
+	CHECK(v->get_accessibility().get_tree(true).to_text().contains("vertical"));
+	memdelete(v);
+}
+
+// Chrome 159 puts aria-current in no CDP property; its platform trees carry it (AT-SPI attribute `current`, UIA AriaProperties).
+// Any non-empty value but "false" is a state, and the ones ARIA does not list are "true".
+TEST_CASE("[HtmlUI][Accessibility] aria-current is in the model") {
+	HtmlView *v = make_view(R"(<body><nav><a id="page" href="#a" aria-current="page">1</a><a id="step" href="#b" aria-current="step">2</a><a id="true" href="#c" aria-current="true">3</a>
+<a id="false" href="#d" aria-current="false">4</a><a id="location" href="#e" aria-current="Location">5</a><a id="date" href="#f" aria-current="date">6</a><a id="time" href="#g" aria-current="time">7</a>
+<a id="bogus" href="#h" aria-current="bogus">8</a><a id="empty" href="#i" aria-current="">9</a><a id="none" href="#j">10</a></nav></body>)");
+	const char *const ids[] = { "page", "step", "true", "false", "location", "date", "time", "bogus", "empty", "none" };
+	const int expected[] = { 1, 2, 0, -1, 3, 4, 5, 0, -1, -1 };
+	for (int i = 0; i < 10; i++) {
+		const A11yNode *n = node_of(v, ids[i]);
+		REQUIRE(n);
+		CHECK_MESSAGE(n->current == expected[i], ids[i]);
+	}
+	CHECK(v->get_accessibility().get_tree(true).to_text().contains("current=page"));
+	memdelete(v);
+}
+
+// Chrome 159, same markup: the owner's children are its own, then the owned ones in the order it names them; an owned element
+// is no longer where it was written.
+TEST_CASE("[HtmlUI][Accessibility] aria-owns reparents like Chrome") {
+	HtmlView *v = make_view(R"(<body>
+<div id="owner" role="group" aria-label="owner" aria-owns="o1 o2"><span>own child</span></div>
+<div id="o1" role="button">One</div><p id="o2" role="button">Two</p>
+<div id="other" role="group" aria-label="other"><div id="o3" role="button">Three</div></div>
+<div id="owner2" role="list" aria-owns="o3"><div role="listitem">native</div></div>
+</body>)");
+	auto child_names = [&](const char *id) {
+		Vector<String> r;
+		const A11yNode *n = node_of(v, id);
+		const A11yTree &t = v->get_accessibility().get_tree();
+		if (n) {
+			for (int c : n->children) {
+				r.push_back(t.nodes[c].name);
+			}
+		}
+		return String(",").join(r);
+	};
+	CHECK(child_names("owner") == "own child,One,Two");
+	CHECK(child_names("other") == ""); // o3 left it
+	CHECK(child_names("owner2") == ",Three"); // the list item has no name of its own, as in Chrome
+	// Not at its own place any more: the tree has each button once.
+	const A11yTree &t = v->get_accessibility().get_tree(true);
+	int buttons = 0;
+	for (const A11yNode &n : t.nodes) {
+		buttons += n.aria_role == StringName("button");
+	}
+	CHECK(buttons == 3);
+
+	SUBCASE("the first owner wins, a cycle owns nothing, a hidden owner keeps nothing, a missing id is skipped") {
+		v->get_body()->set_inner_html(R"(<div id="a" role="group" aria-label="a" aria-owns="x y"><div id="b" role="group" aria-label="b" aria-owns="a"></div></div>
+<div id="a2" role="group" aria-label="a2" aria-owns="x"></div><div id="x" role="button">X</div><div id="y" role="button">Y</div>
+<div id="h" role="group" hidden aria-owns="z"></div><div id="z" role="button">Z</div><div id="m" role="group" aria-label="m" aria-owns="nothere"></div>)");
+		v->update_now();
+		CHECK(child_names("a") == "b,X,Y"); // b: its own child, then x and y
+		CHECK(child_names("a2") == ""); // x is a's
+		CHECK(child_names("b") == ""); // b cannot own its owner a
+		CHECK(role_of(v, "z") == "button");
+		const A11yNode *z = node_of(v, "z");
+		REQUIRE(z);
+		CHECK(v->get_accessibility().get_tree().nodes[z->parent].aria_role == StringName("document"));
+		CHECK(child_names("m") == "");
+	}
+	SUBCASE("a change of the attribute moves the element back") {
+		v->get_element_by_id("owner")->remove_attribute("aria-owns");
+		v->update_now();
+		CHECK(child_names("owner") == "own child");
+		CHECK(role_of(v, "o1") == "button");
+		const A11yNode *o1 = node_of(v, "o1");
+		REQUIRE(o1);
+		CHECK(v->get_accessibility().get_tree().nodes[o1->parent].aria_role == StringName("document"));
+	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] a text field's lines, caret and selection reach the sink") {
+	HtmlView *v = make_view(R"(<body style="margin:0"><input id="f" value="hello world"><textarea id="t" cols="40" rows="4">ab
+cd ef</textarea><input id="pw" type="password" value="secret"><input id="ph" placeholder="hint"></body>)",
+			Size2(600, 300));
+	Ref<HtmlElement> f = v->get_element_by_id("f");
+	Ref<HtmlElement> t = v->get_element_by_id("t");
+	f->focus();
+	f->set_selection_range(2, 5);
+	v->update_now();
+
+	SUBCASE("the model has the caret and the other end of the selection of every field, as set on the focused one") {
+		const A11yNode *n = node_of(v, "f");
+		REQUIRE(n);
+		CHECK(n->text_laid_out);
+		CHECK(n->text_caret == 5);
+		CHECK(n->text_anchor == 2);
+		n = node_of(v, "t");
+		REQUIRE(n);
+		CHECK(n->text_laid_out);
+		CHECK(n->text_caret >= 0); // a text interface needs a selection even in a field without the focus
+		n = node_of(v, "ph");
+		REQUIRE(n);
+		CHECK(n->text_caret == 0); // the placeholder is not text: an empty text with the caret in it
+	}
+	SUBCASE("lines are made once per text, and the selection is sent with the field") {
+		RecordingSink sink;
+		sync_all(v, sink);
+		const int per_field = sink.text_lines_made;
+		CHECK(per_field >= 5); // f: 1, t: 2, pw: 1, ph: 1
+		const A11yNode *n = node_of(v, "f");
+		REQUIRE(n);
+		Accessibility &acc = v->get_accessibility();
+		HashMap<uint64_t, int>::ConstIterator ki = acc.peek_tree().key_index.find(n->key());
+		REQUIRE(ki);
+		int sent = 0;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.start_char == 2 && kv.value.end_char == 5) {
+				CHECK(kv.value.lines == 1);
+				CHECK(kv.value.start_line == 0);
+				CHECK(kv.value.end_line == 0);
+				sent++;
+			}
+		}
+		CHECK(sent == 1);
+		// The last line of each field is marked; a textarea's first is not.
+		CHECK(sink.text_line_last[0] == 1);
+		// Moving the caret sends the selection again and makes no new lines; typing makes new ones and frees the old.
+		sink.reset_counts();
+		sink.text_lines_made = 0;
+		f->set_selection_range(3, 3);
+		sync_all(v, sink);
+		CHECK(sink.text_lines_made == 0);
+		bool caret_only = false;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			caret_only = caret_only || (kv.value.start_char == 3 && kv.value.end_char == 3);
+		}
+		CHECK(caret_only);
+		f->set_attribute("value", "hello");
+		f->set_selection_range(5, 5);
+		v->update_now();
+		sink.reset_counts();
+		sync_all(v, sink);
+		(void)ki;
+		CHECK(sink.text_lines_made >= 1);
+	}
+	SUBCASE("a textarea is one line element per line, and a character is on the line that starts at or before it") {
+		t->focus();
+		t->set_selection_range(4, 4); // "ab\ncd ef": index 4 is the d
+		v->update_now();
+		RecordingSink sink;
+		sync_all(v, sink);
+		bool two_lines = false;
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.lines == 2) {
+				two_lines = true;
+				CHECK(kv.value.start_line == 1);
+				CHECK(kv.value.end_line == 1);
+				CHECK(kv.value.end_char == 4);
+			}
+		}
+		CHECK(two_lines);
+		t->set_selection_range(1, 1); // the b: line 0
+		v->update_now();
+		sink.text_pushes.clear();
+		sync_all(v, sink);
+		for (const KeyValue<uint64_t, RecordingSink::TextPush> &kv : sink.text_pushes) {
+			if (kv.value.lines == 2) {
+				CHECK(kv.value.end_line == 0);
+			}
+		}
+	}
+	memdelete(v);
+}
+
 TEST_CASE("[HtmlUI][Accessibility] only changed nodes are sent again") {
 	HtmlView *v = make_view(R"(<body><h1 id="h">Title</h1><button id="btn">Go</button><p id="para">text</p><ul id="ul"><li id="a">one</li><li id="b">two</li></ul></body>)");
 	RecordingSink sink;
@@ -622,6 +917,7 @@ body { background: #123456; color: #abcdef; }
 	// Without forced colours the page is as written.
 	CHECK(cs("plain", "color") == "rgb(255, 0, 0)");
 	CHECK(cs("plain", "background-color") == "rgb(0, 0, 255)");
+	CHECK(cs("plain", "outline-color") == "rgb(255, 0, 0)"); // currentcolor
 	v->set_forced_colors(HtmlView::FORCED_COLORS_ACTIVE);
 	v->update_now();
 	CHECK(cs("plain", "color") == "rgb(255, 255, 255)"); // CanvasText, dark palette
@@ -630,6 +926,10 @@ body { background: #123456; color: #abcdef; }
 	CHECK(cs("plain", "box-shadow") == "none");
 	CHECK(cs("plain", "text-shadow") == "none");
 	CHECK(cs("grad", "background-image") == "none");
+	// Every outline, the focus ring included, is Highlight, as in Chrome 159 (an author's outline too, not only the ring).
+	CHECK(cs("plain", "outline-color") == "rgb(26, 235, 255)");
+	CHECK(cs("btn", "outline-color") == "rgb(26, 235, 255)");
+	CHECK(cs("keep", "outline-color") == "rgb(255, 0, 0)");
 	CHECK(cs("keep", "color") == "rgb(255, 0, 0)"); // forced-color-adjust: none keeps what the author set
 	CHECK(cs("keep", "background-color") == "rgb(0, 0, 255)");
 	CHECK(cs("link", "color") == "rgb(255, 255, 0)"); // LinkText
@@ -648,6 +948,7 @@ body { background: #123456; color: #abcdef; }
 		CHECK(cs("plain", "color") == "rgb(0, 0, 0)");
 		CHECK(cs("plain", "background-color") == "rgb(255, 255, 255)");
 		CHECK(cs("link", "color") == "rgb(0, 0, 255)");
+		CHECK(cs("btn", "outline-color") == "rgb(55, 0, 110)");
 	}
 	SUBCASE("turning it off restores the author's colours") {
 		v->set_forced_colors(HtmlView::FORCED_COLORS_NONE);
@@ -766,6 +1067,45 @@ TEST_CASE("[HtmlUI][Accessibility] the audit finds small targets, faint text, mi
 			CHECK(Vector2(d["measured"]).x <= 24.0f);
 		}
 	}
+	memdelete(v);
+}
+
+TEST_CASE("[HtmlUI][Accessibility] the audit counts the area a pointer hits, not only the border box") {
+	// WCAG 2.5.8 measures what the user agent responds to. A pointer on an ::after or on a child that reaches past the box is a
+	// click on the control, so a 10px control with a 12px halo is a 34px target, as in Chrome; a clipped halo, one that ignores the
+	// pointer and a hidden one are not (task 218).
+	const char *page = R"HTML(<style>body { margin: 0; background: #fff; color: #000; } .t { position: relative; display: block; margin: 40px; width: 10px; height: 10px; padding: 0; border: 0; }
+.halo::after { content: ""; position: absolute; inset: -12px; }
+.none::after { content: ""; position: absolute; inset: -12px; pointer-events: none; }
+.hid::after { content: ""; position: absolute; inset: -12px; visibility: hidden; }
+.clip { overflow: hidden; }
+.kid { position: absolute; left: -12px; top: -12px; width: 34px; height: 34px; }
+</style><body>
+<button id="plain" class="t">a</button>
+<button id="halo" class="t halo">b</button>
+<button id="none" class="t none">c</button>
+<button id="hid" class="t hid">d</button>
+<button id="clip" class="t halo clip">e</button>
+<button id="kid" class="t"><span class="kid"></span></button>
+</body>)HTML";
+	HtmlView *v = make_view(page, Size2(500, 700));
+	Array issues = v->audit_accessibility();
+	CHECK(has_issue(issues, "target-size", "button#plain"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#halo"));
+	CHECK(has_issue(issues, "target-size", "button#none"));
+	CHECK(has_issue(issues, "target-size", "button#hid"));
+	CHECK(has_issue(issues, "target-size", "button#clip"));
+	CHECK_FALSE(has_issue(issues, "target-size", "button#kid")); // an overflowing child
+	// The size it reports is the area that answers, not the 10px box.
+	bool found = false;
+	for (int i = 0; i < issues.size(); i++) {
+		Dictionary d = issues[i];
+		if (d["type"] == "target-size-comfortable" && String(d["selector"]).begins_with("button#halo")) {
+			CHECK(Vector2(d["measured"]).x == doctest::Approx(34.0f));
+			found = true;
+		}
+	}
+	CHECK(found);
 	memdelete(v);
 }
 
