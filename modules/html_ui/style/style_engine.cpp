@@ -510,6 +510,10 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	e.decl_index = p_index;
 	e.base_path = p_base;
 	e.uses_cq = tokens_use_cq_units(d.value);
+	{
+		int which = -1;
+		e.revert_layer = is_css_wide(d.value.ptr(), d.value.size(), &which) && which == 4;
+	}
 	if (e.uses_cq) {
 		has_cq_units = true;
 	}
@@ -2080,6 +2084,12 @@ const DeclSet *StyleEngine::Impl::get_hint_set(const Dom &p_dom, NodeId p_node) 
 // proximity of the @scope root (nearer wins), then source order. A presentational hint is an author declaration of specificity
 // zero in a layer below every other author one, ordered below every real author rule (their numbers start at 256).
 // Bits: tier 63-61, inline 60, layer 59-52, specificity 51-28 (8 bits each of ids, classes and types), proximity 27-20, order 19-0.
+// What `revert-layer` compares: the origin and importance tier and the cascade layer of a declaration, nothing of where in the layer.
+// (Element-attached style is in the unlayered layer, so it rolls back with it.)
+static uint32_t layer_key(uint64_t p_rank) {
+	return (uint32_t(p_rank >> 61) << 8) | uint32_t((p_rank >> 52) & 0xFF);
+}
+
 static uint64_t declaration_rank(const ExpandedDecl &d, CascadeOrigin p_origin, uint32_t p_specificity, bool p_inline, uint32_t p_layer_rank, uint32_t p_scope_distance) {
 	const bool ua = p_origin == ORIGIN_USER_AGENT;
 	const int tier = d.important ? (ua ? 4 : 3) : (ua ? 0 : 1);
@@ -2098,6 +2108,9 @@ uint64_t StyleEngine::Impl::rank_of(const ExpandedDecl &d, const DeclSet &p_set,
 void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const DeclSet *p_set, uint32_t p_specificity, bool p_inline, uint32_t p_scope_distance) {
 	bool ua = p_set->origin == ORIGIN_USER_AGENT;
 	uint64_t rank = rank_of(d, *p_set, p_specificity, p_inline, p_scope_distance);
+	if (d.revert_layer) {
+		c.revert_layer_seen = true;
+	}
 	if (d.prop == CSS_PROP_CUSTOM) {
 		Winner &w = c.custom[d.custom];
 		if (!w.decl || rank > w.rank) {
@@ -2108,6 +2121,9 @@ void StyleEngine::Impl::consider(CascadeResult &c, const ExpandedDecl &d, const 
 		return;
 	}
 	auto take = [&](uint16_t p) {
+		if (revert_cap_prop == (int)p && layer_key(rank) >= revert_cap_key) {
+			return; // rolled back by `revert-layer`
+		}
 		Winner &w = c.winners[p];
 		if (!w.decl) {
 			c.touched.push_back(p);
@@ -2165,6 +2181,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		uint32_t distance;
 	};
 	LocalVector<NativeMatch> native;
+	r_out.starting = p_starting;
 	each_match(*this, p_dom, p_node, p_pseudo, p_filter, [&](const IndexedSelector &s, const DeclSet &set, uint32_t p_distance) {
 		if (set.starting && !p_starting) {
 			return;
@@ -2353,6 +2370,7 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 	const uint16_t *order = css_property_apply_order(count);
 	ctx.rtl = s.direction == DIRECTION_RTL; // inherited; `direction` itself is applied first (css_property_apply_order)
 	ctx.wm = s.writing_mode; // likewise inherited, and applied right after `direction`
+	Winner rolled_back; // the declaration `revert-layer` rolled the property back to
 	for (int oi = 0; oi < count; oi++) {
 		CssProp p = (CssProp)order[oi];
 		const Winner &w = cr.winners[p];
@@ -2413,7 +2431,23 @@ void StyleEngine::Impl::compute_style(const Dom &p_dom, NodeId p_node, const Com
 				}
 				int which = -1;
 				if (is_css_wide(toks, n, &which)) {
-					if (which >= 3) { // revert, revert-layer
+					if (which == 4) { // revert-layer: what the cascade gives without this declaration's layer, and the layers above it
+						if (depth < 256) {
+							rolled_back = *cur;
+							revert_cap_prop = (int)p;
+							revert_cap_key = layer_key(rolled_back.rank);
+							rollback_cascade.clear();
+							collect_matches(p_dom, p_node, p_pseudo, nullptr, rollback_cascade, p_parent, cr.starting);
+							revert_cap_prop = -1;
+							if (rollback_cascade.winners[p].decl) {
+								rolled_back = rollback_cascade.winners[p];
+								cur = &rolled_back;
+								depth++;
+								continue;
+							}
+						}
+						which = 2; // unset
+					} else if (which == 3) { // revert
 						const Winner &ua = cr.ua_winners[p];
 						if (cur->set->origin != ORIGIN_USER_AGENT && ua.decl && depth == 0) {
 							cur = &ua;
@@ -2990,6 +3024,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 				I.sharing_stats.cascaded++;
 				I.cascade.clear();
 				I.collect_matches(p_dom, child, PSEUDO_ELEMENT_NONE, &I.filter, I.cascade, parent_style);
+				if (I.cascade.revert_layer_seen) {
+					shareable = false;
+				}
 				if (shareable && I.has_cq_units && I.cascade_uses_cq(I.cascade)) {
 					shareable = false;
 				}

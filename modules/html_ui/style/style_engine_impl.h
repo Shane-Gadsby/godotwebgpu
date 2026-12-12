@@ -42,6 +42,7 @@ struct ExpandedDecl {
 	uint16_t prop = CSS_PROP_INVALID; // A longhand, a shorthand (only when has_var: expanded at computed-value time), or CSS_PROP_CUSTOM.
 	bool important = false;
 	bool has_var = false;
+	bool revert_layer = false; // the value is `revert-layer`: the computed value depends on rules lower in the cascade than the winner
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
@@ -149,6 +150,8 @@ struct CascadeResult {
 	LocalVector<uint16_t> touched;
 	HashMap<StringName, Winner> custom;
 	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
+	bool revert_layer_seen = false; // a `revert-layer` declaration matched: no style sharing, the winners do not say what it rolls back to
+	bool starting = false; // collected with the @starting-style rules (what `revert-layer` re-collects with)
 	void clear() {
 		for (uint16_t p : touched) {
 			winners[p] = Winner();
@@ -157,6 +160,7 @@ struct CascadeResult {
 		touched.clear();
 		custom.clear();
 		sets.clear();
+		revert_layer_seen = false;
 	}
 };
 
@@ -571,6 +575,9 @@ struct StyleEngine::Impl {
 
 	// Scratch.
 	CascadeResult cascade;
+	CascadeResult rollback_cascade; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
+	uint32_t revert_cap_key = 0;
 	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
 	AncestorFilter filter;
 

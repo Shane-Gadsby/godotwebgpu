@@ -449,4 +449,48 @@ TEST_CASE("[HtmlUI][Cascade] @starting-style rules are not part of the ordinary 
 	CHECK(own == 1); // the starting-style declaration is not among the ones the inspector shows
 }
 
+TEST_CASE("[HtmlUI][Cascade] revert-layer rolls the value back to the layer below, not to the user agent") {
+	const String html = "<p id='x'>t</p><p id='y' style='color: revert-layer'>t</p>";
+	{
+		// From a layer: the next lower layer's value; from unlayered style: the highest layer's.
+		Page p(html, "@layer base, theme, utils; @layer base { #x { color: red } } @layer theme { #x { color: blue } } @layer utils { #x { color: revert-layer } }");
+		CHECK(color_of(p, "x") == BLUE);
+		Page q(html, "@layer base, theme; @layer base { #x { color: red } } @layer theme { #x { color: blue } } #x { color: revert-layer }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		// A chain of them reaches through every layer that rolls back.
+		Page p(html, "@layer a, b, c; @layer a { #x { color: red } } @layer b { #x { color: revert-layer } } @layer c { #x { color: revert-layer } }");
+		CHECK(color_of(p, "x") == RED);
+		// Nothing lower, not even the user agent: the property is unset (colour inherits).
+		Page q(html, "@layer a { #x { color: revert-layer } } body { color: green }");
+		CHECK(color_of(q, "x") == GREEN);
+	}
+	{
+		// What revert-layer left out is a different set per element, so elements with the same winner do not share a style.
+		Page p("<p id='x' class='k'>t</p><p id='y' class='k' data-low='1'>t</p>",
+				"@layer a, b; @layer a { .k { color: red } [data-low] { color: blue } } @layer b { .k { color: revert-layer } }");
+		CHECK(color_of(p, "x") == RED);
+		CHECK(color_of(p, "y") == BLUE);
+	}
+	{
+		// Style attribute: it is in the unlayered layer, so it rolls back to the layers.
+		Page p(html, "@layer a { p { color: red } }");
+		CHECK(color_of(p, "y") == RED);
+	}
+	{
+		// !important reverses the layers: rolling back from an important declaration goes to the layers that came after it.
+		Page p(html, "@layer a, b; @layer a { #x { color: red !important } } @layer b { #x { color: blue !important } #x { color: green } }");
+		CHECK(color_of(p, "x") == RED);
+		Page q(html, "@layer a, b; @layer a { #x { color: revert-layer !important } } @layer b { #x { color: blue !important } }");
+		CHECK(color_of(q, "x") == BLUE);
+	}
+	{
+		// A shorthand rolls back its longhands one by one.
+		Page p("<div id='x'>t</div>", "@layer a { #x { margin-left: 5px; margin-top: 9px } } #x { margin: revert-layer; margin-top: 2px }");
+		CHECK(p.computed("x", "margin-left") == "5px");
+		CHECK(p.computed("x", "margin-top") == "2px");
+	}
+}
+
 } // namespace TestHtmlUICascade
