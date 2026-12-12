@@ -217,6 +217,16 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
+String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
+	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
+	if (error.is_empty()) {
+		sheets_dirty = true; // The registry is part of the style index: restyle everything.
+		queue_update();
+	}
+	return error;
+}
+
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
 	sheets_dirty = true;
@@ -1899,6 +1909,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
+	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
 	ClassDB::bind_method(D_METHOD("get_body"), &HtmlView::get_body);

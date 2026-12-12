@@ -44,6 +44,8 @@
 
 namespace HtmlUI {
 
+class CounterStyles; // style/css_counter_style.h
+
 // The largest computed font-size, in px (the text server cannot take sizes in the millions).
 static constexpr float CSS_MAX_FONT_SIZE = 16384.0f;
 // The largest length, in px, a computed length keeps (2^25 less a few: what browsers' layout units hold). Past it a sum overflows to
@@ -628,6 +630,8 @@ struct TransformFunction {
 struct CounterOp {
 	StringName name;
 	int value = 0;
+	bool reversed = false; // counter-reset: reversed(name)
+	bool has_value = true; // false: a reversed counter without a starting value (the layout counts its items)
 };
 
 // One piece of a `content` value that cannot be flattened to text at style time: a counter() or counters() (CSS Lists 3).
@@ -641,7 +645,8 @@ struct ContentItem {
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
 	StringName name; // COUNTER, COUNTERS: the counter's name.
-	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type.
+	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type (15 or 17: style_ref names it).
+	String style_ref;
 };
 
 // Transitions and animations.
@@ -776,7 +781,8 @@ struct ComputedStyle {
 	uint8_t tab_size = 8;
 	String font_feature_settings; // Raw OpenType feature string ("liga" 0, ...)
 	bool font_kerning = true;
-	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...
+	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
+	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
@@ -1038,6 +1044,9 @@ struct StyleResult {
 	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
 	// declarations of the ones position-try-fallbacks names.
 	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
+	// The counter styles (the author's @counter-style rules and the predefined ones) markers and counter() are written in; null reads
+	// as the predefined ones alone.
+	const CounterStyles *counter_styles = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };

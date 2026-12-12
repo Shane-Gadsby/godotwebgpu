@@ -674,6 +674,7 @@ public:
 	void load_html_string(const String &p_html, const String &p_base_path = "");
 	void add_stylesheet_string(const String &p_css);
 	void clear_stylesheet_strings();
+	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value = Variant());
 
 	Ref<HtmlElement> get_document_element();
 	Ref<HtmlElement> get_body();

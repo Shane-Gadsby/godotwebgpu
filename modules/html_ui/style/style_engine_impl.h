@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "css_counter_style.h"
 #include "css_values.h"
 
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
@@ -343,8 +344,10 @@ struct StyleEngine::Impl {
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
+	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, RegisteredProperty> script_registered; // Registered from script (CSS.registerProperty): they outlast a stylesheet change and win over @property.
 	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
 
 	// Inline style cache.
@@ -459,6 +462,15 @@ struct StyleEngine::Impl {
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare);
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
+	enum RegistrationError {
+		REG_OK,
+		REG_BAD_SYNTAX, // The syntax is not a valid custom property syntax.
+		REG_NO_INITIAL, // A typed syntax needs an initial value.
+		REG_BAD_INITIAL, // The initial value does not parse for the syntax.
+		REG_NOT_INDEPENDENT, // The initial value depends on its context (em, var(), ...).
+	};
+	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
+	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);

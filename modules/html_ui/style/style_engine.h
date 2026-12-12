@@ -129,6 +129,10 @@ public:
 	void set_user_agent_sheet_enabled(bool p_enabled); // Default on: the HTML UA stylesheet (style/ua_stylesheet.css)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
 	void set_environment(const MediaEnvironment &p_env);
+	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
+	// over an @property rule of the same name. Returns "" on success, else the error Chrome throws ("SyntaxError: Failed to execute ...").
+	// p_has_initial is false when no initial value was given.
+	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, bool p_has_initial, const String &p_initial_value);
 	const MediaEnvironment &get_environment() const;
 
 	// Recomputes styles for nodes marked DIRTY_STYLE (and everything below them that inherits a changed value), or for

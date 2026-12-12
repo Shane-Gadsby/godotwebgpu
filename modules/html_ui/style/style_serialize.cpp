@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "css_counter_style.h"
 #include "css_keyword_tables.h"
 #include "css_values.h"
 
@@ -744,7 +745,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_FONT_KERNING:
 			return s.font_kerning ? "auto" : "none";
 		case CSS_PROP_LIST_STYLE_TYPE:
-			return css_list_style_type_name(s.list_style_type);
+			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref);
 		case CSS_PROP_LIST_STYLE_POSITION:
 			return css_keyword_name(s.list_style_position, kw_list_style_position);
 		case CSS_PROP_BORDER_COLLAPSE:
@@ -1128,7 +1129,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 					r += ", " + quote(it.text);
 				}
 				if (it.style != 3) {
-					r += String(", ") + css_list_style_type_name(it.style);
+					r += ", " + css_counter_style_ref_text(it.style, it.style_ref);
 				}
 				r += ")";
 			}
@@ -1143,7 +1144,11 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			String r;
 			for (int i = 0; i < ops.size(); i++) {
-				r += (i > 0 ? " " : "") + String(ops[i].name) + " " + itos(ops[i].value);
+				const CounterOp &op = ops[i];
+				r += (i > 0 ? " " : "") + (op.reversed ? "reversed(" + String(op.name) + ")" : String(op.name));
+				if (op.has_value) {
+					r += " " + itos(op.value);
+				}
 			}
 			return r;
 		}
@@ -1457,7 +1462,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_PLACE_SELF:
 			return align_text(s.align_self) + " " + align_text(s.justify_self);
 		case CSS_PROP_LIST_STYLE:
-			return String(css_list_style_type_name(s.list_style_type)) + " " + css_keyword_name(s.list_style_position, kw_list_style_position);
+			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref) + " " + css_keyword_name(s.list_style_position, kw_list_style_position);
 		case CSS_PROP_WHITE_SPACE: {
 			bool nowrap = s.text_wrap_mode == TEXT_NOWRAP;
 			switch (s.white_space_collapse) {
