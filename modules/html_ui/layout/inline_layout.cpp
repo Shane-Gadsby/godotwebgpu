@@ -164,6 +164,18 @@ bool is_cjk_letter(char32_t p_c) {
 	return (p_c >= 0x3040 && p_c <= 0x30FF) || (p_c >= 0x3400 && p_c <= 0x4DBF) || (p_c >= 0x4E00 && p_c <= 0x9FFF) || (p_c >= 0xAC00 && p_c <= 0xD7AF) || (p_c >= 0x1100 && p_c <= 0x11FF) || (p_c >= 0x3130 && p_c <= 0x318F) || (p_c >= 0xF900 && p_c <= 0xFAFF) || (p_c >= 0xFF66 && p_c <= 0xFF9F) || (p_c >= 0x20000 && p_c <= 0x2FA1F);
 }
 
+// line-break (CSS Text 3 section 5.3), on top of the TextServer's break opportunities (ICU's `normal`).
+// strict: no break before a small kana or the prolonged sound mark (ICU class CJ). loose: also allow one before an iteration
+// mark, a wave dash, a hyphen-like or a centred punctuation mark that follows kana or an ideograph.
+bool is_line_break_cj(char32_t p_c) {
+	return p_c == 0x30FC || p_c == 0xFF70 || p_c == 0x3041 || p_c == 0x3043 || p_c == 0x3045 || p_c == 0x3047 || p_c == 0x3049 || p_c == 0x3063 || p_c == 0x3083 || p_c == 0x3085 || p_c == 0x3087 || p_c == 0x308E || p_c == 0x3095 || p_c == 0x3096 ||
+			p_c == 0x30A1 || p_c == 0x30A3 || p_c == 0x30A5 || p_c == 0x30A7 || p_c == 0x30A9 || p_c == 0x30C3 || p_c == 0x30E3 || p_c == 0x30E5 || p_c == 0x30E7 || p_c == 0x30EE || p_c == 0x30F5 || p_c == 0x30F6 || (p_c >= 0x31F0 && p_c <= 0x31FF) || (p_c >= 0xFF67 && p_c <= 0xFF6F);
+}
+
+bool is_line_break_loose_start(char32_t p_c) {
+	return p_c == 0x3005 || p_c == 0x303B || p_c == 0x309D || p_c == 0x309E || p_c == 0x30FD || p_c == 0x30FE || p_c == 0x301C || p_c == 0xFF5E || p_c == 0x30A0 || p_c == 0x2010 || p_c == 0x30FB || p_c == 0xFF65 || p_c == 0x2025 || p_c == 0x2026;
+}
+
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
 	Dictionary d;
@@ -244,8 +256,11 @@ struct InlineBuilder {
 		if (p_s.text_wrap_mode == TEXT_NOWRAP) {
 			f |= F_NOWRAP;
 		}
-		if (p_s.word_break == WORD_BREAK_BREAK_ALL) {
+		if (p_s.word_break == WORD_BREAK_BREAK_ALL || p_s.line_break == LINE_BREAK_ANYWHERE) {
 			f |= F_BREAKALL;
+		}
+		if (p_s.line_break == LINE_BREAK_ANYWHERE) {
+			f |= F_EMERGENCY | F_ANYWHERE; // a break around every typographic character unit, and so in the min-content width too
 		}
 		if (p_s.overflow_wrap != OVERFLOW_WRAP_NORMAL) {
 			f |= F_EMERGENCY;
@@ -743,6 +758,26 @@ struct InlineBuilder {
 					if (is_cjk_letter(ifc.text[i - 1]) && is_cjk_letter(ifc.text[i])) {
 						ifc.brk[i] = 0;
 					}
+				}
+			}
+		}
+		// line-break: strict and loose move the opportunities before the characters that tell them apart.
+		for (const Item &it : ifc.items) {
+			if (it.kind != ITEM_TEXT) {
+				continue;
+			}
+			const LineBreak lb = istyle(it).line_break;
+			if (lb != LINE_BREAK_STRICT && lb != LINE_BREAK_LOOSE) {
+				continue;
+			}
+			for (int i = MAX(it.start, 1); i < it.end && i < n; i++) {
+				const char32_t c = ifc.text[i];
+				if (lb == LINE_BREAK_STRICT) {
+					if (is_line_break_cj(c)) {
+						ifc.brk[i] = 0;
+					}
+				} else if (is_line_break_loose_start(c) && (is_cjk_letter(ifc.text[i - 1]) || is_line_break_loose_start(ifc.text[i - 1]) || ifc.text[i - 1] == 0x3005) && ifc.gend[i]) {
+					ifc.brk[i] = 1;
 				}
 			}
 		}
