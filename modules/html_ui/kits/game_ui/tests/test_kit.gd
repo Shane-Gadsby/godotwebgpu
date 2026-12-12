@@ -1403,3 +1403,82 @@ func test_the_demo_reaches_every_screen_from_the_main_menu() -> void:
 	await _wait(0.45)
 	_check(not demo.playing and stack.get_top().document.resource_path.ends_with("main_menu.html"), "quit to menu did not return to the main menu")
 	_drain(ui)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Pictures (a window: --pictures)
+
+
+## One golden per screen and state in each style, at 1280x720. They are this kit's own (tests/golden/<style>/<name>.png): look at them
+## after --update-goldens, and commit them with the change that moved them.
+func test_picture_every_screen_in_every_style() -> void:
+	_kit.settings.set_value("gameplay/text_speed", 3)
+	var states := ["main_menu", "pause_menu", "settings_video", "settings_audio", "settings_gameplay", "settings_controls", "settings_access", "settings_language",
+			"settings_capture", "settings_conflict", "hud", "inventory", "dialogue", "shop", "shop_buy"]
+	var bad := 0
+	for style in STYLES:
+		_kit.set_style(style)
+		for state in states:
+			var screen: String = state.get_slice("_", 0) if not state.begins_with("main") and not state.begins_with("pause") else state
+			if state == "main_menu" or state == "pause_menu":
+				screen = state
+			elif state.begins_with("shop"):
+				screen = "shop"
+			var view := await _open(screen)
+			var ui := _tester(view)
+			match state:
+				"pause_menu":
+					view.set_location("Lantern Run, level 3")
+				"hud":
+					view.set_meter("health", 62, 100)
+					view.set_meter("stamina", 80, 100)
+					view.set_meter("mana", 55, 100)
+					view.set_objective("Reach the lighthouse")
+					view.set_ammo(12, 90)
+					view.set_hotbar([{"icon": "S"}, {"icon": "B"}, {"icon": "P", "count": 3}, {"icon": ""}, {"icon": ""}], 0)
+					view.notify("Picked up the last lantern", "success")
+					view.show_interact("interact", "Talk to Marra")
+				"inventory":
+					view.set_gold(120)
+					view.set_items(_demo_items())
+				"dialogue":
+					view.start([{"speaker": "Marra", "text": "Will you carry it to the lighthouse?", "choices": [{"id": "y", "text": "I will."}, {"id": "n", "text": "Not today."}, {"id": "w", "text": "Who are you, exactly?"}]}])
+				"shop", "shop_buy":
+					view.open({"keeper": "Orrin's Goods", "gold": 120, "stock": [{"id": "potion", "name": "Healing draught", "price": 25, "stock": 5}, {"id": "map", "name": "Hollow map", "price": 90, "stock": 1}, {"id": "charm", "name": "Warding charm", "price": 140, "stock": 2}],
+						"inventory": [{"id": "pelt", "name": "Wolf pelt", "price": 8, "count": 4}]})
+					if state == "shop_buy":
+						view.begin_deal("buy", "potion")
+				"settings_capture":
+					view.show_tab("controls")
+					_kit.input.begin_capture("jump", "keyboard")
+				"settings_conflict":
+					view.show_tab("controls")
+					_kit.input.begin_capture("jump", "keyboard")
+					_push(_key_event(KEY_E))
+				_:
+					if state.begins_with("settings_"):
+						view.show_tab(state.trim_prefix("settings_"))
+			ui.settle()
+			await _wait(0.25)
+			ui.settle()
+			ui.set_update_goldens(update_goldens)
+			ui.set_output_dir("user://golden_output")
+			if not ui.compare_golden("res://tests/golden/%s/%s.png" % [style, state], 0.004):
+				bad += 1
+			_drain(ui)
+			if _kit.input.is_capturing():
+				_kit.input.cancel_capture()
+			_runner.host.remove_child(view)
+			view.queue_free()
+	_kit.set_style("")
+
+
+func _demo_items() -> Array:
+	return [
+		{"id": "sword", "name": "Iron sword", "description": "A plain blade. It has seen better days and worse enemies.", "category": "weapon", "rarity": "common", "count": 1, "stats": {"Damage": 12, "Weight": "3 kg"}, "equippable": true},
+		{"id": "bow", "name": "Hollow bow", "description": "Strung with something that hums when the wind is right.", "category": "weapon", "rarity": "rare", "count": 1, "equippable": true},
+		{"id": "potion", "name": "Healing draught", "category": "consumable", "rarity": "common", "count": 3, "usable": true},
+		{"id": "lantern", "name": "Last lantern", "category": "consumable", "rarity": "epic", "count": 1, "usable": true},
+		{"id": "pelt", "name": "Wolf pelt", "category": "material", "rarity": "common", "count": 4},
+		{"id": "ember", "name": "Ember stone", "category": "material", "rarity": "rare", "count": 2},
+	]
