@@ -307,6 +307,31 @@ TEST_CASE("[HtmlUI][StylesheetColors] the index follows its files: a file replac
 	CHECK(index.get_variable_count() == 0);
 }
 
+TEST_CASE("[HtmlUI][StylesheetColors] variables inside @layer, @scope, @starting-style, @media and nested rules are all listed, with the line of their own declaration") {
+	const String css = "@layer base {\n\t:root { --in-layer: #111111; }\n\t@layer inner { .a { --in-inner: #222222; } }\n}\n"
+					   "@scope (.card) to (.slot) {\n\t:scope { --in-scope: #333333; }\n\t.b { --in-scope-rule: #343434; }\n}\n"
+					   "@scope {\n\t--bare-scope: #353535;\n}\n"
+					   "@starting-style {\n\t.c { --in-starting: #444444; }\n}\n"
+					   "@media (min-width: 1px) { @supports (display: grid) { .d { --in-media: #555555; } } }\n"
+					   ".e { --outer: #666666; &:hover { --nested: #777777; } }\n"
+					   "@layer order, here;\n";
+	const StylesheetFileScan scan = StylesheetVariables::scan_text(css, "res://nest.css");
+	const char *names[] = { "--in-layer", "--in-inner", "--in-scope", "--in-scope-rule", "--bare-scope", "--in-starting", "--in-media", "--outer", "--nested" };
+	for (const char *name : names) {
+		INFO(name);
+		const StylesheetVariable *v = find(scan, name);
+		REQUIRE(v);
+		// The line is the one the declaration is on, whatever block holds it.
+		CHECK(css.get_slice("\n", v->line - 1).contains(name));
+		CHECK(v->value_text.begins_with("#"));
+	}
+	CHECK(scan.variables.size() == 9);
+	StylesheetVariableIndex index;
+	index.set_file(scan);
+	index.resolve();
+	CHECK(index.get_color_variables().size() == 9);
+}
+
 TEST_CASE("[HtmlUI][StylesheetColors] an @property's initial-value is a variable, which any declaration of the name beats") {
 	const String registered = "@property --glow {\n\tsyntax: '<color>';\n\tinherits: false;\n\tinitial-value: #00ffaa;\n}\n"
 							  "@property --size {\n\tsyntax: '<length>';\n\tinherits: false;\n\tinitial-value: 4px;\n}\n"
@@ -537,6 +562,52 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] an unsaved buffer's variables
 	CHECK(Array(Dictionary(source->get_groups()[0])["colors"]).size() == 1);
 
 	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] two editors on one file: each keeps its own unsaved text, and one letting go leaves the other's in the index") {
+	const String dir = test_dir();
+	const String theme = dir + "/two_editors.css";
+	write_file(theme, ":root { --saved: #3366ff; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	language->set_buffer_delay(0.0);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	source->scan_files_now(files);
+
+	const auto names = [&]() {
+		String out;
+		for (const Variant &c : Array(Dictionary(source->get_groups()[0])["colors"])) {
+			out += String(Dictionary(c)["name"]) + " ";
+		}
+		return out;
+	};
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --saved: #3366ff; --first: #ff0000; }\n", 2), true, 11);
+	CHECK_EQ(names(), String("--saved --first "));
+	// A second editor on the file, with other text; the one that changed last is the index's.
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --saved: #3366ff; --second: #00ff00; }\n", 2), true, 22);
+	CHECK_EQ(names(), String("--saved --second "));
+	source->scan_files_now(files);
+	CHECK_EQ(names(), String("--saved --second "));
+	// The second one closes: the first one's text is still unsaved, and the index goes back to it, not to the file.
+	language->forget_buffer(theme, 22);
+	CHECK_EQ(names(), String("--saved --first "));
+	source->scan_files_now(files);
+	CHECK_EQ(names(), String("--saved --first "));
+	// The first one saves: the file is the truth again.
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --saved: #3366ff; --first: #ff0000; }\n", 3), false, 11);
+	source->scan_files_now(files);
+	CHECK_EQ(names(), String("--saved "));
+	// One that never held a buffer letting go changes nothing.
+	language->update_buffer_document(EditorHtmlLanguage::analyse_buffer(theme, ":root { --saved: #3366ff; --first: #ff0000; }\n", 4), true, 11);
+	language->forget_buffer(theme, 33);
+	CHECK_EQ(names(), String("--saved --first "));
+	language->forget_buffer(theme, 11);
+	source->scan_files_now(files);
+	CHECK_EQ(names(), String("--saved "));
 	memdelete(language);
 }
 
@@ -883,6 +954,8 @@ static const char *EDGE_CSS = ":root {\n"
 							  "\tborder: 1px solid var(--brand);\n"
 							  "\toutline-color: rgb(10, 20, 30);\n"
 							  "\tbox-shadow: 0 0 4px red !important;\n"
+							  "\ttext-shadow: 1px 1px red, 2px 2px rgb(0 0 255);\n"
+							  "\tbackground-image: linear-gradient(to right, #00ff00, var(--accent) 50%, blue);\n"
 							  "\tmargin: 1px 2px;\n"
 							  "}\n";
 
@@ -932,6 +1005,16 @@ TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] a colour inside a 
 	CHECK(close(c, Color(1, 0, 0)));
 	CHECK_FALSE(pane->test_get_swatch(".card", "margin", c));
 
+	// One swatch for each colour of a list or a gradient, each picking its own part of the value.
+	CHECK_EQ(pane->test_get_swatch_count(".card", "text-shadow"), 2);
+	CHECK_EQ(pane->test_get_swatch_count(".card", "background-image"), 3);
+	CHECK_EQ(pane->test_get_swatch_count(".card", "border"), 1);
+	CHECK_EQ(pane->test_get_swatch_count(".card", "margin"), 0);
+	REQUIRE(pane->test_get_swatch(".card", "text-shadow", c, 1));
+	CHECK(close(c, Color(0, 0, 1)));
+	REQUIRE(pane->test_get_swatch(".card", "background-image", c, 1));
+	CHECK(close(c, Color::html("#ff8800")));
+	CHECK_FALSE(pane->test_get_swatch(".card", "text-shadow", c, 2));
 	// A variable replaces the colour part only.
 	REQUIRE(pane->test_pick_color(".card", "border", Color::html("#ff8800"), "--accent"));
 	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid var(--accent)"));
@@ -942,6 +1025,15 @@ TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] a colour inside a 
 	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00").replace("rgb(10, 20, 30)", "rgb(0, 255, 0)"));
 	REQUIRE(pane->test_pick_color(".card", "box-shadow", Color(0, 0, 1)));
 	CHECK(FileAccess::get_file_as_string(css_path) == String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00").replace("rgb(10, 20, 30)", "rgb(0, 255, 0)").replace("4px red !important", "4px blue !important"));
+
+	// Each swatch of a list picks its own part, whatever the others hold.
+	const String settled = String(EDGE_CSS).replace("1px solid var(--brand)", "1px solid #00ff00").replace("rgb(10, 20, 30)", "rgb(0, 255, 0)").replace("4px red !important", "4px blue !important");
+	REQUIRE(pane->test_pick_color(".card", "text-shadow", Color(0, 1, 0), String(), 1));
+	CHECK(FileAccess::get_file_as_string(css_path) == settled.replace("2px 2px rgb(0 0 255)", "2px 2px rgb(0 255 0)"));
+	REQUIRE(pane->test_pick_color(".card", "background-image", Color::html("#3366ff"), "--brand", 2));
+	CHECK(FileAccess::get_file_as_string(css_path) == settled.replace("2px 2px rgb(0 0 255)", "2px 2px rgb(0 255 0)").replace("50%, blue)", "50%, var(--brand))"));
+	REQUIRE(pane->test_pick_color(".card", "text-shadow", Color(0, 0, 1), String(), 0));
+	CHECK(FileAccess::get_file_as_string(css_path) == settled.replace("2px 2px rgb(0 0 255)", "2px 2px rgb(0 255 0)").replace("50%, blue)", "50%, var(--brand))").replace("1px 1px red", "1px 1px blue"));
 
 	editor->clear_document();
 	memdelete(editor);

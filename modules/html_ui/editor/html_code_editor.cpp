@@ -200,7 +200,7 @@ HtmlCodeEditor::HtmlCodeEditor() {
 HtmlCodeEditor::~HtmlCodeEditor() {
 	_wait_for_job();
 	if (!pushed_path.is_empty() && EditorHtmlLanguage::get_singleton()) {
-		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path);
+		EditorHtmlLanguage::get_singleton()->forget_buffer(pushed_path, get_instance_id());
 	}
 }
 
@@ -467,7 +467,7 @@ void HtmlCodeEditor::_share_unsaved_text() {
 	if (!unsaved && pushed_path != document->get_path()) {
 		return;
 	}
-	language->update_buffer_document(document, unsaved);
+	language->update_buffer_document(document, unsaved, get_instance_id());
 	pushed_path = document->get_path();
 }
 

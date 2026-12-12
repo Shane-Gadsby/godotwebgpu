@@ -264,6 +264,29 @@ bool EditorStylesheetColors::find_color_in_value(const String &p_property, const
 	return true;
 }
 
+Vector<EditorStylesheetColors::ValueColor> EditorStylesheetColors::find_colors_in_value(const String &p_property, const String &p_value, const String &p_file, int p_max) {
+	Vector<ValueColor> out;
+	Color whole;
+	int begin = 0;
+	int end = 0;
+	if (find_color_in_value(p_property, p_value, p_file, whole, begin, end)) {
+		// The whole value is one colour: that is the swatch (find_color_in_value says so before it looks inside).
+		Color all;
+		if (value_to_color(p_value, p_file, all)) {
+			out.push_back({ all, begin, end });
+			return out;
+		}
+	}
+	const StylesheetVariableIndex *index = singleton ? &singleton->get_index() : nullptr;
+	for (const LangColorSpan &span : lang_find_value_colors(p_property, p_value, p_file, index)) {
+		if (out.size() >= p_max) {
+			break;
+		}
+		out.push_back({ span.color, span.range.begin, span.range.end });
+	}
+	return out;
+}
+
 String EditorStylesheetColors::write_color_in_value(const String &p_value, int p_begin, int p_end, const Color &p_color, const String &p_variable) {
 	p_begin = CLAMP(p_begin, 0, p_value.length());
 	p_end = CLAMP(p_end, p_begin, p_value.length());

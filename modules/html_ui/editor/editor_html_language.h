@@ -71,8 +71,14 @@ class EditorHtmlLanguage : public Object {
 	Mutex handoff;
 	HashMap<String, uint64_t> job_indexed;
 	HashSet<String> dirty_paths; // Pushed by update_buffer(): read again at the next scan.
-	HashMap<String, Ref<HtmlUI::LangDocument>> open_buffers; // update_buffer_document(): the unsaved text a scan must not replace with the file's.
-	HashMap<String, Ref<HtmlUI::LangDocument>> pending_buffers; // ... handed over but not yet in the index: typing coalesces to one patch.
+	// update_buffer_document(): the unsaved text a scan must not replace with the file's. Each editor of a file has its own entry
+	// (p_owner), the one that changed last is last; the index holds that one, and when an editor lets go the one before it takes over.
+	struct OpenBuffer {
+		uint64_t owner = 0;
+		Ref<HtmlUI::LangDocument> document;
+	};
+	HashMap<String, Vector<OpenBuffer>> open_buffers;
+	HashSet<String> pending_buffers; // ... paths handed over but not yet in the index: typing coalesces to one patch.
 	bool flush_scheduled = false;
 	double buffer_delay = 0.2; // Seconds a pushed buffer waits for the next keystroke; 0 puts it in the index at once.
 
@@ -119,13 +125,15 @@ public:
 	// text differs from the file's: the document goes into the index (other files and the colour pickers see its classes and
 	// variables at once) and stays there across scans until the editor closes, forget_buffer(), or says it is saved. Does nothing when
 	// the index holds that very text.
-	void update_buffer_document(const Ref<HtmlUI::LangDocument> &p_document, bool p_unsaved);
+	// p_owner tells two editors on one file apart (an editor passes its instance id; 0 is anybody): each holds its own buffer, the
+	// one that changed last is the index's, and one letting go does not take the other's text away.
+	void update_buffer_document(const Ref<HtmlUI::LangDocument> &p_document, bool p_unsaved, uint64_t p_owner = 0);
 	// Patching the index costs milliseconds (every variable of the project is resolved again), so a buffer pushed while the user types
 	// waits for a pause of p_seconds; 0 patches at once (tests).
 	void set_buffer_delay(double p_seconds) { buffer_delay = p_seconds; }
 	// Puts the buffers that are waiting into the index now.
 	void flush_buffers();
-	void forget_buffer(const String &p_path);
+	void forget_buffer(const String &p_path, uint64_t p_owner = 0);
 
 	EditorHtmlLanguage();
 	~EditorHtmlLanguage();

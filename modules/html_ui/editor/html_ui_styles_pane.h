@@ -84,9 +84,14 @@ class HtmlUIStylesPane : public VBoxContainer {
 		Dictionary decl;
 		Control *line = nullptr;
 		class CheckBox *check = nullptr;
-		ColorPresetButton *swatch = nullptr; // A value that is a colour (or a var() that resolves to one): click to pick another.
-		int swatch_begin = 0; // Where that colour is in the value: all of it, or one part of a shorthand.
-		int swatch_end = 0;
+		// A swatch for each colour of the value (a var() that resolves to one counts): click to pick another. `swatch` is the first.
+		struct Swatch {
+			ColorPresetButton *button = nullptr;
+			int begin = 0; // Where that colour is in the value: all of it, or one part of a shorthand.
+			int end = 0;
+		};
+		Vector<Swatch> swatches;
+		ColorPresetButton *swatch = nullptr;
 		HtmlUIStyleField *name = nullptr;
 		HtmlUIStyleField *value = nullptr;
 		bool is_new = false;
@@ -119,6 +124,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	ColorPicker *color_picker = nullptr;
 	String color_rule_key;
 	String color_property;
+	int color_swatch = 0; // Which of the row's swatches the picker edits.
 	String color_named_variable; // Set by named_color_picked, used (and cleared) by the color_changed that follows it.
 
 	Array sections;
@@ -168,7 +174,7 @@ class HtmlUIStylesPane : public VBoxContainer {
 	void _field_focus_exited();
 	void _flush_deferred();
 	void _source_toggled(bool p_on);
-	void _color_swatch_pressed(int p_row);
+	void _color_swatch_pressed(int p_row, int p_swatch);
 	void _color_named_picked(const String &p_name, const Ref<NamedColorSource> &p_source, const Dictionary &p_entry);
 	void _color_changed(const Color &p_color);
 	Row *_find_color_row() const;
@@ -220,9 +226,11 @@ public:
 	bool test_new_rule(const String &p_selector, const String &p_name, const String &p_value);
 	// The pick a user makes in the swatch's colour picker: a free colour, or (p_variable not empty) a stylesheet variable, which
 	// the picker offers with the colour it has. False when no such row has a swatch.
-	bool test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable = String());
+	// p_swatch is which colour of the value (0 the first).
+	bool test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable = String(), int p_swatch = 0);
 	// Whether the row shows a colour swatch, and its colour.
-	bool test_get_swatch(const String &p_selector, const String &p_property, Color &r_color) const;
+	bool test_get_swatch(const String &p_selector, const String &p_property, Color &r_color, int p_swatch = 0) const;
+	int test_get_swatch_count(const String &p_selector, const String &p_property) const;
 	ColorPicker *get_color_picker() const { return color_picker; }
 
 	HtmlUIStylesPane();
