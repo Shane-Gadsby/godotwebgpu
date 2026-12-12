@@ -1600,13 +1600,318 @@ TEST_CASE("[HtmlUI][Language][Index] cost of patching one file of a project with
 	}
 	analyse_ms.sort();
 	patch_ms.sort();
-	StylesheetVariableIndex copy = index->get_snapshot()->get_variable_index();
+	// What resolving every variable costs (the first scan of a project, or a file that comes or goes).
+	StylesheetVariableIndex copy;
+	for (const StylesheetFileScan &scan : index->get_snapshot()->get_variable_index().get_files()) {
+		copy.set_file(scan);
+	}
 	const uint64_t r0 = OS::get_singleton()->get_ticks_usec();
 	copy.resolve();
 	const double resolve_ms = (OS::get_singleton()->get_ticks_usec() - r0) / 1000.0;
 	print_line(vformat("[language perf] %d custom properties in %d files: analyse one file median %.2f ms, patch the index median %.2f ms (worst %.2f), of which resolving every variable %.2f ms", copy.get_variable_count(), copy.get_files().size(), analyse_ms[analyse_ms.size() / 2], patch_ms[patch_ms.size() / 2], patch_ms[patch_ms.size() - 1], resolve_ms));
 	// A bound that holds on a loaded machine, not the target: the number printed above is the one to read.
 	CHECK(patch_ms[patch_ms.size() / 2] < 500.0);
+
+	// The edits that change what the index holds, as typing in a style sheet does: a value changed, a declaration inserted above
+	// every other one (every index shifts), a declaration appended, and a page of the project edited.
+	const char *edit_names[] = { "one value changed", "a declaration inserted at the top", "a declaration appended", "a page's text edited" };
+	for (int edit = 0; edit < 4; edit++) {
+		Vector<double> ms;
+		for (int i = 0; i < 20; i++) {
+			const int which = edit == 3 ? 30 + i % 40 : i % 30;
+			String text = texts[which];
+			if (edit == 0) {
+				const int at = text.find(vformat("--t%d-3: #", which));
+				REQUIRE(at >= 0);
+				text = text.substr(0, at) + vformat("--t%d-3: #%06x", which, 0x100000 + i) + text.substr(text.find(";", at));
+			} else if (edit == 1) {
+				text = text.replace(":root {\n", vformat(":root {\n\t--added-%d: #123456;\n", i));
+			} else if (edit == 2) {
+				text = text.replace("}\n", vformat("\t--added-%d: var(--t%d-4);\n}\n", i, which));
+			} else {
+				text += vformat("<!-- %d -->", i);
+			}
+			const Ref<LangDocument> doc = LangDocument::analyse(paths[which], text);
+			const uint64_t b = OS::get_singleton()->get_ticks_usec();
+			index->update_documents(Vector<Ref<LangDocument>>{ doc });
+			ms.push_back((OS::get_singleton()->get_ticks_usec() - b) / 1000.0);
+			// Back to the original, so every round starts from the same text (not timed).
+			index->update_documents(Vector<Ref<LangDocument>>{ LangDocument::analyse(paths[which], texts[which]) });
+		}
+		ms.sort();
+		print_line(vformat("[language perf] patch the index, %s: median %.2f ms (worst %.2f)", edit_names[edit], ms[ms.size() / 2], ms[ms.size() - 1]));
+	}
+}
+
+namespace {
+
+// A tiny generator for the model-based test below: the same sequence on every run.
+struct IndexTestRandom {
+	uint32_t state = 2463534242u;
+	uint32_t next() {
+		state ^= state << 13;
+		state ^= state >> 17;
+		state ^= state << 5;
+		return state;
+	}
+	int below(int p_n) { return int(next() % uint32_t(p_n)); }
+};
+
+struct IndexTestDeclaration {
+	String name;
+	String value;
+};
+
+struct IndexTestRule {
+	String selector;
+	Vector<IndexTestDeclaration> declarations;
+};
+
+String index_test_value(IndexTestRandom &p_random, const Vector<String> &p_names) {
+	const String &a = p_names[p_random.below(p_names.size())];
+	const String &b = p_names[p_random.below(p_names.size())];
+	switch (p_random.below(8)) {
+		case 0:
+			return vformat("#%06x", p_random.next() & 0xffffff);
+		case 1:
+			return vformat("var(%s)", a);
+		case 2:
+			return vformat("var(%s, #336699)", a);
+		case 3:
+			return vformat("color-mix(in srgb, var(%s) 40%%, var(%s))", a, b);
+		case 4:
+			return vformat("var(%s, var(%s))", a, b);
+		case 5:
+			return "12px";
+		case 6:
+			return vformat("rgb(%d 20 30)", p_random.below(256));
+		default:
+			return vformat("var(%s) var(%s)", a, b);
+	}
+}
+
+String index_test_sheet(const Vector<IndexTestRule> &p_rules, int p_comments) {
+	String css;
+	for (int c = 0; c < p_comments; c++) {
+		css += "/* a comment */\n";
+	}
+	for (const IndexTestRule &rule : p_rules) {
+		css += rule.selector + " {\n";
+		for (const IndexTestDeclaration &d : rule.declarations) {
+			if (d.name == "@initial") {
+				css += "\tinitial-value: " + d.value + ";\n";
+			} else {
+				css += vformat("\t%s: %s;\n", d.name, d.value);
+			}
+		}
+		css += "}\n";
+	}
+	return css;
+}
+
+} // namespace
+
+TEST_CASE("[HtmlUI][Language][Index] resolving only what an edit changed gives what resolving every variable gives") {
+	// Files of custom properties that read each other (across files and in cycles, with fallbacks, a registered default and
+	// declarations in several rules) are edited at random: a value, a rule's declarations, text above them. After each edit the index
+	// that patched itself must hold exactly what an index made from the same files in one go holds.
+	IndexTestRandom random;
+	Vector<String> names;
+	for (int i = 0; i < 14; i++) {
+		names.push_back(vformat("--n%d", i));
+	}
+	const char *file_paths[] = { "res://a.css", "res://b.css", "res://c.html", "res://d.css" };
+	const int file_count = 4;
+	Vector<IndexTestRule> rules[4];
+	int comments[4] = { 0, 0, 0, 0 };
+	bool present[4] = { true, true, true, true };
+	const char *selectors[] = { ":root", ".dark", "body", ".card", "@property" };
+	for (int f = 0; f < file_count; f++) {
+		for (int r = 0; r < 3; r++) {
+			IndexTestRule rule;
+			rule.selector = selectors[r];
+			for (int d = 0; d < 4; d++) {
+				IndexTestDeclaration decl;
+				decl.name = names[random.below(names.size())];
+				decl.value = index_test_value(random, names);
+				rule.declarations.push_back(decl);
+			}
+			rules[f].push_back(rule);
+		}
+	}
+	auto text_of = [&](int f) {
+		String css;
+		for (int r = 0; r < rules[f].size(); r++) {
+			IndexTestRule rule = rules[f][r];
+			if (rule.selector == "@property") {
+				// One @property rule per name: the first declaration's.
+				if (rule.declarations.is_empty()) {
+					continue;
+				}
+				css += vformat("@property %s { syntax: '*'; inherits: true; initial-value: %s; }\n", rule.declarations[0].name, rule.declarations[0].value);
+				continue;
+			}
+			css += index_test_sheet(Vector<IndexTestRule>{ rule }, 0);
+		}
+		String comment_text;
+		for (int c = 0; c < comments[f]; c++) {
+			comment_text += "/* above */\n";
+		}
+		css = comment_text + css;
+		return String(file_paths[f]).ends_with(".html") ? vformat("<html><head><style>\n%s</style></head><body></body></html>", css) : css;
+	};
+	auto same_index = [&](const StylesheetVariableIndex &p_a, const StylesheetVariableIndex &p_b, int p_step) {
+		INFO("after edit ", p_step);
+		REQUIRE(p_a.get_files().size() == p_b.get_files().size());
+		for (int f = 0; f < p_a.get_files().size(); f++) {
+			const StylesheetFileScan &fa = p_a.get_files()[f];
+			const StylesheetFileScan &fb = p_b.get_files()[f];
+			REQUIRE(fa.path == fb.path);
+			REQUIRE(fa.variables.size() == fb.variables.size());
+			for (int v = 0; v < fa.variables.size(); v++) {
+				const StylesheetVariable &va = fa.variables[v];
+				const StylesheetVariable &vb = fb.variables[v];
+				INFO(fa.path, " ", va.name, " line ", va.line);
+				REQUIRE(va.name == vb.name);
+				REQUIRE(va.is_color == vb.is_color);
+				REQUIRE(va.problem == vb.problem);
+				REQUIRE(va.line == vb.line);
+				if (va.is_color) {
+					REQUIRE(va.color == vb.color);
+				}
+			}
+		}
+		for (const String &name : names) {
+			for (int f = -1; f < file_count; f++) {
+				const String from = f < 0 ? String() : String(file_paths[f]);
+				Color ca;
+				Color cb;
+				const bool oka = p_a.resolve_color(name, from, ca);
+				const bool okb = p_b.resolve_color(name, from, cb);
+				INFO(name, " from ", from);
+				REQUIRE(oka == okb);
+				if (oka) {
+					REQUIRE(ca == cb);
+				}
+				CssTokenList ta;
+				CssTokenList tb;
+				const bool toka = p_a.resolve_tokens(name, from, ta);
+				const bool tokb = p_b.resolve_tokens(name, from, tb);
+				REQUIRE(toka == tokb);
+				REQUIRE(css_serialize_tokens(ta) == css_serialize_tokens(tb));
+			}
+		}
+	};
+
+	StylesheetVariableIndex patched;
+	for (int f = 0; f < file_count; f++) {
+		patched.set_file(StylesheetVariables::scan_text(text_of(f), file_paths[f]));
+	}
+	patched.resolve();
+	int full_resolves_expected = 0;
+	for (int step = 0; step < 400; step++) {
+		const int f = random.below(file_count);
+		IndexTestRule &rule = rules[f].write[random.below(rules[f].size())];
+		switch (random.below(9)) {
+			case 0:
+			case 1:
+			case 2:
+				if (!rule.declarations.is_empty()) {
+					rule.declarations.write[random.below(rule.declarations.size())].value = index_test_value(random, names);
+				}
+				break;
+			case 3: {
+				IndexTestDeclaration decl;
+				decl.name = names[random.below(names.size())];
+				decl.value = index_test_value(random, names);
+				rule.declarations.insert(random.below(rule.declarations.size() + 1), decl);
+			} break;
+			case 4:
+				if (!rule.declarations.is_empty()) {
+					rule.declarations.remove_at(random.below(rule.declarations.size()));
+				}
+				break;
+			case 5:
+				comments[f] = random.below(3);
+				break;
+			case 6:
+				if (!rule.declarations.is_empty()) {
+					rule.declarations.write[random.below(rule.declarations.size())].name = names[random.below(names.size())];
+				}
+				break;
+			case 7: {
+				IndexTestRule added;
+				added.selector = selectors[random.below(5)];
+				IndexTestDeclaration decl;
+				decl.name = names[random.below(names.size())];
+				decl.value = index_test_value(random, names);
+				added.declarations.push_back(decl);
+				rules[f].insert(random.below(rules[f].size() + 1), added);
+			} break;
+			default:
+				if (rules[f].size() > 1 && random.below(2) == 0) {
+					rules[f].remove_at(random.below(rules[f].size()));
+				} else if (random.below(6) == 0) {
+					// A file comes or goes: the one case that resolves everything.
+					present[f] = !present[f];
+					full_resolves_expected++;
+				}
+				break;
+		}
+		if (present[f]) {
+			patched.set_file(StylesheetVariables::scan_text(text_of(f), file_paths[f]));
+		} else {
+			patched.remove_file(file_paths[f]);
+		}
+		patched.resolve();
+
+		StylesheetVariableIndex fresh;
+		for (int g = 0; g < file_count; g++) {
+			if (present[g]) {
+				fresh.set_file(StylesheetVariables::scan_text(text_of(g), file_paths[g]));
+			}
+		}
+		fresh.resolve();
+		same_index(patched, fresh, step);
+	}
+	CHECK(full_resolves_expected > 0);
+}
+
+TEST_CASE("[HtmlUI][Language][Index] a snapshot taken before an edit does not see it (shared tables are copied on write)") {
+	Ref<ProjectIndex> index;
+	index.instantiate();
+	index->update_file("res://tokens.css", ":root { --brand: #ff0000; --accent: var(--brand); }\n.card { color: var(--accent); }");
+	index->update_file("res://page.html", "<div class=\"card hero\" style=\"color: var(--brand)\"></div>");
+	const Ref<ProjectIndexSnapshot> before = index->get_snapshot();
+	const int usages_before = before->find_usages(SYMBOL_CUSTOM_PROPERTY, "--brand").size();
+	const Vector<LangNameInfo> classes_before = before->get_names(SYMBOL_CLASS);
+	Color accent_before;
+	REQUIRE(before->get_variable_index().resolve_color("--accent", "res://tokens.css", accent_before));
+	CHECK(accent_before == Color(1, 0, 0));
+
+	index->update_file("res://tokens.css", ":root { --brand: #00ff00; --accent: var(--brand); }\n.card { color: var(--accent); }\n.extra { color: var(--brand); }");
+	index->update_file("res://page.html", "<div class=\"card extra\"></div>");
+	const Ref<ProjectIndexSnapshot> after = index->get_snapshot();
+	CHECK(before->find_usages(SYMBOL_CUSTOM_PROPERTY, "--brand").size() == usages_before);
+	CHECK(before->get_names(SYMBOL_CLASS).size() == classes_before.size());
+	CHECK(before->is_declared(SYMBOL_CLASS, "card"));
+	CHECK_FALSE(before->is_declared(SYMBOL_CLASS, "extra"));
+	CHECK(after->is_declared(SYMBOL_CLASS, "extra"));
+	Color accent;
+	REQUIRE(before->get_variable_index().resolve_color("--accent", "res://tokens.css", accent));
+	CHECK(accent == Color(1, 0, 0));
+	REQUIRE(after->get_variable_index().resolve_color("--accent", "res://tokens.css", accent));
+	CHECK(accent == Color(0, 1, 0));
+	int usages_after_in_page = 0;
+	int usages_before_in_page = 0;
+	for (const LangSymbolLocation &loc : after->find_usages(SYMBOL_CUSTOM_PROPERTY, "--brand")) {
+		usages_after_in_page += loc.file == "res://page.html" ? 1 : 0;
+	}
+	for (const LangSymbolLocation &loc : before->find_usages(SYMBOL_CUSTOM_PROPERTY, "--brand")) {
+		usages_before_in_page += loc.file == "res://page.html" ? 1 : 0;
+	}
+	CHECK(usages_before_in_page == 1);
+	CHECK(usages_after_in_page == 0);
 }
 
 TEST_CASE("[HtmlUI][Language][Index] cost: a 200 file project is indexed in one batch, one changed file is patched, a query takes microseconds") {
