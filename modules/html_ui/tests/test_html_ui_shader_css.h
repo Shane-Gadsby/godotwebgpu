@@ -33,12 +33,15 @@
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/os/os.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/paint/css_shader.h"
 #include "modules/html_ui/tests/test_html_ui_style.h"
 #include "modules/html_ui/view/html_view.h"
+#include "modules/html_ui/view/html_view_3d.h"
 
 // Godot shaders in CSS (task 291): shader() as a background image and a filter, `--shader-*` custom properties as uniforms, the
 // html_* uniforms, animation of a uniform, the sandbox and the fallbacks.
@@ -162,6 +165,8 @@ TEST_CASE("[HtmlUI][ShaderCss] bad shader() values are dropped, and only backgro
 	CHECK(p.style("c").background_layers.is_empty());
 	CHECK(p.style("d").border_image_source.image_kind == BackgroundLayer::IMAGE_NONE);
 	CHECK(p.style("d").list_style_image.image_kind == BackgroundLayer::IMAGE_NONE);
+	TestHtmlUIStyle::Page q("<div id=a></div>", "#a { backdrop-filter: shader(url(res://x.gdshader)) }");
+	CHECK(q.style("a").backdrop_filter.is_empty()); // a backdrop has no picture of the element to give a shader
 }
 
 TEST_CASE("[HtmlUI][ShaderCss] --shader-* custom properties become the uniforms, typed by the shader") {
@@ -315,6 +320,15 @@ TEST_CASE("[HtmlUI][ShaderCss] a filter shader layer takes the element, its marg
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][ShaderCss] a shader beside other filter functions is not run, and the element is drawn plain") {
+	const String shader = write_shader("list.gdshader", ALL_KINDS);
+	ERR_PRINT_OFF;
+	HtmlView *view = make_view("<div id=a style='width:80px;height:30px;background:#333;filter:blur(2px) shader(url(" + shader + "))'>x</div>");
+	ERR_PRINT_ON;
+	CHECK(view->get_display_list().materials.is_empty());
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ShaderCss] one Shader and one material for every element that names the file") {
 	const String shader = write_shader("shared.gdshader", ALL_KINDS);
 	String html;
@@ -333,14 +347,15 @@ TEST_CASE("[HtmlUI][ShaderCss] one Shader and one material for every element tha
 
 static const char *POINTER_SHADER = "shader_type canvas_item;\nuniform vec2 html_pointer;\nuniform bool html_hover;\nuniform vec2 html_size;\nvoid fragment() { COLOR = vec4(html_hover ? 1.0 : 0.0, UV, 1.0); }\n";
 
-
 TEST_CASE("[HtmlUI][ShaderCss] html_pointer and html_hover follow the pointer, set in place") {
 	const String shader = write_shader("pointer.gdshader", POINTER_SHADER);
 	const String plain = write_shader("nopointer.gdshader", "shader_type canvas_item;\nvoid fragment() { COLOR = vec4(1.0); }\n");
 	// The second box has the shader's pointer and sits where the page is translated and scaled: the pointer is mapped back through it.
 	HtmlView *view = make_view("<div id=a style='position:absolute;left:20px;top:10px;width:100px;height:40px;background-image:shader(url(" + shader + "))'></div>"
-							   "<div id=b style='position:absolute;left:200px;top:100px;width:100px;height:40px;transform:translate(10px,20px) scale(2);transform-origin:0 0;filter:url(" + shader + ");-godot-material-margin:0px'>x</div>"
-							   "<div id=c style='position:absolute;left:0;top:200px;width:50px;height:20px;background-image:shader(url(" + plain + "))'></div>",
+																																					   "<div id=b style='position:absolute;left:200px;top:100px;width:100px;height:40px;transform:translate(10px,20px) scale(2);transform-origin:0 0;filter:url(" +
+					shader + ");-godot-material-margin:0px'>x</div>"
+							 "<div id=c style='position:absolute;left:0;top:200px;width:50px;height:20px;background-image:shader(url(" +
+					plain + "))'></div>",
 			String(), Size2(400, 300), true);
 	CHECK(view->get_display_list().uses_pointer);
 	view->gui_input(pointer_at(Vector2(70, 30))); // the middle of a: UV (0.5, 0.5)
@@ -457,8 +472,9 @@ TEST_CASE("[HtmlUI][ShaderCss] a scroll-driven animation of a uniform reaches th
 	const String shader = write_shader("scroll.gdshader", ALL_KINDS);
 	HtmlView *view = make_view("<style>body{margin:0} @keyframes sweep { from { --shader-progress: 0 } to { --shader-progress: 1 } }"
 							   "#wrap{timeline-scope:--pane} #pane{overflow-y:auto;height:100px;scroll-timeline:--pane y}"
-							   "#fx{width:60px;height:30px;animation:sweep linear both;animation-timeline:--pane;background-image:shader(url(" + shader + "))}</style>"
-							   "<div id='wrap'><div id='pane'><div style='height:300px'></div></div><div id='fx'></div></div>",
+							   "#fx{width:60px;height:30px;animation:sweep linear both;animation-timeline:--pane;background-image:shader(url(" +
+					shader + "))}</style>"
+							 "<div id='wrap'><div id='pane'><div style='height:300px'></div></div><div id='fx'></div></div>",
 			String(), Size2(300, 400));
 	auto settle = [&]() {
 		for (int i = 0; i < 3; i++) {
@@ -511,6 +527,39 @@ TEST_CASE("[HtmlUI][ShaderCss] an animating uniform reaches the shader every fra
 	CHECK(updates == 5);
 	CHECK(last == doctest::Approx(1.0f).epsilon(0.05));
 	memdelete(view);
+}
+
+// A world panel draws only when its page painted: a shader that reads TIME has to keep it drawing, a still one must not.
+static uint64_t panel_redraws_over_frames(const String &p_shader_path) {
+	HtmlView3D *panel = memnew(HtmlView3D);
+	panel->set_size(Vector2(2, 1));
+	panel->set_resolution(Vector2i(400, 200));
+	SceneTree::get_singleton()->get_root()->add_child(panel);
+	panel->get_view()->set_manual_clock(true);
+	panel->get_view()->set_allowed_roots(PackedStringArray({ OS::get_singleton()->get_temp_path() }));
+	panel->load_html_string("<body style='margin:0'><div style='width:100px;height:50px;background-image:shader(url(" + p_shader_path + "))'></div></body>");
+	panel->get_view()->update_now();
+	panel->set_on_screen_for_test(true);
+	for (int i = 0; i < 4; i++) {
+		panel->get_view()->process_frame_for_test(0.016);
+		panel->notification(::Node::NOTIFICATION_INTERNAL_PROCESS);
+	}
+	const uint64_t settled = panel->get_redraw_count();
+	for (int i = 0; i < 10; i++) {
+		panel->get_view()->process_frame_for_test(0.016);
+		panel->notification(::Node::NOTIFICATION_INTERNAL_PROCESS);
+	}
+	const uint64_t redraws = panel->get_redraw_count() - settled;
+	SceneTree::get_singleton()->get_root()->remove_child(panel);
+	memdelete(panel);
+	return redraws;
+}
+
+TEST_CASE("[HtmlUI][ShaderCss][World][SceneTree] a world panel keeps redrawing for a shader that reads TIME") {
+	const String moving = write_shader("time.gdshader", "shader_type canvas_item;\nvoid fragment() { COLOR = vec4(vec3(sin(TIME)), 1.0); }\n");
+	const String still = write_shader("still.gdshader", "shader_type canvas_item;\n// no clock here\nvoid fragment() { COLOR = vec4(UV, 0.0, 1.0); }\n");
+	CHECK(panel_redraws_over_frames(moving) >= 8);
+	CHECK(panel_redraws_over_frames(still) == 0);
 }
 
 } // namespace TestHtmlUIShaderCss

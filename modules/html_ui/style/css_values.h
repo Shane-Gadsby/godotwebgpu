@@ -339,7 +339,7 @@ float css_easing_eval(const EasingFunction &p_easing, float p_t);
 bool css_parse_shadow_list(TokenReader &r_reader, const StyleContext &p_ctx, bool p_box, Vector<Shadow> &r_out);
 bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<TransformFunction> &r_out);
 // filter / backdrop-filter: none, or a list of filter functions (and url() of a ShaderMaterial, a fork extension). Percentages become numbers.
-bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out);
+bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out, bool p_allow_shader = false); // shader() only for `filter`: a backdrop has no element picture of its own to hand a shader
 // offset-path and its companions (style/css_motion_path.cpp).
 bool css_parse_offset_path(TokenReader &r_reader, const StyleContext &p_ctx, MotionStyle &r_out);
 bool css_parse_offset_rotate(TokenReader &r_reader, const StyleContext &p_ctx, bool &r_auto, float &r_angle);

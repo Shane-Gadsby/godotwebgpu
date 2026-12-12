@@ -1835,7 +1835,7 @@ bool css_parse_transform_list(TokenReader &r_reader, const StyleContext &p_ctx, 
 
 // ---- Filters ----
 
-bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out) {
+bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vector<FilterFunction> &r_out, bool p_allow_shader) {
 	r_out.clear();
 	if (r_reader.accept_ident("none")) {
 		return r_reader.at_end();
@@ -1853,7 +1853,7 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 			any = true;
 			continue;
 		}
-		if (k && k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "shader")) {
+		if (p_allow_shader && k && k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "shader")) {
 			f.kind = FilterFunction::SHADER;
 			if (!css_parse_shader_function(r_reader, p_ctx, f.url, f.shader_args)) {
 				return false;

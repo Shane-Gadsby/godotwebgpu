@@ -2244,6 +2244,12 @@ class Builder {
 			function_args = &p_style.filter[0].shader_args;
 		}
 		if (url.is_empty()) {
+			for (const FilterFunction &f : p_style.filter) {
+				if ((f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) && ctx.gate) {
+					// A shader takes the element's one layer: the other functions of the list cannot run beside it.
+					ctx.gate->warn_once("filter_shader_list", "HtmlView: a shader in `filter` must be the only function of the list; the filter is ignored.");
+				}
+			}
 			return -1;
 		}
 		const CssShader *css_shader = html_ui_load_css_shader(url, ctx.base_path, ctx.gate);

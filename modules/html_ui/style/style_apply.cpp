@@ -2741,7 +2741,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP_TRANSFORM:
 			return css_parse_transform_list(r, ctx, s.transform) && r.at_end();
 		case CSS_PROP_FILTER:
-			return css_parse_filter_list(r, ctx, s.filter) && r.at_end();
+			return css_parse_filter_list(r, ctx, s.filter, true) && r.at_end();
 		case CSS_PROP_BACKDROP_FILTER:
 			return css_parse_filter_list(r, ctx, s.backdrop_filter) && r.at_end();
 		case CSS_PROP_MIX_BLEND_MODE:
