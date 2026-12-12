@@ -9699,7 +9699,7 @@ and never mix the two; and compare against the same scene with only the one swit
    material that does the engine's clip-children body itself: the colour is the group's picture (`hint_screen_texture`) and
    the alpha the shape's coverage, as `mask_shader_code()` in `paint/canvas_painter.cpp` does. It is a separate shader,
    because using the screen texture makes the engine copy the back buffer for every item with that material.
-138. **Anything added to the scene colour before the exposure is multiplied by the exposure** (2026-12-12, §4.133).
+139. **Anything added to the scene colour before the exposure is multiplied by the exposure** (2026-12-12, §4.134).
    A ProceduralSky adds one 8-bit step of noise (`render_mode use_debanding`, on by default) to the scene colour in the
    sky pass. With auto exposure the gain is chosen from the frame and applied later, in the tonemapper: on a black sky
    with one small bright moon it is in the hundreds, so the noise became a flat grey, diagonally hatched field over the
@@ -13007,7 +13007,7 @@ options off (a Linux preset refuses to export with no texture format), and runs 
 on lavapipe under Xvfb, checking sizes and colours. Before the plugin the Web pack loaded none of the six; with it all pass.
 Not checked in a browser: the converted files are the ones a Lossless import produces, which the web export already loads.
 
-### 4.133 Auto exposure no longer turns the sky's debanding noise into a grey field (December 2026) *(board task 226)*
+### 4.134 Auto exposure no longer turns the sky's debanding noise into a grey field (December 2026) *(board task 226)*
 
 The user's Godot Wild Jam #100 project, looking at the moon: the whole frame went a flat mid-grey with fine diagonal
 hatching, only the glowing moon visible. The scene is a black `ProceduralSkyMaterial`, `glow_enabled`,
@@ -13045,7 +13045,7 @@ side-by-side video are in `/mnt/109313D2109313D2/godot-editors/bug-reports/moon-
 
 Still true, not fixed: `auto_exposure_min_sensitivity` is 0 by default, so there is no limit on the gain, and any other
 residue that auto exposure sees as nothing but is not exactly zero (a lens flare or glare tail, a mesh's own tiny emission)
-is amplified the same way. The sky's dither also ignores a physical camera's exposure normalisation (§3 trap 138).
+is amplified the same way. The sky's dither also ignores a physical camera's exposure normalisation (§3 trap 139).
 
 ## 5. References: retired docs
 

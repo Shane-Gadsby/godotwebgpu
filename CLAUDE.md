@@ -108,7 +108,7 @@ webgpu_tests/atmosphere_phase2/run.sh bin/godot.linuxbsd.editor.x86_64
 # (GODOT_FSR3_FG_PACING=legacy, GODOT_FSR3_FG_ASYNC=1). Hold the GPU lock; about 5 minutes:
 webgpu_tests/fsr3_frame_generation/run.sh bin/godot.linuxbsd.editor.x86_64 check
 
-# Auto exposure must not amplify the ProceduralSky's debanding noise into a grey hatched field (webgpu_notes/TASKS.md 4.133, board
+# Auto exposure must not amplify the ProceduralSky's debanding noise into a grey hatched field (webgpu_notes/TASKS.md 4.134, board
 # task 226): native Forward+ windowed under Xvfb, black sky + bright moon + glow/lens flare/starburst, a dim sky, controls (~25 s):
 webgpu_tests/auto_exposure_sky_noise/run.sh bin/godot.linuxbsd.editor.x86_64
 
