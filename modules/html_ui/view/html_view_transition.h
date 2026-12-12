@@ -162,6 +162,7 @@ class ViewTransitions {
 	bool update_running = false;
 	bool pending_update = false; // the update callback returned something to wait for: the page is frozen on the old state meanwhile
 	bool before_ok = false;
+	bool navigating = false; // pending_update, because the page is being replaced by another (see before_load())
 	uint64_t pending_since = 0;
 	int frames = 0;
 	uint64_t live_serial = 0; // the display list the new images were last recorded from
@@ -180,6 +181,7 @@ class ViewTransitions {
 	String _make_sheet(HtmlView &p_view) const;
 	void _end(HtmlView &p_view, bool p_skipped, bool p_repaint);
 	void _freeze(HtmlView &p_view);
+	bool _capture_old(HtmlView &p_view);
 	void _begin_animation(HtmlView &p_view, const Ref<HtmlViewTransition> &p_transition);
 
 public:
@@ -187,6 +189,11 @@ public:
 	Ref<HtmlViewTransition> start(HtmlView &p_view, const Callable &p_update);
 	// After each update: places the snapshots, ends the transition when its pseudo-elements stopped animating.
 	void tick(HtmlView &p_view);
+	// A page is about to replace the one the view shows (HtmlView.load_html_string()). When both opt in with `@view-transition { navigation: auto }`
+	// the old page is captured now and held on screen; navigation_commit(), after the new page's first update, captures it and animates.
+	void before_load(HtmlView &p_view, const String &p_html);
+	void navigation_commit(HtmlView &p_view);
+	bool is_navigating() const { return navigating; }
 	// What the update callback returned has completed: the new state is captured and the animations start.
 	void update_finished(HtmlView &p_view, HtmlViewTransition *p_transition);
 	void skip(HtmlView &p_view, HtmlViewTransition *p_transition);

@@ -58,7 +58,15 @@ func _run() -> void:
 		view.call("set_manual_clock", true)
 		for k in 6:
 			await process_frame
-		var transition: Object = view.call("start_view_transition", Callable(self, "_apply"))
+		var transition: Object
+		var navigate := _meta(html, "vt-navigate")
+		if navigate.size() > 0:
+			# A navigation: the view loads the other page, and both pages opt in with @view-transition.
+			var other := "res://vt/%s.html" % navigate[0]
+			view.call("load_html_string", FileAccess.get_file_as_string(other), other)
+			view.call("update_now")
+		else:
+			transition = view.call("start_view_transition", Callable(self, "_apply"))
 		view.call("process_frame_for_test", 0.0)
 		var now := 0
 		for t in times:

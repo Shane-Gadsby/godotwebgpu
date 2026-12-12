@@ -201,6 +201,7 @@ private:
 	HtmlUI::LayoutTree layout_tree;
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
+	bool suppress_navigation_transition = false; // a hot reload of the page that is shown is not a navigation
 	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp

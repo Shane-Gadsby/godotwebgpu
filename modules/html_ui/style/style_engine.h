@@ -235,6 +235,9 @@ public:
 	// Whether this element has a keyframe animation that has not ended, or a transition in progress (a view transition is over when none
 	// of its pseudo-elements does).
 	bool node_has_running_animation(NodeId p_node) const;
+	// `@view-transition { navigation: auto }` in the sheets that apply (inside @media and @supports too): the page opts in to the transition
+	// a navigation to another page of the view gets (the other page has to as well).
+	bool get_view_transition_navigation() const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

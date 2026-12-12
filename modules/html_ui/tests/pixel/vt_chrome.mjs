@@ -75,19 +75,39 @@ for (const name of pages) {
 	const ctx = await browser.newContext({viewport: {width: 400, height: 300}, deviceScaleFactor: 1});
 	const page = await ctx.newPage();
 	page.on("pageerror", (e) => console.error("pageerror: " + e.message));
+	// A page with <meta name="vt-navigate" content="other_page"> is left for that page (a cross-document transition: both have `@view-transition
+	// { navigation: auto }`); the new page's animations are paused when its transition is ready.
+	await page.addInitScript(() => {
+		window.addEventListener("pagereveal", async (e) => {
+			if (e.viewTransition) {
+				window.__vt = e.viewTransition;
+				await e.viewTransition.ready;
+				document.getAnimations().forEach((a) => a.pause());
+				window.__vtReady = true;
+			}
+		});
+	});
 	await page.goto(`http://127.0.0.1:${port}/vt/${name}.html`, {waitUntil: "load"});
 	await page.evaluate(() => document.fonts.ready);
 	const times = await page.evaluate(() => (document.querySelector('meta[name="vt-times"]')?.content || "0,150,300").split(",").map(Number));
-	await page.evaluate(async () => {
-		const changes = [...document.querySelectorAll('meta[name="vt-change"]')].map((m) => m.content.split("|"));
-		window.__vt = document.startViewTransition(() => {
-			for (const [sel, attr, value] of changes) {
-				document.querySelector(sel).setAttribute(attr, value);
-			}
+	const target = await page.evaluate(() => document.querySelector('meta[name="vt-navigate"]')?.content || "");
+	if (target) {
+		await page.evaluate((t) => {
+			location.href = `${t}.html`;
+		}, target);
+		await page.waitForFunction(() => window.__vtReady === true, null, {timeout: 10000});
+	} else {
+		await page.evaluate(async () => {
+			const changes = [...document.querySelectorAll('meta[name="vt-change"]')].map((m) => m.content.split("|"));
+			window.__vt = document.startViewTransition(() => {
+				for (const [sel, attr, value] of changes) {
+					document.querySelector(sel).setAttribute(attr, value);
+				}
+			});
+			await window.__vt.ready;
+			document.getAnimations().forEach((a) => a.pause());
 		});
-		await window.__vt.ready;
-		document.getAnimations().forEach((a) => a.pause());
-	});
+	}
 	for (const t of times) {
 		await page.evaluate((ms) => {
 			document.getAnimations().forEach((a) => {

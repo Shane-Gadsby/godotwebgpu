@@ -653,6 +653,35 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Running
 
+// The old state: the page without its named elements, and each named element, captured into the entries (the root first). False when two
+// elements share a name (or one is called root): there is nothing to animate.
+bool ViewTransitions::_capture_old(HtmlView &p_view) {
+	LocalVector<Named> before;
+	before_ok = _collect_named(p_view, before);
+	entries.clear();
+	Entry root;
+	root.name = "root";
+	root.is_root = true;
+	const Vector2 view_size = p_view.get_size();
+	const Vector2 scroll_before = p_view.document_scroll;
+	if (before_ok) {
+		root.has_old = true;
+		root.old_viewport_rect = Rect2(Vector2(), view_size);
+		_capture(p_view, before, -1, Rect2(Vector2(), view_size), root.old_snapshot);
+		root.old_snapshot.rect = Rect2(Vector2(), view_size);
+		entries.push_back(root);
+		for (uint32_t i = 0; i < before.size(); i++) {
+			Entry e;
+			e.name = before[i].name;
+			e.has_old = true;
+			e.old_viewport_rect = Rect2(before[i].rect.position - scroll_before, before[i].rect.size);
+			_capture(p_view, before, i, before[i].rect, e.old_snapshot);
+			entries.push_back(e);
+		}
+	}
+	return before_ok;
+}
+
 // What an update callback returned that says it is not done: a Signal to wait for, or the state a GDScript coroutine returns when it awaits
 // (`func change(): await get_tree().create_timer(0.3).timeout ...`), which emits `completed`.
 static bool awaitable_result(const Variant &p_result, Object *&r_object, StringName &r_signal) {
@@ -690,31 +719,7 @@ Ref<HtmlViewTransition> ViewTransitions::start(HtmlView &p_view, const Callable 
 		return transition;
 	}
 	p_view.update_now();
-
-	// The old state.
-	LocalVector<Named> before;
-	before_ok = _collect_named(p_view, before);
-	entries.clear();
-	Entry root;
-	root.name = "root";
-	root.is_root = true;
-	const Vector2 view_size = p_view.get_size();
-	const Vector2 scroll_before = p_view.document_scroll;
-	if (before_ok) {
-		root.has_old = true;
-		root.old_viewport_rect = Rect2(Vector2(), view_size);
-		_capture(p_view, before, -1, Rect2(Vector2(), view_size), root.old_snapshot);
-		root.old_snapshot.rect = Rect2(Vector2(), view_size);
-		entries.push_back(root);
-		for (uint32_t i = 0; i < before.size(); i++) {
-			Entry e;
-			e.name = before[i].name;
-			e.has_old = true;
-			e.old_viewport_rect = Rect2(before[i].rect.position - scroll_before, before[i].rect.size);
-			_capture(p_view, before, i, before[i].rect, e.old_snapshot);
-			entries.push_back(e);
-		}
-	}
+	_capture_old(p_view);
 
 	// The change. A callback that returns something to wait for (a coroutine that awaits, a Signal) keeps the page on the old state until it is
 	// done: the new state is only captured then.
@@ -857,8 +862,67 @@ void ViewTransitions::_begin_animation(HtmlView &p_view, const Ref<HtmlViewTrans
 	p_transition->_mark_ready();
 }
 
+// A page is about to replace the one the view shows.
+void ViewTransitions::before_load(HtmlView &p_view, const String &p_html) {
+	if (navigating) {
+		return; // a page was already on its way: the old state stays the first page's, the one the player saw
+	}
+	if (active) {
+		overlay_root = INVALID_NODE; // the page it added its elements to is going
+		_end(p_view, true, false);
+	}
+	if (p_html.is_empty() || p_html == p_view.html_source || p_view.suppress_navigation_transition || p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
+		return; // nothing to leave, or the same page again (a reload does not get a transition)
+	}
+	if (!p_view.style_engine.get_view_transition_navigation() || !RenderingServer::get_singleton()) {
+		return;
+	}
+	if (!_capture_old(p_view)) {
+		entries.clear();
+		return;
+	}
+	Ref<HtmlViewTransition> transition;
+	transition.instantiate();
+	transition->view_id = p_view.get_instance_id();
+	current = transition;
+	active = true;
+	pending_update = true;
+	navigating = true;
+	pending_since = OS::get_singleton()->get_ticks_msec();
+	_freeze(p_view);
+}
+
+// The new page has had its first update.
+void ViewTransitions::navigation_commit(HtmlView &p_view) {
+	if (!navigating || !pending_update || p_view.updating) {
+		return;
+	}
+	if (p_view.dom.get_document_element() == INVALID_NODE || p_view.layout_tree.boxes.size() < 2) {
+		return; // not laid out yet
+	}
+	navigating = false;
+	if (!p_view.style_engine.get_view_transition_navigation()) {
+		_end(p_view, true, true); // the new page did not opt in: it shows at once
+		return;
+	}
+	pending_update = false;
+	Ref<HtmlViewTransition> transition = current;
+	transition->_mark_update_done();
+	_begin_animation(p_view, transition);
+	if (active && current == transition) {
+		p_view.emit_signal(SNAME("view_transition_started"), transition);
+	}
+}
+
 void ViewTransitions::tick(HtmlView &p_view) {
 	if (!active) {
+		return;
+	}
+	if (pending_update && navigating) {
+		navigation_commit(p_view);
+		if (pending_update && OS::get_singleton()->get_ticks_msec() - pending_since > 4000) {
+			_end(p_view, true, true);
+		}
 		return;
 	}
 	if (pending_update) {
@@ -942,6 +1006,7 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	}
 	const bool was_pending = pending_update;
 	pending_update = false;
+	navigating = false;
 	if (transition.is_valid()) {
 		if (!was_pending) {
 			transition->_mark_update_done();

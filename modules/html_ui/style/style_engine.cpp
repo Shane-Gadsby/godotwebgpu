@@ -1786,6 +1786,17 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 			container_stack.resize(container_stack.size() - 1);
 			break;
 		}
+		case CSS_RULE_VIEW_TRANSITION:
+			for (const CssDeclaration &d : r.declarations) {
+				if (d.name == StringName("navigation")) {
+					for (const CssToken &t : d.value) {
+						if (t.type == CSS_TOKEN_IDENT) {
+							view_transition_navigation = css_ascii_eq(t.value, "auto"); // the last rule says
+						}
+					}
+				}
+			}
+			break;
 		case CSS_RULE_KEYFRAMES:
 			keyframes[StringName(r.name)] = &r;
 			break;
@@ -2038,6 +2049,7 @@ void StyleEngine::Impl::rebuild_index() {
 	container_conditions.clear();
 	container_stack.clear();
 	has_container_rules = false;
+	view_transition_navigation = false;
 	has_container_pseudo_rules = false;
 	has_cq_units = false;
 	custom_cq = false;
@@ -2711,6 +2723,11 @@ const CssRule *StyleEngine::find_keyframes(const StringName &p_name) const {
 Vector<const CssRule *> StyleEngine::get_font_face_rules() const {
 	impl->ensure_index();
 	return impl->font_faces;
+}
+
+bool StyleEngine::get_view_transition_navigation() const {
+	impl->ensure_index();
+	return impl->view_transition_navigation;
 }
 
 bool StyleEngine::has_container_queries() const {

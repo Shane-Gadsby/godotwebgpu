@@ -374,6 +374,7 @@ struct Waiter : public Object {
 		return this;
 	}
 	void hit() { hits++; }
+	void hit_transition(const Ref<HtmlViewTransition> &) { hits++; }
 };
 
 TEST_CASE("[HtmlUI][ViewTransition] an update callback that waits keeps the old state, and the new one is captured when it is done") {
@@ -464,6 +465,66 @@ TEST_CASE("[HtmlUI][ViewTransition] ready, finished and the update callback are 
 	again.connect(callable_mp(&waiter, &Waiter::hit));
 	MessageQueue::get_singleton()->flush();
 	CHECK(waiter.hits == 4);
+	memdelete(view);
+}
+
+static String page(bool p_opt_in, int p_left) {
+	return String("<style>") + (p_opt_in ? "@view-transition { navigation: auto }" : "") + " html,body{margin:0} #a{view-transition-name:card;position:absolute;top:20px;width:100px;height:50px;background:#f00;left:" + itos(p_left) + "px}</style><div id='a'></div>";
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] @view-transition navigation: loading another page animates when both pages opt in") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	Waiter waiter;
+	view->connect(SNAME("view_transition_started"), callable_mp(&waiter, &Waiter::hit_transition));
+	view->load_html_string(page(true, 10));
+	view->update_now();
+	CHECK(view->get_view_transition().is_null());
+	view->load_html_string(page(true, 210));
+	// The old page is held while the new one is made ready.
+	Ref<HtmlViewTransition> t = view->get_view_transition();
+	REQUIRE(t.is_valid());
+	CHECK_FALSE(t->is_ready());
+	CHECK(waiter.hits == 0);
+	view->update_now();
+	CHECK(t->is_ready());
+	CHECK(waiter.hits == 1);
+	REQUIRE(t->get_names().size() == 2);
+	CHECK(t->get_names()[1] == "card");
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "210px"); // the page is the new one
+	CHECK(value(view, "::view-transition-group(card)", "left") == "10px"); // the group starts where the old page's card was
+	for (int i = 0; i < 40 && !t->is_finished(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(t->is_finished());
+	CHECK_FALSE(t->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] @view-transition navigation: both pages have to opt in, and a reload is no navigation") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string(page(false, 10));
+	view->update_now();
+	view->load_html_string(page(true, 210)); // the page being left did not opt in
+	CHECK(view->get_view_transition().is_null());
+	view->update_now();
+	CHECK(view->get_view_transition().is_null());
+	// The page being left opted in; the page coming did not: held until the new page says, then it shows at once.
+	view->load_html_string(page(false, 20));
+	Ref<HtmlViewTransition> held = view->get_view_transition();
+	REQUIRE(held.is_valid());
+	view->update_now();
+	CHECK(held->is_finished());
+	CHECK(held->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "20px");
+	// The same source again: a reload.
+	view->load_html_string(page(true, 10));
+	view->update_now();
+	view->load_html_string(page(true, 10));
+	CHECK(view->get_view_transition().is_null());
 	memdelete(view);
 }
 
