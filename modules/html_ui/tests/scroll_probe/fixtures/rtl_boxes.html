@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html{background:#fff}
+body{margin:0}
+.s{position:absolute;overflow:auto;width:200px;height:80px;background:#eef}
+.w{width:500px;height:20px;background:#9bc}
+#a{left:10px;top:10px}
+#b{left:230px;top:10px;padding:10px 20px 10px 30px;border:5px solid #888;box-sizing:content-box}
+#c{left:470px;top:10px}
+#d{left:10px;top:110px}
+#e{left:230px;top:110px;white-space:nowrap}
+#f{left:470px;top:110px;display:flex}
+#g{left:10px;top:210px}
+#h{left:230px;top:210px}
+#i{left:470px;top:210px}
+#j{left:10px;top:310px}
+.f{flex:none;width:120px;height:20px;background:#cb9;margin:0 4px}
+</style></head><body>
+<div class="s" id="a" dir="rtl"><div class="w"></div></div>
+<div class="s" id="b" dir="rtl"><div class="w"></div></div>
+<div class="s" id="c" dir="rtl" style="position:absolute"><div style="position:absolute;left:-100px;top:5px;width:50px;height:20px;background:#c88"></div></div>
+<div class="s" id="d" dir="rtl"><div style="position:absolute;right:-100px;top:5px;width:50px;height:20px;background:#c88"></div></div>
+<div class="s" id="e" dir="rtl"><span style="display:inline-block;width:480px;height:10px;background:#9bc"></span> <span style="display:inline-block;width:60px;height:10px;background:#cb9"></span></div>
+<div class="s" id="f" dir="rtl"><div class="f"></div><div class="f"></div><div class="f"></div></div>
+<div class="s" id="g" dir="rtl"><div class="w" style="height:300px"></div></div>
+<div class="s" id="h" dir="rtl"><div class="s" id="h2" dir="ltr" style="position:static;width:150px;height:50px;overflow:auto"><div class="w"></div></div></div>
+<div class="s" id="i" dir="ltr"><div class="s" id="i2" dir="rtl" style="position:static;width:150px;height:50px;overflow:auto"><div class="w"></div></div></div>
+<div class="s" id="j" dir="rtl" style="overflow:hidden"><div class="w"></div></div>
+</body></html>

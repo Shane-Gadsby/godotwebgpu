@@ -1017,14 +1017,87 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 	return v.present || h.present;
 }
 
+namespace {
+
+// Chrome's colour of a scrollbar part under the pointer or pressed when scrollbar-color sets it (ui/native_theme/native_theme_base.cc
+// GetContrastingColorForScrollbarPart with the Fluent contrast ratio, ui/gfx/color_utils.cc BlendForMinContrast): the colour is
+// blended toward the colour of most contrast against itself until it has 1.8 : 1 against its own colour, then toward the one of most
+// contrast against the track until it has 3 : 1 with the track. Checked against Chrome 159 to the last channel value.
+struct Rgb8 {
+	int c[3];
+};
+
+float scrollbar_linearize(float p_component) {
+	return p_component <= 0.04045f ? p_component / 12.92f : Math::pow((p_component + 0.055f) / 1.055f, 2.4f);
+}
+
+float scrollbar_luminance(const Rgb8 &p_color) {
+	return 0.2126f * scrollbar_linearize(p_color.c[0] / 255.0f) + 0.7152f * scrollbar_linearize(p_color.c[1] / 255.0f) + 0.0722f * scrollbar_linearize(p_color.c[2] / 255.0f);
+}
+
+float scrollbar_contrast(float p_a, float p_b) {
+	p_a += 0.05f;
+	p_b += 0.05f;
+	return p_a > p_b ? p_a / p_b : p_b / p_a;
+}
+
+Rgb8 scrollbar_alpha_blend(const Rgb8 &p_foreground, const Rgb8 &p_background, int p_alpha) {
+	if (p_alpha <= 0) {
+		return p_background;
+	}
+	if (p_alpha >= 255) {
+		return p_foreground;
+	}
+	const float a = p_alpha / 255.0f;
+	Rgb8 r;
+	for (int i = 0; i < 3; i++) {
+		r.c[i] = CLAMP((int)Math::floor(p_foreground.c[i] * a + p_background.c[i] * (1.0f - a) + 0.5f), 0, 255);
+	}
+	return r;
+}
+
+Rgb8 scrollbar_blend_for_min_contrast(const Rgb8 &p_foreground, const Rgb8 &p_background, float p_ratio) {
+	// Chrome's darkest colour is Google Grey 900; a colour is dark when it is nearer that than white (luminance 0.2117).
+	static const Rgb8 darkest = { { 32, 33, 36 } };
+	static const Rgb8 white = { { 255, 255, 255 } };
+	const float bg_lum = scrollbar_luminance(p_background);
+	if (scrollbar_contrast(scrollbar_luminance(p_foreground), bg_lum) >= p_ratio) {
+		return p_foreground;
+	}
+	const Rgb8 target = bg_lum < 0.211692036f ? white : darkest;
+	Rgb8 best = target;
+	for (int low = 0, high = 256; low < high;) {
+		const int alpha = (low + high) / 2;
+		const Rgb8 c = scrollbar_alpha_blend(target, p_foreground, alpha);
+		if (scrollbar_contrast(scrollbar_luminance(c), bg_lum) >= p_ratio) {
+			best = c;
+			high = alpha;
+		} else {
+			low = alpha + 1;
+		}
+	}
+	return best;
+}
+
+Color scrollbar_hover_color(const Color &p_thumb, const Color &p_track) {
+	if (p_thumb.a <= 0.0f) {
+		return p_thumb;
+	}
+	const Rgb8 thumb = { { (int)Math::round(p_thumb.r * 255.0f), (int)Math::round(p_thumb.g * 255.0f), (int)Math::round(p_thumb.b * 255.0f) } };
+	const Rgb8 track = { { (int)Math::round(p_track.r * 255.0f), (int)Math::round(p_track.g * 255.0f), (int)Math::round(p_track.b * 255.0f) } };
+	const Rgb8 own = scrollbar_blend_for_min_contrast(thumb, thumb, 1.8f);
+	const Rgb8 r = scrollbar_blend_for_min_contrast(own, track, 3.0f);
+	return Color::from_rgba8(r.c[0], r.c[1], r.c[2]);
+}
+
+} // namespace
+
 ViewScrollbars::ScrollbarPalette ViewScrollbars::palette(const ComputedStyle &p_style) const {
 	ScrollbarPalette p;
 	if (!p_style.scrollbar_color_auto) {
 		p.track = p_style.scrollbar_track_color;
 		p.thumb = p_style.scrollbar_thumb_color;
-		// Chrome mixes the thumb with something that depends on the track; a darkening (a brightening on a dark track) is close enough.
-		const bool dark_track = p.track.get_luminance() < 0.4f;
-		p.hover = p.thumb.lerp(dark_track ? Color(1, 1, 1, p.thumb.a) : Color(0, 0, 0, p.thumb.a), 0.3f);
+		p.hover = scrollbar_hover_color(p.thumb, p.track);
 	} else if (p_style.scheme_dark) {
 		p.track = Color::from_rgba8(44, 44, 44);
 		p.thumb = Color::from_rgba8(159, 159, 159);
@@ -1112,8 +1185,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 		// Chrome's own bar: a pill thumb, a button with a triangle at each end.
 		const ScrollbarPalette pal = palette(st);
 		out.track_color = pal.track;
-		const bool explicit_colors = !st.scrollbar_color_auto;
-		out.thumb_color = (!explicit_colors && (hot || active)) ? pal.hover : pal.thumb;
+		out.thumb_color = (hot || active) ? pal.hover : pal.thumb;
 		out.thumb_radius = MIN(out.thumb.size.x, out.thumb.size.y) * 0.5f;
 		for (int k = 0; k < 2; k++) {
 			const int part = k == 0 ? ScrollController::PART_BUTTON_START : ScrollController::PART_BUTTON_END;
@@ -1270,6 +1342,15 @@ bool ScrollController::_bar_release(HtmlView &p_view) {
 bool ScrollController::bar_touch_press(HtmlView &p_view, int p_index, const Vector2 &p_position) {
 	if (touch_index >= 0 || drag.active || drag.repeating) {
 		return false; // one finger works a bar at a time
+	}
+	// touch-action: none on the scroll container hands a tap on its track or buttons to the page, as in Chrome (a thumb is still dragged: a
+	// bar drag does not wait for the page's say-so, and the page sees none of it). Only the container's own value counts, not its ancestors'.
+	BarHit hit;
+	if (_bar_hit(p_view, p_position, hit, TOUCH_THUMB_SLOP) && hit.part != PART_THUMB) {
+		const ComputedStyle *st = hit.box == 0 ? p_view._style_of(p_view._root_element()) : p_view.layout_tree.boxes[hit.box].style;
+		if (st && st->touch_action == 0) {
+			return false;
+		}
 	}
 	if (!_bar_press(p_view, p_position, TOUCH_THUMB_SLOP)) {
 		return false;
