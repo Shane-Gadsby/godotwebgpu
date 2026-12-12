@@ -224,6 +224,21 @@
 				Creates a detached element; add it with [method HtmlElement.append_child].
 			</description>
 		</method>
+		<method name="compute_hdr_multiplier" qualifiers="static" experimental="">
+			<return type="float" />
+			<param index="0" name="paper_white_nits" type="float" />
+			<param index="1" name="reference_nits" type="float" />
+			<param index="2" name="hdr_output" type="bool" />
+			<description>
+				The factor a page is scaled by for a paper white and a window reference luminance: [param paper_white_nits] over [param reference_nits] while [param hdr_output] is [code]true[/code], and exactly [code]1.0[/code] otherwise (an SDR window, no reference, or no paper white asked for by the view or by the project setting [code]html_ui/hdr/paper_white_nits[/code]). Clamped to 32.
+			</description>
+		</method>
+		<method name="get_hdr_multiplier" qualifiers="const" experimental="">
+			<return type="float" />
+			<description>
+				The factor the page is scaled by now. It is [member paper_white] over the window's reference luminance while the window's HDR output is on and this view is drawn in a HDR 2D viewport ([member Viewport.use_hdr_2d]), and exactly [code]1.0[/code] otherwise, so an SDR display, an SDR viewport and a view inside the [SubViewport] of an [HtmlView3D] are drawn as they always were.
+			</description>
+		</method>
 		<method name="get_computed_style">
 			<return type="String" />
 			<param index="0" name="element" type="HtmlElement" />
@@ -644,6 +659,9 @@
 		<member name="stylesheets" type="Array" setter="set_stylesheets" getter="get_stylesheets" default="[]">
 			Extra [CssStyleSheet]s, applied before the document's own.
 		</member>
+		<member name="paper_white" type="float" setter="set_paper_white" getter="get_paper_white" default="0.0" experimental="">
+			The luminance in nits the page's white is shown at on an HDR display. [code]0[/code] uses the project setting [code]html_ui/hdr/paper_white_nits[/code], and when that is [code]0[/code] too the page's white is the window's reference white, which is what an SDR page's white is. The page is scaled by [member paper_white] over the window's reference luminance ([method get_hdr_multiplier]), so a bright HUD can stand out in a dim game, or a menu can be kept at a comfortable level. It does nothing on an SDR display. Controls hosted in the page's [code]&lt;godot-slot&gt;[/code] elements are Godot's own and are not scaled. For a page on a 3D surface see [member HtmlView3D.paper_white].
+		</member>
 		<member name="text_rendering" type="int" setter="set_text_rendering" getter="get_text_rendering" enum="HtmlView.TextRendering" default="0" experimental="">
 			Which glyphs draw the text. Bitmap glyphs come from the text server's atlas at the size they are drawn: hinted and sharp at 1x, but blurry when a [code]transform[/code] scales them and a new atlas size for every size a [code]font-size[/code] animation passes through. MSDF glyphs (multichannel signed distance field) stay sharp at any scale from one small atlas entry per glyph, but small text is not as crisp as hinted bitmap. Layout is the same in every mode. The CSS property [code]-godot-text-rendering[/code] overrides this per element. The project setting [code]html_ui/text/rendering[/code] gives the default. Needs a text server with MSDF support (the advanced one has it); without it the text is always bitmap.
 		</member>
@@ -696,6 +714,11 @@
 			<param index="0" name="event" type="HtmlEvent" />
 			<description>
 				Emitted for every dispatched event after DOM dispatch, unless a listener stopped its propagation.
+			</description>
+		</signal>
+		<signal name="painted" experimental="">
+			<description>
+				Emitted at the end of an update that changed what the page draws (it touched at least one canvas item). Not emitted by an update that found the picture as it was. [HtmlView3D] redraws its viewport on it.
 			</description>
 		</signal>
 		<signal name="ui_sound_requested" experimental="">
