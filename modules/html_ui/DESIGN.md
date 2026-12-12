@@ -588,3 +588,16 @@ animations and under transitions, and sample through `anim_sample_keyframes` lik
 individual transform properties and `transform` (`css_element_matrix(style, rect, const MotionBoxes *)`,
 `transform_motion_boxes()`); `has_transform()` is true for an offset path.
 
+## Binding: handler arguments, interpolation, bind:html (task 212)
+
+Handler arguments: `HtmlView::_call_on_handler` evaluates non-literal arguments through `ViewBindings::evaluate_at()` (a fresh
+Program compiled in the row scope found by `_scope_at()`, run with no observation); `$index` and `$item` are substituted in
+`_compile()` (outside quotes) with the innermost scope's names. Interpolation is a Binding with `InterpState` (K_INTERP_TEXT on a
+text node, K_INTERP_ATTR on an element); `_scan_node` collects text nodes containing `{{` only in a row clone or when the node has
+a source span, never under a bind:text parent or a bind:html ancestor. bind:html is K_HTML: `_apply_html` parses with
+html_parse_fragment, then `sanitize_html_children` (an allow-list; its output is never scanned). A row Scope records its bind:for
+binding (`for_id`, `for_serial`) so `_assign_row_variable` writes a bare row variable into the source list.
+`normalize_attribute_name()` lower-cases attribute names except after `bind:class.`; the parser recovers the original case from the
+source. `ViewBindings::_where()` gives every binding message "file:line: path", trusting an offset only if the source still holds
+the text there. Localisation skips what `{{ }}` wrote (`ViewBindings::is_interpolated`).
+

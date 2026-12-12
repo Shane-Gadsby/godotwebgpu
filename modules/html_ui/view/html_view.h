@@ -176,6 +176,12 @@ private:
 		ObjectID object;
 		StringName method_name; // `_on_level(3)` -> `_on_level`
 		Vector<Variant> literal_args; // ... and 3
+		// binding: an argument that is not a literal is an expression, read from the row and model when the event fires
+		// (`select(item.id)`, `remove($index)`). Parallel to literal_args; empty for a literal. A bare word that does not
+		// evaluate is passed as the text it is, as before expressions existed.
+		Vector<String> arg_expressions;
+		StringName attribute; // `on:click`, for messages
+		mutable bool warned = false;
 	};
 
 	// ---- Properties ----
