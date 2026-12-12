@@ -1810,4 +1810,110 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	}
 }
 
+// Every keyword of every table in css_keyword_tables.h, once each, in table order: the vocabulary an editor probes with
+// css_declaration_is_valid() to learn which keywords a property takes (language/lang_values.cpp). A table added to the header must be
+// listed here; the language tests read the header and fail when one is missing.
+Vector<String> css_get_keyword_vocabulary() {
+	Vector<String> out;
+	HashSet<String> seen;
+#define CSS_VOCAB_TABLE(m_table) \
+	for (const CssKeyword &k : m_table) { \
+		if (!seen.has(k.name)) { \
+			seen.insert(k.name); \
+			out.push_back(k.name); \
+		} \
+	}
+	CSS_VOCAB_TABLE(kw_display)
+	CSS_VOCAB_TABLE(kw_position)
+	CSS_VOCAB_TABLE(kw_box_sizing)
+	CSS_VOCAB_TABLE(kw_overflow)
+	CSS_VOCAB_TABLE(kw_visibility)
+	CSS_VOCAB_TABLE(kw_border_style)
+	CSS_VOCAB_TABLE(kw_font_style)
+	CSS_VOCAB_TABLE(kw_text_align)
+	CSS_VOCAB_TABLE(kw_text_transform)
+	CSS_VOCAB_TABLE(kw_ws_collapse)
+	CSS_VOCAB_TABLE(kw_text_wrap_mode)
+	CSS_VOCAB_TABLE(kw_unicode_bidi)
+	CSS_VOCAB_TABLE(kw_line_break)
+	CSS_VOCAB_TABLE(kw_word_break)
+	CSS_VOCAB_TABLE(kw_overflow_wrap)
+	CSS_VOCAB_TABLE(kw_direction)
+	CSS_VOCAB_TABLE(kw_writing_mode)
+	CSS_VOCAB_TABLE(kw_text_orientation)
+	CSS_VOCAB_TABLE(kw_emphasis_shape)
+	CSS_VOCAB_TABLE(kw_ruby_position)
+	CSS_VOCAB_TABLE(kw_ruby_align)
+	CSS_VOCAB_TABLE(kw_content_visibility)
+	CSS_VOCAB_TABLE(kw_container_type)
+	CSS_VOCAB_TABLE(kw_text_overflow)
+	CSS_VOCAB_TABLE(kw_float)
+	CSS_VOCAB_TABLE(kw_clear)
+	CSS_VOCAB_TABLE(kw_vertical_align)
+	CSS_VOCAB_TABLE(kw_list_style_type)
+	CSS_VOCAB_TABLE(kw_list_style_position)
+	CSS_VOCAB_TABLE(kw_cursor)
+	CSS_VOCAB_TABLE(kw_user_select)
+	CSS_VOCAB_TABLE(kw_appearance)
+	CSS_VOCAB_TABLE(kw_resize)
+	CSS_VOCAB_TABLE(kw_text_rendering)
+	CSS_VOCAB_TABLE(kw_focus_wrap)
+	CSS_VOCAB_TABLE(kw_haptic)
+	CSS_VOCAB_TABLE(kw_scroll_behavior)
+	CSS_VOCAB_TABLE(kw_snap_axis)
+	CSS_VOCAB_TABLE(kw_snap_strict)
+	CSS_VOCAB_TABLE(kw_snap_align)
+	CSS_VOCAB_TABLE(kw_snap_stop)
+	CSS_VOCAB_TABLE(kw_overscroll)
+	CSS_VOCAB_TABLE(kw_scrollbar_width)
+	CSS_VOCAB_TABLE(kw_timeline_axis)
+	CSS_VOCAB_TABLE(kw_timeline_scroller)
+	CSS_VOCAB_TABLE(kw_range_name)
+	CSS_VOCAB_TABLE(kw_forced_color_adjust)
+	CSS_VOCAB_TABLE(kw_image_rendering)
+	CSS_VOCAB_TABLE(kw_blend_mode)
+	CSS_VOCAB_TABLE(kw_isolation)
+	CSS_VOCAB_TABLE(kw_transform_style)
+	CSS_VOCAB_TABLE(kw_backface_visibility)
+	CSS_VOCAB_TABLE(kw_text_wrap_style)
+	CSS_VOCAB_TABLE(kw_column_fill)
+	CSS_VOCAB_TABLE(kw_column_span)
+	CSS_VOCAB_TABLE(kw_break_between)
+	CSS_VOCAB_TABLE(kw_break_inside)
+	CSS_VOCAB_TABLE(kw_box_decoration_break)
+	CSS_VOCAB_TABLE(kw_hyphens)
+	CSS_VOCAB_TABLE(kw_border_image_repeat)
+	CSS_VOCAB_TABLE(kw_box_orient)
+	CSS_VOCAB_TABLE(kw_font_variant_caps)
+	CSS_VOCAB_TABLE(kw_font_variant_position)
+	CSS_VOCAB_TABLE(kw_stroke_linecap)
+	CSS_VOCAB_TABLE(kw_stroke_linejoin)
+	CSS_VOCAB_TABLE(kw_fill_rule)
+	CSS_VOCAB_TABLE(kw_object_fit)
+	CSS_VOCAB_TABLE(kw_flex_direction)
+	CSS_VOCAB_TABLE(kw_flex_wrap)
+	CSS_VOCAB_TABLE(kw_bg_box)
+	CSS_VOCAB_TABLE(kw_bg_attachment)
+	CSS_VOCAB_TABLE(kw_bg_repeat1)
+	CSS_VOCAB_TABLE(kw_td_style)
+	CSS_VOCAB_TABLE(kw_anim_direction)
+	CSS_VOCAB_TABLE(kw_anim_fill)
+	CSS_VOCAB_TABLE(kw_generic_families)
+	CSS_VOCAB_TABLE(kw_align)
+#undef CSS_VOCAB_TABLE
+	// The flag tables (font-variant-ligatures and the like) are a different struct with the same word first.
+#define CSS_VOCAB_FLAGS(m_table) \
+	for (const CssFlagKeyword &k : m_table) { \
+		if (!seen.has(k.name)) { \
+			seen.insert(k.name); \
+			out.push_back(k.name); \
+		} \
+	}
+	CSS_VOCAB_FLAGS(kw_font_variant_ligatures)
+	CSS_VOCAB_FLAGS(kw_font_variant_numeric)
+	CSS_VOCAB_FLAGS(kw_font_variant_east_asian)
+#undef CSS_VOCAB_FLAGS
+	return out;
+}
+
 } // namespace HtmlUI

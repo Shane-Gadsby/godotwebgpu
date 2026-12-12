@@ -31,17 +31,21 @@
 #include "html_code_colors.h"
 
 #include "../theme/theme_stylesheet.h"
+#include "html_code_completion.h"
 #include "html_code_editor.h"
 #include "stylesheet_colors.h"
 
 #include "core/input/input_event.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "editor/editor_node.h"
 #include "editor/settings/editor_settings.h"
 #include "scene/gui/code_edit.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/popup.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/timer.h"
 #include "scene/theme/theme_db.h"
 
 using namespace HtmlUI;
@@ -126,6 +130,22 @@ void HtmlCodeColors::_attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) {
 // ---- What the document has ----
 
 void HtmlCodeColors::_document_changed() {
+	// A page whose colours take a while to find (a few milliseconds on the main thread) is not searched again for each result of the
+	// analysis while it is being typed in: the swatches follow a moment after the typing pauses, and until then they stay on the
+	// text they were found in (_span_is_shown()).
+	SceneTree *tree = SceneTree::get_singleton();
+	if (rebuild_usec > 1500 && tree) {
+		if (!rebuild_pending) {
+			rebuild_pending = true;
+			tree->create_timer(0.15)->connect("timeout", callable_mp(this, &HtmlCodeColors::_rebuild_later), CONNECT_ONE_SHOT);
+		}
+		return;
+	}
+	_rebuild();
+}
+
+void HtmlCodeColors::_rebuild_later() {
+	rebuild_pending = false;
 	_rebuild();
 }
 
@@ -212,6 +232,7 @@ void HtmlCodeColors::_rebuild_index(const Ref<LangDocument> &p_document) {
 }
 
 void HtmlCodeColors::_rebuild() {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	document = owner ? owner->get_document() : Ref<LangDocument>();
 	spans.clear();
 	span_lines.clear();
@@ -241,6 +262,7 @@ void HtmlCodeColors::_rebuild() {
 		edit->queue_redraw();
 	}
 	emit_signal(SNAME("colors_changed"));
+	rebuild_usec = OS::get_singleton()->get_ticks_usec() - start;
 }
 
 void HtmlCodeColors::_update_gutter() {
@@ -399,7 +421,11 @@ void HtmlCodeColors::_draw_overlay() {
 		return;
 	}
 	_layout_swatches();
+	HtmlCodeCompletion *completion = owner->get_completion(); // HTML UI completion (275): the list and its card stay on top.
 	for (const Hit &h : hits) {
+		if (completion && completion->covers(h.rect)) {
+			continue;
+		}
 		_draw_swatch(h.rect, spans[h.span].color, _problem_for_span(h.span) >= 0);
 	}
 	// Under a text colour that is too close to its background.

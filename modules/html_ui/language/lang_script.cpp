@@ -32,6 +32,8 @@
 
 #include "lang_text.h"
 
+#include "core/templates/hash_set.h"
+
 namespace HtmlUI {
 
 namespace {
@@ -91,6 +93,51 @@ void add_unique(Vector<String> &r_list, const String &p_value) {
 		}
 	}
 	r_list.push_back(p_value);
+}
+
+bool is_name_char(char32_t c) {
+	return is_word(c) || c == '-';
+}
+
+// Every word of every one-line string literal (not comments, which are not code).
+void _scan_string_words(const String &p_text, Vector<String> &r_words) {
+	const int n = p_text.length();
+	HashSet<String> seen;
+	int i = 0;
+	while (i < n) {
+		const char32_t c = p_text[i];
+		if (c == '#') {
+			while (i < n && p_text[i] != '\n') {
+				i++;
+			}
+		} else if (c == '"' || c == '\'') {
+			int j = i + 1;
+			while (j < n && p_text[j] != c && p_text[j] != '\n') {
+				j += (p_text[j] == '\\' && j + 1 < n) ? 2 : 1;
+			}
+			int k = i + 1;
+			while (k < j && k < n) {
+				if (is_name_char(p_text[k])) {
+					int e = k;
+					while (e < j && is_name_char(p_text[e])) {
+						e++;
+					}
+					const String word = p_text.substr(k, e - k);
+					if (!seen.has(word)) {
+						seen.insert(word);
+						r_words.push_back(word);
+					}
+					k = e;
+				} else {
+					k++;
+				}
+			}
+			i = MAX(j, i) + 1;
+		} else {
+			i++;
+		}
+	}
+	r_words.sort();
 }
 
 } // namespace
@@ -230,6 +277,7 @@ void lang_scan_script(const String &p_text, LangScriptInfo &r_info) {
 		at += 7;
 	}
 	r_info.attribute_reads.sort();
+	_scan_string_words(p_text, r_info.string_words);
 }
 
 } // namespace HtmlUI

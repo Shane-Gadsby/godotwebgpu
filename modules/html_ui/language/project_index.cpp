@@ -318,6 +318,53 @@ Vector<LangSymbol> ProjectIndexSnapshot::get_unresolved_usages(const String &p_p
 	return out;
 }
 
+static bool has_symbol_outside(const HashMap<String, Vector<LangSymbolLocation>> &p_map, const String &p_key, LangSymbolRole p_role, const String &p_exclude_path) {
+	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = p_map.find(p_key);
+	if (!it) {
+		return false;
+	}
+	for (const LangSymbolLocation &loc : it->value) {
+		if (loc.symbol.role == p_role && loc.file != p_exclude_path) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ProjectIndexSnapshot::is_declared_outside(LangSymbolKind p_kind, const String &p_name, const String &p_exclude_path) const {
+	return has_symbol_outside(by_name[p_kind], _key(p_kind, p_name), ROLE_DECLARATION, p_exclude_path);
+}
+
+bool ProjectIndexSnapshot::is_used_outside(LangSymbolKind p_kind, const String &p_name, const String &p_exclude_path) const {
+	return has_symbol_outside(by_name[p_kind], _key(p_kind, p_name), ROLE_USAGE, p_exclude_path);
+}
+
+bool ProjectIndexSnapshot::has_any_declaration(LangSymbolKind p_kind) const {
+	for (const KeyValue<String, Vector<LangSymbolLocation>> &kv : by_name[p_kind]) {
+		for (const LangSymbolLocation &loc : kv.value) {
+			if (loc.symbol.role == ROLE_DECLARATION) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool ProjectIndexSnapshot::is_named_by_script(const String &p_word) const {
+	MutexLock lock(script_words_lock);
+	if (!script_words_made) {
+		for (const KeyValue<String, Ref<LangDocument>> &kv : documents) {
+			if (kv.value->get_file_kind() == FILE_SCRIPT) {
+				for (const String &w : kv.value->get_script_info().string_words) {
+					script_words.insert(w);
+				}
+			}
+		}
+		script_words_made = true;
+	}
+	return script_words.has(p_word);
+}
+
 const LangComponentInfo *ProjectIndexSnapshot::find_component(const String &p_tag) const {
 	const String tag = p_tag.to_lower();
 	for (const LangComponentInfo &c : components) {
