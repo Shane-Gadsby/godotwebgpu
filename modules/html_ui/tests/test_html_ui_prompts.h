@@ -139,8 +139,9 @@ TEST_CASE("[HtmlUI][Prompts] an action shows its binding for the device in use, 
 	CHECK(String(Dictionary(g->describe_action("p_act", "gamepad", "switch"))["label"]) == "B");
 	CHECK(String(Dictionary(g->describe_action("p_act", "gamepad", "generic"))["label"]) == "A");
 	CHECK(String(Dictionary(g->describe_action("p_act", "gamepad", ""))["family"]) == "generic");
-	CHECK(String(Dictionary(xbox[0])["kind"]) == "svg");
-	CHECK(String(Dictionary(xbox[0])["svg"]).begins_with("<svg viewBox="));
+	// With the art bundled a prompt is vector art, without it (html_ui_input_glyphs=no) the text of the same input.
+	CHECK(String(Dictionary(xbox[0])["kind"]) == (HtmlInputGlyphs::has_builtin_glyphs() ? "svg" : "text"));
+	CHECK(String(Dictionary(xbox[0])["svg"]).begins_with("<svg viewBox=") == HtmlInputGlyphs::has_builtin_glyphs());
 
 	// No binding on the device in use: the other device's, rather than an empty prompt.
 	guard.add("p_pad_only", joy_button(JoyButton::Y, true));
@@ -169,6 +170,10 @@ TEST_CASE("[HtmlUI][Prompts] an action shows its binding for the device in use, 
 }
 
 TEST_CASE("[HtmlUI][Prompts] the built-in glyphs: vector art for every family, tinted by the element, text when asked for") {
+	if (!HtmlInputGlyphs::has_builtin_glyphs()) {
+		MESSAGE("built without the bundled glyphs (html_ui_input_glyphs=no): the text fallback is tested by the glyph build option case");
+		return;
+	}
 	Ref<HtmlInputGlyphs> g;
 	g.instantiate();
 	const char *families[] = { "xbox", "playstation", "switch" };
@@ -226,6 +231,10 @@ TEST_CASE("[HtmlUI][Prompts] the built-in glyphs: vector art for every family, t
 }
 
 TEST_CASE("[HtmlUI][Prompts] a prompt is an inline SVG sized by font-size and coloured by color") {
+	if (!HtmlInputGlyphs::has_builtin_glyphs()) {
+		MESSAGE("built without the bundled glyphs (html_ui_input_glyphs=no): the text fallback is tested by the glyph build option case");
+		return;
+	}
 	DeviceGuard device;
 	ActionGuard guard;
 	guard.add("p_draw", joy_button(JoyButton::A, true));
@@ -377,7 +386,14 @@ TEST_CASE("[HtmlUI][Prompts] prompts follow remapping, device changes and the gl
 	CHECK(svg->get_attribute("d") == "M0 0 L4 0 L4 4 Z");
 	glyphs->set_svg("playstation", "left_shoulder", String());
 	view->process_frame_for_test(0.016);
-	CHECK(view->query_selector("#p > svg path")->get_attribute("d") != "M0 0 L4 0 L4 4 Z");
+	Ref<HtmlElement> after = view->query_selector("#p > svg path");
+	if (HtmlInputGlyphs::has_builtin_glyphs()) {
+		REQUIRE(after.is_valid());
+		CHECK(after->get_attribute("d") != "M0 0 L4 0 L4 4 Z"); // back to the bundled art
+	} else {
+		CHECK(after.is_null()); // no bundled art to go back to: the text cap
+		CHECK(prompt->get_attribute("data-glyph-kind") == "text");
+	}
 	memdelete(view);
 }
 
@@ -393,11 +409,13 @@ TEST_CASE("[HtmlUI][Prompts] bindings=\"all\" shows every binding, a chord shows
 			"<godot-input id='all' action='p_multi' bindings='all'></godot-input>"
 			"<godot-input id='chord' action='p_chord2'></godot-input>"
 			"<godot-input id='pin' action='p_multi' device='gamepad' family='switch'></godot-input>");
-	CHECK(view->query_selector_all("#one > svg").size() == 1);
-	CHECK(view->query_selector_all("#all > svg").size() == 2);
+	// A prompt's glyph is an <svg>, or a text cap in a build without the bundled art (html_ui_input_glyphs=no).
+	const String glyph = HtmlInputGlyphs::has_builtin_glyphs() ? "svg" : "span.-godot-glyph";
+	CHECK(view->query_selector_all("#one > " + glyph).size() == 1);
+	CHECK(view->query_selector_all("#all > " + glyph).size() == 2);
 	CHECK(view->query_selector_all("#all > .-godot-glyph-separator").size() == 1);
 	CHECK(view->get_element_by_id("all")->get_attribute("data-glyph-label") == "E / Enter");
-	CHECK(view->query_selector_all("#chord > svg").size() == 2); // Ctrl and S
+	CHECK(view->query_selector_all("#chord > " + glyph).size() == 2); // Ctrl and S
 	CHECK(view->get_element_by_id("chord")->get_attribute("data-glyph-label") == "Ctrl+S");
 	CHECK(view->get_element_by_id("pin")->get_attribute("data-glyph-label") == "X"); // the Switch's north button is X
 	HtmlView::set_input_device("gamepad", "playstation");

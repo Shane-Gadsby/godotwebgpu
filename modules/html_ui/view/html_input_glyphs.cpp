@@ -46,6 +46,7 @@
 #include "core/templates/hashfuncs.h"
 #include "servers/display/display_server.h"
 
+namespace HtmlUI {} // declared by the generated glyph table, which a build without the bundled glyphs does not include
 using namespace HtmlUI;
 
 // ---------------------------------------------------------------------------------------------------------------------
