@@ -174,6 +174,7 @@ private:
 	};
 
 	HashMap<NodeId, State> states;
+	bool caret_blink_enabled = true;
 	// What `reset` puts back: the value, checkedness and selection a control had when it first showed up.
 	struct Defaults {
 		uint32_t generation = 0;
@@ -387,6 +388,9 @@ public:
 	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
 	void tick(HtmlView &p_view, double p_delta);
+	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).
+	void set_caret_blink_enabled(bool p_enabled) { caret_blink_enabled = p_enabled; }
+	bool is_caret_blink_enabled() const { return caret_blink_enabled; }
 	// A key press on the focused element. True when it was consumed.
 	bool key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.

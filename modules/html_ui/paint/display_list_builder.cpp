@@ -30,6 +30,7 @@
 
 #include "display_list_builder.h"
 
+#include "../dom/html_limits.h"
 #include "../view/form_controls.h"
 
 #include "core/io/image.h"
@@ -68,11 +69,19 @@ void html_ui_clear_image_cache() {
 	region_cache().clear();
 }
 
+// The urls html_ui_register_image() made up (input glyphs): not files, so no gate applies to them.
+static HashSet<String> &registered_image_urls() {
+	static HashSet<String> urls;
+	return urls;
+}
+
 void html_ui_register_image(const String &p_url, const Ref<Texture2D> &p_texture) {
 	if (p_texture.is_null()) {
 		image_cache().erase(p_url);
+		registered_image_urls().erase(p_url);
 	} else {
 		image_cache()[p_url] = p_texture;
+		registered_image_urls().insert(p_url);
 	}
 }
 
@@ -90,14 +99,27 @@ static String resolve_url(const String &p_url, const String &p_base_path) {
 	return p_base_path.get_base_dir().path_join(url).simplify_path();
 }
 
-Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path) {
+Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	const String path = resolve_url(p_url, p_base_path);
 	if (path.is_empty()) {
 		return Ref<Texture2D>();
 	}
+	if (p_gate && !registered_image_urls().has(path)) {
+		// The gate runs before the cache: another view may have loaded the file, which does not make it this view's to read.
+		if (!p_gate->allows_path(path)) {
+			p_gate->warn_once("path:" + path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", path));
+			return Ref<Texture2D>();
+		}
+		if (!p_gate->count_image(path)) {
+			return Ref<Texture2D>();
+		}
+	}
 	HashMap<String, Ref<Texture2D>> &cache = image_cache();
 	HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(path);
 	if (it) {
+		if (p_gate && it->value.is_valid() && !p_gate->image_size_ok(path, it->value->get_width(), it->value->get_height())) {
+			return Ref<Texture2D>();
+		}
 		return it->value;
 	}
 	Ref<Texture2D> tex;
@@ -112,7 +134,27 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 		}
 	}
 	cache[path] = tex; // A failed load is cached as null so a missing file does not hit the disk every repaint.
+	if (p_gate && tex.is_valid() && !p_gate->image_size_ok(path, tex->get_width(), tex->get_height())) {
+		return Ref<Texture2D>();
+	}
 	return tex;
+}
+
+// -godot-stylebox and -godot-material name any Resource of the class, shader code included: a sandboxed page may not, and
+// otherwise the path must be inside an allowed root.
+static bool gate_allows_resource(const ResourceGate *p_gate, const String &p_path) {
+	if (p_path.is_empty()) {
+		return true;
+	}
+	if (!p_gate->allows_godot_resources()) {
+		p_gate->warn_once("godot_res", "HtmlView: -godot-stylebox and -godot-material are off for a sandboxed page.");
+		return false;
+	}
+	if (!p_gate->allows_path(p_path)) {
+		p_gate->warn_once("path:" + p_path, vformat("HtmlView: '%s' is outside the folders this page may read (html_ui/security/allowed_roots).", p_path));
+		return false;
+	}
+	return true;
 }
 
 // StyleBox and ShaderMaterial resources named by -godot-stylebox / -godot-material, cached like images (a failed load is null).
@@ -140,11 +182,17 @@ static HashMap<String, Ref<ShaderMaterial>> &material_cache() {
 	return cache;
 }
 
-Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path) {
+Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_gate && !gate_allows_resource(p_gate, resolve_url(p_url, p_base_path))) {
+		return Ref<StyleBox>();
+	}
 	return load_resource_cached(stylebox_cache(), resolve_url(p_url, p_base_path), "StyleBox");
 }
 
-Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_base_path) {
+Ref<ShaderMaterial> html_ui_load_material(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_gate && !gate_allows_resource(p_gate, resolve_url(p_url, p_base_path))) {
+		return Ref<ShaderMaterial>();
+	}
 	return load_resource_cached(material_cache(), resolve_url(p_url, p_base_path), "ShaderMaterial");
 }
 
@@ -568,7 +616,7 @@ class Builder {
 		Vector2 image_size; // natural size, for url images
 		ResolvedImage img;
 		if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
-			img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path));
+			img = html_ui_resolve_image(html_ui_load_image(p_layer.url, ctx.base_path, ctx.gate));
 			if (!img.is_valid()) {
 				return;
 			}
@@ -739,7 +787,7 @@ class Builder {
 		if (src.image_kind != BackgroundLayer::IMAGE_URL) {
 			return false;
 		}
-		r_img = html_ui_resolve_image(html_ui_load_image(src.url, ctx.base_path));
+		r_img = html_ui_resolve_image(html_ui_load_image(src.url, ctx.base_path, ctx.gate));
 		return r_img.is_valid();
 	}
 
@@ -891,7 +939,7 @@ class Builder {
 			has_border = has_border && !use_bi;
 			Ref<StyleBox> stylebox;
 			if (!st->godot_stylebox.is_empty()) {
-				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path);
+				stylebox = html_ui_load_stylebox(st->godot_stylebox, ctx.base_path, ctx.gate);
 			}
 
 			if (!has_layers && !has_inset && stylebox.is_null() && (has_bg_color || has_border)) {
@@ -989,7 +1037,7 @@ class Builder {
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
-			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path));
+			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
 			if (!img.is_valid()) {
 				return;
 			}
@@ -1270,14 +1318,14 @@ class Builder {
 			return -1;
 		}
 		MaterialSpec spec;
-		spec.material = html_ui_load_material(p_style.godot_material, ctx.base_path);
+		spec.material = html_ui_load_material(p_style.godot_material, ctx.base_path, ctx.gate);
 		if (spec.material.is_null() || spec.material->get_shader().is_null()) {
 			return -1;
 		}
 		auto convert = [&](const StringName &p_name, const Variant &p_value) {
 			Variant v = p_value;
 			if (p_value.get_type() == Variant::STRING) { // the url of a texture for a sampler uniform
-				Ref<Texture2D> tex = html_ui_load_image((String)p_value, ctx.base_path);
+				Ref<Texture2D> tex = html_ui_load_image((String)p_value, ctx.base_path, ctx.gate);
 				if (tex.is_null()) {
 					return;
 				}
@@ -1316,6 +1364,9 @@ class Builder {
 
 	// Paints p_id as a unit (CSS 2 Appendix E "as if it created a new stacking context").
 	void paint_atomic(BoxId p_id) {
+		if (UpdateBudget::exceeded()) {
+			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
+		}
 		const Box &b = box(p_id);
 		if (b.position_hidden) {
 			return; // position-visibility hid it

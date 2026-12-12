@@ -1,10 +1,23 @@
 #!/usr/bin/env python
 from misc.utility.scons_hints import *
 
+import os
+import sys
+
 Import("env")
 Import("env_modules")
 
 env_html_ui = env_modules.Clone()
+
+# Fuzzing (tests/fuzz/README.md): coverage instrumentation for this module and lexbor only, and the libFuzzer driver without
+# its main(), so the engine's own main() stays and the [HtmlUI][Fuzz] test case starts the driver (LLVMFuzzerRunDriver).
+if env.get("html_ui_fuzz", False):
+    env_html_ui.Append(CCFLAGS=["-fsanitize=fuzzer-no-link"])
+    env.Append(LINKFLAGS=["-fsanitize=fuzzer-no-link"])
+    env.Append(
+        LIBS=[File(os.popen(env["CXX"] + " -print-file-name=libclang_rt.fuzzer_no_main-x86_64.a").read().strip())]
+    )
+    env.Append(CPPDEFINES=["HTML_UI_FUZZ"])
 
 # Third-party: lexbor (HTML parsing only), see thirdparty/README.md. Added by the parse work package.
 thirdparty_obj = []
@@ -12,9 +25,6 @@ if env.get("builtin_lexbor", True) and Dir("#thirdparty/lexbor").exists():
     SConscript("lexbor.SCsub", exports=["env_html_ui", "thirdparty_obj"])
 
 # style package: generated property table and embedded UA stylesheet (style/css_properties_gen.py).
-import os
-import sys
-
 sys.path.insert(0, os.path.join(Dir(".").srcnode().abspath, "style"))
 import css_properties_gen
 

@@ -117,37 +117,37 @@
 		<member name="is_primary" type="bool" setter="" getter="get_is_primary">
 			Whether this is the first finger down (always [code]true[/code] for the mouse).
 		</member>
-		<member name="data_transfer" type="HtmlDataTransfer" setter="" getter="get_data_transfer">
+		<member name="data_transfer" type="HtmlDataTransfer" setter="" getter="get_data_transfer" experimental="">
 			The data of the drag, on every drag and drop event.
 		</member>
-		<member name="scale" type="float" setter="" getter="get_scale">
+		<member name="scale" type="float" setter="" getter="get_scale" experimental="">
 			Gestures: the factor of the pinch since the gesture began (1 at the start).
 		</member>
-		<member name="scale_delta" type="float" setter="" getter="get_scale_delta">
+		<member name="scale_delta" type="float" setter="" getter="get_scale_delta" experimental="">
 			[code]-godot-pinch[/code]: the factor of this step alone, so zoom can be multiplied by it.
 		</member>
-		<member name="rotation" type="float" setter="" getter="get_rotation">
+		<member name="rotation" type="float" setter="" getter="get_rotation" experimental="">
 			Gestures: the angle in radians the two touches have turned since the gesture began, clockwise on screen.
 		</member>
-		<member name="rotation_delta" type="float" setter="" getter="get_rotation_delta">
+		<member name="rotation_delta" type="float" setter="" getter="get_rotation_delta" experimental="">
 			[code]-godot-rotate[/code]: the angle of this step alone.
 		</member>
-		<member name="velocity" type="Vector2" setter="" getter="get_velocity">
+		<member name="velocity" type="Vector2" setter="" getter="get_velocity" experimental="">
 			[code]-godot-swipe[/code]: the speed of the swipe in pixels per second.
 		</member>
-		<member name="direction" type="String" setter="" getter="get_direction">
+		<member name="direction" type="String" setter="" getter="get_direction" experimental="">
 			[code]-godot-swipe[/code]: [code]"left"[/code], [code]"right"[/code], [code]"up"[/code] or [code]"down"[/code], the axis the finger travelled most along. [member delta] is the whole movement.
 		</member>
-		<member name="touch_count" type="int" setter="" getter="get_touch_count">
+		<member name="touch_count" type="int" setter="" getter="get_touch_count" experimental="">
 			Gestures: how many fingers are down (0 for a trackpad gesture).
 		</member>
-		<member name="action" type="String" setter="" getter="get_action">
+		<member name="action" type="String" setter="" getter="get_action" experimental="">
 			For [code]action[/code], [code]actionup[/code] and [code]hold*[/code] events: the [InputMap] action. [code]action[/code] fires when the action is pressed (with [member repeat] set for auto-repeat), [code]actionup[/code] when it is released; both bubble, and [code]action[/code] is cancelable.
 		</member>
-		<member name="strength" type="float" setter="" getter="get_strength">
+		<member name="strength" type="float" setter="" getter="get_strength" experimental="">
 			For [code]action[/code] events: how far the input is pressed, 0 to 1.
 		</member>
-		<member name="progress" type="float" setter="" getter="get_progress">
+		<member name="progress" type="float" setter="" getter="get_progress" experimental="">
 			For [code]holdstart[/code], [code]holdprogress[/code], [code]holdcomplete[/code] and [code]holdcancel[/code]: how much of the hold-to-confirm time has passed, 0 to 1.
 		</member>
 		<member name="new_state" type="String" setter="" getter="get_new_state">

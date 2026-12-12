@@ -70,6 +70,7 @@ public:
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
 		bool uploaded = false; // the last replay uploaded the data texture
+		Vector<Rect2> repainted; // with set_track_repaints(): the bounds of the ops recorded again by the last replay (a full replay lists everything it records)
 	};
 
 private:
@@ -134,6 +135,7 @@ private:
 	Stats stats;
 
 	bool record_digest = false;
+	bool track_repaints = false;
 	uint64_t cur_digest = 0;
 
 	RID _new_item(RID p_parent);
@@ -181,6 +183,8 @@ public:
 	void clear();
 	// Number of canvas items recorded by the last replay (the cost of a repaint), for tests and tuning.
 	int get_item_count() const { return stats.created; }
+	// Tooling (paint flashing): keep the bounds of what each replay records again in Stats::repainted.
+	void set_track_repaints(bool p_enabled) { track_repaints = p_enabled; }
 	const Stats &get_stats() const { return stats; }
 	// Canvas items alive under the view's own (the retained tree's nodes), for profiling.
 	int count_items() const;

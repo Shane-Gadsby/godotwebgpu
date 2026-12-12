@@ -284,10 +284,19 @@ enum CascadeOrigin : uint8_t {
 // ---- Parsing entry points (css/css_parser.cpp) ----
 
 void css_tokenize(const String &p_source, CssTokenList &r_tokens); // Never fails; follows CSS Syntax 3 error recovery.
-void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet);
+struct Limits;
+// p_limits: the caps to parse under (dom/html_limits.h); null reads them from the project settings.
+void css_parse_stylesheet(const String &p_source, CssStyleSheetData &r_sheet, const Limits *p_limits = nullptr);
 void css_parse_declaration_list(const String &p_source, Vector<CssDeclaration> &r_declarations); // style="" attribute.
 bool css_parse_selector_list(const CssTokenList &p_tokens, SelectorList &r_list); // css/selectors.cpp
 bool css_parse_selector_list(const String &p_text, SelectorList &r_list);
+// While one of these lives, selectors with more than p_max simple selectors (arguments of :is() and the like counted in) fail to
+// parse on this thread, so their rule is dropped. 0 or less: no limit. css_parse_stylesheet() sets it from the project settings.
+struct CssSelectorLimitScope {
+	int32_t previous;
+	explicit CssSelectorLimitScope(int32_t p_max);
+	~CssSelectorLimitScope();
+};
 // The hash a Selector::ancestor_hashes entry holds for an id ('#'), class ('.') or type (any other char, use 't') name, and so
 // the one to put in a Bloom filter for each ancestor of the element being matched (css/selectors.cpp: FNV-1a over the name's
 // code points, seeded per kind, never 0).

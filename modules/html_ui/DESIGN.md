@@ -330,3 +330,29 @@ validation bubble are `position: fixed` parts placed after layout (`FormControls
 yet the top layer (task 215). `Node::state` / `ElementState` are 32 bits (187's states are bits 18-24). The pointer hit test
 follows scrolled boxes and the document scroll. `Box::border_edge_baseline` gives checkbox, radio and range Blink's
 border-box-bottom baseline. Constraint validation and `pattern` use a small JS-regex engine in the module.
+
+## Tooling (task 200)
+
+`style/css_lint.{h,cpp}` reports what the cascade ignores (`css_lint_sheet`, `css_lint_declaration_text`; same
+`css_declaration_is_valid()` as the cascade). `paint/paint_debug.{h,cpp}` computes the overdraw map (4 px cells, clips and
+layer transforms honoured); `CanvasPainter::set_track_repaints()` + `Stats::repainted` feed paint flashing.
+`view/html_view_tooling.cpp` holds HtmlView's tooling API (`get_update_stats`, `get_css_warnings`, `set_debug_draw`,
+`highlight_element`, `get_element_at`, source locations, `edit_sheet_declaration`). `view/html_inspector.{h,cpp}` answers the
+`html_ui` debugger capture's messages (listed in its header); `view/html_debugger.{h,cpp}` registers it, under
+`DEBUG_ENABLED` only. Editor side: `editor/html_ui_debugger` (debugger tab), `editor/html_ui_tools` + `visual_edit`
+(move/resize with snapping, written back as CSS through the patchers), `editor/keyframes_source` (keyframe text patches).
+Debug modes cost nothing when off. Overdraw and flash rects ignore ancestor CSS transforms outside the display list's layers.
+
+## Test automation, limits and sandbox (task 201)
+
+`HtmlUITester` (`view/html_ui_tester.{h,cpp}`) drives a view like a player on a clock it owns (`HtmlView.set_manual_clock`,
+`get_element_at_point`; the caret does not blink when deterministic) and compares golden pictures. `dom/html_limits.{h,cpp}`
+holds `Limits` (project settings `html_ui/limits/*`, `html_ui/security/*`, also HtmlView properties), `ResourceGate` (every
+file a page names, `url()`, `<img>`, `<link>`, `@import`, `@font-face`, passes it before any cache; default roots `res://`
+and `user://`, sandboxed pages set their own and lose `-godot-stylebox`/`-godot-material`) and `UpdateBudget`, polled by
+style, layout, inline layout and paint: a stage that sees it exceeded returns early and the view suspends the update,
+keeping the last frame, until something changes. New loops over the page must poll it. Fixed caps: CSS blocks 32 deep,
+selector match 50000 steps, font-size 16384 px, lengths 2^25 px, numbers clamped to float range (`Length::resolve` maps NaN
+to 0). `Dom::set_limits`, `is_full()`: code that creates nodes from outside content asks `is_full()` first. Fuzzing:
+`tests/fuzz/` (`html_ui_fuzz=yes`, four libFuzzer targets; `corpus/regression` replays in `[HtmlUI][Fuzz]`). Experimental
+API is marked `experimental=""` in the class reference; the deprecation policy is in the wiki.

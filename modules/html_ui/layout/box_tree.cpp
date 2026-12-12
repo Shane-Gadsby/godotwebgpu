@@ -300,7 +300,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		Vector2 natural(-1, -1);
 		String src = attr_or_empty(dom, p_node, "src");
 		if (!src.is_empty()) {
-			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path);
+			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
 				natural = Vector2(tex->get_width(), tex->get_height());
 			}

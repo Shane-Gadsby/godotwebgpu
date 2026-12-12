@@ -30,6 +30,8 @@
 
 #include "canvas_painter.h"
 
+#include "paint_debug.h"
+
 #include "core/io/image.h"
 #include "scene/resources/font.h"
 #include "servers/rendering/rendering_server.h"
@@ -939,6 +941,9 @@ void CanvasPainter::_apply_material(Node *p_node, const MaterialSpec &p_spec) {
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
 void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf) {
+	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
+		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
+	}
 	if (!p_msdf) {
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;
@@ -1360,6 +1365,12 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	_begin_record(p_node->item, start, rows);
 	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
 		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			const Rect2 bounds = paint_op_bounds(*tree, op);
+			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
+				stats.repainted.push_back(bounds);
+			}
+		}
 		switch (op.type) {
 			case PAINT_BOX:
 			case PAINT_OUTLINE:
@@ -1423,6 +1434,9 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		_draw_box(mask);
 		_end_record(p_node);
 		return;
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.transform.xform(op.shape.rect));
 	}
 	if (op.resource_index >= 0 && op.resource_index < list->materials.size() && list->materials[op.resource_index].material.is_valid() && list->materials[op.resource_index].material->get_shader().is_valid()) {
 		rs->canvas_item_set_transform(p_node->item, op.transform);
