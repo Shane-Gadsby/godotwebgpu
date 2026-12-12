@@ -54,8 +54,7 @@ void EditorHtmlIdeFiles::create() {
 	EditorHtmlLanguage::get_singleton()->connect("index_changed", callable_mp(singleton, &EditorHtmlIdeFiles::_index_changed));
 	EditorNode::get_singleton()->add_tool_menu_item(MENU_RIDER, callable_mp(singleton, &EditorHtmlIdeFiles::_set_up_rider));
 	EditorNode::get_singleton()->add_tool_menu_item(MENU_VSCODE, callable_mp(singleton, &EditorHtmlIdeFiles::_generate_vscode));
-	// Once at start, so a project that was changed with the editor closed is current as soon as it is open.
-	singleton->_index_changed();
+	// A project that was changed with the editor closed is current as soon as the first scan has finished (index_changed).
 }
 
 void EditorHtmlIdeFiles::destroy() {
@@ -94,6 +93,10 @@ LangIdeResult EditorHtmlIdeFiles::write(bool p_link_package_json, bool p_custom_
 
 void EditorHtmlIdeFiles::_index_changed() {
 	ProjectSettings *settings = ProjectSettings::get_singleton();
+	// Before the first scan the index is empty: a file made from it would lack the components, and the IDE would read it twice.
+	if (!EditorHtmlLanguage::get_singleton()->has_scanned()) {
+		return;
+	}
 	if (write_pending || !settings->has_setting(SETTING_AUTO) || !bool(settings->get_setting(SETTING_AUTO))) {
 		return;
 	}
