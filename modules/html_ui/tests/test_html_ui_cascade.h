@@ -272,7 +272,9 @@ TEST_CASE("[HtmlUI][Cascade] @import conditions: supports() and a media query li
 		return view;
 	};
 	auto color = [](HtmlView *p_view, const String &p_id) { return p_view->get_element_by_id(p_id)->get_computed_style("color"); };
-	const String plain = color(make(""), "x");
+	HtmlView *plain_view = make("");
+	const String plain = color(plain_view, "x");
+	memdelete(plain_view);
 	CHECK(plain != RED);
 	HtmlView *view = make("@import url('" + sheet + "') supports(display: grid) (min-width: 250px);");
 	CHECK(color(view, "x") == RED);
