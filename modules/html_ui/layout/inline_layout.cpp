@@ -2656,85 +2656,85 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		bool ellipsized = false;
 		const float line_ell_w = clamp_here ? clamp_ell_w : ell_w;
 		auto cut_logical = [&]() {
-		if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
-			// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
-			float limit = avail - line_ell_w;
-			float acc = 0.0f;
-			int cut_piece = -1;
-			for (int pi = 0; pi < (int)pieces.size(); pi++) {
-				Piece &p = pieces[pi];
-				if (p.kind == PK_TEXT) {
-					if (acc + p.w > limit) {
-						// Find the character offset where the limit is reached.
-						float a2 = acc;
-						int c = p.lo;
-						while (c < p.hi && a2 + ifc.adv[c] <= limit) {
-							a2 += ifc.adv[c];
-							c++;
-						}
-						while (c > p.lo && !ifc.gend[c]) {
-							c--;
-						}
-						p.full_w = p.w;
-						p.hi = c;
-						p.w = a2 - acc;
-						// Recompute width for [lo, hi).
-						p.w = 0.0f;
-						for (int i = p.lo; i < p.hi; i++) {
-							p.w += ifc.adv[i];
-						}
-						p.ellipsis = true;
-						cut_piece = pi;
-						break;
-					}
-					acc += p.w;
-				} else if (p.kind == PK_ATOMIC) {
-					if (acc + p.w > limit) {
-						cut_piece = pi - 1;
-						break;
-					}
-					acc += p.w;
-				} else {
-					acc += p.w;
-				}
-			}
-			if (clamp_here && cut_piece < 0 && acc <= limit) {
-				cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
-			}
-			if (cut_piece >= 0 || acc > limit) {
-				// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
-				LocalVector<Piece> kept;
-				bool dropping = false;
+			if (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f)) {
+				// text-overflow: ellipsis (and the last line of a clamp): cut the pieces so that the rest plus the ellipsis fits.
+				float limit = avail - line_ell_w;
+				float acc = 0.0f;
+				int cut_piece = -1;
 				for (int pi = 0; pi < (int)pieces.size(); pi++) {
 					Piece &p = pieces[pi];
-					if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
-						dropping = true;
-						continue;
+					if (p.kind == PK_TEXT) {
+						if (acc + p.w > limit) {
+							// Find the character offset where the limit is reached.
+							float a2 = acc;
+							int c = p.lo;
+							while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+								a2 += ifc.adv[c];
+								c++;
+							}
+							while (c > p.lo && !ifc.gend[c]) {
+								c--;
+							}
+							p.full_w = p.w;
+							p.hi = c;
+							p.w = a2 - acc;
+							// Recompute width for [lo, hi).
+							p.w = 0.0f;
+							for (int i = p.lo; i < p.hi; i++) {
+								p.w += ifc.adv[i];
+							}
+							p.ellipsis = true;
+							cut_piece = pi;
+							break;
+						}
+						acc += p.w;
+					} else if (p.kind == PK_ATOMIC) {
+						if (acc + p.w > limit) {
+							cut_piece = pi - 1;
+							break;
+						}
+						acc += p.w;
+					} else {
+						acc += p.w;
 					}
-					if (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo) {
-						continue;
-					}
-					if (dropping && (p.kind == PK_OPEN)) {
-						p.w = 0.0f;
-					}
-					kept.push_back(p);
 				}
-				// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
-				for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
-					if (kept[pi].kind == PK_TEXT) {
-						kept[pi].ellipsis = true;
-						break;
+				if (clamp_here && cut_piece < 0 && acc <= limit) {
+					cut_piece = (int)pieces.size(); // The line fits with room for the ellipsis: keep every piece, add the ellipsis.
+				}
+				if (cut_piece >= 0 || acc > limit) {
+					// Drop text/atomic pieces after the cut (keep close edges so inline boxes stay balanced).
+					LocalVector<Piece> kept;
+					bool dropping = false;
+					for (int pi = 0; pi < (int)pieces.size(); pi++) {
+						Piece &p = pieces[pi];
+						if (pi > cut_piece && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
+							dropping = true;
+							continue;
+						}
+						if (pi == cut_piece && p.kind == PK_TEXT && p.hi <= p.lo) {
+							continue;
+						}
+						if (dropping && (p.kind == PK_OPEN)) {
+							p.w = 0.0f;
+						}
+						kept.push_back(p);
 					}
+					// Make sure the last text piece carries the ellipsis even when the cut fell on an atomic.
+					for (int pi = (int)kept.size() - 1; pi >= 0; pi--) {
+						if (kept[pi].kind == PK_TEXT) {
+							kept[pi].ellipsis = true;
+							break;
+						}
+					}
+					pieces = kept;
+					used = 0.0f;
+					for (const Piece &p : pieces) {
+						used += p.w;
+					}
+					used += line_ell_w;
+					ellipsized = true;
 				}
-				pieces = kept;
-				used = 0.0f;
-				for (const Piece &p : pieces) {
-					used += p.w;
-				}
-				used += line_ell_w;
-				ellipsized = true;
 			}
-		}
 		};
 		if (!rtl) {
 			cut_logical(); // a right-to-left line is cut after it has been put in visual order, at its left

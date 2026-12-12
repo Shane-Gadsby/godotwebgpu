@@ -30,13 +30,13 @@
 
 #pragma once
 
+#include "core/io/file_access.h"
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
-#include "core/io/file_access.h"
 #include "modules/html_ui/layout/font_line_gap.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
-#include "scene/resources/font.h"
 
 // The font tables that give `line-height: normal` its leading (task 263): hhea's ascender, descender and line gap, read from TrueType,
 // WOFF and WOFF2 data, and the line box that adds the gap as Chrome's does (round(ascent) + round(descent) + round(line gap)).
