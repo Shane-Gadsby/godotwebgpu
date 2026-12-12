@@ -1551,6 +1551,35 @@ TEST_CASE("[HtmlUI][Binding] a handler argument may call methods that change the
 	script.unref();
 }
 
+// A binding is meant to read. Expression refuses what it can tell is not a read (a built-in type's non-const method, a native
+// object's non-const method, free()), but a script method has no const flag in GDScript, so one that changes the model runs, once per
+// evaluation, and re-evaluates whatever reads what it changed. This pins that, so the documented limit cannot drift unnoticed.
+TEST_CASE("[HtmlUI][Binding] a binding refuses native writes, but runs a script method that writes (documented, not checked)") {
+	ScriptingOn scripting;
+	Variant model = make_object(
+			"extends RefCounted\n"
+			"var count = 0\n"
+			"var tag = 'x'\n"
+			"func bump():\n\tcount += 1\n\treturn count\n"
+			"func peek():\n\treturn count\n");
+	Object *m = model.get_validated_object();
+	MessageCounter counter;
+	HtmlView *view = make_view("<body><b id='native' bind:text='set(\"tag\", \"y\")'></b><i id='free' bind:text='free()'></i><u id='bump' bind:text='bump()'></u><s id='peek' bind:text='peek()'></s></body>", model);
+	CHECK(m->get("tag") == Variant("x")); // set() is a native non-const method of Object: refused
+	CHECK(counter.warnings >= 2); // set() and free(), each reported
+	CHECK(text_of(view, "peek") == "1"); // the script method ran, and peek() read what it left behind
+	CHECK(int(m->get("count")) == 1);
+	const int after_first = m->get("count");
+	for (int i = 0; i < 5; i++) {
+		view->update_now();
+	}
+	CHECK_MESSAGE(int(m->get("count")) == after_first, "an idle view does not evaluate the binding again");
+	view->notify_changed("count"); // whoever reads count (peek) is evaluated again; bump() itself reads nothing the model announces
+	view->update_now();
+	CHECK(text_of(view, "peek") == String::num_int64(int(m->get("count"))));
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Binding] a component template interpolates {{ }} and passes expression arguments from its own script") {
 	ScriptingOn scripting;
 	Ref<GDScript> script;

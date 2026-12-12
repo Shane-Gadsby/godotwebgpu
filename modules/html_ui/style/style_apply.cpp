@@ -303,6 +303,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.list_style_type = p.list_style_type;
 	s.list_style_ref = p.list_style_ref;
 	s.list_style_position = p.list_style_position;
+	s.list_style_image = p.list_style_image;
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
 	s.border_spacing_v = p.border_spacing_v;
@@ -331,6 +332,15 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.fill = p.fill;
 	s.stroke = p.stroke;
 	s.stroke_width = p.stroke_width;
+	s.fill_opacity = p.fill_opacity;
+	s.stroke_opacity = p.stroke_opacity;
+	s.stroke_linecap = p.stroke_linecap;
+	s.stroke_linejoin = p.stroke_linejoin;
+	s.stroke_miterlimit = p.stroke_miterlimit;
+	s.stroke_dasharray = p.stroke_dasharray;
+	s.stroke_dashoffset = p.stroke_dashoffset;
+	s.fill_rule = p.fill_rule;
+	s.clip_rule = p.clip_rule;
 	s.forced_color_adjust = p.forced_color_adjust;
 	s.font_variant = p.font_variant;
 	s.font_variation_settings = p.font_variation_settings;
@@ -603,6 +613,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.list_style_ref = from.list_style_ref;
 			return;
 			CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
+			CP(CSS_PROP_LIST_STYLE_IMAGE, list_style_image)
 			CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
 			CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
 			CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
@@ -619,6 +630,15 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_FILL, fill)
 			CP(CSS_PROP_STROKE, stroke)
 			CP(CSS_PROP_STROKE_WIDTH, stroke_width)
+			CP(CSS_PROP_FILL_OPACITY, fill_opacity)
+			CP(CSS_PROP_STROKE_OPACITY, stroke_opacity)
+			CP(CSS_PROP_STROKE_LINECAP, stroke_linecap)
+			CP(CSS_PROP_STROKE_LINEJOIN, stroke_linejoin)
+			CP(CSS_PROP_STROKE_MITERLIMIT, stroke_miterlimit)
+			CP(CSS_PROP_STROKE_DASHARRAY, stroke_dasharray)
+			CP(CSS_PROP_STROKE_DASHOFFSET, stroke_dashoffset)
+			CP(CSS_PROP_FILL_RULE, fill_rule)
+			CP(CSS_PROP_CLIP_RULE, clip_rule)
 			CP(CSS_PROP_FORCED_COLOR_ADJUST, forced_color_adjust)
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
@@ -1189,6 +1209,19 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 			if (!css_parse_url(r, ctx, u)) {
 				return false;
 			}
+			ContentItem it;
+			it.kind = ContentItem::IMAGE;
+			it.text = u;
+			items.push_back(it);
+			counters = true; // the pieces are kept: an image is not text
+		} else if (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set"))) {
+			ContentItem it;
+			it.kind = ContentItem::IMAGE;
+			if (!css_parse_image_set(r, ctx, it.text, it.resolution)) {
+				return false;
+			}
+			items.push_back(it);
+			counters = true;
 		} else if (k->type == CSS_TOKEN_DELIM && k->value == "/") {
 			// Alt text: "content: url(x) / 'alt'"; drop the rest.
 			break;
@@ -2438,6 +2471,14 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.list_style_position = (uint8_t)v;
 			return true;
+		case CSS_PROP_LIST_STYLE_IMAGE: {
+			BackgroundLayer l;
+			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+				return false;
+			}
+			s.list_style_image = l;
+			return true;
+		}
 		case CSS_PROP_BORDER_COLLAPSE: {
 			static const CssKeyword kw[] = { { "separate", 0 }, { "collapse", 1 } };
 			if (!kw_only(r, kw, v)) {
@@ -3023,6 +3064,97 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 				return false;
 			}
 			s.stroke_width = w;
+			return true;
+		}
+		case CSS_PROP_FILL_OPACITY:
+		case CSS_PROP_STROKE_OPACITY: {
+			// <number> | <percentage>, clamped to 0..1 (SVG 2 / CSS Color 4 alpha-value).
+			double a = 0.0;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_PERCENTAGE) {
+				a = k->number / 100.0;
+				r.next();
+			} else if (!css_parse_number(r, ctx, a)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			(p == CSS_PROP_FILL_OPACITY ? s.fill_opacity : s.stroke_opacity) = (float)CLAMP(a, 0.0, 1.0);
+			return true;
+		}
+		case CSS_PROP_STROKE_LINECAP:
+			if (!kw_only(r, kw_stroke_linecap, v)) {
+				return false;
+			}
+			s.stroke_linecap = (uint8_t)v;
+			return true;
+		case CSS_PROP_STROKE_LINEJOIN:
+			if (!kw_only(r, kw_stroke_linejoin, v)) {
+				return false;
+			}
+			s.stroke_linejoin = (uint8_t)v;
+			return true;
+		case CSS_PROP_FILL_RULE:
+		case CSS_PROP_CLIP_RULE:
+			if (!kw_only(r, kw_fill_rule, v)) {
+				return false;
+			}
+			(p == CSS_PROP_FILL_RULE ? s.fill_rule : s.clip_rule) = (uint8_t)v;
+			return true;
+		case CSS_PROP_STROKE_MITERLIMIT: {
+			double m = 0.0;
+			if (!css_parse_number(r, ctx, m) || !r.at_end() || m < 1.0) {
+				return false;
+			}
+			s.stroke_miterlimit = (float)m;
+			return true;
+		}
+		case CSS_PROP_STROKE_DASHOFFSET: {
+			float o = 0.0f;
+			if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+				o = (float)k->number;
+				r.next();
+			} else if (!css_parse_length(r, ctx, o)) {
+				return false;
+			}
+			if (!r.at_end()) {
+				return false;
+			}
+			s.stroke_dashoffset = o;
+			return true;
+		}
+		case CSS_PROP_STROKE_DASHARRAY: {
+			// none | [ <length> | <number> ]+ with commas or spaces; a negative one is invalid. (Percentages need the viewport
+			// diagonal, which the cascade does not know.)
+			if (r.accept_ident("none")) {
+				if (!r.at_end()) {
+					return false;
+				}
+				s.stroke_dasharray.clear();
+				return true;
+			}
+			Vector<float> dashes;
+			while (!r.at_end()) {
+				if (r.peek_type(CSS_TOKEN_COMMA)) {
+					r.next();
+					continue;
+				}
+				float d = 0.0f;
+				if (const CssToken *k = r.peek(); k && k->type == CSS_TOKEN_NUMBER) {
+					d = (float)k->number;
+					r.next();
+				} else if (!css_parse_length(r, ctx, d)) {
+					return false;
+				}
+				if (d < 0.0f) {
+					return false;
+				}
+				dashes.push_back(d);
+			}
+			if (dashes.is_empty()) {
+				return false;
+			}
+			s.stroke_dasharray = dashes;
 			return true;
 		}
 		case CSS_PROP_IMAGE_RENDERING:
@@ -4193,7 +4325,7 @@ bool eq(const CounterOp &a, const CounterOp &b) {
 	return a.name == b.name && a.value == b.value && a.reversed == b.reversed && a.has_value == b.has_value;
 }
 bool eq(const ContentItem &a, const ContentItem &b) {
-	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style && a.style_ref == b.style_ref;
+	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style && a.style_ref == b.style_ref && a.resolution == b.resolution;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
 	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing) && a.timeline == b.timeline && a.range_start == b.range_start && a.range_end == b.range_end;
@@ -4360,6 +4492,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(list_style_type)
 	LAYOUT(list_style_ref)
 	LAYOUT(list_style_position)
+	LAYOUT(list_style_image)
 	LAYOUT(border_collapse)
 	LAYOUT(border_spacing_h)
 	LAYOUT(border_spacing_v)
@@ -4374,6 +4507,15 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(fill)
 	PAINT(stroke)
 	PAINT(stroke_width)
+	PAINT(fill_opacity)
+	PAINT(stroke_opacity)
+	PAINT(stroke_linecap)
+	PAINT(stroke_linejoin)
+	PAINT(stroke_miterlimit)
+	PAINT(stroke_dasharray)
+	PAINT(stroke_dashoffset)
+	PAINT(fill_rule)
+	PAINT(clip_rule)
 	PAINT(forced_color_adjust)
 	LAYOUT(font_variant)
 	LAYOUT(font_variation_settings)

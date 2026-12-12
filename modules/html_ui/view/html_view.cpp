@@ -75,6 +75,8 @@ HtmlView::HtmlView() {
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
 	layout_engine.media = &media;
+	layout_engine.media_env = &last_env;
+	measure_engine.media_env = &last_env;
 	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
@@ -367,6 +369,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	media.clear(); // the players and frames of the old document
+	video_controls.clear();
 	painter.clear();
 	layout_tree.clear();
 	measure_tree.clear();
@@ -592,12 +595,13 @@ void HtmlView::_update(bool p_force) {
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
 		const bool size_changed = !env_valid || env.viewport_size != last_env.viewport_size;
+		const float old_dpr = last_env.device_pixel_ratio;
 		last_env = env;
 		env_valid = true;
 		style_engine.set_environment(env);
 		style_full = true;
-		if (size_changed) {
-			layout_forced = true;
+		if (size_changed || env.device_pixel_ratio != old_dpr) {
+			layout_forced = true; // an <img>'s srcset is chosen for the viewport and the device pixel ratio
 		}
 	}
 
@@ -620,6 +624,7 @@ void HtmlView::_update(bool p_force) {
 	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		forms.sync_parts(*this); // forms
+		video_controls.sync_parts(*this); // <video controls>
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
 		if (changed || style_engine.has_active_animations()) {
@@ -674,7 +679,8 @@ void HtmlView::_update(bool p_force) {
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
 		for (int pass = 0; pass < 3; pass++) {
 			const bool placed = forms.place_popup(*this) | forms.place_bubble(*this) | forms.place_resizers(*this) | tooltips.sync_side(*this);
-			if (!forms.fit_parts(*this) && !placed) {
+			const bool video_fit = video_controls.fit_parts(*this); // which controls fit the video's width is known once it is laid out
+			if (!forms.fit_parts(*this) && !placed && !video_fit) {
 				break;
 			}
 			if (style_engine.update(dom, style_result, false)) {
@@ -751,6 +757,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
@@ -789,6 +796,15 @@ void HtmlView::_update(bool p_force) {
 	seen_version = dom.get_version();
 	_tooling_after_update(restyled_before, laid_out, painted);
 	updating = false;
+	if (!ui_sound.deferred_close.is_empty()) {
+		Vector<NodeRef> closed = ui_sound.deferred_close;
+		ui_sound.deferred_close.clear();
+		for (const NodeRef &c : closed) {
+			if (_alive(c)) {
+				_ui_sound(ComputedStyle::SOUND_CLOSE, c.id);
+			}
+		}
+	}
 	if (painted_changed) {
 		emit_signal(SNAME("painted"));
 	}
@@ -841,7 +857,13 @@ void HtmlView::set_title_tooltips(bool p_enabled) {
 }
 
 void HtmlView::_frame(double p_delta) {
+	ui_sound.clock += p_delta;
 	tooltips.tick(*this, p_delta);
+	if (font_display.tick(p_delta)) {
+		layout_forced = true; // a face arrived, or a block period ended: text is measured and drawn again
+		paint_forced = true;
+		queue_update();
+	}
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
@@ -867,6 +889,7 @@ void HtmlView::_frame(double p_delta) {
 	media.tick(p_delta); // Lottie clocks and their frames
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
+	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	if (HtmlInputDevice::get_serial() != device_serial_seen) {
@@ -1841,8 +1864,10 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 // layout and paint both use.
 void HtmlView::_register_font_faces() {
 	FontResolver::clear_font_faces();
+	font_display.begin();
 	for (const CssRule *rule : style_engine.get_font_face_rules()) {
 		String family, url;
+		FontDisplay::Display display = FontDisplay::AUTO;
 		int weight = 400;
 		FontStyle fstyle = FONT_STYLE_NORMAL;
 		Vector<Vector2i> ranges;
@@ -1863,7 +1888,7 @@ void HtmlView::_register_font_faces() {
 				ranges.clear();
 				bad_range = !FontResolver::parse_unicode_range(text, ranges);
 			} else if (decl.name == StringName("font-display")) {
-				// Accepted and ignored: a face loads synchronously with the document, so there is no block or swap period to choose.
+				display = FontDisplay::parse(decl.value); // the periods run when the font takes time to arrive (view/html_font_display.h)
 			} else if (decl.name == StringName("font-family")) {
 				for (const CssToken &t : decl.value) {
 					if (t.type == CSS_TOKEN_STRING || t.type == CSS_TOKEN_IDENT) {
@@ -1929,8 +1954,14 @@ void HtmlView::_register_font_faces() {
 				continue;
 			}
 		}
-		FontResolver::register_font_face(family, weight, fstyle, font, ranges);
+		font_display.add(family, weight, fstyle, font, ranges, display);
 	}
+}
+
+void HtmlView::set_font_load_delay(float p_seconds) {
+	font_display.set_load_delay(MAX(0.0f, p_seconds));
+	fonts_dirty = true;
+	queue_update();
 }
 
 void HtmlView::_apply_autofocus() {
@@ -2055,6 +2086,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_rendering"), &HtmlView::get_text_rendering);
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
+	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
+	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
 	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
 	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
@@ -2099,6 +2132,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);
 	ClassDB::bind_method(D_METHOD("get_model"), &HtmlView::get_model);

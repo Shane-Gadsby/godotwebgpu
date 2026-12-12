@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>svg_css_props</title>
+<style>
+body{margin:0;background:#fff}
+svg{position:absolute;width:90px;height:60px;background:#f4f4f8}
+.line{fill:none;stroke:#1c4fa8;stroke-width:10}
+.cap-round{stroke-linecap:round}
+.cap-square{stroke-linecap:square}
+.dash{stroke-dasharray:8 4}
+.dash2{stroke-dasharray:12,6,3;stroke-dashoffset:5}
+.join-round{stroke-linejoin:round}
+.join-bevel{stroke-linejoin:bevel}
+.fillop{fill:#d9534f;fill-opacity:.4}
+.so{fill:none;stroke:#2b8a3e;stroke-width:8;stroke-opacity:.5}
+.eo{fill:#7a2fa8;fill-rule:evenodd}
+.in{fill-opacity:.3;stroke-linecap:round}
+.attr-over{stroke-linecap:butt}
+.hover:hover{stroke:red}
+</style></head><body>
+<svg style="left:5px;top:5px" viewBox="0 0 90 60"><path class="line cap-round" d="M15 30 L75 30"/></svg>
+<svg style="left:105px;top:5px" viewBox="0 0 90 60"><path class="line cap-square" d="M15 30 L75 30"/></svg>
+<svg style="left:205px;top:5px" viewBox="0 0 90 60"><path class="line dash" d="M10 30 L80 30" style="stroke-width:6"/></svg>
+<svg style="left:305px;top:5px" viewBox="0 0 90 60"><path class="line dash2" d="M10 30 L80 30" style="stroke-width:6"/></svg>
+<svg style="left:5px;top:75px" viewBox="0 0 90 60"><path class="line join-round" d="M15 50 L45 10 L75 50" style="stroke-width:12"/></svg>
+<svg style="left:105px;top:75px" viewBox="0 0 90 60"><path class="line join-bevel" d="M15 50 L45 10 L75 50" style="stroke-width:12"/></svg>
+<svg style="left:205px;top:75px" viewBox="0 0 90 60"><circle class="fillop" cx="30" cy="30" r="22"/><circle class="fillop" cx="55" cy="30" r="22"/></svg>
+<svg style="left:305px;top:75px" viewBox="0 0 90 60"><rect class="so" x="15" y="10" width="40" height="40"/><rect class="so" x="35" y="15" width="40" height="40"/></svg>
+<svg style="left:5px;top:145px" viewBox="0 0 90 60"><path class="eo" d="M10 10 H80 V50 H10 Z M25 20 H65 V40 H25 Z"/></svg>
+<svg style="left:105px;top:145px" viewBox="0 0 90 60" class="in"><g class="in"><path class="line" d="M15 20 L75 20" style="stroke-width:8"/><circle cx="45" cy="42" r="12" fill="#d9534f"/></g></svg>
+<svg style="left:205px;top:145px" viewBox="0 0 90 60"><path class="line attr-over" stroke-linecap="round" d="M15 30 L75 30"/></svg>
+<svg style="left:305px;top:145px" viewBox="0 0 90 60"><path d="M15 30 L75 30" fill="none" stroke="#c2185b" stroke-width="10" stroke-linecap="round" stroke-dasharray="1 15"/></svg>
+</body></html>

@@ -816,3 +816,55 @@ value with the project's variables. The Styles pane owns one popup `ColorPicker`
 and writes `var(--name)` for a named pick, hex otherwise. Tests: `*StylesheetColors*`, `tests/stylesheet_colors/run.sh` (windowed).
 Trap: a `.css` opened in the script editor is cached as a `TextFile`, which `HtmlView` then cannot load as a `CssStyleSheet`.
 
+## UI sound and motion path leftovers (tasks 225, 260)
+
+Motion path: `transform_motion_boxes()` asks `svg_target_is_rendered()` (`transform_context.cpp`, reading `LayoutTree::styles`, set in
+`LayoutEngine::attach`) before taking a url target's path: `display:none`/`contents` on the target, or `display:none` on an `svg`,
+`defs`, `symbol`, `a`, `switch`, `pattern`, `clipPath`, `text`, `foreignObject` or HTML ancestor makes it missing (a `g` or `marker`
+does not, as Chrome). `compute_motion()` measures against a zero-size containing block at its origin when the element's border box is
+within 1/64 px of the containing block's origin (Chrome's rule), except for the initial containing block
+(`MotionBoxes::initial_containing_block`, box 0). Bindings stay const only where Expression can tell (built-ins, native objects); a
+GDScript model method has no const flag and runs (documented). UI sounds: `_ui_sound_request` rate-limits on `ui_sound.clock`,
+advanced by `_frame(delta)` (movie writing, pause and time scale stay in step); `_ui_sound_stream` gates every `://` key through
+`ResourceGate` before its cache; `_ui_sound` skips hover, focus, change, drag and drop when `is_sound_reduced()`
+(`HtmlView.reduced_sound`, project setting `html_ui/accessibility/reduced_sound`); `_sync_scopes` and `_sync_popovers` queue
+`ui_sound.deferred_close`, flushed at the end of `_update`.
+
+## Text leftovers (tasks 254, 257, 263)
+
+Span feature keys `precise_advances` and `text_emoji_glyphs` (HtmlView only; ignored by `TextServerFallback`, not OpenType
+features): the first makes `TextServerAdvanced` shape on an `hb_ot` font at 256 times the scale, so exact-fit widths break as
+Chrome's (Chrome also truncates the em size to 1/64 px); the second draws a page family's own glyph for an emoji codepoint unless the
+run is a sequence (VS16, ZWJ, skin tone, flag, keycap, tag). Hyphenation uses Chromium's en-US patterns and exception list
+(`hyphenation.cpp` exceptions); `Ifc::rest_points` and `virt == 2` are the rest-of-word break set (Chrome hyphenates the rest of a word
+after a break as its own word). `Piece::ell_leading`, `Piece::seg_rtl` and `TextFragment::ellipsis_leading` mark the leading
+(RTL) ellipsis; a too-long RTL line overflows at its left. `emit_inline_decor` draws a sliced inline box's layers and shadows from a
+one-line strip clipped to each fragment, and a cloned box's per fragment; the bidi reorder no longer counts a cloned CLOSE piece as a
+pop. `FontMetricsPx::line_gap` comes from `layout/font_line_gap.cpp` (hhea from TTF/WOFF/WOFF2) and `line-height: normal` adds it.
+`TextLocalizer::localize_order` and `Dom::get_display_element_order` let a translation reorder a paragraph's elements (box_tree
+iterates in that order). Currency data is generated from Chrome's Intl by `tools/gen_currency_data.mjs`.
+`FormControls::State::ell_lines` holds per-line textarea ellipsis clips.
+
+## Media leftovers (task 233)
+
+`layout/image_source.{h,cpp}` picks an `<img>`'s file (`select_image_source`: srcset `w`/`x`, `sizes`, `<picture><source>`, Chrome
+159's rules) for layout and paint, from `LayoutEngine::media_env` / `DisplayListContext::media_env`; a device-ratio change forces
+layout. `ResolvedImage::css_size` is the CSS size of an image-set() file or an SVG raster, and border-image slices in it.
+`ComputedStyle::generated_image_url` (on an anonymous style) marks the replaced boxes `content` images and image list markers make
+(`ContentItem::IMAGE`, `list_style_image`). `paint/svg_raster.cpp`: `html_ui_decode_data_url`; `svg_is_svg_path` accepts
+`data:image/svg+xml`; the serialiser writes the SVG stroke/fill properties and `include_external()` copies elements referenced from
+other inline SVGs into a `<defs>` (`in_external` keeps `currentColor` for the `use`). `layer_raster_factor()` rasterises SVG at the
+layer transform's scale, rounded up to half octaves. `editor/html_ui_export_plugin` adds `.svg` sources to exports
+(`html_ui/export/svg_files`), because the editor imports `.svg` as a texture.
+
+`<video controls>` uses the form-part mechanism: `view/video_controls.{h,cpp}` builds, refreshes and drives the parts, UA rules are
+`style/ua_media.css` (appended to the UA sheet in `style_engine.cpp`), and `::-webkit-media-controls*` is rewritten to
+`-godot-pe-media-controls*` in `css/selectors.cpp`. The parts are children of the video's replaced box (a positioned containing block
+when it has children); `fit_parts()` re-evaluates Chrome's width tiers after layout. A rule whose subject is a `-godot-pe-*` part is
+bucketed by tag even with a class or id. The parts hide by a class on the part itself (`.hide`, `.show`), never on an ancestor part:
+an ancestor-class rule in the UA sheet registers descendant invalidation and makes every class change on any page restyle more
+elements (the container-query restyle counts catch it). Those classes are internal; authors use Chrome's part names. `MediaHost`
+keeps `muted` and `volume` apart, shows the first frame of a video with no poster, and fires `volumechange`, `seeked` and
+`timeupdate`. Fullscreen is the top layer. `view/html_font_display.{h,cpp}` runs font-display's periods (`FontDisplay`), driven by
+`HtmlView::_frame`; `FontResolver::block_family` hides text of a blocked family.
+

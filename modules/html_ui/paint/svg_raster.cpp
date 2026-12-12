@@ -34,8 +34,10 @@
 #include "../style/computed_style.h"
 #include "../style/css_values.h"
 
+#include "core/crypto/crypto_core.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "scene/resources/image_texture.h"
 
@@ -396,8 +398,50 @@ HashMap<String, SvgFile *> &file_cache() {
 constexpr int64_t MAX_SVG_FILE_BYTES = 8 * 1024 * 1024;
 } // namespace
 
+bool html_ui_decode_data_url(const String &p_url, String &r_mime, Vector<uint8_t> &r_bytes) {
+	const String u = p_url.strip_edges();
+	if (!u.to_lower().begins_with("data:")) {
+		return false;
+	}
+	const int comma = u.find_char(',');
+	if (comma < 0) {
+		return false;
+	}
+	const String head = u.substr(5, comma - 5);
+	const String body = u.substr(comma + 1);
+	if ((int64_t)body.length() > MAX_SVG_FILE_BYTES * 2) {
+		return false;
+	}
+	bool base64 = false;
+	r_mime = String();
+	const Vector<String> params = head.split(";");
+	for (int i = 0; i < params.size(); i++) {
+		const String p = params[i].strip_edges().to_lower();
+		if (i == 0 && p.contains("/")) {
+			r_mime = p;
+		} else if (p == "base64") {
+			base64 = true;
+		}
+	}
+	if (base64) {
+		const CharString text = body.uri_file_decode().strip_edges().utf8();
+		r_bytes.resize(text.length() / 4 * 3 + 6);
+		size_t written = 0;
+		if (CryptoCore::b64_decode(r_bytes.ptrw(), r_bytes.size(), &written, (const uint8_t *)text.get_data(), text.length()) != OK) {
+			return false;
+		}
+		r_bytes.resize(written);
+	} else {
+		r_bytes = body.uri_file_decode().to_utf8_buffer();
+	}
+	return !r_bytes.is_empty() && (int64_t)r_bytes.size() <= MAX_SVG_FILE_BYTES;
+}
+
 bool svg_is_svg_path(const String &p_url) {
 	String u = p_url.strip_edges();
+	if (u.length() > 5 && u.substr(0, 18).to_lower() == "data:image/svg+xml") {
+		return true;
+	}
 	const int cut = MIN(u.find_char('?') < 0 ? u.length() : u.find_char('?'), u.find_char('#') < 0 ? u.length() : u.find_char('#'));
 	u = u.substr(0, cut).to_lower();
 	return u.ends_with(".svg");
@@ -416,7 +460,29 @@ const SvgFile *svg_load_file(const String &p_url, const String &p_base_path, con
 		return nullptr;
 	}
 	String url = p_url.strip_edges();
-	if (url.is_empty() || url.begins_with("data:") || url.begins_with("http:") || url.begins_with("https:")) {
+	if (url.to_lower().begins_with("data:")) {
+		// The text is the URL itself: no file, so no path check, and cached under the URL.
+		HashMap<String, SvgFile *> &dc = file_cache();
+		if (SvgFile **known = dc.getptr(url)) {
+			return *known;
+		}
+		SvgFile *file = nullptr;
+		String mime;
+		Vector<uint8_t> bytes;
+		if (html_ui_decode_data_url(url, mime, bytes)) {
+			const String text = String::utf8((const char *)bytes.ptr(), bytes.size());
+			SvgInfo info = svg_read_info(text);
+			if (info.valid) {
+				file = memnew(SvgFile);
+				file->path = url;
+				file->source = text;
+				file->info = info;
+			}
+		}
+		dc[url] = file;
+		return file;
+	}
+	if (url.is_empty() || url.begins_with("http:") || url.begins_with("https:")) {
 		return nullptr;
 	}
 	String path = url;
@@ -498,8 +564,11 @@ String color_text(const Color &p_color) {
 }
 
 // What an element's fill or stroke resolves to as an attribute value, and the opacity the colour carries.
-String paint_text(const SvgPaint &p_paint, const Color &p_current, float &r_alpha) {
+String paint_text(const SvgPaint &p_paint, const Color &p_current, float &r_alpha, bool p_keep_current = false) {
 	r_alpha = 1.0f;
+	if (p_keep_current && p_paint.kind == SvgPaint::PAINT_CURRENT_COLOR) {
+		return "currentColor";
+	}
 	switch (p_paint.kind) {
 		case SvgPaint::PAINT_NONE:
 			return "none";
@@ -532,6 +601,18 @@ String replace_current_color(const String &p_value, const Color &p_color) {
 	return out;
 }
 
+// The SVG presentation properties the serialiser writes from the cascade, so the attribute and the declaration of the same name
+// are not written twice.
+bool is_resolved_property(const String &p_name) {
+	static const char *names[] = { "fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "clip-rule", nullptr };
+	for (int i = 0; names[i]; i++) {
+		if (p_name == names[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // The `style` attribute without the declarations the cascade already resolved into attributes.
 String strip_resolved_declarations(const String &p_style) {
 	String out;
@@ -541,7 +622,7 @@ String strip_resolved_declarations(const String &p_style) {
 			continue;
 		}
 		const String name = decl.substr(0, colon).strip_edges().to_lower();
-		if (name == "fill" || name == "stroke" || name == "stroke-width") {
+		if (is_resolved_property(name)) {
 			continue;
 		}
 		out += decl.strip_edges() + ";";
@@ -554,6 +635,66 @@ struct Serializer {
 	const StyleResult &styles;
 	int nodes = 0;
 	String out;
+	// Elements of other parts of the document the SVG refers to (a <use> of a symbol or shape in another <svg>, a gradient, clip
+	// path, mask or filter defined elsewhere): written into a <defs> after the root's start tag, once each.
+	NodeId root = INVALID_NODE;
+	String external;
+	int external_insert_at = 0;
+	HashSet<String> included;
+	int in_external = 0; // inside an element written for a reference: currentColor stays as written, the referring element sets `color`
+
+	bool inside_root(NodeId p_node) const {
+		for (NodeId n = p_node; n != INVALID_NODE; n = dom.get(n).parent) {
+			if (n == root) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The id behind `#id` or `url(#id)`, or empty.
+	static String reference_id(const String &p_value) {
+		const String v = p_value.strip_edges();
+		int start = -1;
+		if (v.begins_with("#")) {
+			start = 1;
+		} else {
+			const int at = v.find("url(#");
+			if (at >= 0) {
+				start = at + 5;
+			}
+		}
+		if (start < 0) {
+			return String();
+		}
+		int end = start;
+		while (end < v.length() && v[end] != ')' && v[end] != '"' && v[end] != '\'' && v[end] != ' ') {
+			end++;
+		}
+		return v.substr(start, end - start);
+	}
+
+	void include_external(const String &p_id) {
+		if (p_id.is_empty() || included.has(p_id) || included.size() > 64) {
+			return;
+		}
+		included.insert(p_id);
+		const NodeId target = const_cast<Dom &>(dom).get_element_by_id(StringName(p_id));
+		if (target == INVALID_NODE || inside_root(target)) {
+			return;
+		}
+		// Written as it is where it lives, against its own parent's style: what the target's rules set it writes, what it only
+		// inherits comes from the element that refers to it, as a use's clone does.
+		const NodeId parent = dom.get(target).parent;
+		const ComputedStyle *parent_style = parent != INVALID_NODE && dom.get(parent).type == NODE_ELEMENT ? styles.get(dom, parent) : nullptr;
+		String saved = out;
+		out = String();
+		in_external++;
+		element(target, parent_style, false);
+		in_external--;
+		external += out;
+		out = saved;
+	}
 
 	void element(NodeId p_node, const ComputedStyle *p_parent_style, bool p_root) {
 		const Node &n = dom.get(p_node);
@@ -571,47 +712,92 @@ struct Serializer {
 			out += " xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
 		}
 		const Color current = cs ? cs->color : Color(0, 0, 0, 1);
-		bool has_fill_opacity = false, has_stroke_opacity = false;
 		for (const Attribute &a : n.attributes) {
 			const String name = String(a.name);
-			if (name == "fill" || name == "stroke" || name == "stroke-width" || name == "xmlns" || (p_root && name == "xmlns:xlink")) {
+			if (is_resolved_property(name) || name == "xmlns" || (p_root && name == "xmlns:xlink") || (name == "color" && lower == "use" && cs)) {
 				continue;
 			}
-			has_fill_opacity = has_fill_opacity || name == "fill-opacity";
-			has_stroke_opacity = has_stroke_opacity || name == "stroke-opacity";
 			String value = a.value;
+			if (name == "href" || name == "xlink:href" || value.contains("url(#")) {
+				include_external(reference_id(value));
+			}
 			if (name == "style") {
 				value = strip_resolved_declarations(value);
 				if (value.is_empty()) {
 					continue;
 				}
 			}
-			out += " " + camel_case(name) + "=\"" + escape_xml(replace_current_color(value, current), true) + "\"";
+			out += " " + camel_case(name) + "=\"" + escape_xml(in_external > 0 ? value : replace_current_color(value, current), true) + "\"";
+		}
+		if (cs && lower == "use") {
+			out += " color=\"" + color_text(cs->color) + "\""; // what the clone's currentColor resolves to
 		}
 		if (cs) {
+			if (cs->fill.kind == SvgPaint::PAINT_URL) {
+				include_external(reference_id(cs->fill.url));
+			}
+			if (cs->stroke.kind == SvgPaint::PAINT_URL) {
+				include_external(reference_id(cs->stroke.url));
+			}
 			float fa = 1.0f, sa = 1.0f;
-			const String fill = paint_text(cs->fill, current, fa);
-			const String stroke = paint_text(cs->stroke, current, sa);
+			const String fill = paint_text(cs->fill, current, fa, in_external > 0);
+			const String stroke = paint_text(cs->stroke, current, sa, in_external > 0);
 			float pfa = 1.0f, psa = 1.0f;
 			const String pfill = p_parent_style ? paint_text(p_parent_style->fill, p_parent_style->color, pfa) : String();
 			const String pstroke = p_parent_style ? paint_text(p_parent_style->stroke, p_parent_style->color, psa) : String();
-			if (p_root || fill != pfill) {
+			// The paint's own alpha (a colour with alpha, currentColor of one) and fill-opacity multiply.
+			const bool paint_changed = p_root || fill != pfill || cs->fill_opacity != (p_parent_style ? p_parent_style->fill_opacity : 1.0f);
+			if (paint_changed) {
 				out += " fill=\"" + escape_xml(fill, true) + "\"";
-				if (fa < 1.0f && !has_fill_opacity) {
-					out += " fill-opacity=\"" + css_format_number(fa) + "\"";
+				const float alpha = fa * cs->fill_opacity;
+				if (alpha < 1.0f) {
+					out += " fill-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
-			if (p_root || stroke != pstroke) {
+			if (p_root || stroke != pstroke || cs->stroke_opacity != (p_parent_style ? p_parent_style->stroke_opacity : 1.0f)) {
 				out += " stroke=\"" + escape_xml(stroke, true) + "\"";
-				if (sa < 1.0f && !has_stroke_opacity) {
-					out += " stroke-opacity=\"" + css_format_number(sa) + "\"";
+				const float alpha = sa * cs->stroke_opacity;
+				if (alpha < 1.0f) {
+					out += " stroke-opacity=\"" + css_format_number(alpha) + "\"";
 				}
 			}
 			if (p_root || !p_parent_style || cs->stroke_width != p_parent_style->stroke_width) {
 				out += " stroke-width=\"" + css_format_number(cs->stroke_width) + "\"";
 			}
+			const ComputedStyle initial;
+			const ComputedStyle &base = p_parent_style ? *p_parent_style : initial;
+			if (cs->stroke_linecap != base.stroke_linecap || (p_root && cs->stroke_linecap != 0)) {
+				static const char *caps[] = { "butt", "round", "square" };
+				out += String(" stroke-linecap=\"") + caps[MIN((int)cs->stroke_linecap, 2)] + "\"";
+			}
+			if (cs->stroke_linejoin != base.stroke_linejoin || (p_root && cs->stroke_linejoin != 0)) {
+				static const char *joins[] = { "miter", "round", "bevel", "miter-clip", "arcs" };
+				out += String(" stroke-linejoin=\"") + joins[MIN((int)cs->stroke_linejoin, 4)] + "\"";
+			}
+			if (cs->stroke_miterlimit != base.stroke_miterlimit || (p_root && cs->stroke_miterlimit != 4.0f)) {
+				out += " stroke-miterlimit=\"" + css_format_number(cs->stroke_miterlimit) + "\"";
+			}
+			if (cs->stroke_dasharray != base.stroke_dasharray) {
+				String dashes;
+				for (int i = 0; i < cs->stroke_dasharray.size(); i++) {
+					dashes += (i ? "," : "") + css_format_number(cs->stroke_dasharray[i]);
+				}
+				out += " stroke-dasharray=\"" + (dashes.is_empty() ? String("none") : dashes) + "\"";
+			}
+			if (cs->stroke_dashoffset != base.stroke_dashoffset) {
+				out += " stroke-dashoffset=\"" + css_format_number(cs->stroke_dashoffset) + "\"";
+			}
+			if (cs->fill_rule != base.fill_rule || (p_root && cs->fill_rule != 0)) {
+				out += String(" fill-rule=\"") + (cs->fill_rule ? "evenodd" : "nonzero") + "\"";
+			}
+			if (cs->clip_rule != base.clip_rule || (p_root && cs->clip_rule != 0)) {
+				out += String(" clip-rule=\"") + (cs->clip_rule ? "evenodd" : "nonzero") + "\"";
+			}
 		}
 		out += ">";
+		if (p_root) {
+			external_insert_at = out.length();
+		}
 		children(p_node, cs);
 		out += "</" + tag + ">";
 	}
@@ -635,7 +821,11 @@ String svg_serialize_inline(const Dom &p_dom, NodeId p_node, const StyleResult &
 		return String();
 	}
 	Serializer s{ p_dom, p_styles };
+	s.root = p_node;
 	s.element(p_node, nullptr, true);
+	if (!s.external.is_empty()) {
+		return s.out.substr(0, s.external_insert_at) + "<defs>" + s.external + "</defs>" + s.out.substr(s.external_insert_at);
+	}
 	return s.out;
 }
 

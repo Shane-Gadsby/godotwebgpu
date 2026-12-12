@@ -148,7 +148,7 @@
 			<param index="0" name="action" type="StringName" />
 			<param index="1" name="hold_seconds" type="float" default="0.0" />
 			<description>
-				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time.
+				Presses the action as the player does ([InputEventAction] through the view's input), runs [param hold_seconds] of frames, and releases it: [code skip-lint]action[/code] events, the focused element's activation ([code]ui_accept[/code] clicks it, or starts its hold-to-confirm) and a modal dialog's cancel all happen. For hold-to-confirm, pass the hold time.
 			</description>
 		</method>
 		<method name="drag">

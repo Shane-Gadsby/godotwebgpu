@@ -71,6 +71,7 @@ struct TextFragment {
 	int32_t text_start = 0; // Offsets into the text box's (whitespace-processed) text.
 	int32_t text_end = 0;
 	bool ellipsis = false;
+	bool ellipsis_leading = false; // the ellipsis is drawn before the text, not after it (a right-to-left line cut at its left)
 	// Vertical text (layout/layout_frame.h). A fragment is laid out as a horizontal run in its flow's logical frame; once the frame is
 	// turned into the page's, `rect` is the physical rectangle and `baseline` a coordinate on the physical axis the baseline's line is
 	// perpendicular to: y for horizontal text, x for vertical (baseline_x).
@@ -319,6 +320,8 @@ public:
 	// The document the boxes were made from, set when a layout starts (LayoutEngine::attach) and kept: what offset-path: url(#id) reads
 	// to find its SVG element when the matrix of a box is made. Null for a hand-built tree.
 	const Dom *dom = nullptr;
+	// The computed styles of that document, kept with it: whether the element a url(#id) names is rendered (display) is read from here.
+	const struct StyleResult *styles = nullptr;
 	LocalVector<ComputedStyle *> anonymous_styles; // owned
 	HashMap<NodeId, BoxId> node_to_box; // principal box of each element / text node that generated one
 	float viewport_width = 0.0f;
@@ -461,6 +464,7 @@ public:
 	String base_path;
 	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
 	const class MediaProvider *media = nullptr; // sizes of <canvas> and <video> content (layout/media_provider.h); null: the default 300x150
+	const struct MediaEnvironment *media_env = nullptr; // the viewport and device pixel ratio an <img>'s srcset and sizes are chosen for (layout/image_source.h); null: 1280x720 at 1
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);
@@ -480,6 +484,7 @@ public:
 		tree = &p_tree;
 		dom = &p_dom;
 		p_tree.dom = &p_dom;
+		p_tree.styles = &p_styles;
 		styles = &p_styles;
 	}
 
@@ -534,6 +539,10 @@ public:
 	// covers it, the one declared last when several do.
 	static void register_font_face(const String &p_family, int p_weight, FontStyle p_style, const Ref<Font> &p_font, const Vector<Vector2i> &p_ranges = Vector<Vector2i>());
 	static void clear_font_faces();
+	// font-display's block period (view/html_font_display.cpp): while a family is blocked, text whose first family it is is laid out with
+	// the fallback font and not drawn. Counted, so two views waiting for one family release it one by one.
+	static void block_family(const String &p_family, bool p_blocked);
+	static bool is_first_family_blocked(const ComputedStyle &p_style);
 	// Splits p_text where the face that draws it changes, for a style whose families have unicode-range faces: runs of [start, end)
 	// with the font chain of each. False (and r_runs untouched) when none does, which is every page without unicode-range: the
 	// caller then uses resolve() for the whole text.

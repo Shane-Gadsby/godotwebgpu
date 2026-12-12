@@ -93,6 +93,12 @@
 				Returns [code]true[/code] once a [code]&lt;video&gt;[/code] has played to its end (and does not [code]loop[/code]). An [code]ended[/code] event fires at that moment.
 			</description>
 		</method>
+		<method name="is_fullscreen">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while a [code]&lt;video&gt;[/code] fills the view (it is in the top layer, which [code skip-lint]video:-godot-top-layer[/code] in the user agent style sheet makes full size). The [code]f[/code] key and the control bar's fullscreen button do it for a video with [code]controls[/code].
+			</description>
+		</method>
 		<method name="is_muted">
 			<return type="bool" />
 			<description>
@@ -219,6 +225,13 @@
 			<param index="0" name="name" type="String" />
 			<description>
 				Plays only the part of the animation a marker names (the [code]marker[/code] attribute, set from script here) and goes back to its start. Returns [code]false[/code] when the animation has no marker of that name or none is loaded. See [method get_markers].
+			</description>
+		</method>
+		<method name="set_fullscreen">
+			<return type="void" />
+			<param index="0" name="fullscreen" type="bool" />
+			<description>
+				Makes a [code]&lt;video&gt;[/code] fill the view, or puts it back, and fires [code]fullscreenchange[/code]. The view only; a game that wants the window full screen sets [member Window.mode] itself when it hears the event.
 			</description>
 		</method>
 		<method name="set_muted">
@@ -639,14 +652,14 @@
 			<return type="void" />
 			<param index="0" name="return_value" type="Variant" default="null" />
 			<description>
-				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
+				Closes a [code]&lt;dialog&gt;[/code]: removes its [code]open[/code] attribute, sets [member return_value] when one is given, gives the focus back to the element that had it before the dialog opened (unless the page moved it meanwhile) and fires [code skip-lint]close[/code] (not bubbling; [member HtmlEvent.return_value] is the return value). Does nothing for a dialog that is not open.
 			</description>
 		</method>
 		<method name="show_popover">
 			<return type="void" />
 			<param index="0" name="source" type="HtmlElement" default="null" />
 			<description>
-				Shows an element that has the [code]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
+				Shows an element that has the [code skip-lint]popover[/code] attribute in the top layer, above the page whatever its ancestors clip, transform or stack. It fires a cancelable [code]beforetoggle[/code] ([member HtmlEvent.old_state] [code]"closed"[/code], [member HtmlEvent.new_state] [code]"open"[/code]), closes the [code]auto[/code] popovers it is not nested in, focuses its [code]autofocus[/code] element, and fires [code]toggle[/code] at the start of the next update. [param source] is the element that invoked it (what a [code]popovertarget[/code] button is): it keeps the popover open when it is inside another popover, and is the popover's implicit anchor for [code]position-area[/code] (and for [code]anchor()[/code] with [code]position-anchor: auto[/code]). Does nothing when the popover is already showing.
 			</description>
 		</method>
 		<method name="hide_popover">
@@ -730,10 +743,10 @@
 
 		</member>
 		<member name="popover" type="String" setter="set_popover" getter="get_popover">
-			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
+			The popover kind of the element: [code]"auto"[/code] (light dismiss, Escape or ui_cancel closes it, opening another unrelated one closes it), [code]"hint"[/code] (a tooltip: opening one closes the other hints, not the auto popovers), [code]"manual"[/code] (only the script closes it) or [code]""[/code] for none. Sets the [code skip-lint]popover[/code] attribute; an empty string or [code]"none"[/code] removes it.
 		</member>
 		<member name="return_value" type="String" setter="set_return_value" getter="get_return_value" default="&quot;&quot;">
-			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code]close[/code] event carries it.
+			A [code]&lt;dialog&gt;[/code]'s return value: what [method close] last set. The [code skip-lint]close[/code] event carries it.
 		</member>
 	</members>
 </class>
