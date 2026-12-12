@@ -41,6 +41,7 @@
 class CodeEdit;
 class HtmlCodeCompletion;
 class HtmlCodeEditor;
+class HtmlCodeSnippets;
 
 // The syntax colours of .html and .css, from the language service's tokens (modules/html_ui/DESIGN.md, "The code editor"). One is
 // made per text editor; it is the script editor's highlighter for .html, .htm and .css files, and the HTML UI screen's Source view
@@ -97,6 +98,7 @@ class HtmlCodeEditor : public Node {
 
 	HtmlUI::LangMatch match;
 	HtmlCodeCompletion *completion = nullptr;
+	HtmlCodeSnippets *snippets = nullptr;
 
 	static void _job_thunk(void *p_self);
 	void _start_job();
@@ -156,6 +158,10 @@ public:
 	const HtmlUI::LangMatch &get_match() const { return match; }
 	// The completion popup of this editor (task 275), made with it.
 	HtmlCodeCompletion *get_completion() const { return completion; }
+	// Emmet, live templates and Wrap with Abbreviation (task 284).
+	HtmlCodeSnippets *get_snippets() const { return snippets; }
+	// One level of indentation as the editor writes it.
+	String get_indent_unit() const { return _indent_unit(); }
 
 	HtmlCodeEditor();
 	~HtmlCodeEditor();

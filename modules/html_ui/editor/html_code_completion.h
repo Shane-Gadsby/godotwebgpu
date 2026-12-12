@@ -53,11 +53,14 @@ class HtmlCodeCompletion : public Node {
 	// The list on screen, and where it was asked for.
 	HtmlUI::LangCompletionResult result;
 	HashMap<String, int> by_label;
+	HashMap<String, int> by_key; // Snippet items (Emmet, live templates) by their unique insert text: labels may repeat.
 	int request_line = -1;
 	int start_column = 0; // Where the typed word begins on request_line.
 	int after_caret = 0; // Characters of the word that follow the caret (a Tab replaces them too).
 	uint64_t suppress_version = 0; // The text version a confirmed item made: no list opens for it.
 	bool forced_next = false; // Ctrl+Space was pressed: the next request is a forced one.
+	bool has_abbreviation = false; // The list on screen has an Emmet abbreviation.
+	bool templates_next = false; // Ctrl+J was pressed: the next list is the live templates only.
 	bool request_queued = false;
 	int previous_line = -1; // The caret line and its length at the last change: a longer line means something was typed.
 	int previous_length = 0;
@@ -78,6 +81,7 @@ class HtmlCodeCompletion : public Node {
 	Ref<Texture2D> _icon_for(HtmlUI::LangCompletionKind p_kind) const;
 	Color _color_for(HtmlUI::LangCompletionKind p_kind) const;
 	HtmlUI::LangCompletionEnvironment _make_environment();
+	const HtmlUI::LangCompletionItem *_item_for(const Dictionary &p_option) const;
 
 protected:
 	void _notification(int p_what);
@@ -88,6 +92,8 @@ public:
 
 	// Ctrl+Space: the next list is made even where nothing was typed.
 	void note_forced_request() { forced_next = true; }
+	// Ctrl+J: the live templates of the caret's place, whatever has been typed.
+	void request_templates();
 	// Opens the list now (the editor's own typing rules call this after they changed the text).
 	void request(bool p_forced = false);
 	bool is_open() const;

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "lang_document.h"
+#include "lang_snippet.h"
 #include "project_index.h"
 
 #include "core/math/color.h"
@@ -70,6 +71,8 @@ enum LangCompletionKind : uint8_t {
 	COMPLETION_PATH,
 	COMPLETION_SLOT,
 	COMPLETION_ACTION, // an input action
+	COMPLETION_EMMET, // an Emmet abbreviation, with what it expands to (task 284)
+	COMPLETION_TEMPLATE, // a live template
 	COMPLETION_KIND_COUNT,
 };
 
@@ -84,12 +87,20 @@ struct LangCompletionItem {
 	bool has_color = false; // A swatch: a colour keyword, a custom property that is a colour.
 	Color color;
 	int rank = 0; // Lower is offered first when nothing typed separates two items.
+	// An Emmet abbreviation or a live template: confirming it inserts `snippet` (its fields are stepped with Tab) instead of `insert`,
+	// which is then only a key that tells the items apart.
+	bool is_snippet = false;
+	LangSnippet snippet;
 };
 
 struct LangCompletionEnvironment {
 	// Project data that is not in the index. The editor fills what it can; a test fills what it checks.
 	Vector<String> input_actions;
 	Vector<String> files; // res:// paths a href, src or url() may name.
+	// The live templates in force (the built-in ones and the project's own); empty offers none.
+	Vector<LangTemplate> templates;
+	// Ctrl+J: only the live templates of the place, whatever has been typed.
+	bool templates_only = false;
 };
 
 struct LangCompletionResult {
