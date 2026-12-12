@@ -271,6 +271,7 @@ private:
 
 	bool style_full = true;
 	bool layout_forced = true;
+	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
 	// HtmlElement.set_shader_parameter: uniforms of an element's -godot-material set from script; they win over the CSS ones.
 	HashMap<HtmlUI::NodeId, HashMap<StringName, Variant>> script_shader_params;
@@ -350,6 +351,7 @@ private:
 	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
+	void _fonts_arrived(const Vector<String> &p_families);
 	void _apply_autofocus();
 	bool last_press_double = false;
 	String focus_value; // an input's value when it got focus: `change` fires on blur if it differs
@@ -733,6 +735,9 @@ public:
 	float get_msdf_min_size() const { return msdf_min_size; }
 	void set_font_load_delay(float p_seconds);
 	float get_font_load_delay() const { return font_display.get_load_delay(); }
+	// Whether the overflow menu of a <video controls> offers Picture-in-picture (off: the view has no window to put one in).
+	void set_picture_in_picture_enabled(bool p_enabled) { picture_in_picture_enabled = p_enabled; }
+	bool is_picture_in_picture_enabled() const { return picture_in_picture_enabled; }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }

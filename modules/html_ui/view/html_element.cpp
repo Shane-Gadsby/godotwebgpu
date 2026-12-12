@@ -31,6 +31,7 @@
 #include "html_element.h"
 
 #include "../css/css_types.h"
+#include "../layout/image_source.h"
 #include "html_animation.h"
 #include "html_css.h"
 #include "html_event.h"
@@ -785,14 +786,37 @@ void HtmlElement::set_progress(double p_progress) {
 	view->media.lottie_refresh(node);
 }
 
+String HtmlElement::get_current_src() const {
+	MEDIA_ELEMENT("video", String());
+	return view->media.video_get_current_src(node);
+}
+
+String HtmlElement::can_play_type(const String &p_type) const {
+	MEDIA_ELEMENT("video", String());
+	const int answer = HtmlUI::video_can_play_type(p_type);
+	return answer == 2 ? "probably" : (answer == 1 ? "maybe" : "");
+}
+
 double HtmlElement::get_playback_rate() const {
-	LOTTIE_ELEMENT(1.0);
-	return lottie->get_speed();
+	TIMED_ELEMENT(1.0);
+	if (view->dom.get(node).tag == StringName("video")) {
+		return view->media.video_get_rate(node);
+	}
+	LottiePlayer *lottie = view->media.get_lottie(node);
+	return lottie && lottie->is_loaded() ? lottie->get_speed() : 1.0;
 }
 
 void HtmlElement::set_playback_rate(double p_rate) {
-	LOTTIE_ELEMENT_VOID();
-	lottie->set_speed(p_rate);
+	TIMED_ELEMENT_VOID();
+	if (view->dom.get(node).tag == StringName("video")) {
+		view->media.video_set_rate(node, p_rate);
+		return;
+	}
+	view->update_now();
+	LottiePlayer *lottie = view->media.get_lottie(node);
+	if (lottie && lottie->is_loaded()) {
+		lottie->set_speed(p_rate);
+	}
 }
 
 bool HtmlElement::set_segment(double p_begin, double p_end) {
@@ -1075,6 +1099,8 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_frame_rate"), &HtmlElement::get_frame_rate);
 	ClassDB::bind_method(D_METHOD("get_progress"), &HtmlElement::get_progress);
 	ClassDB::bind_method(D_METHOD("set_progress", "progress"), &HtmlElement::set_progress);
+	ClassDB::bind_method(D_METHOD("get_current_src"), &HtmlElement::get_current_src);
+	ClassDB::bind_method(D_METHOD("can_play_type", "type"), &HtmlElement::can_play_type);
 	ClassDB::bind_method(D_METHOD("get_playback_rate"), &HtmlElement::get_playback_rate);
 	ClassDB::bind_method(D_METHOD("set_playback_rate", "rate"), &HtmlElement::set_playback_rate);
 	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &HtmlElement::set_segment);
