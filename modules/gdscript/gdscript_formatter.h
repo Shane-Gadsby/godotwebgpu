@@ -32,6 +32,7 @@
 
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/list.h"
 
 // GDB: Formatter for GDScript (`.gd`) and braced GDScript (`.gdb`).
@@ -97,16 +98,52 @@ public:
 		bool align_comments = false; // Trailing comments of consecutive lines.
 		bool align_dictionary_values = false; // The values of a dictionary written one entry per line.
 		bool align_match_branches = false; // The bodies of one-line `match` branches.
+
+		// Rider's layout (the `rider` preset, `webgpu_notes/TASKS.md` board task 308). Every default below reproduces what
+		// the formatter did before the preset existed, so `godot` and `js` are unchanged.
+		bool space_around_eq_in_parameter = true; // `f(a: int = 1)`; Rider: `f(a: int=1)`.
+		int comment_gap = 1; // Spaces before a comment that follows code on its line.
+		// Blank lines as a range around what is there, not a fixed count: Rider only inserts the minimum and removes the
+		// excess. Off: `blank_lines_around_members` and `max_blank_lines`.
+		bool blank_lines_range = false;
+		int blank_min_after_header = 1; // After `extends`, `class_name` and the other header lines, before a variable.
+		int blank_max_after_header = 2;
+		int blank_min_around_top_level = 0; // Around a function or class in the file.
+		int blank_max_around_top_level = 2;
+		int blank_min_around_inner = 0; // Around a function or class in a class body.
+		int blank_max_around_inner = 1;
+		int blank_max_between_variables = 1; // Between two declarations that are not functions or classes.
+		int blank_max_in_suite = 1; // Between statements.
+		int blank_max_in_brackets = 2; // Inside a multi-line bracket.
+		// Reindents continuation lines (a `.gd` file keeps its block indentation, but lines inside brackets, after a `\`,
+		// and comment lines are placed by Rider's rules).
+		bool reindent_continuations = false;
+		// (`paren_continuation` and `bracket_continuation` are the levels: Rider uses 2 and 1.)
+		bool hang_closing_brackets = false; // A closing bracket on its own line sits at the continuation indent.
+		// Wrapping: a long line is filled item by item instead of one item per line.
+		bool wrap_fill = false;
+		// Spaces, as Rider's code style has them (`Settings | Editor | Code Style | GDScript | Spaces`).
+		bool space_after_comma = true;
+		bool space_around_assignment = true; // `=`, `+=` and the other assignments.
+		bool space_around_additive = true; // `+` and `-`.
+		bool space_around_multiplicative = true; // `*`, `/` and `%`.
+		bool space_around_relational = true; // `<`, `<=`, `>` and `>=`.
+		bool space_around_arrow = true; // `->`.
+		bool space_within_parentheses = false; // `f( a )`.
+		bool space_within_brackets = false; // `[ 1, 2 ]`.
 	};
 
-	// `"godot"`: the official GDScript style guide. `"js"`: K&R braces, spaces, symbols, `//` comments.
+	// `"rider"`: what Rider's own GDScript formatter makes of the file (the default). `"godot"`: the official GDScript style
+	// guide. `"js"`: K&R braces, spaces, symbols, `//` comments.
 	static Options get_preset(const String &p_name);
 	static String get_default_preset(bool p_braced);
 
 	// Reads `.editorconfig` files from the file's directory upwards, as the EditorConfig specification describes.
 	// Keys: `indent_style`, `indent_size`, `tab_width`, `insert_final_newline`, `end_of_line`, `max_line_length`, and the
 	// `gdscript_*` keys documented in `get_editorconfig_keys()`.
-	static Options get_options_for_path(const String &p_path, const String &p_preset_override = String());
+	// `p_settings` are style settings in the `.editorconfig` keys' spelling (`gdscript_blank_lines_range`, ...) that an editor
+	// passes from its own settings: they sit between the preset and `.editorconfig`.
+	static Options get_options_for_path(const String &p_path, const String &p_preset_override = String(), const HashMap<String, String> &p_settings = HashMap<String, String>());
 	static String get_editorconfig_keys();
 
 	struct Result {
