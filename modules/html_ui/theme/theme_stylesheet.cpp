@@ -36,6 +36,7 @@
 #include "../style/css_values.h"
 #include "../style/style_engine.h"
 #include "../view/css_style_sheet.h"
+#include "style_box_css.h"
 
 #include "core/io/resource_loader.h"
 #include "core/object/class_db.h"
@@ -1555,19 +1556,26 @@ public:
 			}
 		}
 
-		bool has_shadow = false;
-		Shadow shadow;
+		// One outer shadow is a StyleBoxFlat's own; an inner one, or a second, is what a StyleBoxCss is for.
+		const bool has_shadow = !p_style.box_shadow.is_empty();
+		bool css_box = false;
 		for (const Shadow &sh : p_style.box_shadow) {
-			if (sh.inset) {
-				warn(line, "an inset box-shadow has no StyleBoxFlat equivalent and is skipped");
-				continue;
-			}
-			if (has_shadow) {
-				warn(line, "more than one box-shadow: a StyleBoxFlat has one shadow, only the first is used");
-				break;
-			}
-			shadow = sh;
-			has_shadow = true;
+			css_box = css_box || sh.inset;
+		}
+		css_box = css_box || p_style.box_shadow.size() > 1;
+		Shadow shadow;
+		if (has_shadow) {
+			shadow = p_style.box_shadow[0];
+		}
+		Vector<StyleBoxCss::ShadowSpec> shadow_specs;
+		for (const Shadow &sh : p_style.box_shadow) {
+			StyleBoxCss::ShadowSpec spec;
+			spec.color = sh.color;
+			spec.offset = Vector2(sh.offset_x, sh.offset_y);
+			spec.blur = MAX(0.0f, sh.blur);
+			spec.spread = sh.spread;
+			spec.inset = sh.inset;
+			shadow_specs.push_back(spec);
 		}
 
 		int radius[4]; // top left, top right, bottom right, bottom left
@@ -1600,25 +1608,54 @@ public:
 				image_layers++;
 			}
 		}
-		if (image_layers > 1) {
-			warn(line, "more than one background image or gradient: a StyleBox shows one, only the top one is used");
-		}
-		if (image_layer) {
-			Ref<Texture2D> texture;
-			Color middle;
-			bool translucent = false;
-			if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-				texture = make_gradient_texture(image_layer->gradient, line, middle, translucent);
-			} else if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
-				texture = load_texture(image_layer->url);
-				if (texture.is_null()) {
-					warn(line, vformat("background image: '%s' is not a texture that loads: skipped", image_layer->url));
+		// A box with a border, rounded corners or a shadow cannot be a StyleBoxTexture: its gradients and images are drawn by a
+		// StyleBoxCss over the colour, every layer of them, bottom first.
+		Vector<Ref<Texture2D>> layer_textures;
+		const bool shaped = any_border || any_radius || has_shadow;
+		if (image_layers > 0 && (css_box || shaped)) {
+			for (const BackgroundLayer &layer : p_style.background_layers) {
+				Ref<Texture2D> texture;
+				Color middle;
+				bool translucent = false;
+				if (layer.image_kind == BackgroundLayer::IMAGE_NONE) {
+					continue;
+				} else if (layer.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+					texture = make_gradient_texture(layer.gradient, line, middle, translucent);
+				} else if (layer.image_kind == BackgroundLayer::IMAGE_URL) {
+					texture = load_texture(layer.url);
+					if (texture.is_null()) {
+						warn(line, vformat("background image: '%s' is not a texture that loads: skipped", layer.url));
+					} else if (!(layer.size_keyword == 0 && layer.size[0].kind == Length::FIXED && layer.size[1].kind == Length::FIXED && layer.size[0].px == 0.0f && layer.size[1].px == 0.0f && layer.size[0].percent == 100.0f && layer.size[1].percent == 100.0f)) {
+						warn(line, "a StyleBox cannot place, size or tile a background image (only background-size: 100% 100%): it is stretched over the whole padding box");
+					}
+				} else {
+					warn(line, "a shader() background has no StyleBox equivalent and is skipped");
 				}
-			} else {
-				warn(line, "a shader() background has no StyleBox equivalent and is skipped");
+				if (texture.is_valid()) {
+					layer_textures.push_back(texture);
+				}
 			}
-			if (texture.is_valid()) {
-				if (!any_border && !any_radius && !has_shadow) {
+			css_box = css_box || !layer_textures.is_empty();
+		} else {
+			if (image_layers > 1) {
+				warn(line, "more than one background image or gradient: a StyleBox shows one, only the top one is used");
+			}
+			if (image_layer) {
+				Ref<Texture2D> texture;
+				Color middle;
+				bool translucent = false;
+				if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
+					texture = make_gradient_texture(image_layer->gradient, line, middle, translucent);
+				} else if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
+					texture = load_texture(image_layer->url);
+					if (texture.is_null()) {
+						warn(line, vformat("background image: '%s' is not a texture that loads: skipped", image_layer->url));
+					}
+				} else {
+					warn(line, "a shader() background has no StyleBox equivalent and is skipped");
+				}
+				if (texture.is_valid()) {
+					// A box with no border, corners or shadow: the texture is the box.
 					const bool full = image_layer->size_keyword == 0 && image_layer->size[0].kind == Length::FIXED && image_layer->size[1].kind == Length::FIXED && image_layer->size[0].px == 0.0f && image_layer->size[1].px == 0.0f && image_layer->size[0].percent == 100.0f && image_layer->size[1].percent == 100.0f;
 					if (image_layer->image_kind == BackgroundLayer::IMAGE_URL) {
 						if (!full) {
@@ -1632,18 +1669,10 @@ public:
 					}
 					return make_texture_box(texture, content);
 				}
-				if (image_layer->image_kind == BackgroundLayer::IMAGE_GRADIENT) {
-					warn(line, "a gradient on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat: the box is drawn in the gradient's middle colour (a gradient on a box with none of those is a StyleBoxTexture)");
-					if (background.a <= 0.0f) {
-						background = middle;
-					}
-				} else {
-					warn(line, "a background image on a box with a border, rounded corners or a shadow cannot be drawn by a StyleBoxFlat and is skipped (use border-image for a nine-patch, or -godot-stylebox: url(...) for a StyleBox resource)");
-				}
 			}
 		}
 
-		if (background.a <= 0.0f && !any_border && !has_shadow) {
+		if (background.a <= 0.0f && !any_border && !has_shadow && !css_box) {
 			Ref<StyleBoxEmpty> empty;
 			empty.instantiate();
 			empty->set_content_margin(SIDE_TOP, content[0]);
@@ -1669,12 +1698,20 @@ public:
 		flat->set_content_margin(SIDE_RIGHT, content[1]);
 		flat->set_content_margin(SIDE_BOTTOM, content[2]);
 		flat->set_content_margin(SIDE_LEFT, content[3]);
-		if (has_shadow) {
+		if (has_shadow && !css_box) {
 			flat->set_shadow_color(shadow.color);
 			flat->set_shadow_size((int)Math::round(MAX(0.0f, shadow.blur + MAX(0.0f, shadow.spread))));
 			flat->set_shadow_offset(Vector2(shadow.offset_x, shadow.offset_y));
 		}
 		apply_flat_extras(flat, p_style);
+		if (css_box) {
+			Ref<StyleBoxCss> box;
+			box.instantiate();
+			box->set_base(flat);
+			box->set_shadows(shadow_specs);
+			box->set_layers(layer_textures);
+			return box;
+		}
 		return flat;
 	}
 
@@ -2409,7 +2446,50 @@ void ThemeStylesheet::resolve_text(const String &p_css, const String &p_path, Th
 	resolve_data(data, p_path, r_result);
 }
 
+// What each sheet's last resolve said was wrong with it, for the editor's problem list. Keyed by the sheet's object, and read only for
+// sheets that are still there: a Theme that is freed leaves its warnings with the sheet until the sheet goes too.
+struct SheetWarnings {
+	Mutex mutex;
+	HashMap<ObjectID, Vector<String>> by_sheet;
+};
+
+static SheetWarnings &sheet_warnings() {
+	static SheetWarnings warnings;
+	return warnings;
+}
+
 void ThemeStylesheet::resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
+	_resolve(p_sheet, r_result);
+	if (p_sheet.is_valid()) {
+		SheetWarnings &warnings = sheet_warnings();
+		MutexLock lock(warnings.mutex);
+		if (r_result.warnings.is_empty()) {
+			warnings.by_sheet.erase(p_sheet->get_instance_id());
+		} else {
+			warnings.by_sheet[p_sheet->get_instance_id()] = r_result.warnings;
+		}
+	}
+}
+
+void ThemeStylesheet::collect_warnings(HashSet<String> &r_warnings) {
+	SheetWarnings &warnings = sheet_warnings();
+	MutexLock lock(warnings.mutex);
+	Vector<ObjectID> gone;
+	for (const KeyValue<ObjectID, Vector<String>> &E : warnings.by_sheet) {
+		if (!ObjectDB::get_instance(E.key)) {
+			gone.push_back(E.key);
+			continue;
+		}
+		for (const String &warning : E.value) {
+			r_warnings.insert(warning);
+		}
+	}
+	for (const ObjectID &id : gone) {
+		warnings.by_sheet.erase(id);
+	}
+}
+
+void ThemeStylesheet::_resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result) {
 	Ref<CssStyleSheet> sheet = p_sheet;
 	if (sheet.is_null()) {
 		r_result.warnings.push_back(vformat("%s: Theme.stylesheet must be a CssStyleSheet", p_sheet.is_valid() ? p_sheet->get_path() : String()));

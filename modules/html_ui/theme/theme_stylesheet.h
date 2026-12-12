@@ -33,6 +33,7 @@
 #include "../css/css_types.h"
 #include "../style/stylesheet_variables.h"
 
+#include "core/templates/hash_set.h"
 #include "scene/resources/theme.h"
 
 // A Theme taking its items from a style sheet (Theme.stylesheet). The mapping, in one place:
@@ -47,8 +48,9 @@
 //     style engine HtmlView uses, so the cascade, specificity, @media, @layer, var() and every unit work as on a page.
 //   - Boxes: background, border, border-radius (50% and over is a pill), padding and box-shadow make a StyleBoxFlat; a border-image a
 //     nine-patch StyleBoxTexture; a linear or radial gradient or a url() background on a box with no border, radius or shadow a
-//     StyleBoxTexture stretched over it. What no StyleBox can show (inset and second shadows, percentage padding, a radius under 50%,
-//     a gradient on a shaped box, conic and repeating gradients) is a warning with the rule's line, never a silent drop.
+//     StyleBoxTexture stretched over it. An inset or a second shadow, and a gradient or url() on a box with a border, radius or shadow,
+//     make a StyleBoxCss (style_box_css.h). What no StyleBox can show (percentage padding, a radius under 50%, conic and repeating
+//     gradients) is a warning with the rule's line, never a silent drop.
 //   - Text: -webkit-text-stroke is outline_size and font_outline_color (the rule with no state), caret-color is caret_color (a rule
 //     that names :focus first), Type::selection { background-color, color } is selection_color and font_selected_color.
 //   - Any single item is reached with `Type[item="name"]`, whatever its kind: colours from `color`, fonts from `font-family`,
@@ -90,6 +92,9 @@ public:
 
 	// Theme::stylesheet_resolver: the sheet is a CssStyleSheet.
 	static void resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result);
+	// What the last resolve of every sheet that is still loaded found wrong with it ("path:line: message", the file and line of the
+	// declaration: an @imported file's own), for the editor's problem list.
+	static void collect_warnings(HashSet<String> &r_warnings);
 	// p_path is where relative url()s resolve from and what warnings are prefixed with.
 	static void resolve_data(const CssStyleSheetData &p_data, const String &p_path, Theme::StylesheetResult &r_result);
 	static void resolve_text(const String &p_css, const String &p_path, Theme::StylesheetResult &r_result);
@@ -110,6 +115,9 @@ public:
 	// One length or number, or a calc() of them, in px: px, pt, em and rem (1em = 1rem = 16 px, there is no font to ask), unitless
 	// numbers as they are. The rule every linked value follows.
 	static bool length_to_px(const CssTokenList &p_tokens, float &r_px);
+
+private:
+	static void _resolve(const Ref<Resource> &p_sheet, Theme::StylesheetResult &r_result);
 };
 
 } // namespace HtmlUI

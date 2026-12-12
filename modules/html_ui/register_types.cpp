@@ -34,6 +34,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
@@ -124,6 +125,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
+	GDREGISTER_CLASS(StyleBoxCss);
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_ABSTRACT_CLASS(HtmlAnimation);
 	GDREGISTER_ABSTRACT_CLASS(HtmlCss);
