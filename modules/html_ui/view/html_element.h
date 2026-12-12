@@ -149,6 +149,8 @@ public:
 	bool dispatch_event(const Ref<HtmlEvent> &p_event);
 
 	Rect2 get_bounding_rect() const;
+	// The border box where it ends up with the transforms of the element and of its ancestors applied (getBoundingClientRect()).
+	Rect2 get_transformed_bounding_rect() const;
 	void focus();
 	void blur();
 	void click();

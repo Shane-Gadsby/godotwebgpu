@@ -521,6 +521,8 @@ bool css_interpolate_property(CssProp p, const ComputedStyle &from, const Comput
 			(backdrop ? out.backdrop_filter : out.filter) = r;
 			return true;
 		}
+		case CSS_ANIM_MOTION:
+			return css_lerp_motion(p, from, to, t, out);
 		case CSS_ANIM_CLIP_PATH: {
 			ClipPath r;
 			if (!css_lerp_clip_path(from.clip_path, to.clip_path, t, r)) {

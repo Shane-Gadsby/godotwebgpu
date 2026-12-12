@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../style/css_values.h"
 #include "html_locale_format.h"
@@ -1560,6 +1561,47 @@ Rect2 HtmlView::get_node_rect(NodeId p_node, bool p_apply_scroll) {
 		r.position -= _scroll_of_ancestors(it->value);
 	}
 	return r;
+}
+
+// The border box with the transforms of the element and of everything above it applied (getBoundingClientRect()): the box of the
+// four corners where they end up. Layout-only changes do not move it; transforms and offset-path do.
+Rect2 HtmlView::get_node_transformed_rect(NodeId p_node) {
+	update_now();
+	if (anim_dirty) {
+		anim_dirty = false;
+		style_engine.animate(dom, style_result, anim_time);
+		update_now();
+	}
+	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
+	if (!it) {
+		return Rect2();
+	}
+	LocalVector<BoxId> chain;
+	for (BoxId b = it->value; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
+		chain.push_back(b);
+	}
+	Matrix4 m;
+	for (int i = (int)chain.size() - 1; i >= 0; i--) {
+		if (layout_tree.boxes[chain[i]].style && !layout_tree.boxes[chain[i]].anonymous) {
+			bool any = false;
+			m = m * transform_box_matrix(layout_tree, chain[i], &any);
+		}
+	}
+	const Rect2 r = layout_tree.boxes[it->value].border_rect;
+	Rect2 out;
+	bool first = true;
+	for (int c = 0; c < 4; c++) {
+		Vector2 q;
+		m.project_plane_point(r.position + Vector2((c & 1) ? r.size.x : 0.0f, (c & 2) ? r.size.y : 0.0f), q);
+		if (first) {
+			out = Rect2(q, Vector2());
+			first = false;
+		} else {
+			out.expand_to(q);
+		}
+	}
+	out.position -= _scroll_of_ancestors(it->value);
+	return out;
 }
 
 bool HtmlView::has_point(const Point2 &p_point) const {

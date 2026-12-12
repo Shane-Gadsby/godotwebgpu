@@ -972,6 +972,7 @@ public:
 	void scroll_node_into_view(HtmlUI::NodeId p_node, bool p_align_start = false);
 	// Border box of the element's principal box, in the view's coordinates as drawn (scroll applied) or page space.
 	Rect2 get_node_rect(HtmlUI::NodeId p_node, bool p_apply_scroll = true);
+	Rect2 get_node_transformed_rect(HtmlUI::NodeId p_node);
 	// Call before destroying nodes from script: drops listeners, focus, hover and scroll state that refer to the subtree.
 	void notify_subtree_removed(HtmlUI::NodeId p_root);
 	// Marks a style/link element change: the sheets are collected again before the next update.

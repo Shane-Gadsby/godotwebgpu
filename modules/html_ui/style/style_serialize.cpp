@@ -653,6 +653,9 @@ String font_variant_text(const FontVariant &v) {
 
 String css_serialize_property(CssProp p, const ComputedStyle &s) {
 	p = css_logical_to_physical(p, s.direction == DIRECTION_RTL);
+	if ((p >= CSS_PROP_OFFSET_PATH && p <= CSS_PROP_OFFSET_POSITION) || p == CSS_PROP_OFFSET) {
+		return css_serialize_motion_property(p, s);
+	}
 	if (p >= CSS_PROP_CLIP_PATH && p <= CSS_PROP_PAINT_ORDER) {
 		Vector<String> mask_images;
 		for (const BackgroundLayer &l : s.mask_image) {

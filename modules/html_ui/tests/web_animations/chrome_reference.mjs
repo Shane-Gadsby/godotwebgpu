@@ -43,7 +43,7 @@ async function play([pageHtml, sc]) {
 	document.open();
 	document.write(pageHtml + (sc.css ? "<style>" + sc.css + "</style>" : ""));
 	document.close();
-	const el = document.getElementById("a");
+	const el = document.getElementById(sc.target || "a");
 	await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 	if (sc.toggle_class) {
 		el.classList.add(sc.toggle_class);

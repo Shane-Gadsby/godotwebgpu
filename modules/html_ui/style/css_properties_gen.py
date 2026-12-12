@@ -41,6 +41,7 @@ SHORTHAND_KINDS = [
     "positiontry",
     "mask",
     "textstroke",
+    "offset",
 ]
 ANIM_KINDS = [
     "none",
@@ -58,6 +59,7 @@ ANIM_KINDS = [
     "shader-params",
     "filter",
     "clip-path",
+    "motion",
 ]
 
 
