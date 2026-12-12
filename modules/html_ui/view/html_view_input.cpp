@@ -1391,10 +1391,62 @@ void HtmlView::_reveal_ancestors(NodeId p_node) {
 			dom.remove_attribute(n, StringName("hidden"));
 		}
 	}
+	// A closed <details> shows only its summary: a target inside it opens it, nearest first (the <details> the target is in, then
+	// the ones around that).
+	static const StringName details_tag("details");
+	static const StringName open_attr("open");
+	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		if (dom.get(n).tag == details_tag && !dom.has_attribute(n, open_attr)) {
+			dom.set_attribute(n, open_attr, String());
+			_fire("toggle", n, false, false);
+		}
+	}
+}
+
+bool HtmlView::scroll_to_fragment(const String &p_fragment) {
+	String fragment = p_fragment.begins_with("#") ? p_fragment.substr(1) : p_fragment;
+	NodeId target = INVALID_NODE;
+	if (!fragment.is_empty()) {
+		// HTML "find a potential indicated element": the id as written, then percent-decoded, then an <a name>, then (case-insensitively
+		// for the ASCII "top") the top of the document.
+		for (int attempt = 0; attempt < 2 && target == INVALID_NODE; attempt++) {
+			const String name = attempt == 0 ? fragment : fragment.uri_decode();
+			if (attempt == 1 && name == fragment) {
+				break;
+			}
+			target = dom.get_element_by_id(StringName(name));
+			for (NodeId n = dom.next_in_tree_order(dom.get_document(), dom.get_document()); target == INVALID_NODE && n != INVALID_NODE; n = dom.next_in_tree_order(n, dom.get_document())) {
+				if (dom.get(n).type == NODE_ELEMENT && dom.get(n).tag == names().a) {
+					const String *nm = dom.get_attribute(n, StringName("name"));
+					if (nm && *nm == name) {
+						target = n;
+					}
+				}
+			}
+		}
+	}
+	for (NodeId t = dom.next_in_tree_order(dom.get_document(), dom.get_document()); t != INVALID_NODE; t = dom.next_in_tree_order(t, dom.get_document())) {
+		if (dom.get(t).state & STATE_TARGET) {
+			dom.set_state(t, STATE_TARGET, false);
+		}
+	}
+	if (target == INVALID_NODE) {
+		if (fragment.is_empty() || fragment.to_lower() == "top") {
+			scroll_to(Vector2(document_scroll.x, 0.0f), SCROLL_BEHAVIOR_INSTANT);
+			return true;
+		}
+		return false;
+	}
+	dom.set_state(target, STATE_TARGET, true);
+	_reveal_ancestors(target); // a target inside hidden=until-found or a closed <details> shows it first
+	scroll_node_into_view(target, true);
+	return true;
 }
 
 void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	update_now();
+	cv_pinned = p_node; // content-visibility: what it is in stays laid out (the view is on its way there)
+	_force_geometry(p_node);
 	HashMap<NodeId, BoxId>::Iterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return;
@@ -1686,19 +1738,9 @@ void HtmlView::_default_click_action(NodeId p_node) {
 		}
 		if (node.tag == names().a) {
 			const String *href = dom.get_attribute(n, names().href);
-			if (href && href->begins_with("#") && href->length() > 1) {
+			if (href && href->begins_with("#")) {
 				// In-page link: the target element is scrolled to (and gets :target).
-				const NodeId target = dom.get_element_by_id(StringName(href->substr(1)));
-				if (target != INVALID_NODE) {
-					for (NodeId t = dom.next_in_tree_order(dom.get_document(), dom.get_document()); t != INVALID_NODE; t = dom.next_in_tree_order(t, dom.get_document())) {
-						if (dom.get(t).state & STATE_TARGET) {
-							dom.set_state(t, STATE_TARGET, false);
-						}
-					}
-					dom.set_state(target, STATE_TARGET, true);
-					_reveal_ancestors(target); // a target inside hidden=until-found shows it first
-					scroll_node_into_view(target, true);
-				}
+				scroll_to_fragment(href->substr(1));
 			}
 			return;
 		}

@@ -267,6 +267,10 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 			return vertical ? CSS_PROP_HEIGHT : CSS_PROP_WIDTH;
 		case CSS_PROP_BLOCK_SIZE:
 			return vertical ? CSS_PROP_WIDTH : CSS_PROP_HEIGHT;
+		case CSS_PROP_CONTAIN_INTRINSIC_INLINE_SIZE:
+			return vertical ? CSS_PROP_CONTAIN_INTRINSIC_HEIGHT : CSS_PROP_CONTAIN_INTRINSIC_WIDTH;
+		case CSS_PROP_CONTAIN_INTRINSIC_BLOCK_SIZE:
+			return vertical ? CSS_PROP_CONTAIN_INTRINSIC_WIDTH : CSS_PROP_CONTAIN_INTRINSIC_HEIGHT;
 		case CSS_PROP_MIN_INLINE_SIZE:
 			return vertical ? CSS_PROP_MIN_HEIGHT : CSS_PROP_MIN_WIDTH;
 		case CSS_PROP_MIN_BLOCK_SIZE:
@@ -854,6 +858,8 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.caret_color = from.caret_color;
 			return;
 			CP(CSS_PROP_CONTENT_VISIBILITY, content_visibility)
+			CP(CSS_PROP_CONTAIN_INTRINSIC_WIDTH, contain_intrinsic[0])
+			CP(CSS_PROP_CONTAIN_INTRINSIC_HEIGHT, contain_intrinsic[1])
 			CP(CSS_PROP__GODOT_EDGE_COLOR, edge_color)
 		case CSS_PROP_COLOR_SCHEME:
 			to.color_scheme = from.color_scheme;
@@ -1047,6 +1053,32 @@ bool read_kw(TokenReader &r, const CssKeyword (&p_table)[N], int &r_out) {
 template <int N>
 bool kw_only(TokenReader &r, const CssKeyword (&p_table)[N], int &r_out) {
 	return read_kw(r, p_table, r_out) && r.at_end();
+}
+
+// contain-intrinsic-width / -height: auto? [ none | <length [0,inf]> ]
+bool parse_contain_intrinsic(TokenReader &r, const StyleContext &ctx, ContainIntrinsicSize &r_out) {
+	ContainIntrinsicSize out;
+	const CssToken *k = r.peek();
+	if (k && k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "auto")) {
+		r.next();
+		out.is_auto = true;
+		k = r.peek();
+	}
+	if (k && k->type == CSS_TOKEN_IDENT && css_ascii_eq(k->value, "none")) {
+		r.next();
+	} else {
+		float px = 0.0f;
+		if (!css_parse_length(r, ctx, px, true)) {
+			return false;
+		}
+		out.px = px;
+		out.none = false;
+	}
+	if (!r.at_end()) {
+		return false;
+	}
+	r_out = out;
+	return true;
 }
 
 bool parse_display(TokenReader &r, ComputedStyle &s) {
@@ -3657,6 +3689,10 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.content_visibility = (ContentVisibility)v;
 			return true;
+		case CSS_PROP_CONTAIN_INTRINSIC_WIDTH:
+			return parse_contain_intrinsic(r, ctx, s.contain_intrinsic[0]);
+		case CSS_PROP_CONTAIN_INTRINSIC_HEIGHT:
+			return parse_contain_intrinsic(r, ctx, s.contain_intrinsic[1]);
 		case CSS_PROP_CONTAINER_TYPE: {
 			// normal | [ size | inline-size ] || anchored (Chrome 143 shipped anchored; it combines with a size type)
 			bool anchored = false, have_size = false, have_normal = false;
@@ -4804,7 +4840,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(transform_style_preserve_3d)
 	PAINT(backface_hidden)
 	PAINT(object_fit)
-	PAINT(content_visibility)
+	LAYOUT(content_visibility)
+	LAYOUT(contain_intrinsic[0])
+	LAYOUT(contain_intrinsic[1])
 	PAINT(object_position[0])
 	PAINT(object_position[1])
 	PAINT(border_image_source)
