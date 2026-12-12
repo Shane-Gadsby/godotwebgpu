@@ -82,6 +82,7 @@
 #include "scene/gui/texture_rect.h"
 #include "scene/main/node.h"
 #include "scene/main/scene_tree.h"
+#include "scene/main/timer.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
 
@@ -668,6 +669,13 @@ void DocumentOutline::_tree_selected() {
 		return;
 	}
 	Control *active_editor = document_editor_container->get_active_editor();
+	if (built_from_provider) { // HTML UI
+		DocumentOutlineProvider *provider = Object::cast_to<DocumentOutlineProvider>(ObjectDB::get_instance(built_provider_id));
+		if (provider && tree->get_selected()) {
+			provider->go_to_outline_entry(tree->get_selected()->get_metadata(0));
+		}
+		return;
+	}
 	int line = tree->get_selected()->get_metadata(0);
 	if (TextEditorBase *teb = Object::cast_to<TextEditorBase>(active_editor)) {
 		teb->goto_line_centered(line);
@@ -687,6 +695,106 @@ void DocumentOutline::update_editor_settings() {
 	update_visibility();
 }
 
+// HTML UI (task 285): the outline of an editor that has a structure (an element tree, the rules of a style sheet).
+
+void DocumentOutline::_provider_event(int64_t p_provider_id, int p_event) {
+	Node *provider = Object::cast_to<Node>(ObjectDB::get_instance(ObjectID(p_provider_id)));
+	if (!provider || !current_editor || !current_editor->is_ancestor_of(provider)) {
+		// Not the editor on show: a changed provider that has just left it still means the panel may have to give up its rows.
+		if (p_event == DocumentOutlineProvider::EVENT_CHANGED && (!provider || ObjectID(p_provider_id) == built_provider_id)) {
+			provider_timer->start();
+		}
+		return;
+	}
+	if (p_event == DocumentOutlineProvider::EVENT_CHANGED) {
+		provider_timer->start(); // A burst of document changes makes one rebuild.
+	} else if (provider_timer->is_stopped()) {
+		_select_provider_caret(Object::cast_to<DocumentOutlineProvider>(provider));
+	}
+}
+
+void DocumentOutline::_provider_timeout() {
+	update_outline();
+	update_visibility();
+}
+
+void DocumentOutline::_select_provider_caret(DocumentOutlineProvider *p_provider) {
+	if (!p_provider || !built_from_provider || ObjectID(p_provider->get_instance_id()) != built_provider_id) {
+		return;
+	}
+	const int entry = p_provider->get_outline_caret_entry();
+	TreeItem *item = (entry >= 0 && entry < provider_items.size()) ? provider_items[entry] : nullptr;
+	if (!item) {
+		return;
+	}
+	if (tree->get_selected() == item) {
+		return;
+	}
+	updating_outline = true;
+	for (TreeItem *parent = item->get_parent(); parent; parent = parent->get_parent()) {
+		if (parent->is_collapsed()) {
+			parent->set_collapsed(false);
+		}
+	}
+	item->select(0);
+	tree->scroll_to_item(item, true);
+	updating_outline = false;
+}
+
+bool DocumentOutline::_update_from_provider(DocumentOutlineProvider *p_provider) {
+	const String filter_text = filter->get_text();
+	const uint32_t signature = p_provider->get_outline_signature();
+
+	filter->set_placeholder(p_provider->get_outline_placeholder());
+	sort_button->hide();
+	tree->set_hide_folding(false);
+
+	if (built_from_provider && built_provider_id == p_provider->get_instance_id() && built_signature == signature && built_filter == filter_text) {
+		_select_provider_caret(p_provider); // Nothing the panel shows has changed: the entries point at the new document by themselves.
+		return false;
+	}
+	Vector<DocumentOutlineProvider::Row> rows;
+	p_provider->get_outline_rows(filter_text, rows);
+	built_from_provider = true;
+	built_provider_id = p_provider->get_instance_id();
+	built_signature = signature;
+	built_filter = filter_text;
+
+	updating_outline = true;
+	tree->clear();
+	TreeItem *root = tree->create_item();
+	provider_items.clear();
+	const Color disabled_color = get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor));
+	Vector<TreeItem *> stack;
+	for (const DocumentOutlineProvider::Row &row : rows) {
+		while (stack.size() > row.depth) {
+			stack.resize(stack.size() - 1);
+		}
+		TreeItem *parent = stack.is_empty() ? root : stack[stack.size() - 1];
+		TreeItem *item = tree->create_item(parent);
+		item->set_text(0, row.label);
+		if (!row.icon.is_empty()) {
+			item->set_icon(0, get_editor_theme_icon(row.icon));
+		}
+		if (!row.tooltip.is_empty()) {
+			item->set_tooltip_text(0, row.tooltip);
+		}
+		item->set_metadata(0, row.entry);
+		item->set_meta("function", String::num_int64(row.entry));
+		if (row.dimmed) {
+			item->set_custom_color(0, disabled_color);
+		}
+		if (row.entry >= provider_items.size()) {
+			provider_items.resize(row.entry + 1);
+		}
+		provider_items.write[row.entry] = item;
+		stack.push_back(item);
+	}
+	updating_outline = false;
+	_select_provider_caret(p_provider);
+	return true;
+}
+
 void DocumentOutline::update_outline() {
 	String selected;
 	if (tree->is_anything_selected()) {
@@ -698,6 +806,23 @@ void DocumentOutline::update_outline() {
 		selected = ""; // Script/doc changed, forget the last selection.
 	}
 	current_editor = active_editor;
+
+	// HTML UI: an editor with a structure of its own.
+	if (ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(active_editor)) {
+		DocumentOutlineProvider *provider = seb->get_outline_provider();
+		if (provider && provider->is_outline_active()) {
+			_update_from_provider(provider);
+			return;
+		}
+	}
+	if (built_from_provider) {
+		built_from_provider = false;
+		built_provider_id = ObjectID();
+		provider_items.clear();
+		filter->set_placeholder(TTRC("Filter Methods"));
+		sort_button->show();
+		tree->set_hide_folding(true);
+	}
 
 	updating_outline = true;
 
@@ -865,6 +990,19 @@ DocumentOutline::DocumentOutline(DocumentEditorContainer *p_document_editor_cont
 	tree->set_v_size_flags(SIZE_EXPAND_FILL);
 	tree->connect(SceneStringName(item_selected), callable_mp(this, &DocumentOutline::_tree_selected));
 	add_child(tree);
+
+	// HTML UI: the structure providers of text editors tell the panel when their rows or caret change.
+	provider_timer = memnew(Timer);
+	provider_timer->set_one_shot(true);
+	provider_timer->set_wait_time(0.15);
+	provider_timer->connect("timeout", callable_mp(this, &DocumentOutline::_provider_timeout));
+	add_child(provider_timer);
+	provider_listener = callable_mp(this, &DocumentOutline::_provider_event);
+	DocumentOutlineProvider::add_listener(provider_listener);
+}
+
+DocumentOutline::~DocumentOutline() {
+	DocumentOutlineProvider::remove_listener(provider_listener);
 }
 
 /*** SCRIPT EDITOR ******/

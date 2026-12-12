@@ -46,7 +46,9 @@ class FilterLineEdit;
 class HSplitContainer;
 class ItemList;
 class TabContainer;
+class Timer;
 class Tree;
+class TreeItem;
 class WindowWrapper;
 
 class ScriptEditorQuickOpen : public ConfirmationDialog {
@@ -134,8 +136,22 @@ class DocumentOutline : public VBoxContainer {
 	Control *current_editor = nullptr;
 	bool updating_outline = false;
 
+	// HTML UI (task 285): the structure of the editor's provider, when it has one. The tree's items by provider entry, and what the
+	// tree was last built from (a rebuild is skipped when neither differs).
+	Vector<TreeItem *> provider_items;
+	ObjectID built_provider_id;
+	uint32_t built_signature = 0;
+	String built_filter;
+	bool built_from_provider = false;
+	Timer *provider_timer = nullptr;
+	Callable provider_listener;
+
 	void _toggle_sort(bool p_alphabetic_sort);
 	void _tree_selected();
+	void _provider_event(int64_t p_provider_id, int p_event);
+	void _provider_timeout();
+	bool _update_from_provider(DocumentOutlineProvider *p_provider);
+	void _select_provider_caret(DocumentOutlineProvider *p_provider);
 
 protected:
 	void _notification(int p_what);
@@ -146,6 +162,7 @@ public:
 	void update_visibility();
 
 	DocumentOutline(DocumentEditorContainer *p_document_editor_container);
+	~DocumentOutline();
 };
 
 class EditorScriptCodeCompletionCache;

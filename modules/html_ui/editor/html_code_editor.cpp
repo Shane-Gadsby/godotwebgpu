@@ -30,7 +30,10 @@
 
 #include "html_code_editor.h"
 
+#include "html_breadcrumbs.h"
 #include "html_code_colors.h"
+#include "html_go_to.h"
+#include "html_outline.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -194,6 +197,7 @@ void HtmlCodeEditor::register_with_editor() {
 		highlighter.instantiate();
 		ScriptEditor::get_singleton()->register_syntax_highlighter(highlighter);
 	}
+	HtmlGoTo::register_with_editor(); // Go to symbol (task 285).
 }
 
 HtmlCodeEditor *HtmlCodeEditor::get_for(const CodeEdit *p_edit) {
@@ -262,6 +266,9 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
 	// The colour swatches and pickers (task 276) read this editor's document.
 	HtmlCodeColors::attach(this, edit);
+	// The outline panel's structure and the breadcrumbs under the code (task 285).
+	HtmlOutlineProvider::attach(this, edit);
+	HtmlBreadcrumbs::attach(this, edit);
 }
 
 void HtmlCodeEditor::_notification(int p_what) {
