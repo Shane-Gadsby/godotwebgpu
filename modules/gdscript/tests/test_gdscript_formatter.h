@@ -607,7 +607,6 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 }
 #endif // TOOLS_ENABLED
 
-
 // The `rider` preset (board task 308): what Rider's own GDScript formatter makes of a `.gd` file. Every expected text below
 // is Rider's output for that source, recorded by `webgpu_tests/gdscript_rider_format/record.sh`; the corpus tier there holds
 // many more files.
