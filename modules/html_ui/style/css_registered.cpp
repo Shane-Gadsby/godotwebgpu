@@ -318,6 +318,19 @@ bool match_item(TokenReader &r, const CssSyntaxComponent &p_comp, const StyleCon
 			if (!css_parse_color(r, p_ctx, c)) {
 				return false;
 			}
+			if (!current && k->type == CSS_TOKEN_FUNCTION) {
+				// A colour function that reads currentcolor (color-mix(), a relative colour) cannot be computed yet: keep it as written,
+				// so it resolves where the property is used, against that element's colour.
+				bool reads_current = false;
+				for (int i = start; i < r.i; i++) {
+					reads_current = reads_current || (r.t[i].type == CSS_TOKEN_IDENT && css_ascii_eq(r.t[i].value, "currentcolor"));
+				}
+				if (reads_current) {
+					r_item.kind = RegItem::RAW;
+					r_item.raw = css_serialize_tokens(r.t + start, r.i - start);
+					return true;
+				}
+			}
 			r_item.kind = RegItem::COLOR;
 			r_item.color = c;
 			r_item.current_color = current;
@@ -602,6 +615,7 @@ bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, 
 	return true;
 }
 
+// Chrome 159 counts `currentcolor` as independent (a <color> keeps the keyword and resolves it where it is used), so it registers.
 bool css_value_is_computationally_independent(const CssTokenList &p_value) {
 	for (int i = 0; i < p_value.size(); i++) {
 		const CssToken &t = p_value[i];
@@ -610,8 +624,6 @@ bool css_value_is_computationally_independent(const CssTokenList &p_value) {
 			if (f == "var" || f == "env" || f == "attr") {
 				return false;
 			}
-		} else if (t.type == CSS_TOKEN_IDENT && css_ascii_eq(t.value, "currentcolor")) {
-			return false;
 		} else if (t.type == CSS_TOKEN_DIMENSION) {
 			const String u = t.value.to_lower();
 			static const char *relative[] = { "em", "ex", "ch", "ic", "lh", "cap", "rem", "rex", "rch", "ric", "rlh", "rcap", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax" };
