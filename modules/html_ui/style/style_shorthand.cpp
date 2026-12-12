@@ -1169,6 +1169,13 @@ bool expand_animation(const CssPropertyInfo &info, const Toks &v, Vector<Longhan
 			case CSS_PROP_ANIMATION_FILL_MODE:
 				s = fills;
 				break;
+			case CSS_PROP_ANIMATION_TIMELINE:
+				s = "auto"; // the shorthand takes no timeline: it resets it, as Chrome's does (a later animation-timeline sets it)
+				break;
+			case CSS_PROP_ANIMATION_RANGE_START:
+			case CSS_PROP_ANIMATION_RANGE_END:
+				s = "normal"; // ... and the range, which is reset-only too
+				break;
 			default:
 				s = states;
 				break;

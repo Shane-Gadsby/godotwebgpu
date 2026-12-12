@@ -133,6 +133,8 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 	static const CssProp margin[4] = { CSS_PROP_MARGIN_TOP, CSS_PROP_MARGIN_RIGHT, CSS_PROP_MARGIN_BOTTOM, CSS_PROP_MARGIN_LEFT };
 	static const CssProp padding[4] = { CSS_PROP_PADDING_TOP, CSS_PROP_PADDING_RIGHT, CSS_PROP_PADDING_BOTTOM, CSS_PROP_PADDING_LEFT };
 	static const CssProp inset[4] = { CSS_PROP_TOP, CSS_PROP_RIGHT, CSS_PROP_BOTTOM, CSS_PROP_LEFT };
+	static const CssProp scroll_margin[4] = { CSS_PROP_SCROLL_MARGIN_TOP, CSS_PROP_SCROLL_MARGIN_RIGHT, CSS_PROP_SCROLL_MARGIN_BOTTOM, CSS_PROP_SCROLL_MARGIN_LEFT };
+	static const CssProp scroll_padding[4] = { CSS_PROP_SCROLL_PADDING_TOP, CSS_PROP_SCROLL_PADDING_RIGHT, CSS_PROP_SCROLL_PADDING_BOTTOM, CSS_PROP_SCROLL_PADDING_LEFT };
 	static const CssProp border_width[4] = { CSS_PROP_BORDER_TOP_WIDTH, CSS_PROP_BORDER_RIGHT_WIDTH, CSS_PROP_BORDER_BOTTOM_WIDTH, CSS_PROP_BORDER_LEFT_WIDTH };
 	static const CssProp border_style[4] = { CSS_PROP_BORDER_TOP_STYLE, CSS_PROP_BORDER_RIGHT_STYLE, CSS_PROP_BORDER_BOTTOM_STYLE, CSS_PROP_BORDER_LEFT_STYLE };
 	static const CssProp border_color[4] = { CSS_PROP_BORDER_TOP_COLOR, CSS_PROP_BORDER_RIGHT_COLOR, CSS_PROP_BORDER_BOTTOM_COLOR, CSS_PROP_BORDER_LEFT_COLOR };
@@ -170,6 +172,22 @@ CssProp css_logical_to_physical(CssProp p, bool p_rtl, uint8_t p_wm) {
 			return inset[block_start];
 		case CSS_PROP_INSET_BLOCK_END:
 			return inset[block_end];
+		case CSS_PROP_SCROLL_MARGIN_INLINE_START:
+			return scroll_margin[inline_start];
+		case CSS_PROP_SCROLL_MARGIN_INLINE_END:
+			return scroll_margin[inline_end];
+		case CSS_PROP_SCROLL_MARGIN_BLOCK_START:
+			return scroll_margin[block_start];
+		case CSS_PROP_SCROLL_MARGIN_BLOCK_END:
+			return scroll_margin[block_end];
+		case CSS_PROP_SCROLL_PADDING_INLINE_START:
+			return scroll_padding[inline_start];
+		case CSS_PROP_SCROLL_PADDING_INLINE_END:
+			return scroll_padding[inline_end];
+		case CSS_PROP_SCROLL_PADDING_BLOCK_START:
+			return scroll_padding[block_start];
+		case CSS_PROP_SCROLL_PADDING_BLOCK_END:
+			return scroll_padding[block_end];
 		case CSS_PROP_BORDER_INLINE_START_WIDTH:
 			return border_width[inline_start];
 		case CSS_PROP_BORDER_INLINE_END_WIDTH:

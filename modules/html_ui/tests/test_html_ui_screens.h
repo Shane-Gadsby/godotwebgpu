@@ -952,6 +952,42 @@ TEST_CASE("[HtmlUI][Screens] virtual cursor: the left stick moves it, slows over
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Screens] the virtual cursor drags a scrollbar thumb: A holds it, the stick moves it, and the cursor does not settle elsewhere") {
+	ActionGuard guard;
+	HtmlView::set_input_device("gamepad");
+	// A focusable scroll container: left alone, the cursor at rest over it would settle onto its centre.
+	HtmlView *view = make_view("<div id='s' tabindex='0' style='position:absolute;left:0;top:0;overflow-y:auto;width:200px;height:100px'><div style='height:400px'></div></div>", Size2(300, 200));
+	view->set_virtual_cursor_enabled(true);
+	view->set_virtual_cursor_speed(500.0f);
+	view->update_now();
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const BoxId box = view->get_layout_tree().node_to_box[s->get_node()];
+	ViewScrollbars::Geometry g;
+	REQUIRE(view->get_scrollbars().geometry(box, g));
+	const Vector2 on_thumb = g.bars[0].thumb.get_center();
+	view->set_virtual_cursor_position(on_thumb);
+	view->process_frame_for_test(0.01);
+	view->gui_input(joy_button(JoyButton::A, true));
+	CHECK(view->get_scroller().bar_dragging());
+	Input *input = Input::get_singleton();
+	input->action_press("html_ui_cursor_down", 1.0f);
+	for (int i = 0; i < 4; i++) {
+		view->process_frame_for_test(0.05); // 500 px a second down: 25 px a frame, the whole of the thumb's travel and more in four
+	}
+	input->action_release("html_ui_cursor_down");
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f)); // at the end
+	// Held and at rest on the thumb: the cursor stays where it is (it would settle on the container's centre, 50 px up).
+	const Vector2 resting = view->get_virtual_cursor_position();
+	for (int i = 0; i < 30; i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(view->get_virtual_cursor_position().distance_to(resting) < 0.5f);
+	view->gui_input(joy_button(JoyButton::A, false));
+	CHECK_FALSE(view->get_scroller().bar_dragging());
+	HtmlView::set_input_device("keyboard");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Screens] -godot-haptic fires a preset on activation from the gamepad only") {
 	ActionGuard guard;
 	HtmlView::set_input_device("gamepad");

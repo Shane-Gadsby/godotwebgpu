@@ -553,7 +553,7 @@ void HtmlView::_set_active_chain(NodeId p_node, bool p_on) {
 }
 
 void HtmlView::_mouse_motion(const Ref<InputEventMouseMotion> &p_event) {
-	update_now();
+	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (about 12 ms on 5,000 rows), on every mouse move
 	last_mouse_pos = p_event->get_position();
 	if (scroller.bar_motion(*this, p_event)) { // a scrollbar thumb is being dragged
 		accept_event();
@@ -589,7 +589,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		return;
 	}
-	update_now();
+	_update_if_pending();
 	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
 		accept_event();
 		return;
@@ -858,6 +858,22 @@ void HtmlView::_wheel(const Ref<InputEventMouseButton> &p_event) {
 void HtmlView::_touch_event(const Ref<InputEvent> &p_event) {
 	Ref<InputEventScreenTouch> t = p_event;
 	Ref<InputEventScreenDrag> d = p_event;
+	// A finger on a scrollbar works the bar: the thumb is dragged, a track or button pages or steps. The page sees nothing of it, as with a mouse.
+	if (t.is_valid() && t->is_pressed()) {
+		_update_if_pending();
+		if (scroller.bar_touch_press(*this, t->get_index(), t->get_position())) {
+			accept_event();
+			return;
+		}
+	} else if (t.is_valid()) {
+		if (scroller.bar_touch_release(*this, t->get_index())) {
+			accept_event();
+			return;
+		}
+	} else if (d.is_valid() && scroller.bar_touch_drag(*this, d->get_index(), d->get_position())) {
+		accept_event();
+		return;
+	}
 	// Pointer events, gestures, touch-action and touch drags (view/html_view_pointer.cpp): what the touch may scroll.
 	const uint8_t allowed = pointers.touch_event(*this, p_event);
 	if (t.is_valid()) {

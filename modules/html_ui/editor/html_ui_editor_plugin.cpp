@@ -38,6 +38,7 @@
 #include "style_files.h"
 #include "style_model.h"
 #include "style_patch.h"
+#include "stylesheet_colors.h"
 
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
@@ -1840,4 +1841,11 @@ void HtmlUIEditor::_audit_selected(int p_index) {
 HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	editor = memnew(HtmlUIEditor);
 	EditorDockManager::get_singleton()->add_dock(editor);
+	// The colour variables of the project's style sheets in every colour picker (stylesheet_colors.h); after the editor has finished
+	// starting, since it reads EditorFileSystem.
+	callable_mp_static(&EditorStylesheetColors::create).call_deferred();
+}
+
+HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	EditorStylesheetColors::destroy();
 }

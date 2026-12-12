@@ -1318,6 +1318,21 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			}
 			return box4_text(v);
 		}
+		case CSS_PROP_SCROLL_MARGIN_INLINE:
+		case CSS_PROP_SCROLL_MARGIN_BLOCK:
+		case CSS_PROP_SCROLL_PADDING_INLINE:
+		case CSS_PROP_SCROLL_PADDING_BLOCK: {
+			// The shorthand of two logical sides: each is read from the physical side it is for this element's direction and writing mode.
+			const bool inline_axis = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_PADDING_INLINE;
+			const bool margin = p == CSS_PROP_SCROLL_MARGIN_INLINE || p == CSS_PROP_SCROLL_MARGIN_BLOCK;
+			String v[2];
+			for (int i = 0; i < 2; i++) {
+				const CssProp logical = margin ? (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_MARGIN_INLINE_START : CSS_PROP_SCROLL_MARGIN_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_MARGIN_BLOCK_START : CSS_PROP_SCROLL_MARGIN_BLOCK_END))
+											   : (inline_axis ? (i == 0 ? CSS_PROP_SCROLL_PADDING_INLINE_START : CSS_PROP_SCROLL_PADDING_INLINE_END) : (i == 0 ? CSS_PROP_SCROLL_PADDING_BLOCK_START : CSS_PROP_SCROLL_PADDING_BLOCK_END));
+				v[i] = css_serialize_property(logical, s);
+			}
+			return v[0] == v[1] ? v[0] : v[0] + " " + v[1];
+		}
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_X:
 			return css_keyword_name(s.overscroll_behavior[0], kw_overscroll);
 		case CSS_PROP_OVERSCROLL_BEHAVIOR_Y:
