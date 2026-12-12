@@ -838,9 +838,7 @@ void HtmlView::_apply_scroll_offsets() {
 	if (layout_tree.boxes.is_empty()) {
 		return;
 	}
-	const Vector2 viewport = get_size();
-	const Vector2 max_doc(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
-	document_scroll = document_scroll.clamp(Vector2(), max_doc);
+	document_scroll = document_scroll.clamp(_min_scroll(0), _max_scroll(0));
 	layout_tree.boxes[0].scroll_offset = document_scroll;
 	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
 		Box &b = layout_tree.boxes[i];
@@ -849,14 +847,14 @@ void HtmlView::_apply_scroll_offsets() {
 		}
 		HashMap<NodeId, Vector2>::Iterator it = scroll_positions.find(b.node);
 		if (it) {
-			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
+			b.scroll_offset = it->value.clamp(_min_scroll(i), _max_scroll(i));
 			it->value = b.scroll_offset;
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
 }
 
-Vector2 HtmlView::_max_scroll(BoxId p_box) const {
+Vector2 HtmlView::_scroll_range(BoxId p_box) const {
 	if (p_box >= layout_tree.boxes.size()) {
 		return Vector2();
 	}
@@ -867,6 +865,29 @@ Vector2 HtmlView::_max_scroll(BoxId p_box) const {
 	const Box &b = layout_tree.boxes[p_box];
 	const Vector2 client = b.scrollport_rect().size;
 	return Vector2(MAX(0.0f, b.scroll_size.x - client.x), MAX(0.0f, b.scroll_size.y - client.y));
+}
+
+bool HtmlView::_scroll_rtl(BoxId p_box) const {
+	if (p_box == 0) {
+		const BoxId root = layout_tree.root();
+		return root != INVALID_BOX && layout_tree.boxes[root].style && layout_tree.boxes[root].style->direction == DIRECTION_RTL;
+	}
+	return p_box < layout_tree.boxes.size() && layout_tree.boxes[p_box].style && layout_tree.boxes[p_box].style->direction == DIRECTION_RTL;
+}
+
+Vector2 HtmlView::_max_scroll(BoxId p_box) const {
+	Vector2 r = _scroll_range(p_box);
+	if (_scroll_rtl(p_box)) {
+		r.x = 0.0f;
+	}
+	return r;
+}
+
+Vector2 HtmlView::_min_scroll(BoxId p_box) const {
+	if (_scroll_rtl(p_box)) {
+		return Vector2(-_scroll_range(p_box).x, 0.0f);
+	}
+	return Vector2();
 }
 
 Vector2 HtmlView::_scrollport_size(BoxId p_box) const {
@@ -1093,6 +1114,14 @@ String HtmlView::format_percent(double p_fraction, int p_decimals, const String 
 
 String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
 	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
+}
+
+String HtmlView::format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+	return LocaleFormat::format_currency(p_value, p_currency, p_style, p_locale);
+}
+
+String HtmlView::format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+	return LocaleFormat::format_relative_time(p_value, p_unit, p_style, p_numeric, p_locale);
 }
 
 void HtmlView::clear_fallback_fonts() {
@@ -1500,7 +1529,7 @@ void HtmlView::set_scrollbar_style(ScrollbarStyle p_style) {
 
 void HtmlView::set_scroll_offset(const Vector2 &p_offset) {
 	update_now();
-	document_scroll = p_offset.clamp(Vector2(), _max_scroll(0));
+	document_scroll = p_offset.clamp(_min_scroll(0), _max_scroll(0));
 	if (!layout_tree.boxes.is_empty()) {
 		layout_tree.boxes[0].scroll_offset = document_scroll;
 	}
@@ -1920,6 +1949,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_currency", "value", "currency", "style", "locale"), &HtmlView::format_currency, DEFVAL("symbol"), DEFVAL(String()));
+	ClassDB::bind_static_method("HtmlView", D_METHOD("format_relative_time", "value", "unit", "style", "numeric", "locale"), &HtmlView::format_relative_time, DEFVAL("long"), DEFVAL("always"), DEFVAL(String()));
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_lang"), "set_auto_lang", "get_auto_lang");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_direction"), "set_auto_direction", "get_auto_direction");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");

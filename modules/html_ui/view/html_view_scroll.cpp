@@ -170,7 +170,7 @@ void ScrollController::_collect(HtmlView &p_view, BoxId p_box, LocalVector<Candi
 	const ComputedStyle *st = snap_style(p_view, p_box);
 	ERR_FAIL_NULL(st);
 	r_port = p_view._scrollport_size(p_box);
-	r_max = p_view._max_scroll(p_box);
+	r_max = p_view._scroll_range(p_box);
 	float pad[4]; // top, right, bottom, left
 	for (int i = 0; i < 4; i++) {
 		const Length &l = st->scroll_padding[i];
@@ -288,9 +288,9 @@ bool ScrollController::compute_snap(HtmlView &p_view, BoxId p_box, const Vector2
 	Vector2 port, max;
 	_collect(p_view, p_box, cands, port, max);
 	r_result = SnapResult();
-	r_result.position = p_end.clamp(Vector2(), max);
+	r_result.position = p_end.clamp(p_view._min_scroll(p_box), p_view._max_scroll(p_box));
 	for (int axis = 0; axis < 2; axis++) {
-		if (!(axis == 0 ? st->snaps_x() : st->snaps_y())) {
+		if (!(axis == 0 ? st->snaps_x() : st->snaps_y()) || (axis == 0 && p_view._scroll_rtl(p_box))) { // (snapping across a right-to-left container is not done)
 			continue;
 		}
 		const int pick = pick_candidate(cands[axis], p_start[axis], r_result.position[axis], sign_of(p_dir[axis]), st->scroll_snap_strict == 1, port[axis]);
@@ -361,7 +361,7 @@ bool ScrollController::scroll_to(HtmlView &p_view, BoxId p_box, const Vector2 &p
 	const Vector2 max = p_view._max_scroll(p_box);
 	const Vector2 cur = _current(p_view, p_box);
 	const Vector2 base = destination(p_view, p_box);
-	Vector2 target = p_position.clamp(Vector2(), max);
+	Vector2 target = p_position.clamp(p_view._min_scroll(p_box), max);
 	bool smooth = p_behavior == BEHAVIOR_SMOOTH;
 	if (p_behavior == BEHAVIOR_AUTO && p_source != SOURCE_WHEEL && p_source != SOURCE_STICK && p_source != SOURCE_TOUCH && p_source != SOURCE_BAR) {
 		const ComputedStyle *cs = p_box == 0 ? p_view._style_of(p_view._root_element()) : p_view.layout_tree.boxes[p_box].style;
@@ -663,7 +663,7 @@ void ScrollController::after_layout(HtmlView &p_view) {
 			}
 		}
 		if (have_goal && (goal - cur).length() > 0.01f) {
-			goal = goal.clamp(Vector2(), p_view._max_scroll(box));
+			goal = goal.clamp(p_view._min_scroll(box), p_view._max_scroll(box));
 			p_view._set_scroll_quiet(box, goal);
 		}
 	}
@@ -812,7 +812,10 @@ bool ViewScrollbars::geometry(BoxId p_box, Geometry &r_geometry) {
 	const float th = room.bottom;
 	const bool room_v = tv > 0.0f, room_h = th > 0.0f;
 	const Vector2 port = pr.size - Vector2(room.left + room.right, room.top + room.bottom);
-	const Vector2 max = view->_max_scroll(p_box);
+	const Vector2 max = view->_scroll_range(p_box);
+	if (rtl) {
+		offset.x += max.x; // thumbs are placed from the left edge; the scroll origin is the right one
+	}
 	const bool over_y = size.y > port.y + 0.5f, over_x = size.x > port.x + 0.5f;
 	const bool classic_bars = room_v || room_h;
 	r_geometry = Geometry();
@@ -1263,8 +1266,11 @@ bool ViewTimelines::timeline_progress(NodeId p_subject, const AnimationDef &p_de
 		return false;
 	}
 	const int axis = src.axis;
-	const float offset = (src.scroller == 0 ? view->document_scroll : t.boxes[src.scroller].scroll_offset)[axis];
-	const float max = view->_max_scroll(src.scroller)[axis];
+	const float max = view->_scroll_range(src.scroller)[axis];
+	float offset = (src.scroller == 0 ? view->document_scroll : t.boxes[src.scroller].scroll_offset)[axis];
+	if (axis == 0 && view->_scroll_rtl(src.scroller)) {
+		offset += max; // the progress runs from the scroll origin, which is the right edge there
+	}
 	// The named ranges of the timeline, as scroll offsets: {start, end}.
 	float whole[2] = { 0.0f, max };
 	float cover[2], contain[2], entry[2], exit_range[2];

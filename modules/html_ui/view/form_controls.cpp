@@ -1190,14 +1190,17 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	const double step = p.any ? (p.max - p.min) / 100.0 : p.step;
 	double v = range_value(dom, p_node);
 	const double before = v;
+	// The track runs right to left in a right-to-left slider, so the arrows point the way the thumb moves (Up and Down do not change).
+	const ComputedStyle *rs = p_view._style_of(p_node);
+	const bool rtl = rs && rs->direction == DIRECTION_RTL;
 	switch (p_event->get_keycode()) {
 		case Key::LEFT:
 		case Key::DOWN:
-			v -= step;
+			v += (rtl && p_event->get_keycode() == Key::LEFT) ? step : -step;
 			break;
 		case Key::RIGHT:
 		case Key::UP:
-			v += step;
+			v += (rtl && p_event->get_keycode() == Key::RIGHT) ? -step : step;
 			break;
 		case Key::PAGEDOWN:
 			v -= MAX(step, (p.max - p.min) / 10.0);
@@ -1246,7 +1249,11 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 	}
 	const float r = thumb_w * 0.5f;
 	const float usable = MAX(1.0f, c.size.x - 2.0f * r);
-	const double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
+	double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
+	const ComputedStyle *rs = p_view._style_of(p_node);
+	if (rs && rs->direction == DIRECTION_RTL) {
+		t = 1.0 - t; // the minimum is at the right
+	}
 	const RangeParams p = range_params(dom, p_node);
 	const double v = range_snap(p, p.min + t * (p.max - p.min));
 	const String nv = format_number(v);

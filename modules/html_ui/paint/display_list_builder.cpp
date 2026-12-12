@@ -1430,7 +1430,7 @@ class Builder {
 		if (p_horizontal && p_scroll_size.x > p_client.size.x + 0.5f && p_client.size.x > 0.0f) {
 			const float len = MAX(24.0f, p_client.size.x * p_client.size.x / p_scroll_size.x);
 			const float range = p_scroll_size.x - p_client.size.x;
-			const float t = range > 0.0f ? CLAMP(p_offset.x / range, 0.0f, 1.0f) : 0.0f;
+			const float t = range > 0.0f ? CLAMP((p_rtl ? p_offset.x + range : p_offset.x) / range, 0.0f, 1.0f) : 0.0f; // right-to-left: the offset is zero at the right edge
 			PaintOp op;
 			op.type = PAINT_BOX;
 			op.shape.rect = Rect2(p_client.position.x + 2.0f + (p_client.size.x - 4.0f - len) * t, p_client.position.y + p_client.size.y - 8.0f, len, 6.0f);

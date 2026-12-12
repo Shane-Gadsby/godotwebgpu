@@ -760,7 +760,7 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 		const Box &box = p_view.layout_tree.boxes[b];
 		Rect2 r;
 		bool can_x = false, can_y = false;
-		const Vector2 max_scroll = p_view._max_scroll(b);
+		const Vector2 max_scroll = p_view._scroll_range(b);
 		if (b == 0) {
 			r = Rect2(Vector2(), p_view.get_size());
 			const ComputedStyle *root_style = p_view.layout_tree.root() != INVALID_BOX ? p_view.layout_tree.boxes[p_view.layout_tree.root()].style : nullptr;

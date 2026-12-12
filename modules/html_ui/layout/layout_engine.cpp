@@ -798,6 +798,11 @@ void LayoutEngine::move_box(BoxId p_box, const Vector2 &p_delta) {
 
 namespace {
 
+// The document scrolls from its right edge when the root element is right-to-left.
+bool root_is_rtl(const LayoutTree &p_tree) {
+	return p_tree.boxes.size() > 1 && p_tree.boxes[1].style && p_tree.boxes[1].style->direction == DIRECTION_RTL;
+}
+
 // Ink/scrollable overflow of a subtree in view space, and the scroll sizes of scroll containers.
 Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 	Box &bx = p_ctx.b(p_box);
@@ -836,6 +841,10 @@ Rect2 compute_overflow(FlowCtx &p_ctx, BoxId p_box) {
 		}
 		Rect2 all = have_children ? own.merge(children_ink) : own;
 		bx2.scroll_size = Vector2(MAX(pr.size.x, all.position.x + all.size.x - pr.position.x), MAX(pr.size.y, all.position.y + all.size.y - pr.position.y));
+		if (bx2.style->direction == DIRECTION_RTL) {
+			// The scroll origin is the right edge: content reaches the other way, and what is past the origin is not scrollable (CSSOM View).
+			bx2.scroll_size.x = MAX(pr.size.x, pr.position.x - all.position.x + pr.size.x);
+		}
 		p_ctx.tree.scroll_containers.push_back(p_box);
 	} else {
 		bx2.scroll_size = Vector2(bx2.scrollport_rect().size.x, bx2.scrollport_rect().size.y);
@@ -894,6 +903,9 @@ void FlowCtx::layout_root(const Vector2 &p_viewport) {
 	tree.scroll_containers.clear();
 	Rect2 ink = compute_overflow(*this, 0);
 	tree.document_scroll_size = Vector2(MAX(icb.x, ink.position.x + ink.size.x - tree.boxes[0].scrollbar.left), MAX(icb.y, ink.position.y + ink.size.y));
+	if (root_is_rtl(tree)) {
+		tree.document_scroll_size.x = MAX(icb.x, icb.x - (ink.position.x - tree.boxes[0].scrollbar.left));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1367,6 +1379,10 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	Rect2 ink = compute_overflow(ctx, 0);
 	const EdgeSizes &doc_bars = r_tree.boxes[0].scrollbar;
 	r_tree.document_scroll_size = Vector2(MAX(p_viewport.x - doc_bars.left - doc_bars.right, ink.position.x + ink.size.x - doc_bars.left), MAX(p_viewport.y - doc_bars.top - doc_bars.bottom, ink.position.y + ink.size.y));
+	if (root_is_rtl(r_tree)) {
+		const float port_w = p_viewport.x - doc_bars.left - doc_bars.right;
+		r_tree.document_scroll_size.x = MAX(port_w, port_w - (ink.position.x - doc_bars.left));
+	}
 	return true;
 }
 

@@ -590,7 +590,13 @@ private:
 	Rect2 _focus_rect(HtmlUI::NodeId p_node) const;
 
 	// Scroll helpers
+	// The offset range of a scroll container: [_min_scroll, _max_scroll]. Offsets are CSSOM View's scrollLeft and scrollTop: zero at the
+	// scroll origin, which is the right edge of a right-to-left container (and of the document when the root element is one), so
+	// x runs from minus the range to zero there. _scroll_range is the size of the range (what there is to scroll).
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 _min_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 _scroll_range(HtmlUI::BoxId p_box) const;
+	bool _scroll_rtl(HtmlUI::BoxId p_box) const;
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
 	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
@@ -665,6 +671,8 @@ public:
 	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());
 	static String format_percent(double p_fraction, int p_decimals = 0, const String &p_locale = String());
 	static String format_date(double p_unix_time, const String &p_style = "medium", const String &p_locale = String());
+	static String format_currency(double p_value, const String &p_currency, const String &p_style = "symbol", const String &p_locale = String());
+	static String format_relative_time(double p_value, const String &p_unit, const String &p_style = "long", const String &p_numeric = "always", const String &p_locale = String());
 	// Text that does not fit its box (a translation that came out longer): view/html_text_overflow.cpp.
 	void set_report_text_overflow(bool p_enabled);
 	bool get_report_text_overflow() const { return report_text_overflow; }

@@ -1314,7 +1314,7 @@ public:
 		}
 		HashMap<NodeId, BoxId>::ConstIterator it = layout.node_to_box.find(e);
 		if (it) {
-			const Vector2 max_scroll = view._max_scroll(it->value);
+			const Vector2 max_scroll = view._scroll_range(it->value);
 			const ComputedStyle *st = style_of(e);
 			if (st && st->is_scroll_container()) {
 				if (max_scroll.y > 0) {

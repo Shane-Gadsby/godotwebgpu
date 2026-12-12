@@ -675,7 +675,7 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 	}
 	for (; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
 		const Box &box = layout_tree.boxes[b];
-		const Vector2 max_scroll = _max_scroll(b);
+		const Vector2 max_scroll = _scroll_range(b);
 		const Vector2 cur = b == 0 ? document_scroll : box.scroll_offset;
 		bool can_y = false, can_x = false;
 		if (b == 0) {
@@ -689,7 +689,8 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 			can_x = (box.style->overflow_x == OVERFLOW_AUTO || box.style->overflow_x == OVERFLOW_SCROLL) && max_scroll.x > 0.0f;
 		}
 		const bool y_ok = p_delta.y != 0.0f && can_y && (p_delta.y > 0.0f ? cur.y < max_scroll.y - 0.01f : cur.y > 0.01f);
-		const bool x_ok = p_delta.x != 0.0f && can_x && (p_delta.x > 0.0f ? cur.x < max_scroll.x - 0.01f : cur.x > 0.01f);
+		const Vector2 lo = _min_scroll(b), hi = _max_scroll(b);
+		const bool x_ok = p_delta.x != 0.0f && can_x && (p_delta.x > 0.0f ? cur.x < hi.x - 0.01f : cur.x > lo.x + 0.01f);
 		if (y_ok || x_ok) {
 			return b;
 		}
@@ -711,7 +712,7 @@ bool HtmlView::_scroll_box_by(BoxId p_box, const Vector2 &p_delta) {
 		return false;
 	}
 	const Vector2 cur = p_box == 0 ? document_scroll : layout_tree.boxes[p_box].scroll_offset;
-	const Vector2 target = (cur + p_delta).clamp(Vector2(), _max_scroll(p_box));
+	const Vector2 target = (cur + p_delta).clamp(_min_scroll(p_box), _max_scroll(p_box));
 	if (target == cur) {
 		return false;
 	}
@@ -844,7 +845,7 @@ bool HtmlView::_page_scroll(int p_direction) {
 	BoxId first_scrollable = INVALID_BOX;
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(start);
 	for (BoxId b = it ? it->value : INVALID_BOX; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
-		const Vector2 max_scroll = _max_scroll(b);
+		const Vector2 max_scroll = _scroll_range(b);
 		const bool scrollable = max_scroll.x > 0.0f || max_scroll.y > 0.0f;
 		if (!scrollable || (b != 0 && !(layout_tree.boxes[b].style && layout_tree.boxes[b].style->is_scroll_container()))) {
 			continue;
@@ -862,7 +863,7 @@ bool HtmlView::_page_scroll(int p_direction) {
 	}
 	const BoxId box = first_scrollable;
 	const ComputedStyle *snap = HtmlUI::ScrollController::snap_style(*this, box);
-	const Vector2 max_scroll = _max_scroll(box);
+	const Vector2 max_scroll = _scroll_range(box);
 	const Vector2 port = _scrollport_size(box);
 	const bool horizontal = snap ? (snap->snaps_x() && !snap->snaps_y()) || (snap->snaps_x() && max_scroll.y <= 0.0f) : max_scroll.y <= 0.0f;
 	const Vector2 delta = horizontal ? Vector2(p_direction * port.x * 0.875f, 0) : Vector2(0, p_direction * port.y * 0.875f);
@@ -1201,7 +1202,7 @@ void HtmlView::scroll_node_into_view(NodeId p_node, bool p_align_start) {
 	// Innermost scroll container first, then outwards to the document. After each scroll the target's on-screen rectangle
 	// is read again, because moving an inner container moves the target inside the outer ones too.
 	for (BoxId b = layout_tree.boxes[it->value].parent; b != INVALID_BOX; b = layout_tree.boxes[b].parent) {
-		const Vector2 max_scroll = _max_scroll(b);
+		const Vector2 max_scroll = _scroll_range(b);
 		if (max_scroll.x <= 0.0f && max_scroll.y <= 0.0f) {
 			continue;
 		}
