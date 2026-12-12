@@ -149,6 +149,12 @@ public:
 	static String builtin_label(const String &p_family, const String &p_token);
 	// The built-in Kenney vector glyph as inline <svg> markup (paths in `currentColor`), or "" when the token has none.
 	static String builtin_svg(const String &p_family, const String &p_token);
+	// Whether this build carries the built-in glyphs (the `html_ui_input_glyphs` scons option, on by default). Without them every
+	// prompt that no glyph set supplies art for is text.
+	static bool has_builtin_glyphs();
+	// Names the operating system whose keyboard the prompts speak ("macOS" has Command and Option; anything else Meta or Windows and
+	// Alt), or "" for the machine's own. For tests of a layout the machine does not have.
+	static void set_platform_override(const String &p_os_name);
 	// Whether the built-in set draws icons (project setting `html_ui/input/glyph_style`: Icons, the default, or Text).
 	static bool icons_enabled();
 	// Changes whenever the bindings of an action do (an InputMap edit, a remap), so a view can notice without a signal.

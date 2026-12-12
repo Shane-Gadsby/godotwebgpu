@@ -128,6 +128,7 @@ KEYBOARD = {
     "Ctrl": "ctrl",
     "Alt": "alt",
     "Meta": "win",
+    "Windows": "win",
     "Command": "command",
     "Option": "option",
     "CapsLock": "capslock",

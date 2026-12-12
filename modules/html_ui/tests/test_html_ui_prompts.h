@@ -34,7 +34,9 @@
 
 #include "core/input/input.h"
 #include "core/input/input_event.h"
+#include "core/config/engine.h"
 #include "core/input/input_map.h"
+#include "core/os/os.h"
 #include "core/object/callable_mp.h"
 #include "core/string/translation.h"
 #include "core/string/translation_server.h"
@@ -494,6 +496,152 @@ TEST_CASE("[HtmlUI][Prompts] :-godot-device() knows the families, and input_devi
 	view->gui_input(TestHtmlUIScreens::joy_button(JoyButton::A, true));
 	CHECK(HtmlView::get_input_device() == "gamepad");
 	memdelete(view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Task 300: the glyph build option, the Apple keyboard, the clock of the hysteresis
+
+// Puts the keyboard the prompts speak back to the machine's own.
+struct PlatformGuard {
+	explicit PlatformGuard(const String &p_os) { HtmlInputGlyphs::set_platform_override(p_os); }
+	~PlatformGuard() { HtmlInputGlyphs::set_platform_override(String()); }
+};
+
+TEST_CASE("[HtmlUI][Prompts] the glyph build option: without the bundled art a prompt is text, with it a prompt is vector art") {
+	DeviceGuard device;
+	ActionGuard guard;
+	guard.add("p_opt_pad", joy_button(JoyButton::A, true));
+	guard.add("p_opt_key", key(Key::ENTER));
+	guard.add("p_opt_mod", key(Key::META));
+	Ref<HtmlInputGlyphs> g;
+	g.instantiate();
+	Dictionary pad = g->describe_action("p_opt_pad", "gamepad", "playstation");
+	Dictionary kb = g->describe_action("p_opt_key", "keyboard", "generic");
+	HtmlView::set_input_device("gamepad", "playstation");
+	HtmlView *view = make_view("<godot-input id='pad' action='p_opt_pad'></godot-input><godot-input id='kb' action='p_opt_key' device='keyboard'></godot-input>");
+	if (HtmlInputGlyphs::has_builtin_glyphs()) {
+		// The default build (html_ui_input_glyphs=yes) carries the art.
+		CHECK_FALSE(HtmlInputGlyphs::builtin_svg("keyboard", "Enter").is_empty());
+		CHECK(String(pad["kind"]) == "svg");
+		CHECK(String(kb["kind"]) == "svg");
+		CHECK(view->get_element_by_id("pad")->get_attribute("data-glyph-kind") == "svg");
+		CHECK(view->query_selector_all("#pad > svg").size() == 1);
+	} else {
+		// html_ui_input_glyphs=no: no table in the binary, the text caps of the Text glyph style, the label still names the input.
+		CHECK(HtmlInputGlyphs::builtin_svg("keyboard", "Enter").is_empty());
+		CHECK(HtmlInputGlyphs::builtin_svg("xbox", "south").is_empty());
+		CHECK(HtmlInputGlyphs::builtin_svg("mouse", "mouse_left").is_empty());
+		CHECK(String(pad["kind"]) == "text");
+		CHECK(String(pad["label"]) == "Cross");
+		CHECK(String(kb["kind"]) == "text");
+		CHECK(String(kb["label"]) == "Enter");
+		CHECK(view->get_element_by_id("pad")->get_attribute("data-glyph-kind") == "text");
+		CHECK(view->get_element_by_id("pad")->get_attribute("data-glyph-label") == "Cross");
+		CHECK(view->query_selector_all("#pad > svg").size() == 0);
+		CHECK(view->query_selector_all("#pad > span.-godot-glyph").size() == 1);
+		CHECK(view->query_selector_all("#kb > span.-godot-glyph").size() == 1);
+		// A set that brings its own art still draws it.
+		g->set_svg("playstation", "south", "<svg viewBox=\"0 0 8 8\"><path d=\"M0 0 L8 8\"/></svg>");
+		CHECK(String(g->describe_action("p_opt_pad", "gamepad", "playstation")["kind"]) == "svg");
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Prompts] an Apple keyboard has Command and Option, with glyphs of their own; other keyboards keep Meta, Windows and Alt") {
+	DeviceGuard device;
+	ActionGuard guard;
+	guard.add("p_cmd_key", key(Key::META));
+	guard.add("p_opt_key", key(Key::ALT));
+	Ref<InputEventKey> chord = key(Key::K);
+	chord->set_meta_pressed(true);
+	chord->set_alt_pressed(true);
+	guard.add("p_chord_mac", chord);
+	Ref<InputEventKey> autoremap = key(Key::S);
+	autoremap->set_command_or_control_autoremap(true);
+	guard.add("p_save", autoremap);
+	Ref<HtmlInputGlyphs> g;
+	g.instantiate();
+	const auto modifier_labels = [&](const char *p_action) {
+		Vector<String> out;
+		Dictionary d = g->describe_action(p_action, "keyboard", "generic");
+		Array mods = d["modifiers"];
+		for (int i = 0; i < mods.size(); i++) {
+			out.push_back(String(Dictionary(mods[i])["token"]));
+		}
+		return String(",").join(out);
+	};
+
+	SUBCASE("macOS") {
+		PlatformGuard mac("macOS");
+		CHECK(HtmlInputGlyphs::token_for_event(key(Key::META)) == "Command");
+		CHECK(HtmlInputGlyphs::token_for_event(key(Key::ALT)) == "Option");
+		Dictionary cmd = g->describe_action("p_cmd_key", "keyboard", "generic");
+		Dictionary opt = g->describe_action("p_opt_key", "keyboard", "generic");
+		CHECK(String(cmd["token"]) == "Command");
+		CHECK(String(cmd["label"]) == "Command");
+		CHECK(String(opt["token"]) == "Option");
+		CHECK(String(opt["label"]) == "Option");
+		CHECK(modifier_labels("p_chord_mac") == "Option,Command"); // Alt then Meta, as the key caps read on a Mac keyboard
+		CHECK(modifier_labels("p_save") == "Command"); // Ctrl or Cmd on every platform is Command here
+		Dictionary save = g->describe_action("p_save", "keyboard", "generic");
+		CHECK(String(save["token"]) == "S");
+		if (HtmlInputGlyphs::has_builtin_glyphs()) {
+			// Their own art, not the Windows logo or the plain Alt key.
+			const String command_svg = HtmlInputGlyphs::builtin_svg("keyboard", "Command");
+			const String option_svg = HtmlInputGlyphs::builtin_svg("keyboard", "Option");
+			CHECK_FALSE(command_svg.is_empty());
+			CHECK_FALSE(option_svg.is_empty());
+			CHECK(command_svg != HtmlInputGlyphs::builtin_svg("keyboard", "Meta"));
+			CHECK(option_svg != HtmlInputGlyphs::builtin_svg("keyboard", "Alt"));
+			CHECK(String(cmd["kind"]) == "svg");
+			CHECK(String(cmd["svg"]) == command_svg);
+			CHECK(String(opt["svg"]) == option_svg);
+			Array mods = Dictionary(g->describe_action("p_chord_mac", "keyboard", "generic"))["modifiers"];
+			REQUIRE(mods.size() == 2);
+			CHECK(String(Dictionary(mods[0])["svg"]) == option_svg);
+			CHECK(String(Dictionary(mods[1])["svg"]) == command_svg);
+		}
+		// In a view: the glyph element carries the token and the accessible name speaks it.
+		HtmlView::set_input_device("keyboard", "generic");
+		HtmlView *view = make_view("<godot-input id='c' action='p_cmd_key'></godot-input><godot-input id='save' action='p_save'></godot-input>");
+		CHECK(view->get_element_by_id("c")->get_attribute("data-glyph-token") == "Command");
+		CHECK(view->get_element_by_id("c")->get_attribute("data-glyph-label") == "Command");
+		CHECK(view->get_element_by_id("save")->get_attribute("data-glyph-label") == "Command+S");
+		memdelete(view);
+	}
+	SUBCASE("Linux and Windows") {
+		PlatformGuard other("Linux");
+		CHECK(HtmlInputGlyphs::token_for_event(key(Key::META)) == "Meta");
+		CHECK(HtmlInputGlyphs::token_for_event(key(Key::ALT)) == "Alt");
+		CHECK(modifier_labels("p_chord_mac") == "Alt,Meta");
+		CHECK(modifier_labels("p_save") == "Ctrl"); // the autoremapped Ctrl or Cmd is Ctrl
+		PlatformGuard windows("Windows");
+		CHECK(HtmlInputGlyphs::token_for_event(key(Key::META)) == "Windows");
+		CHECK(modifier_labels("p_chord_mac") == "Alt,Windows");
+		if (HtmlInputGlyphs::has_builtin_glyphs()) {
+			CHECK(HtmlInputGlyphs::builtin_svg("keyboard", "Windows") == HtmlInputGlyphs::builtin_svg("keyboard", "Meta"));
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][Prompts] the hysteresis runs on the wall clock: a paused or slowed game does not stretch the burst window") {
+	// The window exists to tell a hand's burst of movement from a desk's shake, so it counts the player's time, not the game's:
+	// the pause menu is where prompts matter most, and it runs with the game's clock stopped. note_event() defaults to the
+	// operating system's tick count, which Engine::time_scale does not touch.
+	DeviceGuard device;
+	using D = HtmlInputDevice;
+	struct TimeScaleGuard {
+		double saved = Engine::get_singleton()->get_time_scale();
+		~TimeScaleGuard() { Engine::get_singleton()->set_time_scale(saved); }
+	} time_scale;
+	Engine::get_singleton()->set_time_scale(0.0); // as a pause menu that stops the game's time leaves it
+	D::set_device(D::DEVICE_GAMEPAD, D::FAMILY_XBOX, 0);
+	CHECK_FALSE(D::note_event(motion(7))); // the default clock
+	OS::get_singleton()->delay_usec(350 * 1000); // past the 300 ms window on the wall clock; the game clock has not moved
+	CHECK_FALSE(D::note_event(motion(7.5f))); // a new burst: 7.5, not 14.5
+	CHECK(D::get_device() == D::DEVICE_GAMEPAD);
+	CHECK(D::note_event(motion(6))); // the same burst, straight away: 13.5, the player moved the mouse
+	CHECK(D::get_device() == D::DEVICE_KEYBOARD);
 }
 
 } // namespace TestHtmlUIPrompts
