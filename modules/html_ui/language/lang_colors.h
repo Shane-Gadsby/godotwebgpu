@@ -96,4 +96,12 @@ double lang_contrast_threshold(bool p_large_text);
 // that does not resolve are not known, so they give no warning (the cascade may put them together elsewhere).
 Vector<LangDiagnostic> lang_find_contrast_problems(const LangDocument &p_doc, const Vector<LangColorSpan> &p_colors);
 
+// The same warning across the cascade, for an HTML document (task 310): a text colour set by one rule on elements whose background comes
+// from another rule or from an ancestor. Each element of the page is given the winning `color` (by specificity, then order, inherited)
+// and the nearest opaque background of itself or its ancestors, among the page's own top level <style> rules (not those inside an
+// at-rule, whose condition is not known); an element that holds text of its own and whose two colours are too close puts a warning on
+// the text colour that wins for it. A pair that is in one rule is the first function's, not repeated; so is a text colour it warned
+// about. Nothing for a style sheet, a page with no such rules, or one with more than p_max_elements elements.
+Vector<LangDiagnostic> lang_find_cascade_contrast_problems(const LangDocument &p_doc, const Vector<LangColorSpan> &p_colors, const Vector<LangDiagnostic> &p_known, int p_max_elements = 4000);
+
 } // namespace HtmlUI

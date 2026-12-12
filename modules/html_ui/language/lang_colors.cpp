@@ -30,6 +30,8 @@
 
 #include "lang_colors.h"
 
+#include "../dom/html_dom.h"
+#include "../dom/html_parser.h"
 #include "../style/css_values.h"
 
 #include "core/math/math_funcs.h"
@@ -727,6 +729,165 @@ Vector<LangDiagnostic> lang_find_contrast_problems(const LangDocument &p_doc, co
 		d.value = p.text->text;
 		d.selector = rule.prelude_span.is_valid() && rule.prelude_span.end <= sheets[p.sheet].data.source.length() ? sheets[p.sheet].data.source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges() : String();
 		out.push_back(d);
+	}
+	return out;
+}
+
+Vector<LangDiagnostic> lang_find_cascade_contrast_problems(const LangDocument &p_doc, const Vector<LangColorSpan> &p_colors, const Vector<LangDiagnostic> &p_known, int p_max_elements) {
+	Vector<LangDiagnostic> out;
+	const String ext = p_doc.get_path().get_extension().to_lower();
+	if (ext != "html" && ext != "htm") {
+		return out;
+	}
+	const Vector<LangSheet> &sheets = p_doc.get_sheets();
+	// The rules that set a colour or a background, with the declaration that wins in each.
+	struct Candidate {
+		int sheet = -1;
+		int rule = -1;
+		int order = 0;
+		const LangColorSpan *span = nullptr;
+	};
+	Vector<Candidate> texts;
+	Vector<Candidate> backgrounds;
+	for (const LangColorSpan &s : p_colors) {
+		if (s.sheet < 0 || s.rule < 0 || !s.direct || s.sheet >= sheets.size() || s.rule >= sheets[s.sheet].data.rules.size()) {
+			continue;
+		}
+		const LangSheet &sheet = sheets[s.sheet];
+		const CssRule &rule = sheet.data.rules[s.rule];
+		if (sheet.declarations_only || rule.type != CSS_RULE_STYLE || rule.selectors.selectors.is_empty() || !sheet.data.top_level.has(s.rule)) {
+			continue;
+		}
+		const bool is_text = s.property == "color";
+		const bool is_background = s.property == "background-color" || s.property == "background";
+		if (!is_text && !is_background) {
+			continue;
+		}
+		Vector<Candidate> &list = is_text ? texts : backgrounds;
+		Candidate c;
+		c.sheet = s.sheet;
+		c.rule = s.rule;
+		c.order = s.range.begin;
+		c.span = &s;
+		// Spans are in position order: the later declaration of the property in a rule replaces the earlier.
+		bool replaced = false;
+		for (int i = 0; i < list.size(); i++) {
+			if (list[i].sheet == c.sheet && list[i].rule == c.rule) {
+				list.write[i] = c;
+				replaced = true;
+				break;
+			}
+		}
+		if (!replaced) {
+			list.push_back(c);
+		}
+	}
+	if (texts.is_empty() || backgrounds.is_empty() || texts.size() + backgrounds.size() > 600) {
+		return out;
+	}
+	Dom dom;
+	if (html_parse_document(p_doc.get_text(), dom) != OK || dom.size() > (uint32_t)p_max_elements * 2) {
+		return out;
+	}
+
+	// Which candidate wins for an element: the highest specificity of a matching selector, then the later in the document.
+	const auto winner = [&](const Vector<Candidate> &p_list, NodeId p_element) -> const Candidate * {
+		const Candidate *best = nullptr;
+		uint32_t best_specificity = 0;
+		for (const Candidate &c : p_list) {
+			uint32_t specificity = 0;
+			bool matched = false;
+			for (const Selector &selector : sheets[c.sheet].data.rules[c.rule].selectors.selectors) {
+				if (selector.pseudo_element == PSEUDO_ELEMENT_NONE && (!matched || selector.specificity > specificity) && css_selector_matches(selector, dom, p_element)) {
+					matched = true;
+					specificity = selector.specificity;
+				}
+			}
+			if (matched && (!best || specificity > best_specificity || (specificity == best_specificity && c.order > best->order))) {
+				best = &c;
+				best_specificity = specificity;
+			}
+		}
+		return best;
+	};
+
+	struct Resolved {
+		const Candidate *text = nullptr;
+		const Candidate *background = nullptr;
+		bool background_unknown = false; // The nearest background is not opaque: nothing can be said below it.
+	};
+	HashMap<NodeId, Resolved> resolved;
+	HashSet<int> reported; // Text colours already warned about, by the start of their range.
+	for (const LangDiagnostic &d : p_known) {
+		reported.insert(d.range.begin);
+	}
+	int elements = 0;
+	// Documents order puts a parent before its children, so the parent's answer is there when the child asks.
+	for (uint32_t i = 0; i < dom.size(); i++) {
+		if (!dom.is_alive(i)) {
+			continue;
+		}
+		const Node &n = dom.get(i);
+		if (n.type != NODE_ELEMENT) {
+			continue;
+		}
+		if (++elements > p_max_elements) {
+			return Vector<LangDiagnostic>();
+		}
+		Resolved r;
+		if (n.parent != INVALID_NODE && resolved.has(n.parent)) {
+			r = resolved[n.parent];
+		}
+		if (const Candidate *t = winner(texts, i)) {
+			r.text = t;
+		}
+		if (const Candidate *b = winner(backgrounds, i)) {
+			r.background = b;
+			r.background_unknown = b->span->color.a < 0.9995f;
+		}
+		resolved[i] = r;
+		if (!r.text || !r.background || r.background_unknown || (r.text->sheet == r.background->sheet && r.text->rule == r.background->rule)) {
+			continue;
+		}
+		if (reported.has(r.text->span->range.begin)) {
+			continue;
+		}
+		// Only an element with text of its own shows its colour.
+		bool has_text = false;
+		for (NodeId c = n.first_child; c != INVALID_NODE && !has_text; c = dom.get(c).next_sibling) {
+			const Node &child = dom.get(c);
+			has_text = child.type == NODE_TEXT && !child.text.strip_edges().is_empty();
+		}
+		if (!has_text) {
+			continue;
+		}
+		const LangColorSpan &text = *r.text->span;
+		const LangColorSpan &background = *r.background->span;
+		Color foreground = text.color;
+		if (foreground.a < 0.9995f) {
+			foreground = background.color.lerp(Color(foreground.r, foreground.g, foreground.b, 1.0f), foreground.a);
+		}
+		const CssRule &text_rule = sheets[r.text->sheet].data.rules[r.text->rule];
+		const bool large = large_text(text_rule);
+		const double needed = lang_contrast_threshold(large);
+		const double ratio = lang_contrast_ratio(foreground, background.color);
+		if (ratio + 1e-9 >= needed) {
+			continue;
+		}
+		const CssRule &background_rule = sheets[r.background->sheet].data.rules[r.background->rule];
+		const auto selector_of = [&](const LangSheet &p_sheet, const CssRule &p_rule) {
+			return p_rule.prelude_span.is_valid() && p_rule.prelude_span.end <= p_sheet.data.source.length() ? p_sheet.data.source.substr(p_rule.prelude_span.begin, p_rule.prelude_span.end - p_rule.prelude_span.begin).strip_edges() : String();
+		};
+		LangDiagnostic d;
+		d.severity = SEVERITY_WARNING;
+		d.range = text.range;
+		d.code = "css.low-contrast";
+		d.message = vformat("Low contrast: %s text on the %s background of %s (on <%s>) is %s:1 (WCAG AA needs %s:1%s).", text.text, background.text, selector_of(sheets[r.background->sheet], background_rule), String(n.tag), trim_number(Math::floor(ratio * 100.0) / 100.0, 2), trim_number(needed, 1), large ? " for large text" : "");
+		d.property = "color";
+		d.value = text.text;
+		d.selector = selector_of(sheets[r.text->sheet], text_rule);
+		out.push_back(d);
+		reported.insert(text.range.begin); // One warning for a text colour, however many elements it fails on.
 	}
 	return out;
 }

@@ -300,6 +300,53 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] WCAG contrast: the ratio, and a warning
 	CHECK_EQ(page->get_text_in(page_problems[0].range), String("#aaa"));
 }
 
+static Vector<String> cascade_problems(const String &p_path, const String &p_text, Vector<String> *r_per_rule = nullptr) {
+	const Ref<LangDocument> doc = LangDocument::analyse(p_path, p_text);
+	const StylesheetVariableIndex index = index_of(doc);
+	const Vector<LangColorSpan> spans = lang_find_colors(**doc, &index);
+	const Vector<LangDiagnostic> known = lang_find_contrast_problems(**doc, spans);
+	if (r_per_rule) {
+		for (const LangDiagnostic &d : known) {
+			r_per_rule->push_back(d.value);
+		}
+	}
+	Vector<String> out;
+	for (const LangDiagnostic &d : lang_find_cascade_contrast_problems(**doc, spans, known)) {
+		CHECK_EQ(d.code, String("css.low-contrast"));
+		CHECK_EQ(doc->get_text_in(d.range), d.value);
+		out.push_back(d.selector + " " + d.value);
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][EditorTools][Colors] contrast across the cascade: the text colour of one rule on the background of another, or of an ancestor") {
+	const String head = "<style>\n.hero { background-color: #ffffff; }\n.hero p { color: #888888; }\n.fine { color: #000000; }\n</style>\n";
+	// A text colour of one rule on a background another rule gives the parent.
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", head + "<div class=\"hero\"><p>Hello</p></div>")), String(".hero p #888888"));
+	// No element has both: nothing to say. An element with no text of its own shows no colour either.
+	CHECK(cascade_problems("res://t.html", head + "<div class=\"hero\"><span class=\"fine\">ok</span></div>").is_empty());
+	CHECK(cascade_problems("res://t.html", head + "<div class=\"hero\"><p></p></div>").is_empty());
+	CHECK(cascade_problems("res://t.html", head + "<p>Hello</p>").is_empty());
+	// The colour is inherited from an ancestor, the background too.
+	const String inherited = "<style>\nbody { color: #999999; }\n.panel { background: #ffffff; }\n</style>\n<body><div class=\"panel\"><section><b>text</b></section></div></body>";
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", inherited)), String("body #999999"));
+	// The winner is by specificity, then by order: a more specific black beats the grey that comes later.
+	const String specific = "<style>\n.hero { background: #fff; }\n.hero p { color: #000; }\np { color: #888; }\n#x { color: #888 }\n</style>\n";
+	CHECK(cascade_problems("res://t.html", specific + "<div class=\"hero\"><p>a</p></div>").is_empty());
+	CHECK_EQ(String(",").join(cascade_problems("res://t.html", specific + "<div class=\"hero\"><p id=\"x\">a</p></div>")), String("#x #888"));
+	// A background that is not opaque says nothing about what is below it; a rule that has both is the per-rule check's, not repeated.
+	CHECK(cascade_problems("res://t.html", "<style>.hero { background: rgb(255 255 255 / 0.5); }\np { color: #888; }</style><div class=\"hero\"><p>a</p></div>").is_empty());
+	Vector<String> per_rule;
+	CHECK(cascade_problems("res://t.html", "<style>p { color: #888; background: #fff; }</style><p>a</p>", &per_rule).is_empty());
+	CHECK_EQ(per_rule.size(), 1);
+	// A rule inside an at-rule has a condition nobody knows here, and a style sheet has no elements.
+	CHECK(cascade_problems("res://t.html", "<style>.hero { background: #fff; }\n@media (min-width: 1px) { p { color: #888; } }</style><div class=\"hero\"><p>a</p></div>").is_empty());
+	CHECK(cascade_problems("res://t.css", ".hero { background: #fff; }\n.hero p { color: #888; }").is_empty());
+	// The warning is one per text colour, however many elements it fails on, and says whose background it is.
+	const Vector<String> many = cascade_problems("res://t.html", head + "<div class=\"hero\"><p>a</p><p>b</p><p>c</p></div>");
+	CHECK_EQ(many.size(), 1);
+}
+
 // ---- The editor ----
 
 static CodeEdit *make_edit(const String &p_path, const String &p_text) {
@@ -442,7 +489,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a click on a swatch opens th
 	close_edit(edit);
 }
 
-TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the variable's colour; a plain pick replaces it, a variable of the picker's list writes var(--name)") {
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the variable's colour; a plain pick edits the variable, Shift+click replaces the use, a variable of the picker's list writes var(--name)") {
 	const String css = ":root { --brand: #3366ff; --ink: #222; }\n.a { color: var(--brand); }\n";
 	CodeEdit *edit = make_edit("res://t.css", css);
 	show_edit(edit);
@@ -455,14 +502,35 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the var
 	// The swatch of the variable's own declaration is a swatch too.
 	CHECK_EQ(colors->get_colors()[0].text, String("#3366ff"));
 
+	// A plain pick on the var() changes --brand, in the notation it was written in, and leaves the use as it is.
 	REQUIRE(colors->open_picker(2));
 	CHECK(near(colors->get_picker()->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
-	// A variable chosen in the picker comes first and says which, then the colour.
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #00ff00; --ink: #222; }"));
+	CHECK_EQ(edit->get_line(1), String(".a { color: var(--brand); }"));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(1, 0, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #ff0000; --ink: #222; }"));
+	colors->close_picker();
+	edit->undo();
+	CHECK_EQ(edit->get_text(), css);
+
+	// A variable chosen in the picker comes first and says which, then the colour: this use points at it, the declarations stay.
+	REQUIRE(colors->open_picker(2));
 	colors->get_picker()->emit_signal(SNAME("named_color_picked"), "--ink", Variant(), Dictionary());
 	colors->get_picker()->emit_signal(SNAME("color_changed"), rgb8(0x22, 0x22, 0x22));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #3366ff; --ink: #222; }"));
 	CHECK_EQ(edit->get_line(1), String(".a { color: var(--ink); }"));
-	// A pick that is not from the list is a colour in the notation of the original: hex, a var() having none.
+	// A pick that is not from the list afterwards replaces the use: a colour in the notation of the original, hex, a var() having none.
 	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(1), String(".a { color: #00ff00; }"));
+	colors->close_picker();
+	edit->undo();
+	CHECK_EQ(edit->get_text(), css);
+
+	// Shift+click: the var() itself is replaced.
+	REQUIRE(colors->open_picker(2, Rect2(), true));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --brand: #3366ff; --ink: #222; }"));
 	CHECK_EQ(edit->get_line(1), String(".a { color: #00ff00; }"));
 	colors->close_picker();
 	edit->undo();
@@ -472,6 +540,26 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the var
 	edit->set_editable(false);
 	CHECK_FALSE(colors->open_picker(2));
 	edit->set_editable(true);
+	close_edit(edit);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a pick follows a var() of a var() to the declaration that holds the colour, and keeps !important") {
+	const String css = ":root { --base: rgb(10 20 30) !important; --alias: var(--base); --none: var(--missing); }\n.a { color: var(--alias); }\n";
+	CodeEdit *edit = make_edit("res://t.css", css);
+	show_edit(edit);
+	HtmlCodeColors *colors = HtmlCodeColors::get_for(edit);
+	REQUIRE(colors);
+	int use = -1;
+	for (int i = 0; i < colors->get_colors().size(); i++) {
+		if (colors->get_colors()[i].text == "var(--alias)" && colors->get_colors()[i].range.begin > css.find("\n")) {
+			use = i;
+		}
+	}
+	REQUIRE_GE(use, 0);
+	REQUIRE(colors->open_picker(use));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(edit->get_line(0), String(":root { --base: rgb(0 255 0) !important; --alias: var(--base); --none: var(--missing); }"));
+	colors->close_picker();
 	close_edit(edit);
 }
 

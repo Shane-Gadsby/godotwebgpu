@@ -36,6 +36,7 @@
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
+#include "scene/gui/code_edit.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/line_edit.h"
 #include "scene/main/scene_tree.h"
@@ -43,6 +44,8 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/editor_html_language.h"
+#include "modules/html_ui/editor/html_code_colors.h"
+#include "modules/html_ui/editor/html_code_editor.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
 #include "modules/html_ui/editor/html_ui_styles_pane.h"
 #include "modules/html_ui/editor/stylesheet_colors.h"
@@ -609,6 +612,53 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] two editors on one file: each
 	source->scan_files_now(files);
 	CHECK_EQ(names(), String("--saved "));
 	memdelete(language);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] a pick on a var() whose variable is declared in another file writes that file, and not the use") {
+	const String dir = test_dir();
+	const String theme = dir + "/pick_theme.css";
+	const String page = dir + "/pick_use.css";
+	write_file(theme, ":root {\n\t--brand: #3366ff;\n}\n");
+	const String use = ".a { color: var(--brand); }\n";
+	EditorStylesheetColors::create();
+	REQUIRE(EditorStylesheetColors::get_singleton());
+	Vector<String> files;
+	files.push_back(theme);
+	EditorStylesheetColors::get_singleton()->scan_files_now(files);
+
+	CodeEdit *edit = memnew(CodeEdit);
+	HtmlCodeEditor::attach(edit, page);
+	edit->set_text(use);
+	SceneTree::get_singleton()->get_root()->add_child(edit);
+	edit->set_size(Size2(700, 300));
+	HtmlCodeEditor *editor = HtmlCodeEditor::get_for(edit);
+	REQUIRE(editor);
+	for (int i = 0; i < 400 && !editor->is_document_current(); i++) {
+		MessageQueue::get_singleton()->flush();
+		OS::get_singleton()->delay_usec(2000);
+	}
+	HtmlCodeColors *colors = HtmlCodeColors::get_for(edit);
+	REQUIRE(colors);
+	REQUIRE_EQ(colors->get_colors().size(), 1);
+	CHECK_EQ(colors->get_colors()[0].text, String("var(--brand)"));
+	REQUIRE(colors->open_picker(0));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
+	CHECK_EQ(FileAccess::get_file_as_string(theme), String(":root {\n\t--brand: #00ff00;\n}\n"));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 0, 1));
+	CHECK_EQ(FileAccess::get_file_as_string(theme), String(":root {\n\t--brand: #0000ff;\n}\n"));
+	CHECK_EQ(edit->get_text(), use);
+	// Shift+click: this use only.
+	colors->close_picker();
+	REQUIRE(colors->open_picker(0, Rect2(), true));
+	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(1, 0, 0));
+	CHECK_EQ(FileAccess::get_file_as_string(theme), String(":root {\n\t--brand: #0000ff;\n}\n"));
+	CHECK_EQ(edit->get_line(0), String(".a { color: #ff0000; }"));
+	colors->close_picker();
+
+	SceneTree::get_singleton()->get_root()->remove_child(edit);
+	memdelete(edit);
+	EditorStylesheetColors::destroy();
+	EditorHtmlLanguage::destroy();
 }
 
 TEST_CASE("[SceneTree][HtmlUI][StylesheetColors][EditorTools] typing coalesces: a buffer waits for a pause before it is patched into the index") {

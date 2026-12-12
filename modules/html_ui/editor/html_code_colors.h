@@ -88,6 +88,22 @@ class HtmlCodeColors : public Node {
 	String pick_original; // The colour as it was written when the picker opened: the notation to write back in.
 	String pick_current; // What is written there now.
 	String pick_variable; // A variable of the picker's list was chosen.
+	// A pick on a var() swatch writes into the variable's declaration (task 310), the way a design token is meant to be changed; the
+	// swatch's own var() stays. Shift+click (or a variable chosen in the picker's list) replaces the use instead.
+	struct PickTarget {
+		bool valid = false;
+		bool own = false; // The declaration is in this editor's text.
+		String file;
+		String name; // The variable, "--brand".
+		int offset = 0; // Of the value in the file, in code points.
+		int line = 0; // ... and where that is in this editor, when it is its own.
+		int column = 0;
+		String original; // The value as the picker opened on it: the notation to write in.
+		String current; // What is written there now.
+	};
+	PickTarget pick_target;
+	bool _find_pick_target(const HtmlUI::LangColorSpan &p_span, PickTarget &r_target) const;
+	void _write_variable(const Color &p_color);
 
 	void _attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	void _document_changed();
@@ -115,6 +131,8 @@ class HtmlCodeColors : public Node {
 	String _get_color_text(int p_span) const;
 	bool _open_picker_bind(int p_span);
 	String _tooltip_for_span(int p_span) const;
+	// Where a pick on this var() writes, for the tooltip: "--brand in theme.css, line 3"; empty when it writes over the use.
+	String _declaration_for_span(int p_span) const;
 	int _problem_for_span(int p_span) const;
 
 	friend class HtmlCodeEditor;
@@ -140,7 +158,8 @@ public:
 	Rect2 get_gutter_swatch_rect(int p_line) const;
 
 	// Opens the picker on a colour (what a click on its swatch does): p_anchor is where the popup goes, in the CodeEdit's coordinates.
-	bool open_picker(int p_span, const Rect2 &p_anchor = Rect2());
+	// A var() colour edits the variable's declaration unless p_replace_use (Shift+click): then the var() itself is replaced.
+	bool open_picker(int p_span, const Rect2 &p_anchor = Rect2(), bool p_replace_use = false);
 	bool is_picking() const { return picking; }
 	// What the picker does when a colour is chosen in it; p_variable is a variable of its list (or empty).
 	void apply_picked_color(const Color &p_color, const String &p_variable = String());
