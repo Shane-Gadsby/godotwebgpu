@@ -699,5 +699,11 @@
   "off": 0.03,
   "mean": 4.5,
   "blur": 1.5
+ },
+ "vert_leftovers": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 4.5,
+  "blur": 1.5
  }
 }
