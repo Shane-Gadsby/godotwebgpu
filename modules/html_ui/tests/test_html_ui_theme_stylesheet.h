@@ -884,10 +884,11 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a gradient on a plain box is a S
 
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a background image is a stretched StyleBoxTexture, and says what it cannot do") {
 	const String image = make_test_image("bg.tres");
+	const String url = "url(\"" + image + "\")";
 	Ref<Theme> theme = make_theme(
-			"PanelContainer { background: url(\"" + image + "\"); background-size: 100% 100%; }\n"
-			"Panel { background-image: url(\"" + image + "\"); background-color: #ffffff; }\n"
-			"Button { background: url(\"" + image + "\") #202020; border: 1px solid red; }\n"
+			"PanelContainer { background: " + url + "; background-size: 100% 100%; }\n" +
+			"Panel { background-image: " + url + "; background-color: #ffffff; }\n" +
+			"Button { background: " + url + " #202020; border: 1px solid red; }\n" +
 			"Tree { background: url(\"user://html_ui_theme_stylesheet/none.png\"); }\n");
 	Ref<StyleBoxTexture> fill = theme->get_stylebox("panel", "PanelContainer");
 	REQUIRE(fill.is_valid());
@@ -906,10 +907,11 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a background image is a stretche
 
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] border-image is a nine-patch StyleBoxTexture") {
 	const String image = make_test_image("nine.tres");
+	const String url = "url(\"" + image + "\")";
 	Ref<Theme> theme = make_theme(
-			"Button { border: 4px solid transparent; padding: 3px; border-image: url(\"" + image + "\") 4 fill round stretch; }\n"
-			"Button:hover { border: 6px solid transparent; border-image: url(\"" + image + "\") 4 / 6px; border-radius: 3px; box-shadow: 0 0 4px red; }\n"
-			"Panel { border: 2px solid transparent; border-image: url(\"" + image + "\") 25% 4 / 2px / 3px repeat; }\n"
+			"Button { border: 4px solid transparent; padding: 3px; border-image: " + url + " 4 fill round stretch; }\n" +
+			"Button:hover { border: 6px solid transparent; border-image: " + url + " 4 / 6px; border-radius: 3px; box-shadow: 0 0 4px red; }\n" +
+			"Panel { border: 2px solid transparent; border-image: " + url + " 25% 4 / 2px / 3px repeat; }\n" +
 			"Tree { border: 2px solid red; border-image-source: linear-gradient(red, blue); border-image-slice: 1; }\n");
 	Ref<StyleBoxTexture> normal = theme->get_stylebox("normal", "Button");
 	REQUIRE(normal.is_valid());
