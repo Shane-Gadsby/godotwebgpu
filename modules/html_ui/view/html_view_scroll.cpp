@@ -1142,7 +1142,7 @@ bool ViewScrollbars::describe(BoxId p_box, ScrollbarVisual &r_visual) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Scrollbars: hit testing and dragging
 
-bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit) {
+bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit, float p_slop) {
 	r_hit = BarHit();
 	const LayoutTree &t = p_view.layout_tree;
 	if (t.boxes.size() < 2) {
@@ -1167,8 +1167,8 @@ bool ScrollController::_bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit
 			if (!bg.present) {
 				continue;
 			}
-			// An overlay thumb is a slim target: give it a few px.
-			const Rect2 thumb = bg.overlay ? bg.thumb.grow(3.0f) : bg.thumb;
+			// An overlay thumb is a slim target: give it a few px (a finger's worth for a touch).
+			const Rect2 thumb = bg.overlay ? bg.thumb.grow(p_slop) : bg.thumb;
 			BarPart part = PART_NONE;
 			if (bg.thumb.size.x > 0.0f && thumb.has_point(local)) {
 				part = PART_THUMB;
@@ -1251,16 +1251,55 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 		return false;
 	}
 	if (!p_event->is_pressed()) {
-		if (drag.active || drag.repeating) {
-			drag = BarDrag();
-			p_view.paint_forced = true;
-			p_view.queue_update();
-			return true;
-		}
+		return _bar_release(p_view);
+	}
+	return _bar_press(p_view, p_event->get_position(), OVERLAY_THUMB_SLOP);
+}
+
+bool ScrollController::_bar_release(HtmlView &p_view) {
+	if (drag.active || drag.repeating) {
+		drag = BarDrag();
+		touch_index = -1;
+		p_view.paint_forced = true;
+		p_view.queue_update();
+		return true;
+	}
+	return false;
+}
+
+bool ScrollController::bar_touch_press(HtmlView &p_view, int p_index, const Vector2 &p_position) {
+	if (touch_index >= 0 || drag.active || drag.repeating) {
+		return false; // one finger works a bar at a time
+	}
+	if (!_bar_press(p_view, p_position, TOUCH_THUMB_SLOP)) {
 		return false;
 	}
+	touch_index = p_index;
+	return true;
+}
+
+bool ScrollController::bar_touch_drag(HtmlView &p_view, int p_index, const Vector2 &p_position) {
+	if (touch_index != p_index) {
+		return false;
+	}
+	if (drag.active) {
+		_bar_drag_to(p_view, p_position);
+	}
+	return true;
+}
+
+bool ScrollController::bar_touch_release(HtmlView &p_view, int p_index) {
+	if (touch_index != p_index) {
+		return false;
+	}
+	touch_index = -1;
+	_bar_release(p_view);
+	return true;
+}
+
+bool ScrollController::_bar_press(HtmlView &p_view, const Vector2 &p_position, float p_slop) {
 	BarHit hit;
-	if (!_bar_hit(p_view, p_event->get_position(), hit)) {
+	if (!_bar_hit(p_view, p_position, hit, p_slop)) {
 		return false;
 	}
 	cancel(p_view, hit.box);
@@ -1268,7 +1307,7 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	drag.box = hit.box;
 	drag.vertical = hit.vertical;
 	drag.part = hit.part;
-	drag.press_point = p_event->get_position();
+	drag.press_point = p_position;
 	drag.press_time = clock;
 	drag.last_repeat = clock;
 	ViewScrollbars::Geometry g;
@@ -1280,7 +1319,7 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	switch (hit.part) {
 		case PART_THUMB: {
 			drag.active = true;
-			drag.press = hit.vertical ? p_event->get_position().y : p_event->get_position().x;
+			drag.press = hit.vertical ? p_position.y : p_position.x;
 			const Vector2 cur = _current(p_view, hit.box);
 			drag.start_scroll = hit.vertical ? cur.y : cur.x;
 			const float travel = bg.track_length - bg.thumb_length;
@@ -1301,21 +1340,24 @@ bool ScrollController::bar_button(HtmlView &p_view, const Ref<InputEventMouseBut
 	return true;
 }
 
+void ScrollController::_bar_drag_to(HtmlView &p_view, const Vector2 &p_position) {
+	const float c = drag.vertical ? p_position.y : p_position.x;
+	const float target = drag.start_scroll + (c - drag.press) * drag.ratio;
+	Vector2 cur = _current(p_view, drag.box);
+	(drag.vertical ? cur.y : cur.x) = target;
+	scroll_to(p_view, drag.box, cur, SOURCE_BAR, BEHAVIOR_INSTANT);
+}
+
 bool ScrollController::bar_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	if (drag.active) {
-		const Vector2 pos = p_event->get_position();
-		const float c = drag.vertical ? pos.y : pos.x;
-		const float target = drag.start_scroll + (c - drag.press) * drag.ratio;
-		Vector2 cur = _current(p_view, drag.box);
-		(drag.vertical ? cur.y : cur.x) = target;
-		scroll_to(p_view, drag.box, cur, SOURCE_BAR, BEHAVIOR_INSTANT);
+		_bar_drag_to(p_view, p_event->get_position());
 		return true;
 	}
 	if (drag.repeating) {
 		return true;
 	}
 	BarHit hit;
-	_bar_hit(p_view, p_event->get_position(), hit);
+	_bar_hit(p_view, p_event->get_position(), hit, OVERLAY_THUMB_SLOP);
 	_set_hover(p_view, hit);
 	return false;
 }

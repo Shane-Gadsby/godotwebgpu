@@ -151,7 +151,13 @@ private:
 		double idle = 0.0;
 	} pan;
 	BarHit hover;
-	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit);
+	static constexpr float OVERLAY_THUMB_SLOP = 3.0f; // px a pointer may miss a slim overlay thumb by
+	static constexpr float TOUCH_THUMB_SLOP = 12.0f; // and a finger
+	int touch_index = -1; // the finger that has a bar (its part is in `drag`), or -1
+	bool _bar_hit(HtmlView &p_view, const Vector2 &p_point, BarHit &r_hit, float p_slop = OVERLAY_THUMB_SLOP);
+	bool _bar_press(HtmlView &p_view, const Vector2 &p_position, float p_slop);
+	bool _bar_release(HtmlView &p_view);
+	void _bar_drag_to(HtmlView &p_view, const Vector2 &p_position);
 	void _set_hover(HtmlView &p_view, const BarHit &p_hit);
 	void _repeat_step(HtmlView &p_view);
 
@@ -202,6 +208,12 @@ public:
 	// in its :hover state. Each returns true when it took the event.
 	bool bar_button(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
 	bool bar_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	// The same for a finger: one that goes down on a bar's thumb drags it (a finger's width of room round a slim overlay thumb), on a track or
+	// a button it pages or steps and repeats while held. True while the finger belongs to a bar; the touch handler then leaves it alone.
+	bool bar_touch_press(HtmlView &p_view, int p_index, const Vector2 &p_position);
+	bool bar_touch_drag(HtmlView &p_view, int p_index, const Vector2 &p_position);
+	bool bar_touch_release(HtmlView &p_view, int p_index);
+	bool bar_touch_active(int p_index) const { return touch_index == p_index; }
 	bool bar_dragging() const { return drag.active; }
 	const BarHit &bar_hover() const { return hover; }
 	const BarDrag &bar_drag() const { return drag; }

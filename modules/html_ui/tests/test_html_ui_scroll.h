@@ -872,7 +872,7 @@ TEST_CASE("[HtmlUI][Scroll] Chrome's scrollbar buttons: arrows, a 40 px step, ho
 	// Held: after 0.25 s another 40 px every 0.05 s, 800 px a second.
 	run(view, 0.05 + 0.5);
 	const float held = s->get_scroll_position().y;
-	CHECK(held > 40.0f + 0.4f * 800.0f * 0.7f);
+	CHECK(held > 40.0f + 0.5f * 800.0f * 0.75f); // (the smooth scroll trails the target by a few tens of px)
 	CHECK(held < 40.0f + 0.5f * 800.0f * 1.3f);
 	view->gui_input(mouse_button(Vector2(192, 93), false));
 	run(view, 0.6);
@@ -933,6 +933,55 @@ TEST_CASE("[HtmlUI][Scroll] color-scheme parses, inherits and serialises") {
 	CHECK(view->get_computed_style(view->get_element_by_id("d"), "color-scheme") == "light only");
 	CHECK(view->get_computed_style(view->get_element_by_id("e"), "color-scheme") == "dark"); // a bad value is dropped
 	CHECK(view->get_computed_style(view->get_element_by_id("f"), "color-scheme") == "normal");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Scroll] a finger drags a scrollbar thumb, and pages or steps from a track or a button") {
+	// The overlay thumb: a slim target a finger gets 12 px of room round (a mouse 3).
+	HtmlView *view = make_view(vformat(SCROLL_PAGE, "overflow-y:auto"));
+	Ref<HtmlElement> s = view->get_element_by_id("s");
+	const BoxId box = box_of(view, s);
+	ViewScrollbars::Geometry g;
+	REQUIRE(view->get_scrollbars().geometry(box, g));
+	REQUIRE(g.bars[0].present);
+	const Rect2 thumb = g.bars[0].thumb;
+	const Vector2 off_by_eight(thumb.position.x - 8.0f, thumb.get_center().y);
+	view->gui_input(mouse_button(off_by_eight, true)); // a mouse misses it
+	CHECK_FALSE(view->get_scroller().bar_dragging());
+	view->gui_input(mouse_button(off_by_eight, false));
+	view->gui_input(touch(0, off_by_eight, true));
+	CHECK(view->get_scroller().bar_dragging());
+	CHECK(view->get_scroller().bar_touch_active(0));
+	// The thumb has 75 px of travel for 300 of range: moving the finger 18.75 px scrolls 75.
+	view->gui_input(touch_drag(0, off_by_eight + Vector2(0, 18.75f), Vector2(0, 18.75f), Vector2()));
+	CHECK(s->get_scroll_position().y == doctest::Approx(75.0f));
+	view->gui_input(touch_drag(0, off_by_eight + Vector2(30, 100), Vector2(30, 81.25f), Vector2())); // sideways does not matter; the end
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f));
+	// Another finger leaves the bar's finger alone.
+	view->gui_input(touch_drag(1, Vector2(100, 50), Vector2(0, -10), Vector2()));
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f));
+	view->gui_input(touch(0, off_by_eight + Vector2(30, 100), false));
+	CHECK_FALSE(view->get_scroller().bar_dragging());
+	CHECK_FALSE(view->get_scroller().bar_touch_active(0));
+	view->gui_input(touch_drag(0, Vector2(100, 10), Vector2(0, 30), Vector2())); // let go: a drag no longer moves the thumb
+	CHECK(s->get_scroll_position().y == doctest::Approx(300.0f));
+	memdelete(view);
+
+	// Chrome's own bar: a finger on the end button steps (40 px) and, held, repeats; one on the track pages.
+	view = make_view(vformat(SCROLL_PAGE, "overflow-y:scroll"));
+	view->set_scrollbar_style(HtmlView::SCROLLBAR_STYLE_CLASSIC);
+	view->update_now();
+	s = view->get_element_by_id("s");
+	view->gui_input(touch(0, Vector2(192, 93), true));
+	run(view, 0.2);
+	CHECK(s->get_scroll_position().y == doctest::Approx(40.0f).epsilon(0.08));
+	run(view, 0.5);
+	CHECK(s->get_scroll_position().y > 150.0f); // held: it repeats
+	view->gui_input(touch(0, Vector2(192, 93), false));
+	run(view, 0.6); // the animation the last step started ends
+	const float held = s->get_scroll_position().y;
+	run(view, 0.5);
+	CHECK(s->get_scroll_position().y == held);
 	memdelete(view);
 }
 
