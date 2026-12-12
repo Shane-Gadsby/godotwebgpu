@@ -2715,6 +2715,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	p_node->canvas = rs->canvas_create();
 	rs->viewport_attach_canvas(p_node->viewport, p_node->canvas);
 	rs->viewport_set_transparent_background(p_node->viewport, true);
+	// A blend or a backdrop filter inside reads the copy of what the viewport has drawn so far: its alpha says where nothing is yet.
+	rs->viewport_set_keep_back_buffer_alpha(p_node->viewport, true);
 	// Only while its picture is drawn by a visible item: a hidden page costs no render.
 	rs->viewport_set_update_mode(p_node->viewport, RSE::VIEWPORT_UPDATE_WHEN_VISIBLE);
 	rs->viewport_set_clear_mode(p_node->viewport, RSE::VIEWPORT_CLEAR_ALWAYS);
@@ -2951,7 +2953,6 @@ void CanvasPainter::_apply_viewport(Node *p_node, const ViewportSpec &p_spec) {
 	rs->canvas_item_add_rect(p_node->extra_item, p_spec.rect, Color(1, 1, 1, 1));
 	rs->material_set_param(p_node->material, "blend_mode", (int)p_spec.blend);
 	rs->material_set_param(p_node->material, "opacity", p_spec.opacity);
-	rs->material_set_param(p_node->material, "nested", p_node->in_viewport ? 1.0f : 0.0f);
 	p_node->material_hash = _viewport_hash(p_spec);
 }
 

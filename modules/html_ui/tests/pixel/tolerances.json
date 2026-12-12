@@ -689,9 +689,9 @@
   "mean": 0.2
  },
  "drop_shadow_many": {
-  "channel": 24,
-  "off": 0.03,
-  "mean": 1.5
+  "channel": 48,
+  "off": 0.003,
+  "mean": 0.5
  },
  "opacity_group": {
   "channel": 24,
@@ -707,5 +707,10 @@
   "channel": 24,
   "off": 0.005,
   "mean": 1.0
+ },
+ "blend_alpha_context": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.6
  }
 }

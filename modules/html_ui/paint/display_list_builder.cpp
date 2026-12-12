@@ -2648,18 +2648,22 @@ class Builder {
 		return res;
 	}
 
-	// Whether a filter list has a shader (url(), shader()) and a CSS function together.
+	// Whether a filter list is a chain of steps: it has a shader (url(), shader()) and a CSS function together, or two drop-shadows
+	// with a blur (one filter step is exact with one blurred shadow: a second blurred shadow is cast by the picture with the
+	// first one in it, which only a picture of that can give, so it is a step of its own).
 	static bool filter_is_mixed(const ComputedStyle &p_style) {
 		bool shader = false;
 		bool css = false;
+		int blurred_shadows = 0;
 		for (const FilterFunction &f : p_style.filter) {
 			if (f.kind == FilterFunction::URL || f.kind == FilterFunction::SHADER) {
 				shader = true;
 			} else {
 				css = true;
+				blurred_shadows += (f.kind == FilterFunction::DROP_SHADOW && f.amount > 0.0f) ? 1 : 0;
 			}
 		}
-		return shader && css;
+		return (shader && css) || blurred_shadows >= 2;
 	}
 
 	// The steps of a filter list that mixes shaders and CSS functions: a run of CSS functions is one filter step, a shader one material
@@ -2684,8 +2688,17 @@ class Builder {
 				stage.rect = p_box.border_rect.grow(MAX(p_style.godot_material_margin, 0.0f));
 			} else {
 				Vector<FilterFunction> run;
+				bool blurred_shadow = false; // a step holds at most one drop-shadow with a blur
 				while (i < n && p_style.filter[i].kind != FilterFunction::URL && p_style.filter[i].kind != FilterFunction::SHADER) {
-					run.push_back(p_style.filter[i++]);
+					const FilterFunction &g = p_style.filter[i];
+					if (g.kind == FilterFunction::DROP_SHADOW && g.amount > 0.0f) {
+						if (blurred_shadow) {
+							break;
+						}
+						blurred_shadow = true;
+					}
+					run.push_back(g);
+					i++;
 				}
 				FilterSpec spec;
 				float margin[4];

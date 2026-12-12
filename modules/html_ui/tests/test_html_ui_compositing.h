@@ -195,6 +195,10 @@ TEST_CASE("[HtmlUI][Compositing] a filter list of a shader and CSS functions is 
 	CHECK(kinds[0] == 0);
 	CHECK(kinds[1] == 1);
 	CHECK(kinds[2] == 0);
+	// Two drop-shadows with a blur are a chain too: the second is cast by a picture with the first in it. Hard ones are not.
+	kinds = chain_of("drop-shadow(2px 2px 3px #000) drop-shadow(0 0 8px #0ff) drop-shadow(0 0 16px #ff0)");
+	CHECK(kinds.size() == 3);
+	CHECK(chain_of("drop-shadow(2px 2px 0 #000) drop-shadow(4px 4px 0 #0ff) drop-shadow(0 0 8px #ff0)").size() == 0);
 	// A shader alone, or CSS functions alone, is the layer it always was.
 	CHECK(chain_of("url(" + shader + ")").size() == 0);
 	CHECK(chain_of("blur(2px) saturate(2)").size() == 0);
