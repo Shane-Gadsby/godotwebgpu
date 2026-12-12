@@ -790,7 +790,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? manifest_speed : speed_text.to_float());
 	}
 	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")) || (l.info.has_loop && l.info.loop));
-	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values.
+	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values ("none" asks for those).
 	const String *theme_attr = dom.get_attribute(p_node, StringName("theme"));
 	String theme = theme_attr ? theme_attr->strip_edges() : String();
 	if (theme.is_empty()) {
@@ -798,8 +798,8 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	}
 	if (!l.attrs_applied || theme != l.theme_key) {
 		l.theme_key = theme;
-		const String *slots = theme.is_empty() ? nullptr : l.info.themes.getptr(theme);
-		if (!theme.is_empty() && !slots) {
+		const String *slots = (theme.is_empty() || theme == "none") ? nullptr : l.info.themes.getptr(theme);
+		if (!theme.is_empty() && theme != "none" && !slots) {
 			view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
 		}
 		if ((slots || l.attrs_applied) && !l.player.set_slots(slots ? *slots : String()) && slots && !slots->is_empty()) {

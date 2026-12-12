@@ -159,7 +159,7 @@
 			How fast the clock runs; negative plays backwards.
 		</member>
 		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
-			The id of the dotLottie theme to show; empty is the manifest's own initial theme, or the file's own colours when it names none. A theme replaces the Color, Scalar and Vector slots of the animation it names.
+			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the Color, Scalar and Vector slots of the animation it names.
 		</member>
 		<member name="use_manifest_playback" type="bool" setter="set_use_manifest_playback" getter="get_use_manifest_playback" default="true">
 			For a dotLottie: take [member loop], [member speed] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.

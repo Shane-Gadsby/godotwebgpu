@@ -99,9 +99,11 @@ Vector2i LottieTexture::_pixel_size() const {
 }
 
 void LottieTexture::_apply_theme() {
-	const String *slots = theme.is_empty() ? nullptr : info.themes.getptr(theme);
-	if (!theme.is_empty() && !slots) {
-		WARN_PRINT(vformat("LottieTexture: the animation has no theme '%s'.", theme));
+	// "" is the manifest's initial theme, "none" the file's own values, any other id a theme of the file.
+	const String id = theme.is_empty() ? info.initial_theme : theme;
+	const String *slots = (id.is_empty() || id == "none") ? nullptr : info.themes.getptr(id);
+	if (!id.is_empty() && id != "none" && !slots) {
+		WARN_PRINT(vformat("LottieTexture: the animation has no theme '%s'.", id));
 	}
 	player.set_slots(slots ? *slots : String());
 }
@@ -118,9 +120,6 @@ void LottieTexture::_start_after_load() {
 			player.set_speed(info.speed);
 		}
 		start = start || (info.has_autoplay && info.autoplay);
-	}
-	if (theme.is_empty()) {
-		theme = info.initial_theme;
 	}
 	_apply_theme();
 	if (start) {

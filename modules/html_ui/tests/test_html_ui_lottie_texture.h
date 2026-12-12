@@ -218,7 +218,7 @@ TEST_CASE("[HtmlUI][Lottie][DotLottie] the manifest's playback and themes are re
 TEST_CASE("[HtmlUI][Lottie][LottieTexture] a dotLottie's themes recolour the texture, and its manifest sets the playback") {
 	SKIP_WITHOUT_THEMES();
 	Ref<LottieTexture> tex = make_texture("themed.lottie");
-	CHECK(tex->get_theme() == "green"); // the manifest's initial theme
+	CHECK(tex->get_theme() == ""); // none asked for: the manifest's initial theme (green) shows
 	CHECK(tex->get_theme_ids() == PackedStringArray({ "green", "blue" }));
 	CHECK(tex->is_playing()); // the manifest says autoplay, though this resource does not
 	CHECK(tex->get_loop());
@@ -232,9 +232,13 @@ TEST_CASE("[HtmlUI][Lottie][LottieTexture] a dotLottie's themes recolour the tex
 	CHECK(c.g < 0.1f);
 	CHECK(c.a > 0.4f);
 	CHECK(c.a < 0.6f); // the theme's Scalar rule: half opacity
-	tex->set_theme("");
+	tex->set_theme("none");
 	c = tex->get_image()->get_pixel(50, 50);
 	CHECK(c.r > 0.9f); // the file's own red
+	CHECK(c.g < 0.1f);
+	tex->set_theme("");
+	CHECK(tex->get_image()->get_pixel(50, 50).g > 0.9f); // empty: the manifest's initial theme again
+	tex->set_theme("none");
 	CHECK(c.a > 0.9f);
 }
 
@@ -264,7 +268,7 @@ TEST_CASE("[HtmlUI][Lottie][DotLottie] <lottie> takes autoplay, loop and speed f
 	view->set_raster_scale(1.0f);
 	view->load_html_string("<body style='margin:0'><lottie id=a src='" + src + "'></lottie><lottie id=b src='" + src + "' theme=blue speed=1></lottie>"
 																													   "<lottie id=c src='" +
-			src + "' theme=nope></lottie></body>");
+			src + "' theme=nope></lottie><lottie id=d src='" + src + "' theme=none></lottie></body>");
 	view->set_manual_clock(true);
 	view->update_now();
 	view->process_frame_for_test(0.0);
@@ -274,13 +278,14 @@ TEST_CASE("[HtmlUI][Lottie][DotLottie] <lottie> takes autoplay, loop and speed f
 	view->process_frame_for_test(0.25);
 	CHECK(a->get_current_frame() == 15.0); // no autoplay attribute: the manifest started it, at its speed 2
 	CHECK(b->get_current_frame() == 7.0); // the speed attribute wins
-	REQUIRE(view->get_display_list().textures.size() == 3);
+	REQUIRE(view->get_display_list().textures.size() == 4);
 	const Color ca = view->get_display_list().textures[0]->get_image()->get_pixel(50, 50);
 	const Color cb = view->get_display_list().textures[1]->get_image()->get_pixel(50, 50);
 	const Color cc = view->get_display_list().textures[2]->get_image()->get_pixel(50, 50);
 	CHECK(ca.g > 0.9f); // the manifest's initial theme
 	CHECK(cb.b > 0.9f); // theme=blue
 	CHECK(cc.r > 0.9f); // a theme that is not there: the file's own values
+	CHECK(view->get_display_list().textures[3]->get_image()->get_pixel(50, 50).r > 0.9f); // theme=none says so on purpose
 	view->process_frame_for_test(2.0);
 	CHECK(a->get_current_frame() == 15.0); // 15 + 120 frames, wrapped twice: the manifest says loop, so it did not stop at the end
 	memdelete(view);
