@@ -32,6 +32,7 @@
 
 #include "../style/css_values.h"
 #include "../view/css_style_sheet.h"
+#include "../view/html_view.h"
 #include "theme_stylesheet.h"
 
 #include "core/config/engine.h"
@@ -620,6 +621,11 @@ void StylesheetLinks::get_font_faces(const Object *p_object, Vector<StylesheetFo
 			StylesheetVariables::scan_font_faces(sheet->get_data(), sheet->get_path(), r_faces);
 		}
 	}
+	// A running game has no editor index: the pages on screen say what their own <style> and linked sheets declare, so a link to a
+	// face an .html file declares follows it there too.
+	for (const HtmlView *view : HtmlView::get_live_views()) {
+		view->collect_font_faces(r_faces);
+	}
 	const Fallback &fallback = _fallback();
 	if (fallback.get_font_faces) {
 		fallback.get_font_faces(r_faces);
@@ -785,12 +791,19 @@ static bool _resolve_path(Object *p_object, const String &p_path, PathTarget &r_
 			continue;
 		}
 		const Variant::Type type = value.get_type();
-		const bool vector_like = type == Variant::COLOR || type == Variant::VECTOR2 || type == Variant::VECTOR3 || type == Variant::VECTOR4 || type == Variant::QUATERNION;
+		const bool int_vector = type == Variant::VECTOR2I || type == Variant::VECTOR3I || type == Variant::VECTOR4I;
+		const bool vector_like = int_vector || type == Variant::COLOR || type == Variant::VECTOR2 || type == Variant::VECTOR3 || type == Variant::VECTOR4 || type == Variant::QUATERNION;
 		if (vector_like && i == parts.size() - 2) {
 			r_target.object = current;
 			r_target.property = parts[i];
 			r_target.component = parts[i + 1];
-			r_target.info = PropertyInfo(Variant::FLOAT, p_path);
+			// A component is a number of the vector's own kind with the vector's own hint (`suffix:px` makes it a length).
+			PropertyInfo parent;
+			r_target.info = PropertyInfo(int_vector ? Variant::INT : Variant::FLOAT, p_path);
+			if (_find_info_of(current, parts[i], parent)) {
+				r_target.info.hint = parent.hint;
+				r_target.info.hint_string = parent.hint_string;
+			}
 			bool ok = false;
 			current->get_indexed(Vector<StringName>({ r_target.property, r_target.component }), &ok);
 			if (!ok) {

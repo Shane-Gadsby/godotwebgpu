@@ -111,6 +111,7 @@ public:
 class StylesheetLinkEditor {
 	static inline bool installed = false;
 
+	static void _decorate_components(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info);
 	static void _decorate(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info);
 	static void _connect_index();
 	static void _index_changed();

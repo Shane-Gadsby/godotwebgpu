@@ -35,6 +35,7 @@
 #include "core/io/resource_saver.h"
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
+#include "scene/2d/node_2d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/gui/button.h"
 #include "scene/gui/label.h"
@@ -50,6 +51,7 @@
 #include "modules/html_ui/style/stylesheet_variables.h"
 #include "modules/html_ui/theme/stylesheet_links.h"
 #include "modules/html_ui/view/css_style_sheet.h"
+#include "modules/html_ui/view/html_view.h"
 
 // Properties that follow a style sheet variable (theme/stylesheet_links.h): the @font-face scan, which kind of value a property
 // takes, what fits (and the conversions), what a picker lists, how a link is stored and read back with and without the style
@@ -435,6 +437,34 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a node takes the variable of the
 	memdelete(parent);
 }
 
+TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a component of a vector follows a variable of the kind the vector's hint says") {
+	Ref<CssStyleSheet> sheet;
+	Ref<Theme> theme = make_theme(":root { --gap: 12px; --ratio: 0.5; }\n", &sheet);
+	ProjectTheme project(theme);
+
+	Node2D *node = memnew(Node2D);
+	SceneTree::get_singleton()->get_root()->add_child(node);
+	node->set_position(Vector2(1, 2));
+	REQUIRE(StylesheetLinks::set_link(node, "position:x", "var(--gap)"));
+	CHECK(node->get_position() == Vector2(12, 2)); // only x follows
+	CHECK(StylesheetLinks::get_link(node, "position:x") == "var(--gap)");
+	CHECK(StylesheetLinks::get_link(node, "position:y").is_empty());
+	// Position is in px, so the component takes a length and a plain number does not fit it.
+	StylesheetLinks::set_link(node, "position:y", "var(--ratio)");
+	CHECK(node->get_position() == Vector2(12, 2));
+
+	sheet->set_source(":root { --gap: 30px; --ratio: 0.5; }\n");
+	MessageQueue::get_singleton()->flush();
+	CHECK(node->get_position() == Vector2(30, 2));
+	// The script's own call (ThemeDB) says the same through the same path.
+	CHECK(ThemeDB::get_singleton()->get_property_links(node).has("position:x"));
+	StylesheetLinks::set_link(node, "position:x", "");
+	sheet->set_source(":root { --gap: 3px; }\n");
+	MessageQueue::get_singleton()->flush();
+	CHECK(node->get_position() == Vector2(30, 2)); // unlinked: it keeps what it had
+	memdelete(node);
+}
+
 TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a Control override uses 262's link, saved with its value, and unlinking keeps the value") {
 	Ref<CssStyleSheet> sheet;
 	Ref<Theme> theme = make_theme(":root { --size: 22px; --accent: #ff8800; }\n", &sheet);
@@ -555,6 +585,28 @@ TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a font follows a family variable
 		found += (c.expression == "var(--font-body)") + (c.expression == "font-face(\"Brand\")");
 	}
 	CHECK(found == 2);
+	memdelete(label);
+}
+
+TEST_CASE("[HtmlUI][StylesheetLinks][SceneTree] a font follows an @font-face rule that a page's own <style> declares, with no editor index") {
+	const String dir = test_dir();
+	Ref<FontFile> face_file;
+	face_file.instantiate();
+	REQUIRE(ResourceSaver::save(face_file, dir.path_join("page_face.tres")) == OK);
+
+	Label *label = memnew(Label);
+	SceneTree::get_singleton()->get_root()->add_child(label);
+	StylesheetLinks::set_link(label, "theme_override_fonts/font", "font-face(\"PageFace\")");
+	CHECK(label->get_theme_font("font")->get_path() != dir.path_join("page_face.tres")); // no sheet declares it yet
+
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(200, 100));
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->load_html_string("<style>@font-face { font-family: \"PageFace\"; src: url(\"" + dir.path_join("page_face.tres") + "\"); }</style><p>x</p>");
+	view->update_now();
+	MessageQueue::get_singleton()->flush(); // links are read again once per frame
+	CHECK(label->get_theme_font("font")->get_path() == dir.path_join("page_face.tres"));
+	memdelete(view);
 	memdelete(label);
 }
 

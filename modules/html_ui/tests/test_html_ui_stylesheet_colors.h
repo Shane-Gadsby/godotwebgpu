@@ -480,6 +480,51 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the
 	memdelete(language);
 }
 
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] a file changed or removed by another program is seen without EditorFileSystem") {
+	const String dir = test_dir();
+	const String theme = dir + "/external.css";
+	const String other = dir + "/external_other.css";
+	write_file(theme, ":root { --ext: #3366ff; }\n");
+	write_file(other, ":root { --other: #112233; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+	files.push_back(other);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	source->scan_files_now(files);
+	REQUIRE(source->get_groups().size() == 2);
+	CHECK_FALSE(language->poll_external_edits()); // nothing changed: nothing is read
+
+	auto wait_scan = [&]() {
+		for (int i = 0; i < 2000 && language->is_scanning(); i++) {
+			OS::get_singleton()->delay_usec(2000);
+			MessageQueue::get_singleton()->flush();
+		}
+		CHECK_FALSE(language->is_scanning());
+	};
+	// The modification time has a resolution of a second.
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(theme, ":root { --ext: #00ff00; }\n");
+	CHECK(language->poll_external_edits());
+	wait_scan();
+	bool found_green = false;
+	for (int g = 0; g < source->get_groups().size(); g++) {
+		for (const Variant &c : Array(Dictionary(source->get_groups()[g])["colors"])) {
+			found_green = found_green || (String(Dictionary(c)["name"]) == "--ext" && close(Dictionary(c)["color"], Color(0, 1, 0)));
+		}
+	}
+	CHECK(found_green);
+	CHECK_FALSE(language->poll_external_edits()); // seen: the next look finds nothing
+
+	DirAccess::remove_absolute(other);
+	CHECK(language->poll_external_edits());
+	wait_scan();
+	CHECK(source->get_groups().size() == 1);
+	memdelete(language);
+}
+
 TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] an unsaved buffer's variables are listed at once, survive a scan, and go when the editor lets go of it") {
 	const String dir = test_dir();
 	const String theme = dir + "/buffer.css";

@@ -243,6 +243,19 @@ void StylesheetLinkPopup::_open(const String &p_file, int p_line, int p_column) 
 
 // ---- The button ----
 
+// The value of a property or of a component of a vector (`position:x`).
+static Variant _value_of(const Object *p_object, const String &p_name) {
+	if (!p_name.contains_char(':')) {
+		return p_object->get(p_name);
+	}
+	Vector<StringName> names;
+	for (const String &part : p_name.split(":")) {
+		names.push_back(part);
+	}
+	bool valid = false;
+	return p_object->get_indexed(names, &valid);
+}
+
 static String _value_text(const Variant &p_value) {
 	switch (p_value.get_type()) {
 		case Variant::FLOAT:
@@ -303,7 +316,7 @@ void StylesheetLinkButton::_notification(int p_what) {
 			// The linked value moves when the style sheet does: the line under the row and the tooltip follow it.
 			Object *object = ObjectDB::get_instance(object_id);
 			if (object) {
-				const String now = _value_text(object->get(info.name));
+				const String now = _value_text(_value_of(object, info.name));
 				if (now != shown_value) {
 					shown_value = now;
 					_update();
@@ -318,15 +331,17 @@ void StylesheetLinkButton::_update() {
 		return;
 	}
 	if (Object *current = ObjectDB::get_instance(object_id)) {
-		shown_value = _value_text(current->get(info.name));
+		shown_value = _value_text(_value_of(current, info.name));
 	}
 	updating = true; // Setting a theme override notifies a theme change, which asks for this again.
-	set_button_icon(chip ? Ref<Texture2D>() : get_editor_theme_icon(SNAME("Theme")));
+	// A component of a vector (`position:x`) has a button of its own, named by the component.
+	const String component = info.name.contains_char(':') ? info.name.get_slicec(':', info.name.get_slice_count(":") - 1) : String();
+	set_button_icon(chip || !component.is_empty() ? Ref<Texture2D>() : get_editor_theme_icon(SNAME("Theme")));
 	set_flat(expression.is_empty() || chip);
 	set_process(!expression.is_empty());
 	Object *object = ObjectDB::get_instance(object_id);
 	if (expression.is_empty() || !object) {
-		set_text(String());
+		set_text(component);
 		set_modulate(Color(1, 1, 1, 0.5));
 		remove_theme_color_override(SNAME("font_color"));
 		remove_theme_style_override(SNAME("normal"));
@@ -335,7 +350,7 @@ void StylesheetLinkButton::_update() {
 		return;
 	}
 	const LinkTarget target = StylesheetLinks::parse_expression(expression);
-	set_text(chip ? vformat("%s  =  %s", target.expression, _value_text(object->get(info.name))) : String());
+	set_text(chip ? vformat("%s  =  %s", target.expression, _value_text(_value_of(object, info.name))) : component);
 	set_modulate(Color(1, 1, 1, 1));
 	if (!chip) {
 		// A tinted plate behind the icon: the one mark a font's row has, which has no line under it.
@@ -362,7 +377,7 @@ void StylesheetLinkButton::_update() {
 	}
 	Color warning = get_theme_color(SNAME("warning_color"), SNAME("Editor"));
 	if (!resolved) {
-		tip += "\n" + vformat(TTR("Not followed: %s. The property keeps its saved value (%s)."), why, _value_text(object->get(info.name)));
+		tip += "\n" + vformat(TTR("Not followed: %s. The property keeps its saved value (%s)."), why, _value_text(_value_of(object, info.name)));
 		add_theme_color_override(SNAME("font_color"), warning);
 	} else {
 		tip += "\n" + vformat(TTR("Value: %s"), _value_text(value));
@@ -383,7 +398,7 @@ void StylesheetLinkButton::_open_popup() {
 	if (!object) {
 		return;
 	}
-	popup->setup(kind, StylesheetLinkEditor::get_candidates(kind), expression, _value_text(object->get(info.name)));
+	popup->setup(kind, StylesheetLinkEditor::get_candidates(kind), expression, _value_text(_value_of(object, info.name)));
 	const Vector2i at = Vector2i(get_screen_position()) + Vector2i(0, (int)get_size().y);
 	popup->popup(Rect2i(at, Size2i(0, 0)));
 	popup->focus_filter();
@@ -497,6 +512,10 @@ void StylesheetLinkEditor::_decorate(EditorProperty *p_editor, Object *p_object,
 	if (Object::cast_to<EditorSettings>(p_object) || (p_info.usage & PROPERTY_USAGE_READ_ONLY) || p_info.name.begins_with("metadata/")) {
 		return;
 	}
+	if (p_info.type == Variant::VECTOR2 || p_info.type == Variant::VECTOR3 || p_info.type == Variant::VECTOR4 || p_info.type == Variant::VECTOR2I || p_info.type == Variant::VECTOR3I || p_info.type == Variant::VECTOR4I) {
+		_decorate_components(p_editor, p_object, p_info);
+		return;
+	}
 	const LinkKind kind = StylesheetLinks::kind_for_property(p_info.type, p_info.hint, p_info.hint_string, p_info.name);
 	if (kind == LINK_NONE) {
 		return;
@@ -540,6 +559,40 @@ void StylesheetLinkEditor::_decorate(EditorProperty *p_editor, Object *p_object,
 	}
 }
 
+// A vector row has one button for each component that can follow a variable (x, y, z, w), named by the component: a position's x can
+// follow `--gap` while its y keeps its value. The components are linked by their path (`position:x`).
+void StylesheetLinkEditor::_decorate_components(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info) {
+	const bool ints = p_info.type == Variant::VECTOR2I || p_info.type == Variant::VECTOR3I || p_info.type == Variant::VECTOR4I;
+	int count = 2;
+	if (p_info.type == Variant::VECTOR3 || p_info.type == Variant::VECTOR3I) {
+		count = 3;
+	} else if (p_info.type == Variant::VECTOR4 || p_info.type == Variant::VECTOR4I) {
+		count = 4;
+	}
+	static const char *names[] = { "x", "y", "z", "w" };
+	bool any_linked = false;
+	for (int i = 0; i < count; i++) {
+		PropertyInfo component = p_info;
+		component.type = ints ? Variant::INT : Variant::FLOAT;
+		component.name = p_info.name + ":" + names[i];
+		const LinkKind kind = StylesheetLinks::kind_for_property(component.type, component.hint, component.hint_string, component.name);
+		if (kind == LINK_NONE) {
+			return; // a vector of metres, a size, a rotation in radians: no component fits
+		}
+		const String link = StylesheetLinks::get_link(p_object, component.name);
+		if (link.is_empty() && get_candidates(kind).is_empty()) {
+			return;
+		}
+		StylesheetLinkButton *button = memnew(StylesheetLinkButton);
+		button->setup(p_object, component, kind, link, false, nullptr, String());
+		p_editor->add_inline_control(button, EditorProperty::INLINE_CONTROL_RIGHT);
+		any_linked = any_linked || !link.is_empty();
+	}
+	if (any_linked) {
+		p_editor->add_theme_color_override(SNAME("property_color"), p_editor->get_theme_color(SNAME("accent_color"), SNAME("Editor")));
+	}
+}
+
 void StylesheetLinkEditor::open_at(const String &p_file, int p_line, int p_column) {
 	if (p_file.is_empty() || !ScriptEditor::get_singleton()) {
 		return;
@@ -570,6 +623,24 @@ void StylesheetLinkEditor::set_link_with_undo(Object *p_object, const String &p_
 		}
 	}
 
+	// A component of a vector (`position:x`) is not a property: its value is set through the vector.
+	String value_property = p_property;
+	String component;
+	if (info.name.is_empty() && p_property.get_slice_count(":") == 2) {
+		value_property = p_property.get_slicec(':', 0);
+		component = p_property.get_slicec(':', 1);
+		List<PropertyInfo> list;
+		p_object->get_property_list(&list);
+		for (const PropertyInfo &pi : list) {
+			if (pi.name == value_property) {
+				info = pi;
+				info.type = pi.type == Variant::VECTOR2I || pi.type == Variant::VECTOR3I || pi.type == Variant::VECTOR4I ? Variant::INT : Variant::FLOAT;
+				info.name = p_property;
+				break;
+			}
+		}
+	}
+
 	Dictionary meta;
 	if (p_object->has_meta(StylesheetLinks::META_NAME)) {
 		meta = Dictionary(p_object->get_meta(StylesheetLinks::META_NAME)).duplicate();
@@ -584,15 +655,20 @@ void StylesheetLinkEditor::set_link_with_undo(Object *p_object, const String &p_
 
 	// A property that is an override of a theme item is "unset" without its override: undoing to that state removes the override.
 	const bool is_override = p_property.begins_with("theme_override_");
-	Variant previous_value = p_object->get(p_property);
+	Variant previous_value = p_object->get(value_property);
 	if (is_override && !(info.usage & PROPERTY_USAGE_CHECKED)) {
 		previous_value = Variant();
 	}
-	Variant new_value = p_object->get(p_property);
+	Variant new_value = p_object->get(value_property);
 	if (!unlink) {
 		Variant resolved;
 		if (StylesheetLinks::resolve_value(p_object, info, target.expression, resolved)) {
-			new_value = resolved;
+			if (component.is_empty()) {
+				new_value = resolved;
+			} else {
+				bool valid = false;
+				new_value.set_named(component, resolved, valid); // the vector with this component the variable's
+			}
 		}
 	}
 
@@ -614,8 +690,8 @@ void StylesheetLinkEditor::set_link_with_undo(Object *p_object, const String &p_
 		undo->add_do_property(p_object, "theme_override_links", links);
 		undo->add_undo_property(p_object, "theme_override_links", previous_links);
 	}
-	undo->add_do_property(p_object, p_property, new_value);
-	undo->add_undo_property(p_object, p_property, previous_value);
+	undo->add_do_property(p_object, value_property, new_value);
+	undo->add_undo_property(p_object, value_property, previous_value);
 	undo->add_do_method(p_object, "notify_property_list_changed");
 	undo->add_undo_method(p_object, "notify_property_list_changed");
 	undo->commit_action();
