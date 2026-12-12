@@ -713,22 +713,22 @@ TEST_CASE("[HtmlUI][Screens] <godot-input> shows the glyph of the device in use 
 	HtmlView::set_input_device("keyboard");
 	HtmlView *view = make_view("<style>godot-input { color: #000000 } :-godot-device(gamepad) godot-input { color: #00ff00 }</style><p><godot-input id='p' action='test_confirm'></godot-input></p>");
 	Ref<HtmlElement> prompt = view->get_element_by_id("p");
-	CHECK(prompt->get_text_content() == "Enter");
+	CHECK(prompt->get_attribute("data-glyph-label") == "Enter");
 	CHECK(prompt->get_attribute("data-glyph-family") == "keyboard");
 	const String keyboard_color = prompt->get_computed_style("color");
 
 	// A pad button press switches to the glyphs of the pad's family; the key set returns with the next key.
 	HtmlView::set_input_device("gamepad", "playstation");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "Cross");
+	CHECK(prompt->get_attribute("data-glyph-label") == "Cross");
 	CHECK(prompt->get_attribute("data-glyph-family") == "playstation");
 	CHECK(prompt->get_computed_style("color") != keyboard_color); // :-godot-device(gamepad)
 	HtmlView::set_input_device("gamepad", "xbox");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "A");
+	CHECK(prompt->get_attribute("data-glyph-label") == "A");
 	HtmlView::set_input_device("gamepad", "switch");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "B"); // the Switch's bottom button is B
+	CHECK(prompt->get_attribute("data-glyph-label") == "B"); // the Switch's bottom button is B
 	view->gui_input(joy_button(JoyButton::B, true, 0)); // a pad press from a pad the engine does not know keeps the family
 	CHECK(HtmlView::get_input_device() == "gamepad");
 	CHECK(HtmlView::get_gamepad_family() == "switch");
@@ -736,18 +736,18 @@ TEST_CASE("[HtmlUI][Screens] <godot-input> shows the glyph of the device in use 
 	view->gui_input(joy_button(JoyButton::B, true, 0));
 	CHECK(HtmlView::get_gamepad_family() == "generic");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "A");
+	CHECK(prompt->get_attribute("data-glyph-label") == "A");
 	view->gui_input(key(Key::SHIFT));
 	CHECK(HtmlView::get_input_device() == "keyboard");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "Enter");
+	CHECK(prompt->get_attribute("data-glyph-label") == "Enter");
 	CHECK(prompt->get_computed_style("color") == keyboard_color);
 
 	// An action with no key shows its button even on the keyboard, and touch hides the prompts.
 	guard.add("test_pad_only", joy_button(JoyButton::Y, true));
 	prompt->set_attribute("action", "test_pad_only");
 	view->update_now();
-	CHECK(prompt->get_text_content() == "Y");
+	CHECK(prompt->get_attribute("data-glyph-label") == "Y");
 	HtmlView::set_input_device("touch");
 	view->update_now();
 	CHECK(prompt->get_computed_style("display") == "none");
@@ -772,8 +772,8 @@ TEST_CASE("[HtmlUI][Screens] <godot-input> draws a texture when the glyph set ha
 	CHECK(img->get_bounding_rect().size.y > 0.0f);
 	HtmlView::set_input_device("gamepad", "playstation"); // no texture for this family: the text glyph
 	view->update_now();
-	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-kind") == "text");
-	CHECK(view->get_element_by_id("p")->get_text_content() == "Cross");
+	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-kind") == "svg");
+	CHECK(view->get_element_by_id("p")->get_attribute("data-glyph-label") == "Cross");
 	glyphs->set_texture("xbox", "south", Ref<Texture2D>());
 	HtmlView::set_input_device("keyboard");
 	memdelete(view);
@@ -786,7 +786,7 @@ TEST_CASE("[HtmlUI][Screens] the glyph set describes an action per device, with 
 	Ref<HtmlInputGlyphs> g;
 	g.instantiate();
 	Dictionary d = g->describe_action("test_describe", "keyboard", "xbox");
-	CHECK(String(d["kind"]) == "text");
+	CHECK(String(d["kind"]) == "svg");
 	CHECK(String(d["label"]) == "E");
 	d = g->describe_action("test_describe", "gamepad", "playstation");
 	CHECK(String(d["label"]) == "Square");
@@ -802,7 +802,8 @@ TEST_CASE("[HtmlUI][Screens] selectors: :-godot-device() and ::-godot-virtual-cu
 	CHECK(css_parse_selector_list(":-godot-device(gamepad) .a", list));
 	CHECK(css_parse_selector_list("::-godot-virtual-cursor", list));
 	CHECK(css_parse_selector_list(":-godot-inert, :modal, :-godot-holding", list));
-	CHECK_FALSE(css_parse_selector_list(":-godot-device(mouse)", list));
+	CHECK(css_parse_selector_list(":-godot-device(playstation) .a, :-godot-device(xbox), :-godot-device(switch), :-godot-device(generic), :-godot-device(mouse)", list));
+	CHECK_FALSE(css_parse_selector_list(":-godot-device(tablet)", list));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

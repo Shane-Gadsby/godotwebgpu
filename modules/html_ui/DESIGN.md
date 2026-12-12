@@ -845,3 +845,158 @@ pop. `FontMetricsPx::line_gap` comes from `layout/font_line_gap.cpp` (hhea from 
 iterates in that order). Currency data is generated from Chrome's Intl by `tools/gen_currency_data.mjs`.
 `FormControls::State::ell_lines` holds per-line textarea ellipsis clips.
 
+## Media leftovers (task 233)
+
+`layout/image_source.{h,cpp}` picks an `<img>`'s file (`select_image_source`: srcset `w`/`x`, `sizes`, `<picture><source>`, Chrome
+159's rules) for layout and paint, from `LayoutEngine::media_env` / `DisplayListContext::media_env`; a device-ratio change forces
+layout. `ResolvedImage::css_size` is the CSS size of an image-set() file or an SVG raster, and border-image slices in it.
+`ComputedStyle::generated_image_url` (on an anonymous style) marks the replaced boxes `content` images and image list markers make
+(`ContentItem::IMAGE`, `list_style_image`). `paint/svg_raster.cpp`: `html_ui_decode_data_url`; `svg_is_svg_path` accepts
+`data:image/svg+xml`; the serialiser writes the SVG stroke/fill properties and `include_external()` copies elements referenced from
+other inline SVGs into a `<defs>` (`in_external` keeps `currentColor` for the `use`). `layer_raster_factor()` rasterises SVG at the
+layer transform's scale, rounded up to half octaves. `editor/html_ui_export_plugin` adds `.svg` sources to exports
+(`html_ui/export/svg_files`), because the editor imports `.svg` as a texture.
+
+`<video controls>` uses the form-part mechanism: `view/video_controls.{h,cpp}` builds, refreshes and drives the parts, UA rules are
+`style/ua_media.css` (appended to the UA sheet in `style_engine.cpp`), and `::-webkit-media-controls*` is rewritten to
+`-godot-pe-media-controls*` in `css/selectors.cpp`. The parts are children of the video's replaced box (a positioned containing block
+when it has children); `fit_parts()` re-evaluates Chrome's width tiers after layout. A rule whose subject is a `-godot-pe-*` part is
+bucketed by tag even with a class or id. The parts hide by a class on the part itself (`.hide`, `.show`), never on an ancestor part:
+an ancestor-class rule in the UA sheet registers descendant invalidation and makes every class change on any page restyle more
+elements (the container-query restyle counts catch it). Those classes are internal; authors use Chrome's part names. `MediaHost`
+keeps `muted` and `volume` apart, shows the first frame of a video with no poster, and fires `volumechange`, `seeked` and
+`timeupdate`. Fullscreen is the top layer. `view/html_font_display.{h,cpp}` runs font-display's periods (`FontDisplay`), driven by
+`HtmlView::_frame`; `FontResolver::block_family` hides text of a blocked family.
+
+## Language service and project index (task 273)
+
+`language/` is the pure C++ HTML/CSS language service behind the editor features of task 268 (highlighting, completion, hover,
+problems, usages and rename, outline, an LSP, web-types). It compiles into editor builds only, has no editor, node or main
+thread dependency, and uses the module's own parsers: the CSS tokenizer and parser (`css/css_parser.cpp`), `css_lint`, the
+tolerant HTML scanner `HtmlSourceTree::scan` (`editor/html_source_tree.cpp`, extended with the ranges below) and 261's
+`StylesheetVariables`. There is no second parser: a feature that needs a range the parsers do not record adds it there.
+
+**One file: `LangDocument::analyse(path, text)`.** Pure, so any thread; the result is an immutable `RefCounted` snapshot, shared by
+any number of readers. The path's extension picks the language (`.html`/`.htm`, `.css`, `.gd`/`.gdb`; anything else is an empty
+document). Offsets are code points of the text (SourceSpan's unit); `LineIndex` converts to 0-based line/column, and to UTF-16
+columns for an LSP. A document holds:
+
+- `get_regions()`: where the language changes. Region 0 is the file; `<style>` text (`REGION_CSS_SHEET`), `style=""`
+  (`REGION_CSS_DECLARATIONS`, parsed as the body of `*{}`, so its sheet's `base` is 2 before the value), `<script>` text, `bind:*`
+  values (`REGION_BINDING`), `on:*` values (`REGION_HANDLER`) and every `{{ }}` (`REGION_INTERPOLATION`) each have one.
+- `get_tokens()`: sorted, never overlapping, covering everything except white space between tokens; one kind per token
+  (`LangTokenKind`, `lang_token_kind_name()`), so a highlighter or an LSP semantic-token provider reads it as it is. A comment is a
+  token; a class selector is one token including its dot; `!important` is one token; an unclosed block, string or comment still
+  gets tokens for everything and a diagnostic.
+- `get_sheets()`: every parsed `CssStyleSheetData` with its CSS tokens and `base`. `CssStyleSheetData` now also keeps
+  `error_offsets` (where each parse error was) and `dropped_rules` (rules the parser rejected: an invalid selector, an at-rule
+  that needs a block), so what the cascade ignores still has a place in the editor. `CssWarning` has `range_begin`/`range_end`.
+- `get_tree()`: the `HtmlSourceTree`. Besides the old spans it has, per element, `name_span`, `end_tag_span`,
+  `start_tag_unterminated`, `self_closing`, `implicit_end`; per attribute `name_span`, `quote`, `has_value`, `unterminated`; per
+  comment `unterminated`; and for the tree `directives` and `stray_end_tags`.
+- `get_symbols()`: sorted by position. `LangSymbol { kind, role (declaration or usage), site, name, range, context, detail }`; `range`
+  is exactly the name's characters (a class without its dot, an id without its hash, the path inside `href="#hero"`), so a rename
+  edit replaces it. Kinds: class (declared by a selector, used by `class=""`, `bind:class.x`), id (declared by `id=`, used by `#x`,
+  `for=`, `href="#x"`, `aria-labelledby`), custom property (`--x:` and `@property` declare, `var()` uses), keyframes
+  (`@keyframes` declares, `animation-name` and `animation` use), font family (`@font-face` declares, `font-family` uses),
+  component (the index declares it from its file, tags use it), handler (`func` in a script declares, `on:evt="name(args)"`
+  uses), model (the root name of a `bind:`/`{{ }}` path, not a `bind:for` row variable or `$index`; `detail` is the whole path),
+  member (a script's `var`/`const`/`signal`/`enum`), slot, and path (`href`, `src`, `url()`, `@import`).
+- `get_diagnostics()`: css_lint's findings with exact ranges (code `css.syntax`, `css.invalid-selector`, `css.unknown-property`,
+  `css.invalid-value`, `css.unsupported-at-rule`, `css.unclosed-comment`), plus markup findings (`html.unclosed-tag`,
+  `html.unterminated-tag`, `html.unterminated-attribute`, `html.unterminated-comment`, `html.unexpected-end-tag`,
+  `html.duplicate-attribute`, `html.unknown-binding`, `html.empty-handler`, `html.empty-binding`, `html.interpolation-unclosed`,
+  `html.interpolation-empty`). A code is stable: a quick fix keys on it, and css findings carry `property`, `value`, `selector`.
+- `get_outline()`: a flat tree (`parent` indices) of elements, rules, at-rules, keyframes, custom properties, script functions.
+- `get_variables()`: 261's `StylesheetFileScan`, made from the sheets already parsed (`StylesheetVariables::scan_parsed`).
+
+**What is at a position: `query_position(offset)`.** `LangPositionInfo` answers for completion, hover, go to and quick fixes:
+the `LangContext` (HTML text, tag name, end tag name, the space in a start tag, attribute name or value, comment; the
+binding, handler or interpolation expression; CSS top level, selector, at-rule name, at-rule prelude, keyframe selector, block,
+property name, value, `!important`, comment), the token and the `prefix` of it before the caret (empty after punctuation), the
+symbol under the caret, and for HTML the element, its ancestors, the attribute and its ranges and `value_offset`; for
+expressions the `expression_path` (`a.b[0].c` through the identifier at the caret) and `expression_owner` (`a.b[0]`: the object
+whose members are being named); for CSS the rule, `selector`, `at_rule` and `at_rule_path`, the declaration, `property`, `value` and
+their ranges, the innermost `function`, and `in_var_function` with `var_name`. The CSS side reads tokens around the caret, not only
+the parser's declarations, so it is right for what the parser dropped (`color: |;`, `col|`, a rule with a bad selector).
+`get_token_index_at`, `get_symbol_at`, `get_diagnostics_in`, `get_tokens_in` serve a viewport.
+
+**The project: `ProjectIndex`.** Documents analysed on any thread, an immutable `ProjectIndexSnapshot` after every change
+(`get_snapshot()`: never null, stable while held, a `generation` that only grows). `update_file`, `update_file_from_disk`,
+`update_documents` (a batch: one new snapshot), `remove_file(s)`, `rename_file`, `set_config` (the components folder), `clear`.
+A change analyses that file and patches the previous snapshot's tables, sharing every other document. Reading:
+`find_declarations/find_usages/find_all(kind, name)` (a `LangSymbolLocation` has file, symbol, line and column),
+`is_declared`, `get_names(kind, prefix)` (name, declaration and usage counts, first declaration's detail: for completion and
+"used in N places"), `get_unresolved_usages(path)` (classes, ids, custom properties, keyframes, handlers, slots and component tags
+that nothing declares: what Problems reports), `get_components()` (tag, html and script path, `props` the script reads from its
+host, `slots`, `handlers`, `members`), `get_handler_candidates(html)` and `get_member_candidates(html)` (the component's own script
+first), `get_variable_index()` (261's `StylesheetVariableIndex` over every sheet of the project, resolved), and
+`get_rename_edits(kind, old, new)` (every declaration and usage as `LangEdit`s, last offset first in each file; refuses names
+that would break and components and paths).
+
+**The editor: `EditorHtmlLanguage`** (`editor/editor_html_language.*`) keeps the index current from EditorFileSystem the way
+`EditorStylesheetColors` does (worker thread, per-file modification time, collapsed rescans) and emits `index_changed`.
+`update_buffer(path, text)` puts an unsaved buffer into the index; `analyse_buffer()` analyses one without indexing it.
+
+Limits and what is not here yet: a script's text is read by a line scan (top level `func`/`var`/`const`/`signal`/`enum`, no
+inner classes); the handler and member lists cannot know which script a screen's scene gives its page, so they offer all of them;
+`.tscn` and GDScript string uses of classes (`query_selector(".btn")`) are the usages feature's (task 281); entities in a
+`style=""` value are not decoded (the raw text is parsed); an `Expression` is tokenised, not parsed. Tests: `[HtmlUI][Language]`.
+
+## Button prompts (task 290)
+
+`<godot-input action>` (task 194) draws built-in vector glyphs: Kenney Input Prompts (CC0, `thirdparty/kenney_input_prompts/`, only
+the SVGs the table uses), turned into `input_glyph_data.gen.h` by `view/input_glyphs/input_glyphs_gen.py` and parsed into the prompt
+as an inline `<svg>` 2em square with `fill: currentColor` from the UA sheet (accent paths keep their colour); `generic` pads use the
+Xbox art with their own labels. Precedence: a set's texture, a set's SVG, a set's label, the built-in SVG, label text
+(`html_ui/input/glyph_style` = Text skips the art). `HtmlInputDevice::note_event` applies the hysteresis: presses switch at once;
+mouse by accumulated distance with a 300 ms burst gap; sticks and triggers by a per-axis Schmitt trigger
+(`html_ui/input/device_switch/*`); emulated events ignored; an equal motion seen twice in one frame counts once; `set_locked`. The
+family sets `STATE_FAMILY_*` (bits 27-29) on the document element for `:-godot-device(xbox|playstation|switch|generic)`. The prompt
+sync polls a hash of each prompt's action bindings, the active glyph set and revision, the glyph style and the locale in `_frame`, so
+a remap redraws without an event. Prompts are `role="img"` with a translatable `aria-label` ("Press {keys} to {action}",
+`HtmlInputGlyphs.action_verb`). `HtmlView.input_device_changed` is emitted from `_update`. The hysteresis clock is OS ticks, not
+game time. Harness: `tests/input_prompts/` (`run.sh`, `--update`, `--mutate`, `video.sh`). The glyph data is about 24 KB gzipped in
+a web export.
+
+## Theme from a style sheet (task 262)
+
+`Theme.stylesheet` is a `CssStyleSheet` (a real dependency, exported with the theme); no `.css` import as a Theme, so HtmlView keeps
+reading the same resource. `Theme::stylesheet_resolver` (`void(const Ref<Resource>&, Theme::StylesheetResult&)`) is a hook installed
+by html_ui; `Theme` owns the link state (`item_links` keyed `"<data type>/<type>/<name>"` holding `ItemLink {path, line, selector,
+declaration}`, `variation_links`, default font links, variables, warnings) and the mapper never touches a Theme. Linked items are not
+saved, are rebuilt on the sheet's `changed`, and setting, renaming or clearing one by hand unlinks it; a hand-made item is never
+overwritten. `ThemeStylesheet::resolve_data` builds a stand-in `Dom` (`html > body > <type class=variation item=name states>`), runs a
+`StyleEngine` over the sheet with the UA sheet off and reads each probe's `ComputedStyle` and `get_matched_declarations()`: an item is
+set only when a rule that targets the type (not `*`, not a context selector) declared a property of its category; a variation only by
+rules naming its class (a class used with several types becomes `Type_class`). Precedence, weakest first: `--Type-item`, `--item` in
+a rule, declarations, `Type[item="name"]`. Parts (`tab_selected`, `fill`, row looks) and the `focus` box need `[item]` or `:focus`.
+The type universe comes from `ThemeDB` class items, and `ThemeDB::initialize_theme` reloads the project theme's sheet once the default
+theme exists. Variables come from 261's `StylesheetVariableIndex`. HtmlView generates `--theme-<Type>-<item>` (names the page spells
+only) as a UA-level sheet in `_sync_theme_variables()`. `Control.set_theme_override_link()` stores `theme_override_links` (saved; the
+value is not), resolved in `_apply_theme_override_links` from the nearest theme with the variable. The Theme editor locks linked rows
+(`_lock_if_linked`) with Go to Rule and an undoable Unlink. A `.css` opened in the script editor as a `TextFile` keeps the
+`ResourceCache` slot (`set_path_cache`); its save reloads the cached resource and emits `resources_reload` (this fixed bug 288), and
+`ScriptEditorDebugger` forwards `.css`/`.html` reloads to a running game. Tests: `test_html_ui_theme_stylesheet.h` ([SceneTree]),
+`tests/theme_stylesheet/run.sh`, `video.sh`, `export.sh`. Extension points: 264 extends `theme_override_links`, 266 adds variants in
+`Resolver::run` (MediaEnvironment, the stand-in `html`), 267 uses `describe_item`/`get_items`/`get_item_kind`.
+
+## Owner rebuilds and the minimum size (tasks 208, 211)
+
+The changed element's parent (the owner) has the boxes of the children the change reaches rebuilt, and no others
+(`FlowCtx::plan_child_rebuild`, `rebuild_child`, `get_child_boxes`, `set_child_boxes`). A child is rebuilt alone when it is a plain
+in-flow block, flex or grid box before and after, in a block, flex or grid owner that is not multicol, not a table part and has no
+inline content among its boxes; it can also appear (`display` from none) or go (to none) when every other child box of the owner is a
+plain element box in DOM order. Otherwise all the owner's children are rebuilt (appending or removing a DOM child still does). Kept
+siblings keep their layout cache, so only the chain from the change to the root is laid out again. Floats, sticky boxes and tables
+other than `border-collapse: collapse` no longer force a full layout: a box that is not its own BFC misses the cache while floats are
+beside it, was laid out beside floats (`CacheEntry::float_dependent`) or contains floats; table cells always miss the cache; sticky
+offsets are taken off before an incremental layout (`LayoutEngine::undo_sticky_offsets`) and applied again after. Split inlines,
+author counters, the top layer, anchor positioning, vertical flows and collapsed-border tables still lay out in full.
+`LayoutTree::dropped_children` holds the boxes the builder leaves out of child lists (white space between blocks); `contains_float`
+is not stopped at an inline box. `HtmlView` measures its minimum height with a second, incremental layout at the content's minimum
+width (`measure_tree`); when the view is already that wide and no box has scrollbars, the height is read from the main layout
+(`get_min_size_derived_count()`, a test seam) and the scratch tree is marked stale. `viewport_change` is still a full restyle and
+layout (`style_full` dirties everything on a size change). Since 229, `compute_overflow` runs the whole-tree `hit_ink` pass after
+every incremental layout (O(boxes)).
+

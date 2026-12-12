@@ -149,7 +149,11 @@ h1 {
 	align-items: center;
 }
 
-godot-input > .-godot-glyph {
+godot-input {
+	color: #dfe6ff; /* the vector glyphs take the colour of the text around them */
+}
+
+godot-input > span.-godot-glyph {
 	background-color: #dfe6ff;
 	border-color: #7f8ec4;
 	color: #1a2036;

@@ -1462,6 +1462,21 @@ void ScriptEditorDebugger::_resources_reimported(const PackedStringArray &p_reso
 	_put_msg("scene:reload_cached_files", msg);
 }
 
+void ScriptEditorDebugger::_resources_reloaded(const PackedStringArray &p_resources) {
+	// Files that changed on disk and are plain text resources a running game may have loaded (style sheets, HTML pages): a Theme
+	// linked to a style sheet, or an HtmlView, shows the change without a restart.
+	PackedStringArray reload;
+	for (const String &path : p_resources) {
+		const String type = ResourceLoader::get_resource_type(path);
+		if (type == "CssStyleSheet" || type == "HtmlDocument") {
+			reload.push_back(path);
+		}
+	}
+	if (!reload.is_empty()) {
+		_resources_reimported(reload);
+	}
+}
+
 int ScriptEditorDebugger::_get_node_path_cache(const NodePath &p_path) {
 	const int *r = node_path_cache.getptr(p_path);
 	if (r) {
@@ -2168,6 +2183,7 @@ ScriptEditorDebugger::ScriptEditorDebugger() {
 
 	InspectorDock::get_inspector_singleton()->connect("object_id_selected", callable_mp(this, &ScriptEditorDebugger::_remote_object_selected));
 	EditorFileSystem::get_singleton()->connect("resources_reimported", callable_mp(this, &ScriptEditorDebugger::_resources_reimported));
+	EditorFileSystem::get_singleton()->connect("resources_reload", callable_mp(this, &ScriptEditorDebugger::_resources_reloaded));
 
 	{ // Debugger.
 		VBoxContainer *vbc = memnew(VBoxContainer);

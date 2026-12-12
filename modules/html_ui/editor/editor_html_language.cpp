@@ -1,0 +1,239 @@
+/**************************************************************************/
+/*  editor_html_language.cpp                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "editor_html_language.h"
+
+#include "core/config/project_settings.h"
+#include "core/io/file_access.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "editor/file_system/editor_file_system.h"
+
+using namespace HtmlUI;
+
+EditorHtmlLanguage::EditorHtmlLanguage() {
+	index.instantiate();
+}
+
+EditorHtmlLanguage::~EditorHtmlLanguage() {
+	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+	}
+	if (singleton == this) {
+		singleton = nullptr;
+	}
+}
+
+void EditorHtmlLanguage::_bind_methods() {
+	ADD_SIGNAL(MethodInfo("index_changed"));
+}
+
+void EditorHtmlLanguage::create() {
+	if (singleton) {
+		return;
+	}
+	singleton = memnew(EditorHtmlLanguage);
+	singleton->_connect_filesystem();
+	singleton->refresh();
+}
+
+void EditorHtmlLanguage::destroy() {
+	if (singleton) {
+		memdelete(singleton);
+		singleton = nullptr;
+	}
+}
+
+void EditorHtmlLanguage::_connect_filesystem() {
+	EditorFileSystem *fs = EditorFileSystem::get_singleton();
+	if (filesystem_connected || !fs) {
+		return;
+	}
+	filesystem_connected = true;
+	fs->connect("filesystem_changed", callable_mp(this, &EditorHtmlLanguage::_filesystem_changed));
+	fs->connect("resources_reimported", callable_mp(this, &EditorHtmlLanguage::_resources_reimported));
+}
+
+void EditorHtmlLanguage::_filesystem_changed() {
+	refresh();
+}
+
+void EditorHtmlLanguage::_resources_reimported(const PackedStringArray &p_resources) {
+	for (const String &path : p_resources) {
+		if (ProjectIndex::is_indexed_path(path)) {
+			refresh();
+			return;
+		}
+	}
+}
+
+void EditorHtmlLanguage::_collect_files(EditorFileSystemDirectory *p_dir, Vector<FileEntry> &r_files) const {
+	for (int i = 0; i < p_dir->get_file_count(); i++) {
+		const String path = p_dir->get_file_path(i);
+		if (ProjectIndex::is_indexed_path(path)) {
+			FileEntry entry;
+			entry.path = path;
+			entry.modified_time = p_dir->get_file_modified_time(i);
+			r_files.push_back(entry);
+		}
+	}
+	for (int i = 0; i < p_dir->get_subdir_count(); i++) {
+		_collect_files(p_dir->get_subdir(i), r_files);
+	}
+}
+
+void EditorHtmlLanguage::refresh() {
+	_connect_filesystem();
+	EditorFileSystem *fs = EditorFileSystem::get_singleton();
+	if (!fs || !fs->get_filesystem()) {
+		return;
+	}
+	if (scan_running) {
+		scan_again = true;
+		return;
+	}
+	job_files.clear();
+	_collect_files(fs->get_filesystem(), job_files);
+	_start_scan(false);
+}
+
+void EditorHtmlLanguage::_set_job_files(const Vector<String> &p_paths) {
+	job_files.clear();
+	for (const String &path : p_paths) {
+		FileEntry entry;
+		entry.path = path;
+		entry.modified_time = FileAccess::get_modified_time(path);
+		job_files.push_back(entry);
+	}
+}
+
+void EditorHtmlLanguage::_forget_dirty() {
+	// What update_buffer() put into the index is read from disk again by the scan that starts now.
+	for (const String &path : dirty_paths) {
+		indexed.erase(path);
+	}
+	dirty_paths.clear();
+}
+
+void EditorHtmlLanguage::scan_files_now(const Vector<String> &p_paths) {
+	ERR_FAIL_COND_MSG(scan_running, "A scan is running.");
+	_set_job_files(p_paths);
+	_forget_dirty();
+	scan_running = true;
+	_run_scan();
+	_scan_done();
+}
+
+void EditorHtmlLanguage::_start_scan(bool p_wait) {
+	_forget_dirty();
+	scan_running = true;
+	if (p_wait) {
+		_run_scan();
+		_scan_done();
+		return;
+	}
+	task_id = WorkerThreadPool::get_singleton()->add_native_task(&EditorHtmlLanguage::_scan_thread, this, false, "Index HTML and CSS files");
+}
+
+void EditorHtmlLanguage::_scan_thread(void *p_self) {
+	EditorHtmlLanguage *self = static_cast<EditorHtmlLanguage *>(p_self);
+	self->_run_scan();
+	callable_mp(self, &EditorHtmlLanguage::_scan_done).call_deferred();
+}
+
+// On the worker (or the caller's thread, for scan_files_now): reads what changed, analyses it, gives the index one batch.
+void EditorHtmlLanguage::_run_scan() {
+	ProjectIndexConfig config;
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("html_ui/components/folder")) {
+		config.components_folder = ProjectSettings::get_singleton()->get_setting("html_ui/components/folder");
+	}
+	index->set_config(config);
+
+	HashMap<String, uint64_t> now;
+	Vector<Ref<LangDocument>> changed;
+	for (const FileEntry &file : job_files) {
+		now[file.path] = file.modified_time;
+		HashMap<String, uint64_t>::Iterator it = indexed.find(file.path);
+		if (it && it->value == file.modified_time) {
+			continue;
+		}
+		Error err = OK;
+		const String text = FileAccess::get_file_as_string(file.path, &err);
+		if (err != OK) {
+			now.erase(file.path);
+			continue;
+		}
+		changed.push_back(LangDocument::analyse(file.path, text, file.modified_time));
+	}
+	Vector<String> gone;
+	for (const KeyValue<String, uint64_t> &kv : indexed) {
+		if (!now.has(kv.key)) {
+			gone.push_back(kv.key);
+		}
+	}
+	if (!changed.is_empty()) {
+		index->update_documents(changed);
+	}
+	if (!gone.is_empty()) {
+		index->remove_files(gone);
+	}
+	MutexLock lock(handoff);
+	job_indexed = now;
+}
+
+void EditorHtmlLanguage::_scan_done() {
+	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+		task_id = WorkerThreadPool::INVALID_TASK_ID;
+	}
+	{
+		MutexLock lock(handoff);
+		indexed = job_indexed;
+		job_indexed.clear();
+	}
+	scan_running = false;
+	scanned_once = true;
+	emit_signal("index_changed");
+	if (scan_again) {
+		scan_again = false;
+		refresh();
+	}
+}
+
+void EditorHtmlLanguage::update_buffer(const String &p_path, const String &p_text, uint64_t p_version) {
+	index->update_file(p_path, p_text, p_version);
+	// The saved file is read again at the next scan, whatever its modification time says.
+	dirty_paths.insert(p_path);
+	emit_signal("index_changed");
+}
+
+Ref<LangDocument> EditorHtmlLanguage::analyse_buffer(const String &p_path, const String &p_text, uint64_t p_version) {
+	return LangDocument::analyse(p_path, p_text, p_version);
+}

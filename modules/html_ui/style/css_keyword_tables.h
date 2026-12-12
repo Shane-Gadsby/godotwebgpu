@@ -204,6 +204,9 @@ static const CssFlagKeyword kw_font_variant_east_asian[] = {
 	{ "full-width", EA_FULL_WIDTH, EA_FULL_WIDTH | EA_PROPORTIONAL_WIDTH }, { "proportional-width", EA_PROPORTIONAL_WIDTH, EA_FULL_WIDTH | EA_PROPORTIONAL_WIDTH },
 	{ "ruby", EA_RUBY, EA_RUBY }
 };
+static const CssKeyword kw_stroke_linecap[] = { { "butt", 0 }, { "round", 1 }, { "square", 2 } };
+static const CssKeyword kw_stroke_linejoin[] = { { "miter", 0 }, { "round", 1 }, { "bevel", 2 }, { "miter-clip", 3 }, { "arcs", 4 } };
+static const CssKeyword kw_fill_rule[] = { { "nonzero", 0 }, { "evenodd", 1 } };
 static const CssKeyword kw_object_fit[] = { { "fill", 0 }, { "contain", 1 }, { "cover", 2 }, { "none", 3 }, { "scale-down", 4 } };
 static const CssKeyword kw_flex_direction[] = { { "row", FLEX_ROW }, { "row-reverse", FLEX_ROW_REVERSE }, { "column", FLEX_COLUMN }, { "column-reverse", FLEX_COLUMN_REVERSE } };
 static const CssKeyword kw_flex_wrap[] = { { "nowrap", FLEX_NOWRAP }, { "wrap", FLEX_WRAP }, { "wrap-reverse", FLEX_WRAP_REVERSE } };

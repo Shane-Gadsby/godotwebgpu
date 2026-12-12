@@ -215,6 +215,10 @@ def build_ua_header(target, source, env):
     generate_ua(str(source[0]), str(target[0]))
 
 
+def build_ua_media_header(target, source, env):
+    generate_ua(str(source[0]), str(target[0]), "css_ua_media_text")
+
+
 def build_ua_counter_styles_header(target, source, env):
     generate_ua(str(source[0]), str(target[0]), "css_ua_counter_styles_text")
 
@@ -230,6 +234,9 @@ if __name__ == "__main__":
     generate_properties(args[0], args[1])
     if os.path.exists(args[2]):
         generate_ua(args[2], args[3])
+        media = os.path.join(here, "ua_media.css")
+        if os.path.exists(media):
+            generate_ua(media, os.path.join(here, "ua_media.gen.h"), "css_ua_media_text")
         counters = os.path.join(here, "ua_counter_styles.css")
         if os.path.exists(counters):
             generate_ua(counters, os.path.join(here, "ua_counter_styles.gen.h"), "css_ua_counter_styles_text")

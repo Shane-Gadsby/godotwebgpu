@@ -264,6 +264,25 @@
 				Returns a list of all unique theme type names for [StyleBox] properties. Use [method get_type_list] to get a list of all unique theme types.
 			</description>
 		</method>
+		<method name="get_stylesheet_variable" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+			Returns the value of the custom property [param name] (written with its dashes, [code]"--accent"[/code]) of the [member stylesheet], as a [Color] for a colour, a [float] for a number or a length (in pixels) and a [String] of CSS text for anything else. Returns [code]null[/code] when the style sheet has no such property.
+			</description>
+		</method>
+		<method name="get_stylesheet_variable_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+			Returns the names of the custom properties of the [member stylesheet], with their dashes, sorted.
+			</description>
+		</method>
+		<method name="get_stylesheet_warnings" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+			Returns what the style sheet could not be mapped to theme items, one [code]"path:line: message"[/code] string each: declarations with no theme item equivalent, values that are not what the item needs, and the style sheet's own parse errors. The same lines are printed as warnings in debug builds.
+			</description>
+		</method>
 		<method name="get_theme_item" qualifiers="const">
 			<return type="Variant" />
 			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
@@ -273,6 +292,15 @@
 				Returns the theme property of [param data_type] defined by [param name] and [param theme_type], if it exists.
 				Returns the engine fallback value if the property doesn't exist (see [ThemeDB]). Use [method has_theme_item] to check for existence.
 				[b]Note:[/b] This method is analogous to calling the corresponding data type specific method, but can be used for more generalized logic.
+			</description>
+		</method>
+		<method name="get_theme_item_link" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
+			<param index="1" name="name" type="StringName" />
+			<param index="2" name="theme_type" type="StringName" />
+			<description>
+			Returns where the item comes from when the [member stylesheet] decides it: a [Dictionary] with [code]path[/code] (the style sheet), [code]line[/code], [code]selector[/code] (the rule's selector) and [code]declaration[/code] (the declaration that decided it). Empty when the item is not linked.
 			</description>
 		</method>
 		<method name="get_theme_item_list" qualifiers="const">
@@ -396,6 +424,13 @@
 				Returns [code]false[/code] if it doesn't exist. Use [method set_stylebox] to define it.
 			</description>
 		</method>
+		<method name="has_stylesheet_variable" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+			Returns [code]true[/code] if the [member stylesheet] has a custom property called [param name] (with its dashes, [code]"--accent"[/code]).
+			</description>
+		</method>
 		<method name="has_theme_item" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
@@ -407,6 +442,15 @@
 				[b]Note:[/b] This method is analogous to calling the corresponding data type specific method, but can be used for more generalized logic.
 			</description>
 		</method>
+		<method name="is_theme_item_linked" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
+			<param index="1" name="name" type="StringName" />
+			<param index="2" name="theme_type" type="StringName" />
+			<description>
+			Returns [code]true[/code] if the item is decided by the [member stylesheet]. A linked item is not saved with the theme, is made again whenever the style sheet changes, and becomes an ordinary item as soon as it is set, renamed or cleared by hand, or when [method unlink_theme_item] is called.
+			</description>
+		</method>
 		<method name="is_type_variation" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="theme_type" type="StringName" />
@@ -415,12 +459,34 @@
 				Returns [code]true[/code] if [param theme_type] is marked as a variation of [param base_type].
 			</description>
 		</method>
+		<method name="is_type_variation_linked" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="theme_type" type="StringName" />
+			<description>
+			Returns [code]true[/code] if the [member stylesheet] made the type variation [param theme_type] (a rule such as [code]button.danger[/code]).
+			</description>
+		</method>
 		<method name="merge_with">
 			<return type="void" />
 			<param index="0" name="other" type="Theme" />
 			<description>
 				Adds missing and overrides existing definitions with values from the [param other] theme resource.
 				[b]Note:[/b] This modifies the current theme. If you want to merge two themes together without modifying either one, create a new empty theme and merge the other two into it one after another.
+			</description>
+		</method>
+		<method name="relink_theme_item">
+			<return type="void" />
+			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
+			<param index="1" name="name" type="StringName" />
+			<param index="2" name="theme_type" type="StringName" />
+			<description>
+			Drops the item and lets the [member stylesheet] make it again. Nothing is left when no rule gives the item. Does nothing without a style sheet.
+			</description>
+		</method>
+		<method name="reload_stylesheet">
+			<return type="void" />
+			<description>
+			Reads the [member stylesheet] again. The theme does it by itself when the style sheet emits [signal Resource.changed].
 			</description>
 		</method>
 		<method name="remove_type">
@@ -606,6 +672,15 @@
 				Variations can also be nested, i.e. [param base_type] can be another variation. If a chain of variations ends with a [param base_type] matching the class of the [Control], the whole chain is going to be suggested as options.
 			</description>
 		</method>
+		<method name="unlink_theme_item">
+			<return type="void" />
+			<param index="0" name="data_type" type="int" enum="Theme.DataType" />
+			<param index="1" name="name" type="StringName" />
+			<param index="2" name="theme_type" type="StringName" />
+			<description>
+			Keeps the item as it is and stops the [member stylesheet] from deciding it, so it can be edited like any other. See [method relink_theme_item].
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="default_base_scale" type="float" setter="set_default_base_scale" getter="get_default_base_scale" default="0.0">
@@ -619,6 +694,11 @@
 		<member name="default_font_size" type="int" setter="set_default_font_size" getter="get_default_font_size" default="-1">
 			The default font size of this theme resource. Used as the default value when trying to fetch a font size value that doesn't exist in this theme or is in invalid state. If the default font size is also missing or invalid, the engine fallback value is used (see [member ThemeDB.fallback_font_size]).
 			Values below [code]1[/code] are invalid and can be used to unset the property. Use [method has_default_font_size] to check if this value is valid.
+		</member>
+		<member name="stylesheet" type="Resource" setter="set_stylesheet" getter="get_stylesheet">
+			A [CssStyleSheet] this theme takes its items from. Type selectors are theme types ([code]button[/code] and [code skip-lint]Button[/code] are the same, and in an [HtmlView] page the [code]&lt;button&gt;[/code] too), a class beside one is a type variation ([code]button.danger[/code] is the variation [code]danger[/code] of Button), the pseudo-classes [code]:hover[/code], [code]:active[/code] and [code]:checked[/code] (pressed), [code]:disabled[/code], [code]:focus[/code], [code]:read-only[/code] and [code]:-godot-selected[/code] are the states, and [code]Type[item="name"][/code] reaches any single item by its name. [code]background[/code], [code]border[/code], [code]border-radius[/code], [code]padding[/code] and [code]box-shadow[/code] make a [StyleBoxFlat], [code]color[/code] a colour, [code]font-family[/code], [code]font-weight[/code] and [code]font-size[/code] a font and its size, [code]gap[/code] a container's separation, and custom properties ([code]--Type-item: value[/code], or [code]--item[/code] in a rule for the type) any other item. [code]:root[/code] sets [member default_font] and [member default_font_size]. [code]var()[/code], [code]calc()[/code], [code]@media[/code], [code]@layer[/code] and specificity work as they do on a page, because the same style engine reads the sheet.
+			The items the style sheet makes are "linked": they are not saved with the theme (the style sheet is the single source, and a dependency of the theme), they are made again whenever the style sheet changes, in the editor and in a running game, and the Theme editor shows them as read only, with a way to the rule and a way to unlink them. An item set by hand is never replaced by the style sheet. Declarations that no theme item can take are listed by [method get_stylesheet_warnings].
+			Setting this needs a build with the HTML UI module; without it the theme keeps no linked items and warns.
 		</member>
 	</members>
 	<constants>

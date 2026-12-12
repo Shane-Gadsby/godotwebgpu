@@ -100,6 +100,7 @@ struct DisplayListContext {
 	const class MediaProvider *media = nullptr; // the textures of <canvas> and <video>
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
+	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.
@@ -131,6 +132,7 @@ struct ResolvedImage {
 	Vector2 size;
 	Rect2 region; // the pixels' rectangle in the texture rid names
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
+	Vector2 css_size; // the CSS px the image covers when that is not `size` (image-set() picked a denser file, an SVG raster); zero: `size`
 	Ref<Texture2D> texture; // the texture the image was loaded as
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };

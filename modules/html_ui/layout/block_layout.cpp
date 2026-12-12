@@ -475,6 +475,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	const float mar_w = bx.margin.left + bx.margin.right;
 	const bool border_box_sizing = s.box_sizing == BOX_SIZING_BORDER_BOX;
 
+	// Whether the floats of the formatting context this box is in (not one of its own) were beside it: its layout holds that.
+	const bool outer_floats = !bx.establishes_bfc && eng.float_ctx && !eng.float_ctx->floats.is_empty();
+
 	// A box that establishes a block formatting context has the floats of its own: the ones inside it, which it also
 	// contains (CSS 2 section 10.6.7).
 	struct FloatScope {
@@ -728,7 +731,7 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		// Margins of an empty box are adjoining (CSS 2 section 8.3.1): the child margins were merged into inner.top.
 		out.top.merge(inner.top);
 	}
-	cache_store(p_box, p_space, p_cb_width, p_cb_height, &out);
+	cache_store(p_box, p_space, p_cb_width, p_cb_height, &out, outer_floats);
 	eng.block_hit = false;
 	return out;
 }

@@ -55,6 +55,10 @@ struct CssWarning {
 	String value;
 	String selector; // the rule's selector or at-rule prelude, when there is one
 	int offset = -1; // Into the source that was linted (code points).
+	// What the message is about, when the linter knows it exactly (the property name of an unknown property, the value of an invalid
+	// one, the at-keyword of an unsupported at-rule); -1 for a syntax finding, which has only `offset`.
+	int range_begin = -1;
+	int range_end = -1;
 	int line = 1; // 1-based, in that source.
 	int column = 1;
 
