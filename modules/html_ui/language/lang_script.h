@@ -1,0 +1,67 @@
+/**************************************************************************/
+/*  lang_script.h                                                         */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "lang_types.h"
+
+namespace HtmlUI {
+
+// What the index reads from a .gd or .gdb script, by a line scan (not a GDScript parse): the top level declarations a page can name
+// (`on:click="_on_pick"` calls a func, `bind:text="score"` reads a variable) and the attributes a component script reads. A
+// declaration indented under another is not top level and is left out; `@export var` and the other annotations in front of
+// a declaration are skipped. Braced scripts (.gdb) read the same, their `{` is after the signature.
+struct LangScriptItem {
+	enum Kind : uint8_t {
+		FUNC,
+		VAR,
+		CONST,
+		SIGNAL,
+		ENUM,
+	};
+	Kind kind = FUNC;
+	String name;
+	LangRange name_range;
+	LangRange range; // The declaration's line (through its terminator).
+	String detail; // A func's parameters as written ("event: HtmlEvent"), a var's type or value text, "" otherwise.
+	bool is_static = false;
+	bool is_exported = false;
+};
+
+struct LangScriptInfo {
+	Vector<LangScriptItem> items;
+	// Attribute names the script reads from its host: get_attribute("x"), has_attribute("x"), and `name == "x"` (the parameter of
+	// _attribute_changed). Sorted, without duplicates.
+	Vector<String> attribute_reads;
+};
+
+void lang_scan_script(const String &p_text, LangScriptInfo &r_info);
+
+} // namespace HtmlUI

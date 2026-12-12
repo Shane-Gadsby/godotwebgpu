@@ -401,6 +401,31 @@
    130
   ]
  },
+ "generated_images_2x": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 2.0
+ },
+ "svg_css_props": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.4
+ },
+ "svg_css_props_2x": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.4
+ },
+ "svg_use": {
+  "channel": 24,
+  "off": 0.002,
+  "mean": 0.4
+ },
+ "svg_use_2x": {
+  "channel": 24,
+  "off": 0.002,
+  "mean": 0.4
+ },
  "inline_fragment_paint": {
   "channel": 32,
   "off": 0.07,

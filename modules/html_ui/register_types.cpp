@@ -54,8 +54,12 @@
 #include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
+#include "editor/editor_html_language.h"
+#include "editor/editor_node.h"
+#include "editor/export/editor_export.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
+#include "editor/html_ui_export_plugin.h"
 #endif
 
 // Owned by the view work package: registers HtmlView, HtmlElement, HtmlEvent, HtmlDocument, CssStyleSheet and the loaders
@@ -68,9 +72,19 @@
 static Ref<ResourceFormatLoaderHtmlUI> resource_loader_html_ui;
 static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 
+#ifdef TOOLS_ENABLED
+static void html_ui_editor_init() {
+	Ref<HtmlUIExportPlugin> export_plugin;
+	export_plugin.instantiate();
+	EditorExport::get_singleton()->add_export_plugin(export_plugin);
+}
+#endif
+
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
+		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
@@ -96,6 +110,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
+	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/input/glyph_style", PROPERTY_HINT_ENUM, "Icons,Text"), 0);
+	// How far the player has to move the mouse, or a stick, before the prompts follow to the keyboard or the pad (HtmlInputDevice).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/mouse_distance", PROPERTY_HINT_RANGE, "0,200,1,or_greater,suffix:px"), 12.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");
@@ -103,6 +123,10 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
+	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/export/svg_files", PROPERTY_HINT_ENUM, "Referenced by Documents,All,None"), 0);
 	// HDR UI brightness (view/html_view_hdr.cpp): the nits a page's white is shown at on an HDR display; 0 is the window's reference white.
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/hdr/paper_white_nits", PROPERTY_HINT_RANGE, "0,10000,1,or_greater,suffix:nits"), 0.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/accessibility/color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), 0);

@@ -46,6 +46,7 @@
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
+#include "html_font_display.h" // font-display
 #include "html_input_glyphs.h"
 #include "html_localization.h" // localisation
 #include "html_media.h" // <canvas>, <video>, <iframe>
@@ -54,6 +55,7 @@
 #include "html_view_scroll.h" // scroll snapping, smooth scrolling, scrollbars
 #include "html_view_tooltip.h" // the title attribute's tooltip
 #include "html_view_transition.h" // view transitions
+#include "video_controls.h" // the control bar of <video controls>
 
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -154,6 +156,7 @@ private:
 	friend class HtmlElement;
 	friend class HtmlEvent;
 	friend class HtmlUI::FormControls; // forms: native form controls
+	friend class HtmlUI::VideoControls; // view/video_controls.cpp
 	friend class HtmlUI::DragDrop; // view/html_view_drag.cpp
 	friend class HtmlUI::Pointers; // view/html_view_pointer.cpp, html_view_gestures.cpp
 	friend class HtmlUI::ScrollController; // view/html_view_scroll.cpp
@@ -214,6 +217,7 @@ private:
 	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
+	HtmlUI::VideoControls video_controls; // view/video_controls.cpp: the control bar of <video controls>
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
 	HtmlUI::DragDrop drag_drop; // drag and drop: view/html_view_drag.cpp
 	HtmlUI::Pointers pointers; // pointer events, capture, gestures: view/html_view_pointer.cpp, html_view_gestures.cpp
@@ -339,6 +343,7 @@ private:
 	float msdf_min_size = 64.0f;
 	bool autofocus_pending = false;
 	bool fonts_dirty = true;
+	HtmlUI::FontDisplay font_display; // font-display: view/html_font_display.cpp
 	HashSet<ObjectID> warned_children;
 	void _register_font_faces();
 	void _apply_autofocus();
@@ -448,7 +453,18 @@ private:
 	bool external_action_routing = false; // an HtmlScreenStack routes the actions, gui_input() leaves them alone
 	uint32_t device_serial_seen = 0;
 	uint64_t prompts_seen_version = UINT64_MAX;
-	HashMap<HtmlUI::NodeId, String> prompt_keys;
+	// <godot-input> prompts: what each shows (so an unchanged one is left alone), the action and its bindings' signature (an
+	// InputMap edit changes it), and whether the label is the author's.
+	struct PromptState {
+		String key;
+		StringName action;
+		uint32_t signature = 0;
+		String written_label; // the aria-label this view wrote, to tell it from one the author set
+	};
+	HashMap<HtmlUI::NodeId, PromptState> prompt_states;
+	uint32_t prompts_env_seen = 0;
+	int emitted_device = -1;
+	int emitted_family = -1;
 	bool haptics_enabled = true;
 	bool stick_scroll_enabled = true;
 	float stick_scroll_speed = 900.0f;
@@ -500,6 +516,9 @@ private:
 	void _sync_scopes();
 	void _sync_device();
 	void _sync_prompts();
+	bool _prompts_stale() const;
+	uint32_t _prompt_environment() const;
+	void _build_prompt_glyph(HtmlUI::NodeId p_parent, const Dictionary &p_part);
 	void _sync_cursor_element();
 	bool _is_inert(HtmlUI::NodeId p_node) const;
 	bool _blocked_by_inert(const Vector2 &p_pos);
@@ -690,6 +709,8 @@ public:
 	TextRendering get_text_rendering() const { return text_rendering; }
 	void set_msdf_min_size(float p_size);
 	float get_msdf_min_size() const { return msdf_min_size; }
+	void set_font_load_delay(float p_seconds);
+	float get_font_load_delay() const { return font_display.get_load_delay(); }
 	Array get_matched_declarations(const Ref<HtmlElement> &p_element);
 	bool get_focus_on_click() const { return focus_on_click; }
 	void set_script_handlers_enabled(bool p_enabled) { script_handlers_enabled = p_enabled; }
@@ -869,6 +890,9 @@ public:
 	static String get_input_device();
 	static String get_gamepad_family();
 	static void set_input_device(const String &p_device, const String &p_family = "generic");
+	// While locked, what the player presses no longer changes the device (set_input_device() still does).
+	static void set_input_device_locked(bool p_locked);
+	static bool is_input_device_locked();
 	bool is_animating() const { return animating; }
 	// HDR UI brightness. paper_white is the luminance in nits the page's white is shown at on an HDR display (0: the project
 	// setting html_ui/hdr/paper_white_nits, and at 0 there too the window's reference white, which is what an SDR page is).

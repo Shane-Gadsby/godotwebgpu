@@ -95,12 +95,16 @@ void lint_declaration(const String &p_source, const CssDeclaration &p_decl, cons
 	w.offset = p_decl.span.begin;
 	if (!css_is_supported_property(p_decl.name)) {
 		w.kind = CssWarning::UNKNOWN_PROPERTY;
+		w.range_begin = p_decl.span.begin;
+		w.range_end = p_decl.span.begin + name.length();
 		w.message = vformat("Unknown or unsupported property '%s', the declaration is ignored.", name);
 		add_warning(p_source, r_out, w);
 		return;
 	}
 	if (!css_declaration_is_valid(p_decl.name, p_decl.value)) {
 		w.kind = CssWarning::INVALID_VALUE;
+		w.range_begin = p_decl.value_span.begin;
+		w.range_end = p_decl.value_span.end;
 		w.message = w.value.is_empty() ? vformat("'%s' has no value, the declaration is ignored.", name) : vformat("'%s' is not a value this engine accepts for '%s', the declaration is ignored.", w.value, name);
 		add_warning(p_source, r_out, w);
 	}
@@ -163,6 +167,8 @@ void css_lint_sheet(const CssStyleSheetData &p_sheet, Vector<CssWarning> &r_warn
 				w.selector = "@" + name + (rule.prelude_span.is_valid() ? " " + slice(src, rule.prelude_span) : String());
 				w.message = vformat("@%s is not supported, the rule%s is ignored.", name, rule.child_rules.is_empty() ? String() : String(" and the rules inside it"));
 				w.offset = rule.span.begin;
+				w.range_begin = rule.span.begin;
+				w.range_end = rule.span.begin + 1 + name.length();
 				add_warning(src, found, w);
 			} break;
 			default:

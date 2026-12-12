@@ -31,6 +31,7 @@
 #include "display_list_builder.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/image_source.h"
 #include "../layout/media_provider.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
@@ -108,6 +109,37 @@ static String resolve_url(const String &p_url, const String &p_base_path) {
 }
 
 Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+	if (p_url.strip_edges().to_lower().begins_with("data:image/")) {
+		// An image written into the URL: decoded once, cached under the URL, no path to check.
+		const String key = p_url.strip_edges();
+		HashMap<String, Ref<Texture2D>> &cache = image_cache();
+		HashMap<String, Ref<Texture2D>>::Iterator it = cache.find(key);
+		if (it) {
+			return it->value;
+		}
+		String mime;
+		Vector<uint8_t> bytes;
+		Ref<Texture2D> tex;
+		if (html_ui_decode_data_url(key, mime, bytes)) {
+			Ref<Image> img;
+			img.instantiate();
+			Error err = ERR_FILE_UNRECOGNIZED;
+			if (mime == "image/png") {
+				err = img->load_png_from_buffer(bytes);
+			} else if (mime == "image/jpeg" || mime == "image/jpg") {
+				err = img->load_jpg_from_buffer(bytes);
+			} else if (mime == "image/webp") {
+				err = img->load_webp_from_buffer(bytes);
+			} else if (mime == "image/bmp") {
+				err = img->load_bmp_from_buffer(bytes);
+			}
+			if (err == OK && !img->is_empty()) {
+				tex = ImageTexture::create_from_image(img);
+			}
+		}
+		cache[key] = tex;
+		return tex;
+	}
 	const String path = resolve_url(p_url, p_base_path);
 	if (path.is_empty()) {
 		return Ref<Texture2D>();
@@ -877,12 +909,23 @@ class Builder {
 		if (src.image_kind != BackgroundLayer::IMAGE_URL) {
 			return false;
 		}
+		bi_svg = nullptr;
+		if (svg_is_svg_path(src.url)) {
+			// Rasterised in emit_border_image(), where the border image area (the size an SVG with no size of its own takes) is known.
+			bi_svg = svg_load_file(src.url, ctx.base_path, ctx.gate);
+			return bi_svg != nullptr;
+		}
 		r_img = html_ui_resolve_image(html_ui_load_image(src.url, ctx.base_path, ctx.gate));
+		if (r_img.is_valid()) {
+			r_img.css_size = r_img.size / MAX(0.01f, src.image_resolution); // image-set(): a denser file covers fewer CSS px
+		}
 		return r_img.is_valid();
 	}
+	const SvgFile *bi_svg = nullptr; // the SVG prepare_border_image() found, for the emit_border_image() that follows
 
-	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_img) {
+	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_loaded) {
 		const BackgroundLayer &source = p_style.border_image_source;
+		ResolvedImage p_img = p_loaded;
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
 		float outset[4];
@@ -893,8 +936,22 @@ class Builder {
 		if (area.size.x <= 0.0f || area.size.y <= 0.0f) {
 			return;
 		}
-		// The image CSS sees: its own size, or for a gradient the border image area.
-		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size : area.size;
+		if (source.image_kind == BackgroundLayer::IMAGE_URL && svg_is_svg_path(source.url)) {
+			if (!bi_svg) {
+				return;
+			}
+			const Vector2 natural = svg_natural_size(bi_svg->info, area.size);
+			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1)));
+			if (!p_img.is_valid()) {
+				return;
+			}
+			p_img.css_size = natural;
+		}
+		// The image CSS sees: its own size in CSS px (a denser image-set() file or an SVG raster covers fewer of them than it has
+		// pixels), or for a gradient the border image area. Slices, widths and tiles are worked out in it; only the source
+		// rectangles go back to pixels.
+		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
+		const Vector2 px_per_css = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size / isz : Vector2(1, 1);
 		// Slices: numbers are px of the image, percentages of its width (left, right) or height (top, bottom); never past the edge.
 		float slice[4];
 		for (int i = 0; i < 4; i++) {
@@ -969,7 +1026,7 @@ class Builder {
 						if (++count > 2048) {
 							break;
 						}
-						emit_border_image_piece(source, p_img, isz, Rect2(dest.position + Vector2(tx.x, ty.x), Vector2(tx.y, ty.y)), src, dest, nearest);
+						emit_border_image_piece(source, p_img, isz, Rect2(dest.position + Vector2(tx.x, ty.x), Vector2(tx.y, ty.y)), Rect2(src.position * px_per_css, src.size * px_per_css), dest, nearest);
 					}
 				}
 			}
@@ -1259,9 +1316,20 @@ class Builder {
 
 	// ---- SVG ----
 
+	// How much bigger or smaller than the page an SVG is drawn under the transforms of the layers it is in (a 2D scale on an ancestor
+	// makes it larger on the screen than its box): rasterising at the box's size would blur it, so it is rasterised at the size it
+	// is drawn at. Rounded up to half octaves, so an animated scale does not rasterise it again on every frame.
+	float layer_raster_factor() const {
+		const float s = MAX(layer_transform.columns[0].length(), layer_transform.columns[1].length());
+		if (s <= 0.0f || (s > 0.99f && s < 1.01f)) {
+			return 1.0f;
+		}
+		return Math::pow(2.0f, Math::ceil(Math::log(CLAMP(s, 0.125f, 64.0f)) / Math::log(2.0f) * 2.0f - 0.001f) / 2.0f);
+	}
+
 	// p_source rasterised for a box of p_css_size CSS px at the view's device scale; null when it does not rasterise.
 	Ref<Texture2D> raster_svg(const String &p_source, const Vector2 &p_css_size, const Vector2 &p_view_box_size) {
-		const float scale = MAX(0.01f, ctx.raster_scale);
+		const float scale = MAX(0.01f, ctx.raster_scale) * layer_raster_factor();
 		const Vector2i px((int)Math::ceil(p_css_size.x * scale), (int)Math::ceil(p_css_size.y * scale));
 		const Limits *limits = ctx.gate ? ctx.gate->get_limits() : nullptr;
 		const int max_dim = limits ? limits->max_image_dimension : 8192;
@@ -1412,8 +1480,30 @@ class Builder {
 		}
 	}
 
+	// An image of a `content` value or a list marker: drawn over the box's content rectangle, which has its natural size.
+	void emit_generated_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const String &p_url, float p_resolution) {
+		const Rect2 c = p_content.rect;
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+			return;
+		}
+		if (svg_is_svg_path(p_url)) {
+			if (const SvgFile *file = svg_load_file(p_url, ctx.base_path, ctx.gate)) {
+				emit_svg_image(p_id, p_style, p_content, *file);
+			}
+			return;
+		}
+		const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(p_url, ctx.base_path, ctx.gate));
+		if (img.is_valid()) {
+			emit_fitted_image(p_id, p_style, p_content, img, img.size / MAX(0.01f, p_resolution));
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.style && !b.style->generated_image_url.is_empty()) {
+			emit_generated_image(p_id, p_style, p_content, b.style->generated_image_url, b.style->generated_image_resolution);
+			return;
+		}
 		if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_BEFORE) {
 			emit_broken_image_icon(p_content.rect.position); // the icon of a broken image that has alt text
 			return;
@@ -1436,7 +1526,8 @@ class Builder {
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag || (node.tag == input_tag && dom->get_attribute(b.node, StringName("type")) && dom->get_attribute(b.node, StringName("type"))->strip_edges().to_lower() == "image")) {
-			const String *src = dom->get_attribute(b.node, StringName("src"));
+			const String chosen_src = select_image_source(*dom, b.node, ctx.media_env).url;
+			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, StringName("src")) ? &chosen_src : nullptr;
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
@@ -1539,7 +1630,7 @@ class Builder {
 	void emit_text(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
-		if (!st || st->visibility != VISIBILITY_VISIBLE) {
+		if (!st || st->visibility != VISIBILITY_VISIBLE || FontResolver::is_first_family_blocked(*st)) { // (font-display: the block period draws nothing)
 			return;
 		}
 		for (int i = 0; i < b.text_fragments.size(); i++) {

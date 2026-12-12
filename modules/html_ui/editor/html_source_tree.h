@@ -56,12 +56,24 @@ struct HtmlSourceNode {
 		String value; // Decoded.
 		SourceSpan span; // `name="value"`.
 		SourceSpan value_span; // Inside the quotes; invalid for a bare attribute.
+		// The language service's ranges (scan() only; from_dom() leaves them unset).
+		SourceSpan name_span; // The name as written (its case kept in the text), without the value.
+		char32_t quote = 0; // '"' or '\'' when the value is quoted, 0 when it is unquoted or there is no value.
+		bool has_value = false; // There is an '='.
+		bool unterminated = false; // The closing quote is missing.
 	};
 
 	Type type = FREE;
 	String tag; // Lower-case, elements only.
 	SourceSpan span; // Start tag through end tag, or the text/comment.
 	SourceSpan start_tag_span;
+	// The language service's ranges (scan() only).
+	SourceSpan name_span; // The tag name in the start tag.
+	SourceSpan end_tag_span; // `</name>`; invalid for a void element, an element closed implicitly, and one never closed.
+	bool start_tag_unterminated = false; // The start tag's '>' is missing (the text ended first).
+	bool self_closing = false; // The start tag ends in "/>".
+	bool implicit_end = false; // No end tag, and the element is not void: closed by a sibling, a parent's end tag or the end of the text.
+	bool unterminated = false; // A comment with no "-->".
 	Vector<Attr> attributes;
 	int parent = -1;
 	Vector<int> children;
@@ -76,9 +88,18 @@ struct HtmlSourceNode {
 	}
 };
 
+// An end tag that closed nothing (scan() only).
+struct HtmlStrayEndTag {
+	SourceSpan span; // `</name>`
+	String tag; // Lower-case.
+};
+
 class HtmlSourceTree {
 public:
 	Vector<HtmlSourceNode> nodes; // Index 0 is the document.
+	// scan() only: `<!DOCTYPE html>`, `<?xml ... ?>` and other `<!...>` that are not comments, and the end tags that closed nothing.
+	Vector<SourceSpan> directives;
+	Vector<HtmlStrayEndTag> stray_end_tags;
 
 	HtmlSourceTree();
 

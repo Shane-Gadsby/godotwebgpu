@@ -147,7 +147,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_INERT, // -godot-inert: the element, or an ancestor, is inert (the `inert` attribute, a modal dialog, a covered screen).
 	PSEUDO_MODAL, // modal: a dialog shown with showModal().
 	PSEUDO_HOLDING, // -godot-holding: a hold-to-confirm element being held.
-	PSEUDO_DEVICE, // -godot-device(keyboard | gamepad | touch): the input device last used (the root's data-device attribute).
+	PSEUDO_DEVICE, // -godot-device(keyboard | mouse | gamepad | touch | xbox | playstation | switch | generic): the input device last used, and the family of the pad (the document element's STATE_DEVICE_* and STATE_FAMILY_* bits).
 	PSEUDO_SCOPE, // :scope; also what a top-level '&' means.
 	PSEUDO_HAS, // :has(<relative selector list>): argument's selectors are relative, compounds[0].combinator relates to the anchor.
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
@@ -313,6 +313,16 @@ struct CssRule {
 	String name; // @keyframes / @container name, @property name, @position-try name, @counter-style name.
 };
 
+// A rule the parser rejected (an invalid selector, an at-rule that needs a block it has none of, ...): not in `rules`, so the
+// cascade never sees it, but the editor still has to know where it was (language service, modules/html_ui/language/).
+struct CssDroppedRule {
+	SourceSpan span; // Prelude through the end of the block (or the ';' of a statement at-rule).
+	SourceSpan prelude_span;
+	SourceSpan block_span; // Invalid when the rule had no block.
+	bool at_rule = false;
+	StringName at_name; // "media", ... for an at-rule.
+};
+
 // A parsed stylesheet. Top-level rules are listed in `top_level`; every rule (nested included) lives in `rules`.
 struct CssStyleSheetData {
 	String source;
@@ -320,6 +330,8 @@ struct CssStyleSheetData {
 	Vector<CssRule> rules;
 	Vector<int> top_level;
 	Vector<String> errors; // "line:col: message", for the editor.
+	Vector<int> error_offsets; // Parallel to `errors`: where in `source` (code points) each one was found.
+	Vector<CssDroppedRule> dropped_rules; // In source order of their rejection.
 };
 
 enum CascadeOrigin : uint8_t {

@@ -102,6 +102,9 @@ enum ElementState : uint32_t {
 	STATE_USER_VALID = 1 << 24,
 	STATE_TOP_LAYER = 1 << 25, // In the top layer (Dom::top_layer_add()): drawn above the page, its containing block is the viewport.
 	STATE_POPOVER_OPEN = 1 << 26, // :popover-open, a popover that is showing.
+	STATE_FAMILY_XBOX = 1 << 27, // On the document element only, with STATE_DEVICE_GAMEPAD: the pad in use is an Xbox one (:-godot-device(xbox)).
+	STATE_FAMILY_PLAYSTATION = 1 << 28,
+	STATE_FAMILY_SWITCH = 1 << 29,
 };
 
 // What a mutation changed about an element, for the style engine's selector invalidation (see Dom::get_style_invalidations()).
