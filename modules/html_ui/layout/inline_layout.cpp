@@ -216,6 +216,9 @@ bool is_line_break_loose_start(char32_t p_c) {
 // CSS Fonts 4: font-feature-settings: "liga" 0, "smcp" on
 Dictionary parse_features(const ComputedStyle &p_s) {
 	Dictionary d;
+	// Not an OpenType feature: TextServerAdvanced shapes the span with exact advances, not ones rounded to 1/64 px per glyph, so a line
+	// that exactly fits in Chrome fits here (and one that does not, does not). The other text servers ignore it.
+	d["precise_advances"] = 1;
 	if (!p_s.font_variant.is_default()) {
 		css_font_variant_features(p_s.font_variant, d);
 	}
@@ -947,8 +950,10 @@ struct InlineBuilder {
 			}
 			const ComputedStyle &s = istyle(it);
 			int px = MAX(1, (int)Math::round(s.font_size));
-			if (Math::abs(s.font_size - (float)px) > 0.0001f) {
-				float k = s.font_size / (float)px;
+			// Chrome's FreeType scaler takes the em size in 26.6 fixed point, truncated (14.4px shapes at 14.390625px).
+			const float shaped_size = Math::floor(s.font_size * 64.0f + 0.0001f) / 64.0f;
+			if (Math::abs(shaped_size - (float)px) > 0.0001f) {
+				float k = shaped_size / (float)px;
 				for (int i = it.start; i < it.end && i < n; i++) {
 					ifc.adv[i] *= k;
 				}
@@ -1016,7 +1021,7 @@ struct InlineBuilder {
 						for (int gi = 0; gi < hgc; gi++) {
 							hyphen_w += hg[gi].advance * hg[gi].repeat;
 						}
-						hyphen_w *= hs.font_size / (float)hfm.size;
+						hyphen_w *= Math::floor(hs.font_size * 64.0f + 0.0001f) / 64.0f / (float)hfm.size;
 						ts->free_rid(hs_shaped);
 					}
 				}
