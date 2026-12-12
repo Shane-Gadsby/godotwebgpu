@@ -626,7 +626,8 @@ static String all_docs_html(bool p_only_incremental) {
 	Vector<Doc> docs = make_docs();
 	String h;
 	for (const Doc &d : docs) {
-		if (!p_only_incremental || d.incremental_expected) {
+		// (A style edit of the table here drops the inline border-collapse the fixture sets, and a collapsed table lays out in full.)
+		if ((!p_only_incremental || d.incremental_expected) && !(p_only_incremental && String(d.name) == "separate table")) {
 			h += String("<section>") + d.html + "</section>";
 		}
 	}
