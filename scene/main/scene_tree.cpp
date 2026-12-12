@@ -793,6 +793,15 @@ bool SceneTree::process(double p_time) {
 
 void SceneTree::process_timers(double p_delta, bool p_physics_frame) {
 	_THREAD_SAFE_METHOD_
+	// A timeout handler can run a nested main loop iteration (the editor's progress dialog does, when a script started from a timer
+	// saves scenes or rescans files). The nested call would walk the same list: it would time out the timer being handled a second
+	// time and erase it, and the outer loop would then erase it again ("p_element->data != this" in List::erase) and step to a
+	// neighbour the nested call had erased. Timers wait for the outer loop instead.
+	static thread_local bool processing_timers = false;
+	if (processing_timers) {
+		return;
+	}
+	processing_timers = true;
 	const List<Ref<SceneTreeTimer>>::Element *L = timers.back(); // Last element.
 	const double unscaled_delta = Engine::get_singleton()->get_process_step();
 
@@ -821,6 +830,7 @@ void SceneTree::process_timers(double p_delta, bool p_physics_frame) {
 		}
 		E = N;
 	}
+	processing_timers = false;
 }
 
 void SceneTree::process_tweens(double p_delta, bool p_physics) {

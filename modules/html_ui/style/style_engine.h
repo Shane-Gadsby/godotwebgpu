@@ -280,7 +280,8 @@ public:
 
 	// Computed value serialised as getComputedStyle() would (for the parity harness and the editor).
 	String get_computed_value_text(const Dom &p_dom, const StyleResult &p_result, NodeId p_node, const StringName &p_property) const;
-	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node) const;
+	// p_pseudo reads the rules of that pseudo-element of the element (::selection) instead of the element's own.
+	Vector<MatchedDeclaration> get_matched_declarations(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo = PSEUDO_ELEMENT_NONE) const;
 	// Every style rule that matches the element (an @media or @layer inside it counted as it is in force), with or without
 	// declarations, one entry per rule: what get_matched_declarations() cannot say about a rule with none.
 	Vector<MatchedRule> get_matched_rules(const Dom &p_dom, NodeId p_node) const;
