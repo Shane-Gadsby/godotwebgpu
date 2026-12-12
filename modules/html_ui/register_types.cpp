@@ -96,6 +96,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
+	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/input/glyph_style", PROPERTY_HINT_ENUM, "Icons,Text"), 0);
+	// How far the player has to move the mouse, or a stick, before the prompts follow to the keyboard or the pad (HtmlInputDevice).
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/mouse_distance", PROPERTY_HINT_RANGE, "0,200,1,or_greater,suffix:px"), 12.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_engage", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/input/device_switch/axis_release", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	// UI sounds (view/html_view_sound.cpp): the bus every HtmlView plays them on ("UI" when the project has such a bus, else Master)
 	// and the HtmlSoundTheme that names them.
 	GLOBAL_DEF("html_ui/audio/bus", "UI");

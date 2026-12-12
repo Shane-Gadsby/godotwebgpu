@@ -1442,7 +1442,7 @@ void HtmlView::notify_subtree_removed(NodeId p_root) {
 		group_memory.erase(n);
 		dialog_return_values.erase(n);
 		dialog_previous_focus.erase(n);
-		prompt_keys.erase(n);
+		prompt_states.erase(n);
 		listeners.erase(n);
 		on_handlers.erase(n);
 		drag_drop.node_removed(*this, n);
@@ -1473,7 +1473,7 @@ void HtmlView::_clear_interaction_state() {
 	dialog_previous_focus.clear();
 	dialog_return_values.clear();
 	group_memory.clear();
-	prompt_keys.clear();
+	prompt_states.clear();
 	prompts_seen_version = UINT64_MAX;
 	scroller.clear();
 	hold = Hold();
