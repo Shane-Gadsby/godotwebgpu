@@ -42,6 +42,7 @@
 #include "html_animation.h" // Web Animations
 #include "html_binding.h" // binding
 #include "html_component.h" // components
+#include "html_css.h" // CSS properties as Object properties
 #include "html_document.h"
 #include "html_element.h"
 #include "html_event.h"
@@ -160,6 +161,7 @@ private:
 	friend class HtmlUI::ViewTransitions; // view/html_view_transition.cpp
 	friend class HtmlViewTransition;
 	friend class HtmlAnimation; // view/html_animation.cpp
+	friend class HtmlCss; // view/html_css.cpp
 
 	struct Listener {
 		StringName type;
@@ -618,6 +620,11 @@ private:
 protected:
 	static void _bind_methods();
 	void _notification(int p_what);
+	// css/<selector>/<property>: the CSS properties of elements as Object properties, for Tween and AnimationPlayer (view/html_css.cpp).
+	bool _css_target(const String &p_path, Ref<HtmlElement> &r_element, String &r_property) const;
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
+	void _get_property_list(List<PropertyInfo> *p_list) const;
 	virtual Size2 get_minimum_size() const override;
 	virtual CursorShape get_cursor_shape(const Point2 &p_pos = Point2()) const override;
 	virtual bool has_point(const Point2 &p_point) const override;
@@ -947,6 +954,8 @@ public:
 	// document.getAnimations() and document.timeline.currentTime (ms).
 	TypedArray<HtmlAnimation> get_animations();
 	double get_timeline_time() const;
+	// The `css/#id/<property>` properties of the elements that have an id, as the editor lists them for the animation track picker.
+	void list_css_properties(List<PropertyInfo> *p_list) const;
 	bool is_handle_valid(HtmlUI::NodeId p_node, uint32_t p_generation, uint32_t p_epoch) const;
 
 	// Dispatches a prepared event (DOM Standard section 2.9). Returns false when preventDefault() was called.

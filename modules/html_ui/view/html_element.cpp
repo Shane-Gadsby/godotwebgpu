@@ -32,6 +32,7 @@
 
 #include "../css/css_types.h"
 #include "html_animation.h"
+#include "html_css.h"
 #include "html_event.h"
 #include "html_parser_decl.h"
 #include "html_view.h"
@@ -833,6 +834,9 @@ bool HtmlElement::is_inert() const {
 }
 
 void HtmlElement::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("get_css"), &HtmlElement::get_css);
+	ClassDB::bind_method(D_METHOD("set_css", "css"), &HtmlElement::set_css);
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "css", PROPERTY_HINT_RESOURCE_TYPE, "HtmlCss", PROPERTY_USAGE_NONE), "set_css", "get_css");
 	ClassDB::bind_method(D_METHOD("animate", "keyframes", "options"), &HtmlElement::animate, DEFVAL(Variant()));
 	ClassDB::bind_method(D_METHOD("get_animations", "subtree"), &HtmlElement::get_animations, DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("is_valid"), &HtmlElement::is_valid);

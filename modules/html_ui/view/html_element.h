@@ -38,6 +38,7 @@
 class HtmlView;
 class HtmlEvent;
 class HtmlAnimation;
+class HtmlCss;
 
 // A script handle to one element of an HtmlView's DOM: (view, node index, generation). The DOM has no Object per element, so
 // handles are created lazily and cached per node (the same element gives the same handle while a script holds it), and
@@ -59,8 +60,14 @@ class HtmlElement : public RefCounted {
 
 protected:
 	static void _bind_methods();
+	// css/<property> and style/<property>: the CSS properties as Object properties, so `tween_property(element, "css/opacity", ...)` works
+	// (view/html_css.cpp). `element.css:opacity` goes through the HtmlCss proxy.
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	bool _set(const StringName &p_name, const Variant &p_value);
 
 public:
+	Ref<HtmlCss> get_css() const;
+	void set_css(const Ref<HtmlCss> &p_css);
 	HtmlUI::NodeId get_node() const { return node; }
 	uint32_t get_generation() const { return generation; }
 
