@@ -38,6 +38,8 @@
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
+#include "scene/gui/file_dialog.h"
+#include "scene/main/window.h"
 #include "servers/display/display_server.h"
 
 namespace HtmlUI {
@@ -560,8 +562,8 @@ void FormControls::_sync_file(HtmlView &p_view, NodeId p_node) {
 	};
 	const Vector<String> files = get_files(p_node);
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
-	set_text(ids[0], multiple ? "Choose Files" : "Choose File");
-	String label = multiple ? "No Files Chosen" : "No file chosen";
+	set_text(ids[0], multiple ? "Choose files" : "Choose file"); // Chrome 159's words
+	String label = "No file chosen";
 	if (files.size() == 1) {
 		label = files[0].get_file();
 	} else if (files.size() > 1) {
@@ -1438,6 +1440,25 @@ void FormControls::set_files(HtmlView &p_view, NodeId p_node, const Vector<Strin
 	}
 }
 
+bool FormControls::drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths) {
+	Dom &dom = p_view.dom;
+	for (NodeId n = p_node; n != INVALID_NODE && dom.is_alive(n) && dom.get(n).type == NODE_ELEMENT; n = dom.get(n).parent) {
+		if (kind_of(dom, n) != KIND_FILE) {
+			continue;
+		}
+		if (dom.has_attribute(n, StringName("disabled")) || (dom.get(n).state & STATE_DISABLED)) {
+			return false;
+		}
+		if (!dom.has_attribute(n, StringName("multiple")) && p_paths.size() != 1) {
+			return false;
+		}
+		set_files(p_view, n, p_paths, true);
+		p_view.queue_update();
+		return true;
+	}
+	return false;
+}
+
 void FormControls::files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths) {
 	HtmlView *view = Object::cast_to<HtmlView>(ObjectDB::get_instance(p_view));
 	if (!view || !view->dom.is_alive(p_node, p_generation) || p_paths.is_empty()) {
@@ -1478,17 +1499,106 @@ public:
 };
 } // namespace
 
+#ifdef WEB_ENABLED
+extern "C" {
+// library_godot_html_ui.js: the browser's file chooser; the files come back as paths in the engine's file system, one per line.
+extern void godot_js_html_ui_pick_files(const char *p_accept, int p_multiple, void *p_ref, void (*p_callback)(void *p_ref, const char *p_paths));
+}
+
+namespace {
+struct WebPick {
+	FormControls *owner = nullptr;
+	ObjectID view;
+	NodeId node = INVALID_NODE;
+	uint32_t generation = 0;
+};
+
+void web_pick_done(void *p_ref, const char *p_paths) {
+	WebPick *pick = static_cast<WebPick *>(p_ref);
+	Vector<String> paths;
+	for (const String &line : String::utf8(p_paths).split("\n", false)) {
+		paths.push_back(line);
+	}
+	pick->owner->files_chosen(pick->view, pick->node, pick->generation, paths);
+	memdelete(pick);
+}
+} // namespace
+#endif
+
+namespace {
+// The scene's own FileDialog, for a platform that has no native one: its answer goes to the same place.
+class SceneFileDialogGlue : public Object {
+	GDCLASS(SceneFileDialogGlue, Object);
+	FormControls *owner = nullptr;
+	ObjectID view;
+	NodeId node = INVALID_NODE;
+	uint32_t generation = 0;
+	FileDialog *dialog = nullptr;
+
+	void _files(const Vector<String> &p_paths) {
+		if (owner) {
+			owner->files_chosen(view, node, generation, p_paths);
+		}
+		_done();
+	}
+	void _file(const String &p_path) {
+		Vector<String> paths;
+		paths.push_back(p_path);
+		_files(paths);
+	}
+	void _done() { callable_mp(this, &SceneFileDialogGlue::_free).call_deferred(); }
+	void _free() {
+		if (dialog) {
+			dialog->queue_free();
+		}
+		memdelete(this);
+	}
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	void setup(FormControls *p_owner, ObjectID p_view, NodeId p_node, uint32_t p_generation, FileDialog *p_dialog) {
+		owner = p_owner;
+		view = p_view;
+		node = p_node;
+		generation = p_generation;
+		dialog = p_dialog;
+		dialog->connect("file_selected", callable_mp(this, &SceneFileDialogGlue::_file));
+		dialog->connect("files_selected", callable_mp(this, &SceneFileDialogGlue::_files));
+		dialog->connect("canceled", callable_mp(this, &SceneFileDialogGlue::_done));
+	}
+};
+} // namespace
+
 void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 	Dom &dom = p_view.dom;
-	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, StringName("disabled")) || !DisplayServer::get_singleton()) {
+	if ((dom.get(p_node).state & STATE_DISABLED) || dom.has_attribute(p_node, StringName("disabled"))) {
 		return;
 	}
 	const bool multiple = dom.has_attribute(p_node, StringName("multiple"));
+	const String accept = dom_text(dom, p_node, "accept");
+	// A page that has its own chooser takes the request, and answers with HtmlElement.set_files().
+	if (p_view.has_connections(SNAME("file_dialog_requested"))) {
+		p_view.emit_signal(SNAME("file_dialog_requested"), p_view.get_element_handle(p_node, dom.get(p_node).generation), multiple, accept);
+		return;
+	}
+#ifdef WEB_ENABLED
+	{
+		// The browser's own chooser; its `accept` is the attribute as it is.
+		WebPick *pick = memnew(WebPick);
+		pick->owner = this;
+		pick->view = p_view.get_instance_id();
+		pick->node = p_node;
+		pick->generation = dom.get(p_node).generation;
+		godot_js_html_ui_pick_files(accept.utf8().get_data(), multiple ? 1 : 0, pick, web_pick_done);
+		return;
+	}
+#else
 	// `accept`: a list of extensions (".png") and MIME types (image/*) becomes filters.
 	Vector<String> filters;
-	const String accept = dom_text(dom, p_node, "accept");
+	String exts;
 	if (!accept.is_empty()) {
-		String exts;
 		for (const String &a : accept.split(",", false)) {
 			const String t = a.strip_edges().to_lower();
 			if (t.begins_with(".")) {
@@ -1505,16 +1615,34 @@ void FormControls::_open_file_dialog(HtmlView &p_view, NodeId p_node) {
 			filters.push_back(exts + ";Accepted files");
 		}
 	}
-	FileDialogGlue *glue = memnew(FileDialogGlue);
-	glue->setup(this, p_view.get_instance_id(), p_node, dom.get(p_node).generation);
-	if (!DisplayServer::get_singleton()->has_feature(DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE)) {
-		memdelete(glue);
+	DisplayServer *ds = DisplayServer::get_singleton();
+	if (ds && ds->has_feature(DisplayServerEnums::FEATURE_NATIVE_DIALOG_FILE)) {
+		FileDialogGlue *glue = memnew(FileDialogGlue);
+		glue->setup(this, p_view.get_instance_id(), p_node, dom.get(p_node).generation);
+		const Error err = ds->file_dialog_show(multiple ? "Choose files" : "Choose a file", String(), String(), false, multiple ? DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILES : DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILE, filters, glue->callback());
+		if (err != OK) {
+			memdelete(glue);
+		}
 		return;
 	}
-	const Error err = DisplayServer::get_singleton()->file_dialog_show(multiple ? "Choose files" : "Choose a file", String(), String(), false, multiple ? DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILES : DisplayServerEnums::FILE_DIALOG_MODE_OPEN_FILE, filters, glue->callback());
-	if (err != OK) {
-		memdelete(glue);
+	// No native dialog (no display server, a headless or embedded window): the engine's FileDialog, in the view's window.
+	Window *window = p_view.is_inside_tree() ? p_view.get_window() : nullptr;
+	if (!window) {
+		return;
 	}
+	FileDialog *dialog = memnew(FileDialog);
+	dialog->set_access(FileDialog::ACCESS_FILESYSTEM);
+	dialog->set_file_mode(multiple ? FileDialog::FILE_MODE_OPEN_FILES : FileDialog::FILE_MODE_OPEN_FILE);
+	dialog->set_use_native_dialog(false);
+	dialog->set_title(multiple ? "Choose files" : "Choose a file");
+	if (!exts.is_empty()) {
+		dialog->add_filter(exts, "Accepted files");
+	}
+	SceneFileDialogGlue *glue = memnew(SceneFileDialogGlue);
+	glue->setup(this, p_view.get_instance_id(), p_node, dom.get(p_node).generation, dialog);
+	window->add_child(dialog);
+	dialog->popup_file_dialog();
+#endif
 }
 
 } // namespace HtmlUI

@@ -105,6 +105,8 @@ String quote(const String &p_s) {
 	return r + "\"";
 }
 
+String shader_function_text(const String &p_url, const Vector<ShaderParam> &p_args);
+
 bool is_plain_ident(const String &s) {
 	if (s.is_empty()) {
 		return false;
@@ -365,6 +367,9 @@ String filter_text(const Vector<FilterFunction> &p_list) {
 			case FilterFunction::URL:
 				s += "url(" + quote(f.url) + ")";
 				break;
+			case FilterFunction::SHADER:
+				s += shader_function_text(f.url, f.shader_args);
+				break;
 		}
 	}
 	return s;
@@ -597,6 +602,9 @@ String border_image_repeat_text(const ComputedStyle &s) {
 }
 
 String image_source_text(const BackgroundLayer &l) {
+	if (l.image_kind == BackgroundLayer::IMAGE_SHADER) {
+		return shader_function_text(l.url, l.shader_args);
+	}
 	return l.image_kind == BackgroundLayer::IMAGE_URL ? "url(" + quote(l.url) + ")" : (l.image_kind == BackgroundLayer::IMAGE_GRADIENT ? gradient_text(l.gradient) : String("none"));
 }
 
@@ -625,6 +633,15 @@ String shader_param_text(const Variant &p_value) {
 		default:
 			return String(p_value);
 	}
+}
+
+// shader(url("x.gdshader"), name value, ...)
+String shader_function_text(const String &p_url, const Vector<ShaderParam> &p_args) {
+	String r = "shader(url(" + quote(p_url) + ")";
+	for (const ShaderParam &sp : p_args) {
+		r += ", " + String(sp.name) + " " + shader_param_text(sp.value);
+	}
+	return r + ")";
 }
 
 String font_variant_text(const FontVariant &v) {
@@ -908,7 +925,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			for (int i = 0; i < s.background_layers.size(); i++) {
 				const BackgroundLayer &l = s.background_layers[i];
 				r += i ? ", " : "";
-				r += l.image_kind == BackgroundLayer::IMAGE_URL ? "url(" + quote(l.url) + ")" : (l.image_kind == BackgroundLayer::IMAGE_GRADIENT ? gradient_text(l.gradient) : String("none"));
+				r += image_source_text(l);
 			}
 			return r;
 		}

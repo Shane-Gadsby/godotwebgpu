@@ -1415,8 +1415,13 @@ void HtmlView3D::_notification(int p_what) {
 				if (on_screen || redraw_when_offscreen) {
 					_request_blit();
 				}
-			} else if (dirty) {
-				_try_redraw();
+			} else {
+				if (redraw_mode == REDRAW_ON_CHANGE && view->get_display_list().uses_time) {
+					_mark_dirty(); // a shader draws TIME: nothing in the page changes, and the picture does
+				}
+				if (dirty) {
+					_try_redraw();
+				}
 			}
 		} break;
 	}

@@ -1948,6 +1948,10 @@ bool CodeEdit::can_fold_line(int p_line) const {
 		return false;
 	}
 
+	if (use_custom_fold_regions) { // HTML UI
+		return custom_fold_regions.has(p_line);
+	}
+
 	// Check for code region.
 	if (is_line_code_region_end(p_line)) {
 		return false;
@@ -2007,6 +2011,23 @@ bool CodeEdit::can_fold_line(int p_line) const {
 	return false;
 }
 
+void CodeEdit::set_custom_fold_regions(const Vector<Point2i> &p_regions) { // HTML UI
+	use_custom_fold_regions = true;
+	custom_fold_regions.clear();
+	for (const Point2i &r : p_regions) {
+		if (r.y > r.x && (!custom_fold_regions.has(r.x) || custom_fold_regions[r.x] < r.y)) {
+			custom_fold_regions[r.x] = r.y;
+		}
+	}
+	queue_redraw();
+}
+
+void CodeEdit::clear_custom_fold_regions() { // HTML UI
+	use_custom_fold_regions = false;
+	custom_fold_regions.clear();
+	queue_redraw();
+}
+
 bool CodeEdit::_fold_line(int p_line) {
 	ERR_FAIL_INDEX_V(p_line, get_line_count(), false);
 	if (!is_line_folding_enabled() || !can_fold_line(p_line)) {
@@ -2016,6 +2037,15 @@ bool CodeEdit::_fold_line(int p_line) {
 	/* Find the last line to be hidden. */
 	const int line_count = get_line_count() - 1;
 	int end_line = line_count;
+
+	if (use_custom_fold_regions) { // HTML UI
+		end_line = MIN(custom_fold_regions[p_line], line_count);
+		for (int i = p_line + 1; i <= end_line; i++) {
+			_set_line_as_hidden(i, true);
+		}
+		collapse_carets(p_line, get_line(p_line).length(), end_line, get_line(end_line).length(), true);
+		return true;
+	}
 
 	// Fold code region.
 	if (is_line_code_region_start(p_line)) {

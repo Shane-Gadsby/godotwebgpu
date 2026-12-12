@@ -1541,8 +1541,7 @@ bool parse_url_or_none(TokenReader &r, const StyleContext &ctx, String &r_out) {
 	return css_parse_url(r, ctx, r_out) && r.at_end();
 }
 
-// -godot-shader-params: none, or `name value` pairs separated by commas. A value is a number, up to four numbers (a vector), a
-// length (px), a colour, true / false, or a url() (a texture for a sampler uniform).
+// -godot-shader-params: none, or `name value` pairs separated by commas (css_parse_shader_param has the grammar of a value).
 bool parse_shader_params(TokenReader &r, const StyleContext &ctx, Vector<ShaderParam> &r_out) {
 	r_out.clear();
 	if (r.accept_ident("none")) {
@@ -1550,60 +1549,8 @@ bool parse_shader_params(TokenReader &r, const StyleContext &ctx, Vector<ShaderP
 	}
 	TokenReader part;
 	while (r.split_comma(part)) {
-		const CssToken *name = part.next();
-		if (!name || name->type != CSS_TOKEN_IDENT) {
-			return false;
-		}
 		ShaderParam sp;
-		sp.name = StringName(name->value);
-		const CssToken *k = part.peek();
-		if (!k) {
-			return false;
-		}
-		if (k->type == CSS_TOKEN_NUMBER) {
-			Vector<double> nums;
-			while (part.peek_type(CSS_TOKEN_NUMBER) && nums.size() < 4) {
-				nums.push_back(part.next()->number);
-			}
-			switch (nums.size()) {
-				case 1:
-					sp.value = (float)nums[0];
-					break;
-				case 2:
-					sp.value = Vector2(nums[0], nums[1]);
-					break;
-				case 3:
-					sp.value = Vector3(nums[0], nums[1], nums[2]);
-					break;
-				default:
-					sp.value = Vector4(nums[0], nums[1], nums[2], nums[3]);
-					break;
-			}
-		} else if (k->type == CSS_TOKEN_URL || (k->type == CSS_TOKEN_FUNCTION && css_ascii_eq(k->value, "url"))) {
-			String u;
-			if (!css_parse_url(part, ctx, u)) {
-				return false;
-			}
-			sp.value = u;
-		} else if (k->type == CSS_TOKEN_DIMENSION) {
-			float len;
-			if (!css_parse_length(part, ctx, len)) {
-				return false;
-			}
-			sp.value = len;
-		} else if (k->type == CSS_TOKEN_PERCENTAGE) {
-			sp.value = (float)(part.next()->number / 100.0);
-		} else if (k->type == CSS_TOKEN_IDENT && (css_ascii_eq(k->value, "true") || css_ascii_eq(k->value, "false"))) {
-			sp.value = css_ascii_eq(k->value, "true");
-			part.next();
-		} else {
-			Color c;
-			if (!css_parse_color(part, ctx, c)) {
-				return false;
-			}
-			sp.value = c;
-		}
-		if (!part.at_end()) {
+		if (!css_parse_shader_param(part, ctx, sp)) {
 			return false;
 		}
 		// A later declaration of the same uniform wins.
@@ -2676,7 +2623,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			return css_parse_color(r, ctx, s.background_color) && r.at_end();
 		case CSS_PROP_BACKGROUND_IMAGE: {
 			Vector<BackgroundLayer> items;
-			if (!parse_list(r, items, [&](TokenReader &part, BackgroundLayer &l) { return css_parse_image(part, ctx, l); })) {
+			if (!parse_list(r, items, [&](TokenReader &part, BackgroundLayer &l) { return css_parse_image(part, ctx, l, true); })) {
 				return false;
 			}
 			s.background_layers = items;
@@ -2803,7 +2750,7 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 		case CSS_PROP_TRANSFORM:
 			return css_parse_transform_list(r, ctx, s.transform) && r.at_end();
 		case CSS_PROP_FILTER:
-			return css_parse_filter_list(r, ctx, s.filter) && r.at_end();
+			return css_parse_filter_list(r, ctx, s.filter, true) && r.at_end();
 		case CSS_PROP_BACKDROP_FILTER:
 			return css_parse_filter_list(r, ctx, s.backdrop_filter) && r.at_end();
 		case CSS_PROP_MIX_BLEND_MODE:
@@ -4356,6 +4303,9 @@ bool eq(const BackgroundLayer &a, const BackgroundLayer &b) {
 			return false;
 		}
 	}
+	if (a.image_kind == BackgroundLayer::IMAGE_SHADER && !(a.shader_args == b.shader_args)) {
+		return false;
+	}
 	return a.image_kind != BackgroundLayer::IMAGE_GRADIENT || eq(a.gradient, b.gradient);
 }
 bool eq(const TranslateProperty &a, const TranslateProperty &b) {
@@ -4492,8 +4442,38 @@ bool eq(const Vector<T> &a, const Vector<T> &b) {
 }
 } // namespace
 
+// Whether the --shader-* custom properties differ: they are the uniforms of a shader() or -godot-material on the element or what
+// inherits from it (task 291), so a change repaints. The other custom properties alone repaint nothing.
+static bool shader_custom_properties_differ(const Ref<CustomPropertyMap> &a, const Ref<CustomPropertyMap> &b) {
+	if (a == b) {
+		return false;
+	}
+	int in_a = 0, in_b = 0;
+	if (a.is_valid()) {
+		for (const KeyValue<StringName, CssTokenList> &kv : a->values) {
+			if (!String(kv.key).begins_with("--shader-")) {
+				continue;
+			}
+			in_a++;
+			const CssTokenList *other = b.is_valid() ? b->values.getptr(kv.key) : nullptr;
+			if (!other || css_serialize_tokens(kv.value) != css_serialize_tokens(*other)) {
+				return true;
+			}
+		}
+	}
+	if (b.is_valid()) {
+		for (const KeyValue<StringName, CssTokenList> &kv : b->values) {
+			in_b += String(kv.key).begins_with("--shader-") ? 1 : 0;
+		}
+	}
+	return in_a != in_b;
+}
+
 uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	uint8_t d = 0;
+	if (shader_custom_properties_differ(a.custom_properties, b.custom_properties)) {
+		d |= STYLE_DIFF_PAINT;
+	}
 #define LAYOUT(f) \
 	if (!eq(a.f, b.f)) { \
 		d |= STYLE_DIFF_LAYOUT; \

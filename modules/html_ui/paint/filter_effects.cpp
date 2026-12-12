@@ -139,6 +139,7 @@ bool html_ui_compile_filters(const Vector<FilterFunction> &p_list, FilterSpec &r
 	for (const FilterFunction &f : p_list) {
 		switch (f.kind) {
 			case FilterFunction::URL:
+			case FilterFunction::SHADER:
 				break;
 			case FilterFunction::BLUR:
 				if (f.amount > 0.0f) {

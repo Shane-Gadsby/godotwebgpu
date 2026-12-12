@@ -94,6 +94,9 @@ public:
 
 	// Form controls (view/form_controls.cpp): the live value, `checked`, and the selection of text fields.
 	void set_value(const String &p_value);
+	// <input type=file>: the paths of the files chosen, and choosing some (what the page's own chooser answers with).
+	PackedStringArray get_files() const;
+	void set_files(const PackedStringArray &p_paths, bool p_emit_events = true);
 	String get_value() const;
 	void set_checked(bool p_checked);
 	bool is_checked() const;

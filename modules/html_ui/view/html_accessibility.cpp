@@ -466,7 +466,7 @@ public:
 				return "button";
 			}
 			if (t == "checkbox") {
-				return "checkbox";
+				return has_attr(p_node, "switch") ? "switch" : "checkbox"; // a toggle switch: <input type=checkbox switch>
 			}
 			if (t == "radio") {
 				return "radio";
