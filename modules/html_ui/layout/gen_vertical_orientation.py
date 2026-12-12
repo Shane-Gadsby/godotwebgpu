@@ -36,4 +36,4 @@ print(
 )
 print("// Sorted, inclusive ranges.")
 for i in range(0, len(merged), 5):
-    print("\t" + " ".join("{ 0x%X, 0x%X, %d }," % (m[0], m[1], m[2]) for m in merged[i : i + 5]))
+    print("\t" + " ".join(f"{{ 0x{m[0]:X}, 0x{m[1]:X}, {m[2]} }}," for m in merged[i : i + 5]))
