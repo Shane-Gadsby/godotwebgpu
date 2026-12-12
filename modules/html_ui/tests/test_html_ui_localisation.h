@@ -1,6 +1,6 @@
 /**************************************************************************/
-/*  html_binding.h                                                        */
-/*  test_html_ui_localisation.h                                            */
+/*  test_html_ui_localisation.h                                           */
+/**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
 /*                        https://godotengine.org                         */
@@ -64,11 +64,11 @@ struct Catalogue {
 		fr->add_message("Good morning, traveller", "Bonjour, voyageur");
 		fr->add_message("TITLE", "Course de la lanterne");
 		fr->add_message("Search", "Rechercher");
-		fr->add_message("Items", "Objet");
+		fr->add_message("Items", "Objet"); // codespell:ignore objet
 		fr->set_plural_rules_override("Plural-Forms: nplurals=2; plural=(n > 1);");
 		Vector<String> forms;
-		forms.push_back("%d objet");
-		forms.push_back("%d objets");
+		forms.push_back("%d objet"); // codespell:ignore objet
+		forms.push_back("%d objets"); // codespell:ignore objets
 		fr->add_plural_message("%d item", forms);
 		ts->add_translation(fr);
 		ar.instantiate();
@@ -230,11 +230,11 @@ TEST_CASE("[HtmlUI][Localisation] plurals take their count from data-tr-n, and %
 	HtmlView *view = make_view(
 			"<p id='one' data-tr-plural='%d items' data-tr-n='1'>%d item</p>"
 			"<p id='many' data-tr-plural='%d items' data-tr-n='5'>%d item</p>");
-	CHECK(shown(view, "one") == "1 objet");
-	CHECK(shown(view, "many") == "5 objets");
+	CHECK(shown(view, "one") == "1 objet"); // codespell:ignore objet
+	CHECK(shown(view, "many") == "5 objets"); // codespell:ignore objets
 	view->get_element_by_id("one")->set_attribute("data-tr-n", "7"); // a binding writes the count like this
 	view->update_now();
-	CHECK(shown(view, "one") == "7 objets");
+	CHECK(shown(view, "one") == "7 objets"); // codespell:ignore objets
 	TranslationServer::get_singleton()->set_locale("en");
 	view->retranslate();
 	view->update_now();
