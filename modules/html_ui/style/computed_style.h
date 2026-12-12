@@ -293,12 +293,37 @@ enum Alignment : uint8_t {
 	ALIGN_RIGHT,
 	ALIGN_SELF_START,
 	ALIGN_SELF_END,
+	ALIGN_ANCHOR_CENTER, // align-self / justify-self: anchor-center (anchor positioning)
 };
 struct AlignValue {
 	Alignment value = ALIGN_NORMAL;
 	bool safe = false;
 	bool unsafe = false;
 	bool legacy = false; // justify-items: legacy
+};
+
+// Anchor positioning (CSS Anchor Positioning 1): position-area as the tracks it takes of the 3x3 grid the anchor and the
+// containing block make (0 start, 1 centre, 2 end; low to high, inclusive, per axis). A logical keyword (start, inline-end...)
+// is stored as it reads in a left-to-right box and flips on the x axis in a right-to-left one.
+struct PositionArea {
+	bool is_set = false;
+	bool x_logical = false;
+	uint8_t x_lo = 0, x_hi = 2, y_lo = 0, y_hi = 2;
+	String text; // As written, lower-cased: what getComputedStyle() reports
+	bool operator==(const PositionArea &p_o) const { return is_set == p_o.is_set && x_logical == p_o.x_logical && x_lo == p_o.x_lo && x_hi == p_o.x_hi && y_lo == p_o.y_lo && y_hi == p_o.y_hi; }
+};
+// One position-try-fallbacks option: a `@position-try` rule (by name), try tactics, a position-area, or a rule with tactics.
+struct PositionTryOption {
+	enum Tactic : uint8_t {
+		FLIP_BLOCK = 1,
+		FLIP_INLINE = 2,
+		FLIP_START = 3,
+	};
+	StringName name; // The @position-try rule, empty for none
+	uint8_t tactics[3] = { 0, 0, 0 };
+	uint8_t tactic_count = 0;
+	PositionArea area; // is_set: a position-area option
+	bool operator==(const PositionTryOption &p_o) const { return name == p_o.name && tactic_count == p_o.tactic_count && tactics[0] == p_o.tactics[0] && tactics[1] == p_o.tactics[1] && tactics[2] == p_o.tactics[2] && area == p_o.area; }
 };
 
 // Grid.
@@ -882,6 +907,24 @@ struct ComputedStyle {
 	float sound_pitch_max = 1.0f;
 	uint8_t scroll_behavior = 0; // scroll-behavior: 0 auto (instant), 1 smooth
 	float scroll_margin[4] = { 0.0f, 0.0f, 0.0f, 0.0f }; // scroll-margin-top, right, bottom, left (px)
+	// Anchor positioning (layout/anchor_layout.cpp). position-anchor: `auto` is the implicit anchor (a popover's invoker).
+	Vector<StringName> anchor_names; // anchor-name: the dashed idents this element is an anchor under
+	StringName position_anchor; // empty: normal or auto
+	bool position_anchor_none = false;
+	bool position_anchor_auto = false; // `auto`: the implicit anchor serves anchor() too (normal: only position-area uses it)
+	PositionArea position_area;
+	Vector<PositionTryOption> position_try_fallbacks;
+	uint8_t position_try_order = 0; // 0 normal, 1 most-width, 2 most-height, 3 most-block-size, 4 most-inline-size
+	enum PositionVisibilityBits : uint8_t {
+		POSITION_VISIBILITY_ALWAYS = 0,
+		POSITION_VISIBILITY_ANCHORS_VALID = 1,
+		POSITION_VISIBILITY_ANCHORS_VISIBLE = 2,
+		POSITION_VISIBILITY_NO_OVERFLOW = 4,
+	};
+	uint8_t position_visibility = POSITION_VISIBILITY_ANCHORS_VISIBLE;
+	// The inset or size of this box is an anchor() / anchor-size() expression (set by the parse of those properties).
+	bool uses_anchor_functions = false;
+	bool uses_anchor_positioning() const { return position == POSITION_ABSOLUTE || position == POSITION_FIXED ? (uses_anchor_functions || position_area.is_set || !position_try_fallbacks.is_empty() || position_anchor_none || !position_anchor.is_empty() || position_anchor_auto || justify_self.value == ALIGN_ANCHOR_CENTER || align_self.value == ALIGN_ANCHOR_CENTER) : false; }
 
 	// Scroll snapping, overscroll, scrollbars and scroll timelines (view/html_view_scroll.cpp).
 	uint8_t scroll_snap_axis = 0; // scroll-snap-type: 0 none, 1 x, 2 y, 3 block, 4 inline, 5 both
@@ -953,6 +996,9 @@ struct StyleResult {
 	Vector<PseudoStyle> pseudo_styles;
 	// (element << 8 | PseudoElement) -> index in pseudo_styles. Maintained by the style engine. (Contract addition.)
 	HashMap<uint64_t, int32_t> pseudo_index;
+	// The @position-try rules of the document's style sheets (the style engine's, valid while they are loaded). Layout reads the
+	// declarations of the ones position-try-fallbacks names.
+	const HashMap<StringName, const CssRule *> *position_try_rules = nullptr;
 	const ComputedStyle *get(const Dom &p_dom, NodeId p_node) const; // Text nodes: parent's style.
 	const ComputedStyle *get_pseudo(NodeId p_element, PseudoElement p_which) const;
 };

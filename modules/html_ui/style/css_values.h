@@ -167,7 +167,43 @@ public:
 		OP_MIN, // min(args...)
 		OP_MAX, // max(args...)
 		OP_CLAMP, // max(args[0], min(args[1], args[2]))
+		OP_ANCHOR, // anchor(<name>? <side>, <fallback>?): the edge of an anchor box; args[0] is the fallback when there is one
+		OP_ANCHOR_SIZE, // anchor-size(<name>? <size>, <fallback>?)
 	};
+	// anchor()'s side and anchor-size()'s size keywords.
+	enum AnchorSide : uint8_t {
+		ANCHOR_TOP,
+		ANCHOR_RIGHT,
+		ANCHOR_BOTTOM,
+		ANCHOR_LEFT,
+		ANCHOR_START,
+		ANCHOR_END,
+		ANCHOR_SELF_START,
+		ANCHOR_SELF_END,
+		ANCHOR_CENTER,
+		ANCHOR_INSIDE,
+		ANCHOR_OUTSIDE,
+		ANCHOR_PERCENT, // anchor_percent
+		ANCHOR_SIZE_WIDTH,
+		ANCHOR_SIZE_HEIGHT,
+		ANCHOR_SIZE_BLOCK,
+		ANCHOR_SIZE_INLINE,
+		ANCHOR_SIZE_SELF_BLOCK,
+		ANCHOR_SIZE_SELF_INLINE,
+	};
+	// What anchor() and anchor-size() ask while a box with anchors is being laid out (layout/anchor_layout.cpp installs one).
+	struct AnchorResolver {
+		bool failed = false; // an anchor() or anchor-size() without a fallback found no anchor: the property computes as auto
+		virtual bool anchor(const StringName &p_name, bool p_has_name, uint8_t p_side, float p_percent, float &r_value) = 0;
+		virtual bool anchor_size(const StringName &p_name, bool p_has_name, uint8_t p_size, float &r_value) = 0;
+		virtual ~AnchorResolver() {}
+	};
+	static AnchorResolver *anchor_resolver;
+	bool uses_anchor() const;
+	StringName anchor_name;
+	bool anchor_has_name = false;
+	uint8_t anchor_side = ANCHOR_TOP;
+	float anchor_percent = 0.0f;
 	Op op = OP_LEAF;
 	float px = 0.0f;
 	float pct = 0.0f;
@@ -287,6 +323,10 @@ bool css_parse_filter_list(TokenReader &r_reader, const StyleContext &p_ctx, Vec
 bool css_parse_grid_track_list(TokenReader &r_reader, const StyleContext &p_ctx, GridTrackList &r_out, bool p_allow_line_names = true);
 bool css_parse_grid_auto_tracks(TokenReader &r_reader, const StyleContext &p_ctx, Vector<GridTrackSize> &r_out);
 bool css_parse_grid_line(TokenReader &r_reader, const StyleContext &p_ctx, GridLine &r_out);
+bool css_parse_position_area(TokenReader &r_reader, PositionArea &r_out); // style/css_anchor_values.cpp
+String css_serialize_position_area(const PositionArea &p_area);
+bool css_parse_position_try_fallbacks(TokenReader &r_reader, Vector<PositionTryOption> &r_out);
+String css_serialize_position_try_fallbacks(const Vector<PositionTryOption> &p_list);
 bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind); // 0 content, 1 items, 2 self
 
 // ---- Custom properties and var() ----

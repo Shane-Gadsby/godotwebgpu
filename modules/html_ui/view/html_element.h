@@ -186,5 +186,13 @@ public:
 	String get_return_value() const;
 	bool is_inert() const;
 
+	// Popovers (view/html_view_popover.cpp): the `popover` attribute makes the element hidden until it is shown in the top layer.
+	void show_popover(const Ref<HtmlElement> &p_source = Ref<HtmlElement>());
+	void hide_popover();
+	bool toggle_popover(const Variant &p_force = Variant(), const Ref<HtmlElement> &p_source = Ref<HtmlElement>());
+	bool is_popover_open() const;
+	void set_popover(const String &p_type);
+	String get_popover() const;
+
 	~HtmlElement();
 };

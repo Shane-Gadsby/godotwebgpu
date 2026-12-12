@@ -446,7 +446,7 @@ class Builder {
 		if (!st || b.anonymous || b.type == BOX_TEXT) {
 			return false;
 		}
-		if (p_id == root_box) {
+		if (p_id == root_box || b.top_layer) {
 			return true;
 		}
 		if (st->position == POSITION_FIXED || st->position == POSITION_STICKY) {
@@ -469,6 +469,10 @@ class Builder {
 	}
 	bool clips(BoxId p_id) const {
 		const ComputedStyle *st = style(p_id);
+		if (st && p_id == root_box) {
+			// The root's overflow belongs to the viewport (the canvas): it clips nothing of the page, abspos boxes below its box included.
+			return st->content_visibility != CONTENT_VISIBILITY_VISIBLE;
+		}
 		return st && !box(p_id).anonymous && box(p_id).type != BOX_TEXT && (st->overflow_x != OVERFLOW_VISIBLE || st->overflow_y != OVERFLOW_VISIBLE || st->content_visibility != CONTENT_VISIBILITY_VISIBLE);
 	}
 	bool is_atomic(BoxId p_id) const {
@@ -1505,6 +1509,9 @@ class Builder {
 
 	void _collect_rec(BoxId p_parent, BoxId p_owner, bool p_owner_is_sc, LocalVector<BoxId> &p_clip_stack, Lists &r_lists) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+			if (box(c).top_layer) {
+				continue; // painted last, from LayoutTree::top_layer, whatever it is inside
+			}
 			if (is_positioned(c) || is_stacking_context(c)) {
 				const ComputedStyle *st = style(c);
 				if (st && st->position == POSITION_FIXED) {
@@ -1767,6 +1774,9 @@ class Builder {
 			return; // Over time (dom/html_limits.h): the view drops this list and keeps the last frame.
 		}
 		const Box &b = box(p_id);
+		if (b.position_hidden) {
+			return; // position-visibility hid it
+		}
 		const ComputedStyle *st = b.style;
 		const bool sc = is_stacking_context(p_id);
 		const bool clip = clips(p_id);
@@ -1993,6 +2003,25 @@ public:
 		// position: fixed boxes do not move with the document.
 		for (uint32_t i = 0; i < fixed_list.size(); i++) {
 			paint_atomic(fixed_list[i]);
+		}
+		// The top layer, back to front, above everything: an element and its ::backdrop box behind it. Each is its own
+		// stacking context, outside its ancestors' clips, transforms and opacity.
+		for (const LayoutTree::TopLayerEntry &e : tree.top_layer) {
+			const BoxId ids[2] = { e.backdrop, e.box };
+			for (BoxId id : ids) {
+				if (id == INVALID_BOX) {
+					continue;
+				}
+				const ComputedStyle *ts = style(id);
+				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
+				if (scrolls) {
+					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+				}
+				paint_atomic(id);
+				if (scrolls) {
+					emit_simple(PAINT_POP_LAYER, 0);
+				}
+			}
 		}
 		const ComputedStyle *root_style = style(root_box);
 		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP && !emit_scrollbars(0)) {

@@ -144,6 +144,8 @@ struct Box {
 	BoxId last_child = INVALID_BOX;
 	BoxId next_sibling = INVALID_BOX;
 	BoxId containing_block = INVALID_BOX; // for absolute/fixed: the box whose padding box is the CB
+	bool position_hidden = false; // position-visibility hid it: not painted, not hit (anchor_layout.cpp)
+	bool top_layer = false; // The box of an element in the top layer, or its ::backdrop box: painted and hit above everything else, in LayoutTree::top_layer order
 
 	// Results. Position of the border box in view space; size of the border box.
 	Rect2 border_rect;
@@ -254,6 +256,27 @@ public:
 	Vector2 document_scroll_size;
 	// Absolutely/fixed positioned boxes by the box whose padding box is their containing block (flow package).
 	HashMap<BoxId, LocalVector<BoxId>> positioned_children;
+	// The top layer, back to front (Dom::get_top_layer()): each element that generated a box, with its ::backdrop box (a child
+	// of the initial containing block) when it has one. Their containing block is the initial containing block, whatever
+	// their ancestors are, and the paint and hit test visit them last, in this order.
+	struct TopLayerEntry {
+		NodeId node = INVALID_NODE;
+		BoxId box = INVALID_BOX;
+		BoxId backdrop = INVALID_BOX;
+	};
+	LocalVector<TopLayerEntry> top_layer;
+	// Anchor positioning (anchor_layout.cpp): the absolutely positioned boxes that name an anchor wait here, in the order layout met
+	// them, until everything else is placed; then each is laid out against its anchor (and the ones its own layout meets after it).
+	LocalVector<BoxId> anchored;
+	uint32_t anchored_next = 0;
+	HashMap<BoxId, uint8_t> anchored_state; // 1 waiting, 2 being laid out, 3 done
+	HashMap<BoxId, Vector2> anchored_static; // the static position the flow left each anchored box at (a re-placement starts from it)
+	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
+	LocalVector<BoxId> anchor_trial_deferred;
+	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,
+	bool anchor_last_failed = false; // and whether an anchor() or anchor-size() of it found no anchor
+	HashMap<StringName, LocalVector<BoxId>> anchor_index; // anchor-name -> the boxes that carry it, in tree order (built when the pass starts)
+	bool has_anchored = false; // Some box is positioned against an anchor: layout is not incremental then
 	// The fonts the shaped text above was made with. A shaped run only holds font RIDs, and FontResolver's cache (a global every
 	// HtmlView clears when it reloads its @font-face rules) is not what keeps them alive: without these references another view's
 	// reload frees the font, and with it its glyph atlas, under text that is still on screen (solid boxes where the glyphs were).
@@ -337,6 +360,9 @@ public:
 	EdgeSizes scrollbar_edges(const Box &p_box);
 	EdgeSizes document_scrollbar_edges(const Dom &p_dom);
 	bool settle_scrollbars(LayoutTree &r_tree);
+	// Anchored boxes follow the scroll of the containers their anchors are in: once the scroll offsets are known (or have changed),
+	// lays them out again against where the anchors are drawn (anchor_layout.cpp).
+	void reposition_anchored(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree);
 
 	// The document's own path: relative <img src> resolve against it (as paint does), so layout can read an image's natural size.
 	String base_path;

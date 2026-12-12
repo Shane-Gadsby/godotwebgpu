@@ -67,6 +67,9 @@ bool is_table_row_part(const Box &p_box) {
 } // namespace
 
 void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &r_tree) {
+	if (r_tree.has_anchored) {
+		reposition_anchored(p_dom, p_styles, r_tree);
+	}
 	if (!r_tree.has_sticky || r_tree.boxes.size() < 2) {
 		return;
 	}

@@ -681,6 +681,35 @@ bool expand_container(const Toks &v, Vector<LonghandValue> &out) {
 	return true;
 }
 
+// position-try: <'position-try-order'>? <'position-try-fallbacks'>
+bool expand_positiontry(const Toks &v, Vector<LonghandValue> &out) {
+	Toks order, fallbacks;
+	int start = 0;
+	for (int i = 0; i < v.size(); i++) {
+		if (v[i].type == CSS_TOKEN_WHITESPACE) {
+			continue;
+		}
+		if (v[i].type == CSS_TOKEN_IDENT) {
+			const String w = v[i].value.to_lower();
+			if (w == "normal" || w == "most-width" || w == "most-height" || w == "most-block-size" || w == "most-inline-size") {
+				order.push_back(v[i]);
+				start = i + 1;
+			}
+		}
+		break;
+	}
+	for (int i = start; i < v.size(); i++) {
+		fallbacks.push_back(v[i]);
+	}
+	trim(fallbacks);
+	if (fallbacks.is_empty()) {
+		return false;
+	}
+	put(out, CSS_PROP_POSITION_TRY_ORDER, order.is_empty() ? tok("normal") : order);
+	put(out, CSS_PROP_POSITION_TRY_FALLBACKS, fallbacks);
+	return true;
+}
+
 bool expand_textdecoration(const Toks &v, Scratch &sc, Vector<LonghandValue> &out) {
 	Vector<Toks> c;
 	split_components(v.ptr(), v.size(), c);
@@ -1519,6 +1548,8 @@ bool css_expand_shorthand(CssProp sh, const CssTokenList &p_value, const StyleCo
 			return expand_overflow(v, r_out);
 		case CSS_SHORTHAND_CONTAINER:
 			return expand_container(v, r_out);
+		case CSS_SHORTHAND_POSITIONTRY:
+			return expand_positiontry(v, r_out);
 		case CSS_SHORTHAND_TEXTDECORATION:
 			return expand_textdecoration(v, sc, r_out);
 		case CSS_SHORTHAND_TRANSITION:

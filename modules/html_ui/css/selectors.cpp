@@ -451,6 +451,8 @@ class SelectorParser {
 			r_out = PSEUDO_ELEMENT_SELECTION;
 		} else if (p_name == "marker") {
 			r_out = PSEUDO_ELEMENT_MARKER;
+		} else if (p_name == "backdrop") {
+			r_out = PSEUDO_ELEMENT_BACKDROP;
 		} else if (p_name == "first-line") {
 			r_out = PSEUDO_ELEMENT_FIRST_LINE;
 		} else if (p_name == "first-letter") {
@@ -581,7 +583,8 @@ class SelectorParser {
 			{ "-godot-native-auto", PSEUDO_NATIVE_AUTO },
 			{ "-godot-native-base", PSEUDO_NATIVE_BASE },
 			{ "open", PSEUDO_OPEN },
-			{ "popover-open", PSEUDO_OPEN },
+			{ "popover-open", PSEUDO_POPOVER_OPEN },
+			{ "-godot-top-layer", PSEUDO_TOP_LAYER },
 			{ "required", PSEUDO_REQUIRED },
 			{ "optional", PSEUDO_OPTIONAL },
 			{ "read-only", PSEUDO_READ_ONLY },
@@ -1466,6 +1469,10 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 			return true; // The style engine decides whether this rule applies (appearance).
 		case PSEUDO_OPEN:
 			return node.state & STATE_OPEN;
+		case PSEUDO_POPOVER_OPEN:
+			return node.state & STATE_POPOVER_OPEN;
+		case PSEUDO_TOP_LAYER:
+			return node.state & STATE_TOP_LAYER;
 		case PSEUDO_INVALID:
 			return node.state & STATE_INVALID;
 		case PSEUDO_VALID:

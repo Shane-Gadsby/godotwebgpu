@@ -315,7 +315,7 @@ bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind)
 		{ "flex-start", ALIGN_FLEX_START }, { "flex-end", ALIGN_FLEX_END }, { "center", ALIGN_CENTER }, { "baseline", ALIGN_BASELINE },
 		{ "space-between", ALIGN_SPACE_BETWEEN }, { "space-around", ALIGN_SPACE_AROUND }, { "space-evenly", ALIGN_SPACE_EVENLY },
 		{ "left", ALIGN_LEFT }, { "right", ALIGN_RIGHT }, { "self-start", ALIGN_SELF_START }, { "self-end", ALIGN_SELF_END },
-		{ "auto", ALIGN_AUTO }
+		{ "auto", ALIGN_AUTO }, { "anchor-center", ALIGN_ANCHOR_CENTER }
 	};
 	if (r_reader.accept_ident("legacy")) {
 		if (p_kind != 1) {
@@ -363,6 +363,9 @@ bool css_parse_align_value(TokenReader &r_reader, AlignValue &r_out, int p_kind)
 		return false;
 	}
 	if (v == ALIGN_AUTO && p_kind == 0) {
+		return false;
+	}
+	if (v == ALIGN_ANCHOR_CENTER && p_kind != 2) {
 		return false;
 	}
 	if ((v == ALIGN_SPACE_BETWEEN || v == ALIGN_SPACE_AROUND || v == ALIGN_SPACE_EVENLY) && p_kind != 0) {

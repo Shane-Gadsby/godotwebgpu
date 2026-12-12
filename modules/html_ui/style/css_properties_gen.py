@@ -36,6 +36,7 @@ SHORTHAND_KINDS = [
     "fontvariant",
     "animrange",
     "timeline",
+    "positiontry",
 ]
 ANIM_KINDS = [
     "none",

@@ -65,6 +65,8 @@ private:
 		int frames = 0;
 		float time = 0.0f;
 		bool blocks_input = true;
+		bool hides_below = false; // push option `hide_below`: once active, the screens under it are not drawn
+		bool hidden = false; // the stack hid it (a screen above hides_below)
 		Variant result;
 	};
 
@@ -80,6 +82,7 @@ private:
 	void _set_state(Screen &p_screen, State p_state);
 	void _fire(HtmlView *p_view, const String &p_type);
 	void _activate_top();
+	void _apply_hide_below();
 	void _begin_leave(Screen p_screen, const Variant &p_result);
 	void _tick(double p_delta);
 	bool _route(const StringName &p_action, bool p_pressed, bool p_echo, float p_strength, const Ref<InputEvent> &p_event);
