@@ -430,6 +430,8 @@ bool StyleEngine::Impl::container_condition_matches(const ContainerCondition &p_
 	in.fallback_used = p_info.fallback_used;
 	in.fallback = p_info.fallback;
 	in.side = p_info.side;
+	in.corner = p_info.corner;
+	in.writing = p_info.writing;
 	return css_container_query_matches(p_cond.rule->prelude, !p_cond.rule->name.is_empty(), in, env, root_font_size);
 }
 
@@ -2975,7 +2977,9 @@ bool StyleEngine::set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredSt
 	ci->fallback_used = p_state.placed && p_state.fallback_used;
 	ci->fallback = ci->fallback_used ? p_state.fallback : PositionTryOption();
 	ci->side = p_state.placed ? p_state.side : (uint8_t)ANCHOR_SIDE_NONE;
-	if (before.has_anchor_state == ci->has_anchor_state && before.fallback_used == ci->fallback_used && before.side == ci->side && (!ci->fallback_used || before.fallback == ci->fallback)) {
+	ci->corner = p_state.placed ? p_state.corner : (uint8_t)ANCHOR_CORNER_NONE;
+	ci->writing = p_state.placed ? p_state.writing : 0;
+	if (before.has_anchor_state == ci->has_anchor_state && before.fallback_used == ci->fallback_used && before.side == ci->side && before.corner == ci->corner && before.writing == ci->writing && (!ci->fallback_used || before.fallback == ci->fallback)) {
 		return false;
 	}
 	if (!I.has_container_rules) {

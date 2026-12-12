@@ -548,6 +548,8 @@ struct ContainerQueryInput {
 	bool fallback_used = false; // a position-try fallback is in use (otherwise the box is where its own styles put it)
 	PositionTryOption fallback; // which, when one is
 	uint8_t side = 0; // AnchorSide
+	uint8_t corner = 0; // AnchorCorner
+	uint8_t writing = 0; // AnchorWriting bits
 };
 // The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
 // p_has_name: the first token is a container name, not part of the condition.

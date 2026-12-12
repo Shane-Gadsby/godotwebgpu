@@ -100,6 +100,8 @@ struct ContainerInfo {
 	bool fallback_used = false;
 	PositionTryOption fallback;
 	uint8_t side = 0; // AnchorSide
+	uint8_t corner = 0; // AnchorCorner
+	uint8_t writing = 0; // AnchorWriting bits
 };
 
 struct IndexedSelector {

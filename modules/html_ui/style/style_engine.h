@@ -310,6 +310,8 @@ public:
 		bool fallback_used = false;
 		PositionTryOption fallback;
 		uint8_t side = 0; // AnchorSide
+		uint8_t corner = 0; // AnchorCorner
+		uint8_t writing = 0; // AnchorWriting bits
 	};
 	bool is_anchored_container(NodeId p_node) const;
 	bool set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredState &p_state);
