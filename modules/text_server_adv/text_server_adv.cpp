@@ -6206,8 +6206,24 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 #endif
 	}
 
+	// Ask the system for the characters themselves: variation selectors, joiners and tag characters (the glue of an emoji
+	// sequence, or VS15 on a text symbol) are in no symbol font's character map, so a font that has to cover them is a font
+	// that does not cover the symbol. The first of the rest is the one a candidate must have.
+	String sys_text;
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if ((c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF) || (c >= 0xE0020 && c <= 0xE007F) || c == 0x200C || c == 0x200D) {
+			continue;
+		}
+		sys_text += c;
+	}
+	if (sys_text.is_empty()) {
+		sys_text = p_text;
+	}
+	const char32_t sys_first = sys_text[0];
+
 	String locale = (p_language.is_empty()) ? TranslationServer::get_singleton()->get_tool_locale() : p_language;
-	PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, p_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
+	PackedStringArray fallback_font_name = OS::get_singleton()->get_system_font_path_for_text(font_name, sys_text, locale, p_script_code, font_weight, font_stretch, font_style & TextServer::FONT_ITALIC);
 	for (const String &E : fallback_font_name) {
 		SystemFontKey key = SystemFontKey(E, font_style & TextServer::FONT_ITALIC, font_weight, font_stretch, p_fdef, this);
 		if (system_fonts.has(key)) {
@@ -6216,7 +6232,7 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			int best_match = -1;
 			for (int face_idx = 0; face_idx < sysf_cache.var.size(); face_idx++) {
 				const SystemFontCacheRec &F = sysf_cache.var[face_idx];
-				if (unlikely(!_font_has_char(F.rid, p_text[0]))) {
+				if (unlikely(!_font_has_char(F.rid, sys_first))) {
 					continue;
 				}
 				BitField<FontStyle> style = _font_get_style(F.rid);
@@ -6268,7 +6284,7 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			int best_match = -1;
 			for (int face_idx = 0; face_idx < _font_get_face_count(sysf.rid); face_idx++) {
 				_font_set_face_index(sysf.rid, face_idx);
-				if (unlikely(!_font_has_char(sysf.rid, p_text[0]))) {
+				if (unlikely(!_font_has_char(sysf.rid, sys_first))) {
 					continue;
 				}
 				BitField<FontStyle> style = _font_get_style(sysf.rid);
