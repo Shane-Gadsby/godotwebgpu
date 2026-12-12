@@ -1176,6 +1176,15 @@ class StyleSheetParser {
 				rule.name = rule.prelude[0].value;
 				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
 			}
+		} else if (name == "counter-style") {
+			rule.type = CSS_RULE_COUNTER_STYLE;
+			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT) {
+				errors.add(begin_of(i), "@counter-style needs a name and a block");
+				keep = false;
+			} else {
+				rule.name = rule.prelude[0].value;
+				parse_block_contents(stop + 1, body_end, rule.declarations, nullptr, nullptr);
+			}
 		} else if (name == "position-try") {
 			rule.type = CSS_RULE_POSITION_TRY;
 			if (!has_block || rule.prelude.size() != 1 || rule.prelude[0].type != CSS_TOKEN_IDENT || !rule.prelude[0].value.begins_with("--")) {

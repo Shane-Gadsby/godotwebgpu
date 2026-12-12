@@ -519,3 +519,42 @@ pixels, half the stroke wide per edge). `-webkit-box-reflect` paints the element
 layer inside the flip; `reflect_depth` stops reflections reflecting. `used_preserve_3d()` also flattens for clip-path, mask and
 box-reflect. Tests: `[HtmlUI][Clip]`, `[HtmlUI][Mask]`; pixel fixtures `clip_*`, `mask_*`, `text_stroke`, `box_reflect`.
 
+## Anchored containers and tooltip tails (task 235)
+
+`container-type: anchored` (`ComputedStyle::container_anchored`, bit `CONTAINER_AXIS_ANCHORED` in `query_axes()`) makes a box answer
+`@container anchored(fallback: ...)` (Chrome's: the `PositionTryOption` layout used, or `none`) and the engine's
+`anchored(-godot-side: top|right|bottom|left|overlap|none)` (the side of its default anchor the final border box is on, from
+`AnchorSession::side_of()`). `layout_anchored_box` records both in `LayoutTree::anchor_placement` after the last trial;
+`HtmlView::_sync_container_sizes()` reports them to `StyleEngine::set_anchored_state()` in the container-size loop (after layout,
+again after `_apply_scroll_offsets()`, and at the start of `_update()` for a pending scroll), and descendants and pseudo-elements
+restyle only when an answer changes. Re-placement on scroll starts from `LayoutTree::anchored_base` (the style before any fallback).
+Extension: a `::before`/`::after` with no `position-anchor` resolves its default anchor to its originating box's
+(`AnchorSession::default_anchor_box()`), so `anchor(center)` in a tail aims at the item and follows a shifted tooltip. The tooltip
+tail recipe is in `examples/context_menu/theme.css`, not the UA stylesheet: any `@container` rule there would turn off style sharing
+on every page.
+
+## Counter styles (task 205)
+
+Counter styles live in `style/css_counter_style.{h,cpp}`: `CounterStyleDef` (the descriptors) and `CounterStyles` (the author's
+`@counter-style` rules over the predefined set: the spec's own rules in `style/ua_counter_styles.css`, generated into
+`ua_counter_styles.gen.h`, plus native Chinese longhand, `cjk-ideographic` and `ethiopic-numeric` algorithms), reached through
+`StyleResult::counter_styles`. `ComputedStyle::list_style_type` is a keyword id (0 to 14) or 15 named / 16 string / 17 `symbols()`,
+with the name, string or canonical `symbols()` text in `list_style_ref` (`ContentItem::style` and `style_ref` likewise); layout looks
+the name up when it writes a marker or evaluates `counter()`. `CounterOp` gains `reversed` and `has_value`; a reversed counter with no
+value gets its start from `ReversedScan` in `layout/box_tree.cpp`. `HtmlView.register_property()` registers into
+`StyleEngine::Impl::script_registered`, applied after every `@property` rule when the index is rebuilt (`make_registration()` is
+shared with `@property`).
+
+## Picker and Styles pane (task 230)
+
+`editor/style_patch` (pure: `StylePatch::compute`, result `StylePatchResult`) turns (file text, declaration, edit) into one text
+patch plus the sheet text or attribute value the page takes over; a declaration is checked against the file text first, so a file
+that changed since the page loaded it is refused. `editor/style_model` builds the Styles pane's sections (strongest first, struck,
+switched off, inherited) from `HtmlView.get_matched_declarations` and `get_inherited_declarations` and maps the pane's edits back;
+`editor/html_ui_styles_pane` is the pane shared by the UI main screen and the debugger tab; `editor/style_files` reads and writes the
+files and patches an open, unsaved script-editor buffer instead of the disk. Switching a declaration off comments it out in place.
+`HtmlView.edit_sheet_source` hands the running page the patched sheet text, which is how renames, additions, toggles and new rules
+apply live; inline `style` edits go as attribute edits. Inspector additions: edit kind `{kind: "sheet_text", sheet_index, text}`;
+`get_element` also returns `inherited` and `sheets`; matched entries carry `specificity`. New script API: `edit_sheet_source`,
+`get_sheet_list`, `get_inherited_declarations`, `get_computed_styles`. Tests: `[HtmlUI][Tooling][EditorTools]`.
+

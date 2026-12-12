@@ -406,6 +406,9 @@ bool css_syntax_compute(const CssSyntax &p_syntax, const CssTokenList &p_value, 
 // A value that depends on nothing outside itself (@property initial-value): no var(), env(), attr(), font or root relative
 // units, container units or currentcolor.
 bool css_value_is_computationally_independent(const CssTokenList &p_value);
+// A value the universal syntax `*` takes as an initial-value: at least one token, balanced, no top-level `;`, `!` or bad token, and not
+// a CSS-wide keyword.
+bool css_value_is_valid_universal(const CssTokenList &p_value);
 // A value with em, ex, ch, ic, lh, cap and the like: its computed value changes with the element's font.
 bool css_value_has_font_relative_units(const CssTokenList &p_value);
 // Interpolates two computed values of a typed syntax (CSS Properties and Values API, "Animation behavior of custom
@@ -496,6 +499,11 @@ struct ContainerQueryInput {
 	float width = 0.0f;
 	float height = 0.0f;
 	float font_size = 16.0f; // The container's, for em units in the condition.
+	// An anchored container (container-type: anchored): where layout placed it. anchored() asks about these.
+	bool anchored_known = false;
+	bool fallback_used = false; // a position-try fallback is in use (otherwise the box is where its own styles put it)
+	PositionTryOption fallback; // which, when one is
+	uint8_t side = 0; // AnchorSide
 };
 // The axes (ContainerAxis bits) the size features in an @container prelude read: the query container must contain them all.
 // p_has_name: the first token is a container name, not part of the condition.

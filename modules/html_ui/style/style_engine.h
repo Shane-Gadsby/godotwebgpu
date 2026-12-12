@@ -130,6 +130,10 @@ public:
 	void set_quirks_mode(bool p_quirks); // The document is in quirks mode: the quirks UA rules apply (tables do not inherit the font, forms have a margin)
 	void set_sheets(const Vector<StyleSheetEntry> &p_sheets); // Author sheets (<link>, <style>, HtmlView.stylesheets)
 	void set_environment(const MediaEnvironment &p_env);
+	// CSS.registerProperty(): registers a custom property as an @property rule would (typed, animatable, inherits as given), and wins
+	// over an @property rule of the same name. Returns "" on success, else the error Chrome throws ("SyntaxError: Failed to execute ...").
+	// p_has_initial is false when no initial value was given.
+	String register_property(const String &p_name, const String &p_syntax, bool p_inherits, bool p_has_initial, const String &p_initial_value);
 	const MediaEnvironment &get_environment() const;
 
 	// Recomputes styles for nodes marked DIRTY_STYLE (and everything below them that inherits a changed value), or for
@@ -199,6 +203,18 @@ public:
 	// Reports one container's content box. Returns true when descendants were marked for restyle: only if the size changed
 	// and some @container condition for this container changed its answer, or a cq unit is in use.
 	bool set_container_size(Dom &p_dom, NodeId p_node, const Vector2 &p_content_size);
+	// Anchored containers (container-type: anchored, CSS Anchor Positioning 2): `@container anchored(fallback: ...)` and the
+	// engine's `anchored(-godot-side: ...)` ask where layout put the positioned box against its anchor. Same loop as the sizes:
+	// report it after layout; true means descendants (and the container's pseudo-elements) were marked for restyle.
+	// p_placed false: the box has no placement (not laid out, or not anchored), so no anchored() condition matches.
+	struct AnchoredState {
+		bool placed = false;
+		bool fallback_used = false;
+		PositionTryOption fallback;
+		uint8_t side = 0; // AnchorSide
+	};
+	bool is_anchored_container(NodeId p_node) const;
+	bool set_anchored_state(Dom &p_dom, NodeId p_node, const AnchoredState &p_state);
 	// How many element styles update() computed (or took from the share cache) since the engine was made: for tests that
 	// check an invalidation restyled only what it should.
 	uint64_t get_restyled_element_count() const;

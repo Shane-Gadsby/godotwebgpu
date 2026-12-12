@@ -95,6 +95,8 @@ public:
 	bool anchor_size(const StringName &p_name, bool p_has_name, uint8_t p_size, float &r_value) override;
 
 	bool has_default_anchor() const { return anchor_valid; }
+	// Which side of the default anchor a box with this border rect (in layout space) is on, as AnchorSide.
+	uint8_t side_of(const Rect2 &p_box) const;
 };
 
 } // namespace HtmlUI

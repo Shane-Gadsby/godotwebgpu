@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>counter_style_counter_function</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+ol,ul{margin:0;padding-left:0;list-style-position:inside}
+@counter-style box { system: cyclic; symbols: "[]" "()"; suffix: " " }
+@counter-style dots { system: numeric; symbols: "0" "1" "2"; prefix: "<"; suffix: ">" }
+body{counter-reset:c}
+.li{counter-increment:c;display:block}
+#p1::before{content:counter(c, upper-roman) ") "}
+#p2::before{content:counter(c, box) "|"}
+#p3::before{content:counter(c, dots) "|"}
+#p4::before{content:counter(c, symbols(cyclic "-" "=")) "|"}
+#p5::before{content:counter(c, lower-greek) "|"}
+#p6::before{content:counter(c, decimal-leading-zero) "|"}
+#p7::before{content:counter(c, none) "|"}
+#p8::before{content:counter(c, undefined-name) "|"}
+.n{counter-reset:s}.n>.li2{counter-increment:s;display:block}
+#q1::before{content:counters(s, ".", lower-alpha) " "}
+#q2::before{content:counters(s, " / ", box) " "}
+</style>
+</head>
+<body>
+<div class="li" id="p1">one</div><div class="li" id="p2">two</div><div class="li" id="p3">three</div><div class="li" id="p4">four</div>
+<div class="li" id="p5">five</div><div class="li" id="p6">six</div><div class="li" id="p7">seven</div><div class="li" id="p8">eight</div>
+<div class="n" id="n1"><div class="li2" id="q1">a<div class="n" id="n2"><div class="li2" id="q2">b</div><div class="li2">c</div></div></div><div class="li2">d</div></div>
+</body>
+</html>

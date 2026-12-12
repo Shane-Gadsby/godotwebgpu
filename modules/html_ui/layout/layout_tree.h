@@ -279,6 +279,14 @@ public:
 	uint32_t anchored_next = 0;
 	HashMap<BoxId, uint8_t> anchored_state; // 1 waiting, 2 being laid out, 3 done
 	HashMap<BoxId, Vector2> anchored_static; // the static position the flow left each anchored box at (a re-placement starts from it)
+	HashMap<BoxId, const ComputedStyle *> anchored_base; // the style each anchored box had before a try-fallback replaced it (a re-placement starts from it)
+	// Where each anchored box ended up against its default anchor, for @container anchored() (style/ asks after layout).
+	struct AnchorPlacement {
+		bool fallback_used = false; // a position-try fallback (not the box's own styles) placed it
+		PositionTryOption fallback; // which
+		uint8_t side = 0; // AnchorSide: which side of its anchor the box is on
+	};
+	HashMap<BoxId, AnchorPlacement> anchor_placement;
 	bool anchor_trial = false; // a try-fallback layout is running: the boxes it meets wait in anchor_trial_deferred
 	LocalVector<BoxId> anchor_trial_deferred;
 	Rect2 anchor_last_avail; // what layout_one_positioned() last said about an anchored box: the inset-modified containing block it fits in,

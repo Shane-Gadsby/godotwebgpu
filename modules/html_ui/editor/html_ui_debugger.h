@@ -53,6 +53,7 @@ class TabContainer;
 class Timer;
 class Tree;
 class TreeItem;
+class HtmlUIStylesPane;
 
 // Stacked bars or lines over the last samples, for the profiler tab.
 class HtmlUIProfilerGraph : public Control {
@@ -107,9 +108,7 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 
 	// Panes.
 	TabContainer *panes = nullptr;
-	Tree *styles_tree = nullptr;
-	LineEdit *new_property_name = nullptr;
-	LineEdit *new_property_value = nullptr;
+	HtmlUIStylesPane *styles_pane = nullptr;
 	LineEdit *computed_filter = nullptr;
 	Tree *computed_tree = nullptr;
 	HtmlUIBoxModel *box_model = nullptr;
@@ -175,8 +174,17 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _auto_refresh();
 
 	void _send_edit(const Dictionary &p_edit);
-	void _styles_item_edited();
-	void _styles_add_inline();
+	void _style_op(const Dictionary &p_edit);
+	Dictionary _style_context() const;
+	void _source_requested(const String &p_file, int p_line);
+	void _dom_tree_gui_input(const Ref<InputEvent> &p_event);
+	void _dom_tree_exited();
+	void _show_selection_source();
+	String last_style_file; // The file the last Styles edit went to and its lines, for the file view.
+	int last_style_from = 0;
+	int last_style_to = 0;
+	Dictionary last_live_edit;
+	bool show_source_next = false; // After a pick: show where the element is in its file when it arrives.
 	void _classes_item_edited();
 	void _class_add();
 	void _attributes_item_edited();
@@ -184,12 +192,21 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _attribute_removed(Object *p_item, int p_column, int p_id, int p_mouse_button);
 	void _text_submitted(const String &p_text);
 
+protected:
+	static void _bind_methods();
+
 public:
+	// Bound for undo and redo: the file takes the text, and the running page the same edit.
+	void apply_style_text(const String &p_file, const String &p_text, const Dictionary &p_live);
 	void set_session(const Ref<EditorDebuggerSession> &p_session);
 	void started();
 	void stopped();
 	// A message of the "html_ui" capture, without the prefix.
 	void handle_message(const String &p_message, const Array &p_data);
+
+	// Tests: the tab as if the game had sent this element (HtmlUI::Inspector::serialize_element()), and the last edit it handed the game.
+	void test_set_element(const Dictionary &p_element);
+	const Dictionary &get_last_live_edit() const { return last_live_edit; }
 
 	// Tests and the debugger plugin read these.
 	int64_t get_selected_node() const { return selected_node; }
@@ -197,7 +214,7 @@ public:
 	HtmlUIProfilerGraph *get_time_graph() const { return time_graph; }
 	HtmlUIProfilerGraph *get_count_graph() const { return count_graph; }
 	Tree *get_dom_tree() const { return dom_tree; }
-	Tree *get_styles_tree() const { return styles_tree; }
+	HtmlUIStylesPane *get_styles_pane() const { return styles_pane; }
 	Tree *get_warnings_tree() const { return warnings_tree; }
 	Tree *get_computed_tree() const { return computed_tree; }
 

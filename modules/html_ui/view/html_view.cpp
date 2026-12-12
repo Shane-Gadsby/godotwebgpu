@@ -218,6 +218,16 @@ void HtmlView::add_stylesheet_string(const String &p_css) {
 	queue_update();
 }
 
+String HtmlView::register_property(const String &p_name, const String &p_syntax, bool p_inherits, const Variant &p_initial_value) {
+	const bool has_initial = p_initial_value.get_type() != Variant::NIL;
+	const String error = style_engine.register_property(p_name, p_syntax, p_inherits, has_initial, has_initial ? String(p_initial_value) : String());
+	if (error.is_empty()) {
+		sheets_dirty = true; // The registry is part of the style index: restyle everything.
+		queue_update();
+	}
+	return error;
+}
+
 void HtmlView::clear_stylesheet_strings() {
 	string_sheets.clear();
 	sheets_dirty = true;
@@ -538,6 +548,11 @@ void HtmlView::_update(bool p_force) {
 	_sync_device();
 	_sync_prompts();
 	_sync_cursor_element();
+	// A scroll moves what anchored boxes are positioned against, and may flip them to another side: tell their @container anchored()
+	// conditions before style runs. (A layout run reports it again at its end, below.)
+	if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+		_sync_container_sizes();
+	}
 
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
@@ -634,6 +649,21 @@ void HtmlView::_update(bool p_force) {
 			layout_engine.layout(dom, style_result, size, layout_tree);
 		}
 		_apply_scroll_offsets();
+		if (layout_tree.has_anchored && style_engine.has_container_queries()) {
+			// The scroll moved the anchors, which can put a tooltip on another side of its anchor than at scroll 0: report that too.
+			int pass = 0;
+			while (_sync_container_sizes()) {
+				if (++pass > MAX_CONTAINER_QUERY_PASSES) {
+					queue_update();
+					break;
+				}
+				if (style_engine.update(dom, style_result, false)) {
+					animating = true;
+				}
+				layout_engine.layout(dom, style_result, size, layout_tree);
+				_apply_scroll_offsets();
+			}
+		}
 		scroller.after_layout(*this);
 		timelines_dirty = true;
 		_position_slots();
@@ -737,15 +767,30 @@ bool HtmlView::_sync_container_sizes() {
 	bool restyle = false;
 	for (const NodeId n : style_engine.get_query_containers()) {
 		HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(n);
-		if (!it || it->value >= layout_tree.boxes.size()) {
+		const bool anchored = style_engine.is_anchored_container(n);
+		if (!it || it->value >= layout_tree.boxes.size() || layout_tree.boxes[it->value].node != n) {
+			if (anchored && style_engine.set_anchored_state(dom, n, StyleEngine::AnchoredState())) {
+				restyle = true; // no box, so no placement: an anchored() condition no longer matches
+			}
 			continue;
 		}
-		const Box &bx = layout_tree.boxes[it->value];
-		if (bx.node != n) {
-			continue;
-		}
+		const BoxId id = it->value;
+		const Box &bx = layout_tree.boxes[id];
 		if (style_engine.set_container_size(dom, n, bx.content_rect().size)) {
 			restyle = true;
+		}
+		if (anchored) {
+			StyleEngine::AnchoredState state;
+			const HashMap<BoxId, LayoutTree::AnchorPlacement>::ConstIterator pl = layout_tree.anchor_placement.find(id);
+			if (pl) {
+				state.placed = true;
+				state.fallback_used = pl->value.fallback_used;
+				state.fallback = pl->value.fallback;
+				state.side = pl->value.side;
+			}
+			if (style_engine.set_anchored_state(dom, n, state)) {
+				restyle = true;
+			}
 		}
 	}
 	return restyle;
@@ -1639,6 +1684,7 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["value"] = value;
 		d["important"] = important;
 		d["overridden"] = m.overridden;
+		d["specificity"] = (int64_t)m.specificity;
 		int sheet_index = -1;
 		for (int i = 0; i < sheet_entries.size() && m.sheet; i++) {
 			if (sheet_entries[i].sheet == m.sheet) {
@@ -1875,6 +1921,10 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_msdf_min_size", "size"), &HtmlView::set_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
+	ClassDB::bind_method(D_METHOD("get_inherited_declarations", "element"), &HtmlView::get_inherited_declarations);
+	ClassDB::bind_method(D_METHOD("get_computed_styles", "element"), &HtmlView::get_computed_styles);
+	ClassDB::bind_method(D_METHOD("get_sheet_list"), &HtmlView::get_sheet_list);
+	ClassDB::bind_method(D_METHOD("edit_sheet_source", "sheet_index", "text"), &HtmlView::edit_sheet_source);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "document", PROPERTY_HINT_RESOURCE_TYPE, "HtmlDocument"), "set_document", "get_document");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "stylesheets", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("CssStyleSheet")), "set_stylesheets", "get_stylesheets");
@@ -1924,6 +1974,7 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start_view_transition", "update"), &HtmlView::start_view_transition);
 	ClassDB::bind_method(D_METHOD("get_view_transition"), &HtmlView::get_view_transition);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_strings"), &HtmlView::clear_stylesheet_strings);
+	ClassDB::bind_method(D_METHOD("register_property", "name", "syntax", "inherits", "initial_value"), &HtmlView::register_property, DEFVAL(Variant()));
 
 	ClassDB::bind_method(D_METHOD("get_document_element"), &HtmlView::get_document_element);
 	ClassDB::bind_method(D_METHOD("get_body"), &HtmlView::get_body);

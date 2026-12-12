@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "css_counter_style.h"
 #include "css_values.h"
 
 // Private state of StyleEngine (style_engine.cpp, style_animation.cpp). Not a contract header.
@@ -93,6 +94,11 @@ struct ContainerInfo {
 	float width = 0.0f; // Content box, px.
 	float height = 0.0f;
 	float font_size = 16.0f;
+	// Anchored containers: where layout placed the box against its anchor (set_anchored_state()).
+	bool has_anchor_state = false;
+	bool fallback_used = false;
+	PositionTryOption fallback;
+	uint8_t side = 0; // AnchorSide
 };
 
 struct IndexedSelector {
@@ -277,6 +283,7 @@ struct StyleEngine::Impl {
 	const ContainerInfo *find_container(const Dom &p_dom, NodeId p_start, const StringName &p_name, uint8_t p_axes) const;
 	bool container_conditions_match(const Dom &p_dom, NodeId p_node, PseudoElement p_pseudo, const DeclSet &p_set) const;
 	bool container_condition_matches(const ContainerCondition &p_cond, const ContainerInfo &p_info, float p_width, float p_height) const;
+	bool mark_container_restyle(Dom &p_dom, NodeId p_node, bool p_first);
 	bool note_container(NodeId p_node, const ComputedStyle &p_style); // True when the element's container-ness changed.
 	void resolve_cq_context(StyleContext &r_ctx, const Dom *p_dom, NodeId p_node, bool p_inclusive) const;
 	bool cascade_uses_cq(const CascadeResult &p_cascade) const;
@@ -347,8 +354,10 @@ struct StyleEngine::Impl {
 	uint32_t next_seq = 1;
 	HashMap<StringName, const CssRule *> keyframes;
 	HashMap<StringName, const CssRule *> position_try; // @position-try rules by name, the last one wins
+	CounterStyles counter_styles; // The author's @counter-style rules (the predefined styles sit behind them).
 	Vector<const CssRule *> font_faces;
 	HashMap<StringName, RegisteredProperty> registered;
+	HashMap<StringName, RegisteredProperty> script_registered; // Registered from script (CSS.registerProperty): they outlast a stylesheet change and win over @property.
 	HashMap<StringName, CssTokenList> inject_base; // compute_style(): the cascaded values animated custom properties replaced.
 
 	// Inline style cache.
@@ -463,6 +472,15 @@ struct StyleEngine::Impl {
 	void rebuild_index();
 	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare);
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
+	enum RegistrationError {
+		REG_OK,
+		REG_BAD_SYNTAX, // The syntax is not a valid custom property syntax.
+		REG_NO_INITIAL, // A typed syntax needs an initial value.
+		REG_BAD_INITIAL, // The initial value does not parse for the syntax.
+		REG_NOT_INDEPENDENT, // The initial value depends on its context (em, var(), ...).
+	};
+	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
+	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
 	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
