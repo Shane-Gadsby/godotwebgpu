@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>fx_blend_sampler</title>
+<style>
+@font-face{font-family:Look;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Look;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Look;font-size:14px;line-height:20px}
+body{margin:0;width:800px;height:600px;position:relative;overflow:hidden}
+body{background:#fff}
+.c{position:absolute;width:190px;height:136px;isolation:isolate}
+.back{position:absolute;inset:0;background:linear-gradient(90deg,#d32f2f,#f9a825 25%,#2e7d32 50%,#1565c0 75%,#6a1b9a)}
+.back i{position:absolute;left:0;right:0;bottom:0;height:54px;background:linear-gradient(90deg,rgba(0,0,0,0),#000)}
+.top{position:absolute;left:22px;top:14px;width:146px;height:84px;border-radius:14px;background:linear-gradient(180deg,#ffcc80,#4dd0e1 55%,#7e57c2)}
+.n{position:absolute;left:0;top:112px;width:190px;text-align:center;font-weight:700;font-size:12px;line-height:16px;color:#fff;text-shadow:0 1px 2px #000}
+</style>
+</head>
+<body>
+<div class=c style="left:6px;top:6px"><div class=back><i></i></div><div class=top style="mix-blend-mode:normal"></div><div class=n>normal</div></div>
+<div class=c style="left:203px;top:6px"><div class=back><i></i></div><div class=top style="mix-blend-mode:multiply"></div><div class=n>multiply</div></div>
+<div class=c style="left:400px;top:6px"><div class=back><i></i></div><div class=top style="mix-blend-mode:screen"></div><div class=n>screen</div></div>
+<div class=c style="left:597px;top:6px"><div class=back><i></i></div><div class=top style="mix-blend-mode:overlay"></div><div class=n>overlay</div></div>
+<div class=c style="left:6px;top:154px"><div class=back><i></i></div><div class=top style="mix-blend-mode:darken"></div><div class=n>darken</div></div>
+<div class=c style="left:203px;top:154px"><div class=back><i></i></div><div class=top style="mix-blend-mode:lighten"></div><div class=n>lighten</div></div>
+<div class=c style="left:400px;top:154px"><div class=back><i></i></div><div class=top style="mix-blend-mode:color-dodge"></div><div class=n>color-dodge</div></div>
+<div class=c style="left:597px;top:154px"><div class=back><i></i></div><div class=top style="mix-blend-mode:color-burn"></div><div class=n>color-burn</div></div>
+<div class=c style="left:6px;top:302px"><div class=back><i></i></div><div class=top style="mix-blend-mode:hard-light"></div><div class=n>hard-light</div></div>
+<div class=c style="left:203px;top:302px"><div class=back><i></i></div><div class=top style="mix-blend-mode:soft-light"></div><div class=n>soft-light</div></div>
+<div class=c style="left:400px;top:302px"><div class=back><i></i></div><div class=top style="mix-blend-mode:difference"></div><div class=n>difference</div></div>
+<div class=c style="left:597px;top:302px"><div class=back><i></i></div><div class=top style="mix-blend-mode:exclusion"></div><div class=n>exclusion</div></div>
+<div class=c style="left:6px;top:450px"><div class=back><i></i></div><div class=top style="mix-blend-mode:hue"></div><div class=n>hue</div></div>
+<div class=c style="left:203px;top:450px"><div class=back><i></i></div><div class=top style="mix-blend-mode:saturation"></div><div class=n>saturation</div></div>
+<div class=c style="left:400px;top:450px"><div class=back><i></i></div><div class=top style="mix-blend-mode:color"></div><div class=n>color</div></div>
+<div class=c style="left:597px;top:450px"><div class=back><i></i></div><div class=top style="mix-blend-mode:luminosity"></div><div class=n>luminosity</div></div>
+</body>
+</html>

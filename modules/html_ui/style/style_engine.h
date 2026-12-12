@@ -61,6 +61,13 @@ struct StyleSheetEntry {
 	const CssStyleSheetData *sheet = nullptr; // Not owned. Must outlive the engine's use of it.
 	CascadeOrigin origin = ORIGIN_AUTHOR;
 	int order = 0; // Document order among sheets of the same origin.
+	// A sheet pulled in by `@import url(...) layer(name)`: all its rules sit in that layer (dotted name, "" with in_layer: an anonymous
+	// layer of its own). The view resolves @import, so imported sheets come as entries of their own, before the importing sheet.
+	bool in_layer = false;
+	String layer;
+	// Layers a sheet that imports others names with `@layer a, b;` before its first @import, as absolute dotted names: declared (so they
+	// get their place in the order) before this entry's rules, which come before those of the importing sheet.
+	Vector<String> declare_layers;
 };
 
 // Where a computed value came from: used by the editor's styles inspector.
@@ -110,6 +117,9 @@ public:
 	// Whether any element has a transition or animation in progress. A restyle whose displayed values do not change yet (a transition that
 	// has only just started) reports no change, so the view asks this to know it must keep ticking.
 	bool has_active_animations() const;
+	// Whether this element has a keyframe animation that has not ended, or a transition in progress (a view transition is over when none
+	// of its pseudo-elements does).
+	bool node_has_running_animation(NodeId p_node) const;
 	// The elements whose font-size a transition or a keyframe animation is changing right now (CSS Transitions / Animations
 	// running on `font-size`). Their text is re-shaped at a new size every frame, which the painter draws from MSDF glyphs
 	// when it can (paint/text_rendering.h). Empties r_nodes first.

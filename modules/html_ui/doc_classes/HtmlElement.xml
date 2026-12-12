@@ -437,6 +437,13 @@
 				Whether this is a [code]&lt;dialog&gt;[/code] with the [code]open[/code] attribute.
 			</description>
 		</method>
+		<method name="play_sound">
+			<return type="bool" />
+			<param index="0" name="event" type="String" />
+			<description>
+				Plays this element's [code]-godot-sound-[/code][param event] sound: [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code]. Returns [code]true[/code] when the element has a sound for it. Like [method HtmlView.play_ui_sound] it ignores the rate limit.
+			</description>
+		</method>
 		<method name="show">
 			<return type="void" />
 			<description>

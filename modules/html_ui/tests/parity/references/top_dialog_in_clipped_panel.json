@@ -58,7 +58,7 @@
    "x": 60,
    "y": 40,
    "w": 332,
-   "h": 86,
+   "h": 88,
    "text": []
   },
   {
@@ -67,8 +67,8 @@
    "tag": "label",
    "x": 76,
    "y": 56,
-   "w": 200,
-   "h": 47,
+   "w": 300,
+   "h": 56,
    "text": [
     [
      76,
@@ -79,73 +79,13 @@
    ]
   },
   {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)",
+   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>span:nth-child(2)",
    "id": "s",
-   "tag": "select",
+   "tag": "span",
    "x": 76,
    "y": 76,
-   "w": 200,
-   "h": 34,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(1)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(2)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(3)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(4)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(5)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
-   "text": []
-  },
-  {
-   "path": "html>body>div:nth-child(2)>dialog:nth-child(1)>label:nth-child(1)>select:nth-child(2)>option:nth-child(6)",
-   "id": "",
-   "tag": "option",
-   "x": 0,
-   "y": 0,
-   "w": 0,
-   "h": 0,
+   "w": 202,
+   "h": 36,
    "text": []
   }
  ],

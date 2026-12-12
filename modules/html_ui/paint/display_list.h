@@ -61,6 +61,7 @@ enum PaintOpType : uint8_t {
 	PAINT_OUTLINE,
 	PAINT_FOCUS_RING,
 	PAINT_STYLEBOX, // a StyleBox (-godot-stylebox) drawn into shape.rect: DisplayList::styleboxes[resource_index]
+	PAINT_BACKDROP_FILTER, // backdrop-filter: what is behind shape (a rounded rect) is replaced by its filtered self: DisplayList::filters[filter_index]
 };
 
 struct PaintOp {
@@ -82,6 +83,9 @@ struct PaintOp {
 	bool text_msdf = false; // PAINT_TEXT: draw the glyphs from the MSDF twin of their fonts (paint/text_rendering.h)
 	float opacity = 1.0f; // PAINT_PUSH_LAYER
 	Transform2D transform; // PAINT_PUSH_LAYER
+	int filter_index = -1; // PAINT_PUSH_LAYER: into DisplayList::filters, a `filter` on the layer's element (or -1). PAINT_BACKDROP_FILTER: its backdrop-filter.
+	float ancestor_alpha = 1.0f; // PAINT_PUSH_LAYER: the opacity of the plain opacity layers around it, which a canvas group of its own must not apply twice
+	int viewport_index = -1; // PAINT_PUSH_LAYER: into DisplayList::viewports: the layer is drawn into a viewport of its own (see ViewportSpec).
 };
 
 // A -godot-material on an element: its layer (PAINT_PUSH_LAYER with resource_index) is drawn into a canvas group and the shader
@@ -93,16 +97,57 @@ struct MaterialSpec {
 	uint64_t params_hash = 0; // what the painter compares to see that the uniforms changed
 };
 
+// A `filter` or `backdrop-filter` compiled for the filter shader (paint/filter_effects.cpp). A filter layer is a canvas group whose own
+// draw covers `rect` with that shader, which reads the group's picture as screen_texture; a backdrop filter draws `rect` over
+// the render target with the same shader reading a copy of it. The shader runs, per output pixel: the colour stages `pre` on every
+// sample, a Gaussian blur of `sigma` px (a mip level of the picture and a small kernel, so the cost does not grow with the radius),
+// up to two drop shadows (the blurred, offset, tinted alpha of the same samples) under it, then the colour stages `post`.
+struct FilterSpec {
+	static const int MAX_STAGES = 8;
+	int pre_count = 0;
+	int post_count = 0;
+	float stages[MAX_STAGES * 5 * 4] = {}; // per stage 5 vec4: the rows of a 4x4 colour matrix, then the offset (straight alpha, clamped after each stage)
+	float sigma = 0.0f; // px
+	int shadow_count = 0;
+	float shadow_params[2][4] = {}; // x, y: offset px; z: blur standard deviation px
+	Color shadow_color[2];
+	Rect2 rect; // what the layer's own draw covers (layer space)
+	float radii[4] = {}; // backdrop: the corner radii of the border box, px (top-left, top-right, bottom-right, bottom-left)
+	float clip_rect[4] = {}; // filter: the element's own rounded overflow clip (x, y, width, height from `rect`'s corner; width 0: none) and its radii
+	float clip_radii[4] = {};
+	float strength = 1.0f; // backdrop: how much of the filtered picture replaces the backdrop (the element's own opacity)
+	bool backdrop = false;
+	bool mipmaps = false; // the picture needs mip levels (a blur of more than a few px)
+	uint64_t hash = 0; // everything above
+};
+
+// An isolated layer drawn into an offscreen viewport and composited onto what is behind it by the blend shader: mix-blend-mode
+// (the blend modes of Compositing 1, against the backdrop of the stacking context), isolation: isolate, and the stacking context of
+// something that blends. The content is drawn as it is in the page (layer space, through the canvas items of the layer's node); the
+// viewport covers `rect`, and the picture is drawn over `rect` under `transform` with `opacity`. The engine's canvas groups can
+// neither nest nor read the render target behind them, which a blend needs, so this is the one layer that does not use one.
+struct ViewportSpec {
+	Rect2 rect;
+	Transform2D transform;
+	float opacity = 1.0f;
+	uint8_t blend = 0; // BlendMode (style/computed_style.h)
+	uint64_t hash = 0; // everything above
+};
+
 struct DisplayList {
 	Vector<PaintOp> ops;
 	Vector<Gradient> gradients;
 	Vector<Ref<StyleBox>> styleboxes;
 	Vector<MaterialSpec> materials;
+	Vector<FilterSpec> filters;
+	Vector<ViewportSpec> viewports;
 	void clear() {
 		ops.clear();
 		gradients.clear();
 		styleboxes.clear();
 		materials.clear();
+		filters.clear();
+		viewports.clear();
 	}
 };
 

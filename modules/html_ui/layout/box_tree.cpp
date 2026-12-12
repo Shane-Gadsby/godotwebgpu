@@ -109,7 +109,7 @@ Display effective_display(const ComputedStyle &p_style, bool p_parent_is_flex_or
 }
 
 bool is_replaced_tag(const StringName &p_tag) {
-	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "input", "textarea", nullptr };
+	static const char *tags[] = { "img", "svg", "canvas", "video", "iframe", "embed", "object", "godot-slot", "godot-vt-old", "godot-vt-new", "input", "textarea", nullptr };
 	for (int i = 0; tags[i]; i++) {
 		if (p_tag == StringName(tags[i])) {
 			return true;
@@ -394,6 +394,13 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 		}
 		size = Vector2(Math::ceil(w) + 20.0f, fm.ascent + fm.descent);
+	} else if (tag == StringName("godot-vt-old") || tag == StringName("godot-vt-new")) {
+		// The snapshot of a view transition: as big as the element it shows was, which sets the ratio its group keeps.
+		float w = 0.0f, h = 0.0f;
+		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-w"), w);
+		parse_px_attr(attr_or_empty(dom, p_node, "data-vt-h"), h);
+		size = Vector2(w, h);
+		ratio = h > 0.0f ? w / h : 0.0f;
 	} else if (tag == StringName("progress")) {
 		size = Vector2(10 * s.font_size, s.font_size);
 	} else if (tag == StringName("meter")) {
@@ -1224,6 +1231,270 @@ void fix_up_container(FlowCtx &p_ctx, BoxId p_box) {
 	}
 }
 
+// ---- ::first-letter (CSS Pseudo 4, section 3.2) ----
+
+// Unicode punctuation (the P categories) the first letter takes with it: quotes, brackets, dashes, marks of the common scripts.
+bool is_first_letter_punctuation(char32_t p_c) {
+	if (p_c < 0x80) {
+		switch (p_c) {
+			case '!':
+			case '"':
+			case '#':
+			case '%':
+			case '&':
+			case '\'':
+			case '(':
+			case ')':
+			case '*':
+			case ',':
+			case '-':
+			case '.':
+			case '/':
+			case ':':
+			case ';':
+			case '?':
+			case '@':
+			case '[':
+			case '\\':
+			case ']':
+			case '_':
+			case '{':
+			case '}':
+				return true;
+			default:
+				return false;
+		}
+	}
+	return p_c == 0xA1 || p_c == 0xA7 || p_c == 0xAB || p_c == 0xB6 || p_c == 0xB7 || p_c == 0xBB || p_c == 0xBF || (p_c >= 0x2010 && p_c <= 0x2027) || (p_c >= 0x2030 && p_c <= 0x205E) || (p_c >= 0x3001 && p_c <= 0x3003) || (p_c >= 0x3008 && p_c <= 0x3011) || (p_c >= 0x3014 && p_c <= 0x301F) || (p_c >= 0xFF01 && p_c <= 0xFF0F && p_c != 0xFF04 && p_c != 0xFF0B) || p_c == 0xFF1A || p_c == 0xFF1B || p_c == 0xFF1F;
+}
+
+bool is_combining_mark(char32_t p_c) {
+	return (p_c >= 0x0300 && p_c <= 0x036F) || (p_c >= 0x1AB0 && p_c <= 0x1AFF) || (p_c >= 0x1DC0 && p_c <= 0x1DFF) || (p_c >= 0x20D0 && p_c <= 0x20FF) || (p_c >= 0xFE20 && p_c <= 0xFE2F) || p_c == 0x200D || (p_c >= 0xFE00 && p_c <= 0xFE0F);
+}
+
+// How much of a text run is its first letter: leading punctuation, one letter unit, trailing punctuation. 0 when there is none.
+// p_skip: the length of the collapsible white space before it, which goes along (it is not rendered).
+int first_letter_length(const String &p_raw, bool p_collapses) {
+	const int n = p_raw.length();
+	int i = 0;
+	if (p_collapses) {
+		while (i < n && (p_raw[i] == ' ' || p_raw[i] == '\t' || p_raw[i] == '\n' || p_raw[i] == '\r' || p_raw[i] == '\f')) {
+			i++;
+		}
+	}
+	while (i < n && is_first_letter_punctuation(p_raw[i])) {
+		i++;
+	}
+	if (i >= n || p_raw[i] == ' ' || p_raw[i] == '\t' || p_raw[i] == '\n' || p_raw[i] == '\r' || p_raw[i] == '\f' || p_raw[i] == 0xA0) {
+		return 0;
+	}
+	i++;
+	while (i < n && is_combining_mark(p_raw[i])) {
+		i++;
+	}
+	while (i < n && is_first_letter_punctuation(p_raw[i])) {
+		i++;
+	}
+	return i;
+}
+
+// The first in-flow content of a block container's inline content, when it is text: the text box ::first-letter acts on. Floats,
+// out-of-flow boxes and collapsible white space are skipped, and so are the boxes of inline elements around the text. r_blocked: the
+// first thing is not text (an image, an inline-block, a line break), so there is no first letter.
+BoxId first_letter_text_box(FlowCtx &p_ctx, BoxId p_parent, bool &r_blocked) {
+	for (BoxId c = p_ctx.b(p_parent).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		const Box &cb = p_ctx.b(c);
+		if (p_ctx.is_float(c) || p_ctx.is_out_of_flow(c)) {
+			continue;
+		}
+		if (cb.type == BOX_TEXT) {
+			if (cb.pseudo == PSEUDO_ELEMENT_NONE && cb.node != INVALID_NODE && cb.style && cb.style->white_space_collapse == WS_COLLAPSE && is_collapsible_whitespace_only(p_ctx.dom.get(cb.node).text)) {
+				continue;
+			}
+			if (cb.text.is_empty() && cb.pseudo != PSEUDO_ELEMENT_NONE) {
+				continue;
+			}
+			return c;
+		}
+		if (cb.type == BOX_INLINE) {
+			const BoxId found = first_letter_text_box(p_ctx, c, r_blocked);
+			if (found != INVALID_BOX || r_blocked) {
+				return found;
+			}
+			continue;
+		}
+		r_blocked = true;
+		return INVALID_BOX;
+	}
+	return INVALID_BOX;
+}
+
+// Whether p_box is the first in-flow child of its parent (no content, not even text, before it).
+bool is_first_in_flow_child(FlowCtx &p_ctx, BoxId p_box) {
+	const BoxId parent = p_ctx.b(p_box).parent;
+	for (BoxId c = p_ctx.b(parent).first_child; c != INVALID_BOX; c = p_ctx.b(c).next_sibling) {
+		if (c == p_box) {
+			return true;
+		}
+		if (p_ctx.is_float(c) || p_ctx.is_out_of_flow(c) || is_ignorable_whitespace_box(p_ctx, c)) {
+			continue;
+		}
+		return false;
+	}
+	return false;
+}
+
+// The ::first-letter / ::first-line style that applies to the inline formatting context root p_root: its own element's, or that of
+// the nearest block ancestor whose first formatted content it is (CSS Pseudo 4: the pseudo-element reaches into nested blocks).
+const ComputedStyle *first_part_style(FlowCtx &p_ctx, BoxId p_root, PseudoElement p_which) {
+	for (BoxId a = p_root; a != INVALID_BOX && a != 0;) {
+		const Box &ab = p_ctx.b(a);
+		if (ab.type != BOX_BLOCK_CONTAINER || !ab.style || ab.pseudo != PSEUDO_ELEMENT_NONE || p_ctx.is_float(a) == false && ab.style->display == DISPLAY_NONE) {
+			break;
+		}
+		if (!ab.anonymous && ab.node != INVALID_NODE) {
+			if (const ComputedStyle *ps = p_ctx.styles.get_pseudo(ab.node, p_which)) {
+				return ps;
+			}
+		}
+		if (ab.parent == INVALID_BOX || ab.parent == 0 || !is_first_in_flow_child(p_ctx, a)) {
+			break;
+		}
+		a = ab.parent;
+	}
+	return nullptr;
+}
+
+} // namespace
+
+void FlowCtx::first_line_sources(BoxId p_root, LocalVector<FirstLineSource> &r_out) {
+	LocalVector<FirstLineSource> inner_first;
+	for (BoxId a = p_root; a != INVALID_BOX && a != 0;) {
+		const Box &ab = b(a);
+		if (ab.type != BOX_BLOCK_CONTAINER || !ab.style || ab.pseudo != PSEUDO_ELEMENT_NONE) {
+			break;
+		}
+		if (!ab.anonymous && ab.node != INVALID_NODE && dom.get(ab.node).type == NODE_ELEMENT) {
+			const int32_t *index = styles.pseudo_index.getptr((uint64_t(ab.node) << 8) | uint64_t(PSEUDO_ELEMENT_FIRST_LINE));
+			if (index && styles.pseudo_styles[*index].style_index >= 0) {
+				const ComputedStyle *ps = styles.get_pseudo(ab.node, PSEUDO_ELEMENT_FIRST_LINE);
+				if (ps) {
+					FirstLineSource src;
+					src.style = ps;
+					src.declared = &styles.pseudo_styles[*index].declared;
+					inner_first.push_back(src);
+				}
+			}
+		}
+		if (ab.parent == INVALID_BOX || ab.parent == 0 || !is_first_in_flow_child(*this, a)) {
+			break;
+		}
+		a = ab.parent;
+	}
+	for (int i = (int)inner_first.size() - 1; i >= 0; i--) {
+		r_out.push_back(inner_first[i]);
+	}
+}
+
+namespace {
+
+void apply_first_letter(FlowCtx &p_ctx, BoxId p_root) {
+	{
+		const Box &rb = p_ctx.b(p_root);
+		if (rb.type != BOX_BLOCK_CONTAINER || !rb.has_inline_children || rb.pseudo != PSEUDO_ELEMENT_NONE || !rb.style) {
+			return;
+		}
+	}
+	const ComputedStyle *fl = first_part_style(p_ctx, p_root, PSEUDO_ELEMENT_FIRST_LETTER);
+	if (!fl) {
+		return;
+	}
+	bool blocked = false;
+	const BoxId tid = first_letter_text_box(p_ctx, p_root, blocked);
+	if (tid == INVALID_BOX) {
+		return;
+	}
+	const Display d = effective_display(*fl, false, false);
+	if (d == DISPLAY_NONE || d == DISPLAY_CONTENTS) {
+		return;
+	}
+	const bool floated = fl->float_side != 0;
+	Box &tb = p_ctx.b(tid);
+	const bool from_node = tb.pseudo == PSEUDO_ELEMENT_NONE && tb.node != INVALID_NODE && p_ctx.dom.is_alive(tb.node) && p_ctx.dom.get(tb.node).type == NODE_TEXT;
+	String raw = from_node ? p_ctx.dom.get_display_text(tb.node) : tb.text;
+	const int base = from_node ? tb.raw_begin : 0;
+	if (from_node) {
+		const int end = tb.raw_end >= 0 ? tb.raw_end : raw.length();
+		raw = raw.substr(base, end - base);
+	}
+	const int length = first_letter_length(raw, tb.style->white_space_collapse == WS_COLLAPSE || tb.style->white_space_collapse == WS_PRESERVE_BREAKS);
+	if (length <= 0) {
+		return;
+	}
+	const ComputedStyle *original_style = tb.style;
+	const int old_raw_end = tb.raw_end;
+	const BoxId parent = tb.parent;
+	const NodeId element = p_ctx.b(p_root).node;
+
+	// The wrapper: an inline box, or the float of a drop cap, in the text's place.
+	const bool inline_level = d == DISPLAY_INLINE || d == DISPLAY_INLINE_BLOCK;
+	const BoxId wrapper = add_box(p_ctx, floated || !inline_level ? BOX_BLOCK_CONTAINER : BOX_INLINE, element, fl, PSEUDO_ELEMENT_FIRST_LETTER, false);
+	{
+		Box &wb = p_ctx.b(wrapper);
+		wb.inline_level = inline_level && !floated;
+		wb.establishes_bfc = floated || !inline_level;
+		wb.has_inline_children = floated || !inline_level;
+	}
+	// The rest of the text, after it.
+	BoxId rest = INVALID_BOX;
+	if (length < raw.length()) {
+		rest = add_box(p_ctx, BOX_TEXT, p_ctx.b(tid).node, original_style, p_ctx.b(tid).pseudo, p_ctx.b(tid).anonymous);
+		Box &rb = p_ctx.b(rest);
+		rb.inline_level = true;
+		if (from_node) {
+			rb.raw_begin = base + length;
+			rb.raw_end = old_raw_end;
+		} else {
+			rb.text = raw.substr(length);
+		}
+	}
+	{
+		Box &lb = p_ctx.b(tid);
+		lb.style = fl;
+		if (from_node) {
+			lb.raw_begin = base;
+			lb.raw_end = base + length;
+		} else {
+			lb.text = raw.substr(0, length);
+		}
+	}
+	LocalVector<BoxId> kids;
+	collect_children(p_ctx, parent, kids);
+	LocalVector<BoxId> result;
+	for (BoxId k : kids) {
+		if (k == tid) {
+			result.push_back(wrapper);
+			if (rest != INVALID_BOX) {
+				result.push_back(rest);
+			}
+		} else {
+			result.push_back(k);
+		}
+	}
+	relink_children(p_ctx, parent, result);
+	p_ctx.b(wrapper).first_child = p_ctx.b(wrapper).last_child = tid;
+	p_ctx.b(tid).parent = wrapper;
+	p_ctx.b(tid).next_sibling = INVALID_BOX;
+	if (floated) {
+		for (BoxId a = parent; a != INVALID_BOX; a = p_ctx.b(a).parent) {
+			p_ctx.b(a).contains_float = true;
+			if (p_ctx.b(a).establishes_bfc) {
+				break;
+			}
+		}
+	}
+}
+
 } // namespace
 
 bool FlowCtx::is_outside_marker(BoxId p_box) {
@@ -1253,7 +1524,7 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	return bx.style->position != POSITION_STATIC || !bx.style->transform.is_empty();
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block();
 }
 
 // The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and
@@ -1316,6 +1587,10 @@ void FlowCtx::build() {
 	for (uint32_t i = 0; i < count; i++) {
 		fix_up_container(*this, i);
 	}
+	count = tree.boxes.size();
+	for (uint32_t i = 0; i < count; i++) {
+		apply_first_letter(*this, i); // after every inline formatting context root is known
+	}
 
 	build_top_layer(*this, icb);
 
@@ -1355,7 +1630,7 @@ void FlowCtx::build() {
 			}
 			if (establishes_positioned_cb(f.box)) {
 				abs_cb = f.box;
-				if (!bx.style->transform.is_empty()) {
+				if (bx.style->makes_containing_block()) {
 					fixed_cb = f.box;
 				}
 			}
@@ -1403,6 +1678,11 @@ void FlowCtx::rebuild_children(BoxId p_box) {
 	const uint32_t count = tree.boxes.size();
 	for (uint32_t i = first_new; i < count; i++) {
 		fix_up_container(*this, i);
+	}
+	apply_first_letter(*this, p_box);
+	const uint32_t after = tree.boxes.size();
+	for (uint32_t i = first_new; i < after; i++) {
+		apply_first_letter(*this, i);
 	}
 }
 

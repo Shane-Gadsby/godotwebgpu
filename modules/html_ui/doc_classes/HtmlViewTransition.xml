@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="HtmlViewTransition" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A running view transition of an [HtmlView]: the page animating from its old state to its new one.
+	</brief_description>
+	<description>
+		Returned by [method HtmlView.start_view_transition]. A view transition captures the page as it is (the page itself, and each element with a [code]view-transition-name[/code] on its own), runs the callback that changes the page, captures the new state and animates between the two, by default a cross-fade of 0.25 seconds with the named elements moving and growing from where they were to where they are.
+		While it runs the view adds a tree of elements to the document, the pseudo-elements, and hides the page behind them. They are styled and animated by the ordinary cascade, so a stylesheet restyles the transition with the selectors CSS defines for it:
+		[codeblock lang=text]
+		::view-transition                       /* the container, fixed over the whole view */
+		::view-transition-group(card)           /* one per name (and root): its position and size animate */
+		::view-transition-image-pair(card)      /* holds the two images */
+		::view-transition-old(card)             /* the old image, fading out */
+		::view-transition-new(card)             /* the new image, fading in */
+		[/codeblock]
+		[code]root[/code] is the page without the named elements; [code]*[/code] matches every name. Only the root part may come before the pseudo-element ([code]html::view-transition-old(card)[/code], [code]:root::view-transition-old(card)[/code]). For example [code]::view-transition-group(card) { animation-duration: 600ms; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }[/code] slows the card's move, and [code]::view-transition-old(root) { animation: none; }[/code] keeps the old page until the transition ends. The default animations are user agent rules, so any author rule wins over them. A group is animated with [code]left[/code], [code]top[/code], [code]width[/code] and [code]height[/code] (an author keyframes rule may use [code]transform[/code] and [code]opacity[/code] too).
+		Differences from a browser: the images are captured once, the new one is not live; the images are not blended with [code]plus-lighter[/code], so the middle of a cross-fade is a little dimmer; the update callback is run at once and must finish before it returns.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="skip_transition">
+			<return type="void" />
+			<description>
+				Ends the transition now. The page shows its new state at once, [signal finished] is emitted, and [method is_skipped] returns [code]true[/code].
+			</description>
+		</method>
+		<method name="is_finished" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once the transition is over, whether its animations ran out or it was skipped.
+			</description>
+		</method>
+		<method name="is_skipped" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the transition did not run to its end: [method skip_transition] was called, another transition started, or it could not run (two elements share a name, or there is no document). The update callback has run in every case.
+			</description>
+		</method>
+		<method name="get_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names of the groups: [code]"root"[/code] first, then the elements with a [code]view-transition-name[/code] in document order (those only in the old state last). Empty for a transition that could not run.
+			</description>
+		</method>
+	</methods>
+	<signals>
+		<signal name="ready">
+			<description>
+				Emitted (deferred) once the pseudo-elements exist and the animations have started.
+			</description>
+		</signal>
+		<signal name="update_callback_done">
+			<description>
+				Emitted (deferred) after the update callback returned.
+			</description>
+		</signal>
+		<signal name="finished">
+			<description>
+				Emitted when the transition is over: its animations ran out, or it was skipped.
+			</description>
+		</signal>
+	</signals>
+</class>

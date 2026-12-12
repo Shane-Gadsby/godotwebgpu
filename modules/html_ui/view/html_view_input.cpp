@@ -371,7 +371,11 @@ bool HtmlView::_fire(const String &p_type, NodeId p_target, bool p_bubbles, bool
 		ev->related_target = p_related;
 		ev->related_target_generation = dom.get(p_related).generation;
 	}
-	return dispatch_event(ev, p_target);
+	const bool allowed = dispatch_event(ev, p_target);
+	if (p_type == "change" || p_type == "input") {
+		_sound_value_event(p_type, p_target); // UI sounds: -godot-sound-change
+	}
+	return allowed;
 }
 
 static int dom_button(MouseButton p_button) {
@@ -456,6 +460,7 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 	}
 	hovered = _ref(p_new);
 	queue_update();
+	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
 		_fire_mouse("mouseout", old, true, true, p_mouse, 0, p_new);
 		for (NodeId n : old_chain) {
@@ -578,12 +583,17 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		if (ok && button == 0) {
 			// Hold to confirm: an element (or an ancestor of it) with a hold duration takes the press as the start of a hold.
+			bool holding = false;
 			for (NodeId h = node; h != INVALID_NODE && dom.is_alive(h) && dom.get(h).type == NODE_ELEMENT; h = dom.get(h).parent) {
 				if (_hold_duration_of(h) > 0.0f) {
 					mouse_hold_press = true;
+					holding = true;
 					_hold_start(h, StringName(), true);
 					break;
 				}
+			}
+			if (!holding) {
+				_ui_sound(ComputedStyle::SOUND_PRESS, _sound_target(node, ComputedStyle::SOUND_PRESS)); // a hold sounds when it completes
 			}
 			_haptic_for(node);
 		}
@@ -1004,6 +1014,9 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 				dom.set_state(n, STATE_FOCUS_WITHIN, true);
 			}
 		}
+		if (keyboard_modality && !ui_sound.quiet_focus) {
+			_ui_sound(ComputedStyle::SOUND_FOCUS, p_node); // the keyboard or the gamepad moved the focus
+		}
 		if (_is_text_input(p_node)) {
 			const String *v = dom.get_attribute(p_node, names().value);
 			focus_value = v ? *v : String();
@@ -1367,6 +1380,7 @@ void HtmlView::_default_click_action(NodeId p_node) {
 					} else {
 						dom.set_attribute(details, StringName("open"), String());
 					}
+					_ui_sound(dom.has_attribute(details, StringName("open")) ? ComputedStyle::SOUND_OPEN : ComputedStyle::SOUND_CLOSE, details);
 					_fire("toggle", details, false, false);
 					return;
 				}
@@ -1414,6 +1428,7 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 		}
 		return;
 	}
+	_ui_sound(ComputedStyle::SOUND_PRESS, p_node);
 	_haptic_for(p_node);
 	click_node(p_node);
 }
