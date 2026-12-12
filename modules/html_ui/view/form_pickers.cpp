@@ -188,6 +188,36 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 	r_seps.push_back("");
 }
 
+// The strings a field's width is the widest of (Blink's DateTimeNumericFieldElement::MaximumWidth: the placeholder, the largest
+// and the smallest value, zero padded to the digits of the largest; a symbolic field takes its widest symbol), '|' between them.
+String widest_candidates(FieldKind p_k) {
+	switch (p_k) {
+		case F_MONTH:
+			return "mm|12|01";
+		case F_DAY:
+			return "dd|31|01";
+		case F_YEAR:
+			return "yyyy|275760|000001";
+		case F_HOUR:
+			return "--|12|01";
+		case F_MINUTE:
+		case F_SECOND:
+			return "--|59|00";
+		case F_AMPM:
+			return "--|AM|PM";
+		case F_WEEK:
+			return "--|53|01";
+		case F_MONTHNAME: {
+			String r = "mmmm";
+			for (int i = 0; i < 12; i++) {
+				r += String("|") + MONTH_NAMES[i];
+			}
+			return r;
+		}
+	}
+	return String();
+}
+
 int field_min(FieldKind p_k) {
 	return p_k == F_HOUR ? 1 : (p_k == F_MINUTE || p_k == F_SECOND || p_k == F_AMPM) ? 0
 																					 : 1;
@@ -472,6 +502,12 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		if (((dom.get(field).state & STATE_FOCUS) != 0) != active) {
 			dom.set_state(field, STATE_FOCUS | STATE_FOCUS_VISIBLE, active);
 		}
+		// What the field must have room for, whatever it shows: layout measures these in the field's font (box_tree.cpp, datetime_edit_slack).
+		const String widest = widest_candidates(fields[i].kind);
+		const String *have = dom.get_attribute(field, StringName("data-godot-widest"));
+		if (!have || *have != widest) {
+			dom.set_attribute(field, StringName("data-godot-widest"), widest);
+		}
 		const bool empty = st.dt_fields[i] < 0;
 		if (dom.has_attribute(field, StringName("data-godot-empty")) != empty) {
 			if (empty) {
@@ -482,19 +518,7 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		}
 	}
 	// The area is as wide as the widest values its fields can hold, not the ones shown (Blink sizes a year for six digits and a
-	// month name for "September"): the room the shown ones leave goes after the last field.
-	{
-		int reserve = 0;
-		for (int i = 0; i < fields.size(); i++) {
-			const int len = field_text(fields[i].kind, st.dt_fields[i]).length();
-			if (fields[i].kind == F_YEAR) {
-				reserve += MAX(0, 6 - len);
-			} else if (fields[i].kind == F_MONTHNAME) {
-				reserve += MAX(0, 9 - len);
-			}
-		}
-		_set_part_style(p_view, ids[1 + fields.size() * 2], reserve > 0 ? vformat("padding-right:%dch", reserve) : String());
-	}
+	// month name for "September"): layout puts the room the shown ones leave after the last field.
 	// The last separator (nothing after the last field).
 	{
 		const NodeId last = ids[1 + fields.size() * 2];
