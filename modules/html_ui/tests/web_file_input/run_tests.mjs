@@ -90,9 +90,16 @@ async function main() {
 
 		// The single field: a press on its button opens a chooser that is not multiple.
 		let chooser = null;
+		// A loaded machine can take seconds to reach the engine frame that opens the chooser: wait for it, not a fixed time.
+		const waitForChooser = async (p_timeout = 15000) => {
+			const end = Date.now() + p_timeout;
+			while (chooser === null && Date.now() < end) {
+				await sleep(100); // eslint-disable-line no-await-in-loop
+			}
+		};
 		page.once('filechooser', (c) => (chooser = c));
-		await page.mouse.click(fx + 30, fy + fh / 2);
-		await sleep(SELFTEST ? 2500 : 1500);
+		await page.mouse.click(fx + 30, fy + fh / 2, { delay: 120 }); // A press and release inside one engine frame can be lost under load (board task 305).
+		await (SELFTEST ? sleep(2500) : waitForChooser());
 		check('a click on the button opens the browser\'s chooser', chooser !== null);
 		if (SELFTEST) {
 			console.log(failures ? 'selftest: the check fails with no chooser opened, as it must' : 'selftest: BROKEN, the check passed with disabled fields');
@@ -112,8 +119,8 @@ async function main() {
 		// The multiple field takes two files.
 		chooser = null;
 		page.once('filechooser', (c) => (chooser = c));
-		await page.mouse.click(mx + 30, my + fh / 2);
-		await sleep(1500);
+		await page.mouse.click(mx + 30, my + fh / 2, { delay: 120 }); // A press and release inside one engine frame can be lost under load (board task 305).
+		await waitForChooser();
 		check('the multiple field opens a multiple chooser', chooser !== null && chooser.isMultiple() === true);
 		if (chooser) {
 			await chooser.setFiles([a, b]);
