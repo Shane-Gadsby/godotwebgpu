@@ -9745,6 +9745,8 @@ and never mix the two; and compare against the same scene with only the one swit
 
 146. **A test file must pass on its own, and `user://` does not exist in a test run until something makes it.** The run's user data folder is a fresh `godot_test_<pid>` (`tests/test_utils.cpp`) that nothing creates. In the full `*[HtmlUI]*` run an earlier test happens to make it, so a test writing `user://page.html` passes; run alone (`--source-file`), the write returns a null file and the test crashes using it. Eight html_ui test files did this (task 347). A test that writes under `user://` calls `TestHtmlUIUserDir::ensure()` (`modules/html_ui/tests/test_html_ui_user_dir.h`) first, and a new test file is checked alone, exit 0 and no "leaked" line, as well as in the full run.
 
+147. **An animated pixel fixture cannot be pinned by a wall-clock wait, and a ratio benchmark cannot be a ratio of sums** (task 344). A fixture shot mid-animation depends on two clocks, Chrome's and the engine's frame deltas: `wait 250` gave 3 different Chrome pictures and 20 engine pictures in 20 runs, and one slow run under load failed. Pin both with the pixel action `tick <ms>` (Chrome pauses and seeks through the CDP Animation domain, the engine steps the view's manual clock), and pick the tick from a scan of both sides (the engine at N matches Chrome at about N-20 ms). A benchmark that compares two costs takes the smallest of many interleaved single calls, never sums of blocks, which one preempted block moves (the binding benchmark failed at 0.73 against 0.70; interleaved it reads 0.13 to 0.2 under any load, so its limit is now 0.35).
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
