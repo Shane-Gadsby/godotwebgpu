@@ -30,9 +30,8 @@
 
 #include "project_index.h"
 
-#include "lang_script_refs.h"
-
 #include "../view/html_component.h"
+#include "lang_script_refs.h"
 
 #include "core/io/file_access.h"
 #include "core/templates/hash_set.h"
