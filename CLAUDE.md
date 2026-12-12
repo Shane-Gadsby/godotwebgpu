@@ -379,6 +379,8 @@ upstream change to these files is tagged `// GDB`. Rules that cost time:
   mode at run time (`GDScriptFormatter::get_braces_grammar_version()`), not with `#ifdef GDSCRIPT_BRACES_ENABLED`.
 - A change to the block-or-dictionary rule or the braced spellings bumps `GDScriptFormatter::BRACES_GRAMMAR_VERSION` and
   the Rider plugin's `GdbPsiLexer.GRAMMAR_VERSION` (and the tree-sitter grammar), which mirror it.
+- The New Script dialog lists each source format as its own language (`EditorLanguage::get_source_format_name()`):
+  `tests/braced_gdscript/script_dialog/run.sh` drives it under Xvfb.
 - Test with `tests/braced_gdscript/run.sh` (`--quick` for two minutes); web templates must be built from this tree for
   the `braced_gdscript` smoketest scene. Editor plugins live in `../godot-gdb-rider`, `../godot-gdb-vscode` and
   `../godot-gdb-tree-sitter`.
