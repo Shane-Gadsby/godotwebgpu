@@ -37,6 +37,7 @@
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "scene/resources/audio/audio_stream.h"
@@ -45,6 +46,7 @@
 #include "scene/resources/style_box_flat.h"
 #include "scene/resources/style_box_line.h"
 #include "scene/resources/texture.h"
+#include "scene/theme/theme_db.h"
 
 namespace HtmlUI {
 
@@ -1805,6 +1807,59 @@ ThemeToStylesheet::Result ThemeToStylesheet::convert(const Ref<Theme> &p_theme, 
 		}
 	}
 	return exporter.result;
+}
+
+int ThemeToStylesheet::run_cli(const List<String> &p_args) {
+	String in;
+	String out;
+	for (const List<String>::Element *E = p_args.front(); E; E = E->next()) {
+		if (E->get() == "--theme-to-css") {
+			if (!E->next() || !E->next()->next()) {
+				break;
+			}
+			in = E->next()->get();
+			out = E->next()->next()->get();
+		}
+	}
+	if (in.is_empty() || out.is_empty() || in.begins_with("-") || out.begins_with("-")) {
+		OS::get_singleton()->print("--theme-to-css needs the Theme resource to read (or the word default) and the .css file to write.\n");
+		return 2;
+	}
+	Ref<Theme> theme;
+	if (in == "default") {
+		theme = ThemeDB::get_singleton()->get_default_theme();
+	} else {
+		const String path = (in.is_absolute_path() || in.begins_with("res://") || in.begins_with("user://")) ? in : OS::get_singleton()->get_cwd().path_join(in);
+		theme = ResourceLoader::load(path);
+		if (theme.is_null()) {
+			OS::get_singleton()->print("%s is not a Theme resource that loads.\n", in.utf8().get_data());
+			return 1;
+		}
+	}
+	if (theme.is_null()) {
+		OS::get_singleton()->print("There is no default theme in this run.\n");
+		return 1;
+	}
+	if (!out.has_extension("css")) {
+		OS::get_singleton()->print("%s is not a .css file.\n", out.utf8().get_data());
+		return 2;
+	}
+	const String out_path = (out.is_absolute_path() || out.begins_with("res://") || out.begins_with("user://")) ? out : OS::get_singleton()->get_cwd().path_join(out);
+	const Result result = convert(theme, out_path);
+	if (result.error != OK) {
+		OS::get_singleton()->print("Could not write %s (error %d).\n", out_path.utf8().get_data(), (int)result.error);
+		return 1;
+	}
+	OS::get_singleton()->print("wrote %s\n", out_path.utf8().get_data());
+	if (!result.files.is_empty()) {
+		OS::get_singleton()->print("wrote %d resource files in %s_assets/\n", result.files.size(), out_path.get_basename().utf8().get_data());
+	}
+	OS::get_singleton()->print("%s\n", result.summary().utf8().get_data());
+	return 0;
+}
+
+const char *ThemeToStylesheet::get_cli_help() {
+	return "Write a Theme resource as a style sheet that Theme.stylesheet reads back into the same items: <theme.tres> <out.css>, or the word default for Godot's own default theme as a starter. Resources the sheet needs (icons, fonts, StyleBoxes that are not plain CSS) are saved in <out>_assets/ beside it. Prints what could not round-trip. Add --path <project> to read res:// paths.\n";
 }
 
 ThemeToStylesheet::Result ThemeToStylesheet::convert(const Ref<Theme> &p_theme, const String &p_css_path) {

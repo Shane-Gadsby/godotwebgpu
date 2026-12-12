@@ -479,6 +479,92 @@ TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] the comparison fails on a chan
 	}
 }
 
+TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] --theme-to-css writes the sheet of a theme file, and of the default theme") {
+	const String dir = out_dir("cli");
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_color("font_color", "Label", Color::html("#a1b2c3"));
+	theme->set_icon("icon", "Button", make_icon(Color::html("#336699")));
+	Ref<StyleBoxFlat> box;
+	box.instantiate();
+	box->set_bg_color(Color::html("#223344"));
+	box->set_content_margin_all(5);
+	theme->set_stylebox("normal", "Button", box);
+	REQUIRE(ResourceSaver::save(theme, dir.path_join("in.tres")) == OK);
+
+	List<String> args;
+	args.push_back("--theme-to-css");
+	args.push_back(dir.path_join("in.tres"));
+	args.push_back(dir.path_join("out.css"));
+	CHECK(ThemeToStylesheet::run_cli(args) == 0);
+	CHECK(FileAccess::exists(dir.path_join("out.css")));
+	CHECK(FileAccess::exists(dir.path_join("out_assets/Button-icon.res")));
+	Ref<Theme> back = ThemeToStylesheet::import_sheet(dir.path_join("out.css"));
+	CHECK(ThemeToStylesheet::compare_themes(theme, back).is_empty());
+
+	// The default theme as a starter.
+	List<String> starter;
+	starter.push_back("--theme-to-css");
+	starter.push_back("default");
+	starter.push_back(dir.path_join("starter.css"));
+	CHECK(ThemeToStylesheet::run_cli(starter) == 0);
+	CHECK(read_text(dir.path_join("starter.css")).contains("/* ---- Button ---- */"));
+	Ref<Theme> starter_back = ThemeToStylesheet::import_sheet(dir.path_join("starter.css"));
+	CHECK(ThemeToStylesheet::compare_themes(ThemeDB::get_singleton()->get_default_theme(), starter_back).is_empty());
+
+	// Nothing to read, nothing to write, not a sheet: each says so and fails.
+	List<String> none;
+	none.push_back("--theme-to-css");
+	CHECK(ThemeToStylesheet::run_cli(none) == 2);
+	List<String> missing;
+	missing.push_back("--theme-to-css");
+	missing.push_back(dir.path_join("absent.tres"));
+	missing.push_back(dir.path_join("x.css"));
+	CHECK(ThemeToStylesheet::run_cli(missing) == 1);
+	List<String> wrong;
+	wrong.push_back("--theme-to-css");
+	wrong.push_back(dir.path_join("in.tres"));
+	wrong.push_back(dir.path_join("x.txt"));
+	CHECK(ThemeToStylesheet::run_cli(wrong) == 2);
+}
+
+TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] items that differ are told apart, whatever the kind") {
+	String why;
+	CHECK(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_COLOR, Color::html("#102030"), Color::html("#102030"), why));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_COLOR, Color::html("#102030"), Color::html("#102031"), why));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_CONSTANT, 3, 4, why));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_FONT_SIZE, 14, 15, why));
+	// Pixels, not just size.
+	Ref<Texture2D> red = make_icon(Color(1, 0, 0));
+	CHECK(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_ICON, red, make_icon(Color(1, 0, 0)), why));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_ICON, red, make_icon(Color(1, 0, 0.5f)), why));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_ICON, red, make_icon(Color(1, 0, 0), 5), why));
+	// A StyleBox by what it measures and holds.
+	Ref<StyleBoxFlat> a;
+	a.instantiate();
+	a->set_border_width_all(2);
+	Ref<StyleBoxFlat> b = a->duplicate();
+	CHECK(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_STYLEBOX, a, b, why));
+	// An unset content margin is the border width, so it is the same as setting that.
+	b->set_content_margin_all(2);
+	CHECK(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_STYLEBOX, a, b, why));
+	b->set_content_margin_all(3);
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_STYLEBOX, a, b, why));
+	b = a->duplicate();
+	b->set_shadow_offset(Vector2(1, 0));
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_STYLEBOX, a, b, why));
+	Ref<StyleBoxEmpty> empty;
+	empty.instantiate();
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_STYLEBOX, a, empty, why));
+	Ref<SystemFont> f1;
+	f1.instantiate();
+	Ref<SystemFont> f2;
+	f2.instantiate();
+	CHECK(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_FONT, f1, f2, why));
+	f2->set_font_weight(700);
+	CHECK_FALSE(ThemeToStylesheet::items_equal(Theme::DATA_TYPE_FONT, f1, f2, why));
+}
+
 TEST_CASE("[HtmlUI][ThemeToStylesheet][SceneTree] Godot's default theme comes back as a starter sheet") {
 	Ref<Theme> theme = ThemeDB::get_singleton()->get_default_theme();
 	REQUIRE(theme.is_valid());

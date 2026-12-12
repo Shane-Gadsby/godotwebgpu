@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/string/ustring.h"
+#include "core/templates/list.h"
 #include "core/templates/vector.h"
 #include "scene/resources/theme.h"
 
@@ -94,6 +95,11 @@ public:
 	// Equality the round trip is held to. Colours within 1e-5, StyleBoxes by their effective margins and properties, resources
 	// that are files by path and the others by their properties, textures by their pixels.
 	static bool items_equal(Theme::DataType p_kind, const Variant &p_a, const Variant &p_b, String &r_why);
+	// The command line: `--theme-to-css <theme.tres | default> <out.css>` writes the sheet of a Theme resource (or of Godot's
+	// default theme, as a starter) and its resources beside it, and prints what could not come back. Returns the exit code.
+	static int run_cli(const List<String> &p_args);
+	static const char *get_cli_help();
+
 	// Every difference between two themes' own items, variations and defaults, one line each; empty when they are the same.
 	static Vector<String> compare_themes(const Ref<Theme> &p_a, const Ref<Theme> &p_b);
 };
