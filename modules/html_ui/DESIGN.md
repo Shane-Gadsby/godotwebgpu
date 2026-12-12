@@ -263,8 +263,8 @@ Focus scopes: inert is the `inert` attribute plus `STATE_INERT` on the roots a m
 hit testing inert content swallows the event. `-godot-focus-wrap` and `-godot-focus-group` live in `HtmlView::_spatial_impl`
 (`view/html_view_scopes.cpp`). Device state is process-wide in `HtmlInputDevice`, mirrored as `STATE_DEVICE_*` on the
 document element (`:-godot-device()`). `<godot-input>` prompts are rebuilt in `_update`, scanned only once the DOM has made
-one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. There is no top layer yet:
-`dialog:modal` is fixed with a large z-index, and `::backdrop` does not exist.
+one (`Dom::input_prompt_seen`); glyph textures register under `godot-glyph://` urls. Modal dialogs, popovers and the
+form pickers use the top layer (see "Top layer, popovers and anchor positioning").
 
 ## Drag and drop, pointers and gestures (task 196)
 
@@ -421,4 +421,20 @@ reserves bars for `overflow: auto` (`auto_bars`, `INVALID_NODE` = the document) 
 Scroll and view timelines: `TimelineProvider` on the style engine, `ViewTimelines` in the view; `timelines_dirty` re-applies them
 after a scroll or layout, so they never keep `animate()` running. Parity: `sb_*` fixtures run Chrome without `--hide-scrollbars`
 and the Godot dump with classic bars.
+
+## Top layer, popovers and anchor positioning (tasks 215, 195)
+
+`Dom::top_layer_add/remove/get_top_layer` keep the ordered top layer (`STATE_TOP_LAYER`, `STATE_POPOVER_OPEN`; elements leaving the
+document are pruned). A top-layer box is absolutely positioned against the viewport whatever its ancestors clip or transform,
+adds nothing to their scroll overflow, and is painted and hit-tested last, in order (`LayoutTree::top_layer`, `Box::top_layer`).
+`::backdrop` is a real pseudo-element (`PSEUDO_ELEMENT_BACKDROP`); a hit on it targets its element. Modal dialogs, select/date/
+colour pickers, the validation bubble and the virtual cursor use the layer. Layout is not incremental while the layer is
+non-empty or anchored boxes exist. The Popover API is `view/html_view_popover.cpp` (auto/hint/manual stacks, light dismiss on
+press and release, `beforetoggle` synchronous, `toggle` at the next update, focus into and back with `ui_sound.quiet_focus`).
+Anchor positioning: `layout/anchor_layout.{h,cpp}` lays out boxes that name an anchor after everything else (`LayoutTree::
+anchored`, `anchor_index`; `AnchorSession` resolves `anchor()`/`anchor-size()` for `CalcNode`), tries `@position-try` and flip
+fallbacks (`StyleResult::position_try_rules`), and `LayoutEngine::reposition_anchored` re-places them from saved static positions
+at the start of `apply_sticky_offsets`, so anchors follow scroll containers. `Dom::get_implicit_anchor` is the popover invoker.
+`style/css_anchor_values.cpp` parses the values. The root's own `overflow` never clips the page in the display list (it belongs to
+the viewport).
 
