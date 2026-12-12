@@ -274,6 +274,52 @@ void HtmlNavigation::start_tag_pair_rename(const String &p_path, const LangTagPa
 	dialog->popup_for_tag_pair(p_path, p_pair);
 }
 
+bool HtmlNavigation::apply_file_edits(const Vector<LangFileEdit> &p_edits, String &r_report) {
+	if (p_edits.is_empty()) {
+		return false;
+	}
+	sync_buffers();
+	const Ref<ProjectIndexSnapshot> snapshot = get_snapshot();
+	HtmlUIStyleFiles::TextSource source;
+	Vector<String> results;
+	for (const LangFileEdit &fe : p_edits) {
+		const String text = source.get_text(fe.file);
+		const Ref<LangDocument> doc = snapshot->get_document(fe.file);
+		if (doc.is_null() || doc->get_text() != text || fe.edit.begin > text.length() || fe.edit.end > text.length()) {
+			r_report = vformat(TTR("%s changed after the fix was offered: try again."), fe.file);
+			return false;
+		}
+		results.push_back(text.substr(0, fe.edit.begin) + fe.edit.replacement + text.substr(fe.edit.end));
+	}
+	for (int i = 0; i < p_edits.size(); i++) {
+		bool buffer_only = false;
+		String error;
+		if (!HtmlUIStyleFiles::write_text(p_edits[i].file, results[i], buffer_only, error)) {
+			r_report = error;
+			return false;
+		}
+		if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+			language->update_buffer(p_edits[i].file, results[i]);
+		}
+		r_report = vformat(buffer_only ? TTR("Changed %s (open, not saved).") : TTR("Changed %s."), p_edits[i].file.get_file());
+	}
+	// Open the first file where its new text starts (past the blank line the fix put before it).
+	const LangFileEdit &first = p_edits[0];
+	int line = 1;
+	for (int i = 0; i < first.edit.begin && i < results[0].length(); i++) {
+		line += results[0][i] == '\n' ? 1 : 0;
+	}
+	int skip = 0;
+	while (skip < first.edit.replacement.length() && first.edit.replacement[skip] == '\n') {
+		skip++;
+	}
+	LangPlace place;
+	place.file = first.file;
+	place.line = line + skip;
+	open_place(place);
+	return true;
+}
+
 bool HtmlNavigation::apply_rename(const LangRenamePlan &p_plan, const Vector<bool> &p_included, String &r_report) {
 	ERR_FAIL_COND_V(p_included.size() != p_plan.sites.size(), false);
 	// A component's file moves with its tag: not while it holds text that is not saved, which the move would leave behind.

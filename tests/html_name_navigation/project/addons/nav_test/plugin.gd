@@ -157,6 +157,29 @@ func _menu_has(label: String, text: String, shot := "") -> bool:
 	return false
 
 
+func _child_of_class(node: Node, cls: String) -> Node:
+	for c in node.get_children(true):
+		if c.get_class() == cls:
+			return c
+	return null
+
+
+func _editor_text_or_file(path: String) -> String:
+	for e in EditorInterface.get_script_editor().get_open_script_editors():
+		var n := _nav(e.get_base_editor())
+		if n != null and n.get_file_path() == path:
+			return (e.get_base_editor() as CodeEdit).get_text()
+	return FileAccess.get_file_as_string(path)
+
+
+func _editor_for_text(needle: String) -> bool:
+	for e in EditorInterface.get_script_editor().get_open_script_editors():
+		var ce := e.get_base_editor() as CodeEdit
+		if ce != null and ce.get_text().contains(needle):
+			return true
+	return false
+
+
 func _run() -> void:
 	await _wait(9.0)
 	EditorInterface.set_main_screen_editor("Script")
@@ -175,7 +198,7 @@ func _open(path: String) -> void:
 		# A page or a style sheet: the row of the script editor's document list.
 		for list in EditorInterface.get_script_editor().find_children("*", "ItemList", true, false):
 			for i in (list as ItemList).item_count:
-				if (list as ItemList).get_item_text(i) == path.get_file():
+				if (list as ItemList).get_item_text(i).begins_with(path.get_file()):
 					(list as ItemList).select(i)
 					(list as ItemList).item_selected.emit(i)
 	await _wait(1.0)
@@ -278,6 +301,62 @@ func _scenario() -> void:
 	await _wait(1.5)
 	var css: String = _code().get_text()
 	_check(css.contains("font-family: \"Noto Sans\";") and css.contains("font-family: 'Noto Sans', serif"), "the quoted use stayed quoted, the bare one got quotes")
+
+	# I. Problems that reach other files (task 316): the gutter, a method created in the page's script, a rule in a linked sheet.
+	await _open("res://screen.html")
+	ce = _code()
+	var cls := "fa" + "ncy" # Built, so this script does not name the class itself.
+	var last := ce.get_line_count() - 1
+	ce.deselect()
+	ce.set_caret_line(last)
+	ce.set_caret_column(ce.get_line(last).length())
+	ce.insert_text_at_caret("\n<button class=\"" + cls + "\" on:click=\"_missing\">x</button><img src=\"nope.png\">")
+	await _wait(2.5)
+	var problems := _child_of_class(ce, "HtmlCodeProblems")
+	_check(problems != null, "the page has the problems behaviour")
+	var nope := _find(ce, "nope.png")
+	_check(problems != null and problems.get_gutter_severity(nope.x) == 1, "the line of a missing file has a warning mark in the gutter (%d)" % [problems.get_gutter_severity(nope.x) if problems != null else -9])
+	_check(problems != null and problems.get_gutter_severity(0) == -1, "a line with no problem has none")
+	await _shot("problem_gutter")
+	_caret_at(ce, "_missing", 3)
+	await _wait(0.5)
+	_check(problems.show_quick_fixes(), "Alt+Enter on an unknown handler offers fixes")
+	await _wait(0.5)
+	var fix_menu := _child_of_class(problems, "PopupMenu") as PopupMenu
+	var create := -1
+	if fix_menu != null:
+		for i in fix_menu.item_count:
+			if fix_menu.get_item_text(i).begins_with("Create method"):
+				create = i
+	_check(create >= 0, "one of them is Create method in screen.gd (%s)" % [fix_menu.get_item_text(create) if create >= 0 else "none"])
+	await _shot("quick_fix_create_method")
+	if create >= 0:
+		fix_menu.id_pressed.emit(fix_menu.get_item_id(create))
+		await _wait(1.5)
+		var script_text := FileAccess.get_file_as_string("res://screen.gd")
+		var open_gd := _editor_for_text("func _missing(event: HtmlEvent):")
+		_check(script_text.contains("func _missing(event: HtmlEvent):") or open_gd, "screen.gd has the new method (file or open buffer)")
+		await _shot("created_method")
+	await _open("res://screen.html")
+	ce = _code()
+	_caret_at(ce, cls, 2)
+	await _wait(0.5)
+	problems = _child_of_class(ce, "HtmlCodeProblems")
+	if problems.show_quick_fixes():
+		await _wait(0.5)
+		fix_menu = _child_of_class(problems, "PopupMenu") as PopupMenu
+		var rule := -1
+		for i in fix_menu.item_count:
+			if fix_menu.get_item_text(i).begins_with("Create the rule '." + cls + "' in style.css"):
+				rule = i
+		_check(rule >= 0, "the class fix can create the rule in style.css")
+		if rule >= 0:
+			fix_menu.id_pressed.emit(fix_menu.get_item_id(rule))
+			await _wait(1.5)
+			var sheet := _editor_text_or_file("res://style.css")
+			_check(sheet.contains("." + cls + " {"), "style.css has the new rule")
+	else:
+		_check(false, "the class fix menu opened")
 
 	# H. A usage in a scene's inline source opens the inline source in the inspector.
 	_caret_at(ce, ".panel {", 2)

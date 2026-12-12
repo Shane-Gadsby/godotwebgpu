@@ -68,6 +68,7 @@ class HtmlCodeProblems : public Node {
 	Ref<HtmlUI::ProjectIndex> project_index; // Set by a test or a tool: read instead of the editor's own.
 	Ref<HtmlUI::LangDocument> problems_doc; // The document `entries` belong to.
 	Vector<Entry> entries;
+	int gutter = -1; // The text edit's gutter that marks the lines with a problem (task 316): the worst one's icon.
 	Vector<HtmlUI::LangDiagnostic> found; // From lang_find_problems().
 	Vector<HtmlUI::LangDiagnostic> extra; // From others (the contrast warnings).
 	Vector<HtmlUI::LangDiagnostic> merged_extra; // The extra ones for problems_doc.
@@ -105,6 +106,7 @@ class HtmlCodeProblems : public Node {
 	void _gui_input(const Ref<InputEvent> &p_event);
 	void _draw_overlay();
 	void _update_badge();
+	void _update_gutter();
 	void _update_list();
 	void _list_activated();
 	void _badge_pressed();
@@ -131,6 +133,8 @@ public:
 	// The problems of the last result (and the contrast ones), sorted by position, with the document they were found in.
 	const Vector<HtmlUI::LangDiagnostic> &get_found() const { return found; }
 	int get_problem_count() const { return entries.size(); }
+	// The gutter mark of a line (0-based, in the text): the severity of its worst problem, -1 for none. For tests.
+	int get_gutter_severity(int p_line) const;
 	int get_problem_count_of(HtmlUI::LangSeverity p_severity) const;
 	HtmlUI::LangDiagnostic get_problem(int p_index) const;
 	// 0-based line and column in the text now, -1 when the problem has no place there at the moment.

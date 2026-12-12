@@ -31,6 +31,7 @@
 #include "project_index.h"
 
 #include "../view/html_component.h"
+#include "lang_script.h"
 #include "lang_script_refs.h"
 
 #include "core/io/file_access.h"
@@ -385,16 +386,50 @@ bool ProjectIndexSnapshot::has_any_declaration(LangSymbolKind p_kind) const {
 bool ProjectIndexSnapshot::is_named_by_script(const String &p_word) const {
 	MutexLock lock(script_words_lock);
 	if (!script_words_made) {
+		const auto add_word = [&](const String &w) {
+			script_words.insert(w);
+			if (w.length() >= 2 && !w.begins_with("--") && (w.ends_with("-") || w.ends_with("_") || (w.begins_with("-") && w.length() >= 3))) {
+				script_prefixes.push_back(w);
+			}
+		};
 		for (const KeyValue<String, Ref<LangDocument>> &kv : documents) {
-			if (kv.value->get_file_kind() == FILE_SCRIPT) {
-				for (const String &w : kv.value->get_script_info().string_words) {
-					script_words.insert(w);
+			const Ref<LangDocument> &d = kv.value;
+			Vector<String> words;
+			if (d->get_file_kind() == FILE_SCRIPT) {
+				words = d->get_script_info().string_words;
+			} else if (d->get_file_kind() == FILE_SCENE) {
+				// A scene's string values (a class set on a node, an override link) name things at run time too.
+				// The [headers] are left out: node names and types are not what a page's rules style.
+				String values;
+				for (const String &line : d->get_text().split("\n")) {
+					if (!line.begins_with("[")) {
+						values += line + "\n";
+					}
 				}
+				lang_scan_string_words(values, words);
+			} else if (d->get_file_kind() == FILE_HTML) {
+				// The code of a <script> element is not read further, but its strings say what it names.
+				for (const LangRegion &r : d->get_regions()) {
+					if (r.kind == REGION_SCRIPT && r.range.is_valid()) {
+						lang_scan_string_words(d->get_text().substr(r.range.begin, r.range.length()), words);
+					}
+				}
+			}
+			for (const String &w : words) {
+				add_word(w);
 			}
 		}
 		script_words_made = true;
 	}
-	return script_words.has(p_word);
+	if (script_words.has(p_word)) {
+		return true;
+	}
+	for (const String &w : script_prefixes) {
+		if (p_word.length() > w.length() && (w.begins_with("-") ? p_word.ends_with(w) : p_word.begins_with(w))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 const LangComponentInfo *ProjectIndexSnapshot::find_component(const String &p_tag) const {
@@ -431,6 +466,25 @@ static void append_script_items(const Ref<LangDocument> &p_doc, bool p_funcs, Ve
 Vector<String> ProjectIndexSnapshot::get_screen_scripts(const String &p_html_path) const {
 	HashMap<String, Vector<String>>::ConstIterator it = screen_scripts.find(p_html_path);
 	return it ? it->value : Vector<String>();
+}
+
+String ProjectIndexSnapshot::get_own_script(const String &p_html_path) const {
+	String tag;
+	if (_component_tag_for(p_html_path, tag)) {
+		if (const LangComponentInfo *c = find_component(tag)) {
+			HashMap<String, Ref<LangDocument>>::ConstIterator doc = documents.find(c->script_path);
+			if (doc && doc->value->get_file_kind() == FILE_SCRIPT) {
+				return c->script_path;
+			}
+		}
+	}
+	for (const String &path : get_screen_scripts(p_html_path)) {
+		HashMap<String, Ref<LangDocument>>::ConstIterator doc = documents.find(path);
+		if (doc && doc->value->get_file_kind() == FILE_SCRIPT) {
+			return path;
+		}
+	}
+	return String();
 }
 
 // The scripts to read candidates from, in the order they are offered: a component's own, a screen's, then every other.

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../language/lang_navigation.h"
+#include "../language/lang_problems.h"
 
 #include "core/templates/hash_map.h"
 #include "editor/docks/editor_dock.h"
@@ -67,6 +68,10 @@ public:
 	static void start_rename(const HtmlUI::LangTarget &p_target);
 	// An element that is not a component: its start tag and its end tag are renamed as one.
 	static void start_tag_pair_rename(const String &p_path, const HtmlUI::LangTagPair &p_pair);
+
+	// The edits of a quick fix that writes to other files (a method in a script, a rule in a style sheet): each file is checked to hold
+	// the text the index has, then written (an open buffer takes it as one undo step). The first file is opened at the new text.
+	static bool apply_file_edits(const Vector<HtmlUI::LangFileEdit> &p_edits, String &r_report);
 
 	// Writes the checked sites of a plan, one file at a time (an unsaved buffer takes its edits as one undo step; any other file is
 	// written and the editor told). All the files are checked first: nothing is written when one has changed since the plan was made.

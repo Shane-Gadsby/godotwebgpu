@@ -30,6 +30,7 @@
 
 #include "../style/style_engine.h"
 #include "lang_catalog.h"
+#include "lang_navigation.h"
 #include "lang_problems.h"
 #include "lang_text.h"
 
@@ -130,6 +131,9 @@ struct Fixer {
 	// An @import the parser dropped for coming after another rule: taken out where it is and put back where Chrome reads it, after the
 	// sheet's leading @charset and @import rules (or at its start).
 	void move_import_to_top();
+	// Fixes that write to another file (task 316): a method in the page's script, a rule in a style sheet the page links.
+	void create_handler();
+	void add_rule_in_linked_sheets(const String &p_name);
 	// A new rule at the end of the file's style sheet (or in a new <style> element); the "|" in p_rule is where the caret goes.
 	bool add_rule(const String &p_title, const String &p_rule);
 	bool add_variable(const String &p_name);
@@ -376,6 +380,86 @@ void Fixer::move_import_to_top() {
 	}
 }
 
+void Fixer::create_handler() {
+	if (!snap || doc.get_file_kind() != FILE_HTML) {
+		return;
+	}
+	const String script = snap->get_own_script(doc.get_path());
+	const Ref<LangDocument> script_doc = script.is_empty() ? Ref<LangDocument>() : snap->get_document(script);
+	if (script_doc.is_null()) {
+		return;
+	}
+	const String name = slice(text, problem.range);
+	if (name.is_empty()) {
+		return;
+	}
+	// `on:click="pick(item, 2)"` passes two arguments; `on:click="pick"` gets the event.
+	String params = "event: HtmlEvent";
+	int at = problem.range.end;
+	if (at < text.length() && text[at] == '(') {
+		int depth = 0;
+		int commas = 0;
+		bool any = false;
+		for (int i = at; i < text.length(); i++) {
+			const char32_t c = text[i];
+			if (c == '(' || c == '[' || c == '{') {
+				depth++;
+			} else if (c == ')' || c == ']' || c == '}') {
+				depth--;
+				if (depth == 0) {
+					break;
+				}
+			} else if (c == ',' && depth == 1) {
+				commas++;
+			} else if (depth >= 1 && !lang_is_space(c)) {
+				any = true;
+			}
+		}
+		params = String();
+		for (int i = 0; any && i <= commas; i++) {
+			params += (i > 0 ? ", " : "") + vformat("arg%d", i + 1);
+		}
+	}
+	const bool braced = script.get_extension().to_lower() == "gdb";
+	const String body = braced ? vformat("func %s(%s) {\n\tpass\n}\n", name, params) : vformat("func %s(%s):\n\tpass\n", name, params);
+	const String &st = script_doc->get_text();
+	const String lead = st.is_empty() || st.ends_with("\n\n") ? String() : (st.ends_with("\n") ? String("\n") : String("\n\n"));
+	LangQuickFix f;
+	f.title = vformat("Create method '%s' in %s", name, script.get_file());
+	LangFileEdit e;
+	e.file = script;
+	e.edit = SourceEdit(st.length(), st.length(), lead + body);
+	f.file_edits.push_back(e);
+	out.push_back(f);
+}
+
+void Fixer::add_rule_in_linked_sheets(const String &p_name) {
+	if (!snap) {
+		return;
+	}
+	HashSet<String> seen;
+	for (const LangSymbol &s : doc.get_symbols()) {
+		if (s.kind != SYMBOL_PATH || s.role != ROLE_USAGE) {
+			continue;
+		}
+		const String sheet = lang_resolve_path(doc.get_path(), s.name);
+		const Ref<LangDocument> sheet_doc = sheet.is_empty() ? Ref<LangDocument>() : snap->get_document(sheet);
+		if (sheet_doc.is_null() || sheet_doc->get_file_kind() != FILE_CSS || seen.has(sheet)) {
+			continue;
+		}
+		seen.insert(sheet);
+		const String &st = sheet_doc->get_text();
+		LangQuickFix f;
+		f.title = vformat("Create the rule '.%s' in %s", p_name, sheet.get_file());
+		LangFileEdit e;
+		e.file = sheet;
+		const String lead = st.is_empty() ? String() : (st.ends_with("\n") ? String("\n") : String("\n\n"));
+		e.edit = SourceEdit(st.length(), st.length(), vformat("%s.%s {\n%s\n}\n", lead, p_name, indent));
+		f.file_edits.push_back(e);
+		out.push_back(f);
+	}
+}
+
 void Fixer::run() {
 	const String &code = problem.code;
 	const String name = slice(text, problem.range);
@@ -396,10 +480,12 @@ void Fixer::run() {
 	} else if (code == "html.unknown-class") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_CLASS), 3), ".");
 		add_rule(vformat("Create the rule '.%s'", name), vformat(".%s {\n%s|\n}", name, indent));
+		add_rule_in_linked_sheets(name);
 	} else if (code == "html.unknown-id") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_ID), 3), "#");
 	} else if (code == "html.unknown-handler") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_HANDLER), 3));
+		create_handler();
 	} else if (code == "html.unknown-slot") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_SLOT), 3));
 	} else if (code == "html.unknown-component") {
