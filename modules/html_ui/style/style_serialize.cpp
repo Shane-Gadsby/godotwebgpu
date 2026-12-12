@@ -30,6 +30,7 @@
 
 #include "css_keyword_tables.h"
 #include "css_values.h"
+#include "transform_matrix.h"
 
 // Serialisation of computed values as getComputedStyle() prints them in Chrome.
 
@@ -303,61 +304,20 @@ String grid_line_text(const GridLine &g) {
 	return "auto";
 }
 
-// 2D matrix of the transform list when every argument is absolute; false otherwise.
-bool transform_matrix(const Vector<TransformFunction> &p_list, double m[6]) {
-	double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+// The matrix of the transform list when every argument is absolute; false otherwise.
+bool transform_absolute(const Vector<TransformFunction> &p_list);
+bool transform_absolute(const Vector<TransformFunction> &p_list) {
 	for (const TransformFunction &t : p_list) {
-		double ta = 1, tb = 0, tc = 0, td = 1, te = 0, tf = 0;
-		switch (t.kind) {
-			case TransformFunction::TRANSLATE:
-				if (t.args[0].percent != 0.0f || t.args[1].percent != 0.0f || t.args[0].calc.is_valid() || t.args[1].calc.is_valid()) {
-					return false;
-				}
-				te = t.args[0].px;
-				tf = t.args[1].px;
-				break;
-			case TransformFunction::SCALE:
-				ta = t.args[0].px;
-				td = t.args[1].px;
-				break;
-			case TransformFunction::ROTATE: {
-				double r = Math::deg_to_rad((double)t.args[0].px);
-				ta = Math::cos(r);
-				tb = Math::sin(r);
-				tc = -Math::sin(r);
-				td = Math::cos(r);
-				break;
-			}
-			case TransformFunction::SKEW:
-				tc = Math::tan(Math::deg_to_rad((double)t.args[0].px));
-				tb = Math::tan(Math::deg_to_rad((double)t.args[1].px));
-				break;
-			case TransformFunction::MATRIX:
-				ta = t.matrix[0];
-				tb = t.matrix[1];
-				tc = t.matrix[2];
-				td = t.matrix[3];
-				te = t.matrix[4];
-				tf = t.matrix[5];
-				break;
+		if (t.kind == TransformFunction::TRANSLATE && (t.args[0].percent != 0.0f || t.args[1].percent != 0.0f || t.args[0].calc.is_valid() || t.args[1].calc.is_valid())) {
+			return false;
 		}
-		// [a c e; b d f] * [ta tc te; tb td tf]
-		double na = a * ta + c * tb, nb = b * ta + d * tb;
-		double nc = a * tc + c * td, nd = b * tc + d * td;
-		double ne = a * te + c * tf + e, nf = b * te + d * tf + f;
-		a = na;
-		b = nb;
-		c = nc;
-		d = nd;
-		e = ne;
-		f = nf;
+		if (t.kind == TransformFunction::BLEND) {
+			const TransformBlend *b = static_cast<const TransformBlend *>(t.blend.ptr());
+			if (!b || !transform_absolute(b->from) || !transform_absolute(b->to)) {
+				return false;
+			}
+		}
 	}
-	m[0] = a;
-	m[1] = b;
-	m[2] = c;
-	m[3] = d;
-	m[4] = e;
-	m[5] = f;
 	return true;
 }
 
@@ -413,14 +373,24 @@ String transform_text(const Vector<TransformFunction> &p_list) {
 	if (p_list.is_empty()) {
 		return "none";
 	}
-	double m[6];
-	if (transform_matrix(p_list, m)) {
-		for (int i = 0; i < 6; i++) {
-			if (Math::abs(m[i]) < 1e-9) {
-				m[i] = 0;
+	if (transform_absolute(p_list)) {
+		Matrix4 mat = css_transform_list_matrix(p_list, Vector2());
+		for (int i = 0; i < 16; i++) {
+			if (Math::abs(mat.m[i]) < 1e-9) {
+				mat.m[i] = 0;
 			}
 		}
-		return "matrix(" + css_format_number(m[0]) + ", " + css_format_number(m[1]) + ", " + css_format_number(m[2]) + ", " + css_format_number(m[3]) + ", " + css_format_number(m[4]) + ", " + css_format_number(m[5]) + ")";
+		// A plain 2D matrix is written as matrix(), anything with depth or perspective as matrix3d().
+		const double *m = mat.m;
+		const bool flat = m[2] == 0 && m[3] == 0 && m[6] == 0 && m[7] == 0 && m[8] == 0 && m[9] == 0 && m[10] == 1 && m[11] == 0 && m[14] == 0 && m[15] == 1;
+		if (flat) {
+			return "matrix(" + css_format_number(m[0]) + ", " + css_format_number(m[1]) + ", " + css_format_number(m[4]) + ", " + css_format_number(m[5]) + ", " + css_format_number(m[12]) + ", " + css_format_number(m[13]) + ")";
+		}
+		String s = "matrix3d(";
+		for (int i = 0; i < 16; i++) {
+			s += (i ? ", " : "") + css_format_number(m[i]);
+		}
+		return s + ")";
 	}
 	String s;
 	for (const TransformFunction &t : p_list) {
@@ -429,23 +399,94 @@ String transform_text(const Vector<TransformFunction> &p_list) {
 		}
 		switch (t.kind) {
 			case TransformFunction::TRANSLATE:
-				s += "translate(" + css_serialize_length(t.args[0]) + ", " + css_serialize_length(t.args[1]) + ")";
+				if (t.z != 0.0f) {
+					s += "translate3d(" + css_serialize_length(t.args[0]) + ", " + css_serialize_length(t.args[1]) + ", " + px(t.z) + ")";
+				} else {
+					s += "translate(" + css_serialize_length(t.args[0]) + ", " + css_serialize_length(t.args[1]) + ")";
+				}
 				break;
 			case TransformFunction::SCALE:
-				s += "scale(" + css_format_number(t.args[0].px) + ", " + css_format_number(t.args[1].px) + ")";
+				if (t.z != 1.0f) {
+					s += "scale3d(" + css_format_number(t.args[0].px) + ", " + css_format_number(t.args[1].px) + ", " + css_format_number(t.z) + ")";
+				} else {
+					s += "scale(" + css_format_number(t.args[0].px) + ", " + css_format_number(t.args[1].px) + ")";
+				}
 				break;
 			case TransformFunction::ROTATE:
 				s += "rotate(" + css_format_number(t.args[0].px) + "deg)";
 				break;
+			case TransformFunction::ROTATE3D:
+				s += "rotate3d(" + css_format_number(t.axis[0]) + ", " + css_format_number(t.axis[1]) + ", " + css_format_number(t.axis[2]) + ", " + css_format_number(t.args[0].px) + "deg)";
+				break;
 			case TransformFunction::SKEW:
 				s += "skew(" + css_format_number(t.args[0].px) + "deg, " + css_format_number(t.args[1].px) + "deg)";
 				break;
-			case TransformFunction::MATRIX:
-				s += "matrix(" + css_format_number(t.matrix[0]) + ", " + css_format_number(t.matrix[1]) + ", " + css_format_number(t.matrix[2]) + ", " + css_format_number(t.matrix[3]) + ", " + css_format_number(t.matrix[4]) + ", " + css_format_number(t.matrix[5]) + ")";
+			case TransformFunction::PERSPECTIVE:
+				s += t.args[0].px > 0.0f ? "perspective(" + px(t.args[0].px) + ")" : String("perspective(none)");
 				break;
+			case TransformFunction::MATRIX:
+				s += "matrix(" + css_format_number(t.matrix[0]) + ", " + css_format_number(t.matrix[1]) + ", " + css_format_number(t.matrix[4]) + ", " + css_format_number(t.matrix[5]) + ", " + css_format_number(t.matrix[12]) + ", " + css_format_number(t.matrix[13]) + ")";
+				break;
+			case TransformFunction::MATRIX3D: {
+				s += "matrix3d(";
+				for (int i = 0; i < 16; i++) {
+					s += (i ? ", " : "") + css_format_number(t.matrix[i]);
+				}
+				s += ")";
+				break;
+			}
+			case TransformFunction::BLEND: {
+				// An animation sample between lists that cannot be paired: whichever end it is nearer.
+				const TransformBlend *b = static_cast<const TransformBlend *>(t.blend.ptr());
+				if (b) {
+					s += transform_text(b->t < 0.5 ? b->from : b->to);
+				}
+				break;
+			}
 		}
 	}
 	return s;
+}
+
+String translate_property_text(const TranslateProperty &p) {
+	if (!p.set) {
+		return "none";
+	}
+	String s = css_serialize_length(p.x);
+	if (p.z != 0.0f) {
+		return s + " " + css_serialize_length(p.y) + " " + px(p.z);
+	}
+	// A zero y is left out (translate: 10px), as browsers serialise it.
+	const bool y_zero = p.y.px == 0.0f && p.y.percent == 0.0f && !p.y.calc.is_valid();
+	return y_zero ? s : s + " " + css_serialize_length(p.y);
+}
+
+String rotate_property_text(const RotateProperty &p) {
+	if (!p.set) {
+		return "none";
+	}
+	const String angle = css_format_number(p.angle) + "deg";
+	if (p.axis[0] == 0.0f && p.axis[1] == 0.0f && p.axis[2] == 1.0f) {
+		return angle;
+	}
+	if (p.axis[0] == 1.0f && p.axis[1] == 0.0f && p.axis[2] == 0.0f) {
+		return "x " + angle;
+	}
+	if (p.axis[0] == 0.0f && p.axis[1] == 1.0f && p.axis[2] == 0.0f) {
+		return "y " + angle;
+	}
+	return css_format_number(p.axis[0]) + " " + css_format_number(p.axis[1]) + " " + css_format_number(p.axis[2]) + " " + angle;
+}
+
+String scale_property_text(const ScaleProperty &p) {
+	if (!p.set) {
+		return "none";
+	}
+	String s = css_format_number(p.s[0]);
+	if (p.s[2] != 1.0f) {
+		return s + " " + css_format_number(p.s[1]) + " " + css_format_number(p.s[2]);
+	}
+	return p.s[1] == p.s[0] ? s : s + " " + css_format_number(p.s[1]);
 }
 
 // animation-timeline and animation-range values.
@@ -911,7 +952,21 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_ISOLATION:
 			return css_keyword_name(s.isolation_isolate ? 1 : 0, kw_isolation);
 		case CSS_PROP_TRANSFORM_ORIGIN:
-			return css_serialize_length(s.transform_origin[0]) + " " + css_serialize_length(s.transform_origin[1]);
+			return css_serialize_length(s.transform_origin[0]) + " " + css_serialize_length(s.transform_origin[1]) + (s.transform_origin_z != 0.0f ? " " + px(s.transform_origin_z) : String());
+		case CSS_PROP_TRANSLATE:
+			return translate_property_text(s.translate_property);
+		case CSS_PROP_ROTATE:
+			return rotate_property_text(s.rotate_property);
+		case CSS_PROP_SCALE:
+			return scale_property_text(s.scale_property);
+		case CSS_PROP_PERSPECTIVE:
+			return s.perspective > 0.0f ? px(s.perspective) : String("none");
+		case CSS_PROP_PERSPECTIVE_ORIGIN:
+			return css_serialize_length(s.perspective_origin[0]) + " " + css_serialize_length(s.perspective_origin[1]);
+		case CSS_PROP_TRANSFORM_STYLE:
+			return css_keyword_name(s.transform_style_preserve_3d ? 1 : 0, kw_transform_style);
+		case CSS_PROP_BACKFACE_VISIBILITY:
+			return css_keyword_name(s.backface_hidden ? 1 : 0, kw_backface_visibility);
 		case CSS_PROP_OBJECT_FIT:
 			return css_keyword_name(s.object_fit, kw_object_fit);
 		case CSS_PROP_OBJECT_POSITION:

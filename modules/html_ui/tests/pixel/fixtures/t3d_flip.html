@@ -1,0 +1,32 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#f4f1ea}
+.slot{position:absolute;top:30px;width:90px;height:120px;perspective:420px}
+.card{position:relative;width:90px;height:120px;transform-style:preserve-3d}
+.f,.b{position:absolute;inset:0;backface-visibility:hidden;border-radius:8px;box-sizing:border-box}
+.f{background:linear-gradient(135deg,#d6453d,#f2a33a);border:6px solid #7a1f1a}
+.b{background:linear-gradient(135deg,#2f6fd0,#35c0b0);border:6px solid #123a7a;transform:rotateY(180deg)}
+.f i,.b i{position:absolute;left:12px;top:12px;width:22px;height:46px;background:#fff;opacity:.9}
+.f i+i,.b i+i{left:12px;top:58px;width:46px;height:14px}
+.slot:nth-child(1){left:10px}.slot:nth-child(1) .card{transform:rotateY(0deg)}
+.slot:nth-child(2){left:110px}.slot:nth-child(2) .card{transform:rotateY(25deg)}
+.slot:nth-child(3){left:210px}.slot:nth-child(3) .card{transform:rotateY(60deg)}
+.slot:nth-child(4){left:300px}.slot:nth-child(4) .card{transform:rotateY(125deg)}
+.row2 .slot{top:170px}
+.row2 .slot:nth-child(1) .card{transform:rotateY(180deg)}
+.row2 .slot:nth-child(2) .card{transform:rotateY(-40deg)}
+.row2 .slot:nth-child(3) .card{transform:rotateX(35deg)}
+.row2 .slot:nth-child(4) .card{transform:rotateX(50deg) rotateY(30deg)}
+</style></head><body>
+<div class=row1>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+</div>
+<div class=row2>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+<div class=slot><div class=card><div class=f><i></i><i></i></div><div class=b><i></i><i></i></div></div></div>
+</div>
+</body></html>

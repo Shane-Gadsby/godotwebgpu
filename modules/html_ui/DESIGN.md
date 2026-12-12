@@ -464,3 +464,37 @@ table and nested multicol containers are not fragmented (they move whole). A sub
 as extra items. Masonry is `GridLayout::run_masonry()` (`grid-template-rows: masonry`; Chrome 159 only has the flagged
 `display: grid-lanes`, which matched on two pages).
 
+When a view transition ends (its animations finish, or `skip_transition()`), `ViewTransitions::_end` frees the hidden holder and
+the page's canvas items and then updates the view synchronously, so the page is drawn into the view's own item in that same
+frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
+straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
+
+## 3D transforms (task 181)
+
+`ComputedStyle` gained `translate_property`, `rotate_property`, `scale_property`, `perspective`, `perspective_origin`,
+`transform_style_preserve_3d`, `backface_hidden`, `transform_origin_z`, and `has_transform()`, `has_transform_family()`,
+`used_preserve_3d()`; `makes_containing_block()` also covers translate/rotate/scale, perspective and preserve-3d. `TransformFunction`
+gained `ROTATE3D`, `PERSPECTIVE`, `MATRIX3D` and `BLEND` (an unpaired list mixed as decomposed matrices at paint time, so percentages
+resolve against the box), plus `z`, `axis` and a 4x4 `matrix`. `style/transform_matrix.*` (`Matrix4`, `css_element_matrix()`,
+`css_perspective_matrix()`, `css_interpolate_matrices()`); `html_ui_build_transform()` is now the 2D part of `css_element_matrix()`.
+`layout/transform_context.*` decides which boxes are planes of a 3D rendering context, their matrices and their back-to-front order
+by centre depth (no plane splitting); painting and hit testing both use it. A plane that stays on z=0 keeps the 2D layer path; any
+other is a `PAINT_PUSH_LAYER` with a `ViewportSpec` that is `projected` (`matrix` column-major, layout coordinates to the layer's
+parent, `resolution` rounded up to quarters, at most 2x), drawn by `paint/projection_layer.*` as the exact inverse homography per
+pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may sit inside canvas groups; an empty plane is removed.
+Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
+`HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
+
+## World-space UI and HDR brightness (task 198)
+
+`view/html_view_3d.*` (`HtmlView3D`) owns an internal SubViewport, HtmlView, MeshInstance3D and VisibleOnScreenNotifier3D. The
+HtmlView's `painted` signal (emitted when `CanvasPainter::Stats::untouched` is false) sets the viewport to UPDATE_ONCE in the same
+frame; Controls in slots are watched through draw, visibility_changed and item_rect_changed. A panel no camera sees is not drawn
+and its page is paused. With mipmaps the render target is blitted into a DrawableTexture2D in a `request_frame_drawn_callback` and
+`generate_mipmaps()` runs (one frame behind); headless, mock, dummy and Compatibility have none. The page is premultiplied, so the
+surface blends premultiplied. Picking is analytic (plane, cylinder, brute-force triangles for a custom mesh). Pointers push
+`InputEventMouse*` with `push_input(e, true)`, one owner at a time (a held button keeps the page); `view/html_pointer_3d.*` is the
+laser node. `view/html_view_hdr.cpp`: `HtmlView::paper_white`, `compute_hdr_multiplier()` and `CanvasPainter::set_brightness` (a
+modulate on the root item); the multiplier is exactly 1 unless the window's HDR output is on and the view's viewport is a HDR 2D one.
+Tests are `[HtmlUI][World]` and need `[SceneTree]` in the name.
+

@@ -244,6 +244,12 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 	mix(&p_spec.transform, sizeof(Transform2D));
 	mix(&p_spec.opacity, sizeof(float));
 	mix(&p_spec.blend, sizeof(uint8_t));
+	if (p_spec.projected) {
+		mix(p_spec.matrix, sizeof(p_spec.matrix));
+		mix(&p_spec.resolution, sizeof(float));
+		const uint8_t one = 1;
+		mix(&one, 1);
+	}
 	return h;
 }
 

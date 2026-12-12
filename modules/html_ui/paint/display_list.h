@@ -126,11 +126,19 @@ struct FilterSpec {
 // something that blends. The content is drawn as it is in the page (layer space, through the canvas items of the layer's node); the
 // viewport covers `rect`, and the picture is drawn over `rect` under `transform` with `opacity`. The engine's canvas groups can
 // neither nest nor read the render target behind them, which a blend needs, so this is the one layer that does not use one.
+//
+// A `projected` one is the layer of an element that a 3D transform or a perspective takes out of the plane (CSS Transforms 2): the same
+// offscreen picture, drawn as the quad of `matrix` (column-major 4x4, layout coordinates to the coordinates of the layer's parent)
+// with the perspective division per pixel, with nothing blended and no copy of the target. `resolution` is how much finer than the
+// page the picture is rendered (the projection can enlarge it), `blend` and `transform` are not used.
 struct ViewportSpec {
 	Rect2 rect;
 	Transform2D transform;
 	float opacity = 1.0f;
 	uint8_t blend = 0; // BlendMode (style/computed_style.h)
+	bool projected = false;
+	float matrix[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	float resolution = 1.0f;
 	uint64_t hash = 0; // everything above
 };
 
