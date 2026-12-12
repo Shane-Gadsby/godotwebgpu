@@ -852,7 +852,16 @@ class Builder {
 	void emit_background_layer(const BackgroundLayer &p_layer, const RoundedRect &p_border, const RoundedRect &p_padding, const RoundedRect &p_content, bool p_nearest = false, const ComputedStyle *p_style = nullptr) {
 		const RoundedRect &clip = p_layer.clip == 1 ? p_padding : (p_layer.clip == 2 ? p_content : p_border);
 		const RoundedRect &origin_shape = p_layer.origin == 0 ? p_border : (p_layer.origin == 2 ? p_content : p_padding);
-		const Rect2 origin = origin_shape.rect;
+		// The positioning area is snapped to whole pixels, as Blink snaps the box a background is placed in: a box that starts between two
+		// pixels (the pieces of an inline box cut over lines do) gets its image on pixels, not blurred over two.
+		Rect2 origin = origin_shape.rect;
+		{
+			const float left = Math::round(origin.position.x), top = Math::round(origin.position.y);
+			const float right = Math::round(origin.position.x + origin.size.x), bottom = Math::round(origin.position.y + origin.size.y);
+			if (right > left && bottom > top) {
+				origin = Rect2(left, top, right - left, bottom - top);
+			}
+		}
 		if (origin.size.x <= 0.0f || origin.size.y <= 0.0f || clip.rect.size.x <= 0.0f || clip.rect.size.y <= 0.0f) {
 			return;
 		}
@@ -918,7 +927,10 @@ class Builder {
 		if (p_layer.repeat_y == 3) {
 			tile.y = origin.size.y / MAX(1.0f, Math::round(origin.size.y / tile.y));
 		}
-		const Vector2 pos = origin.position + Vector2(resolve_pos(p_layer.position[0], origin.size.x - tile.x), resolve_pos(p_layer.position[1], origin.size.y - tile.y));
+		Vector2 pos = origin.position + Vector2(resolve_pos(p_layer.position[0], origin.size.x - tile.x), resolve_pos(p_layer.position[1], origin.size.y - tile.y));
+		if (p_layer.image_kind == BackgroundLayer::IMAGE_URL) {
+			pos = Vector2(Math::round(pos.x), Math::round(pos.y)); // a picture is placed on whole pixels (Blink snaps the tile's phase)
+		}
 
 		if (p_layer.image_kind == BackgroundLayer::IMAGE_GRADIENT) {
 			PaintOp op;
@@ -1903,13 +1915,27 @@ class Builder {
 		}
 		const bool clone = st->box_decoration_break == 1;
 		const bool rtl = st->direction == DIRECTION_RTL;
-		float total_width = 0.0f;
-		for (const InlineFragment &frag : b.inline_fragments) {
-			total_width += frag.border_rect.size.x;
+		// Blink snaps each piece of the box to whole pixels before it paints it: the pieces' backgrounds then start and end on pixels.
+		LocalVector<InlineFragment> fragments;
+		for (const InlineFragment &f : b.inline_fragments) {
+			InlineFragment snapped = f;
+			const Rect2 r = f.border_rect;
+			const float left = Math::round(r.position.x), top = Math::round(r.position.y);
+			const float right = Math::round(r.position.x + r.size.x), bottom = Math::round(r.position.y + r.size.y);
+			if (right > left && bottom > top) {
+				snapped.border_rect = Rect2(left, top, right - left, bottom - top);
+			}
+			fragments.push_back(snapped);
 		}
-		const bool sliced = b.inline_fragments.size() > 1 && !clone;
+		float total_width = 0.0f; // the box laid out on one line is made from the pieces as the layout has them, not as they are snapped
+		for (const InlineFragment &raw : b.inline_fragments) {
+			total_width += raw.border_rect.size.x;
+		}
+		const bool sliced = fragments.size() > 1 && !clone;
 		float offset_on_line = 0.0f;
-		for (const InlineFragment &frag : b.inline_fragments) {
+		for (uint32_t fi = 0; fi < fragments.size(); fi++) {
+			const InlineFragment &frag = fragments[fi];
+			const Rect2 raw_rect = b.inline_fragments[fi].border_rect;
 			Box tmp;
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
@@ -1934,8 +1960,8 @@ class Builder {
 			Box strip;
 			strip.border = b.border;
 			strip.padding = b.padding;
-			const float strip_at = rtl ? total_width - offset_on_line - frag.border_rect.size.x : offset_on_line;
-			strip.border_rect = Rect2(frag.border_rect.position.x - strip_at, frag.border_rect.position.y, total_width, frag.border_rect.size.y);
+			const float strip_at = rtl ? total_width - offset_on_line - raw_rect.size.x : offset_on_line;
+			strip.border_rect = Rect2(raw_rect.position.x - strip_at, raw_rect.position.y, total_width, raw_rect.size.y);
 			RoundedRect strip_border, strip_padding, strip_content;
 			if (sliced) {
 				strip_border = make_border_shape(strip, *st);
@@ -2005,7 +2031,7 @@ class Builder {
 				}
 			}
 			if (use_bi) {
-				if (b.inline_fragments.size() > 1 && !clone) {
+				if (fragments.size() > 1 && !clone) {
 					// The strip: the box laid out on one line, this fragment's part of it clipped out (grown by the image's outset on the
 					// sides this fragment has).
 					float outset[4];
@@ -2031,7 +2057,7 @@ class Builder {
 					emit_border_image(whole, *st, bi_img);
 				}
 			}
-			offset_on_line += frag.border_rect.size.x;
+			offset_on_line += raw_rect.size.x;
 		}
 	}
 

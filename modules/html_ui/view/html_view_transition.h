@@ -166,6 +166,7 @@ class ViewTransitions {
 	NodeId overlay_root = INVALID_NODE;
 	RID content_holder; // The page's own canvas items go here while a transition runs, hidden.
 	RID overlay_item;
+	RID backdrop_item; // The page's canvas background colour, behind the images (what shows through an image that is not opaque)
 	RID over_shader; // premultiplied image over what is below, with an opacity
 	RID pair_shader; // the sum of the old and the new image, each placed by its own transform (mix-blend-mode: plus-lighter)
 	bool active = false;

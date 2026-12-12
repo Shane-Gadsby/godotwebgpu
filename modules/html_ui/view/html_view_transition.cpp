@@ -462,7 +462,10 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 	css += "godot-view-transition { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none }\n";
 	css += "godot-vt-group { display: block; position: absolute; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
 	css += "godot-vt-image-pair { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; isolation: isolate }\n";
-	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; mix-blend-mode: plus-lighter; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	css += "godot-vt-old, godot-vt-new { display: block; position: absolute; left: 0; top: 0; width: 100%; height: auto; animation-duration: 0.25s; animation-fill-mode: both; animation-timing-function: ease }\n";
+	// As in Chrome, the images add (plus-lighter) through an animation of their own beside the fade: an author animation that replaces the fade
+	// (`animation: slide-in 0.3s`) replaces it too, and that image is blended normally.
+	css += "@keyframes -godot-vt-plus-lighter { from { mix-blend-mode: plus-lighter } to { mix-blend-mode: plus-lighter } }\n";
 	css += "@keyframes -godot-vt-fade-out { to { opacity: 0 } }\n";
 	css += "@keyframes -godot-vt-fade-in { from { opacity: 0 } }\n";
 	for (uint32_t i = 0; i < entries.size(); i++) {
@@ -480,12 +483,12 @@ String ViewTransitions::_make_sheet(HtmlView &p_view) const {
 		}
 		const String pair_name = "[data-vt-name=\"" + e.name + "\"]";
 		if (e.has_old && e.has_new) {
-			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out }\n";
-			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in }\n";
+			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out, -godot-vt-plus-lighter }\n";
+			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in, -godot-vt-plus-lighter }\n";
 		} else if (e.has_old) {
-			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out }\n";
+			css += "godot-vt-old" + pair_name + " { animation-name: -godot-vt-fade-out, -godot-vt-plus-lighter }\n";
 		} else {
-			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in }\n";
+			css += "godot-vt-new" + pair_name + " { animation-name: -godot-vt-fade-in, -godot-vt-plus-lighter }\n";
 		}
 	}
 	(void)p_view;
@@ -689,6 +692,32 @@ void ViewTransitions::_build_visuals(HtmlView &p_view) {
 	if (!overlay_item.is_valid()) {
 		overlay_item = rs->canvas_item_create();
 		rs->canvas_item_set_parent(overlay_item, p_view.get_canvas_item());
+	}
+	// What the page's canvas shows behind the transition's images: its background colour (the root element's, or the body's when the root has
+	// none), as in Chrome; the images of a cross-fade add up to opaque, one of a slide does not.
+	if (!backdrop_item.is_valid()) {
+		const LayoutTree &tree = p_view.layout_tree;
+		Color canvas_color(0, 0, 0, 0);
+		if (tree.boxes.size() >= 2) {
+			const BoxId root = tree.root();
+			const ComputedStyle *st = tree.boxes[root].style;
+			if (st && st->background_color.a > 0.0f) {
+				canvas_color = st->background_color;
+			} else {
+				for (BoxId c = tree.boxes[root].first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
+					const Box &cb = tree.boxes[c];
+					if (cb.node != INVALID_NODE && p_view.dom.is_alive(cb.node) && p_view.dom.get(cb.node).tag == StringName("body") && cb.style && cb.style->background_color.a > 0.0f) {
+						canvas_color = cb.style->background_color;
+						break;
+					}
+				}
+			}
+		}
+		if (canvas_color.a > 0.0f) {
+			backdrop_item = rs->canvas_item_create();
+			rs->canvas_item_set_parent(backdrop_item, overlay_item);
+			rs->canvas_item_add_rect(backdrop_item, Rect2(Vector2(), p_view.get_size()), canvas_color);
+		}
 	}
 	for (Entry &e : entries) {
 		e.group_item = rs->canvas_item_create();
@@ -1186,6 +1215,9 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 	}
 	entries.clear();
 	if (rs) {
+		if (backdrop_item.is_valid()) {
+			rs->free_rid(backdrop_item);
+		}
 		if (overlay_item.is_valid()) {
 			rs->free_rid(overlay_item);
 		}
@@ -1193,6 +1225,7 @@ void ViewTransitions::_end(HtmlView &p_view, bool p_skipped, bool p_repaint) {
 			rs->free_rid(content_holder);
 		}
 	}
+	backdrop_item = RID();
 	overlay_item = RID();
 	content_holder = RID();
 	sheet.unref();

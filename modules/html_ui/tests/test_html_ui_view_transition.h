@@ -341,6 +341,21 @@ TEST_CASE("[HtmlUI][ViewTransition] the old and the new image add (plus-lighter)
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][ViewTransition] the images add through an animation of their own: an author animation that replaces the fade replaces it too") {
+	// Chrome 159: the UA names `-ua-mix-blend-mode-plus-lighter` beside the fade, so `animation-name: slide` on one image leaves that image blended normally.
+	const String css = "::view-transition-new(root){animation-name:slide} @keyframes slide{from{transform:translateX(100px)}}";
+	HtmlView *view = make("<p id='p'>page</p>", css);
+	Changer changer;
+	changer.view = view;
+	changer.id = "p";
+	changer.style = "color:#00f";
+	Ref<HtmlViewTransition> t = begin(view, callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-old(root)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-new(root)", "mix-blend-mode") == "normal");
+	t->skip_transition();
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][ViewTransition] the new state is live: the group moves towards where the new element is now") {
 	// The new element grows for a second after the change. Captured once, the group would end where it stood at the start (100px wide,
 	// the same as before, so it would not move at all); following the element it widens as the element does.
