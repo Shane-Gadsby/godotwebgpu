@@ -30,8 +30,9 @@
 
 #include "html_code_editor.h"
 
-#include "html_code_completion.h"
 #include "html_code_colors.h"
+#include "html_code_completion.h"
+#include "html_code_snippets.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
@@ -190,6 +191,9 @@ void HtmlCodeEditor::_bind_methods() {
 
 void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT_ARRAY("html_ui/jump_to_matching", TTRC("Jump to Matching Bracket or Tag"), { int32_t(KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::M), int32_t(KeyModifierMask::CMD_OR_CTRL | Key::BRACKETRIGHT) });
+	ED_SHORTCUT("html_ui/wrap_with_abbreviation", TTRC("Wrap with Abbreviation"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::J);
+	ED_SHORTCUT("html_ui/insert_live_template", TTRC("Insert Live Template"), KeyModifierMask::CMD_OR_CTRL | Key::J);
+	HtmlCodeSnippets::register_with_editor();
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();
@@ -262,6 +266,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	edit->connect(SceneStringName(gui_input), callable_mp(this, &HtmlCodeEditor::_gui_input));
 	edit->connect(SceneStringName(draw), callable_mp(this, &HtmlCodeEditor::_draw_overlay));
 	completion = HtmlCodeCompletion::attach(this, edit);
+	// Emmet, live templates and Wrap with Abbreviation (task 284).
+	snippets = HtmlCodeSnippets::attach(this, edit);
 	// The colour swatches and pickers (task 276) read this editor's document.
 	HtmlCodeColors::attach(this, edit);
 }
@@ -506,6 +512,9 @@ void HtmlCodeEditor::_update_match() {
 }
 
 void HtmlCodeEditor::_draw_overlay() {
+	if (snippets) {
+		snippets->draw_fields();
+	}
 	if (completion) {
 		completion->draw_card();
 	}
@@ -656,6 +665,9 @@ bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 	}
 	if (completion && completion->handle_key(p_key)) {
 		return false; // An open list takes Enter and Tab: they accept an item, they do not start a line.
+	}
+	if (snippets && snippets->handle_key(p_key)) {
+		return true;
 	}
 	const EditorSettings *settings = EditorSettings::get_singleton();
 	if (settings && settings->has_shortcut("script_text_editor/toggle_comment") && settings->is_shortcut("script_text_editor/toggle_comment", p_key)) {

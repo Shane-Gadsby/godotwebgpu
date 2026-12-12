@@ -140,6 +140,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF("html_ui/editor/web_types/update_automatically", false);
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/editor/web_types/path", PROPERTY_HINT_SAVE_FILE, "*.json"), "res://.godot/html_ui/web-types.json");
 	GLOBAL_DEF("html_ui/editor/web_types/custom_data", false);
+	// The live templates of this project, added to the built-in ones (editor/html_code_snippets.h).
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/editor/live_templates/path", PROPERTY_HINT_SAVE_FILE, "*.json"), "res://html_ui_templates.json");
 #endif
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);

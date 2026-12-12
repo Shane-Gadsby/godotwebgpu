@@ -35,6 +35,7 @@
 #include "../style/style_engine.h"
 #include "lang_catalog.h"
 #include "lang_dialect.h"
+#include "lang_emmet.h"
 #include "lang_values.h"
 
 #include "core/templates/hash_set.h"
@@ -45,7 +46,7 @@ const char *lang_completion_kind_name(LangCompletionKind p_kind) {
 	static const char *names[COMPLETION_KIND_COUNT] = {
 		"property", "value", "unit", "function", "color", "class", "id", "custom-property", "tag", "dialect-tag", "component", "attribute",
 		"binding", "event", "handler", "member", "row-variable", "keyword", "pseudo-class", "pseudo-element", "at-rule", "keyframes", "font",
-		"path", "slot", "action"
+		"path", "slot", "action", "emmet", "template"
 	};
 	return p_kind >= 0 && p_kind < COMPLETION_KIND_COUNT ? names[p_kind] : "";
 }
@@ -1367,6 +1368,97 @@ void complete_html(const Env &e, LangCompletionResult &r) {
 	r.items = b.items;
 }
 
+// ---- Emmet and live templates (task 284) ----
+
+bool is_template_char(char32_t c) {
+	return is_ident_char(c) || c == ':' || c == '.' || c == '!';
+}
+
+bool is_css_template_char(char32_t c) {
+	return is_ident_char(c);
+}
+
+// The expansion of an abbreviation and the live templates of the place, in the same list as everything else.
+void add_snippet_items(const Env &e, LangCompletionResult &r) {
+	const uint32_t bit = lang_template_context_at(e.doc, e.offset);
+	if (bit == 0 || e.info.context == CONTEXT_CSS_COMMENT || (bit == TEMPLATE_HTML && e.info.context != CONTEXT_HTML_TEXT)) {
+		return;
+	}
+	const String &text = e.text;
+	const int caret = e.offset;
+	if (e.env.templates_only) {
+		r.items.clear();
+		r.automatic = true;
+	}
+
+	LangEmmetMatch emmet;
+	if (!e.env.templates_only) {
+		emmet = lang_emmet_find(e.doc, caret, e.snapshot);
+	}
+	const bool css = bit != TEMPLATE_HTML;
+	const int word_begin = scan_back(text, caret, css ? is_css_template_char : is_template_char);
+	LangRange replace = r.replace;
+	if (!replace.is_valid() || (replace.begin == caret && replace.end == caret)) {
+		replace = LangRange(word_begin, caret);
+	}
+
+	// The abbreviation first: it may reach further back than the word (ul>li, m10-20, bgc#f00), and then it is the only thing offered.
+	bool emmet_wins = false;
+	// A plain word that names nothing (text being written) is not offered, not even for Ctrl+Space.
+	if (emmet.found && (emmet.syntax || emmet.known || emmet.abbreviation == "!")) {
+		LangEmmetOptions options;
+		options.parent_tag = emmet.parent_tag;
+		options.snapshot = e.snapshot;
+		const LangEmmetResult expansion = emmet.css ? lang_emmet_expand_css(emmet.abbreviation, options) : lang_emmet_expand_html(emmet.abbreviation, options);
+		if (expansion.ok) {
+			if (emmet.range.begin < replace.begin) {
+				r.items.clear();
+				replace = emmet.range;
+				emmet_wins = true;
+			}
+			if (emmet.range.begin == replace.begin) {
+				LangCompletionItem item;
+				item.kind = COMPLETION_EMMET;
+				item.label = emmet.abbreviation;
+				item.insert = String("\x01emmet");
+				item.detail = "abbreviation";
+				item.documentation = "`" + emmet.abbreviation + "` expands to:\n\n" + lang_snippet_preview(expansion.snippet);
+				item.rank = -10;
+				item.is_snippet = true;
+				item.snippet = expansion.snippet;
+				r.items.push_back(item);
+				if (e.forced || (emmet.at_start && (emmet.syntax || emmet.abbreviation == "!")) || (emmet.css && emmet.syntax)) {
+					r.automatic = true;
+				}
+			}
+		}
+	}
+
+	const char32_t before = replace.begin > 0 ? text[replace.begin - 1] : 0;
+	if (!emmet_wins && replace.begin == word_begin && before != '.' && before != '#' && before != ':' && before != '@') {
+		for (const LangTemplate &t : e.env.templates) {
+			if (!(t.contexts & bit)) {
+				continue;
+			}
+			LangCompletionItem item;
+			item.kind = COMPLETION_TEMPLATE;
+			item.label = t.abbreviation;
+			item.insert = "\x01template:" + t.abbreviation;
+			item.detail = t.description;
+			const LangSnippet snippet = lang_template_expand(t);
+			item.documentation = lang_snippet_preview(snippet);
+			item.rank = 40;
+			item.is_snippet = true;
+			item.snippet = snippet;
+			r.items.push_back(item);
+		}
+	}
+	if (r.replace.begin != replace.begin || r.replace.end != replace.end) {
+		r.replace = replace;
+		r.word = LangRange(replace.begin, scan_forward(text, caret, css ? is_css_template_char : is_template_char));
+	}
+}
+
 } // namespace
 
 String LangCompletionResult::describe() const {
@@ -1431,6 +1523,7 @@ LangCompletionResult lang_complete(const LangDocument &p_document, int p_offset,
 		default:
 			break;
 	}
+	add_snippet_items(e, result);
 	if (!p_forced && !result.automatic) {
 		result.items.clear();
 	}

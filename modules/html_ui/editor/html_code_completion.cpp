@@ -32,6 +32,7 @@
 
 #include "editor_html_language.h"
 #include "html_code_editor.h"
+#include "html_code_snippets.h"
 
 #include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
@@ -75,6 +76,9 @@ CodeEdit::CodeCompletionKind edit_kind_for(LangCompletionKind p_kind) {
 		case COMPLETION_COLOR:
 		case COMPLETION_KEYWORD:
 			return CodeEdit::KIND_CONSTANT;
+		case COMPLETION_EMMET:
+		case COMPLETION_TEMPLATE:
+			return CodeEdit::KIND_PLAIN_TEXT;
 		default:
 			return CodeEdit::KIND_PLAIN_TEXT;
 	}
@@ -134,6 +138,10 @@ String kind_title(LangCompletionKind p_kind) {
 			return TTR("Slot");
 		case COMPLETION_ACTION:
 			return TTR("Input action");
+		case COMPLETION_EMMET:
+			return TTR("Emmet");
+		case COMPLETION_TEMPLATE:
+			return TTR("Live template");
 		default:
 			return String();
 	}
@@ -201,8 +209,8 @@ Vector<String> HtmlCodeCompletion::get_open_labels() const {
 // ---- Asking ----
 
 bool HtmlCodeCompletion::_can_skip_request() const {
-	if (!is_open() || request_line != edit->get_caret_line() || edit->get_caret_column() < start_column) {
-		return false;
+	if (!is_open() || has_abbreviation || request_line != edit->get_caret_line() || edit->get_caret_column() < start_column) {
+		return false; // An abbreviation's list is made again for each character: what it expands to changes with it.
 	}
 	const String line = edit->get_line(request_line);
 	const int caret = edit->get_caret_column();
@@ -266,6 +274,9 @@ void HtmlCodeCompletion::_on_requested() {
 
 LangCompletionEnvironment HtmlCodeCompletion::_make_environment() {
 	LangCompletionEnvironment env;
+	env.templates = HtmlCodeSnippets::get_templates();
+	env.templates_only = templates_next;
+	templates_next = false;
 	if (InputMap::get_singleton()) {
 		Vector<String> project;
 		Vector<String> builtin;
@@ -301,6 +312,11 @@ LangCompletionEnvironment HtmlCodeCompletion::_make_environment() {
 		env.files = files_cache;
 	}
 	return env;
+}
+
+void HtmlCodeCompletion::request_templates() {
+	templates_next = true;
+	request(true);
 }
 
 void HtmlCodeCompletion::request(bool p_forced) {
@@ -386,6 +402,12 @@ Ref<Texture2D> HtmlCodeCompletion::_icon_for(LangCompletionKind p_kind) const {
 		case COMPLETION_ACTION:
 			name = "InputEventAction";
 			break;
+		case COMPLETION_EMMET:
+			name = "ScriptCreate";
+			break;
+		case COMPLETION_TEMPLATE:
+			name = "Script";
+			break;
 		default:
 			break;
 	}
@@ -437,6 +459,8 @@ Color HtmlCodeCompletion::_color_for(LangCompletionKind p_kind) const {
 void HtmlCodeCompletion::_publish(const LangCompletionResult &p_result) {
 	result = p_result;
 	by_label.clear();
+	by_key.clear();
+	has_abbreviation = false;
 	const Ref<LangDocument> doc = owner->get_document();
 	const LineIndex &lines = doc->get_lines();
 	const LangPosition begin = lines.position_at(result.replace.begin);
@@ -446,9 +470,16 @@ void HtmlCodeCompletion::_publish(const LangCompletionResult &p_result) {
 	after_caret = MAX(0, result.word.end - caret_offset);
 	for (int i = 0; i < result.items.size(); i++) {
 		const LangCompletionItem &item = result.items[i];
-		by_label[item.label] = i;
+		if (item.is_snippet) {
+			by_key[item.insert] = i;
+		} else {
+			by_label[item.label] = i;
+		}
+		// The popup closes when its only item is what was typed; an abbreviation is that, so it is shown with its name.
+		const String shown = item.kind == COMPLETION_EMMET ? item.label + "  [Emmet]" : item.label;
+		has_abbreviation = has_abbreviation || item.kind == COMPLETION_EMMET;
 		const Variant value = item.has_color ? Variant(item.color) : Variant();
-		edit->add_code_completion_option(edit_kind_for(item.kind), item.label, item.insert, _color_for(item.kind), _icon_for(item.kind), value, CLAMP(item.rank, 0, 1000000));
+		edit->add_code_completion_option(edit_kind_for(item.kind), shown, item.insert, _color_for(item.kind), _icon_for(item.kind), value, CLAMP(item.rank, 0, 1000000));
 	}
 }
 
@@ -459,24 +490,42 @@ Variant HtmlCodeCompletion::_word_hook(int p_line, int p_column) const {
 	return Vector2i(start_column, 0);
 }
 
+const LangCompletionItem *HtmlCodeCompletion::_item_for(const Dictionary &p_option) const {
+	if (p_option.is_empty()) {
+		return nullptr;
+	}
+	HashMap<String, int>::ConstIterator snippet = by_key.find(String(p_option["insert_text"]));
+	if (snippet) {
+		return &result.items[snippet->value];
+	}
+	HashMap<String, int>::ConstIterator it = by_label.find(String(p_option["display_text"]));
+	return it ? &result.items[it->value] : nullptr;
+}
+
 bool HtmlCodeCompletion::_confirm_hook(bool p_replace, int p_index) {
 	if (!edit || !owner || edit->get_caret_line() != request_line || edit->get_caret_column() < start_column) {
 		return false;
 	}
 	const Dictionary option = edit->get_code_completion_option(p_index);
-	if (option.is_empty()) {
+	const LangCompletionItem *found = _item_for(option);
+	if (!found) {
 		return false;
 	}
-	const String label = option["display_text"];
-	HashMap<String, int>::Iterator it = by_label.find(label);
-	if (!it) {
-		return false;
-	}
-	const LangCompletionItem item = result.items[it->value];
+	const LangCompletionItem item = *found;
 	const int line = request_line;
 	const int caret = edit->get_caret_column();
 	const int line_length = edit->get_line(line).length();
 	const int end = MIN(line_length, p_replace ? caret + after_caret : caret);
+	if (item.is_snippet) {
+		// An Emmet abbreviation or a live template: the snippet goes in, and its fields are stepped with Tab.
+		HtmlCodeSnippets *snippets = owner->get_snippets();
+		if (!snippets) {
+			return false;
+		}
+		snippets->insert(item.snippet, line, start_column, end);
+		suppress_version = edit->get_version();
+		return true;
+	}
 	int back = 0;
 	if (item.insert.ends_with("\"\"") || item.insert.ends_with("()")) {
 		back = 1;
@@ -531,14 +580,11 @@ void HtmlCodeCompletion::draw_card() {
 	}
 	const int selected = edit->get_code_completion_selected_index();
 	const Dictionary option = edit->get_code_completion_option(selected);
-	if (option.is_empty()) {
+	const LangCompletionItem *found = _item_for(option);
+	if (!found) {
 		return;
 	}
-	HashMap<String, int>::Iterator it = by_label.find(String(option["display_text"]));
-	if (!it) {
-		return;
-	}
-	const LangCompletionItem &item = result.items[it->value];
+	const LangCompletionItem &item = *found;
 	String body = item.documentation;
 	String head = item.label;
 	String sub = kind_title(item.kind) + (item.detail.is_empty() ? String() : String(" - ") + item.detail);
