@@ -3,7 +3,8 @@
 #   xvfb-run -a godot --path modules/html_ui/tests/pixel --rendering-driver vulkan --resolution 400x300 -s res://vt_shot.gd -- <page> [--out dir]
 extends SceneTree
 
-const SIZE := Vector2i(400, 300)
+var SIZE := Vector2i(400, 300)
+var fps := 0 # > 0: every frame of the transition at this rate (<page>_f<number>.png), not the page's own times
 
 var view: Control
 var changes: Array = []
@@ -32,12 +33,19 @@ func _run() -> void:
 		if args[i] == "--out" and i + 1 < args.size():
 			i += 1
 			out_dir = args[i]
+		elif args[i] == "--size" and i + 1 < args.size():
+			i += 1
+			SIZE = Vector2i(int(args[i].split("x")[0]), int(args[i].split("x")[1]))
+		elif args[i] == "--fps" and i + 1 < args.size():
+			i += 1
+			fps = int(args[i])
 		else:
 			pages.append(args[i].trim_suffix(".html"))
 		i += 1
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	root.size = SIZE
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	root.size = SIZE
 	for page in pages:
 		for k in 8:
 			await process_frame
@@ -48,6 +56,13 @@ func _run() -> void:
 		var t_meta := _meta(html, "vt-times")
 		for t in (t_meta[0] if t_meta.size() > 0 else "0,150,300").split(","):
 			times.append(int(t))
+		if fps > 0:
+			var duration := int(_meta(html, "vt-duration")[0]) if _meta(html, "vt-duration").size() > 0 else 1000
+			times = []
+			var n := 0
+			while n * 1000.0 / fps <= duration:
+				times.append(n * 1000.0 / fps)
+				n += 1
 		view = ClassDB.instantiate("HtmlView")
 		view.set("content_minimum_size", false)
 		root.add_child(view)
@@ -68,19 +83,24 @@ func _run() -> void:
 		else:
 			transition = view.call("start_view_transition", Callable(self, "_apply"))
 		view.call("process_frame_for_test", 0.0)
-		var now := 0
+		var now := 0.0
+		var frame_number := -1
 		for t in times:
 			if t > now:
 				var step := float(t - now) / 1000.0
 				view.call("process_frame_for_test", step)
 				now = t
+			frame_number += 1
 			for k in 3:
 				await process_frame
 			await RenderingServer.frame_post_draw
 			var img := root.get_texture().get_image()
 			img.convert(Image.FORMAT_RGBA8)
-			img.save_png("%s/%s_t%d.png" % [out_dir, page, t])
-			print("  %s_t%d" % [page, t])
+			if fps > 0:
+				img.save_png("%s/%s_f%04d.png" % [out_dir, page, frame_number])
+			else:
+				img.save_png("%s/%s_t%d.png" % [out_dir, page, int(t)])
+				print("  %s_t%d" % [page, int(t)])
 		root.remove_child(view)
 		view.free()
 		transition = null

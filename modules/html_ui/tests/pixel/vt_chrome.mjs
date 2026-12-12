@@ -43,9 +43,16 @@ function findPlaywright() {
 const argv = process.argv.slice(2);
 let outDir = path.join(HERE, "results", "chrome");
 const pages = [];
+let size = {width: 400, height: 300};
+let fps = 0; // > 0: every frame of the transition at this rate, results/chrome/<page>_f<number>.png (for a video), not the page's own times
 for (let i = 0; i < argv.length; i++) {
 	if (argv[i] === "--out") {
 		outDir = path.resolve(argv[++i]);
+	} else if (argv[i] === "--size") {
+		const [w, h] = argv[++i].split("x").map(Number);
+		size = {width: w, height: h};
+	} else if (argv[i] === "--fps") {
+		fps = Number(argv[++i]);
 	} else {
 		pages.push(argv[i].replace(/\.html$/, ""));
 	}
@@ -72,7 +79,7 @@ if (fs.existsSync(chromeExecutable())) {
 const browser = await launchChrome(launch);
 console.log("vt_chrome: chrome " + browser.version());
 for (const name of pages) {
-	const ctx = await browser.newContext({viewport: {width: 400, height: 300}, deviceScaleFactor: 1});
+	const ctx = await browser.newContext({viewport: size, deviceScaleFactor: 1});
 	const page = await ctx.newPage();
 	page.on("pageerror", (e) => console.error("pageerror: " + e.message));
 	// A page with <meta name="vt-navigate" content="other_page"> is left for that page (a cross-document transition: both have `@view-transition
@@ -89,7 +96,14 @@ for (const name of pages) {
 	});
 	await page.goto(`http://127.0.0.1:${port}/vt/${name}.html`, {waitUntil: "load"});
 	await page.evaluate(() => document.fonts.ready);
-	const times = await page.evaluate(() => (document.querySelector('meta[name="vt-times"]')?.content || "0,150,300").split(",").map(Number));
+	let times = await page.evaluate(() => (document.querySelector('meta[name="vt-times"]')?.content || "0,150,300").split(",").map(Number));
+	const duration = await page.evaluate(() => Number(document.querySelector('meta[name="vt-duration"]')?.content || 0));
+	if (fps > 0) {
+		times = [];
+		for (let t = 0; t <= duration; t += 1000 / fps) {
+			times.push(Math.round(t * 1000) / 1000);
+		}
+	}
 	const target = await page.evaluate(() => document.querySelector('meta[name="vt-navigate"]')?.content || "");
 	if (target) {
 		await page.evaluate((t) => {
@@ -115,8 +129,11 @@ for (const name of pages) {
 			});
 			return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 		}, t);
-		await page.screenshot({path: path.join(outDir, `${name}_t${t}.png`), clip: {x: 0, y: 0, width: 400, height: 300}});
-		console.log(`  ${name}_t${t}`);
+		const label = fps > 0 ? `${name}_f${String(times.indexOf(t)).padStart(4, "0")}` : `${name}_t${t}`;
+		await page.screenshot({path: path.join(outDir, `${label}.png`), clip: {x: 0, y: 0, ...size}});
+		if (fps <= 0) {
+			console.log(`  ${label}`);
+		}
 	}
 	await ctx.close();
 }
