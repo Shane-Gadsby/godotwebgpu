@@ -849,9 +849,9 @@ bool DragDrop::_autoscroll(HtmlView &p_view, double p_delta) {
 		const Vector2 max_scroll = p_view._max_scroll(b);
 		if (b == 0) {
 			r = Rect2(Vector2(), p_view.get_size());
-			const ComputedStyle *root_style = p_view.layout_tree.root() != INVALID_BOX ? p_view.layout_tree.boxes[p_view.layout_tree.root()].style : nullptr;
-			can_y = (!root_style || (root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP)) && max_scroll.y > 0.0f;
-			can_x = (!root_style || (root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP)) && max_scroll.x > 0.0f;
+			const ComputedStyle *root_style = p_view.style_result.viewport_style(p_view.dom);
+			can_y = (!root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP)) && max_scroll.y > 0.0f;
+			can_x = (!root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP)) && max_scroll.x > 0.0f;
 		} else if (box.style && !box.anonymous) {
 			r = box.padding_rect();
 			r.position -= p_view._scroll_of_ancestors(b);

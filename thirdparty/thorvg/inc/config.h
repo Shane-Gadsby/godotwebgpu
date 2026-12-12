@@ -11,6 +11,7 @@
 // Added conditionally if respective modules are enabled.
 //#define THORVG_WEBP_LOADER_SUPPORT
 //#define THORVG_JPG_LOADER_SUPPORT
+//#define THORVG_LOTTIE_LOADER_SUPPORT
 
 // For internal debugging:
 //#define THORVG_LOG_ENABLED

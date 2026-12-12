@@ -168,6 +168,8 @@ struct Node {
 	mutable String display_text;
 	mutable String display_source;
 	mutable uint32_t display_generation = 0;
+	mutable uint64_t display_version = 0; // paragraph translations (view/html_localization.cpp) depend on the siblings: see Dom::version
+	mutable bool display_paragraph = false;
 
 	// Per-node slot for the style engine (index into StyleEngine's computed style storage) and for script data.
 	int32_t style_index = -1;
@@ -183,8 +185,9 @@ class Dom;
 class TextLocalizer {
 public:
 	virtual ~TextLocalizer() {}
-	// Returns true and the text to show when the node is translated; false to show the source.
-	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out) = 0;
+	// Returns true and the text to show when the node is translated; false to show the source. r_paragraph: the text came from the
+	// translation of a whole paragraph, so it depends on the text of the node's siblings and is asked again after any change.
+	virtual bool localize_text(const Dom &p_dom, NodeId p_text_node, String &r_out, bool &r_paragraph) = 0;
 	virtual bool localize_attribute(const Dom &p_dom, NodeId p_element, const StringName &p_name, const String &p_source, String &r_out) = 0;
 };
 
@@ -324,6 +327,7 @@ public:
 	// The localisation hooks. Without a localizer (or for a node it leaves alone) these are the source.
 	void set_localizer(TextLocalizer *p_localizer) { localizer = p_localizer; }
 	void bump_localization() { localization_generation++; }
+	uint32_t get_localization_generation() const { return localization_generation; }
 	const String &get_display_text(NodeId p_text_node) const;
 	String get_display_attribute(NodeId p_element, const StringName &p_name) const; // Empty when the attribute is absent.
 	String get_display_text_content(NodeId p_node) const; // get_text_content() of what is shown.

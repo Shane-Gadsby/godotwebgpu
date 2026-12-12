@@ -263,6 +263,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.white_space_collapse = p.white_space_collapse;
 	s.text_wrap_mode = p.text_wrap_mode;
 	s.word_break = p.word_break;
+	s.line_break = p.line_break;
 	s.overflow_wrap = p.overflow_wrap;
 	s.direction = p.direction;
 	s.writing_mode = p.writing_mode;
@@ -315,6 +316,10 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.font_variation_settings = p.font_variation_settings;
 	s.text_wrap_style = p.text_wrap_style;
 	s.hyphens = p.hyphens;
+	s.hyphenate_character = p.hyphenate_character;
+	s.hyphenate_limit_word = p.hyphenate_limit_word;
+	s.hyphenate_limit_before = p.hyphenate_limit_before;
+	s.hyphenate_limit_after = p.hyphenate_limit_after;
 	s.orphans = p.orphans;
 	s.widows = p.widows;
 	s.text_shadow = p.text_shadow;
@@ -548,6 +553,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_WHITE_SPACE_COLLAPSE, white_space_collapse)
 			CP(CSS_PROP_TEXT_WRAP_MODE, text_wrap_mode)
 			CP(CSS_PROP_WORD_BREAK, word_break)
+			CP(CSS_PROP_LINE_BREAK, line_break)
 			CP(CSS_PROP_OVERFLOW_WRAP, overflow_wrap)
 			CP(CSS_PROP_DIRECTION, direction)
 			CP(CSS_PROP_WRITING_MODE, writing_mode)
@@ -597,6 +603,12 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			CP(CSS_PROP_FONT_VARIATION_SETTINGS, font_variation_settings)
 			CP(CSS_PROP_TEXT_WRAP_STYLE, text_wrap_style)
 			CP(CSS_PROP_HYPHENS, hyphens)
+			CP(CSS_PROP_HYPHENATE_CHARACTER, hyphenate_character)
+		case CSS_PROP_HYPHENATE_LIMIT_CHARS:
+			to.hyphenate_limit_word = from.hyphenate_limit_word;
+			to.hyphenate_limit_before = from.hyphenate_limit_before;
+			to.hyphenate_limit_after = from.hyphenate_limit_after;
+			return;
 		case CSS_PROP_FONT_VARIANT_CAPS:
 			to.font_variant.caps = from.font_variant.caps;
 			return;
@@ -653,6 +665,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.border_image_repeat_y = from.border_image_repeat_y;
 			return;
 			CP(CSS_PROP__GODOT_STYLEBOX, godot_stylebox)
+			CP(CSS_PROP_BOX_DECORATION_BREAK, box_decoration_break)
 			CP(CSS_PROP__GODOT_MATERIAL, godot_material)
 			CP(CSS_PROP__GODOT_SHADER_PARAMS, godot_shader_params)
 			CP(CSS_PROP__GODOT_MATERIAL_MARGIN, godot_material_margin)
@@ -2093,6 +2106,12 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.word_break = (WordBreak)v;
 			return true;
+		case CSS_PROP_LINE_BREAK:
+			if (!kw_only(r, kw_line_break, v)) {
+				return false;
+			}
+			s.line_break = (LineBreak)v;
+			return true;
 		case CSS_PROP_OVERFLOW_WRAP:
 			if (!kw_only(r, kw_overflow_wrap, v)) {
 				return false;
@@ -2893,12 +2912,57 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.text_wrap_style = (uint8_t)v;
 			return true;
+		case CSS_PROP_BOX_DECORATION_BREAK:
+			if (!kw_only(r, kw_box_decoration_break, v)) {
+				return false;
+			}
+			s.box_decoration_break = (uint8_t)v;
+			return true;
 		case CSS_PROP_HYPHENS:
 			if (!kw_only(r, kw_hyphens, v)) {
 				return false;
 			}
 			s.hyphens = (uint8_t)v;
 			return true;
+		case CSS_PROP_HYPHENATE_CHARACTER: {
+			// auto | <string>
+			if (r.accept_ident("auto")) {
+				s.hyphenate_character = String();
+				return r.at_end();
+			}
+			const CssToken *k = r.next();
+			if (!k || k->type != CSS_TOKEN_STRING || !r.at_end()) {
+				return false;
+			}
+			s.hyphenate_character = k->value;
+			return true;
+		}
+		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {
+			// [ auto | <integer> ]{1,3}: the shortest word, the letters kept before the hyphen, after it
+			int values[3] = { 0, 0, 0 };
+			int count = 0;
+			while (!r.at_end()) {
+				if (count == 3) {
+					return false;
+				}
+				if (r.accept_ident("auto")) {
+					values[count++] = 0;
+					continue;
+				}
+				double d;
+				if (!css_parse_number(r, ctx, d) || d < 1 || d != Math::floor(d)) {
+					return false;
+				}
+				values[count++] = (int)MIN(d, 255.0);
+			}
+			if (count == 0) {
+				return false;
+			}
+			s.hyphenate_limit_word = (uint8_t)values[0];
+			s.hyphenate_limit_before = (uint8_t)values[1];
+			s.hyphenate_limit_after = (uint8_t)values[2];
+			return true;
+		}
 		case CSS_PROP__WEBKIT_LINE_CLAMP: {
 			if (r.accept_ident("none")) {
 				s.line_clamp = 0;
@@ -4057,6 +4121,9 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	PAINT(outline_offset)
 	LAYOUT(overflow_x)
 	LAYOUT(overflow_y)
+	LAYOUT(overflow_propagated)
+	LAYOUT(propagated_overflow_x)
+	LAYOUT(propagated_overflow_y)
 	PAINT(z_index)
 	PAINT(z_index_auto)
 	PAINT(visibility)
@@ -4079,6 +4146,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(white_space_collapse)
 	LAYOUT(text_wrap_mode)
 	LAYOUT(word_break)
+	LAYOUT(line_break)
 	LAYOUT(overflow_wrap)
 	LAYOUT(direction)
 	LAYOUT(writing_mode)
@@ -4120,6 +4188,11 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(font_variation_settings)
 	LAYOUT(text_wrap_style)
 	LAYOUT(hyphens)
+	LAYOUT(box_decoration_break)
+	LAYOUT(hyphenate_character)
+	LAYOUT(hyphenate_limit_word)
+	LAYOUT(hyphenate_limit_before)
+	LAYOUT(hyphenate_limit_after)
 	PAINT(text_shadow)
 	PAINT(text_decoration_line)
 	PAINT(text_decoration_color)

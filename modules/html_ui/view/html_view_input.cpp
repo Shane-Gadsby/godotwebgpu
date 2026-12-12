@@ -521,6 +521,7 @@ void HtmlView::_set_hover(NodeId p_new, const Ref<InputEventMouse> &p_mouse) {
 		dom.set_state(n, STATE_HOVER, true);
 	}
 	hovered = _ref(p_new);
+	tooltips.hover_changed(*this, p_new);
 	queue_update();
 	_sound_hover(p_new, p_mouse);
 	if (old != INVALID_NODE) {
@@ -741,9 +742,9 @@ BoxId HtmlView::_find_scroll_box(NodeId p_start, const Vector2 &p_delta, bool *r
 		const Vector2 cur = b == 0 ? document_scroll : box.scroll_offset;
 		bool can_y = false, can_x = false;
 		if (b == 0) {
-			const ComputedStyle *root_style = layout_tree.root() != INVALID_BOX ? layout_tree.boxes[layout_tree.root()].style : nullptr;
-			const bool y_allowed = !root_style || (root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP);
-			const bool x_allowed = !root_style || (root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP);
+			const ComputedStyle *root_style = style_result.viewport_style(dom);
+			const bool y_allowed = !root_style || (root_style->specified_overflow_y() != OVERFLOW_HIDDEN && root_style->specified_overflow_y() != OVERFLOW_CLIP);
+			const bool x_allowed = !root_style || (root_style->specified_overflow_x() != OVERFLOW_HIDDEN && root_style->specified_overflow_x() != OVERFLOW_CLIP);
 			can_y = y_allowed && max_scroll.y > 0.0f;
 			can_x = x_allowed && max_scroll.x > 0.0f;
 		} else if (box.style && !box.anonymous) {
@@ -1790,6 +1791,13 @@ void HtmlView::gui_input(const Ref<InputEvent> &p_event) {
 	Control::gui_input(p_event);
 	ERR_FAIL_COND(p_event.is_null());
 	note_input_event(p_event);
+	if (tooltips.is_showing() || tooltips.get_owner() != INVALID_NODE) {
+		Ref<InputEventMouseButton> press = p_event;
+		Ref<InputEventKey> key = p_event;
+		if ((press.is_valid() && press->is_pressed()) || (key.is_valid() && key->is_pressed())) {
+			tooltips.dismiss(*this); // a press, a key or the wheel (a wheel turn is a press of a wheel button)
+		}
+	}
 	if (view_inert) {
 		return; // a screen under another one, or a view the page made inert: no events at all
 	}

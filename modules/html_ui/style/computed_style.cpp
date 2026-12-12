@@ -105,6 +105,21 @@ const ComputedStyle *StyleResult::get(const Dom &p_dom, NodeId p_node) const {
 	return nullptr;
 }
 
+const ComputedStyle *StyleResult::viewport_style(const Dom &p_dom) const {
+	const ComputedStyle *root = get(p_dom, p_dom.get_document_element());
+	if (!root) {
+		return nullptr;
+	}
+	const NodeId body = p_dom.get_body();
+	if (body != INVALID_NODE) {
+		const ComputedStyle *bs = get(p_dom, body);
+		if (bs && bs->overflow_propagated) {
+			return bs;
+		}
+	}
+	return root;
+}
+
 const ComputedStyle *StyleResult::get_pseudo(NodeId p_element, PseudoElement p_which) const {
 	const int32_t *idx = pseudo_index.getptr((uint64_t(p_element) << 8) | uint64_t(p_which));
 	if (!idx || *idx < 0 || *idx >= pseudo_styles.size()) {

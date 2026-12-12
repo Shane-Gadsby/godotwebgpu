@@ -68,6 +68,7 @@ static const CssKeyword kw_unicode_bidi[] = {
 	{ "normal", UNICODE_BIDI_NORMAL }, { "embed", UNICODE_BIDI_EMBED }, { "isolate", UNICODE_BIDI_ISOLATE }, { "bidi-override", UNICODE_BIDI_BIDI_OVERRIDE },
 	{ "isolate-override", UNICODE_BIDI_ISOLATE_OVERRIDE }, { "plaintext", UNICODE_BIDI_PLAINTEXT }
 };
+static const CssKeyword kw_line_break[] = { { "auto", LINE_BREAK_AUTO }, { "loose", LINE_BREAK_LOOSE }, { "normal", LINE_BREAK_NORMAL }, { "strict", LINE_BREAK_STRICT }, { "anywhere", LINE_BREAK_ANYWHERE } };
 static const CssKeyword kw_word_break[] = { { "normal", WORD_BREAK_NORMAL }, { "break-all", WORD_BREAK_BREAK_ALL }, { "keep-all", WORD_BREAK_KEEP_ALL } };
 static const CssKeyword kw_overflow_wrap[] = { { "normal", OVERFLOW_WRAP_NORMAL }, { "break-word", OVERFLOW_WRAP_BREAK_WORD }, { "anywhere", OVERFLOW_WRAP_ANYWHERE } };
 static const CssKeyword kw_direction[] = { { "ltr", DIRECTION_LTR }, { "rtl", DIRECTION_RTL } };
@@ -145,6 +146,7 @@ static const CssKeyword kw_break_between[] = {
 	{ "avoid-column", BREAK_AVOID_COLUMN }, { "column", BREAK_COLUMN }, { "avoid-region", BREAK_AVOID_REGION }, { "region", BREAK_REGION }
 };
 static const CssKeyword kw_break_inside[] = { { "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "avoid-page", BREAK_AVOID_PAGE }, { "avoid-column", BREAK_AVOID_COLUMN }, { "avoid-region", BREAK_AVOID_REGION } };
+static const CssKeyword kw_box_decoration_break[] = { { "slice", 0 }, { "clone", 1 } };
 static const CssKeyword kw_hyphens[] = { { "none", 0 }, { "manual", 1 }, { "auto", 2 } };
 static const CssKeyword kw_border_image_repeat[] = { { "stretch", 0 }, { "repeat", 1 }, { "round", 2 }, { "space", 3 } };
 static const CssKeyword kw_box_orient[] = { { "horizontal", 0 }, { "vertical", 1 }, { "inline-axis", 0 }, { "block-axis", 1 } };

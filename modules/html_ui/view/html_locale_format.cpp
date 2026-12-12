@@ -1,6 +1,6 @@
 /**************************************************************************/
-/*  html_binding.h                                                        */
-/*  html_locale_format.cpp                                                 */
+/*  html_locale_format.cpp                                                */
+/**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
 /*                        https://godotengine.org                         */
@@ -34,6 +34,8 @@
 #include "core/string/translation_server.h"
 #include "servers/text/text_server.h"
 
+#include <cmath>
+
 namespace HtmlUI {
 namespace LocaleFormat {
 
@@ -62,6 +64,7 @@ struct Separators {
 	String group = ",";
 	String decimal = ".";
 	bool indian = false; // 12,34,567
+	bool min_group_2 = false; // 1234 is not grouped, 12,345 is (CLDR minimumGroupingDigits 2)
 	String percent_gap; // between the number and the sign
 };
 
@@ -69,6 +72,16 @@ Separators _separators(const String &p_locale) {
 	const String lang = _language_of(p_locale);
 	const String l = _locale_of(p_locale);
 	Separators s;
+	if (l == "de_ch" || l == "de_li") {
+		s.group = "'"; // ICU 78 writes the apostrophe (the right quotation mark in earlier data)
+		return s;
+	}
+	if (l == "es_mx" || l == "es_us" || l == "es_419") {
+		return s; // as English writes numbers
+	}
+	if (_in(lang, "es it pl hu bg sl et lv be") || l == "pt_pt") {
+		s.min_group_2 = true;
+	}
 	if (_in(lang, "de es it pt nl id tr da el vi ro hr sl")) {
 		s.group = ".";
 		s.decimal = ",";
@@ -109,9 +122,24 @@ String format_number(double p_value, int p_decimals, const String &p_locale) {
 		return p_value < 0 ? String::chr(0x2212) + String::chr(0x221E) : String::chr(0x221E);
 	}
 	const bool negative = p_value < 0.0;
-	String digits = p_decimals >= 0 ? String::num(Math::abs(p_value), p_decimals) : String::num(Math::abs(p_value), 6);
-	if (p_decimals < 0 && digits.find_char('.') >= 0) {
-		digits = digits.rstrip("0").rstrip(".");
+	String digits;
+	if (p_decimals >= 0 && p_decimals <= 9 && Math::abs(p_value) < 1e15) {
+		// A fixed number of decimals, rounded half away from zero and padded with zeros (Intl's minimumFractionDigits).
+		const int64_t scale = (int64_t)Math::pow(10.0, (double)p_decimals);
+		const int64_t scaled = (int64_t)Math::round(Math::abs(p_value) * (double)scale);
+		digits = itos(scaled / scale);
+		if (p_decimals > 0) {
+			String frac = itos(scaled % scale);
+			while (frac.length() < p_decimals) {
+				frac = "0" + frac;
+			}
+			digits += "." + frac;
+		}
+	} else {
+		digits = String::num(Math::abs(p_value), p_decimals >= 0 ? p_decimals : 6);
+		if (p_decimals < 0 && digits.find_char('.') >= 0) {
+			digits = digits.rstrip("0").rstrip(".");
+		}
 	}
 	String whole = digits, frac;
 	const int dot = digits.find_char('.');
@@ -126,7 +154,7 @@ String format_number(double p_value, int p_decimals, const String &p_locale) {
 		const int left = n - 1 - i; // digits still to come
 		if (left > 0) {
 			const bool boundary = sep.indian ? (left == 3 || (left > 3 && (left - 3) % 2 == 0)) : left % 3 == 0;
-			if (boundary) {
+			if (boundary && !(sep.min_group_2 && n < 5)) {
 				grouped += sep.group;
 			}
 		}
@@ -141,10 +169,7 @@ String format_number(double p_value, int p_decimals, const String &p_locale) {
 		out = native.replace("\x01", sep.group).replace("\x02", sep.decimal);
 	}
 	if (negative) {
-		out = String::chr(0x2212) + out; // the Unicode minus sign, as CLDR writes it for every locale but a few
-		if (_in(lang, "en ja zh ko th he hi")) {
-			out = "-" + out.substr(1);
-		}
+		out = String::chr(_in(lang, "sv nb no nn fi hr sl et lt") ? 0x2212 : '-') + out; // CLDR: the Unicode minus sign in a few languages, else the hyphen
 	}
 	return out;
 }
@@ -247,6 +272,381 @@ String format_date(double p_unix_time, const String &p_style, const String &p_lo
 		out = TS->format_number(out, lang); // digits in the language's own
 	}
 	return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Currency
+
+namespace {
+
+struct Currency {
+	const char *code;
+	const char *symbol; // as English writes it
+	const char *narrow;
+	int digits;
+	const char *name_one;
+	const char *name_other;
+};
+
+// The common ones. A code that is not here is written as its code, with two decimals.
+const Currency currencies[] = {
+	{ "USD", "$", "$", 2, "US dollar", "US dollars" },
+	{ "EUR", "\xE2\x82\xAC", "\xE2\x82\xAC", 2, "euro", "euros" },
+	{ "GBP", "\xC2\xA3", "\xC2\xA3", 2, "British pound", "British pounds" },
+	{ "JPY", "\xC2\xA5", "\xC2\xA5", 0, "Japanese yen", "Japanese yen" },
+	{ "CNY", "CN\xC2\xA5", "\xC2\xA5", 2, "Chinese yuan", "Chinese yuan" },
+	{ "KRW", "\xE2\x82\xA9", "\xE2\x82\xA9", 0, "South Korean won", "South Korean won" },
+	{ "INR", "\xE2\x82\xB9", "\xE2\x82\xB9", 2, "Indian rupee", "Indian rupees" },
+	{ "RUB", "RUB", "\xE2\x82\xBD", 2, "Russian ruble", "Russian rubles" },
+	{ "BRL", "R$", "R$", 2, "Brazilian real", "Brazilian reals" },
+	{ "CAD", "CA$", "$", 2, "Canadian dollar", "Canadian dollars" },
+	{ "AUD", "A$", "$", 2, "Australian dollar", "Australian dollars" },
+	{ "NZD", "NZ$", "$", 2, "New Zealand dollar", "New Zealand dollars" },
+	{ "MXN", "MX$", "$", 2, "Mexican peso", "Mexican pesos" },
+	{ "HKD", "HK$", "$", 2, "Hong Kong dollar", "Hong Kong dollars" },
+	{ "TWD", "NT$", "$", 2, "New Taiwan dollar", "New Taiwan dollars" },
+	{ "SGD", "SGD", "$", 2, "Singapore dollar", "Singapore dollars" },
+	{ "CHF", "CHF", "CHF", 2, "Swiss franc", "Swiss francs" },
+	{ "SEK", "SEK", "kr", 2, "Swedish krona", "Swedish kronor" },
+	{ "NOK", "NOK", "kr", 2, "Norwegian krone", "Norwegian kroner" },
+	{ "DKK", "DKK", "kr", 2, "Danish krone", "Danish kroner" },
+	{ "PLN", "PLN", "z\xC5\x82", 2, "Polish zloty", "Polish zlotys" },
+	{ "CZK", "CZK", "K\xC4\x8D", 2, "Czech koruna", "Czech korunas" },
+	{ "HUF", "HUF", "Ft", 2, "Hungarian forint", "Hungarian forints" },
+	{ "TRY", "TRY", "\xE2\x82\xBA", 2, "Turkish lira", "Turkish Lira" },
+	{ "UAH", "UAH", "\xE2\x82\xB4", 2, "Ukrainian hryvnia", "Ukrainian hryvnias" },
+	{ "ILS", "\xE2\x82\xAA", "\xE2\x82\xAA", 2, "Israeli new shekel", "Israeli new shekels" },
+	{ "THB", "THB", "\xE0\xB8\xBF", 2, "Thai baht", "Thai baht" },
+	{ "IDR", "IDR", "Rp", 2, "Indonesian rupiah", "Indonesian rupiahs" },
+	{ "VND", "\xE2\x82\xAB", "\xE2\x82\xAB", 0, "Vietnamese dong", "Vietnamese dong" },
+	{ "PHP", "\xE2\x82\xB1", "\xE2\x82\xB1", 2, "Philippine peso", "Philippine pesos" },
+	{ "SAR", "SAR", "SAR", 2, "Saudi riyal", "Saudi riyals" },
+	{ "AED", "AED", "AED", 2, "United Arab Emirates dirham", "UAE dirhams" },
+	{ "ZAR", "ZAR", "R", 2, "South African rand", "South African rand" },
+	{ "EGP", "EGP", "E\xC2\xA3", 2, "Egyptian pound", "Egyptian pounds" },
+	{ "NGN", "NGN", "\xE2\x82\xA6", 2, "Nigerian naira", "Nigerian nairas" },
+	{ "ARS", "ARS", "$", 2, "Argentine peso", "Argentine pesos" },
+	{ "CLP", "CLP", "$", 0, "Chilean peso", "Chilean pesos" },
+	{ "COP", "COP", "$", 2, "Colombian peso", "Colombian pesos" },
+	{ "KWD", "KWD", "KWD", 3, "Kuwaiti dinar", "Kuwaiti dinars" },
+	{ "BHD", "BHD", "BHD", 3, "Bahraini dinar", "Bahraini dinars" },
+	{ nullptr, nullptr, nullptr, 0, nullptr, nullptr }
+};
+
+const Currency *_currency(const String &p_code) {
+	for (const Currency *c = currencies; c->code; c++) {
+		if (p_code == c->code) {
+			return c;
+		}
+	}
+	return nullptr;
+}
+
+// The currency a locale means when it writes "$" or "¥" without saying which: its region's, else its language's.
+String _home_currency(const String &p_locale) {
+	const String l = _locale_of(p_locale);
+	const int us = l.find_char('_');
+	const String region = us < 0 ? String() : l.substr(us + 1).to_upper();
+	static const char *by_region[][2] = { { "US", "USD" }, { "CA", "CAD" }, { "GB", "GBP" }, { "AU", "AUD" }, { "NZ", "NZD" }, { "JP", "JPY" }, { "CN", "CNY" }, { "KR", "KRW" }, { "IN", "INR" }, { "RU", "RUB" },
+		{ "BR", "BRL" }, { "MX", "MXN" }, { "CH", "CHF" }, { "SE", "SEK" }, { "NO", "NOK" }, { "DK", "DKK" }, { "PL", "PLN" }, { "CZ", "CZK" }, { "HU", "HUF" }, { "TR", "TRY" }, { "TH", "THB" }, { "ID", "IDR" },
+		{ "VN", "VND" }, { "IL", "ILS" }, { "SA", "SAR" }, { "AE", "AED" }, { "ZA", "ZAR" }, { "SG", "SGD" }, { "HK", "HKD" }, { "TW", "TWD" }, { "PH", "PHP" }, { "UA", "UAH" }, { "EG", "EGP" }, { "AR", "ARS" },
+		{ "CL", "CLP" }, { "CO", "COP" }, { "NG", "NGN" }, { "DE", "EUR" }, { "FR", "EUR" }, { "ES", "EUR" }, { "IT", "EUR" }, { "NL", "EUR" }, { "AT", "EUR" }, { "BE", "EUR" }, { "PT", "EUR" }, { "FI", "EUR" },
+		{ "IE", "EUR" }, { "GR", "EUR" }, { nullptr, nullptr } };
+	for (int i = 0; by_region[i][0]; i++) {
+		if (region == by_region[i][0]) {
+			return by_region[i][1];
+		}
+	}
+	static const char *by_language[][2] = { { "en", "USD" }, { "de", "EUR" }, { "fr", "EUR" }, { "es", "EUR" }, { "it", "EUR" }, { "pt", "BRL" }, { "nl", "EUR" }, { "ru", "RUB" }, { "ja", "JPY" }, { "zh", "CNY" },
+		{ "ko", "KRW" }, { "hi", "INR" }, { "sv", "SEK" }, { "nb", "NOK" }, { "no", "NOK" }, { "da", "DKK" }, { "pl", "PLN" }, { "cs", "CZK" }, { "hu", "HUF" }, { "tr", "TRY" }, { "th", "THB" }, { "id", "IDR" },
+		{ "vi", "VND" }, { "he", "ILS" }, { "ar", "SAR" }, { "uk", "UAH" }, { "fi", "EUR" }, { "el", "EUR" }, { nullptr, nullptr } };
+	const String lang = _language_of(p_locale);
+	for (int i = 0; by_language[i][0]; i++) {
+		if (lang == by_language[i][0]) {
+			return by_language[i][1];
+		}
+	}
+	return "USD";
+}
+
+// The symbol a locale writes for a currency: the narrow one for the locale's own currency, the English one elsewhere with the
+// regional differences of "$" and "¥" and, in the languages that mostly write codes, the code.
+String _symbol(const Currency &p_cur, const String &p_locale, bool p_narrow) {
+	const String code = p_cur.code;
+	const String l = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	const bool home = _home_currency(p_locale) == code;
+	if (p_narrow || home) {
+		if (code == "JPY" && lang == "ja") {
+			return String::chr(0xFFE5); // the fullwidth yen sign Japanese text uses
+		}
+		if (code == "CAD" && lang == "nl") {
+			return "C$";
+		}
+		return String::utf8(p_cur.narrow);
+	}
+	const bool us_english = lang == "en" && (l == "en" || l == "en_us" || l == "en_ph");
+	if (code == "USD") {
+		if (us_english || _in(lang, "de ru ja tr hi")) {
+			return "$";
+		}
+		if (lang == "fr") {
+			return "$US";
+		}
+		if (_in(lang, "it pl")) {
+			return "USD";
+		}
+		return "US$";
+	}
+	if (code == "JPY") {
+		if (us_english || _in(lang, "de ru tr")) {
+			return String::chr(0xA5);
+		}
+		if (_in(lang, "fr es it pl sv")) {
+			return "JPY";
+		}
+		return String::utf8("JP\xC2\xA5");
+	}
+	if (lang == "fr") {
+		if (code == "GBP") {
+			return String::utf8("\xC2\xA3GB");
+		}
+		if (code == "CAD" || code == "AUD" || code == "MXN" || code == "NZD" || code == "SGD") {
+			return "$" + code.substr(0, 2);
+		}
+		if (code == "BRL" || code == "KRW" || code == "INR" || code == "ILS" || code == "VND") {
+			return String::utf8(p_cur.symbol);
+		}
+		return code == "EUR" ? String::utf8(p_cur.symbol) : code;
+	}
+	if (_in(lang, "es it pl sv") && code != "EUR" && !(code == "GBP" && lang == "it")) {
+		return code; // these languages write the code for most currencies
+	}
+	if (code == "AUD" && _in(lang, "de pt nl zh ko tr")) {
+		return "AU$";
+	}
+	if (code == "CNY" && lang == "zh") {
+		return String::chr(0xA5);
+	}
+	return String::utf8(p_cur.symbol);
+}
+
+enum CurrencyPlacement {
+	PLACE_PREFIX, // $1,234.50
+	PLACE_PREFIX_GAP, // R$ 1.234,50
+	PLACE_SUFFIX_GAP, // 1.234,50 €
+};
+
+CurrencyPlacement _placement(const String &p_locale) {
+	const String l = _locale_of(p_locale);
+	const String lang = _language_of(p_locale);
+	if (l == "de_ch" || l == "de_li" || lang == "nl" || lang == "id" || l == "pt_br" || l == "pt") {
+		return PLACE_PREFIX_GAP;
+	}
+	if (l == "es_mx" || l == "es_us" || l == "es_419" || l == "es_ar" || l == "es_co" || l == "es_cl") {
+		return PLACE_PREFIX;
+	}
+	if (_in(lang, "de fr es it pt ru pl cs sk sv nb no da fi hu uk bg lt lv et el ro hr sl ca be kk he vi ar")) {
+		return PLACE_SUFFIX_GAP;
+	}
+	return PLACE_PREFIX;
+}
+
+bool _ends_with_letter(const String &p_s) {
+	if (p_s.is_empty()) {
+		return false;
+	}
+	const char32_t c = p_s[p_s.length() - 1];
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 0x100 && c < 0x2000) || (c >= 0x0E00 && c < 0x0E80);
+}
+
+} // namespace
+
+String format_currency(double p_value, const String &p_currency, const String &p_style, const String &p_locale) {
+	const String code = p_currency.strip_edges().to_upper();
+	const Currency *cur = _currency(code);
+	const int digits = cur ? cur->digits : 2;
+	const bool negative = p_value < 0.0 && Math::round(Math::abs(p_value) * Math::pow(10.0, (double)digits)) > 0.0;
+	String number = format_number(Math::abs(p_value), digits, p_locale);
+	String shown_code = code;
+	String label;
+	const String style = p_style.to_lower();
+	if (style == "code") {
+		label = code;
+	} else if (style == "name") {
+		const bool one = digits == 0 && Math::is_equal_approx(Math::abs(p_value), 1.0);
+		label = cur ? String(one ? cur->name_one : cur->name_other) : code;
+	} else if (cur) {
+		label = _symbol(*cur, p_locale, style == "narrow");
+	} else {
+		label = code;
+	}
+	// The sign: the locale's own minus sign, from how it writes -1.
+	String minus = format_number(-1.0, 0, p_locale);
+	minus = minus.substr(0, minus.length() - 1);
+	if (minus.is_empty()) {
+		minus = "-";
+	}
+	const bool accounting = style == "accounting" && negative && _in(_language_of(p_locale), "en ja zh ko hi th");
+	String out;
+	if (style == "name") {
+		out = number + " " + label; // "1,234.50 US dollars"
+		return negative ? minus + out : out;
+	}
+	switch (_placement(p_locale)) {
+		case PLACE_PREFIX:
+			out = label + (_ends_with_letter(label) ? String::chr(0xA0) : String()) + number;
+			break;
+		case PLACE_PREFIX_GAP:
+			out = label + String::chr(0xA0) + number;
+			break;
+		case PLACE_SUFFIX_GAP:
+			out = number + String::chr(0xA0) + label;
+			break;
+	}
+	if (accounting) {
+		return "(" + out + ")";
+	}
+	if (negative) {
+		if (_placement(p_locale) == PLACE_PREFIX_GAP && _language_of(p_locale) == "nl") {
+			return label + String::chr(0xA0) + minus + number; // € -1.234,50
+		}
+		return minus + out;
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Relative time
+
+namespace {
+
+enum RelUnit { REL_SECOND,
+	REL_MINUTE,
+	REL_HOUR,
+	REL_DAY,
+	REL_WEEK,
+	REL_MONTH,
+	REL_QUARTER,
+	REL_YEAR,
+	REL_UNITS };
+
+struct RelData {
+	const char *key; // "en", "en:short", "de" ...
+	const char *future[REL_UNITS][4]; // per unit, per plural form (one, few, many, other): "in {0} days"
+	const char *past[REL_UNITS][4];
+	const char *named[REL_UNITS][5]; // numeric "auto": the word for -2, -1, 0, 1 and 2, where the language has one
+};
+
+#include "html_locale_relative_time_data.h"
+
+const RelData *_find_rel_data(const String &p_key) {
+	for (const RelData &d : rel_data) {
+		if (p_key == d.key) {
+			return &d;
+		}
+	}
+	return nullptr;
+}
+
+// The data of a language in a style; a style it has no data for is its long names, a language not covered is English.
+const RelData *_rel_data(const String &p_lang, const String &p_style) {
+	const RelData *r = nullptr;
+	if (p_style != "long" && (r = _find_rel_data(p_lang + ":" + p_style))) {
+		return r;
+	}
+	if ((r = _find_rel_data(p_lang))) {
+		return r;
+	}
+	if (p_style != "long" && (r = _find_rel_data("en:" + p_style))) {
+		return r;
+	}
+	return &rel_data[0];
+}
+
+// CLDR's plural form of a (non-negative) number, as the index of RelData's forms: 0 one, 1 few, 2 many, 3 other.
+int _rel_plural(const String &p_lang, double p_abs) {
+	const bool integer = Math::is_equal_approx(p_abs, Math::round(p_abs));
+	const int64_t n = (int64_t)Math::round(p_abs);
+	const int64_t m10 = n % 10, m100 = n % 100;
+	if (p_lang == "ru" || p_lang == "uk") {
+		if (!integer) {
+			return 3;
+		}
+		if (m10 == 1 && m100 != 11) {
+			return 0;
+		}
+		return m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14) ? 1 : 2;
+	}
+	if (p_lang == "pl") {
+		if (!integer) {
+			return 3;
+		}
+		if (n == 1) {
+			return 0;
+		}
+		return m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14) ? 1 : 2;
+	}
+	if (p_lang == "cs") {
+		if (!integer) {
+			return 2;
+		}
+		return n == 1 ? 0 : (n >= 2 && n <= 4 ? 1 : 3);
+	}
+	if (_in(p_lang, "ja zh ko id vi th")) {
+		return 3;
+	}
+	if (p_lang == "fr" || p_lang == "pt") {
+		return p_abs < 2.0 ? 0 : 3;
+	}
+	if (p_lang == "hi") {
+		return p_abs <= 1.0 ? 0 : 3;
+	}
+	return integer && n == 1 ? 0 : 3;
+}
+
+int _rel_unit(const String &p_unit) {
+	String u = p_unit.strip_edges().to_lower();
+	if (u.length() > 1 && u.ends_with("s")) {
+		u = u.substr(0, u.length() - 1);
+	}
+	static const char *names[] = { "second", "minute", "hour", "day", "week", "month", "quarter", "year" };
+	for (int i = 0; i < REL_UNITS; i++) {
+		if (u == names[i]) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+} // namespace
+
+String format_relative_time(double p_value, const String &p_unit, const String &p_style, const String &p_numeric, const String &p_locale) {
+	const int unit = _rel_unit(p_unit);
+	if (unit < 0 || Math::is_nan(p_value) || Math::is_inf(p_value)) {
+		return String();
+	}
+	const String lang = _language_of(p_locale);
+	String style = p_style.to_lower();
+	if (style != "short" && style != "narrow") {
+		style = "long";
+	}
+	const RelData *d = _rel_data(lang, style);
+	const bool past = p_value < 0.0 || (p_value == 0.0 && std::signbit(p_value)); // -0 is "ago", as in Intl
+	const double mag = Math::round(Math::abs(p_value) * 1000.0) / 1000.0; // Intl writes up to three decimals
+	if (p_numeric.to_lower() == "auto" && (mag == 0.0 || mag == 1.0 || mag == 2.0)) {
+		const int slot = mag == 0.0 ? 2 : (int)mag * (past ? -1 : 1) + 2;
+		if (d->named[unit][slot]) {
+			return String::utf8(d->named[unit][slot]);
+		}
+	}
+	const int form = _rel_plural(String(d->key).get_slicec(':', 0), mag);
+	const char *const *forms = (past ? d->past : d->future)[unit];
+	const char *pattern = forms[form] ? forms[form] : forms[3];
+	if (!pattern) {
+		return String();
+	}
+	return String::utf8(pattern).replace("{0}", format_number(mag, -1, p_locale));
 }
 
 } // namespace LocaleFormat

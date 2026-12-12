@@ -505,6 +505,26 @@ TEST_CASE("[HtmlUI][CssArt] -godot-stylebox draws a StyleBox behind the content"
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][CssArt] editing the StyleBox a -godot-stylebox names draws it again") {
+	Ref<StyleBoxFlat> flat;
+	flat.instantiate();
+	flat->set_bg_color(Color(0.2f, 0.4f, 0.6f));
+	const String tres = temp_file("live_panel.tres");
+	REQUIRE(ResourceSaver::save(flat, tres) == OK);
+	HtmlView *view = make_view("<div style='width:100px;height:50px;-godot-stylebox:url(" + tres + ")'>x</div>", Size2(400, 300), true);
+	Ref<StyleBoxFlat> loaded = ResourceLoader::load(tres); // the one the view draws: the loader caches it
+	REQUIRE(loaded.is_valid());
+	const uint64_t before = view->get_painter().get_recorded_digest();
+	view->update_now();
+	CHECK(view->get_painter().get_recorded_digest() == before); // nothing changed, nothing is drawn again
+	loaded->set_bg_color(Color(0.9f, 0.1f, 0.1f)); // what the inspector does: the resource emits `changed`
+	view->update_now();
+	CHECK(view->get_painter().get_recorded_digest() != before);
+	// And with the view gone the resource has nothing to call.
+	memdelete(view);
+	loaded->set_bg_color(Color(0.1f, 0.9f, 0.1f));
+}
+
 // ---- -godot-material ----
 
 static String make_glow_material(const String &p_name) {

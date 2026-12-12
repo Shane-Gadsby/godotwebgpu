@@ -456,8 +456,9 @@ public:
 			}
 			return "img";
 		}
-		if (tag == "svg") {
-			return has_accessible_label_attr(p_node) ? "img" : "presentation";
+		if (tag == "svg" || tag == "lottie") {
+			const String *alt = attr(p_node, "alt");
+			return has_accessible_label_attr(p_node) || (alt && !alt->strip_edges().is_empty()) ? "img" : "presentation";
 		}
 		if (tag == "input") {
 			const String t = input_type(p_node);
@@ -754,7 +755,7 @@ public:
 			}
 		}
 		// 2D: the host language's own text alternative.
-		if (tag == "img" || (tag == "input" && input_type(p_node) == "image") || tag == "area") {
+		if (tag == "img" || tag == "lottie" || (tag == "input" && input_type(p_node) == "image") || tag == "area") {
 			const String *alt = attr(p_node, "alt");
 			if (alt && !alt->strip_edges().is_empty()) {
 				return alt->strip_edges();

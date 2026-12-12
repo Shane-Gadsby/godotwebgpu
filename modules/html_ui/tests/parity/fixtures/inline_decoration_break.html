@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_decoration_break</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.t{margin:0 0 8px;width:200px}
+.c{padding:2px 8px 2px 5px;border:3px solid #36c;margin:0 6px 0 4px}
+.k{box-decoration-break:clone}
+.n{padding:0 4px;border:1px solid #c33}
+
+</style>
+</head>
+<body>
+<p class="t" style="width:200px">The quick brown fox jumps over the lazy dog and <span id=a class="c">keeps running through the forest while the sun sets slowly</span> behind the distant hills.</p>
+<p class="t" style="width:200px">The quick brown fox jumps over the lazy dog and <span id=b class="c k">keeps running through the forest while the sun sets slowly</span> behind the distant hills.</p>
+<p class="t" style="width:140px">The quick brown fox jumps over the lazy dog and <span id=c class="c">keeps running through the forest while the sun sets slowly</span> behind the distant hills.</p>
+<p class="t" style="width:140px">The quick brown fox jumps over the lazy dog and <span id=d class="c k">keeps running through the forest while the sun sets slowly</span> behind the distant hills.</p>
+<p class="t" style="width:300px">The quick brown fox jumps over the lazy dog and <span id=e class="c k">keeps running through the forest while the sun sets slowly</span> behind the distant hills.</p>
+<p class="t" style="width:180px">Nested <span id=o class="c k">outer words <span id=i class="n k">inner cloned words that wrap</span> and more outer text</span> end.</p>
+<p class="t" style="width:180px">Mixed <span id=m class="c k">outer cloned <span id=ms class="n">inner sliced words that wrap around</span> done</span> end.</p>
+
+</body>
+</html>
