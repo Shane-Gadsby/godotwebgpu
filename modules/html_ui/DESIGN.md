@@ -377,3 +377,34 @@ applies the theme's per-sound interval, emits `ui_sound_requested`, then plays t
 (so web playback goes through the Sample driver) with the polyphony cap. `_sound_target`/`_sound_hover` own the pointer rules.
 Anything new that opens or closes calls `_ui_sound(SOUND_OPEN/CLOSE, node)`; focus moves made by an open or close are wrapped in
 `ui_sound.quiet_focus`.
+
+## Selectors, cascade and view transitions (tasks 182, 183)
+
+`:has()`: a relative `SelectorList` (`compounds[0].combinator` relates the first compound to the anchor), matched forward by
+`_has_match_from`, a leaf of the style-sharing fingerprint, and spending the selector matcher's 50000-step budget. Invalidation is
+`StyleEngine::Impl::has_entries`: each `HasEntry` lists per compound the classes, ids, attributes and state bits it reads; a change
+at E walks backwards through the relative selector's combinators to the possible anchors (`apply_has_invalidation`). Insertions
+and removals arrive as `INVALIDATE_TREE`, logged by `Dom` only while `set_track_tree_changes(true)` (set when a `:has()` exists).
+`wide` compounds (`:is(.a .b)`, `:nth-child(of S)`, `:lang()`, `:inert`) mark all ancestors, earlier siblings and descendants.
+
+Rank: `declaration_rank` packs tier (3 bits), inline (1), layer (8; 255 unlayered, 1-254 layers in order, 0 presentational
+hints, inverted for `!important`), specificity (8+8+8), scope proximity (8), source order (20). Layers are a `LayerNode` tree
+flattened by `compute_layer_ranks()` (sub-layers, then the layer's own rules). `HtmlView::_add_sheet_entry` is the only
+`@import` resolver (limits, gate, `layer()`); `declare_layers` keeps `@layer a, b;` stated before the first import.
+
+`@scope`: rules parse as nested in `:where(:scope)`; `DeclSet::scope_conds` lists enclosing scopes and `scoped_match` finds the
+nearest matching root with no limit between; the distance is the proximity bits. `@starting-style`: `DeclSet::starting` rules
+are matched only for an element's first style or after `display: none`, and handed to `anim_style_changed` as the before-change
+style; `display` interpolates per CSS Transitions 2.
+
+`::first-letter` is cut in `box_tree.cpp` after fix-ups (`apply_first_letter`, inline or float wrapper over `Box::raw_begin/end`).
+`::first-line` is laid out in `layout_inline`: `build_first_line_plan`, build the paragraph with first-line styles, find the
+first line's end, rebuild with `Ifc::fl_limit` (items split, `metrics_fl` for line 1, `TextFragment::style` to paint).
+
+View transitions (`view/html_view_transition.{h,cpp}`): `ViewTransitions::start` updates, captures each named element's part of
+the display list (nearest named owner) into canvas items through its own `CanvasPainter` (keeping the layout's `fonts_in_use`
+alive), runs the callback, captures the new state, and builds real DOM pseudo-elements (`godot-view-transition`, `godot-vt-*`,
+`data-vt-name`) that `::view-transition-*` selectors map to. UA rules and one `@keyframes` per group are a user-agent-origin sheet.
+While running the page paints into a hidden holder (`paint_parent`); `_sync_visuals` places the snapshots each frame; the
+transition ends when `StyleEngine::node_has_running_animation` is false for every pseudo-element, or on skip.
+
