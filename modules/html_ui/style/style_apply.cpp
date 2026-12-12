@@ -285,6 +285,7 @@ void css_style_inherit_from(const ComputedStyle &p, ComputedStyle &s) {
 	s.list_style_type = p.list_style_type;
 	s.list_style_ref = p.list_style_ref;
 	s.list_style_position = p.list_style_position;
+	s.list_style_image = p.list_style_image;
 	s.border_collapse = p.border_collapse;
 	s.border_spacing_h = p.border_spacing_h;
 	s.border_spacing_v = p.border_spacing_v;
@@ -583,6 +584,7 @@ void css_copy_property(CssProp p, const ComputedStyle &from, ComputedStyle &to) 
 			to.list_style_ref = from.list_style_ref;
 			return;
 			CP(CSS_PROP_LIST_STYLE_POSITION, list_style_position)
+			CP(CSS_PROP_LIST_STYLE_IMAGE, list_style_image)
 			CP(CSS_PROP_BORDER_COLLAPSE, border_collapse)
 			CP(CSS_PROP_CAPTION_SIDE, caption_bottom)
 			CP(CSS_PROP_TABLE_LAYOUT, table_layout_fixed)
@@ -1164,6 +1166,19 @@ bool parse_content(TokenReader &r, const StyleContext &ctx, ComputedStyle &s) {
 			if (!css_parse_url(r, ctx, u)) {
 				return false;
 			}
+			ContentItem it;
+			it.kind = ContentItem::IMAGE;
+			it.text = u;
+			items.push_back(it);
+			counters = true; // the pieces are kept: an image is not text
+		} else if (k->type == CSS_TOKEN_FUNCTION && (css_ascii_eq(k->value, "image-set") || css_ascii_eq(k->value, "-webkit-image-set"))) {
+			ContentItem it;
+			it.kind = ContentItem::IMAGE;
+			if (!css_parse_image_set(r, ctx, it.text, it.resolution)) {
+				return false;
+			}
+			items.push_back(it);
+			counters = true;
 		} else if (k->type == CSS_TOKEN_DELIM && k->value == "/") {
 			// Alt text: "content: url(x) / 'alt'"; drop the rest.
 			break;
@@ -2285,6 +2300,14 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			}
 			s.list_style_position = (uint8_t)v;
 			return true;
+		case CSS_PROP_LIST_STYLE_IMAGE: {
+			BackgroundLayer l;
+			if (!css_parse_image(r, ctx, l) || !r.at_end()) {
+				return false;
+			}
+			s.list_style_image = l;
+			return true;
+		}
 		case CSS_PROP_BORDER_COLLAPSE: {
 			static const CssKeyword kw[] = { { "separate", 0 }, { "collapse", 1 } };
 			if (!kw_only(r, kw, v)) {
@@ -4002,7 +4025,7 @@ bool eq(const CounterOp &a, const CounterOp &b) {
 	return a.name == b.name && a.value == b.value && a.reversed == b.reversed && a.has_value == b.has_value;
 }
 bool eq(const ContentItem &a, const ContentItem &b) {
-	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style && a.style_ref == b.style_ref;
+	return a.kind == b.kind && a.text == b.text && a.name == b.name && a.style == b.style && a.style_ref == b.style_ref && a.resolution == b.resolution;
 }
 bool eq(const AnimationDef &a, const AnimationDef &b) {
 	return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.iteration_count == b.iteration_count && a.direction == b.direction && a.fill_mode == b.fill_mode && a.paused == b.paused && eq(a.easing, b.easing) && a.timeline == b.timeline && a.range_start == b.range_start && a.range_end == b.range_end;
@@ -4169,6 +4192,7 @@ uint8_t css_diff_styles(const ComputedStyle &a, const ComputedStyle &b) {
 	LAYOUT(list_style_type)
 	LAYOUT(list_style_ref)
 	LAYOUT(list_style_position)
+	LAYOUT(list_style_image)
 	LAYOUT(border_collapse)
 	LAYOUT(border_spacing_h)
 	LAYOUT(border_spacing_v)

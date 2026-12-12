@@ -121,6 +121,7 @@ struct ResolvedImage {
 	Vector2 size;
 	Rect2 region; // the pixels' rectangle in the texture rid names
 	Vector2 offset; // where `region` sits inside the `size` rectangle (an AtlasTexture's margin)
+	Vector2 css_size; // the CSS px the image covers when that is not `size` (image-set() picked a denser file, an SVG raster); zero: `size`
 	Ref<Texture2D> texture; // the texture the image was loaded as
 	bool is_valid() const { return rid.is_valid() && size.x > 0.0f && size.y > 0.0f; }
 };

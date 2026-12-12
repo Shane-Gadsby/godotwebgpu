@@ -830,6 +830,8 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref);
 		case CSS_PROP_LIST_STYLE_POSITION:
 			return css_keyword_name(s.list_style_position, kw_list_style_position);
+		case CSS_PROP_LIST_STYLE_IMAGE:
+			return image_source_text(s.list_style_image);
 		case CSS_PROP_BORDER_COLLAPSE:
 			return s.border_collapse ? "collapse" : "separate";
 		case CSS_PROP_CAPTION_SIDE:
@@ -1561,7 +1563,7 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_PLACE_SELF:
 			return align_text(s.align_self) + " " + align_text(s.justify_self);
 		case CSS_PROP_LIST_STYLE:
-			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref) + " " + css_keyword_name(s.list_style_position, kw_list_style_position);
+			return css_counter_style_ref_text(s.list_style_type, s.list_style_ref) + " " + css_keyword_name(s.list_style_position, kw_list_style_position) + " " + image_source_text(s.list_style_image);
 		case CSS_PROP_WHITE_SPACE: {
 			bool nowrap = s.text_wrap_mode == TEXT_NOWRAP;
 			switch (s.white_space_collapse) {

@@ -832,12 +832,14 @@ struct ContentItem {
 		TEXT,
 		COUNTER,
 		COUNTERS,
+		IMAGE, // text: the url; `resolution`: the density an image-set() chose
 	};
 	Kind kind = TEXT;
 	String text; // TEXT: the string. COUNTERS: the separator.
 	StringName name; // COUNTER, COUNTERS: the counter's name.
 	uint8_t style = 3; // list-style-type keyword value (3: decimal), as ComputedStyle::list_style_type (15 or 17: style_ref names it).
 	String style_ref;
+	float resolution = 1.0f;
 };
 
 // Transitions and animations.
@@ -996,6 +998,9 @@ struct ComputedStyle {
 	uint8_t list_style_type = 0; // 0 disc, 1 circle, 2 square, 3 decimal, 4 none ...; 15 a counter style by name, 16 a string, 17 symbols() (list_style_ref)
 	String list_style_ref; // The name, the string or the symbols() text list_style_type 15, 16 or 17 stands for; empty for a keyword.
 	uint8_t list_style_position = 0; // 0 outside, 1 inside
+	BackgroundLayer list_style_image; // list-style-image: none, url() or image-set() (a gradient is kept, and draws as the marker's bullet)
+	String generated_image_url; // a box made for an image in `content` or a list marker: the file it draws (empty: none)
+	float generated_image_resolution = 1.0f; // its image-set() density
 	// Tables (inherited): border-collapse: collapse, border-spacing (horizontal, vertical px), caption-side: bottom.
 	bool border_collapse = false;
 	float border_spacing_h = 0.0f;

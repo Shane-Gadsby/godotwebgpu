@@ -2787,6 +2787,20 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		if (top_rel > bottom_rel) {
 			top_rel = bottom_rel = 0.0f;
 		}
+		if (first_line && has_content && st(p_root).display == DISPLAY_LIST_ITEM) {
+			// An outside marker that is an image sits in the item's first line (Blink puts the marker in the line box with a negative
+			// margin), so the line is at least as tall above the baseline as the image: a marker of text is the line's own strut.
+			for (BoxId mc = b(p_root).first_child; mc != INVALID_BOX; mc = b(mc).next_sibling) {
+				const Box &mb = b(mc);
+				if (mb.pseudo == PSEUDO_ELEMENT_MARKER && mb.type == BOX_BLOCK_CONTAINER && !mb.inline_level && mb.first_child != INVALID_BOX) {
+					const Box &img = b(mb.first_child);
+					if (img.type == BOX_REPLACED && img.style && !img.style->generated_image_url.is_empty()) {
+						top_rel = MIN(top_rel, -img.intrinsic_size.y);
+						bottom_rel = MAX(bottom_rel, 0.0f);
+					}
+				}
+			}
+		}
 		if (forced_end) {
 			has_content = true; // A line that ends with a preserved newline or <br> is never empty.
 		}

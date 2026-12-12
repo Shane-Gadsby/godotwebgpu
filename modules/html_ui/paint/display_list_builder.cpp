@@ -878,12 +878,23 @@ class Builder {
 		if (src.image_kind != BackgroundLayer::IMAGE_URL) {
 			return false;
 		}
+		bi_svg = nullptr;
+		if (svg_is_svg_path(src.url)) {
+			// Rasterised in emit_border_image(), where the border image area (the size an SVG with no size of its own takes) is known.
+			bi_svg = svg_load_file(src.url, ctx.base_path, ctx.gate);
+			return bi_svg != nullptr;
+		}
 		r_img = html_ui_resolve_image(html_ui_load_image(src.url, ctx.base_path, ctx.gate));
+		if (r_img.is_valid()) {
+			r_img.css_size = r_img.size / MAX(0.01f, src.image_resolution); // image-set(): a denser file covers fewer CSS px
+		}
 		return r_img.is_valid();
 	}
+	const SvgFile *bi_svg = nullptr; // the SVG prepare_border_image() found, for the emit_border_image() that follows
 
-	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_img) {
+	void emit_border_image(const Box &p_box, const ComputedStyle &p_style, const ResolvedImage &p_loaded) {
 		const BackgroundLayer &source = p_style.border_image_source;
+		ResolvedImage p_img = p_loaded;
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
 		float outset[4];
@@ -894,8 +905,22 @@ class Builder {
 		if (area.size.x <= 0.0f || area.size.y <= 0.0f) {
 			return;
 		}
-		// The image CSS sees: its own size, or for a gradient the border image area.
-		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size : area.size;
+		if (source.image_kind == BackgroundLayer::IMAGE_URL && svg_is_svg_path(source.url)) {
+			if (!bi_svg) {
+				return;
+			}
+			const Vector2 natural = svg_natural_size(bi_svg->info, area.size);
+			p_img = html_ui_resolve_image(raster_svg(bi_svg->source, natural, Vector2(-1, -1)));
+			if (!p_img.is_valid()) {
+				return;
+			}
+			p_img.css_size = natural;
+		}
+		// The image CSS sees: its own size in CSS px (a denser image-set() file or an SVG raster covers fewer of them than it has
+		// pixels), or for a gradient the border image area. Slices, widths and tiles are worked out in it; only the source
+		// rectangles go back to pixels.
+		const Vector2 isz = source.image_kind == BackgroundLayer::IMAGE_URL ? (p_img.css_size.x > 0.0f ? p_img.css_size : p_img.size) : area.size;
+		const Vector2 px_per_css = source.image_kind == BackgroundLayer::IMAGE_URL ? p_img.size / isz : Vector2(1, 1);
 		// Slices: numbers are px of the image, percentages of its width (left, right) or height (top, bottom); never past the edge.
 		float slice[4];
 		for (int i = 0; i < 4; i++) {
@@ -970,7 +995,7 @@ class Builder {
 						if (++count > 2048) {
 							break;
 						}
-						emit_border_image_piece(source, p_img, isz, Rect2(dest.position + Vector2(tx.x, ty.x), Vector2(tx.y, ty.y)), src, dest, nearest);
+						emit_border_image_piece(source, p_img, isz, Rect2(dest.position + Vector2(tx.x, ty.x), Vector2(tx.y, ty.y)), Rect2(src.position * px_per_css, src.size * px_per_css), dest, nearest);
 					}
 				}
 			}
@@ -1331,8 +1356,30 @@ class Builder {
 		}
 	}
 
+	// An image of a `content` value or a list marker: drawn over the box's content rectangle, which has its natural size.
+	void emit_generated_image(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content, const String &p_url, float p_resolution) {
+		const Rect2 c = p_content.rect;
+		if (c.size.x <= 0.0f || c.size.y <= 0.0f) {
+			return;
+		}
+		if (svg_is_svg_path(p_url)) {
+			if (const SvgFile *file = svg_load_file(p_url, ctx.base_path, ctx.gate)) {
+				emit_svg_image(p_id, p_style, p_content, *file);
+			}
+			return;
+		}
+		const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(p_url, ctx.base_path, ctx.gate));
+		if (img.is_valid()) {
+			emit_fitted_image(p_id, p_style, p_content, img, img.size / MAX(0.01f, p_resolution));
+		}
+	}
+
 	void emit_replaced_content(BoxId p_id, const ComputedStyle &p_style, const RoundedRect &p_content) {
 		const Box &b = box(p_id);
+		if (b.type == BOX_REPLACED && b.style && !b.style->generated_image_url.is_empty()) {
+			emit_generated_image(p_id, p_style, p_content, b.style->generated_image_url, b.style->generated_image_resolution);
+			return;
+		}
 		if (b.type == BOX_REPLACED && b.pseudo == PSEUDO_ELEMENT_BEFORE) {
 			emit_broken_image_icon(p_content.rect.position); // the icon of a broken image that has alt text
 			return;

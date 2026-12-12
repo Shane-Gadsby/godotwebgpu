@@ -142,4 +142,79 @@ TEST_CASE("[HtmlUI][Media233] an img with srcset is as big as its file over the 
 	memdelete(view);
 }
 
+// The boxes of a view that are replaced images made for content or a list marker, in tree order, as their border rectangles.
+static Vector<Rect2> generated_images(HtmlView *p_view) {
+	Vector<Rect2> out;
+	for (const Box &b : p_view->get_layout_tree().boxes) {
+		if (b.type == BOX_REPLACED && b.style && !b.style->generated_image_url.is_empty()) {
+			out.push_back(b.border_rect);
+		}
+	}
+	return out;
+}
+
+TEST_CASE("[HtmlUI][Media233] content: url() and image-set() make an inline image of the file's size over its density") {
+	write_png("user://m233_24.png", 24);
+	write_png("user://m233_48.png", 48);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(2.0f);
+	view->load_html_string("<style>.a::before{content:url(user://m233_24.png)} .b::before{content:image-set(url(user://m233_24.png) 1x, url(user://m233_48.png) 2x) 'x' url(user://m233_24.png)} .c::before{content:url(user://m233_missing.png)}</style>"
+						   "<p class=a>one</p><p class=b>two</p><p class=c>three</p>");
+	view->update_now();
+	const Vector<Rect2> images = generated_images(view);
+	REQUIRE(images.size() == 3); // the missing file makes nothing
+	CHECK(images[0].size == Size2(24, 24));
+	CHECK(images[1].size == Size2(24, 24)); // 48 px at 2x
+	CHECK(images[2].size == Size2(24, 24));
+	CHECK(images[2].position.x > images[1].position.x + 24.0f); // after the text between them
+	view->set_raster_scale(1.0f);
+	view->update_now();
+	const Vector<Rect2> at_one = generated_images(view);
+	REQUIRE(at_one.size() == 3);
+	CHECK(at_one[1].size == Size2(24, 24)); // the 1x file
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] a list-style-image is the marker, 7 px from the text, and a missing one leaves the bullet") {
+	write_png("user://m233_24.png", 24);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(1.0f);
+	view->load_html_string("<body style='margin:0'><ul style='margin:0;padding:0 0 0 40px'><li id=a style='list-style-image:url(user://m233_24.png)'>one</li><li id=b style='list-style-image:url(user://m233_missing.png)'>two</li>"
+						   "<li id=c style='list-style: url(user://m233_24.png) inside'>three</li></ul></body>");
+	view->update_now();
+	const Vector<Rect2> images = generated_images(view);
+	REQUIRE(images.size() == 2);
+	CHECK(images[0].size == Size2(24, 24));
+	CHECK(images[0].position.x + 24.0f + 7.0f == doctest::Approx(40.0f)); // outside: the marker ends 7 px before the item
+	CHECK(images[1].position.x == doctest::Approx(40.0f)); // inside: the first thing in the item
+	// The first line holds the image above its baseline: the item is as tall as the image.
+	CHECK(border_rect_of(view, "a").size.y >= 24.0f);
+	// The one that did not load has the bullet's marker box.
+	bool bullet = false;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		bullet = bullet || (b.pseudo == PSEUDO_ELEMENT_MARKER && b.type == BOX_TEXT && b.text.length() > 0);
+	}
+	CHECK(bullet);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] list-style-image parses, inherits and follows the device ratio") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->set_raster_scale(2.0f);
+	view->load_html_string("<ul style='list-style-image: image-set(url(a.png) 1x, url(b.png) 2x)'><li id=x>one</li></ul><ul style='list-style: url(c.png) inside'><li id=y>two</li></ul><ul style='list-style: none'><li id=z>three</li></ul>");
+	view->update_now();
+	CHECK(view->get_element_by_id("x")->get_computed_style("list-style-image").contains("b.png"));
+	CHECK(view->get_element_by_id("y")->get_computed_style("list-style-image").contains("c.png"));
+	CHECK(view->get_element_by_id("y")->get_computed_style("list-style-position") == "inside");
+	CHECK(view->get_element_by_id("z")->get_computed_style("list-style-image") == "none");
+	CHECK(view->get_element_by_id("z")->get_computed_style("list-style-type") == "none");
+	view->set_raster_scale(1.0f);
+	view->update_now();
+	CHECK(view->get_element_by_id("x")->get_computed_style("list-style-image").contains("a.png"));
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMedia233

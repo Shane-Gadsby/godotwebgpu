@@ -823,6 +823,49 @@ String evaluate_content(FlowCtx &p_ctx, const ComputedStyle &p_style, NodeId p_c
 	return text;
 }
 
+// An image of a `content` value or a list marker, as an inline replaced box of p_url's natural size (a denser image-set() file
+// covers fewer CSS px). INVALID_BOX when it does not load. The painter finds the file in the box's anonymous style.
+bool generated_image_natural(FlowCtx &p_ctx, const String &p_url, float p_resolution, Vector2 &r_size) {
+	Vector2 size;
+	if (svg_is_svg_path(p_url)) {
+		const SvgFile *file = svg_load_file(p_url, p_ctx.eng.base_path, p_ctx.eng.gate);
+		if (!file) {
+			return false;
+		}
+		size = Vector2(file->info.width, file->info.height);
+		if (size.x <= 0.0f && size.y > 0.0f && file->info.ratio > 0.0f) {
+			size.x = size.y * file->info.ratio;
+		} else if (size.y <= 0.0f && size.x > 0.0f && file->info.ratio > 0.0f) {
+			size.y = size.x / file->info.ratio;
+		}
+	} else {
+		Ref<Texture2D> tex = html_ui_load_image(p_url, p_ctx.eng.base_path, p_ctx.eng.gate);
+		if (tex.is_null()) {
+			return false;
+		}
+		size = Vector2(tex->get_width(), tex->get_height()) / MAX(0.01f, p_resolution);
+	}
+	r_size = size;
+	return size.x > 0.0f && size.y > 0.0f;
+}
+
+BoxId add_generated_image(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_parent_style, PseudoElement p_pseudo, const String &p_url, float p_resolution, float p_margin_end) {
+	Vector2 size;
+	if (!generated_image_natural(p_ctx, p_url, p_resolution, size)) {
+		return INVALID_BOX;
+	}
+	ComputedStyle *st = p_ctx.make_anonymous_style(p_parent_style, DISPLAY_INLINE_BLOCK);
+	st->generated_image_url = p_url;
+	st->generated_image_resolution = p_resolution;
+	st->margin[1] = Length::make_px(p_margin_end);
+	BoxId id = add_box(p_ctx, BOX_REPLACED, p_node, st, p_pseudo, false);
+	p_ctx.b(id).inline_level = true;
+	p_ctx.b(id).intrinsic_size = size;
+	p_ctx.b(id).intrinsic_ratio = size.x / size.y;
+	append_child_box(p_ctx, p_parent, id);
+	return id;
+}
+
 String list_marker_text(FlowCtx &p_ctx, NodeId p_li, const ComputedStyle &p_style, const ComputedStyle *p_marker_style) {
 	if (p_marker_style && !p_marker_style->content_none) {
 		return evaluate_content(p_ctx, *p_marker_style, p_li);
@@ -891,6 +934,35 @@ void build_pseudo(FlowCtx &p_ctx, BoxId p_parent, NodeId p_element, PseudoElemen
 	p_ctx.b(id).inline_level = inline_level;
 	p_ctx.b(id).establishes_bfc = !(d == DISPLAY_INLINE || d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) || ps->overflow_x == OVERFLOW_HIDDEN || ps->overflow_x == OVERFLOW_SCROLL || ps->overflow_x == OVERFLOW_AUTO || ps->position == POSITION_ABSOLUTE || ps->position == POSITION_FIXED;
 	append_child_box(p_ctx, p_parent, id);
+	bool has_image = false;
+	for (const ContentItem &it : ps->content_items) {
+		has_image = has_image || it.kind == ContentItem::IMAGE;
+	}
+	if (has_image) {
+		// An image among the pieces: the text of each run, then the image as an inline replaced box, in order.
+		String run;
+		auto flush = [&]() {
+			if (!run.is_empty()) {
+				BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
+				p_ctx.b(t).inline_level = true;
+				p_ctx.b(t).text = run;
+				append_child_box(p_ctx, id, t);
+				run = String();
+			}
+		};
+		for (const ContentItem &it : ps->content_items) {
+			if (it.kind == ContentItem::IMAGE) {
+				flush();
+				add_generated_image(p_ctx, id, p_element, ps, p_which, it.text, it.resolution, 0.0f);
+			} else {
+				ComputedStyle one;
+				one.content_items.push_back(it);
+				run += evaluate_content(p_ctx, one, p_element);
+			}
+		}
+		flush();
+		return;
+	}
 	if (!content.is_empty()) {
 		BoxId t = add_box(p_ctx, BOX_TEXT, INVALID_NODE, ps, p_which, true);
 		p_ctx.b(t).inline_level = true;
@@ -903,6 +975,29 @@ void build_list_marker(FlowCtx &p_ctx, BoxId p_item_box, NodeId p_li, const Comp
 	const ComputedStyle *ms = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER);
 	if (!ms) {
 		ms = p_li_style;
+	}
+	// list-style-image: the image is the marker when it loads (7 px of padding after it, as Blink's marker has), else the type's.
+	const bool has_marker_content = p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER) && !p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER)->content_none;
+	Vector2 marker_image_size;
+	if (!has_marker_content && p_li_style->list_style_image.image_kind == BackgroundLayer::IMAGE_URL && generated_image_natural(p_ctx, p_li_style->list_style_image.url, p_li_style->list_style_image.image_resolution, marker_image_size)) {
+		const BackgroundLayer &li = p_li_style->list_style_image;
+		const bool inside = p_li_style->list_style_position == 1;
+		BoxId holder;
+		if (inside) {
+			holder = add_box(p_ctx, BOX_INLINE, p_li, ms, PSEUDO_ELEMENT_MARKER, false);
+			p_ctx.b(holder).inline_level = true;
+		} else {
+			ComputedStyle *as = p_ctx.make_anonymous_style(ms, DISPLAY_BLOCK);
+			as->white_space_collapse = WS_PRESERVE;
+			as->text_wrap_mode = TEXT_NOWRAP;
+			holder = add_box(p_ctx, BOX_BLOCK_CONTAINER, p_li, as, PSEUDO_ELEMENT_MARKER, true);
+			p_ctx.b(holder).establishes_bfc = true;
+			p_ctx.b(holder).has_inline_children = true;
+		}
+		const ComputedStyle *holder_style = p_ctx.b(holder).style;
+		add_generated_image(p_ctx, holder, p_li, holder_style, PSEUDO_ELEMENT_MARKER, li.url, li.image_resolution, 7.0f);
+		append_child_box(p_ctx, p_item_box, holder);
+		return;
 	}
 	String text = list_marker_text(p_ctx, p_li, *p_li_style, p_ctx.styles.get_pseudo(p_li, PSEUDO_ELEMENT_MARKER));
 	if (text.is_empty()) {
