@@ -380,6 +380,7 @@ public:
 	void size_axis(int p_ax, float p_avail, bool p_max_content);
 	void stretch_auto_tracks(int p_ax, float p_final_avail);
 	void position_tracks(int p_ax, float p_inner);
+	void record_used_tracks();
 	float tracks_total(int p_ax) const;
 	float clamp_content(int p_ax, float p_value);
 
@@ -2100,6 +2101,52 @@ void GridLayout::set_baselines() {
 	self.last_baseline = baseline_of(items[pick], true);
 }
 
+void GridLayout::record_used_tracks() {
+	Box &self = e.box(id);
+	for (int ax = 0; ax < 2; ax++) {
+		GridUsedAxis &u = self.grid_used[ax];
+		const GridTrackList &list = ax == 0 ? style.grid_template_columns : style.grid_template_rows;
+		if (list.masonry || (list.subgrid && !sub_axis[ax]) || tracks[ax].is_empty()) {
+			u.valid = false;
+			continue;
+		}
+		u.valid = true;
+		u.subgrid = list.subgrid;
+		const int n = (int)tracks[ax].size();
+		u.sizes.resize(n);
+		for (int i = 0; i < n; i++) {
+			u.sizes.set(i, tracks[ax][i].size);
+		}
+		// The names of the lines the template gives (the subgrid's own, not the ones it takes from its parent).
+		bool any = false;
+		Vector<String> names;
+		names.resize(n + 1);
+		for (int i = 0; i <= n; i++) {
+			Vector<StringName> line;
+			if (u.subgrid) {
+				if (i < list.tracks.size()) {
+					line = list.tracks[i].line_names_before;
+				} else if (!list.repeats.is_empty() && !list.repeats[0].tracks.is_empty()) {
+					const GridRepeat &rep = list.repeats[0];
+					line = rep.tracks[(i - list.tracks.size()) % rep.tracks.size()].line_names_before;
+				}
+			} else {
+				const int j = i - offset[ax];
+				if (j >= 0 && j < (int)exp[ax].lines.size()) {
+					line = exp[ax].lines[j];
+				}
+			}
+			String text;
+			for (const StringName &nm : line) {
+				text += (text.is_empty() ? "" : " ") + String(nm);
+			}
+			any = any || !text.is_empty();
+			names.set(i, text);
+		}
+		u.names = any || u.subgrid ? names : Vector<String>();
+	}
+}
+
 void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) {
 	cs = resolve_container_sizes(e, id, p_space, p_cb_w, p_cb_h, true);
 	content_size[0] = cs.content_w;
@@ -2110,6 +2157,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
 	if (style.grid_template_rows.masonry && !style.grid_template_columns.masonry) {
+		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
 		run_masonry(p_cb_h);
 		return;
 	}
@@ -2233,6 +2281,7 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
 	place_out_of_flow(content_origin);
 	set_baselines();
+	record_used_tracks();
 }
 
 // CSS Grid 3: `grid-template-rows: masonry`. The columns are an ordinary grid axis; in the other axis the items are not in rows but

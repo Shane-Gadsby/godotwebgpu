@@ -141,5 +141,258 @@
   "off": 0.03,
   "mean": 4.5,
   "blur": 1.5
+ },
+ "form_button_active": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
+ },
+ "form_styled": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 0.4,
+  "region": [
+   0,
+   0,
+   300,
+   300
+  ]
+ },
+ "form_select_hover": {
+  "channel": 24,
+  "off": 0.006,
+  "mean": 0.8,
+  "region": [
+   0,
+   0,
+   310,
+   90
+  ]
+ },
+ "form_check_focus": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 1.5,
+  "region": [
+   0,
+   0,
+   180,
+   72
+  ]
+ },
+ "form_check_active": {
+  "channel": 24,
+  "off": 0.019,
+  "mean": 1.1,
+  "region": [
+   0,
+   0,
+   180,
+   72
+  ]
+ },
+ "form_select_rest": {
+  "channel": 24,
+  "off": 0.006,
+  "mean": 0.8,
+  "region": [
+   0,
+   0,
+   310,
+   90
+  ]
+ },
+ "form_check_rest": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 0.8,
+  "region": [
+   0,
+   0,
+   180,
+   72
+  ]
+ },
+ "form_select_focus": {
+  "channel": 24,
+  "off": 0.008,
+  "mean": 0.9,
+  "region": [
+   0,
+   0,
+   310,
+   90
+  ]
+ },
+ "form_text_hover": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   360,
+   240
+  ]
+ },
+ "form_dark_check": {
+  "channel": 24,
+  "off": 0.014,
+  "mean": 1.0,
+  "region": [
+   0,
+   0,
+   180,
+   72
+  ]
+ },
+ "form_text_rest": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   360,
+   240
+  ]
+ },
+ "form_button_hover": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
+ },
+ "form_dark_button_hover": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
+ },
+ "form_dark_select": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 1.4,
+  "region": [
+   0,
+   0,
+   310,
+   90
+  ]
+ },
+ "form_dark_styled": {
+  "channel": 24,
+  "off": 0.007,
+  "mean": 0.6,
+  "region": [
+   0,
+   0,
+   300,
+   300
+  ]
+ },
+ "form_check_hover": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 0.8,
+  "region": [
+   0,
+   0,
+   180,
+   72
+  ]
+ },
+ "form_dark_button": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
+ },
+ "form_text_focus": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   360,
+   240
+  ]
+ },
+ "form_bars_rest": {
+  "channel": 24,
+  "off": 0.022,
+  "mean": 1.6,
+  "region": [
+   0,
+   0,
+   340,
+   115
+  ]
+ },
+ "form_dark_bars": {
+  "channel": 24,
+  "off": 0.016,
+  "mean": 1.2,
+  "region": [
+   0,
+   0,
+   340,
+   115
+  ]
+ },
+ "form_dark_text": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   360,
+   240
+  ]
+ },
+ "form_button_focus": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
+ },
+ "form_button_rest": {
+  "channel": 24,
+  "off": 0.003,
+  "mean": 0.2,
+  "region": [
+   0,
+   0,
+   280,
+   130
+  ]
  }
 }

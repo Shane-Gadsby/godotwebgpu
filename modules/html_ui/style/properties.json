@@ -235,6 +235,8 @@
 {"name": "caret-color", "inherited": 1, "initial": "auto", "anim": "discrete"},
 {"name": "resize", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "content-visibility", "inherited": 0, "initial": "visible", "anim": "discrete"},
+{"name": "color-scheme", "inherited": 1, "initial": "normal", "anim": "discrete"},
+{"name": "-godot-edge-color", "inherited": 0, "initial": "transparent", "anim": "discrete"},
 {"name": "-godot-focus-wrap", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-focus-group", "inherited": 0, "initial": "none", "anim": "discrete"},
 {"name": "-godot-hold-duration", "inherited": 0, "initial": "0s", "anim": "discrete"},

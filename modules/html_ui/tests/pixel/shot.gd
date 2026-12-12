@@ -61,6 +61,7 @@ func _run() -> void:
 		view.size = Vector2(SIZE)
 		view.call("load_html_string", FileAccess.get_file_as_string(path), path)
 		view.call("update_now")
+		await _apply_states(view)
 		# Let the canvas items reach the screen: a few frames, then read the window back.
 		for k in 4:
 			await process_frame
@@ -77,3 +78,49 @@ func _run() -> void:
 		view.free()
 	print("shot: %d fixtures, %d failed -> %s" % [names.size(), failed, out_dir])
 	quit(1 if failed else 0)
+
+# A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
+# focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time.
+func _apply_states(view: Control) -> void:
+	var meta = view.call("query_selector", 'meta[name="godot-state"]')
+	if meta == null:
+		return
+	for item in String(meta.get_attribute("content")).split(";", false):
+		var p: PackedStringArray = item.strip_edges().split(":")
+		var e = view.call("query_selector", p[1])
+		if e == null:
+			printerr("shot: godot-state: no element ", p[1])
+			continue
+		var r: Rect2 = e.get_bounding_rect()
+		var c := r.position + r.size / 2.0
+		match p[0]:
+			"hover":
+				_mouse_move(c)
+			"active":
+				_mouse_move(c)
+				await process_frame
+				_mouse_button(c, true)
+			"focus":
+				e.focus()
+			"focusvisible":
+				# Focus reached from the keyboard: a step forward and one back (Tab, Shift+Tab) ends on the element with the ring showing.
+				e.focus()
+				view.call("focus_next_element", false)
+				view.call("focus_next_element", true)
+	for k in 4:
+		await process_frame
+
+func _mouse_move(p: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = p
+	ev.global_position = p
+	Input.parse_input_event(ev)
+
+func _mouse_button(p: Vector2, down: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.position = p
+	ev.global_position = p
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = down
+	ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	Input.parse_input_event(ev)

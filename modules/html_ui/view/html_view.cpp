@@ -155,7 +155,9 @@ String HtmlView::_document_path() const {
 void HtmlView::_on_document_changed() {
 	// Hot reload: the file changed on disk (or the source was edited in the inspector).
 	if (document.is_valid()) {
+		suppress_navigation_transition = true; // the same page, changed: not a navigation
 		load_html_string(document->get_source(), document->get_path());
+		suppress_navigation_transition = false;
 	}
 }
 
@@ -355,7 +357,7 @@ void HtmlView::_rebuild_sheet_entries() {
 }
 
 void HtmlView::load_html_string(const String &p_html, const String &p_base_path) {
-	view_transitions.clear(*this); // before the DOM it added its elements to goes
+	view_transitions.before_load(*this, p_html); // ends a running transition, before the DOM it added its elements to goes; or keeps the old page for one
 	bindings.clear(*this); // binding
 	components.clear(*this, true); // components
 	_clear_interaction_state();
@@ -496,6 +498,7 @@ void HtmlView::note_node_changed(NodeId p_node) {
 
 void HtmlView::update_now() {
 	_update(true);
+	view_transitions.navigation_commit(*this); // a page that replaced another: its first update
 	_refresh_overflow_report(); // localisation
 }
 
@@ -750,6 +753,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		display_list_serial++;
 		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
@@ -1451,7 +1455,7 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	if (prop != CSS_PROP_INVALID) {
 		const ComputedStyle *style = style_result.get(dom, p_element->node);
 		String used;
-		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, prop, used)) {
 			return used;
 		}
 	}
@@ -2191,6 +2195,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "virtual_cursor_enabled"), "set_virtual_cursor_enabled", "get_virtual_cursor_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "virtual_cursor_speed", PROPERTY_HINT_RANGE, "0,4000,1,or_greater,suffix:px/s"), "set_virtual_cursor_speed", "get_virtual_cursor_speed");
 
+	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 

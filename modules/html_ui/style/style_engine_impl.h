@@ -42,6 +42,7 @@ struct ExpandedDecl {
 	uint16_t prop = CSS_PROP_INVALID; // A longhand, a shorthand (only when has_var: expanded at computed-value time), or CSS_PROP_CUSTOM.
 	bool important = false;
 	bool has_var = false;
+	bool revert_layer = false; // the value is `revert-layer`: the computed value depends on rules lower in the cascade than the winner
 	bool uses_cq = false; // A container query length unit (cqw...) in the value: the computed value depends on the container's size.
 	StringName custom; // CSS_PROP_CUSTOM: the property name.
 	CssTokenList value;
@@ -108,7 +109,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
-	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4): the rule applies only for those appearances (see collect_matches()).
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -149,7 +150,11 @@ struct CascadeResult {
 	LocalVector<uint16_t> touched;
 	HashMap<StringName, Winner> custom;
 	Vector<const DeclSet *> sets; // Every set that matched (for the editor).
+	bool styled_control = false; // An author border or background took the native look of a themed control away (collect_matches()).
+	bool revert_layer_seen = false; // a `revert-layer` declaration matched: no style sharing, the winners do not say what it rolls back to
+	bool starting = false; // collected with the @starting-style rules (what `revert-layer` re-collects with)
 	void clear() {
+		styled_control = false;
 		for (uint16_t p : touched) {
 			winners[p] = Winner();
 			ua_winners[p] = Winner();
@@ -157,6 +162,7 @@ struct CascadeResult {
 		touched.clear();
 		custom.clear();
 		sets.clear();
+		revert_layer_seen = false;
 	}
 };
 
@@ -337,6 +343,21 @@ struct StyleEngine::Impl {
 	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
 	bool ua_quirks_parsed = false;
 	bool quirks_mode = false;
+	// In quirks mode ids and classes match without regard to case: the rule index, the ancestor filter and the sharing fingerprint
+	// key them lower-cased (quirk_name()), and the invalidation sets are widened to every class or id selector.
+	mutable HashMap<StringName, StringName> quirk_names;
+	StringName quirk_name(const StringName &p_name) const {
+		if (!quirks_mode) {
+			return p_name;
+		}
+		const StringName *known = quirk_names.getptr(p_name);
+		if (known) {
+			return *known;
+		}
+		const StringName lower = StringName(String(p_name).to_lower());
+		quirk_names.insert(p_name, lower);
+		return lower;
+	}
 	uint64_t link_colors_signature = 0; // of the body's link and alink colours: -webkit-link reads them
 
 	// Rule index.
@@ -376,6 +397,7 @@ struct StyleEngine::Impl {
 	// depends on layout, and a size change restyles the container's subtree only when it could change the result.
 	LocalVector<ContainerCondition> container_conditions;
 	LocalVector<int> container_stack; // While rebuild_index() walks nested @container rules.
+	bool view_transition_navigation = false; // @view-transition { navigation: auto }
 	bool has_container_rules = false;
 	bool has_container_pseudo_rules = false; // A pseudo-element rule inside @container: it queries its own originating element.
 	bool has_cq_units = false; // Some declaration uses cqw, cqh, cqi, cqb, cqmin or cqmax.
@@ -403,6 +425,8 @@ struct StyleEngine::Impl {
 	};
 	HashMap<StringName, uint8_t> inv_class;
 	HashMap<StringName, uint8_t> inv_id;
+	uint8_t inv_class_union = 0; // every flag of inv_class (and of inv_id), for a document that matches names without regard to case
+	uint8_t inv_id_union = 0;
 	HashMap<StringName, uint8_t> inv_attr;
 	uint8_t inv_class_any = 0, inv_id_any = 0, inv_attr_any = 0;
 	uint32_t inv_state_descendants = 0, inv_state_siblings = 0;
@@ -556,6 +580,7 @@ struct StyleEngine::Impl {
 	HashMap<uint64_t, ElementShare> element_shares; // (fingerprint id << 32 | parent style class) -> the donor's share_key.
 	StyleEngine::SharingStats sharing_stats;
 	void fp_collect_selector(const Selector &p_selector);
+	void fp_add_quirk_link_leaf();
 	void fp_add_leaf(const SimpleSelector &p_simple, const CompoundSelector &p_compound);
 	void fp_reset();
 	void fp_reset_tables();
@@ -571,13 +596,17 @@ struct StyleEngine::Impl {
 
 	// Scratch.
 	CascadeResult cascade;
+	CascadeResult rollback_cascade; // `revert-layer`: the cascade of one element and property without the layers it rolls back (compute_style)
+	int revert_cap_prop = -1; // while it is collected: the property, and the layer key from which declarations are left out
+	uint32_t revert_cap_key = 0;
 	CascadeResult starting_cascade; // The cascade with @starting-style rules, for the style an element is first shown with.
 	AncestorFilter filter;
 
 	// ---- index (style_engine.cpp) ----
 	void ensure_index();
 	void rebuild_index();
-	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare);
+	void register_sheet(const CssStyleSheetData *p_sheet, CascadeOrigin p_origin, bool p_in_layer, const String &p_layer, const Vector<String> *p_declare, const Vector<const CssRule *> *p_imports = nullptr);
+	bool import_conditions_match(const CssRule &p_import) const;
 	void walk_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin, int p_depth);
 	enum RegistrationError {
 		REG_OK,

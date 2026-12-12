@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>sel_revert_layer</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+
+button,input,textarea,select{font:inherit}
+body{margin:0}
+
+div{height:20px;margin:2px 0;background:#ddd}
+@layer base, theme, utilities;
+@layer base { #a{width:80px} #b{width:80px} #c{width:80px} #d{width:80px !important} #h{width:80px} }
+@layer theme { #a{width:120px} #b{width:120px} #c{width:120px} #d{width:120px !important} #e{width:120px} }
+@layer utilities { #a{width:revert-layer} #b{width:140px} #c{width:revert-layer} #d{width:revert-layer !important} #e{width:revert-layer} #f{width:revert-layer} #h{width:140px} }
+#c{width:revert-layer}
+#b{width:revert-layer}
+@layer base { #f{width:60px} #g{width:revert-layer} }
+@layer theme { #g{width:90px} #h{width:revert-layer} }
+#i{width:100px;height:revert-layer;margin-left:revert-layer}
+@layer base { #i{height:30px;margin-left:12px} }
+@layer theme { #i{margin-left:revert-layer} }
+#j{padding-left:revert-layer;width:50px;border:3px solid red}
+@layer base { #j{padding-left:7px} }
+@layer theme { #j{padding-left:21px} }
+#k{width:70px;display:revert-layer}
+#l{width:70px;font-weight:revert-layer;margin-top:revert-layer}
+@layer base { #l{font-weight:700} }
+</style>
+</head>
+<body>
+<div id="a">a</div>
+<div id="b">b</div>
+<div id="c">c</div>
+<div id="d">d</div>
+<div id="e">e</div>
+<div id="f">f</div>
+<div id="g">g</div>
+<div id="h">h</div>
+<div id="i">i</div>
+<div id="j">j</div>
+<div id="k">k</div>
+<div id="l">l</div>
+<div id="m" style="width:revert-layer;height:25px">m</div>
+<div id="n" style="width:55px">n</div>
+</body>
+</html>

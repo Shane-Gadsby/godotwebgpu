@@ -204,6 +204,8 @@ private:
 	HtmlUI::LayoutTree layout_tree;
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
+	bool suppress_navigation_transition = false; // a hot reload of the page that is shown is not a navigation
+	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
 	HtmlUI::FormControls forms; // forms: view/form_controls.cpp
 	HtmlUI::ViewComponents components; // components: view/html_component.cpp
@@ -238,7 +240,7 @@ private:
 	void _limits_changed();
 	void _suspend_update(const char *p_stage);
 	bool _update_blocked(bool p_force);
-	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack);
+	void _add_sheet_entry(const Ref<CssStyleSheet> &p_sheet, int &r_order, int p_import_depth, bool p_in_layer, const String &p_layer, Vector<String> &r_import_stack, const Vector<const HtmlUI::CssRule *> &p_import_rules = Vector<const HtmlUI::CssRule *>());
 	String _resolve_sheet_path(const String &p_href, const String &p_from_path) const;
 	static void _bind_limits_methods();
 

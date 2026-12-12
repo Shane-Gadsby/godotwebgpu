@@ -230,7 +230,10 @@ export async function main(argv) {
 		}
 		let browser, ctx, channelUsed, version, profile;
 		// headless: true on purpose: DOM geometry only, no GPU involved (pb proc browser-headless).
-		const args = ["--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
+		// The engine formats dates and times as en-US does (12-hour times, month first), so the references do too, whatever the machine's locale is.
+		process.env.LANG = "en_US.UTF-8";
+		process.env.LANGUAGE = "en_US:en";
+		const args = ["--lang=en-US", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
 		if (!classic) {
 			args.unshift("--hide-scrollbars");
 		}

@@ -61,6 +61,28 @@ function serve(rootDir) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// A fixture can put a control in a state before the shot: <meta name="godot-state" content="hover:#a"> (hover, active = held down, focus,
+// focusvisible = focused after a key press, so a button shows its ring). Several are separated by ";"; one pointer state at a time.
+async function applyStates(page) {
+	const content = await page.evaluate(() => document.querySelector('meta[name="godot-state"]')?.content ?? "");
+	for (const item of content.split(";").map((s) => s.trim()).filter(Boolean)) {
+		const [kind, sel] = item.split(":");
+		if (kind === "hover") {
+			await page.hover(sel, {force: true});
+		} else if (kind === "active") {
+			await page.hover(sel, {force: true});
+			await page.mouse.down();
+		} else if (kind === "focus") {
+			await page.focus(sel);
+		} else if (kind === "focusvisible") {
+			await page.keyboard.press("Shift");
+			await page.focus(sel);
+		} else {
+			throw new Error("unknown godot-state " + kind);
+		}
+	}
+}
+
 const names = [];
 let outDir = path.join(HERE, "results", "chrome");
 const argv = process.argv.slice(2);
@@ -116,6 +138,8 @@ for (const group of shots) {
 			const twin = fs.existsSync(path.join(HERE, "fixtures", "chrome_twins", n + ".html")) ? "chrome_twins/" : "";
 			await page.goto(`http://127.0.0.1:${port}/fixtures/${twin}${n}.html`, {waitUntil: "load"});
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+			await applyStates(page);
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
 			console.log("  " + n);

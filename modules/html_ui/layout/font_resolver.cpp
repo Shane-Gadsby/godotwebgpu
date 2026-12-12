@@ -1083,6 +1083,7 @@ float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
 } // namespace
 
 void clear_font_metrics_cache() {
+	clear_font_control_metrics_cache();
 	metrics_cache().clear();
 }
 

@@ -1002,14 +1002,22 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 		const NodeId list = _find_part(dom, select, "select-list");
 		LocalVector<NodeId> options;
 		collect_options(dom, select, options);
-		if (list == INVALID_NODE || options.is_empty()) {
+		if (list == INVALID_NODE) {
 			continue;
 		}
-		HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
-		if (!it || it->value >= p_view.layout_tree.boxes.size()) {
-			continue;
+		float row = 0.0f;
+		if (options.is_empty()) {
+			// A list box without options still has its rows: the height one option row would have (1.2em and the pixel under it).
+			if (const ComputedStyle *sst = p_view.style_result.get(dom, select)) {
+				row = Math::round(1.2f * sst->font_size) + 1.0f;
+			}
+		} else {
+			HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(options[0]);
+			if (!it || it->value >= p_view.layout_tree.boxes.size()) {
+				continue;
+			}
+			row = p_view.layout_tree.boxes[it->value].border_rect.size.y;
 		}
-		const float row = p_view.layout_tree.boxes[it->value].border_rect.size.y;
 		const String *size = dom.get_attribute(select, StringName("size"));
 		const int rows = size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1 ? size->strip_edges().to_int() : 4;
 		const String want = row > 0.0f ? vformat("height:%spx", String::num(row * rows, 3)) : String();

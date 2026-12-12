@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/object/callable_mp.h"
+#include "core/object/message_queue.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/view/html_element.h"
@@ -314,6 +315,217 @@ TEST_CASE("[HtmlUI][ViewTransition] @view-transition and view-transition-name pa
 	CHECK(css_parse_selector_list("html::view-transition-old(card), ::view-transition-new(card)", list));
 	CHECK_FALSE(css_parse_selector_list("::view-transition-group", list)); // a name is needed
 	CHECK_FALSE(css_parse_selector_list("div::view-transition-group(a)", list)); // only the root has them
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the old and the new image add (plus-lighter) inside an isolated image pair") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:100px;height:50px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:100px;top:0;width:100px;height:50px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-old(card)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-new(card)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-old(root)", "mix-blend-mode") == "plus-lighter");
+	CHECK(value(view, "::view-transition-image-pair(card)", "isolation") == "isolate");
+	CHECK(value(view, "::view-transition-group(card)", "mix-blend-mode") == "normal");
+	t->skip_transition();
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] the new state is live: the group moves towards where the new element is now") {
+	// The new element grows for a second after the change. Captured once, the group would end where it stood at the start (100px wide,
+	// the same as before, so it would not move at all); following the element it widens as the element does.
+	const String css = "@keyframes grow { from { width: 100px } to { width: 300px } }"
+					   "::view-transition-group(card) { animation-duration: 1s; animation-timing-function: linear }"
+					   "::view-transition-old(card), ::view-transition-new(card), ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 1s }";
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:0;top:0;width:100px;height:50px'></div>", css);
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:0;top:0;width:100px;height:50px;animation:grow 1s linear forwards";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	CHECK(value(view, "::view-transition-group(card)", "width") == "100px");
+	view->process_frame_for_test(0.0);
+	view->process_frame_for_test(0.5);
+	// Half way: the element is 200px wide, the group is half way from 100 to that.
+	const float width = value(view, "::view-transition-group(card)", "width").trim_suffix("px").to_float();
+	CHECK(width > 140.0f);
+	CHECK(width < 160.0f);
+	// The new image keeps the element's own ratio, which changed with it.
+	CHECK(view->query_selector("::view-transition-new(card)")->get_attribute("data-vt-w").to_float() > 150.0f);
+	view->process_frame_for_test(0.4);
+	CHECK(value(view, "::view-transition-group(card)", "width").trim_suffix("px").to_float() > 250.0f);
+	t->skip_transition();
+	memdelete(view);
+}
+
+// A script's update callback that waits: it returns a Signal, or (a GDScript coroutine) an object that emits `completed`.
+struct Waiter : public Object {
+	int hits = 0;
+	Waiter() {
+		add_user_signal(MethodInfo("go"));
+		add_user_signal(MethodInfo("completed")); // the signal a coroutine's state emits
+	}
+	Signal wait_for_go() {
+		return Signal(this, SNAME("go"));
+	}
+	Object *wait_for_state() {
+		return this;
+	}
+	void hit() { hits++; }
+	void hit_transition(const Ref<HtmlViewTransition> &) { hits++; }
+};
+
+TEST_CASE("[HtmlUI][ViewTransition] an update callback that waits keeps the old state, and the new one is captured when it is done") {
+	for (const bool coroutine : { false, true }) {
+		HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+		Changer changer;
+		changer.view = view;
+		changer.id = "a";
+		changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
+		Waiter waiter;
+		Ref<HtmlViewTransition> t = view->start_view_transition(coroutine ? callable_mp(&waiter, &Waiter::wait_for_state) : callable_mp(&waiter, &Waiter::wait_for_go));
+		REQUIRE(t.is_valid());
+		CHECK_FALSE(t->is_finished());
+		CHECK_FALSE(t->is_ready());
+		CHECK_FALSE(t->is_update_callback_done());
+		CHECK(view->get_view_transition() == t); // the transition is under way, on the old state
+		CHECK(view->query_selector("::view-transition-group(card)").is_null()); // nothing to animate yet
+		CHECK(t->get_names().size() == 0);
+		view->process_frame_for_test(0.5); // a pending callback does not time out here, nor does time move anything
+		CHECK_FALSE(t->is_ready());
+		// The page changes while the callback waits, then the callback completes.
+		changer.run();
+		waiter.emit_signal(coroutine ? SNAME("completed") : SNAME("go"));
+		CHECK(t->is_update_callback_done());
+		CHECK(t->is_ready());
+		REQUIRE(t->get_names().size() == 2);
+		CHECK(t->get_names()[1] == "card");
+		CHECK(value(view, "::view-transition-group(card)", "left") == "10px"); // from where the card was
+		for (int i = 0; i < 40 && !t->is_finished(); i++) {
+			view->process_frame_for_test(0.05);
+		}
+		CHECK(t->is_finished());
+		CHECK_FALSE(t->is_skipped());
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] skipping a transition whose update callback waits, and a callback that completes after") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+	Waiter waiter;
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&waiter, &Waiter::wait_for_go));
+	t->skip_transition();
+	CHECK(t->is_finished());
+	CHECK(t->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK_FALSE(t->is_update_callback_done()); // the callback has not finished, which finished does not wait for here
+	waiter.emit_signal(SNAME("go"));
+	CHECK(t->is_update_callback_done());
+	CHECK(view->get_view_transition().is_null()); // late: nothing starts
+	CHECK_FALSE(t->is_ready());
+	// A second transition replaces one that waits.
+	Ref<HtmlViewTransition> first = view->start_view_transition(callable_mp(&waiter, &Waiter::wait_for_go));
+	Ref<HtmlViewTransition> second = view->start_view_transition(Callable());
+	CHECK(first->is_skipped());
+	waiter.emit_signal(SNAME("go"));
+	CHECK(view->get_view_transition() == second);
+	second->skip_transition();
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] ready, finished and the update callback are awaitable at any time") {
+	HtmlView *view = make(String("<div id='a' style='") + CARD_STYLE + "left:10px;top:20px;width:100px;height:50px'></div>");
+	Changer changer;
+	changer.view = view;
+	changer.id = "a";
+	changer.style = String(CARD_STYLE) + "left:210px;top:120px;width:200px;height:100px";
+	Ref<HtmlViewTransition> t = view->start_view_transition(callable_mp(&changer, &Changer::run));
+	Waiter waiter;
+	// Asked before it happens: the signal fires when it does. Asked after: it fires at the next idle frame.
+	Signal finished = t->wait_finished();
+	finished.connect(callable_mp(&waiter, &Waiter::hit));
+	MessageQueue::get_singleton()->flush();
+	CHECK(waiter.hits == 0);
+	Signal ready_now = t->wait_ready(); // already ready: nothing was waiting for it
+	ready_now.connect(callable_mp(&waiter, &Waiter::hit));
+	Signal update_now = t->wait_update_callback_done();
+	update_now.connect(callable_mp(&waiter, &Waiter::hit));
+	CHECK(waiter.hits == 0);
+	MessageQueue::get_singleton()->flush();
+	CHECK(waiter.hits == 2);
+	for (int i = 0; i < 40 && !t->is_finished(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	REQUIRE(t->is_finished());
+	MessageQueue::get_singleton()->flush();
+	CHECK(waiter.hits == 3);
+	Signal again = t->wait_finished(); // long after
+	again.connect(callable_mp(&waiter, &Waiter::hit));
+	MessageQueue::get_singleton()->flush();
+	CHECK(waiter.hits == 4);
+	memdelete(view);
+}
+
+static String page(bool p_opt_in, int p_left) {
+	return String("<style>") + (p_opt_in ? "@view-transition { navigation: auto }" : "") + " html,body{margin:0} #a{view-transition-name:card;position:absolute;top:20px;width:100px;height:50px;background:#f00;left:" + itos(p_left) + "px}</style><div id='a'></div>";
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] @view-transition navigation: loading another page animates when both pages opt in") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	Waiter waiter;
+	view->connect(SNAME("view_transition_started"), callable_mp(&waiter, &Waiter::hit_transition));
+	view->load_html_string(page(true, 10));
+	view->update_now();
+	CHECK(view->get_view_transition().is_null());
+	view->load_html_string(page(true, 210));
+	// The old page is held while the new one is made ready.
+	Ref<HtmlViewTransition> t = view->get_view_transition();
+	REQUIRE(t.is_valid());
+	CHECK_FALSE(t->is_ready());
+	CHECK(waiter.hits == 0);
+	view->update_now();
+	CHECK(t->is_ready());
+	CHECK(waiter.hits == 1);
+	REQUIRE(t->get_names().size() == 2);
+	CHECK(t->get_names()[1] == "card");
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "210px"); // the page is the new one
+	CHECK(value(view, "::view-transition-group(card)", "left") == "10px"); // the group starts where the old page's card was
+	for (int i = 0; i < 40 && !t->is_finished(); i++) {
+		view->process_frame_for_test(0.05);
+	}
+	CHECK(t->is_finished());
+	CHECK_FALSE(t->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ViewTransition] @view-transition navigation: both pages have to opt in, and a reload is no navigation") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string(page(false, 10));
+	view->update_now();
+	view->load_html_string(page(true, 210)); // the page being left did not opt in
+	CHECK(view->get_view_transition().is_null());
+	view->update_now();
+	CHECK(view->get_view_transition().is_null());
+	// The page being left opted in; the page coming did not: held until the new page says, then it shows at once.
+	view->load_html_string(page(false, 20));
+	Ref<HtmlViewTransition> held = view->get_view_transition();
+	REQUIRE(held.is_valid());
+	view->update_now();
+	CHECK(held->is_finished());
+	CHECK(held->is_skipped());
+	CHECK(view->get_view_transition().is_null());
+	CHECK(view->get_element_by_id("a")->get_computed_style("left") == "20px");
+	// The same source again: a reload.
+	view->load_html_string(page(true, 10));
+	view->update_now();
+	view->load_html_string(page(true, 10));
+	CHECK(view->get_view_transition().is_null());
+	memdelete(view);
 }
 
 } // namespace TestHtmlUIViewTransition
