@@ -43,6 +43,9 @@
 // - A box that overflows its inset-modified containing block tries its position-try-fallbacks in order (a @position-try rule, the
 //   flip tactics, or a position-area) and keeps the first that fits; position-try-order may reorder them by the room they leave.
 //   position-visibility can hide the box when its anchor is clipped away, it overflows, or an anchor is missing.
+// - Each anchored box records where it ended up (LayoutTree::anchor_placement: the fallback in use and the side of its anchor it is on)
+//   for `@container anchored()`, which HtmlView reports to the style engine after layout. A ::before or ::after that names no anchor of
+//   its own is positioned against its originating box's (an engine extension: Chrome cannot), so a tooltip's tail can aim at the item.
 // Not done: anchors that move with a scroll container's offset (boxes sit where layout puts them; the scroll is applied when
 // painting), anchor-scope, and vertical writing modes.
 
