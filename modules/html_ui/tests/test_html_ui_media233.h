@@ -1,0 +1,145 @@
+/**************************************************************************/
+/*  test_html_ui_media233.h                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/io/image.h"
+#include "tests/test_macros.h"
+
+#include "modules/html_ui/dom/html_parser.h"
+#include "modules/html_ui/layout/image_source.h"
+#include "modules/html_ui/layout/layout_tree.h"
+#include "modules/html_ui/style/style_engine.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
+
+// Task 233: what is left of task 188 (media, SVG and environment): the image source an <img> shows (srcset, sizes, <picture>),
+// image-set() in the places that take an image, SVG presentation properties, and the video controls. Sizes are Chrome 159's.
+
+namespace TestHtmlUIMedia233 {
+
+using namespace HtmlUI;
+
+static MediaEnvironment env_of(float p_width, float p_dpr) {
+	MediaEnvironment env;
+	env.viewport_size = Vector2(p_width, 600);
+	env.device_pixel_ratio = p_dpr;
+	return env;
+}
+
+static ImageSource pick(const String &p_html, float p_width, float p_dpr) {
+	Dom dom;
+	html_parse_document(p_html, dom);
+	const MediaEnvironment env = env_of(p_width, p_dpr);
+	return select_image_source(dom, dom.get_element_by_id(StringName("t")), &env);
+}
+
+TEST_CASE("[HtmlUI][Media233] srcset: x descriptors pick the smallest density at or over the ratio, else the largest") {
+	const String set = "<img id=t srcset='a.png 1x, b.png 2x, c.png 4x'>";
+	CHECK(pick(set, 800, 1.0f).url == "a.png");
+	CHECK(pick(set, 800, 1.5f).url == "b.png");
+	CHECK(pick(set, 800, 2.0f).url == "b.png");
+	CHECK(pick(set, 800, 3.0f).url == "c.png");
+	CHECK(pick(set, 800, 8.0f).url == "c.png");
+	CHECK(pick(set, 800, 2.0f).density == 2.0f);
+	// No descriptor is 1x; src joins as 1x when the srcset has none.
+	CHECK(pick("<img id=t srcset='a.png, b.png 2x'>", 800, 1.0f).url == "a.png");
+	CHECK(pick("<img id=t src=s.png srcset='b.png 2x'>", 800, 1.0f).url == "s.png");
+	CHECK(pick("<img id=t src=s.png srcset='b.png 2x'>", 800, 2.0f).url == "b.png");
+	// An invalid candidate is dropped, and with nothing left src is what shows.
+	CHECK(pick("<img id=t src=s.png srcset='a.png 1x 100w'>", 800, 1.0f).url == "s.png");
+	CHECK(pick("<img id=t src=s.png srcset=''>", 800, 1.0f).url == "s.png");
+	CHECK(pick("<img id=t src=s.png>", 800, 3.0f).density == 1.0f);
+}
+
+TEST_CASE("[HtmlUI][Media233] srcset: w descriptors take their density from sizes") {
+	const String set = "<img id=t srcset='a.png 100w, b.png 200w' sizes='100px'>";
+	CHECK(pick(set, 800, 1.0f).url == "a.png");
+	CHECK(pick(set, 800, 1.0f).density == 1.0f);
+	CHECK(pick(set, 800, 1.5f).url == "b.png");
+	CHECK(pick(set, 800, 2.0f).density == 2.0f);
+	// No sizes is 100vw: 800 px wide, every candidate under 1x, the largest wins and its density is 200/800.
+	const ImageSource wide = pick("<img id=t srcset='a.png 100w, b.png 200w'>", 800, 1.0f);
+	CHECK(wide.url == "b.png");
+	CHECK(wide.density == doctest::Approx(0.25f));
+	// The first matching media condition gives the size; calc() and em work.
+	const String cond = "<img id=t srcset='a.png 100w, b.png 200w' sizes='(min-width: 500px) 300px, 50vw'>";
+	CHECK(pick(cond, 800, 1.0f).density == doctest::Approx(200.0f / 300.0f));
+	CHECK(pick(cond, 400, 1.0f).density == doctest::Approx(1.0f));
+	CHECK(pick("<img id=t srcset='a.png 100w, b.png 200w' sizes='calc(50vw - 10px)'>", 400, 1.0f).density == doctest::Approx(200.0f / 190.0f));
+	CHECK(pick("<img id=t srcset='a.png 100w, b.png 200w' sizes='(max-width: 600px) 40em, 20px'>", 400, 1.0f).density == doctest::Approx(200.0f / 640.0f));
+	// A mixed list keeps the density candidates.
+	CHECK(pick("<img id=t src=s.png srcset='a.png 100w, b.png 2x'>", 800, 1.0f).url == "b.png");
+}
+
+TEST_CASE("[HtmlUI][Media233] <picture>: the first source whose media and type match, else the img") {
+	const String pic = "<picture><source media='(min-width: 500px)' srcset='wide.png'><source srcset='narrow.png 2x'><img id=t src=s.png></picture>";
+	CHECK(pick(pic, 800, 1.0f).url == "wide.png");
+	CHECK(pick(pic, 400, 1.0f).url == "narrow.png");
+	CHECK(pick(pic, 400, 1.0f).density == 2.0f);
+	CHECK(pick("<picture><source type='image/nonsense' srcset='x.png'><img id=t src=s.png></picture>", 800, 1.0f).url == "s.png");
+	CHECK(pick("<picture><source type='image/png' srcset='x.png'><img id=t src=s.png></picture>", 800, 1.0f).url == "x.png");
+	CHECK(pick("<picture><source srcset=''><img id=t src=s.png></picture>", 800, 1.0f).url == "s.png");
+}
+
+static void write_png(const String &p_path, int p_size) {
+	Ref<Image> img = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBA8);
+	img->fill(Color(0.2f, 0.6f, 0.9f));
+	REQUIRE(img->save_png(p_path) == OK);
+}
+
+static Rect2 border_rect_of(HtmlView *p_view, const String &p_id) {
+	Ref<HtmlElement> e = p_view->get_element_by_id(p_id);
+	REQUIRE(e.is_valid());
+	return p_view->get_layout_tree().boxes[p_view->get_layout_tree().node_to_box[e->get_node()]].border_rect;
+}
+
+TEST_CASE("[HtmlUI][Media233] an img with srcset is as big as its file over the density, and follows the device ratio and the width") {
+	write_png("user://m233_24.png", 24);
+	write_png("user://m233_48.png", 48);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(800, 600));
+	view->set_raster_scale(1.0f);
+	view->load_html_string("<body style='margin:0'><img id=x srcset='user://m233_24.png 1x, user://m233_48.png 2x'>"
+						   "<img id=w srcset='user://m233_24.png 100w, user://m233_48.png 200w' sizes='(min-width: 500px) 300px, 50vw'></body>");
+	view->update_now();
+	CHECK(border_rect_of(view, "x").size == Size2(24, 24));
+	CHECK(border_rect_of(view, "w").size.x == doctest::Approx(72.0f)); // 48 px at 200/300
+	view->set_raster_scale(2.0f);
+	view->update_now();
+	CHECK(border_rect_of(view, "x").size == Size2(24, 24)); // the 48 px file at 2x
+	view->set_raster_scale(1.0f);
+	view->set_size(Size2(400, 600));
+	view->update_now();
+	CHECK(border_rect_of(view, "w").size.x == doctest::Approx(48.0f)); // 50vw is 200: 48 px at 200/200
+	memdelete(view);
+}
+
+} // namespace TestHtmlUIMedia233

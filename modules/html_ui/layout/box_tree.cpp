@@ -30,6 +30,7 @@
 
 #include "../paint/display_list_builder.h"
 #include "../paint/svg_raster.h"
+#include "image_source.h"
 #include "layout_internal.h"
 #include "media_provider.h"
 
@@ -295,7 +296,7 @@ void collect_children(FlowCtx &p_ctx, BoxId p_parent, LocalVector<BoxId> &r_out)
 // Intrinsic size and ratio of a replaced element (content box, px).
 // An <img> whose image cannot be had: no src, a file that is not there or is not an image.
 bool img_is_broken(FlowCtx &p_ctx, NodeId p_node) {
-	const String src = attr_or_empty(p_ctx.dom, p_node, "src");
+	const String src = select_image_source(p_ctx.dom, p_node, p_ctx.eng.media_env).url;
 	if (src.is_empty()) {
 		return true;
 	}
@@ -341,7 +342,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 	bool no_ratio = false; // an object with a size and no intrinsic ratio: one side given leaves the other at its default
 	if (tag == StringName("img")) {
 		Vector2 natural(-1, -1);
-		String src = attr_or_empty(dom, p_node, "src");
+		const ImageSource chosen = select_image_source(dom, p_node, p_ctx.eng.media_env);
+		const String &src = chosen.url;
 		bool svg_image = false;
 		if (!src.is_empty() && svg_is_svg_path(src)) {
 			// An SVG image has the size its root says, a side missing from it follows the other through the ratio, and none at
@@ -364,7 +366,9 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		} else if (!src.is_empty()) {
 			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate);
 			if (tex.is_valid()) {
-				natural = Vector2(tex->get_width(), tex->get_height());
+				// A candidate made for a denser screen covers fewer CSS px: its pixels over its density (srcset `2x`, or a width over
+				// the source size).
+				natural = Vector2(tex->get_width(), tex->get_height()) / chosen.density;
 			}
 		}
 		if (natural.x >= 0) {

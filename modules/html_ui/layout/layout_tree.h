@@ -427,6 +427,7 @@ public:
 	String base_path;
 	const class ResourceGate *gate = nullptr; // the paths and image sizes the page may use (dom/html_limits.h); null: anything
 	const class MediaProvider *media = nullptr; // sizes of <canvas> and <video> content (layout/media_provider.h); null: the default 300x150
+	const struct MediaEnvironment *media_env = nullptr; // the viewport and device pixel ratio an <img>'s srcset and sizes are chosen for (layout/image_source.h); null: 1280x720 at 1
 
 	// Full pipeline: (re)build the box tree from the DOM and styles, then lay out in a viewport of p_viewport px.
 	void layout(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree);

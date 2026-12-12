@@ -75,6 +75,8 @@ HtmlView::HtmlView() {
 	layout_engine.gate = &gate;
 	measure_engine.gate = &gate;
 	layout_engine.media = &media;
+	layout_engine.media_env = &last_env;
+	measure_engine.media_env = &last_env;
 	measure_engine.media = &media;
 	dom.set_limits(limits.max_dom_nodes > 0 ? limits.max_dom_nodes : INT32_MAX, limits.max_dom_depth > 0 ? limits.max_dom_depth : INT32_MAX);
 	style_engine.set_max_animations(limits.max_animations);
@@ -589,12 +591,13 @@ void HtmlView::_update(bool p_force) {
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
 		const bool size_changed = !env_valid || env.viewport_size != last_env.viewport_size;
+		const float old_dpr = last_env.device_pixel_ratio;
 		last_env = env;
 		env_valid = true;
 		style_engine.set_environment(env);
 		style_full = true;
-		if (size_changed) {
-			layout_forced = true;
+		if (size_changed || env.device_pixel_ratio != old_dpr) {
+			layout_forced = true; // an <img>'s srcset is chosen for the viewport and the device pixel ratio
 		}
 	}
 
@@ -748,6 +751,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.styles = &style_result;
 		ctx.media = &media;
 		ctx.raster_scale = raster_scale;
+		ctx.media_env = &last_env;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
 		_watch_styleboxes();

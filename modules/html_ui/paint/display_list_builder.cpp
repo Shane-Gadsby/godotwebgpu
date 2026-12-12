@@ -31,6 +31,7 @@
 #include "display_list_builder.h"
 
 #include "../dom/html_limits.h"
+#include "../layout/image_source.h"
 #include "../layout/media_provider.h"
 #include "../layout/transform_context.h"
 #include "../view/form_controls.h"
@@ -1354,7 +1355,8 @@ class Builder {
 		if (node.tag == slot_tag || node.tag == iframe_tag) {
 			emit_simple(PAINT_SLOT, p_id); // an <iframe> is a nested HtmlView the view places like a slot's Control
 		} else if (node.tag == img_tag) {
-			const String *src = dom->get_attribute(b.node, StringName("src"));
+			const String chosen_src = select_image_source(*dom, b.node, ctx.media_env).url;
+			const String *src = !chosen_src.is_empty() || dom->has_attribute(b.node, StringName("src")) ? &chosen_src : nullptr;
 			if (!src || c.size.x <= 0.0f || c.size.y <= 0.0f) {
 				return;
 			}
