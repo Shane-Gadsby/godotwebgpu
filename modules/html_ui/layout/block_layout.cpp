@@ -665,6 +665,10 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 	float border_h;
 	if (!height_auto) {
 		border_h = spec_h;
+		// A table cell's height is a minimum: the cell grows to what its content needs (the row gives it its height afterwards).
+		if (forced_h < 0.0f && s.display == DISPLAY_TABLE_CELL) {
+			border_h = MAX(border_h, content_h + bp_h);
+		}
 	} else {
 		border_h = content_h + bp_h;
 		float ratio = used_aspect_ratio(p_box);
