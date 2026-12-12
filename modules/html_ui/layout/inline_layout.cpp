@@ -127,7 +127,8 @@ struct Ifc {
 	LocalVector<uint8_t> flags;
 	LocalVector<uint8_t> brk; // soft break opportunity at this offset (before the character at the offset)
 	LocalVector<uint8_t> gend; // grapheme boundary at this offset
-	LocalVector<float> hyph; // at a soft hyphen (U+00AD): the width of the hyphen drawn when a line ends there; 0 elsewhere
+	LocalVector<float> hyph; // at a soft hyphen (U+00AD), or where hyphens: auto may break a word: the width of the hyphen drawn when a line ends after that character; 0 elsewhere
+	LocalVector<uint8_t> virt; // 1 at an offset where only the hyphenation dictionary allows a break (no soft hyphen is there); empty when none
 	LocalVector<float> start_edge; // sum of OPEN edges at an offset
 	LocalVector<float> end_edge; // sum of CLOSE edges at an offset
 	LocalVector<float> cum; // cum[o] = width of [0, o) including edges (see line_width())
@@ -946,6 +947,136 @@ int find_line_end(const Ifc &p_ifc, int p_s, float p_avail) {
 	return n;
 }
 
+// Blink's ScoreLineBreaker (text-wrap: pretty and balance), after Android's high-quality line breaker: every break opportunity of the
+// window is a candidate, a line costs the square of its slack (nothing for the last line unless balanced, where it counts too), a
+// break at a hyphen costs a penalty, and a break before the last word (a typographic orphan) a very large one. The best way of
+// breaking the window into as many lines as the greedy breaker made is taken.
+struct ScoreCandidate {
+	int offset = 0;
+	float pos_no_break = 0.0f; // where the next line starts when the line breaks here (after the spaces)
+	float pos_if_break = 0.0f; // where this line ends when it breaks here (before the spaces, plus the hyphen)
+	float penalty = 0.0f;
+	bool hyphenated = false;
+};
+
+// p_from..the end of the text is the window (a paragraph, or the part of one after a forced break); p_lines is how many lines the
+// greedy breaker made of it. r_ends gets the offset each line of the optimal breaking ends at. False: keep the greedy lines.
+bool score_line_breaks(const Ifc &p_ifc, int p_from, int p_to, int p_lines, float p_avail, float p_indent, float p_font_size, bool p_balanced, bool p_justified, LocalVector<int> &r_ends) {
+	const float eps = 1.0f / 64.0f;
+	const float hyphen_penalty = p_justified ? p_avail * p_font_size * 0.5f : p_avail * p_font_size * 2.0f;
+	const float line_penalty = p_justified ? 0.0f : hyphen_penalty * 2.0f;
+	LocalVector<ScoreCandidate> cands;
+	{
+		ScoreCandidate first;
+		first.offset = p_from;
+		cands.push_back(first);
+	}
+	const float origin = p_ifc.cum[p_from];
+	for (int o = p_from + 1; o <= p_to; o++) {
+		const bool hard = (p_ifc.flags[o - 1] & F_NL) != 0;
+		if (!(o == p_to || hard || allowed_break(p_ifc, o))) {
+			continue;
+		}
+		ScoreCandidate c;
+		c.offset = o;
+		c.pos_no_break = p_ifc.cum[o] - origin;
+		const float hyphen = o - 1 < (int)p_ifc.hyph.size() ? p_ifc.hyph[o - 1] : 0.0f;
+		c.pos_if_break = c.pos_no_break - trim_width(p_ifc, p_from, o) + hyphen;
+		c.hyphenated = hyphen > 0.0f && o < p_to;
+		c.penalty = c.hyphenated ? hyphen_penalty : 0.0f;
+		cands.push_back(c);
+	}
+	// The first and the last entry are sentinels; with fewer than three break opportunities between them there is nothing to choose.
+	if (cands.size() < 5) {
+		return false;
+	}
+	if (cands.size() >= 4) {
+		// Typographic orphans: breaking before the last word (and before the hyphenated pieces of it) is very expensive.
+		for (int i = (int)cands.size() - 2; i >= 0; i--) {
+			cands[i].penalty += 10000.0f;
+			if (!cands[i].hyphenated) {
+				break;
+			}
+		}
+	}
+	const float overfull = 1e12f;
+	auto available_to_fit = [&](int p_line) {
+		return MAX(0.0f, p_avail - (p_line == 0 ? p_indent : 0.0f)) + eps;
+	};
+	struct Score {
+		float score = 0.0f;
+		int prev = 0;
+		int line = 0;
+	};
+	LocalVector<Score> scores;
+	scores.push_back(Score());
+	int active = 0;
+	for (int end = 1; end < (int)cands.size(); end++) {
+		const ScoreCandidate &ec = cands[end];
+		const bool is_last = end == (int)cands.size() - 1;
+		float best = Math::INF;
+		int best_prev = 0;
+		int last_line = scores[active].line;
+		float available = available_to_fit(last_line);
+		float start_edge = ec.pos_if_break - available;
+		float best_hope = 0.0f;
+		for (int start = active; start < end; start++) {
+			const Score &ss = scores[start];
+			if (ss.line != last_line) {
+				last_line = ss.line;
+				const float na = available_to_fit(last_line);
+				if (na != available) {
+					available = na;
+					start_edge = ec.pos_if_break - available;
+					best_hope = 0.0f;
+				}
+			}
+			if (ss.score + best_hope >= best) {
+				continue;
+			}
+			const float delta = cands[start].pos_no_break - start_edge;
+			float width_score = 0.0f;
+			float additional = 0.0f;
+			if ((is_last || !p_justified) && delta < 0.0f) {
+				width_score = overfull;
+			} else if (is_last && !p_balanced) {
+				additional = 4.0f * cands[start].penalty; // a hyphen on the last line (or a break before its single word) is worse
+			} else if (delta < 0.0f) {
+				width_score = overfull;
+			} else {
+				width_score = delta * delta;
+			}
+			if (delta < 0.0f) {
+				active = start + 1;
+			} else {
+				best_hope = width_score;
+			}
+			const float score = ss.score + width_score + additional;
+			if (score <= best) {
+				best = score;
+				best_prev = start;
+			}
+		}
+		Score sc;
+		sc.score = best + ec.penalty + line_penalty;
+		sc.prev = best_prev;
+		sc.line = scores[best_prev].line + 1;
+		scores.push_back(sc);
+	}
+	r_ends.clear();
+	for (int i = (int)scores.size() - 1; i > 0; i = scores[i].prev) {
+		r_ends.push_back(cands[i].offset);
+	}
+	for (int a = 0, b2 = (int)r_ends.size() - 1; a < b2; a++, b2--) {
+		SWAP(r_ends[a], r_ends[b2]);
+	}
+	if ((int)r_ends.size() != p_lines || r_ends.is_empty() || r_ends[r_ends.size() - 1] != p_to) {
+		r_ends.clear();
+		return false;
+	}
+	return true;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1604,18 +1735,28 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 	}()
 											  : 0.0f;
 
-	// text-wrap: balance (CSS Text 4): every line is broken at the narrowest width that keeps the line count the full width gives
-	// (found by bisection, as Blink does; at most 6 lines, as Blink does). text-wrap: pretty moves a word down to a last line that
-	// would otherwise hold a single word. Neither applies beside floats.
+	// text-wrap: balance and pretty (CSS Text 4), as Blink does them: its ScoreLineBreaker (score_line_breaks()) over the last four lines
+	// of a paragraph for pretty (and only when the last line is a short single word, or two hyphens end the lines before it), over all
+	// of up to six lines for balance, with balance falling back to bisection (the narrowest width that keeps the greedy line count).
+	// Neither applies beside floats.
 	float balanced_width = -1.0f;
-	int pretty_start = -1, pretty_end = -1;
+	int balanced_until = 0; // the bisected width holds for the lines that start before this offset
+	LocalVector<int> scored_start, scored_end; // the lines the scorer chose: where each starts and ends
 	if (n > 0 && rs.text_wrap_mode == TEXT_WRAP && rs.text_wrap_style != 0 && !floats_active && !(fc && !fc->floats.is_empty())) {
-		auto breaks_at = [&](float p_width, LocalVector<int> *r_ends) {
+		// Balance works on the first paragraph only: the text up to the first forced break.
+		int balance_end = n;
+		for (int i = 0; i < n; i++) {
+			if (ifc.flags[i] & F_NL) {
+				balance_end = i + 1;
+				break;
+			}
+		}
+		auto breaks_at = [&](float p_width, LocalVector<int> *r_ends, int p_limit = INT32_MAX) {
 			int count = 0, from = 0;
 			if (r_ends) {
 				r_ends->clear();
 			}
-			while (from < n && count < 1000) {
+			while (from < n && from < p_limit && count < 1000) {
 				int end = find_line_end(ifc, from, MAX(0.0f, p_width - (count == 0 ? indent : 0.0f)));
 				if (end <= from) {
 					end = n;
@@ -1630,35 +1771,84 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		};
 		LocalVector<int> ends;
 		const int full_count = breaks_at(p_content_width, &ends);
-		if (rs.text_wrap_style == 1 && full_count >= 2 && full_count <= 6) {
-			float lo = 0.0f, hi = p_content_width;
-			for (int it = 0; it < 24 && hi - lo > 1.0f / 128.0f; it++) {
-				const float mid = (lo + hi) * 0.5f;
-				if (breaks_at(mid, nullptr) <= full_count) {
-					hi = mid;
-				} else {
-					lo = mid;
+		const bool justified = rs.text_align == TEXT_ALIGN_JUSTIFY;
+		const bool scoring_allowed = rs.white_space_collapse != WS_BREAK_SPACES;
+		// A greedy line that overflows (a word wider than the box) turns the scorer off.
+		auto overflows = [&](int p_first_line, int p_last_line) {
+			for (int li2 = p_first_line; li2 <= p_last_line; li2++) {
+				const int ls = li2 == 0 ? 0 : ends[li2 - 1];
+				if (line_width(ifc, ls, ends[li2]) > MAX(0.0f, p_content_width - (li2 == 0 ? indent : 0.0f)) + 1.0f / 64.0f) {
+					return true;
 				}
 			}
-			balanced_width = hi;
-		} else if (rs.text_wrap_style == 3 && full_count >= 2) {
-			const int last_start = ends[full_count - 2];
-			const int prev_start = full_count >= 3 ? ends[full_count - 3] : 0;
-			// The last line is one word when no break opportunity lies inside it.
-			bool single_word = true;
-			for (int o = last_start + 1; o < n && single_word; o++) {
-				single_word = !allowed_break(ifc, o);
+			return false;
+		};
+		auto take = [&](int p_first_start, const LocalVector<int> &p_ends) {
+			for (int k = 0; k < (int)p_ends.size(); k++) {
+				scored_start.push_back(k == 0 ? p_first_start : p_ends[k - 1]);
+				scored_end.push_back(p_ends[k]);
 			}
-			if (single_word) {
-				// Move the previous line's last word down, when that word and the orphan fit on a line together.
-				for (int o = last_start - 1; o > prev_start; o--) {
-					if (allowed_break(ifc, o)) {
-						if (line_width(ifc, o, n) <= p_content_width + 1.0f / 64.0f) {
-							pretty_start = prev_start;
-							pretty_end = o;
-						}
-						break;
+		};
+		const int balance_count = rs.text_wrap_style == 1 ? breaks_at(p_content_width, nullptr, balance_end) : 0;
+		if (rs.text_wrap_style == 1 && balance_count >= 2 && balance_count <= 6) {
+			LocalVector<int> chosen;
+			const int score_to = (ifc.flags[balance_end - 1] & F_NL) != 0 ? balance_end - 1 : balance_end;
+			if (scoring_allowed && !overflows(0, balance_count - 1) && score_line_breaks(ifc, 0, score_to, balance_count, p_content_width, indent, rs.font_size, true, justified, chosen)) {
+				chosen[chosen.size() - 1] = balance_end; // the line keeps its forced break
+				take(0, chosen);
+			} else {
+				float lo = 0.0f, hi = p_content_width;
+				for (int it = 0; it < 24 && hi - lo > 1.0f / 128.0f; it++) {
+					const float mid = (lo + hi) * 0.5f;
+					if (breaks_at(mid, nullptr, balance_end) <= balance_count) {
+						hi = mid;
+					} else {
+						lo = mid;
 					}
+				}
+				balanced_width = hi;
+				balanced_until = balance_end;
+			}
+		} else if (rs.text_wrap_style == 3 && full_count >= 2 && scoring_allowed) {
+			// Each part of the text between forced breaks is a paragraph of its own.
+			int seg_first = 0;
+			for (int line = 0; line < full_count; line++) {
+				const bool forced = (ifc.flags[ends[line] - 1] & F_NL) != 0;
+				if (!forced && line != full_count - 1) {
+					continue;
+				}
+				const int seg_last = line;
+				const int window_first = MAX(seg_first, seg_last - 3);
+				const int window_lines = seg_last - window_first + 1;
+				const int seg_end = ends[seg_last] - (forced ? 1 : 0); // the forced break itself is not part of what is broken
+				const int window_start = window_first == 0 ? 0 : ends[window_first - 1];
+				seg_first = line + 1;
+				if (window_lines < 2 || overflows(window_first, seg_last)) {
+					continue;
+				}
+				// Only when the last line is short (under a third of the box) and one word, or the two lines before it end in hyphens.
+				const int last_start = ends[seg_last - 1];
+				bool should = false;
+				if (line_width(ifc, last_start, seg_end) < p_content_width / 3.0f) {
+					bool single_word = true;
+					for (int o = last_start + 1; o < seg_end && single_word; o++) {
+						single_word = !allowed_break(ifc, o) || (o < (int)ifc.virt.size() && ifc.virt[o]);
+					}
+					should = single_word;
+				}
+				if (!should && window_lines >= 3) {
+					const int e1 = ends[seg_last - 1], e2 = ends[seg_last - 2];
+					should = e1 > 0 && e2 > 0 && ifc.hyph[e1 - 1] > 0.0f && ifc.hyph[e2 - 1] > 0.0f;
+				}
+				if (!should) {
+					continue;
+				}
+				LocalVector<int> chosen;
+				if (score_line_breaks(ifc, window_start, seg_end, window_lines, p_content_width, window_first == 0 ? indent : 0.0f, rs.font_size, false, justified, chosen)) {
+					if (forced) {
+						chosen[chosen.size() - 1] = ends[seg_last]; // the line keeps its forced break
+					}
+					take(window_start, chosen);
 				}
 			}
 		}
@@ -1690,7 +1880,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 			float_shift = l - band_left;
 			line_avail_full = MAX(0.0f, r - l);
 			float line_avail = MAX(0.0f, line_avail_full - (first_line ? indent : 0.0f));
-			if (balanced_width >= 0.0f) {
+			if (balanced_width >= 0.0f && s < balanced_until) {
 				line_avail = MIN(line_avail, MAX(0.0f, balanced_width - (first_line ? indent : 0.0f)));
 			}
 			if (n == 0) {
@@ -1700,8 +1890,11 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				if (e <= s) {
 					e = n; // Safety: never loop.
 				}
-				if (s == pretty_start && pretty_end > s && pretty_end < e) {
-					e = pretty_end;
+				for (int k = 0; k < (int)scored_start.size(); k++) {
+					if (scored_start[k] == s) {
+						e = scored_end[k];
+						break;
+					}
 				}
 			}
 			const bool last = e >= n;
