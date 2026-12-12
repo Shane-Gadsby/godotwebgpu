@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/transform_context.h"
@@ -38,8 +39,6 @@
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_ui_tester.h"
 #include "modules/html_ui/view/html_view.h"
-
-#include "scene/resources/image_texture.h"
 
 // The leftovers of 3D transforms (task 236): planes of a 3D rendering context that cross are cut along the line (BSP) and drawn in the order
 // the pieces have; mix-blend-mode on a plane; a static plane's picture is rendered once; getBoundingClientRect() through perspective and

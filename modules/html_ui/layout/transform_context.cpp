@@ -432,7 +432,10 @@ BspSide bsp_side_of(const BspPlane &p_poly_plane, const BspPlane &p_splitter) {
 	return s;
 }
 
-enum BspClass { BSP_FRONT, BSP_BACK, BSP_COPLANAR, BSP_SPANNING };
+enum BspClass { BSP_FRONT,
+	BSP_BACK,
+	BSP_COPLANAR,
+	BSP_SPANNING };
 
 BspClass bsp_classify(const BspPoly &p_poly, const BspSide &p_side) {
 	bool front = false, back = false;
