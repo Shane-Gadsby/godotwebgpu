@@ -126,6 +126,8 @@ public:
 	bool assert_exists(const String &p_selector, int p_count = -1);
 	bool assert_missing(const String &p_selector);
 	bool assert_text(const Variant &p_target, const String &p_expected, bool p_contains = false);
+	String get_shown_text(const Variant &p_target);
+	bool assert_shown_text(const Variant &p_target, const String &p_expected, bool p_contains = false);
 	bool assert_visible(const Variant &p_target, bool p_visible = true);
 	bool assert_style(const Variant &p_target, const String &p_property, const String &p_expected);
 	bool assert_attribute(const Variant &p_target, const String &p_name, const String &p_expected);

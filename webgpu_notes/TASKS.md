@@ -9728,6 +9728,12 @@ and never mix the two; and compare against the same scene with only the one swit
    syntax error, so the demo and shop stopped loading) and its French, German and Spanish strings were mangled. Read
    `git diff` after the hook and before staging: anything codespell changed in data, translations or identifiers is
    reverted, and the file gets a `skip` in `pyproject.toml` or the identifier a name codespell leaves alone.
+141. **Rider's own GDScript formatter output is not always valid or sensible** (2026-12-12, task 308). Of 648 files Rider
+     reformatted, 52 no longer parsed, and some spellings (`! a`, `a< b`, `a%b`) are its quirks, not a style. The engine's `rider`
+     preset matches Rider's layout, never its output blindly: `webgpu_tests/gdscript_rider_format/run.sh` compares with the recorded
+     output and keeps the deliberate differences in its `known/` list; re-record with `record.sh`, and read every new difference
+     before adding it there. Also: with `rider` (the default) keeping blank-line runs, a property test must not mangle blank lines
+     it is not meant to normalise (`tests/braced_gdscript/perturb.py`'s `keep` mode).
 
 ## 4. Archive: completed work
 

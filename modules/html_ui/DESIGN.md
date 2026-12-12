@@ -1076,3 +1076,15 @@ A button's text is centred on the font's line box (ascent plus descent), in Chro
 
 
 A synchronous update (`update_now()`, the minimum-size pass) waits for @font-face loads right after the faces are registered, before its first layout, so the text is shaped once in its own font (lead fix dd327f1c73a; before it every web-font page shaped twice).
+
+## Game UI kit (task 293)
+
+The kit lives in `kits/game_ui/ui_kit`. A style is a `:root` block of about 50 `--ui-*` tokens (`styles/clean|scifi|fantasy.css`, copied into `tokens.css`), and `kit.css` names no colour (a test enforces it). The Theme's entry sheet `ui.css` imports tokens and kit, so native Controls follow the same variables: `Theme.stylesheet` now reads `@import`ed sheets recursively (up to 8 deep, cycle and missing-file warnings, real file and line kept for links and warnings, an imported sheet's `changed` reaches the Theme, imported sheets held in `_theme_imports` meta; media and layer conditions are not applied in the Theme). Page-only declarations (gradient, `clip-path`, transition) sit under `:is(.ui-screen, .ui-hud, .ui-dialogue, dialog) button`, because the Theme's stand-in page is only `html > body` and a `body ...` selector would match it and warn. All settings row controls fill one column and switches are `role=switch` buttons, because spatial navigation scores by centre alignment. `HtmlScreenStack.clear()` queue-frees screens when a SceneTree exists (never memdelete under a handler). `HtmlUITester.get_shown_text()` / `assert_shown_text()` compare what is displayed after translation. The editor embeds the kit with `editor/ui_kit_gen.py` (editor builds only, `ui_kit_data.gen.h`, gitignored) and `UiKitInstaller` (Project > Tools > Add UI Kit..., never overwrites unless asked). Tests: `kits/game_ui/tests/run.sh [--pictures|--update-goldens|--only=]`, `tests/editor_add_kit/run.sh`.
+
+Transitions (293 round 2): the page has no opacity or transform; only `:is(.ui-screen, .ui-dialogue) > *` moves. A backdrop fades in only when its screen arrives and out only when it is popped, so coverage behind the stack never dips (`test_screen_transitions_do_not_flash_the_game_through` samples it every frame). A covered screen's content is at opacity 0; the inert dim is content only. The kit sets `html { -godot-text-rendering: bitmap }`: an MSDF hero title (76 px) was seen to draw as a solid block for one frame when another screen laid out text (unproven; task filed).
+
+Each imported file is parsed on its own (Chrome's rule: `@import` before every other rule; a misplaced one warns under its own file and line and is not imported); `expand_imports()` then blanks every `@import` to spaces as it splices the files' text, so offsets and lines stay each file's own.
+
+## Image atlases (task 295, measured, not built)
+
+Image atlases were measured (task 295): the canvas batcher breaks on each texture change, so box, icon and text stay separate batches on kit pages; an atlas only merges runs of bare images (65 -> 2 draw calls, about 0.05 ms on the web) and saves about 0.5 ms a cold-loaded icon. Not built.

@@ -1,0 +1,66 @@
+/*
+ * Clean: the kit's default look. Soft rounded panels on a dark scrim, one blue accent.
+ *
+ * A style is only this file: custom properties on :root, nothing else. kit.css reads them (and nothing else sets a colour,
+ * a size or a shape), so a game restyles every screen and every native Control by editing the values here, or by copying
+ * this file and changing it. The same names exist in clean.css, scifi.css and fantasy.css; scifi.css and fantasy.css show how
+ * far the names go.
+ */
+
+:root {
+	/* ---- Colour ---- */
+	--ui-bg: #0d1017;                   /* behind a full screen (main menu) */
+	--ui-scrim: rgba(8, 10, 16, 0.78);  /* over the game: pause menu, dialogs, inventory */
+	--ui-surface: #181c26;              /* panels */
+	--ui-surface-raised: #232938;       /* rows, buttons */
+	--ui-surface-hover: #2c3448;
+	--ui-surface-sunken: #11141c;       /* fields, slots, bar tracks */
+	--ui-text: #e8ebf3;
+	--ui-text-muted: #9099ae;
+	--ui-text-on-accent: #ffffff;
+	--ui-accent: #4f8cff;
+	--ui-accent-hover: #6b9fff;
+	--ui-danger: #e5484d;
+	--ui-success: #3dd68c;
+	--ui-warning: #f5a524;
+	--ui-border: #333b50;
+	--ui-border-strong: #4a5572;
+	--ui-focus: #8fb4ff;
+	--ui-health: #e5484d;
+	--ui-stamina: #f5a524;
+	--ui-mana: #4f8cff;
+	--ui-rarity-common: #9099ae;
+	--ui-rarity-rare: #4f8cff;
+	--ui-rarity-epic: #b36bff;
+
+	/* ---- Shape ---- */
+	--ui-radius: 10px;
+	--ui-radius-large: 16px;
+	--ui-border-width: 2px;
+	--ui-border-style: solid;
+	--ui-panel-border-width: 1px;
+	--ui-btn-clip: none;                /* a clip-path: scifi.css cuts corners with it */
+	--ui-panel-clip: none;
+	--ui-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+	--ui-focus-ring: 0 0 0 3px rgba(79, 140, 255, 0.45);
+	--ui-panel-background: var(--ui-surface);
+	--ui-button-background: var(--ui-surface-raised);
+	--ui-title-ornament: "";            /* drawn before a screen title, with its own trailing space */
+
+	/* ---- Type ---- */
+	--ui-font: "Inter", "Noto Sans", sans-serif;
+	--ui-font-display: "Inter", "Noto Sans", sans-serif;
+	--ui-font-size: 18px;               /* the root size: everything else is in rem, so this and the player's text scale move it all */
+	--ui-title-size: 2.6rem;
+	--ui-title-transform: none;
+	--ui-title-spacing: 0;
+	--ui-label-transform: none;
+	--ui-label-spacing: 0;
+	--ui-weight-bold: 700;
+
+	/* ---- Space and motion ---- */
+	--ui-gap: 0.75rem;
+	--ui-pad: 1rem;
+	--ui-touch-min: 2.75rem;            /* the smallest target a finger gets */
+	--ui-speed: 0.16s;
+}

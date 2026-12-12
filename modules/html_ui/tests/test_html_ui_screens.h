@@ -34,6 +34,8 @@
 #include "core/input/input_event.h"
 #include "core/input/input_map.h"
 #include "core/object/callable_mp.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/image_texture.h"
 #include "tests/test_macros.h"
 
@@ -432,6 +434,34 @@ TEST_CASE("[HtmlUI][Screens] stack: push, pop, events, classes, focus restore, i
 	// The last screen is not popped by back() unless allowed.
 	CHECK_FALSE(stack->back());
 	CHECK(stack->get_depth() == 1);
+	memdelete(stack);
+}
+
+struct StackClearer : public Object {
+	HtmlScreenStack *stack = nullptr;
+	void on(const Ref<HtmlEvent> &p_event) { stack->clear(); }
+};
+
+TEST_CASE("[HtmlUI][Screens][SceneTree] stack: clear() from the click of a button on the screen being cleared does not free the screen under its handler") {
+	HtmlScreenStack *stack = memnew(HtmlScreenStack);
+	stack->set_size(Size2(400, 300));
+	SceneTree::get_singleton()->get_root()->add_child(stack);
+	Ref<HtmlDocument> doc;
+	doc.instantiate();
+	doc->set_source("<button id='go'>Play</button>");
+	HtmlView *view = stack->push(doc);
+	REQUIRE(view != nullptr);
+	const ObjectID view_id = view->get_instance_id();
+	StackClearer clearer;
+	clearer.stack = stack;
+	view->get_element_by_id("go")->add_event_listener("click", callable_mp(&clearer, &StackClearer::on));
+	view->get_element_by_id("go")->click();
+	CHECK(stack->get_depth() == 0);
+	// The screen outlives its own handler and goes with the frame.
+	CHECK(ObjectDB::get_instance(view_id) != nullptr);
+	CHECK(view->get_parent() == nullptr);
+	SceneTree::get_singleton()->process(0.016);
+	CHECK(ObjectDB::get_instance(view_id) == nullptr);
 	memdelete(stack);
 }
 
