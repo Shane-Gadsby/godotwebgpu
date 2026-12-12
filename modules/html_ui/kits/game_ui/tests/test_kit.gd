@@ -661,3 +661,167 @@ func test_accept_activates_and_cancel_goes_back_on_a_screen_in_a_stack() -> void
 		await _runner.process_frame
 	_eq(stack.get_depth(), 1, "stack depth after back")
 	_drain(ui)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Language and accessibility
+
+
+func test_changing_the_language_in_the_settings_translates_the_open_screens() -> void:
+	var view := await _open("settings")
+	var ui := _tester(view)
+	view.show_tab("language")
+	ui.settle()
+	_check(ui.assert_text("h1", "Settings"), "the English heading")
+	var select := view.query_selector("#locale")
+	_check(select.query_selector_all("option").size() >= 4, "the language list has too few languages")
+	ui.focus(select)
+	# The list is System language, English, Français ...: two steps down.
+	ui.press_key(KEY_DOWN)
+	ui.press_key(KEY_DOWN)
+	_drain(ui)
+	_eq(_kit.settings.get_value("language/locale"), "fr", "the stored locale")
+	_eq(TranslationServer.get_locale(), "fr", "the engine's locale")
+	ui.settle()
+	_check(ui.assert_shown_text("h1", "Paramètres"), "the French heading")
+	_check(ui.assert_shown_text("#tab-audio", "Audio"), "a word that is the same")
+	_check(ui.assert_shown_text("#tab-gameplay", "Jeu"), "the French tab")
+	_check(ui.assert_shown_text("#reset", "Réinitialiser la section"), "the French reset button")
+	_drain(ui)
+
+
+## The messages of the kit: every text in the screens' markup and every tr("...") in its scripts. (Texts a game supplies, such as an
+## action's label, are the game's to translate.)
+func _kit_messages() -> Dictionary:
+	var found := {}
+	var tags := RegEx.create_from_string("<[^>]*>")
+	var comments := RegEx.create_from_string("(?s)<!--.*?-->")
+	var attrs := RegEx.create_from_string("(?:aria-label|title|alt|placeholder|label)=\"([^\"]+)\"")
+	var calls := RegEx.create_from_string("\\btr\\(\"((?:[^\"\\\\]|\\\\.)*)\"\\)")
+	for dir in ["screens", "components"]:
+		for file in DirAccess.get_files_at("res://ui_kit/" + dir):
+			var path := "res://ui_kit/%s/%s" % [dir, file]
+			var text := FileAccess.get_file_as_string(path)
+			if file.ends_with(".html"):
+				text = comments.sub(text, "", true)
+				for m in attrs.search_all(text):
+					found[m.get_string(1)] = path
+				text = RegEx.create_from_string("(?s)<title>.*?</title>").sub(text, "", true)
+				text = text.replace("<dialog", "\n<dialog")
+				var plain := tags.sub(text, "\n", true)
+				for line in plain.split("\n"):
+					var t := line.strip_edges().xml_unescape()
+					if not t.is_empty() and not t.begins_with("&") and not _is_language_neutral(t):
+						found[t] = path
+			elif file.ends_with(".gd"):
+				for m in calls.search_all(text):
+					found[m.get_string(1)] = path
+	return found
+
+
+func test_every_text_of_the_kit_has_a_translation_in_every_shipped_language() -> void:
+	var messages := _kit_messages()
+	_check(messages.size() > 100, "found only %d messages: the scan is broken" % messages.size())
+	for locale in ["fr", "de", "es"]:
+		var table: Dictionary = UiKit.Strings.TABLE[locale]
+		for message: String in messages:
+			if not table.has(message):
+				_fail("%s has no translation for \"%s\" (%s)" % [locale, message, String(messages[message]).get_file()])
+		for message: String in table:
+			if not messages.has(message):
+				_fail("%s translates \"%s\", which no screen uses" % [locale, message])
+
+
+## What a translated screen shows is the table's text, for every element of the static markup.
+func test_screens_show_the_translations() -> void:
+	for locale in ["fr", "de", "es"]:
+		TranslationServer.set_locale(locale)
+		var table: Dictionary = UiKit.Strings.TABLE[locale]
+		for screen in SCREENS:
+			var view := await _open(screen)
+			var ui := _tester(view)
+			var checked := 0
+			for tab in (["video", "audio", "gameplay", "controls", "access", "language"] if screen == "settings" else [""]):
+				if screen == "settings":
+					view.show_tab(tab)
+					ui.settle()
+				for e in view.query_selector_all("*"):
+					if e.get_children().size() > 0 or e.closest("[translate=no]") != null:
+						continue
+					var source := e.text_content.strip_edges()
+					if not table.has(source):
+						continue
+					var shown := ui.get_shown_text(e)
+					if shown.is_empty():
+						continue  # not drawn: a closed dialog, another tab
+					checked += 1
+					if shown.to_lower() != table[source].to_lower():  # some rules write capitals (text-transform)
+						_fail("%s/%s: \"%s\" shows \"%s\", expected \"%s\"" % [locale, screen, source, shown, table[source]])
+			_check(checked > 0, "%s/%s: no translated text was checked" % [locale, screen])
+			_runner.host.remove_child(view)
+			view.queue_free()
+
+
+## Words that are the same in every language the kit ships (names, numbers, symbols).
+func _is_language_neutral(text: String) -> bool:
+	var plain := RegEx.create_from_string("^[\\d\\s/%.:x\u00d7+\u2212\u21ba\\-]*$")
+	return text in ["A", "M", "S", "FXAA", "TAA", "MSAA 2x", "MSAA 4x", "MSAA 8x", "1920 x 1080", "Orrin's Goods", "Marra"] or plain.search(text) != null
+
+
+func test_the_pseudo_locale_shows_text_that_does_not_fit() -> void:
+	UiKit.Strings.install_pseudo()
+	TranslationServer.set_locale("en_XA")
+	var view := await _open("settings")
+	var ui := _tester(view)
+	_check(ui.get_shown_text("h1").begins_with("[!!"), "the pseudo-locale did not apply: " + ui.get_shown_text("h1"))
+	# Longer text must still sit inside the screen: nothing sticks out past the right edge on any tab.
+	for tab in ["video", "audio", "gameplay", "controls", "access", "language"]:
+		view.show_tab(tab)
+		ui.settle()
+		for e in _focusables(view):
+			var r := e.get_bounding_rect()
+			_check(r.end.x <= 1280.5 and r.position.x >= -0.5, "pseudo-locale %s: %s sticks out of the screen (%s)" % [tab, _key(e), str(r)])
+	_drain(ui)
+
+
+func test_accessibility_settings_change_what_the_screens_draw() -> void:
+	var view := await _open("main_menu")
+	var ui := _tester(view)
+	var title := view.query_selector("#game-title")
+	var size_before := float(view.get_computed_style(title, "font-size").trim_suffix("px"))
+	var height_before := ui.get_rect("#continue").size.y
+	_kit.settings.set_value("access/text_scale", 1.5)
+	ui.settle()
+	var size_after := float(view.get_computed_style(title, "font-size").trim_suffix("px"))
+	_check(absf(size_after / size_before - 1.5) < 0.02, "the title grew %.2f times for a text scale of 1.5 (%f -> %f)" % [size_after / size_before, size_before, size_after])
+	_check(ui.get_rect("#continue").size.y > height_before, "the buttons did not grow with the text")
+	# Reduced motion turns the screen transitions off.
+	_kit.settings.set_value("access/text_scale", 1.0)
+	_kit.settings.set_value("access/reduced_motion", 2)
+	ui.settle()
+	_check(view.get_computed_style(view.get_document_element(), "transition-duration").begins_with("0"), "reduced motion left the page's transition on: " + view.get_computed_style(view.get_document_element(), "transition-duration"))
+	_kit.settings.set_value("access/reduced_motion", 1)
+	ui.settle()
+	_check(not view.get_computed_style(view.get_document_element(), "transition-duration").begins_with("0s"), "motion did not come back")
+	_drain(ui)
+
+
+## The kit's pages have an accessible name and role for what a screen reader needs.
+func test_screens_are_labelled_for_a_screen_reader() -> void:
+	for screen in ["main_menu", "pause_menu", "settings", "inventory", "shop"]:
+		var view := await _open(screen)
+		_tester(view)
+		var audit: Variant = view.get("accessibility_audit") if false else null
+		var main := view.query_selector("main")
+		_check(main != null and main.has_attribute("aria-labelledby"), "%s: <main> has no label" % screen)
+		for b in view.query_selector_all("button"):
+			var name := b.text_content.strip_edges() + b.get_attribute("aria-label") + b.get_attribute("title")
+			_check(not name.is_empty(), "%s: a button with no name: %s" % [screen, b.outer_html.left(80)])
+		_runner.host.remove_child(view)
+		view.queue_free()
+	# The Controls tab's buttons carry the action in their name.
+	var settings := await _open("settings")
+	_tester(settings)
+	settings.show_tab("controls")
+	var b := settings.query_selector("ui-rebind[action=jump] button[data-slot=keyboard]")
+	_check(b.get_attribute("aria-label").begins_with("Jump"), "a binding button's name does not say its action: " + b.get_attribute("aria-label"))

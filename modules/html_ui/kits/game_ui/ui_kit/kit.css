@@ -264,7 +264,7 @@ input[type=range] { accent-color: var(--ui-accent); height: 1.6rem; }
 	margin: 0 0 1rem;
 	padding: 0;
 	list-style: none;
-	overflow-x: auto;
+	flex-wrap: wrap; /* a long language wraps to a second row instead of scrolling out of reach */
 }
 .ui-tabs button { background: transparent; border-color: transparent; white-space: nowrap; }
 .ui-tabs button[aria-selected=true] { background: var(--ui-surface-raised); border-color: var(--ui-accent); color: var(--ui-accent); }

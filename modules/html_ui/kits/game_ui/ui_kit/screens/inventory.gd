@@ -61,8 +61,8 @@ func get_selected_id() -> String:
 func select(id: String) -> void:
 	_selected = id
 	_show_details()
-	for slot in query_selector_all(".ui-slot"):
-		slot.toggle_class("-selected", slot.get_attribute("data-id") == id)
+	for slot in query_selector_all(".ui-slot[data-id]"):
+		slot.toggle_class("-selected", not id.is_empty() and slot.get_attribute("data-id") == id)
 
 
 func _input(event: InputEvent) -> void:
@@ -113,7 +113,7 @@ func _rebuild() -> void:
 				rarity, String(item.id).xml_escape(true), ("%s x%d" % [item.name, count]).xml_escape(true), glyph,
 				"<span class=\"count\">%d</span>" % count if count > 1 else ""]
 		else:
-			html += "<li role=\"presentation\"><button class=\"ui-slot -empty\" disabled aria-hidden=\"true\" tabindex=\"-1\"></button></li>"
+			html += "<li role=\"presentation\"><span class=\"ui-slot -empty\" aria-hidden=\"true\"></span></li>"
 	el("slots").inner_html = html
 	for slot in query_selector_all(".ui-slot[data-id]"):
 		var id := slot.get_attribute("data-id")
