@@ -126,6 +126,7 @@ LangIdeResult LangIdeFiles::generate(const Ref<ProjectIndexSnapshot> &p_snapshot
 
 	LangWebTypesOptions web_types_options;
 	web_types_options.version = p_options.version.is_empty() ? get_engine_version() : p_options.version;
+	web_types_options.folder = p_options.web_types_path.get_base_dir();
 
 	struct Output {
 		String path;

@@ -822,6 +822,8 @@ void HtmlUIEditor::_build_ui() {
 	centre->add_child(code_edit);
 	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
 	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
+	// The Source view has no menus of its own: its context menu gets the comment, match, folding and reformat commands.
+	html_code_editor->add_context_menu_entries();
 	// The preview follows the code editor's own analysis: it never analyses the text again.
 	html_code_editor->connect("document_changed", callable_mp(this, &HtmlUIEditor::_code_document_changed));
 

@@ -111,7 +111,12 @@ enum LangTokenKind : uint8_t {
 	TOKEN_HTML_ATTRIBUTE_EQ,
 	TOKEN_HTML_ATTRIBUTE_VALUE, // The quotes, and what is inside when it has no finer kind
 	TOKEN_HTML_CLASS_NAME, // One class of class="a b"
-	TOKEN_SCRIPT_TEXT, // The text of a <script> element, one token
+	TOKEN_SCRIPT_TEXT, // The words of a <script> element between the kinds below (all of it, for a type nothing is known of)
+	TOKEN_SCRIPT_COMMENT,
+	TOKEN_SCRIPT_KEYWORD, // function, return, true, null ...
+	TOKEN_SCRIPT_STRING,
+	TOKEN_SCRIPT_NUMBER,
+	TOKEN_SCRIPT_PUNCT, // brackets, separators and runs of operators
 
 	// CSS
 	TOKEN_CSS_COMMENT,

@@ -34,6 +34,9 @@
 #include "../style/style_engine.h"
 #include "lang_catalog.h"
 
+#include "scene/resources/theme.h"
+#include "scene/theme/theme_db.h"
+
 namespace HtmlUI {
 
 static const char *animation_words(uint8_t p_anim) {
@@ -152,6 +155,54 @@ static void add_event_attributes(Vector<LangDialectAttribute> &r_out) {
 	r_out.push_back(make_attribute("on:<event>", "Calls the method the value names when the element gets an event of that type. Any event type works, including custom ones; `on:action.<name>` is for an input action.", url, "on:[A-Za-z][\\w-]*(\\.[\\w-]+)?", true));
 }
 
+// Every colour, constant and font size of the default theme and of the project's, as `--theme-<Type>-<item>`: the names a page can
+// read with var(). Sorted, so the same theme makes the same bytes.
+static void add_theme_items(Vector<LangDialectCssItem> &r_out) {
+	ThemeDB *db = ThemeDB::get_singleton();
+	if (!db) {
+		return;
+	}
+	HashMap<String, String> found;
+	const Ref<Theme> themes[2] = { db->get_default_theme(), db->get_project_theme() };
+	for (const Ref<Theme> &theme : themes) {
+		if (theme.is_null()) {
+			continue;
+		}
+		List<StringName> types;
+		theme->get_type_list(&types);
+		for (const StringName &type : types) {
+			const auto add = [&](const List<StringName> &p_items, const char *p_what) {
+				for (const StringName &item : p_items) {
+					const String name = "--theme-" + String(type) + "-" + String(item);
+					if (!found.has(name)) {
+						found[name] = vformat("The `%s` %s of `%s`.", String(item), p_what, String(type));
+					}
+				}
+			};
+			List<StringName> items;
+			theme->get_color_list(type, &items);
+			add(items, "colour");
+			items.clear();
+			theme->get_constant_list(type, &items);
+			add(items, "constant, in px");
+			items.clear();
+			theme->get_font_size_list(type, &items);
+			add(items, "font size, in px");
+		}
+	}
+	Vector<String> names;
+	for (const KeyValue<String, String> &E : found) {
+		names.push_back(E.key);
+	}
+	names.sort();
+	for (const String &name : names) {
+		LangDialectCssItem item;
+		item.name = name;
+		item.description = found[name];
+		r_out.push_back(item);
+	}
+}
+
 LangDialect LangDialect::build(const Ref<ProjectIndexSnapshot> &p_snapshot) {
 	LangDialect out;
 
@@ -215,6 +266,8 @@ LangDialect LangDialect::build(const Ref<ProjectIndexSnapshot> &p_snapshot) {
 		item.pattern = family.name + ".+";
 		out.properties.push_back(item);
 	}
+	// The pattern covers a project's own items; the theme's known ones are named, so they complete and are documented.
+	add_theme_items(out.properties);
 
 	for (const String &name : css_get_pseudo_class_names()) {
 		if (!name.begins_with("-godot-")) {

@@ -37,6 +37,9 @@ namespace HtmlUI {
 struct LangWebTypesOptions {
 	String name = "godot-html-ui"; // The library's name in the file.
 	String version = "1.0.0"; // The engine's version, so the file says what made it.
+	// The folder the file is written to, as res://, because a component's `source` is the path to its template from there. A file
+	// outside the project (or standard output) has no such path, and the components are listed without it.
+	String folder = "res://.godot/html_ui";
 };
 
 // The dialect (lang_dialect.h) in the formats other editors read:

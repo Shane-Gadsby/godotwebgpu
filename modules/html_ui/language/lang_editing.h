@@ -45,6 +45,7 @@ enum LangMatchKind : uint8_t {
 	MATCH_NONE,
 	MATCH_BRACKET, // ( ) [ ] { } of CSS and of expressions, and {{ }}
 	MATCH_TAG, // the names of a start tag and its end tag
+	MATCH_QUOTE, // the two quotes of a string or of an attribute value
 };
 
 struct LangMatch {
@@ -55,8 +56,8 @@ struct LangMatch {
 	bool is_matched() const { return to.is_valid(); }
 };
 
-// What the caret at p_offset is next to: a bracket (before it, or after it) or a tag name, with the partner. The document must be
-// of the text the offset belongs to.
+// What the caret at p_offset is next to: a bracket (before it, or after it), a quote of a string or of an attribute value, or a tag
+// name, with the partner (an unterminated string has none). The document must be of the text the offset belongs to.
 LangMatch lang_find_match(const LangDocument &p_doc, int p_offset);
 
 // ---- Folding ----
@@ -77,11 +78,23 @@ struct LangFoldRange {
 // Every element with an end tag, CSS block and multi-line comment that spans lines, sorted by start line then widest first.
 Vector<LangFoldRange> lang_fold_ranges(const LangDocument &p_doc);
 
+// The ranges of a document that is one or more edits behind the text, in the text's own lines. p_line_map says which line of the
+// document each line of the text shows (-1: a line typed since), as HtmlCodeEditor::get_document_line() does; an empty map is the
+// same lines. A range is kept while both its first and its last line are still there in order, so a line typed above shifts it and
+// a line typed inside it makes it longer; one that lost an end is dropped (the new analysis brings it back). A line split in two shows
+// its document line twice: p_blank_lines (a flag per line of the text, may be empty) says which of the two is the empty one, so the
+// range stays on the one that has the code.
+Vector<LangFoldRange> lang_shift_fold_ranges(const Vector<LangFoldRange> &p_ranges, const Vector<int> &p_line_map, const Vector<bool> &p_blank_lines = Vector<bool>());
+
 // ---- Comments ----
 
 // Toggles comments over the lines the selection touches (a caret alone is its line): `<!-- -->` in HTML, `/* */` in CSS (a .css
 // file, <style>, style=""), chosen by where the first non-blank line starts. All the lines commented: uncomment them; a selection
 // inside one multi-line comment: remove that comment's delimiters; otherwise comment each line. Nothing in a <script>.
+// Comments do not nest, so a comment already inside a line being commented keeps its close from ending the new one early: its
+// `*/` is written `*\/` (`-->` is `--&gt;`) and written back when the line is uncommented. A multi-line comment that the selection
+// enters or leaves in the middle is left as it is: only the code on the lines around it is commented, and a comment of several
+// lines the selection holds whole is taken off as one.
 Vector<SourceEdit> lang_toggle_comment(const LangDocument &p_doc, int p_selection_begin, int p_selection_end);
 
 // Where an offset goes when edits (all against the original text) are applied. An insert exactly at the offset moves it when
@@ -101,6 +114,16 @@ struct LangTyped {
 // p_char typed with [p_selection_begin, p_selection_end) selected (equal: a caret), in a text p_doc was made from. p_pair is the
 // user's "auto brace complete" setting: with it off, only the overtyping of a closer is handled. Handles ( [ { ) ] } " ' > / =.
 LangTyped lang_type_char(const LangDocument &p_doc, int p_selection_begin, int p_selection_end, char32_t p_char, bool p_pair = true);
+
+// ---- Tag pairs ----
+
+// A character a tag name is made of.
+bool lang_is_tag_name_char(char32_t p_char);
+
+// p_replacement typed over [p_selection_begin, p_selection_end) (a deletion when it is empty) inside the name of a start tag or of
+// its end tag: handled, with the same name given to the other tag of the pair, as one set of edits. Not handled when the range is not
+// inside a name, the element has no end tag, the replacement holds anything but name characters, or the name would be empty.
+LangTyped lang_replace_in_tag_name(const LangDocument &p_doc, int p_selection_begin, int p_selection_end, const String &p_replacement);
 
 // Enter at p_offset. Handled (indenting one level after a start tag, and the three line form between <x> and </x>) or not.
 // p_indent_unit is one level ("\t" or spaces).

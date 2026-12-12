@@ -33,6 +33,7 @@
 #include "../view/html_component.h"
 #include "lang_builder.h"
 #include "lang_catalog.h"
+#include "lang_script_tokens.h"
 
 #include "core/templates/hash_set.h"
 #include "core/templates/sort_array.h"
@@ -81,6 +82,16 @@ const char *lang_token_kind_name(LangTokenKind p_kind) {
 			return "html.class";
 		case TOKEN_SCRIPT_TEXT:
 			return "script.text";
+		case TOKEN_SCRIPT_COMMENT:
+			return "script.comment";
+		case TOKEN_SCRIPT_KEYWORD:
+			return "script.keyword";
+		case TOKEN_SCRIPT_STRING:
+			return "script.string";
+		case TOKEN_SCRIPT_NUMBER:
+			return "script.number";
+		case TOKEN_SCRIPT_PUNCT:
+			return "script.punct";
 		case TOKEN_CSS_COMMENT:
 			return "css.comment";
 		case TOKEN_CSS_AT_KEYWORD:
@@ -779,8 +790,15 @@ void LangBuilder::element(int p_node, int p_outline_parent) {
 				add_sheet(region, c.span.begin, src.substr(c.span.begin, c.span.end - c.span.begin), false, outline_index);
 			} else {
 				const int region = add_region(REGION_SCRIPT, LangRange::from_span(c.span), e.children[i], String());
-				const LangRange r = lang_trim_range(src, c.span.begin, c.span.end);
-				emit(r.begin, r.end, TOKEN_SCRIPT_TEXT, region);
+				String type;
+				for (const HtmlSourceNode::Attr &a : e.attributes) {
+					if (a.name == "type") {
+						type = a.value;
+					}
+				}
+				for (const LangScriptToken &t : lang_tokenize_script(src, c.span.begin, c.span.end, lang_script_dialect_for_type(type))) {
+					emit(t.begin, t.end, t.kind, region);
+				}
 			}
 		}
 	} else {

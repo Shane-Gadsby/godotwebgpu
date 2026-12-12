@@ -1,0 +1,7 @@
+.card {
+	color: red;
+} /* edge */
+.box { color: blue; } /* note */
+.tile {
+	color: green;
+}

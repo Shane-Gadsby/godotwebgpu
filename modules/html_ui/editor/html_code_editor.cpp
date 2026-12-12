@@ -109,6 +109,13 @@ void HtmlCodeHighlighter::load_colors() {
 	colors[TOKEN_HTML_ATTRIBUTE_VALUE] = string;
 	colors[TOKEN_HTML_CLASS_NAME] = class_color;
 
+	// A <script>'s words are coloured as the script editor colours a language's (the dialect runs none, so this is for reading only).
+	colors[TOKEN_SCRIPT_COMMENT] = comment;
+	colors[TOKEN_SCRIPT_KEYWORD] = keyword;
+	colors[TOKEN_SCRIPT_STRING] = string;
+	colors[TOKEN_SCRIPT_NUMBER] = number;
+	colors[TOKEN_SCRIPT_PUNCT] = symbol;
+
 	colors[TOKEN_CSS_COMMENT] = comment;
 	colors[TOKEN_CSS_AT_KEYWORD] = control;
 	colors[TOKEN_CSS_AT_NAME] = user_type;
@@ -198,6 +205,9 @@ HtmlCodeEditor::~HtmlCodeEditor() {
 }
 
 void HtmlCodeEditor::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("get_match_info"), &HtmlCodeEditor::get_match_info);
+	ClassDB::bind_method(D_METHOD("toggle_comment"), &HtmlCodeEditor::toggle_comment);
+	ClassDB::bind_method(D_METHOD("jump_to_match"), &HtmlCodeEditor::jump_to_match);
 	ADD_SIGNAL(MethodInfo("document_changed"));
 }
 
@@ -308,6 +318,8 @@ void HtmlCodeEditor::_attach(CodeEdit *p_edit) {
 	// Go to declaration, find usages and rename (task 281).
 	HtmlCodeNavigation::attach(this, edit);
 	edit->set_meta(SNAME("reformat_code"), callable_mp(this, &HtmlCodeEditor::reformat_code));
+	edit->set_meta(SNAME("toggle_comment"), callable_mp(this, &HtmlCodeEditor::toggle_comment));
+	edit->set_meta(SNAME("jump_to_match"), callable_mp(this, &HtmlCodeEditor::jump_to_match));
 	// The outline panel's structure and the breadcrumbs under the code (task 285).
 	HtmlOutlineProvider::attach(this, edit);
 	HtmlBreadcrumbs::attach(this, edit);
@@ -430,6 +442,7 @@ void HtmlCodeEditor::_adopt(const Ref<LangDocument> &p_document, uint64_t p_gene
 	document = p_document;
 	document_generation = p_generation;
 	line_map = p_map;
+	document_folds = lang_fold_ranges(**document);
 	HtmlCodeHighlighter *highlighter = Object::cast_to<HtmlCodeHighlighter>(ObjectDB::get_instance(highlighter_id));
 	if (highlighter) {
 		highlighter->clear_highlighting_cache();
@@ -579,14 +592,25 @@ void HtmlCodeEditor::_lines_edited(int p_from, int p_to) {
 	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
 		_edit_line_map(job_map, p_from, p_to, edit->get_line_count());
 	}
+	// The folds move with the lines at once, as the colours do, instead of staying where they were until the analysis is back.
+	_update_folds();
 }
 
 void HtmlCodeEditor::_update_folds() {
-	if (!is_active() || !is_document_current()) {
+	if (!is_active() || document.is_null()) {
 		return;
 	}
+	// The ranges of the last analysis, in the text's lines: shifted by what was typed since, so a fold above a new line still folds
+	// the same lines and one that lost an end waits for the analysis that brings it back.
 	Vector<Point2i> regions;
-	for (const LangFoldRange &r : lang_fold_ranges(**document)) {
+	Vector<bool> blank_lines;
+	if (!line_map.is_empty() && !is_document_current()) {
+		blank_lines.resize(edit->get_line_count());
+		for (int i = 0; i < blank_lines.size(); i++) {
+			blank_lines.write[i] = edit->get_line(i).strip_edges().is_empty();
+		}
+	}
+	for (const LangFoldRange &r : lang_shift_fold_ranges(document_folds, is_document_current() ? Vector<int>() : line_map, blank_lines)) {
 		regions.push_back(Point2i(r.start_line, r.end_line));
 	}
 	edit->set_custom_fold_regions(regions);
@@ -647,6 +671,16 @@ void HtmlCodeEditor::_draw_overlay() {
 		edit->draw_rect(rect, fill, true);
 		edit->draw_rect(rect, border, false, 1.0);
 	}
+}
+
+Dictionary HtmlCodeEditor::get_match_info() const {
+	Dictionary info;
+	const char *kinds[] = { "none", "bracket", "tag", "quote" };
+	info["kind"] = kinds[match.kind];
+	info["from"] = Vector2i(match.from.begin, match.from.end);
+	info["to"] = match.is_matched() ? Vector2i(match.to.begin, match.to.end) : Vector2i(-1, -1);
+	info["matched"] = match.is_matched();
+	return info;
 }
 
 // ---- Keys ----
@@ -824,10 +858,179 @@ void HtmlCodeEditor::jump_to_match() {
 		return;
 	}
 	int target = m.to.begin;
-	if (m.kind == MATCH_BRACKET && m.to.begin > m.from.begin) {
-		target = m.to.end;
+	if (m.kind != MATCH_TAG && m.to.begin > m.from.begin) {
+		target = m.to.end; // Past the closing bracket or quote.
 	}
 	_set_caret_offsets(-1, target);
+}
+
+void HtmlCodeEditor::toggle_fold_line() {
+	if (edit && edit->is_line_folding_enabled()) {
+		edit->toggle_foldable_lines_at_carets();
+	}
+}
+
+void HtmlCodeEditor::fold_all_lines() {
+	if (edit && edit->is_line_folding_enabled()) {
+		edit->fold_all_lines();
+	}
+}
+
+void HtmlCodeEditor::unfold_all_lines() {
+	if (edit && edit->is_line_folding_enabled()) {
+		edit->unfold_all_lines();
+	}
+}
+
+// ---- The context menu of a CodeEdit that has none of its own ----
+
+enum {
+	MENU_TOGGLE_COMMENT = 0x48C000,
+	MENU_JUMP_TO_MATCH,
+	MENU_TOGGLE_FOLD,
+	MENU_FOLD_ALL,
+	MENU_UNFOLD_ALL,
+	MENU_REFORMAT,
+};
+
+void HtmlCodeEditor::add_context_menu_entries() {
+	PopupMenu *menu = edit ? edit->get_menu() : nullptr;
+	if (!menu || menu->get_item_index(MENU_TOGGLE_COMMENT) >= 0) {
+		return;
+	}
+	EditorSettings *settings = EditorSettings::get_singleton();
+	const auto add = [&](const String &p_shortcut, const String &p_label, int p_id) {
+		if (settings && settings->has_shortcut(p_shortcut)) {
+			menu->add_shortcut(settings->get_shortcut(p_shortcut), p_id);
+		} else {
+			menu->add_item(p_label, p_id);
+		}
+	};
+	menu->add_separator();
+	add("script_text_editor/toggle_comment", TTR("Toggle Comment"), MENU_TOGGLE_COMMENT);
+	add("html_ui/jump_to_matching", TTR("Jump to Matching Bracket or Tag"), MENU_JUMP_TO_MATCH);
+	menu->add_separator();
+	add("script_text_editor/toggle_fold_line", TTR("Fold/Unfold Line"), MENU_TOGGLE_FOLD);
+	add("script_text_editor/fold_all_lines", TTR("Fold All Lines"), MENU_FOLD_ALL);
+	add("script_text_editor/unfold_all_lines", TTR("Unfold All Lines"), MENU_UNFOLD_ALL);
+	menu->add_separator();
+	add("script_text_editor/reformat_code", TTR("Reformat Code"), MENU_REFORMAT);
+	menu->connect(SceneStringName(id_pressed), callable_mp(this, &HtmlCodeEditor::_menu_id_pressed));
+	menu->connect("about_to_popup", callable_mp(this, &HtmlCodeEditor::_update_menu));
+}
+
+void HtmlCodeEditor::_update_menu() {
+	PopupMenu *menu = edit ? edit->get_menu() : nullptr;
+	if (!menu) {
+		return;
+	}
+	const bool active = is_active();
+	const bool editable = edit->is_editable();
+	const auto disable = [&](int p_id, bool p_disabled) {
+		const int index = menu->get_item_index(p_id);
+		if (index >= 0) {
+			menu->set_item_disabled(index, p_disabled);
+		}
+	};
+	// The shortcuts of the entries, set now: the screen may have been made before the editor registered them (an entry made then has
+	// none to show).
+	if (EditorSettings *settings = EditorSettings::get_singleton()) {
+		const struct {
+			int id;
+			const char *shortcut;
+		} shortcuts[] = {
+			{ MENU_TOGGLE_COMMENT, "script_text_editor/toggle_comment" },
+			{ MENU_JUMP_TO_MATCH, "html_ui/jump_to_matching" },
+			{ MENU_TOGGLE_FOLD, "script_text_editor/toggle_fold_line" },
+			{ MENU_FOLD_ALL, "script_text_editor/fold_all_lines" },
+			{ MENU_UNFOLD_ALL, "script_text_editor/unfold_all_lines" },
+			{ MENU_REFORMAT, "script_text_editor/reformat_code" },
+		};
+		for (const auto &entry : shortcuts) {
+			const int index = menu->get_item_index(entry.id);
+			if (index >= 0 && settings->has_shortcut(entry.shortcut) && menu->get_item_shortcut(index).is_null()) {
+				menu->set_item_shortcut(index, settings->get_shortcut(entry.shortcut));
+			}
+		}
+	}
+	const int line = edit->get_caret_line();
+	disable(MENU_TOGGLE_COMMENT, !active || !editable);
+	disable(MENU_JUMP_TO_MATCH, !active);
+	disable(MENU_TOGGLE_FOLD, !active || !(edit->can_fold_line(line) || edit->is_line_folded(line)));
+	disable(MENU_FOLD_ALL, !active);
+	disable(MENU_UNFOLD_ALL, !active);
+	disable(MENU_REFORMAT, !active || !editable);
+}
+
+void HtmlCodeEditor::_menu_id_pressed(int p_id) {
+	switch (p_id) {
+		case MENU_TOGGLE_COMMENT:
+			toggle_comment();
+			break;
+		case MENU_JUMP_TO_MATCH:
+			jump_to_match();
+			break;
+		case MENU_TOGGLE_FOLD:
+			toggle_fold_line();
+			break;
+		case MENU_FOLD_ALL:
+			fold_all_lines();
+			break;
+		case MENU_UNFOLD_ALL:
+			unfold_all_lines();
+			break;
+		case MENU_REFORMAT:
+			reformat_code(true);
+			break;
+		default:
+			break;
+	}
+}
+
+// ---- Tag pairs ----
+
+// Cheap test before the analysis: the caret (or the start of the selection) is in a run of name characters that follows `<` or `</`.
+bool HtmlCodeEditor::_caret_may_be_in_tag_name() const {
+	const int line = edit->has_selection() ? edit->get_selection_from_line() : edit->get_caret_line();
+	if (edit->has_selection() && edit->get_selection_from_line() != edit->get_selection_to_line()) {
+		return false;
+	}
+	const String text = edit->get_line(line);
+	int i = MIN(edit->has_selection() ? edit->get_selection_from_column() : edit->get_caret_column(), text.length());
+	while (i > 0 && lang_is_tag_name_char(text[i - 1])) {
+		i--;
+	}
+	return i > 0 && (text[i - 1] == '<' || (text[i - 1] == '/' && i > 1 && text[i - 2] == '<'));
+}
+
+// Typing, Backspace or Delete inside the name of a start tag or of its end tag renames the other one too, as one undo step.
+bool HtmlCodeEditor::_rename_tag_pair(const String &p_replacement, int p_delete_direction) {
+	if (edit->get_caret_count() != 1 || !_caret_may_be_in_tag_name()) {
+		return false;
+	}
+	const Ref<LangDocument> doc = get_current_document();
+	int begin = 0;
+	int end = 0;
+	const bool selected = _get_selection_offsets(doc, begin, end);
+	if (p_delete_direction != 0 && !selected) {
+		if (p_delete_direction < 0) {
+			if (begin == 0) {
+				return false;
+			}
+			begin--;
+		} else {
+			if (end >= doc->get_text().length()) {
+				return false;
+			}
+			end++;
+		}
+	}
+	const LangTyped typed = lang_replace_in_tag_name(**doc, begin, end, p_replacement);
+	if (!typed.handled) {
+		return false;
+	}
+	_apply_typed(doc, typed);
+	return true;
 }
 
 bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
@@ -845,6 +1048,21 @@ bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 	if (settings && settings->has_shortcut("script_text_editor/reformat_code") && settings->is_shortcut("script_text_editor/reformat_code", p_key)) {
 		reformat_code(true);
 		return true;
+	}
+	// The folding shortcuts of the script editor, which the Source view has no menu for.
+	if (settings && edit->is_line_folding_enabled()) {
+		if (settings->has_shortcut("script_text_editor/toggle_fold_line") && settings->is_shortcut("script_text_editor/toggle_fold_line", p_key)) {
+			toggle_fold_line();
+			return true;
+		}
+		if (settings->has_shortcut("script_text_editor/fold_all_lines") && settings->is_shortcut("script_text_editor/fold_all_lines", p_key)) {
+			fold_all_lines();
+			return true;
+		}
+		if (settings->has_shortcut("script_text_editor/unfold_all_lines") && settings->is_shortcut("script_text_editor/unfold_all_lines", p_key)) {
+			unfold_all_lines();
+			return true;
+		}
 	}
 	if (edit->get_caret_count() != 1) {
 		return false;
@@ -872,9 +1090,18 @@ bool HtmlCodeEditor::_handle_key(const Ref<InputEventKey> &p_key) {
 		_apply_typed(doc, typed);
 		return true;
 	}
+	if (p_key->is_action("ui_text_backspace", true) && _rename_tag_pair(String(), -1)) {
+		return true;
+	}
+	if (p_key->is_action("ui_text_delete", true) && _rename_tag_pair(String(), 1)) {
+		return true;
+	}
 	const char32_t c = p_key->get_unicode();
 	if (c < 32 || p_key->is_command_or_control_pressed() || p_key->is_alt_pressed() || p_key->is_meta_pressed()) {
 		return false;
+	}
+	if (lang_is_tag_name_char(c) && _rename_tag_pair(String::chr(c), 0)) {
+		return true;
 	}
 	switch (c) {
 		case '(':

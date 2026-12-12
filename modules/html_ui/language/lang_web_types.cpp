@@ -68,7 +68,25 @@ static Dictionary web_types_attribute(const LangDialectAttribute &p_attribute) {
 	return a;
 }
 
-static Dictionary web_types_element(const LangDialectElement &p_element) {
+// The path to a res:// file from a res:// folder: `res://.godot/html_ui` and `res://components/a.html` give `../../components/a.html`.
+static String relative_path(const String &p_from_folder, const String &p_file) {
+	const Vector<String> from = p_from_folder.substr(6).split("/", false);
+	const Vector<String> to = p_file.substr(6).split("/", false);
+	int common = 0;
+	while (common < from.size() && common < to.size() - 1 && from[common] == to[common]) {
+		common++;
+	}
+	String out;
+	for (int i = common; i < from.size(); i++) {
+		out += "../";
+	}
+	for (int i = common; i < to.size(); i++) {
+		out += (i > common ? "/" : "") + to[i];
+	}
+	return out;
+}
+
+static Dictionary web_types_element(const LangDialectElement &p_element, const String &p_folder) {
 	Dictionary e;
 	e["name"] = p_element.name;
 	put_docs(e, p_element.description, p_element.doc_url);
@@ -96,6 +114,13 @@ static Dictionary web_types_element(const LangDialectElement &p_element) {
 			sections["Slots"] = slots;
 		}
 		sections["Template"] = "`" + LangWebTypes::project_relative(p_element.source_file) + "`";
+		// Go to Declaration on the tag lands in the template, at its start (the path is from the folder of this file).
+		if (p_folder.begins_with("res://") && p_element.source_file.begins_with("res://")) {
+			Dictionary source;
+			source["file"] = relative_path(p_folder, p_element.source_file);
+			source["offset"] = 0;
+			e["source"] = source;
+		}
 		if (!p_element.script_file.is_empty()) {
 			sections["Script"] = "`" + LangWebTypes::project_relative(p_element.script_file) + "`";
 		}
@@ -123,7 +148,7 @@ static Dictionary web_types_css_item(const LangDialectCssItem &p_item) {
 String LangWebTypes::generate_web_types(const LangDialect &p_dialect, const LangWebTypesOptions &p_options) {
 	Array elements;
 	for (const LangDialectElement &e : p_dialect.elements) {
-		elements.push_back(web_types_element(e));
+		elements.push_back(web_types_element(e, p_options.folder));
 	}
 	Array attributes;
 	for (const LangDialectAttribute &a : p_dialect.attributes) {

@@ -106,6 +106,8 @@ class HtmlCodeEditor : public Node {
 	void _run_deferred_analysis();
 
 	HtmlUI::LangMatch match;
+	// The document's fold ranges in its own lines, shifted by line_map into the text's while the document is behind.
+	Vector<HtmlUI::LangFoldRange> document_folds;
 	HtmlCodeCompletion *completion = nullptr;
 	HtmlCodeSnippets *snippets = nullptr;
 
@@ -129,6 +131,10 @@ class HtmlCodeEditor : public Node {
 	void _update_folds();
 	void _update_match();
 	bool _handle_key(const Ref<InputEventKey> &p_key);
+	bool _rename_tag_pair(const String &p_replacement, int p_delete_direction);
+	bool _caret_may_be_in_tag_name() const;
+	void _menu_id_pressed(int p_id);
+	void _update_menu();
 	void _apply_edits(const Ref<HtmlUI::LangDocument> &p_document, const Vector<HtmlUI::SourceEdit> &p_edits);
 	void _apply_typed(const Ref<HtmlUI::LangDocument> &p_document, const HtmlUI::LangTyped &p_typed);
 	void _set_caret_offsets(int p_selection_origin, int p_caret);
@@ -165,9 +171,18 @@ public:
 	int get_document_line(int p_line) const;
 	void request_analysis();
 
-	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket or tag.
+	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket, quote or tag, and the folding of
+	// lines. The CodeEdit carries the first two as the metas "toggle_comment" and "jump_to_match" (Callables, no arguments), which is
+	// how the script editor's text tab puts them in its Edit menu and its context menu.
 	void toggle_comment();
 	void jump_to_match();
+	void toggle_fold_line();
+	void fold_all_lines();
+	void unfold_all_lines();
+
+	// Adds Toggle Comment, Jump to Matching, the folding commands and Reformat Code to the CodeEdit's own context menu (the HTML UI
+	// screen's Source view; the script editor's text tab has its own menus). A no-op when they are there.
+	void add_context_menu_entries();
 
 	// Reformat Code (Ctrl+Alt+L, task 283): the selected lines, or the whole file, laid out as JetBrains Rider's Reformat Code does
 	// (language/lang_format.h), as one undo step with the caret kept on the same token. Unless p_report_errors is off (formatting on
@@ -177,6 +192,9 @@ public:
 	// The style: the editor's indentation and the Behavior > Formatting settings, then the project's .editorconfig over them.
 	HtmlUI::LangFormatOptions get_format_options() const;
 	const HtmlUI::LangMatch &get_match() const { return match; }
+	// What the caret is next to, for scripts and tests: kind ("none", "bracket", "quote" or "tag"), from and to as Vector2i (begin and
+	// end offset in the text; (-1, -1) when it has no partner) and matched.
+	Dictionary get_match_info() const;
 	// The completion popup of this editor (task 275), made with it.
 	HtmlCodeCompletion *get_completion() const { return completion; }
 	// Emmet, live templates and Wrap with Abbreviation (task 284).

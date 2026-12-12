@@ -209,6 +209,61 @@ LangMatch match_tag(const LangDocument &p_doc, int p_offset) {
 	return result;
 }
 
+// ---- Quotes ----
+
+bool is_quote_char(char32_t p_c) {
+	return p_c == '"' || p_c == '\'';
+}
+
+// The quote at p_quote as a delimiter of a string or of an attribute value: its partner's offset (-1 when the string is never
+// closed) with r_opening set, or -2 when the character is not a delimiter (a quote inside a string, in text or in a comment).
+int match_quote_at(const LangDocument &p_doc, int p_quote, bool &r_opening) {
+	const String &text = p_doc.get_text();
+	if (p_quote < 0 || p_quote >= text.length() || !is_quote_char(text[p_quote])) {
+		return -2;
+	}
+	const Vector<LangToken> &tokens = p_doc.get_tokens();
+	const int index = p_doc.get_token_index_at(p_quote, false);
+	if (index >= 0) {
+		const LangToken &t = tokens[index];
+		if (t.begin <= p_quote && p_quote < t.end && (t.kind == TOKEN_CSS_VALUE_STRING || t.kind == TOKEN_EXPR_STRING || t.kind == TOKEN_CSS_INVALID) && text[t.begin] == text[p_quote]) {
+			const bool closed = t.end - t.begin >= 2 && text[t.end - 1] == text[t.begin];
+			if (p_quote == t.begin) {
+				r_opening = true;
+				return closed ? t.end - 1 : -1;
+			}
+			if (closed && p_quote == t.end - 1) {
+				r_opening = false;
+				return t.begin;
+			}
+			return -2;
+		}
+	}
+	const HtmlSourceTree &tree = p_doc.get_tree();
+	for (int n = 1; n < tree.nodes.size(); n++) {
+		const HtmlSourceNode &e = tree.nodes[n];
+		if (e.type != HtmlSourceNode::ELEMENT || !e.start_tag_span.is_valid() || p_quote < e.start_tag_span.begin || p_quote >= e.start_tag_span.end) {
+			continue;
+		}
+		for (const HtmlSourceNode::Attr &a : e.attributes) {
+			if (a.quote == 0 || !a.value_span.is_valid()) {
+				continue;
+			}
+			const int open = a.value_span.begin - 1;
+			const int close = a.value_span.end;
+			if (p_quote == open) {
+				r_opening = true;
+				return a.unterminated || close >= text.length() || text[close] != a.quote ? -1 : close;
+			}
+			if (p_quote == close && !a.unterminated) {
+				r_opening = false;
+				return open;
+			}
+		}
+	}
+	return -2;
+}
+
 } // namespace
 
 // ---- Matching ----
@@ -251,6 +306,33 @@ LangMatch lang_find_match(const LangDocument &p_doc, int p_offset) {
 		result.kind = MATCH_BRACKET;
 		delimiter_match(p_doc, delimiter_token, result.from, result.to);
 		return result;
+	}
+	// Quotes: the one before the caret if it closes, then the one after it if it opens, then the rest.
+	{
+		int quotes[4] = { -1, -1, -1, -1 }; // closer before, opener after, opener before, closer after.
+		int partners[4] = { -1, -1, -1, -1 };
+		for (int side = 0; side < 2; side++) {
+			const int q = p_offset - 1 + side;
+			bool opening = false;
+			const int partner = match_quote_at(p_doc, q, opening);
+			if (partner == -2) {
+				continue;
+			}
+			const int slot = side == 0 ? (opening ? 2 : 0) : (opening ? 1 : 3);
+			quotes[slot] = q;
+			partners[slot] = partner;
+		}
+		for (int k = 0; k < 4; k++) {
+			if (quotes[k] < 0) {
+				continue;
+			}
+			result.kind = MATCH_QUOTE;
+			result.from = LangRange(quotes[k], quotes[k] + 1);
+			if (partners[k] >= 0) {
+				result.to = LangRange(partners[k], partners[k] + 1);
+			}
+			return result;
+		}
 	}
 	return match_tag(p_doc, p_offset);
 }
@@ -313,6 +395,54 @@ Vector<LangFoldRange> lang_fold_ranges(const LangDocument &p_doc) {
 	return ranges;
 }
 
+Vector<LangFoldRange> lang_shift_fold_ranges(const Vector<LangFoldRange> &p_ranges, const Vector<int> &p_line_map, const Vector<bool> &p_blank_lines) {
+	if (p_line_map.is_empty()) {
+		return p_ranges;
+	}
+	// The first text line to show a document line begins a range and the last one ends it, the empty ones of a split line coming last.
+	struct Shown {
+		int first = -1;
+		int first_filled = -1;
+		int last = -1;
+		int last_filled = -1;
+	};
+	HashMap<int, Shown> shown;
+	for (int t = 0; t < p_line_map.size(); t++) {
+		const int d = p_line_map[t];
+		if (d < 0) {
+			continue;
+		}
+		Shown &s = shown[d];
+		const bool blank = t < p_blank_lines.size() && p_blank_lines[t];
+		if (s.first < 0) {
+			s.first = t;
+		}
+		s.last = t;
+		if (!blank) {
+			if (s.first_filled < 0) {
+				s.first_filled = t;
+			}
+			s.last_filled = t;
+		}
+	}
+	Vector<LangFoldRange> out;
+	for (const LangFoldRange &r : p_ranges) {
+		const Shown *a = shown.getptr(r.start_line);
+		const Shown *b = shown.getptr(r.end_line);
+		if (!a || !b) {
+			continue;
+		}
+		LangFoldRange shifted = r;
+		shifted.start_line = a->first_filled >= 0 ? a->first_filled : a->first;
+		shifted.end_line = b->last_filled >= 0 ? b->last_filled : b->last;
+		if (shifted.end_line <= shifted.start_line) {
+			continue;
+		}
+		out.push_back(shifted);
+	}
+	return out;
+}
+
 // ---- Comments ----
 
 namespace {
@@ -320,11 +450,12 @@ namespace {
 struct CommentSyntax {
 	const char *open;
 	const char *close;
+	const char *escaped_close; // What stands for the close inside a comment, so a comment already in a line does not end the new one.
 	LangTokenKind kind;
 };
 
-const CommentSyntax HTML_COMMENT_SYNTAX = { "<!--", "-->", TOKEN_HTML_COMMENT };
-const CommentSyntax CSS_COMMENT_SYNTAX = { "/*", "*/", TOKEN_CSS_COMMENT };
+const CommentSyntax HTML_COMMENT_SYNTAX = { "<!--", "-->", "--&gt;", TOKEN_HTML_COMMENT };
+const CommentSyntax CSS_COMMENT_SYNTAX = { "/*", "*/", "*\\/", TOKEN_CSS_COMMENT };
 
 bool starts_with_at(const String &p_text, int p_offset, const char *p_what) {
 	for (int i = 0; p_what[i]; i++) {
@@ -333,6 +464,60 @@ bool starts_with_at(const String &p_text, int p_offset, const char *p_what) {
 		}
 	}
 	return true;
+}
+
+// The index of the comment token of p_kind that holds the character at p_offset, -1 for none.
+int comment_token_at(const LangDocument &p_doc, int p_offset, LangTokenKind p_kind) {
+	const int index = p_doc.get_token_index_at(p_offset, false);
+	if (index < 0) {
+		return -1;
+	}
+	const LangToken &t = p_doc.get_tokens()[index];
+	return t.kind == p_kind && t.begin <= p_offset && p_offset < t.end ? index : -1;
+}
+
+// Takes the delimiters off one comment: the open and the space after it, the space before the close and the close, and the escaped
+// closes inside are written as closes again.
+void uncomment_token(const String &p_text, const LangToken &p_token, const CommentSyntax &p_syntax, Vector<SourceEdit> &r_edits) {
+	const int open_len = String(p_syntax.open).length();
+	const int close_len = String(p_syntax.close).length();
+	const int escaped_len = String(p_syntax.escaped_close).length();
+	int open_end = p_token.begin + open_len;
+	if (open_end < p_token.end && p_text[open_end] == ' ') {
+		open_end++;
+	}
+	r_edits.push_back(SourceEdit(p_token.begin, open_end, String()));
+	int inner_end = p_token.end;
+	int close_begin = -1;
+	if (p_token.end - p_token.begin >= open_len + close_len && starts_with_at(p_text, p_token.end - close_len, p_syntax.close)) {
+		close_begin = p_token.end - close_len;
+		if (close_begin > open_end && p_text[close_begin - 1] == ' ') {
+			close_begin--;
+		}
+		inner_end = p_token.end - close_len;
+	}
+	for (int i = open_end; i + escaped_len <= inner_end; i++) {
+		if (starts_with_at(p_text, i, p_syntax.escaped_close)) {
+			r_edits.push_back(SourceEdit(i, i + escaped_len, p_syntax.close));
+			i += escaped_len - 1;
+		}
+	}
+	if (close_begin >= 0) {
+		r_edits.push_back(SourceEdit(close_begin, p_token.end, String()));
+	}
+}
+
+// Wraps [p_begin, p_end) in a comment; a close inside it is written escaped.
+void comment_range(const String &p_text, int p_begin, int p_end, const CommentSyntax &p_syntax, Vector<SourceEdit> &r_edits) {
+	const int close_len = String(p_syntax.close).length();
+	r_edits.push_back(SourceEdit(p_begin, p_begin, String(p_syntax.open) + " "));
+	for (int i = p_begin; i + close_len <= p_end; i++) {
+		if (starts_with_at(p_text, i, p_syntax.close)) {
+			r_edits.push_back(SourceEdit(i, i + close_len, p_syntax.escaped_close));
+			i += close_len - 1;
+		}
+	}
+	r_edits.push_back(SourceEdit(p_end, p_end, String(" ") + p_syntax.close));
 }
 
 } // namespace
@@ -352,21 +537,7 @@ Vector<SourceEdit> lang_toggle_comment(const LangDocument &p_doc, int p_selectio
 		if (line_of(p_doc, t.begin) == line_of(p_doc, t.end - 1)) {
 			break;
 		}
-		const CommentSyntax &syntax = t.kind == TOKEN_CSS_COMMENT ? CSS_COMMENT_SYNTAX : HTML_COMMENT_SYNTAX;
-		const int open_len = String(syntax.open).length();
-		const int close_len = String(syntax.close).length();
-		int open_end = t.begin + open_len;
-		if (open_end < t.end && text[open_end] == ' ') {
-			open_end++;
-		}
-		edits.push_back(SourceEdit(t.begin, open_end, String()));
-		if (t.end - t.begin >= open_len + close_len && starts_with_at(text, t.end - close_len, syntax.close)) {
-			int close_begin = t.end - close_len;
-			if (close_begin > open_end && text[close_begin - 1] == ' ') {
-				close_begin--;
-			}
-			edits.push_back(SourceEdit(close_begin, t.end, String()));
-		}
+		uncomment_token(text, t, t.kind == TOKEN_CSS_COMMENT ? CSS_COMMENT_SYNTAX : HTML_COMMENT_SYNTAX, edits);
 		return edits;
 	}
 
@@ -402,40 +573,61 @@ Vector<SourceEdit> lang_toggle_comment(const LangDocument &p_doc, int p_selectio
 		return edits; // A <script>: its language is not ours to comment.
 	}
 	const CommentSyntax &syntax = css ? CSS_COMMENT_SYNTAX : HTML_COMMENT_SYNTAX;
-	const int open_len = String(syntax.open).length();
-	const int close_len = String(syntax.close).length();
+	const Vector<LangToken> &tokens = p_doc.get_tokens();
+	const int span_begin = content[0].first;
+	const int span_end = content[content.size() - 1].last;
 
-	Vector<bool> commented;
-	bool all_commented = true;
+	// What each line is: a comment of its own (taken off when every line is one), the inside of a comment of several lines (left as
+	// it is, as is any comment the selection enters or leaves in the middle), or code, of which only the part outside such a comment
+	// is commented.
+	struct Unit {
+		int token = -1; // A comment to take off.
+		int begin = 0; // Code to comment.
+		int end = 0;
+	};
+	Vector<Unit> comments;
+	Vector<Unit> code;
+	int last_block = -1;
 	for (const Line &l : content) {
-		const int index = p_doc.get_token_index_at(l.first, false);
-		bool is_comment = false;
-		if (index >= 0) {
-			const LangToken &t = p_doc.get_tokens()[index];
-			is_comment = t.kind == syntax.kind && t.begin == l.first && t.end == l.last;
+		const int holding = comment_token_at(p_doc, l.first, syntax.kind);
+		if (holding >= 0 && tokens[holding].end >= l.last) {
+			const LangToken &t = tokens[holding];
+			if (t.begin >= l.first && line_of(p_doc, t.begin) == line_of(p_doc, MAX(t.end - 1, t.begin))) {
+				comments.push_back({ holding, 0, 0 }); // The whole line is this comment.
+			} else if (t.begin >= span_begin && t.end <= span_end && holding != last_block) {
+				last_block = holding; // A comment of several lines the selection holds whole.
+				comments.push_back({ holding, 0, 0 });
+			}
+			continue;
 		}
-		commented.push_back(is_comment);
-		all_commented = all_commented && is_comment;
+		int code_begin = l.first;
+		int code_end = l.last;
+		if (holding >= 0 && tokens[holding].begin < l.first) {
+			code_begin = tokens[holding].end; // The end of a comment that began on an earlier line.
+			while (code_begin < code_end && is_blank(text[code_begin])) {
+				code_begin++;
+			}
+		}
+		const int trailing = comment_token_at(p_doc, l.last - 1, syntax.kind);
+		if (trailing >= 0 && tokens[trailing].end > l.last) {
+			code_end = tokens[trailing].begin; // The start of one that goes on to the next.
+			while (code_end > code_begin && is_blank(text[code_end - 1])) {
+				code_end--;
+			}
+		}
+		if (code_begin < code_end) {
+			code.push_back({ -1, code_begin, code_end });
+		}
 	}
-	for (int i = 0; i < content.size(); i++) {
-		const Line &l = content[i];
-		if (all_commented) {
-			int open_end = l.first + open_len;
-			if (open_end < l.last && text[open_end] == ' ') {
-				open_end++;
-			}
-			edits.push_back(SourceEdit(l.first, open_end, String()));
-			if (l.last - l.first >= open_len + close_len && starts_with_at(text, l.last - close_len, syntax.close)) {
-				int close_begin = l.last - close_len;
-				if (close_begin > open_end && text[close_begin - 1] == ' ') {
-					close_begin--;
-				}
-				edits.push_back(SourceEdit(close_begin, l.last, String()));
-			}
-		} else if (!commented[i]) {
-			edits.push_back(SourceEdit(l.first, l.first, String(syntax.open) + " "));
-			edits.push_back(SourceEdit(l.last, l.last, String(" ") + syntax.close));
+
+	if (code.is_empty()) {
+		for (const Unit &u : comments) {
+			uncomment_token(text, tokens[u.token], syntax, edits);
 		}
+		return edits;
+	}
+	for (const Unit &u : code) {
+		comment_range(text, u.begin, u.end, syntax, edits);
 	}
 	return edits;
 }
@@ -754,6 +946,57 @@ LangTyped lang_type_char(const LangDocument &p_doc, int p_selection_begin, int p
 		default:
 			return plain();
 	}
+}
+
+// ---- Tag pairs ----
+
+bool lang_is_tag_name_char(char32_t p_c) {
+	return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '-' || p_c == '_' || p_c == ':' || p_c == '.' || p_c > 127;
+}
+
+LangTyped lang_replace_in_tag_name(const LangDocument &p_doc, int p_selection_begin, int p_selection_end, const String &p_replacement) {
+	const int sb = MIN(p_selection_begin, p_selection_end);
+	const int se = MAX(p_selection_begin, p_selection_end);
+	for (int i = 0; i < p_replacement.length(); i++) {
+		if (!lang_is_tag_name_char(p_replacement[i])) {
+			return plain();
+		}
+	}
+	const String &text = p_doc.get_text();
+	const HtmlSourceTree &tree = p_doc.get_tree();
+	for (int n = 1; n < tree.nodes.size(); n++) {
+		const HtmlSourceNode &e = tree.nodes[n];
+		if (e.type != HtmlSourceNode::ELEMENT || !e.name_span.is_valid() || !e.end_tag_span.is_valid()) {
+			continue;
+		}
+		const LangRange start_name(e.name_span.begin, e.name_span.end);
+		const int end_name_begin = e.end_tag_span.begin + 2;
+		int end_name_end = end_name_begin;
+		while (end_name_end < e.end_tag_span.end && end_name_end < text.length() && lang_is_tag_name_char(text[end_name_end])) {
+			end_name_end++;
+		}
+		const LangRange end_name(end_name_begin, end_name_end);
+		const bool in_start = sb >= start_name.begin && se <= start_name.end;
+		const bool in_end = sb >= end_name.begin && se <= end_name.end;
+		if (!in_start && !in_end) {
+			continue;
+		}
+		const LangRange primary = in_start ? start_name : end_name;
+		const LangRange partner = in_start ? end_name : start_name;
+		const String name = text.substr(primary.begin, sb - primary.begin) + p_replacement + text.substr(se, primary.end - se);
+		if (name.is_empty() || partner.length() == 0) {
+			return plain();
+		}
+		LangTyped typed;
+		typed.handled = true;
+		typed.edits.push_back(SourceEdit(sb, se, p_replacement));
+		if (text.substr(partner.begin, partner.length()) != name) {
+			typed.edits.push_back(SourceEdit(partner.begin, partner.end, name));
+		}
+		typed.caret = lang_map_offset(typed.edits, se, true);
+		return typed;
+	}
+	return plain();
 }
 
 LangTyped lang_enter(const LangDocument &p_doc, int p_offset, const String &p_indent_unit) {

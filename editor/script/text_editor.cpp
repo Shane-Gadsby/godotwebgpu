@@ -60,6 +60,7 @@ TextEditor::EditMenusTEB::EditMenusTEB(DocumentEditorContainer *p_document_edito
 		EditMenus(p_document_editor_container) {
 	edit_menu->get_popup()->add_separator();
 	edit_menu->get_popup()->add_shortcut(ED_GET_SHORTCUT("script_text_editor/reformat_code"), EDIT_REFORMAT_CODE);
+	add_text_command_items(edit_menu->get_popup());
 	edit_menu->connect("about_to_popup", callable_mp(this, &EditMenusTEB::_update_reformat_item));
 }
 
@@ -67,6 +68,50 @@ void TextEditor::EditMenusTEB::_update_reformat_item() {
 	const TextEditor *editor = Object::cast_to<TextEditor>(_get_active_editor());
 	PopupMenu *popup = edit_menu->get_popup();
 	popup->set_item_disabled(popup->get_item_index(EDIT_REFORMAT_CODE), !editor || !editor->can_reformat_code());
+	popup->set_item_disabled(popup->get_item_index(EDIT_TOGGLE_COMMENT), !editor || !editor->has_text_command(SNAME("toggle_comment")));
+	popup->set_item_disabled(popup->get_item_index(EDIT_JUMP_TO_MATCH), !editor || !editor->has_text_command(SNAME("jump_to_match")));
+}
+
+// Toggle Comment and Jump to Matching Bracket or Tag: only what a language service gives the text edit as commands (HTML and CSS).
+// The shortcuts are the ones the key handler of that service listens for, so a key never runs a command twice.
+void TextEditor::add_text_command_items(PopupMenu *p_menu) {
+	const auto add = [&](const String &p_shortcut, const String &p_label, int p_id) {
+		if (EditorSettings::get_singleton()->has_shortcut(p_shortcut)) {
+			p_menu->add_shortcut(ED_GET_SHORTCUT(p_shortcut), p_id);
+		} else {
+			p_menu->add_item(p_label, p_id);
+		}
+	};
+	add("script_text_editor/toggle_comment", TTR("Toggle Comment"), EDIT_TOGGLE_COMMENT);
+	add("html_ui/jump_to_matching", TTR("Jump to Matching Bracket or Tag"), EDIT_JUMP_TO_MATCH);
+}
+
+bool TextEditor::has_text_command(const StringName &p_meta) const {
+	const Variant command = code_editor->get_text_editor()->get_meta(p_meta, Variant());
+	return command.get_type() == Variant::CALLABLE && Callable(command).is_valid();
+}
+
+void TextEditor::run_text_command(const StringName &p_meta) {
+	if (has_text_command(p_meta)) {
+		Callable(code_editor->get_text_editor()->get_meta(p_meta)).call();
+	}
+}
+
+void TextEditor::_make_context_menu(bool p_selection, bool p_foldable, const Vector2 &p_position, bool p_show) {
+	TextEditorBase::_make_context_menu(p_selection, p_foldable, p_position, false);
+	if (has_text_command(SNAME("toggle_comment"))) {
+		context_menu->add_separator();
+		context_menu->add_shortcut(ED_GET_SHORTCUT("script_text_editor/toggle_comment"), EDIT_TOGGLE_COMMENT);
+		if (has_text_command(SNAME("jump_to_match")) && EditorSettings::get_singleton()->has_shortcut("html_ui/jump_to_matching")) {
+			context_menu->add_shortcut(ED_GET_SHORTCUT("html_ui/jump_to_matching"), EDIT_JUMP_TO_MATCH);
+		}
+	}
+	if (can_reformat_code()) {
+		context_menu->add_shortcut(ED_GET_SHORTCUT("script_text_editor/reformat_code"), EDIT_REFORMAT_CODE);
+	}
+	if (p_show) {
+		_show_context_menu(p_position);
+	}
 }
 
 bool TextEditor::can_reformat_code() const {
@@ -85,6 +130,14 @@ void TextEditor::reformat_code(bool p_report_errors) {
 bool TextEditor::_edit_option(int p_op) {
 	if (p_op == EDIT_REFORMAT_CODE) {
 		reformat_code(true);
+		return true;
+	}
+	if (p_op == EDIT_TOGGLE_COMMENT) {
+		run_text_command(SNAME("toggle_comment"));
+		return true;
+	}
+	if (p_op == EDIT_JUMP_TO_MATCH) {
+		run_text_command(SNAME("jump_to_match"));
 		return true;
 	}
 	return TextEditorBase::_edit_option(p_op);

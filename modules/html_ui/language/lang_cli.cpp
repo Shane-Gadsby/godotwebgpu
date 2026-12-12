@@ -122,7 +122,7 @@ int LangCli::run_web_types(const List<String> &p_args) {
 
 	const Ref<ProjectIndexSnapshot> snapshot = index_project();
 	if (out == "-") {
-		const String text = LangWebTypes::generate_web_types(LangDialect::build(snapshot), LangWebTypesOptions{ "godot-html-ui", LangIdeFiles::get_engine_version() });
+		const String text = LangWebTypes::generate_web_types(LangDialect::build(snapshot), LangWebTypesOptions{ "godot-html-ui", LangIdeFiles::get_engine_version(), String() });
 		OS::get_singleton()->print("%s", text.utf8().get_data());
 		return 0;
 	}
