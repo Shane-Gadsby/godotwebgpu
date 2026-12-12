@@ -31,6 +31,7 @@
 #include "html_code_colors.h"
 
 #include "../theme/theme_stylesheet.h"
+#include "html_code_completion.h"
 #include "html_code_editor.h"
 #include "stylesheet_colors.h"
 
@@ -399,7 +400,11 @@ void HtmlCodeColors::_draw_overlay() {
 		return;
 	}
 	_layout_swatches();
+	HtmlCodeCompletion *completion = owner->get_completion(); // HTML UI completion (275): the list and its card stay on top.
 	for (const Hit &h : hits) {
+		if (completion && completion->covers(h.rect)) {
+			continue;
+		}
 		_draw_swatch(h.rect, spans[h.span].color, _problem_for_span(h.span) >= 0);
 	}
 	// Under a text colour that is too close to its background.
