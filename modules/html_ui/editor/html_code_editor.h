@@ -1,0 +1,158 @@
+/**************************************************************************/
+/*  html_code_editor.h                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "../language/lang_document.h"
+#include "../language/lang_editing.h"
+
+#include "core/object/worker_thread_pool.h"
+#include "core/os/mutex.h"
+#include "editor/script/syntax_highlighters.h"
+#include "scene/main/node.h"
+
+class CodeEdit;
+class HtmlCodeEditor;
+
+// The syntax colours of .html and .css, from the language service's tokens (modules/html_ui/DESIGN.md, "The code editor"). One is
+// made per text editor; it is the script editor's highlighter for .html, .htm and .css files, and the HTML UI screen's Source view
+// uses the same class. It owns nothing but the colours: the document it paints from belongs to the HtmlCodeEditor of the same
+// CodeEdit, which it creates on the first update_cache() when the script editor did not.
+class HtmlCodeHighlighter : public EditorSyntaxHighlighter {
+	GDCLASS(HtmlCodeHighlighter, EditorSyntaxHighlighter);
+
+	Color text_color;
+	Color colors[HtmlUI::TOKEN_KIND_COUNT];
+
+	HtmlCodeEditor *_get_code_editor() const;
+
+public:
+	virtual String _get_name() const override { return TTR("HTML and CSS"); }
+	virtual PackedStringArray _get_supported_languages() const override;
+	virtual Ref<EditorSyntaxHighlighter> _create() const override;
+	virtual void _update_cache() override;
+	virtual Dictionary _get_line_syntax_highlighting_impl(int p_line) override;
+
+	void load_colors();
+	Color get_token_color(HtmlUI::LangTokenKind p_kind) const { return colors[p_kind]; }
+};
+
+// The one editor behaviour of .html and .css text, shared by the script editor's text tab and the HTML UI screen's Source view: it
+// is a child of the CodeEdit, keeps a LangDocument of the text (analysed on a worker thread after every change, so typing stays
+// fast; a stale document is shifted line by line until the new one arrives), and gives the CodeEdit what the language service
+// knows: colours (through HtmlCodeHighlighter), fold regions, bracket and tag matching with a jump, comment toggling and the smart
+// typing rules of language/lang_editing.h. Later features (completion, hover, problems) read get_document() and listen for
+// `document_changed` instead of analysing the text again.
+class HtmlCodeEditor : public Node {
+	GDCLASS(HtmlCodeEditor, Node);
+
+	CodeEdit *edit = nullptr;
+	ObjectID highlighter_id;
+	String explicit_path;
+
+	// The document being painted, and which of its lines the text's lines are (empty: the same). generation counts the text's
+	// changes; a document is current when it was made at the generation the text has.
+	Ref<HtmlUI::LangDocument> document;
+	uint64_t document_generation = 0;
+	Vector<int> line_map;
+	uint64_t generation = 1;
+
+	// The analysis in flight.
+	Mutex job_mutex;
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	String job_text;
+	String job_path;
+	uint64_t job_version = 0;
+	uint64_t job_generation = 0;
+	Vector<int> job_map;
+	Ref<HtmlUI::LangDocument> job_result;
+
+	HtmlUI::LangMatch match;
+
+	static void _job_thunk(void *p_self);
+	void _start_job();
+	void _job_done();
+	void _adopt(const Ref<HtmlUI::LangDocument> &p_document, uint64_t p_generation, const Vector<int> &p_map);
+	void _wait_for_job();
+
+	void _attach(CodeEdit *p_edit);
+	void _text_changed();
+	void _text_set();
+	void _lines_edited(int p_from, int p_to);
+	void _caret_changed();
+	void _gui_input(const Ref<InputEvent> &p_event);
+	void _draw_overlay();
+
+	static void _edit_line_map(Vector<int> &r_map, int p_from, int p_to, int p_line_count);
+
+	void _update_folds();
+	void _update_match();
+	bool _handle_key(const Ref<InputEventKey> &p_key);
+	void _apply_edits(const Ref<HtmlUI::LangDocument> &p_document, const Vector<HtmlUI::SourceEdit> &p_edits);
+	void _apply_typed(const Ref<HtmlUI::LangDocument> &p_document, const HtmlUI::LangTyped &p_typed);
+	void _set_caret_offsets(int p_selection_origin, int p_caret);
+	String _indent_unit() const;
+	bool _get_selection_offsets(const Ref<HtmlUI::LangDocument> &p_document, int &r_begin, int &r_end) const;
+
+protected:
+	void _notification(int p_what);
+	static void _bind_methods();
+
+public:
+	// Makes the behaviour for a CodeEdit (a no-op when it already has one) and, unless p_with_highlighter is false, gives it the
+	// colours too. p_path names the language (".html", ".css"); empty takes it from the edited resource of the highlighter.
+	static HtmlCodeEditor *attach(CodeEdit *p_edit, const String &p_path = String(), bool p_with_highlighter = true);
+	// The behaviour of a CodeEdit the highlighter is on, made when missing; null when the edit does not use our highlighter.
+	static HtmlCodeEditor *ensure_for_highlighter(CodeEdit *p_edit, HtmlCodeHighlighter *p_highlighter);
+	static HtmlCodeEditor *get_for(const CodeEdit *p_edit);
+	// Highlighter, shortcuts: called once when the editor starts.
+	static void register_with_editor();
+
+	void set_path(const String &p_path);
+	String get_path() const;
+	bool is_active() const;
+
+	// The document the text is painted from: the last analysis, one change behind while typing. get_current_document() is exactly
+	// the text (analysed on the spot when the last analysis is older).
+	Ref<HtmlUI::LangDocument> get_document() const { return document; }
+	Ref<HtmlUI::LangDocument> get_current_document();
+	bool is_document_current() const;
+	// Which line of get_document() a line of the text shows, -1 for none (a line typed since).
+	int get_document_line(int p_line) const;
+	void request_analysis();
+
+	// The commands the keys run (also for menus): toggle comment, jump to the matching bracket or tag.
+	void toggle_comment();
+	void jump_to_match();
+	const HtmlUI::LangMatch &get_match() const { return match; }
+
+	HtmlCodeEditor();
+	~HtmlCodeEditor();
+};

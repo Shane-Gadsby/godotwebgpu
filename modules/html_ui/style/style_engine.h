@@ -326,5 +326,11 @@ public:
 // The list of supported properties (generated from style/properties.json by style/css_properties_gen.py).
 bool css_is_supported_property(const StringName &p_name);
 Vector<StringName> css_get_supported_properties();
+// The simple pseudo-classes the selector parser accepts (without the colon, in its table's order: `hover`, `-godot-gamepad`, ...), and
+// the values :-godot-device() takes. Tools that list the dialect read these, so a new entry in the parser's table shows up there.
+Vector<String> css_get_pseudo_class_names();
+Vector<String> css_get_device_names();
+// The user agent style sheet's text, for tools that read the names it uses (::-godot-* pseudo-elements, godot-* elements).
+String css_get_ua_stylesheet_text();
 
 } // namespace HtmlUI

@@ -33,6 +33,7 @@
 #include "../style/css_lint.h"
 #include "css_source_patcher.h"
 #include "editor_html_language.h"
+#include "html_code_editor.h"
 #include "html_source_patcher.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
@@ -565,6 +566,8 @@ void HtmlUIEditor::_build_ui() {
 	code_edit->hide();
 	code_edit->connect(SceneStringName(text_changed), callable_mp(this, &HtmlUIEditor::_source_text_changed));
 	centre->add_child(code_edit);
+	// The same editor behaviour as the script editor's text tab: colours, folding, matching, comment toggle, smart typing.
+	html_code_editor = HtmlCodeEditor::attach(code_edit, "res://source.html");
 
 	source_timer = memnew(Timer);
 	source_timer->set_one_shot(true);
@@ -721,6 +724,7 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	file_label->set_text(path);
 	_rescan();
 	updating_ui = true;
+	html_code_editor->set_path(path.is_empty() || path.contains("::") ? String("res://source.html") : path);
 	code_edit->set_text(source);
 	updating_ui = false;
 	_refresh_all();

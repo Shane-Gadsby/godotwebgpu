@@ -32,6 +32,7 @@
 
 #include "layout/paragraph_cache.h"
 #include "paint/canvas_painter.h"
+#include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
@@ -45,6 +46,7 @@
 #include "view/html_pointer_3d.h"
 #include "view/html_screens.h"
 #include "view/html_sound_theme.h"
+#include "view/html_text_effect.h"
 #include "view/html_ui_resource_format.h"
 #include "view/html_ui_tester.h"
 #include "view/html_view.h"
@@ -58,6 +60,7 @@
 #include "editor/editor_html_language.h"
 #include "editor/editor_node.h"
 #include "editor/export/editor_export.h"
+#include "editor/html_code_editor.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
@@ -78,6 +81,7 @@ static void html_ui_editor_init() {
 	Ref<HtmlUIExportPlugin> export_plugin;
 	export_plugin.instantiate();
 	EditorExport::get_singleton()->add_export_plugin(export_plugin);
+	HtmlCodeEditor::register_with_editor();
 }
 #endif
 
@@ -85,6 +89,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
+		GDREGISTER_ABSTRACT_CLASS(HtmlCodeEditor); // Its document_changed signal.
+		GDREGISTER_CLASS(HtmlCodeHighlighter);
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
@@ -107,6 +113,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlComponent);
 	GDREGISTER_CLASS(HtmlInputGlyphs);
 	GDREGISTER_CLASS(HtmlSoundTheme);
+	GDREGISTER_CLASS(HtmlGlyphFx);
+	GDREGISTER_CLASS(HtmlTextEffect);
 	GDREGISTER_CLASS(HtmlScreenStack);
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
@@ -125,6 +133,12 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/components/folder", PROPERTY_HINT_DIR), "res://components/");
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "html_ui/text/rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), 0);
 	GLOBAL_DEF("html_ui/debug/warn_unsupported_css", true);
+#ifdef TOOLS_ENABLED
+	// The Web-Types file Rider and WebStorm read about the dialect (editor/editor_html_ide_files.h).
+	GLOBAL_DEF("html_ui/editor/web_types/update_automatically", false);
+	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/editor/web_types/path", PROPERTY_HINT_SAVE_FILE, "*.json"), "res://.godot/html_ui/web-types.json");
+	GLOBAL_DEF("html_ui/editor/web_types/custom_data", false);
+#endif
 	// Seconds every @font-face font takes to arrive, so font-display's block, swap and fallback periods can be seen (view/html_font_display.h).
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "html_ui/debug/font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), 0.0);
 	// Which .svg files an export holds as source (editor/html_ui_export_plugin.h): the ones the exported documents name, all, none.
@@ -204,5 +218,6 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();
 	HtmlUI::html_ui_clear_image_cache();
+	HtmlUI::html_ui_clear_shader_cache();
 	HtmlInputGlyphs::free_default();
 }

@@ -97,6 +97,10 @@ if env.editor_build:
         env.Run(ui_kit_gen.build_ui_kit_header),
     )
 
+# <input type=file> on the web opens the browser's own chooser (view/form_pickers.cpp, library_godot_html_ui.js).
+if env["platform"] == "web":
+    env.AddJSLibraries(["library_godot_html_ui.js"])
+
 module_obj = []
 for sub in ["", "dom/", "css/", "style/", "layout/", "paint/", "view/", "theme/"]:
     env_html_ui.add_source_files(module_obj, sub + "*.cpp")

@@ -1438,11 +1438,11 @@ void CanvasPainter::_apply_filter(Node *p_node, const FilterSpec &p_spec) {
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
-void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale) {
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx) {
 	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
-	if (!p_msdf && p_outline <= 0.0f) {
+	if (!p_msdf && p_outline <= 0.0f && !p_fx) {
 		TS->shaped_text_draw(p_shaped, p_canvas, p_pos, -1, -1, p_color);
 		return;
 	}
@@ -1453,10 +1453,12 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 	const int ellipsis_count = TS->shaped_text_get_ellipsis_glyph_count(p_shaped);
 	const int count = TS->shaped_text_get_glyph_count(p_shaped);
 	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_shaped);
+	RenderingServer *rs = RenderingServer::get_singleton();
 	RID last_from;
 	RID last_to;
 	Vector2 ofs;
-	auto draw = [&](const Glyph &p_glyph) {
+	// p_index: the glyph's place in the shaped text, which p_fx has the state of (-1 for the ellipsis' glyphs).
+	auto draw = [&](const Glyph &p_glyph, int p_index) {
 		RID font = p_glyph.font_rid;
 		if (font != last_from) {
 			last_from = font;
@@ -1464,12 +1466,51 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
 			if (p_glyph.font_rid.is_valid()) {
-				if (p_outline > 0.0f) {
-					// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
-					// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
-					TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), (ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off)) * p_scale, p_glyph.index, p_color);
-				} else {
-					TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off), p_glyph.index, p_color);
+				Color color = p_color;
+				bool turned = false;
+				bool shown = true;
+				Vector2 glyph_pos = ofs + p_pos + Vector2(p_glyph.x_off, p_glyph.y_off);
+				if (p_fx) {
+					GlyphFx fx;
+					if (p_index >= 0 && p_index < p_fx->count) {
+						fx = p_fx->states[p_index];
+					} else {
+						fx.visible = p_fx->all_visible;
+					}
+					shown = fx.visible;
+					if (shown) {
+						if (p_fx->alpha_only) {
+							color.a *= fx.tint.a;
+						} else if (fx.replace_rgb) {
+							color = Color(fx.tint.r, fx.tint.g, fx.tint.b, p_color.a * fx.tint.a);
+						} else {
+							color = p_color * fx.tint;
+						}
+						if (fx.has_transform()) {
+							// About the middle of the glyph's cell, in the space the glyph is drawn in (the stroke's is p_scale times the text's).
+							const float k = p_outline > 0.0f ? p_scale : 1.0f;
+							const Vector2 pivot = (glyph_pos + Vector2(p_glyph.advance * 0.5f, -(float)p_glyph.font_size * 0.35f)) * k;
+							const float c = Math::cos(fx.rotation), sn = Math::sin(fx.rotation);
+							Transform2D lin;
+							lin.columns[0] = Vector2(c * fx.sx, sn * fx.sx);
+							lin.columns[1] = Vector2(-sn * fx.sy, c * fx.sy);
+							lin.columns[2] = pivot + Vector2(fx.dx, fx.dy) * k - lin.basis_xform(pivot);
+							rs->canvas_item_add_set_transform(p_canvas, p_fx->base * lin);
+							turned = true;
+						}
+					}
+				}
+				if (shown) {
+					if (p_outline > 0.0f) {
+						// The stroke: the glyphs' outline ring at p_scale times the size (a ring is a whole number of pixels wide), drawn under a
+						// transform that scales it back, so a half-pixel radius is a one-pixel ring at twice the size.
+						TS->font_draw_glyph_outline(font, p_canvas, (int64_t)Math::round(p_glyph.font_size * p_scale), (int64_t)Math::round(p_outline * p_scale), glyph_pos * p_scale, p_glyph.index, color);
+					} else {
+						TS->font_draw_glyph(last_to.is_valid() ? last_to : font, p_canvas, p_glyph.font_size, glyph_pos, p_glyph.index, color);
+					}
+				}
+				if (turned) {
+					rs->canvas_item_add_set_transform(p_canvas, p_fx->base);
 				}
 			}
 			ofs.x += p_glyph.advance;
@@ -1477,7 +1518,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 	};
 	if (rtl && ellipsis_pos >= 0) {
 		for (int i = ellipsis_count - 1; i >= 0; i--) {
-			draw(ellipsis_glyphs[i]);
+			draw(ellipsis_glyphs[i], -1);
 		}
 	}
 	for (int i = 0; i < count; i++) {
@@ -1490,11 +1531,11 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 				break;
 			}
 		}
-		draw(glyphs[i]);
+		draw(glyphs[i], i);
 	}
 	if (!rtl && ellipsis_pos >= 0) {
 		for (int i = 0; i < ellipsis_count; i++) {
-			draw(ellipsis_glyphs[i]);
+			draw(ellipsis_glyphs[i], -1);
 		}
 	}
 }
@@ -1503,7 +1544,7 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 // frame of its flow, and placed it by what it measured; here every glyph is put where the line puts it: along the page's y axis from
 // the line's start (its end, bottom to top, for sideways-lr), upright glyphs with the vertical origin the text server gives a glyph
 // shaped for vertical text (the middle of the cell across the line, and the font's vertical origin along it).
-void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf) {
+void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Vector2 &p_offset, const Color &p_color, bool p_msdf, const GlyphFx *p_fx) {
 	const int count = TS->shaped_text_get_glyph_count(p_frag.shaped);
 	const Glyph *glyphs = TS->shaped_text_get_glyphs(p_frag.shaped);
 	if (count <= 0 || !glyphs) {
@@ -1579,7 +1620,21 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	for (int i = 0; i < count; i++) {
 		const Glyph &g = glyphs[i];
 		const Cell &cell = cells[i];
-		if (g.font_rid.is_valid() && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
+		// A typewriter and the colour of a text effect reach vertical text; so do the offsets of the glyphs that stand upright.
+		const GlyphFx *gfx = p_fx ? &p_fx[i] : nullptr;
+		Color glyph_color = p_color;
+		if (gfx) {
+			if (p_offset != Vector2()) {
+				glyph_color.a *= gfx->tint.a; // a text-shadow takes the opacity of the effects, not their colour
+			} else if (gfx->replace_rgb) {
+				glyph_color = Color(gfx->tint.r, gfx->tint.g, gfx->tint.b, p_color.a * gfx->tint.a);
+			} else {
+				glyph_color = p_color * gfx->tint;
+			}
+		}
+		if (gfx && !gfx->visible) {
+			// not shown yet: it keeps its place in the line
+		} else if (g.font_rid.is_valid() && !(g.flags & TextServer::GRAPHEME_IS_VIRTUAL)) {
 			if (g.font_rid != last_from) {
 				last_from = g.font_rid;
 				last_to = p_msdf ? FontResolver::msdf_twin_rid(g.font_rid) : RID();
@@ -1607,14 +1662,14 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 						TS->free_rid(one);
 						upright_origins[key] = origin;
 					}
-					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset;
-					TS->font_draw_glyph(font, p_canvas, g.font_size, pos, g.index, p_color);
+					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset + (gfx ? Vector2(gfx->dx, gfx->dy) : Vector2());
+					TS->font_draw_glyph(font, p_canvas, g.font_size, pos, g.index, glyph_color);
 				} else {
 					if (!is_turned) {
 						rs->canvas_item_add_set_transform(p_canvas, turned);
 						is_turned = true;
 					}
-					TS->font_draw_glyph(font, p_canvas, g.font_size, Vector2(u * stretch + g.x_off, g.y_off), g.index, p_color);
+					TS->font_draw_glyph(font, p_canvas, g.font_size, Vector2(u * stretch + g.x_off, g.y_off), g.index, glyph_color);
 				}
 				if (g.repeat > 1) {
 					u += cell.advance / (float)g.repeat;
@@ -1666,7 +1721,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	}
 }
 
-void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color) {
+void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag, const ComputedStyle *p_style, const RID &p_canvas, const Color &p_color, const GlyphFx *p_fx) {
 	if (!p_style || p_style->text_emphasis_shape == 0 || !p_frag.shaped.is_valid() || p_frag.combined) {
 		return;
 	}
@@ -1715,7 +1770,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 		}
 		adv += p_style->letter_spacing;
 		const bool blank = ch <= 0x20 || ch == 0xA0 || ch == 0x3000 || ch == 0x200B;
-		if (!blank && g.count > 0) {
+		if (!blank && g.count > 0 && (!p_fx || p_fx[i].visible)) {
 			const float mid = along + dir * adv * 0.5f;
 			const Vector2 c = vertical ? Vector2(across, mid) : Vector2(mid, across);
 			const float filled = p_style->text_emphasis_filled ? 1.0f : 0.0f;
@@ -1795,15 +1850,26 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	const ComputedStyle *style = frag.style ? frag.style : box.style; // the first line of a block with ::first-line has its own
 	RID run = _run();
+	// A typewriter or text effects: the state of each glyph of the fragment (paint/text_fx_frame.h).
+	const GlyphFx *fx_states = nullptr;
+	int fx_count = 0;
+	bool fx_all_visible = true;
+	if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= list->glyph_fx.size()) {
+		fx_states = list->glyph_fx.ptr() + p_op.fx_begin;
+		fx_count = p_op.fx_count;
+		for (int i = 0; i < fx_count; i++) {
+			fx_all_visible = fx_all_visible && fx_states[i].visible;
+		}
+	}
 	if (frag.flow != FRAME_H) {
 		if (style) {
 			for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 				const Shadow &sh = style->text_shadow[i];
-				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style);
+				_draw_vertical_text(box, frag, style, run, Vector2(sh.offset_x, sh.offset_y), sh.color, p_op.text_msdf && style, fx_states);
 			}
 		}
-		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style);
-		_draw_emphasis(box, frag, style, run, p_op.color);
+		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style, fx_states);
+		_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 		return;
 	}
 	const Vector2 origin(frag.rect.position.x + frag.inset, frag.baseline);
@@ -1880,9 +1946,17 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	}
 	if (style) {
 		// Blur is not drawn: a text-shadow is the glyphs again, offset, in the shadow's colour (first shadow on top).
+		GlyphFxDraw shadow_fx;
+		if (fx_states) {
+			shadow_fx.states = fx_states;
+			shadow_fx.count = fx_count;
+			shadow_fx.base = base_transform;
+			shadow_fx.alpha_only = true;
+			shadow_fx.all_visible = fx_all_visible;
+		}
 		for (int i = style->text_shadow.size() - 1; i >= 0; i--) {
 			const Shadow &sh = style->text_shadow[i];
-			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf);
+			_draw_glyphs(frag.shaped, run, origin + Vector2(sh.offset_x, sh.offset_y), sh.color, msdf, 0.0f, 1.0f, fx_states ? &shadow_fx : nullptr);
 		}
 	}
 	// -webkit-text-stroke: Chrome centres the stroke on the outline, which is a ring of the glyph's outline as wide as the stroke. The
@@ -1906,18 +1980,34 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		if (Math::round(n * scale) < 1.0f) {
 			return;
 		}
-		rs_text->canvas_item_add_set_transform(run, base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale)));
-		_draw_glyphs(frag.shaped, run, origin, p_op.stroke_color, false, n, scale);
+		const Transform2D stroke_base = base_transform * Transform2D().scaled(Vector2(1.0f / scale, 1.0f / scale));
+		rs_text->canvas_item_add_set_transform(run, stroke_base);
+		GlyphFxDraw stroke_fx;
+		if (fx_states) {
+			stroke_fx.states = fx_states;
+			stroke_fx.count = fx_count;
+			stroke_fx.base = stroke_base;
+			stroke_fx.alpha_only = true;
+			stroke_fx.all_visible = fx_all_visible;
+		}
+		_draw_glyphs(frag.shaped, run, origin, p_op.stroke_color, false, n, scale, fx_states ? &stroke_fx : nullptr);
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
 	if (p_op.stroke_first) {
 		draw_stroke();
 	}
-	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf);
+	GlyphFxDraw fill_fx;
+	if (fx_states) {
+		fill_fx.states = fx_states;
+		fill_fx.count = fx_count;
+		fill_fx.base = base_transform;
+		fill_fx.all_visible = fx_all_visible;
+	}
+	_draw_glyphs(frag.shaped, run, origin, p_op.color, msdf, 0.0f, 1.0f, fx_states ? &fill_fx : nullptr);
 	if (!p_op.stroke_first) {
 		draw_stroke();
 	}
-	if (frag.ellipsis && style) {
+	if (frag.ellipsis && style && fx_all_visible) {
 		// text-overflow: ellipsis and the last line of a -webkit-line-clamp: layout cut the text and left room for the ellipsis after it.
 		Ref<Font> font = FontResolver::resolve(*style);
 		if (font.is_valid()) {
@@ -1931,7 +2021,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 	if (scaled) {
 		rs_text->canvas_item_add_set_transform(run, Transform2D());
 	}
-	_draw_emphasis(box, frag, style, run, p_op.color);
+	_draw_emphasis(box, frag, style, run, p_op.color, fx_states);
 	if (style && style->text_decoration_line != 0 && frag.rect.size.x > 0.0f) {
 		RenderingServer *rs = RenderingServer::get_singleton();
 		float thickness = MAX(1.0f, (float)TS->shaped_text_get_underline_thickness(frag.shaped));
@@ -1940,16 +2030,44 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		}
 		const float ascent = (float)TS->shaped_text_get_ascent(frag.shaped);
 		const Color color = style->text_decoration_color;
-		const float x = frag.rect.position.x, w = frag.rect.size.x;
-		if (style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
-			const float y = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped);
-			rs->canvas_item_add_rect(run, Rect2(x, y - thickness * 0.5f, w, thickness), color);
+		// With glyphs not shown yet (a typewriter) the lines run under the shown ones only.
+		Vector<Vector2> spans; // x and width
+		if (fx_states && !fx_all_visible) {
+			const int count = (int)TS->shaped_text_get_glyph_count(frag.shaped);
+			const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
+			const float ratio = base_transform.columns[0].x;
+			float run_start = 0.0f, ofs_x = 0.0f;
+			bool open = false;
+			for (int i = 0; i < count && i < fx_count; i++) {
+				const float advance = glyphs[i].advance * (float)MAX(1, (int)glyphs[i].repeat);
+				const bool shown = fx_states[i].visible && !(glyphs[i].flags & TextServer::GRAPHEME_IS_VIRTUAL);
+				if (shown && !open) {
+					run_start = ofs_x;
+					open = true;
+				} else if (!shown && open) {
+					spans.push_back(Vector2(origin.x + run_start * ratio, (ofs_x - run_start) * ratio));
+					open = false;
+				}
+				ofs_x += advance;
+			}
+			if (open) {
+				spans.push_back(Vector2(origin.x + run_start * ratio, (ofs_x - run_start) * ratio));
+			}
+		} else {
+			spans.push_back(Vector2(frag.rect.position.x, frag.rect.size.x));
 		}
-		if (style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
-			rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
-		}
-		if (style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
-			rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent * 0.32f - thickness * 0.5f, w, thickness), color);
+		for (const Vector2 &span : spans) {
+			const float x = span.x, w = span.y;
+			if (style->text_decoration_line & TEXT_DECORATION_UNDERLINE) {
+				const float y = frag.baseline + (float)TS->shaped_text_get_underline_position(frag.shaped);
+				rs->canvas_item_add_rect(run, Rect2(x, y - thickness * 0.5f, w, thickness), color);
+			}
+			if (style->text_decoration_line & TEXT_DECORATION_OVERLINE) {
+				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent, w, thickness), color);
+			}
+			if (style->text_decoration_line & TEXT_DECORATION_LINE_THROUGH) {
+				rs->canvas_item_add_rect(run, Rect2(x, frag.baseline - ascent * 0.32f - thickness * 0.5f, w, thickness), color);
+			}
 		}
 	}
 }
@@ -1996,6 +2114,19 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 		case PAINT_TEXT: {
 			h = hbytes(h, &p_op.color, sizeof(Color));
 			h = hmix(h, p_op.text_msdf ? 1 : 0);
+			if (p_op.fx_begin >= 0 && list && p_op.fx_count > 0 && p_op.fx_begin + p_op.fx_count <= list->glyph_fx.size()) {
+				// What a typewriter or text effects made of each glyph: a run is recorded again only when one of them changed.
+				h = hmix(h, 0xF7C0DE00ULL + (uint64_t)p_op.fx_count);
+				for (int i = 0; i < p_op.fx_count; i++) {
+					const GlyphFx &g = list->glyph_fx[p_op.fx_begin + i];
+					h = hmix(h, g.visible ? 1 : 0);
+					if (g.visible) {
+						h = hfloat(hfloat(hfloat(hfloat(hfloat(h, g.dx), g.dy), g.rotation), g.sx), g.sy);
+						h = hbytes(h, &g.tint, sizeof(Color));
+						h = hmix(h, g.replace_rgb ? 1 : 0);
+					}
+				}
+			}
 			if (p_op.stroke_width > 0.0f) {
 				h = hfloat(h, p_op.stroke_width);
 				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
@@ -2052,6 +2183,14 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				for (const Vector2 &v : poly.points) {
 					h = hfloat(hfloat(h, v.x), v.y);
 				}
+			}
+			break;
+		case PAINT_SHADER_IMAGE:
+			// Which shader, and where: its uniforms change the item, not the key (MaterialSpec::params_hash is the spec's `extra`).
+			h = hbytes(h, &p_op.shape.rect, sizeof(Rect2));
+			if (list && p_op.resource_index >= 0 && p_op.resource_index < list->materials.size()) {
+				const Ref<ShaderMaterial> &mat = list->materials[p_op.resource_index].material;
+				h = hmix(h, mat.is_valid() && mat->get_shader().is_valid() ? mat->get_shader()->get_rid().get_id() : 0);
 			}
 			break;
 		case PAINT_BACKDROP_FILTER:
@@ -2469,6 +2608,31 @@ void CanvasPainter::_record_backdrop(Node *p_node, const Spec &p_spec) {
 	}
 }
 
+// A shader() image: a leaf item with the user's shader as its material, drawing one rect (UV 0..1 across it). Its uniforms change in
+// place (material_set_param) when only they differ from the last replay.
+void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const PaintOp &op = list->ops[p_spec.op_begin];
+	if (op.resource_index < 0 || op.resource_index >= list->materials.size()) {
+		return;
+	}
+	const MaterialSpec &spec = list->materials[op.resource_index];
+	if (spec.material.is_null() || spec.material->get_shader().is_null()) {
+		return;
+	}
+	if (track_repaints) {
+		stats.repainted.push_back(op.shape.rect);
+	}
+	p_node->material = rs->material_create();
+	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
+	_apply_material(p_node, spec);
+	rs->canvas_item_set_material(p_node->item, p_node->material);
+	rs->canvas_item_add_rect(p_node->item, op.shape.rect, Color(1, 1, 1, 1));
+	if (record_digest) {
+		p_node->digest = hbytes(0x5AADE2ULL, &op.shape.rect, sizeof(Rect2));
+	}
+}
+
 uint64_t CanvasPainter::_viewport_hash(const ViewportSpec &p_spec) const {
 	return hfloat(hmix(p_spec.hash, 0x71E3), render_scale);
 }
@@ -2596,6 +2760,8 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 		_record_run(node, spec);
 	} else if (spec.kind == Node::BACKDROP) {
 		_record_backdrop(node, spec);
+	} else if (spec.kind == Node::SHADER) {
+		_record_shader(node, spec);
 	} else {
 		_record_group(node, spec);
 		_reconcile(node, p_spec);
@@ -2675,7 +2841,7 @@ void CanvasPainter::_reconcile(Node *p_node, int p_spec) {
 						_apply_viewport(node, list->viewports[push.viewport_index]);
 					}
 				}
-				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP) && node->material.is_valid()) {
+				if ((node->kind == Node::LAYER || node->kind == Node::BACKDROP || node->kind == Node::SHADER) && node->material.is_valid()) {
 					const PaintOp &push = list->ops[spec.op_begin];
 					if (push.mask_index >= 0 && push.mask_index < list->masks.size()) {
 						if (node->material_hash != list->masks[push.mask_index].hash) {
@@ -2821,6 +2987,19 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Frame &f = frames[frames.size() - 1];
 				_add_spec(f.spec, backdrop);
 				f.acc = hmix(f.acc, backdrop.content);
+			} break;
+			case PAINT_SHADER_IMAGE: {
+				flush_run();
+				Spec shader;
+				shader.kind = Node::SHADER;
+				shader.key = hmix(_hash_op(op), (uint64_t)shader.kind);
+				shader.extra = op.resource_index >= 0 && op.resource_index < p_list.materials.size() ? p_list.materials[op.resource_index].params_hash : 0;
+				shader.content = hmix(shader.key, shader.extra);
+				shader.op_begin = i;
+				shader.op_end = i + 1;
+				Frame &f = frames[frames.size() - 1];
+				_add_spec(f.spec, shader);
+				f.acc = hmix(f.acc, shader.content);
 			} break;
 			case PAINT_POP_CLIP:
 			case PAINT_POP_LAYER:

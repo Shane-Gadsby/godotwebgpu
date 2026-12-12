@@ -211,7 +211,7 @@ private:
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
 	LocalVector<NodeId> select_hosts; // The (non list box) selects sync_parts() saw.
 	LocalVector<NodeId> list_hosts; // The list boxes.
-	LocalVector<NodeId> textarea_hosts;
+	LocalVector<NodeId> resizer_hosts; // the elements that have a resize corner (place_resizers)
 	double last_tick_ms = 0.0;
 	int vk_height = 0; // The virtual keyboard's height last seen, in window pixels.
 	NodeId vk_node = INVALID_NODE; // The field that was last scrolled clear of it.
@@ -278,6 +278,37 @@ private:
 	void _sync_resizers(HtmlView &p_view);
 	bool _start_resize(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void _resize_to(HtmlView &p_view, const Vector2 &p_pos);
+	// The number field's spin button (view/form_controls.cpp): a press steps once, then repeats while held, and `change` fires on release.
+	NodeId spin_node = INVALID_NODE;
+	int spin_dir = 0;
+	double spin_clock = 0.0;
+	double spin_next = 0.0;
+	bool spin_stepped = false;
+	NodeId spin_hover_part = INVALID_NODE;
+	NodeId cancel_node = INVALID_NODE; // the search field whose cancel button is held down, and the button
+	NodeId cancel_part = INVALID_NODE;
+	bool _spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part, const Vector2 &p_pos);
+	int _spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const;
+	// A switch (<input type=checkbox switch>) dragged by its thumb: it follows the pointer, and lets go where it is past the middle.
+	NodeId switch_node = INVALID_NODE;
+	float switch_press_x = 0.0f;
+	float switch_start = 0.0f; // the thumb's offset along the track when the press began
+	float switch_offset = 0.0f;
+	float switch_travel = 0.0f;
+	bool switch_moved = false;
+	NodeId switch_skip_click = INVALID_NODE; // the drag decided the state: the click that ends it must not toggle it again
+	bool _switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
+	void _switch_drag(HtmlView &p_view, const Vector2 &p_pos);
+	// <datalist> suggestions for a text field (view/form_parts.cpp): the picker part holds one row per match, popup_node is the field.
+	NodeId dl_highlight = INVALID_NODE;
+	NodeId _datalist_of(const Dom &p_dom, NodeId p_field) const;
+	void _dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filter, LocalVector<NodeId> &r_rows_options) const;
+	void _dl_show(HtmlView &p_view, NodeId p_field, bool p_all);
+	void _dl_refresh(HtmlView &p_view, NodeId p_field);
+	void _dl_set_highlight(HtmlView &p_view, NodeId p_row);
+	bool _dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event);
+	void _dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row);
+	NodeId _dl_row_of(const Dom &p_dom, NodeId p_node) const;
 	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
@@ -382,6 +413,8 @@ public:
 	// The files a file input holds, for the script (the paths) and tests.
 	Vector<String> get_files(NodeId p_node) const;
 	// The file dialog answered (a callback of the display server).
+	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
+	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
 	void files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths);
 	void set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire);
 
@@ -408,7 +441,11 @@ public:
 	// A left button press on p_node (after focus was handled). Returns true when it started an interaction.
 	bool mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event);
+	// The pointer is over p_node: the spin button's half under it is the one drawn darker (data-godot-half on the part).
+	void hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void mouse_release(HtmlView &p_view, const Ref<InputEventMouseButton> &p_event);
+	// True once when the click that ended a drag of a switch arrives (its state was set by the drag): the click then does nothing.
+	bool take_switch_drag(NodeId p_node);
 	// Wheel over a textarea whose text overflows. True when it scrolled.
 	bool wheel(HtmlView &p_view, NodeId p_node, const Vector2 &p_delta);
 	void focus_changed(HtmlView &p_view, NodeId p_old, NodeId p_new);

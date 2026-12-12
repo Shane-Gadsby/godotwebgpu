@@ -934,7 +934,12 @@ bool FormControls::_text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEve
 			const bool down = kc == Key::DOWN;
 			if (!multiline) {
 				if (attr_of(dom, p_node, names().type).strip_edges().to_lower() == "number" && !shift) {
-					return _number_step_key(p_view, p_node, st, down ? -1 : 1);
+					const String before = _get_text_value(dom, p_node);
+					_number_step_key(p_view, p_node, st, down ? -1 : 1);
+					if (_get_text_value(dom, p_node) != before) {
+						p_view._fire("change", p_node, true, false); // Blink fires `change` with every step, `input` first
+					}
+					return true;
 				}
 				_set_caret(p_view, p_node, st, down ? len : 0, shift);
 				return true;
@@ -1296,7 +1301,17 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 				return true;
 			}
 			return false;
-		case KIND_TEXT:
+		case KIND_TEXT: {
+			if (_dl_key(p_view, p_node, p_event)) {
+				return true;
+			}
+			const String before = _get_text_value(dom, p_node);
+			const bool handled = _text_key(p_view, p_node, p_event);
+			if (_get_text_value(dom, p_node) != before) {
+				_dl_refresh(p_view, p_node); // the suggestions follow what is typed
+			}
+			return handled;
+		}
 		case KIND_TEXTAREA:
 			return _text_key(p_view, p_node, p_event);
 		case KIND_RANGE:
@@ -1358,6 +1373,10 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (p_event->get_button_index() != MouseButton::LEFT) {
 		return false;
 	}
+	// The resize corner of a textarea or a scrollable box: the drag starts on the part's host.
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == StringName("-godot-pe-resizer") && dom.get(p_node).parent != INVALID_NODE) {
+		return _start_resize(p_view, dom.get(p_node).parent, p_event->get_position());
+	}
 	// The control under the pointer (or the nearest ancestor that is one).
 	NodeId node = p_node;
 	Kind kind = KIND_NONE;
@@ -1377,6 +1396,39 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
 	if (kind == KIND_TEXTAREA && p_hit != INVALID_NODE && dom.get(p_hit).internal && dom.get(p_hit).tag == StringName("-godot-pe-resizer")) {
 		return _start_resize(p_view, node, p_event->get_position());
+	}
+	switch_skip_click = INVALID_NODE;
+	if (kind == KIND_CHECKBOX && dom.has_attribute(node, StringName("switch"))) {
+		_switch_press(p_view, node, p_event->get_position());
+		return false; // the press still focuses, activates and clicks as a checkbox's does
+	}
+	if (kind == KIND_TEXT && p_hit != INVALID_NODE && dom.get(p_hit).internal) {
+		const StringName &pt = dom.get(p_hit).tag;
+		if (pt == StringName("-godot-pe-inner-spin-button")) {
+			return _spin_press(p_view, node, p_hit, pos);
+		}
+		const NodeId row = _dl_row_of(dom, p_hit);
+		if (row != INVALID_NODE && popup_node == node) {
+			_dl_choose(p_view, node, row);
+			return true;
+		}
+		if (pt == StringName("-godot-pe-calendar-picker-indicator")) {
+			// The arrow of a field with suggestions: the list, all of it unless something typed narrows it; a second press closes it.
+			p_view.focus_node(node, true);
+			if (popup_node == node) {
+				close_popup(p_view);
+			} else {
+				_dl_show(p_view, node, false);
+			}
+			return true;
+		}
+		if (pt == StringName("-godot-pe-search-cancel-button")) {
+			// The click clears the field (Blink's SearchFieldCancelButtonElement): on release, over the button, and the field keeps the focus.
+			p_view.focus_node(node, true);
+			cancel_node = node;
+			cancel_part = p_hit;
+			return true;
+		}
 	}
 	if (kind == KIND_DATETIME || kind == KIND_COLOR || kind == KIND_FILE) {
 		return _picker_press(p_view, node, p_hit, p_event->get_position());
@@ -1483,8 +1535,67 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	return true;
 }
 
+bool FormControls::_switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	const NodeId track = _find_part(dom, p_node, "switch-track");
+	const NodeId thumb = _find_part(dom, p_node, "switch-thumb");
+	if (track == INVALID_NODE || thumb == INVALID_NODE || is_disabled(dom, p_node)) {
+		return false;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator tr = p_view.layout_tree.node_to_box.find(track);
+	HashMap<NodeId, BoxId>::ConstIterator th = p_view.layout_tree.node_to_box.find(thumb);
+	if (!tr || !th) {
+		return false;
+	}
+	const Box &tb = p_view.layout_tree.boxes[tr->value];
+	const Box &hb = p_view.layout_tree.boxes[th->value];
+	switch_travel = MAX(0.0f, tb.border_rect.size.x - tb.border.left - tb.border.right - hb.border_rect.size.x - 4.0f);
+	switch_start = (p_view.dom.get(p_node).state & STATE_CHECKED) ? switch_travel : 0.0f;
+	switch_offset = switch_start;
+	switch_press_x = p_pos.x;
+	switch_moved = false;
+	switch_node = p_node;
+	return true;
+}
+
+// The thumb follows the pointer once it has moved a few pixels: its transform is set inline, without the transition, until the button is let go.
+void FormControls::_switch_drag(HtmlView &p_view, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	if (switch_node == INVALID_NODE || !dom.is_alive(switch_node)) {
+		switch_node = INVALID_NODE;
+		return;
+	}
+	const float dx = p_pos.x - switch_press_x;
+	if (!switch_moved && Math::abs(dx) < 3.0f) {
+		return;
+	}
+	switch_moved = true;
+	const ComputedStyle *st = p_view.style_result.get(dom, switch_node);
+	const bool rtl = st && st->direction == DIRECTION_RTL;
+	switch_offset = CLAMP(switch_start + (rtl ? -dx : dx), 0.0f, switch_travel);
+	const NodeId thumb = _find_part(dom, switch_node, "switch-thumb");
+	if (thumb != INVALID_NODE) {
+		_set_part_style(p_view, thumb, vformat("transition:none;transform:translateX(%spx)", String::num((rtl ? -switch_offset : switch_offset), 2)));
+	}
+}
+
+bool FormControls::take_switch_drag(NodeId p_node) {
+	if (switch_skip_click != p_node || p_node == INVALID_NODE) {
+		return false;
+	}
+	switch_skip_click = INVALID_NODE;
+	return true;
+}
+
 void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotion> &p_event) {
 	Dom &dom = p_view.dom;
+	if (switch_node != INVALID_NODE) {
+		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			switch_node = INVALID_NODE;
+		} else {
+			_switch_drag(p_view, p_event->get_position());
+		}
+	}
 	if (resize_node != INVALID_NODE) {
 		if (!p_event->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
 			resize_node = INVALID_NODE;
@@ -1562,6 +1673,44 @@ void FormControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseButt
 	}
 	Dom &dom = p_view.dom;
 	resize_node = INVALID_NODE;
+	if (switch_node != INVALID_NODE) {
+		const NodeId node = switch_node;
+		switch_node = INVALID_NODE;
+		if (switch_moved && dom.is_alive(node)) {
+			const bool want = switch_offset > switch_travel / 2.0f;
+			const NodeId thumb = _find_part(dom, node, "switch-thumb");
+			if (thumb != INVALID_NODE) {
+				_set_part_style(p_view, thumb, String()); // back to the style sheet's position: the thumb slides on from where it was let go
+			}
+			switch_skip_click = node;
+			if (want != ((dom.get(node).state & STATE_CHECKED) != 0)) {
+				p_view._set_checked(node, want);
+				p_view._fire("input", node, true, false);
+				p_view._fire("change", node, true, false);
+			}
+			p_view.queue_update();
+		}
+	}
+	if (cancel_node != INVALID_NODE) {
+		const NodeId node = cancel_node;
+		const NodeId part = cancel_part;
+		cancel_node = cancel_part = INVALID_NODE;
+		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(part);
+		if (dom.is_alive(node) && pit && p_view.layout_tree.boxes[pit->value].border_rect.has_point(p_event->get_position() + p_view._scroll_of_ancestors(pit->value)) && !_get_text_value(dom, node).is_empty()) {
+			State &cst = _state(dom, node);
+			_write_text_value(p_view, node, String());
+			cst.caret = cst.anchor = 0;
+			_touch(p_view, node);
+			p_view._fire("input", node, true, false);
+		}
+	}
+	if (spin_node != INVALID_NODE) {
+		const NodeId node = spin_node;
+		spin_node = INVALID_NODE;
+		if (spin_stepped && dom.is_alive(node)) {
+			p_view._fire("change", node, true, false);
+		}
+	}
 	if (color_drag_node != INVALID_NODE) {
 		const NodeId node = color_drag_node;
 		color_drag_node = INVALID_NODE;
@@ -1871,7 +2020,71 @@ void FormControls::keyboard_text(HtmlView &p_view, const String &p_text, bool p_
 	_touch(p_view, node);
 }
 
+// Blink's spin button: the press steps once, the first repeat comes after 250 ms and the rest every 50 ms while the button is held.
+bool FormControls::_spin_press(HtmlView &p_view, NodeId p_control, NodeId p_part, const Vector2 &p_pos) {
+	const int half = _spin_half(p_view, p_part, p_pos);
+	p_view.focus_node(p_control, true);
+	if (is_disabled(p_view.dom, p_control) || has_attr(p_view.dom, p_control, names().readonly) || half == 0) {
+		return true;
+	}
+	spin_node = p_control;
+	spin_dir = half;
+	spin_clock = 0.0;
+	spin_next = 0.25;
+	spin_stepped = true;
+	_number_step_key(p_view, p_control, _state(p_view.dom, p_control), half);
+	return true;
+}
+
+// -1 for the lower half of the spin button (down), 1 for the upper (up), 0 when the part has no box.
+int FormControls::_spin_half(HtmlView &p_view, NodeId p_part, const Vector2 &p_pos) const {
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_part);
+	if (!it) {
+		return 0;
+	}
+	const Rect2 r = p_view.layout_tree.boxes[it->value].border_rect;
+	return p_pos.y < r.position.y + r.size.y / 2.0f ? 1 : -1;
+}
+
+void FormControls::hover_parts(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos) {
+	Dom &dom = p_view.dom;
+	NodeId part = INVALID_NODE;
+	if (p_node != INVALID_NODE && dom.is_alive(p_node) && dom.get(p_node).internal && dom.get(p_node).tag == StringName("-godot-pe-inner-spin-button")) {
+		part = p_node;
+	}
+	static const StringName half_attr("data-godot-half");
+	if (part == INVALID_NODE) {
+		if (spin_hover_part != INVALID_NODE && dom.is_alive(spin_hover_part) && dom.has_attribute(spin_hover_part, half_attr)) {
+			dom.remove_attribute(spin_hover_part, half_attr);
+		}
+		spin_hover_part = INVALID_NODE;
+		return;
+	}
+	if (spin_hover_part != INVALID_NODE && spin_hover_part != part && dom.is_alive(spin_hover_part) && dom.has_attribute(spin_hover_part, half_attr)) {
+		dom.remove_attribute(spin_hover_part, half_attr);
+	}
+	spin_hover_part = part;
+	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(part);
+	const Vector2 pos = it ? p_pos + p_view._scroll_of_ancestors(it->value) : p_pos;
+	const String want = _spin_half(p_view, part, pos) > 0 ? "up" : "down";
+	const String *cur = dom.get_attribute(part, half_attr);
+	if (!cur || *cur != want) {
+		dom.set_attribute(part, half_attr, want);
+	}
+}
+
 void FormControls::tick(HtmlView &p_view, double p_delta) {
+	if (spin_node != INVALID_NODE) {
+		if (!p_view.dom.is_alive(spin_node)) {
+			spin_node = INVALID_NODE;
+		} else {
+			spin_clock += p_delta;
+			while (spin_node != INVALID_NODE && spin_clock >= spin_next) {
+				spin_next += 0.05;
+				_number_step_key(p_view, spin_node, _state(p_view.dom, spin_node), spin_dir);
+			}
+		}
+	}
 	if (bubble_node != INVALID_NODE && OS::get_singleton()->get_ticks_msec() - bubble_started_ms > 6000) {
 		hide_bubble(p_view);
 	}
@@ -2198,6 +2411,35 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 
 	// Geometry.
 	Rect2 content = box.content_rect();
+	if (p_kind == KIND_TEXT && box.field_parts) {
+		// The number spin button and the search cancel button take their room at the inline end of the text field's content box.
+		const bool rtl = style->direction == DIRECTION_RTL;
+		float reserved = 0.0f;
+		for (NodeId c = p_dom.get(p_node).first_child; c != INVALID_NODE; c = p_dom.get(c).next_sibling) {
+			if (!p_dom.get(c).internal || p_dom.get(c).type != NODE_ELEMENT) {
+				continue;
+			}
+			const StringName &t = p_dom.get(c).tag;
+			if (t != StringName("-godot-pe-inner-spin-button") && t != StringName("-godot-pe-search-cancel-button") && t != StringName("-godot-pe-calendar-picker-indicator")) {
+				continue;
+			}
+			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);
+			if (!pit) {
+				continue;
+			}
+			const Box &pb = p_tree.boxes[pit->value];
+			if (rtl) {
+				reserved = MAX(reserved, pb.border_rect.position.x + pb.border_rect.size.x + pb.margin.right - content.position.x);
+			} else {
+				reserved = MAX(reserved, content.position.x + content.size.x - (pb.border_rect.position.x - pb.margin.left));
+			}
+		}
+		reserved = CLAMP(reserved, 0.0f, content.size.x);
+		content.size.x -= reserved;
+		if (rtl) {
+			content.position.x += reserved;
+		}
+	}
 	const bool geometry_changed = content.size != st.content.size || Math::abs(content.position.x - st.content.position.x) > 0.01f || Math::abs(content.position.y - st.content.position.y) > 0.01f;
 	st.content = content;
 
