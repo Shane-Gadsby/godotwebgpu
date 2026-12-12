@@ -1211,6 +1211,11 @@ void HtmlView::_notification(int p_what) {
 				gamepad_connected = !Input::get_singleton()->get_connected_joypads().is_empty();
 				Input::get_singleton()->connect("joy_connection_changed", callable_mp(this, &HtmlView::_on_joy_changed));
 			}
+			if (Window *window = get_window()) {
+				if (!window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					window->connect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+				}
+			}
 			style_full = true;
 			paint_forced = true;
 			queue_update();
@@ -1221,6 +1226,11 @@ void HtmlView::_notification(int p_what) {
 		} break;
 		case NOTIFICATION_EXIT_TREE: {
 			_tooling_exit_tree();
+			if (Window *window = get_window()) {
+				if (window->is_connected("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped))) {
+					window->disconnect("files_dropped", callable_mp(this, &HtmlView::_on_files_dropped));
+				}
+			}
 			if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings))) {
 				ProjectSettings::get_singleton()->disconnect("settings_changed", callable_mp(this, &HtmlView::_refresh_accessibility_settings));
 			}
@@ -2197,6 +2207,7 @@ void HtmlView::_bind_methods() {
 
 	ADD_SIGNAL(MethodInfo("view_transition_started", PropertyInfo(Variant::OBJECT, "transition", PROPERTY_HINT_RESOURCE_TYPE, "HtmlViewTransition")));
 	ADD_SIGNAL(MethodInfo("html_event", PropertyInfo(Variant::OBJECT, "event", PROPERTY_HINT_RESOURCE_TYPE, "HtmlEvent")));
+	ADD_SIGNAL(MethodInfo("file_dialog_requested", PropertyInfo(Variant::OBJECT, "element", PROPERTY_HINT_RESOURCE_TYPE, "HtmlElement"), PropertyInfo(Variant::BOOL, "multiple"), PropertyInfo(Variant::STRING, "accept")));
 	ADD_SIGNAL(MethodInfo("haptic_requested", PropertyInfo(Variant::STRING, "preset"), PropertyInfo(Variant::INT, "device")));
 
 	BIND_ENUM_CONSTANT(SCROLLBAR_STYLE_AUTO);

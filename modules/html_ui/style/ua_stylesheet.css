@@ -312,6 +312,19 @@ input[type=search]:enabled:not([readonly]):is(:hover, :focus)::-webkit-search-ca
 input[type=search]:-godot-native::-webkit-search-cancel-button { background: linear-gradient(light-dark(#4a7cc0, #ffffff), light-dark(#28477a, #ffffff)); clip-path: polygon(0 0, 16% 0, 50% 34%, 84% 0, 100% 0, 100% 16%, 66% 50%, 100% 84%, 100% 100%, 84% 100%, 50% 66%, 16% 100%, 0 100%, 0 84%, 34% 50%, 0 16%) }
 input[type=search]:-godot-native::-webkit-search-cancel-button:active { background: linear-gradient(light-dark(#3a6ab0, #ffffff), light-dark(#1e3a6a, #ffffff)) }
 
+/* datalist: the arrow of a field whose `list` names a <datalist>, and the list of suggestions (rows made by view/form_parts.cpp). The arrow is the
+   `::-webkit-calendar-picker-indicator` the date fields have, a black triangle 0.66em wide in a 1.34em box at the end of the content box, shown on hover or focus. */
+input:is(:not([type]), [type=text], [type=search], [type=url], [type=email], [type=tel], [type=number])[list]::-webkit-calendar-picker-indicator { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; box-sizing: border-box; margin: auto 0; width: 1.3395em; height: 1.3395em; opacity: 0; pointer-events: none; cursor: default; user-select: none }
+input:is(:not([type]), [type=text], [type=search], [type=url], [type=email], [type=tel], [type=number])[list]:enabled:not([readonly]):is(:hover, :focus)::-webkit-calendar-picker-indicator { opacity: 1; pointer-events: auto }
+input[list]:-godot-native::-webkit-calendar-picker-indicator::before { content: ""; position: absolute; left: calc(50% - 0.33em); top: 0.41em; width: 0.66em; height: 0.62em; background-color: currentcolor; clip-path: polygon(0 0, 100% 0, 50% 100%) }
+input[list]::-godot-picker { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default; max-height: 400px }
+input[list]:open::-godot-picker { display: block }
+input[list]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #767676 }
+::-godot-dl-option { display: block; padding: 3px 6px; min-height: 1.2em }
+::-godot-dl-label { display: block; font-size: 0.85em; color: #6b6b6b }
+:-godot-native::-godot-dl-option:focus-visible { outline: none; background-color: highlight; color: highlighttext }
+:-godot-native::-godot-dl-option:focus-visible ::-godot-dl-label { color: highlighttext }
+
 /* file: the button and the name of what was chosen */
 input[type=file] { display: inline-flex; align-items: baseline; box-sizing: content-box; width: round(up, 34ch, 1px); padding: 0; border: none; background-color: transparent; color: inherit; cursor: default; text-align: start; white-space: pre; text-overflow: ellipsis }
 input[type=file]::file-selector-button { display: block; flex: none; margin: 0 4px 0 0; padding: 1px 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText; font-family: Arial; font-size: inherit; cursor: default; text-align: center; white-space: pre }

@@ -88,6 +88,9 @@ StringName part_tag(const char *p_name) {
 }
 
 bool is_list_box(const Dom &p_dom, NodeId p_select) {
+	if (p_dom.get(p_select).tag != tag_select()) {
+		return false; // a text field's `size` is its width in characters
+	}
 	if (p_dom.has_attribute(p_select, StringName("multiple"))) {
 		return true;
 	}
@@ -302,13 +305,24 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 			break;
 		default: {
 			// The number field's spin button and the search field's cancel button (Blink's ::-webkit-inner-spin-button and
-			// ::-webkit-search-cancel-button), which the text field's layout leaves room for.
-			const String type = kind_of(dom, p_node) == KIND_TEXT ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
+			// ::-webkit-search-cancel-button), which the text field's layout leaves room for, and the list indicator and the suggestions
+			// of a field with a <datalist> (::-webkit-calendar-picker-indicator).
+			const bool text = kind_of(dom, p_node) == KIND_TEXT;
+			const String type = text ? attr_text(dom, p_node, "type").strip_edges().to_lower() : String();
 			const char *want = type == "number" ? "inner-spin-button" : (type == "search" ? "search-cancel-button" : nullptr);
-			if (want) {
-				const PartSpec spec = { want, -1 };
+			const bool listed = text && _datalist_of(dom, p_node) != INVALID_NODE;
+			if (want || listed) {
+				PartSpec specs[3];
+				int count = 0;
+				if (want) {
+					specs[count++] = { want, -1 };
+				}
+				if (listed) {
+					specs[count++] = { "calendar-picker-indicator", -1 };
+					specs[count++] = { "picker", -1 };
+				}
 				LocalVector<NodeId> ids;
-				_ensure_parts(p_view, p_node, &spec, 1, ids);
+				_ensure_parts(p_view, p_node, specs, count, ids);
 				if (type == "search") {
 					// The cancel button shows only over text (`[data-godot-filled]`).
 					const bool filled = !attr_text(dom, p_node, "value").is_empty();
@@ -319,6 +333,9 @@ void FormControls::_sync_input(HtmlView &p_view, NodeId p_node) {
 							dom.remove_attribute(ids[0], StringName("data-godot-filled"));
 						}
 					}
+				}
+				if (!listed && popup_node == p_node) {
+					close_popup(p_view);
 				}
 				break;
 			}
@@ -926,6 +943,13 @@ void FormControls::popup_hover(HtmlView &p_view, NodeId p_node) {
 	if (popup_node == INVALID_NODE || !dom.is_alive(popup_node, popup_generation)) {
 		return;
 	}
+	if (kind_of(dom, popup_node) == KIND_TEXT) {
+		const NodeId row = _dl_row_of(dom, p_node);
+		if (row != INVALID_NODE && row != dl_highlight) {
+			_dl_set_highlight(p_view, row);
+		}
+		return;
+	}
 	for (NodeId o = p_node; o != INVALID_NODE && o != popup_node; o = dom.get(o).parent) {
 		if (dom.get(o).tag == tag_option() && !dom.get(o).internal) {
 			if (o != popup_highlight && _option_usable(dom, o)) {
@@ -942,6 +966,9 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 	}
 	if (p_event->is_class("InputEventKey") || p_event->is_class("InputEventMouse")) {
 		return false; // The keys come through key_down().
+	}
+	if (kind_of(p_view.dom, popup_node) == KIND_TEXT) {
+		return false; // suggestions: the keys come through key_down() (_dl_key)
 	}
 	if (kind_of(p_view.dom, popup_node) != KIND_SELECT) {
 		// A calendar, a time picker, a colour area: the same actions move the cursor in it.
@@ -982,6 +1009,241 @@ bool FormControls::popup_nav(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		return false;
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// <datalist> suggestions
+
+// The <datalist> a field's `list` attribute names, or INVALID_NODE.
+NodeId FormControls::_datalist_of(const Dom &p_dom, NodeId p_field) const {
+	const String *id = p_dom.get_attribute(p_field, StringName("list"));
+	if (!id || id->strip_edges().is_empty()) {
+		return INVALID_NODE;
+	}
+	const NodeId list = p_dom.get_element_by_id(StringName(id->strip_edges()));
+	return list != INVALID_NODE && p_dom.get(list).tag == StringName("datalist") ? list : INVALID_NODE;
+}
+
+namespace {
+struct Suggestion {
+	NodeId option = INVALID_NODE;
+	String value;
+	String label;
+};
+} // namespace
+
+// The options of the field's datalist that suggest something: not disabled, with a value, and (when filtering) the typed text a
+// case-insensitive part of the value or the label.
+void FormControls::_dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filter, LocalVector<NodeId> &r_options) const {
+	r_options.clear();
+	const NodeId list = _datalist_of(p_dom, p_field);
+	if (list == INVALID_NODE) {
+		return;
+	}
+	const String typed = _get_text_value(p_dom, p_field).to_lower();
+	for (NodeId o = p_dom.next_in_tree_order(list, list); o != INVALID_NODE; o = p_dom.next_in_tree_order(o, list)) {
+		if (p_dom.get(o).type != NODE_ELEMENT || p_dom.get(o).tag != tag_option() || p_dom.get(o).internal || p_dom.has_attribute(o, attr_disabled())) {
+			continue;
+		}
+		const String *vattr = p_dom.get_attribute(o, StringName("value"));
+		const String value = vattr ? *vattr : p_dom.get_text_content(o).strip_edges();
+		if (value.is_empty()) {
+			continue;
+		}
+		const String *lattr = p_dom.get_attribute(o, StringName("label"));
+		const String label = lattr ? *lattr : (vattr ? p_dom.get_text_content(o).strip_edges() : String());
+		if (p_filter && !typed.is_empty() && !value.to_lower().contains(typed) && !label.to_lower().contains(typed)) {
+			continue;
+		}
+		r_options.push_back(o);
+	}
+}
+
+NodeId FormControls::_dl_row_of(const Dom &p_dom, NodeId p_node) const {
+	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n); n = p_dom.get(n).parent) {
+		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-dl-option")) {
+			return n;
+		}
+		if (p_dom.get(n).internal && p_dom.get(n).tag == StringName("-godot-pe-picker")) {
+			break;
+		}
+	}
+	return INVALID_NODE;
+}
+
+// Shows the suggestions for what is typed (or all of them): the rows are made again for the matches. No match closes it.
+void FormControls::_dl_show(HtmlView &p_view, NodeId p_field, bool p_all) {
+	Dom &dom = p_view.dom;
+	const NodeId picker = _find_part(dom, p_field, "picker");
+	if (picker == INVALID_NODE || is_disabled_node(dom, p_field) || dom.has_attribute(p_field, StringName("readonly"))) {
+		return;
+	}
+	LocalVector<NodeId> options;
+	_dl_candidates(dom, p_field, !p_all, options);
+	if (options.is_empty()) {
+		if (popup_node == p_field) {
+			close_popup(p_view);
+		}
+		return;
+	}
+	if (popup_node != INVALID_NODE && popup_node != p_field) {
+		close_popup(p_view);
+	}
+	// Rows: made again, so what was typed decides them.
+	for (NodeId c = dom.get(picker).first_child; c != INVALID_NODE;) {
+		const NodeId next = dom.get(c).next_sibling;
+		p_view.notify_subtree_removed(c);
+		dom.destroy_subtree(c);
+		c = next;
+	}
+	dl_highlight = INVALID_NODE;
+	for (NodeId o : options) {
+		const String *vattr = dom.get_attribute(o, StringName("value"));
+		const String value = vattr ? *vattr : dom.get_text_content(o).strip_edges();
+		const String *lattr = dom.get_attribute(o, StringName("label"));
+		const String label = lattr ? *lattr : (vattr ? dom.get_text_content(o).strip_edges() : String());
+		const NodeId row = dom.create_internal(picker, StringName("-godot-pe-dl-option"));
+		dom.set_attribute(row, StringName("data-godot-value"), value);
+		const NodeId text = dom.create_internal(row, StringName("-godot-pe-dl-value"));
+		const NodeId tn = dom.create_text(value);
+		dom.get_mut(tn).internal = true;
+		dom.append_child(text, tn);
+		if (!label.is_empty() && label != value) {
+			const NodeId lab = dom.create_internal(row, StringName("-godot-pe-dl-label"));
+			const NodeId ln = dom.create_text(label);
+			dom.get_mut(ln).internal = true;
+			dom.append_child(lab, ln);
+		}
+	}
+	if (popup_node != p_field) {
+		popup_node = p_field;
+		popup_generation = dom.get(p_field).generation;
+		popup_highlight = INVALID_NODE;
+		dom.set_state(p_field, STATE_OPEN, true);
+		p_view._ui_sound(ComputedStyle::SOUND_OPEN, p_field);
+	}
+	set_picker_open(dom, picker, true);
+	p_view.queue_update();
+}
+
+// Typing: the suggestions follow the text while the field has the focus; an open list with no match closes, a closed one opens only
+// when something typed matches.
+void FormControls::_dl_refresh(HtmlView &p_view, NodeId p_field) {
+	Dom &dom = p_view.dom;
+	if (!p_view._alive(p_view.focused) || p_view.focused.id != p_field || _datalist_of(dom, p_field) == INVALID_NODE) {
+		return;
+	}
+	if (_get_text_value(dom, p_field).is_empty()) {
+		if (popup_node == p_field) {
+			close_popup(p_view);
+		}
+		return; // nothing typed: the list opens on the arrow or a click on the indicator
+	}
+	_dl_show(p_view, p_field, false);
+}
+
+void FormControls::_dl_set_highlight(HtmlView &p_view, NodeId p_row) {
+	Dom &dom = p_view.dom;
+	if (dl_highlight != INVALID_NODE && dl_highlight != p_row && dom.is_alive(dl_highlight)) {
+		dom.set_state(dl_highlight, STATE_FOCUS | STATE_FOCUS_VISIBLE, false);
+	}
+	dl_highlight = p_row;
+	if (p_row != INVALID_NODE && dom.is_alive(p_row)) {
+		dom.set_state(p_row, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
+		// Into view in the list, from the layout the rows have now.
+		const NodeId picker = dom.get(p_row).parent;
+		HashMap<NodeId, BoxId>::ConstIterator pit = p_view.layout_tree.node_to_box.find(picker);
+		HashMap<NodeId, BoxId>::ConstIterator rit = p_view.layout_tree.node_to_box.find(p_row);
+		if (pit && rit) {
+			const Box &pb = p_view.layout_tree.boxes[pit->value];
+			const Rect2 view_rect = pb.scrollport_rect();
+			const Rect2 row = p_view.layout_tree.boxes[rit->value].border_rect;
+			const float top = row.position.y - pb.scroll_offset.y;
+			const float bottom = top + row.size.y;
+			if (top < view_rect.position.y) {
+				p_view._scroll_box_by(pit->value, Vector2(0.0f, top - view_rect.position.y));
+			} else if (bottom > view_rect.position.y + view_rect.size.y) {
+				p_view._scroll_box_by(pit->value, Vector2(0.0f, bottom - view_rect.position.y - view_rect.size.y));
+			}
+		}
+	}
+	p_view.queue_update();
+}
+
+void FormControls::_dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row) {
+	Dom &dom = p_view.dom;
+	const String *value = p_row != INVALID_NODE && dom.is_alive(p_row) ? dom.get_attribute(p_row, StringName("data-godot-value")) : nullptr;
+	if (!value) {
+		return;
+	}
+	const String chosen = *value;
+	close_popup(p_view);
+	State &st = _state(dom, p_field);
+	_write_text_value(p_view, p_field, chosen);
+	st.caret = st.anchor = chosen.length();
+	st.want_scroll = true;
+	_touch(p_view, p_field);
+	p_view._fire("input", p_field, true, false);
+	p_view._fire("change", p_field, true, false);
+}
+
+// Keys of a field with suggestions: the arrows open the list and move in it, Enter takes the highlighted one, Escape closes it.
+bool FormControls::_dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event) {
+	Dom &dom = p_view.dom;
+	if (_datalist_of(dom, p_field) == INVALID_NODE || p_event->is_ctrl_pressed() || p_event->is_alt_pressed() || p_event->is_meta_pressed()) {
+		return false;
+	}
+	const Key kc = p_event->get_keycode();
+	const bool open = popup_node == p_field && dom.is_alive(popup_node, popup_generation);
+	if (!open) {
+		if (kc == Key::DOWN && !p_event->is_shift_pressed()) {
+			_dl_show(p_view, p_field, false);
+			if (popup_node == p_field) {
+				const NodeId picker = _find_part(dom, p_field, "picker");
+				if (picker != INVALID_NODE && dom.get(picker).first_child != INVALID_NODE) {
+					_dl_set_highlight(p_view, dom.get(picker).first_child);
+				}
+				return true;
+			}
+		}
+		return false;
+	}
+	const NodeId picker = _find_part(dom, p_field, "picker");
+	if (picker == INVALID_NODE) {
+		return false;
+	}
+	LocalVector<NodeId> rows;
+	for (NodeId c = dom.get(picker).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		rows.push_back(c);
+	}
+	int at = -1;
+	for (uint32_t i = 0; i < rows.size(); i++) {
+		at = rows[i] == dl_highlight ? (int)i : at;
+	}
+	switch (kc) {
+		case Key::DOWN:
+			_dl_set_highlight(p_view, rows[CLAMP(at + 1, 0, (int)rows.size() - 1)]);
+			return true;
+		case Key::UP:
+			_dl_set_highlight(p_view, rows[at <= 0 ? (int)rows.size() - 1 : at - 1]);
+			return true;
+		case Key::ENTER:
+		case Key::KP_ENTER:
+			if (dl_highlight != INVALID_NODE) {
+				_dl_choose(p_view, p_field, dl_highlight);
+				return true;
+			}
+			close_popup(p_view);
+			return false; // no suggestion chosen: Enter is the field's own (submit)
+		case Key::ESCAPE:
+			close_popup(p_view);
+			return true;
+		case Key::TAB:
+			close_popup(p_view);
+			return false;
+		default:
+			return false;
+	}
 }
 
 bool FormControls::fit_parts(HtmlView &p_view) {

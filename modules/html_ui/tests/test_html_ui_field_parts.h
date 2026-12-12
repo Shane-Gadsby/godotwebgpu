@@ -32,6 +32,8 @@
 #include "tests/test_macros.h"
 
 #include "core/variant/dictionary.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
 #include "modules/html_ui/view/html_accessibility.h"
 
@@ -598,6 +600,244 @@ TEST_CASE("[HtmlUI][SelectPicker] a select's baseline is 2.5px plus its descent 
 	const float i_below = ib.border_rect.position.y + ib.border_rect.size.y - ib.first_baseline;
 	CHECK(Math::fmod(s_below - 2.5f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
 	CHECK(Math::fmod(i_below - 3.0f, 1.0f) == doctest::Approx(0.0f).epsilon(0.01).scale(1.0));
+	memdelete(view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// <datalist> suggestions (task 221)
+
+static const char *LIST_PAGE = "<style>body{margin:0}input{position:absolute;left:10px;top:10px;margin:0;width:150px}</style>"
+							   "<datalist id='dl'><option value='Apple'><option value='Apricot' label='Fruit: apricot'><option value='Banana'><option value='Cherry' disabled><option value='Grape'><option value=''></datalist>";
+
+// The values of the suggestion rows the field shows.
+static Vector<String> suggestions(HtmlView *p_view, const String &p_id) {
+	Vector<String> out;
+	Dom &dom = p_view->get_dom();
+	const NodeId picker = part_of(p_view, p_id, "picker");
+	if (picker == INVALID_NODE) {
+		return out;
+	}
+	for (NodeId c = dom.get(picker).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const String *v = dom.get_attribute(c, StringName("data-godot-value"));
+		out.push_back(v ? *v : String());
+	}
+	return out;
+}
+
+static void type_text_in(HtmlView *p_view, const String &p_text) {
+	for (int i = 0; i < p_text.length(); i++) {
+		p_view->gui_input(make_key(Key::A, p_text[i]));
+	}
+}
+
+TEST_CASE("[HtmlUI][DataList] a field whose list names a datalist has the arrow and the suggestions; others have neither") {
+	HtmlView *view = make_view(String(LIST_PAGE) + "<input id='a' list='dl'><input id='n' list='nothing' style='top:40px'><input id='p' style='top:70px'>");
+	CHECK(part_of(view, "a", "calendar-picker-indicator") != INVALID_NODE);
+	CHECK(part_of(view, "a", "picker") != INVALID_NODE);
+	CHECK(part_of(view, "n", "calendar-picker-indicator") == INVALID_NODE);
+	CHECK(part_of(view, "p", "calendar-picker-indicator") == INVALID_NODE);
+	// The arrow takes its room at the end of the field, 1.34em across, and shows with the pointer over the field.
+	const Rect2 host = el(view, "a")->get_bounding_rect();
+	const Rect2 arrow = rect_of(view, part_of(view, "a", "calendar-picker-indicator"));
+	CHECK(arrow.size.x == doctest::Approx(1.3395f * 13.3333f).epsilon(0.01));
+	CHECK(arrow.position.x + arrow.size.x == doctest::Approx(host.position.x + host.size.x - 4.0f));
+	CHECK(style_of(view, part_of(view, "a", "calendar-picker-indicator"))->opacity == 0.0f);
+	view->gui_input(mouse_motion(Vector2(30, 20)));
+	view->update_now();
+	CHECK(style_of(view, part_of(view, "a", "calendar-picker-indicator"))->opacity == 1.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][DataList] typing shows the options that contain the text in their value or label, not disabled or empty ones") {
+	HtmlView *view = make_view(String(LIST_PAGE) + "<input id='a' list='dl'>");
+	Ref<HtmlElement> a = el(view, "a");
+	a->focus();
+	type_text_in(view, "ap");
+	view->update_now();
+	CHECK(view->get_forms().popup_open());
+	CHECK(suggestions(view, "a") == Vector<String>({ "Apple", "Apricot", "Grape" })); // Grape has "ap" in it too
+	type_text_in(view, "r"); // "apr": Apricot only
+	CHECK(suggestions(view, "a") == Vector<String>({ "Apricot" }));
+	press(view, Key::BACKSPACE);
+	press(view, Key::BACKSPACE);
+	press(view, Key::BACKSPACE);
+	CHECK_FALSE(view->get_forms().popup_open()); // nothing typed: closed
+	type_text_in(view, "fruit"); // the label
+	CHECK(suggestions(view, "a") == Vector<String>({ "Apricot" }));
+	type_text_in(view, "x");
+	CHECK_FALSE(view->get_forms().popup_open()); // nothing matches
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][DataList] the arrows move in the list, Enter takes the highlighted suggestion with input and change, Escape closes it") {
+	HtmlView *view = make_view(String(LIST_PAGE) + "<input id='a' list='dl'>");
+	Log log;
+	Ref<HtmlElement> a = el(view, "a");
+	a->add_event_listener("input", callable_mp(&log, &Log::on).bind("input"));
+	a->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	a->focus();
+	press(view, Key::DOWN);
+	view->update_now();
+	REQUIRE(view->get_forms().popup_open());
+	CHECK(suggestions(view, "a") == Vector<String>({ "Apple", "Apricot", "Banana", "Grape" })); // all of them
+	press(view, Key::DOWN); // the first Down highlighted Apple
+	press(view, Key::ENTER);
+	CHECK(a->get_value() == "Apricot");
+	CHECK(log.log == Vector<String>({ "input", "change" }));
+	CHECK_FALSE(view->get_forms().popup_open());
+	// Escape closes it and leaves the text.
+	press(view, Key::DOWN);
+	REQUIRE(view->get_forms().popup_open());
+	press(view, Key::ESCAPE);
+	CHECK_FALSE(view->get_forms().popup_open());
+	CHECK(a->get_value() == "Apricot");
+	// Up wraps to the last; Enter with nothing highlighted is not a choice.
+	a->set_value("");
+	press(view, Key::DOWN);
+	press(view, Key::UP);
+	press(view, Key::ENTER);
+	CHECK(a->get_value() == "Grape");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][DataList] a click on a suggestion takes it, a click on the arrow opens the list and a second closes it") {
+	HtmlView *view = make_view(String(LIST_PAGE) + "<input id='a' list='dl'>");
+	Ref<HtmlElement> a = el(view, "a");
+	const auto click_on = [&](const Vector2 &p_at) {
+		view->gui_input(mouse_motion(p_at));
+		view->update_now();
+		view->gui_input(mouse_motion(p_at));
+		view->gui_input(mouse_button(p_at, true));
+		view->gui_input(mouse_button(p_at, false));
+		view->update_now();
+	};
+	click_on(Vector2(30, 20)); // into the field: focus
+	const Rect2 arrow = rect_of(view, part_of(view, "a", "calendar-picker-indicator"));
+	click_on(arrow.get_center());
+	REQUIRE(view->get_forms().popup_open());
+	CHECK(suggestions(view, "a").size() == 4);
+	click_on(arrow.get_center());
+	CHECK_FALSE(view->get_forms().popup_open());
+	click_on(arrow.get_center());
+	REQUIRE(view->get_forms().popup_open());
+	// The list is under the field, as wide as it.
+	const NodeId picker = part_of(view, "a", "picker");
+	const Rect2 list = rect_of(view, picker);
+	const Rect2 host = a->get_bounding_rect();
+	CHECK(list.position.y >= host.position.y + host.size.y - 1.0f);
+	CHECK(list.size.x >= host.size.x);
+	const NodeId banana = view->get_dom().get(picker).first_child;
+	NodeId third = banana;
+	for (int i = 0; i < 2; i++) {
+		third = view->get_dom().get(third).next_sibling;
+	}
+	click_on(rect_of(view, third).get_center());
+	CHECK(a->get_value() == "Banana");
+	CHECK_FALSE(view->get_forms().popup_open());
+	// Losing the focus closes an open list.
+	click_on(arrow.get_center());
+	REQUIRE(view->get_forms().popup_open());
+	a->blur();
+	CHECK_FALSE(view->get_forms().popup_open());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][DataList] right to left: the arrow is at the left end of the field") {
+	HtmlView *view = make_view(String(LIST_PAGE) + "<input id='a' list='dl' dir='rtl'>");
+	const Rect2 host = el(view, "a")->get_bounding_rect();
+	const Rect2 arrow = rect_of(view, part_of(view, "a", "calendar-picker-indicator"));
+	CHECK(arrow.position.x == doctest::Approx(host.position.x + 4.0f));
+	memdelete(view);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// File inputs (task 221): the page's own chooser, the FileDialog fallback, files dropped on the field
+
+struct FileAsk : public Object {
+	int asked = 0;
+	bool multiple = false;
+	String accept;
+	Ref<HtmlElement> element;
+	void on(const Ref<HtmlElement> &p_element, bool p_multiple, const String &p_accept) {
+		asked++;
+		element = p_element;
+		multiple = p_multiple;
+		accept = p_accept;
+	}
+};
+
+static const char *FILE_PAGE = "<style>body{margin:0}input{position:absolute;left:0;top:0;margin:0}</style>";
+
+TEST_CASE("[HtmlUI][FileInput] a page that connects file_dialog_requested gets the request and answers with set_files") {
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='f' type='file' multiple accept='.png,image/*'>");
+	FileAsk ask;
+	view->connect("file_dialog_requested", callable_mp(&ask, &FileAsk::on));
+	Log log;
+	Ref<HtmlElement> f = el(view, "f");
+	f->add_event_listener("input", callable_mp(&log, &Log::on).bind("input"));
+	f->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	click_at(view, Vector2(20, 8)); // the button
+	CHECK(ask.asked == 1);
+	CHECK(ask.element == f);
+	CHECK(ask.multiple);
+	CHECK(ask.accept == ".png,image/*");
+	press(view, Key::ENTER); // not focused yet? the click focused it
+	CHECK(ask.asked == 2);
+	PackedStringArray paths;
+	paths.push_back("/tmp/a.png");
+	paths.push_back("/tmp/b.png");
+	f->set_files(paths);
+	view->update_now();
+	CHECK(f->get_files() == paths);
+	CHECK(log.log == Vector<String>({ "input", "change" }));
+	// A disabled field asks for nothing.
+	f->set_attribute("disabled", "");
+	view->update_now();
+	click_at(view, Vector2(20, 8));
+	CHECK(ask.asked == 2);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][FileInput] files dropped on a file input: one file for a single field, any for `multiple`, none on a label or a disabled field") {
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='s' type='file'><input id='m' type='file' multiple accept='.png' style='top:40px'><input id='d' type='file' disabled style='top:80px'><label id='l' style='position:absolute;top:120px'>Pick <input id='h' type='file' hidden></label>");
+	Log log;
+	Ref<HtmlElement> s = el(view, "s");
+	s->add_event_listener("input", callable_mp(&log, &Log::on).bind("input"));
+	s->add_event_listener("change", callable_mp(&log, &Log::on).bind("change"));
+	const Vector<String> two = { "/tmp/a.txt", "/tmp/b.png" };
+	const Vector<String> one = { "/tmp/a.txt" };
+	FormControls &forms = view->get_forms();
+	CHECK_FALSE(forms.drop_files(*view, s->get_node(), two)); // a single field refuses two
+	CHECK(s->get_files().is_empty());
+	CHECK(forms.drop_files(*view, s->get_node(), one));
+	CHECK(s->get_files() == PackedStringArray({ "/tmp/a.txt" }));
+	CHECK(log.log == Vector<String>({ "input", "change" }));
+	// A drop on a part of the field (its button) counts as on the field.
+	CHECK(forms.drop_files(*view, part_of(view, "s", "file-selector-button"), { "/tmp/other.txt" }));
+	CHECK(s->get_files() == PackedStringArray({ "/tmp/other.txt" })); // it replaces what was there
+	CHECK(forms.drop_files(*view, el(view, "m")->get_node(), two)); // `accept` does not filter a drop
+	CHECK(el(view, "m")->get_files().size() == 2);
+	CHECK_FALSE(forms.drop_files(*view, el(view, "d")->get_node(), one));
+	CHECK_FALSE(forms.drop_files(*view, el(view, "l")->get_node(), one));
+	CHECK(el(view, "h")->get_files().is_empty());
+	memdelete(view);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][FileInput] files dropped on the window reach the field under the pointer") {
+	HtmlView *view = make_view(String(FILE_PAGE) + "<input id='m' type='file' multiple>");
+	Window *root = SceneTree::get_singleton()->get_root();
+	root->add_child(view);
+	view->set_position(Vector2());
+	view->set_size(Size2(400, 300));
+	view->update_now();
+	// The pointer is at the window's origin in a test, where the field is.
+	PackedStringArray paths;
+	paths.push_back("/tmp/x.txt");
+	paths.push_back("/tmp/y.txt");
+	view->gui_input(mouse_motion(Vector2(30, 10))); // the pointer is over the field (a test window has no pointer of its own)
+	root->emit_signal("files_dropped", paths);
+	CHECK(el(view, "m")->get_files() == paths);
+	root->remove_child(view);
 	memdelete(view);
 }
 

@@ -823,6 +823,14 @@
 				Emitted for every UI sound that passed the rate limit, whether or not it plays (see [member sounds_enabled]). [param sound] is the name or url from the style sheet, [param event] is [code]"hover"[/code], [code]"press"[/code], [code]"focus"[/code], [code]"open"[/code], [code]"close"[/code], [code]"change"[/code], [code]"drag"[/code], [code]"drop"[/code] or [code]"error"[/code] ([code]""[/code] for [method play_ui_sound]), [param element] is the element whose property named it, [param volume_db] comes from [code]-godot-sound-volume[/code] and [param pitch_scale] from [code]-godot-sound-pitch[/code] (already picked at random from a range).
 			</description>
 		</signal>
+		<signal name="file_dialog_requested" experimental="">
+			<param index="0" name="element" type="HtmlElement" />
+			<param index="1" name="multiple" type="bool" />
+			<param index="2" name="accept" type="String" />
+			<description>
+				Emitted when the player activates an [code]input type="file"[/code] (a click, Space or Enter) and something is connected to this signal: the view then shows no chooser of its own, and the page answers with [method HtmlElement.set_files]. [param accept] is the element's [code]accept[/code] attribute and [param multiple] whether it has [code]multiple[/code]. Without a connection the view uses the system's native file dialog, or the engine's [FileDialog] where there is none, and on the web the browser's own chooser.
+			</description>
+		</signal>
 		<signal name="haptic_requested" experimental="">
 			<param index="0" name="preset" type="String" />
 			<param index="1" name="device" type="int" />

@@ -255,6 +255,24 @@ void HtmlElement::set_value(const String &p_value) {
 	view->forms.set_value(*view, node, p_value);
 }
 
+PackedStringArray HtmlElement::get_files() const {
+	ELEMENT_VIEW(PackedStringArray());
+	PackedStringArray out;
+	for (const String &f : view->forms.get_files(node)) {
+		out.push_back(f);
+	}
+	return out;
+}
+
+void HtmlElement::set_files(const PackedStringArray &p_paths, bool p_emit_events) {
+	ELEMENT_VIEW_QUIET();
+	Vector<String> paths;
+	for (const String &f : p_paths) {
+		paths.push_back(f);
+	}
+	view->forms.set_files(*view, node, paths, p_emit_events);
+}
+
 String HtmlElement::get_value() const {
 	ELEMENT_VIEW(String());
 	return view->forms.get_value(*view, node);
@@ -974,6 +992,8 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("reset_form"), &HtmlElement::reset_form);
 	ClassDB::bind_method(D_METHOD("set_value", "value"), &HtmlElement::set_value);
 	ClassDB::bind_method(D_METHOD("get_value"), &HtmlElement::get_value);
+	ClassDB::bind_method(D_METHOD("get_files"), &HtmlElement::get_files);
+	ClassDB::bind_method(D_METHOD("set_files", "paths", "emit_events"), &HtmlElement::set_files, DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("set_checked", "checked"), &HtmlElement::set_checked);
 	ClassDB::bind_method(D_METHOD("is_checked"), &HtmlElement::is_checked);
 	ClassDB::bind_method(D_METHOD("set_selection_range", "start", "end"), &HtmlElement::set_selection_range);

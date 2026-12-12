@@ -292,6 +292,16 @@ private:
 	NodeId switch_skip_click = INVALID_NODE; // the drag decided the state: the click that ends it must not toggle it again
 	bool _switch_press(HtmlView &p_view, NodeId p_node, const Vector2 &p_pos);
 	void _switch_drag(HtmlView &p_view, const Vector2 &p_pos);
+	// <datalist> suggestions for a text field (view/form_parts.cpp): the picker part holds one row per match, popup_node is the field.
+	NodeId dl_highlight = INVALID_NODE;
+	NodeId _datalist_of(const Dom &p_dom, NodeId p_field) const;
+	void _dl_candidates(const Dom &p_dom, NodeId p_field, bool p_filter, LocalVector<NodeId> &r_rows_options) const;
+	void _dl_show(HtmlView &p_view, NodeId p_field, bool p_all);
+	void _dl_refresh(HtmlView &p_view, NodeId p_field);
+	void _dl_set_highlight(HtmlView &p_view, NodeId p_row);
+	bool _dl_key(HtmlView &p_view, NodeId p_field, const Ref<InputEventKey> &p_event);
+	void _dl_choose(HtmlView &p_view, NodeId p_field, NodeId p_row);
+	NodeId _dl_row_of(const Dom &p_dom, NodeId p_node) const;
 	bool color_drag_hue = false;
 	bool _list_press(HtmlView &p_view, NodeId p_select, NodeId p_hit, const Ref<InputEventMouseButton> &p_event);
 	void _set_option_selected(HtmlView &p_view, NodeId p_select, NodeId p_option, bool p_on);
@@ -396,6 +406,8 @@ public:
 	// The files a file input holds, for the script (the paths) and tests.
 	Vector<String> get_files(NodeId p_node) const;
 	// The file dialog answered (a callback of the display server).
+	// Files dropped with the pointer over p_node: they go to the file input there, and true says one took them.
+	bool drop_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths);
 	void files_chosen(ObjectID p_view, NodeId p_node, uint32_t p_generation, const Vector<String> &p_paths);
 	void set_files(HtmlView &p_view, NodeId p_node, const Vector<String> &p_paths, bool p_fire);
 

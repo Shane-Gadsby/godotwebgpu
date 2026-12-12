@@ -1301,7 +1301,17 @@ bool FormControls::key_down(HtmlView &p_view, NodeId p_node, const Ref<InputEven
 				return true;
 			}
 			return false;
-		case KIND_TEXT:
+		case KIND_TEXT: {
+			if (_dl_key(p_view, p_node, p_event)) {
+				return true;
+			}
+			const String before = _get_text_value(dom, p_node);
+			const bool handled = _text_key(p_view, p_node, p_event);
+			if (_get_text_value(dom, p_node) != before) {
+				_dl_refresh(p_view, p_node); // the suggestions follow what is typed
+			}
+			return handled;
+		}
 		case KIND_TEXTAREA:
 			return _text_key(p_view, p_node, p_event);
 		case KIND_RANGE:
@@ -1396,6 +1406,21 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 		const StringName &pt = dom.get(p_hit).tag;
 		if (pt == StringName("-godot-pe-inner-spin-button")) {
 			return _spin_press(p_view, node, p_hit, pos);
+		}
+		const NodeId row = _dl_row_of(dom, p_hit);
+		if (row != INVALID_NODE && popup_node == node) {
+			_dl_choose(p_view, node, row);
+			return true;
+		}
+		if (pt == StringName("-godot-pe-calendar-picker-indicator")) {
+			// The arrow of a field with suggestions: the list, all of it unless something typed narrows it; a second press closes it.
+			p_view.focus_node(node, true);
+			if (popup_node == node) {
+				close_popup(p_view);
+			} else {
+				_dl_show(p_view, node, false);
+			}
+			return true;
 		}
 		if (pt == StringName("-godot-pe-search-cancel-button")) {
 			// The click clears the field (Blink's SearchFieldCancelButtonElement): on release, over the button, and the field keeps the focus.
@@ -2373,7 +2398,7 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 				continue;
 			}
 			const StringName &t = p_dom.get(c).tag;
-			if (t != StringName("-godot-pe-inner-spin-button") && t != StringName("-godot-pe-search-cancel-button")) {
+			if (t != StringName("-godot-pe-inner-spin-button") && t != StringName("-godot-pe-search-cancel-button") && t != StringName("-godot-pe-calendar-picker-indicator")) {
 				continue;
 			}
 			HashMap<NodeId, BoxId>::ConstIterator pit = p_tree.node_to_box.find(c);

@@ -1083,6 +1083,27 @@ void HtmlView::_collect_focusable(bool p_tab_order_only, LocalVector<NodeId> &r_
 	}
 }
 
+// Files dropped on the window land on the file input under the pointer, if there is one (Chrome: not on a label or a hidden input, a field
+// without `multiple` takes exactly one file, and `accept` does not filter a drop).
+void HtmlView::_on_files_dropped(const Vector<String> &p_files) {
+	if (p_files.is_empty() || !is_visible_in_tree()) {
+		return;
+	}
+	// Where the pointer is: the window's own idea of it, else where the view last saw it (a window that has had no pointer event yet).
+	Vector2 at = get_local_mouse_position();
+	if (!Rect2(Vector2(), get_size()).has_point(at)) {
+		at = last_mouse_pos;
+	}
+	if (!Rect2(Vector2(), get_size()).has_point(at)) {
+		return;
+	}
+	NodeId node = _node_at(at);
+	if (node != INVALID_NODE && _is_inert(node)) {
+		return;
+	}
+	forms.drop_files(*this, node, p_files);
+}
+
 Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
