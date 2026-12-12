@@ -125,8 +125,8 @@ button:active:enabled, input[type=button]:active:enabled, input[type=submit]:act
 
 /* select */
 select { display: inline-flex; align-items: center; white-space: pre }
-select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden }
-select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis }
+select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; min-height: 1.2em; overflow: hidden; text-overflow: inherit }
+select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
 select:-godot-native::-godot-select-text { padding: 1px 0 1px 2px }
 select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
 select::-godot-select-list { display: block; overflow: auto; white-space: pre }
