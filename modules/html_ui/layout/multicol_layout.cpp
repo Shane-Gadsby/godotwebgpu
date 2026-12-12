@@ -232,6 +232,70 @@ float mc_balance(const LocalVector<McCandidate> &p_cands, float p_y0, float p_en
 	return h;
 }
 
+// Where the flow of a band of side by side items (a grid or flex line, a table row) may be cut: a cut has to be allowed by every
+// item that it passes through, so each item's own cuts become a list of allowed intervals and the lists are intersected.
+struct McIv {
+	float lo = 0.0f;
+	float hi = 0.0f;
+	float pe = -INFINITY; // the lowest bottom of what stays above a cut in the interval
+	uint8_t kind = MC_PERFECT;
+	int ncons = 0; // how many items' own cuts this one is made of
+	int src = -1; // the candidate it came from when ncons is 1
+};
+
+void mc_iv_normalize(LocalVector<McIv> &r_list) {
+	if (r_list.size() < 2) {
+		return;
+	}
+	struct Cmp {
+		bool operator()(const McIv &p_a, const McIv &p_b) const { return p_a.lo < p_b.lo || (p_a.lo == p_b.lo && p_a.hi < p_b.hi); }
+	};
+	r_list.sort_custom<Cmp>();
+	uint32_t w = 0;
+	for (uint32_t i = 1; i < r_list.size(); i++) {
+		McIv &a = r_list[w];
+		const McIv &c = r_list[i];
+		if (c.lo <= a.hi + MC_EPS) {
+			a.hi = MAX(a.hi, c.hi);
+			a.pe = MAX(a.pe, c.pe);
+			a.kind = MIN(a.kind, c.kind);
+			a.ncons += c.ncons;
+			if (a.src < 0) {
+				a.src = c.src;
+			}
+		} else {
+			r_list[++w] = c;
+		}
+	}
+	r_list.resize(w + 1);
+}
+
+void mc_iv_intersect(const LocalVector<McIv> &p_a, const LocalVector<McIv> &p_b, LocalVector<McIv> &r_out) {
+	r_out.clear();
+	uint32_t i = 0, j = 0;
+	while (i < p_a.size() && j < p_b.size()) {
+		const McIv &a = p_a[i];
+		const McIv &b = p_b[j];
+		const float lo = MAX(a.lo, b.lo);
+		const float hi = MIN(a.hi, b.hi);
+		if (lo <= hi + MC_EPS) {
+			McIv r;
+			r.lo = lo;
+			r.hi = MAX(lo, hi);
+			r.pe = MAX(a.pe, b.pe);
+			r.kind = MIN(a.kind, b.kind);
+			r.ncons = a.ncons + b.ncons;
+			r.src = a.src >= 0 ? a.src : b.src;
+			r_out.push_back(r);
+		}
+		if (a.hi < b.hi) {
+			i++;
+		} else {
+			j++;
+		}
+	}
+}
+
 } // namespace
 
 // The column geometry and the sets of one multicol container while it is being laid out.
@@ -251,6 +315,7 @@ struct MulticolState {
 	const LocalVector<float> *starts = nullptr;
 	float set_top = 0.0f;
 	float set_height = 0.0f;
+	float trail_slack = 0.0f; // the border-spacing after the last row of a table that ends the set: it takes no room in the last column
 
 	MulticolState(FlowCtx &p_ctx, BoxId p_box) :
 			ctx(p_ctx), box(p_box) {}
@@ -280,17 +345,35 @@ struct MulticolState {
 
 	bool monolithic(BoxId p_id) {
 		const Box &bx = ctx.b(p_id);
-		if (bx.type != BOX_BLOCK_CONTAINER || bx.inline_level || !bx.style) {
+		if ((bx.type != BOX_BLOCK_CONTAINER && bx.type != BOX_FLEX && bx.type != BOX_GRID) || bx.inline_level || !bx.style) {
 			return true;
 		}
 		const ComputedStyle &s = *bx.style;
-		if (s.float_side != 0 || s.is_scroll_container() || s.is_multicol() || (s.contained_axes() & CONTAINER_AXIS_BLOCK) || ctx.is_table_box(p_id)) {
+		if (s.float_side != 0 || s.is_scroll_container() || s.is_multicol() || (s.contained_axes() & CONTAINER_AXIS_BLOCK)) {
 			return true;
 		}
 		return false;
 	}
 
+	// A container whose children sit side by side as well as one below the other (flex and grid containers, table row groups and
+	// rows, and the table itself, whose caption may come after its rows): its cuts are found by bands, not by sibling order.
+	bool multi_item(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		if (bx.type == BOX_FLEX || bx.type == BOX_GRID) {
+			return true;
+		}
+		if (bx.type != BOX_BLOCK_CONTAINER || !bx.style) {
+			return false;
+		}
+		const Display d = bx.style->display;
+		return d == DISPLAY_TABLE || d == DISPLAY_TABLE_ROW_GROUP || d == DISPLAY_TABLE_HEADER_GROUP || d == DISPLAY_TABLE_FOOTER_GROUP || d == DISPLAY_TABLE_ROW;
+	}
+
 	bool in_flow_block(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		if (bx.style && (bx.style->display == DISPLAY_TABLE_COLUMN || bx.style->display == DISPLAY_TABLE_COLUMN_GROUP)) {
+			return false; // no box of their own
+		}
 		return !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id) && !ctx.is_outside_marker(p_id);
 	}
 
@@ -312,6 +395,25 @@ struct MulticolState {
 		return r;
 	}
 
+	// The vertical border-spacing after the last row of a separated-borders table that ends the flow of p_id (through its last
+	// children), which Chrome does not ask a column to have room for.
+	float trailing_spacing(BoxId p_id) {
+		for (int depth = 0; depth < 64 && p_id != INVALID_BOX; depth++) {
+			const Box &bx = ctx.b(p_id);
+			if (!bx.style || monolithic(p_id) || bx.has_inline_children) {
+				return 0.0f;
+			}
+			if (bx.style->display == DISPLAY_TABLE) {
+				return bx.style->border_collapse ? 0.0f : (bx.border.bottom + bx.padding.bottom > 0.0f ? 0.0f : bx.style->border_spacing_v);
+			}
+			if (bx.border.bottom + bx.padding.bottom > 0.0f || bx.type != BOX_BLOCK_CONTAINER) {
+				return 0.0f;
+			}
+			p_id = last_in_flow(p_id);
+		}
+		return 0.0f;
+	}
+
 	// 0 auto, 1 avoid, 2 forced: the break-before or break-after of a box, with that of its first or last descendant block
 	// (a forced break there is a break before or after the box).
 	int effective_break(BoxId p_id, bool p_before) {
@@ -323,7 +425,7 @@ struct MulticolState {
 			}
 			const uint8_t v = p_before ? bx.style->break_before : bx.style->break_after;
 			r = MAX(r, is_forced(v) ? 2 : (is_avoid(v) ? 1 : 0));
-			if (monolithic(p_id) || bx.has_inline_children) {
+			if (monolithic(p_id) || multi_item(p_id) || bx.has_inline_children) {
 				break;
 			}
 			p_id = p_before ? first_in_flow(p_id) : last_in_flow(p_id);
@@ -363,6 +465,167 @@ struct MulticolState {
 		}
 	}
 
+	// The extent an item takes in its band: its border box, and for a table row the cells it holds (a cell may span further rows).
+	void item_extent(BoxId p_id, float &r_top, float &r_bottom) {
+		const Box &bx = ctx.b(p_id);
+		r_top = bx.border_rect.position.y;
+		r_bottom = r_top + bx.border_rect.size.y;
+		if (bx.style && bx.style->display == DISPLAY_TABLE_ROW) {
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				if (in_flow_block(c)) {
+					r_bottom = MAX(r_bottom, ctx.b(c).border_rect.position.y + ctx.b(c).border_rect.size.y);
+				}
+			}
+		}
+	}
+
+	// The cuts between and inside the items of a flex or grid container, a table or one of its row groups or rows. Items that
+	// overlap in the block direction form a band (a row of a grid, a line of a flex container, a table row); between two bands the
+	// flow may be cut, and through a band only where every item the cut passes allows it. `r_lo` is the bottom of the lowest item.
+	bool collect_bands(BoxId p_id, bool p_avoid, LocalVector<McCandidate> &r_out, float &r_lo) {
+		struct Item {
+			BoxId id;
+			float top;
+			float bottom;
+		};
+		LocalVector<Item> items;
+		for (BoxId c = ctx.b(p_id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+			if (in_flow_block(c)) {
+				Item it;
+				it.id = c;
+				item_extent(c, it.top, it.bottom);
+				items.push_back(it);
+			}
+		}
+		if (items.is_empty()) {
+			return false;
+		}
+		struct ItemCmp {
+			bool operator()(const Item &p_a, const Item &p_b) const { return p_a.top < p_b.top || (p_a.top == p_b.top && p_a.bottom < p_b.bottom); }
+		};
+		items.sort_custom<ItemCmp>();
+		r_lo = -INFINITY;
+		for (uint32_t i = 0; i < items.size(); i++) {
+			r_lo = MAX(r_lo, items[i].bottom);
+		}
+		uint32_t first = 0;
+		float prev_band_bottom = NAN;
+		uint32_t prev_first = 0, prev_last = 0;
+		while (first < items.size()) {
+			// The band: the items from `first` while each starts above the bottom of the ones before it.
+			float bt = items[first].top;
+			float bb = items[first].bottom;
+			uint32_t last = first + 1;
+			while (last < items.size() && items[last].top < bb - MC_EPS) {
+				bb = MAX(bb, items[last].bottom);
+				last++;
+			}
+			// The cut between the previous band and this one.
+			if (!Math::is_nan(prev_band_bottom)) {
+				McCandidate k;
+				k.y = bt;
+				k.start = bt;
+				k.prev_end = prev_band_bottom;
+				k.kind = p_avoid ? MC_AVOID : MC_PERFECT;
+				int after = 0, before = 0;
+				float margin = 0.0f;
+				for (uint32_t i = prev_first; i < prev_last; i++) {
+					if (items[i].bottom >= prev_band_bottom - MC_EPS) {
+						after = MAX(after, effective_break(items[i].id, false));
+					}
+				}
+				for (uint32_t i = first; i < last; i++) {
+					if (items[i].top <= bt + MC_EPS) {
+						before = MAX(before, effective_break(items[i].id, true));
+						margin = MAX(margin, ctx.b(items[i].id).margin.top);
+					}
+				}
+				if (after == 2 || before == 2) {
+					k.forced = true;
+					k.start = k.y - MAX(0.0f, margin);
+				} else if (after == 1 || before == 1) {
+					k.kind = MC_AVOID;
+				}
+				r_out.push_back(k);
+			}
+			// Inside the band.
+			if (last - first == 1 && bb > bt) {
+				collect(items[first].id, p_avoid, r_out);
+			} else {
+				LocalVector<McCandidate> all;
+				LocalVector<McIv> acc;
+				McIv whole;
+				whole.lo = -INFINITY;
+				whole.hi = INFINITY;
+				acc.push_back(whole);
+				for (uint32_t i = first; i < last; i++) {
+					LocalVector<McCandidate> own;
+					collect(items[i].id, p_avoid, own);
+					LocalVector<McIv> allowed;
+					McIv r1;
+					r1.lo = -INFINITY;
+					r1.hi = items[i].top;
+					allowed.push_back(r1);
+					for (uint32_t c = 0; c < own.size(); c++) {
+						McIv v;
+						v.kind = own[c].kind;
+						v.ncons = 1;
+						if (own[c].continuous) {
+							v.lo = own[c].prev_end;
+							v.hi = own[c].y;
+							v.pe = own[c].prev_end;
+						} else {
+							v.lo = v.hi = own[c].y;
+							v.pe = own[c].prev_end;
+							v.src = (int)all.size();
+							all.push_back(own[c]);
+						}
+						allowed.push_back(v);
+					}
+					McIv r2;
+					r2.lo = items[i].bottom;
+					r2.hi = INFINITY;
+					r2.pe = items[i].bottom;
+					allowed.push_back(r2);
+					mc_iv_normalize(allowed);
+					LocalVector<McIv> next;
+					mc_iv_intersect(acc, allowed, next);
+					acc = next;
+				}
+				for (uint32_t i = 0; i < acc.size(); i++) {
+					const McIv &v = acc[i];
+					if (v.hi <= bt + MC_EPS || v.lo >= bb - MC_EPS) {
+						continue;
+					}
+					McCandidate k;
+					k.kind = v.kind;
+					if (v.hi - v.lo > MC_EPS) {
+						k.continuous = true;
+						k.prev_end = MAX(v.lo, bt);
+						k.y = MIN(v.hi, bb);
+						k.start = k.y;
+					} else {
+						k.y = v.lo;
+						k.start = v.lo;
+						k.prev_end = v.pe > -INFINITY ? MIN(v.pe, v.lo) : v.lo;
+						if (v.ncons == 1 && v.src >= 0) {
+							k.lines = all[v.src].lines;
+							k.line_idx = all[v.src].line_idx;
+							k.orphans = all[v.src].orphans;
+							k.widows = all[v.src].widows;
+						}
+					}
+					r_out.push_back(k);
+				}
+			}
+			prev_band_bottom = bb;
+			prev_first = first;
+			prev_last = last;
+			first = last;
+		}
+		return true;
+	}
+
 	// The cuts inside the block p_id. p_root: the multicol container itself, which is not atomic to its own content.
 	void collect(BoxId p_id, bool p_avoid, LocalVector<McCandidate> &r_out, bool p_root = false) {
 		if (UpdateBudget::exceeded() || (!p_root && monolithic(p_id))) {
@@ -400,7 +663,17 @@ struct MulticolState {
 			}
 		}
 		// Free space inside the box (a height or min-height it does not fill, or no content at all) may be cut anywhere.
-		const bool sized = !p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
+		bool sized = !p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
+		if (!p_root && !sized && have_lo && bx.parent != INVALID_BOX) {
+			// An item of a flex or grid container or a table cell is stretched to its line, row or track: space past its content.
+			const Box &pb = ctx.b(bx.parent);
+			if (pb.type == BOX_FLEX || pb.type == BOX_GRID || (pb.style && pb.style->display == DISPLAY_TABLE_ROW)) {
+				const float hi_edge = bx.border_rect.position.y + bx.border_rect.size.y - bx.border.bottom - bx.padding.bottom;
+				const BoxId lc = bx.has_inline_children ? INVALID_BOX : last_in_flow(p_id);
+				const float trailing = lc != INVALID_BOX ? MAX(0.0f, ctx.b(lc).margin.bottom) : 0.0f;
+				sized = hi_edge - lo - trailing > MC_EPS;
+			}
+		}
 		if (!p_root && (!have_lo || sized)) {
 			const float top = bx.border_rect.position.y;
 			const float bottom = top + bx.border_rect.size.y;
@@ -505,6 +778,7 @@ struct MulticolState {
 	}
 
 	void place(BoxId p_id) {
+		Rect2 uni;
 		Box &bx = ctx.b(p_id);
 		const float top = bx.border_rect.position.y;
 		const float h = bx.border_rect.size.y;
@@ -518,13 +792,15 @@ struct MulticolState {
 		const Rect2 whole = bx.border_rect;
 		Vector<InlineFragment> frags;
 		const float col_bottom = set_top + set_height;
-		Rect2 uni;
 		for (int k = k0; k <= k1; k++) {
 			InlineFragment f;
 			const Vector2 d = delta(k);
 			const float t_nat = k == k0 ? top : (*starts)[k];
 			const float t = t_nat + d.y;
-			const float bot = k == k1 ? top + h + d.y : MAX(col_bottom, t);
+			float bot = k == k1 ? top + h + d.y : MAX(col_bottom, t);
+			if (k == k1 && bot > col_bottom + MC_EPS && bot - col_bottom <= trail_slack + MC_EPS && t < col_bottom) {
+				bot = col_bottom;
+			}
 			f.border_rect = Rect2(whole.position.x + d.x, t, whole.size.x, MAX(0.0f, bot - t));
 			f.first = k == k0;
 			f.last = k == k1;
@@ -550,6 +826,49 @@ struct MulticolState {
 		Box &after = ctx.b(p_id);
 		shift_baseline(after.first_baseline);
 		shift_baseline(after.last_baseline);
+		if (after.style && (after.style->display == DISPLAY_TABLE_ROW_GROUP || after.style->display == DISPLAY_TABLE_HEADER_GROUP || after.style->display == DISPLAY_TABLE_FOOTER_GROUP)) {
+			// A row group cut between two rows ends with its last row (and the spacing under it) in a column; only a cut through a row
+			// goes on to the column's end.
+			for (int fi = 0; fi + 1 < frags.size(); fi++) {
+				float row_bottom = frags[fi].border_rect.position.y;
+				bool cut_through = false;
+				for (BoxId c = after.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					const Box &cb = ctx.b(c);
+					const Vector<InlineFragment> &cf = cb.block_fragments;
+					Rect2 piece = cb.border_rect;
+					if (cf.size() > 0) {
+						// The pieces of a row cut here carry on in the next column.
+						piece = Rect2();
+						bool found = false;
+						for (int pj = 0; pj < cf.size(); pj++) {
+							if (Math::abs(cf[pj].border_rect.position.x - frags[fi].border_rect.position.x) < 1.0f && cf[pj].border_rect.position.y >= frags[fi].border_rect.position.y - MC_EPS && cf[pj].border_rect.position.y < frags[fi].border_rect.position.y + frags[fi].border_rect.size.y + MC_EPS) {
+								piece = cf[pj].border_rect;
+								found = true;
+								if (!cf[pj].last) {
+									cut_through = true;
+								}
+								break;
+							}
+						}
+						if (!found) {
+							continue;
+						}
+					} else if (Math::abs(piece.position.x - frags[fi].border_rect.position.x) > 1.0f || piece.position.y < frags[fi].border_rect.position.y - MC_EPS || piece.position.y > frags[fi].border_rect.position.y + frags[fi].border_rect.size.y + MC_EPS) {
+						continue;
+					}
+					row_bottom = MAX(row_bottom, piece.position.y + piece.size.y);
+				}
+				if (!cut_through) {
+					const float spacing = ctx.b(after.parent).style && ctx.b(after.parent).style->display == DISPLAY_TABLE && !ctx.b(after.parent).style->border_collapse ? ctx.b(after.parent).style->border_spacing_v : 0.0f;
+					Rect2 &r = frags.write[fi].border_rect;
+					r.size.y = MIN(r.size.y, MAX(0.0f, row_bottom + spacing - r.position.y));
+				}
+			}
+			uni = Rect2();
+			for (int fi = 0; fi < frags.size(); fi++) {
+				uni = fi == 0 ? frags[fi].border_rect : uni.merge(frags[fi].border_rect);
+			}
+		}
 		after.block_fragments = frags;
 		after.border_rect = uni;
 		after.anchor = uni.position;
@@ -730,6 +1049,8 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			if (!fc.floats.is_empty()) {
 				end = MAX(end, fc.max_bottom());
 			}
+			mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
+			end -= mc.trail_slack;
 			LocalVector<McCandidate> cands;
 			mc.collect_sequence(c, last, false, cands);
 			float avail = INFINITY;
