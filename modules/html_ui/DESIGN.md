@@ -981,3 +981,22 @@ value is not), resolved in `_apply_theme_override_links` from the nearest theme 
 `tests/theme_stylesheet/run.sh`, `video.sh`, `export.sh`. Extension points: 264 extends `theme_override_links`, 266 adds variants in
 `Resolver::run` (MediaEnvironment, the stand-in `html`), 267 uses `describe_item`/`get_items`/`get_item_kind`.
 
+## Owner rebuilds and the minimum size (tasks 208, 211)
+
+The changed element's parent (the owner) has the boxes of the children the change reaches rebuilt, and no others
+(`FlowCtx::plan_child_rebuild`, `rebuild_child`, `get_child_boxes`, `set_child_boxes`). A child is rebuilt alone when it is a plain
+in-flow block, flex or grid box before and after, in a block, flex or grid owner that is not multicol, not a table part and has no
+inline content among its boxes; it can also appear (`display` from none) or go (to none) when every other child box of the owner is a
+plain element box in DOM order. Otherwise all the owner's children are rebuilt (appending or removing a DOM child still does). Kept
+siblings keep their layout cache, so only the chain from the change to the root is laid out again. Floats, sticky boxes and tables
+other than `border-collapse: collapse` no longer force a full layout: a box that is not its own BFC misses the cache while floats are
+beside it, was laid out beside floats (`CacheEntry::float_dependent`) or contains floats; table cells always miss the cache; sticky
+offsets are taken off before an incremental layout (`LayoutEngine::undo_sticky_offsets`) and applied again after. Split inlines,
+author counters, the top layer, anchor positioning, vertical flows and collapsed-border tables still lay out in full.
+`LayoutTree::dropped_children` holds the boxes the builder leaves out of child lists (white space between blocks); `contains_float`
+is not stopped at an inline box. `HtmlView` measures its minimum height with a second, incremental layout at the content's minimum
+width (`measure_tree`); when the view is already that wide and no box has scrollbars, the height is read from the main layout
+(`get_min_size_derived_count()`, a test seam) and the scratch tree is marked stale. `viewport_change` is still a full restyle and
+layout (`style_full` dirties everything on a size change). Since 229, `compute_overflow` runs the whole-tree `hit_ink` pass after
+every incremental layout (O(boxes)).
+
