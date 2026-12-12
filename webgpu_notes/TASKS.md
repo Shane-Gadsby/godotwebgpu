@@ -9743,6 +9743,8 @@ and never mix the two; and compare against the same scene with only the one swit
 
 145. **Never keep a Ref, Object, Texture or RID in a static** (2026-12-13, task 337). A function-local or file-scope static `Ref<>` (here a `static Ref<ProjectIndexSnapshot>` in two test helpers) is destroyed at process exit, after ObjectDB and the servers are gone: it shows as "N ObjectDB instances were leaked at exit" and a segfault (139) after the doctest summary, with no Godot backtrace. Module-level caches need a clear call in the module's uninitialize (`FontResolver::release_all()`). To find the culprit, run each test file as its own filter (`--source-file="*test_x.h"`) and grep for `static Ref<`. `--verbose` on a `--test` command line does not reach the OS, so the "Leaked instance" listing never prints.
 
+146. **A test file must pass on its own, and `user://` does not exist in a test run until something makes it.** The run's user data folder is a fresh `godot_test_<pid>` (`tests/test_utils.cpp`) that nothing creates. In the full `*[HtmlUI]*` run an earlier test happens to make it, so a test writing `user://page.html` passes; run alone (`--source-file`), the write returns a null file and the test crashes using it. Eight html_ui test files did this (task 347). A test that writes under `user://` calls `TestHtmlUIUserDir::ensure()` (`modules/html_ui/tests/test_html_ui_user_dir.h`) first, and a new test file is checked alone, exit 0 and no "leaked" line, as well as in the full run.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,
