@@ -57,6 +57,7 @@
 #include "editor/editor_html_language.h"
 #include "editor/editor_node.h"
 #include "editor/export/editor_export.h"
+#include "editor/html_code_editor.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #include "editor/html_ui_export_plugin.h"
@@ -77,6 +78,7 @@ static void html_ui_editor_init() {
 	Ref<HtmlUIExportPlugin> export_plugin;
 	export_plugin.instantiate();
 	EditorExport::get_singleton()->add_export_plugin(export_plugin);
+	HtmlCodeEditor::register_with_editor();
 }
 #endif
 
@@ -84,6 +86,8 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
+		GDREGISTER_ABSTRACT_CLASS(HtmlCodeEditor); // Its document_changed signal.
+		GDREGISTER_CLASS(HtmlCodeHighlighter);
 		EditorNode::add_init_callback(html_ui_editor_init);
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
