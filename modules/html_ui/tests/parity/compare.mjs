@@ -35,6 +35,9 @@ const AXES = ["x", "y", "w", "h"];
 
 // Returns {ok, geometry:{ok, errors:[]}, text:{ok, errors:[]}, missing:[], extra:[], worst:{...}|null, compared:n}
 export function compareDump(ref, res, tol = 0.5) {
+	if (ref.tolerance > tol) {
+		tol = ref.tolerance; // the fixture's own (<meta name="parity-tolerance">, recorded by chrome_dump.mjs)
+	}
 	const structural = [];
 	const refIdx = indexBoxes(ref, structural);
 	const resIdx = indexBoxes(res, structural);

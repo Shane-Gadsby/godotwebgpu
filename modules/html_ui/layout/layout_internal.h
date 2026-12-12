@@ -297,6 +297,9 @@ public:
 	void layout_one_positioned(BoxId p_box, const Rect2 &p_cb_padding_rect);
 	Rect2 positioned_cb_rect(BoxId p_cb); // the padding box of the containing block of the boxes in positioned_children[p_cb]
 
+	// ---- ruby_layout.cpp ----
+	BlockMargins layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
+
 	// ---- layout_frame.cpp (writing modes) ----
 	// Gives every box its frame, and the style it is seen with from the frame of the layout that places it (Box::style; the physical
 	// one stays in Box::pstyle). False, and nothing changed, when no box is vertical. restore_frames() puts the physical styles back.

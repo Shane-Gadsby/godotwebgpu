@@ -440,6 +440,9 @@ BlockMargins FlowCtx::layout_block(BoxId p_box, const AvailableSpace &p_space, f
 		eng.block_hit = false;
 		return m;
 	}
+	if (b(p_box).ruby == 1) {
+		return layout_ruby_column(p_box, p_space, p_cb_width, p_cb_height);
+	}
 	{
 		const CacheResult cached = cache_lookup(p_box, p_space, p_cb_width, p_cb_height);
 		if (cached != CACHE_MISS) {

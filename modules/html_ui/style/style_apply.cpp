@@ -3418,6 +3418,9 @@ static Display _blockify(Display d) {
 			return DISPLAY_GRID;
 		case DISPLAY_INLINE_TABLE:
 			return DISPLAY_TABLE;
+		case DISPLAY_RUBY:
+		case DISPLAY_RUBY_BASE:
+			return DISPLAY_BLOCK;
 		case DISPLAY_TABLE_ROW_GROUP:
 		case DISPLAY_TABLE_HEADER_GROUP:
 		case DISPLAY_TABLE_FOOTER_GROUP:

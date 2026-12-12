@@ -1109,7 +1109,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		return false; // vertical writing modes lay out in full (layout_frame.cpp)
 	}
 	for (int i = 0; i < p_styles.styles.size(); i++) {
-		if (p_styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB) {
+		if (p_styles.styles[i].writing_mode != WRITING_MODE_HORIZONTAL_TB || p_styles.styles[i].display == DISPLAY_RUBY) {
 			return false;
 		}
 	}

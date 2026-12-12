@@ -588,8 +588,8 @@ struct InlineBuilder {
 					base_rel = rb.first_baseline;
 				}
 			}
-			if (ifc.central) {
-				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line
+			if (ifc.central && rb.ruby != 1) {
+				r_item.asc = r_item.h / 2.0f; // the central baseline: an atomic inline sits centred on the line (a ruby column keeps its base on it)
 			} else if (rb.border_edge_baseline) {
 				r_item.asc = rb.margin.top + rb.border_rect.size.y;
 			} else if (Math::is_nan(base_rel)) {

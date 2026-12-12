@@ -227,6 +227,12 @@ export async function main(argv) {
 				await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 				const dump = await page.evaluate(pageWalker);
 				dump.fixture = n;
+				// <meta name="parity-tolerance" content="1.1">: a fixture whose Chrome numbers come from rules that are only measured (ruby
+				// annotation offsets) says so; compare.mjs then allows that many px for it instead of the default.
+				dump.tolerance = await page.evaluate(() => {
+					const m = document.querySelector('meta[name="parity-tolerance"]');
+					return m ? parseFloat(m.content) : 0;
+				});
 				dump.generator = {browser: channelUsed, version: version};
 				if (dump.viewport[0] !== VIEWPORT.width || dump.viewport[1] !== VIEWPORT.height) {
 					problems.push("viewport is " + dump.viewport.join("x"));

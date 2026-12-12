@@ -81,6 +81,9 @@ struct TextFragment {
 	float combine_scale = 1.0f;
 	bool central = false; // vertical text with the central baseline: `baseline` is the central one, `alpha_baseline` the alphabetic baseline sideways glyphs sit on
 	float alpha_baseline = 0.0f;
+	// Ruby text of a column wider than it (ruby-align): the glyphs start this far into `rect`, along the line (the rect is the whole column
+	// width, as Range.getClientRects() gives it; the text is centred or spread in it).
+	float inset = 0.0f;
 	uint8_t orientation = 0; // TextOrientation of the text
 	bool clamped = false; // A line past -webkit-line-clamp: laid out, never painted.
 	const ComputedStyle *style = nullptr; // The style the fragment is drawn with when it is not its box's: the first line of a block with ::first-line.
@@ -159,6 +162,7 @@ struct Box {
 	bool orthogonal = false; // frame is vertical and the parent's is not, or the other way round: the box's inline size is its physical height (or width)
 	bool frame_root = false; // frame differs from the parent's: the box starts an independent formatting context in its own frame
 	bool rel_done = false; // relative offsets below this box were applied in its own frame (positioned_layout.cpp)
+	uint8_t ruby = 0; // CSS Ruby: 1 a ruby column (an atomic inline), 2 its base (an anonymous block), 3 its annotation (a <rt>); see layout/ruby_layout.cpp
 	const ComputedStyle *pstyle = nullptr;
 	float cached_cross_min = -1.0f; // Intrinsic sizes seen from the parent's frame, for a box whose frame differs from it
 	float cached_cross_max = -1.0f;

@@ -1176,7 +1176,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	}
 	turned.columns[2] = Vector2(p_frag.alpha_baseline, y0) + p_offset;
 	bool is_turned = false;
-	float u = 0.0f;
+	float u = p_frag.inset;
 	RID last_from, last_to;
 	for (int i = 0; i < count; i++) {
 		const Glyph &g = glyphs[i];
@@ -1253,7 +1253,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		_draw_vertical_text(box, frag, style, run, Vector2(), p_op.color, p_op.text_msdf && style);
 		return;
 	}
-	const Vector2 origin(frag.rect.position.x, frag.baseline);
+	const Vector2 origin(frag.rect.position.x + frag.inset, frag.baseline);
 	if (record_digest) { // the glyphs the text server will draw, not the key that stood for them
 		cur_digest = hbytes(hbytes(cur_digest, &origin, sizeof(Vector2)), &p_op.color, sizeof(Color));
 		cur_digest = hbytes(cur_digest, &frag.rect, sizeof(Rect2));
@@ -1414,6 +1414,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 			const TextFragment &frag = box.text_fragments[p_op.text_fragment];
 			h = hbytes(h, &frag.rect, sizeof(Rect2));
 			h = hfloat(h, frag.baseline);
+			h = hfloat(h, frag.inset);
 			h = hmix(h, frag.ellipsis ? 1 : 0);
 			if (frag.flow != 0) {
 				h = hmix(h, (uint64_t)frag.flow | (frag.central ? 0x100 : 0) | (frag.baseline_x ? 0x200 : 0) | ((uint64_t)frag.orientation << 12));

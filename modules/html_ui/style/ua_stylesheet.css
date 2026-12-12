@@ -3,6 +3,8 @@
 html { display: block }
 body { display: block; margin: 8px }
 head, link, meta, script, style, title, base, template, area, datalist, noscript, param, rp { display: none }
+ruby { display: ruby }
+rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowrap }
 [hidden] { display: none }
 godot-slot { display: block }
 
