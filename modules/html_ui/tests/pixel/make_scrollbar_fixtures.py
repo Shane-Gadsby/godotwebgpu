@@ -96,11 +96,10 @@ def short_page(thin, scheme="light"):
         actions.append(f"scroll #h{i} 100 0")
     css = CSS.replace("SCHEME", scheme).replace("BG", "#202124" if scheme == "dark" else "#fff")
     css += ".sv{overflow-x:hidden;width:20px}.sv .in{width:5px;height:600px}.sh{overflow-y:hidden;height:20px}.sh .in{height:5px;width:600px}"
-    sizes = "".join(
-        f"#v{i}{{height:{n}px}}#h{i}{{width:{n}px}}" for i, n in enumerate(SHORT)
-    )
+    sizes = "".join(f"#v{i}{{height:{n}px}}#h{i}{{width:{n}px}}" for i, n in enumerate(SHORT))
     body = "\n".join(
-        f'<div class="b {c}" id="{i}" style="left:{x}px;top:{y}px"><div class="in"></div></div>' for (i, c, x, y) in boxes
+        f'<div class="b {c}" id="{i}" style="left:{x}px;top:{y}px"><div class="in"></div></div>'
+        for (i, c, x, y) in boxes
     )
     return f'<!doctype html><html><head><meta name="pixel-actions" content="{"; ".join(actions)}"><style>\n{css}\n{sizes}\n</style></head><body>\n{body}\n</body></html>\n'
 
@@ -123,7 +122,9 @@ def write_colours():
     for name, thumb, track, action in COLOURS:
         boxes, pre = (BIG, BIG_ACTIONS) if name.startswith("press") else (PAIR, PAIR_ACTIONS)
         text = page("light", boxes, pre + action)
-        text = text.replace("</style>", f"#a,#b{{scrollbar-color:{thumb} {track}}}#f{{scrollbar-color:{track} {thumb}}}\n</style>", 1)
+        text = text.replace(
+            "</style>", f"#a,#b{{scrollbar-color:{thumb} {track}}}#f{{scrollbar-color:{track} {thumb}}}\n</style>", 1
+        )
         write("sb_color_" + name, text)
 
 

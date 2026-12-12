@@ -10,6 +10,7 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
 import {execFileSync} from "node:child_process";
+import {chromeExecutable, launchChrome} from "../../../../webgpu_tests/lib/launch.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const cands = [process.env.PLAYWRIGHT_DIR, path.join(HERE, "node_modules")].filter(Boolean);
@@ -44,7 +45,8 @@ const server = http.createServer((req, res) => {
 	fs.createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const browser = await pw.chromium.launch({headless: true, executablePath: fs.existsSync("/usr/bin/google-chrome-stable") ? "/usr/bin/google-chrome-stable" : undefined});
+const exe = chromeExecutable();
+const browser = await launchChrome({mode: "plain", headless: true, args: ["--mute-audio", "--force-device-scale-factor=1"], pw, ...(fs.existsSync(exe) ? {executablePath: exe} : {})});
 const page = await browser.newPage({viewport: {width: 800, height: 600}, deviceScaleFactor: 1});
 for (const name of names) {
 	await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
