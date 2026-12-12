@@ -469,3 +469,19 @@ the page's canvas items and then updates the view synchronously, so the page is 
 frame (task 231: before, the ending frame showed nothing but the clear colour). `start()` passes no repaint, because it updates
 straight after anyway, and neither does `clear()`, because it runs while the view or document is going away.
 
+## 3D transforms (task 181)
+
+`ComputedStyle` gained `translate_property`, `rotate_property`, `scale_property`, `perspective`, `perspective_origin`,
+`transform_style_preserve_3d`, `backface_hidden`, `transform_origin_z`, and `has_transform()`, `has_transform_family()`,
+`used_preserve_3d()`; `makes_containing_block()` also covers translate/rotate/scale, perspective and preserve-3d. `TransformFunction`
+gained `ROTATE3D`, `PERSPECTIVE`, `MATRIX3D` and `BLEND` (an unpaired list mixed as decomposed matrices at paint time, so percentages
+resolve against the box), plus `z`, `axis` and a 4x4 `matrix`. `style/transform_matrix.*` (`Matrix4`, `css_element_matrix()`,
+`css_perspective_matrix()`, `css_interpolate_matrices()`); `html_ui_build_transform()` is now the 2D part of `css_element_matrix()`.
+`layout/transform_context.*` decides which boxes are planes of a 3D rendering context, their matrices and their back-to-front order
+by centre depth (no plane splitting); painting and hit testing both use it. A plane that stays on z=0 keeps the 2D layer path; any
+other is a `PAINT_PUSH_LAYER` with a `ViewportSpec` that is `projected` (`matrix` column-major, layout coordinates to the layer's
+parent, `resolution` rounded up to quarters, at most 2x), drawn by `paint/projection_layer.*` as the exact inverse homography per
+pixel over the clipped quad. Unlike a blend layer it copies nothing, so it may sit inside canvas groups; an empty plane is removed.
+Hit testing goes through the inverse projection, nearest plane first, skipping hidden back faces, and now honours 2D transforms.
+`HtmlView.get_paint_stats()["viewports"]` counts the layers' offscreen viewports.
+
