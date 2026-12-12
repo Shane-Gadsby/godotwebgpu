@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>import_placement</title>
+<style>@layer base; @import "import/p1.css";</style>
+<style>@layer base { #x{margin:0} } @import "import/p2.css";</style>
+<style>@layer a, b; @import "import/p3.css"; @layer c; @import "import/p4.css";</style>
+<style>@import "import/p5.css"; @media screen { #x { margin: 0 } } @import "import/p6.css";</style>
+<style>@charset "utf-8"; @import "import/p7.css";</style>
+<style>@import url(import/p8.css) ; @import ;</style>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:12px;overflow:hidden}
+body{margin:0}
+div{width:10px;margin-bottom:2px}
+</style>
+</head>
+<body>
+<div id="p1">1</div><div id="p2">2</div><div id="p3">3</div><div id="p4">4</div><div id="p5">5</div><div id="p6">6</div><div id="p7">7</div><div id="p8">8</div>
+</body>
+</html>

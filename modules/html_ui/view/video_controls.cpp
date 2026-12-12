@@ -70,9 +70,24 @@ const PartSpec SPECS[VideoControls::P_COUNT] = {
 	{ "media-timeline-thumb", VideoControls::P_TIMELINE_TRACK },
 	{ "media-overflow-menu", VideoControls::P_ROOT },
 	{ "media-menu-play", VideoControls::P_MENU },
-	{ "media-menu-mute", VideoControls::P_MENU },
 	{ "media-menu-fullscreen", VideoControls::P_MENU },
+	{ "media-menu-download", VideoControls::P_MENU },
+	{ "media-menu-mute", VideoControls::P_MENU },
+	{ "media-menu-speed", VideoControls::P_MENU },
+	{ "media-menu-pip", VideoControls::P_MENU },
+	{ "media-speed-list", VideoControls::P_ROOT },
+	{ "media-speed-header", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
+	{ "media-speed-item", VideoControls::P_SPEED_LIST },
 };
+
+static_assert(sizeof(SPECS) / sizeof(SPECS[0]) == VideoControls::P_COUNT, "a spec for every part");
 
 StringName part_tag(int p_part) {
 	return StringName(String("-godot-pe-") + SPECS[p_part].name);
@@ -82,8 +97,8 @@ const HashMap<StringName, int> &part_by_tag() {
 	static HashMap<StringName, int> *table = nullptr;
 	if (!table) {
 		table = memnew((HashMap<StringName, int>));
-		for (int i = 0; i < VideoControls::P_COUNT; i++) {
-			(*table)[part_tag(i)] = i;
+		for (int i = VideoControls::P_COUNT - 1; i >= 0; i--) {
+			(*table)[part_tag(i)] = i; // the speed items share a tag: the first of them is what the tag stands for
 		}
 	}
 	return *table;
@@ -99,10 +114,25 @@ const StringName &attr_style() {
 }
 
 constexpr double HIDE_AFTER = 2.5; // seconds of a still pointer before the panel hides on a playing video
+constexpr double VOLUME_OPEN_DELAY = 0.2; // Chrome 159: the volume slider opens 200 ms after the pointer is over the volume control (measured)
+const double SPEED_RATES[VideoControls::SPEED_COUNT] = { 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 };
+const char *const SPEED_LABELS[VideoControls::SPEED_COUNT] = { "0.25", "0.5", "0.75", "Normal", "1.25", "1.5", "1.75", "2" };
+
+bool is_menu_part(int p_part) {
+	return p_part == VideoControls::P_MENU || (p_part >= VideoControls::P_MENU_PLAY && p_part <= VideoControls::P_SPEED_ITEM_LAST);
+}
+
+bool is_volume_part(int p_part) {
+	return p_part >= VideoControls::P_VOLUME_BOX && p_part <= VideoControls::P_MUTE;
+}
 constexpr double SEEK_STEP = 5.0;
 constexpr double VOLUME_STEP = 0.1;
 
 } // namespace
+
+double VideoControls::speed_rate(int p_index) {
+	return p_index >= 0 && p_index < SPEED_COUNT ? SPEED_RATES[p_index] : 1.0;
+}
 
 bool VideoControls::is_part_tag(const StringName &p_tag) {
 	return part_by_tag().has(p_tag);
@@ -133,17 +163,29 @@ void VideoControls::clear() {
 // The video whose controls p_node is a part of (or p_node itself when it is one with controls), and which part.
 NodeId VideoControls::_video_of(const Dom &p_dom, NodeId p_node, int *r_part) const {
 	int part = P_NONE;
+	NodeId part_node = INVALID_NODE;
 	for (NodeId n = p_node; n != INVALID_NODE && p_dom.is_alive(n) && p_dom.get(n).type == NODE_ELEMENT; n = p_dom.get(n).parent) {
 		const Node &node = p_dom.get(n);
 		if (node.internal) {
 			if (const int *p = part_by_tag().getptr(node.tag)) {
 				if (part == P_NONE) {
 					part = *p;
+					part_node = n;
 				}
 			}
 			continue;
 		}
 		if (has_controls(p_dom, n)) {
+			if (part == P_SPEED_ITEM) {
+				// Which of the speed items: they share a tag.
+				if (const State *s = states.getptr(n)) {
+					for (int i = 0; i < SPEED_COUNT; i++) {
+						if (s->parts[P_SPEED_ITEM + i] == part_node) {
+							part = P_SPEED_ITEM + i;
+						}
+					}
+				}
+			}
 			if (r_part) {
 				*r_part = part;
 			}
@@ -197,6 +239,13 @@ void VideoControls::_build(HtmlView &p_view, NodeId p_video, State &r_state) {
 	for (int i = 0; i < P_COUNT; i++) {
 		const NodeId parent = SPECS[i].parent < 0 ? p_video : r_state.parts[SPECS[i].parent];
 		r_state.parts[i] = dom.create_internal(parent, part_tag(i));
+	}
+	_set_text(dom, r_state.parts[P_MENU_DOWNLOAD], "Download");
+	_set_text(dom, r_state.parts[P_MENU_SPEED], "Playback speed");
+	_set_text(dom, r_state.parts[P_MENU_PIP], "Picture-in-picture");
+	_set_text(dom, r_state.parts[P_SPEED_HEADER], "Options");
+	for (int i = 0; i < SPEED_COUNT; i++) {
+		_set_text(dom, r_state.parts[P_SPEED_ITEM + i], SPEED_LABELS[i]);
 	}
 	r_state.built = true;
 	r_state.shown_current = String();
@@ -298,35 +347,59 @@ void VideoControls::_refresh(HtmlView &p_view, NodeId p_video, State &r_state) {
 	if (tier != r_state.shown_tier) {
 		r_state.shown_tier = tier;
 		// Classes of the parts themselves (a class on an ancestor part would make every class change on the page restyle subtrees).
-		const bool hide_play = tier < 1, hide_volume = tier < 2, hide_fullscreen = tier < 3, hide_current = tier < 4, hide_remaining = tier < 5;
-		_set_class(dom, r_state.parts[P_VOLUME_BOX], hide_volume ? "hide" : "");
+		const bool hide_play = tier < 1, hide_fullscreen = tier < 3, hide_current = tier < 4, hide_remaining = tier < 5;
 		_set_class(dom, r_state.parts[P_CURRENT], hide_current ? "hide" : "");
 		_set_class(dom, r_state.parts[P_REMAINING], hide_remaining ? "hide" : "");
-		_set_class(dom, r_state.parts[P_MENU_PLAY], hide_play ? "show" : "");
-		_set_class(dom, r_state.parts[P_MENU_MUTE], hide_volume ? "show" : "");
-		_set_class(dom, r_state.parts[P_MENU_FULLSCREEN], hide_fullscreen ? "show" : "");
+		r_state.shown_volume_open = -1; // (the volume box's "hide" is written with its open state, below)
 		r_state.hide_play = hide_play;
 		r_state.hide_fullscreen = hide_fullscreen;
 	}
-	const String menu_play = playing ? "Pause" : "Play";
-	const String menu_mute = muted ? "Unmute" : "Mute";
-	const String menu_fullscreen = fullscreen ? "Exit fullscreen" : "Fullscreen";
-	if (menu_play != r_state.shown_menu_play) {
-		r_state.shown_menu_play = menu_play;
-		_set_text(dom, r_state.parts[P_MENU_PLAY], menu_play);
+	// The overflow menu: what is in it, what its entries say, and which of them is checked. One signature of all of it, so a frame in
+	// which nothing changed writes nothing.
+	const bool download = _download_allowed(dom, p_video);
+	const bool pip = p_view.is_picture_in_picture_enabled() && !dom.has_attribute(p_video, StringName("disablepictureinpicture"));
+	const double rate = p_view.media.video_get_rate(p_video);
+	int checked = -1;
+	for (int i = 0; i < SPEED_COUNT; i++) {
+		if (Math::abs(rate - SPEED_RATES[i]) < 1e-6) {
+			checked = i;
+		}
 	}
-	if (menu_mute != r_state.shown_menu_mute) {
-		r_state.shown_menu_mute = menu_mute;
-		_set_text(dom, r_state.parts[P_MENU_MUTE], menu_mute);
+	const int menu = (r_state.menu_open ? 1 : 0) | (r_state.speed_open ? 2 : 0);
+	const uint64_t menu_sig = (playing ? 1u : 0u) | (muted ? 2u : 0u) | (fullscreen ? 4u : 0u) | (r_state.hide_play ? 8u : 0u) | (tier < 2 ? 16u : 0u) | (r_state.hide_fullscreen ? 32u : 0u) | (volume <= 0.0 ? 1u << 24 : 0u) | (download ? 64u : 0u) | (pip ? 128u : 0u) | ((uint64_t)(checked + 1) << 8) | ((uint64_t)menu << 20) | ((uint64_t)(r_state.focus_part + 1) << 32);
+	if (menu_sig != r_state.shown_menu_sig) {
+		r_state.shown_menu_sig = menu_sig;
+		_set_text(dom, r_state.parts[P_MENU_PLAY], playing ? "Pause" : "Play");
+		_set_text(dom, r_state.parts[P_MENU_MUTE], muted ? "Unmute" : "Mute");
+		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], fullscreen ? "Exit full screen" : "Full screen");
+		const auto focus = [&](int p_part) { return String(r_state.focus_part == p_part ? " focus" : ""); };
+		_set_class(dom, r_state.parts[P_MENU_PLAY], String(r_state.hide_play ? "show" : "") + (playing ? " pause" : "") + focus(P_MENU_PLAY));
+		_set_class(dom, r_state.parts[P_MENU_FULLSCREEN], String(r_state.hide_fullscreen ? "show" : "") + (fullscreen ? " exit" : "") + focus(P_MENU_FULLSCREEN));
+		_set_class(dom, r_state.parts[P_MENU_DOWNLOAD], String(download ? "show" : "") + focus(P_MENU_DOWNLOAD));
+		_set_class(dom, r_state.parts[P_MENU_MUTE], String(tier < 2 ? "show" : "") + (muted || volume <= 0.0 ? " muted" : "") + focus(P_MENU_MUTE));
+		_set_class(dom, r_state.parts[P_MENU_SPEED], String("show") + focus(P_MENU_SPEED));
+		_set_class(dom, r_state.parts[P_MENU_PIP], String(pip ? "show" : "") + focus(P_MENU_PIP));
+		_set_class(dom, r_state.parts[P_MENU], r_state.menu_open ? "open" : "");
+		_set_class(dom, r_state.parts[P_SPEED_LIST], r_state.speed_open ? "open" : "");
+		_set_class(dom, r_state.parts[P_SPEED_HEADER], r_state.focus_part == P_SPEED_HEADER ? "focus" : "");
+		for (int i = 0; i < SPEED_COUNT; i++) {
+			_set_class(dom, r_state.parts[P_SPEED_ITEM + i], String(i == checked ? "checked" : "") + focus(P_SPEED_ITEM + i));
+		}
+		r_state.show_download = download;
+		r_state.show_pip = pip;
+		r_state.shown_speed = checked;
 	}
-	if (menu_fullscreen != r_state.shown_menu_fullscreen) {
-		r_state.shown_menu_fullscreen = menu_fullscreen;
-		_set_text(dom, r_state.parts[P_MENU_FULLSCREEN], menu_fullscreen);
-	}
-	const int menu = r_state.menu_open ? 1 : 0;
-	if (menu != r_state.shown_menu) {
-		r_state.shown_menu = menu;
-		_set_class(dom, r_state.parts[P_MENU], menu ? "open" : "");
+	// The volume pill (see State::volume_open).
+	const bool volume_open = r_state.volume_focus || (r_state.volume_hover && clock - r_state.volume_hover_since >= VOLUME_OPEN_DELAY);
+	const int volume_sig = (volume_open ? 1 : 0) | (tier < 2 ? 2 : 0);
+	if (volume_sig != r_state.shown_volume_open) {
+		r_state.shown_volume_open = volume_sig;
+		r_state.volume_open = volume_open;
+		const char *closed = volume_open ? "" : "closed";
+		_set_class(dom, r_state.parts[P_VOLUME_BOX], String(tier < 2 ? "hide " : "") + closed);
+		_set_class(dom, r_state.parts[P_VOLUME_BACKGROUND], closed);
+		_set_class(dom, r_state.parts[P_VOLUME_SLIDER], closed);
+		_set_class(dom, r_state.parts[P_VOLUME_THUMB], closed);
 	}
 	const int cls = (playing ? 1 : 0) | (r_state.hidden ? 2 : 0) | (fullscreen ? 4 : 0) | (r_state.hide_play ? 8 : 0) | (r_state.hide_fullscreen ? 16 : 0);
 	if (cls != r_state.shown_class) {
@@ -351,7 +424,7 @@ void VideoControls::tick(HtmlView &p_view, double p_delta) {
 		}
 		const bool playing = !p_view.media.video_is_paused(kv.key);
 		s.idle += p_delta;
-		const bool hide = playing && s.idle > HIDE_AFTER && s.drag == DRAG_NONE && !s.on_control;
+		const bool hide = playing && s.idle > HIDE_AFTER && s.drag == DRAG_NONE && !s.on_control && !s.menu_open && !s.speed_open;
 		if (hide != s.hidden) {
 			s.hidden = hide;
 		}
@@ -372,6 +445,7 @@ bool VideoControls::fit_parts(HtmlView &p_view) {
 	for (KeyValue<NodeId, State> &kv : states) {
 		if (kv.value.built && dom.is_alive(kv.key, kv.value.generation)) {
 			_refresh(p_view, kv.key, kv.value);
+			_place_menu(p_view, kv.key, kv.value);
 		}
 	}
 	if (synced) {
@@ -381,13 +455,17 @@ bool VideoControls::fit_parts(HtmlView &p_view) {
 }
 
 void VideoControls::pointer_over(HtmlView &p_view, NodeId p_node) {
-	if (states.is_empty() || p_node == INVALID_NODE) {
+	if (states.is_empty()) {
 		return;
 	}
 	int part = P_NONE;
-	const NodeId v = _video_of(p_view.dom, p_node, &part);
+	const NodeId v = p_node == INVALID_NODE ? INVALID_NODE : _video_of(p_view.dom, p_node, &part);
 	for (KeyValue<NodeId, State> &kv : states) {
 		kv.value.on_control = false;
+		// The volume pill closes as the pointer leaves (and a press that held the slider keeps it: `volume_focus`).
+		if (kv.value.volume_hover && !(kv.key == v && is_volume_part(part))) {
+			kv.value.volume_hover = false;
+		}
 	}
 	if (v != INVALID_NODE) {
 		if (State *s = states.getptr(v)) {
@@ -395,6 +473,13 @@ void VideoControls::pointer_over(HtmlView &p_view, NodeId p_node) {
 			s->hidden = false;
 			// The pointer on a button or a slider keeps the bar shown, on the empty panel it does not (Chrome's MediaControlsImpl).
 			s->on_control = part != P_NONE && part != P_ROOT && part != P_ENCLOSURE && part != P_PANEL && part != P_BUTTONS && part != P_SPACER;
+			if ((s->menu_open || s->speed_open) && part >= P_MENU_PLAY && part <= P_SPEED_ITEM_LAST && part != P_SPEED_LIST && s->focus_part != part) {
+				s->focus_part = part; // the entry under the pointer takes the focus, and keeps it when the pointer goes
+			}
+			if (is_volume_part(part) && !s->volume_hover) {
+				s->volume_hover = true;
+				s->volume_hover_since = clock;
+			}
 		}
 	}
 }
@@ -478,8 +563,215 @@ void VideoControls::_toggle_fullscreen(HtmlView &p_view, NodeId p_video) {
 	set_fullscreen(p_view, p_video, !is_fullscreen(p_view.dom, p_video));
 }
 
+// Opens or closes the overflow menu and the speed list (one at a time, as Chrome's popovers are). Both live in the top layer while
+// they are open, so the video's bounds do not clip them.
+void VideoControls::_set_menu(HtmlView &p_view, NodeId p_video, State &r_state, bool p_menu, bool p_speed) {
+	Dom &dom = p_view.dom;
+	if (p_menu && p_speed) {
+		p_menu = false;
+	}
+	if (r_state.menu_open != p_menu && r_state.parts[P_MENU] != INVALID_NODE) {
+		if (p_menu) {
+			dom.top_layer_add(r_state.parts[P_MENU]);
+		} else {
+			dom.top_layer_remove(r_state.parts[P_MENU]);
+		}
+	}
+	if (r_state.speed_open != p_speed && r_state.parts[P_SPEED_LIST] != INVALID_NODE) {
+		if (p_speed) {
+			dom.top_layer_add(r_state.parts[P_SPEED_LIST]);
+			r_state.scroll_speed_list = true;
+		} else {
+			dom.top_layer_remove(r_state.parts[P_SPEED_LIST]);
+		}
+	}
+	const bool opened = (p_menu && !r_state.menu_open) || (p_speed && !r_state.speed_open);
+	r_state.menu_open = p_menu;
+	r_state.speed_open = p_speed;
+	if (!p_menu && !p_speed) {
+		r_state.focus_part = P_NONE;
+	} else if (opened) {
+		// Chrome focuses an entry as the menu opens: the first, in the speed list the rate that is on.
+		r_state.focus_part = P_NONE;
+		if (p_speed) {
+			r_state.focus_part = r_state.shown_speed >= 0 ? P_SPEED_ITEM + r_state.shown_speed : P_SPEED_HEADER;
+		} else {
+			_move_focus(p_view, p_video, r_state, 1);
+			r_state.scroll_menu_end = true;
+		}
+	}
+	_refresh(p_view, p_video, r_state);
+	p_view.queue_update();
+}
+
 void VideoControls::_close_menu(HtmlView &p_view, NodeId p_video, State &r_state) {
-	r_state.menu_open = false;
+	_set_menu(p_view, p_video, r_state, false, false);
+}
+
+// Chrome puts the menu where the overflow button is: its right edge 4 px in from the button's and its bottom 4 px above the
+// button's bottom, as `right` and `bottom` of a fixed box in the viewport (measured on 159; the menu opens upwards and to the left
+// and is not clipped by the video). The speed list takes the same place. Once the speed list has its box, the checked rate is
+// scrolled to its middle, as Chrome does.
+void VideoControls::_place_menu(HtmlView &p_view, NodeId p_video, State &r_state) {
+	if (!r_state.menu_open && !r_state.speed_open) {
+		if (!r_state.shown_place.is_empty()) {
+			r_state.shown_place = String();
+			_set_style(p_view.dom, r_state.parts[P_MENU], String());
+			_set_style(p_view.dom, r_state.parts[P_SPEED_LIST], String());
+		}
+		return;
+	}
+	HashMap<NodeId, BoxId>::ConstIterator box = p_view.layout_tree.node_to_box.find(r_state.parts[P_OVERFLOW]);
+	if (!box || p_view.layout_tree.boxes.is_empty()) {
+		return;
+	}
+	const Box &button = p_view.layout_tree.boxes[box->value];
+	const Rect2 viewport = p_view.layout_tree.boxes[0].border_rect;
+	const Vector2 scroll = p_view._scroll_of_ancestors(box->value);
+	const Rect2 rect(button.border_rect.position - scroll, button.border_rect.size);
+	const String place = vformat("right: %spx; bottom: %spx", String::num(viewport.size.x - (rect.position.x + rect.size.x - 4.0f), 2), String::num(viewport.size.y - (rect.position.y + rect.size.y - 4.0f), 2));
+	if (place != r_state.shown_place) {
+		r_state.shown_place = place;
+		_set_style(p_view.dom, r_state.parts[P_MENU], place);
+		_set_style(p_view.dom, r_state.parts[P_SPEED_LIST], place);
+		return; // laid out again before the list can be scrolled
+	}
+	if (r_state.speed_open && r_state.scroll_speed_list) {
+		HashMap<NodeId, BoxId>::ConstIterator list = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_LIST]);
+		const int checked = r_state.shown_speed;
+		if (list && checked >= 0) {
+			HashMap<NodeId, BoxId>::ConstIterator item = p_view.layout_tree.node_to_box.find(r_state.parts[P_SPEED_ITEM + checked]);
+			const Box &lb = p_view.layout_tree.boxes[list->value];
+			if (item && lb.border_rect.size.y > 0.0f) {
+				const Box &ib = p_view.layout_tree.boxes[item->value];
+				const float centre = (ib.border_rect.position.y - lb.border_rect.position.y) + ib.border_rect.size.y * 0.5f + lb.scroll_position().y;
+				r_state.scroll_speed_list = false;
+				p_view.scroll_node_to(r_state.parts[P_SPEED_LIST], Vector2(0, MAX(0.0f, centre - lb.border_rect.size.y * 0.5f)), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+			}
+		} else if (list) {
+			r_state.scroll_speed_list = false;
+		}
+	}
+	if (r_state.menu_open && r_state.scroll_menu_end) {
+		HashMap<NodeId, BoxId>::ConstIterator menu = p_view.layout_tree.node_to_box.find(r_state.parts[P_MENU]);
+		if (menu && p_view.layout_tree.boxes[menu->value].border_rect.size.y > 0.0f) {
+			r_state.scroll_menu_end = false;
+			p_view.scroll_node_to(r_state.parts[P_MENU], Vector2(0, 100000.0f), HtmlView::SCROLL_BEHAVIOR_INSTANT);
+		}
+	}
+}
+
+// Chrome shows Download unless controlslist has nodownload. A game has nowhere to save to unless it says so, so here it is the other
+// way round: the entry is there when controlslist names `download` (and not `nodownload`), and it only signals (`-godot-download`).
+bool VideoControls::_download_allowed(const Dom &p_dom, NodeId p_video) const {
+	const String *list = p_dom.get_attribute(p_video, StringName("controlslist"));
+	if (!list) {
+		return false;
+	}
+	bool wants = false;
+	for (const String &token : list->to_lower().split_spaces()) {
+		if (token == "nodownload") {
+			return false;
+		}
+		wants = wants || token == "download";
+	}
+	return wants;
+}
+
+// What a press and release on a part does (and what Enter does on the focused entry of a menu).
+void VideoControls::_activate(HtmlView &p_view, NodeId p_video, State &r_state, int p_part) {
+	State *s = &r_state;
+	const NodeId video = p_video;
+	switch (p_part) {
+		case P_MUTE:
+			_toggle_mute(p_view, video);
+			break;
+		case P_FULLSCREEN:
+			_toggle_fullscreen(p_view, video);
+			break;
+		case P_OVERFLOW:
+			_set_menu(p_view, video, *s, !s->menu_open && !s->speed_open, false);
+			break;
+		case P_MENU:
+			break;
+		case P_MENU_PLAY:
+			_close_menu(p_view, video, *s);
+			_toggle_play(p_view, video);
+			break;
+		case P_MENU_MUTE:
+			_close_menu(p_view, video, *s);
+			_toggle_mute(p_view, video);
+			break;
+		case P_MENU_FULLSCREEN:
+			_close_menu(p_view, video, *s);
+			_toggle_fullscreen(p_view, video);
+			break;
+		case P_MENU_DOWNLOAD:
+			_close_menu(p_view, video, *s);
+			p_view.dispatch_event(p_view._new_event("-godot-download", video, true, false), video);
+			break;
+		case P_MENU_PIP:
+			_close_menu(p_view, video, *s);
+			p_view.dispatch_event(p_view._new_event("enterpictureinpicture", video, true, false), video);
+			break;
+		case P_MENU_SPEED:
+			_set_menu(p_view, video, *s, false, true);
+			break;
+		case P_SPEED_LIST:
+			break;
+		case P_SPEED_HEADER:
+			_set_menu(p_view, video, *s, true, false);
+			break;
+		case P_VOLUME_BOX:
+		case P_VOLUME_BACKGROUND:
+			break;
+		default:
+			if (p_part >= P_SPEED_ITEM && p_part <= P_SPEED_ITEM_LAST) {
+				_close_menu(p_view, video, *s);
+				p_view.media.video_set_rate(video, SPEED_RATES[p_part - P_SPEED_ITEM]);
+				break;
+			}
+			_toggle_play(p_view, video); // the play button, and the picture and the space around the controls
+			break;
+	}
+}
+
+// Whether an entry of the overflow menu is in it just now (what the bar has room for is not).
+bool VideoControls::_entry_visible(const State &p_state, int p_part) const {
+	switch (p_part) {
+		case P_MENU_PLAY:
+			return p_state.hide_play;
+		case P_MENU_FULLSCREEN:
+			return p_state.hide_fullscreen;
+		case P_MENU_DOWNLOAD:
+			return p_state.show_download;
+		case P_MENU_MUTE:
+			return p_state.shown_tier < 2;
+		case P_MENU_SPEED:
+			return true;
+		case P_MENU_PIP:
+			return p_state.show_pip;
+	}
+	return false;
+}
+
+// The arrow keys of an open menu: the focus goes to the next or previous entry, and wraps.
+void VideoControls::_move_focus(HtmlView &p_view, NodeId p_video, State &r_state, int p_direction) {
+	const int first = r_state.speed_open ? P_SPEED_HEADER : P_MENU_PLAY;
+	const int last = r_state.speed_open ? P_SPEED_ITEM_LAST : P_MENU_PIP;
+	int at = r_state.focus_part;
+	for (int tries = 0; tries <= last - first + 1; tries++) {
+		at = at < first || at > last ? (p_direction > 0 ? first : last) : at + p_direction;
+		if (at > last) {
+			at = first;
+		} else if (at < first) {
+			at = last;
+		}
+		if (r_state.speed_open || _entry_visible(r_state, at)) {
+			r_state.focus_part = at;
+			break;
+		}
+	}
 	_refresh(p_view, p_video, r_state);
 }
 
@@ -491,8 +783,11 @@ bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputE
 	int part = P_NONE;
 	const NodeId video = _video_of(dom, p_hit, &part);
 	for (KeyValue<NodeId, State> &kv : states) {
-		if (kv.key != video && kv.value.menu_open && dom.is_alive(kv.key, kv.value.generation)) {
+		if (kv.key != video && (kv.value.menu_open || kv.value.speed_open) && dom.is_alive(kv.key, kv.value.generation)) {
 			_close_menu(p_view, kv.key, kv.value); // a press anywhere else closes an open menu
+		}
+		if (kv.key != video || !is_volume_part(part)) {
+			kv.value.volume_focus = false; // the slider lets go of the focus when something else is pressed
 		}
 	}
 	if (video == INVALID_NODE) {
@@ -505,9 +800,8 @@ bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputE
 	s->idle = 0.0;
 	s->hidden = false;
 	s->pressed = part;
-	if (s->menu_open && part != P_OVERFLOW && part != P_MENU && part != P_MENU_PLAY && part != P_MENU_MUTE && part != P_MENU_FULLSCREEN) {
-		s->menu_open = false; // a press outside the menu closes it
-		_refresh(p_view, video, *s);
+	if ((s->menu_open || s->speed_open) && part != P_OVERFLOW && !is_menu_part(part)) {
+		_close_menu(p_view, video, *s); // a press outside the menu closes it
 		s->pressed = P_MENU; // and is not the press of whatever is under it
 		return true;
 	}
@@ -520,6 +814,7 @@ bool VideoControls::mouse_press(HtmlView &p_view, NodeId p_hit, const Ref<InputE
 		_drag_to(p_view, video, *s, p_event->get_position());
 	} else if (part == P_VOLUME_SLIDER || part == P_VOLUME_TRACK || part == P_VOLUME_BEFORE || part == P_VOLUME_AFTER || part == P_VOLUME_THUMB) {
 		s->drag = DRAG_VOLUME;
+		s->volume_focus = true; // Chrome keeps the slider open after it was used, until the focus moves on
 		_drag_to(p_view, video, *s, p_event->get_position());
 	}
 	return true;
@@ -581,37 +876,7 @@ bool VideoControls::mouse_release(HtmlView &p_view, const Ref<InputEventMouseBut
 	if (pressed != released_part) {
 		return true;
 	}
-	switch (released_part) {
-		case P_MUTE:
-			_toggle_mute(p_view, video);
-			break;
-		case P_FULLSCREEN:
-			_toggle_fullscreen(p_view, video);
-			break;
-		case P_OVERFLOW:
-			s->menu_open = !s->menu_open;
-			break;
-		case P_MENU:
-			break;
-		case P_MENU_PLAY:
-			s->menu_open = false;
-			_toggle_play(p_view, video);
-			break;
-		case P_MENU_MUTE:
-			s->menu_open = false;
-			_toggle_mute(p_view, video);
-			break;
-		case P_MENU_FULLSCREEN:
-			s->menu_open = false;
-			_toggle_fullscreen(p_view, video);
-			break;
-		case P_VOLUME_BOX:
-		case P_VOLUME_BACKGROUND:
-			break;
-		default:
-			_toggle_play(p_view, video); // the play button, and the picture and the space around the controls
-			break;
-	}
+	_activate(p_view, video, *s, released_part);
 	_refresh(p_view, video, *s);
 	return true;
 }
@@ -624,6 +889,42 @@ bool VideoControls::key_down(HtmlView &p_view, NodeId p_focus, const Ref<InputEv
 	if (s) {
 		s->idle = 0.0;
 		s->hidden = false;
+	}
+	if (s && s->built && (s->menu_open || s->speed_open) && p_event->get_keycode() != Key::ESCAPE) {
+		// An open menu has the keys: the arrows move the focus, Enter and Space choose, Left goes back from the speed list.
+		switch (p_event->get_keycode()) {
+			case Key::UP:
+				_move_focus(p_view, p_focus, *s, -1);
+				return true;
+			case Key::DOWN:
+				_move_focus(p_view, p_focus, *s, 1);
+				return true;
+			case Key::HOME:
+			case Key::END:
+				s->focus_part = P_NONE;
+				_move_focus(p_view, p_focus, *s, p_event->get_keycode() == Key::HOME ? 1 : -1);
+				return true;
+			case Key::ENTER:
+			case Key::KP_ENTER:
+			case Key::SPACE:
+				if (!p_event->is_echo() && s->focus_part != P_NONE) {
+					_activate(p_view, p_focus, *s, s->focus_part);
+					_refresh(p_view, p_focus, *s);
+				}
+				return true;
+			case Key::LEFT:
+				if (s->speed_open) {
+					_set_menu(p_view, p_focus, *s, true, false);
+				}
+				return true;
+			case Key::RIGHT:
+			case Key::J:
+			case Key::K:
+			case Key::L:
+				return true; // (the video's own keys do not seek behind an open menu)
+			default:
+				break;
+		}
 	}
 	const double duration = p_view.media.video_get_duration(p_focus);
 	switch (p_event->get_keycode()) {
@@ -666,8 +967,8 @@ bool VideoControls::key_down(HtmlView &p_view, NodeId p_focus, const Ref<InputEv
 			_toggle_fullscreen(p_view, p_focus);
 			break;
 		case Key::ESCAPE:
-			if (s && s->menu_open) {
-				s->menu_open = false;
+			if (s && (s->menu_open || s->speed_open)) {
+				_close_menu(p_view, p_focus, *s);
 			} else if (is_fullscreen(p_view.dom, p_focus)) {
 				set_fullscreen(p_view, p_focus, false);
 			} else {

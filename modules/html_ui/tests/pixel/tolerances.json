@@ -676,5 +676,16 @@
   "channel": 24,
   "off": 0.019,
   "mean": 1.25
+ },
+ "video_menu_*": {
+  "channel": 24,
+  "off": 0.005,
+  "mean": 1.0,
+  "blur": 0.8
+ },
+ "list_style_gradient": {
+  "channel": 24,
+  "off": 0.001,
+  "mean": 0.2
  }
 }

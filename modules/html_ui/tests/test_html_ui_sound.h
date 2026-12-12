@@ -602,4 +602,112 @@ TEST_CASE("[HtmlUI][Sound] the reduced-sound preference keeps press, open, close
 	CHECK(f.view->play_ui_sound("whatever"));
 }
 
+// Events a page hears when something closes: Chrome 159 fires none when `open` is taken away, and none when the element leaves
+// the document.
+struct CloseEvents : public Object {
+	Vector<String> log;
+	void on(const Ref<HtmlEvent> &p_event) { log.push_back(p_event->get_type()); }
+};
+
+TEST_CASE("[HtmlUI][Sound] a non-modal dialog closed by taking its open attribute away sounds the close, with no event, as Chrome") {
+	Fixture f("<style>body{-godot-sound-open: up; -godot-sound-close: down}</style><dialog id='dlg'>d</dialog>");
+	CloseEvents events;
+	for (const char *type : { "close", "cancel", "toggle", "beforetoggle" }) {
+		f.el("dlg")->add_event_listener(type, callable_mp(&events, &CloseEvents::on), false);
+	}
+	f.el("dlg")->show();
+	CHECK(f.rec.joined() == "open:up@dlg");
+	f.rec.clear();
+	events.log.clear();
+	f.el("dlg")->remove_attribute("open");
+	f.view->update_now();
+	CHECK(f.rec.joined() == "close:down@dlg");
+	CHECK(events.log.is_empty());
+	// Once only: another update, and close() on the closed dialog, say nothing more.
+	f.view->update_now();
+	f.el("dlg")->close();
+	CHECK(f.rec.joined() == "close:down@dlg");
+	// A dialog opened another way (the attribute set by script) is not one the view saw open: no sound for it, as before.
+	f.rec.clear();
+	f.el("dlg")->set_attribute("open", "");
+	f.view->update_now();
+	f.el("dlg")->remove_attribute("open");
+	f.view->update_now();
+	CHECK(f.rec.log.size() == 0);
+}
+
+TEST_CASE("[HtmlUI][Sound] an open dialog or popover taken out of the document sounds the close, with no event, as Chrome") {
+	Fixture f("<style>body{-godot-sound-open: up; -godot-sound-close: down} dialog, div[popover]{-godot-sound-close: down}</style>"
+			  "<dialog id='plain'>p</dialog><dialog id='modal'>m</dialog><div id='pop' popover>x</div><div id='box'>keep</div>");
+	CloseEvents events;
+	for (const char *id : { "plain", "modal", "pop" }) {
+		for (const char *type : { "close", "toggle", "beforetoggle" }) {
+			f.el(id)->add_event_listener(type, callable_mp(&events, &CloseEvents::on), false);
+		}
+	}
+	Ref<HtmlElement> plain = f.el("plain"), modal = f.el("modal"), pop = f.el("pop");
+	plain->show();
+	modal->show_modal();
+	pop->show_popover();
+	f.view->update_now();
+	f.rec.clear();
+	events.log.clear();
+	CHECK(f.view->dialog_is_modal(modal->get_node()));
+	CHECK(f.el("box")->matches(":-godot-inert"));
+	plain->remove();
+	modal->remove();
+	pop->remove();
+	f.view->update_now();
+	CHECK(f.rec.log.size() == 3);
+	CHECK(f.rec.joined().contains("close:down@plain"));
+	CHECK(f.rec.joined().contains("close:down@modal"));
+	CHECK(f.rec.joined().contains("close:down@pop"));
+	CHECK(events.log.is_empty());
+	// The modal left with its element: nothing in the page stays inert.
+	CHECK_FALSE(f.view->dialog_is_modal(modal->get_node()));
+	CHECK_FALSE(f.el("box")->matches(":-godot-inert"));
+}
+
+TEST_CASE("[HtmlUI][Sound] a view that is given no frames still moves its sound clock, from the wall clock") {
+	// Outside the tree and not on a manual clock: no frame ever comes. The rate limit must not hold a sound for ever.
+	Fixture f(String("<style>") + BUTTONS_CSS + " body{-godot-sound-focus: move}</style><button id='a'>a</button><button id='b'>b</button><button id='c'>c</button>", 0.05f);
+	f.el("a")->focus();
+	tap_key(f.view, Key::TAB); // b
+	CHECK(f.rec.log.size() == 1);
+	f.view->navigate_spatial(HtmlView::DIR_DOWN); // c, straight away: inside the 50 ms
+	CHECK(f.rec.log.size() == 1);
+	OS::get_singleton()->delay_usec(90000);
+	f.view->navigate_spatial(HtmlView::DIR_UP); // b, 90 ms later
+	CHECK(f.rec.log.size() == 2);
+	CHECK(f.view->get_ui_sound_clock() >= 0.09);
+}
+
+TEST_CASE("[HtmlUI][Sound] -godot-prefers-reduced-sound follows the reduced-sound preference") {
+	const String page = "<style>#x{color:blue} @media (-godot-prefers-reduced-sound: reduce) { #x{color:red} } @media (-godot-prefers-reduced-sound: no-preference) { #x{margin-top:7px} }</style><p id='x'>t</p>";
+	auto color = [](Fixture &p_f) { return p_f.el("x")->get_computed_style("color"); };
+	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 0);
+	Fixture f(page);
+	CHECK(color(f) == "rgb(0, 0, 255)");
+	CHECK(f.el("x")->get_computed_style("margin-top") == "7px");
+	f.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	f.view->update_now();
+	CHECK(color(f) == "rgb(255, 0, 0)");
+	CHECK(f.el("x")->get_computed_style("margin-top") != "7px");
+	f.view->set_reduced_sound(HtmlView::SOUNDS_NORMAL);
+	f.view->update_now();
+	CHECK(color(f) == "rgb(0, 0, 255)");
+	// Auto follows the project setting.
+	f.view->set_reduced_sound(HtmlView::SOUNDS_AUTO);
+	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 2);
+	f.view->refresh_accessibility_settings();
+	f.view->update_now();
+	CHECK(color(f) == "rgb(255, 0, 0)");
+	ProjectSettings::get_singleton()->set_setting("html_ui/accessibility/reduced_sound", 0);
+	// The standard name does not exist, and a page asking for it gets nothing from us (as in a browser).
+	Fixture g("<style>#x{color:blue} @media (prefers-reduced-sound: reduce) { #x{color:red} }</style><p id='x'>t</p>");
+	g.view->set_reduced_sound(HtmlView::SOUNDS_REDUCED);
+	g.view->update_now();
+	CHECK(color(g) == "rgb(0, 0, 255)");
+}
+
 } // namespace TestHtmlUISound
