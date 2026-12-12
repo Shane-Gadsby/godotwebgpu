@@ -54,6 +54,7 @@
 #include "core/os/os.h"
 
 #ifdef TOOLS_ENABLED
+#include "editor/editor_html_language.h"
 #include "editor/html_ui_debugger.h"
 #include "editor/html_ui_editor_plugin.h"
 #endif
@@ -71,6 +72,7 @@ static Ref<ResourceFormatSaverHtmlUI> resource_saver_html_ui;
 void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
+		GDREGISTER_ABSTRACT_CLASS(EditorHtmlLanguage); // Its index_changed signal.
 		EditorPlugins::add_by_type<HtmlUIEditorPlugin>();
 		EditorPlugins::add_by_type<HtmlUIDebuggerEditorPlugin>();
 	}
