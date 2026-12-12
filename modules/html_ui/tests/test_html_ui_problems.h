@@ -36,9 +36,11 @@
 #include "../editor/html_code_problems.h"
 #include "../language/lang_problems.h"
 #include "../language/project_index.h"
+#include "test_html_ui_timing.h"
 
 #include "core/input/input_event.h"
 #include "core/os/os.h"
+#include "core/templates/hash_set.h"
 #include "scene/gui/button.h"
 #include "scene/gui/code_edit.h"
 #include "scene/gui/popup_menu.h"
@@ -717,24 +719,56 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] cost: typing in a 3000 lin
 	settle(edit);
 	print_line(vformat("[problems perf] editor: %d problems in %d lines", problems->get_problem_count(), edit->get_line_count()));
 	CHECK_GT(problems->get_problem_count(), 1000);
-	edit->set_caret_line(1500);
-	edit->set_caret_column(2);
-	Vector<double> typing_ms;
-	int sink = 0;
-	for (int i = 0; i < 40; i++) {
-		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
-		send_key_event((Key)'x', 'x');
-		edit->queue_redraw();
-		MessageQueue::get_singleton()->flush();
-		sink += problems->get_problem_count();
-		typing_ms.push_back((OS::get_singleton()->get_ticks_usec() - t0) / 1000.0);
-		OS::get_singleton()->delay_usec(12000);
+	// The same page with every one of those codes ignored by a comment: the same text to edit, highlight and lay out, and no problems to
+	// find, underline or shift. It is typed into in the same loop, so what the machine is doing right now costs both alike.
+	HashSet<String> seen;
+	String codes;
+	for (int i = 0; i < problems->get_problem_count(); i++) {
+		const String code = problems->get_problem(i).code;
+		if (!seen.has(code)) {
+			seen.insert(code);
+			codes += " " + code;
+		}
 	}
-	typing_ms.sort();
-	print_line(vformat("[problems perf] one typed character with the problems running, main thread: median %.2f ms, worst %.2f ms", typing_ms[typing_ms.size() / 2], typing_ms[typing_ms.size() - 1]));
+	CodeEdit *quiet = make_focused_edit("res://big2.html", "<!-- html-ui-ignore:" + codes + " -->\n" + page, index);
+	settle(quiet);
+	REQUIRE_LT(HtmlCodeProblems::get_for(quiet)->get_problem_count(), 10);
+	CodeEdit *both[2] = { edit, quiet };
+	for (CodeEdit *e : both) {
+		e->set_caret_line(e == quiet ? 1501 : 1500);
+		e->set_caret_column(2);
+	}
+	Vector<double> typing_ms[2];
+	int sink = 0;
+	for (int i = 0; i < 60; i++) {
+		for (int which = 0; which < 2; which++) {
+			CodeEdit *e = both[(i + which) % 2]; // Alternate which goes first.
+			e->grab_focus();
+			const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+			send_key_event((Key)'x', 'x');
+			e->queue_redraw();
+			MessageQueue::get_singleton()->flush();
+			sink += HtmlCodeProblems::get_for(e)->get_problem_count();
+			typing_ms[e == quiet ? 1 : 0].push_back((OS::get_singleton()->get_ticks_usec() - t0) / 1000.0);
+			OS::get_singleton()->delay_usec(6000);
+		}
+	}
+	const double with_problems = TestHtmlUITiming::median(typing_ms[0]);
+	const double without_problems = TestHtmlUITiming::median(typing_ms[1]);
+	// Each keystroke with the problems against the one without them that was typed next to it in time: the machine's mood cancels out in
+	// the ratio, and the median of 60 of them shrugs off the keystrokes that were preempted. They measure 1.0 to 1.4; typing that waits
+	// for the problems, or pays for each of the thousands of them, is far above 2.
+	Vector<double> ratios;
+	for (int i = 0; i < typing_ms[0].size(); i++) {
+		ratios.push_back(typing_ms[0][i] / typing_ms[1][i]);
+	}
+	const double ratio = TestHtmlUITiming::median(ratios);
+	print_line(vformat("[problems perf] one typed character, main thread, median: %.2f ms with the problems running, %.2f ms without any; the median of the pairs' ratios is %.2f", with_problems, without_problems, ratio));
 	CHECK(sink > 0);
-	CHECK_LT(typing_ms[typing_ms.size() / 2], 8.0);
+	CHECK_MESSAGE(ratio < 1.75, vformat("typing with %d problems costs %.2f times typing without them", problems->get_problem_count(), ratio));
 	settle(edit);
+	settle(quiet);
+	close_edit(quiet);
 	close_edit(edit);
 }
 

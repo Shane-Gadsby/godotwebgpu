@@ -2371,8 +2371,8 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	}
 
 	// Size containment: the content does not make the box taller (min-height and max-height still apply).
-	const bool size_contained = (style.size_contained_axes() & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
+	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
 	place_out_of_flow(content_origin);
 	set_baselines();
 	record_used_tracks();
@@ -2511,8 +2511,8 @@ void GridLayout::run_masonry(float p_cb_h) {
 		layout_forced(e, it.id, it.used_w, it.used_h, area.size.x, it.used_h + it.m[0] + it.m[2]);
 		place_box(e, it.id, Vector2(area.position.x + it.x_off, content_origin.y + top[i] + it.y_off));
 	}
-	const bool size_contained = (style.size_contained_axes() & CONTAINER_AXIS_BLOCK) != 0;
-	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv, p_cb_h)) : snap(inner_h + cs.pbv)));
+	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
 	place_out_of_flow(content_origin);
 	set_baselines();
 }
@@ -2559,8 +2559,8 @@ void LayoutEngine::layout_grid_container(BoxId p_box, const AvailableSpace &p_sp
 }
 
 float LayoutEngine::grid_intrinsic_width(BoxId p_box, bool p_max) {
-	if (box(p_box).style->size_contained_axes() & CONTAINER_AXIS_INLINE) {
-		return FlexGrid::snap(FlexGrid::style_pb(*box(p_box).style, true)); // Inline-size containment: no content size.
+	if (size_axes(p_box) & CONTAINER_AXIS_INLINE) {
+		return FlexGrid::snap(FlexGrid::style_pb(*box(p_box).style, true) + contain_intrinsic(p_box, true)); // Inline-size containment: no content size, contain-intrinsic-size instead.
 	}
 	GridLayout layout(*this, p_box);
 	return layout.intrinsic_width(p_max);
