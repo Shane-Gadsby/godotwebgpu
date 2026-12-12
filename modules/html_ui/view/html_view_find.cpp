@@ -28,9 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "html_view.h"
-
 #include "../layout/text_range_rects.h"
+#include "html_view.h"
 
 using namespace HtmlUI;
 

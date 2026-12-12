@@ -187,8 +187,8 @@ TEST_CASE("[HtmlUI][Contain] size and inline-size containment do not make an ind
 TEST_CASE("[HtmlUI][Contain] contain: layout and paint make a containing block for absolute and fixed boxes") {
 	for (const char *value : { "layout", "paint", "strict", "content" }) {
 		HtmlView *view = make_view(String("<div id='h' style='margin-left:20px;width:100px;height:60px;contain:") + value + "'>"
-								   "<div id='a' style='position:absolute;right:0;bottom:0;width:20px;height:10px'></div>"
-								   "<div id='x' style='position:fixed;left:0;top:0;width:15px;height:15px'></div></div>");
+																															"<div id='a' style='position:absolute;right:0;bottom:0;width:20px;height:10px'></div>"
+																															"<div id='x' style='position:fixed;left:0;top:0;width:15px;height:15px'></div></div>");
 		INFO(value);
 		CHECK(rect_of(view, "a").position == Vector2(100, 50));
 		CHECK(rect_of(view, "x").position == Vector2(20, 0));
@@ -197,7 +197,7 @@ TEST_CASE("[HtmlUI][Contain] contain: layout and paint make a containing block f
 	// style and size alone do not.
 	for (const char *value : { "style", "size", "inline-size" }) {
 		HtmlView *view = make_view(String("<div id='h' style='margin-left:20px;width:100px;height:60px;contain:") + value + "'>"
-								   "<div id='a' style='position:absolute;right:0;bottom:0;width:20px;height:10px'></div></div>");
+																															"<div id='a' style='position:absolute;right:0;bottom:0;width:20px;height:10px'></div></div>");
 		INFO(value);
 		CHECK(rect_of(view, "a").position == Vector2(380, 290));
 		memdelete(view);
@@ -341,14 +341,30 @@ TEST_CASE("[HtmlUI][Contain] incremental layout around contained boxes agrees wi
 	for (int i = 0; i < 40; i++) {
 		Fixture::Edit e;
 		switch (i % 8) {
-			case 0: e = { "t", "t", texts[i % 4] }; break;
-			case 1: e = { "in", "s", styles[i % 5] }; break;
-			case 2: e = { "c", "a", texts[(i + 1) % 4] }; break;
-			case 3: e = { "i1", "t", texts[(i + 2) % 4] }; break;
-			case 4: e = { "e", "a", texts[i % 4] }; break;
-			case 5: e = { "h", "t", texts[(i + 3) % 4] }; break;
-			case 6: e = { "c", "r", "" }; break; // (what case 2 appended, then the absolute box, then the card)
-			default: e = { "g", "s", styles[i % 5] }; break;
+			case 0:
+				e = { "t", "t", texts[i % 4] };
+				break;
+			case 1:
+				e = { "in", "s", styles[i % 5] };
+				break;
+			case 2:
+				e = { "c", "a", texts[(i + 1) % 4] };
+				break;
+			case 3:
+				e = { "i1", "t", texts[(i + 2) % 4] };
+				break;
+			case 4:
+				e = { "e", "a", texts[i % 4] };
+				break;
+			case 5:
+				e = { "h", "t", texts[(i + 3) % 4] };
+				break;
+			case 6:
+				e = { "c", "r", "" };
+				break; // (what case 2 appended, then the absolute box, then the card)
+			default:
+				e = { "g", "s", styles[i % 5] };
+				break;
 		}
 		TestHtmlUIIncremental::apply_edit(page, e);
 		const String diff = page.diff_from_scratch();

@@ -32,8 +32,8 @@
 
 #include "display_list.h"
 #include "text_rendering.h"
-#include "core/templates/hash_map.h"
 
+#include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 
 class Texture2D;

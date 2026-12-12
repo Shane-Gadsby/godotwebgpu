@@ -3702,7 +3702,8 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 					if (have_keyword || !r.at_end()) {
 						return false; // these stand alone
 					}
-					s.contain = v == CONTAIN_KEYWORD_NONE ? 0 : v == CONTAIN_KEYWORD_STRICT ? (CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT) : (CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT);
+					s.contain = v == CONTAIN_KEYWORD_NONE ? 0 : v == CONTAIN_KEYWORD_STRICT ? (CONTAIN_SIZE | CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT)
+																							: (CONTAIN_LAYOUT | CONTAIN_STYLE | CONTAIN_PAINT);
 					return true;
 				}
 				// each keyword once, and size and inline-size are alternatives

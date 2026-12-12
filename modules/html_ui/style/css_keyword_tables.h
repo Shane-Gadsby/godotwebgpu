@@ -93,7 +93,9 @@ static const CssKeyword kw_ruby_align[] = {
 };
 static const CssKeyword kw_content_visibility[] = { { "visible", CONTENT_VISIBILITY_VISIBLE }, { "auto", CONTENT_VISIBILITY_AUTO }, { "hidden", CONTENT_VISIBILITY_HIDDEN } };
 // `contain`: the longhand keywords are the ContainBits; none, strict and content are standalone (their values are above the bits).
-enum { CONTAIN_KEYWORD_NONE = 0x100, CONTAIN_KEYWORD_STRICT, CONTAIN_KEYWORD_CONTENT };
+enum { CONTAIN_KEYWORD_NONE = 0x100,
+	CONTAIN_KEYWORD_STRICT,
+	CONTAIN_KEYWORD_CONTENT };
 static const CssKeyword kw_contain[] = { { "none", CONTAIN_KEYWORD_NONE }, { "strict", CONTAIN_KEYWORD_STRICT }, { "content", CONTAIN_KEYWORD_CONTENT }, { "size", CONTAIN_SIZE }, { "inline-size", CONTAIN_INLINE_SIZE }, { "layout", CONTAIN_LAYOUT }, { "style", CONTAIN_STYLE }, { "paint", CONTAIN_PAINT } };
 static const CssKeyword kw_container_type[] = { { "normal", CONTAINER_NORMAL }, { "size", CONTAINER_SIZE }, { "inline-size", CONTAINER_INLINE_SIZE } };
 static const CssKeyword kw_text_overflow[] = { { "clip", TEXT_OVERFLOW_CLIP }, { "ellipsis", TEXT_OVERFLOW_ELLIPSIS } };
