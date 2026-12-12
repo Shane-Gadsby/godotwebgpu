@@ -315,6 +315,41 @@ TEST_CASE("[HtmlUI][Scroll] the end padding is part of the scrollable overflow")
 	memdelete(view);
 }
 
+// What Chrome 159 does with `animation` and the timeline: the shorthand takes no timeline (a declaration that has one is dropped) and resets
+// animation-timeline to auto and the range to normal, so what comes later in the cascade sets them.
+TEST_CASE("[HtmlUI][Scroll] the animation shorthand resets animation-timeline and the range, and takes no timeline") {
+	HtmlView *view = make_view("<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }"
+							   "#a { animation-timeline: scroll(); animation-range: entry 10% exit 90%; animation: k 1s }"
+							   "#b { animation: k 1s; animation-timeline: scroll(); animation-range: cover }"
+							   "#c { animation: k 1s linear view() }"
+							   "#d { animation: k 1s linear auto }"
+							   "#e { animation-timeline: view(); animation: k 1s linear none }"
+							   "#f { animation: --tl 1s }"
+							   "#g { animation: k 1s linear, k2 2s scroll() }"
+							   "#h { animation-name: k; animation-duration: 1s; animation-timeline: scroll() }"
+							   "#i { animation-timeline: scroll(); animation: none }</style>"
+							   "<div id='a'></div><div id='b'></div><div id='c'></div><div id='d'></div><div id='e'></div><div id='f'></div><div id='g'></div><div id='h'></div><div id='i'></div>");
+	auto get = [&](const char *p_id, const char *p_prop) { return view->get_computed_style(view->get_element_by_id(p_id), p_prop); };
+	CHECK(get("a", "animation-name") == "k");
+	CHECK(get("a", "animation-timeline") == "auto"); // the shorthand came last
+	CHECK(get("a", "animation-range-start") == "normal");
+	CHECK(get("a", "animation-range-end") == "normal");
+	CHECK(get("b", "animation-name") == "k");
+	CHECK(get("b", "animation-timeline") == "scroll()"); // set after it
+	CHECK(get("b", "animation-range-start") == "cover");
+	// A timeline in the shorthand makes the whole declaration invalid.
+	CHECK(get("c", "animation-name") == "none");
+	CHECK(get("c", "animation-duration") == "0s");
+	CHECK(get("d", "animation-name") == "none");
+	CHECK(get("e", "animation-name") == "k"); // `none` is a fill mode here
+	CHECK(get("e", "animation-timeline") == "auto");
+	CHECK(get("f", "animation-name") == "--tl");
+	CHECK(get("g", "animation-name") == "none");
+	CHECK(get("h", "animation-timeline") == "scroll()");
+	CHECK(get("i", "animation-timeline") == "auto");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Scroll] invalid values are dropped") {
 	HtmlView *view = make_view("<style>#a { scroll-snap-type: sideways; scroll-snap-align: start start start; scrollbar-gutter: both-edges; overscroll-behavior: hidden; scrollbar-width: wide }</style><div id='a'></div>");
 	Ref<HtmlElement> a = view->get_element_by_id("a");

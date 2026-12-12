@@ -377,7 +377,7 @@
 {"name": "position-try", "shorthand": ["position-try-order", "position-try-fallbacks"], "kind": "positiontry"},
 {"name": "text-decoration", "shorthand": ["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"], "kind": "textdecoration"},
 {"name": "transition", "shorthand": ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"], "kind": "transition"},
-{"name": "animation", "shorthand": ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"], "kind": "animation"},
+{"name": "animation", "shorthand": ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-timeline", "animation-range-start", "animation-range-end"], "kind": "animation"},
 {"name": "list-style", "shorthand": ["list-style-type", "list-style-position"], "kind": "liststyle"},
 {"name": "white-space", "shorthand": ["white-space-collapse", "text-wrap-mode"], "kind": "whitespace"},
 {"name": "border-image", "shorthand": ["border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"], "kind": "borderimage"},
