@@ -1271,7 +1271,12 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 			const ComputedStyle *cs = p_ctx.styles.get(dom, c);
 			if (cs && cs->display != DISPLAY_NONE) {
-				build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				if (tag == StringName("video")) {
+					// The control bar: the video's own children, laid out over its picture against its box (a positioned containing block).
+					build_element_box(p_ctx, id, c, cs, effective_display(*cs, false, false), false, false);
+				} else {
+					build_element_box(p_ctx, p_parent, c, cs, effective_display(*cs, p_parent_flex_or_grid, false), p_parent_flex_or_grid, false);
+				}
 			}
 		}
 		return id;
@@ -1960,7 +1965,8 @@ bool FlowCtx::establishes_positioned_cb(BoxId p_box) {
 	if (!bx.style || bx.type == BOX_TEXT) {
 		return false;
 	}
-	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block();
+	// A replaced box with children is a <video> with controls: its bar is positioned against it.
+	return bx.style->position != POSITION_STATIC || bx.style->makes_containing_block() || (bx.type == BOX_REPLACED && bx.first_child != INVALID_BOX);
 }
 
 // The top layer (Dom::get_top_layer()) as boxes: the element's own box stays where the document put it (its descendants and

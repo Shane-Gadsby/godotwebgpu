@@ -46,7 +46,7 @@ function findPlaywright() {
 }
 
 function serve(rootDir) {
-	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml"};
+	const types = {".html": "text/html", ".woff2": "font/woff2", ".ttf": "font/ttf", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".mp4": "video/mp4"};
 	const server = http.createServer((req, res) => {
 		const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
 		const file = path.join(rootDir, rel);
@@ -55,7 +55,17 @@ function serve(rootDir) {
 			res.end("not found");
 			return;
 		}
-		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store"});
+		// Byte ranges, which a <video> asks for.
+		const size = fs.statSync(file).size;
+		const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+		if (range) {
+			const start = +range[1];
+			const end = range[2] ? +range[2] : size - 1;
+			res.writeHead(206, {"content-type": types[path.extname(file)] || "application/octet-stream", "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": end - start + 1});
+			fs.createReadStream(file, {start, end}).pipe(res);
+			return;
+		}
+		res.writeHead(200, {"content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": "no-store", "accept-ranges": "bytes", "content-length": size});
 		fs.createReadStream(file).pipe(res);
 	});
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
@@ -116,6 +126,11 @@ for (const group of shots) {
 			const twin = fs.existsSync(path.join(HERE, "fixtures", "chrome_twins", n + ".html")) ? "chrome_twins/" : "";
 			await page.goto(`http://127.0.0.1:${port}/fixtures/${twin}${n}.html`, {waitUntil: "load"});
 			await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+			// A <video> shows its bar once it knows its length: wait for the first frame.
+			await page.evaluate(() => Promise.all([...document.querySelectorAll("video")].map((v) => (v.readyState >= 2 ? 1 : new Promise((r) => { v.addEventListener("loadeddata", r, {once: true}); setTimeout(r, 5000); })))));
+			if (await page.evaluate(() => document.querySelector("video") !== null)) {
+				await page.waitForTimeout(800); // the loading spinner of a video's controls fades out
+			}
 			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 			await page.screenshot({path: path.join(outDir, n + ".png"), clip: {x: 0, y: 0, ...VIEWPORT}});
 			console.log("  " + n);

@@ -72,6 +72,10 @@ class MediaHost : public MediaProvider {
 		bool ended = false;
 		bool paused_by_script = false;
 		Vector2 last_size;
+		bool muted = false; // the muted attribute, or the mute button: the player is silent, the volume is kept
+		float volume = 1.0f;
+		double last_timeupdate = -1.0; // the stream position the last `timeupdate` was for
+		double timeupdate_clock = 0.0;
 		bool last_playing = false;
 		bool seen = false;
 	};

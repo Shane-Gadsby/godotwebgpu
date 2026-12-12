@@ -367,6 +367,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
 	media.clear(); // the players and frames of the old document
+	video_controls.clear();
 	painter.clear();
 	layout_tree.clear();
 	measure_tree.clear();
@@ -620,6 +621,7 @@ void HtmlView::_update(bool p_force) {
 	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		forms.sync_parts(*this); // forms
+		video_controls.sync_parts(*this); // <video controls>
 		const bool changed = style_engine.update(dom, style_result, style_full);
 		style_full = false;
 		if (changed || style_engine.has_active_animations()) {
@@ -866,6 +868,7 @@ void HtmlView::_frame(double p_delta) {
 	}
 	_hdr_frame(p_delta); // HDR UI brightness (view/html_view_hdr.cpp)
 	forms.tick(*this, p_delta); // forms: caret blink
+	video_controls.tick(*this, p_delta); // <video controls>: time, timeline, auto-hide
 	pointers.tick(*this, p_delta); // long press, trackpad gesture end, pointer capture
 	drag_drop.tick(*this, p_delta); // the drag image, auto-scroll, repeated dragover
 	if (HtmlInputDevice::get_serial() != device_serial_seen) {

@@ -34,6 +34,7 @@
 
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/os/os.h"
 #include "scene/gui/video_stream_player.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/video_stream.h"
@@ -321,7 +322,8 @@ void MediaHost::_sync_video(NodeId p_node) {
 			}
 		}
 		p->set_stream(stream);
-		p->set_volume(dom.has_attribute(p_node, StringName("muted")) ? 0.0f : 1.0f);
+		v.muted = dom.has_attribute(p_node, StringName("muted"));
+		p->set_volume(v.muted ? 0.0f : v.volume);
 		if (stream.is_valid() && dom.has_attribute(p_node, StringName("autoplay"))) {
 			video_play(p_node);
 		}
@@ -374,7 +376,20 @@ double MediaHost::video_get_time(NodeId p_node) const {
 void MediaHost::video_set_time(NodeId p_node, double p_seconds) {
 	VideoStreamPlayer *p = _player(p_node);
 	if (p && p->get_stream().is_valid()) {
+		Video &v = videos[p_node];
+		if (!p->is_playing()) {
+			// A seek before the first play shows the frame it lands on instead of the poster: the player decodes only while it plays,
+			// so it plays, paused.
+			p->play();
+			p->set_paused(true);
+			v.started = true;
+			_request_layout();
+		}
 		p->set_stream_position(MAX(0.0, p_seconds));
+		v.ended = false;
+		v.last_timeupdate = p->get_stream_position();
+		view->dispatch_event(view->_new_event("seeked", p_node, false, false), p_node);
+		view->dispatch_event(view->_new_event("timeupdate", p_node, false, false), p_node);
 	}
 }
 
@@ -384,29 +399,44 @@ double MediaHost::video_get_duration(NodeId p_node) const {
 }
 
 void MediaHost::video_set_muted(NodeId p_node, bool p_muted) {
-	if (VideoStreamPlayer *p = _player(p_node)) {
-		p->set_volume(p_muted ? 0.0f : 1.0f);
+	VideoStreamPlayer *p = _player(p_node);
+	Video *v = videos.getptr(p_node);
+	if (!p || !v || v->muted == p_muted) {
+		return;
 	}
+	v->muted = p_muted;
+	p->set_volume(p_muted ? 0.0f : v->volume);
+	view->dispatch_event(view->_new_event("volumechange", p_node, false, false), p_node);
 }
 
 bool MediaHost::video_is_muted(NodeId p_node) const {
-	const VideoStreamPlayer *p = _player(p_node);
-	return !p || p->get_volume() <= 0.0f;
+	const Video *v = videos.getptr(p_node);
+	return !v || v->muted;
 }
 
 void MediaHost::video_set_volume(NodeId p_node, float p_volume) {
-	if (VideoStreamPlayer *p = _player(p_node)) {
-		p->set_volume(CLAMP(p_volume, 0.0f, 1.0f));
+	VideoStreamPlayer *p = _player(p_node);
+	Video *v = videos.getptr(p_node);
+	if (!p || !v) {
+		return;
 	}
+	const float volume = CLAMP(p_volume, 0.0f, 1.0f);
+	if (volume == v->volume) {
+		return;
+	}
+	v->volume = volume;
+	p->set_volume(v->muted ? 0.0f : volume);
+	view->dispatch_event(view->_new_event("volumechange", p_node, false, false), p_node);
 }
 
 float MediaHost::video_get_volume(NodeId p_node) const {
-	const VideoStreamPlayer *p = _player(p_node);
-	return p ? p->get_volume() : 0.0f;
+	const Video *v = videos.getptr(p_node);
+	return v ? v->volume : 0.0f;
 }
 
 void MediaHost::poll() {
-	Vector<NodeId> ended;
+	Vector<NodeId> ended, updated;
+	const double now = OS::get_singleton()->get_ticks_msec() / 1000.0;
 	for (KeyValue<NodeId, Video> &kv : videos) {
 		VideoStreamPlayer *p = ObjectDB::get_instance<VideoStreamPlayer>(kv.value.player);
 		if (!p) {
@@ -424,6 +454,20 @@ void MediaHost::poll() {
 			ended.push_back(kv.key);
 		}
 		kv.value.last_playing = playing;
+		// `timeupdate` four times a second while the position moves (HTML Standard: at least every 250 ms).
+		if (playing && !p->is_paused() && now - kv.value.timeupdate_clock >= 0.25) {
+			const double position = p->get_stream_position();
+			if (position != kv.value.last_timeupdate) {
+				kv.value.timeupdate_clock = now;
+				kv.value.last_timeupdate = position;
+				updated.push_back(kv.key);
+			}
+		}
+	}
+	for (NodeId n : updated) {
+		if (view->dom.is_alive(n)) {
+			view->dispatch_event(view->_new_event("timeupdate", n, false, false), n);
+		}
 	}
 	for (NodeId n : ended) {
 		if (view->dom.is_alive(n)) {

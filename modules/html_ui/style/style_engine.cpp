@@ -31,6 +31,7 @@
 #include "../dom/html_limits.h"
 #include "presentational_hints.h"
 #include "style_engine_impl.h"
+#include "ua_media.gen.h"
 #include "ua_stylesheet.gen.h"
 
 // The cascade (CSS Cascade 5), selector matching through a rule index, inheritance and incremental restyle.
@@ -710,6 +711,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 		}
 		if (is.pseudo != PSEUDO_ELEMENT_NONE) {
 			pseudo_selectors[is.pseudo].push_back(idx);
+		} else if (key_tag && String(key_tag->name).begins_with("-godot-pe-")) {
+			by_tag[key_tag->name].push_back(idx); // a part of a control (Node::internal) is looked up by its tag only, whatever else the selector says of it
 		} else if (key_id) {
 			by_id[key_id->name].push_back(idx);
 		} else if (key_class) {
@@ -1996,7 +1999,7 @@ void StyleEngine::Impl::rebuild_index() {
 	shared_styles.clear();
 	if (ua_enabled) {
 		if (!ua_parsed) {
-			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text), ua_sheet);
+			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text), ua_sheet); // + the media controls (style/ua_media.css)
 			ua_parsed = true;
 		}
 		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);

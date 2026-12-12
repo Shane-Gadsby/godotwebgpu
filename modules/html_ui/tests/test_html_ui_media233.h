@@ -30,10 +30,15 @@
 
 #pragma once
 
+#include "core/crypto/crypto_core.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
-#include "core/crypto/crypto_core.h"
+#include "scene/gui/video_stream_player.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/viewport.h"
+#include "servers/audio/audio_driver.h"
+#include "servers/audio/audio_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -256,7 +261,8 @@ TEST_CASE("[HtmlUI][Media233] SVG presentation properties parse, inherit and com
 TEST_CASE("[HtmlUI][Media233] an inline svg is written out with the cascade's SVG properties") {
 	Dom dom;
 	html_parse_document("<style>svg{stroke:red;stroke-linecap:round} .d{stroke-dasharray:3 1;stroke-linejoin:bevel;fill-opacity:.5;fill-rule:evenodd}</style>"
-						"<svg id=s width=10 height=10><path id=p class=d d='M0 0'/><path id=q d='M1 1'/></svg>", dom);
+						"<svg id=s width=10 height=10><path id=p class=d d='M0 0'/><path id=q d='M1 1'/></svg>",
+			dom);
 	StyleEngine engine;
 	CssStyleSheetData sheet;
 	css_parse_stylesheet("svg{stroke:red;stroke-linecap:round} .d{stroke-dasharray:3 1;stroke-linejoin:bevel;fill-opacity:.5;fill-rule:evenodd}", sheet);
@@ -366,14 +372,224 @@ TEST_CASE("[HtmlUI][Media233] data: URLs carry SVG and raster images") {
 	view->set_size(Size2(400, 300));
 	view->set_raster_scale(1.0f);
 	view->load_html_string("<body style='margin:0'><img id=a src=\"data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='20'%3E%3Crect width='30' height='20' fill='red'/%3E%3C/svg%3E\">"
-						   "<img id=b src=\"data:image/svg+xml;base64," + b64(String("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 4'><path d='M0 0H8V4H0z'/></svg>").to_utf8_buffer()) + "\" style='width:16px'>"
-						   "<img id=c src=\"" + png_url + "\"><div id=d style=\"width:20px;height:20px;background:url(" + png_url + ")\"></div></body>");
+						   "<img id=b src=\"data:image/svg+xml;base64," +
+			b64(String("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 4'><path d='M0 0H8V4H0z'/></svg>").to_utf8_buffer()) + "\" style='width:16px'>"
+																																	  "<img id=c src=\"" +
+			png_url + "\"><div id=d style=\"width:20px;height:20px;background:url(" + png_url + ")\"></div></body>");
 	view->update_now();
 	CHECK(border_rect_of(view, "a").size == Size2(30, 20));
 	CHECK(border_rect_of(view, "b").size == Size2(16, 8)); // the view box's ratio
 	CHECK(border_rect_of(view, "c").size == Size2(7, 5));
 	CHECK(widest_raster(view) >= 16); // the SVGs were rasterised
 	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Media233] the parts of a video's controls are styled by Chrome's names, with classes and :hover after them") {
+	Dom dom;
+	html_parse_document("<video id=v controls></video>", dom);
+	const NodeId v = dom.get_element_by_id(StringName("v"));
+	const NodeId play = dom.create_internal(v, StringName("-godot-pe-media-controls-play-button"));
+	const NodeId time = dom.create_internal(v, StringName("-godot-pe-media-controls-current-time-display"));
+	StyleEngine engine;
+	CssStyleSheetData sheet;
+	css_parse_stylesheet("video::-webkit-media-controls-play-button { color: rgb(1, 2, 3) } video::-webkit-media-controls-play-button.pause { color: rgb(4, 5, 6) } video::-webkit-media-controls-current-time-display:hover { color: rgb(7, 8, 9) } video::-godot-media-nothing { color: red }", sheet);
+	Vector<StyleSheetEntry> sheets;
+	StyleSheetEntry e;
+	e.sheet = &sheet;
+	sheets.push_back(e);
+	engine.set_sheets(sheets);
+	StyleResult result;
+	engine.update(dom, result, true);
+	CHECK(result.get(dom, play)->color == Color::from_rgba8(1, 2, 3));
+	CHECK(result.get(dom, time)->color != Color::from_rgba8(7, 8, 9));
+	dom.set_attribute(play, StringName("class"), "pause");
+	{
+		Dom d2;
+		html_parse_document("<video id=v controls></video>", d2);
+		const NodeId p2 = d2.create_internal(d2.get_element_by_id(StringName("v")), StringName("-godot-pe-media-controls-play-button"));
+		d2.set_attribute(p2, StringName("class"), "pause");
+		for (const char *rule : { "video::-webkit-media-controls-play-button.pause { color: rgb(4, 5, 6) }", "video -godot-pe-media-controls-play-button.pause { color: rgb(4, 5, 6) }", "video::-webkit-media-controls-play-button[class] { color: rgb(4, 5, 6) }" }) {
+			StyleEngine e2;
+			CssStyleSheetData sh;
+			css_parse_stylesheet(rule, sh);
+			Vector<StyleSheetEntry> ss;
+			StyleSheetEntry en;
+			en.sheet = &sh;
+			ss.push_back(en);
+			e2.set_sheets(ss);
+			StyleResult r2;
+			e2.update(d2, r2, true);
+			CHECK_MESSAGE(r2.get(d2, p2)->color == Color::from_rgba8(4, 5, 6), rule);
+		}
+	}
+	dom.set_state(time, STATE_HOVER, true);
+	engine.update(dom, result, true);
+	CHECK(result.get(dom, play)->color == Color::from_rgba8(4, 5, 6)); // a full update: the selector matches
+	dom.set_attribute(play, StringName("class"), "");
+	engine.update(dom, result);
+	dom.set_attribute(play, StringName("class"), "pause");
+	engine.update(dom, result);
+	CHECK(result.get(dom, play)->color == Color::from_rgba8(4, 5, 6)); // and an incremental one: the class change is seen
+	CHECK(result.get(dom, time)->color == Color::from_rgba8(7, 8, 9));
+	dom.set_attribute(play, StringName("class"), "");
+	engine.update(dom, result);
+	CHECK(result.get(dom, play)->color == Color::from_rgba8(1, 2, 3));
+}
+
+// ---- <video controls> ----
+
+static Ref<InputEventKey> make_key_for_video(Key p_key) {
+	Ref<InputEventKey> k;
+	k.instantiate();
+	k->set_keycode(p_key);
+	k->set_physical_keycode(p_key);
+	k->set_pressed(true);
+	return k;
+}
+
+static Rect2 part_rect(HtmlView *p_view, const char *p_part) {
+	const StringName tag = StringName(String("-godot-pe-") + p_part);
+	Dom &dom = p_view->get_dom();
+	for (NodeId n = 1; n < dom.size(); n++) {
+		if (dom.is_alive(n) && dom.get(n).internal && dom.get(n).tag == tag) {
+			HashMap<NodeId, BoxId>::ConstIterator it = p_view->get_layout_tree().node_to_box.find(n);
+			if (it) {
+				return p_view->get_layout_tree().boxes[it->value].border_rect;
+			}
+		}
+	}
+	return Rect2(-1, -1, -1, -1);
+}
+
+static Ref<InputEventMouseButton> video_button(const Vector2 &p_pos, bool p_pressed) {
+	Ref<InputEventMouseButton> mb;
+	mb.instantiate();
+	mb->set_position(p_pos);
+	mb->set_global_position(p_pos);
+	mb->set_button_index(MouseButton::LEFT);
+	mb->set_pressed(p_pressed);
+	if (p_pressed) {
+		mb->set_button_mask(MouseButtonMask::LEFT);
+	}
+	return mb;
+}
+
+static Ref<InputEventMouseMotion> video_motion(const Vector2 &p_pos, bool p_held) {
+	Ref<InputEventMouseMotion> mm;
+	mm.instantiate();
+	mm->set_position(p_pos);
+	mm->set_global_position(p_pos);
+	if (p_held) {
+		mm->set_button_mask(MouseButtonMask::LEFT);
+	}
+	return mm;
+}
+
+static void video_click(HtmlView *p_view, const Vector2 &p_pos) {
+	p_view->gui_input(video_motion(p_pos, false));
+	p_view->gui_input(video_button(p_pos, true));
+	p_view->gui_input(video_button(p_pos, false));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Media233][Audio] a video with controls has Chrome's control bar and it works") {
+	const bool own_server = !AudioServer::get_singleton();
+	if (own_server) {
+		AudioDriverManager::initialize(AudioDriverManager::get_driver_count() - 1);
+		memnew(AudioServer)->init();
+	}
+	const String dir = "res://modules/html_ui/tests/pixel/art";
+	REQUIRE_MESSAGE(FileAccess::exists(dir + "/controls.ogv"), "the test clip is missing");
+	HtmlView *view = memnew(HtmlView);
+	SceneTree::get_singleton()->get_root()->add_child(view);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<body style='margin:0'><video id=v controls src='" + dir + "/controls.ogv' style='position:absolute;left:10px;top:10px;width:320px;height:180px'></video>"
+																					   "<video id=n src='" +
+			dir + "/controls.ogv' style='position:absolute;left:10px;top:200px;width:100px;height:60px'></video></body>");
+	view->update_now();
+	view->update_now();
+	Ref<HtmlElement> v = view->get_element_by_id("v");
+	REQUIRE(v->get_video_player() != nullptr);
+	REQUIRE(v->get_video_player()->get_stream().is_valid());
+
+	// Chrome 159's geometry for a 320x180 video (read off the real parts): the bar is 48 px of buttons and the timeline under it.
+	CHECK(part_rect(view, "media-button-panel") == Rect2(10, 118, 320, 48));
+	CHECK(part_rect(view, "media-controls-play-button") == Rect2(10, 118, 48, 48));
+	CHECK(part_rect(view, "media-controls-volume-control-container") == Rect2(186, 118, 48, 48));
+	CHECK(part_rect(view, "media-controls-mute-button") == Rect2(186, 118, 48, 48));
+	CHECK(part_rect(view, "media-controls-fullscreen-button") == Rect2(234, 118, 48, 48));
+	CHECK(part_rect(view, "media-overflow-button") == Rect2(282, 118, 48, 48));
+	CHECK(part_rect(view, "media-controls-timeline") == Rect2(10, 166, 320, 24));
+	CHECK(part_rect(view, "media-timeline-track") == Rect2(26, 166, 288, 4));
+	CHECK(part_rect(view, "media-controls-panel") == Rect2(10, 10, 320, 180));
+	// A video without the attribute has none of it.
+	CHECK(part_rect(view, "media-controls").size.x == 320.0f); // (only the first video's)
+	// The page cannot see the parts.
+	CHECK(v->get_children().size() == 0);
+
+	// Play and pause with the button, and with a click on the picture.
+	CHECK(v->is_paused());
+	video_click(view, Vector2(34, 142));
+	CHECK_FALSE(v->is_paused());
+	video_click(view, Vector2(34, 142));
+	CHECK(v->is_paused());
+	video_click(view, Vector2(150, 60));
+	CHECK_FALSE(v->is_paused());
+	video_click(view, Vector2(150, 60));
+	CHECK(v->is_paused());
+
+	// The timeline seeks where it is pressed and follows a drag, and playback resumes only if it was playing.
+	const double duration = v->get_duration();
+	REQUIRE(duration > 9.0);
+	view->gui_input(video_button(Vector2(26 + 144, 168), true));
+	CHECK(v->get_current_time() == doctest::Approx(duration * 0.5).epsilon(0.05));
+	view->gui_input(video_motion(Vector2(26 + 288 * 0.9, 168), true));
+	CHECK(v->get_current_time() == doctest::Approx(duration * 0.9).epsilon(0.05));
+	view->gui_input(video_button(Vector2(26 + 288 * 0.9, 168), false));
+	CHECK(v->is_paused());
+	CHECK(part_rect(view, "media-timeline-before").size.x == doctest::Approx(288 * 0.9).epsilon(0.03)); // the bar shows it
+	view->update_now();
+	CHECK(part_rect(view, "media-timeline-before").size.x == doctest::Approx(288 * 0.9).epsilon(0.03));
+	v->play();
+	view->gui_input(video_button(Vector2(26 + 144, 168), true));
+	CHECK(v->is_paused()); // paused while the pointer holds the thumb
+	view->gui_input(video_button(Vector2(26 + 144, 168), false));
+	CHECK_FALSE(v->is_paused());
+	v->pause();
+
+	// The mute button, the volume with the keys, and the seek keys of a focused video.
+	CHECK_FALSE(v->is_muted());
+	video_click(view, Vector2(210, 142));
+	CHECK(v->is_muted());
+	video_click(view, Vector2(210, 142));
+	CHECK_FALSE(v->is_muted());
+	view->focus_node(v->get_node());
+	v->set_current_time(1.0);
+	view->gui_input(make_key_for_video(Key::RIGHT));
+	CHECK(v->get_current_time() == doctest::Approx(6.0).epsilon(0.05));
+	view->gui_input(make_key_for_video(Key::LEFT));
+	CHECK(v->get_current_time() == doctest::Approx(1.0).epsilon(0.1));
+	view->gui_input(make_key_for_video(Key::SPACE));
+	CHECK_FALSE(v->is_paused());
+	view->gui_input(make_key_for_video(Key::SPACE));
+	CHECK(v->is_paused());
+	view->gui_input(make_key_for_video(Key::DOWN));
+	CHECK(v->get_volume() == doctest::Approx(0.9).epsilon(0.01));
+	view->gui_input(make_key_for_video(Key::M));
+	CHECK(v->is_muted());
+	view->gui_input(make_key_for_video(Key::M));
+
+	// Rules reach the parts: hiding the fullscreen button makes room.
+	view->load_html_string("<style>video::-webkit-media-controls-fullscreen-button { display: none }</style><body style='margin:0'><video id=v controls src='" + dir + "/controls.ogv' style='position:absolute;left:10px;top:10px;width:320px;height:180px'></video></body>");
+	view->update_now();
+	view->update_now();
+	CHECK(part_rect(view, "media-controls-fullscreen-button").size.x < 1.0f);
+	CHECK(part_rect(view, "media-overflow-button") == Rect2(282, 118, 48, 48));
+	CHECK(part_rect(view, "media-controls-mute-button") == Rect2(234, 118, 48, 48));
+	memdelete(view);
+	if (own_server) {
+		AudioServer::get_singleton()->finish();
+		memdelete(AudioServer::get_singleton());
+	}
 }
 
 } // namespace TestHtmlUIMedia233
