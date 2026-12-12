@@ -57,6 +57,17 @@ func _run() -> void:
 	await _click(mr.position + Vector2(30, mr.size.y / 2.0))
 	var multi := _dialogs().filter(func(n): return not n.is_queued_for_deletion() and n.file_mode == FileDialog.FILE_MODE_OPEN_FILES)
 	check("a multiple field opens one that takes several files", multi.size() >= 1)
+	# A quick click (board task 305): move, press and release all parsed before one process step, as a browser delivers a click that
+	# was fast. The press opens the dialog and the release changes nothing about that. A click on empty page is the control.
+	for dlg in _dialogs():
+		dlg.queue_free()
+	for i in 3:
+		await process_frame
+	await _quick_click(Vector2(600, 440))
+	check("a quick click on empty page opens nothing", _dialogs().filter(func(n): return not n.is_queued_for_deletion()).size() == 0)
+	await _quick_click(c)
+	var quick := _dialogs().filter(func(n): return not n.is_queued_for_deletion())
+	check("a quick click (press and release in one frame) opens the dialog", quick.size() == 1)
 	quit(1 if failures > 0 else 0)
 
 func _click(p: Vector2) -> void:
@@ -78,4 +89,23 @@ func _click(p: Vector2) -> void:
 	u.button_mask = 0
 	Input.parse_input_event(u)
 	for i in 6:
+		await process_frame
+
+func _quick_click(p: Vector2) -> void:
+	var mv := InputEventMouseMotion.new()
+	mv.position = p
+	mv.global_position = p
+	Input.parse_input_event(mv)
+	var d := InputEventMouseButton.new()
+	d.position = p
+	d.global_position = p
+	d.button_index = MOUSE_BUTTON_LEFT
+	d.pressed = true
+	d.button_mask = MOUSE_BUTTON_MASK_LEFT
+	Input.parse_input_event(d)
+	var u := d.duplicate()
+	u.pressed = false
+	u.button_mask = 0
+	Input.parse_input_event(u)
+	for i in 4:
 		await process_frame
