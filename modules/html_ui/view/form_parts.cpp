@@ -473,15 +473,17 @@ void FormControls::_sync_select(HtmlView &p_view, NodeId p_node) {
 	}
 	set_part_text(dom, ids[2], labels);
 	const bool open = popup_node == p_node;
-	if (((dom.get(ids[4]).state & STATE_OPEN) != 0) != open) {
+	if (((dom.get(ids[4]).state & STATE_POPOVER_OPEN) != 0) != open) {
 		set_picker_open(dom, ids[4], open);
 	}
 }
 
 // A picker is a part of its control that shows in the top layer, above the page whatever clips or transforms its ancestors.
 void FormControls::set_picker_open(Dom &p_dom, NodeId p_part, bool p_open) {
-	if (((p_dom.get(p_part).state & STATE_OPEN) != 0) != p_open) {
-		p_dom.set_state(p_part, STATE_OPEN, p_open);
+	// The picker is a popover of its control: `::picker(select):popover-open` is the rule of an open one, and `:open` is the control's
+	// own (Chrome 159: `select::picker(select):open` matches nothing, `:popover-open` matches while it is showing).
+	if (((p_dom.get(p_part).state & STATE_POPOVER_OPEN) != 0) != p_open) {
+		p_dom.set_state(p_part, STATE_POPOVER_OPEN, p_open);
 	}
 	if (p_open) {
 		if (!p_dom.is_in_top_layer(p_part)) {
@@ -492,7 +494,7 @@ void FormControls::set_picker_open(Dom &p_dom, NodeId p_part, bool p_open) {
 	}
 }
 
-void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
+void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node, bool p_by_keyboard) {
 	Dom &dom = p_view.dom;
 	if (is_disabled_node(dom, p_node) || is_list_box(dom, p_node)) {
 		return;
@@ -538,7 +540,9 @@ void FormControls::_open_select_popup(HtmlView &p_view, NodeId p_node) {
 			}
 		}
 	}
-	_set_highlight(p_view, start, true);
+	// The ring of a customizable select's focused option is for the keyboard: opened by a click, the chosen option shows no ring (Chrome 159),
+	// while a classic list paints its highlight with the same state.
+	_set_highlight(p_view, start, true, p_by_keyboard || !(sel_style && sel_style->appearance == 2));
 	p_view.queue_update();
 }
 
@@ -574,14 +578,14 @@ bool FormControls::popup_owns(const Dom &p_dom, NodeId p_node) const {
 	return false;
 }
 
-void FormControls::_set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll) {
+void FormControls::_set_highlight(HtmlView &p_view, NodeId p_option, bool p_scroll, bool p_visible) {
 	Dom &dom = p_view.dom;
 	if (popup_highlight != INVALID_NODE && popup_highlight != p_option && dom.is_alive(popup_highlight)) {
 		dom.set_state(popup_highlight, STATE_FOCUS | STATE_FOCUS_VISIBLE, false);
 	}
 	popup_highlight = p_option;
 	if (p_option != INVALID_NODE && dom.is_alive(p_option)) {
-		dom.set_state(p_option, STATE_FOCUS | STATE_FOCUS_VISIBLE, true);
+		dom.set_state(p_option, p_visible ? (STATE_FOCUS | STATE_FOCUS_VISIBLE) : STATE_FOCUS, true);
 	}
 	popup_scroll_pending = p_scroll && p_option != INVALID_NODE;
 	p_view.queue_update();
@@ -733,7 +737,7 @@ bool FormControls::_select_key(HtmlView &p_view, NodeId p_node, const Ref<InputE
 		return _type_ahead(p_view, p_node, ' ');
 	}
 	if (kc == Key::SPACE || kc == Key::ENTER || kc == Key::KP_ENTER || kc == Key::F4 || ((kc == Key::DOWN || kc == Key::UP) && p_event->is_alt_pressed())) {
-		_open_select_popup(p_view, p_node);
+		_open_select_popup(p_view, p_node, true);
 		return true;
 	}
 	LocalVector<NodeId> options;
@@ -953,7 +957,9 @@ void FormControls::popup_hover(HtmlView &p_view, NodeId p_node) {
 	for (NodeId o = p_node; o != INVALID_NODE && o != popup_node; o = dom.get(o).parent) {
 		if (dom.get(o).tag == tag_option() && !dom.get(o).internal) {
 			if (o != popup_highlight && _option_usable(dom, o)) {
-				_set_highlight(p_view, o, false);
+				// The pointer highlights an option without the ring a key press gives it, in a customizable select (it has :hover to show where it is).
+				const ComputedStyle *popup_style = p_view.style_result.get(dom, popup_node);
+				_set_highlight(p_view, o, false, !(popup_style && popup_style->appearance == 2));
 			}
 			return;
 		}

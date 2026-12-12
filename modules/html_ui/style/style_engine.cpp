@@ -1323,6 +1323,21 @@ void StyleEngine::Impl::apply_invalidations(Dom &p_dom) {
 		if (has_has_selectors) {
 			apply_has_invalidation(p_dom, e);
 		}
+		{
+			// A customizable select's options are cascaded under its ::picker(select) part, which is no ancestor of theirs: when the part is
+			// invalidated (it is `:popover-open` now, a rule for its state), they are too, or they keep the style of the picker as it was.
+			static const StringName picker_tag("-godot-pe-picker");
+			const Node &en = p_dom.get(e.node);
+			if (en.internal && en.tag == picker_tag && en.parent != INVALID_NODE) {
+				static const StringName option_tag("option"), optgroup_tag("optgroup");
+				for (NodeId s = p_dom.get(en.parent).first_child; s != INVALID_NODE; s = p_dom.get(s).next_sibling) {
+					const Node &sn = p_dom.get(s);
+					if (!sn.internal && sn.type == NODE_ELEMENT && (sn.tag == option_tag || sn.tag == optgroup_tag)) {
+						p_dom.mark_dirty(s, DIRTY_STYLE);
+					}
+				}
+			}
+		}
 		if (f & INV_DESCENDANTS) {
 			p_dom.mark_dirty(e.node, DIRTY_STYLE);
 			p_dom.get_mut(e.node).dirty |= DIRTY_SUBTREE_STYLE;
@@ -2464,7 +2479,7 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 		}
 		for (const NativeMatch &nm : native) {
 			const IndexedSelector *s = nm.selector;
-			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
+			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 2 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
 			}
 			for (const ExpandedDecl &d : sets[s->set].decls) {

@@ -1987,8 +1987,10 @@ bool css_selector_matches(const Selector &p_selector, const Dom &p_dom, NodeId p
 	if (!p_dom.is_alive(p_element) || p_dom.get(p_element).type != NODE_ELEMENT || p_selector.compounds.is_empty()) {
 		return false;
 	}
-	if (p_dom.get(p_element).internal) {
-		// A part of a control answers only to the selectors that name it (`::-webkit-slider-thumb`), not to `*` or `:not(.a)`.
+	if (p_dom.get(p_element).internal && (g_match_depth == 0 || g_has_depth > 0)) {
+		// A part of a control answers only to the selectors that name it (`::-webkit-slider-thumb`), not to `*` or `:not(.a)`. This is said of
+		// the selector the style engine asks about, and of the candidates a :has() looks through; the argument of a :not() or :is() on
+		// the part itself (`::-webkit-slider-thumb:not(:hover)`) is a test of the part, which the selector around it has accepted already.
 		bool names_part = false;
 		for (const SimpleSelector &ss : p_selector.compounds[p_selector.compounds.size() - 1].simple) {
 			if (ss.type == SEL_TYPE && ss.name == p_dom.get(p_element).tag) {

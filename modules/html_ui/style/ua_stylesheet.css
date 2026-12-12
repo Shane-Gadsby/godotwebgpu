@@ -341,25 +341,33 @@ input[type=file]:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); 
 input[type=file]:-godot-themed:disabled::file-selector-button { border-color: transparent } /* the themed edge is -godot-edge-color's */
 
 /* appearance: base-select: the customizable select. The author's <button> (with <selectedcontent>) is the face; without one, the text. */
-select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding: 0.25em 0.5em; min-width: 24px; min-height: 24px; border: 1px solid #767676; border-radius: 4px; background-color: #ffffff; color: #000000 }
+select:-godot-native-base { display: inline-flex; align-items: center; box-sizing: border-box; font: inherit; gap: 0.5em; padding: 0.25em 0.5em; min-width: 24px; min-height: 24px; border: 1px solid; border-radius: 0.5em; background-color: transparent; color: inherit }
+/* Chrome 159's customizable select: the colour of the text is the edge, the pointer over it washes 10% of that colour in, a disabled one is half of it */
+select:-godot-native-base:enabled:hover:not(:open) { background-color: color-mix(in oklab, currentcolor 10%, transparent) } /* the options are children of the select, so the pointer over one is over the select too; Chrome's picker is not */
+select:-godot-native-base:focus-visible { outline-offset: 0 }
+select:-godot-native-base:open { outline-color: transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
 select:-godot-native-base::-godot-select-sizer { display: none } /* Chrome sizes the customisable select by what it shows, not by its widest option */
 select:-godot-native-base > button { display: contents; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-width: 0; margin: 0; padding: 0; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
 selectedcontent { display: flex; align-items: center; align-self: stretch; flex: 1 1 auto; min-width: 0 }
 select:-godot-native-base::picker-icon { display: block; flex: none; width: 0.659em; position: relative; margin-inline-start: auto }
 select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -0.24em 0 0 -0.36em; border-left: 0.36em solid transparent; border-right: 0.36em solid transparent; border-top: 0.6em solid currentcolor } /* Chrome draws the glyph that closes a disclosure */
-select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: #ffffff; border: 1px solid #c4c4c4; border-radius: 6px; padding: 4px; color: #000000; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2) }
-select:-godot-native-base option { display: flex; align-items: center; padding: 6px 10px; border-radius: 4px; min-height: 0 }
-select:-godot-native-base option:hover, select:-godot-native-base option:focus-visible { background-color: #e8f0fe; color: #000000 }
-select:-godot-native-base option::checkmark { display: none; order: -1; position: relative; width: 12px; height: 12px; margin-right: 8px; flex: none }
+select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: Canvas; border: 1px solid; padding: 0; color: CanvasText }
+select:-godot-native-base option { display: flex; align-items: center; gap: 0.5em; padding: 0 0.5em; min-height: 24px }
+select:-godot-native-base option:hover { background-color: color-mix(in oklab, currentcolor 10%, transparent) }
+select:-godot-native-base option:focus-visible { outline-offset: 0 }
+select:-godot-native-base option::checkmark { display: none; order: -1; position: relative; width: 13px; height: 12px; flex: none }
 select:-godot-native-base option:checked::checkmark { display: block }
-select:-godot-native-base option:checked::checkmark::before { content: ""; position: absolute; box-sizing: border-box; left: 3px; top: 0; width: 5px; height: 9px; border: solid currentcolor; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+select:-godot-native-base option:not(:checked) { padding-left: calc(1em + 13px) } /* the room the mark takes in the chosen option (Chrome keeps the hidden mark there), so the labels line up */
+select:-godot-native-base option:checked::checkmark::before { content: ""; position: absolute; box-sizing: border-box; left: 3px; top: 0; width: 5px; height: 9px; border: solid currentcolor; border-width: 0 1px 1px 0; transform: rotate(45deg) }
 select:-godot-native-base option:checked { background-color: transparent }
-select:-godot-native-base:disabled { opacity: 0.5 }
+select:-godot-native-base:disabled { color: color-mix(in oklab, currentcolor 50%, transparent) }
 
 /* switch: <input type=checkbox switch> (the HTML `switch` attribute, as Safari ships it; Chrome 159 still draws a plain checkbox). The control
    is a checkbox (Space, click, labels, `checked`, bind:checked), drawn from two parts: ::track fills the box and ::thumb slides inside it.
-   The size is 2.4em by 1.2em whatever the appearance; the native look is `:-godot-native`, in the checkbox's colours. */
-input[type=checkbox][switch] { margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default; width: 2.4em; height: 1.2em; border-radius: 0.6em }
+   The size is 2.4em by 1.2em whatever the appearance; the native look is `:-godot-native`, in the checkbox's colours.
+   Its bottom edge sits on the baseline, as a checkbox's does, and the top margin is what makes up 16px above the baseline (a checkbox's 13px and
+   3px margin), so a label beside a switch lines up with one beside a checkbox; a switch taller than that has no top margin. */
+input[type=checkbox][switch] { margin: max(0px, calc(16px - 1.2em)) 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default; width: 2.4em; height: 1.2em; border-radius: 0.6em }
 input[type=checkbox][switch]::track { display: block; position: relative; box-sizing: border-box; width: 100%; height: 100%; border-radius: 0.6em }
 input[type=checkbox][switch]::thumb { display: block; position: absolute; top: 2px; left: 2px; width: calc(1.2em - 6px); height: calc(1.2em - 6px); border-radius: 50% }
 input[type=checkbox][switch]:checked::thumb { transform: translateX(1.2em) }
