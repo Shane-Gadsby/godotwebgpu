@@ -479,13 +479,13 @@ TEST_CASE("[HtmlUI][Language] the HTML ranges agree with the engine's own parser
 // ---- Symbols ----
 
 TEST_CASE("[HtmlUI][Language] symbols: what a document declares and uses, with the name's own range") {
-	const String css = R"LANG(:root { --brand: #36f; }
+	const String css = R"LANG(@import "more.css";
+:root { --brand: #36f; }
 .card .big:not(.hidden), #main > my-card { color: var(--brand, red); animation: pulse 1s infinite alternate; }
 .menu { animation-name: slide, pulse; font-family: "Fancy Font", Arial, sans-serif; background: url("img/a.png") }
 @keyframes pulse { to { opacity: 0 } }
 @font-face { font-family: "Fancy Font"; src: url(fonts/f.ttf) }
 @property --size { syntax: "<length>"; inherits: false; initial-value: 0px }
-@import "more.css";
 )LANG";
 	const Ref<LangDocument> doc = analyse("res://s.css", css);
 	check_invariants(doc, "symbols css");

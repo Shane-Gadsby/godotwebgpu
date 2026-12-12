@@ -32,24 +32,51 @@
 
 #include "core/string/ustring.h"
 #include "core/templates/rid.h"
+#include "core/templates/vector.h"
+#include "scene/resources/font.h"
 
 // A cache of shaped paragraphs (TextServer shaped text with its break opportunities), keyed by a 64-bit hash of what went into them: the
 // runs' text, fonts, sizes and features. Shaping and line breaking are most of what a layout costs, and the same paragraph
 // is laid out again whenever something around it changes, once more for each measurement pass of a flex or grid
-// container. Perf package.
+// container, and by every view that shows the same page. Perf package.
 //
-// Ownership: a paragraph is either available (in the cache) or lent to one user, who gives it back with
-// paragraph_cache_release() instead of freeing it. Nobody changes a paragraph while they hold it.
+// Ownership: a paragraph is shared, with a count of its holders. paragraph_cache_acquire() takes a hold on it, and
+// paragraph_cache_release() gives that hold back instead of freeing it: at zero it stays in the cache for the next layout. Nobody
+// changes a paragraph while they hold it (a line or fragment is a paragraph_substr() copy, and the one write the layout makes,
+// the break opportunities, is made once, by whoever shaped it fresh), which is what lets any number of views hold the same one.
+//
+// Fonts: a shaped paragraph names its fonts by RID, so the cache keeps the fonts it was shaped with alive for as long as it keeps the
+// paragraph, and the key names a font by what it is (paragraph_font_key()), not by which instance it is: two views of one page
+// that each loaded the same @font-face file share their paragraphs. An entry whose fonts have changed or lost their RIDs since
+// is dropped when it is next asked for, never handed out.
 
 namespace HtmlUI {
 
-// Takes a paragraph with this signature out of the cache; an invalid RID when there is none.
+// What a font draws and measures, as a 64-bit key: the font file's bytes (hashed once per font, again after the font emits `changed`),
+// the face and variation settings the TextServer holds for each face of its chain, and its fallbacks. Fonts with the same key
+// shape text the same way. A font with no data to hash (a bitmap font) is keyed by its instance, so it is never shared.
+uint64_t paragraph_font_key(const Ref<Font> &p_font);
+
+// Takes a hold on the paragraph with this signature, shared with whoever else holds it; an invalid RID when there is none (or
+// its fonts changed since it was shaped).
 RID paragraph_cache_acquire(uint64_t p_signature);
-// A paragraph just shaped for p_signature, which the cache now tracks (the caller still holds it).
-void paragraph_cache_register(RID p_paragraph, uint64_t p_signature);
-// The holder is done with the paragraph: it goes back into the cache, or is freed when it is not one of ours.
+// A paragraph just shaped for p_signature out of p_fonts, which the cache now tracks and keeps (the caller holds it).
+void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vector<Ref<Font>> &p_fonts);
+// The holder is done with the paragraph: it stays in the cache for the next layout, or is freed when it is not one of ours.
 void paragraph_cache_release(RID p_paragraph);
-// Frees every available paragraph.
+// Frees every paragraph nobody holds.
 void paragraph_cache_clear();
+
+struct ParagraphCacheStats {
+	int64_t hits = 0; // acquires that found a paragraph
+	int64_t misses = 0; // acquires that did not (the caller shapes)
+	int64_t shared_hits = 0; // hits on a paragraph somebody else was holding at the time
+	int32_t entries = 0;
+	int32_t held = 0; // paragraphs with at least one holder
+};
+ParagraphCacheStats paragraph_cache_stats();
+// Off: nothing is shared or kept, every paragraph is shaped afresh (for measuring what the cache gains; on by default).
+void paragraph_cache_set_enabled(bool p_enabled);
+void paragraph_cache_reset_stats();
 
 } // namespace HtmlUI

@@ -138,7 +138,9 @@ public:
 	bool resolve_tokens(const String &p_name, const String &p_from_file, CssTokenList &r_tokens) const;
 	// A value written in a file (a declaration of its own, not one the index holds) with its var() references substituted. False
 	// when a reference has no value and no fallback.
-	bool substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens) const;
+	// p_from_rule (the rule's number in the file, as the scan numbered it; -1 for none) makes a custom property of the same rule win, as in a
+	// cascade where the element's own rule declares it.
+	bool substitute(const CssTokenList &p_tokens, const String &p_from_file, CssTokenList &r_tokens, int p_from_rule = -1) const;
 	// The declaration var(--name) reads, null when there is none.
 	const StylesheetVariable *find_variable(const String &p_name, const String &p_from_file) const;
 };

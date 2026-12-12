@@ -916,6 +916,45 @@ bool css_parse_color(TokenReader &r_reader, const StyleContext &p_ctx, Color &r_
 	return parse_color_value(r_reader, p_ctx, r_out, 0);
 }
 
+String css_color_name_of(const Color &p_color) {
+	if (p_color.a < 1.0f) {
+		return String();
+	}
+	const uint32_t rgb = ((uint32_t)CLAMP((int)Math::round(p_color.r * 255.0f), 0, 255) << 16) | ((uint32_t)CLAMP((int)Math::round(p_color.g * 255.0f), 0, 255) << 8) | (uint32_t)CLAMP((int)Math::round(p_color.b * 255.0f), 0, 255);
+	String found;
+	for (int i = 0; i < named_color_count; i++) {
+		if (named_colors[i].rgb == rgb) {
+			// Two spellings of one colour (grey and gray, aqua and cyan): the first in the table.
+			return String(named_colors[i].name);
+		}
+	}
+	return found;
+}
+
+bool css_color_components(const Color &p_color, const String &p_space, double r_values[3]) {
+	Space space;
+	if (css_ascii_eq(p_space, "hsl")) {
+		space = SP_HSL;
+	} else if (css_ascii_eq(p_space, "hwb")) {
+		space = SP_HWB;
+	} else if (css_ascii_eq(p_space, "lab")) {
+		space = SP_LAB;
+	} else if (css_ascii_eq(p_space, "lch")) {
+		space = SP_LCH;
+	} else if (css_ascii_eq(p_space, "oklab")) {
+		space = SP_OKLAB;
+	} else if (css_ascii_eq(p_space, "oklch")) {
+		space = SP_OKLCH;
+	} else {
+		return false;
+	}
+	const Vec3 v = to_space(p_color, space);
+	for (int i = 0; i < 3; i++) {
+		r_values[i] = v.v[i];
+	}
+	return true;
+}
+
 Color css_srgb_to_linear(const Color &p_c) {
 	return Color((float)srgb_to_lin(p_c.r), (float)srgb_to_lin(p_c.g), (float)srgb_to_lin(p_c.b), p_c.a);
 }

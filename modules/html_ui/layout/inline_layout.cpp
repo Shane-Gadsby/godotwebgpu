@@ -774,7 +774,7 @@ struct InlineBuilder {
 				}
 				ctx.tree.keep_font(fm.font); // the shaped text only holds RIDs
 				signature = mix64(signature, 0x54);
-				signature = mix64(signature, fm.font->get_instance_id());
+				signature = mix64(signature, paragraph_font_key(fm.font));
 				signature = mix64(signature, (uint64_t)fm.size);
 				signature = mix64(signature, s.font_kerning ? 1 : 0);
 				if (ifc.upright_ok) {
@@ -783,6 +783,7 @@ struct InlineBuilder {
 				if (s.lang != StringName()) {
 					signature = mix64(signature, String(s.lang).hash64()); // the language picks glyph forms (locl) and fallback faces
 				}
+				signature = mix64(signature, FontResolver::unicode_range_key(s)); // which faces draw which characters (0: no unicode-range family)
 				if (!s.font_variant.is_default()) {
 					signature = mix64(signature, (uint64_t)s.font_variant.caps | ((uint64_t)s.font_variant.position << 8) | ((uint64_t)s.font_variant.ligatures << 16) | ((uint64_t)s.font_variant.numeric << 32) | ((uint64_t)s.font_variant.east_asian << 48));
 				}
@@ -804,7 +805,7 @@ struct InlineBuilder {
 					ctx.tree.keep_font(fm.font);
 					signature = mix64(signature, 0x49);
 					signature = mix64(signature, (uint64_t)ifc.text[it.start]);
-					signature = mix64(signature, fm.font->get_instance_id());
+					signature = mix64(signature, paragraph_font_key(fm.font));
 					signature = mix64(signature, (uint64_t)fm.size);
 				}
 			} else if (it.kind == ITEM_BREAK) {
@@ -813,13 +814,14 @@ struct InlineBuilder {
 				if (fm.font.is_valid()) {
 					ctx.tree.keep_font(fm.font);
 					signature = mix64(signature, 0x42);
-					signature = mix64(signature, fm.font->get_instance_id());
+					signature = mix64(signature, paragraph_font_key(fm.font));
 					signature = mix64(signature, (uint64_t)fm.size);
 				}
 			}
 		}
 		ifc.para = paragraph_cache_acquire(signature);
 		const bool fresh = !ifc.para.is_valid();
+		Vector<Ref<Font>> shaped_with; // what the cache keeps alive for the paragraph's glyphs
 		if (fresh) {
 			ifc.para = ts->create_shaped_text(ifc.plaintext ? TextServer::DIRECTION_AUTO : (ifc.rtl ? TextServer::DIRECTION_RTL : TextServer::DIRECTION_LTR));
 			for (const Item &it : ifc.items) {
@@ -832,12 +834,14 @@ struct InlineBuilder {
 					if (fm.font.is_null()) {
 						continue;
 					}
+					shaped_with.push_back(fm.font);
 					// A family with unicode-range faces draws each character from the face that covers it: one run per change of face.
 					const String piece = ctx.b(it.box).text.substr(it.box_offset, it.end - it.start);
 					Vector<FontResolver::UnicodeRun> uruns;
 					if (FontResolver::split_by_unicode_range(s, piece, uruns)) {
 						for (const FontResolver::UnicodeRun &run : uruns) {
 							ctx.tree.keep_font(run.font);
+							shaped_with.push_back(run.font);
 							add_text_run(piece.substr(run.start, run.end - run.start), run.font.is_valid() ? run.font->get_rids() : fm.font->get_rids(), fm.size, s);
 						}
 					} else {
@@ -849,17 +853,19 @@ struct InlineBuilder {
 					const ComputedStyle &s = ctx.st(it.box);
 					FontMetricsPx fm = ctx.font_metrics(s);
 					if (fm.font.is_valid()) {
+						shaped_with.push_back(fm.font);
 						ts->shaped_text_add_string(ifc.para, "\n", fm.font->get_rids(), fm.size, Dictionary(), String());
 					}
 				} else if (it.kind == ITEM_BIDI) {
 					const ComputedStyle &s = ctx.st(it.box);
 					FontMetricsPx fm = ctx.font_metrics(s);
 					if (fm.font.is_valid()) {
+						shaped_with.push_back(fm.font);
 						ts->shaped_text_add_string(ifc.para, String::chr(ifc.text[it.start]), fm.font->get_rids(), fm.size, Dictionary(), String());
 					}
 				}
 			}
-			paragraph_cache_register(ifc.para, signature);
+			paragraph_cache_register(ifc.para, signature, shaped_with);
 		}
 		if (ifc.plaintext && ifc.para.is_valid()) {
 			// unicode-bidi: plaintext: the paragraph's direction is its first strong character's, or the direction property's.

@@ -151,6 +151,9 @@ public:
 
 	// ---- Pictures ----
 	Ref<Image> capture(const Variant &p_target = Variant());
+	// The pixels of a picture of the window that cover p_region (in the view's coordinates), given the transform from the view's
+	// coordinates to the window's pixels. A static helper of capture(), public so that a test can check it without a window.
+	static Rect2i capture_pixel_rect(const Transform2D &p_to_pixels, const Rect2 &p_region, const Size2i &p_image_size);
 	bool compare_golden(const String &p_golden_path, double p_tolerance = 0.0, const Variant &p_target = Variant());
 	bool compare_image_golden(const Ref<Image> &p_image, const String &p_golden_path, double p_tolerance = 0.0);
 	static Dictionary diff_images(const Ref<Image> &p_expected, const Ref<Image> &p_actual, double p_channel_threshold = 0.01);
