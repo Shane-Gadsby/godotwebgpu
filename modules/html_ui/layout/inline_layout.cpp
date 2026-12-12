@@ -33,6 +33,7 @@
 #include "hyphenation.h"
 #include "layout_internal.h"
 #include "paragraph_cache.h"
+#include "text_transform_data.h"
 
 #include "servers/text/text_server.h"
 
@@ -298,7 +299,13 @@ struct InlineBuilder {
 		ts = TextServerManager::get_singleton()->get_primary_interface();
 	}
 
+	// text-transform: full-width turns the spaces that are left after white space processing into U+3000 (set per character in process_text()).
+	bool space_is_full_width = false;
+
 	void push_char(char32_t p_c, uint8_t p_flags, String &r_out) {
+		if (p_c == ' ' && space_is_full_width) {
+			p_c = 0x3000;
+		}
 		r_out += String::chr(p_c);
 		ifc.flags.push_back(p_flags);
 	}
@@ -353,31 +360,69 @@ struct InlineBuilder {
 		return String::chr(p_c).to_upper() != String::chr(p_c).to_lower();
 	}
 
+	template <size_t N>
+	static String map_through(const String &p_in, const TextTransformEntry (&p_table)[N]) {
+		String out;
+		for (int i = 0; i < p_in.length(); i++) {
+			const char32_t *to = nullptr;
+			if (text_transform_lookup(p_table, p_in[i], to)) {
+				for (int k = 0; k < 3 && to[k]; k++) {
+					out += String::chr(to[k]);
+				}
+			} else {
+				out += String::chr(p_in[i]);
+			}
+		}
+		return out;
+	}
+
+	// One source character through text-transform: the case keyword first, then full-width and full-size-kana on what it made.
 	String transform_char(const String &p_raw, int p_i, TextTransform p_transform, const StringName &p_lang, bool &r_prev_letter) {
 		const char32_t c = p_raw[p_i];
-		switch (p_transform) {
+		String r;
+		switch (p_transform & TEXT_TRANSFORM_CASE_MASK) {
 			case TEXT_TRANSFORM_UPPERCASE:
-				return map_case(c, true, p_lang);
+				r = map_case(c, true, p_lang);
+				break;
 			case TEXT_TRANSFORM_LOWERCASE:
 				if (c == 0x3A3 && p_i > 0 && is_cased_letter(p_raw[p_i - 1]) && !(p_i + 1 < p_raw.length() && is_cased_letter(p_raw[p_i + 1]))) {
-					return String::chr(0x3C2); // a capital sigma at the end of a word is the final sigma
+					r = String::chr(0x3C2); // a capital sigma at the end of a word is the final sigma
+				} else {
+					r = map_case(c, false, p_lang);
 				}
-				return map_case(c, false, p_lang);
+				break;
 			case TEXT_TRANSFORM_CAPITALIZE: {
 				const bool letter = (c >= '0' && c <= '9') || is_cased_letter(c) || c > 0x7f;
-				String r = String::chr(c);
+				r = String::chr(c);
 				if (letter && !r_prev_letter) {
-					r = map_case(c, true, p_lang);
-					if (r.length() > 1) {
-						r = r.substr(0, 1) + r.substr(1).to_lower(); // title case: ß is Ss, ﬁ is Fi
+					const char32_t *title = nullptr;
+					if (c > 0x7f && text_transform_lookup(TEXT_TRANSFORM_TITLE_TABLE, c, title)) {
+						// A character with a title case of its own (the DZ and LJ digraphs: U+01C6 becomes U+01C5, not the capital U+01C4; Greek with iota subscript).
+						r = String();
+						for (int k = 0; k < 3 && title[k]; k++) {
+							r += String::chr(title[k]);
+						}
+					} else {
+						r = map_case(c, true, p_lang);
+						if (r.length() > 1) {
+							r = r.substr(0, 1) + r.substr(1).to_lower(); // title case: ß is Ss, ﬁ is Fi
+						}
 					}
 				}
 				r_prev_letter = letter && !is_css_space(c);
-				return r;
+				break;
 			}
 			default:
-				return String::chr(c);
+				r = String::chr(c);
+				break;
 		}
+		if (p_transform & TEXT_TRANSFORM_FULL_WIDTH) {
+			r = map_through(r, TEXT_TRANSFORM_FULL_WIDTH_TABLE);
+		}
+		if (p_transform & TEXT_TRANSFORM_FULL_SIZE_KANA) {
+			r = map_through(r, TEXT_TRANSFORM_FULL_SIZE_KANA_TABLE);
+		}
+		return r;
 	}
 
 	// CSS Text 3 section 4.1: white space processing of one text run.
@@ -403,6 +448,7 @@ struct InlineBuilder {
 			// The first line's transform applies to what the box's own made of the text (Chrome composes them: an upper case paragraph
 			// whose ::first-line says `capitalize` stays upper case, one that says `none` too).
 			String transformed = transform_char(raw, i, normal_style.text_transform, normal_style.lang, ifc.prev_letter);
+			space_is_full_width = (normal_style.text_transform & TEXT_TRANSFORM_FULL_WIDTH) || (&s != &normal_style && ifc.plan && (ifc.plan->transform & TEXT_TRANSFORM_FULL_WIDTH));
 			if (&s != &normal_style && ifc.plan && ifc.plan->transform != TEXT_TRANSFORM_NONE) {
 				String second;
 				for (int tk = 0; tk < transformed.length(); tk++) {
@@ -427,7 +473,7 @@ struct InlineBuilder {
 					} break;
 					case WS_PRESERVE_BREAKS: {
 						if (c == '\n') {
-							if (ifc.last_was_space && !out.is_empty() && out[out.length() - 1] == ' ') {
+							if (ifc.last_was_space && !out.is_empty() && (out[out.length() - 1] == ' ' || (space_is_full_width && out[out.length() - 1] == 0x3000))) {
 								out = out.substr(0, out.length() - 1);
 								ifc.flags.resize(ifc.flags.size() - 1);
 							}
@@ -457,9 +503,12 @@ struct InlineBuilder {
 						} else if (c == '\t') {
 							int tab = MAX(1, (int)s.tab_size);
 							int n = tab - (ifc.column % tab);
+							const bool full_width_space = space_is_full_width;
+							space_is_full_width = false; // a tab keeps its width: it is a tab character, not spaces, in the text Chrome transforms
 							for (int k = 0; k < n; k++) {
 								push_char(' ', space_flags & ~F_JUST, out);
 							}
+							space_is_full_width = full_width_space;
 							ifc.column += n;
 						} else if (c == ' ') {
 							push_char(' ', space_flags, out);

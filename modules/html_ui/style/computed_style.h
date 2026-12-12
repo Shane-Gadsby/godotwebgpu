@@ -202,11 +202,16 @@ enum TextAlign : uint8_t {
 	TEXT_ALIGN_WEBKIT_RIGHT,
 	TEXT_ALIGN_WEBKIT_CENTER,
 };
+// text-transform: none | [capitalize | uppercase | lowercase] || full-width || full-size-kana. The case keyword is the low two bits, the
+// other two are flags beside it.
 enum TextTransform : uint8_t {
 	TEXT_TRANSFORM_NONE,
 	TEXT_TRANSFORM_UPPERCASE,
 	TEXT_TRANSFORM_LOWERCASE,
-	TEXT_TRANSFORM_CAPITALIZE
+	TEXT_TRANSFORM_CAPITALIZE,
+	TEXT_TRANSFORM_CASE_MASK = 3,
+	TEXT_TRANSFORM_FULL_WIDTH = 4,
+	TEXT_TRANSFORM_FULL_SIZE_KANA = 8,
 };
 enum WhiteSpaceCollapse : uint8_t {
 	WS_COLLAPSE,

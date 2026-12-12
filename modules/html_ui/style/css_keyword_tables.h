@@ -61,7 +61,7 @@ static const CssKeyword kw_text_align[] = {
 	{ "justify", TEXT_ALIGN_JUSTIFY }, { "-webkit-center", TEXT_ALIGN_WEBKIT_CENTER }, { "-webkit-left", TEXT_ALIGN_WEBKIT_LEFT }, { "-webkit-right", TEXT_ALIGN_WEBKIT_RIGHT },
 	{ "match-parent", TEXT_ALIGN_START }
 };
-static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE } };
+static const CssKeyword kw_text_transform[] = { { "none", TEXT_TRANSFORM_NONE }, { "uppercase", TEXT_TRANSFORM_UPPERCASE }, { "lowercase", TEXT_TRANSFORM_LOWERCASE }, { "capitalize", TEXT_TRANSFORM_CAPITALIZE }, { "full-width", TEXT_TRANSFORM_FULL_WIDTH }, { "full-size-kana", TEXT_TRANSFORM_FULL_SIZE_KANA } };
 static const CssKeyword kw_ws_collapse[] = { { "collapse", WS_COLLAPSE }, { "preserve", WS_PRESERVE }, { "preserve-breaks", WS_PRESERVE_BREAKS }, { "break-spaces", WS_BREAK_SPACES } };
 static const CssKeyword kw_text_wrap_mode[] = { { "wrap", TEXT_WRAP }, { "nowrap", TEXT_NOWRAP } };
 static const CssKeyword kw_unicode_bidi[] = {

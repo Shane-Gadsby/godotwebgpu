@@ -2221,12 +2221,35 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			}
 			s.text_align_last = (TextAlign)v;
 			return true;
-		case CSS_PROP_TEXT_TRANSFORM:
-			if (!kw_only(r, kw_text_transform, v)) {
+		case CSS_PROP_TEXT_TRANSFORM: {
+			// none | [capitalize | uppercase | lowercase] || full-width || full-size-kana
+			int bits = 0;
+			bool any = false, none = false;
+			while (!r.at_end()) {
+				if (!read_kw(r, kw_text_transform, v)) {
+					return false;
+				}
+				if (v == TEXT_TRANSFORM_NONE) {
+					none = true;
+				} else if (v & TEXT_TRANSFORM_CASE_MASK) {
+					if (bits & TEXT_TRANSFORM_CASE_MASK) {
+						return false;
+					}
+					bits |= v;
+				} else {
+					if (bits & v) {
+						return false;
+					}
+					bits |= v;
+				}
+				any = true;
+			}
+			if (!any || (none && bits)) {
 				return false;
 			}
-			s.text_transform = (TextTransform)v;
+			s.text_transform = (TextTransform)bits;
 			return true;
+		}
 		case CSS_PROP_WHITE_SPACE_COLLAPSE:
 			if (!kw_only(r, kw_ws_collapse, v)) {
 				return false;
