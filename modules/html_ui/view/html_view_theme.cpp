@@ -125,6 +125,45 @@ void HtmlView::_make_style_variable_sources(const HashSet<String> &p_names, Stri
 	}
 }
 
+void HtmlView::_on_theme_variant_changed(const String &p_variant) {
+	queue_update();
+}
+
+void HtmlView::_on_root_font_scale_changed(float p_scale) {
+	queue_update();
+}
+
+// The variant in force is the data-theme of the root element, so the page's own `[data-theme="dark"]` rules answer to it with the
+// Theme's. The page's own value comes back when no variant is set.
+void HtmlView::_sync_theme_variant_attribute() {
+	const NodeId root = dom.get_document_element();
+	if (root == INVALID_NODE) {
+		return;
+	}
+	static const StringName attribute("data-theme");
+	const String want = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_effective_theme_variant() : String();
+	if (want.is_empty()) {
+		if (variant_attr_applied) {
+			if (variant_attr_had_author) {
+				dom.set_attribute(root, attribute, variant_attr_author);
+			} else {
+				dom.remove_attribute(root, attribute);
+			}
+			variant_attr_applied = false;
+		}
+		return;
+	}
+	const String *current = dom.get_attribute(root, attribute);
+	if (!variant_attr_applied) {
+		variant_attr_had_author = current != nullptr;
+		variant_attr_author = current ? *current : String();
+		variant_attr_applied = true;
+	}
+	if (!current || *current != want) {
+		dom.set_attribute(root, attribute, want);
+	}
+}
+
 void HtmlView::_on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme) {
 	if (!is_inside_tree()) {
 		return;

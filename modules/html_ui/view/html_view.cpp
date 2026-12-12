@@ -440,6 +440,8 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	localization.reset(); // localisation
 	tooltips.clear();
 	localization.apply_root_attributes(dom);
+	variant_attr_applied = false; // a new document: its own data-theme is the page's again
+	_sync_theme_variant_attribute();
 	sheets_dirty = true;
 	style_full = true;
 	layout_forced = true;
@@ -650,6 +652,7 @@ void HtmlView::_update(bool p_force) {
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	_sync_theme_variant_attribute();
 	_sync_scopes();
 	_sync_device();
 	_sync_prompts();
@@ -1338,7 +1341,13 @@ void HtmlView::_notification(int p_what) {
 				if (!db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
 					db->connect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
 				}
+				if (!db->is_connected("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed))) {
+					db->connect("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed));
+					db->connect("root_font_scale_changed", callable_mp(this, &HtmlView::_on_root_font_scale_changed));
+				}
 			}
+			// The variant or the root font scale may have changed while the view was out of the tree.
+			queue_update();
 			if (style_variables_pending || style_variables_used) {
 				// What the themes say may have changed while the view was out of the tree, or was not in one when it was asked.
 				sheets_dirty = true;
@@ -1356,6 +1365,10 @@ void HtmlView::_notification(int p_what) {
 			if (ThemeDB *db = ThemeDB::get_singleton()) {
 				if (db->is_connected("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed))) {
 					db->disconnect("style_variable_changed", callable_mp(this, &HtmlView::_on_style_variable_changed));
+				}
+				if (db->is_connected("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed))) {
+					db->disconnect("theme_variant_changed", callable_mp(this, &HtmlView::_on_theme_variant_changed));
+					db->disconnect("root_font_scale_changed", callable_mp(this, &HtmlView::_on_root_font_scale_changed));
 				}
 			}
 			if (Window *window = get_window()) {

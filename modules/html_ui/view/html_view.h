@@ -630,6 +630,13 @@ private:
 	void _collect_variable_mentions(HashSet<String> &r_names) const;
 	void _make_style_variable_sources(const HashSet<String> &p_names, String &r_defaults, String &r_overrides) const;
 	void _on_style_variable_changed(const String &p_name, const Ref<Theme> &p_theme);
+	// The project-wide theme variant (ThemeDB.theme_variant) is the root element's data-theme, over the page's own while one is set.
+	bool variant_attr_applied = false;
+	bool variant_attr_had_author = false;
+	String variant_attr_author;
+	void _sync_theme_variant_attribute();
+	void _on_theme_variant_changed(const String &p_variant);
+	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
 	String _document_path() const;
 
