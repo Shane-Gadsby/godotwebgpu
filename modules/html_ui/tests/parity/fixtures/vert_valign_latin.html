@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_valign_latin</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+/* vertical-align in vertical lines of Latin (sideways) and upright text, with a bigger or smaller span, in every vertical writing mode. A bigger span with super, sub, top or bottom is still half a pixel off in vertical-rl and vertical-lr (task 342). */
+.c{position:absolute;height:130px;width:110px;background:#eee}
+.sup{vertical-align:super}.sub{vertical-align:sub}.top{vertical-align:top}.bot{vertical-align:bottom}.tt{vertical-align:text-top}.tb{vertical-align:text-bottom}.mid{vertical-align:middle}.len{vertical-align:6px}.pct{vertical-align:30%}.big{font-size:24px}.sm{font-size:11px}
+.u{text-orientation:upright}
+</style>
+</head>
+<body>
+<div class="c" id="c0" style="writing-mode:vertical-rl;left:5px;top:5px">ab<span class="tt big" id="s0_0">cd</span>ab<span class="tb big" id="s0_1">cd</span>ab<span class="mid big" id="s0_2">cd</span>ab<span class="len" id="s0_3">cd</span>ef</div>
+<div class="c" id="c1" style="writing-mode:vertical-rl;left:5px;top:140px">ab<span class="pct" id="s1_0">cd</span>ab<span class="sup sm" id="s1_1">cd</span>ab<span class="sub sm" id="s1_2">cd</span>ab<span class="mid sm" id="s1_3">cd</span>ef</div>
+<div class="c u" id="c2" style="writing-mode:vertical-rl;left:130px;top:5px">ab<span class="tt big" id="s2_0">cd</span>ab<span class="tb big" id="s2_1">cd</span>ab<span class="mid big" id="s2_2">cd</span>ab<span class="len" id="s2_3">cd</span>ef</div>
+<div class="c u" id="c3" style="writing-mode:vertical-rl;left:130px;top:140px">ab<span class="pct" id="s3_0">cd</span>ab<span class="sup sm" id="s3_1">cd</span>ab<span class="sub sm" id="s3_2">cd</span>ab<span class="mid sm" id="s3_3">cd</span>ef</div>
+<div class="c" id="c4" style="writing-mode:vertical-lr;left:255px;top:5px">ab<span class="tt big" id="s4_0">cd</span>ab<span class="tb big" id="s4_1">cd</span>ab<span class="mid big" id="s4_2">cd</span>ab<span class="len" id="s4_3">cd</span>ef</div>
+<div class="c" id="c5" style="writing-mode:vertical-lr;left:255px;top:140px">ab<span class="pct" id="s5_0">cd</span>ab<span class="sup sm" id="s5_1">cd</span>ab<span class="sub sm" id="s5_2">cd</span>ab<span class="mid sm" id="s5_3">cd</span>ef</div>
+<div class="c u" id="c6" style="writing-mode:vertical-lr;left:380px;top:5px">ab<span class="tt big" id="s6_0">cd</span>ab<span class="tb big" id="s6_1">cd</span>ab<span class="mid big" id="s6_2">cd</span>ab<span class="len" id="s6_3">cd</span>ef</div>
+<div class="c u" id="c7" style="writing-mode:vertical-lr;left:380px;top:140px">ab<span class="pct" id="s7_0">cd</span>ab<span class="sup sm" id="s7_1">cd</span>ab<span class="sub sm" id="s7_2">cd</span>ab<span class="mid sm" id="s7_3">cd</span>ef</div>
+<div class="c" id="c8" style="writing-mode:sideways-rl;left:5px;top:275px">ab<span class="tt big" id="s8_0">cd</span>ab<span class="tb big" id="s8_1">cd</span>ab<span class="mid big" id="s8_2">cd</span>ab<span class="len" id="s8_3">cd</span>ef</div>
+<div class="c" id="c9" style="writing-mode:sideways-rl;left:5px;top:410px">ab<span class="pct" id="s9_0">cd</span>ab<span class="sup sm" id="s9_1">cd</span>ab<span class="sub sm" id="s9_2">cd</span>ab<span class="mid sm" id="s9_3">cd</span>ef</div>
+<div class="c u" id="c10" style="writing-mode:sideways-rl;left:130px;top:275px">ab<span class="tt big" id="s10_0">cd</span>ab<span class="tb big" id="s10_1">cd</span>ab<span class="mid big" id="s10_2">cd</span>ab<span class="len" id="s10_3">cd</span>ef</div>
+<div class="c u" id="c11" style="writing-mode:sideways-rl;left:130px;top:410px">ab<span class="pct" id="s11_0">cd</span>ab<span class="sup sm" id="s11_1">cd</span>ab<span class="sub sm" id="s11_2">cd</span>ab<span class="mid sm" id="s11_3">cd</span>ef</div>
+<div class="c" id="c12" style="writing-mode:sideways-lr;left:255px;top:275px">ab<span class="tt big" id="s12_0">cd</span>ab<span class="tb big" id="s12_1">cd</span>ab<span class="mid big" id="s12_2">cd</span>ab<span class="len" id="s12_3">cd</span>ef</div>
+<div class="c" id="c13" style="writing-mode:sideways-lr;left:255px;top:410px">ab<span class="pct" id="s13_0">cd</span>ab<span class="sup sm" id="s13_1">cd</span>ab<span class="sub sm" id="s13_2">cd</span>ab<span class="mid sm" id="s13_3">cd</span>ef</div>
+<div class="c u" id="c14" style="writing-mode:sideways-lr;left:380px;top:275px">ab<span class="tt big" id="s14_0">cd</span>ab<span class="tb big" id="s14_1">cd</span>ab<span class="mid big" id="s14_2">cd</span>ab<span class="len" id="s14_3">cd</span>ef</div>
+<div class="c u" id="c15" style="writing-mode:sideways-lr;left:380px;top:410px">ab<span class="pct" id="s15_0">cd</span>ab<span class="sup sm" id="s15_1">cd</span>ab<span class="sub sm" id="s15_2">cd</span>ab<span class="mid sm" id="s15_3">cd</span>ef</div>
+</body></html>

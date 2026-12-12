@@ -1930,7 +1930,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		m.x_height = fm.x_height;
 		m.font_size = s.font_size;
 		m.line_height = resolve_line_height(s, fm);
-		if (ifc.frame == FRAME_LR && !ifc.central) {
+		if (ifc.frame == FRAME_LR) {
 			// The floor of the half-leading goes to the over side, which is the frame's bottom in vertical-lr (the extents are swapped above).
 			leaded_extents(m.line_height, desc_for_lead, asc_for_lead, m.desc, m.asc);
 		} else {

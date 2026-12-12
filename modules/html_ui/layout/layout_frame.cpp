@@ -252,7 +252,10 @@ float upright_glyph_advance(TextServer *p_ts, const Glyph &p_glyph) {
 	if (Math::abs(v - (float)p_glyph.font_size) < 0.5f) {
 		return (float)p_glyph.font_size; // one em (the glyph's advance as the text server scales it is a little over, which adds up along a line)
 	}
-	return (float)(p_ts->font_get_ascent(p_glyph.font_rid, p_glyph.font_size) + p_ts->font_get_descent(p_glyph.font_rid, p_glyph.font_size));
+	// A Latin letter standing upright advances by the font's rounded ascent plus its rounded descent (Chrome, the sizes unhinted and linear:
+	// measured big and scaled, as the line metrics are).
+	const float k = (float)p_glyph.font_size / 1000.0f;
+	return Math::round(p_ts->font_get_ascent(p_glyph.font_rid, 1000) * k) + Math::round(p_ts->font_get_descent(p_glyph.font_rid, 1000) * k);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
