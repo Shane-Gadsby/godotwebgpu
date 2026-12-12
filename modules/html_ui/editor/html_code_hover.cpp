@@ -40,10 +40,12 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "editor/settings/editor_settings.h"
+#include "scene/gui/box_container.h"
 #include "scene/gui/code_edit.h"
 #include "scene/gui/popup.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/main/timer.h"
+#include "scene/resources/style_box.h"
 
 using namespace HtmlUI;
 
@@ -276,6 +278,7 @@ void HtmlCodeHover::_ensure_popup() {
 	// Not a popup window: it must not take the keyboard from the text, and a click outside it goes to what is under the click.
 	popup->set_flag(Window::FLAG_POPUP, false);
 	popup->set_flag(Window::FLAG_NO_FOCUS, true);
+	popup->set_flag(Window::FLAG_TRANSPARENT, false);
 	label = memnew(RichTextLabel);
 	label->set_use_bbcode(true);
 	label->set_fit_content(true);
@@ -283,7 +286,10 @@ void HtmlCodeHover::_ensure_popup() {
 	label->set_selection_enabled(false);
 	label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	label->connect("meta_clicked", callable_mp(this, &HtmlCodeHover::_meta_clicked));
-	popup->add_child(label);
+	// In a container, as the editor's own tooltips are: a popup sizes a Control child to its own size, a container gives it its minimum.
+	box = memnew(VBoxContainer);
+	box->add_child(label);
+	popup->add_child(box);
 	add_child(popup, false, Node::INTERNAL_MODE_FRONT);
 	popup->connect("mouse_entered", callable_mp(this, &HtmlCodeHover::_popup_mouse_entered));
 	popup->connect("mouse_exited", callable_mp(this, &HtmlCodeHover::_popup_mouse_exited));
@@ -315,15 +321,16 @@ void HtmlCodeHover::_place_popup(const Point2 &p_anchor) {
 	const float width = MAX(300.0f, 440.0f * scale);
 	// The label wraps at the width, and needs one to know its height: it is laid out here, not at the next frame, so the popup opens
 	// at its size.
-	label->set_custom_maximum_size(Size2(width, 0));
-	Size2 panel_margin;
-	if (popup->has_theme_stylebox(SceneStringName(panel), "TooltipPanel")) {
-		panel_margin = popup->get_theme_stylebox(SceneStringName(panel), "TooltipPanel")->get_minimum_size();
-	}
+	label->set_custom_maximum_size(Size2(width, -1));
+	const Ref<StyleBox> panel = popup->get_theme_stylebox(SceneStringName(panel));
+	const Size2 panel_margin = panel.is_valid() ? panel->get_minimum_size() : Size2();
 	label->set_size(Size2(width - panel_margin.x, 1));
 	const Size2 content = label->get_minimum_size();
 	const Size2i size = Size2i(Math::ceil(MIN(width, content.x + panel_margin.x)), Math::ceil(content.y + panel_margin.y));
 	popup->set_size(size);
+	// The container sorted its child when the label had no text, and the label's own minimum size lags: it is given the size just measured.
+	label->set_custom_minimum_size(Size2(size) - panel_margin);
+	box->call(SNAME("queue_sort"));
 	Point2 at = edit->get_global_position() + p_anchor;
 	popup->popup_on_parent(Rect2i(Point2i(at), size));
 	// Keep it inside the window.

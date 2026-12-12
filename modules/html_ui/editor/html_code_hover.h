@@ -40,6 +40,7 @@ class HtmlCodeEditor;
 class PopupPanel;
 class RichTextLabel;
 class Timer;
+class VBoxContainer;
 
 // Hover documentation in the code of an .html or .css text (task 280; modules/html_ui/DESIGN.md, "Hover documentation"): the mouse
 // resting on a property, value, unit, function, selector, pseudo-class, at-rule, element or attribute opens a card like Rider's quick
@@ -55,6 +56,7 @@ class HtmlCodeHover : public Node {
 	Timer *timer = nullptr;
 	PopupPanel *popup = nullptr;
 	RichTextLabel *label = nullptr;
+	VBoxContainer *box = nullptr;
 	Timer *leave_timer = nullptr;
 
 	double delay = -1.0; // Seconds the pointer rests before the card opens; negative: the project's tooltip delay.

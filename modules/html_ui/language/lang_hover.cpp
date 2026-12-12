@@ -268,10 +268,7 @@ static void add_project_facts(LangHoverCard &r_card, const Ref<LangDocument> &p_
 	} else {
 		LangHoverFact f;
 		f.label = "Declared";
-		f.value = place_text(declarations[0]) + (declarations.size() > 1 ? vformat(" and %s more", count_text(declarations.size() - 1, "place")) : String());
-		if (!declarations[0].symbol.detail.is_empty() && declarations[0].symbol.detail.length() < 80) {
-			f.value += "  `" + declarations[0].symbol.detail.strip_edges() + "`";
-		}
+		f.value = place_text(declarations[0]) + (declarations.size() > 1 ? vformat(" and %d more", declarations.size() - 1) : String());
 		r_card.facts.push_back(f);
 	}
 	LangHoverFact used;
@@ -390,12 +387,15 @@ static LangHoverCard keyword_card(const String &p_property, const String &p_keyw
 		}
 		set_card(card, LANG_HOVER_VALUE, p_property.is_empty() ? "Value" : "Value of " + p_property, p_keyword, p_range);
 		const LangDocEntry property = p_property.is_empty() ? LangDocEntry() : LangDocs::get_property(p_property);
+		const String problem = problem_in(p_doc, p_range, "css.invalid-value");
 		if (property.found) {
 			card.syntax = property.syntax;
 			card.description = vformat("A value of `%s`: see its syntax for what it accepts.", property.name);
-			set_support(card, property);
+			// A value that is not valid is not supported, whatever the property is.
+			if (problem.is_empty()) {
+				set_support(card, property);
+			}
 		}
-		const String problem = problem_in(p_doc, p_range, "css.invalid-value");
 		if (!problem.is_empty()) {
 			card.problem = problem;
 		}
@@ -531,7 +531,7 @@ static LangHoverCard symbol_card(const Ref<LangDocument> &p_doc, const LangSymbo
 	switch (p_symbol.kind) {
 		case SYMBOL_CLASS: {
 			set_card(card, LANG_HOVER_CLASS, "Class", "." + p_symbol.name, p_range);
-			card.description = "A class: elements get it from `class=\"" + p_symbol.name + "\"`, `bind:class.` or script, and a `." + p_symbol.name + "` selector styles them.";
+			card.description = "A class: an element gets it from its `class` attribute, a `bind:class` binding or script, and a rule with the selector `." + p_symbol.name + "` styles it.";
 			add_project_facts(card, p_doc, p_context, SYMBOL_CLASS, p_symbol.name, "no rule has this selector");
 		} break;
 		case SYMBOL_ID: {
@@ -774,7 +774,7 @@ static LangHoverCard html_token_card(const Ref<LangDocument> &p_doc, const LangP
 			for (const LangBindingKind &k : LangCatalog::get_binding_kinds()) {
 				if (k.name == head) {
 					set_card(card, LANG_HOVER_BINDING, "Binding", "bind:" + rest, range);
-					card.syntax = k.syntax;
+					card.syntax = k.syntax == card.title ? String() : k.syntax;
 					card.description = k.description;
 					card.has_support = true;
 					card.support = LANG_SUPPORT_EXTENSION;
@@ -896,7 +896,7 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 		case TOKEN_CSS_IMPORTANT: {
 			LangHoverCard card;
 			set_card(card, LANG_HOVER_IMPORTANT, "Declaration flag", "!important", range);
-			card.description = "Makes the declaration win over normal ones of the cascade, whatever their specificity or order. Only another `!important` of a higher origin or specificity beats it. Use it sparingly: it is hard to override.";
+			card.description = "Makes the declaration win over normal ones, whatever their specificity or order. Between two important declarations the usual rules decide. Use it sparingly: it is hard to override.";
 			card.has_support = true;
 			card.support = LANG_SUPPORT_SUPPORTED;
 			return card;

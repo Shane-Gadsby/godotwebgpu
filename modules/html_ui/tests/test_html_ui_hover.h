@@ -300,6 +300,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a value card: keyword of its property, g
 	REQUIRE_EQ(wrong.kind, LANG_HOVER_VALUE);
 	CHECK(wrong.description.contains("display"));
 	CHECK_FALSE(wrong.problem.is_empty());
+	CHECK_FALSE(wrong.has_support); // A value that is ignored is not "supported" because its property is.
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Hover] a selector card: specificity of the whole selector, usage of a class or id, the type, pseudo-class and pseudo-element, combinators and nesting") {
@@ -469,7 +470,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] HTML: elements, components, attributes, 
 	CHECK_EQ(hold.support, LANG_SUPPORT_EXTENSION);
 	const LangHoverCard bind = hover("res://page.html", html, "bind:text", 0, 0, context);
 	REQUIRE_EQ(bind.kind, LANG_HOVER_BINDING);
-	CHECK_EQ(bind.syntax, String("bind:text"));
+	CHECK_EQ(bind.syntax, String()); // The syntax is the title: not said twice.
 	CHECK_EQ(hover("res://page.html", html, "bind:attr.title", 0, 0, context).syntax, String("bind:attr.<name>"));
 	const LangHoverCard click = hover("res://page.html", html, "on:click", 0, 0, context);
 	REQUIRE_EQ(click.kind, LANG_HOVER_EVENT);
