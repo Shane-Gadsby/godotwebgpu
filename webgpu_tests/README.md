@@ -536,6 +536,18 @@ cache off and fails if a cache key it shares with `reference.txt` holds differen
 missing from the toolchain list. Exit 3 (STALE) when no key is shared: the toolchain changed and the reference needs
 refreshing in the same commit. The editor must be built from this tree (it checks). ~1 min. TASKS.md §4.117, §3 trap 118.
 
+### 17. Web export renderer modes (the editor and both release templates; real-GPU Chrome on Xvfb)
+
+`web_renderer_modes/run.sh` tests the Web preset's `variant/renderer` option (TASKS.md 4.133). `export.sh` exports a small
+Forward+ fixture with a VRAM-compressed texture from this tree's editor and its `bin/` templates (the WebGPU and the
+`.webgl` one, no installed folder touched) as **WebGPU**, **WebGL 2** and **WebGPU with WebGL 2 fallback** (also behind a
+start button); `run_modes.mjs` runs each in Chrome (and `--browser firefox`) and checks the engine's own report of its
+driver, the console line, the files fetched (WebGPU's shader packs and engine never on the WebGL path, the WebGL engine
+never on the WebGPU path, all of it before the start button was pressed) and a frame that is not black. The fallback runs
+under `navigator.gpu` deleted, a null `requestAdapter()`, a rejecting `requestDevice()`, a swiftshader adapter (Playwright's
+bundled Chromium) and `?godot_renderer=webgl|webgpu`. `OUT=<scratch folder> run.sh [--skip-export] [--only ids]`, about 10
+minutes with the shader bake. The unit side is `bin/godot.linuxbsd.editor.x86_64 --test --test-case="*WebExport*"`.
+
 ## Launching a browser (`lib/launch.mjs`)
 
 Every script that starts Chrome or Firefox gets it from `webgpu_tests/lib/launch.mjs`, never from its own
