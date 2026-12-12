@@ -2170,7 +2170,9 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	// resulting content height for placement (without growing the container).
 	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
-	if (style.grid_template_rows.masonry && !style.grid_template_columns.masonry) {
+	// `grid-template-rows: masonry` (the draft's spelling), or display: grid-lanes with lanes that are columns (the default direction).
+	const bool lanes = style.display_grid_lanes && style.grid_lanes_direction != 1;
+	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
 		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
 		run_masonry(p_cb_h);
 		return;
@@ -2365,16 +2367,18 @@ void GridLayout::run_masonry(float p_cb_h) {
 	for (int i = 0; i < (int)items.size(); i++) {
 		order.push_back(i);
 	}
-	const float tolerance = style.font_size;
+	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
 	LocalVector<float> top;
 	top.resize(items.size());
 	float tallest = 0.0f;
 	bool any = false;
+	int prev_lane = -1; // the column the previous item went to
 	for (int idx : order) {
 		GridItem &it = items[idx];
 		it.align[1] = POS_START; // nothing to stretch to: the item is as tall as its content
 		if (!it.def[0]) {
-			// The column where the item would start highest, the earliest of those within the tolerance.
+			// The column where the item would start highest, or one within the tolerance of it: of those the first after the column the
+			// previous item went to (as Chrome's flagged display: grid-lanes does), the first of all for the first item.
 			float best = INF;
 			for (int c = 0; c + it.span[0] <= count[0]; c++) {
 				float at = 0.0f;
@@ -2384,7 +2388,12 @@ void GridLayout::run_masonry(float p_cb_h) {
 				best = MIN(best, at);
 			}
 			int chosen = 0;
-			for (int c = 0; c + it.span[0] <= count[0]; c++) {
+			const int lanes_n = MAX(1, count[0]);
+			for (int o = 1; o <= lanes_n; o++) {
+				const int c = (prev_lane + o) % lanes_n;
+				if (c + it.span[0] > count[0]) {
+					continue;
+				}
 				float at = 0.0f;
 				for (int k = c; k < c + it.span[0]; k++) {
 					at = MAX(at, running[k]);
@@ -2405,6 +2414,7 @@ void GridLayout::run_masonry(float p_cb_h) {
 			at = MAX(at, running[k]);
 		}
 		top[idx] = at;
+		prev_lane = it.start[0];
 		const float outer = it.m[0] + it.used_h + it.m[2];
 		for (int k = it.start[0]; k < it.end(0); k++) {
 			running[k] = at + outer + gap[1];

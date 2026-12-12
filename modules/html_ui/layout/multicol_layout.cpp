@@ -45,11 +45,21 @@
 //      what Chrome does (it re-runs layout where this re-runs the choice, which is cheap).
 //   3. Everything is moved into the column it starts in. A block that spans a break is cut: it keeps one rectangle per column
 //      (Box::block_fragments, box-decoration-break: slice), and its lines and children move one by one. Atomic things (replaced
-//      boxes, flex and grid containers, tables, scroll containers, floats, nested multicol containers, inline-blocks) stay whole.
+//      boxes, scroll containers, floats, nested multicol containers, inline-blocks) stay whole.
 //
-// Differences from Chrome that remain: flex, grid and table containers and nested multicol containers are not cut across
-// columns (they move whole to the next column when they do not fit), and `column-span: all` only applies to children of the
-// multicol container, not to deeper descendants.
+// Flex and grid containers and tables are cut too. Their items sit side by side as well as one below the other, so the cuts are
+// found by bands (MulticolState::collect_bands()): the items that overlap in the block direction (a grid row, a flex line, a table
+// row) are a band, the flow may be cut between two bands, and through a band wherever every item it passes allows it (between
+// the lines of all of them, or in the space an item is stretched into past its content). A table's row groups end with their last
+// row; the spacing after the last row of the table that ends a set takes no room in the last column.
+//
+// A column-height (Multicol 2) cuts the columns into rows of that height, `column-wrap: wrap` puts rows under one another
+// (arrange()); only the last row is balanced.
+//
+// Differences from Chrome that remain: nested multicol containers are not cut across the outer columns (they move whole to the
+// next column when they do not fit), a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), a
+// forced break inside a band is ignored, and `column-span: all` only applies to children of the multicol container, not to deeper
+// descendants (Chrome splits the boxes in between around it).
 
 namespace HtmlUI {
 

@@ -1181,6 +1181,11 @@ struct ComputedStyle {
 	// -webkit-line-clamp with display: -webkit-box and -webkit-box-orient: vertical.
 	int line_clamp = 0; // 0 none
 	bool display_webkit_box = false;
+	// `display: grid-lanes` and `inline-grid-lanes` (CSS Grid Lanes, behind a flag in Chrome 159): `display` is grid or inline-grid and this says the
+	// container packs its items into the lanes of grid-template-columns (masonry).
+	bool display_grid_lanes = false;
+	uint8_t grid_lanes_direction = 0; // 0 normal, 1 row, 2 column
+	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em
 	uint8_t box_orient = 0; // 0 horizontal, 1 vertical
 
 	// Flex.

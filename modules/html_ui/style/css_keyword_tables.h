@@ -141,6 +141,7 @@ static const CssKeyword kw_text_wrap_style[] = { { "auto", 0 }, { "balance", 1 }
 static const CssKeyword kw_column_fill[] = { { "balance", 0 }, { "auto", 1 }, { "balance-all", 0 } };
 static const CssKeyword kw_column_wrap[] = { { "auto", 0 }, { "nowrap", 1 }, { "wrap", 2 } };
 static const CssKeyword kw_column_rule_break[] = { { "none", 0 }, { "normal", 1 }, { "intersection", 2 } };
+static const CssKeyword kw_grid_lanes_direction[] = { { "normal", 0 }, { "row", 1 }, { "column", 2 } };
 static const CssKeyword kw_column_span[] = { { "none", 0 }, { "all", 1 } };
 static const CssKeyword kw_break_between[] = {
 	{ "auto", BREAK_AUTO }, { "avoid", BREAK_AVOID }, { "always", BREAK_ALWAYS }, { "all", BREAK_ALL }, { "avoid-page", BREAK_AVOID_PAGE },
