@@ -89,12 +89,12 @@ void LayoutEngine::apply_sticky_offsets(const Dom &p_dom, const StyleResult &p_s
 			continue;
 		}
 		// The scrollport: the nearest scroll container's padding box, as laid out (scroll offset added back), or the viewport.
-		Rect2 port(r_tree.boxes[0].scroll_offset, Vector2(r_tree.viewport_width, r_tree.viewport_height));
+		Rect2 port(r_tree.boxes[0].scroll_position(), Vector2(r_tree.viewport_width, r_tree.viewport_height));
 		for (BoxId a = bx.parent; a != INVALID_BOX && a != 0; a = r_tree.boxes[a].parent) {
 			const Box &ab = r_tree.boxes[a];
 			if (ab.style && ab.type != BOX_TEXT && ab.style->is_scroll_container()) {
 				port = ab.padding_rect();
-				port.position += ab.scroll_offset;
+				port.position += ab.scroll_position();
 				break;
 			}
 		}

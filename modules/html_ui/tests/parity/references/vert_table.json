@@ -1,0 +1,141 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t",
+   "tag": "table",
+   "x": 10,
+   "y": 10,
+   "w": 77,
+   "h": 93,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 13,
+   "y": 13,
+   "w": 71,
+   "h": 87,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 50,
+   "y": 13,
+   "w": 34,
+   "h": 87,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "a",
+   "tag": "td",
+   "x": 50,
+   "y": 13,
+   "w": 34,
+   "h": 26,
+   "text": [
+    [
+     57,
+     18,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "b",
+   "tag": "td",
+   "x": 50,
+   "y": 42,
+   "w": 34,
+   "h": 58,
+   "text": [
+    [
+     57,
+     47,
+     20,
+     48
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)",
+   "id": "",
+   "tag": "tr",
+   "x": 13,
+   "y": 13,
+   "w": 34,
+   "h": 87,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(1)",
+   "id": "c",
+   "tag": "td",
+   "x": 13,
+   "y": 13,
+   "w": 34,
+   "h": 26,
+   "text": [
+    [
+     20,
+     18,
+     20,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(2)>td:nth-child(2)",
+   "id": "d",
+   "tag": "td",
+   "x": 13,
+   "y": 42,
+   "w": 34,
+   "h": 58,
+   "text": [
+    [
+     20,
+     47,
+     20,
+     16
+    ]
+   ]
+  }
+ ],
+ "fixture": "vert_table",
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

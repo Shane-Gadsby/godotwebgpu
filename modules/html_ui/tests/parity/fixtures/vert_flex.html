@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_flex</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+#f1{writing-mode:vertical-rl;display:flex;width:300px;height:260px;background:#eee;gap:6px;position:absolute;left:10px;top:10px}
+#f2{writing-mode:vertical-rl;display:flex;flex-direction:column;width:260px;height:260px;background:#ddd;gap:5px;align-items:flex-start;position:absolute;left:340px;top:10px}
+#f3{writing-mode:vertical-lr;display:flex;flex-wrap:wrap;width:200px;height:120px;background:#eee;position:absolute;left:10px;top:290px}
+.i{background:#fcc;padding:4px}
+#f1 .i:nth-child(2){flex:1}
+#f2 .i{width:50px}
+</style>
+</head>
+<body>
+<div id="f1"><div class="i" id="i1">一二三</div><div class="i" id="i2">四五</div><div class="i" id="i3">六</div></div>
+<div id="f2"><div class="i" id="j1">甲乙丙</div><div class="i" id="j2">丁</div></div>
+<div id="f3"><div class="i" id="k1">あ</div><div class="i" id="k2">いい</div><div class="i" id="k3">ううう</div><div class="i" id="k4">ええええ</div><div class="i" id="k5">おおおおお</div><div class="i" id="k6">かかかかかか</div></div>
+</body>
+</html>

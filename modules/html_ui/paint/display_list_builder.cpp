@@ -190,6 +190,16 @@ static HashMap<String, Ref<ShaderMaterial>> &material_cache() {
 	return cache;
 }
 
+static uint64_t stylebox_serial = 0;
+
+uint64_t html_ui_stylebox_serial() {
+	return stylebox_serial;
+}
+
+void html_ui_stylebox_touched() {
+	stylebox_serial++;
+}
+
 Ref<StyleBox> html_ui_load_stylebox(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
 	if (p_gate && !gate_allows_resource(p_gate, resolve_url(p_url, p_base_path))) {
 		return Ref<StyleBox>();
@@ -876,10 +886,7 @@ class Builder {
 		const float bw[4] = { p_box.border.top, p_box.border.right, p_box.border.bottom, p_box.border.left };
 		// The border image area: the border box grown by border-image-outset (which never moves the layout).
 		float outset[4];
-		for (int i = 0; i < 4; i++) {
-			const BorderImageEdge &e = p_style.border_image_outset.side[i];
-			outset[i] = e.kind == BorderImageEdge::NUMBER ? e.number * bw[i] : e.length.px;
-		}
+		border_image_outsets(p_style, p_box.border, outset);
 		Rect2 area = p_box.border_rect;
 		area.position -= Vector2(outset[3], outset[0]);
 		area.size += Vector2(outset[1] + outset[3], outset[0] + outset[2]);
@@ -1083,7 +1090,8 @@ class Builder {
 			}
 			// A border image that loads replaces the border drawn from the border-style.
 			ResolvedImage bi_img;
-			const bool use_bi = prepare_border_image(*st, bi_img);
+			// (A table with collapsed borders and its cells draw the collapsed border: Chrome ignores a border image there.)
+			const bool use_bi = !b.has_border_override && prepare_border_image(*st, bi_img);
 			PaintOp border_op = make_box_op(fb, *st, border, false, true);
 			bool has_border = false;
 			for (int i = 0; i < 4; i++) {
@@ -1439,8 +1447,19 @@ class Builder {
 		}
 	}
 
+	// border-image-outset resolved against the border widths (top, right, bottom, left): how far the image reaches past the border box.
+	static void border_image_outsets(const ComputedStyle &p_style, const EdgeSizes &p_border, float r_outset[4]) {
+		const float bw[4] = { p_border.top, p_border.right, p_border.bottom, p_border.left };
+		for (int i = 0; i < 4; i++) {
+			const BorderImageEdge &e = p_style.border_image_outset.side[i];
+			r_outset[i] = e.kind == BorderImageEdge::NUMBER ? e.number * bw[i] : e.length.px;
+		}
+	}
+
 	// The backgrounds and borders of a <span> split over lines: each fragment gets its own, the inline-start edge only on
-	// the first and the inline-end edge only on the last (box-decoration-break: slice).
+	// the first and the inline-end edge only on the last (box-decoration-break: slice), or every edge on each (clone). A border image
+	// is drawn the way Blink does it: for slice, once over the box as if its fragments lay end to end on one line (each fragment clips
+	// out its part of it); for clone, over each fragment.
 	void emit_inline_decor(BoxId p_id) {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
@@ -1448,31 +1467,72 @@ class Builder {
 			return;
 		}
 		const bool has_bg = st->background_color.a > 0.0f;
+		ResolvedImage bi_img;
+		const bool use_bi = prepare_border_image(*st, bi_img);
 		bool has_border = false;
 		for (int i = 0; i < 4; i++) {
 			has_border = has_border || side_has_border(*st, i);
 		}
-		if (!has_bg && !has_border) {
+		if (!has_bg && !has_border && !use_bi) {
 			return;
 		}
+		const bool clone = st->box_decoration_break == 1;
+		float total_width = 0.0f;
+		for (const InlineFragment &frag : b.inline_fragments) {
+			total_width += frag.border_rect.size.x;
+		}
+		float offset_on_line = 0.0f;
 		for (const InlineFragment &frag : b.inline_fragments) {
 			Box tmp;
 			tmp.border_rect = frag.border_rect;
 			tmp.border = b.border;
-			if (!frag.first) {
+			if (!frag.first && !clone) {
 				tmp.border.left = 0.0f;
 			}
-			if (!frag.last) {
+			if (!frag.last && !clone) {
 				tmp.border.right = 0.0f;
 			}
 			RoundedRect shape = make_border_shape(tmp, *st);
-			if (!frag.first) {
+			if (!frag.first && !clone) {
 				shape.radii[0] = shape.radii[3] = Vector2();
 			}
-			if (!frag.last) {
+			if (!frag.last && !clone) {
 				shape.radii[1] = shape.radii[2] = Vector2();
 			}
-			emit(make_box_op(tmp, *st, shape, has_bg, true));
+			if (has_bg || (has_border && !use_bi)) {
+				emit(make_box_op(tmp, *st, shape, has_bg, !use_bi));
+			}
+			if (use_bi) {
+				if (b.inline_fragments.size() > 1 && !clone) {
+					// The strip: the box laid out on one line, this fragment's part of it clipped out (grown by the image's outset on the
+					// sides this fragment has).
+					Box strip;
+					strip.border = b.border;
+					strip.border_rect = Rect2(frag.border_rect.position.x - offset_on_line, frag.border_rect.position.y, total_width, frag.border_rect.size.y);
+					float outset[4];
+					border_image_outsets(*st, b.border, outset);
+					Rect2 clip = frag.border_rect;
+					clip.position.y -= outset[0];
+					clip.size.y += outset[0] + outset[2];
+					if (frag.first) {
+						clip.position.x -= outset[3];
+						clip.size.x += outset[3];
+					}
+					if (frag.last) {
+						clip.size.x += outset[1];
+					}
+					RoundedRect clip_shape;
+					clip_shape.rect = clip;
+					push_clip(clip_shape, p_id);
+					emit_border_image(strip, *st, bi_img);
+					emit_simple(PAINT_POP_CLIP, p_id);
+				} else {
+					Box whole = tmp;
+					whole.border = b.border;
+					emit_border_image(whole, *st, bi_img);
+				}
+			}
+			offset_on_line += frag.border_rect.size.x;
 		}
 	}
 
@@ -2427,8 +2487,8 @@ class Builder {
 				group_depth++; // a rounded clip is a canvas group too, and groups do not nest: what is inside is one level deeper
 				real_depth++;
 			}
-			if (st->is_scroll_container() && (b.scroll_offset.x != 0.0f || b.scroll_offset.y != 0.0f)) {
-				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_offset));
+			if (st->is_scroll_container() && b.scroll_position() != Vector2()) {
+				push_layer(p_id, 1.0f, Transform2D().translated(-b.scroll_position()));
 				scrolled = true;
 			}
 		}
@@ -2581,9 +2641,9 @@ public:
 
 		visible.rect = Rect2(Vector2(), viewport);
 		visible.valid = true;
-		const bool scrolled = icb.scroll_offset.x != 0.0f || icb.scroll_offset.y != 0.0f;
+		const bool scrolled = icb.scroll_position() != Vector2();
 		if (scrolled) {
-			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+			push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 		}
 		emit_canvas_background(Rect2(Vector2(), canvas_size));
 		paint_atomic(root_box);
@@ -2605,7 +2665,7 @@ public:
 				const ComputedStyle *ts = style(id);
 				const bool scrolls = scrolled && ts && ts->position != POSITION_FIXED;
 				if (scrolls) {
-					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_offset));
+					push_layer(0, 1.0f, Transform2D().translated(-icb.scroll_position()));
 				}
 				paint_atomic(id);
 				if (scrolls) {
@@ -2614,8 +2674,9 @@ public:
 			}
 		}
 		const ComputedStyle *root_style = style(root_box);
-		if (root_style && root_style->overflow_y != OVERFLOW_HIDDEN && root_style->overflow_y != OVERFLOW_CLIP && !emit_scrollbars(0)) {
-			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, root_style->overflow_x != OVERFLOW_HIDDEN && root_style->overflow_x != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
+		const ComputedStyle *viewport_style = root_style && dom && ctx.styles ? ctx.styles->viewport_style(*dom) : root_style; // the root's, or the body's it came from
+		if (root_style && viewport_style->specified_overflow_y() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_y() != OVERFLOW_CLIP && !emit_scrollbars(0)) {
+			emit_scrollbar_thumbs(Rect2(Vector2(), viewport), tree.document_scroll_size, icb.scroll_offset, true, viewport_style->specified_overflow_x() != OVERFLOW_HIDDEN && viewport_style->specified_overflow_x() != OVERFLOW_CLIP, root_style->direction == DIRECTION_RTL);
 		}
 	}
 };

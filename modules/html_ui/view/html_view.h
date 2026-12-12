@@ -548,6 +548,9 @@ private:
 	// ---- Internals ----
 	void _on_document_changed();
 	void _on_sheet_changed();
+	Vector<Ref<StyleBox>> watched_styleboxes; // the -godot-stylebox resources the display list draws: a change in one repaints
+	void _watch_styleboxes();
+	void _on_stylebox_changed();
 	void _on_joy_changed(int p_device, bool p_connected);
 	void _connect_sheet(const Ref<CssStyleSheet> &p_sheet);
 	void _disconnect_sheet(const Ref<CssStyleSheet> &p_sheet);
@@ -606,6 +609,7 @@ private:
 
 	// Scroll helpers
 	Vector2 _max_scroll(HtmlUI::BoxId p_box) const;
+	Vector2 last_document_scroll_min; // the start of the document's overflow the last layout found: a change puts the scroll back at the origin side (vertical-rl documents start at the right)
 	HtmlUI::NodeId _scroller_node(HtmlUI::NodeId p_node) const;
 	Vector2 _scrollport_size(HtmlUI::BoxId p_box) const; // what a container shows of its content: its padding box less the scrollbars
 	void _set_scroll_quiet(HtmlUI::BoxId p_box, const Vector2 &p_offset); // moves without a `scroll` event or a repaint request (inside an update)
@@ -617,6 +621,9 @@ private:
 
 	bool _fire_mouse(const String &p_type, HtmlUI::NodeId p_target, bool p_bubbles, bool p_cancelable, const Ref<InputEventMouse> &p_mouse, int p_button, HtmlUI::NodeId p_related = HtmlUI::INVALID_NODE, int p_detail = 0);
 	Rect2 _rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
+	// The bounding box of the element's border box where it is drawn: every transform of it and of its ancestors, 2D and 3D, applied
+	// (a plane of a 3D rendering context through its whole matrix). With p_apply_scroll the scroll of the containers it sits in too.
+	Rect2 _visual_rect_of(HtmlUI::NodeId p_node, bool p_apply_scroll) const;
 	void _sync_form_state(HtmlUI::NodeId p_node);
 	bool _is_text_input(HtmlUI::NodeId p_node) const;
 	bool _has_listener(HtmlUI::NodeId p_node, const Listener &p_listener) const;
@@ -680,6 +687,8 @@ public:
 	bool get_auto_direction() const { return localization.auto_direction; }
 	void retranslate();
 	static void set_fallback_fonts(const TypedArray<Font> &p_fonts, const String &p_language = String());
+	static void set_hyphenation_dictionary(const String &p_language, const String &p_patterns);
+	static void clear_hyphenation_dictionaries();
 	static void clear_fallback_fonts();
 	// Locale formatting for scripts and bindings (view/html_locale_format.cpp).
 	static String format_number(double p_value, int p_decimals = -1, const String &p_locale = String());

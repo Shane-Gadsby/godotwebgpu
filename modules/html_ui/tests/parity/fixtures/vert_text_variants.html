@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_text_variants</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.c{position:absolute;top:10px;height:200px;width:110px;background:#eee;writing-mode:vertical-rl}
+#c1{left:10px;text-align:center}
+#c2{left:130px;text-align:end}
+#c3{left:250px;text-indent:20px;letter-spacing:3px}
+#c4{left:370px;text-orientation:upright}
+#c5{left:490px;text-orientation:sideways}
+#c6{left:610px;writing-mode:sideways-rl}
+</style>
+</head>
+<body>
+<div class="c" id="c1">中央 abc</div><div class="c" id="c2">末尾 xyz</div><div class="c" id="c3">字下げ 日本語の文章</div><div class="c" id="c4">ABC 日本 12</div><div class="c" id="c5">日本 Abc 12</div><div class="c" id="c6">日本 Abc</div>
+</body>
+</html>

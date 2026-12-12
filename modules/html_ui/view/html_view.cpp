@@ -30,6 +30,7 @@
 
 #include "html_view.h"
 
+#include "../layout/hyphenation.h"
 #include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
@@ -108,6 +109,11 @@ HtmlView::~HtmlView() {
 	bindings.clear(*this); // binding: disconnects the signals of the Objects it observes
 	components.clear(*this, false); // components: their scripts hold element handles, which unregister from `handles`
 	painter.clear();
+	for (const Ref<StyleBox> &sb : watched_styleboxes) {
+		if (sb.is_valid() && sb->is_connected(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed))) {
+			sb->disconnect(CoreStringName(changed), callable_mp(this, &HtmlView::_on_stylebox_changed));
+		}
+	}
 	for (const Ref<CssStyleSheet> &s : stylesheets) {
 		_disconnect_sheet(s);
 	}
@@ -168,6 +174,29 @@ void HtmlView::_disconnect_sheet(const Ref<CssStyleSheet> &p_sheet) {
 void HtmlView::_on_sheet_changed() {
 	sheets_dirty = true;
 	queue_update();
+}
+
+// A StyleBox edited in the inspector (or by script) emits changed: draw it again.
+void HtmlView::_on_stylebox_changed() {
+	html_ui_stylebox_touched();
+	paint_forced = true;
+	queue_update();
+}
+
+void HtmlView::_watch_styleboxes() {
+	const Callable on_changed = callable_mp(this, &HtmlView::_on_stylebox_changed);
+	Vector<Ref<StyleBox>> now = display_list.styleboxes;
+	for (const Ref<StyleBox> &old : watched_styleboxes) {
+		if (old.is_valid() && !now.has(old) && old->is_connected(CoreStringName(changed), on_changed)) {
+			old->disconnect(CoreStringName(changed), on_changed);
+		}
+	}
+	for (const Ref<StyleBox> &sb : now) {
+		if (sb.is_valid() && !sb->is_connected(CoreStringName(changed), on_changed)) {
+			sb->connect(CoreStringName(changed), on_changed);
+		}
+	}
+	watched_styleboxes = now;
 }
 
 void HtmlView::set_stylesheets(const TypedArray<CssStyleSheet> &p_sheets) {
@@ -720,6 +749,7 @@ void HtmlView::_update(bool p_force) {
 		ctx.raster_scale = raster_scale;
 		forms.prepare(dom, style_result, layout_tree, _alive(focused) ? focused.id : INVALID_NODE, laid_out); // forms
 		build_display_list(layout_tree, ctx, display_list);
+		_watch_styleboxes();
 		t_list_done = OS::get_singleton()->get_ticks_usec();
 		if (UpdateBudget::was_tripped()) {
 			_suspend_update("paint");
@@ -856,6 +886,10 @@ void HtmlView::_apply_scroll_offsets() {
 	}
 	const Vector2 viewport = get_size();
 	const Vector2 max_doc(MAX(0.0f, layout_tree.document_scroll_size.x - viewport.x), MAX(0.0f, layout_tree.document_scroll_size.y - viewport.y));
+	if (layout_tree.boxes[0].scroll_min != last_document_scroll_min) {
+		last_document_scroll_min = layout_tree.boxes[0].scroll_min;
+		document_scroll = -last_document_scroll_min; // a document that grows leftwards starts at its right end
+	}
 	document_scroll = document_scroll.clamp(Vector2(), max_doc);
 	layout_tree.boxes[0].scroll_offset = document_scroll;
 	for (uint32_t i = 1; i < layout_tree.boxes.size(); i++) {
@@ -867,6 +901,8 @@ void HtmlView::_apply_scroll_offsets() {
 		if (it) {
 			b.scroll_offset = it->value.clamp(Vector2(), _max_scroll(i));
 			it->value = b.scroll_offset;
+		} else if (b.scroll_min != Vector2()) {
+			b.scroll_offset = (-b.scroll_min).clamp(Vector2(), _max_scroll(i)); // untouched: at the side the lines come from
 		}
 	}
 	layout_engine.apply_sticky_offsets(dom, style_result, layout_tree);
@@ -916,7 +952,7 @@ Vector2 HtmlView::_scroll_of_ancestors(BoxId p_box) const {
 		if (p == 0 && fixed) {
 			break;
 		}
-		total += layout_tree.boxes[p].scroll_offset;
+		total += layout_tree.boxes[p].scroll_position();
 	}
 	return total;
 }
@@ -1109,6 +1145,14 @@ String HtmlView::format_percent(double p_fraction, int p_decimals, const String 
 
 String HtmlView::format_date(double p_unix_time, const String &p_style, const String &p_locale) {
 	return LocaleFormat::format_date(p_unix_time, p_style, p_locale, true);
+}
+
+void HtmlView::set_hyphenation_dictionary(const String &p_language, const String &p_patterns) {
+	Hyphenation::register_patterns(p_language, p_patterns);
+}
+
+void HtmlView::clear_hyphenation_dictionaries() {
+	Hyphenation::clear_registered();
 }
 
 void HtmlView::clear_fallback_fonts() {
@@ -1994,6 +2038,8 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "report_text_overflow"), "set_report_text_overflow", "get_report_text_overflow");
 	ClassDB::bind_static_method("HtmlView", D_METHOD("set_fallback_fonts", "fonts", "language"), &HtmlView::set_fallback_fonts, DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_fallback_fonts"), &HtmlView::clear_fallback_fonts);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("set_hyphenation_dictionary", "language", "patterns"), &HtmlView::set_hyphenation_dictionary);
+	ClassDB::bind_static_method("HtmlView", D_METHOD("clear_hyphenation_dictionaries"), &HtmlView::clear_hyphenation_dictionaries);
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_number", "value", "decimals", "locale"), &HtmlView::format_number, DEFVAL(-1), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_percent", "fraction", "decimals", "locale"), &HtmlView::format_percent, DEFVAL(0), DEFVAL(String()));
 	ClassDB::bind_static_method("HtmlView", D_METHOD("format_date", "unix_time", "style", "locale"), &HtmlView::format_date, DEFVAL("medium"), DEFVAL(String()));
