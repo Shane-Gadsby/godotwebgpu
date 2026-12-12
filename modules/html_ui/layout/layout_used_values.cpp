@@ -137,6 +137,49 @@ bool used_offset(const LayoutTree &p_tree, const ComputedStyle &p_style, const B
 } // namespace
 
 bool layout_used_value_text(const LayoutTree &p_tree, const ComputedStyle &p_style, NodeId p_node, CssProp p_prop, String &r_text) {
+	// The two-sided logical shorthands (margin-inline, padding-block, inset-inline ...): the used values of their longhands.
+	CssProp first = CSS_PROP_INVALID;
+	switch (p_prop) {
+		case CSS_PROP_MARGIN_INLINE:
+			first = CSS_PROP_MARGIN_INLINE_START;
+			break;
+		case CSS_PROP_MARGIN_BLOCK:
+			first = CSS_PROP_MARGIN_BLOCK_START;
+			break;
+		case CSS_PROP_PADDING_INLINE:
+			first = CSS_PROP_PADDING_INLINE_START;
+			break;
+		case CSS_PROP_PADDING_BLOCK:
+			first = CSS_PROP_PADDING_BLOCK_START;
+			break;
+		case CSS_PROP_INSET_INLINE:
+			first = CSS_PROP_INSET_INLINE_START;
+			break;
+		case CSS_PROP_INSET_BLOCK:
+			first = CSS_PROP_INSET_BLOCK_START;
+			break;
+		default:
+			break;
+	}
+	if (first != CSS_PROP_INVALID) {
+		String v[2];
+		bool any = false;
+		for (int i = 0; i < 2; i++) {
+			const CssProp longhand = (CssProp)(first + i);
+			if (layout_used_value_text(p_tree, p_style, p_node, longhand, v[i])) {
+				any = true;
+			} else {
+				v[i] = css_serialize_property(longhand, p_style);
+			}
+		}
+		if (!any) {
+			return false;
+		}
+		r_text = v[0] == v[1] ? v[0] : v[0] + " " + v[1];
+		return true;
+	}
+	// A logical property is the physical one it names for this element's direction and writing mode.
+	p_prop = css_logical_to_physical(p_prop, p_style.direction == DIRECTION_RTL, p_style.writing_mode);
 	switch (p_prop) {
 		case CSS_PROP_WIDTH:
 		case CSS_PROP_HEIGHT:
@@ -157,6 +200,8 @@ bool layout_used_value_text(const LayoutTree &p_tree, const ComputedStyle &p_sty
 		case CSS_PROP_MARGIN:
 		case CSS_PROP_PADDING:
 		case CSS_PROP_INSET:
+		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+		case CSS_PROP_GRID_TEMPLATE_ROWS:
 			break;
 		default:
 			return false;
@@ -196,11 +241,42 @@ bool layout_used_value_text(const LayoutTree &p_tree, const ComputedStyle &p_sty
 			r_text = parent && (parent->type == BOX_FLEX || parent->type == BOX_GRID) ? "auto" : "0px";
 			return true;
 		}
+		case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+		case CSS_PROP_GRID_TEMPLATE_ROWS: {
+			// A grid container lists the tracks it laid out, in px, with the line names the template gave (a subgrid its
+			// own line names only).
+			if (b.type != BOX_GRID) {
+				return false;
+			}
+			const GridUsedAxis &u = b.grid_used[p_prop == CSS_PROP_GRID_TEMPLATE_ROWS ? 1 : 0];
+			if (!u.valid) {
+				return false;
+			}
+			const int n = u.sizes.size();
+			String text = u.subgrid ? "subgrid" : "";
+			auto add = [&](const String &p_part) { text += (text.is_empty() ? "" : " ") + p_part; };
+			for (int i = 0; i <= n; i++) {
+				if (i < u.names.size() && (u.subgrid || !u.names[i].is_empty())) {
+					add("[" + u.names[i] + "]");
+				}
+				if (i < n && !u.subgrid) {
+					add(px_text(u.sizes[i]));
+				}
+			}
+			r_text = text;
+			return true;
+		}
 		case CSS_PROP_MARGIN_TOP:
 		case CSS_PROP_MARGIN_RIGHT:
 		case CSS_PROP_MARGIN_BOTTOM:
 		case CSS_PROP_MARGIN_LEFT: {
 			if (!is_box_level(b) && (p_prop == CSS_PROP_MARGIN_TOP || p_prop == CSS_PROP_MARGIN_BOTTOM)) {
+				return false;
+			}
+			// A fixed margin stays as written even when the box's width or height over-constrains it and layout moved the
+			// difference into it (Blink answers the computed value for a fixed length, the used one for auto and percentages).
+			const Length &declared = p_style.margin[p_prop - CSS_PROP_MARGIN_TOP];
+			if (declared.kind == Length::FIXED && !declared.has_percent()) {
 				return false;
 			}
 			const float v[4] = { b.margin.top, b.margin.right, b.margin.bottom, b.margin.left };

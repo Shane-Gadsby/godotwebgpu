@@ -1686,6 +1686,22 @@ static bool _match_scrollbar_state(const SimpleSelector &p_simple, bool p_in_scr
 
 static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom, NodeId p_element, NodeId p_scope) {
 	const Node &node = p_dom.get(p_element);
+	if (g_match_depth <= 1 && p_dom.is_quirks_mode()) {
+		// The :active and :hover quirk: in quirks mode a compound selector that holds nothing but :hover or :active (and `*`) matches
+		// links only. Selectors inside :is(), :not() and the like are not subject to it.
+		bool state = false;
+		bool other = false;
+		for (const SimpleSelector &s : p_compound.simple) {
+			if (s.type == SEL_PSEUDO_CLASS && (s.pseudo == PSEUDO_HOVER || s.pseudo == PSEUDO_ACTIVE)) {
+				state = true;
+			} else if (s.type != SEL_UNIVERSAL) {
+				other = true;
+			}
+		}
+		if (state && !other && !((node.tag == "a" || node.tag == "area" || node.tag == "link") && p_dom.has_attribute(p_element, "href"))) {
+			return false;
+		}
+	}
 	bool in_scrollbar = false;
 	for (const SimpleSelector &s : p_compound.simple) {
 		if (s.type == SEL_PSEUDO_ELEMENT && s.pseudo_element >= PSEUDO_ELEMENT_SCROLLBAR) {
@@ -1702,13 +1718,26 @@ static bool _match_compound(const CompoundSelector &p_compound, const Dom &p_dom
 				}
 				break;
 			case SEL_ID:
-				if (node.id != s.name) {
+				// In quirks mode ids and classes match without regard to case (Quirks Mode Standard, "The class and id selectors").
+				if (node.id != s.name && !(p_dom.is_quirks_mode() && String(node.id).nocasecmp_to(String(s.name)) == 0)) {
 					return false;
 				}
 				break;
 			case SEL_CLASS:
 				if (!p_dom.has_class(p_element, s.name)) {
-					return false;
+					bool found = false;
+					if (p_dom.is_quirks_mode()) {
+						const String wanted = String(s.name);
+						for (const StringName &c : node.classes) {
+							if (String(c).nocasecmp_to(wanted) == 0) {
+								found = true;
+								break;
+							}
+						}
+					}
+					if (!found) {
+						return false;
+					}
 				}
 				break;
 			case SEL_ATTRIBUTE:

@@ -1433,7 +1433,7 @@ String HtmlView::get_computed_style(const Ref<HtmlElement> &p_element, const Str
 	if (prop != CSS_PROP_INVALID) {
 		const ComputedStyle *style = style_result.get(dom, p_element->node);
 		String used;
-		if (style && layout_used_value_text(layout_tree, *style, p_element->node, css_logical_to_physical(prop, style->direction == DIRECTION_RTL), used)) {
+		if (style && layout_used_value_text(layout_tree, *style, p_element->node, prop, used)) {
 			return used;
 		}
 	}

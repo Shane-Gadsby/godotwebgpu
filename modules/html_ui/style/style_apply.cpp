@@ -1641,7 +1641,135 @@ const float FONT_SIZE_TABLE[8] = { 9, 10, 13, 16, 18, 24, 32, 48 };
 
 } // namespace
 
+namespace {
+
+// The longhands that take a unitless length in quirks mode (what Chrome 159 accepts; the logical forms and the others do not).
+bool quirks_takes_unitless_length(CssProp p) {
+	switch (p) {
+		case CSS_PROP_WIDTH:
+		case CSS_PROP_HEIGHT:
+		case CSS_PROP_MIN_WIDTH:
+		case CSS_PROP_MIN_HEIGHT:
+		case CSS_PROP_MAX_WIDTH:
+		case CSS_PROP_MAX_HEIGHT:
+		case CSS_PROP_FONT_SIZE:
+		case CSS_PROP_TEXT_INDENT:
+		case CSS_PROP_LETTER_SPACING:
+		case CSS_PROP_WORD_SPACING:
+		case CSS_PROP_BORDER_SPACING:
+		case CSS_PROP_VERTICAL_ALIGN:
+			return true;
+		default:
+			return (p >= CSS_PROP_TOP && p <= CSS_PROP_LEFT) || (p >= CSS_PROP_MARGIN_TOP && p <= CSS_PROP_MARGIN_LEFT) || (p >= CSS_PROP_PADDING_TOP && p <= CSS_PROP_PADDING_LEFT) || (p >= CSS_PROP_BORDER_TOP_WIDTH && p <= CSS_PROP_BORDER_LEFT_WIDTH);
+	}
+}
+
+bool quirks_takes_hashless_color(CssProp p) {
+	return p == CSS_PROP_COLOR || p == CSS_PROP_BACKGROUND_COLOR || (p >= CSS_PROP_BORDER_TOP_COLOR && p <= CSS_PROP_BORDER_LEFT_COLOR);
+}
+
+// A hex colour written without its `#`, as Blink reads one in quirks mode: an identifier of 3 or 6 hex digits, or a number or
+// dimension whose integer part and unit spell up to 6 (zero padded on the left: `123` is #000123). False when the value is
+// anything else.
+bool quirks_hashless_color(const CssToken *p_tokens, int p_count, CssToken &r_hash) {
+	int first = 0;
+	int last = p_count;
+	while (first < last && p_tokens[first].type == CSS_TOKEN_WHITESPACE) {
+		first++;
+	}
+	while (last > first && (p_tokens[last - 1].type == CSS_TOKEN_WHITESPACE || p_tokens[last - 1].type == CSS_TOKEN_EOF)) {
+		last--;
+	}
+	if (last - first != 1) {
+		return false;
+	}
+	const CssToken &t = p_tokens[first];
+	String digits;
+	switch (t.type) {
+		case CSS_TOKEN_IDENT:
+			digits = t.value;
+			if (digits.length() != 3 && digits.length() != 6) {
+				return false;
+			}
+			break;
+		case CSS_TOKEN_NUMBER:
+		case CSS_TOKEN_DIMENSION:
+			if (!t.number_is_integer || t.number < 0.0 || t.number >= 1000000.0) {
+				return false;
+			}
+			digits = itos((int64_t)t.number) + (t.type == CSS_TOKEN_DIMENSION ? t.value : String());
+			if (digits.length() > 6) {
+				return false;
+			}
+			while (digits.length() < 6) {
+				digits = "0" + digits;
+			}
+			break;
+		default:
+			return false;
+	}
+	for (int i = 0; i < digits.length(); i++) {
+		if (!is_hex_digit(digits[i])) {
+			return false;
+		}
+	}
+	r_hash = CssToken();
+	r_hash.type = CSS_TOKEN_HASH;
+	r_hash.value = digits;
+	return true;
+}
+
+bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx);
+
+} // namespace
+
 bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
+	if (ctx.quirks && !css_is_logical(p)) {
+		if (quirks_takes_unitless_length(p)) {
+			bool any = false;
+			int depth = 0;
+			for (int i = 0; i < p_count && !any; i++) {
+				const CssTokenType ty = p_tokens[i].type;
+				if (ty == CSS_TOKEN_FUNCTION || ty == CSS_TOKEN_OPEN_PAREN) {
+					depth++;
+				} else if (ty == CSS_TOKEN_CLOSE_PAREN) {
+					depth--;
+				} else if (ty == CSS_TOKEN_NUMBER && depth == 0 && p_tokens[i].number != 0.0) {
+					any = true;
+				}
+			}
+			if (any) {
+				// Each bare number outside a function is a length in px.
+				LocalVector<CssToken> fixed;
+				depth = 0;
+				for (int i = 0; i < p_count; i++) {
+					CssToken t = p_tokens[i];
+					if (t.type == CSS_TOKEN_FUNCTION || t.type == CSS_TOKEN_OPEN_PAREN) {
+						depth++;
+					} else if (t.type == CSS_TOKEN_CLOSE_PAREN) {
+						depth--;
+					} else if (t.type == CSS_TOKEN_NUMBER && depth == 0 && t.number != 0.0) {
+						t.type = CSS_TOKEN_DIMENSION;
+						t.value = "px";
+					}
+					fixed.push_back(t);
+				}
+				return css_apply_longhand_impl(p, fixed.ptr(), (int)fixed.size(), ctx);
+			}
+		} else if (quirks_takes_hashless_color(p)) {
+			if (css_apply_longhand_impl(p, p_tokens, p_count, ctx)) {
+				return true;
+			}
+			CssToken hash;
+			return quirks_hashless_color(p_tokens, p_count, hash) && css_apply_longhand_impl(p, &hash, 1, ctx);
+		}
+	}
+	return css_apply_longhand_impl(p, p_tokens, p_count, ctx);
+}
+
+namespace {
+
+bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, const StyleContext &ctx) {
 	p = css_logical_to_physical(p, ctx.rtl, ctx.wm);
 	ComputedStyle &s = *ctx.style;
 	TokenReader r(p_tokens, p_count);
@@ -3765,6 +3893,8 @@ bool css_apply_longhand(CssProp p, const CssToken *p_tokens, int p_count, const 
 			return false;
 	}
 }
+
+} // namespace
 
 // ---- Post-cascade fix-ups ----
 
