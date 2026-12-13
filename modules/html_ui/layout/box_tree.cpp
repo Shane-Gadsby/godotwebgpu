@@ -2360,13 +2360,8 @@ bool is_plain_block_child(const Box &p_box, const Dom &p_dom) {
 FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index) {
 	r_index = -1;
 	const Box &ob = b(p_owner);
-	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style || ob.style->is_multicol()) {
+	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style) {
 		return CHILD_REBUILD_NO;
-	}
-	for (BoxId a = ob.parent; a != INVALID_BOX; a = b(a).parent) {
-		if (b(a).style && b(a).type == BOX_BLOCK_CONTAINER && b(a).style->is_multicol()) {
-			return CHILD_REBUILD_NO; // a box in a column is moved after it is laid out
-		}
 	}
 	if (!dom.is_alive(p_child) || dom.get(p_child).type != NODE_ELEMENT || dom.get(p_child).parent != ob.node) {
 		return CHILD_REBUILD_NO;

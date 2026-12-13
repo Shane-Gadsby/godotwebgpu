@@ -147,6 +147,27 @@ struct CacheEntry {
 	bool float_dependent = false; // laid out beside floats of the formatting context it is in (they are not part of the key)
 };
 
+// What a multicol container did to the geometry of its content when it moved it into columns (MulticolState::place()), one entry per
+// thing it moved, so the next layout can put the natural geometry (the one tall flow at the column width, which is what the layout
+// cache keeps) back before it asks the content again. Everything is relative, so a container that moved as a whole after it was laid
+// out (a parent's translation) still undoes exactly.
+struct McUndo {
+	enum Kind : uint8_t {
+		SHIFT, // shift_subtree(box, d) was applied
+		FRAG, // a block cut over columns: block_fragments set, border_rect the union of them, baselines moved
+		LINES, // the line boxes of a cut inline formatting context moved by v[i]
+		TEXT, // the fragments of a text box moved by v[i]
+		INLINE, // the fragments of an inline box moved by v[i]
+		FIRST_LINE, // the first line's background fragments of the formatting context moved by v[i]
+	};
+	Kind kind = SHIFT;
+	BoxId box = INVALID_BOX;
+	Vector2 d; // SHIFT: the shift
+	Rect2 r; // FRAG: the box as laid out in one flow: its position less the union of its pieces' position, and its size
+	Vector2 baselines; // FRAG: how far the first and the last baseline moved
+	LocalVector<Vector2> v;
+};
+
 // The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
 // grid-template-columns / -rows. `sizes` are the border-box-free track breadths in px, implicit tracks included; `names` is empty
 // or holds one space-separated list of line names per line (sizes.size() + 1), only for the lines the template names. A subgrid
@@ -439,6 +460,8 @@ public:
 	// Split inlines: principal box -> the later pieces and the blocks between them. The principal box's border_rect is the
 	// union of all of them, as getBoundingClientRect() of such an element.
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
+	// What each multicol container did to its content when it placed it in columns (McUndo), by container.
+	HashMap<BoxId, LocalVector<McUndo>> mc_undo;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
 	// content-visibility: auto boxes. An element with it has its contents laid out (and painted) only while it is relevant to the user:
