@@ -1126,9 +1126,10 @@ struct InlineBuilder {
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_ATOMIC) {
 				ifc.adv[it.start] = it.w;
-				// A line may break before and after an atomic inline (ICU gives none between two object characters).
+				// A line may break before and after an atomic inline (ICU gives none between two object characters), but not between it
+				// and a space that follows it (UAX 14 LB7): that space hangs at the end of the atomic's line, so it does not start the next.
 				ifc.brk[it.start] = 1;
-				ifc.brk[it.end] = 1;
+				ifc.brk[it.end] = (it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09)) ? ifc.brk[it.end] : 1;
 			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
