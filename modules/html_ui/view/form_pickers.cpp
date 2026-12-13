@@ -555,8 +555,7 @@ String field_text(FieldKind p_k, int p_v, const String &p_type = String()) {
 				return "--"; // (Chrome shows "--:-- --" in an empty time field; the room for AM and PM is the field's, not its text's)
 			case F_WEEK:
 				return "--";
-			case F_MONTHNAME:
-			{
+			case F_MONTHNAME: {
 				int longest = 0;
 				for (int i = 1; i <= 12; i++) {
 					longest = MAX(longest, month_name(i).length());

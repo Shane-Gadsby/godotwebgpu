@@ -30,11 +30,11 @@
 
 #pragma once
 
+#include "servers/text/text_server.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_internal.h"
 #include "modules/html_ui/tests/test_html_ui_formparts.h"
-#include "servers/text/text_server.h"
 
 // Form controls with a vertical writing mode (board task 360): the control is worked out in its own frame, as a horizontal one, and turned into the page's where it is
 // drawn, hit and measured. Chrome 159 is the reference (parity fixtures form_vertical_*, the pixel look forms_vertical).
