@@ -1833,3 +1833,26 @@ step removed). It is a latent upstream hazard for any plugin that drops the last
 Test: `tests/html_pane_looks` opens `sheet_scene.tscn` with `EditorInterface.open_scene_from_path` right after the inline source
 step and checks the scene is open and the inspector shows no `HtmlDocument`; without the fix the editor dies and the run reports
 "did not finish". Proved: reverting the inspector change gives the crash, restoring it 45/45.
+
+## Layout and style performance leftovers (task 379)
+
+- **Viewport change is an incremental layout.** `LayoutEngine::layout_incremental()` no longer refuses a new viewport (`retained_viewport != viewport`).
+  With `viewport_changed` it runs step 5 only: the page is laid out again from the initial containing block with `cache_enabled`, and every box
+  that is asked what it was asked last time (`LayoutCacheKey`: available space, containing block size, forced size, style) answers from its cache
+  and is only translated. The viewport is in the keys of what reads it (the root's space, a percentage height, a fixed box's containing block). `layout_pass()`
+  stores `retained_viewport` after an incremental pass. A page in a vertical writing mode (`has_flows`) or with content-visibility boxes
+  (`has_skipped`, `has_cv_auto`) is laid out in full as before. A restyle the resize causes (vw units, media queries) marks nodes dirty as ever and
+  they are owners of the pass. Measured (`[LayoutPrereq]`, median): game UI 7.6 -> 2.3 ms, 2,000 row list 92-120 -> 2.6 ms.
+- **Paragraph cache holds what a big page needs.** `Cache::max_available()` is the larger of 4096 and twice the most paragraphs held since the cache was last
+  emptied (`held_peak`, capped at 262,144). Before, a page with more than 4,096 paragraphs emptied the whole cache every full layout, so every resize
+  shaped all its text again.
+- **`paragraph_font_key()` forgets dead fonts.** Over 4096 entries it erases the entries of fonts that are gone (an object id is never reused) and sets the next sweep at twice the size.
+  It used to mark every entry invalid and never erase, so after about 4,100 fonts had been made in one process each lookup hashed the font's bytes again: the full `[HtmlUI]` suite ran the
+  vertical bench 100x slower (303 ms against 4 ms a layout; the whole suite now takes 7 minutes, it took over an hour). `ParagraphCacheStats::font_keys_computed` counts the hashes.
+- **Child list change restyles by what the selectors read.** `StyleEngine` forces every child to restyle after `DIRTY_CHILDREN_CHANGED` only when a selector counts from the
+  end (`:nth-last-child`, `:nth-last-of-type`, `:last-of-type`, `:only-of-type`, also inside `:not()`/`:is()`: `Impl::has_structural_from_end`, scopes set it too). The Dom marks every
+  sibling of a child put in or taken before the end, and at the end the nearest element before it (`Dom::_mark_last_element_style_dirty()`, which also marks the text and part nodes between), which is all that
+  `:first-child`, `:last-child`, `:nth-child()`, `:first-of-type`, `+` and `~` can see. The UA sheet has `summary:first-of-type`, so every page used to pay: an `<li>` appended to a 2,000 row list: style 8.6 -> 0.24 ms (total 27 -> 18 ms), a row appended to the game UI's 100 row list 0.45 -> 0.1 ms.
+- **Dev tools.** `HTML_UI_PERF_PROFILE=v1|l5|vbench` (tests/test_html_ui_perf.h, `profile_fn()`) profile a viewport change, an `<li>` append and the vertical bench with the sampling profiler; the binary needs symbols
+  (relink the objects without `-s`).
+- Not done: collapsed-table scan and `split_groups` still make a layout full (`layout_incremental` bails); hit_ink O(boxes) in `compute_overflow`; ul/ol numbering per-child path; wasm cold layout.

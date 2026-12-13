@@ -246,6 +246,7 @@ private:
 	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
+	void _mark_last_element_style_dirty(NodeId p_prev);
 	NodeId _alloc_node(NodeType p_type);
 	void _unlink(NodeId p_child);
 	void _link(NodeId p_parent, NodeId p_child, NodeId p_reference);
