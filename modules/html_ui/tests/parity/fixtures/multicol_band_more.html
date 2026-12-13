@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_band_more</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{width:600px;column-gap:20px;columns:3;column-fill:auto;margin-bottom:10px;background:#eee}
+.r{display:flex}.r>div{flex:1;background:#ccf}
+.w{flex-wrap:wrap}.w>div{flex:0 0 50%}
+.g{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.g>div{background:#cfc;padding:5px}
+p{margin:0}
+.pd>div{padding:4px;border:2px solid #339;margin:3px}
+</style>
+</head>
+<body>
+<div class="mc" style="height:100px"><div class="r pd" id="a"><div id="a1">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="a2">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h<br>i<br>j<br>k</div></div><p id="az">z<br>y</p></div>
+<div class="mc" style="height:100px"><div class="r w" id="b"><div id="b1">a<br>b<br>c</div><div id="b2">a<br>b<br>c<br>d<br>e<br>f</div><div id="b3">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="b4">a<br>b</div></div><p id="bz">z</p></div>
+<div class="mc" style="height:110px"><div class="g" id="c"><div id="c1">a<br>b<br>c<br>d<br>e</div><div id="c2">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="c3">a</div><div id="c4">a<br>b</div><div id="c5">a</div><div id="c6">a<br>b<br>c<br>d<br>e<br>f</div></div><p id="cz">z</p></div>
+<div class="mc" style="height:100px;orphans:2;widows:4"><div class="r" id="d"><div id="d1"><p>a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</p></div><div id="d2"><p>a<br>b<br>c<br>d<br>e<br>f<br>g</p><p>a<br>b</p></div></div><p id="dz">z</p></div>
+<div class="mc" style="height:100px"><div class="r" id="e"><div id="e1"><p>a<br>b<br>c</p><p style="break-after:column">a<br>b</p><p>a<br>b</p></div><div id="e2"><p>a<br>b</p><p>a<br>b<br>c<br>d<br>e<br>f</p></div></div><p id="ez">z</p></div>
+<div class="mc" style="height:auto;columns:2"><div class="g" id="h" style="grid-template-columns:1fr 1fr"><div id="h1">a<br>b<br>c<br>d<br>e</div><div id="h2">a<br>b<br>c<br>d<br>e<br>f<br>g<br>h</div><div id="h3">a</div><div id="h4">a<br>b<br>c</div></div><p id="hz">z<br>y</p></div>
+</body>
+</html>

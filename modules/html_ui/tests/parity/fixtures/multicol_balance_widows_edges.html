@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_balance_widows_edges</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{width:300px;column-gap:20px;background:#eee;position:absolute}
+.b{border:3px solid #339;padding:5px;background:#ccf}
+p{margin:0}
+</style>
+</head>
+<body>
+<div class="mc" style="left:0px;top:0px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:340px;top:0px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:140px;columns:2;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:340px;top:140px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:0px;top:280px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:280px;columns:2;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:0px;top:420px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:340px;top:420px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:560px;columns:2;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:340px;top:560px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:0px;top:700px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:700px;columns:2;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:0px;top:840px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:340px;top:840px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:980px;columns:2;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:340px;top:980px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:0px;top:1120px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:1120px;columns:2;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:0px;top:1260px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:340px;top:1260px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:1400px;columns:2;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:340px;top:1400px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:0px;top:1540px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:1540px;columns:2;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:0px;top:1680px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:340px;top:1680px;columns:2;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:1820px;columns:2;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:340px;top:1820px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:0px;top:1960px;columns:2;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:1960px;columns:2;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:0px;top:2100px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:340px;top:2100px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:2240px;columns:3;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:340px;top:2240px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:0px;top:2380px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:2380px;columns:3;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2</p></div></div>
+<div class="mc" style="left:0px;top:2520px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:340px;top:2520px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:2660px;columns:3;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:340px;top:2660px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:0px;top:2800px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:2800px;columns:3;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3</p></div></div>
+<div class="mc" style="left:0px;top:2940px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:340px;top:2940px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:3080px;columns:3;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:340px;top:3080px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:0px;top:3220px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:3220px;columns:3;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4</p></div></div>
+<div class="mc" style="left:0px;top:3360px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:340px;top:3360px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:3500px;columns:3;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:340px;top:3500px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:0px;top:3640px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:3640px;columns:3;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5</p></div></div>
+<div class="mc" style="left:0px;top:3780px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:340px;top:3780px;columns:3;widows:2;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:0px;top:3920px;columns:3;widows:2;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:340px;top:3920px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+<div class="mc" style="left:0px;top:4060px;columns:3;widows:3;orphans:2"><div class="b"><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p><p>x<br>y<br>z</p></div></div>
+<div class="mc" style="left:340px;top:4060px;columns:3;widows:3;orphans:2"><div class="b"><p>x<br>y<br>z</p><p>l0<br>l1<br>l2<br>l3<br>l4<br>l5<br>l6</p></div></div>
+</body>
+</html>
