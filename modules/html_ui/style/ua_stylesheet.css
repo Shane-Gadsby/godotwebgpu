@@ -146,6 +146,8 @@ input[type=checkbox]:not([switch]):focus-visible, input[type=radio]:focus-visibl
 :is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:enabled:hover { -godot-edge-color: light-dark(#4f4f4f, #acacac) }
 :is(input:not([type]), input[type=text], input[type=password], input[type=search], input[type=number], input[type=email], input[type=url], input[type=tel], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, select):-godot-themed:disabled { background-color: light-dark(#f8f8f8, #3b3b3b); -godot-edge-color: light-dark(#d0d0d0, #626262) }
 select:-godot-themed:disabled { background-color: light-dark(#fafafa, #2e2e2e); -godot-edge-color: light-dark(#dddddd, #4a4a4a) }
+/* a disabled list box keeps its white field (Chrome 159) */
+select:-godot-themed:disabled:is([multiple], [size]:not([size="0"]):not([size="1"])) { background-color: light-dark(#ffffff, #2e2e2e); -godot-edge-color: light-dark(#e2e2e2, #4a4a4a) }
 button:-godot-themed, input[type=button]:-godot-themed, input[type=submit]:-godot-themed, input[type=reset]:-godot-themed, input[type=color]:-godot-themed, input[type=file]:-godot-themed::file-selector-button { border-color: transparent; border-radius: 3px; background-color: ButtonFace; -godot-edge-color: light-dark(#767676, #6b6b6b) }
 button:-godot-themed:enabled:hover, input[type=button]:-godot-themed:enabled:hover, input[type=submit]:-godot-themed:enabled:hover, input[type=reset]:-godot-themed:enabled:hover, input[type=color]:-godot-themed:enabled:hover, input[type=file]:-godot-themed::file-selector-button:enabled:hover { background-color: light-dark(#e5e5e5, #7b7b7b); -godot-edge-color: light-dark(#4f4f4f, #7b7b7b) }
 button:-godot-themed:enabled:active, input[type=button]:-godot-themed:enabled:active, input[type=submit]:-godot-themed:enabled:active, input[type=reset]:-godot-themed:enabled:active, input[type=color]:-godot-themed:enabled:active, input[type=file]:-godot-themed::file-selector-button:enabled:active { background-color: light-dark(#f5f5f5, #616161); -godot-edge-color: light-dark(#8d8d8d, #616161); border-style: solid }
@@ -165,7 +167,7 @@ select:-godot-native-auto::-godot-select-text, select:-godot-native-auto::-godot
 select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
 select:-godot-native-auto::-godot-select-text { padding-block: 1px; padding-inline: 0; margin-inline-start: 4px }
 select::-godot-select-sizer { display: block; block-size: 0; overflow: hidden; visibility: hidden; white-space: pre }
-select::-godot-select-list { display: block; overflow: auto; white-space: pre }
+select::-godot-select-list { display: block; overflow: hidden scroll; white-space: pre; scrollbar-width: inherit; scrollbar-color: inherit }
 select:-godot-native-auto::picker-icon { display: block; flex: none; width: 16px; position: relative }
 select:-godot-native-auto::picker-icon::before, select:-godot-native-auto::picker-icon::after { content: ""; position: absolute; height: 2.04px; background-color: currentcolor }
 select:-godot-native-auto::picker-icon::before { left: 3.08px; top: -0.3px; width: 6.63px; transform: rotate(44.2deg) }

@@ -638,6 +638,46 @@ struct MulticolState {
 		}
 	}
 
+	// A table row a column cut passes through is laid out with its cells aligned to the top, whatever their vertical-align says (Chrome 159:
+	// fragmentation takes the alignment away). Marks the cells of the rows between p_first and p_last (and unmarks the others); true when a mark
+	// changed, which asks for the run to be laid out again.
+	bool mark_cut_rows(BoxId p_first, BoxId p_last, const LocalVector<float> &p_starts) {
+		bool changed = false;
+		LocalVector<BoxId> stack;
+		for (BoxId k = p_first;; k = ctx.b(k).next_sibling) {
+			stack.push_back(k);
+			if (k == p_last) {
+				break;
+			}
+		}
+		while (!stack.is_empty()) {
+			const BoxId id = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &bx = ctx.b(id);
+			if (bx.style && bx.style->display == DISPLAY_TABLE_ROW) {
+				float top, bottom;
+				item_extent(id, top, bottom);
+				bool cut = false;
+				for (uint32_t i = 1; i < p_starts.size() && !cut; i++) {
+					cut = top < p_starts[i] - MC_EPS && bottom > p_starts[i] + MC_EPS;
+				}
+				for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+					Box &cell = ctx.b(c);
+					if (cell.frag_top != cut) {
+						cell.frag_top = cut;
+						changed = true;
+					}
+				}
+			}
+			for (BoxId c = bx.first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				if (ctx.b(c).type != BOX_TEXT) {
+					stack.push_back(c);
+				}
+			}
+		}
+		return changed;
+	}
+
 	// The extent an item takes in its band: its border box, and for a table row the cells it holds (a cell may span further rows).
 	void item_extent(BoxId p_id, float &r_top, float &r_bottom) {
 		const Box &bx = ctx.b(p_id);
@@ -1353,23 +1393,35 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			BlockMargins m;
 			bool run_empty = true;
 			const float y0 = cursor;
-			const float h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
-			float end = y0 + h;
-			if (!fc.floats.is_empty()) {
-				end = MAX(end, fc.max_bottom());
-			}
-			mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
-			end -= mc.trail_slack;
-			LocalVector<McCandidate> cands;
-			mc.collect_sequence(c, last, false, cands);
-			float avail = INFINITY;
-			if (p_cb_height >= 0.0f) {
-				avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
-			} else if (p_max_content_h >= 0.0f) {
-				avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
-			}
+			float h = 0.0f, end = 0.0f;
 			McFill fill;
-			const float hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
+			float hcol = 0.0f;
+			// The run is laid out, cut into columns, and laid out again once if the cuts went through table rows (their cells then align to the top).
+			for (int pass = 0; pass < 2; pass++) {
+				fc = FloatContext();
+				m = BlockMargins();
+				run_empty = true;
+				h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
+				end = y0 + h;
+				if (!fc.floats.is_empty()) {
+					end = MAX(end, fc.max_bottom());
+				}
+				mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
+				end -= mc.trail_slack;
+				LocalVector<McCandidate> cands;
+				mc.collect_sequence(c, last, false, cands);
+				float avail = INFINITY;
+				if (p_cb_height >= 0.0f) {
+					avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
+				} else if (p_max_content_h >= 0.0f) {
+					avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
+				}
+				fill = McFill();
+				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
+				if (!mc.mark_cut_rows(c, last, fill.starts) || pass == 1) {
+					break;
+				}
+			}
 			for (BoxId k = c;; k = b(k).next_sibling) {
 				mc.place(k);
 				if (k == last) {
