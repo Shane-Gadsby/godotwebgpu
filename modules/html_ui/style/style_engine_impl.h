@@ -383,7 +383,7 @@ struct StyleEngine::Impl {
 	bool viewport_dependent = false;
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
-	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.
+	bool has_structural_from_end = false; // A structural pseudo-class that counts from the end (:nth-last-child, :last-of-type, :only-of-type): a child added or taken at the end restyles every sibling.
 	bool has_structural_nonsubject = false; // ... that a selector reads through a combinator or an argument: descendants of restyled siblings restyle too.
 	// @layer, @scope, @starting-style (see DeclSet).
 	LocalVector<LayerNode> layer_nodes; // 0: the root, i.e. unlayered.
