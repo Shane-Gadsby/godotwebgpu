@@ -37,10 +37,12 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/string/translation_server.h"
+#include "core/variant/typed_array.h"
 #include "editor/docks/inspector_dock.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/gui/editor_spin_slider.h"
 #include "editor/inspector/editor_inspector.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_settings.h"
@@ -350,7 +352,8 @@ void StylesheetLinkButton::_update() {
 		return;
 	}
 	const LinkTarget target = StylesheetLinks::parse_expression(expression);
-	set_text(chip ? vformat("%s  =  %s", target.expression, _value_text(_value_of(object, info.name))) : component);
+	// A component's line starts with its name: `x: var(--gap)  =  12`.
+	set_text(chip ? vformat("%s%s  =  %s", component.is_empty() ? String() : component + ": ", target.expression, _value_text(_value_of(object, info.name))) : component);
 	set_modulate(Color(1, 1, 1, 1));
 	if (!chip) {
 		// A tinted plate behind the icon: the one mark a font's row has, which has no line under it.
@@ -571,6 +574,8 @@ void StylesheetLinkEditor::_decorate_components(EditorProperty *p_editor, Object
 	}
 	static const char *names[] = { "x", "y", "z", "w" };
 	bool any_linked = false;
+	Vector<int> linked_components;
+	Vector<String> linked_expressions;
 	for (int i = 0; i < count; i++) {
 		PropertyInfo component = p_info;
 		component.type = ints ? Variant::INT : Variant::FLOAT;
@@ -586,10 +591,43 @@ void StylesheetLinkEditor::_decorate_components(EditorProperty *p_editor, Object
 		StylesheetLinkButton *button = memnew(StylesheetLinkButton);
 		button->setup(p_object, component, kind, link, false, nullptr, String());
 		p_editor->add_inline_control(button, EditorProperty::INLINE_CONTROL_RIGHT);
-		any_linked = any_linked || !link.is_empty();
+		if (!link.is_empty()) {
+			any_linked = true;
+			linked_components.push_back(i);
+			linked_expressions.push_back(link);
+		}
 	}
-	if (any_linked) {
-		p_editor->add_theme_color_override(SNAME("property_color"), p_editor->get_theme_color(SNAME("accent_color"), SNAME("Editor")));
+	if (!any_linked) {
+		return;
+	}
+	const Color accent = p_editor->get_theme_color(SNAME("accent_color"), SNAME("Editor"));
+	p_editor->add_theme_color_override(SNAME("property_color"), accent);
+	// A linked component reads as read-only, as a linked row does (its value is the variable's: an edit here would be undone by the next
+	// edit of the sheet); the others stay editable. The row's spin sliders are its components in order.
+	TypedArray<::Node> sliders = p_editor->find_children("*", "EditorSpinSlider", true, false);
+	for (int index : linked_components) {
+		if (index < sliders.size()) {
+			if (EditorSpinSlider *slider = Object::cast_to<EditorSpinSlider>(static_cast<Object *>(sliders[index]))) {
+				slider->set_read_only(true);
+				slider->add_theme_color_override(SNAME("label_color"), accent);
+			}
+		}
+	}
+	// The line under the row names each linked component's variable and value, unless the row already has a bottom editor (the wide
+	// layout of a Vector3 has: its buttons are named by their component instead).
+	if (!p_editor->get_bottom_editor()) {
+		VBoxContainer *chips = memnew(VBoxContainer);
+		for (int i = 0; i < linked_components.size(); i++) {
+			PropertyInfo component = p_info;
+			component.type = ints ? Variant::INT : Variant::FLOAT;
+			component.name = p_info.name + ":" + names[linked_components[i]];
+			const LinkKind kind = StylesheetLinks::kind_for_property(component.type, component.hint, component.hint_string, component.name);
+			StylesheetLinkButton *chip = memnew(StylesheetLinkButton);
+			chip->setup(p_object, component, kind, linked_expressions[i], true, nullptr, String());
+			chips->add_child(chip);
+		}
+		p_editor->add_child(chips);
+		p_editor->set_bottom_editor(chips);
 	}
 }
 
