@@ -539,6 +539,7 @@ String lang_format_editorconfig_keys() {
 		   "html_keep_line_breaks = true | false (default true)\n"
 		   "html_keep_line_breaks_in_text = true | false (default true)\n"
 		   "html_align_attributes = true | false (default true)\n"
+		   "html_render_safe = true | false (default true: white space that would show on the page is not added or removed)\n"
 		   "continuation_indent_size = <n> (columns, default 8)\n"
 		   "css_hex_color_case = keep | lower | upper (default keep)\n";
 }
@@ -668,6 +669,8 @@ bool lang_format_set_option(LangFormatOptions &r_options, const String &p_key, c
 		r_options.html_keep_line_breaks_in_text = p_value == "true";
 	} else if (p_key == "html_align_attributes") {
 		r_options.html_align_attributes = p_value == "true";
+	} else if (p_key == "html_render_safe") {
+		r_options.html_render_safe = p_value != "false";
 	} else if (p_key == "continuation_indent_size") {
 		r_options.continuation_indent = CLAMP(p_value.to_int(), 0, 40);
 	} else if (p_key == "css_hex_color_case") {

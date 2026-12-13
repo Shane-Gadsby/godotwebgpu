@@ -66,6 +66,10 @@ struct LangFormatOptions {
 	bool html_keep_line_breaks = true; // "Keep line breaks".
 	bool html_keep_line_breaks_in_text = true; // "Keep line breaks in text".
 	bool html_align_attributes = true; // "Align attributes".
+	// True keeps the page rendering as it did: no white space is added where it would show (between text and an element that may leave
+	// the flow, between inline things, in a page that makes elements inline) and none that shows is removed. False lays the page out
+	// exactly as Rider does, whatever that does to the page.
+	bool html_render_safe = true;
 	int continuation_indent = 8; // Columns a wrapped attribute is indented by when no attribute is there to align with.
 	LangHexCase hex_case = HEX_CASE_KEEP;
 	String eol; // "\n" or "\r\n"; empty keeps the first line break of the text.

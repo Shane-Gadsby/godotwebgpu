@@ -85,6 +85,7 @@ enum HfWrapType : uint8_t {
 struct HfWrap {
 	HfWrapType type = HW_NORMAL;
 	bool first = true; // Wrap the first element too.
+	bool candidate_only = false; // A place to go back to when a later leaf runs over, not one to break at when this leaf does.
 	int offset = -1; // Index of the first leaf this wrap was met at.
 };
 
@@ -127,6 +128,7 @@ struct HfLeaf {
 	bool f_safe = false;
 	bool lf_initially = false;
 	int line_indent = 0; // The indentation of the line the leaf is on.
+	bool guard = false; // White space here shows on the page: none is added, and what there is is not removed.
 };
 
 struct HfTag {
@@ -202,6 +204,7 @@ class HtmlLayout {
 	int keep_blank = 2;
 
 	bool inline_risk = false; // The page makes something inline: no white space is added where there was none.
+	bool flow_risk = false; // The page takes blocks out of the flow (position: absolute or fixed, float): a block between two pieces of text is no line break.
 	bool text_risk = false; // The page keeps white space somewhere (white-space: pre, pre-wrap, ...): text is left as written.
 
 	Vector<HfLeaf> L;
@@ -231,7 +234,7 @@ public:
 		keep_blank = opt.html_blank_lines_max;
 		const String lower = src.to_lower();
 		int from = 0;
-		while (true) {
+		while (opt.html_render_safe) {
 			const int at = lower.find("display", from);
 			if (at < 0) {
 				break;
@@ -247,8 +250,30 @@ public:
 				break;
 			}
 		}
+		for (const char *property : { "position", "float" }) {
+			from = 0;
+			const bool is_float = String(property) == "float";
+			while (opt.html_render_safe && !flow_risk) {
+				const int at = lower.find(property, from);
+				if (at < 0) {
+					break;
+				}
+				from = at + String(property).length();
+				int i = from;
+				while (i < lower.length() && (is_ws(lower[i]) || lower[i] == ':')) {
+					i++;
+				}
+				const String rest = lower.substr(i, 8);
+				if (i == from) {
+					continue; // Not a declaration: a word that starts with it.
+				}
+				if (is_float ? (!rest.begins_with("none") && !rest.is_empty() && is_ascii_alphabet_char(rest[0])) : (rest.begins_with("absolute") || rest.begins_with("fixed"))) {
+					flow_risk = true;
+				}
+			}
+		}
 		from = 0;
-		while (true) {
+		while (opt.html_render_safe) {
 			const int at = lower.find("white-space", from);
 			if (at < 0) {
 				break;
@@ -295,6 +320,48 @@ private:
 	// ---- The platform's HtmlPolicy ----
 
 	bool _is_inline(int p_node) const { return inline_set.has(tree.nodes[p_node].tag); }
+
+	// Elements that are blocks by the user agent style sheet (and the ones that show nothing): white space around one changes nothing
+	// on the page. Everything else, a component's tag included, is part of the line it stands in.
+	static bool _is_ua_block(const String &p_tag) {
+		static const char *const tags[] = { "address", "article", "aside", "base", "blockquote", "body", "caption", "colgroup", "dd", "details", "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "legend", "li", "link", "main", "menu", "meta", "nav", "noscript", "ol", "optgroup", "option", "p", "param", "pre", "script", "search", "section", "source", "summary", "style", "table", "tbody", "td", "template", "tfoot", "th", "thead", "title", "tr", "track", "ul", nullptr };
+		for (int i = 0; tags[i]; i++) {
+			if (p_tag == tags[i]) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool _is_block_item(const CItem &p_item) const {
+		return p_item.kind == CItem::DIRECTIVE || (p_item.kind == CItem::TAG && _is_ua_block(tree.nodes[p_item.node].tag));
+	}
+
+	// Does white space between p_a and p_b (the start or the end of the container when null) show on the page? Between two siblings
+	// it does unless they are elements and one is a block; a text next to an element never gets any it had not (an out-of-flow block
+	// would put it between the two halves of a line).
+	bool _sensitive(const CItem *p_a, const CItem *p_b, int p_container) const {
+		if (!opt.html_render_safe) {
+			return false;
+		}
+		if (!p_a || !p_b) {
+			if ((p_a && _is_block_item(*p_a)) || (p_b && _is_block_item(*p_b))) {
+				return false;
+			}
+			// The edges of a block (or of a button, whose content is a block of its own) collapse their white space.
+			const String &tag = p_container > 0 ? tree.nodes[p_container].tag : String();
+			return !(p_container == 0 || _is_ua_block(tag) || _is_structural(tag) || tag == "button");
+		}
+		if (p_a->is_text() || p_b->is_text()) {
+			// Text and a block that stays in the flow: the block ends the line, and white space at the end of a line is not shown.
+			const CItem *other = p_a->is_text() ? p_b : p_a;
+			return !(!flow_risk && other->kind == CItem::TAG && _is_ua_block(tree.nodes[other->node].tag));
+		}
+		if (_is_block_item(*p_a) || _is_block_item(*p_b)) {
+			return false;
+		}
+		return !(p_container > 0 && _is_structural(tree.nodes[p_container].tag));
+	}
 
 	// The elements an element holds (`getSubTags()`).
 	Vector<int> _sub_tags(int p_node) {
@@ -351,7 +418,7 @@ private:
 	// Rider's "keep white spaces inside", and (so the page reads the same) the elements whose white space the page itself keeps.
 	bool _keep_ws_here(int p_node) const {
 		const String &tag = tree.nodes[p_node].tag;
-		if (keep_ws_set.has(tag) || tag == "listing" || tag == "xmp" || tag == "plaintext") {
+		if (keep_ws_set.has(tag) || (opt.html_render_safe && (tag == "listing" || tag == "xmp" || tag == "plaintext"))) {
 			return true;
 		}
 		return text_risk && !_is_structural(tag) && tag != "body" && _has_text_child(p_node);
@@ -926,8 +993,12 @@ private:
 					sp = _safe(keep_lb);
 				}
 			}
+			const int before = L.size();
 			if (!_build_item(items[i], items, i, sp, 0, -1, -1)) {
 				return false;
+			}
+			if (before < L.size()) {
+				L.write[before].guard = _sensitive(i > 0 ? &items[i - 1] : nullptr, &items[i], 0);
 			}
 		}
 		return error.is_empty();
@@ -1111,8 +1182,12 @@ private:
 				if (i > 0) {
 					sp = _content_spacing(items, i - 1, i, p_node);
 				}
+				const int before = L.size();
 				if (!_build_item(items[i], items, i, sp, child_own, tag_index, text_wrap)) {
 					return false;
+				}
+				if (before < L.size()) {
+					L.write[before].guard = _sensitive(i > 0 ? &items[i - 1] : nullptr, &items[i], p_node);
 				}
 			}
 			last_leaf = L.size() - 1;
@@ -1144,8 +1219,15 @@ private:
 			while (i < n.end_tag_span.end && !is_ws(src[i]) && src[i] != '>') {
 				i++;
 			}
-			const int wrap = _has_sub_tags(p_node) ? _new_wrap(HW_NORMAL, true) : -1;
+			// The end tag of an element with elements in it breaks where the line is full; one without is only a place to go back to
+			// when its name or `>` runs over (as Rider does, whatever the platform's source says).
+			const int wrap = _new_wrap(HW_NORMAL, true);
+			W.write[wrap].candidate_only = !_has_sub_tags(p_node);
 			const int end_lt = _add(n.end_tag_span.begin, n.end_tag_span.begin + 2, sp, wrap, 0, tag_index);
+			const bool has_content = last_leaf != desc_start_last;
+			if (n.tag != "script" && n.tag != "style") {
+				L.write[end_lt].guard = _sensitive(has_content ? &items[items.size() - 1] : nullptr, nullptr, p_node);
+			}
 			if (sp.dependent) {
 				L.write[end_lt].sp.dep_first = lt;
 			}
@@ -1404,7 +1486,7 @@ private:
 			// getWrapToBeUsed()
 			if (candidate == p_i) {
 				wrap = wrap_id;
-			} else if (_wrap_is_suitable(wrap_id, p_i)) {
+			} else if (!W[wrap_id].candidate_only && _wrap_is_suitable(wrap_id, p_i)) {
 				if (W[wrap_id].type == HW_ALWAYS) {
 					wrap = wrap_id;
 				} else if (_line_over(p_i)) {
@@ -1419,7 +1501,7 @@ private:
 			candidate = -1;
 		} else if (wrap_id >= 0) {
 			// isCandidateToBeWrapped()
-			if (_wrap_is_suitable(wrap_id, p_i) && W[wrap_id].type == HW_NORMAL && !_is_read_only(p_i)) {
+			if (_wrap_is_suitable(wrap_id, p_i) && W[wrap_id].type == HW_NORMAL && !_is_read_only(p_i) && !(W[wrap_id].candidate_only && _line_over(p_i))) {
 				candidate = p_i;
 			}
 		}
@@ -1465,7 +1547,7 @@ private:
 			b.lf_initially = b.o_lf > 0;
 			b.f_ro = b.sp.read_only;
 			// A page that makes something inline must not get white space where it has none (and keeps what it has).
-			b.f_safe = b.sp.safe || (inline_risk && !b.first && !b.sp.read_only);
+			b.f_safe = b.sp.safe || ((inline_risk || b.guard) && !b.first && !b.sp.read_only);
 		}
 		int cur = 0;
 		int guard = 0;
@@ -1559,6 +1641,7 @@ private:
 					const int base = (_contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag)) / unit;
 					w.wrap_level = 0;
 					css.inline_start = true;
+					css.verbatim_comments = true;
 					if (!css.run(base)) {
 						return _fail(css.error_offset, css.error);
 					}

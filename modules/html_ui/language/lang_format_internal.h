@@ -338,6 +338,7 @@ public:
 	String error;
 	int error_offset = -1;
 	bool inline_start = false; // The first thing of the sheet goes where the writer is, with no line break before it.
+	bool verbatim_comments = false; // The lines of a comment stay as they are (Rider leaves them in a <style>).
 
 	CssFormatter(const String &p_src, const LangFormatOptions &p_opt, FormatWriter &p_writer, const Vector<LangToken> &p_tokens, int p_region_begin) :
 			src(p_src), opt(p_opt), w(p_writer), T(p_tokens), n(p_tokens.size()), region_begin(p_region_begin) {}
@@ -379,7 +380,11 @@ private:
 	void _emit_token(int p_i) {
 		const LangToken &t = T[p_i];
 		if (t.kind == TOKEN_CSS_COMMENT) {
-			w.emit_comment(t.begin, t.end);
+			if (verbatim_comments) {
+				w.emit_verbatim(t.begin, t.end);
+			} else {
+				w.emit_comment(t.begin, t.end);
+			}
 		} else if (t.kind == TOKEN_CSS_VALUE_URL && src.substr(t.begin, t.end - t.begin).to_lower().begins_with("url(") && src[t.end - 1] == ')') {
 			// url( a.png ): the white space inside the parentheses goes, as Rider does.
 			w.lit(src.substr(t.begin, 4) + src.substr(t.begin + 4, t.end - t.begin - 5).strip_edges() + ")");
