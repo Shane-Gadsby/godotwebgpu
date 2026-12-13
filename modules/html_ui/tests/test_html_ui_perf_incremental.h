@@ -881,6 +881,19 @@ static Vector<BigDoc> make_big_owner_docs() {
 	nested += "</div>";
 	add("nested owners", nested,
 			{ { "bn1a", "c", "card big" }, { "bn1a", "c", "card" }, { "bn1", "c", "hid" }, { "bn1", "c", "card" }, { "bnn2", "c", "item pad" }, { "bnn2", "c", "item" }, { "bn3", "s", "padding: 12px" }, { "bn3a", "s", "display: none" }, { "bn3", "s", "" }, { "bn3a", "s", "" }, { "bn4b", "s", "display: none" }, { "bn4", "s", "display: none" }, { "bn4b", "s", "" }, { "bn4", "s", "" }, { "bnn5", "s", "width: 120px" }, { "bn5", "s", "margin: 10px" }, { "bnn5", "s", "" }, { "bn5", "s", "" } });
+	// Absolutely positioned children are replaced alone (a status label, a tooltip, a HUD counter beside a long list).
+	const char *abs_style = "position: absolute; left: 12px; top: 7px";
+	String absdoc = "<div id='ba' class='card'>";
+	for (int i = 0; i < 12; i++) {
+		if (i % 3 == 1) {
+			absdoc += vformat("<div id='ba%d' class='item' style='%s'><span id='bat%d'>cell %d</span><div class='ib'>x</div></div>", i, abs_style, i, i);
+		} else {
+			absdoc += big_item("ba", i);
+		}
+	}
+	absdoc += "</div><div id='baafter'>after</div><div id='bz' style='position: relative'><div id='bz0' class='item' style='position: absolute; right: 4px; bottom: 4px'><span id='bzt0'>x</span></div><div id='bz1' class='item'>y</div></div>";
+	add("absolutely positioned children", absdoc,
+			{ { "ba1", "c", "item big" }, { "ba1", "c", "item" }, { "bat1", "t", LONG_TEXT }, { "bat1", "t", "short" }, { "ba4", "s", "position: absolute; left: 30px; top: 7px; width: 90px" }, { "ba4", "s", "position: absolute; left: 12px; top: 7px" }, { "bat4", "t", LONG_TEXT }, { "ba7", "s", "position: absolute; left: 12px; top: 7px; display: none" }, { "ba7", "s", "position: absolute; left: 12px; top: 7px" }, { "ba10", "s", "position: absolute; right: 3px; top: 3px" }, { "bat10", "t", "moved" }, { "ba3", "s", "position: absolute; left: 5px; top: 5px" }, { "ba3", "s", "" }, { "ba1", "s", "position: fixed; left: 40px; top: 20px" }, { "bat1", "t", LONG_TEXT }, { "ba1", "s", "position: absolute; left: 12px; top: 7px" }, { "bzt0", "t", "a longer label for the corner" }, { "bz0", "s", "position: absolute; right: 40px; bottom: 4px" }, { "bz0", "s", "position: absolute; right: 4px; bottom: 4px" }, { "bz1", "s", "position: absolute; left: 3px; top: 3px" }, { "bz1", "s", "" } });
 	return docs;
 }
 
@@ -895,6 +908,10 @@ TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only th
 			const String diff = page.diff_from_scratch();
 			CHECK_MESSAGE(diff.is_empty(), vformat("%s after %s %s '%s': %s", d.name, e.id, e.kind, e.value, diff));
 		}
+		if (String(d.name) == "absolutely positioned children") {
+			// The edits of its absolutely positioned children (text, class, size) replace each one alone, not the whole owner.
+			CHECK_MESSAGE(page.tree.child_kind_counts[0] >= 11, vformat("only %d absolutely positioned or plain children were replaced alone", (int)page.tree.child_kind_counts[0]));
+		}
 		replaced += page.tree.child_kind_counts[0];
 		removed += page.tree.child_kind_counts[1];
 		inserted += page.tree.child_kind_counts[2];
@@ -905,7 +922,7 @@ TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only th
 		run_random(d.name, d.html, seed++, 100, true);
 	}
 	// The edits above reach every way of rebuilding one child alone (and the owners that cannot).
-	CHECK_MESSAGE(replaced >= 20, vformat("only %d children were replaced alone", (int)replaced));
+	CHECK_MESSAGE(replaced >= 30, vformat("only %d children were replaced alone", (int)replaced));
 	CHECK_MESSAGE(removed >= 8, vformat("only %d children were removed alone", (int)removed));
 	CHECK_MESSAGE(inserted >= 8, vformat("only %d children were inserted alone", (int)inserted));
 	CHECK_MESSAGE(owners >= 5, vformat("only %d owners were rebuilt whole", (int)owners));
