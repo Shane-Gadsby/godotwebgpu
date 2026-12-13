@@ -144,7 +144,7 @@ static const PropertyRow property_rows[] = {
 	{ "grid-auto-columns", "<track-size>+", "The size of columns the grid creates on its own when items land outside the explicit ones.", 1, LANG_SUPPORT_SUPPORTED, "" },
 	{ "grid-auto-rows", "<track-size>+", "The size of rows the grid creates on its own when items land outside the explicit ones.", 1, LANG_SUPPORT_SUPPORTED, "" },
 	{ "grid-auto-flow", "[ row | column ] || dense", "How items without a set place are poured into the grid: row by row or column by column, with or without back-filling holes.", 1, LANG_SUPPORT_SUPPORTED, "" },
-	{ "grid-lanes-direction", "normal | row | column", "For display: grid-lanes, whether the items are packed into column lanes or row lanes.", 1, LANG_SUPPORT_PARTIAL, "row is read but laid out as a plain grid." },
+	{ "grid-lanes-direction", "normal | row | column", "For display: grid-lanes, whether the items are packed into column lanes or row lanes.", 1, LANG_SUPPORT_SUPPORTED, "" },
 	{ "flow-tolerance", "normal | <length-percentage> | infinite", "How much shorter than the shortest lane another lane may be and still take the next item, in a grid-lanes or masonry layout (a percentage is of the container's width for lanes that are columns, infinite deals the items out in order).", 1, LANG_SUPPORT_SUPPORTED, "" },
 	{ "grid-row-start", "auto | <custom-ident> | [ <integer> && <custom-ident>? ] | [ span && [ <integer> || <custom-ident> ] ]", "The grid line where an item's row placement begins.", 1, LANG_SUPPORT_SUPPORTED, "" },
 	{ "grid-row-end", "auto | <custom-ident> | [ <integer> && <custom-ident>? ] | [ span && [ <integer> || <custom-ident> ] ]", "The grid line where an item's row placement ends.", 1, LANG_SUPPORT_SUPPORTED, "" },
