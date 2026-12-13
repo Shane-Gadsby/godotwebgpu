@@ -165,6 +165,16 @@
    "text": []
   },
   {
+   "path": "html>body>div:nth-child(2)>input:nth-child(4)",
+   "id": "wk",
+   "tag": "input",
+   "x": 187,
+   "y": 10,
+   "w": 24,
+   "h": 162,
+   "text": []
+  },
+  {
    "path": "html>body>div:nth-child(3)",
    "id": "w3",
    "tag": "div",
@@ -285,27 +295,47 @@
    "text": []
   },
   {
-   "path": "html>body>div:nth-child(4)>input:nth-child(3)",
-   "id": "dtl",
-   "tag": "input",
-   "x": 496,
-   "y": 10,
-   "w": 24,
-   "h": 231,
+   "path": "html>body>div:nth-child(5)",
+   "id": "w5",
+   "tag": "div",
+   "x": 460,
+   "y": 270,
+   "w": 60,
+   "h": 300,
    "text": []
   },
   {
-   "path": "html>body>div:nth-child(4)>input:nth-child(4)",
+   "path": "html>body>div:nth-child(5)>input:nth-child(1)",
+   "id": "dtl",
+   "tag": "input",
+   "x": 490,
+   "y": 270,
+   "w": 24,
+   "h": 174,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)",
+   "id": "w6",
+   "tag": "div",
+   "x": 540,
+   "y": 270,
+   "w": 60,
+   "h": 300,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(6)>input:nth-child(1)",
    "id": "tm",
    "tag": "input",
-   "x": 463.203,
-   "y": 10,
+   "x": 567.203,
+   "y": 270,
    "w": 26.797,
    "h": 110.797,
    "text": []
   },
   {
-   "path": "html>body>div:nth-child(5)",
+   "path": "html>body>div:nth-child(7)",
    "id": "d1",
    "tag": "div",
    "x": 620,
@@ -315,7 +345,7 @@
    "text": []
   },
   {
-   "path": "html>body>div:nth-child(5)>input:nth-child(1)",
+   "path": "html>body>div:nth-child(7)>input:nth-child(1)",
    "id": "i1",
    "tag": "input",
    "x": 620,

@@ -1477,7 +1477,7 @@ float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_
 				text += dom.get(t).text;
 			}
 		}
-		const float pad = cs->padding[1].px + cs->padding[3].px;
+		const float pad = frame_vertical(frame_of_writing_mode(p_style.writing_mode)) ? cs->padding[0].px + cs->padding[2].px : cs->padding[1].px + cs->padding[3].px; // along the line
 		float w = width_of(text);
 		shown += w + pad;
 		const String *candidates = dom.get_attribute(c, StringName("data-godot-widest"));
@@ -1491,7 +1491,9 @@ float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_
 
 	// Blink rounds the sum up to a whole pixel. This font's widths are a few hundredths of a pixel off Skia's per string, so a sum within
 	// 0.08 px above a whole pixel stays on it.
-	return MAX(0.0f, Math::ceil(widest - 0.08f) - shown);
+	// (The area's own padding along the line, which a horizontal one has none of, is part of the room Chrome gives it.)
+	const float own_padding = frame_vertical(frame_of_writing_mode(p_style.writing_mode)) ? p_style.padding[0].px + p_style.padding[2].px : 0.0f;
+	return MAX(0.0f, Math::ceil(widest - 0.08f) - shown - own_padding);
 }
 
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
@@ -1633,7 +1635,14 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		if (slack > 0.0f) {
 			ComputedStyle *padded = memnew(ComputedStyle);
 			*padded = *p_style;
-			padded->padding[1].px += slack;
+			// the room goes after the last field: at the right of a horizontal area, at the bottom of one that runs down the page (the top in
+			// sideways-lr, and when the direction is right to left)
+			const uint8_t frame = frame_of_writing_mode(p_style->writing_mode);
+			int end_side = 1;
+			if (frame_vertical(frame)) {
+				end_side = (frame == FRAME_SLR) != (p_style->direction == DIRECTION_RTL) ? 0 : 2;
+			}
+			padded->padding[end_side].px += slack;
 			p_ctx.tree.anonymous_styles.push_back(padded);
 			p_ctx.b(id).style = padded;
 		}

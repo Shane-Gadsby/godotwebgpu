@@ -785,6 +785,10 @@ static Ref<Font> vary_system_font(const Ref<Font> &p_font, const Dictionary &p_v
 
 // p_probe: -1 for the chain every face of a composite face is in; a code point for the chain that draws it (faces whose
 // unicode-range lacks it are left out).
+namespace {
+void note_font_chain(const Ref<Font> &p_font); // remembers the face behind each of its RIDs (font_em_split())
+}
+
 static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_t p_probe = -1) {
 	State &s = state();
 	uint64_t fast_key = ((uint64_t)(uint32_t)p_style.font_weight << 8 | (uint64_t)p_style.font_style) * 0x9E3779B97F4A7C15ull;
@@ -949,6 +953,7 @@ static Ref<Font> resolve_chain(const ComputedStyle &p_style, bool p_msdf, int64_
 	wrapper->set_fallbacks(fallbacks);
 	result = wrapper;
 	s.cache[key] = result;
+	note_font_chain(result);
 	s.fast_cache[fast_key] = result;
 	return result;
 }
@@ -1217,6 +1222,62 @@ VerticalEm font_vertical_em(const Ref<Font> &p_font, int p_face_index) {
 	return out;
 }
 
+// The face behind every text server font RID of a font chain, and the chains already read. A glyph run names the face it was shaped
+// with, and the chain it came from may not be the one the style resolves to now (shaped text is shared between views), so the faces are
+// remembered by RID as chains are seen. An id is validated against the object database when read: the text server hands a freed RID out again,
+// and the chain that took it registers it anew.
+HashMap<uint64_t, ObjectID> &rid_file_map() {
+	static HashMap<uint64_t, ObjectID> *c = memnew((HashMap<uint64_t, ObjectID>));
+	return *c;
+}
+
+HashSet<ObjectID> &seen_chains() {
+	static HashSet<ObjectID> *c = memnew((HashSet<ObjectID>));
+	return *c;
+}
+
+void register_font_chain(const Ref<Font> &p_font, int p_depth) {
+	if (p_font.is_null() || p_depth > 8) {
+		return;
+	}
+	const RID rid = p_font->_get_rid();
+	const Ref<FontFile> ff = primary_font_file(p_font);
+	if (rid.is_valid() && ff.is_valid()) {
+		rid_file_map()[rid.get_id()] = ff->get_instance_id();
+	}
+	TypedArray<Font> fallbacks = p_font->get_fallbacks();
+	for (int i = 0; i < fallbacks.size(); i++) {
+		register_font_chain(fallbacks[i], p_depth + 1);
+	}
+	Ref<Font> base;
+	if (Ref<FontVariation> fv = p_font; fv.is_valid()) {
+		base = fv->get_base_font();
+	} else if (Ref<SystemFont> sf = p_font; sf.is_valid()) {
+		base = sf->get_base_font();
+	}
+	register_font_chain(base, p_depth + 1);
+}
+
+void note_font_chain(const Ref<Font> &p_font) {
+	if (p_font.is_valid() && !seen_chains().has(p_font->get_instance_id())) {
+		seen_chains().insert(p_font->get_instance_id());
+		register_font_chain(p_font, 0);
+	}
+}
+
+Ref<FontFile> font_file_for_rid(const Ref<Font> &p_font, RID p_rid) {
+	note_font_chain(p_font);
+	if (const ObjectID *id = rid_file_map().getptr(p_rid.get_id())) {
+		return Ref<FontFile>(Object::cast_to<FontFile>(ObjectDB::get_instance(*id)));
+	}
+	return Ref<FontFile>();
+}
+
+HashMap<ObjectID, float> &em_split_cache() {
+	static HashMap<ObjectID, float> *c = memnew((HashMap<ObjectID, float>));
+	return *c;
+}
+
 // Highest y of a glyph's outline (px above the baseline at p_size), 0 when the font has no outline for it.
 float glyph_top(const Ref<Font> &p_font, char32_t p_char, int p_size) {
 	TypedArray<RID> rids = p_font->get_rids();
@@ -1244,6 +1305,35 @@ void clear_font_metrics_cache() {
 	clear_font_control_metrics_cache();
 	metrics_cache().clear();
 	line_gap_cache().clear();
+	// (not the faces by RID: shaped text kept across the clear still names them)
+}
+
+bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction) {
+	// (cached per font file, not per RID: the text server hands a freed RID out again)
+	const Ref<FontFile> ff = font_file_for_rid(p_font, p_font_rid);
+	if (ff.is_null()) {
+		return false;
+	}
+	if (const float *known = em_split_cache().getptr(ff->get_instance_id())) {
+		r_ascent_fraction = *known;
+		return *known > 0.0f;
+	}
+	float fraction = 0.0f;
+	FontVerticalMetrics vm;
+	if (read_font_vertical_metrics(ff->get_data(), 0, vm)) {
+		// Blink: the OS/2 typographic metrics when they hold an ascender, scaled so that they sum to the em; the hhea ones otherwise.
+		int asc = vm.typo_ascender, desc = -vm.typo_descender;
+		if (!(asc > 0 && desc >= 0)) {
+			asc = vm.ascender;
+			desc = -vm.descender;
+		}
+		if (asc >= 0 && asc + desc > 0) {
+			fraction = (float)asc / (float)(asc + desc);
+		}
+	}
+	em_split_cache()[ff->get_instance_id()] = fraction;
+	r_ascent_fraction = fraction;
+	return fraction > 0.0f;
 }
 
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style) {

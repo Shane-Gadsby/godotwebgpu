@@ -256,7 +256,7 @@ private:
 	// Range and number.
 	bool _range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _number_step_key(HtmlView &p_view, NodeId p_node, State &p_state, int p_direction);
-	bool _set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x, bool p_fire);
+	bool _set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire);
 
 	// Select (view/form_select.cpp).
 	bool _select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);

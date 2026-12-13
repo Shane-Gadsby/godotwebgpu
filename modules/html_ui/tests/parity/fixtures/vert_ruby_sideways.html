@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_ruby_sideways</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden}
+body{margin:0}
+.c{position:absolute;top:10px;height:260px;width:160px;background:#eee}
+#c1{left:10px;writing-mode:sideways-rl}
+#c2{left:190px;writing-mode:sideways-lr}
+#c3{left:370px;writing-mode:vertical-rl;text-orientation:sideways}
+#c4{left:550px;writing-mode:sideways-rl;ruby-position:under;font-size:20px;line-height:32px}
+</style>
+</head>
+<body>
+<div class="c" id="c1">abc<ruby id="r1">kanji<rt id="t1">kan</rt></ruby>def<ruby id="r2">x<rt id="t2">yy</rt></ruby></div>
+<div class="c" id="c2">abc<ruby id="r3">kanji<rt id="t3">kan</rt></ruby>def<ruby id="r4">x<rt id="t4">yy</rt></ruby></div>
+<div class="c" id="c3">abc<ruby id="r5">kanji<rt id="t5">kan</rt></ruby>def</div>
+<div class="c" id="c4">abc<ruby id="r6">kanji<rt id="t6">kan</rt></ruby>def</div>
+</body>
+</html>

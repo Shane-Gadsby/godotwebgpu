@@ -718,7 +718,9 @@ struct InlineBuilder {
 					it.start = ifc.text.length();
 					ifc.text += String::chr(0xFFFC);
 					it.end = ifc.text.length();
-					ifc.flags.push_back(style_flags(*cb.style));
+					// A line may break around an atomic inline as its parent's white-space says, not its own (a time field is `white-space: pre`
+					// and still wraps, Chrome).
+					ifc.flags.push_back(style_flags(ctx.st(p_parent)));
 					measure_atomic(it);
 					ifc.items.push_back(it);
 					ifc.last_was_space = false;

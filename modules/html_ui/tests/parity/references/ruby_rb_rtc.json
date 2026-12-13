@@ -476,7 +476,7 @@
   }
  ],
  "fixture": "ruby_rb_rtc",
- "tolerance": 1.6,
+ "tolerance": 0,
  "generator": {
   "browser": "chrome (system)",
   "version": "159.0.8154.58"

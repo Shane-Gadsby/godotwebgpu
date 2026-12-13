@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_vertical_div_auto</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+input,textarea,button,select{font:inherit}
+.v{writing-mode:vertical-rl}
+</style>
+</head>
+<body>
+<div id="d1" class="v"><input id="i1" value="abc"></div>
+<div id="d2" class="v"><input id="i2" value="abc"><input id="i3" type="number"><button id="b1">Go</button><select id="s1"><option>One<option>Two</select></div>
+<div id="d3" class="v" style="writing-mode:vertical-lr"><textarea id="t1" rows="2" cols="8">x</textarea></div>
+</body>
+</html>

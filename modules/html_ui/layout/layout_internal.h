@@ -111,6 +111,9 @@ struct FontMetricsPx {
 // font metrics provider (ex, ch, cap, lh and line-height: normal).
 FontMetricsPx measure_font_metrics(const ComputedStyle &p_style);
 void clear_font_metrics_cache();
+// Blink's em height of a face (SimpleFontData::NormalizedTypoAscentAndDescent): the share of the em above the baseline, from the font's OS/2
+// typographic ascender and descender (the hhea ones without), for a text server font RID of p_font or its fallbacks. False when unknown.
+bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction);
 
 // The em-unit numbers Blink sizes a text control from: the OS/2 xAvgCharWidth and the head table's xMax - xMin. False when the
 // font's file cannot be read (the caller estimates). layout/font_control_metrics.cpp.

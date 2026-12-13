@@ -159,4 +159,132 @@ TEST_CASE("[HtmlUI][VerticalForms] a vertical control is as long as a horizontal
 	memdelete(vview);
 }
 
+TEST_CASE("[HtmlUI][VerticalForms] progress, meter, range and colour run down the page in a vertical page (Chrome 159 sizes them in logical terms)") {
+	HtmlView *view = make_view("<style>body{margin:0}.w{writing-mode:vertical-rl;width:300px;height:300px}.w>*{margin:0}</style><div class='w'><input id='r' type='range'><progress id='p' value='3' max='10'></progress><meter id='m' value='0.5'></meter><input id='c' type='color'></div>");
+	// Horizontal, a slider is 129 x 16, a progress bar 160 x 16, a meter 80 x 16 and a colour swatch 50 x 27: turned, each swaps.
+	CHECK(rect_of(view, el(view, "r")->get_node()).size == Size2(16, 129));
+	CHECK(rect_of(view, el(view, "p")->get_node()).size == Size2(16, 160));
+	CHECK(rect_of(view, el(view, "m")->get_node()).size == Size2(16, 80));
+	CHECK(rect_of(view, el(view, "c")->get_node()).size == Size2(27, 50));
+	// The bar fills from the top: 30 % of the track's length, one pixel past the track at each end.
+	const Rect2 bar = rect_of(view, part_of(view, "p", "progress-bar"));
+	const Rect2 value = rect_of(view, part_of(view, "p", "progress-value"));
+	CHECK(bar.size == Size2(8, 160));
+	CHECK(value.size.y == doctest::Approx((bar.size.y - 2.0f) * 0.3f).epsilon(0.02));
+	CHECK(value.position.y == doctest::Approx(bar.position.y).epsilon(0.5));
+	// The bar is centred across the control: 4 px of the 16 on each side.
+	const Rect2 pr = rect_of(view, el(view, "p")->get_node());
+	CHECK(bar.position.x + bar.size.x * 0.5f + 1.0f == doctest::Approx(pr.position.x + pr.size.x * 0.5f + 1.0f).epsilon(0.5));
+	memdelete(view);
+	// vertical-lr: the same, from the same side
+	HtmlView *lr = make_view("<style>body{margin:0}.w{writing-mode:vertical-lr;width:300px;height:300px}</style><div class='w'><progress id='p' value='3' max='10'></progress></div>");
+	const Rect2 lbar = rect_of(lr, part_of(lr, "p", "progress-bar"));
+	const Rect2 lpr = rect_of(lr, el(lr, "p")->get_node());
+	CHECK(lbar.position.x + lbar.size.x * 0.5f == doctest::Approx(lpr.position.x + lpr.size.x * 0.5f).epsilon(0.5));
+	memdelete(lr);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a vertical slider moves along its track: the pointer by y, the arrow keys as Chrome 159 does") {
+	struct Mode {
+		const char *css;
+		bool down; // the minimum is at the top
+		int right; // what Right adds
+	};
+	const Mode modes[] = {
+		{ "writing-mode:vertical-rl", true, 1 },
+		{ "writing-mode:vertical-lr", true, 1 },
+		{ "writing-mode:sideways-lr", false, -1 },
+		{ "writing-mode:vertical-rl;direction:rtl", false, 1 },
+	};
+	for (const Mode &m : modes) {
+		HtmlView *view = make_view(String("<style>body{margin:0}.w{width:300px;height:300px;") + m.css + "}.w input{margin:0}</style><div class='w'><input id='r' type='range' min='0' max='100' value='50'></div>");
+		Ref<HtmlElement> r = el(view, "r");
+		r->focus();
+		auto key = [&](Key p_key) {
+			r->set_value("50");
+			press(view, p_key);
+			return r->get_value().to_int() - 50;
+		};
+		CHECK_MESSAGE(key(Key::RIGHT) == m.right, m.css);
+		CHECK_MESSAGE(key(Key::LEFT) == -m.right, m.css);
+		CHECK_MESSAGE(key(Key::DOWN) == (m.down ? 1 : -1), m.css);
+		CHECK_MESSAGE(key(Key::UP) == (m.down ? -1 : 1), m.css);
+		// A press 20 % along the track, from its start, puts the thumb there.
+		view->update_now();
+		const Rect2 t = rect_of(view, part_of(view, "r", "slider-track"));
+		const float along = t.position.y + t.size.y * (m.down ? 0.0f : 1.0f);
+		const float sign = m.down ? 1.0f : -1.0f;
+		click_at(view, Vector2(t.position.x + t.size.x * 0.5f, along + sign * (8.0f + 0.2f * (t.size.y - 16.0f))));
+		CHECK_MESSAGE(r->get_value().to_int() == 20, m.css);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a vertical list box is sized in rows along the block axis, as Chrome's is") {
+	HtmlView *view = vertical_view("vertical-rl", "<select id='s' size='3'><option>One<option>Two<option>Three</select>");
+	const Rect2 s = rect_of(view, el(view, "s")->get_node());
+	// A row is as thick as a line and the 1 px under it (the padding at the block end; 2 px at each end of the line are the inline padding
+	// and do not thicken it), three of them and the list's border.
+	const Rect2 o1 = rect_of(view, el(view, "s")->query_selector("option")->get_node());
+	CHECK(o1.size.x > 0.0f);
+	CHECK(s.size.x == doctest::Approx(3.0f * o1.size.x + 2.0f).epsilon(0.01));
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] the spin buttons and the clear button are not drawn in a vertical field (Chrome 159 hides them, hovered or not)") {
+	HtmlView *view = vertical_view("vertical-rl", "<input id='n' type='number' value='4'><input id='s' type='search' value='x'>");
+	for (const char *id : { "n", "s" }) {
+		Ref<HtmlElement> e = el(view, id);
+		const Rect2 field = rect_of(view, e->get_node());
+		// The one line of the field is all text: no part sits at its end.
+		const NodeId host = e->get_node();
+		for (NodeId c = view->get_dom().get(host).first_child; c != INVALID_NODE; c = view->get_dom().get(c).next_sibling) {
+			const auto &cn = view->get_dom().get(c);
+			if (cn.internal && cn.type == NODE_ELEMENT) {
+				const Rect2 r = rect_of(view, c);
+				CHECK_MESSAGE(r.size.x * r.size.y == 0.0f, String(cn.tag));
+			}
+		}
+		CHECK(field.size.y > 0.0f);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a vertical select's picker opens beside it, on the side its blocks stack towards") {
+	for (int round = 0; round < 3; round++) {
+		const char *mode = round == 0 ? "vertical-rl" : (round == 1 ? "vertical-lr" : "sideways-lr");
+		HtmlView *view = make_view(String("<style>body{margin:0}.w{position:absolute;left:100px;top:100px;width:100px;height:150px;writing-mode:") + mode + "}select,::picker(select){appearance:base-select}</style><div class='w'><select id='s'><option>Apple<option>Banana<option>Cherry</select></div>");
+		Ref<HtmlElement> s = el(view, "s");
+		const Rect2 host = rect_of(view, s->get_node());
+		click_at(view, host.position + host.size * 0.5f);
+		view->update_now();
+		view->update_now();
+		const NodeId picker = part_of(view, "s", "picker");
+		REQUIRE(picker != INVALID_NODE);
+		const Rect2 pr = rect_of(view, picker);
+		CHECK_MESSAGE(pr.size.x > 0.0f, mode);
+		if (round == 0) {
+			CHECK_MESSAGE(pr.position.x + pr.size.x == doctest::Approx(host.position.x).epsilon(0.01), mode); // the left of the select
+		} else {
+			CHECK_MESSAGE(pr.position.x == doctest::Approx(host.position.x + host.size.x).epsilon(0.01), mode); // its right
+		}
+		if (round == 2) {
+			CHECK_MESSAGE(pr.position.y + pr.size.y == doctest::Approx(host.position.y + host.size.y).epsilon(0.01), mode); // the line starts at the bottom
+		} else {
+			CHECK_MESSAGE(pr.position.y == doctest::Approx(host.position.y).epsilon(0.01), mode);
+		}
+		CHECK_MESSAGE(pr.size.y >= host.size.y - 0.01f, mode);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][VerticalForms][Dbg] div") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><div id='d' style='writing-mode:vertical-rl'><input id='i' value='abc'></div>");
+	print_line(vformat("DBG d %s i %s", String(rect_of(view, el(view, "d")->get_node())), String(rect_of(view, el(view, "i")->get_node()))));
+	memdelete(view);
+	HtmlView *v2 = make_view("<style>body{margin:0}</style><div id='d' style='writing-mode:vertical-rl'><input id='i' value='abc' style='font:inherit'></div>");
+	print_line(vformat("DBG d %s i %s", String(rect_of(v2, el(v2, "d")->get_node())), String(rect_of(v2, el(v2, "i")->get_node()))));
+	memdelete(v2);
+}
+
 } // namespace TestHtmlUIVerticalForms
