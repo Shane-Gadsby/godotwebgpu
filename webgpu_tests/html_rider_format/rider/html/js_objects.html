@@ -1,0 +1,36 @@
+<script>
+    var o = {a: 1, b: 2};
+    var p = {
+        a: 1,
+        b: 2
+    };
+    var q = {};
+    var r = [];
+    var s = [1, 2, 3];
+    var t = [
+        1,
+        2
+    ];
+    var u = {a: {b: {c: 1}}, d: [1, {e: 2}]};
+    var v = {
+        'a-b': 1, "c": 2, [key]: 3, fn() {
+            return 1
+        }, get x() {
+            return 1
+        }, set x(v) {
+        }, async y() {
+        }, ...rest
+    };
+    var {a, b: {c}, ...d} = obj;
+    var [x, , y, ...z] = arr;
+    var w = {a, b, c};
+    var trailing = {
+        a: 1,
+        b: 2,
+    };
+    var arr2 = [{a: 1}, {b: 2}];
+    var arr3 = [
+        {a: 1},
+        {b: 2}
+    ];
+</script>

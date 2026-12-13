@@ -1,0 +1,45 @@
+<script>
+    function foo(a, b) {
+        return a + b
+    }
+
+    function bar() {
+    }
+
+    function baz(a, b = 2, ...rest) {
+        return rest.length
+    }
+
+    var f = function (x) {
+        return x * 2
+    };
+    var g = function named() {
+    };
+    var h = x => x * 2;
+    var i = (x, y) => x + y;
+    var j = () => {
+        return 1
+    };
+    var k = async () => {
+        await foo()
+    };
+
+    async function m() {
+        const r = await fetch(url);
+        return r.json()
+    }
+
+    function* gen() {
+        yield 1;
+        yield* other()
+    }
+
+    (function () {
+        console.log(1)
+    })();
+    (() => {
+        init()
+    })();
+    !function () {
+    }();
+</script>

@@ -1,0 +1,24 @@
+<script>
+foo(a, function(){ return 1 });
+foo(a,
+function(){ return 1 });
+foo(a, b,
+  function(){ return 1 });
+foo(function(){ return 1 },
+  function(){ return 2 });
+setTimeout(function(){
+ x();
+}, 100);
+arr.forEach(function(x){
+ y(x);
+},
+this);
+foo(x => {
+ y();
+},
+z);
+foo(() => {
+ y();
+}
+);
+</script>

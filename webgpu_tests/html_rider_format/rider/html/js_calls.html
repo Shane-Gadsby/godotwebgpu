@@ -1,0 +1,37 @@
+<script>
+    foo(a, b, c);
+    foo(a, b);
+    a.b.c(d).e(f);
+    document.getElementById('x').addEventListener('click', function (e) {
+        e.preventDefault();
+        go()
+    });
+    btn.addEventListener('click', () => {
+        count++;
+        update()
+    });
+    list.map(x => x * 2).filter(x => x > 2).forEach(x => console.log(x));
+    promise
+        .then(r => r.json())
+        .then(d => {
+            use(d)
+        })
+        .catch(e => console.error(e));
+    setTimeout(() => {
+        tick()
+    }, 100);
+    foo(function () {
+        return 1
+    }, function () {
+        return 2
+    });
+    foo(
+        a,
+        b
+    );
+    engine.call('player_info').then(info => {
+        health.textContent = info.health + '/' + info.max
+    });
+    $('#x').on('click', handler);
+    x = foo(bar(baz(1)));
+</script>

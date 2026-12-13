@@ -1,0 +1,37 @@
+<script>
+    var a = 1, b = 2;
+    let c = 3
+    const d = 'x', e = "y";
+    a += 1;
+    b -= 2;
+    c *= 3;
+    d /= 4
+    a = b + c * d - e / 2 % 3;
+    var f
+    f = a ? b : c;
+    f = a ? b : c ? d : e;
+    a = !b;
+    a = -b;
+    a = +b;
+    a = ~b;
+    a++;
+    --b;
+    a = typeof b;
+    a = void 0;
+    delete a.b;
+    a = b && c || d;
+    a = b ?? c;
+    a = b?.c?.[d]?.(e);
+    a = b ** c;
+    a = b === c;
+    a = b !== c;
+    a = b <= c;
+    a = b >> 2;
+    a = b >>> 2;
+    a = b << 2;
+    a = b & c | d ^ e;
+    x = new Foo(1, 2);
+    y = new Foo;
+    z = a in b;
+    w = a instanceof B;
+</script>

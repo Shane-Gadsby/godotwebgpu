@@ -1,0 +1,31 @@
+<script>
+if (a) b(); else c();
+if (a) { b() } else c();
+if (a) b(); else { c() }
+if (a)
+    b();
+else if (c)
+    d();
+else
+    e();
+if (a) {
+    b();
+}
+else if (c) {
+    d();
+}
+else {
+    e();
+}
+for (;;)
+    x();
+while (a)
+    b();
+for (var i = 0; i < n; i++) x();
+if (a) {} else {}
+if (a) { } else { }
+if (a) {
+}
+function f() { if (a) return 1; else return 2; }
+function g() { for (var i in o) if (o[i]) return i; }
+</script>

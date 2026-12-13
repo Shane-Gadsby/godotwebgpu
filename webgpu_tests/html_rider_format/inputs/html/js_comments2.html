@@ -1,0 +1,64 @@
+<script>
+var a=1;   // spaces before
+var b=2;/* tight */var c=3;
+if(a){ // c1
+  x();
+} // c2
+else { // c3
+  y();
+}
+foo(a, /* inline */ b);
+foo(a, // trailing arg
+    b);
+var o={
+  // leading comment
+  a:1, // after a
+  /* before b */ b:2
+  // last comment
+};
+function f(){
+  // only
+}
+function g(a /* first */, b /* second */){}
+/*
+   multi
+ line
+      block
+*/
+function h(){
+/*
+   multi
+ line
+      block
+*/
+  x();
+    /**
+   * Jsdoc misaligned
+      * @param a
+   */
+  y();
+}
+// comment before else
+if(a){
+}
+else{
+}
+var d = 1; /* a */ /* b */
+switch(a){
+  // comment in switch
+  case 1: // after case
+    x();
+    // before break
+    break;
+  /* before default */
+  default:
+    y();
+}
+x = [
+  1, // one
+  2  // two
+];
+foo(function(){ // after open
+  x();
+});
+</script>

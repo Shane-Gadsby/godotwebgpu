@@ -1,0 +1,22 @@
+<script>
+    function f() {
+        return (
+            a && b
+        );
+    }
+
+    if (
+        a &&
+        b
+    ) {
+        x();
+    }
+    x = foo(a, b) ||
+        bar(c);
+    x = a
+        ? b
+        : c;
+    x = {a: cond ? 1 : 2};
+    y = (a +
+        b) * c;
+</script>

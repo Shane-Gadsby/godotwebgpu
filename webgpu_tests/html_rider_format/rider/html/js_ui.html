@@ -1,0 +1,40 @@
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+        const btn = document.getElementById('start');
+        btn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            try {
+                const res = await fetch('/api/items?limit=' + limit);
+                const data = await res.json();
+                list.innerHTML = data.map(item => `<li class="${item.cls}">${item.name}</li>`).join('');
+            } catch (err) {
+                console.error(err);
+            } finally {
+                btn.disabled = false;
+            }
+        });
+        for (let i = 0; i < slots.length; i++) {
+            slots[i].classList.toggle('on', i === selected);
+            slots[i].dataset.index = i;
+        }
+        window.addEventListener('message', ev => {
+            if (ev.data && ev.data.type === 'hud') {
+                update(ev.data.payload);
+            } else if (ev.data.type === 'close') close();
+            else {
+                log('unknown');
+            }
+        });
+    });
+
+    function update({health, mana = 0, items = []}) {
+        document.querySelector('#hp').style.width = Math.max(0, Math.min(100, health)) + '%';
+        document.querySelector('#mp').textContent = `${mana}/${MAX_MANA}`;
+        items.forEach((it, i) => {
+            slots[i].textContent = it ? it.name : '';
+        });
+    }
+
+    const state = {hp: 100, mp: 50, buffs: [], flags: {debug: false}};
+    export {update, state};
+</script>

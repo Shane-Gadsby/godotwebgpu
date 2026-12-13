@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html id="html">
+<head>
+    <meta charset="utf-8">
+    <style>
+        html, body {
+            margin: 0;
+        }
+
+        body {
+            width: 800px;
+            height: 600px;
+            position: relative;
+        }
+
+        .r {
+            position: absolute;
+            width: 100px;
+            height: 100px;
+        }
+
+        #a {
+            left: 0;
+            top: 0;
+            background: #36f;
+        }
+
+        #b {
+            left: 0;
+            top: 100px;
+            background: #3c6;
+        }
+
+        #c {
+            left: 0;
+            top: 200px;
+            background: #c63;
+        }
+
+        #p {
+            left: 200px;
+            top: 0;
+            width: 200px;
+            height: 200px;
+            background: #ccc;
+        }
+
+        #q {
+            left: 50px;
+            top: 50px;
+            width: 100px;
+            height: 100px;
+            background: #999;
+        }
+
+        #t {
+            left: 200px;
+            top: 250px;
+            width: 200px;
+            height: 40px;
+        }
+    </style>
+</head>
+<body id="body">
+<div class="r" id="a" draggable="true">A</div>
+<div class="r" id="b">B</div>
+<div class="r" id="c">C</div>
+<div class="r" id="p">
+    <div class="r" id="q">Q</div>
+</div>
+<input class="r" id="t" type="text">
+<script>
+    // What a scenario sets: which elements cancel which event, what dropEffect a listener writes, the source's effectAllowed.
+    window.cfg = {enter: {}, over: {}, drop: {}, effect: {}, effectAllowed: null, dragstartPrevent: false};
+    window.log = [];
+    const TYPES = ["dragstart", "drag", "dragenter", "dragover", "dragleave", "drop", "dragend"];
+    // Every element decides for itself (the scenario's config), the document logs each event once with its target and what the
+    // listeners left behind (the bubbling listeners ran first).
+    for (const el of document.querySelectorAll("[id]")) {
+        for (const t of TYPES) {
+            el.addEventListener(t, (e) => {
+                const dt = e.dataTransfer;
+                if (t === "dragstart") {
+                    dt.setData("text/plain", "item");
+                    if (cfg.effectAllowed) dt.effectAllowed = cfg.effectAllowed;
+                    if (cfg.dragstartPrevent) e.preventDefault();
+                }
+                if (t === "dragenter" && cfg.enter[el.id]) e.preventDefault();
+                if (t === "dragover" && cfg.over[el.id]) {
+                    e.preventDefault();
+                    if (cfg.effect[el.id]) dt.dropEffect = cfg.effect[el.id];
+                }
+                if (t === "drop" && cfg.drop[el.id]) e.preventDefault();
+            });
+        }
+    }
+    for (const t of TYPES) {
+        document.addEventListener(t, (e) => {
+            const dt = e.dataTransfer;
+            window.log.push({
+                type: t,
+                target: e.target.id || e.target.nodeName,
+                related: e.relatedTarget ? e.relatedTarget.id : null,
+                dropEffect: dt ? dt.dropEffect : null,
+                effectAllowed: dt ? dt.effectAllowed : null,
+                prevented: e.defaultPrevented
+            });
+        });
+    }
+</script>
+</body>
+</html>
