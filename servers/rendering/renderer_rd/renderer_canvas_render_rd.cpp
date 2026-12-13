@@ -36,6 +36,7 @@
 #include "core/math/math_defs.h"
 #include "core/math/math_funcs.h"
 #include "core/math/transform_interpolator.h"
+#include "core/os/os.h"
 #include "core/templates/fixed_vector.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -507,6 +508,85 @@ RID RendererCanvasRenderRD::_get_pipeline_specialization_or_ubershader(CanvasSha
 	return RID();
 }
 
+int RendererCanvasRenderRD::_plan_canvas_group_run(Item *p_first, LocalVector<Item *> &r_children, LocalVector<Item *> &r_screen, Item *&r_last, Rect2i &r_clear) {
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	r_children.clear();
+	r_screen.clear();
+	r_last = nullptr;
+	LocalVector<Rect2i> rects;
+	Item *owner = nullptr;
+	uint32_t children_mark = 0;
+	uint32_t screen_mark = 0;
+	Item *last_good = nullptr;
+	int groups = 0;
+	const uint32_t limit = MAX_RENDER_ITEMS - 2;
+	bool open = false; // a group has begun and its owner is not reached yet
+	for (Item *c = p_first; c; c = c->next) {
+		// Anything that reads or copies the back buffer, needs the engine's per-item bookkeeping, or is drawn elsewhere ends the run.
+		if (c->copy_back_buffer || c->skeleton.is_valid() || c->vp_render || c->repeat_source || c->repeat_source_item) {
+			break;
+		}
+		const RID material = c->material_owner == nullptr ? c->material : c->material_owner->material;
+		if (material.is_valid()) {
+			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
+			if (md && md->shader_data->is_valid() && (md->shader_data->uses_screen_texture || md->shader_data->uses_sdf || md->shader_data->uses_time)) {
+				break;
+			}
+		}
+		if (r_children.size() >= limit || r_screen.size() >= limit) {
+			break;
+		}
+		if (!open) {
+			Item *o = c->canvas_group_owner;
+			if (o != nullptr) {
+				if (o->canvas_group == nullptr || o->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT || o->material.is_valid() || o->material_owner != nullptr || o->canvas_group->blur_mipmaps || o->global_rect_cache.size.x <= 0 || o->global_rect_cache.size.y <= 0) {
+					break;
+				}
+				// Whole pixels, as the single group's clear; a neighbour's picture is never read from this group's strip.
+				const Rect2i rect = Rect2i(o->global_rect_cache).grow(1);
+				const Rect2i apart = rect.grow(1);
+				bool overlaps = false;
+				for (const Rect2i &r : rects) {
+					if (apart.intersects(r)) {
+						overlaps = true;
+						break;
+					}
+				}
+				if (overlaps) {
+					break;
+				}
+				owner = o;
+				open = true;
+				children_mark = r_children.size();
+				screen_mark = r_screen.size();
+				rects.push_back(rect);
+			} else if (c->canvas_group != nullptr) {
+				break; // an owner outside its group: the main loop skips it
+			} else {
+				r_screen.push_back(c);
+				last_good = c;
+				continue;
+			}
+		}
+		if (c == owner) {
+			r_screen.push_back(c);
+			last_good = c;
+			groups++;
+			r_clear = groups == 1 ? rects[rects.size() - 1] : r_clear.merge(rects[rects.size() - 1]);
+			owner = nullptr;
+			open = false;
+		} else {
+			r_children.push_back(c);
+		}
+	}
+	if (open) {
+		r_children.resize(children_mark);
+		r_screen.resize(screen_mark);
+	}
+	r_last = last_good;
+	return r_last ? groups : 0;
+}
+
 void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p_item_list, const Color &p_modulate, Light *p_light_list, Light *p_directional_light_list, const Transform2D &p_canvas_transform, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_vertices_to_pixel, bool &r_sdf_used, RenderingServerTypes::RenderInfo *r_render_info) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -755,12 +835,45 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool time_used = false;
 
 	bool backbuffer_cleared = false;
+	// GODOT_NO_CANVAS_GROUP_RUNS=1 draws every group on its own again (A/B measurements, bisecting).
+	static const bool group_runs = OS::get_singleton()->get_environment("GODOT_NO_CANVAS_GROUP_RUNS").is_empty();
 
 	RenderTarget to_render_target;
 	to_render_target.render_target = p_to_render_target;
 	to_render_target.use_linear_colors = use_linear_colors;
 
 	while (ci) {
+		if (ci->canvas_group_owner != nullptr && canvas_group_owner == nullptr && group_runs) {
+			// Several plain groups in a row draw their children into the back buffer in one pass and put their pictures on the
+			// target in one pass, instead of three passes each (a page of opacity groups, HTML UI, task 388).
+			Item *run_last = nullptr;
+			Rect2i run_clear;
+			const int run_groups = _plan_canvas_group_run(ci, group_run_children, group_run_screen, run_last, run_clear);
+			if (run_groups >= 2) {
+				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+				item_count = 0;
+				texture_storage->render_target_clear_back_buffer(p_to_render_target, run_clear, Color(0, 0, 0, 0));
+				for (uint32_t i = 0; i < group_run_children.size(); i++) {
+					Item *c = group_run_children[i];
+					c->canvas_group_owner = nullptr; // must be cleared
+					c->use_canvas_group = false;
+					items[i] = c;
+				}
+				_render_batch_items(to_render_target, group_run_children.size(), canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
+				for (Item *s : group_run_screen) {
+					s->canvas_group_owner = nullptr;
+					s->use_canvas_group = s->canvas_group != nullptr; // only the owners of the run's groups are in the list
+					items[item_count++] = s;
+				}
+				if (!run_last->next || item_count >= MAX_RENDER_ITEMS - 2) {
+					_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+					item_count = 0;
+				}
+				ci = run_last->next;
+				continue;
+			}
+		}
+
 		if (ci->copy_back_buffer && canvas_group_owner == nullptr) {
 			backbuffer_copy = true;
 

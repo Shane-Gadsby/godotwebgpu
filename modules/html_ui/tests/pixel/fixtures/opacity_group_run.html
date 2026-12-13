@@ -1,0 +1,28 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.bg{position:absolute;inset:0;background:repeating-linear-gradient(90deg,#fff 0 20px,#444 20px 40px)}
+.a{position:absolute}
+.g{width:56px;height:44px;background:#d22;opacity:.5}
+.g i{position:absolute;left:24px;top:14px;width:50px;height:40px;background:#26d}
+.p{width:30px;height:20px;background:#2a4}
+</style></head><body><div class=bg></div>
+<!-- a row of separate groups with a plain box between each: one run -->
+<div class="a g" style="left:10px;top:10px"><i></i></div><div class="a p" style="left:70px;top:10px"></div>
+<div class="a g" style="left:110px;top:10px;opacity:.3"><i></i></div><div class="a p" style="left:170px;top:10px"></div>
+<div class="a g" style="left:210px;top:10px;opacity:.7"><i></i></div><div class="a p" style="left:270px;top:10px"></div>
+<div class="a g" style="left:310px;top:10px;opacity:.4"><i></i></div>
+<!-- groups whose pictures touch or overlap: not batched, still right -->
+<div class="a g" style="left:10px;top:90px"><i></i></div>
+<div class="a g" style="left:40px;top:100px;opacity:.6;background:#fb0"><i style="background:#a2d"></i></div>
+<div class="a g" style="left:140px;top:90px;opacity:.5"><i></i></div>
+<div class="a g" style="left:200px;top:92px;opacity:.5;background:#0a8"><i></i></div>
+<!-- a group with text over its fill, between plain boxes, and a group in a clipped box -->
+<div class="a p" style="left:10px;top:170px"></div>
+<div class="a" style="left:50px;top:165px;width:80px;height:30px;background:#ccf;opacity:.5;font:16px sans-serif;color:#000;line-height:30px;text-align:center">text</div>
+<div class="a p" style="left:140px;top:170px"></div>
+<div class="a" style="left:180px;top:165px;width:80px;height:30px;background:#fcc;opacity:.5;font:16px sans-serif;color:#000;line-height:30px;text-align:center">text</div>
+<div class="a" style="left:280px;top:160px;width:90px;height:50px;overflow:hidden;background:#eee"><div class="a g" style="left:10px;top:10px"><i></i></div></div>
+<div class="a p" style="left:10px;top:220px"></div>
+<div class="a g" style="left:60px;top:215px;opacity:.5"><i></i></div>
+<div class="a g" style="left:140px;top:215px;opacity:.8"><i></i></div>
+</body></html>
