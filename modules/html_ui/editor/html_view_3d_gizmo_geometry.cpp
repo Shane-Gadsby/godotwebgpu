@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "html_view_3d_gizmo_geometry.h"
 
 #include "core/math/geometry_3d.h"

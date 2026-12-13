@@ -32,10 +32,10 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
-#include "servers/rendering/rendering_server.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
+#include "servers/rendering/rendering_server.h"
 
 // HDR UI brightness. On an HDR display the engine draws a HDR 2D viewport as linear half float where 1.0 is the window's
 // reference white (what an SDR page's white is), and the display server knows that reference in nits. A page asks for its own

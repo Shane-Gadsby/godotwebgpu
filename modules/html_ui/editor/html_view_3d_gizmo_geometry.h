@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #pragma once
 
 #include "core/math/aabb.h"
@@ -44,7 +43,12 @@
 namespace HtmlUI {
 namespace PanelGizmo {
 
-enum Shape { SHAPE_QUAD, SHAPE_CURVED, SHAPE_CUSTOM }; // HtmlView3D::Shape
+// HtmlView3D::Shape.
+enum Shape {
+	SHAPE_QUAD,
+	SHAPE_CURVED,
+	SHAPE_CUSTOM,
+};
 
 struct PanelShape {
 	Shape shape = SHAPE_QUAD;

@@ -28,9 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-
 #include "html_view_3d_gizmo_plugin.h"
 
+#include "../view/html_view_3d.h"
 #include "html_view_3d_gizmo_geometry.h"
 
 #include "core/math/geometry_3d.h"
@@ -41,8 +41,6 @@
 #include "editor/settings/editor_settings.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/resources/mesh.h"
-
-#include "../view/html_view_3d.h"
 
 using namespace HtmlUI;
 
