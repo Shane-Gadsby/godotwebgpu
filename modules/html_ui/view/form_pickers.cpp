@@ -275,25 +275,25 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 	r_seps.push_back("");
 }
 
-// The strings a field's width is the widest of (Blink's DateTimeNumericFieldElement::MaximumWidth: the placeholder, the largest
-// and the smallest value, zero padded to the digits of the largest; a symbolic field takes its widest symbol), '|' between them.
+// The strings a field's width is the widest of (Blink's DateTimeNumericFieldElement::MaximumWidth: the placeholder and the largest
+// value; a symbolic field takes its widest symbol), '|' between them.
 String widest_candidates(FieldKind p_k) {
 	switch (p_k) {
 		case F_MONTH:
-			return "mm|12|01";
+			return "mm|12";
 		case F_DAY:
-			return "dd|31|01";
+			return "dd|31";
 		case F_YEAR:
-			return "yyyy|275760|000001";
+			return "yyyy|275760";
 		case F_HOUR:
-			return date_style().twelve ? "--|12|01" : "--|23|00";
+			return date_style().twelve ? "--|12" : "--|23";
 		case F_MINUTE:
 		case F_SECOND:
-			return "--|59|00";
+			return "--|59";
 		case F_AMPM:
 			return String("--|") + ampm_word(0) + "|" + ampm_word(1);
 		case F_WEEK:
-			return "--|53|01";
+			return "--|53";
 		case F_MONTHNAME: {
 			String r = "mmmm";
 			for (int i = 0; i < 12; i++) {
