@@ -95,6 +95,8 @@ void clear();
 // Holds finished jobs back from tick(): the picture stays pending until released (tests, and a way to look at the pending state).
 void set_hold(bool p_hold);
 bool is_hold();
+// Decodes every job on the main thread, in slices (what a build with no threads does): tests.
+void set_force_inline(bool p_inline);
 
 // The arrival log: serial() grows with each arrival. Fills r_keys with the keys that arrived after p_since and returns false when the
 // log no longer reaches back that far (the caller treats every key it waits for as arrived).

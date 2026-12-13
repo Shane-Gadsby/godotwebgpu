@@ -178,13 +178,23 @@ static HashMap<String, Ref<Texture2D>> &atlas_cache() {
 
 static void store_decoded_image(const String &p_key, const Ref<Texture2D> &p_resource, const Ref<Image> &p_image) {
 	Ref<Texture2D> tex = p_resource;
-	if (tex.is_null() && p_image.is_valid()) {
-		Ref<Texture2D> placed = ImageAtlas::add(p_image);
+	Ref<Image> image = p_image;
+	if (tex.is_valid() && image.is_null() && ImageAtlas::enabled() && tex->get_width() <= ImageAtlas::MAX_SIDE && tex->get_height() <= ImageAtlas::MAX_SIDE) {
+		// An imported picture (the usual one in a game) that is small enough: its pixels, if the importer kept them uncompressed.
+		Ref<Image> pixels = tex->get_image();
+		if (pixels.is_valid() && !pixels->is_empty() && !pixels->is_compressed()) {
+			image = pixels;
+		}
+	}
+	if (image.is_valid()) {
+		Ref<Texture2D> placed = ImageAtlas::add(image);
 		if (placed.is_valid()) {
 			atlas_cache()[p_key] = placed;
 			return;
 		}
-		tex = ImageTexture::create_from_image(p_image);
+		if (tex.is_null()) {
+			tex = ImageTexture::create_from_image(image);
+		}
 	}
 	image_cache()[p_key] = tex; // (a failed decode is cached as null: the file is not read again)
 }

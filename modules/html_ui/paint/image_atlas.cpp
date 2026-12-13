@@ -99,8 +99,9 @@ Ref<Texture2D> add(const Ref<Image> &p_image) {
 		return Ref<Texture2D>();
 	}
 	Ref<Image> src = p_image;
-	if (src->is_compressed() || src->get_format() != Image::FORMAT_RGBA8) {
+	if (src->is_compressed() || src->get_format() != Image::FORMAT_RGBA8 || src->has_mipmaps()) {
 		src = src->duplicate();
+		src->clear_mipmaps();
 		if (src->is_compressed()) {
 			src->decompress();
 		}
@@ -123,6 +124,7 @@ Ref<Texture2D> add(const Ref<Image> &p_image) {
 		page->image = Image::create_empty(PAGE_SIDE, PAGE_SIDE, false, Image::FORMAT_RGBA8);
 		page->texture = ImageTexture::create_from_image(page->image);
 		s.pages.push_back(page);
+		print_verbose(vformat("HtmlView: image atlas page %d.", (int)s.pages.size()));
 		if (!page->allocate(w + 2, h + 2, at)) {
 			return Ref<Texture2D>();
 		}

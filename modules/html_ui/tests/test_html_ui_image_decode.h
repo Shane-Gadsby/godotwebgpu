@@ -437,4 +437,31 @@ TEST_CASE("[HtmlUI][ImageDecode][Atlas] off, a picture is a texture of its own")
 	CHECK_FALSE(Object::cast_to<AtlasTexture>(html_ui_load_image(url, String(), nullptr, nullptr, true).ptr()));
 }
 
+TEST_CASE("[HtmlUI][ImageDecode] with no threads the main thread decodes in slices: one picture a tick when the budget is spent") {
+	Fixture fixture;
+	ImageDecode::set_force_inline(true); // what a web export without thread support does
+	String html;
+	for (int i = 0; i < 6; i++) {
+		html += vformat("<img id='i%d' src='%s'>", i, png_url(10 + i, 10));
+	}
+	HtmlView *view = make_view(html);
+	CHECK(view->get_pending_image_count() == 6);
+	CHECK(border_rect_of(view, "i0").size == Size2(0, 0));
+	ImageDecode::set_hold(false);
+	int frames = 0;
+	while (view->get_pending_image_count() > 0 && frames < 50) {
+		const int before = ImageDecode::pending_count();
+		ImageDecode::tick(0); // no budget: one picture a call
+		CHECK(before - ImageDecode::pending_count() == 1); // an inline job is always ready: exactly one a tick
+		view->process_frame_for_test(0.016); // (the view's own tick has the usual budget)
+		frames++;
+	}
+	view->process_frame_for_test(0.016);
+	CHECK(view->get_pending_image_count() == 0);
+	for (int i = 0; i < 6; i++) {
+		CHECK(border_rect_of(view, vformat("i%d", i)).size == Size2(10 + i, 10));
+	}
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIImageDecode

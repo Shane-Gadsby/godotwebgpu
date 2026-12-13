@@ -89,6 +89,7 @@ struct State {
 	LocalVector<String> log;
 	uint64_t log_base = 0;
 	bool hold = false;
+	bool force_inline = false;
 	void (*store)(const String &, const Ref<Texture2D> &, const Ref<Image> &) = nullptr;
 };
 
@@ -102,6 +103,9 @@ State &state() {
 constexpr uint32_t LOG_LIMIT = 4096;
 
 bool can_thread() {
+	if (state().force_inline) {
+		return false;
+	}
 #ifdef THREADS_ENABLED
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	return pool && pool->get_thread_count() > 0 && OS::get_singleton()->get_processor_count() >= 2;
@@ -337,10 +341,15 @@ void clear() {
 	s.log.clear();
 	s.log_base = 0;
 	s.hold = false;
+	s.force_inline = false;
 }
 
 void set_hold(bool p_hold) {
 	state().hold = p_hold;
+}
+
+void set_force_inline(bool p_inline) {
+	state().force_inline = p_inline;
 }
 
 bool is_hold() {
