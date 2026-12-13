@@ -1139,7 +1139,7 @@ struct MulticolState {
 			}
 		}
 		// Free space inside the box (a height or min-height it does not fill, or no content at all) may be cut anywhere.
-		bool sized =!p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
+		bool sized = !p_root && (s.height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f));
 		if (!p_root && !sized && have_lo && bx.parent != INVALID_BOX) {
 			// An item of a flex or grid container or a table cell is stretched to its line, row or track: space past its content.
 			const Box &pb = ctx.b(bx.parent);
