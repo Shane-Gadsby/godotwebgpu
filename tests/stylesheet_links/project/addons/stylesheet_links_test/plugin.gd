@@ -401,6 +401,30 @@ func _run() -> void:
 		await _center("modulate")
 		await _shot("09-sprite-linked")
 
+	# A vector's linked component reads as read-only (the others stay editable) and has its line under the row.
+	var mover := Node2D.new()
+	mover.name = "Mover"
+	root.add_child(mover)
+	mover.owner = root
+	mover.position = Vector2(1, 2)
+	ThemeDB.link_property(mover, "position:x", "--pad")
+	_check("a script's link of position:x follows the variable (8)", mover.position == Vector2(8, 2), str(mover.position))
+	await _show(mover)
+	var vector_row := _row_of(_button_for("position"))
+	_check("the position row has link buttons for its components", vector_row != null and _button_for("position") != null)
+	var component_sliders := _find_all(vector_row, "EditorSpinSlider", []) if vector_row else []
+	_check("the linked component x is read-only", component_sliders.size() == 2 and component_sliders[0].read_only, str(component_sliders.size()))
+	_check("... and y, which follows nothing, is not", component_sliders.size() == 2 and not component_sliders[1].read_only)
+	var vector_chip := _chip_for("position")
+	_check("the line under the row names the component, the variable and its value", vector_chip != null and vector_chip.text.begins_with("x: var(--pad)") and vector_chip.text.ends_with("8.0"), vector_chip.text if vector_chip else "")
+	await _center("position")
+	await _shot("13-vector-component-linked")
+	ThemeDB.unlink_property(mover, "position:x")
+	await _show(sprite) # another object first: the inspector does not rebuild the rows of the one it already shows
+	await _show(mover)
+	component_sliders = _find_all(_row_of(_button_for("position")), "EditorSpinSlider", [])
+	_check("unlinked: x is editable again and the line is gone", component_sliders.size() == 2 and not component_sliders[0].read_only and _chip_for("position") == null, "%d sliders, x read-only %s, links %s" % [component_sliders.size(), component_sliders[0].read_only if component_sliders.size() > 0 else "-", str(mover.get_meta("_stylesheet_links", {}))])
+
 	var light := OmniLight3D.new()
 	light.name = "Light"
 	root.add_child(light)
