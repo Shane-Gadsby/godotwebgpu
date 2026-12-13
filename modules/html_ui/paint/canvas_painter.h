@@ -190,6 +190,7 @@ private:
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);
 	uint64_t _hash_op(const PaintOp &p_op) const;
+	uint64_t _hash_op_compute(const PaintOp &p_op) const;
 	int _run_rows(int p_begin, int p_end) const;
 	void _reconcile(Node *p_node, int p_spec);
 	Node *_create_node(Node *p_parent, int p_spec);

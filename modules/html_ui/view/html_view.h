@@ -219,6 +219,7 @@ private:
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
 	HtmlUI::CullCache cull_cache; // what the display list's culling worked out; reused by an update that only scrolled (display_list_builder.h)
+	HtmlUI::PaintCache paint_cache; // the last display list and what each small box of it was made from, for the next build (display_list_builder.h)
 	bool suppress_navigation_transition = false; // a hot reload of the page that is shown is not a navigation
 	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
@@ -1189,6 +1190,8 @@ public:
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
 	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
+	const HtmlUI::PaintCache &get_paint_cache() const { return paint_cache; } // tests
+	HtmlUI::PaintCache &get_paint_cache_mut() { return paint_cache; } // tests
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }

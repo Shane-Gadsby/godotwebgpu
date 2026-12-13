@@ -669,6 +669,103 @@ TEST_CASE("[HtmlUI][Paint] a rounded clip is a scissor when its content stays ou
 	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span>text</span></div>") == 0); // no corner: a scissor already, not counted
 }
 
+// A build takes a small box that nothing flagged, moved or changed around from the last list (task 203): an inventory that changes a few
+// counts a frame builds only those slots. The lists it makes are what a fresh view makes of the same page.
+static String cache_page(int p_items) {
+	String html = "<style>#g{display:flex;flex-wrap:wrap;width:380px;gap:4px;font-size:11px}.c{width:36px;height:24px;background:#334;border:1px solid #889;border-radius:4px}.c.on{background:#a43;border-color:#fff}.c.lo{opacity:.5}</style><div id='g'>";
+	for (int i = 0; i < p_items; i++) {
+		html += vformat("<div class='c%s' id='c%d'><span id='t%d'>%d</span></div>", i % 7 == 3 ? " lo" : "", i, i, i);
+	}
+	return html + "</div>";
+}
+
+static String full_signature(const DisplayList &p_list) {
+	String sig;
+	for (const PaintOp &op : p_list.ops) {
+		sig += vformat("%d:%.2f,%.2f,%.2f,%.2f:%s:%s:%.2f:%d;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y, String(op.color), String(op.border_colors[0]), op.opacity, op.text_fragment);
+	}
+	return sig;
+}
+
+// What the test changes between two builds of both views, by name.
+static void cache_change(HtmlView *p_view, const String &p_what) {
+	if (p_what == "text") {
+		p_view->get_element_by_id("t5")->set_text_content("77");
+		p_view->get_element_by_id("t41")->set_text_content("8");
+	} else if (p_what == "class") {
+		p_view->get_element_by_id("c9")->add_class("on");
+		p_view->get_element_by_id("c10")->add_class("lo");
+	} else if (p_what == "width") {
+		p_view->get_element_by_id("c12")->set_style("width", "60px"); // the ones after it move
+	} else if (p_what == "inherited") {
+		p_view->get_element_by_id("g")->set_style("color", "#f80"); // every text changes colour, nothing under it is flagged by its own change
+	} else if (p_what == "focus") {
+		p_view->get_element_by_id("c20")->set_attribute("tabindex", "0");
+		p_view->get_element_by_id("c20")->focus();
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] a build takes the boxes nothing changed around from the last list and paints what a fresh view paints") {
+	const char *changes[] = { "text", "class", "width", "inherited", "focus" };
+	for (const char *what : changes) {
+		HtmlView *view = make_view(cache_page(120));
+		const PaintCache &pc = view->get_paint_cache();
+		CHECK_MESSAGE(pc.recorded > 100, what, " recorded ", pc.recorded);
+		HtmlView *fresh = make_view(cache_page(120));
+		cache_change(view, what);
+		view->update_now();
+		cache_change(fresh, what);
+		fresh->update_now();
+		CHECK_MESSAGE(full_signature(view->get_display_list()) == full_signature(fresh->get_display_list()), "after a change of ", what);
+		if (String(what) == "text" || String(what) == "class") {
+			CHECK_MESSAGE(pc.reused > 100, what, " reused ", pc.reused);
+		}
+		memdelete(fresh);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Paint] the checks of the paint cache can fail: a build that ignores the dirty bits or the geometry keeps what changed") {
+	HtmlView *view = make_view(cache_page(120));
+	view->get_paint_cache_mut().test_ignore_dirty = true;
+	HtmlView *fresh = make_view(cache_page(120));
+	cache_change(view, "class");
+	view->update_now();
+	cache_change(fresh, "class");
+	fresh->update_now();
+	CHECK(full_signature(view->get_display_list()) != full_signature(fresh->get_display_list()));
+	memdelete(fresh);
+	memdelete(view);
+	// ... and one that does not compare the geometry keeps a box where it was when another box grew before it.
+	view = make_view(cache_page(120));
+	view->get_paint_cache_mut().test_ignore_sig = true;
+	fresh = make_view(cache_page(120));
+	cache_change(view, "width");
+	view->update_now();
+	cache_change(fresh, "width");
+	fresh->update_now();
+	CHECK(full_signature(view->get_display_list()) != full_signature(fresh->get_display_list()));
+	memdelete(fresh);
+	memdelete(view);
+}
+
+// A page of many boxes that is no more than the margin taller than the window and has nothing that scrolls has no box that culling could
+// leave out: the build does not work out what it would cull (task 203).
+TEST_CASE("[HtmlUI][Paint] a page that fits the window works out no culling data, a taller one does") {
+	String tiles = "<div style='display:flex;flex-wrap:wrap;width:380px'>";
+	for (int i = 0; i < 1600; i++) {
+		tiles += "<i style='display:block;width:4px;height:4px;background:#468'></i>";
+	}
+	tiles += "</div>";
+	HtmlView *fits = make_view(tiles);
+	REQUIRE(fits->get_layout_tree().boxes.size() >= 1500);
+	CHECK_FALSE(fits->get_cull_cache().valid);
+	HtmlView *tall = make_view(tiles + "<div style='height:2000px'></div>");
+	CHECK(tall->get_cull_cache().valid);
+	memdelete(tall);
+	memdelete(fits);
+}
+
 TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to a mask and back") {
 	const String a = "<div id='c' style='width:120px;height:24px;border-radius:4px;overflow:hidden'><span style='margin-left:12px'>text</span><div id='k' style='width:0;height:24px;background:#246'></div></div>";
 	HtmlView *view = make_digest_view(a);

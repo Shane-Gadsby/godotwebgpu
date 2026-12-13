@@ -41,6 +41,7 @@ class Texture2D;
 namespace HtmlUI {
 
 enum ImageState : uint8_t;
+struct PaintCache;
 
 // One scrollbar of a scroll container as the painter draws it: where its parts are and what they look like. The view works it out
 // (view/html_view_scroll.cpp) because it knows the scrollbar style, the styles of the ::-webkit-scrollbar parts and which part the
@@ -150,7 +151,38 @@ struct DisplayListContext {
 	// A page of at least this many boxes does not paint the plain boxes that are nowhere near the part that can be seen (a long list in
 	// a scroll container: only the rows around the scrollport are painted, as the list scrolls the display list follows). 0: never.
 	uint32_t cull_min_boxes = 1500;
+	PaintCache *paint_cache = nullptr; // the last build's list and what it was made of (see PaintCache); null: every build works out everything
+	uint64_t focus_key = 0; // the node that shows a focus ring and its focus state: a change takes every kept subtree back
 	CullCache *cull_cache = nullptr; // where what a build works out per box is kept for the next one (while nothing invalidates it); null: worked out each time
+};
+
+// What the display list keeps of the last build so that the next one can take the paint of an unchanged small subtree as it was (task 203).
+// A box that paints as a unit (paint_atomic()) and holds only a few plain boxes, with nothing flagged dirty in the DOM at or under it and
+// the same geometry and context as when it was last painted, gets its ops copied from the last list instead of worked out again: an
+// inventory of 500 slots that changes five counts a frame builds seven slots. Only ops that point at nothing outside themselves are kept
+// (no images, gradients, layers with materials, outlines), so nothing in a list's tables has to be carried along.
+struct PaintCache {
+	struct Entry {
+		uint64_t sig = 0; // the geometry and identity of the subtree's boxes (Builder::subtree_sig())
+		uint64_t ctx = 0; // the layers, clips and visible part the box was painted in
+		uint32_t begin = 0; // the ops [begin, end) of `ops`
+		uint32_t end = 0;
+		bool valid = false;
+	};
+	LocalVector<Entry> entries; // by BoxId, as the last build left them
+	Vector<PaintOp> ops; // the last build's list (it shares the list's buffer, so it costs a reference, not a copy)
+	uint64_t epoch = 0; // what the build as a whole depended on (text mode, scale, focus, the tree's full layouts)
+	uint32_t reused = 0; // statistics of the last build: subtrees taken from the last list / recorded for the next / ops copied
+	uint32_t recorded = 0;
+	uint32_t copied_ops = 0;
+	bool enabled = true; // the tests turn it off to compare
+	bool test_ignore_sig = false; // tests only: a build that does not compare the geometry of the boxes
+	bool test_ignore_dirty = false; // tests only: a build that does not look at the dirty bits of the DOM, to show that the checks of the tests can fail
+	void invalidate() {
+		entries.clear();
+		ops.clear();
+		epoch = 0;
+	}
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

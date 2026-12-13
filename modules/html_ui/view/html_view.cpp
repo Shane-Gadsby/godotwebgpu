@@ -863,6 +863,7 @@ void HtmlView::_update(bool p_force) {
 		layout_tree.reset_content_visibility();
 		layout_tree.clear();
 		cull_cache.invalidate();
+		paint_cache.invalidate();
 		display_list.clear();
 		painter.clear();
 	}
@@ -933,6 +934,13 @@ void HtmlView::_update(bool p_force) {
 			ctx.find = &find.highlights;
 		}
 		ctx.cull_cache = &cull_cache;
+		if (repaint_all || paint_forced) {
+			paint_cache.invalidate(); // fonts, sheets, a viewport or something else the keys cannot see: nothing of the last list is taken
+		}
+		ctx.paint_cache = &paint_cache;
+		if (_alive(focused)) {
+			ctx.focus_key = ((uint64_t)focused.id + 1) | ((uint64_t)(dom.get(focused.id).state & (STATE_FOCUS | STATE_FOCUS_VISIBLE | STATE_FOCUS_WITHIN)) << 32);
+		}
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();

@@ -2907,7 +2907,35 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 
 // Everything a draw op puts on the canvas, and nothing else (no box ids, no list positions), so that the key of a run of ops
 // stays the same when the ops around it come and go.
+// An op that points at nothing outside itself has a key that depends on the op, its box and the box's text alone: it stays the same while the
+// box does, which is what lets the display list hand the op on to the next build with its key (PaintCache).
+static bool hash_is_portable(const PaintOp &p_op) {
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_SHADOW:
+		case PAINT_TEXT:
+		case PAINT_PUSH_CLIP:
+		case PAINT_POP_CLIP:
+		case PAINT_PUSH_LAYER:
+		case PAINT_POP_LAYER:
+			return p_op.gradient_index < 0 && p_op.resource_index < 0 && p_op.filter_index < 0 && p_op.viewport_index < 0 && p_op.polygon_index < 0 && p_op.mask_index < 0 && p_op.fx_begin < 0;
+		default:
+			return false;
+	}
+}
+
 uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
+	if (p_op.paint_hash != 0) {
+		return p_op.paint_hash;
+	}
+	const uint64_t h = _hash_op_compute(p_op);
+	if (hash_is_portable(p_op)) {
+		p_op.paint_hash = h ? h : 1;
+	}
+	return h;
+}
+
+uint64_t CanvasPainter::_hash_op_compute(const PaintOp &p_op) const {
 	uint64_t h = hmix(0x51ED270B0A5D4C3BULL, (uint64_t)p_op.type);
 	switch (p_op.type) {
 		case PAINT_BOX:
