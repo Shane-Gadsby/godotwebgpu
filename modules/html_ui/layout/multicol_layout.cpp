@@ -77,6 +77,14 @@ enum McAppeal : uint8_t {
 	MC_PERFECT = 3,
 };
 
+// A cut between two lines of a paragraph: which, and how many lines precede it, for orphans and widows.
+struct McLineRef {
+	const Vector<LineBox> *lines = nullptr;
+	int line_idx = 0;
+	int orphans = 2;
+	int widows = 2;
+};
+
 struct McCandidate {
 	float y = 0.0f; // natural y of the top of what starts the next column
 	float start = 0.0f; // where the next column starts: y, or y less the margin a forced break keeps
@@ -87,6 +95,7 @@ struct McCandidate {
 	int line_idx = 0;
 	int orphans = 2;
 	int widows = 2;
+	Vector<McLineRef> more_lines; // the same cut is also one between the lines of other paragraphs (side by side in a band)
 	bool forced = false;
 	bool continuous = false; // free space from prev_end to y: the column may end anywhere in it
 	// box-decoration-break: clone on the blocks this cut passes through: the block-end edges the column spends under the content that
@@ -105,7 +114,24 @@ struct McFill {
 	bool imperfect = false; // a column ends at a break that violates an avoid, orphans or widows
 };
 
-void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out, float p_top0 = 0.0f) {
+// How good a cut between two lines of a paragraph is: p_in_column lines of its p_total precede it in this column (p_idx in all). Fewer
+// than `orphans` is an orphans violation. Fewer than `widows` left for the next column is a widows violation, unless the column has no
+// more than `orphans` lines: Blink moves lines from the column to the next to give it enough, but never below `orphans`, so the cut
+// after exactly that many is the best there is (a paragraph of three lines with 2 and 2 is cut after the second, one of five with 3
+// and 3 after the third), and the cuts after more lines are worse than it.
+int mc_line_kind(int p_kind, int p_total, int p_in_column, int p_idx, int p_orphans, int p_widows) {
+	if (p_in_column < p_orphans) {
+		return MIN(p_kind, (int)MC_ORPHANS);
+	}
+	if (p_total - p_idx < p_widows && p_in_column > p_orphans) {
+		return MIN(p_kind, (int)MC_WIDOWS);
+	}
+	return p_kind;
+}
+
+// p_rows: the height of each row of p_count columns when the rows differ (a nested container laid out in plan rows), the last one
+// repeating; p_height then is not used.
+void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_height, McFill &r_out, float p_top0 = 0.0f, const LocalVector<float> *p_rows = nullptr, int p_count = 1) {
 	r_out.starts.clear();
 	r_out.ends.clear();
 	r_out.tops.clear();
@@ -119,7 +145,12 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 	float s = p_y0;
 	uint32_t ci = 0;
 	for (int guard = 0; guard < 200000; guard++) {
-		const float limit = p_height == INFINITY ? INFINITY : s + p_height - cur_top;
+		float height_here = p_height;
+		if (p_rows && !p_rows->is_empty()) {
+			const int row = (int)(r_out.starts.size() - 1) / MAX(1, p_count);
+			height_here = (*p_rows)[MIN((uint32_t)row, p_rows->size() - 1)];
+		}
+		const float limit = height_here == INFINITY ? INFINITY : s + height_here - cur_top;
 		while (ci < p_cands.size() && p_cands[ci].y <= s + MC_EPS) {
 			ci++;
 		}
@@ -147,11 +178,17 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 						cached_first++;
 					}
 				}
-				const int in_column = k.line_idx - cached_first;
-				if (in_column < k.orphans) {
-					kind = MIN(kind, (int)MC_ORPHANS);
-				} else if (k.lines->size() - k.line_idx < k.widows) {
-					kind = MIN(kind, (int)MC_WIDOWS);
+				// Side by side paragraphs (a band) are cut together at one place; Chrome cuts each on its own, so one that would be left
+				// with too few lines for the next column gives up some of its own, which this cannot say: widows are left out there.
+				const bool shared = k.more_lines.size() > 0;
+				kind = mc_line_kind(kind, k.lines->size(), k.line_idx - cached_first, k.line_idx, k.orphans, shared ? 0 : k.widows);
+				for (int q = 0; q < k.more_lines.size(); q++) {
+					const McLineRef &ref = k.more_lines[q];
+					int first = 0;
+					while (first < ref.lines->size() && (*ref.lines)[first].rect.position.y < s - MC_EPS) {
+						first++;
+					}
+					kind = mc_line_kind(kind, ref.lines->size(), ref.line_idx - first, ref.line_idx, ref.orphans, 0);
 				}
 			}
 			if (k.forced) {
@@ -266,8 +303,7 @@ struct McIv {
 	float hi = 0.0f;
 	float pe = -INFINITY; // the lowest bottom of what stays above a cut in the interval
 	uint8_t kind = MC_PERFECT;
-	int ncons = 0; // how many items' own cuts this one is made of
-	int src = -1; // the candidate it came from when ncons is 1
+	Vector<int> srcs; // the cuts between lines (indexes of the band's candidates) it is made of: each is held to its orphans and widows
 };
 
 void mc_iv_normalize(LocalVector<McIv> &r_list) {
@@ -286,9 +322,8 @@ void mc_iv_normalize(LocalVector<McIv> &r_list) {
 			a.hi = MAX(a.hi, c.hi);
 			a.pe = MAX(a.pe, c.pe);
 			a.kind = MIN(a.kind, c.kind);
-			a.ncons += c.ncons;
-			if (a.src < 0) {
-				a.src = c.src;
+			for (int q = 0; q < c.srcs.size(); q++) {
+				a.srcs.push_back(c.srcs[q]);
 			}
 		} else {
 			r_list[++w] = c;
@@ -311,8 +346,10 @@ void mc_iv_intersect(const LocalVector<McIv> &p_a, const LocalVector<McIv> &p_b,
 			r.hi = MAX(lo, hi);
 			r.pe = MAX(a.pe, b.pe);
 			r.kind = MIN(a.kind, b.kind);
-			r.ncons = a.ncons + b.ncons;
-			r.src = a.src >= 0 ? a.src : b.src;
+			r.srcs = a.srcs;
+			for (int q = 0; q < b.srcs.size(); q++) {
+				r.srcs.push_back(b.srcs[q]);
+			}
 			r_out.push_back(r);
 		}
 		if (a.hi < b.hi) {
@@ -351,6 +388,14 @@ struct MulticolState {
 	int last_row_first = 0;
 	float last_row_h = 0.0f;
 	float trail_slack = 0.0f; // the border-spacing after the last row of a table that ends the set: it takes no room in the last column
+	// A container nested in another one's columns (McPlan): the rows of columns have the heights of the outer columns it spans, one
+	// row under the other without a gap. Set before arrange(); row_top_v and row_h_v are what arrange() makes of it.
+	const LocalVector<float> *plan_rows = nullptr;
+	LocalVector<float> row_top_v; // per row, from set_top
+	LocalVector<float> row_h_v; // per row but the last
+	// The nested multicol containers collect() met in the flow it is cutting (outside bands), for the outer container to plan.
+	LocalVector<BoxId> nested_seen;
+	int band_depth = 0;
 	// What place() does is written here (McUndo) while a container's content is placed, so the next layout can take it back.
 	LocalVector<McUndo> *journal = nullptr;
 
@@ -387,9 +432,24 @@ struct MulticolState {
 	Vector2 delta(int p_k) const {
 		const float top = tops && (uint32_t)p_k < tops->size() ? (*tops)[p_k] : 0.0f;
 		if (wrap_n > 0) {
-			return Vector2(dx(p_k % wrap_n), set_top + (float)(p_k / wrap_n) * row_pitch - (*starts)[p_k] + top);
+			return Vector2(dx(p_k % wrap_n), set_top + row_top(p_k / wrap_n) - (*starts)[p_k] + top);
 		}
 		return Vector2(dx(p_k), set_top - (*starts)[p_k] + top);
+	}
+	float row_top(int p_row) const { return row_top_v.is_empty() ? (float)p_row * row_pitch : row_top_v[MIN((uint32_t)p_row, row_top_v.size() - 1)]; }
+	// The height of the columns of row p_row (a column's own height, not the row's under it).
+	float row_height(int p_row, bool p_last) const {
+		if (p_last) {
+			return last_row_h;
+		}
+		return row_h_v.is_empty() ? col_h_full : row_h_v[MIN((uint32_t)p_row, row_h_v.size() - 1)];
+	}
+	// How tall column p_k is.
+	float col_height(int p_k) const {
+		if (wrap_n > 0) {
+			return row_height(p_k / wrap_n, p_k >= last_row_first);
+		}
+		return set_height;
 	}
 	// The edges the cloned ancestors of p_box (up to the multicol container) repeat at the top of column p_k (p_top) and at the bottom
 	// of column p_k (p_bottom, when they carry on into the next column).
@@ -416,7 +476,7 @@ struct MulticolState {
 	// Where column p_k ends, for the pieces of a box that is cut at its end.
 	float column_bottom(int p_k) const {
 		if (wrap_n > 0) {
-			return set_top + (float)(p_k / wrap_n) * row_pitch + (p_k >= last_row_first ? last_row_h : col_h_full);
+			return set_top + row_top(p_k / wrap_n) + row_height(p_k / wrap_n, p_k >= last_row_first);
 		}
 		return set_top + set_height;
 	}
@@ -442,6 +502,11 @@ struct MulticolState {
 		starts = &r_fill.starts;
 		tops = &r_fill.tops;
 		set_top = p_y0;
+		row_top_v.clear();
+		row_h_v.clear();
+		if (plan_rows && !plan_rows->is_empty() && height < 0.0f) {
+			return arrange_in_rows(p_style, p_cands, p_y0, p_end, p_trailing, r_fill);
+		}
 		if (height < 0.0f) {
 			float hcol;
 			if (balance) {
@@ -501,9 +566,70 @@ struct MulticolState {
 		last_row_first = full_rows * count;
 		return (float)full_rows * row_pitch + (p_final ? height : last_h);
 	}
+	// A nested container's columns: the rows have the heights the outer container gave (plan_rows), all but the last full, the last
+	// balanced within its height (Chrome: a fragmented multicol container fills the fragmentainer it is in, and balances what is left
+	// in the last). Returns the height of all the rows.
+	float arrange_in_rows(const ComputedStyle &p_style, const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, float p_trailing, McFill &r_fill) {
+		const bool balance = p_style.column_fill == 0;
+		const LocalVector<float> &rows = *plan_rows;
+		mc_fill(p_cands, p_y0, p_end, 0.0f, r_fill, 0.0f, &rows, count);
+		const int m = (int)r_fill.starts.size();
+		const int rows_used = (m - 1) / MAX(1, count) + 1;
+		const int t = (rows_used - 1) * count;
+		const float limit = rows[MIN((uint32_t)(rows_used - 1), rows.size() - 1)];
+		float last_h = limit;
+		if (balance) {
+			McFill tail;
+			last_h = mc_balance(p_cands, r_fill.starts[t], p_end, p_trailing, count, limit, tail, r_fill.tops[t]);
+			r_fill.starts.resize(t);
+			r_fill.tops.resize(t);
+			if (r_fill.ends.size() > (uint32_t)t) {
+				r_fill.ends.resize(t);
+			}
+			if (r_fill.bots.size() > (uint32_t)t) {
+				r_fill.bots.resize(t);
+			}
+			for (uint32_t i = 0; i < tail.starts.size(); i++) {
+				r_fill.starts.push_back(tail.starts[i]);
+				r_fill.tops.push_back(tail.tops[i]);
+			}
+			for (uint32_t i = 0; i < tail.bots.size(); i++) {
+				r_fill.bots.push_back(tail.bots[i]);
+			}
+			for (uint32_t i = 0; i < tail.ends.size(); i++) {
+				r_fill.ends.push_back(tail.ends[i]);
+			}
+		} else {
+			// column-fill: auto: the row is as tall as its tallest column's content.
+			last_h = 0.0f;
+			for (int k = t; k < m; k++) {
+				const float e = (uint32_t)k < r_fill.ends.size() ? r_fill.ends[k] : p_end;
+				last_h = MAX(last_h, e - r_fill.starts[k] + r_fill.tops[k]);
+			}
+			last_h = MIN(last_h, limit);
+		}
+		float top = 0.0f;
+		for (int r = 0; r < rows_used; r++) {
+			row_top_v.push_back(top);
+			if (r < rows_used - 1) {
+				const float h = rows[MIN((uint32_t)r, rows.size() - 1)];
+				row_h_v.push_back(h);
+				top += h;
+			}
+		}
+		wrap_n = count;
+		row_pitch = 0.0f;
+		last_row_first = t;
+		last_row_h = last_h;
+		col_h_full = rows[0];
+		set_height = last_h;
+		return top + last_h;
+	}
 	float s_row_gap = 0.0f;
 	template <class T>
 	void save_rows(T &r_set) const {
+		r_set.row_top_v = row_top_v;
+		r_set.row_h_v = row_h_v;
 		r_set.wrap_n = wrap_n;
 		r_set.row_pitch = row_pitch;
 		r_set.col_h_full = col_h_full;
@@ -526,6 +652,59 @@ struct MulticolState {
 			return true;
 		}
 		return false;
+	}
+
+	// A multicol container in the flow that the outer container's columns may cut across (Chrome fragments a nested multicol
+	// container: its columns fill what is left of the outer column and the rest carries on in a new row of columns in the next one).
+	// Only one with an auto height and one set of columns is: the rest stay whole.
+	bool nested_fragmentable(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		if (bx.type != BOX_BLOCK_CONTAINER || bx.inline_level || !bx.style) {
+			return false;
+		}
+		const ComputedStyle &s = *bx.style;
+		if (!s.is_multicol() || s.float_side != 0 || s.is_scroll_container() || (ctx.eng.size_axes(p_id) & CONTAINER_AXIS_BLOCK) || is_avoid(s.break_inside)) {
+			return false;
+		}
+		if (s.height.kind != Length::AUTO || s.column_height.kind == Length::FIXED || (s.min_height.kind == Length::FIXED && s.min_height.px > 0.0f) || s.max_height.kind == Length::FIXED) {
+			return false;
+		}
+		const McNested *info = ctx.tree.mc_nested.getptr(p_id);
+		return info && info->single_set;
+	}
+	// Whether p_id is laid out in rows of columns that the outer container's columns hold one each of.
+	bool nested_split(BoxId p_id) { return ctx.mc_plan_key(p_id) != 0 && ctx.tree.mc_nested.has(p_id); }
+
+	// The cuts of a nested container: anywhere in its columns where the first column has room for something, or, when it is already
+	// laid out in rows, at the ends of its rows.
+	void collect_nested(BoxId p_id, bool p_avoid, LocalVector<McCandidate> &r_out) {
+		const McNested &info = *ctx.tree.mc_nested.getptr(p_id);
+		const Box &bx = ctx.b(p_id);
+		const float top = bx.border_rect.position.y + bx.border.top + bx.padding.top;
+		const float bottom = bx.border_rect.position.y + bx.border_rect.size.y - bx.border.bottom - bx.padding.bottom;
+		if (band_depth == 0) {
+			nested_seen.push_back(p_id);
+		}
+		if (band_depth == 0 && ctx.mc_plan_key(p_id) != 0 && info.rows.size() > 1) {
+			float y = top;
+			for (uint32_t r = 0; r + 1 < info.rows.size(); r++) {
+				y += info.rows[r];
+				McCandidate k;
+				k.y = y;
+				k.start = y;
+				k.prev_end = y;
+				k.forced = true;
+				r_out.push_back(k);
+			}
+		} else if (band_depth == 0 && bottom - top > info.first_min + MC_EPS) {
+			McCandidate k;
+			k.continuous = true;
+			k.prev_end = top + info.first_min;
+			k.y = bottom;
+			k.start = bottom;
+			k.kind = p_avoid ? MC_AVOID : MC_PERFECT;
+			r_out.push_back(k);
+		}
 	}
 
 	// A container whose children sit side by side as well as one below the other (flex and grid containers, table row groups and
@@ -570,14 +749,18 @@ struct MulticolState {
 
 	// The vertical border-spacing after the last row of a separated-borders table that ends the flow of p_id (through its last
 	// children), which Chrome does not ask a column to have room for.
-	float trailing_spacing(BoxId p_id) {
+	// p_exempt: a table with edges under its rows keeps the spacing (a table cut over columns does; one that is not, does not).
+	float trailing_spacing(BoxId p_id, bool p_exempt = false, BoxId *r_table = nullptr) {
 		for (int depth = 0; depth < 64 && p_id != INVALID_BOX; depth++) {
 			const Box &bx = ctx.b(p_id);
 			if (!bx.style || monolithic(p_id) || bx.has_inline_children) {
 				return 0.0f;
 			}
 			if (bx.style->display == DISPLAY_TABLE) {
-				return bx.style->border_collapse ? 0.0f : (bx.border.bottom + bx.padding.bottom > 0.0f ? 0.0f : bx.style->border_spacing_v);
+				if (r_table) {
+					*r_table = p_id;
+				}
+				return bx.style->border_collapse ? 0.0f : (p_exempt && bx.border.bottom + bx.padding.bottom > 0.0f ? 0.0f : bx.style->border_spacing_v);
 			}
 			if (bx.border.bottom + bx.padding.bottom > 0.0f || bx.type != BOX_BLOCK_CONTAINER) {
 				return 0.0f;
@@ -585,6 +768,33 @@ struct MulticolState {
 			p_id = last_in_flow(p_id);
 		}
 		return 0.0f;
+	}
+
+	// Takes the spacing under the last row of a separated-borders table that ends the flow of p_id out of the boxes it ends: Chrome gives
+	// the table (and the blocks around it that end with it) a height without it in columns. A box cut over columns has its pieces
+	// trimmed by place() instead.
+	void trim_trailing(BoxId p_id, float p_amount) {
+		for (int depth = 0; depth < 64 && p_id != INVALID_BOX && p_amount > 0.0f; depth++) {
+			Box &bx = ctx.b(p_id);
+			if (!bx.style || monolithic(p_id) || bx.has_inline_children) {
+				return;
+			}
+			if (bx.block_fragments.is_empty()) {
+				const float cut = MIN(p_amount, bx.border_rect.size.y);
+				bx.border_rect.size.y -= cut;
+				if (journal && cut > 0.0f) {
+					McUndo u;
+					u.kind = McUndo::RESIZE;
+					u.box = p_id;
+					u.d = Vector2(0.0f, cut);
+					journal->push_back(u);
+				}
+			}
+			if (bx.style->display == DISPLAY_TABLE || bx.type != BOX_BLOCK_CONTAINER) {
+				return;
+			}
+			p_id = last_in_flow(p_id);
+		}
 	}
 
 	// 0 auto, 1 avoid, 2 forced: the break-before or break-after of a box, with that of its first or last descendant block
@@ -598,8 +808,11 @@ struct MulticolState {
 			}
 			const uint8_t v = p_before ? bx.style->break_before : bx.style->break_after;
 			r = MAX(r, is_forced(v) ? 2 : (is_avoid(v) ? 1 : 0));
-			if (monolithic(p_id) || multi_item(p_id) || bx.has_inline_children) {
+			if (monolithic(p_id) || bx.has_inline_children) {
 				break;
+			}
+			if (multi_item(p_id) && first_in_flow(p_id) != last_in_flow(p_id)) {
+				break; // side by side items: a break inside one of them is not one before or after the container
 			}
 			p_id = p_before ? first_in_flow(p_id) : last_in_flow(p_id);
 		}
@@ -768,6 +981,7 @@ struct MulticolState {
 				r_out.push_back(k);
 			}
 			// Inside the band.
+			band_depth++;
 			if (last - first == 1 && bb > bt) {
 				collect(items[first].id, p_avoid, r_out);
 			} else {
@@ -788,7 +1002,6 @@ struct MulticolState {
 					for (uint32_t c = 0; c < own.size(); c++) {
 						McIv v;
 						v.kind = own[c].kind;
-						v.ncons = 1;
 						if (own[c].continuous) {
 							v.lo = own[c].prev_end;
 							v.hi = own[c].y;
@@ -796,7 +1009,9 @@ struct MulticolState {
 						} else {
 							v.lo = v.hi = own[c].y;
 							v.pe = own[c].prev_end;
-							v.src = (int)all.size();
+							if (own[c].lines) {
+								v.srcs.push_back((int)all.size());
+							}
 							all.push_back(own[c]);
 						}
 						allowed.push_back(v);
@@ -827,16 +1042,27 @@ struct MulticolState {
 						k.y = v.lo;
 						k.start = v.lo;
 						k.prev_end = v.pe > -INFINITY ? MIN(v.pe, v.lo) : v.lo;
-						if (v.ncons == 1 && v.src >= 0) {
-							k.lines = all[v.src].lines;
-							k.line_idx = all[v.src].line_idx;
-							k.orphans = all[v.src].orphans;
-							k.widows = all[v.src].widows;
+						for (int q = 0; q < v.srcs.size(); q++) {
+							const McCandidate &src = all[v.srcs[q]];
+							if (q == 0) {
+								k.lines = src.lines;
+								k.line_idx = src.line_idx;
+								k.orphans = src.orphans;
+								k.widows = src.widows;
+							} else {
+								McLineRef ref;
+								ref.lines = src.lines;
+								ref.line_idx = src.line_idx;
+								ref.orphans = src.orphans;
+								ref.widows = src.widows;
+								k.more_lines.push_back(ref);
+							}
 						}
 					}
 					r_out.push_back(k);
 				}
 			}
+			band_depth--;
 			prev_band_bottom = bb;
 			prev_first = first;
 			prev_last = last;
@@ -847,7 +1073,13 @@ struct MulticolState {
 
 	// The cuts inside the block p_id. p_root: the multicol container itself, which is not atomic to its own content.
 	void collect(BoxId p_id, bool p_avoid, LocalVector<McCandidate> &r_out, bool p_root = false) {
-		if (UpdateBudget::exceeded() || (!p_root && monolithic(p_id))) {
+		if (UpdateBudget::exceeded()) {
+			return;
+		}
+		if (!p_root && monolithic(p_id)) {
+			if (nested_fragmentable(p_id)) {
+				collect_nested(p_id, p_avoid, r_out);
+			}
 			return;
 		}
 		Box &bx = ctx.b(p_id);
@@ -874,6 +1106,8 @@ struct MulticolState {
 				lo = bx.lines[n - 1].rect.position.y + bx.lines[n - 1].rect.size.y;
 				have_lo = true;
 			}
+		} else if (multi_item(p_id) && collect_bands(p_id, avoid, r_out, lo)) {
+			have_lo = true;
 		} else {
 			collect_sequence(bx.first_child, INVALID_BOX, avoid, r_out);
 			const BoxId last = last_in_flow(p_id);
@@ -1043,7 +1277,8 @@ struct MulticolState {
 		const float h = bx.border_rect.size.y;
 		const int k0 = col_of(top);
 		const int k1 = h > MC_EPS ? MAX(k0, col_of(top + h - 3.0f * MC_EPS)) : k0;
-		if (k0 == k1 || monolithic(p_id)) {
+		const bool nested = monolithic(p_id) && nested_split(p_id);
+		if (k0 == k1 || (monolithic(p_id) && !nested)) {
 			ctx.shift_subtree(p_id, delta(k0), false);
 			note_shift(p_id, delta(k0));
 			return;
@@ -1051,7 +1286,21 @@ struct MulticolState {
 		// The block spans a break: one rectangle per column, and what is inside goes where it starts.
 		const Rect2 whole = bx.border_rect;
 		Vector<InlineFragment> frags;
-		for (int k = k0; k <= k1; k++) {
+		LocalVector<Vector2> piece_deltas;
+		const Vector<InlineFragment> pieces = bx.block_fragments;
+		if (!pieces.is_empty()) {
+			// Already cut over the columns of a container nested in this one: each piece goes to the column it is in (the rows of that
+			// container end where this container's columns do).
+			for (int j = 0; j < pieces.size(); j++) {
+				InlineFragment f = pieces[j];
+				const Vector2 d = delta(col_of(f.border_rect.position.y + MC_EPS));
+				f.border_rect.position += d;
+				piece_deltas.push_back(d);
+				uni = frags.is_empty() ? f.border_rect : uni.merge(f.border_rect);
+				frags.push_back(f);
+			}
+		}
+		for (int k = k0; pieces.is_empty() && k <= k1; k++) {
 			InlineFragment f;
 			const Vector2 d = delta(k);
 			// A piece that carries on from the column before starts at the column's top, below the edges its cloned ancestors repeat there
@@ -1144,10 +1393,25 @@ struct MulticolState {
 		after.block_fragments = frags;
 		after.border_rect = uni;
 		after.anchor = uni.position;
+		if (nested) {
+			// The column rules of the nested container: each belongs to the row it is in.
+			McUndo ru;
+			ru.kind = McUndo::RULES;
+			ru.box = p_id;
+			for (int i = 0; i < after.column_rules.size(); i++) {
+				const Vector2 d = delta(col_of(after.column_rules[i].position.y + MC_EPS));
+				after.column_rules.write[i].position += d;
+				ru.v.push_back(d);
+			}
+			if (journal && !ru.v.is_empty()) {
+				journal->push_back(ru);
+			}
+		}
 		if (journal) {
 			McUndo un;
 			un.kind = McUndo::FRAG;
 			un.box = p_id;
+			un.v = piece_deltas;
 			un.r = Rect2(whole.position - uni.position, whole.size);
 			un.baselines = Vector2(Math::is_nan(fb0) ? 0.0f : after.first_baseline - fb0, Math::is_nan(lb0) ? 0.0f : after.last_baseline - lb0);
 			journal->push_back(un);
@@ -1165,8 +1429,23 @@ static void mc_undo_placement(FlowCtx &p_ctx, LocalVector<McUndo> &p_journal) {
 			case McUndo::SHIFT: {
 				p_ctx.shift_subtree(u.box, -u.d, false);
 			} break;
+			case McUndo::RESIZE: {
+				bx.border_rect.size.y += u.d.y;
+			} break;
+			case McUndo::RULES: {
+				for (int k = 0; k < (int)u.v.size() && k < bx.column_rules.size(); k++) {
+					bx.column_rules.write[k].position -= u.v[k];
+				}
+			} break;
 			case McUndo::FRAG: {
-				bx.block_fragments.clear();
+				if (u.v.is_empty()) {
+					bx.block_fragments.clear();
+				} else {
+					// Pieces that were cut before (by a nested container's columns) go back where they were.
+					for (int k = 0; k < (int)u.v.size() && k < bx.block_fragments.size(); k++) {
+						bx.block_fragments.write[k].border_rect.position -= u.v[k];
+					}
+				}
 				bx.border_rect = Rect2(bx.border_rect.position + u.r.position, u.r.size);
 				bx.anchor = bx.border_rect.position;
 				if (!Math::is_nan(bx.first_baseline)) {
@@ -1224,6 +1503,49 @@ static void mc_undo_placement(FlowCtx &p_ctx, LocalVector<McUndo> &p_journal) {
 	p_journal.clear();
 }
 
+uint32_t FlowCtx::mc_plan_key(BoxId p_box) {
+	if (tree.mc_plan.is_empty()) {
+		return 0;
+	}
+	const McPlan *plan = tree.mc_plan.getptr(p_box);
+	if (!plan) {
+		return 0;
+	}
+	// The plan is the one of the multicol container this box is nested in, nothing else's.
+	for (BoxId a = b(p_box).parent; a != INVALID_BOX; a = b(a).parent) {
+		const Box &ab = b(a);
+		if (ab.type == BOX_BLOCK_CONTAINER && ab.style && ab.style->is_multicol()) {
+			return a == plan->owner ? plan->key : 0;
+		}
+	}
+	return 0;
+}
+
+namespace {
+
+uint32_t mc_plan_hash(const LocalVector<float> &p_rows) {
+	uint32_t h = 2166136261u;
+	for (uint32_t i = 0; i < p_rows.size(); i++) {
+		int32_t v = (int32_t)Math::round(p_rows[i] * 64.0f);
+		h = (h ^ (uint32_t)v) * 16777619u;
+	}
+	return h | 1u;
+}
+
+bool mc_rows_equal(const LocalVector<float> &p_a, const LocalVector<float> &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (uint32_t i = 0; i < p_a.size(); i++) {
+		if (Math::abs(p_a[i] - p_b[i]) > 0.02f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+} // namespace
+
 // Lays out the content of a multicol container in columns. Returns the content height.
 float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, float p_max_content_h, bool &r_empty) {
 	MulticolState mc(*this, p_box);
@@ -1254,6 +1576,30 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	mc.content_left = p_content_left;
 	mc.rtl = s.direction == DIRECTION_RTL;
 	mc.s_row_gap = s.row_gap.kind == Length::FIXED ? MAX(0.0f, s.row_gap.resolve(p_cb_height >= 0.0f ? p_cb_height : 0.0f)) : s.font_size;
+	// Nested in another multicol container whose columns cut across this one: the rows of columns it has (McPlan).
+	LocalVector<float> plan_rows;
+	if (mc_plan_key(p_box) != 0) {
+		plan_rows = tree.mc_plan.getptr(p_box)->rows;
+		mc.plan_rows = &plan_rows;
+	}
+	LocalVector<BoxId> old_planned;
+	if (const LocalVector<BoxId> *op = tree.mc_planned.getptr(p_box)) {
+		old_planned = *op;
+	}
+	LocalVector<BoxId> planned_now;
+	// The rows a container nested in this one has are searched for from none (the answer need not be one that is reached from where
+	// an earlier layout stopped, and an incremental layout must give what a layout from scratch does): the plans made before are
+	// dropped and what they shaped is laid out again.
+	bool restart = false;
+	for (BoxId n : old_planned) {
+		const McPlan *pl = tree.mc_plan.getptr(n);
+		if (pl && pl->owner == p_box) {
+			restart = restart || mc_plan_key(n) != 0;
+			tree.mc_plan.erase(n);
+		}
+	}
+	float first_min = 0.0f;
+	bool saw_spanner = false;
 
 	// What the last layout did to the content is taken back first: the cache keeps the geometry of a box in the one tall flow, and
 	// what is inside has been moved into its columns since. (Inline content directly in the container is laid out again whole.)
@@ -1290,6 +1636,8 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		float col_h_full = 0.0f;
 		int last_row_first = 0;
 		float last_row_h = 0.0f;
+		LocalVector<float> row_top_v;
+		LocalVector<float> row_h_v;
 	};
 	LocalVector<SetOut> sets;
 
@@ -1308,6 +1656,77 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		x.first_child = saved_first;
 		b(p_last).next_sibling = saved_next;
 		return h;
+	};
+
+	// Decides the plans of the multicol containers nested in the run c..last, from the columns just made (p_fill): one whose
+	// content p_mc's columns cut across is laid out in rows of columns that end where those columns do. True when a plan changed, so
+	// the run has to be laid out again.
+	auto plan_nested = [&](MulticolState &p_mc, const McFill &p_fill, BoxId p_c, BoxId p_last, const LocalVector<BoxId> &p_old, LocalVector<BoxId> &r_now) -> bool {
+		bool changed = false;
+		auto in_run = [&](BoxId p_n) {
+			BoxId top_child = p_n;
+			while (top_child != INVALID_BOX && b(top_child).parent != p_box) {
+				top_child = b(top_child).parent;
+			}
+			for (BoxId k = p_c; k != INVALID_BOX; k = b(k).next_sibling) {
+				if (k == top_child) {
+					return true;
+				}
+				if (k == p_last) {
+					break;
+				}
+			}
+			return false;
+		};
+		LocalVector<BoxId> seen;
+		seen = p_mc.nested_seen;
+		for (BoxId n : seen) {
+			const Box &nb = b(n);
+			const float top = nb.border_rect.position.y + nb.border.top + nb.padding.top;
+			const float bottom = nb.border_rect.position.y + nb.border_rect.size.y - nb.border.bottom - nb.padding.bottom;
+			LocalVector<float> want;
+			const LocalVector<float> &st = p_fill.starts;
+			const int k0 = p_mc.col_of(top + MC_EPS);
+			if (k0 + 1 < (int)st.size() && st[k0 + 1] < bottom - MC_EPS && st[k0 + 1] > top + MC_EPS) {
+				// The first row fills what is left of the column it starts in (the cut is at the column's limit, which a plan already
+				// in effect makes the end of its first row: the limit is what the column was given, not where this plan cut).
+				want.push_back(MAX(st[k0 + 1] - top, st[k0] - p_fill.tops[k0] + p_mc.col_height(k0) - top));
+				for (int k = k0 + 1; k < (int)st.size(); k++) {
+					want.push_back(MAX(0.0f, p_mc.col_height(k) - p_fill.tops[k]));
+				}
+			}
+			LocalVector<float> have;
+			if (mc_plan_key(n) != 0) {
+				have = tree.mc_plan.getptr(n)->rows;
+			}
+			if (!mc_rows_equal(want, have)) {
+				changed = true;
+				if (want.is_empty()) {
+					tree.mc_plan.erase(n);
+				} else {
+					McPlan pl;
+					pl.owner = p_box;
+					pl.rows = want;
+					pl.key = mc_plan_hash(want);
+					tree.mc_plan.insert(n, pl);
+				}
+			}
+			if (!want.is_empty()) {
+				r_now.push_back(n);
+			}
+		}
+		// Plans this container made for containers that are no longer in the flow it cuts.
+		for (BoxId n : p_old) {
+			if (!in_run(n) || seen.has(n)) {
+				continue;
+			}
+			const McPlan *pl = tree.mc_plan.getptr(n);
+			if (pl && pl->owner == p_box) {
+				changed = changed || mc_plan_key(n) != 0;
+				tree.mc_plan.erase(n);
+			}
+		}
+		return changed;
 	};
 
 	if (bx.has_inline_children) {
@@ -1335,6 +1754,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		} else if (p_max_content_h >= 0.0f) {
 			avail = p_max_content_h;
 		}
+		first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
 		McFill fill;
 		const float hcol = mc.arrange(s, cands, p_content_top, end, 0.0f, avail, true, fill);
 		// The lines and everything in them go to their columns.
@@ -1370,6 +1790,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			}
 			const bool spans = b(c).style && b(c).style->column_span == 1 && !b(c).inline_level && !is_out_of_flow(c) && !is_float(c) && !is_outside_marker(c) && b(c).type != BOX_TEXT;
 			if (spans) {
+				saw_spanner = true;
 				FloatContext fc;
 				BlockMargins m;
 				bool run_empty = true;
@@ -1395,46 +1816,72 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				last = k;
 			}
 			const BoxId after = b(last).next_sibling;
-			FloatContext fc;
-			BlockMargins m;
 			bool run_empty = true;
 			const float y0 = cursor;
-			float h = 0.0f, end = 0.0f;
+			float end = y0;
+			float avail = INFINITY;
+			if (p_cb_height >= 0.0f) {
+				avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
+			} else if (p_max_content_h >= 0.0f) {
+				avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
+			}
 			McFill fill;
 			float hcol = 0.0f;
-			// The run is laid out, cut into columns, and laid out again once if the cuts went through table rows (their cells then align to the top).
-			// The marks of the last layout are cleared first, so an incremental layout starts where a layout from scratch does.
+			// A container nested in this one is laid out in rows of columns when this one's columns cut across it, which depends on where
+			// they cut: the run is laid out again (without the cache, the rows are not in its key) until the rows are the ones the cuts
+			// give. Table rows a cut passes through align their cells to the top, which also depends on the cuts: the marks of the last
+			// layout are cleared first (an incremental layout starts where one from scratch does), and a change of marks lays the run out
+			// once more.
 			mc.mark_cut_rows(c, last, LocalVector<float>());
-			for (int pass = 0; pass < 2; pass++) {
-				fc = FloatContext();
-				m = BlockMargins();
+			for (int pass = 0;; pass++) {
+				FloatContext fc;
+				BlockMargins m;
 				run_empty = true;
-				h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
+				if (pass > 0 || restart) {
+					eng.cache_enabled = false;
+				}
+				const float h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
 				end = y0 + h;
 				if (!fc.floats.is_empty()) {
 					end = MAX(end, fc.max_bottom());
 				}
-				mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end - y0));
-				end -= mc.trail_slack;
+				const float end_full = end;
 				LocalVector<McCandidate> cands;
-				mc.collect_sequence(c, last, false, cands);
-				float avail = INFINITY;
-				if (p_cb_height >= 0.0f) {
-					avail = MAX(0.0f, p_cb_height - (y0 - p_content_top));
-				} else if (p_max_content_h >= 0.0f) {
-					avail = MAX(0.0f, p_max_content_h - (y0 - p_content_top));
+				for (int attempt = 0; attempt < 2; attempt++) {
+					BoxId table = INVALID_BOX;
+					mc.trail_slack = MIN(mc.trailing_spacing(last, attempt == 1, &table), MAX(0.0f, end_full - y0));
+					end = end_full - mc.trail_slack;
+					cands.clear();
+					mc.nested_seen.clear();
+					mc.collect_sequence(c, last, false, cands);
+					if (sets.is_empty()) {
+						first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
+					}
+					hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
+					if (attempt == 0 && table != INVALID_BOX && mc.trail_slack > 0.0f && b(table).border.bottom + b(table).padding.bottom > 0.0f) {
+						// A table with edges under its rows that is cut over columns keeps its spacing: arranged again with it.
+						const Box &tb = b(table);
+						if (mc.col_of(tb.border_rect.position.y + MC_EPS) != mc.col_of(tb.border_rect.position.y + tb.border_rect.size.y - 3.0f * MC_EPS)) {
+							continue;
+						}
+					}
+					break;
 				}
-				fill = McFill();
-				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
-				if (!mc.mark_cut_rows(c, last, fill.starts) || pass == 1) {
+				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts) && pass == 0;
+				const bool replanned = plan_nested(mc, fill, c, last, old_planned, planned_now);
+				if (pass >= 6 || (!replanned && !marks_changed)) {
 					break;
 				}
 			}
+			eng.cache_enabled = saved_cache;
 			for (BoxId k = c;; k = b(k).next_sibling) {
 				mc.place(k);
 				if (k == last) {
 					break;
 				}
+			}
+			if (mc.trail_slack > 0.0f) {
+				mc.trim_trailing(last, mc.trail_slack);
 			}
 			SetOut so;
 			so.top = y0;
@@ -1466,6 +1913,29 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 	if (!journal.is_empty()) {
 		tree.mc_undo.insert(p_box, journal);
 	}
+	if (planned_now.is_empty()) {
+		tree.mc_planned.erase(p_box);
+	} else {
+		tree.mc_planned.insert(p_box, planned_now);
+	}
+	{
+		// What a container this one is nested in needs to know of it (see MulticolState::collect_nested()).
+		McNested info;
+		info.first_min = first_min;
+		info.single_set = sets.size() == 1 && !saw_spanner;
+		if (!sets.is_empty()) {
+			const SetOut &so = sets[sets.size() - 1];
+			if (so.wrap_n > 0 && !so.row_top_v.is_empty()) {
+				for (uint32_t i = 0; i < so.row_h_v.size(); i++) {
+					info.rows.push_back(so.row_h_v[i]);
+				}
+				info.rows.push_back(so.last_row_h);
+			} else {
+				info.rows.push_back(so.height);
+			}
+		}
+		tree.mc_nested.insert(p_box, info);
+	}
 
 	// Column rules: between each two filled columns of a set, in the middle of the gap.
 	Box &xb = b(p_box);
@@ -1482,8 +1952,18 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 					if (col == 0) {
 						continue; // the first column of a row has no rule before it
 					}
-					top += (float)((int)k / so.wrap_n) * so.row_pitch;
-					height = (int)k >= so.last_row_first ? so.last_row_h : so.col_h_full;
+					const int row = (int)k / so.wrap_n;
+					// The last row's rule is as tall as the set is under the rows before it (a set that is the last one in the container
+					// is as tall as its column-height, whatever its columns were balanced to).
+					float row_off;
+					if (!so.row_top_v.is_empty()) {
+						row_off = so.row_top_v[MIN((uint32_t)row, so.row_top_v.size() - 1)];
+						height = (int)k >= so.last_row_first ? so.height - row_off : so.row_h_v[MIN((uint32_t)row, so.row_h_v.size() - 1)];
+					} else {
+						row_off = (float)row * so.row_pitch;
+						height = (int)k >= so.last_row_first ? so.height - row_off : so.col_h_full;
+					}
+					top += row_off;
 				}
 				float cx;
 				if (mc.rtl) {
@@ -1491,7 +1971,23 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				} else {
 					cx = p_content_left + mc.dx(col) - gap * 0.5f;
 				}
-				xb.column_rules.push_back(Rect2(cx - rw * 0.5f, top, rw, height));
+				const Rect2 rule(cx - rw * 0.5f, top, rw, height);
+				// column-rule-break: none: the rule of a column gap carries on through the gap between the rows of columns (the other
+				// values, and normal, break it there, as Chrome 159 paints them).
+				bool joined = false;
+				if (s.column_rule_break == 0 && so.wrap_n > 0) {
+					for (int q = xb.column_rules.size() - 1; q >= 0 && !joined; q--) {
+						Rect2 &prev = xb.column_rules.write[q];
+						const float gap_between = rule.position.y - (prev.position.y + prev.size.y);
+						if (Math::abs(prev.position.x - rule.position.x) < 0.01f && gap_between >= -0.01f && gap_between <= mc.s_row_gap + 0.01f) {
+							prev.size.y = rule.position.y + rule.size.y - prev.position.y;
+							joined = true;
+						}
+					}
+				}
+				if (!joined) {
+					xb.column_rules.push_back(rule);
+				}
 			}
 		}
 	}

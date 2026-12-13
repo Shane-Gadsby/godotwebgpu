@@ -1095,6 +1095,9 @@ public:
 	HashMap<StringName, CssTokenList> values;
 };
 
+// `flow-tolerance: infinite`, as the fixed length that holds it: no lane is further than this from the best one.
+constexpr float FLOW_TOLERANCE_INFINITE = 1.0e9f;
+
 struct ComputedStyle {
 	// Box.
 	Display display = DISPLAY_INLINE;
@@ -1358,7 +1361,7 @@ struct ComputedStyle {
 	// container packs its items into the lanes of grid-template-columns (masonry).
 	bool display_grid_lanes = false;
 	uint8_t grid_lanes_direction = 0; // 0 normal, 1 row, 2 column
-	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em
+	Length flow_tolerance = Length::make(Length::NORMAL); // normal: 1em; infinite is a fixed length of FLOW_TOLERANCE_INFINITE
 	uint8_t box_orient = 0; // 0 horizontal, 1 vertical
 
 	// Flex.
