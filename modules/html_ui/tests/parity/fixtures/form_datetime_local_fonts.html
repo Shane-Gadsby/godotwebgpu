@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_datetime_local_fonts</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* datetime-local fields (empty and step=1) with an AM/PM field in several faces and sizes: the width is the widest of the fields candidates (Blink MaximumWidth). */
+.r{white-space:nowrap;height:36px}
+input{font:inherit}
+</style>
+</head>
+<body>
+<div class="r" style="font-family:Parity;font-size:11px"><input id="t1" type="datetime-local"> <input id="s1" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:13.3333px"><input id="t2" type="datetime-local"> <input id="s2" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:16px"><input id="t3" type="datetime-local"> <input id="s3" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:22px"><input id="t4" type="datetime-local"> <input id="s4" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:11px"><input id="t5" type="datetime-local"> <input id="s5" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:13.3333px"><input id="t6" type="datetime-local"> <input id="s6" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:16px"><input id="t7" type="datetime-local"> <input id="s7" type="datetime-local" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:22px"><input id="t8" type="datetime-local"> <input id="s8" type="datetime-local" step="1"></div>
+</body>
+</html>
