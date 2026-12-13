@@ -840,7 +840,13 @@ private:
 				int parent_kind = PAR_STYLE;
 				if (T[pos].kind == TOKEN_CSS_AT_KEYWORD) {
 					const String name = _at_name(src.substr(T[pos].begin, T[pos].end - T[pos].begin));
-					parent_kind = name == "keyframes" ? PAR_KEYFRAMES : (name == "scope" || name == "document" || name == "page") ? PAR_PLAIN : PAR_AT;
+					if (name == "keyframes") {
+						parent_kind = PAR_KEYFRAMES;
+					} else if (name == "scope" || name == "document" || name == "page") {
+						parent_kind = PAR_PLAIN;
+					} else {
+						parent_kind = PAR_AT;
+					}
 				}
 				pos = end + 1;
 				closing_blank = 0;

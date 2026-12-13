@@ -2236,7 +2236,15 @@ private:
 					const bool fixed = _fixed_indent(b);
 					Vector<JsOp> ops;
 					bool first_break = false;
-					if (!(b.template_html ? _format_template(b.begin, b.end, base, ops, first_break) : fixed ? format_script(src, b.begin, b.end, false, _embedded_options(), 0, b.cols, false, ops, base_cols) : format_script(src, b.begin, b.end, b.json, opt, base, b.cols, false, ops))) {
+					bool laid_out = false;
+					if (b.template_html) {
+						laid_out = _format_template(b.begin, b.end, base, ops, first_break);
+					} else if (fixed) {
+						laid_out = format_script(src, b.begin, b.end, false, _embedded_options(), 0, b.cols, false, ops, base_cols);
+					} else {
+						laid_out = format_script(src, b.begin, b.end, b.json, opt, base, b.cols, false, ops);
+					}
+					if (!laid_out) {
 						w.emit_verbatim(b.begin, b.end);
 						break;
 					}
