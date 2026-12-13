@@ -695,7 +695,7 @@ def test_bad_input(binary, scratch):
 
     check(
         "bad/unknown-method-is-method-not-found",
-        raises(-32601)(c.request, "textDocument/semanticTokens/full", {}) == -32601,
+        raises(-32601)(c.request, "textDocument/noSuchMethod", {}) == -32601,
     )
     c.notify("$/cancelRequest", {"id": 1})
     c.notify("$/setTrace", {"value": "off"})
