@@ -90,7 +90,10 @@ void vertex() {
 	if (UV.x >= 2.0) {
 		ivec2 sz = textureSize(ops, 0);
 		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
-		if (int(fl(b, 60) + 0.5) == 0) {
+//@FULL_BEGIN
+		if (int(fl(b, 60) + 0.5) == 0)
+//@FULL_END
+		{
 			v_b0 = f(b, 0);
 			v_b1 = f(b, 1);
 			v_b2 = f(b, 2);
@@ -208,6 +211,7 @@ float cov(float d, float aa) {
 	return clamp(0.5 - d / aa, 0.0, 1.0);
 }
 
+//@FULL_BEGIN
 // ---- Dashed and dotted border sides, as Blink draws them (box_border_painter.cc DrawDashedOrDottedBoxSide, styled_stroke_data.cc) ----
 // A side is a line along its centre, from one corner of the outer box to the other, `w` thick: a Skia dash with butt caps (dashes, and
 // dots up to 3 px) or with round caps and a zero-length dash (dots over 3 px). L is the side's length in whole pixels.
@@ -471,6 +475,8 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 	return dash_side(pos, abs(n) + 0.5 * w, floor(total), total, w, dotted, 0.5 * aa, aa, true);
 }
 
+//@FULL_END
+
 vec4 draw_box(ivec2 b, float aa) {
 	vec4 s = v_b0;
 	vec4 r1 = v_b1;
@@ -520,6 +526,7 @@ vec4 draw_box(ivec2 b, float aa) {
 			vec4 bc = f(b, 5 + side);
 			int st = int(comp(f(b, 9), side) + 0.5);
 			float sc = 1.0;
+//@FULL_BEGIN
 			if (st == 3 || st == 4) {
 				float sl = (side == 0 || side == 2) ? 2.0 * s.z : 2.0 * s.w;
 				sc = dash_side(along, m * w, floor(sl + 0.5), sl, w, st == 4, 0.5 * aa, aa, false);
@@ -570,6 +577,7 @@ vec4 draw_box(ivec2 b, float aa) {
 					}
 				}
 			}
+//@FULL_END
 			col = over(vec4(bc.rgb, bc.a * (band / max(cov_o, 0.0001)) * sc), col);
 		}
 	}
@@ -577,6 +585,7 @@ vec4 draw_box(ivec2 b, float aa) {
 	return col;
 }
 
+//@FULL_BEGIN
 vec4 draw_shadow(ivec2 b, float aa) {
 	vec4 s0 = f(b, 0);
 	vec4 r1 = f(b, 1);
@@ -681,14 +690,16 @@ vec4 draw_gradient(ivec2 b, float aa) {
 	col.a *= clip;
 	return col;
 }
+//@FULL_END
 
 void fragment() {
 	if (v_op.x >= 2.0) {
 		ivec2 sz = textureSize(ops, 0);
 		ivec2 b = ivec2(floor((v_op - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
 		float aa = max(0.5 * (length(dFdx(v_pos)) + length(dFdy(v_pos))), 0.0001);
-		int kind = int(fl(b, 60) + 0.5);
 		vec4 res;
+//@FULL_BEGIN
+		int kind = int(fl(b, 60) + 0.5);
 		if (kind == 0) {
 			res = draw_box(b, aa);
 		} else if (kind == 1) {
@@ -696,6 +707,8 @@ void fragment() {
 		} else {
 			res = draw_gradient(b, aa);
 		}
+//@FULL_END
+//@SIMPLE_ONLY res = draw_box(b, aa);
 		COLOR = res * v_mod;
 	}
 }
@@ -896,6 +909,29 @@ static String mask_layer_shader_code() {
 
 static RID shared_mask_layer_shader;
 
+// The simple variant of the painter's shader (task 203): the same text without what PAINTER_SHADER marks //@FULL_BEGIN..//@FULL_END
+// (dashes, dots and the other border styles, shadows, gradients and the op kind switch), with the //@SIMPLE_ONLY lines switched on. A run
+// of boxes whose borders are none or solid, text and images runs it. The full shader is one big fragment program whose register use
+// holds its occupancy down for every pixel, whatever the pixel draws (compiling the three kinds out measured 22% of the GPU time of the
+// inventory screen and 29% of the tooltips'). It is made when the first such run is recorded and shared like the full one.
+static String simple_shader_code() {
+	const Vector<String> lines = String(PAINTER_SHADER).split("\n");
+	String out;
+	bool skipping = false;
+	for (const String &line : lines) {
+		if (line.begins_with("//@FULL_BEGIN")) {
+			skipping = true;
+		} else if (line.begins_with("//@FULL_END")) {
+			skipping = false;
+		} else if (!skipping) {
+			out += line.begins_with("//@SIMPLE_ONLY ") ? line.substr(15) : line;
+			out += "\n";
+		}
+	}
+	return out;
+}
+
+static RID shared_simple_shader;
 static RID shared_shader;
 static RID shared_mask_shader;
 static RID shared_blend_shader;
@@ -946,7 +982,19 @@ static RID get_shared_shader() {
 	return shared_shader;
 }
 
+static RID get_simple_shader() {
+	if (!shared_simple_shader.is_valid() && RenderingServer::get_singleton()) {
+		shared_simple_shader = RenderingServer::get_singleton()->shader_create();
+		RenderingServer::get_singleton()->shader_set_code(shared_simple_shader, simple_shader_code());
+	}
+	return shared_simple_shader;
+}
+
 void CanvasPainter::free_shared_shader() {
+	if (shared_simple_shader.is_valid() && RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->free_rid(shared_simple_shader);
+	}
+	shared_simple_shader = RID();
 	if (shared_shader.is_valid() && RenderingServer::get_singleton()) {
 		RenderingServer::get_singleton()->free_rid(shared_shader);
 	}
@@ -1015,8 +1063,12 @@ void CanvasPainter::free_resources() {
 	if (mask_material.is_valid()) {
 		rs->free_rid(mask_material);
 	}
+	if (simple_material.is_valid()) {
+		rs->free_rid(simple_material);
+	}
 	material = RID();
 	mask_material = RID();
+	simple_material = RID();
 	ops_texture = RID();
 	tex_pages = 0;
 	tex_rows = 0;
@@ -1148,6 +1200,9 @@ void CanvasPainter::_ensure_capacity(int p_rows) {
 	rs->material_set_param(material, "ops", ops_texture);
 	if (mask_material.is_valid()) {
 		rs->material_set_param(mask_material, "ops", ops_texture);
+	}
+	if (simple_material.is_valid()) {
+		rs->material_set_param(simple_material, "ops", ops_texture);
 	}
 }
 
@@ -3220,6 +3275,29 @@ bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
 	return true;
 }
 
+// An op the simple variant of the shader draws as the full one does: a box or outline whose borders are none or solid, and what draws
+// no op row of its own (text, images, styleboxes). Shadows and gradients, and any box with a dashed, dotted, double or relief side, are
+// the full shader's.
+bool CanvasPainter::_simple_eligible(const PaintOp &p_op) const {
+	switch (p_op.type) {
+		case PAINT_BOX:
+		case PAINT_OUTLINE:
+		case PAINT_FOCUS_RING:
+			for (int i = 0; i < 4; i++) {
+				if (p_op.border_widths[i] > 0.0f && p_op.border_styles[i] > BORDER_SOLID) {
+					return false;
+				}
+			}
+			return true;
+		case PAINT_IMAGE:
+		case PAINT_STYLEBOX:
+		case PAINT_TEXT:
+			return true;
+		default:
+			return false;
+	}
+}
+
 void CanvasPainter::_record_fill_run(Node *p_node, const Spec &p_spec) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	p_node->row_start = 0;
@@ -3864,9 +3942,20 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	if (spec.kind == Node::RUN && spec.fill) {
 		_record_fill_run(node, spec);
 	} else if (spec.kind == Node::RUN) {
-		RenderingServer::get_singleton()->canvas_item_set_material(node->item, material);
+		RenderingServer *rs = RenderingServer::get_singleton();
+		if (spec.simple) {
+			if (!simple_material.is_valid()) {
+				simple_material = rs->material_create();
+				rs->material_set_shader(simple_material, get_simple_shader());
+				rs->material_set_param(simple_material, "ops", ops_texture);
+			}
+			rs->canvas_item_set_material(node->item, simple_material);
+			stats.simple_runs++;
+		} else {
+			rs->canvas_item_set_material(node->item, material);
+		}
 		if (spec.nearest) {
-			RenderingServer::get_singleton()->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
+			rs->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 		}
 		_record_run(node, spec);
 	} else if (spec.kind == Node::BACKDROP) {
@@ -4027,6 +4116,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		uint64_t acc = 0;
 		bool nearest = false;
 		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
+		bool simple = true; // every op so far is _simple_eligible(): the run takes the simple variant of the shader
 		bool is_layer = false; // a PUSH_LAYER frame (its transform moves everything below it)
 	};
 	int layers_open = 0;
@@ -4046,9 +4136,11 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		}
 		Spec run;
 		run.kind = Node::RUN;
-		run.key = hmix(f.key, f.nearest ? 0xA11CF : (f.fill ? 0xA11D0 : 0xA11CE));
+		const bool simple = f.simple && !f.fill;
+		run.key = hmix(f.key, f.nearest ? (simple ? 0xA11D2 : 0xA11CF) : (f.fill ? 0xA11D0 : (simple ? 0xA11D1 : 0xA11CE)));
 		run.nearest = f.nearest;
 		run.fill = f.fill;
+		run.simple = simple;
 		run.content = run.key;
 		run.op_begin = f.begin;
 		run.op_end = f.end;
@@ -4139,11 +4231,13 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				// A run is drawn by one canvas item, whose texture filter is one: images that sample nearest get runs of their own.
 				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
 				const bool fill = layers_open == 0 && _fill_eligible(op);
-				if (f.count > 0 && (f.nearest != nearest || f.fill != fill)) {
+				const bool simple = !fill && _simple_eligible(op);
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill || f.simple != simple)) {
 					flush_run();
 				}
 				f.nearest = nearest;
 				f.fill = fill;
+				f.simple = simple;
 				if (f.count == 0) {
 					f.begin = i;
 				}

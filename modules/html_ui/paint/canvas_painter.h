@@ -39,6 +39,8 @@ namespace HtmlUI {
 
 // Replays a DisplayList into RenderingServer canvas items under one parent item (the HtmlView's own).
 //
+// (There are now two: the full shader below and a simple variant of the same text for runs of plain boxes, text and images, see
+// simple_shader_code() in canvas_painter.cpp. Both read the same data texture; a run takes one or the other.)
 // Why the shader is "one for everything" (read this before adding another): WebGPU pipeline creation stalls the page, and a
 // Godot canvas item can carry only one material. So every box, border, shadow and gradient goes through ONE canvas_item
 // shader (shared by all views; one material per painter) and the per-draw parameters travel in a data texture, not in
@@ -68,6 +70,7 @@ public:
 		int created = 0; // canvas items recorded by the last replay
 		int kept = 0; // nodes of the last replay that were matched and not touched
 		int freed = 0; // canvas items freed by the last replay
+		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
 		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
@@ -127,6 +130,7 @@ private:
 		uint64_t kids = 0; // groups: the content of what is inside, alone
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
+		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
 		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
 		int op_end = 0;
@@ -137,6 +141,7 @@ private:
 
 	RID ops_texture;
 	RID material;
+	RID simple_material; // the same data texture, the simple variant of the shader (made with the first run that takes it)
 	RID mask_material; // rounded clips only: see mask_shader_code()
 	int tex_pages = 0;
 	int tex_rows = 0; // rows per page
@@ -186,6 +191,7 @@ private:
 	Node *_create_node(Node *p_parent, int p_spec);
 	void _record_run(Node *p_node, const Spec &p_spec);
 	bool _fill_eligible(const PaintOp &p_op) const;
+	bool _simple_eligible(const PaintOp &p_op) const;
 	void _record_fill_run(Node *p_node, const Spec &p_spec);
 	static constexpr float FILL_MIN_AREA = 16384.0f; // px^2 of layout: 128 x 128
 	void _record_group(Node *p_node, const Spec &p_spec);

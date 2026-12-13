@@ -592,4 +592,59 @@ TEST_CASE("[HtmlUI][Paint] a style change drops the culling data: a far row move
 	memdelete(view);
 }
 
+// Runs of plain boxes, text and images take the simple variant of the painter's shader, anything with a shadow, a gradient or a dashed
+// side the full one (task 203). The pixels of both are the pixel suite's business; this checks which one a run gets.
+struct SimpleRuns {
+	int simple = 0;
+	int created = 0;
+};
+
+static SimpleRuns simple_runs_of(const String &p_html) {
+	HtmlView *view = make_digest_view(p_html);
+	SimpleRuns r;
+	r.simple = view->get_painter().get_stats().simple_runs;
+	r.created = view->get_painter().get_stats().created;
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+	return r;
+}
+
+TEST_CASE("[HtmlUI][Paint] runs of plain boxes and text take the simple shader, shadows, gradients and dashes the full one") {
+	CHECK(simple_runs_of("<div style='width:60px;height:20px;background:#246'></div><p>text</p>").simple >= 1);
+	CHECK(simple_runs_of("<div style='width:60px;height:20px;background:#246;border:2px solid #fff;border-radius:6px'>x</div>").simple >= 1);
+	// Every op of the page is one of those: no run is left to the full shader.
+	const SimpleRuns plain = simple_runs_of("<div style='width:60px;height:20px;background:#246;border:1px solid #fff'>x</div>");
+	CHECK(plain.simple == plain.created - 1); // the root item is no run
+	const SimpleRuns shadow = simple_runs_of("<div style='width:60px;height:20px;box-shadow:2px 2px 4px #000'></div>");
+	CHECK(shadow.simple < shadow.created - 1);
+	const SimpleRuns grad = simple_runs_of("<div style='width:60px;height:20px;background:linear-gradient(#fff,#000)'></div>");
+	CHECK(grad.simple < grad.created - 1);
+	const SimpleRuns dashed = simple_runs_of("<div style='width:60px;height:20px;border:2px dashed #fff'></div>");
+	CHECK(dashed.simple < dashed.created - 1);
+	const SimpleRuns dotted_none = simple_runs_of("<div style='width:60px;height:20px;border:0 dashed #fff;background:#246'></div>"); // no width: nothing dashed is drawn
+	CHECK(dotted_none.simple == dotted_none.created - 1);
+}
+
+TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to the full one and back") {
+	const String a = "<div id='b' style='width:60px;height:20px;background:#246'></div><p>x</p>";
+	HtmlView *view = make_digest_view(a);
+	const int before = view->get_painter().get_stats().simple_runs;
+	CHECK(before >= 1);
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	REQUIRE(b.is_valid());
+	b->set_style("box-shadow", "2px 2px 4px #000");
+	view->update_now();
+	CHECK(view->get_painter().get_stats().simple_runs < view->get_painter().get_stats().created);
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	b->set_style("box-shadow", "none");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	HtmlView *fresh = make_digest_view(a);
+	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	memdelete(fresh);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint
