@@ -654,7 +654,7 @@ TEST_CASE("[HtmlUI][Format][Rider] CSS: blank lines between rules and around nes
 	CHECK_EQ(format("a.css", ".a{}.b{ }\n.c{\n\n}"), String(".a {\n}\n\n.b {\n}\n\n.c {\n\n}"));
 	CHECK_EQ(format("a.css", ".a{color:red;&:hover{color:blue}.t{x:y}}"), String(".a {\n    color: red;\n\n    &:hover {\n        color: blue\n    }\n\n    .t {\n        x: y\n    }\n}"));
 	CHECK_EQ(format("a.css", "@keyframes k{from{a:b}50%{a:c}to{a:d}}"), String("@keyframes k {\n    from {\n        a: b\n    }\n    50% {\n        a: c\n    }\n    to {\n        a: d\n    }\n}"));
-	CHECK_EQ(format("a.css", "@layer a,b;@layer a{x{y:z}}@import url(a.css);.q{r:s}"), String("@layer a, b;\n\n@layer a {\n    x {\n        y: z\n    }\n}\n\n@import url(a.css);\n.q {\n    r: s\n}"));
+	CHECK_EQ(format("a.css", "@layer a,b;@layer a{x{y:z}}@import url(a.css);.q{r:s}"), String("@layer a, b;\n@layer a {\n    x {\n        y: z\n    }\n}\n@import url(a.css);\n\n.q {\n    r: s\n}"));
 	// A comment on the line of a closing brace is the next block's, on a line of its own.
 	CHECK_EQ(format("a.css", ".a{b:c} /* after */\n.d{e:f}"), String(".a {\n    b: c\n}\n\n/* after */\n.d {\n    e: f\n}"));
 }
@@ -835,10 +835,12 @@ TEST_CASE("[HtmlUI][Format][Rider] JavaScript in a script: statements, spaces, b
 	// Tabs follow the options.
 	LangFormatOptions tabs = rider();
 	tabs.indent = "\t";
+	CHECK_EQ(format("a.html", "<script>\nif(a){b()}\n</script>", tabs), String("<script>\n    if (a) {\n        b()\n    }\n</script>")); // Rider's JavaScript keeps its own four spaces.
+	tabs.embedded_indent_size = 0;
 	CHECK_EQ(format("a.html", "<script>\nif(a){b()}\n</script>", tabs), String("<script>\n\tif (a) {\n\t\tb()\n\t}\n</script>"));
 	// What it cannot read is left as it was, moved with its tag.
 	CHECK_EQ(format("a.html", "<div>\n<script>\n@dec class A {}\n</script>\n</div>"), String("<div>\n    <script>\n        @dec class A {}\n    </script>\n</div>"));
-	CHECK_EQ(format("a.html", "<script type=\"text/template\">\n<b>  x </b>\n</script>"), String("<script type=\"text/template\">\n    <b>  x </b>\n</script>"));
+	CHECK_EQ(format("a.html", "<script type=\"text/plain\">\n<b>  x </b>\n</script>"), String("<script type=\"text/plain\">\n    <b>  x </b>\n</script>"));
 }
 
 TEST_CASE("[HtmlUI][Format][Rider] JavaScript: object literals, comments and classes (task 383)") {
@@ -865,8 +867,76 @@ TEST_CASE("[HtmlUI][Format][Rider] JSON in a script: every member and element on
 			String("<script type=\"application/json\">{\n    \"a\": [\n        1,\n        {\n            \"b\": 2\n        }\n    ],\n    \"c\": {},\n    \"d\": []\n}</script>"));
 	CHECK_EQ(format("a.html", "<div>\n<script type=\"application/ld+json\">\n{\"a\":-1.5e3}\n</script>\n</div>"),
 			String("<div>\n    <script type=\"application/ld+json\">\n        {\n            \"a\": -1.5e3\n        }\n    </script>\n</div>"));
-	// JSON the formatter does not read (a comment, a trailing comma) stays as it was.
+	// JSON the formatter does not read (a trailing comma) stays as it was.
 	CHECK_EQ(format("a.html", "<script type=\"application/json\">\n{\"a\":1,}\n</script>"), String("<script type=\"application/json\">\n    {\"a\":1,}\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] JSON with comments: inside a value they have lines of their own, outside they stay (task 390)") {
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">\n// c\n{\"a\":1} // d\n</script>"),
+			String("<script type=\"application/json\">\n    // c\n    {\n        \"a\": 1\n    } // d\n</script>"));
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">\n{\"a\":1, // x\n\"b\":2 /* y */,\n\"c\": /* v */ 3 /* z */}\n</script>"),
+			String("<script type=\"application/json\">\n    {\n        \"a\": 1,\n        // x\n        \"b\": 2\n        /* y */,\n        \"c\": /* v */ 3\n        /* z */\n    }\n</script>"));
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">\n{ /* in */ }\n</script>"), String("<script type=\"application/json\">\n    {\n        /* in */\n    }\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] A script of type text/template (or any other with 'template' in it, or text/html) is laid out as HTML (task 390)") {
+	CHECK_EQ(format("a.html", "<script type=\"text/template\">\n<div>   {{ a }}   </div>\n  <p>x</p>\n</script>"), String("<script type=\"text/template\">\n    <div> {{ a }}</div>\n    <p>x</p>\n</script>"));
+	CHECK_EQ(format("a.html", "<script type=\"text/x-handlebars-template\"><ul><li>a</li></ul></script>"), String("<script type=\"text/x-handlebars-template\">\n    <ul>\n        <li>a</li>\n    </ul></script>"));
+	// A first child that is not a block stays on the line of the tag.
+	CHECK_EQ(format("a.html", "<script type=\"text/html\"><span>a</span></script>"), String("<script type=\"text/html\"><span>a</span></script>"));
+	// Other types (a Handlebars one, text/plain) are not HTML.
+	CHECK_EQ(format("a.html", "<script type=\"text/x-handlebars\">\n<b>  x </b>\n</script>"), String("<script type=\"text/x-handlebars\">\n    <b>  x </b>\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] JavaScript: a line comment at the first column inside a statement stays there, a line that starts with ( is not a continuation (task 390)") {
+	CHECK_EQ(format("a.html", "<script>\nif(a){\nb()\n}\n// c\nelse{\nd()\n}\n// e\nf()\n</script>"),
+			String("<script>\n    if (a) {\n        b()\n    }\n// c\n    else {\n        d()\n    }\n    // e\n    f()\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nfunction g(){\na()\n// c\n}\n</script>"), String("<script>\n    function g() {\n        a()\n// c\n    }\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\na\n(b)\n</script>"), String("<script>\n    a\n    (b)\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\na.b\n(c)\n.d\n(e)\n</script>"), String("<script>\n    a.b\n    (c)\n        .d\n        (e)\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] A script and a style sheet keep their own indent of four spaces under another HTML indent (task 390)") {
+	LangFormatOptions two = rider();
+	two.indent = "  ";
+	two.tab_width = 2;
+	CHECK_EQ(format("a.html", "<div>\n<script>\nif(a){b()}\n</script>\n<style>\na{b:c}\n</style>\n</div>", two), String("<div>\n  <script>\n      if (a) {\n          b()\n      }\n  </script>\n  <style>\n      a {\n          b: c\n      }\n  </style>\n</div>"));
+	// JSON follows the HTML's indent.
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">{\"a\":1}</script>", two), String("<script type=\"application/json\">{\n  \"a\": 1\n}</script>"));
+	two.embedded_indent_size = 0;
+	CHECK_EQ(format("a.html", "<script>\nif(a){b()}\n</script>", two), String("<script>\n  if (a) {\n    b()\n  }\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] CSS: which at-rules get blank lines around them, how @import and @layer open a sheet, a declaration with a bracket after its colon (task 390)") {
+	// Leading @import and @layer: none between them, one before the first rule.
+	CHECK_EQ(format("a.css", "@import \"a\";@layer x;@layer y{p{a:b}}q{a:b}"), String("@import \"a\";\n@layer x;\n@layer y {\n    p {\n        a: b\n    }\n}\n\nq {\n    a: b\n}"));
+	// After a rule they get blank lines like a rule.
+	CHECK_EQ(format("a.css", "p{a:b}@layer x;q{a:b}@layer y{r{a:b}}"), String("p {\n    a: b\n}\n\n@layer x;\n\nq {\n    a: b\n}\n\n@layer y {\n    r {\n        a: b\n    }\n}"));
+	// @position-try and unknown at-rules: a blank line before after a rule, none after them.
+	CHECK_EQ(format("a.css", "p{a:b}@position-try --a{top:1px}@position-try --b{top:2px}q{a:b}"), String("p {\n    a: b\n}\n\n@position-try --a {\n    top: 1px\n}\n@position-try --b {\n    top: 2px\n}\nq {\n    a: b\n}"));
+	// @scope holds its rules with no blank line between them.
+	CHECK_EQ(format("a.css", "@scope (.a){p{a:b}q{a:b}}r{a:b}"), String("@scope (.a) {\n    p {\n        a: b\n    }\n    q {\n        a: b\n    }\n}\n\nr {\n    a: b\n}"));
+	// A nested at-rule has none around it, a nested rule has.
+	CHECK_EQ(format("a.css", "p{a:b;@media (x){c:d}&q{a:b}}"), String("p {\n    a: b;\n    @media (x) {\n        c: d\n    }\n\n    &q {\n        a: b\n    }\n}"));
+	// Rider reads `name:value [line]` as a selector.
+	CHECK_EQ(format("a.css", ".s{margin:0;grid-template-columns:subgrid [x] [y];color:red}"), String(".s {\n    margin: 0;\n\n    grid-template-columns:subgrid [x] [y]\n;\n    color: red\n}"));
+	CHECK_EQ(format("a.css", ".s{grid-template-columns: subgrid [x] [y];color:red}"), String(".s {\n    grid-template-columns: subgrid [x] [y];\n    color: red\n}"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] HTML: an unclosed <head> ends at the <body>, hiragana, katakana and ideographs are two columns wide (task 390)") {
+	CHECK_EQ(format("a.html", "<html>\n<head>\n<title>t</title>\n<body>\n<div>x</div>\n</body>\n</html>"), String("<html>\n<head>\n    <title>t</title>\n<body>\n<div>x</div>\n</body>\n</html>"));
+	// Seven words of ten ideographs: six fit in 120 columns, hangul counts one column a character, so ten words do.
+	String wide, hangul;
+	for (int i = 0; i < 7; i++) {
+		wide += String(i > 0 ? " " : "") + String::utf8("語").repeat(10);
+	}
+	for (int i = 0; i < 12; i++) {
+		hangul += String(i > 0 ? " " : "") + String::utf8("한").repeat(10);
+	}
+	const String wide_out = format("a.html", "<p>" + wide + "</p>");
+	CHECK_EQ(wide_out.split("\n").size(), 2);
+	CHECK_EQ(wide_out.split("\n")[0].split(" ").size(), 6);
+	CHECK_EQ(format("a.html", "<p>" + hangul + "</p>").split("\n")[0].split(" ").size(), 10);
 }
 
 TEST_CASE("[HtmlUI][Format][Rider] A doctype keeps its spaces, a line break stays and a line too long breaks before its last word (task 383)") {

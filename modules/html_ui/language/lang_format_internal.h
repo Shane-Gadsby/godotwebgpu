@@ -80,6 +80,7 @@ class FormatWriter {
 	int pending_breaks = 0; // Line breaks wanted before the next piece.
 	int pending_level = 0;
 	int pending_extra = 0; // Spaces of alignment after the indentation.
+	bool pending_col0 = false;
 	bool pending_space = false;
 	bool pending_soft = true; // The space may turn into a break at the margin.
 	bool content_on_line = false;
@@ -92,11 +93,18 @@ public:
 	String eol = "\n";
 	int col = 0;
 	int wrap_level = 0; // Where a soft space that overflows continues.
+	// A script or a style sheet inside HTML is indented by spaces of its own (Rider's JavaScript and CSS styles, not the HTML's):
+	// while fixed_cols is not negative, a line break to level n is fixed_cols + n * fixed_unit spaces.
+	int fixed_cols = -1;
+	int fixed_unit = 4;
 
 	FormatWriter(const String &p_src, const LangFormatOptions &p_opt) :
 			src(p_src), opt(p_opt) {}
 
 	int indent_width(int p_level) const {
+		if (fixed_cols >= 0) {
+			return fixed_cols + p_level * fixed_unit;
+		}
 		int w = 0;
 		for (int i = 0; i < opt.indent.length(); i++) {
 			w += opt.indent[i] == '\t' ? opt.tab_width : 1;
@@ -107,10 +115,16 @@ public:
 	// A line break before the next piece, with p_blank blank lines, then p_level levels of indentation and p_extra spaces. A request
 	// at the start of the output is dropped; two requests make the larger of the two.
 	void brk(int p_level, int p_blank = 0, int p_extra = 0) {
+		pending_col0 = false;
 		pending_space = false;
 		pending_breaks = MAX(pending_breaks, 1 + p_blank);
 		pending_level = p_level;
 		pending_extra = p_extra;
+	}
+	// A line break to the first column, whatever the indentation.
+	void brk_col0(int p_blank = 0) {
+		brk(0, p_blank, 0);
+		pending_col0 = true;
 	}
 	// A space before the next piece; soft ones wrap at the margin.
 	void space(bool p_soft = true) {
@@ -291,9 +305,17 @@ private:
 			for (int i = 0; i < pending_breaks; i++) {
 				out += eol;
 			}
-			out += opt.indent.repeat(pending_level);
-			out += String(" ").repeat(pending_extra);
-			col = indent_width(pending_level) + pending_extra;
+			if (pending_col0) {
+				col = 0;
+			} else if (fixed_cols >= 0) {
+				col = fixed_cols + pending_level * fixed_unit + pending_extra;
+				out += String(" ").repeat(MAX(col, 0));
+			} else {
+				out += opt.indent.repeat(pending_level);
+				out += String(" ").repeat(pending_extra);
+				col = indent_width(pending_level) + pending_extra;
+			}
+			pending_col0 = false;
 			pending_breaks = 0;
 			pending_extra = 0;
 			content_on_line = false;
@@ -565,21 +587,160 @@ private:
 	// The blank lines to keep between the `{` and the `}` of a block with nothing in it, which the caller puts before the `}`.
 	int closing_blank = 0;
 
-	// Does the statement before p_from (which is the `;` or `}` that ended it) start with the at-keyword p_name?
-	bool _previous_statement_starts_with(int p_end, const char *p_name) const {
-		int k = p_end - 1;
-		while (k >= 0 && !(T[k].kind == TOKEN_CSS_PUNCT && T[k].end - T[k].begin == 1 && (src[T[k].begin] == ';' || src[T[k].begin] == '}' || src[T[k].begin] == '{'))) {
-			k--;
+	// How Rider's CSS formatter spaces what it lays out: blank lines are added after a ruleset (and the at-rules it treats alike), and
+	// a few at-rules never get one after them (webgpu_tests/html_rider_format, board task 390).
+	enum Parent {
+		PAR_TOP, // The sheet.
+		PAR_STYLE, // A style rule: its nested rules.
+		PAR_AT, // An at-rule with rules in it (@media, @layer, ...).
+		PAR_PLAIN, // @scope, @document, @page: Rider puts no blank line between what they hold.
+		PAR_KEYFRAMES,
+	};
+	enum ItemClass {
+		IC_RULE, // A style rule, a declaration, or an at-rule Rider spaces like one: a blank line follows it.
+		IC_PLAIN, // An at-rule Rider does not space: a blank line comes before it after a rule, none after it.
+		IC_PROLOG, // @import, @layer and @namespace in the run that opens the sheet: none between them, one after the run.
+		IC_DECL, // A declaration or an at-rule statement inside a block.
+		IC_COMMENT,
+	};
+
+	static String _at_name(const String &p_keyword) {
+		String name = p_keyword.to_lower();
+		if (name.begins_with("@")) {
+			name = name.substr(1);
 		}
-		k++;
-		while (k < p_end && T[k].kind == TOKEN_CSS_COMMENT) {
-			k++;
+		if (name.begins_with("-")) {
+			const int dash = name.find_char('-', 1);
+			if (dash > 0) {
+				name = name.substr(dash + 1);
+			}
 		}
-		return k < p_end && T[k].kind == TOKEN_CSS_AT_KEYWORD && src.substr(T[k].begin, T[k].end - T[k].begin).to_lower() == p_name;
+		return name;
 	}
 
-	bool _block(int p_level, bool p_top, int p_open = -1, bool p_keyframes = false) {
+	// The class of the item that starts at token p_pos.
+	ItemClass _item_class(int p_pos, bool p_is_rule, bool p_top, bool p_prolog_alive, bool p_layer_in_prolog) const {
+		if (T[p_pos].kind == TOKEN_CSS_COMMENT) {
+			return IC_COMMENT;
+		}
+		if (T[p_pos].kind != TOKEN_CSS_AT_KEYWORD) {
+			return p_top || p_is_rule ? IC_RULE : IC_DECL;
+		}
+		if (!p_top) {
+			// A nested at-rule is never spaced; a nested rule is.
+			return IC_PLAIN;
+		}
+		const String name = _at_name(src.substr(T[p_pos].begin, T[p_pos].end - T[p_pos].begin));
+		if (name == "charset") {
+			return IC_COMMENT; // Spaced like a comment, and it does not end the run of @import and @layer after it.
+		}
+		if (p_prolog_alive && (name == "import" || name == "layer" || (name == "namespace" && !p_layer_in_prolog))) {
+			return IC_PROLOG;
+		}
+		static const char *const rule_like[] = { "scope", "property", "container", "starting-style", "view-transition", "font-palette-values", "counter-style", "page", "media", "supports", "font-face", "keyframes", "viewport", "layer", "namespace", nullptr };
+		for (int i = 0; rule_like[i]; i++) {
+			if (name == rule_like[i]) {
+				return IC_RULE;
+			}
+		}
+		if (name == "document" && p_is_rule) {
+			return IC_RULE;
+		}
+		return IC_PLAIN;
+	}
+
+	// `name:value [line]`: a declaration with no space after its colon and a `[` after something else in the value. Rider's CSS parser
+	// reads `name:value` as the selector of a rule there, and lays it out as such (see _bracket_declaration()).
+	bool _is_bracket_declaration(int p_from, int p_end) const {
+		if (p_from + 3 >= p_end || p_end > n || T[p_from].kind == TOKEN_CSS_AT_KEYWORD || !_is_punct(p_from + 1, ':')) {
+			return false;
+		}
+		if (T[p_from + 1].begin != T[p_from].end || T[p_from + 2].begin != T[p_from + 1].end || _is_punct(p_from + 2, '[')) {
+			return false;
+		}
+		for (int k = p_from + 2; k < p_end; k++) {
+			if (_is_punct(k, '[')) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// What Rider makes of it: the text as written with each run of white space one space (a line break stays), a blank line after a
+	// `]` that something not a word or a `[` follows, and the `;` on a line of its own, one level out.
+	void _bracket_declaration(int p_from, int p_end, int p_level) {
+		const int begin = T[p_from].begin;
+		const int stop = T[p_end - 1].end;
+		Vector<String> words; // The words, and which of them are the first after a break the white space asked for.
+		Vector<bool> breaks;
+		int i = begin;
+		while (i < stop) {
+			bool newline = false;
+			while (i < stop && is_ws(src[i])) {
+				newline = newline || src[i] == '\n' || src[i] == '\r';
+				i++;
+			}
+			const int word_begin = i;
+			while (i < stop && !is_ws(src[i])) {
+				i++;
+			}
+			if (i == word_begin) {
+				break;
+			}
+			String word = src.substr(word_begin, i - word_begin);
+			bool lines = newline;
+			while (true) {
+				// A `]` with something that is not a word or a `[` right behind it splits the word there.
+				int cut = -1;
+				for (int k = 0; k + 1 < word.length(); k++) {
+					const char32_t c = word[k + 1];
+					if (word[k] == ']' && !_is_word_start(c)) {
+						cut = k + 1;
+						break;
+					}
+				}
+				if (cut < 0) {
+					break;
+				}
+				words.push_back(word.substr(0, cut));
+				breaks.push_back(lines);
+				word = word.substr(cut);
+				lines = true;
+			}
+			words.push_back(word);
+			breaks.push_back(lines);
+		}
+		bool blank_line = false;
+		for (int k = 0; k < words.size(); k++) {
+			if (k > 0) {
+				if (words[k - 1].ends_with("]") && !_is_word_start(words[k][0])) {
+					w.brk(words[k][0] == '!' ? MAX(p_level - 1, 0) : p_level, 1); // `!important` is one level out, like the `;`.
+					blank_line = true;
+				} else if (breaks[k]) {
+					w.brk(p_level);
+				} else {
+					w.space(false);
+				}
+			}
+			w.lit(words[k]);
+		}
+		if (p_end < n && _is_punct(p_end, ';')) {
+			if (!blank_line) {
+				w.brk(MAX(p_level - 1, 0));
+			}
+			_emit_token(p_end);
+		}
+	}
+
+	static bool _is_word_start(char32_t p_c) {
+		return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || p_c == '_' || p_c == '-' || p_c == '[';
+	}
+
+	bool _block(int p_level, bool p_top, int p_open = -1, int p_parent = PAR_TOP) {
 		bool first = true;
+		ItemClass prev_class = IC_DECL;
+		bool prolog_alive = p_top;
+		bool layer_in_prolog = false;
 		while (pos < n) {
 			if (_is_punct(pos, '}')) {
 				if (p_top) {
@@ -606,15 +767,30 @@ private:
 			const bool after_rule = pos > 0 && _is_punct(pos - 1, '}');
 			int blank = g.newlines > 0 ? g.newlines - 1 : 0;
 			blank = MIN(blank, opt.css_blank_lines_max);
-			if (after_rule && !p_keyframes) {
-				blank = MAX(blank, opt.css_blank_lines_between_rules_min);
-			}
 			bool is_rule = false;
 			const int end = T[pos].kind == TOKEN_CSS_COMMENT ? pos : _statement_end(pos, is_rule);
-			if (is_rule && !first && pos > 0 && _is_punct(pos - 1, ';') && !p_keyframes && (!p_top ? true : _previous_statement_starts_with(pos - 1, "@layer"))) {
-				// A rule that follows a declaration (a nested rule), or an @layer statement: Rider's blank line around nested blocks.
+			const ItemClass item_class = _item_class(pos, is_rule, p_top, prolog_alive, layer_in_prolog);
+			bool add_blank = false;
+			if (p_parent == PAR_TOP) {
+				add_blank = prev_class == IC_RULE || (prev_class == IC_PROLOG && item_class != IC_PROLOG && item_class != IC_COMMENT);
+			} else if (p_parent == PAR_STYLE) {
+				add_blank = prev_class == IC_RULE || item_class == IC_RULE;
+			} else if (p_parent == PAR_AT) {
+				add_blank = prev_class == IC_RULE;
+			}
+			if (add_blank) {
 				blank = MAX(blank, opt.css_blank_lines_between_rules_min);
 			}
+			if (p_top) {
+				if (item_class == IC_PROLOG) {
+					const String keyword = _at_name(src.substr(T[pos].begin, T[pos].end - T[pos].begin));
+					layer_in_prolog = layer_in_prolog || keyword == "layer";
+				} else if (item_class != IC_COMMENT) {
+					prolog_alive = false;
+				}
+			}
+			const ItemClass class_before = prev_class;
+			prev_class = item_class;
 			if (first) {
 				blank = 0;
 			}
@@ -623,6 +799,7 @@ private:
 				// A comment on the line of a rule's closing brace is the next thing's, on its own line: Rider moves it.
 				const bool trailing = g.newlines == 0 && pos > 0 && !after_rule;
 				if (trailing) {
+					prev_class = class_before;
 					w.cancel_break();
 					w.space(false);
 				} else if (!(first && p_top && inline_start)) {
@@ -634,11 +811,24 @@ private:
 				first = false;
 				continue;
 			}
+			const bool bracket_declaration = !is_rule && _is_bracket_declaration(pos, end);
+			if (bracket_declaration && !first) {
+				blank = MAX(blank, 1);
+			}
 			if (!(first && p_top && inline_start)) {
 				w.brk(p_level, blank);
 			}
 			first = false;
 
+			if (bracket_declaration) {
+				_bracket_declaration(pos, end, p_level);
+				pos = end;
+				if (pos < n && _is_punct(pos, ';')) {
+					pos++;
+				}
+				w.brk(p_level);
+				continue;
+			}
 			if (is_rule) {
 				if (end > pos) {
 					if (!_tokens(pos, end, p_level, CTX_PRELUDE)) {
@@ -647,10 +837,20 @@ private:
 					w.space(false);
 				}
 				w.lit("{");
-				const bool keyframes = T[pos].kind == TOKEN_CSS_AT_KEYWORD && src.substr(T[pos].begin, T[pos].end - T[pos].begin).to_lower().ends_with("keyframes");
+				int parent_kind = PAR_STYLE;
+				if (T[pos].kind == TOKEN_CSS_AT_KEYWORD) {
+					const String name = _at_name(src.substr(T[pos].begin, T[pos].end - T[pos].begin));
+					if (name == "keyframes") {
+						parent_kind = PAR_KEYFRAMES;
+					} else if (name == "scope" || name == "document" || name == "page") {
+						parent_kind = PAR_PLAIN;
+					} else {
+						parent_kind = PAR_AT;
+					}
+				}
 				pos = end + 1;
 				closing_blank = 0;
-				if (!_block(p_level + 1, false, T[end].begin, keyframes)) {
+				if (!_block(p_level + 1, false, T[end].begin, parent_kind)) {
 					return false;
 				}
 				if (pos >= n || !_is_punct(pos, '}')) {
@@ -690,7 +890,7 @@ private:
 // it will be written. False when the text uses something the formatter does not read: the caller keeps the text as it was.
 struct JsOp {
 	enum Type : uint8_t {
-		BRK, // A line break: a = level, b = blank lines, c = spaces after the indentation.
+		BRK, // A line break: a = level, b = blank lines, c = spaces after the indentation (a = -1000: to the first column).
 		SPACE,
 		GAP, // White space as written (text).
 		EMIT, // The source text [a, b).
@@ -704,7 +904,7 @@ struct JsOp {
 	String text;
 };
 
-bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, const LangFormatOptions &p_opt, int p_base_level, int p_first_col, bool p_measure, Vector<JsOp> &r_ops);
+bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, const LangFormatOptions &p_opt, int p_base_level, int p_first_col, bool p_measure, Vector<JsOp> &r_ops, int p_base_cols = -1);
 bool script_ops_multiline(const Vector<JsOp> &p_ops);
 void replay_script(FormatWriter &p_w, const String &p_src, const Vector<JsOp> &p_ops, int p_base_level);
 
