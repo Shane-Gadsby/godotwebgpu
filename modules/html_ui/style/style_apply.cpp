@@ -2068,6 +2068,10 @@ bool css_apply_longhand_impl(CssProp p, const CssToken *p_tokens, int p_count, c
 			s.grid_lanes_direction = (uint8_t)v;
 			return true;
 		case CSS_PROP_FLOW_TOLERANCE:
+			if (r.accept_ident("infinite")) {
+				s.flow_tolerance = Length::make_px(FLOW_TOLERANCE_INFINITE);
+				return r.at_end();
+			}
 			return css_parse_length_percentage(r, ctx, s.flow_tolerance, LP_NORMAL | LP_NON_NEGATIVE) && r.at_end();
 		case CSS_PROP_COLUMN_HEIGHT:
 			return css_parse_length_percentage(r, ctx, s.column_height, LP_AUTO | LP_NON_NEGATIVE | LP_NO_PERCENT) && r.at_end();

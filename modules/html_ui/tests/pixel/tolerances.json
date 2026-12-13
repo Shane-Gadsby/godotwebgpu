@@ -893,6 +893,11 @@
   "off": 0.001,
   "mean": 0.1
  },
+ "multicol_rule_break": {
+  "channel": 24,
+  "off": 0.0005,
+  "mean": 0.01
+ },
  "multicol_clone": {
   "channel": 24,
   "off": 0.003,

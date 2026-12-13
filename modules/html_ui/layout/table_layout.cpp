@@ -928,7 +928,7 @@ float FlowCtx::table_intrinsic_width(BoxId p_table, IntrinsicMode p_mode) {
 	build_grid(*this, p_table, g);
 	const float sp = s.border_collapse ? 0.0f : s.border_spacing_h;
 	const int n = g.ncols;
-	float bp = MAX(0.0f, resolve_len(s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(s.padding[3], -1.0f));
+	float bp = s.border_collapse ? 0.0f : MAX(0.0f, resolve_len(s.padding[1], -1.0f)) + MAX(0.0f, resolve_len(s.padding[3], -1.0f)); // the padding of a collapsed-borders table does not apply
 	bp += tb.has_border_override ? tb.border_override.left + tb.border_override.right : style_border_h(s);
 	measure_cells(*this, g);
 	compute_column_constraints(g, sp);

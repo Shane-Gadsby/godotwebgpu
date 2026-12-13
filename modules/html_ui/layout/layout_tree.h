@@ -132,6 +132,7 @@ struct LayoutCacheKey {
 	float forced_width = -1.0f;
 	float forced_height = -1.0f;
 	const ComputedStyle *style = nullptr;
+	uint32_t plan = 0; // the multicol fragmentation plan the box was laid out with (FlowCtx::mc_plan_key()), 0 for none
 };
 
 struct CacheEntry {
@@ -159,6 +160,8 @@ struct McUndo {
 		TEXT, // the fragments of a text box moved by v[i]
 		INLINE, // the fragments of an inline box moved by v[i]
 		FIRST_LINE, // the first line's background fragments of the formatting context moved by v[i]
+		RULES, // the column rules of a nested container moved by v[i]
+		RESIZE, // the border box was made d.y shorter (the spacing under the last row of a table that ends a set)
 	};
 	Kind kind = SHIFT;
 	BoxId box = INVALID_BOX;
@@ -166,6 +169,21 @@ struct McUndo {
 	Rect2 r; // FRAG: the box as laid out in one flow: its position less the union of its pieces' position, and its size
 	Vector2 baselines; // FRAG: how far the first and the last baseline moved
 	LocalVector<Vector2> v;
+};
+
+// A multicol container nested in another one (the outer container's columns cut across it): the heights of the rows of columns the
+// nested container is laid out in, one row per outer column it spans (see multicol_layout.cpp, "nested multicol").
+struct McPlan {
+	BoxId owner = INVALID_BOX; // the outer multicol container, which is the one that decided
+	LocalVector<float> rows; // the first row's height (what is left of the outer column under the container's own top edge), then the outer columns'
+	uint32_t key = 0; // nonzero, a hash of rows: part of the layout cache key
+};
+
+// What the outer container needs to know about a multicol container nested in it, written when the nested one is laid out.
+struct McNested {
+	float first_min = 0.0f; // the height its first column needs to hold anything (the first place a column may end)
+	LocalVector<float> rows; // the heights of the rows of columns it was laid out in (one when it is not cut)
+	bool single_set = true; // no column-span: all child, so one set of columns
 };
 
 // The tracks of one axis of a grid container as laid out (a box's `grid_used`), which getComputedStyle answers for
@@ -462,6 +480,11 @@ public:
 	HashMap<BoxId, LocalVector<BoxId>> split_groups;
 	// What each multicol container did to its content when it placed it in columns (McUndo), by container.
 	HashMap<BoxId, LocalVector<McUndo>> mc_undo;
+	// Nested multicol containers (McPlan, McNested): the plan a nested container is laid out with, by container, and the nested
+	// containers each outer container has a plan for.
+	HashMap<BoxId, McPlan> mc_plan;
+	HashMap<BoxId, LocalVector<BoxId>> mc_planned;
+	HashMap<BoxId, McNested> mc_nested;
 	// Some box is position: sticky, so scrolling moves boxes (LayoutEngine::apply_sticky_offsets()).
 	bool has_sticky = false;
 	// content-visibility: auto boxes. An element with it has its contents laid out (and painted) only while it is relevant to the user:

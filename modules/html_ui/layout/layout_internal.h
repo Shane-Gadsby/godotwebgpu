@@ -293,6 +293,8 @@ public:
 	float layout_block_children(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, bool p_top_adjoin, bool p_bottom_adjoin, BlockMargins &r_margins, bool &r_empty);
 	// Multi-column layout (multicol_layout.cpp): lays out the content of a multicol container in columns, returns its height.
 	float layout_multicol(BoxId p_box, float p_content_left, float p_content_top, float p_content_width, float p_cb_height, float p_max_content_h, bool &r_empty);
+	// The plan a multicol container nested in another one is laid out in (McPlan), as a cache key: 0 when it has none that applies.
+	uint32_t mc_plan_key(BoxId p_box);
 	void layout_replaced_impl(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height);
 	void place_outside_marker(BoxId p_marker, BoxId p_item);
 	// Block-level child placement helper shared with the ICB: resolves auto margins and returns the child's x.
