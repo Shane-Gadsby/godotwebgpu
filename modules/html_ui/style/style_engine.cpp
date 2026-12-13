@@ -547,7 +547,7 @@ bool StyleEngine::Impl::cascade_uses_cq(const CascadeResult &p_cascade) const {
 	return false;
 }
 
-void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out) {
+void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated) {
 	ExpandedDecl e;
 	e.important = d.important;
 	e.decl_index = p_index;
@@ -579,6 +579,14 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 	}
 	bool has_var = css_has_var(d.value);
 	bool wide = is_css_wide(d.value.ptr(), d.value.size());
+	if (p_validated && !css_is_shorthand(p)) {
+		e.prop = p; // (no scratch style to apply it to: the caller did)
+		e.value = d.value;
+		e.has_var = has_var;
+		e.seq = next_seq++;
+		r_out.push_back(e);
+		return;
+	}
 	ComputedStyle scratch;
 	StyleContext ctx = make_context(scratch, nullptr, nullptr, INVALID_NODE);
 	ctx.base_path = p_base;
@@ -617,6 +625,9 @@ void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index,
 		return;
 	}
 	for (const LonghandValue &lv : parts) {
+		if (p_validated) {
+			break;
+		}
 		ComputedStyle s2;
 		ctx.style = &s2;
 		if (!is_css_wide(lv.value.ptr(), lv.value.size()) && !css_apply_longhand(lv.prop, lv.value.ptr(), lv.value.size(), ctx)) {
@@ -3680,10 +3691,20 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 	if (!name.begins_with("--")) {
 		name = name.to_lower();
 	}
+	Impl &I = *impl;
 	const String *cur = p_dom.get_attribute(p_node, StringName("style"));
 	Vector<CssDeclaration> decls;
+	// The cache holds what parsing the attribute gives while it still says the same text: the declarations a script wrote last frame
+	// are neither parsed nor expanded again.
+	bool cache_matches = false;
 	if (cur) {
-		css_parse_declaration_list(*cur, decls);
+		const Impl::InlineEntry *cached = I.inline_cache.getptr(p_node);
+		if (cached && cached->source == *cur && cached->set.origin == ORIGIN_INLINE) {
+			decls = cached->declarations;
+			cache_matches = true;
+		} else {
+			css_parse_declaration_list(*cur, decls);
+		}
 	}
 	CssDeclaration nd;
 	bool add = false;
@@ -3720,20 +3741,53 @@ void StyleEngine::set_inline_property(Dom &p_dom, NodeId p_node, const StringNam
 		nd.important = important;
 		add = true;
 	}
-	for (int i = decls.size() - 1; i >= 0; i--) {
+	// Without the declarations of this name (all of them: the last one wins, so an earlier one is only dead text), then the new one.
+	const int old_count = decls.size();
+	Vector<int> new_index; // where each old declaration went, -1 for one dropped
+	new_index.resize(old_count);
+	Vector<CssDeclaration> kept;
+	for (int i = 0; i < old_count; i++) {
 		if (String(decls[i].name) == name) {
-			decls.remove_at(i);
+			new_index.write[i] = -1;
+		} else {
+			new_index.write[i] = kept.size();
+			kept.push_back(decls[i]);
 		}
 	}
 	if (add) {
-		decls.push_back(nd);
+		kept.push_back(nd);
 	}
+	decls = kept;
 	if (decls.is_empty()) {
 		if (cur) {
 			p_dom.remove_attribute(p_node, StringName("style"));
 		}
+		I.inline_cache.erase(p_node);
 	} else {
-		p_dom.set_attribute(p_node, StringName("style"), _declarations_to_text(decls));
+		const String text = _declarations_to_text(decls);
+		if (cache_matches) {
+			// The entry for the new text is made here from what is in hand, so the next style update does not serialise-and-parse it
+			// again (get_inline_set() finds the text unchanged and keeps this): the expanded declarations of the ones kept are renumbered,
+			// and only the new one is expanded (css_declaration_is_valid() has been through it above).
+			Impl::InlineEntry &e = I.inline_cache[p_node];
+			LocalVector<ExpandedDecl> expanded;
+			for (const ExpandedDecl &x : e.set.decls) {
+				const int ni = x.decl_index >= 0 && x.decl_index < old_count ? new_index[x.decl_index] : -1;
+				if (ni >= 0) {
+					expanded.push_back(x);
+					expanded[expanded.size() - 1].decl_index = ni;
+				}
+			}
+			if (add) {
+				I.expand_declaration(nd, decls.size() - 1, &I.base_path, expanded, true);
+			}
+			e.source = text;
+			e.declarations = decls;
+			e.set.decls = expanded;
+		} else {
+			I.inline_cache.erase(p_node); // made by the next update, from the attribute
+		}
+		p_dom.set_attribute(p_node, StringName("style"), text);
 	}
 	p_dom.mark_dirty(p_node, DIRTY_STYLE);
 }

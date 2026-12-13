@@ -717,6 +717,59 @@ TEST_CASE("[HtmlUI][Style] inline style API and matched declarations") {
 	CHECK(m[0].sheet == nullptr); // The style attribute ranks first.
 }
 
+// set_inline_property() leaves the inline cache holding the declarations it wrote, so the next update does not parse the attribute
+// again (task 203). Whatever it leaves must be what parsing the attribute gives: a page made from the final attribute text is the
+// reference.
+TEST_CASE("[HtmlUI][Style] set_inline_property: the cache it leaves equals a parse of the attribute") {
+	const String css = "div { width: 1px; height: 2px } #a { padding-left: 4px }";
+	Page p("<div id=a style='color: red; width: 5px'></div>", css);
+	const NodeId a = p.id("a");
+	const char *props[] = { "width", "height", "margin-top", "margin-right", "margin-left", "color", "padding-left", "opacity", "--x", "background-color" };
+	auto check_same = [&](const String &p_what) {
+		p.update();
+		const String *attr = p.dom.get_attribute(a, StringName("style"));
+		Page q(String("<div id=a") + (attr ? " style=\"" + attr->replace("\"", "&quot;") + "\"" : String()) + "></div>", css);
+		for (const char *prop : props) {
+			CHECK_MESSAGE(p.computed("a", prop) == q.computed("a", prop), p_what, ": ", prop, " is ", p.computed("a", prop), ", a fresh parse gives ", q.computed("a", prop));
+		}
+	};
+	check_same("start");
+	p.engine.set_inline_property(p.dom, a, "width", "9px"); // replaces
+	check_same("replace");
+	CHECK(p.computed("a", "width") == "9px");
+	p.engine.set_inline_property(p.dom, a, "margin", "1px 2px"); // a shorthand
+	check_same("shorthand");
+	CHECK(p.computed("a", "margin-right") == "2px");
+	p.engine.set_inline_property(p.dom, a, "color", "blue !important");
+	check_same("important");
+	p.engine.set_inline_property(p.dom, a, "--x", "7px"); // a custom property keeps its case and value
+	p.engine.set_inline_property(p.dom, a, "padding-left", "var(--x)");
+	check_same("var");
+	CHECK(p.computed("a", "padding-left") == "7px");
+	p.engine.set_inline_property(p.dom, a, "height", "bogus"); // ignored
+	check_same("invalid");
+	CHECK(p.computed("a", "height") == "2px");
+	p.engine.set_inline_property(p.dom, a, "width", ""); // removed
+	check_same("remove one");
+	CHECK(p.computed("a", "width") == "1px");
+	// The attribute written by something else: the cache must not be believed.
+	p.dom.set_attribute(a, StringName("style"), "color: green; opacity: 0.5");
+	p.engine.set_inline_property(p.dom, a, "width", "3px");
+	check_same("foreign write");
+	CHECK(p.computed("a", "opacity") == "0.5");
+	CHECK(p.computed("a", "width") == "3px");
+	CHECK(p.computed("a", "margin-right") == "0px"); // the earlier margin went with the attribute
+	p.dom.set_attribute(a, StringName("style"), "width: 8px");
+	p.update();
+	CHECK(p.computed("a", "width") == "8px"); // a write made after the last property call is read as written
+	p.engine.set_inline_property(p.dom, a, "width", "");
+	check_same("last removed");
+	CHECK(p.dom.get_attribute(a, StringName("style")) == nullptr);
+	p.engine.set_inline_property(p.dom, a, "height", "6px"); // starting again from no attribute
+	check_same("again");
+	CHECK(p.computed("a", "height") == "6px");
+}
+
 TEST_CASE("[HtmlUI][Style] easing functions") {
 	EasingFunction e;
 	CHECK_NEAR(css_easing_eval(e, 0.0f), 0.0);

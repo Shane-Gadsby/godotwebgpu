@@ -40,6 +40,7 @@
 #include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_perf.h"
+#include "modules/html_ui/view/html_view.h"
 
 #include <initializer_list>
 
@@ -106,6 +107,7 @@ struct IncPage {
 	int update_count = 0;
 	double t_style = 0; // microseconds of the last update()
 	double t_layout = 0;
+	double t_inline = 0; // microseconds the frame spent in set_inline_property (set by the benchmark frames)
 
 	IncPage(const String &p_html, const String &p_css, const Vector2 &p_viewport = Vector2(800, 600)) {
 		viewport = p_viewport;
@@ -1078,9 +1080,11 @@ static void bench_set_text(IncPage &p_page, const char *p_id, const String &p_te
 
 static void bench_hud_frame(IncPage &p_page, int p_frame) {
 	const int hp = 50 + (p_frame * 7) % 50;
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 	p_page.engine.set_inline_property(p_page.dom, p_page.id("hp"), "width", vformat("%d%%", hp));
 	p_page.engine.set_inline_property(p_page.dom, p_page.id("mana"), "width", vformat("%d%%", 50 + (p_frame * 11) % 50));
 	p_page.engine.set_inline_property(p_page.dom, p_page.id("stam"), "width", vformat("%d%%", 50 + (p_frame * 17) % 50));
+	p_page.t_inline = double(OS::get_singleton()->get_ticks_usec() - t0);
 	bench_set_text(p_page, "hptxt", vformat("HP %d", hp));
 	bench_set_text(p_page, "mptxt", vformat("MP %d", p_frame % 100));
 	bench_set_text(p_page, "score", vformat("SCORE %06d", p_frame * 37));
@@ -1115,21 +1119,72 @@ TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's i
 			continue;
 		}
 #endif
-		LocalVector<double> style_ms, layout_ms;
+		LocalVector<double> style_ms, layout_ms, inline_ms;
 		paragraph_cache_reset_stats();
 		const uint32_t regions0 = page.tree.region_layouts, inc0 = page.tree.incremental_layouts, full0 = page.tree.full_layouts;
 		for (int i = 0; i < 200; i++) {
 			frame(100 + i);
 			style_ms.push_back(page.t_style);
 			layout_ms.push_back(page.t_layout);
+			inline_ms.push_back(page.t_inline);
 		}
 		print_line(vformat("%s: style %.3f ms, layout %.3f ms per frame (200 frames; %d boxes; %d regions, %d incremental, %d full)", key, TestHtmlUIPerf::Sample::median(style_ms) / 1000.0, TestHtmlUIPerf::Sample::median(layout_ms) / 1000.0, (int)page.tree.boxes.size(), (int)(page.tree.region_layouts - regions0), (int)(page.tree.incremental_layouts - inc0), (int)(page.tree.full_layouts - full0)));
+		if (which == 1) {
+			print_line(vformat("%s: set_inline_property x3 %.3f ms per frame", key, TestHtmlUIPerf::Sample::median(inline_ms) / 1000.0));
+		}
 		{
 			const ParagraphCacheStats ps = paragraph_cache_stats();
 			print_line(vformat("%s: paragraph cache per frame: %.1f hits, %.1f misses (shaped)", key, ps.hits / 200.0, ps.misses / 200.0));
 		}
 		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), key);
 	}
+}
+
+// What a screen costs the first time it is shown, the benchmark's "load: first frame ready" row (task 203): a new HtmlView with the
+// HUD page, up to its first update. HTML_UI_PERF_PROFILE=first_frame with HTML_UI_PERF_PROFILE_OUT=<file> samples it.
+TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
+	const String html = bench_hud_html();
+	const String css = String(BENCH_HUD_CSS);
+	auto one = [&](double *r_parts) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(1920, 1080));
+		view->set_content_minimum_size(false);
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		view->add_stylesheet_string("* { box-sizing: border-box; } body { margin: 0; font-size: 16px; } " + css);
+		view->load_html_string(html);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		const Dictionary d = view->get_update_timings();
+		if (r_parts) {
+			r_parts[0] = double(t1 - t0) / 1000.0;
+			r_parts[1] = double(t2 - t1) / 1000.0;
+			r_parts[2] = double(int64_t(d["sheets"])) / 1000.0;
+			r_parts[3] = double(int64_t(d["style"])) / 1000.0;
+			r_parts[4] = double(int64_t(d["layout"])) / 1000.0;
+			r_parts[5] = double(int64_t(d["display_list"])) / 1000.0;
+			r_parts[6] = double(int64_t(d["paint"])) / 1000.0;
+		}
+		memdelete(view);
+	};
+	for (int i = 0; i < 3; i++) {
+		one(nullptr); // the first view of the process warms fonts and tables
+	}
+#ifdef __linux__
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE") == "first_frame") {
+		TestHtmlUIPerf::profile_fn([&](int) { one(nullptr); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+		return;
+	}
+#endif
+	LocalVector<double> cols[7];
+	for (int i = 0; i < 20; i++) {
+		double parts[7];
+		one(parts);
+		for (int k = 0; k < 7; k++) {
+			cols[k].push_back(parts[k]);
+		}
+	}
+	print_line(vformat("first frame (HUD page, ms): load_html_string %.2f, update_now %.2f = sheets %.2f + style %.2f + layout %.2f + display list %.2f + paint %.2f", TestHtmlUIPerf::Sample::median(cols[0]), TestHtmlUIPerf::Sample::median(cols[1]), TestHtmlUIPerf::Sample::median(cols[2]), TestHtmlUIPerf::Sample::median(cols[3]), TestHtmlUIPerf::Sample::median(cols[4]), TestHtmlUIPerf::Sample::median(cols[5]), TestHtmlUIPerf::Sample::median(cols[6])));
 }
 
 } // namespace TestHtmlUIIncremental
