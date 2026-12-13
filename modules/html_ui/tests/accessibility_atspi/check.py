@@ -71,6 +71,7 @@ def run_checks(events, samples, orca_speech):
 
     check("the field's text is read, as it is", has("Name", text="hello world"))
     check("a textarea's text has its own line breaks and no more", has("Notes", text="ab\ncd ef"))
+    check("soft wraps are no line breaks: a wrapped textarea's text is its value", has("Wrapped", text="alpha beta gamma delta"))
     check("a selection of 2..5 has its caret at 5", has("Name", caret=5, sel=[(2, 5)]))
     check("a caret at 3 has no selection", has("Name", caret=3, sel=[]))
     check("a changed value is read again", has("Name", text="hello"))
