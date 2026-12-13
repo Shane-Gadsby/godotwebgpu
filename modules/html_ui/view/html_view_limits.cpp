@@ -97,6 +97,7 @@ void HtmlView::_suspend_update(const char *p_stage) {
 		WARN_PRINT(vformat("HtmlView: the %s stage took longer than %d ms (html_ui/limits/update_budget_ms); the page stays as it was last drawn until it changes.", p_stage, limits.update_budget_ms));
 	}
 	layout_tree.clear();
+	cull_cache.invalidate();
 	measure_tree.clear();
 	style_full = true;
 	layout_forced = true;

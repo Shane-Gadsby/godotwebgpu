@@ -430,6 +430,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	painter.clear();
 	layout_tree.reset_content_visibility();
 	layout_tree.clear();
+	cull_cache.invalidate();
 	measure_tree.reset_content_visibility();
 	measure_tree.clear();
 	cv_pinned = HtmlUI::INVALID_NODE;
@@ -759,14 +760,15 @@ void HtmlView::_update(bool p_force) {
 	// Fonts, sheets, the viewport or the like changed what everything looks like: the painter keeps nothing of the last paint.
 	const bool repaint_all = style_full || layout_forced;
 
-	bool style_changed = false;
 	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
 		forms.sync_parts(*this); // forms
 		video_controls.sync_parts(*this); // <video controls>
 		const bool style_full_before = style_full;
 		const bool changed = style_engine.update(dom, style_result, style_full);
-		style_changed = changed || style_full_before;
+		if (changed || style_full_before || style_engine.get_restyled_element_count() != restyled_before) {
+			cull_cache.invalidate(); // at once: an update that gives up before painting must not leave the next one a stale answer
+		}
 		style_full = false;
 		if (changed || style_engine.has_active_animations()) {
 			animating = true; // transitions may have started (a new one shows its old value, so it changes nothing yet)
@@ -860,6 +862,7 @@ void HtmlView::_update(bool p_force) {
 	} else if (root == INVALID_NODE && layout_tree.boxes.size() > 0) {
 		layout_tree.reset_content_visibility();
 		layout_tree.clear();
+		cull_cache.invalidate();
 		display_list.clear();
 		painter.clear();
 	}
@@ -876,6 +879,9 @@ void HtmlView::_update(bool p_force) {
 		(void)placed;
 	}
 
+	if (laid_out) {
+		cull_cache.invalidate(); // boxes moved or changed
+	}
 	t_layout_done = OS::get_singleton()->get_ticks_usec();
 	if (UpdateBudget::was_tripped()) {
 		_suspend_update("layout");
@@ -927,7 +933,6 @@ void HtmlView::_update(bool p_force) {
 			ctx.find = &find.highlights;
 		}
 		ctx.cull_cache = &cull_cache;
-		ctx.cull_cache_reusable = !laid_out && !style_changed && !repaint_all && style_engine.get_restyled_element_count() == restyled_before;
 		build_display_list(layout_tree, ctx, display_list);
 		display_list_serial++;
 		_watch_styleboxes();

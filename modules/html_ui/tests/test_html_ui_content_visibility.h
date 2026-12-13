@@ -418,7 +418,9 @@ TEST_CASE("[HtmlUI][ContentVisibility] a long page of auto sections is laid out 
 	CHECK(usec[1][0] < usec[0][0]);
 	// (Scrolling is no longer cheaper with auto than without it: a plain page of this size paints only what is near the view too, task 219,
 	// while auto lays the sections that come into view out. What it still saves is the load and the layout of the sections below.)
-	CHECK(usec[1][1] < usec[0][1] * 8.0);
+	// (Nor is it as cheap as a plain page's: that one reuses the culling data of its last build, which makes a scroll about a tenth of
+	// the cost it was, task 203.)
+	CHECK(usec[1][1] < usec[0][1] * 20.0);
 	CHECK(texts[1] < texts[0]);
 }
 

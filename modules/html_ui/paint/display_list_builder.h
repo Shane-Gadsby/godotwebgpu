@@ -113,8 +113,16 @@ static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255
 struct CullCache {
 	LocalVector<Rect2> extent;
 	LocalVector<uint8_t> plain;
-	bool valid = false;
+	LocalVector<uint8_t> stacking; // per box: 0 not asked yet, 1 no stacking context, 2 a stacking context (asked 20,000 times a build on a long list)
+	bool valid = false; // extent and plain hold the last build's answer for this tree
+	bool stacking_valid = false;
 	bool reused = false; // the last build took what the cache held instead of working it out (for the tests)
+	// The tree or a style changed: nothing kept is true any more. The view calls this where it changes them, so a layout whose display list
+	// was never built (an update that ran out of budget) cannot leave a stale answer for the next one.
+	void invalidate() {
+		valid = false;
+		stacking_valid = false;
+	}
 };
 
 // Everything build_display_list() needs besides the layout tree: the DOM (image sources, focus state, slots) and the base
@@ -142,8 +150,7 @@ struct DisplayListContext {
 	// A page of at least this many boxes does not paint the plain boxes that are nowhere near the part that can be seen (a long list in
 	// a scroll container: only the rows around the scrollport are painted, as the list scrolls the display list follows). 0: never.
 	uint32_t cull_min_boxes = 1500;
-	CullCache *cull_cache = nullptr; // where the culling data of this build goes, to be reused by the next one; null: worked out each time
-	bool cull_cache_reusable = false; // no box and no style changed since the build that filled the cache (only a scroll, a hover): use what it holds
+	CullCache *cull_cache = nullptr; // where what a build works out per box is kept for the next one (while nothing invalidates it); null: worked out each time
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

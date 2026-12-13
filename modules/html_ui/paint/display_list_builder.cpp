@@ -700,6 +700,8 @@ class Builder {
 	LocalVector<uint8_t> own_cull_plain;
 	LocalVector<Rect2> &cull_extent;
 	LocalVector<uint8_t> &cull_plain;
+	LocalVector<uint8_t> own_sc_memo;
+	LocalVector<uint8_t> &sc_memo; // is_stacking_context() of each box, once asked
 	static constexpr float CULL_MAX_INK = 128.0f; // shadows and outlines that reach further than this are not trusted to stay in the margin
 
 	bool culled(BoxId p_id) const {
@@ -755,7 +757,7 @@ class Builder {
 			return;
 		}
 		const uint32_t count = tree.boxes.size();
-		if (ctx.cull_cache && ctx.cull_cache_reusable && cull_cache_was_valid && cull_extent.size() == count && cull_plain.size() == count) {
+		if (ctx.cull_cache && cull_cache_was_valid && cull_extent.size() == count && cull_plain.size() == count) {
 			cull_on = true;
 			ctx.cull_cache->valid = true;
 			ctx.cull_cache->reused = true;
@@ -834,6 +836,13 @@ class Builder {
 		return p != INVALID_BOX && (box(p).type == BOX_FLEX || box(p).type == BOX_GRID);
 	}
 	bool is_stacking_context(BoxId p_id) const {
+		uint8_t &memo = sc_memo[p_id];
+		if (memo == 0) {
+			memo = compute_is_stacking_context(p_id) ? 2 : 1;
+		}
+		return memo == 2;
+	}
+	bool compute_is_stacking_context(BoxId p_id) const {
 		const Box &b = box(p_id);
 		const ComputedStyle *st = b.style;
 		if (!st || b.anonymous || b.type == BOX_TEXT) {
@@ -4955,7 +4964,7 @@ class Builder {
 
 public:
 	Builder(const LayoutTree &p_tree, const DisplayListContext &p_ctx, DisplayList &r_out) :
-			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom), cull_cache_was_valid(p_ctx.cull_cache && p_ctx.cull_cache->valid), cull_extent(p_ctx.cull_cache ? p_ctx.cull_cache->extent : own_cull_extent), cull_plain(p_ctx.cull_cache ? p_ctx.cull_cache->plain : own_cull_plain) {}
+			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom), cull_cache_was_valid(p_ctx.cull_cache && p_ctx.cull_cache->valid), cull_extent(p_ctx.cull_cache ? p_ctx.cull_cache->extent : own_cull_extent), cull_plain(p_ctx.cull_cache ? p_ctx.cull_cache->plain : own_cull_plain), sc_memo(p_ctx.cull_cache ? p_ctx.cull_cache->stacking : own_sc_memo) {}
 
 	void build() {
 		out.clear();
@@ -4963,6 +4972,15 @@ public:
 			return;
 		}
 		root_box = tree.root();
+		if (!(ctx.cull_cache && ctx.cull_cache->stacking_valid && sc_memo.size() == tree.boxes.size())) {
+			sc_memo.resize(tree.boxes.size());
+			for (uint32_t i = 0; i < sc_memo.size(); i++) {
+				sc_memo[i] = 0;
+			}
+		}
+		if (ctx.cull_cache) {
+			ctx.cull_cache->stacking_valid = true;
+		}
 		find_isolated_contexts();
 		prepare_cull();
 		const Box &icb = tree.boxes[0];
