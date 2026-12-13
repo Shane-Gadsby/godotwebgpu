@@ -83,7 +83,7 @@
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
-				The value of an input of the state machine: a [code]float[/code], a [code]bool[/code] or a [code]String[/code], [code]null[/code] when there is none of that name.
+				The value of an input of the state machine: a [float], a [bool] or a [String], [code]null[/code] when there is none of that name.
 			</description>
 		</method>
 		<method name="get_state_machine_inputs" qualifiers="const">
@@ -218,7 +218,7 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets an input of the state machine and looks for a transition. A [code]float[/code] or [code]int[/code] sets a Numeric input, a [code]bool[/code] a Boolean one, a [code]String[/code] a String one. [code]false[/code] when there is no input of that name and type. Emits [signal input_changed] when the value changes.
+				Sets an input of the state machine and looks for a transition. A [float] or [int] sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when there is no input of that name and type. Emits [signal input_changed] when the value changes.
 			</description>
 		</method>
 		<method name="set_state_machine_open_url_policy">

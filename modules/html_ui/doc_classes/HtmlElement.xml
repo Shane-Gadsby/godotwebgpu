@@ -118,14 +118,14 @@
 			<param index="0" name="name" type="String" />
 			<param index="1" name="value" type="Variant" />
 			<description>
-				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [code]bool[/code] a Boolean one, a [code]String[/code] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
+				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
 			</description>
 		</method>
 		<method name="state_machine_get_input" qualifiers="const" experimental="">
 			<return type="Variant" />
 			<param index="0" name="name" type="String" />
 			<description>
-				The value of an input of the state machine: a [code]float[/code], [code]bool[/code] or [code]String[/code], or [code]null[/code] when there is none of that name.
+				The value of an input of the state machine: a [float], [bool] or [String], or [code]null[/code] when there is none of that name.
 			</description>
 		</method>
 		<method name="state_machine_fire" experimental="">
