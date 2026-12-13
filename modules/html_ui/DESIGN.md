@@ -1998,3 +1998,104 @@ recording Rider's own output (`webgpu_tests/html_rider_format/record.sh`) for a 
   `indent2/js_scripts`, `tabs/js_scripts`; known: `css_nested_at_rule_glue`, `html_script_comment_exotic`, `html_script_template_edges`).
   Unit tests: `[HtmlUI][Format][Rider]` "JSON with comments", "A script of type text/template", "JavaScript: a line comment at the first
   column", "A script and a style sheet keep their own indent", "CSS: which at-rules get blank lines", "HTML: an unclosed <head>".
+
+## Canvas group runs and the clip shader's premultiplied picture (tasks 374, 388)
+
+**Canvas group runs** (`servers/rendering/renderer_rd/renderer_canvas_render_rd.cpp`, `_plan_canvas_group_run()`). A plain canvas group (mode TRANSPARENT, no material of its own, no blur mipmaps: what the painter makes of an `opacity` that needs a group) cost a back buffer clear, a children render pass and a switch back to the target, about 100 us of GPU each at Xvfb clocks. In `canvas_render_items()`, when a group begins, the planner scans ahead for further groups of the same kind and plans them as a run: the children of all of them are drawn into the back buffer in one pass (after one clear of the union of their rectangles), then the owners and the items between them are drawn to the target in one pass, in their original order. Rules that keep the pictures identical:
+- the groups' rectangles (`global_rect_cache`, grown by one pixel, then compared grown by one more) must not touch; a group whose rectangle touches an earlier one ends the run before it;
+- an item that copies or reads the back buffer (`copy_back_buffer`, a material using the screen texture, SDF or time), has a skeleton, a viewport render or is a repeat source ends the run, as does any group with a material, a blur or another mode;
+- an owner outside a group, a group left open at the end of the scan, or a run of fewer than two groups is drawn by the old path unchanged.
+`GODOT_NO_CANVAS_GROUP_RUNS=1` turns runs off (A/B runs with one binary, bisecting). Measured, Xvfb on the RTX 4080 SUPER, three interleaved rounds, bench_vs_control: transitions GPU 4.36 ms (3.7 to 5.3) -> 0.77 ms, draw calls 183 -> 124, frame 17.3 -> 12.4 ms; inventory GPU 3.39 -> 1.09 ms. Pictures are byte-identical to the old path on seven opacity, clip, filter and backdrop fixtures. `tests/pixel/fixtures/opacity_group_run.html` has a row of separate groups with plain boxes between, groups whose pictures touch, a text-over-fill group and a group in a clipped box; with the neighbour test removed it fails (2.13% off against the 1% limit).
+
+**Clip shader and a group's premultiplied picture.** The rounded and polygon clip shader reads the group's picture as premultiplied (`mask_shader_code()`): where the children paint nothing the clip stays transparent, so the card edge of an outline filter over a rounded `overflow: hidden` box has no dark fringe. `shader_css/golden/filter_rounded_clip.png` was redrawn for it (0.43% of its pixels; the older picture had brown pixels on the corner arc).
+
+Not done (task 388): runtime atlasing of small images and asynchronous image decode. A probe (500 slots with `<img>` icons from 100 files against one sprite sheet) gave update 4.8 -> 3.6..4.1 ms and render CPU 0.7 -> 0.35 ms for the sheet, the same draw calls (1,502) and GPU time, so atlasing would save about a millisecond of CPU a frame at 500 distinct images and nothing on the GPU; it needs every consumer of `html_ui_load_image()` that wants a whole texture (shader samplers, mask packing, border-image slices) to keep the real texture, edge padding, and one upload of a dirty atlas per update. Decoding off the main thread needs a pending state that is neither "broken" (alt fallback) nor sized, and a relayout when the picture arrives.
+
+## Drags through HtmlView3D panels, the panel gizmo and device checks (tasks 252, 237)
+
+**Routing.** A panel's page lives in its own SubViewport, so Godot's drag state (`gui.dragging`, per Viewport) of a drag that left
+the page is invisible to other panels' SubViewports and to the Controls of the viewport the panels are in. `HtmlView3D` is the
+coordinator (`view/html_view_3d_drag.cpp`). While one of its pointers (`Pointer::buttons` has LEFT) carries an HTML drag
+(`DragDrop::is_pointer_drag()`: active, not foreign, `KIND_MOUSE`) and the ray is off the panel's own surface (`Pointer::on_surface`
+false), `_drag_update()` (called at the end of `_pointer_move`, and every frame by `_drag_tick()` from the node's internal process)
+routes the drag, in this order:
+
+1. `DragDrop::hand_over()` (the page's `_to_native`: dragleave, then the page's own Viewport carries it), so a custom mesh, where
+   the pointer never goes beyond the page rectangle, works too.
+2. A **Control** of `get_viewport()`: the ray's point at `DragRoute::distance` (where it meets this panel's own plane or cylinder)
+   goes through the panel's Camera3D (`unproject_position`), `Viewport::gui_find_control()` finds the Control under that screen
+   position and `can_drop_data()` is asked from it up its parents (a MOUSE_FILTER_STOP ends the climb, as `Viewport::_gui_drop`
+   does). The viewport carries the drag too from an anchor Control (`force_drag`), so its Controls see DRAG_BEGIN and DRAG_END and
+   the drop is `gui_perform_drop_at()`. A Control that accepts wins over a panel (the 2D UI is drawn over the world).
+3. Else the nearest other visible panel with `mouse_input` under the ray (`_pointer_hit`): its page gets the drag as a foreign one
+   (`DragDrop::route_over()` = `can_drop()` plus `routed = true`): dragenter, dragover with the very `HtmlDataTransfer` the source
+   made. A routed foreign session is not ended by where Godot's mouse is (the SubViewport has none); the router ends it
+   (`route_leave()`: dragleave and reset, or `route_drop()`: drop and reset).
+
+The release (`_pointer_button`, before it reaches the page) is `_drag_release()`: a page that accepts gets `drop`, a Control gets
+`gui_perform_drop_at`, and the source's `DragDrop::set_external_result(1 or 0)` makes its Viewport DRAG_END (which the release
+causes in its own SubViewport) end as accepted or refused, so `dragend.dropEffect` is the operation the target chose. A drag that
+ends by itself (Escape, a pad's B, `cancel_drag()`, the panel hidden or removed) is noticed by `_drag_tick()`/`pointer_exit()`/
+EXIT_TREE and `_drag_abort()` gives the page and the Control their leave and cancel. The ray coming back onto the panel's own
+surface leaves the other targets and hands the drag back to the page.
+
+**Ghost.** The page's own ghost (a top-level Control in the SubViewport) is hidden while routed. A copy of it
+(`DragDrop::make_ghost_copy()`, replays the same display list into a `GhostCopy`) is drawn by a second SubViewport (transparent,
+one frame) on a QuadMesh with an unshaded, alpha, depth-test-free material at render priority max, in a top-level Node3D child of the
+panel. `_drag_place_ghost()` puts it where the ray points: on the page it is over (turned as that page is), else at the ray's
+plane distance turned to the camera, with the point the pointer holds on the ray. Page pixels become metres by the source panel's
+`size / resolution`. `get_drag_route(pointer_id)` returns the state (`target_panel`, `target_control`, `ghost`, `ghost_quad`,
+`screen`) for scripts and tests. Not routed: touch and keyboard/gamepad drags (they have no ray).
+
+**While a panel holds the pointer.** `_held_elsewhere(id)`: a panel whose pointer `id` has no button does nothing for it (no hover, does not take the event) while another panel's same pointer holds one, because the real mouse is one pointer for every panel, and `HtmlView3D::input()` of whichever panel comes first in the tree would otherwise take the motion of a drag that is over it. A panel that leaves the tree mid-drag (`NOTIFICATION_EXIT_TREE`) lets go through `_drag_abort(id, true)`: its ghost and the viewport anchor are freed with `queue_free()`, since a parent that is removing children cannot take them away (a crash found by mutating the tests).
+
+**Pad drags** (`DragDrop::nav_input`): B (JoyButton B) cancels a carried drag (`ui_cancel` has no pad button in Godot's default
+map); a D-pad direction or stick tilt held while a keyboard or gamepad drag is carried repeats after `html_ui/drag/pad_repeat_delay`
+(0.4 s) every `html_ui/drag/pad_repeat_interval` (0.18 s), until it is let go (`_pad_repeat`; keys keep using their own echoes).
+
+**Custom meshes.** A held pointer that leaves a `SHAPE_CUSTOM` surface carries on in the plane of the last triangle it was over
+(`Pointer::last_tri`, `_raycast_local(..., p_tri_hint)`), the triangle's UV mapping continued linearly, so the page position keeps
+moving instead of freezing at the edge.
+
+**HDR.** The Controls in an HtmlView's slots (`slot_controls`, set by `_position_slots`) are scaled by the paper white multiplier
+through their canvas item's own modulate (`_hdr_scale_slots`), the script's `modulate` property left alone; `get_slot_brightness()`
+says what a Control is scaled by.
+
+**Editor gizmo.** `editor/html_view_3d_gizmo_geometry.*` (pure) and `editor/html_view_3d_gizmo_plugin.*` draw an HtmlView3D's
+outline (rectangle, arc, or the custom mesh's box), the arrow of the side pointers hit (both when double sided) and the pointer
+reach, with handles for width, height, corner (a quad only, keeps the shape) and `max_pointer_distance` (0 is unlimited, shown at
+1.5 m); undo through `EditorUndoRedoManager`. Registered by `HtmlUIEditorPlugin`.
+
+**Device-check kit.** `tests/html_ui_device_checks/` (README there): the page of the hand-off cards' checks; results in
+`user://device_checks.json` and `DEVICE_CHECK {json}` console lines; `run.sh` drives its own pad, mouse and pinch paths under Xvfb
+(`SELFCHECK` lines).
+
+**Mip chain cost (task 237, measured 2026-12-13, RTX 4080 Super, Xvfb quarter-size window with full-size render, scons builds of other
+trees running at the time so absolute numbers are noisy; `pkgO/bench`).** N panels animating every frame (`REDRAW_ALWAYS`), 3 interleaved
+runs per row, medians, wall ms per frame with the mipmapped copy minus without: 4 panels at 1024x576 +0.74 (0.18 per panel), 16 at
+1024x576 +5.2 (0.32), 4 at 2048x1152 +1.1 (0.27), 16 at 2048x1152 +6.1 (0.38). Four times the pixels moved the per-panel cost by
+about 20 %, so it is mostly a fixed per-redraw cost, and the main thread's process time doubles (16.2 against 8.3 ms for 16 panels) while the
+GPU timestamps of the main viewport move by 0.03 ms and the panels' own by 0.3 ms: it is mainly the CPU side of recording the blit and
+`generate_mipmaps` (`DrawableTexture2D`) for every redrawn panel, not the GPU's work, which the viewport timestamps do not cover
+(the copy runs in a frame-drawn callback). An idle panel (`REDRAW_ON_CHANGE`) costs nothing. Rule of thumb: about 0.3 ms of main thread
+per animating panel per frame; for a wall of always-redrawing panels turn `mipmaps` off or lower `max_redraw_rate`.
+
+## Asynchronous image decode and runtime atlasing (task 393)
+
+**Decode scope** (`paint/image_decode.{h,cpp}`). `html_ui_load_image()` is synchronous unless an `ImageDecodeScope(true)` is open on the main thread; `HtmlView::_update()` opens one for every update that is not forced (`async_image_decode && !p_force`), so a frame never decodes a picture in place while `update_now()` (a forced update) still does. In the scope a picture that is not cached becomes a decode job and the call answers `IMAGE_PENDING` (`html_ui_load_image(url, base, gate, &state)`; `ImageState` is `IMAGE_READY`, `IMAGE_PENDING` or `IMAGE_FAILED`) with a null texture. The gate's checks (path, count, header size) still run first and synchronously; a file that is neither a resource nor on disk is `IMAGE_FAILED` at once, with nothing to wait for.
+
+**Jobs.** `ImageDecode::start_file()` / `start_data()`: a `ResourceLoader` threaded request when the path is an imported resource, else a `WorkerThreadPool` task that reads and decodes into an `Image` (a data: URL's bytes likewise), else, with no threads (`!THREADS_ENABLED`, or no pool threads, or one processor: a web export without thread support), a job `tick()` decodes in place. `ImageDecode::tick(budget_usec = 2000)` (each view calls it every frame) takes finished jobs in the order they were requested, makes their textures (or places them in the atlas) on the main thread, stops for the frame when the budget is spent (one job is always taken), and uploads the dirty atlas pages once. The result goes into the image cache; a failed decode is cached as null, as the synchronous path does. `wait_for(key)` / `wait_all()` finish jobs now (hold and delay do not apply), and a synchronous request for a key whose job is running waits for it. `html_ui_clear_image_cache()` waits for the tasks and drops every job. `set_hold(true)` keeps finished jobs from `tick()` (tests); the project setting `html_ui/debug/image_load_delay` (seconds) keeps each picture pending at least that long (looks, slow-disk simulation).
+
+**Arrival.** Every arrival is appended to a log (`ImageDecode::serial()`, `arrivals_since()`, 4,096 entries; a reader that fell behind treats everything it waits for as arrived). A view collects the keys it found pending during its updates (`image_waits`); `HtmlView::_images_poll()` (each `_frame`, and `update_now()` with a wait) takes the arrivals that are its own and `_images_arrived()` (`view/html_view_images.cpp`) marks only the elements that use them: an `<img>`, `input type=image` or `<video poster>` by its attribute, and any element or pseudo-element style by `generated_image_url`, `list-style-image` and `content: url()` (layout and paint), `background-image`, `mask-image`, `mask-border-source` and `border-image-source` (paint only). The images are one job per key however many views and elements want it.
+
+**Pending state in layout and paint.** A pending `<img>` or image input has the intrinsic size 0x0, so it takes its `width` and `height` attributes or its CSS size, else nothing (as a browser's does); it is not broken: no alt text, no 16x16 icon (`img_is_broken()` is false, the painter's broken icon is skipped). A `content: url()` image that is pending makes no box and a pending background paints nothing; both appear when the picture arrives. SVG, Lottie and the `<video>` poster paths are unchanged (an SVG is still read in place).
+
+**Settings.** `HtmlView.async_image_decode` (default: project setting `html_ui/images/async_decode`, on, and off when the editor hint is set); `HtmlView.get_pending_image_count()` is C++ only (tests).
+
+**Atlas** (`paint/image_atlas.{h,cpp}`, off by default: `html_ui/images/atlas`, `GODOT_HTML_UI_ATLAS=0|1` overrides it for A/B runs). A decoded picture of at most 64x64 px that arrives through the decoder is copied, with its edge pixels repeated one pixel around it, into a 512x512 RGBA8 page (shelf packing; the page's CPU copy is kept for the next update and for `make_whole()`), and the cache holds an `AtlasTexture` of its region. `html_ui_load_image(..., p_atlas_ok)`: only the `<img>` layout and paint sites pass true; every other caller (shader samplers, masks, border images, backgrounds, list markers) gets a texture of the picture alone, made from the page on the first such request and cached. Pages upload once per `tick()` (`ImageAtlas::upload_count()`). Pictures from the resource loader, bigger ones, and every synchronous decode keep textures of their own.
+
+**Atlas decision (measured, left off).** `bench_vs_control`'s 500 slot inventory with `<img>` icons (100 files, 36x36), `GODOT_HTML_UI_ATLAS=0|1` interleaved, 5 rounds, RTX 4080 SUPER under Xvfb: main thread work before draw 3.18 -> 3.04 ms (the off runs span 2.94 to 3.39), render CPU 0.60 -> 0.58 ms, GPU 3.34 ms both, draw calls 1,531 both, canvas items 1,062 both, frame 17.3 -> 17.1 ms. The 500 `<img>` draws stay 500 draw calls whatever texture they read; the 1 ms the earlier sprite sheet probe saved came from one CSS background instead of 500 elements, which atlasing cannot give. So `html_ui/images/atlas` stays off. Imported (resource loader) pictures are copied in only when `Texture2D::get_image()` returns them uncompressed and at most 64 px. Tests: `[ImageDecode][Atlas]` (one upload for forty pictures, padding ring, region callers only, off means own texture).
+
+**Decode numbers.** 16 PNG files of 1024x1024 in one page, first frame 331 ms decoding in place, 137 ms with `async_image_decode`; arrival frames 12-13 ms (a 2 ms budget of texture making a frame) against 9.6 ms idle. 500 small imported icons: 155 -> 147 ms (the first frame is mostly the engine's own start).
+
+**Tests** (`tests/test_html_ui_image_decode.h`, `[HtmlUI][ImageDecode]`, 20 cases): pending size and not broken, attribute size kept, arrival relayout, background paint-only arrival, broken on arrival (icon and alt), missing file broken at once, file decode, image removed before decode ends, view freed with pictures pending, 120 images at once, `wait_all`, `update_now()` synchronous, async off, two views on one picture, inline slices (no threads), atlas (4 cases + off).
