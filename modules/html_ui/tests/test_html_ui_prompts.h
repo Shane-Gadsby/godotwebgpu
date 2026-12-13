@@ -245,9 +245,9 @@ TEST_CASE("[HtmlUI][Prompts] a prompt is an inline SVG sized by font-size and co
 	REQUIRE(glyph.is_valid());
 	CHECK(glyph->get_attribute("class") == "-godot-glyph");
 	CHECK(glyph->get_attribute("aria-hidden") == "true");
-	const Rect2 small = glyph->get_bounding_rect();
+	const Rect2 small_glyph = glyph->get_bounding_rect();
 	const Rect2 big = view->query_selector("#big > svg")->get_bounding_rect();
-	CHECK(small.size.y == doctest::Approx(40.0f));
+	CHECK(small_glyph.size.y == doctest::Approx(40.0f));
 	CHECK(big.size.y == doctest::Approx(80.0f)); // 2em at each font size
 	CHECK(glyph->get_computed_style("fill") == "currentcolor"); // inherited from the prompt, and so drawn in its color
 	CHECK(view->get_element_by_id("p")->get_computed_style("color") == "rgb(51, 204, 102)");

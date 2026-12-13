@@ -373,7 +373,7 @@ bool parse_declaration(const String &p_text, int p_start, int p_indent_end, int 
 	} else if (word == "var") {
 		item.kind = LangScriptItem::VAR;
 	} else if (word == "const") {
-		item.kind = LangScriptItem::CONST;
+		item.kind = LangScriptItem::CONSTANT;
 	} else if (word == "signal") {
 		item.kind = LangScriptItem::SIGNAL;
 	} else if (word == "enum") {
@@ -423,7 +423,7 @@ bool parse_declaration(const String &p_text, int p_start, int p_indent_end, int 
 				}
 			}
 		}
-	} else if (item.kind == LangScriptItem::VAR || item.kind == LangScriptItem::CONST) {
+	} else if (item.kind == LangScriptItem::VAR || item.kind == LangScriptItem::CONSTANT) {
 		const int rest = skip_blanks(p_text, name_e, p_end);
 		if (rest < p_end) {
 			String tail = p_text.substr(rest, p_end - rest).strip_edges();

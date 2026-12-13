@@ -272,14 +272,14 @@ void Finder::collect() {
 }
 
 String nearest_property_hint(const String &p_name, String *r_best = nullptr) {
-	const Vector<String> near = lang_nearest_names(p_name, supported_properties(), 1);
-	if (near.is_empty()) {
+	const Vector<String> nearest = lang_nearest_names(p_name, supported_properties(), 1);
+	if (nearest.is_empty()) {
 		return String();
 	}
 	if (r_best) {
-		*r_best = near[0];
+		*r_best = nearest[0];
 	}
-	return near[0];
+	return nearest[0];
 }
 
 void Finder::refine_document_diagnostics() {

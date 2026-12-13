@@ -275,7 +275,7 @@ void HtmlUIEditor::_refresh_changes() {
 	HtmlUIStyleFiles::TextSource text;
 	text.set_own(path, source);
 	for (const KeyValue<String, String> &kv : change_originals) {
-		const String current = text.get_text(kv.key);
+		const String current = inline_files.has(kv.key) ? _read_text(kv.key) : text.get_text(kv.key);
 		if (current == kv.value) {
 			continue;
 		}

@@ -2137,7 +2137,10 @@ PackedByteArray OS_Windows::get_stdin_buffer(int64_t p_buffer_size) {
 	Vector<uint8_t> data;
 	data.resize(p_buffer_size);
 	DWORD count = 0;
-	if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), data.ptrw(), data.size(), &count, nullptr)) {
+	if (ReadFile(GetStdHandle(STD_INPUT_HANDLE), data.ptrw(), data.size(), &count, nullptr) && count > 0) {
+		// A pipe gives what has arrived, not what was asked for: the rest of the buffer is not input (the other platforms' fread
+		// waits for all of it or the end). Without this a message longer than one write reads as itself followed by garbage.
+		data.resize(count);
 		return data;
 	}
 

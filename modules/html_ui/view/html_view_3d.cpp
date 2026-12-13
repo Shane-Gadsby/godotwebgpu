@@ -1130,9 +1130,9 @@ bool HtmlView3D::_pointer_move(int p_id, const Vector3 &p_origin, const Vector3 
 	} else if (holding) {
 		// A drag carries on past the edge: the same ray against the surface's own plane or cylinder, unbounded.
 		const Transform3D inverse = get_global_transform().affine_inverse();
-		const Hit far = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), true);
-		if (far.hit) {
-			page = far.uv * Vector2(resolution);
+		const Hit beyond = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), true);
+		if (beyond.hit) {
+			page = beyond.uv * Vector2(resolution);
 		}
 		off_surface = true;
 	} else {

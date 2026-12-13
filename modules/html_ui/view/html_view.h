@@ -604,6 +604,7 @@ private:
 		DebugDraw draw = DEBUG_DRAW_NONE;
 		RID overlay; // the canvas item over the page that the highlight and the debug draw views are drawn on
 		NodeRef selected, hover;
+		int highlight_layer = -1; // of the selected element's box, see set_highlight_layer()
 		// set_forced_state(): the element :hover, :active and :focus are held on, whatever the pointer and the keyboard do.
 		NodeRef forced;
 		bool forced_hover = false, forced_active = false, forced_focus = false;
@@ -911,9 +912,13 @@ public:
 	Dictionary get_forced_state() const;
 	void set_debug_draw(DebugDraw p_mode);
 	DebugDraw get_debug_draw() const { return tooling.draw; }
-	void highlight_element(const Ref<HtmlElement> &p_element);
+	void highlight_element(const Ref<HtmlElement> &p_element, int p_layer = -1);
 	void clear_highlight();
 	void highlight_node(HtmlUI::NodeId p_node, bool p_hover = false);
+	// The inspector's highlight of the selected element with one layer of its box model at full strength (0 margin, 1 border, 2 padding,
+	// 3 content) and the others nearly gone: the debugger tab's box model diagram under the pointer. -1 draws all four evenly.
+	void set_highlight_layer(int p_layer);
+	int get_highlight_layer() const { return tooling.highlight_layer; }
 	Ref<HtmlElement> get_element_at(const Vector2 &p_point);
 	HtmlUI::NodeId get_node_at(const Vector2 &p_point) const; // The topmost element a click at this point would reach.
 	// The element's margin, border, padding and content boxes (rects, view space as drawn) and the four edge widths of each, in a dictionary.

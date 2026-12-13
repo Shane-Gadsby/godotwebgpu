@@ -1534,13 +1534,13 @@ void add_files(Builder &b, const Env &e, const String &p_tag, const String &p_at
 			wanted.insert(x);
 		}
 	}
-	int near = 0;
-	int far = 100000;
+	int near_rank = 0;
+	int far_rank = 100000;
 	for (const String &f : e.env.files) {
 		if (kind && wanted.has(f.get_extension().to_lower())) {
-			b.add(COMPLETION_PATH, f, f, kind->label, String(), near++);
+			b.add(COMPLETION_PATH, f, f, kind->label, String(), near_rank++);
 		} else {
-			b.add(COMPLETION_PATH, f, f, "file", String(), far++);
+			b.add(COMPLETION_PATH, f, f, "file", String(), far_rank++);
 		}
 	}
 }

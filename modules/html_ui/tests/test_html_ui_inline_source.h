@@ -32,13 +32,18 @@
 
 #ifdef TOOLS_ENABLED
 
+#include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/os/os.h"
 #include "scene/gui/code_edit.h"
 #include "scene/main/scene_tree.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/editor/html_ui_changes_pane.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
+#include "modules/html_ui/editor/html_ui_tools.h"
+#include "modules/html_ui/view/html_element.h"
+#include "modules/html_ui/view/html_view.h"
 
 // A scene's inline HtmlView source (a built-in HtmlDocument, task 364) in the UI main screen: edited like a file, written to the resource.
 
@@ -101,6 +106,121 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in Html
 	editor->clear_document();
 	SceneTree::get_singleton()->get_root()->remove_child(editor);
 	memdelete(editor);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] a built-in CssStyleSheet opens in the UI screen as inline.css, shows on a page it is applied to, and typing is written back to the resource (task 376)") {
+	if (!ClassDB::class_exists("CssStyleSheet") || !ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	const String page_path = "user://html_ui_inline_sheet/page.html";
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_inline_sheet"));
+	{
+		Ref<FileAccess> f = FileAccess::open(page_path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_string("<!DOCTYPE html>\n<html><body><p id=\"one\">Hello</p></body></html>\n");
+	}
+	Ref<Resource> sheet(Object::cast_to<Resource>(ClassDB::instantiate("CssStyleSheet")));
+	REQUIRE(sheet.is_valid());
+	sheet->set_path_cache("res://extras_scene.tscn::CssStyleSheet_abc12");
+	sheet->call("set_source", "#one { color: red; }\n");
+	HtmlUIEditor *editor = memnew(HtmlUIEditor);
+	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->set_size(Size2(1200, 800));
+	Vector<String> pages;
+	pages.push_back(page_path);
+	editor->test_set_page_candidates(pages);
+	editor->edit_document(sheet);
+	REQUIRE(editor->is_inline_sheet());
+	CHECK_FALSE(editor->is_inline_document());
+	CHECK(editor->get_code_edit()->get_text() == "#one { color: red; }\n");
+	CHECK(editor->get_page_path() == page_path);
+	// The sheet is linked from no page, so the preview's own view applies it: the paragraph is red.
+	HtmlView *view = Object::cast_to<HtmlView>(editor->get_preview());
+	REQUIRE(view != nullptr);
+	view->update_now();
+	Ref<HtmlElement> one = view->get_element_by_id("one");
+	REQUIRE(one.is_valid());
+	CHECK(one->get_computed_style("color") == "rgb(255, 0, 0)");
+
+	// Typing in the Source view is written to the resource, and the page follows.
+	CodeEdit *code = editor->get_code_edit();
+	code->set_text("#one { color: lime; }\n");
+	editor->flush_save();
+	editor->flush_preview();
+	CHECK(String(sheet->call("get_source")) == "#one { color: lime; }\n");
+	view->update_now();
+	one = view->get_element_by_id("one");
+	REQUIRE(one.is_valid());
+	CHECK(one->get_computed_style("color") == "rgb(0, 255, 0)");
+	CHECK_FALSE(FileAccess::exists("res://inline.css"));
+
+	// The resource changed elsewhere (the inspector, an undo): the Source view follows.
+	sheet->call("set_source", "#one { color: blue; }\n");
+	CHECK(editor->get_code_edit()->get_text() == "#one { color: blue; }\n");
+	editor->clear_document();
+	CHECK(view->get("stylesheets").operator Array().is_empty());
+	SceneTree::get_singleton()->get_root()->remove_child(editor);
+	memdelete(editor);
+}
+
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] an inline sheet is shown on the page of the scene's HtmlView that uses it, inline document included (task 376)") {
+	if (!ClassDB::class_exists("CssStyleSheet") || !ClassDB::class_exists("HtmlDocument") || !ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	Ref<Resource> sheet(Object::cast_to<Resource>(ClassDB::instantiate("CssStyleSheet")));
+	Ref<Resource> other(Object::cast_to<Resource>(ClassDB::instantiate("CssStyleSheet")));
+	Ref<Resource> page(Object::cast_to<Resource>(ClassDB::instantiate("HtmlDocument")));
+	sheet->set_path("res://menu.tscn::CssStyleSheet_aa111"); // In the resource cache, as a scene's sub-resource is.
+	other->set_path_cache("res://menu.tscn::CssStyleSheet_bb222");
+	page->set_path_cache("res://menu.tscn::HtmlDocument_cc333");
+	sheet->call("set_source", "#one { color: red; margin-top: 2px; }\n");
+	page->call("set_source", "<!DOCTYPE html>\n<html><body><p id=\"one\">Hello</p></body></html>\n");
+	// A scene with two HtmlViews: only the second uses the sheet being edited.
+	::Node *root = memnew(::Node);
+	HtmlView *unrelated = memnew(HtmlView);
+	unrelated->set_name("Unrelated");
+	root->add_child(unrelated);
+	Array unrelated_sheets;
+	unrelated_sheets.push_back(other);
+	unrelated->set("stylesheets", unrelated_sheets);
+	unrelated->set("document", page);
+	HtmlView *card = memnew(HtmlView);
+	card->set_name("Card");
+	root->add_child(card);
+	Array card_sheets;
+	card_sheets.push_back(sheet);
+	card->set("stylesheets", card_sheets);
+	card->set("document", page);
+	HtmlUIEditor *editor = memnew(HtmlUIEditor);
+	SceneTree::get_singleton()->get_root()->add_child(editor);
+	editor->set_size(Size2(1200, 800));
+	editor->test_set_scene_root(root);
+	editor->edit_document(sheet);
+	REQUIRE(editor->is_inline_sheet());
+	// The page is the inline document of the HtmlView that uses the sheet, under a name made from the node.
+	CHECK(editor->get_page_path() == "res://inline-Card.html");
+	CHECK(editor->get_source().contains("id=\"one\""));
+	HtmlView *view = Object::cast_to<HtmlView>(editor->get_preview());
+	REQUIRE(view != nullptr);
+	view->update_now();
+	Ref<HtmlElement> one = view->get_element_by_id("one");
+	REQUIRE(one.is_valid());
+	CHECK(one->get_computed_style("color") == "rgb(255, 0, 0)");
+	// Editing the page from here (the Styles pane) goes to that HtmlView's document, not to a file.
+	editor->test_select_node(node_with_id(editor, "one"));
+	REQUIRE(editor->get_box_model()->test_edit("margin-top", "9"));
+	CHECK(String(page->call("get_source")).contains("margin-top: 9px"));
+	CHECK_FALSE(FileAccess::exists("res://inline-Card.html"));
+	// Writing to the rule that styles the element changes the inline sheet, not a file made up from its path.
+	editor->get_tools()->set_write_to_rule(true);
+	editor->test_select_node(node_with_id(editor, "one"));
+	REQUIRE(editor->get_box_model()->test_edit("margin-top", "7"));
+	CHECK(String(sheet->call("get_source")).contains("margin-top: 7px"));
+	CHECK(String(sheet->call("get_source")).contains("color: red"));
+	editor->clear_document();
+	SceneTree::get_singleton()->get_root()->remove_child(editor);
+	memdelete(editor);
+	memdelete(root);
 }
 
 } // namespace TestHtmlUIInlineSource

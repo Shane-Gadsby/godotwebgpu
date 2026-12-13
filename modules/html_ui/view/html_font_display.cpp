@@ -49,7 +49,7 @@ FontDisplay::Display FontDisplay::parse(const CssTokenList &p_value) {
 			} else if (v == "fallback") {
 				return FALLBACK;
 			} else if (v == "optional") {
-				return OPTIONAL;
+				return OPTIONAL_DISPLAY;
 			}
 		}
 	}
@@ -61,7 +61,7 @@ double FontDisplay::block_period(Display p_display) {
 		case SWAP:
 			return 0.0;
 		case FALLBACK:
-		case OPTIONAL:
+		case OPTIONAL_DISPLAY:
 			return BLOCK_SHORT;
 		default:
 			return BLOCK_LONG;
@@ -72,7 +72,7 @@ bool FontDisplay::swaps_in(Display p_display, double p_seconds) {
 	switch (p_display) {
 		case FALLBACK:
 			return p_seconds <= SWAP_LIMIT;
-		case OPTIONAL:
+		case OPTIONAL_DISPLAY:
 			return p_seconds <= BLOCK_SHORT; // it is only ever used if it was there by the end of the block period
 		default:
 			return true;

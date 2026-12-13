@@ -90,7 +90,7 @@ static const LangColorSpan *span_with(const Vector<LangColorSpan> &p_spans, cons
 	return nullptr;
 }
 
-static bool near(const Color &p_a, const Color &p_b, float p_tolerance = 0.003f) {
+static bool colors_near(const Color &p_a, const Color &p_b, float p_tolerance = 0.003f) {
 	return Math::abs(p_a.r - p_b.r) <= p_tolerance && Math::abs(p_a.g - p_b.g) <= p_tolerance && Math::abs(p_a.b - p_b.b) <= p_tolerance && Math::abs(p_a.a - p_b.a) <= p_tolerance;
 }
 
@@ -121,15 +121,15 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] every colour value is found where a col
 	}
 	CHECK_EQ(span_with(spans, "#3366ff")->notation, COLOR_NOTATION_HEX);
 	CHECK_EQ(span_with(spans, "#3366ff")->property, String("--brand"));
-	CHECK(near(span_with(spans, "#3366ff")->color, rgb8(0x33, 0x66, 0xff)));
+	CHECK(colors_near(span_with(spans, "#3366ff")->color, rgb8(0x33, 0x66, 0xff)));
 	CHECK_EQ(span_with(spans, "rgb(10 20 30)")->notation, COLOR_NOTATION_RGB);
-	CHECK(near(span_with(spans, "rgb(10 20 30)")->color, rgb8(10, 20, 30)));
+	CHECK(colors_near(span_with(spans, "rgb(10 20 30)")->color, rgb8(10, 20, 30)));
 	CHECK_EQ(span_with(spans, "red")->notation, COLOR_NOTATION_NAMED);
 	CHECK_EQ(span_with(spans, "hsl(120 50% 50% / 0.5)")->notation, COLOR_NOTATION_HSL);
-	CHECK(near(span_with(spans, "hsl(120 50% 50% / 0.5)")->color, Color(0.25, 0.75, 0.25, 0.5)));
+	CHECK(colors_near(span_with(spans, "hsl(120 50% 50% / 0.5)")->color, Color(0.25, 0.75, 0.25, 0.5)));
 	CHECK_EQ(span_with(spans, "oklch(0.7 0.1 200)")->notation, COLOR_NOTATION_OKLCH);
 	CHECK_EQ(span_with(spans, "color-mix(in srgb, red 50%, blue)")->notation, COLOR_NOTATION_COLOR_MIX);
-	CHECK(near(span_with(spans, "color-mix(in srgb, red 50%, blue)")->color, Color(0.5, 0, 0.5)));
+	CHECK(colors_near(span_with(spans, "color-mix(in srgb, red 50%, blue)")->color, Color(0.5, 0, 0.5)));
 	CHECK_EQ(span_with(spans, "#0003")->color.a, doctest::Approx(0.2f).epsilon(0.01));
 	// The arguments of a gradient are not the declaration's own colour; the others are.
 	CHECK_FALSE(span_with(spans, "#fff")->direct);
@@ -151,7 +151,7 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] a name is a colour only where a colour 
 			".c { color: #12; background: #12345; outline-color: currentcolor; fill: transparent; stroke: CornflowerBlue; }\n";
 	const Vector<LangColorSpan> spans = colors_of("res://t.css", css);
 	CHECK_EQ(texts_of(spans), String("#abc|transparent|CornflowerBlue"));
-	CHECK(near(spans[2].color, rgb8(0x64, 0x95, 0xed)));
+	CHECK(colors_near(spans[2].color, rgb8(0x64, 0x95, 0xed)));
 	CHECK_EQ(spans[1].color.a, 0.0f);
 	// Not a style language: no colours.
 	CHECK_EQ(colors_of("res://t.gd", "var c = Color(\"#fff\")\n").size(), 0);
@@ -188,7 +188,7 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] var() shows the colour the cascade give
 	const Vector<LangColorSpan> inside = colors_of("res://t.css", ":root { --r: 255; } p { color: rgb(var(--r) 0 0); }");
 	REQUIRE_EQ(inside.size(), 1);
 	CHECK_EQ(inside[0].notation, COLOR_NOTATION_OTHER);
-	CHECK(near(inside[0].color, rgb8(255, 0, 0)));
+	CHECK(colors_near(inside[0].color, rgb8(255, 0, 0)));
 	// A swatch for the custom property itself, and for a var() used where no colour is: only in properties that hold colours.
 	CHECK_EQ(texts_of(colors_of("res://t.css", ":root { --c: #111; --n: 10px; } p { margin: var(--c); }")), String("#111"));
 	// --theme-*: the theme's own sheet fills in what no file of the project says, and a file's :root says it over the theme.
@@ -244,10 +244,10 @@ TEST_CASE("[HtmlUI][EditorTools][Colors] the picked colour is written in the not
 			// 8 bit channels for most, a hair more for the 1 decimal of lab() and lch().
 			const float tolerance = String(notation).begins_with("l") || String(notation).begins_with("hs") || String(notation).begins_with("hw") ? 0.012f : 0.004f;
 			const CharString message = vformat("%s as %s reads back as %s", pick.to_html(), written, back.to_html()).utf8();
-			if (!near(back, pick, tolerance)) {
+			if (!colors_near(back, pick, tolerance)) {
 				print_line(message.get_data());
 			}
-			CHECK(near(back, pick, tolerance));
+			CHECK(colors_near(back, pick, tolerance));
 		}
 	}
 }
@@ -590,7 +590,7 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a click on a swatch opens th
 	REQUIRE(colors->is_picking());
 	ColorPicker *picker = colors->get_picker();
 	REQUIRE(picker);
-	CHECK(near(picker->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
+	CHECK(colors_near(picker->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
 	CHECK_EQ(edit->get_text(), css); // Opening writes nothing.
 
 	// The picker's own signal is what writes, and a drag writes again and again over the same place.
@@ -635,13 +635,13 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] a var() swatch shows the var
 	REQUIRE_EQ(colors->get_colors().size(), 3);
 	CHECK_EQ(colors->get_colors()[2].text, String("var(--brand)"));
 	CHECK_EQ(colors->get_colors()[2].variable, String("--brand"));
-	CHECK(near(colors->get_colors()[2].color, rgb8(0x33, 0x66, 0xff)));
+	CHECK(colors_near(colors->get_colors()[2].color, rgb8(0x33, 0x66, 0xff)));
 	// The swatch of the variable's own declaration is a swatch too.
 	CHECK_EQ(colors->get_colors()[0].text, String("#3366ff"));
 
 	// A plain pick on the var() changes --brand, in the notation it was written in, and leaves the use as it is.
 	REQUIRE(colors->open_picker(2));
-	CHECK(near(colors->get_picker()->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
+	CHECK(colors_near(colors->get_picker()->get_pick_color(), rgb8(0x33, 0x66, 0xff)));
 	colors->get_picker()->emit_signal(SNAME("color_changed"), Color(0, 1, 0));
 	CHECK_EQ(edit->get_line(0), String(":root { --brand: #00ff00; --ink: #222; }"));
 	CHECK_EQ(edit->get_line(1), String(".a { color: var(--brand); }"));
@@ -717,12 +717,12 @@ TEST_CASE("[SceneTree][HtmlUI][EditorTools][Colors] the gutter swatch opens the 
 	edit->set_caret_column(0);
 	edit->emit_signal(SNAME("gutter_clicked"), 0, gutter);
 	REQUIRE(colors->is_picking());
-	CHECK(near(colors->get_picker()->get_pick_color(), rgb8(0x11, 0x11, 0x11)));
+	CHECK(colors_near(colors->get_picker()->get_pick_color(), rgb8(0x11, 0x11, 0x11)));
 	colors->close_picker();
 	edit->set_caret_column(css.find("#eeeeee") + 2);
 	edit->emit_signal(SNAME("gutter_clicked"), 0, gutter);
 	REQUIRE(colors->is_picking());
-	CHECK(near(colors->get_picker()->get_pick_color(), rgb8(0xee, 0xee, 0xee)));
+	CHECK(colors_near(colors->get_picker()->get_pick_color(), rgb8(0xee, 0xee, 0xee)));
 	colors->close_picker();
 	// A click in another gutter is not ours.
 	edit->emit_signal(SNAME("gutter_clicked"), 0, gutter + 1);

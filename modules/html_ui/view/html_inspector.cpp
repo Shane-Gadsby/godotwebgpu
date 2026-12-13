@@ -340,6 +340,12 @@ void Inspector::handle_message(const String &p_message, const Array &p_args, Vec
 		if (v && n != INVALID_NODE) {
 			v->highlight_node(n, hover);
 		}
+	} else if (p_message == "highlight_layer") {
+		// [view, layer]: the debugger tab's box model diagram has the pointer on a layer (-1 none): the selected element's highlight shows it.
+		const int layer = p_args.size() > 1 ? int(p_args[1]) : -1;
+		for (HtmlView *other : HtmlView::get_live_views()) {
+			other->set_highlight_layer(other == _view_arg(p_args, 0) ? layer : -1);
+		}
 	} else if (p_message == "force_state") {
 		// [view, node, hover, active, focus]: the Styles pane's :hov menu in the editor's debugger tab. A node of -1 lets go.
 		HtmlView *v = _view_arg(p_args, 0);

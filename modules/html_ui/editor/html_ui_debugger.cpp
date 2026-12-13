@@ -291,6 +291,7 @@ void HtmlUIDebuggerTab::_build_ui() {
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_v_size_flags(SIZE_EXPAND_FILL);
 	box_box->add_child(box_model);
+	box_model->connect("layer_hovered", callable_mp(this, &HtmlUIDebuggerTab::_box_layer_hovered));
 	box_details = memnew(Label);
 	box_details->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 	box_box->add_child(box_details);
@@ -773,6 +774,17 @@ void HtmlUIDebuggerTab::_send_forced_state(int64_t p_node, bool p_hover, bool p_
 	a.push_back(p_active);
 	a.push_back(p_focus);
 	_send("force_state", a);
+}
+
+void HtmlUIDebuggerTab::_box_layer_hovered(int p_layer) {
+	last_layer = p_layer;
+	if (view_id == 0) {
+		return;
+	}
+	Array a;
+	a.push_back(view_id);
+	a.push_back(p_layer);
+	_send("highlight_layer", a);
 }
 
 void HtmlUIDebuggerTab::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {

@@ -184,6 +184,9 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	void _source_requested(const String &p_file, int p_line);
 	// The Styles pane's :hov menu: the game holds :hover, :active or :focus on the selected element (the `force_state` message).
 	void _forced_state_changed(bool p_hover, bool p_active, bool p_focus);
+	// The box model diagram's pointer is on a layer: the game shows that layer of the selected element (the `highlight_layer` message).
+	void _box_layer_hovered(int p_layer);
+	int last_layer = -1;
 	void _send_forced_state(int64_t p_node, bool p_hover, bool p_active, bool p_focus);
 	int64_t forced_node = -1; // The element the game was last asked to hold a state on, -1 when none.
 	Dictionary last_forced; // The last `force_state` request: node, hover, active, focus (the tests read it).
@@ -220,6 +223,10 @@ public:
 	// The :hov menu as a user sets it, and what the game was last asked to hold.
 	void test_set_forced_state(bool p_hover, bool p_active, bool p_focus);
 	const Dictionary &get_last_forced() const { return last_forced; }
+	// The box model diagram's pointer as a user moves it, and the layer the game was last told to show.
+	void test_hover_box_layer(const Point2 &p_point) { box_model->test_hover_layer(p_point); }
+	int get_last_layer() const { return last_layer; }
+	HtmlUIBoxModel *get_box_model() const { return box_model; }
 	const Dictionary &get_last_live_edit() const { return last_live_edit; }
 	// What undoing that edit hands the game: the sheet or attribute as the game had it before, the game's own copy when it had drifted.
 	const Dictionary &get_last_live_undo() const { return last_live_undo; }

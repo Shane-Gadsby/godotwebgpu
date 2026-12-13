@@ -34,6 +34,7 @@
 #include "../view/html_view.h"
 #include "html_preview_map.h"
 #include "html_ui_editor_plugin.h"
+#include "style_files.h"
 
 #include "core/input/input_event.h"
 #include "core/io/file_access.h"
@@ -700,7 +701,7 @@ bool HtmlUIEditorTools::write_properties(const Vector<StyleProperty> &p_properti
 			} else {
 				const String sheet = best.get("sheet_path", String());
 				if (!sheet.is_empty()) {
-					const String css = FileAccess::get_file_as_string(sheet);
+					const String css = HtmlUIStyleFiles::TextSource().get_text(sheet); // A built-in sheet has no file.
 					String new_css;
 					if (!StyleWriter::rule_text(css, selector, rule, p_properties, new_css, &err)) {
 						editor->_show_status(err, true);

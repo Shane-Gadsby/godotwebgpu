@@ -254,8 +254,19 @@ private:
 	// A built-in HtmlDocument (the `document` of an HtmlView in a scene, with no file of its own): its text is the resource's `source`,
 	// and it is shown under a made-up path beside the scene so relative links resolve. Writes go to the resource, not to a file.
 	String inline_path;
+	// A built-in CssStyleSheet (a sub-resource of a scene) is shown the same way as a style sheet named `inline.css` beside the scene. It
+	// is linked from no page, so the preview applies it to the page chosen in the page menu itself: the pages of the scene's HtmlViews that
+	// use it first (an HtmlView with an inline document is offered as `inline-<node>.html`), then the project's.
+	String inline_css_path;
+	// The built-in resources whose `source` is the text of a made-up path: the document or sheet being edited, and the inline documents
+	// offered as pages of an inline sheet.
+	HashMap<String, Ref<Resource>> inline_files;
 	void _inline_document_changed();
-	void _write_inline(const String &p_text);
+	void _write_inline(const Ref<Resource> &p_resource, const String &p_text);
+	String _read_text(const String &p_file) const; // An inline file's resource text, else the file.
+	::Node *test_scene_root = nullptr; // The tests' scene instead of the edited one.
+	Vector<String> _inline_sheet_users(); // The pages of the scene's HtmlViews that use the sheet being edited (fills inline_files).
+	void _set_preview_sheets();
 	HtmlUILayoutOverlay *layout_overlay = nullptr;
 	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
@@ -483,6 +494,8 @@ public:
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
 	bool is_inline_document() const { return !inline_path.is_empty(); }
+	bool is_inline_sheet() const { return !inline_css_path.is_empty(); }
+	void test_set_scene_root(::Node *p_root) { test_scene_root = p_root; }
 	void flush_save() { _save_timeout(); }
 	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.
 	int test_node_at(const Point2 &p_point);

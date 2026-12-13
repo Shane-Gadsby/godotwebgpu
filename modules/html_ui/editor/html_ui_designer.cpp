@@ -610,8 +610,8 @@ bool HtmlUIDesigner::_pills_visible() const {
 		return false;
 	}
 	const float reach = 26.0f * _px();
-	const Rect2 near = target.border_rect.grow_individual(target.margin.left, target.margin.top, target.margin.right, target.margin.bottom).grow(reach);
-	return pointer_inside && near.has_point(pointer);
+	const Rect2 near_box = target.border_rect.grow_individual(target.margin.left, target.margin.top, target.margin.right, target.margin.bottom).grow(reach);
+	return pointer_inside && near_box.has_point(pointer);
 }
 
 HtmlUIDesigner::Zone HtmlUIDesigner::_zone_at(const Point2 &p_point) const {
@@ -1554,23 +1554,23 @@ bool HtmlUIDesigner::key_event(const Ref<InputEvent> &p_event) {
 		return false;
 	}
 	const float step = 1.0f;
-	const bool far = key->is_shift_pressed();
+	const bool big_step = key->is_shift_pressed();
 	switch (k) {
 		case Key::KEY_DELETE:
 		case Key::BACKSPACE:
 			editor->_delete_selected();
 			return true;
 		case Key::LEFT:
-			_nudge(Vector2(-step, 0), far);
+			_nudge(Vector2(-step, 0), big_step);
 			return true;
 		case Key::RIGHT:
-			_nudge(Vector2(step, 0), far);
+			_nudge(Vector2(step, 0), big_step);
 			return true;
 		case Key::UP:
-			_nudge(Vector2(0, -step), far);
+			_nudge(Vector2(0, -step), big_step);
 			return true;
 		case Key::DOWN:
-			_nudge(Vector2(0, step), far);
+			_nudge(Vector2(0, step), big_step);
 			return true;
 		case Key::D:
 			if (key->is_command_or_control_pressed()) {

@@ -421,11 +421,23 @@ void HtmlView::highlight_node(NodeId p_node, bool p_hover) {
 	_tooling_draw();
 }
 
-void HtmlView::highlight_element(const Ref<HtmlElement> &p_element) {
+void HtmlView::set_highlight_layer(int p_layer) {
+	p_layer = CLAMP(p_layer, -1, 3);
+	if (p_layer == tooling.highlight_layer) {
+		return;
+	}
+	tooling.highlight_layer = p_layer;
+	tooling.redraw = true;
+	_tooling_draw();
+}
+
+void HtmlView::highlight_element(const Ref<HtmlElement> &p_element, int p_layer) {
 	highlight_node(p_element.is_valid() && p_element->is_valid() ? p_element->get_node() : INVALID_NODE, false);
+	set_highlight_layer(p_layer);
 }
 
 void HtmlView::clear_highlight() {
+	tooling.highlight_layer = -1;
 	tooling.selected = NodeRef();
 	tooling.hover = NodeRef();
 	tooling.redraw = true;
@@ -560,10 +572,17 @@ void HtmlView::_tooling_draw() {
 			continue;
 		}
 		const Rect2 margin = model["margin_box"], border = model["border_box"], padding = model["padding_box"], content = model["content_box"];
-		draw_ring(rs, tooling.overlay, margin, border, BOX_MARGIN);
-		draw_ring(rs, tooling.overlay, border, padding, BOX_BORDER);
-		draw_ring(rs, tooling.overlay, padding, content, BOX_PADDING);
-		rs->canvas_item_add_rect(tooling.overlay, content, BOX_CONTENT);
+		Color layer_colors[4] = { BOX_MARGIN, BOX_BORDER, BOX_PADDING, BOX_CONTENT };
+		if (pass == 1 && tooling.highlight_layer >= 0) {
+			// The layer the editor's box model diagram has the pointer on at full strength, the rest nearly gone.
+			for (int i = 0; i < 4; i++) {
+				layer_colors[i].a = i == tooling.highlight_layer ? 0.9f : 0.08f;
+			}
+		}
+		draw_ring(rs, tooling.overlay, margin, border, layer_colors[0]);
+		draw_ring(rs, tooling.overlay, border, padding, layer_colors[1]);
+		draw_ring(rs, tooling.overlay, padding, content, layer_colors[2]);
+		rs->canvas_item_add_rect(tooling.overlay, content, layer_colors[3]);
 		const Color edge = Color(0.2, 0.55, 1.0, 1.0);
 		rs->canvas_item_add_rect(tooling.overlay, Rect2(border.position, Size2(border.size.x, 1)), edge);
 		rs->canvas_item_add_rect(tooling.overlay, Rect2(Point2(border.position.x, border.get_end().y - 1), Size2(border.size.x, 1)), edge);
