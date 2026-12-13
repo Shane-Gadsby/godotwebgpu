@@ -1,0 +1,162 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 92,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)",
+   "id": "t1",
+   "tag": "table",
+   "x": 0,
+   "y": 0,
+   "w": 74.25,
+   "h": 34,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 2.5,
+   "y": 2.5,
+   "w": 69.25,
+   "h": 29,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 2.5,
+   "y": 2.5,
+   "w": 69.25,
+   "h": 29,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "",
+   "tag": "td",
+   "x": 2.5,
+   "y": 2.5,
+   "w": 34.875,
+   "h": 29,
+   "text": [
+    [
+     7,
+     7,
+     28.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(1)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "",
+   "tag": "td",
+   "x": 37.375,
+   "y": 2.5,
+   "w": 34.375,
+   "h": 29,
+   "text": [
+    [
+     39.375,
+     7,
+     27.875,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)",
+   "id": "t2",
+   "tag": "table",
+   "x": 0,
+   "y": 34,
+   "w": 100.25,
+   "h": 58,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)",
+   "id": "",
+   "tag": "tbody",
+   "x": 17,
+   "y": 51,
+   "w": 66.25,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)",
+   "id": "",
+   "tag": "tr",
+   "x": 17,
+   "y": 51,
+   "w": 66.25,
+   "h": 24,
+   "text": []
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(1)",
+   "id": "",
+   "tag": "td",
+   "x": 17,
+   "y": 51,
+   "w": 32.375,
+   "h": 24,
+   "text": [
+    [
+     19,
+     53,
+     28.375,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>table:nth-child(2)>tbody:nth-child(1)>tr:nth-child(1)>td:nth-child(2)",
+   "id": "",
+   "tag": "td",
+   "x": 51.375,
+   "y": 51,
+   "w": 31.875,
+   "h": 24,
+   "text": [
+    [
+     53.375,
+     53,
+     27.875,
+     20
+    ]
+   ]
+  }
+ ],
+ "fixture": "display_table_collapse_padding",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

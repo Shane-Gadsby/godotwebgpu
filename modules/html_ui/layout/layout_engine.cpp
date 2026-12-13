@@ -97,6 +97,9 @@ void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
 	if (bx.has_border_override) {
 		bx.border = bx.border_override;
 	}
+	if (s.border_collapse && (s.display == DISPLAY_TABLE || s.display == DISPLAY_INLINE_TABLE)) {
+		bx.padding = EdgeSizes(); // CSS 2.1 17.6.2: the padding of a table with collapsed borders does not apply
+	}
 	// A scrollbar that takes room sits inside the border, outside the padding: the content box is what is left. It is added to the
 	// padding here, so everything that lays out inside a box already leaves it alone.
 	bx.scrollbar = EdgeSizes();
@@ -694,8 +697,8 @@ bool same_available_space(const AvailableSpace &p_a, const AvailableSpace &p_b) 
 
 namespace {
 
-bool keys_match(const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
-	return p_key.style == p_box.style && p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && p_key.forced_width == p_box.forced_width && p_key.forced_height == p_box.forced_height && same_available_space(p_key.space, p_space);
+bool keys_match(const LayoutCacheKey &p_key, const Box &p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height, uint32_t p_plan) {
+	return p_key.plan == p_plan && p_key.style == p_box.style && p_key.cb_width == p_cb_width && p_key.cb_height == p_cb_height && p_key.forced_width == p_box.forced_width && p_key.forced_height == p_box.forced_height && same_available_space(p_key.space, p_space);
 }
 
 } // namespace
@@ -708,6 +711,7 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 	if (!bx.cache_cur.valid || bx.leak_pass == eng.cache_pass || bx.cache_cur.float_dependent) {
 		return CACHE_MISS;
 	}
+	const uint32_t plan = mc_plan_key(p_box);
 	if (bx.style && (bx.style->position == POSITION_ABSOLUTE || bx.style->position == POSITION_FIXED)) {
 		return CACHE_MISS; // The flow overwrites the rectangle of an out-of-flow box with its static position, size included.
 	}
@@ -722,10 +726,10 @@ FlowCtx::CacheResult FlowCtx::cache_lookup(BoxId p_box, const AvailableSpace &p_
 			return CACHE_MISS;
 		}
 	}
-	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height)) {
+	if (keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_HIT;
 	}
-	if (bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height)) {
+	if (bx.cache_prev.valid && !bx.cache_prev.float_dependent && keys_match(bx.cache_prev.key, bx, p_space, p_cb_width, p_cb_height, plan)) {
 		return CACHE_SUMMARY;
 	}
 	return CACHE_MISS;
@@ -740,6 +744,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 	e.key.forced_width = bx.forced_width;
 	e.key.forced_height = bx.forced_height;
 	e.key.style = bx.style;
+	e.key.plan = mc_plan_key(p_box);
 	e.valid = true;
 	e.float_dependent = p_float_dependent;
 	e.size = bx.border_rect.size;
@@ -757,7 +762,7 @@ void FlowCtx::cache_store(BoxId p_box, const AvailableSpace &p_space, float p_cb
 		e.margins[3] = p_margins->bottom.neg;
 		e.through = p_margins->through;
 	}
-	if (bx.cache_cur.valid && !keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height)) {
+	if (bx.cache_cur.valid && !keys_match(bx.cache_cur.key, bx, p_space, p_cb_width, p_cb_height, e.key.plan)) {
 		bx.cache_prev = bx.cache_cur; // what the call before this one gave: a parent that asks twice asks the same twice next time
 	}
 	bx.cache_cur = e;
