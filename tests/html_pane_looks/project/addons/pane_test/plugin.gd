@@ -181,6 +181,7 @@ func _scenario() -> void:
 	await _forced_state(view)
 	await _value_editors(view)
 	await _layout_extras(view)
+	await _inline_source()
 
 
 func _force_menu() -> MenuButton:
@@ -413,3 +414,21 @@ func _layout_extras(view: Control) -> void:
 	Input.parse_input_event(motion)
 	await _wait(0.5)
 	await _shot("layer_hover_content")
+
+
+func _inline_source() -> void:
+	# A built-in HtmlDocument (a scene's inline source) opens in the UI screen as a page.
+	var inline_doc := HtmlDocument.new()
+	inline_doc.source = "<!doctype html>\n<html><body><h1 style=\"color: #246\">Inline source</h1><p>Written back to the resource.</p></body></html>\n"
+	inline_doc.resource_path = "res://menu_scene.tscn::HtmlDocument_ab12c"
+	EditorInterface.edit_resource(inline_doc)
+	await _wait(1.5)
+	var editor = _find("HtmlUIEditor")
+	var code: CodeEdit = _find_all(editor, "CodeEdit", [])[0]
+	_check(code.text.contains("Inline source"), "the Source view shows the resource's text")
+	code.set_caret_line(1)
+	code.set_caret_column(0)
+	code.insert_text_at_caret("<!-- edited here -->")
+	await _wait(2.0)
+	_check(inline_doc.source.contains("<!-- edited here -->"), "typing is written back to the resource")
+	await _shot("inline_source")
