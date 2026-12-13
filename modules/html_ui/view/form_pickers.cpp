@@ -113,7 +113,7 @@ void week_start(int p_year, int p_week, int &r_y, int &r_m, int &r_d) {
 }
 
 const char *MONTH_NAMES[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-const char *WEEKDAY_SHORT[] = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" };
+const char *WEEKDAY_SHORT[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
 String two(int p_v) {
 	return vformat("%02d", p_v);
@@ -1007,6 +1007,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 		st.pk_hour = h;
 		st.pk_minute = get(F_MINUTE, 0);
 		st.pk_column = 0;
+		st.pk_months = false;
 		st.pk_hour = h;
 	}
 	dom.set_state(p_node, STATE_OPEN, true);
@@ -1081,24 +1082,28 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		const int i = field_index(fields, k);
 		return i >= 0 && i < st.dt_fields.size() ? st.dt_fields[i] : -1;
 	};
-	if (type == "month") {
+	if (type == "month" || (has_date && st.pk_months)) {
+		// The year's twelve months: a month input's own picker, and what the date picker's month drop-down opens.
+		const bool pick_for_date = type != "month";
 		const NodeId header = make(picker, "calendar-header");
-		make(header, "calendar-prev", "<", "year-prev");
 		make(header, "calendar-title", itos(st.pk_year));
-		make(header, "calendar-next", ">", "year-next");
+		make(header, "calendar-prev", String(), "year-prev");
+		make(header, "calendar-next", String(), "year-next");
 		const NodeId grid = make(picker, "calendar-month-grid");
 		for (int m = 1; m <= 12; m++) {
-			const NodeId cell = make(grid, "calendar-month", String(MONTH_NAMES[m - 1]).substr(0, 3), "month:" + itos(m));
-			const bool selected = field_value(F_MONTHNAME) == m && field_value(F_YEAR) == st.pk_year;
+			const NodeId cell = make(grid, "calendar-month", String(MONTH_NAMES[m - 1]).substr(0, 3), (pick_for_date ? "pick-month:" : "month:") + itos(m));
+			const bool selected = pick_for_date ? m == st.pk_month : (field_value(F_MONTHNAME) == m && field_value(F_YEAR) == st.pk_year);
 			dom.set_state(cell, STATE_SELECTED, selected);
 			dom.set_state(cell, STATE_FOCUS | STATE_FOCUS_VISIBLE, m == st.pk_month);
 		}
 	}
-	if (has_date) {
+	if (has_date && !st.pk_months) {
+		// Chrome's calendar: the month and year as a drop-down at the left, the arrows that step a month up and down at the right.
 		const NodeId header = make(picker, "calendar-header");
-		make(header, "calendar-prev", "<", "prev");
-		make(header, "calendar-title", String(MONTH_NAMES[st.pk_month - 1]) + " " + itos(st.pk_year));
-		make(header, "calendar-next", ">", "next");
+		const NodeId title = make(header, "calendar-title", String(MONTH_NAMES[st.pk_month - 1]).substr(0, 3) + " " + itos(st.pk_year), "months"); // Chrome shortens the month when the longest ("September 275760") would not fit
+		make(title, "calendar-disclosure");
+		make(header, "calendar-prev", String(), "prev");
+		make(header, "calendar-next", String(), "next");
 		const NodeId days = make(picker, "calendar-weekdays");
 		for (int i = 0; i < 7; i++) {
 			make(days, "calendar-weekday", WEEKDAY_SHORT[i]);
@@ -1406,6 +1411,18 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 				p_view._fire("change", p_node, true, false);
 				_rebuild_picker(p_view, p_node);
 			}
+			return true;
+		}
+		if (action == "months") {
+			st.pk_months = true;
+			_rebuild_picker(p_view, p_node);
+			return true;
+		}
+		if (action.begins_with("pick-month:")) {
+			st.pk_month = action.substr(11).to_int();
+			st.pk_day = MIN(st.pk_day, days_in(st.pk_year, st.pk_month));
+			st.pk_months = false;
+			_rebuild_picker(p_view, p_node);
 			return true;
 		}
 		if (action == "prev" || action == "next" || action == "year-prev" || action == "year-next") {

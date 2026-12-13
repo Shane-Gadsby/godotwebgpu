@@ -141,6 +141,7 @@ private:
 		String dt_typed;
 		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
 		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
+		bool pk_months = false; // the date picker shows the year's months (the month drop-down of Chrome's calendar) instead of the days
 		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
 		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus

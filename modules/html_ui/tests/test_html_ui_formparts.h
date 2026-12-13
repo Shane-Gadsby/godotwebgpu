@@ -1048,6 +1048,40 @@ TEST_CASE("[HtmlUI][FormParts] the date picker is a calendar of boxes: click a d
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][FormParts] the calendar is Chrome's: 218 px wide, 28 px cells, the month as a drop-down, the arrows at the right") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='d' type='date' value='2024-05-17'>", Size2(500, 400));
+	Ref<HtmlElement> d = el(view, "d");
+	d->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(d->matches(":open"));
+	const Rect2 pr = rect_of(view, part_of(view, "d", "picker"));
+	CHECK(pr.size.x == doctest::Approx(218.0f)); // 196 of cells, 10 px of padding and a 1 px border each side
+	CHECK(pr.size.y == doctest::Approx(281.0f));
+	const Rect2 day = rect_of(view, cell_of(view, "d", "day:2024-05-20"));
+	CHECK(day.size == Size2(28, 28));
+	const Rect2 prev = rect_of(view, cell_of(view, "d", "prev")), next = rect_of(view, cell_of(view, "d", "next"));
+	CHECK(prev.size == Size2(28, 24));
+	CHECK(next.size == Size2(28, 24));
+	CHECK(next.position.x - prev.position.x == doctest::Approx(32.0f)); // 28 and a 4 px gap
+	CHECK(next.position.x + next.size.x == doctest::Approx(pr.position.x + pr.size.x - 11.0f)); // the content edge
+	const Rect2 title = rect_of(view, cell_of(view, "d", "months"));
+	CHECK(title.position.x == doctest::Approx(pr.position.x + 11.0f)); // at the left
+	// The month drop-down lists the year's months; one of them shows that month's days again.
+	click_at(view, title.get_center());
+	view->update_now();
+	CHECK(cell_of(view, "d", "day:2024-05-20") == INVALID_NODE);
+	const NodeId march = cell_of(view, "d", "pick-month:3");
+	REQUIRE(march != INVALID_NODE);
+	click_at(view, rect_of(view, march).get_center());
+	view->update_now();
+	CHECK(d->matches(":open"));
+	CHECK(cell_of(view, "d", "day:2024-03-20") != INVALID_NODE);
+	CHECK(d->get_value() == "2024-05-17"); // browsing chose nothing
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][FormParts] the time picker's columns set the time, the month picker the month, the week picker a week") {
 	HtmlView *view = make_view("<style>body{margin:0}</style><input id='t' type='time' value='09:15'><input id='m' type='month' value='2024-05'><input id='w' type='week' value='2024-W20'>", Size2(500, 500));
 	Ref<HtmlElement> t = el(view, "t");

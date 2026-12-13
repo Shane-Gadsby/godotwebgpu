@@ -276,26 +276,35 @@ input[type=time]:-godot-native::-webkit-calendar-picker-indicator::after { conte
 input:-godot-native:disabled::-webkit-calendar-picker-indicator { opacity: 0.3 }
 input[type=date]::-godot-picker, input[type=time]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker, input[type=color]::-godot-picker { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 8px; overflow: auto; white-space: pre; text-align: start; text-indent: 0; text-transform: none; letter-spacing: normal; font: 13.3333px system-ui; color: #000000; cursor: default }
 input[type=date]:open::-godot-picker, input[type=time]:open::-godot-picker, input[type=datetime-local]:open::-godot-picker, input[type=month]:open::-godot-picker, input[type=week]:open::-godot-picker, input[type=color]:open::-godot-picker { display: block }
+input[type=date]::-godot-picker, input[type=datetime-local]::-godot-picker, input[type=month]::-godot-picker, input[type=week]::-godot-picker { padding: 10px; font-size: 12px }
 input[type=date]:-godot-native::-godot-picker, input[type=time]:-godot-native::-godot-picker, input[type=datetime-local]:-godot-native::-godot-picker, input[type=month]:-godot-native::-godot-picker, input[type=week]:-godot-native::-godot-picker, input[type=color]:-godot-native::-godot-picker { background-color: #ffffff; border: 1px solid #bfbfbf; border-radius: 2px }
-::-godot-calendar-header { display: flex; align-items: center; margin-bottom: 6px }
-::-godot-calendar-title { display: block; flex: 1 1 auto; text-align: center; font-weight: bold }
-::-godot-calendar-prev, ::-godot-calendar-next { display: block; flex: none; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 4px }
-:-godot-native::-godot-calendar-prev:hover, :-godot-native::-godot-calendar-next:hover { background-color: #e8e8e8 }
-::-godot-calendar-weekdays { display: grid; grid-template-columns: repeat(7, 32px); margin-bottom: 2px; text-align: center }
-::-godot-calendar-grid { display: grid; grid-template-columns: repeat(7, 32px); grid-auto-rows: 28px }
-::-godot-calendar-month-grid { display: grid; grid-template-columns: repeat(3, 64px); grid-auto-rows: 36px }
-::-godot-calendar-day { display: block; line-height: 28px; text-align: center; border-radius: 4px }
-::-godot-calendar-month { display: block; line-height: 36px; text-align: center; border-radius: 4px }
-:-godot-native::-godot-calendar-day:hover, :-godot-native::-godot-calendar-month:hover { background-color: #e8f0fe }
+/* The calendar and its month list, as Chrome's popup is laid out (calendar_picker.css): 28px cells, a 29px weekday row, the month as a drop-down at the left
+   and the arrows that step it at the right, Clear and Today 12px under the grid. */
+::-godot-calendar-header { display: flex; margin-bottom: 10px }
+::-godot-calendar-title { display: block; flex: 1 1 0%; height: 24px; line-height: 24px; text-align: start; font-weight: bold; color: #000000 }
+::-godot-calendar-disclosure { display: inline-block; width: 0; height: 0; margin-inline: 4px 1px; border-inline: 3.5px solid transparent; border-top: 4px solid #000000; vertical-align: middle }
+::-godot-calendar-prev, ::-godot-calendar-next { display: block; flex: none; box-sizing: border-box; width: 28px; height: 24px; margin-inline-start: 4px; border: 1px solid transparent; background-repeat: no-repeat; background-position: 5px 4px }
+::-godot-calendar-prev { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M14.6484 8.10156L8.5 1.95312V16H7.5V1.95312L1.35156 8.10156L0.648438 7.39844L8 0.046875L15.3516 7.39844L14.6484 8.10156Z' fill='%23101010'/%3E%3C/svg%3E") }
+::-godot-calendar-next { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M15.3516 8.60156L8 15.9531L0.648438 8.60156L1.35156 7.89844L7.5 14.0469V0H8.5V14.0469L14.6484 7.89844L15.3516 8.60156Z' fill='%23101010'/%3E%3C/svg%3E") }
+:-godot-native::-godot-calendar-prev:hover, :-godot-native::-godot-calendar-next:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
+::-godot-calendar-weekdays { display: grid; grid-template-columns: repeat(7, 28px); text-align: center }
+::-godot-calendar-weekday { display: block; line-height: 28px; padding-top: 1px }
+::-godot-calendar-grid { display: grid; grid-template-columns: repeat(7, 28px); grid-auto-rows: 28px }
+::-godot-calendar-month-grid { display: grid; grid-template-columns: repeat(3, 1fr); width: 196px; grid-auto-rows: 32px }
+::-godot-calendar-day { display: block; box-sizing: border-box; border: 1px solid transparent; padding-top: 1px; line-height: 26px; text-align: center; border-radius: 2px }
+::-godot-calendar-month { display: block; box-sizing: border-box; border: 1px solid transparent; line-height: 30px; text-align: center; border-radius: 2px }
+:-godot-native::-godot-calendar-day, :-godot-native::-godot-calendar-month { color: #101010 }
+:-godot-native::-godot-calendar-day:hover, :-godot-native::-godot-calendar-month:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
 :-godot-native::-godot-calendar-day[data-godot-outside] { color: #767676 }
-:-godot-native::-godot-calendar-day[data-godot-today] { box-shadow: inset 0 0 0 1px AccentColor }
-:-godot-native::-godot-calendar-day:disabled { color: #cccccc }
-:-godot-native::-godot-calendar-day:-godot-selected, :-godot-native::-godot-calendar-month:-godot-selected { background-color: AccentColor; color: AccentColorText }
-:-godot-native::-godot-calendar-day:focus-visible, :-godot-native::-godot-calendar-month:focus-visible { outline: 2px solid AccentColor; outline-offset: -2px }
-::-godot-calendar-footer { display: flex; justify-content: space-between; margin-top: 6px }
-::-godot-calendar-clear, ::-godot-calendar-today { display: block; padding: 2px 8px; border-radius: 4px }
+:-godot-native::-godot-calendar-day[data-godot-today] { border-color: #767676 }
+:-godot-native::-godot-calendar-day:disabled { color: rgba(16, 16, 16, 0.3); pointer-events: none }
+:-godot-native::-godot-calendar-day:focus-visible, :-godot-native::-godot-calendar-month:focus-visible { background-color: #e5ecf8 }
+:-godot-native::-godot-calendar-day:-godot-selected, :-godot-native::-godot-calendar-month:-godot-selected { background-color: #0075ff; color: #ffffff; font-weight: bold }
+:-godot-native::-godot-calendar-day:-godot-selected:focus-visible, :-godot-native::-godot-calendar-month:-godot-selected:focus-visible { outline: 2px solid #101010; outline-offset: -2px }
+::-godot-calendar-footer { display: flex; justify-content: space-between; margin: 6px 10px 2px }
+::-godot-calendar-clear, ::-godot-calendar-today { display: block; box-sizing: border-box; height: 20px; padding-top: 4px; line-height: 14px; border: 1px solid transparent }
 :-godot-native::-godot-calendar-clear, :-godot-native::-godot-calendar-today { color: #0078d4 }
-:-godot-native::-godot-calendar-clear:hover, :-godot-native::-godot-calendar-today:hover { background-color: #e8f0fe }
+:-godot-native::-godot-calendar-clear:hover, :-godot-native::-godot-calendar-today:hover { background-color: rgba(0, 117, 255, 0.3); border-color: #000000 }
 ::-godot-time-columns { display: flex; gap: 4px; margin-top: 6px }
 ::-godot-time-column { display: block; width: 48px; height: 140px; overflow: auto }
 ::-godot-time-cell { display: block; line-height: 28px; text-align: center; border-radius: 4px }
