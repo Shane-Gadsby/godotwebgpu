@@ -1094,6 +1094,10 @@ bool HtmlUIEditor::is_editing(const Object *p_object) const {
 }
 
 void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
+	if (document.is_valid() && document != p_document) {
+		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	}
+	inline_path = String();
 	document = p_document;
 	if (document.is_null()) {
 		clear_document();
@@ -1107,7 +1111,22 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	code_role = document->is_class("CssStyleSheet") ? CODE_STYLESHEET : CODE_PAGE;
 	code_path = valid_file ? file : String();
 	page_option->set_visible(code_role == CODE_STYLESHEET);
-	if (!valid_file) {
+	if (!valid_file && document->is_class("HtmlDocument")) {
+		// Inline source: shown as a page named `inline.html` beside the scene (or in res:// for a resource of no scene).
+		const String scene = file.contains("::") ? file.get_slice("::", 0) : String();
+		inline_path = (scene.is_empty() ? String("res://") : scene.get_base_dir().path_join("")) + "inline.html";
+		if (path != inline_path) {
+			change_originals.clear();
+		}
+		path = inline_path;
+		code_path = inline_path;
+		source = String(document->call("get_source"));
+		code_text = source;
+		if (!change_originals.has(path)) {
+			change_originals[path] = source;
+		}
+		document->connect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	} else if (!valid_file) {
 		path = String();
 		source = String();
 		code_text = String();
@@ -1132,10 +1151,11 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	if (code_role == CODE_PAGE || path.is_empty()) {
 		source = code_role == CODE_PAGE ? source : String();
 	}
-	file_label->set_text(valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String());
+	const bool has_text = valid_file || !inline_path.is_empty();
+	file_label->set_text(!inline_path.is_empty() ? vformat(TTR("Inline HTML of %s"), file.contains("::") ? file.get_slice("::", 0).get_file() : TTR("a resource")) : (valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String()));
 	_rescan();
 	updating_ui = true;
-	html_code_editor->set_path(valid_file ? code_path : String("res://source.html"));
+	html_code_editor->set_path(has_text ? code_path : String("res://source.html"));
 	code_edit->set_text(code_text);
 	updating_ui = false;
 	loaded_path = String();
@@ -1147,6 +1167,10 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 }
 
 void HtmlUIEditor::clear_document() {
+	if (document.is_valid()) {
+		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	}
+	inline_path = String();
 	document.unref();
 	path = String();
 	source = String();
@@ -1192,7 +1216,42 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 	_refresh_all();
 }
 
+// The resource's text changed under us (the inspector, an undo, a script): the editor shows it.
+void HtmlUIEditor::_inline_document_changed() {
+	if (inline_path.is_empty() || document.is_null()) {
+		return;
+	}
+	const String text = String(document->call("get_source"));
+	if (text == source || text == code_edit->get_text()) {
+		return; // Our own write: what was typed, or an edit of the Styles pane.
+	}
+	source = text;
+	selected_node = -1; // The nodes of the old text are not the new one's.
+	_clear_rule_tint();
+	overlay->clear_matches();
+	_rescan();
+	_set_code_text(source);
+	_reload_preview();
+	_refresh_all();
+}
+
+void HtmlUIEditor::_write_inline(const String &p_text) {
+	if (document.is_null()) {
+		return;
+	}
+	document->call("set_source", p_text);
+	// A change made here does not go through an undo action of its own (the callers' are the history), so the scene is told it is unsaved.
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (ur && ur->get_history_id_for_object(document.ptr()) != EditorUndoRedoManager::INVALID_HISTORY) {
+		ur->set_history_as_unsaved(ur->get_history_id_for_object(document.ptr()));
+	}
+}
+
 void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
+	if (!inline_path.is_empty() && p_file == inline_path) {
+		_write_inline(p_text);
+		return;
+	}
 	bool buffer_only = false;
 	String error;
 	if (!HtmlUIStyleFiles::write_text(p_file, p_text, buffer_only, error)) {

@@ -238,6 +238,11 @@ private:
 	HtmlUILayoutPane *layout_pane = nullptr;
 	HtmlUIChangesPane *changes_pane = nullptr;
 	HashMap<String, String> change_originals; // What each file said when this session first opened or edited it.
+	// A built-in HtmlDocument (the `document` of an HtmlView in a scene, with no file of its own): its text is the resource's `source`,
+	// and it is shown under a made-up path beside the scene so relative links resolve. Writes go to the resource, not to a file.
+	String inline_path;
+	void _inline_document_changed();
+	void _write_inline(const String &p_text);
 	HtmlUILayoutOverlay *layout_overlay = nullptr;
 	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
@@ -448,6 +453,8 @@ public:
 	bool are_panels_beside() const { return layout_panels_beside; }
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
+	bool is_inline_document() const { return !inline_path.is_empty(); }
+	void flush_save() { _save_timeout(); }
 	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.
 	int test_node_at(const Point2 &p_point);
 	void test_set_picking(bool p_on);
