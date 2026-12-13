@@ -85,6 +85,8 @@ class StylesheetLinkButton : public Button {
 	GDCLASS(StylesheetLinkButton, Button);
 
 	ObjectID object_id;
+	ObjectID owner_id; // Set when the link is held by the node that reaches this resource, under owner_key.
+	String owner_key;
 	PropertyInfo info;
 	HtmlUI::LinkKind kind = HtmlUI::LINK_NONE;
 	String expression;
@@ -103,12 +105,13 @@ protected:
 	static void _bind_methods();
 
 public:
-	void setup(Object *p_object, const PropertyInfo &p_info, HtmlUI::LinkKind p_kind, const String &p_expression, bool p_chip = false);
+	void setup(Object *p_object, const PropertyInfo &p_info, HtmlUI::LinkKind p_kind, const String &p_expression, bool p_chip = false, Object *p_owner = nullptr, const String &p_owner_key = String());
 };
 
 class StylesheetLinkEditor {
 	static inline bool installed = false;
 
+	static void _decorate_components(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info);
 	static void _decorate(EditorProperty *p_editor, Object *p_object, const PropertyInfo &p_info);
 	static void _connect_index();
 	static void _index_changed();

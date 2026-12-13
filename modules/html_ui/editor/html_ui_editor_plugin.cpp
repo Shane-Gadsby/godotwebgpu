@@ -32,12 +32,14 @@
 
 #include "../style/css_lint.h"
 #include "css_source_patcher.h"
+#include "designer_patch.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_source_patcher.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
+#include "html_ui_designer.h"
 #include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
@@ -141,6 +143,13 @@ void HtmlUIOverlay::_notification(int p_what) {
 		c_border.a *= p_alpha;
 		c_padding.a *= p_alpha;
 		c_content.a *= p_alpha;
+		if (p_selected && highlight_layer >= 0) {
+			// The layer the box model's pointer is on at full strength, the rest nearly gone.
+			Color *layer_colors[4] = { &c_margin, &c_border, &c_padding, &c_content };
+			for (int i = 0; i < 4; i++) {
+				layer_colors[i]->a = i == highlight_layer ? 0.9f : 0.08f;
+			}
+		}
 		_draw_ring(this, margin, border, c_margin);
 		_draw_ring(this, border, padding, c_border);
 		_draw_ring(this, padding, content, c_padding);
@@ -186,6 +195,13 @@ void HtmlUIOverlay::_notification(int p_what) {
 	}
 	if (has_selection) {
 		draw_box(selection, label, 1.0f, true);
+	}
+}
+
+void HtmlUIOverlay::set_highlight_layer(int p_layer) {
+	if (p_layer != highlight_layer) {
+		highlight_layer = p_layer;
+		queue_redraw();
 	}
 }
 
@@ -303,6 +319,12 @@ int HtmlUIBoxModel::_field_at(const Point2 &p_point) const {
 }
 
 void HtmlUIBoxModel::_notification(int p_what) {
+	if (p_what == NOTIFICATION_MOUSE_EXIT) {
+		hover_field = -1;
+		_set_hover_layer(-1);
+		queue_redraw();
+		return;
+	}
 	if (p_what != NOTIFICATION_DRAW) {
 		return;
 	}
@@ -349,6 +371,7 @@ void HtmlUIBoxModel::_notification(int p_what) {
 
 void HtmlUIBoxModel::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("field_edited", PropertyInfo(Variant::STRING, "property"), PropertyInfo(Variant::STRING, "text")));
+	ADD_SIGNAL(MethodInfo("layer_hovered", PropertyInfo(Variant::INT, "layer")));
 }
 
 void HtmlUIBoxModel::set_box(const HtmlUIOverlay::Box &p_box) {
@@ -363,6 +386,7 @@ void HtmlUIBoxModel::set_box(const HtmlUIOverlay::Box &p_box) {
 void HtmlUIBoxModel::clear() {
 	valid = false;
 	hover_field = -1;
+	_set_hover_layer(-1);
 	if (edit_field >= 0) {
 		_end_edit(false);
 	}
@@ -382,8 +406,38 @@ Control::CursorShape HtmlUIBoxModel::get_cursor_shape(const Point2 &p_pos) const
 	return editable && _field_at(p_pos) >= 0 ? CURSOR_IBEAM : CURSOR_ARROW;
 }
 
+int HtmlUIBoxModel::_layer_at(const Point2 &p_point) const {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (int i = 3; i >= 0; i--) {
+		if (layers[i].has_point(p_point)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void HtmlUIBoxModel::_set_hover_layer(int p_layer) {
+	if (p_layer != hover_layer) {
+		hover_layer = p_layer;
+		emit_signal("layer_hovered", p_layer);
+	}
+}
+
+void HtmlUIBoxModel::test_hover_layer(const Point2 &p_point) {
+	_set_hover_layer(valid ? _layer_at(p_point) : -1);
+}
+
 void HtmlUIBoxModel::gui_input(const Ref<InputEvent> &p_event) {
-	if (!editable || !valid) {
+	if (!valid) {
+		return;
+	}
+	Ref<InputEventMouseMotion> hover_motion = p_event;
+	if (hover_motion.is_valid()) {
+		_set_hover_layer(_layer_at(hover_motion->get_position()));
+	}
+	if (!editable) {
 		return;
 	}
 	Ref<InputEventMouseMotion> mm = p_event;
@@ -431,7 +485,9 @@ void HtmlUIBoxModel::_begin_edit(int p_field) {
 	field_editor->set_size(Size2(MAX(r.size.x, 56 * EDSCALE), r.size.y));
 	field_editor->set_text(edit_original);
 	field_editor->show();
-	field_editor->grab_focus();
+	if (is_inside_tree()) {
+		field_editor->grab_focus();
+	}
 	field_editor->select_all();
 	queue_redraw();
 }
@@ -468,6 +524,22 @@ void HtmlUIBoxModel::_editor_gui_input(const Ref<InputEvent> &p_event) {
 	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::ESCAPE) {
 		_end_edit(false);
 		accept_event();
+		return;
+	}
+	if (k.is_valid() && k->is_pressed() && k->get_keycode() == Key::TAB && edit_field >= 0) {
+		// Tab commits this field and opens the next one (Shift+Tab the one before), round the box as the fields are drawn, as the
+		// dev tools' box model does.
+		Rect2 layers[4];
+		Vector<Field> fields;
+		_layout(layers, fields);
+		const int count = fields.size();
+		if (count > 1) {
+			const int next = (edit_field + (k->is_shift_pressed() ? count - 1 : 1)) % count;
+			accept_event();
+			_end_edit(true);
+			// After the edit has been applied: the page's refresh of the box closes an edit that is open.
+			callable_mp(this, &HtmlUIBoxModel::_begin_edit).call_deferred(next);
+		}
 	}
 }
 
@@ -493,6 +565,44 @@ bool HtmlUIBoxModel::get_field_center(const String &p_property, Point2 &r_center
 		}
 	}
 	return false;
+}
+
+bool HtmlUIBoxModel::test_begin_edit(const String &p_property) {
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	for (int i = 0; i < fields.size(); i++) {
+		if (fields[i].property == p_property && editable) {
+			_begin_edit(i);
+			return true;
+		}
+	}
+	return false;
+}
+
+void HtmlUIBoxModel::test_type(const String &p_text) {
+	if (field_editor && edit_field >= 0) {
+		field_editor->set_text(p_text);
+	}
+}
+
+void HtmlUIBoxModel::test_press_tab(bool p_shift) {
+	Ref<InputEventKey> k;
+	k.instantiate();
+	k->set_pressed(true);
+	k->set_keycode(Key::TAB);
+	k->set_shift_pressed(p_shift);
+	_editor_gui_input(k);
+}
+
+String HtmlUIBoxModel::get_editing_property() const {
+	if (edit_field < 0) {
+		return String();
+	}
+	Rect2 layers[4];
+	Vector<Field> fields;
+	_layout(layers, fields);
+	return edit_field < fields.size() ? fields[edit_field].property : String();
 }
 
 bool HtmlUIBoxModel::test_edit(const String &p_property, const String &p_text) {
@@ -586,7 +696,9 @@ String _simplify_whitespace(const String &p_text) {
 
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
+	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
+	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 }
 
@@ -681,6 +793,8 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(pick_button);
 	tools = memnew(HtmlUIEditorTools(this));
 	tools->build_toolbar(bar);
+	designer = memnew(HtmlUIDesigner(this));
+	designer->build_toolbar(bar);
 
 	main_split = memnew(HSplitContainer);
 	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -737,6 +851,7 @@ void HtmlUIEditor::_build_ui() {
 		palette->add_item(PALETTE[i].label);
 	}
 	palette->connect("item_activated", callable_mp(this, &HtmlUIEditor::_palette_activated));
+	palette->set_drag_forwarding(callable_mp(this, &HtmlUIEditor::_palette_get_drag_data).bind(palette), Callable(), Callable());
 	palette_box->add_child(palette);
 	HBoxContainer *palette_buttons = memnew(HBoxContainer);
 	palette_box->add_child(palette_buttons);
@@ -807,6 +922,7 @@ void HtmlUIEditor::_build_ui() {
 	layout_overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 	stage->add_child(layout_overlay);
 	tools->build_overlay(stage);
+	designer->build_overlay(stage);
 
 	code_edit = memnew(CodeEdit);
 	code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -855,10 +971,12 @@ void HtmlUIEditor::_build_ui() {
 	styles_pane->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	styles_pane->connect("style_op", callable_mp(this, &HtmlUIEditor::_style_op));
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIEditor::_source_requested));
+	styles_pane->connect("forced_state_changed", callable_mp(this, &HtmlUIEditor::_forced_state_changed));
 	styles_box->add_child(styles_pane);
 	box_model = memnew(HtmlUIBoxModel);
 	box_model->set_editable(true);
 	box_model->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
+	box_model->connect("layer_hovered", callable_mp(overlay, &HtmlUIOverlay::set_highlight_layer));
 	styles_box->add_child(box_model);
 
 	VBoxContainer *computed_box = memnew(VBoxContainer);
@@ -874,6 +992,7 @@ void HtmlUIEditor::_build_ui() {
 	layout_pane->connect("overlays_changed", callable_mp(this, &HtmlUIEditor::_layout_overlays_changed));
 	layout_pane->connect("reveal_requested", callable_mp(this, &HtmlUIEditor::_layout_reveal));
 	layout_pane->get_box_model()->connect("field_edited", callable_mp(this, &HtmlUIEditor::_box_edit));
+	layout_pane->get_box_model()->connect("layer_hovered", callable_mp(overlay, &HtmlUIOverlay::set_highlight_layer));
 	layout_pane->connect(SceneStringName(visibility_changed), callable_mp(this, &HtmlUIEditor::_refresh_layout).bind(false));
 	tabs->add_child(layout_pane);
 
@@ -931,6 +1050,7 @@ void HtmlUIEditor::_build_ui() {
 	events_box->add_child(events_hint);
 
 	tools->build_tabs(tabs);
+	designer->build_tabs(tabs);
 	VBoxContainer *audit_box = memnew(VBoxContainer);
 	audit_box->set_name(TTR("Accessibility"));
 	tabs->add_child(audit_box);
@@ -955,6 +1075,10 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (designer) {
+				memdelete(designer);
+				designer = nullptr;
+			}
 			if (tools) {
 				memdelete(tools);
 				tools = nullptr;
@@ -983,6 +1107,10 @@ bool HtmlUIEditor::is_editing(const Object *p_object) const {
 }
 
 void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
+	if (document.is_valid() && document != p_document) {
+		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	}
+	inline_path = String();
 	document = p_document;
 	if (document.is_null()) {
 		clear_document();
@@ -996,7 +1124,22 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 	code_role = document->is_class("CssStyleSheet") ? CODE_STYLESHEET : CODE_PAGE;
 	code_path = valid_file ? file : String();
 	page_option->set_visible(code_role == CODE_STYLESHEET);
-	if (!valid_file) {
+	if (!valid_file && document->is_class("HtmlDocument")) {
+		// Inline source: shown as a page named `inline.html` beside the scene (or in res:// for a resource of no scene).
+		const String scene = file.contains("::") ? file.get_slice("::", 0) : String();
+		inline_path = (scene.is_empty() ? String("res://") : scene.get_base_dir().path_join("")) + "inline.html";
+		if (path != inline_path) {
+			change_originals.clear();
+		}
+		path = inline_path;
+		code_path = inline_path;
+		source = String(document->call("get_source"));
+		code_text = source;
+		if (!change_originals.has(path)) {
+			change_originals[path] = source;
+		}
+		document->connect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	} else if (!valid_file) {
 		path = String();
 		source = String();
 		code_text = String();
@@ -1013,15 +1156,19 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 		}
 	} else {
 		code_text = FileAccess::get_file_as_string(code_path);
+		if (!change_originals.has(code_path)) {
+			change_originals[code_path] = code_text; // What typing in this sheet changes is measured from here.
+		}
 		_fill_pages(); // Sets `path` to the page the preview shows, and its text.
 	}
 	if (code_role == CODE_PAGE || path.is_empty()) {
 		source = code_role == CODE_PAGE ? source : String();
 	}
-	file_label->set_text(valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String());
+	const bool has_text = valid_file || !inline_path.is_empty();
+	file_label->set_text(!inline_path.is_empty() ? vformat(TTR("Inline HTML of %s"), file.contains("::") ? file.get_slice("::", 0).get_file() : TTR("a resource")) : (valid_file ? (code_role == CODE_PAGE ? path : vformat(TTR("%s on %s"), code_path, path.is_empty() ? TTR("(no page)") : path)) : String()));
 	_rescan();
 	updating_ui = true;
-	html_code_editor->set_path(valid_file ? code_path : String("res://source.html"));
+	html_code_editor->set_path(has_text ? code_path : String("res://source.html"));
 	code_edit->set_text(code_text);
 	updating_ui = false;
 	loaded_path = String();
@@ -1033,6 +1180,10 @@ void HtmlUIEditor::edit_document(const Ref<Resource> &p_document) {
 }
 
 void HtmlUIEditor::clear_document() {
+	if (document.is_valid()) {
+		document->disconnect_changed(callable_mp(this, &HtmlUIEditor::_inline_document_changed));
+	}
+	inline_path = String();
 	document.unref();
 	path = String();
 	source = String();
@@ -1078,7 +1229,42 @@ void HtmlUIEditor::_file_changed_on_disk(const PackedStringArray &p_resources) {
 	_refresh_all();
 }
 
+// The resource's text changed under us (the inspector, an undo, a script): the editor shows it.
+void HtmlUIEditor::_inline_document_changed() {
+	if (inline_path.is_empty() || document.is_null()) {
+		return;
+	}
+	const String text = String(document->call("get_source"));
+	if (text == source || text == code_edit->get_text()) {
+		return; // Our own write: what was typed, or an edit of the Styles pane.
+	}
+	source = text;
+	selected_node = -1; // The nodes of the old text are not the new one's.
+	_clear_rule_tint();
+	overlay->clear_matches();
+	_rescan();
+	_set_code_text(source);
+	_reload_preview();
+	_refresh_all();
+}
+
+void HtmlUIEditor::_write_inline(const String &p_text) {
+	if (document.is_null()) {
+		return;
+	}
+	document->call("set_source", p_text);
+	// A change made here does not go through an undo action of its own (the callers' are the history), so the scene is told it is unsaved.
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (ur && ur->get_history_id_for_object(document.ptr()) != EditorUndoRedoManager::INVALID_HISTORY) {
+		ur->set_history_as_unsaved(ur->get_history_id_for_object(document.ptr()));
+	}
+}
+
 void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
+	if (!inline_path.is_empty() && p_file == inline_path) {
+		_write_inline(p_text);
+		return;
+	}
 	bool buffer_only = false;
 	String error;
 	if (!HtmlUIStyleFiles::write_text(p_file, p_text, buffer_only, error)) {
@@ -1090,28 +1276,64 @@ void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
 	}
 }
 
-void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
-	if (!p_path.is_empty() && !change_originals.has(p_path)) {
-		change_originals[p_path] = p_path == path ? source : FileAccess::get_file_as_string(p_path);
+// What a file other than the page needs when its text changes: the original kept for the Changes tab, the Styles pane shown the new
+// text, the file written, the Source view told when it holds that file.
+void HtmlUIEditor::_write_other_file(const String &p_path, const String &p_text) {
+	if (!change_originals.has(p_path)) {
+		change_originals[p_path] = FileAccess::get_file_as_string(p_path);
 	}
-	if (styles_pane && !p_path.is_empty()) {
+	if (styles_pane) {
 		styles_pane->show_source(p_path, p_text, p_path == last_style_file ? last_style_from : 0, p_path == last_style_file ? last_style_to : 0);
 	}
-	if (p_path != path) {
-		_write_file(p_path, p_text);
-		if (code_role == CODE_STYLESHEET && p_path == code_path) {
-			_set_code_text(p_text);
+	_write_file(p_path, p_text);
+	if (code_role == CODE_STYLESHEET && p_path == code_path) {
+		_set_code_text(p_text);
+	}
+}
+
+void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
+	Dictionary one;
+	one[p_path] = p_text;
+	set_files_text(one);
+}
+
+void HtmlUIEditor::set_files_text(const Dictionary &p_texts) {
+	bool page_changed = false;
+	String page_text;
+	for (const KeyValue<Variant, Variant> &kv : p_texts) {
+		const String file = kv.key;
+		const String text = kv.value;
+		if (file.is_empty()) {
+			continue;
 		}
+		if (file == path) {
+			if (!change_originals.has(file)) {
+				change_originals[file] = source;
+			}
+			if (styles_pane) {
+				styles_pane->show_source(file, text, file == last_style_file ? last_style_from : 0, file == last_style_file ? last_style_to : 0);
+			}
+			page_changed = true;
+			page_text = text;
+		} else {
+			_write_other_file(file, text);
+		}
+	}
+	if (!page_changed) {
 		_reload_preview();
 		_refresh_selection_panels();
 		_refresh_changes();
 		return;
 	}
-	// Keep the selection by its place in the tree, unless an insert asks for the new element.
+	// Keep the selection by its place in the tree, unless an insert asks for the new elements.
 	Vector<int> before;
 	tree.get_elements(before);
-	int ordinal = before.find(selected_node);
-	source = p_text;
+	Vector<int> ordinals;
+	for (int n : selection) {
+		ordinals.push_back(before.find(n));
+	}
+	const int ordinal = before.find(selected_node);
+	source = page_text;
 	_write_file(path, source);
 	_rescan();
 	if (code_role == CODE_PAGE) {
@@ -1120,15 +1342,38 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 	Vector<int> after;
 	tree.get_elements(after);
 	selected_node = -1;
-	if (pending_select_offset >= 0) {
+	selection.clear();
+	if (!pending_select_offsets.is_empty()) {
+		for (int i = 0; i < after.size(); i++) {
+			if (pending_select_offsets.has(tree.get(after[i]).start_tag_span.begin)) {
+				selection.push_back(after[i]);
+			}
+		}
+		pending_select_offsets.clear();
+		selected_node = selection.is_empty() ? -1 : selection[selection.size() - 1];
+	} else if (pending_select_offset >= 0) {
 		for (int i = 0; i < after.size(); i++) {
 			if (tree.get(after[i]).start_tag_span.begin == pending_select_offset) {
 				selected_node = after[i];
 			}
 		}
 		pending_select_offset = -1;
-	} else if (ordinal >= 0 && ordinal < after.size()) {
-		selected_node = after[ordinal];
+		if (selected_node >= 0) {
+			selection.push_back(selected_node);
+		}
+	} else {
+		if (ordinal >= 0 && ordinal < after.size()) {
+			selected_node = after[ordinal];
+		}
+		for (int o : ordinals) {
+			if (o >= 0 && o < after.size() && before.size() == after.size()) {
+				selection.push_back(after[o]);
+			}
+		}
+		if (selected_node >= 0 && !selection.has(selected_node)) {
+			selection.clear();
+			selection.push_back(selected_node);
+		}
 	}
 	_refresh_all();
 	_refresh_changes();
@@ -1152,6 +1397,32 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	ur->commit_action();
 }
 
+void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
+	Dictionary now, old;
+	for (const HtmlUI::DesignerWrite &w : p_writes) {
+		if (w.old_text == w.new_text) {
+			continue;
+		}
+		if (!change_originals.has(w.file)) {
+			change_originals[w.file] = w.old_text;
+		}
+		now[w.file] = w.new_text;
+		old[w.file] = w.old_text;
+	}
+	if (now.is_empty()) {
+		return;
+	}
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (!ur) {
+		set_files_text(now); // No undo history (unit tests): the text is written.
+		return;
+	}
+	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
+	ur->add_do_method(this, "set_files_text", now);
+	ur->add_undo_method(this, "set_files_text", old);
+	ur->commit_action();
+}
+
 void HtmlUIEditor::_commit_source(const String &p_action, const String &p_new_source) {
 	_commit_file_text(p_action, path, source, p_new_source);
 }
@@ -1159,15 +1430,18 @@ void HtmlUIEditor::_commit_source(const String &p_action, const String &p_new_so
 void HtmlUIEditor::_apply_html_edits(const String &p_action, const Vector<SourceEdit> &p_edits, const String &p_error) {
 	if (!p_error.is_empty()) {
 		pending_select_offset = -1;
+		pending_select_offsets.clear();
 		_show_status(p_error, true);
 		return;
 	}
 	if (p_edits.is_empty()) {
 		pending_select_offset = -1;
+		pending_select_offsets.clear();
 		return;
 	}
 	_commit_source(p_action, SourceText::apply_edits(source, p_edits));
 	pending_select_offset = -1;
+	pending_select_offsets.clear();
 	_show_status(p_action);
 }
 
@@ -1290,6 +1564,7 @@ void HtmlUIEditor::_reload_preview() {
 	reload_ms = reload_ms <= 0 ? stats.last_reload_ms : reload_ms * 0.5 + stats.last_reload_ms * 0.5;
 	_refresh_overlay();
 	tools->document_reloaded();
+	designer->document_reloaded();
 	_refresh_changes();
 }
 
@@ -1533,8 +1808,27 @@ void HtmlUIEditor::_select_source_location(int p_node) {
 	_show_status(vformat(TTR("<%s> at %s:%d"), tree.get(p_node).tag, path.get_file(), l1));
 }
 
+// The :hov menu of the Styles pane: the page holds the state on the selected element.
+void HtmlUIEditor::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
+	if (view && selected_node >= 0) {
+		view->call("set_forced_state", _element_for_node(selected_node), p_hover, p_active, p_focus);
+	}
+}
+
 void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
+	const int previous = selected_node;
+	if (previous != p_node && styles_pane) {
+		// What was forced was on the element that is no longer selected.
+		styles_pane->clear_forced_state();
+		if (view) {
+			view->call("set_forced_state", Variant(), false, false, false);
+		}
+	}
 	selected_node = tree.is_valid_node(p_node) && tree.get(p_node).type == HtmlSourceNode::ELEMENT ? p_node : -1;
+	selection.clear();
+	if (selected_node >= 0) {
+		selection.push_back(selected_node);
+	}
 	if (p_update_tree) {
 		updating_ui = true;
 		if (selected_node >= 0 && dom_items.has(selected_node)) {
@@ -1555,6 +1849,25 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 	}
 }
 
+void HtmlUIEditor::_set_selection(const Vector<int> &p_nodes, int p_primary, bool p_reveal) {
+	Vector<int> nodes;
+	for (int n : p_nodes) {
+		if (tree.is_valid_node(n) && tree.get(n).type == HtmlSourceNode::ELEMENT && !nodes.has(n)) {
+			nodes.push_back(n);
+		}
+	}
+	int primary = nodes.has(p_primary) ? p_primary : (nodes.is_empty() ? -1 : nodes[nodes.size() - 1]);
+	if (primary >= 0 && primary != selected_node) {
+		_select_node(primary, true, p_reveal);
+	} else if (primary < 0) {
+		_select_node(-1, true, p_reveal);
+	}
+	selection = nodes;
+	if (primary >= 0) {
+		designer->selection_changed();
+	}
+}
+
 void HtmlUIEditor::_dom_item_selected() {
 	if (updating_ui) {
 		return;
@@ -1569,6 +1882,7 @@ void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_attributes();
 	_refresh_events();
 	tools->selection_changed();
+	designer->selection_changed();
 }
 
 void HtmlUIEditor::_refresh_overlay() {
@@ -1975,15 +2289,19 @@ Variant HtmlUIEditor::_dom_get_drag_data(const Point2 &p_point, Control *p_from)
 
 bool HtmlUIEditor::_dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const {
 	Dictionary d = p_data;
-	if (d.get("type", "") != "html_ui_node") {
+	const String type = d.get("type", "");
+	if (type != "html_ui_node" && type != "html_ui_insert") {
 		return false;
 	}
 	TreeItem *target = dom_tree->get_item_at_position(p_point);
 	if (!target) {
 		return false;
 	}
-	int node = d["node"];
 	int over = target->get_metadata(0);
+	if (type == "html_ui_insert") {
+		return true;
+	}
+	int node = d["node"];
 	for (int a = over; a >= 0; a = tree.get(a).parent) {
 		if (a == node) {
 			return false;
@@ -1998,9 +2316,12 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 	if (!target) {
 		return;
 	}
-	int node = d["node"];
 	int over = target->get_metadata(0);
 	int section = dom_tree->get_drop_section_at_position(p_point);
+	// Dropped on an element that cannot hold it (an image, a paragraph): after it instead.
+	if (section == 0 && !HtmlUI::DesignerPatch::can_contain(tree.get(over).tag) && tree.get(over).parent >= 0) {
+		section = 1;
+	}
 	int parent = over, before = -1;
 	if (section != 0) {
 		parent = tree.get(over).parent;
@@ -2012,8 +2333,56 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 		}
 	}
 	String err;
-	Vector<SourceEdit> edits = HtmlSourcePatcher::move_element(source, tree, node, parent, before, &err);
+	if (String(d.get("type", "")) == "html_ui_insert") {
+		const String markup = String(d.get("html", String())).replace("\t", SourceText::detect_indent_unit(source));
+		int offset = -1;
+		Vector<SourceEdit> edits = HtmlUI::DesignerPatch::insert(source, tree, parent, before, markup, offset, &err);
+		pending_select_offset = offset;
+		_apply_html_edits(vformat(TTR("Insert %s"), String(d.get("label", "element"))), edits, err);
+		return;
+	}
+	int node = d["node"];
+	// A node dropped before itself or after the one before it is where it is.
+	Vector<int> nodes;
+	nodes.push_back(node);
+	if (selection.has(node) && selection.size() > 1) {
+		nodes = selection; // Dragging one of several selected elements takes them all.
+	}
+	Vector<SourceEdit> edits = HtmlUI::DesignerPatch::move(source, tree, nodes, parent, before, &err);
+	if (edits.is_empty() && err.is_empty()) {
+		return;
+	}
 	_apply_html_edits(TTR("Move element"), edits, err);
+}
+
+Variant HtmlUIEditor::_palette_get_drag_data(const Point2 &p_point, Control *p_from) {
+	const int index = palette->get_item_at_position(p_point, true);
+	if (index < 0 || index >= PALETTE_COUNT) {
+		return Variant();
+	}
+	Label *preview = memnew(Label);
+	preview->set_text(String("<") + PALETTE[index].label + ">");
+	palette->set_drag_preview(preview);
+	Dictionary d;
+	d["type"] = "html_ui_insert";
+	d["html"] = String(PALETTE[index].html);
+	d["label"] = String("<") + PALETTE[index].label + ">";
+	if (designer) {
+		designer->set_active(true);
+	}
+	return d;
+}
+
+int HtmlUIEditor::get_palette_size() {
+	return PALETTE_COUNT;
+}
+
+String HtmlUIEditor::get_palette_label(int p_index) {
+	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].label) : String();
+}
+
+String HtmlUIEditor::get_palette_html(int p_index) {
+	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].html) : String();
 }
 
 void HtmlUIEditor::_delete_selected() {
@@ -2021,8 +2390,12 @@ void HtmlUIEditor::_delete_selected() {
 		return;
 	}
 	String err;
-	Vector<SourceEdit> edits = HtmlSourcePatcher::remove_element(source, tree, selected_node, &err);
-	_apply_html_edits(TTR("Delete element"), edits, err);
+	Vector<int> nodes = selection;
+	if (!nodes.has(selected_node)) {
+		nodes.push_back(selected_node);
+	}
+	Vector<SourceEdit> edits = HtmlUI::DesignerPatch::remove(source, tree, nodes, &err);
+	_apply_html_edits(nodes.size() > 1 ? vformat(TTR("Delete %d elements"), nodes.size()) : TTR("Delete element"), edits, err);
 }
 
 void HtmlUIEditor::_duplicate_selected() {
@@ -2193,4 +2566,8 @@ HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
+}
+
+Dictionary HtmlUIEditor::get_designer_state() const {
+	return designer ? designer->get_state() : Dictionary();
 }

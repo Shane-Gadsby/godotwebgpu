@@ -221,7 +221,8 @@ TEST_CASE("[HtmlUI][EditorTools][Emmet] the dialect: bind: and on: attributes, c
 }
 
 TEST_CASE("[HtmlUI][EditorTools][Emmet] what is not an abbreviation") {
-	for (const String &bad : { "", "a>", "a++b", "(a", "a)", "a[b", "a{b", "a>{x}>b", "*3", ">a", "a b", "10", "a#", "a.", "li*", "a*x" }) {
+	for (const char *bad_text : { "", "a>", "a++b", "(a", "a)", "a[b", "a{b", "a>{x}>b", "*3", ">a", "a b", "10", "a#", "a.", "li*", "a*x" }) {
+		const String bad = bad_text;
 		CAPTURE(bad);
 		CHECK(html(bad).begins_with("ERROR"));
 	}

@@ -1,0 +1,530 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 239,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 4,
+   "w": 800,
+   "h": 231,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 4,
+   "w": 800,
+   "h": 29,
+   "text": [
+    [
+     286,
+     9,
+     4.5,
+     20
+    ],
+    [
+     562.5,
+     9,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(1)",
+   "id": "f1",
+   "tag": "input",
+   "x": 0,
+   "y": 10,
+   "w": 286,
+   "h": 21,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(2)",
+   "id": "f2",
+   "tag": "input",
+   "x": 290.5,
+   "y": 10,
+   "w": 272,
+   "h": 21,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>input:nth-child(3)",
+   "id": "f3",
+   "tag": "input",
+   "x": 567,
+   "y": 4,
+   "w": 409,
+   "h": 29,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 37,
+   "w": 800,
+   "h": 80,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(1)",
+   "id": "dt1",
+   "tag": "details",
+   "x": 0,
+   "y": 37,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(2)",
+   "id": "dt2",
+   "tag": "details",
+   "x": 0,
+   "y": 57,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(2)>summary:nth-child(1)",
+   "id": "s2",
+   "tag": "summary",
+   "x": 0,
+   "y": 57,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(3)",
+   "id": "dt3",
+   "tag": "details",
+   "x": 0,
+   "y": 77,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(3)>summary:nth-child(1)",
+   "id": "",
+   "tag": "summary",
+   "x": 0,
+   "y": 77,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     16.938,
+     77,
+     33.75,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(4)",
+   "id": "dt4",
+   "tag": "details",
+   "x": 0,
+   "y": 97,
+   "w": 800,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(2)>details:nth-child(4)>summary:nth-child(1)",
+   "id": "",
+   "tag": "summary",
+   "x": 0,
+   "y": 97,
+   "w": 800,
+   "h": 20,
+   "text": [
+    [
+     16.938,
+     97,
+     33.75,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(3)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 121,
+   "w": 800,
+   "h": 54,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(1)",
+   "id": "s1",
+   "tag": "select",
+   "x": 0,
+   "y": 155,
+   "w": 48,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(2)",
+   "id": "s3",
+   "tag": "select",
+   "x": 48,
+   "y": 155,
+   "w": 48,
+   "h": 20,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(2)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(3)",
+   "id": "s4",
+   "tag": "select",
+   "x": 96,
+   "y": 121,
+   "w": 42.828,
+   "h": 53,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(3)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 97,
+   "y": 122,
+   "w": 40.828,
+   "h": 17,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(3)>option:nth-child(2)",
+   "id": "",
+   "tag": "option",
+   "x": 97,
+   "y": 139,
+   "w": 40.828,
+   "h": 17,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(3)>option:nth-child(3)",
+   "id": "",
+   "tag": "option",
+   "x": 97,
+   "y": 156,
+   "w": 40.828,
+   "h": 17,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(3)>select:nth-child(3)>option:nth-child(4)",
+   "id": "",
+   "tag": "option",
+   "x": 97,
+   "y": 173,
+   "w": 40.828,
+   "h": 17,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 179,
+   "w": 800,
+   "h": 25,
+   "text": [
+    [
+     45,
+     182,
+     37.328,
+     20
+    ],
+    [
+     133.328,
+     182,
+     4.5,
+     20
+    ],
+    [
+     194.828,
+     182,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(1)",
+   "id": "x1",
+   "tag": "select",
+   "x": 0,
+   "y": 185,
+   "w": 45,
+   "h": 18,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(1)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(2)",
+   "id": "x2",
+   "tag": "select",
+   "x": 82.328,
+   "y": 182,
+   "w": 51,
+   "h": 21,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(2)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(3)",
+   "id": "x3",
+   "tag": "select",
+   "x": 137.828,
+   "y": 179,
+   "w": 57,
+   "h": 25,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(3)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(4)",
+   "id": "x4",
+   "tag": "select",
+   "x": 199.328,
+   "y": 184,
+   "w": 47,
+   "h": 19,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(4)>select:nth-child(4)>option:nth-child(1)",
+   "id": "",
+   "tag": "option",
+   "x": 0,
+   "y": 0,
+   "w": 0,
+   "h": 0,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)",
+   "id": "",
+   "tag": "div",
+   "x": 0,
+   "y": 208,
+   "w": 800,
+   "h": 27,
+   "text": [
+    [
+     20,
+     213,
+     4.5,
+     20
+    ],
+    [
+     45.5,
+     213,
+     4.5,
+     20
+    ],
+    [
+     183,
+     213,
+     4.5,
+     20
+    ],
+    [
+     237.5,
+     213,
+     4.5,
+     20
+    ],
+    [
+     278.969,
+     213,
+     4.5,
+     20
+    ],
+    [
+     506.469,
+     213,
+     4.5,
+     20
+    ],
+    [
+     670.969,
+     213,
+     4.5,
+     20
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)>input:nth-child(1)",
+   "id": "c1",
+   "tag": "input",
+   "x": 4,
+   "y": 216,
+   "w": 13,
+   "h": 13,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>input:nth-child(2)",
+   "id": "c2",
+   "tag": "input",
+   "x": 29.5,
+   "y": 216,
+   "w": 13,
+   "h": 13,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>input:nth-child(3)",
+   "id": "c3",
+   "tag": "input",
+   "x": 52,
+   "y": 213,
+   "w": 129,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>input:nth-child(4)",
+   "id": "c4",
+   "tag": "input",
+   "x": 187.5,
+   "y": 208,
+   "w": 50,
+   "h": 27,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>button:nth-child(5)",
+   "id": "b1",
+   "tag": "button",
+   "x": 242,
+   "y": 213,
+   "w": 36.969,
+   "h": 22,
+   "text": [
+    [
+     250,
+     216,
+     20.969,
+     16
+    ]
+   ]
+  },
+  {
+   "path": "html>body>div:nth-child(5)>input:nth-child(6)",
+   "id": "p1",
+   "tag": "input",
+   "x": 283.469,
+   "y": 213,
+   "w": 223,
+   "h": 22,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>progress:nth-child(7)",
+   "id": "pg",
+   "tag": "progress",
+   "x": 510.969,
+   "y": 216.188,
+   "w": 160,
+   "h": 16,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(5)>meter:nth-child(8)",
+   "id": "mt",
+   "tag": "meter",
+   "x": 675.469,
+   "y": 216.188,
+   "w": 80,
+   "h": 16,
+   "text": []
+  }
+ ],
+ "fixture": "form_details_file_fonts",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

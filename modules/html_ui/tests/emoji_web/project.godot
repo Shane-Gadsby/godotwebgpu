@@ -1,0 +1,18 @@
+; Web check of the html_ui_emoji_font build option (run.mjs): a page of emoji, exported with this tree's editor and a web template built
+; with and without the option.
+
+config_version=5
+
+[application]
+
+config/name="emoji web check"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=480
+window/size/viewport_height=200
+
+[rendering]
+
+renderer/rendering_method="forward_plus"

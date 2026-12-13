@@ -49,8 +49,12 @@ struct ProjectedQuad {
 	double inverse[9] = {}; // the plane's homography inverted: (screen x, y, 1) to (x, y, 1) times a scale
 };
 
-ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect);
+// p_piece: instead of the rectangle, a convex polygon of the plane's own coordinates (x, y) whose z says whether the edge from that vertex
+// to the next is an edge of the plane (1: the shader fades it, so the quad grows a pixel there) or a cut made by splitting the plane
+// where another crosses it (0: a hard edge, the two pieces tile).
+ProjectedQuad html_ui_project_quad(const Matrix4 &p_matrix, const Rect2 &p_rect, const Vector<Vector3> *p_piece = nullptr);
 
-String html_ui_projection_shader_code();
+// p_blend: the shader also blends the picture over the copy of the target behind it, with the blend function of a mix-blend-mode.
+String html_ui_projection_shader_code(bool p_blend = false);
 
 } // namespace HtmlUI

@@ -30,6 +30,8 @@
 
 #include "paint_debug.h"
 
+#include "projection_layer.h"
+
 namespace HtmlUI {
 
 Rect2 paint_op_bounds(const LayoutTree &p_tree, const PaintOp &p_op) {
@@ -76,6 +78,99 @@ Rect2 paint_op_bounds(const LayoutTree &p_tree, const PaintOp &p_op) {
 	}
 }
 
+Rect2 paint_layer_map_rect(const DisplayList &p_list, const PaintOp &p_layer, const Rect2 &p_rect) {
+	if (p_layer.viewport_index >= 0 && p_layer.viewport_index < p_list.viewports.size()) {
+		const ViewportSpec &vs = p_list.viewports[p_layer.viewport_index];
+		if (vs.projected) {
+			const ProjectedQuad quad = html_ui_project_quad(Matrix4::from_floats(vs.matrix), p_rect);
+			if (!quad.visible || quad.points.is_empty()) {
+				return Rect2();
+			}
+			Rect2 r(quad.points[0], Size2());
+			for (int i = 1; i < quad.points.size(); i++) {
+				r.expand_to(quad.points[i]);
+			}
+			return r;
+		}
+		return vs.transform.xform(p_layer.transform.xform(p_rect));
+	}
+	return p_layer.transform.xform(p_rect);
+}
+
+namespace {
+
+// What one PUSH_CLIP or PUSH_LAYER of the display list does to a rect inside it.
+struct DebugStackEntry {
+	const PaintOp *layer = nullptr; // null: a clip
+	Rect2 clip;
+};
+
+struct CompareByOp {
+	const Vector<int> *ops;
+	bool operator()(int p_a, int p_b) const { return (*ops)[p_a] < (*ops)[p_b]; }
+};
+
+Rect2 map_through_stack(const DisplayList &p_list, const Vector<DebugStackEntry> &p_stack, Rect2 r) {
+	for (int i = p_stack.size() - 1; i >= 0 && r.size.x > 0.0f && r.size.y > 0.0f; i--) {
+		if (p_stack[i].layer) {
+			r = paint_layer_map_rect(p_list, *p_stack[i].layer, r);
+		} else {
+			r = r.intersection(p_stack[i].clip);
+		}
+	}
+	return r;
+}
+
+} // namespace
+
+void paint_map_to_view(const DisplayList &p_list, const Vector<int> &p_ops, const Vector<Rect2> &p_rects, const Rect2 &p_view, Vector<Rect2> &r_mapped) {
+	const int count = MIN(p_ops.size(), p_rects.size());
+	Vector<int> order;
+	order.resize(count);
+	for (int i = 0; i < count; i++) {
+		order.write[i] = i;
+	}
+	order.sort_custom<CompareByOp>(CompareByOp{ &p_ops });
+	Vector<DebugStackEntry> stack;
+	int next = 0;
+	for (int i = 0; i < p_list.ops.size() && next < count; i++) {
+		const PaintOp &op = p_list.ops[i];
+		while (next < count && p_ops[order[next]] <= i) {
+			if (p_ops[order[next]] == i) {
+				Rect2 r = p_rects[order[next]];
+				if (op.type == PAINT_PUSH_LAYER) {
+					r = paint_layer_map_rect(p_list, op, r);
+				}
+				r = map_through_stack(p_list, stack, r).intersection(p_view);
+				if (r.size.x > 0.0f && r.size.y > 0.0f) {
+					r_mapped.push_back(r);
+				}
+			}
+			next++;
+		}
+		switch (op.type) {
+			case PAINT_PUSH_CLIP: {
+				DebugStackEntry e;
+				e.clip = op.shape.rect;
+				stack.push_back(e);
+			} break;
+			case PAINT_PUSH_LAYER: {
+				DebugStackEntry e;
+				e.layer = &op;
+				stack.push_back(e);
+			} break;
+			case PAINT_POP_CLIP:
+			case PAINT_POP_LAYER:
+				if (!stack.is_empty()) {
+					stack.resize(stack.size() - 1);
+				}
+				break;
+			default:
+				break;
+		}
+	}
+}
+
 void compute_overdraw(const LayoutTree &p_tree, const DisplayList &p_list, const Size2 &p_size, int p_cell, OverdrawResult &r_result) {
 	r_result = OverdrawResult();
 	p_cell = MAX(1, p_cell);
@@ -89,25 +184,19 @@ void compute_overdraw(const LayoutTree &p_tree, const DisplayList &p_list, const
 	diff.resize((cols + 1) * (rows + 1));
 	diff.fill(0);
 
-	struct Entry {
-		bool layer = false;
-		Transform2D transform;
-		Rect2 clip;
-	};
-	Vector<Entry> stack;
+	Vector<DebugStackEntry> stack;
 	const Rect2 view(Point2(), p_size);
 	for (const PaintOp &op : p_list.ops) {
 		switch (op.type) {
 			case PAINT_PUSH_CLIP: {
-				Entry e;
+				DebugStackEntry e;
 				e.clip = op.shape.rect;
 				stack.push_back(e);
 				continue;
 			}
 			case PAINT_PUSH_LAYER: {
-				Entry e;
-				e.layer = true;
-				e.transform = op.transform;
+				DebugStackEntry e;
+				e.layer = &op;
 				stack.push_back(e);
 				continue;
 			}
@@ -124,14 +213,7 @@ void compute_overdraw(const LayoutTree &p_tree, const DisplayList &p_list, const
 		if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
 			continue;
 		}
-		for (int i = stack.size() - 1; i >= 0 && r.size.x > 0.0f && r.size.y > 0.0f; i--) {
-			if (stack[i].layer) {
-				r = stack[i].transform.xform(r);
-			} else {
-				r = r.intersection(stack[i].clip);
-			}
-		}
-		r = r.intersection(view);
+		r = map_through_stack(p_list, stack, r).intersection(view);
 		if (r.size.x <= 0.0f || r.size.y <= 0.0f) {
 			continue;
 		}

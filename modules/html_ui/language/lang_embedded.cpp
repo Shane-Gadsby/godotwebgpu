@@ -232,6 +232,7 @@ const CallSpec call_specs[] = {
 	{ "set_theme_override_link", 2, EMBED_VARIABLE_EXPRESSION },
 	{ "create_element", 0, EMBED_COMPONENT_TAG },
 	{ "register_component", 0, EMBED_COMPONENT_TAG },
+	{ "register_component", 1, EMBED_PATH }, // The template file: a rename of the file or of the tag changes it too (task 315).
 	{ "load_html_string", 0, EMBED_HTML },
 	{ "add_stylesheet_string", 0, EMBED_CSS },
 };

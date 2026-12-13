@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_textarea_line_height</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:30px;overflow:hidden}
+body{margin:0}
+.r{white-space:nowrap;margin:0 0 6px}
+input,textarea,button{font:inherit}
+</style>
+</head>
+<body>
+<div class="r"><span id="a" style="font:inherit;display:inline-block">x</span><span id="b" style="display:inline-block">x</span><textarea id="t1" rows="2" cols="10"></textarea><textarea id="t2" rows="2" cols="10" style="font-family:monospace"></textarea><input id="i1"><input id="i2" style="font-family:monospace"><button id="b1">B</button></div>
+<div class="r"><textarea id="t3" rows="3" cols="10" style="line-height:12px"></textarea><textarea id="t4" rows="3" cols="10" style="line-height:normal"></textarea><textarea id="t5" rows="3" cols="10" style="line-height:2"></textarea><textarea id="t6" rows="1" cols="10" style="line-height:40px;font-size:20px"></textarea></div>
+</body>
+</html>

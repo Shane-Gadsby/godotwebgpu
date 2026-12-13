@@ -578,6 +578,20 @@ TEST_CASE("[Modules][GDScript] Script editor hooks for braced GDScript") {
 		CHECK(language->adapt_template_for_path(braced, "res://new.gd").contains("func _ready() -> void:"));
 	}
 
+	SUBCASE("A comment ending a block's last line stays on that line (task 239)") {
+		const String indented = "extends Node\n\n\nfunc _ready() -> void:\n\tpass # Replace with function body.\n\n\nfunc f(a):\n\tif a:\n\t\tprint(a) # said\n\telse:\n\t\tpass # nothing\n";
+		const String braced = language->adapt_template_for_path(indented, "res://new.gdb");
+		CHECK(braced.contains("Replace with function body.\n}"));
+		CHECK_FALSE(braced.contains("} # Replace"));
+		CHECK_FALSE(braced.contains("}  # Replace"));
+		CHECK(braced.contains("# said\n\t}"));
+		CHECK(braced.contains("# nothing\n\t}\n}"));
+		// And back: the comments are where they were.
+		const String back = language->adapt_template_for_path(braced, "res://new.gd");
+		CHECK(back.contains("# Replace with function body.\n\n"));
+		CHECK(back.contains("# said\n\telse:"));
+	}
+
 	SUBCASE("Reformat Code") {
 		String formatted;
 		int error_line = 0;

@@ -33,12 +33,16 @@
 #include "editor_html_language.h"
 #include "style_files.h"
 
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/docks/filesystem_dock.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
+#include "editor/file_system/editor_file_system.h"
 #include "editor/gui/editor_toaster.h"
 #include "editor/script/find_in_files.h"
 #include "editor/script/script_editor_base.h"
@@ -50,6 +54,8 @@
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/tree.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/timer.h"
 #include "scene/resources/text_paragraph.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -99,8 +105,58 @@ void HtmlNavigation::notify(const String &p_message, bool p_warning) {
 	}
 }
 
+// A style sheet or page written inline in a scene (a sub-resource with its `source = "..."`): the scene is opened and that resource's
+// source is what the inspector shows, at the place, rather than the scene alone. The id of the resource is read from the scene's text:
+// the nearest [sub_resource] header above the line. Returns whether it did.
+// The scene takes the inspector for its root a moment after it opens, so the resource waits for that.
+static void inspect_inline_source(const Ref<Resource> &p_resource) {
+	if (p_resource.is_valid() && EditorNode::get_singleton()) {
+		EditorNode::get_singleton()->push_item(p_resource.ptr(), "source");
+	}
+}
+
+static bool open_inline_source(const LangPlace &p_place) {
+	const PackedStringArray lines = FileAccess::get_file_as_string(p_place.file).split("\n");
+	for (int i = MIN(p_place.line - 1, lines.size() - 1); i >= 0; i--) {
+		const String &line = lines[i];
+		if (!line.begins_with("[")) {
+			continue;
+		}
+		if (!line.begins_with("[sub_resource ")) {
+			return false; // The place is not in a sub-resource.
+		}
+		const int type_at = line.find("type=\"");
+		const int id_at = line.find("id=\"");
+		if (type_at < 0 || id_at < 0) {
+			return false;
+		}
+		const String type = line.substr(type_at + 6).get_slicec('"', 0);
+		const String id = line.substr(id_at + 4).get_slicec('"', 0);
+		if (type != "HtmlDocument" && type != "CssStyleSheet") {
+			return false;
+		}
+		EditorNode::get_singleton()->load_scene_or_resource(p_place.file);
+		Ref<Resource> res = ResourceLoader::load(p_place.file + "::" + id);
+		if (res.is_null()) {
+			return false;
+		}
+		EditorNode::get_singleton()->get_tree()->create_timer(0.5)->connect("timeout", callable_mp_static(&inspect_inline_source).bind(res));
+		// The line of the text of the source: the first line after `source = "` is line 1.
+		int first = i + 1;
+		while (first < lines.size() && !lines[first].begins_with("source = ")) {
+			first++;
+		}
+		HtmlNavigation::notify(vformat(TTR("The inline source of %s, line %d."), type, MAX(p_place.line - first, 1)));
+		return true;
+	}
+	return false;
+}
+
 void HtmlNavigation::open_place(const LangPlace &p_place) {
 	const String ext = p_place.file.get_extension().to_lower();
+	if ((ext == "tscn" || ext == "tres") && p_place.site == SITE_STRING && open_inline_source(p_place)) {
+		return;
+	}
 	const bool text = ext == "html" || ext == "htm" || ext == "css" || ext == "gd" || ext == "gdb";
 	const bool scene = ext == "tscn" || ext == "tres";
 	if (!text && !scene) {
@@ -211,8 +267,69 @@ void HtmlNavigation::start_rename(const LangTarget &p_target) {
 	dialog->popup_for(p_target.kind, p_target.name);
 }
 
+void HtmlNavigation::start_tag_pair_rename(const String &p_path, const LangTagPair &p_pair) {
+	sync_buffers();
+	HtmlRenameDialog *dialog = get_rename_dialog(true);
+	ERR_FAIL_NULL(dialog);
+	dialog->popup_for_tag_pair(p_path, p_pair);
+}
+
+bool HtmlNavigation::apply_file_edits(const Vector<LangFileEdit> &p_edits, String &r_report) {
+	if (p_edits.is_empty()) {
+		return false;
+	}
+	sync_buffers();
+	const Ref<ProjectIndexSnapshot> snapshot = get_snapshot();
+	HtmlUIStyleFiles::TextSource source;
+	Vector<String> results;
+	for (const LangFileEdit &fe : p_edits) {
+		const String text = source.get_text(fe.file);
+		const Ref<LangDocument> doc = snapshot->get_document(fe.file);
+		if (doc.is_null() || doc->get_text() != text || fe.edit.begin > text.length() || fe.edit.end > text.length()) {
+			r_report = vformat(TTR("%s changed after the fix was offered: try again."), fe.file);
+			return false;
+		}
+		results.push_back(text.substr(0, fe.edit.begin) + fe.edit.replacement + text.substr(fe.edit.end));
+	}
+	for (int i = 0; i < p_edits.size(); i++) {
+		bool buffer_only = false;
+		String error;
+		if (!HtmlUIStyleFiles::write_text(p_edits[i].file, results[i], buffer_only, error)) {
+			r_report = error;
+			return false;
+		}
+		if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+			language->update_buffer(p_edits[i].file, results[i]);
+		}
+		r_report = vformat(buffer_only ? TTR("Changed %s (open, not saved).") : TTR("Changed %s."), p_edits[i].file.get_file());
+	}
+	// Open the first file where its new text starts (past the blank line the fix put before it).
+	const LangFileEdit &first = p_edits[0];
+	int line = 1;
+	for (int i = 0; i < first.edit.begin && i < results[0].length(); i++) {
+		line += results[0][i] == '\n' ? 1 : 0;
+	}
+	int skip = 0;
+	while (skip < first.edit.replacement.length() && first.edit.replacement[skip] == '\n') {
+		skip++;
+	}
+	LangPlace place;
+	place.file = first.file;
+	place.line = line + skip;
+	open_place(place);
+	return true;
+}
+
 bool HtmlNavigation::apply_rename(const LangRenamePlan &p_plan, const Vector<bool> &p_included, String &r_report) {
 	ERR_FAIL_COND_V(p_included.size() != p_plan.sites.size(), false);
+	// A component's file moves with its tag: not while it holds text that is not saved, which the move would leave behind.
+	for (const LangFileRename &move : p_plan.file_renames) {
+		String unsaved;
+		if (HtmlUIStyleFiles::get_unsaved_buffer(move.from, unsaved)) {
+			r_report = vformat(TTR("%s has unsaved changes: save it first, then rename."), move.from);
+			return false;
+		}
+	}
 	HashMap<String, Vector<LangEdit>> by_file;
 	Vector<String> order;
 	for (int i = 0; i < p_plan.sites.size(); i++) {
@@ -225,7 +342,7 @@ bool HtmlNavigation::apply_rename(const LangRenamePlan &p_plan, const Vector<boo
 		}
 		by_file[file].push_back(p_plan.sites[i].edit);
 	}
-	if (order.is_empty()) {
+	if (order.is_empty() && p_plan.file_renames.is_empty()) {
 		r_report = TTR("Nothing is checked.");
 		return false;
 	}
@@ -259,7 +376,29 @@ bool HtmlNavigation::apply_rename(const LangRenamePlan &p_plan, const Vector<boo
 		buffers += buffer_only ? 1 : 0;
 		written++;
 	}
+	// The files that move last: the edits above were made at their old paths.
+	int moved = 0;
+	for (const LangFileRename &move : p_plan.file_renames) {
+		if (ScriptEditor::get_singleton()) {
+			ScriptEditor::get_singleton()->close_file(move.from);
+		}
+		Ref<DirAccess> dir = DirAccess::create(DirAccess::ACCESS_RESOURCES);
+		if (dir->rename(move.from, move.to) != OK) {
+			r_report = vformat(TTR("The names were changed, but %s could not be moved to %s."), move.from, move.to);
+			return false;
+		}
+		if (FileAccess::exists(move.from + ".uid")) {
+			dir->rename(move.from + ".uid", move.to + ".uid"); // The file keeps its identity.
+		}
+		moved++;
+	}
+	if (moved > 0 && EditorFileSystem::get_singleton()) {
+		EditorFileSystem::get_singleton()->scan_changes();
+	}
 	r_report = vformat(TTR("Renamed %s to %s in %d files."), describe_name(p_plan.kind, p_plan.old_name), describe_name(p_plan.kind, p_plan.new_name), written);
+	if (moved > 0) {
+		r_report += " " + vformat(TTR("%d file moved with it."), moved);
+	}
 	if (buffers > 0) {
 		r_report += " " + vformat(TTR("%d of them are open with unsaved changes: save them to keep the rename."), buffers);
 	}
@@ -548,8 +687,25 @@ void HtmlRenameDialog::_notification(int p_what) {
 	}
 }
 
+void HtmlRenameDialog::popup_for_tag_pair(const String &p_path, const LangTagPair &p_pair) {
+	pair_mode = true;
+	pair_path = p_path;
+	pair = p_pair;
+	kind = SYMBOL_COMPONENT;
+	old_name = p_pair.name;
+	set_title(vformat(TTR("Rename tag %s"), p_pair.name));
+	filling = true;
+	name_edit->set_text(p_pair.name);
+	filling = false;
+	_replan();
+	popup_centered(Size2(760, 440) * EDSCALE);
+	name_edit->grab_focus();
+	name_edit->select_all();
+}
+
 void HtmlRenameDialog::popup_for(LangSymbolKind p_kind, const String &p_name) {
-	kind = p_kind;
+	pair_mode = false;
+	kind = p_kind == SYMBOL_MODEL ? SYMBOL_MEMBER : p_kind;
 	old_name = p_name;
 	set_title(vformat(TTR("Rename %s"), HtmlNavigation::describe_name(p_kind, p_name)));
 	filling = true;
@@ -586,7 +742,12 @@ void HtmlRenameDialog::_name_changed(const String &p_text) {
 
 void HtmlRenameDialog::_replan() {
 	const Ref<ProjectIndexSnapshot> snapshot = HtmlNavigation::get_snapshot();
-	plan = lang_plan_rename(**snapshot, kind, old_name, name_edit->get_text());
+	if (pair_mode) {
+		const Ref<LangDocument> doc = snapshot->get_document(pair_path);
+		plan = doc.is_valid() ? lang_plan_tag_pair_rename(**doc, pair, name_edit->get_text()) : LangRenamePlan();
+	} else {
+		plan = lang_plan_rename(**snapshot, kind, old_name, name_edit->get_text());
+	}
 	error_label->set_text(plan.error);
 	error_label->set_visible(!plan.error.is_empty() && name_edit->get_text() != old_name);
 	if (name_edit->get_text() == old_name) {
@@ -634,6 +795,9 @@ void HtmlRenameDialog::_replan() {
 		if (site.is_declaration) {
 			item->set_tooltip_text(1, TTR("Declaration"));
 		}
+		if (site.in_script) {
+			item->set_tooltip_text(1, TTR("Found in the script by reading its text: check that it is this name and not a local one."));
+		}
 		site_items.push_back(item);
 	}
 	filling = false;
@@ -665,7 +829,11 @@ void HtmlRenameDialog::_update_buttons() {
 		}
 	}
 	if (plan.ok) {
-		summary_label->set_text(vformat(TTR("%d changes in %d files. Uncheck what should stay as it is."), checked, files.size()));
+		String text = vformat(TTR("%d changes in %d files. Uncheck what should stay as it is."), checked, files.size());
+		for (const LangFileRename &move : plan.file_renames) {
+			text += " " + vformat(TTR("%s moves to %s."), move.from.get_file(), move.to.get_file());
+		}
+		summary_label->set_text(text);
 	} else {
 		summary_label->set_text(vformat(TTR("Rename %s to:"), HtmlNavigation::describe_name(kind, old_name)));
 	}

@@ -1,0 +1,235 @@
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+index e9beabec669..dcb7e735eb9 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieModel.h
+@@ -277,7 +277,8 @@ struct LottieObject
+         PuckerBloat,
+         ZigZag,
+         TextRange,
+-        Audio
++        Audio,
++        MergePath
+     };
+ 
+     LottieObject(Type type) : type(type) {}
+@@ -1060,6 +1064,13 @@ struct LottieZigZag : LottieObject
+     LottieInteger point = 1; //1: corner, 2: smooth
+ };
+ 
++struct LottieMergePath : LottieObject
++{
++    LottieMergePath() : LottieObject(LottieObject::MergePath) {}
++
++    uint8_t mode = 1;  //1: merge, 2: add, 3: subtract, 4: intersect, 5: exclude intersections
++};
++
+ struct LottieGroup : LottieObject, LottieRenderPooler<tvg::Shape>
+ {
+     LottieGroup(LottieObject::Type type = LottieObject::Group);
+diff --git a/thirdparty/thorvg/inc/thorvg_lottie.h b/thirdparty/thorvg/inc/thorvg_lottie.h
+index 6b285a233b8..716cc4af75c 100644
+--- a/thirdparty/thorvg/inc/thorvg_lottie.h
++++ b/thirdparty/thorvg/inc/thorvg_lottie.h
+@@ -1,6 +1,8 @@
+ #ifndef _THORVG_LOTTIE_H_
+ #define _THORVG_LOTTIE_H_
+ 
++#include <vector>
++#include <functional>
+ #include "thorvg.h"
+ 
+ namespace tvg
+@@ -40,6 +42,9 @@ struct LottieAudioResolver
+     bool        embedded;    ///< @c true if @p src points to embedded audio data; @c false if it is a file path or URL.
+ };
+ 
++/** @brief The boolean operation of merge paths, see LottieAnimation::mergePaths() (this fork). */
++using LottieMergeFunc = bool (*)(uint32_t mode, const PathCommand* cmds, uint32_t cmdCnt, const Point* pts, uint32_t ptsCnt, std::vector<PathCommand>& outCmds, std::vector<Point>& outPts);
++
+ /**
+  * @class LottieAnimation
+  *
+@@ -242,6 +247,16 @@ struct TVG_API LottieAnimation final : Animation
+      */
+     Result resolver(std::function<void(const LottieAudioResolver& info, void* data)> func, void* data) noexcept;
+ 
++    /**
++     * @brief Sets the function that does the boolean operation of Lottie's merge paths (mm), for every animation (this fork).
++     *
++     * A group whose shapes are followed by a merge path with the mode 2 (add), 3 (subtract), 4 (intersect) or 5 (exclude intersections)
++     * hands its paths to @p func as one path of sub paths (every path of the group is one, the one nearest the merge path first),
++     * and draws the path it returns instead. Mode 1 (merge) needs no operation. @p func returns false to leave the paths as they are.
++     * Without a function merge paths are skipped.
++     */
++    static void mergePaths(LottieMergeFunc func) noexcept;
++
+     /**
+      * @brief Sets the master playback volume of the Lottie animation.
+      *
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieAnimation.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieAnimation.cpp
+index abeba56bbba..a2a7d4368f1 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieAnimation.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieAnimation.cpp
+@@ -140,6 +140,13 @@ Result LottieAnimation::resolver(std::function<void(const LottieAudioResolver&,
+     return Result::Success;
+ }
+ 
++extern LottieMergeFunc tvgLottieMergeHandler;
++
++void LottieAnimation::mergePaths(LottieMergeFunc func) noexcept
++{
++    tvgLottieMergeHandler = func;
++}
++
+ bool LottieAnimation::expressions() noexcept
+ {
+ #ifdef THORVG_LOTTIE_EXPRESSIONS_SUPPORT
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
+index 0b6ed9d4e91..a2d3d2c2d1d 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.cpp
+@@ -38,6 +38,9 @@
+ static bool _buildComposition(LottieComposition* comp, LottieRootLayer* parent);
+ static bool _draw(LottieGroup* parent, LottieShape* shape, RenderContext* ctx);
+ 
++LottieMergeFunc tvgLottieMergeHandler = nullptr;  //the application's boolean operation for merge paths
++#define _mergeHandler tvgLottieMergeHandler
++
+ static void _dimension3d(LottieTransform* transform, float frameNo, Matrix& m, float angle, LottieTween& tween, LottieExpressions* exps)
+ {
+     auto x = deg2rad(transform->ddd->rx(frameNo, tween, exps));
+@@ -396,6 +399,8 @@ static bool _draw(LottieGroup* parent, LottieShape* shape, RenderContext* ctx)
+         ctx->merging = static_cast<Shape*>(ctx->propagator->duplicate());
+     }
+ 
++    if (ctx->mergeMode > 1) ctx->mergeShapes.push(ctx->merging);
++
+     parent->scene->add(ctx->merging);
+ 
+     return true;
+@@ -807,6 +812,32 @@ void LottieBuilder::updateZigZag(TVG_UNUSED LottieGroup* parent, LottieObject**
+     ctx->update(new LottieZigZagModifier(amplitude, frequency, point));
+ }
+ 
++void LottieBuilder::updateMergePath(TVG_UNUSED LottieGroup* parent, LottieObject** child, TVG_UNUSED float frameNo, TVG_UNUSED Inlist<RenderContext>& contexts, RenderContext* ctx)
++{
++    //the paths above this item (processed after it) are merged by its operation: a new merging shape collects them
++    ctx->mergeMode = static_cast<LottieMergePath*>(*child)->mode;
++    ctx->merging = nullptr;
++}
++
++
++//Applies the merge path operations to the shapes that collected their paths. The boolean operation is the application's.
++static void _merge(RenderContext* ctx)
++{
++    if (!_mergeHandler) return;
++    ARRAY_FOREACH(p, ctx->mergeShapes) {
++        auto& path = to<ShapeImpl>(*p)->rs.path;
++        if (path.cmds.count < 2 || path.pts.count < 2) continue;
++        std::vector<PathCommand> cmds;
++        std::vector<Point> pts;
++        if (!_mergeHandler(ctx->mergeMode, path.cmds.data, path.cmds.count, path.pts.data, path.pts.count, cmds, pts)) continue;
++        path.clear();
++        for (auto c : cmds) path.cmds.push(c);
++        for (auto& pt : pts) path.pts.push(pt);
++        PAINT((*p))->mark(RenderUpdateFlag::Path);
++    }
++}
++
++
+ void LottieBuilder::updateRepeater(TVG_UNUSED LottieGroup* parent, LottieObject** child, float frameNo, TVG_UNUSED Inlist<RenderContext>& contexts, RenderContext* ctx)
+ {
+     auto repeater = static_cast<LottieRepeater*>(*child);
+@@ -922,12 +953,17 @@ void LottieBuilder::updateChildren(LottieGroup* parent, float frameNo, Inlist<Re
+                     updateZigZag(parent, child, frameNo, contexts, ctx);
+                     break;
+                 }
++                case LottieObject::MergePath: {
++                    updateMergePath(parent, child, frameNo, contexts, ctx);
++                    break;
++                }
+                 default: break;
+             }
+ 
+             //stop processing for those invisible contents
+             if (stop || ctx->propagator->opacity() == 0) break;
+         }
++        if (ctx->mergeMode > 1) _merge(ctx);
+         delete(ctx);
+     }
+ }
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.h
+index 2353e43baca..1e9b5d41556 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieBuilder.h
+@@ -83,6 +83,8 @@ struct RenderContext
+     Array<RenderRepeater> repeaters;
+     Matrix* transform = nullptr;
+     LottieModifier* modifiers = nullptr;
++    Array<Shape*> mergeShapes;  //the merging shapes made after a merge path (mm) was seen: its operation is applied to them last
++    uint8_t mergeMode = 0;  //the operation of the merge path (2: add, 3: subtract, 4: intersect, 5: exclude intersections), 0 for none
+     RenderFragment fragment = ByNone;  //render context has been fragmented
+     bool reqFragment = false;  //requirement to fragment the render context
+ 
+@@ -103,6 +105,7 @@ struct RenderContext
+     RenderContext(const RenderContext& rhs, Shape* propagator, bool mergeable = false) : propagator(propagator)
+     {
+         if (mergeable) merging = rhs.merging;
++        else mergeMode = rhs.mergeMode;
+         propagator->ref();
+         repeaters = rhs.repeaters;
+         fragment = rhs.fragment;
+@@ -220,6 +223,7 @@ private:
+     void updateOffsetPath(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
+     void updatePuckerBloat(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
+     void updateZigZag(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
++    void updateMergePath(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
+ 
+     LottieExpressions* exps;
+ };
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+index 242d52a983b..c778b4c3fc0 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.cpp
+@@ -891,6 +891,20 @@ LottieZigZag* LottieParser::parseZigZag()
+     return zigzag;
+ }
+ 
++LottieMergePath* LottieParser::parseMergePath()
++{
++    auto mergePath = new LottieMergePath;
++
++    context.parent = mergePath;
++
++    while (auto key = nextObjectKey()) {
++        if (parseCommon(mergePath, key)) continue;
++        else if (KEY_AS("mm")) mergePath->mode = (uint8_t) getInt();
++        else skip();
++    }
++    return mergePath;
++}
++
+ LottieObject* LottieParser::parseObject(const char* type)
+ {
+     if (!strcmp(type, "gr")) return parseGroup();
+@@ -909,7 +923,7 @@ LottieObject* LottieParser::parseObject(const char* type)
+     else if (!strcmp(type, "pb")) return parsePuckerBloat();
+     else if (!strcmp(type, "op")) return parseOffsetPath();
+     else if (!strcmp(type, "zz")) return parseZigZag();
+-    else if (!strcmp(type, "mm")) TVGLOG("LOTTIE", "MergePath(mm) is not supported yet");
++    else if (!strcmp(type, "mm")) return parseMergePath();
+     else if (!strcmp(type, "tw")) TVGLOG("LOTTIE", "Twist(tw) is not supported yet");
+     return nullptr;
+ }
+diff --git a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.h b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.h
+index b247cfc2740..1e428eb8ccd 100644
+--- a/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.h
++++ b/thirdparty/thorvg/src/loaders/lottie/tvgLottieParser.h
+@@ -99,6 +99,7 @@ private:
+     LottieOffsetPath* parseOffsetPath();
+     LottiePuckerBloat* parsePuckerBloat();
+     LottieZigZag* parseZigZag();
++    LottieMergePath* parseMergePath();
+     LottieFont* parseFont();
+     void parseFontData(LottieFont* font, const char* data);
+     LottieMarker* parseMarker();

@@ -86,17 +86,6 @@ void TextEditor::add_text_command_items(PopupMenu *p_menu) {
 	add("html_ui/jump_to_matching", TTR("Jump to Matching Bracket or Tag"), EDIT_JUMP_TO_MATCH);
 }
 
-bool TextEditor::has_text_command(const StringName &p_meta) const {
-	const Variant command = code_editor->get_text_editor()->get_meta(p_meta, Variant());
-	return command.get_type() == Variant::CALLABLE && Callable(command).is_valid();
-}
-
-void TextEditor::run_text_command(const StringName &p_meta) {
-	if (has_text_command(p_meta)) {
-		Callable(code_editor->get_text_editor()->get_meta(p_meta)).call();
-	}
-}
-
 void TextEditor::_make_context_menu(bool p_selection, bool p_foldable, const Vector2 &p_position, bool p_show) {
 	TextEditorBase::_make_context_menu(p_selection, p_foldable, p_position, false);
 	if (has_text_command(SNAME("toggle_comment"))) {

@@ -277,6 +277,16 @@ uint64_t html_ui_hash_viewport_spec(const ViewportSpec &p_spec) {
 		mix(&p_spec.resolution, sizeof(float));
 		const uint8_t one = 1;
 		mix(&one, 1);
+		const uint8_t is_static = p_spec.is_static ? 1 : 0;
+		mix(&is_static, 1);
+		if (!p_spec.piece.is_empty()) {
+			mix(p_spec.piece.ptr(), sizeof(Vector3) * p_spec.piece.size());
+		}
+		if (p_spec.share_id != 0) {
+			mix(&p_spec.share_id, sizeof(uint64_t));
+			const uint8_t user = p_spec.share_user ? 1 : 0;
+			mix(&user, 1);
+		}
 	}
 	return h;
 }
@@ -514,15 +524,7 @@ String html_ui_filter_shader_code(bool p_backdrop) {
 // Compositing and Blending 1: the picture of a viewport layer (premultiplied, what the layer drew) over the backdrop, which is the
 // copy of the render target the engine made just before (screen_texture). Written over the target, so no blending is left to the
 // pipeline: the result is the premultiplied composite, with the blend function applied where both have colour.
-static const char *BLEND_SHADER = R"(
-shader_type canvas_item;
-render_mode unshaded, blend_disabled;
-
-uniform sampler2D picture : filter_linear, repeat_disable;
-uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
-uniform int blend_mode = 0;
-uniform float opacity = 1.0;
-
+static const char *BLEND_FUNCTIONS = R"(
 float lum(vec3 c) {
 	return dot(c, vec3(0.3, 0.59, 0.11));
 }
@@ -618,7 +620,19 @@ vec3 blend(int m, vec3 cb, vec3 cs) {
 	}
 	return vec3(blend_channel(m, cb.r, cs.r), blend_channel(m, cb.g, cs.g), blend_channel(m, cb.b, cs.b));
 }
+)";
 
+static const char *BLEND_SHADER_HEAD = R"(
+shader_type canvas_item;
+render_mode unshaded, blend_disabled;
+
+uniform sampler2D picture : filter_linear, repeat_disable;
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
+uniform int blend_mode = 0;
+uniform float opacity = 1.0;
+)";
+
+static const char *BLEND_SHADER_BODY = R"(
 void fragment() {
 	vec4 p = texture(picture, UV) * opacity; // premultiplied
 	vec4 b = textureLod(screen_texture, SCREEN_UV, 0.0); // premultiplied
@@ -652,7 +666,11 @@ String html_ui_picture_shader_code() {
 }
 
 String html_ui_blend_shader_code() {
-	return String(BLEND_SHADER);
+	return String(BLEND_SHADER_HEAD) + String(BLEND_FUNCTIONS) + String(BLEND_SHADER_BODY);
+}
+
+String html_ui_blend_functions_code() {
+	return String(BLEND_FUNCTIONS);
 }
 
 } // namespace HtmlUI

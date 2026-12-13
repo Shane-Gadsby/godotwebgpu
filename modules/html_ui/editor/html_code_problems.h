@@ -38,6 +38,7 @@
 
 class Button;
 class CodeEdit;
+class CodeTextEditor;
 class HtmlCodeEditor;
 class PanelContainer;
 class PopupMenu;
@@ -68,9 +69,11 @@ class HtmlCodeProblems : public Node {
 	Ref<HtmlUI::ProjectIndex> project_index; // Set by a test or a tool: read instead of the editor's own.
 	Ref<HtmlUI::LangDocument> problems_doc; // The document `entries` belong to.
 	Vector<Entry> entries;
+	int gutter = -1; // The text edit's gutter that marks the lines with a problem (task 316): the worst one's icon.
 	Vector<HtmlUI::LangDiagnostic> found; // From lang_find_problems().
 	Vector<HtmlUI::LangDiagnostic> extra; // From others (the contrast warnings).
 	Vector<HtmlUI::LangDiagnostic> merged_extra; // The extra ones for problems_doc.
+	ObjectID watched_sheet; // The .css file's resource in the cache (not held: a page that loads the file again must get a fresh one): a Theme sheet is read again when it changes, and its warnings change with it.
 
 	// The work in flight.
 	Mutex job_mutex;
@@ -92,12 +95,21 @@ class HtmlCodeProblems : public Node {
 	Vector<bool> menu_is_header; // Parallel to menu_fixes: the entry names a problem, the fixes below it are for it.
 	uint64_t menu_version = 0;
 
+	// The script editor's own status bar (task 222): the error and warning counts, the first error, and the buttons that open the list.
+	ObjectID status_bar_id;
+	bool status_errors_open = false;
+	bool status_warnings_open = false;
+	bool status_error_set = false; // this class put the status bar's error text
+
 	static void _job_thunk(void *p_self);
 	void _request();
 	void _job_done();
 	void _wait_for_job();
 	void _adopt(const Ref<HtmlUI::LangDocument> &p_doc, const Vector<HtmlUI::LangDiagnostic> &p_found);
 	void _rebuild_entries();
+	Vector<HtmlUI::LangDiagnostic> _theme_sheet_problems(const Ref<HtmlUI::LangDocument> &p_doc) const;
+	void _watch_sheet();
+	void _sheet_changed();
 	void _attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	void _document_changed();
 	void _colors_changed();
@@ -105,6 +117,10 @@ class HtmlCodeProblems : public Node {
 	void _gui_input(const Ref<InputEvent> &p_event);
 	void _draw_overlay();
 	void _update_badge();
+	CodeTextEditor *_get_status_bar();
+	void _update_status_bar(int p_errors, int p_warnings);
+	void _status_panel_requested(bool p_show, bool p_errors);
+	void _update_gutter();
 	void _update_list();
 	void _list_activated();
 	void _badge_pressed();
@@ -131,6 +147,8 @@ public:
 	// The problems of the last result (and the contrast ones), sorted by position, with the document they were found in.
 	const Vector<HtmlUI::LangDiagnostic> &get_found() const { return found; }
 	int get_problem_count() const { return entries.size(); }
+	// The gutter mark of a line (0-based, in the text): the severity of its worst problem, -1 for none. For tests.
+	int get_gutter_severity(int p_line) const;
 	int get_problem_count_of(HtmlUI::LangSeverity p_severity) const;
 	HtmlUI::LangDiagnostic get_problem(int p_index) const;
 	// 0-based line and column in the text now, -1 when the problem has no place there at the moment.
@@ -162,6 +180,8 @@ public:
 	bool is_list_visible() const { return list_open; }
 	Tree *get_list() const { return list; }
 	Button *get_badge() const { return badge; }
+	// The script editor's status bar this edit sits in (null for an edit in the HTML UI screen, which has none).
+	CodeTextEditor *get_status_bar() const;
 
 	HtmlCodeProblems();
 	~HtmlCodeProblems();

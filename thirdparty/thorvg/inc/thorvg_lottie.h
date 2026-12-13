@@ -1,6 +1,8 @@
 #ifndef _THORVG_LOTTIE_H_
 #define _THORVG_LOTTIE_H_
 
+#include <vector>
+#include <functional>
 #include "thorvg.h"
 
 namespace tvg
@@ -39,6 +41,9 @@ struct LottieAudioResolver
     bool        active;      ///< @c true while the layer is within its playback range.
     bool        embedded;    ///< @c true if @p src points to embedded audio data; @c false if it is a file path or URL.
 };
+
+/** @brief The boolean operation of merge paths, see LottieAnimation::mergePaths() (this fork). */
+using LottieMergeFunc = bool (*)(uint32_t mode, const PathCommand* cmds, uint32_t cmdCnt, const Point* pts, uint32_t ptsCnt, std::vector<PathCommand>& outCmds, std::vector<Point>& outPts);
 
 /**
  * @class LottieAnimation
@@ -241,6 +246,16 @@ struct TVG_API LottieAnimation final : Animation
      * @note Experimental API
      */
     Result resolver(std::function<void(const LottieAudioResolver& info, void* data)> func, void* data) noexcept;
+
+    /**
+     * @brief Sets the function that does the boolean operation of Lottie's merge paths (mm), for every animation (this fork).
+     *
+     * A group whose shapes are followed by a merge path with the mode 2 (add), 3 (subtract), 4 (intersect) or 5 (exclude intersections)
+     * hands its paths to @p func as one path of sub paths (every path of the group is one, the one nearest the merge path first),
+     * and draws the path it returns instead. Mode 1 (merge) needs no operation. @p func returns false to leave the paths as they are.
+     * Without a function merge paths are skipped.
+     */
+    static void mergePaths(LottieMergeFunc func) noexcept;
 
     /**
      * @brief Sets the master playback volume of the Lottie animation.

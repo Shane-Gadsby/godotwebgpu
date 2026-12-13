@@ -73,6 +73,7 @@ struct LayoutGridLine {
 struct LayoutGridTrack {
 	float start = 0;
 	float end = 0;
+	String label; // "1fr·312px" when the template said something other than the size it came to, else "312px"; empty without a template.
 };
 
 struct LayoutGridAreaRect {
@@ -96,6 +97,15 @@ struct LayoutGridGeometry {
 struct LayoutFlexItem {
 	Rect2 border;
 	float margin[4] = {}; // top, right, bottom, left.
+	int order = 0; // The `order` property: items are laid out by it.
+	float base_main = -1; // The flex base size as a border-box size along the main axis, px; below 0 when it is the content's.
+};
+
+// The flexing of one item: from where its base size ended to where its used size does, along the main axis.
+struct LayoutFlexArrow {
+	Point2 from;
+	Point2 to;
+	bool grow = false; // The item grew (flex-grow); otherwise it shrank.
 };
 
 struct LayoutFlexGeometry {
@@ -106,6 +116,7 @@ struct LayoutFlexGeometry {
 	Vector<Rect2> lines; // One per flex line: a single line spans the container's cross size.
 	Vector<Rect2> spaces; // Hatched: the gaps and the free space justify-content shares out, and the gaps between lines.
 	Vector<Rect2> separators; // Zero-width (or -height) rects: the middle of the space between two lines.
+	Vector<LayoutFlexArrow> arrows; // One per item whose used size is not its base size.
 };
 
 // A box model edit: the declarations to write, or an error to show.
@@ -129,9 +140,14 @@ public:
 	static LayoutTracks parse_tracks(const String &p_text);
 	// grid-template-areas as computed: `"head head" "nav main"`, `.` for a cell with no area. "none" gives no areas.
 	static Vector<LayoutGridArea> parse_areas(const String &p_text);
-	// The tracks and lines of a grid whose content box is p_content. p_justify and p_align are justify-content and align-content (the
-	// tracks start at the content box's edge unless they say centre or end), the gaps are used px.
-	static LayoutGridGeometry grid_geometry(const Rect2 &p_content, const String &p_columns, const String &p_rows, const String &p_areas, float p_column_gap, float p_row_gap, const String &p_justify = "normal", const String &p_align = "normal");
+	// The tracks and lines of a grid whose content box is p_content. p_justify and p_align are justify-content and align-content
+	// (centre, end and the space-* values move the tracks and widen the gutters; left and right are physical), the gaps are used px.
+	// p_rtl: the columns run from the right, so track 1 (and line 1) is the rightmost one.
+	static LayoutGridGeometry grid_geometry(const Rect2 &p_content, const String &p_columns, const String &p_rows, const String &p_areas, float p_column_gap, float p_row_gap, const String &p_justify = "normal", const String &p_align = "normal", bool p_rtl = false, const String &p_columns_specified = String(), const String &p_rows_specified = String());
+	// The label of each track: its size as the page used it, preceded by what the template wrote for it (`1fr·312px`) when that is
+	// not the same thing. p_specified is the declared grid-template-columns / -rows; one that cannot be matched with the used sizes
+	// track by track (auto-fill, auto-fit, subgrid) gives plain sizes.
+	static Vector<String> track_labels(const String &p_specified, const Vector<float> &p_used);
 	// "120px" for a track, "1.5px" at most two decimals.
 	static String format_size(float p_value);
 	// The label of a line under the overlay's setting: 0 hide the labels, 1 numbers, 2 names (one per text line). A line with no name
@@ -141,7 +157,7 @@ public:
 	// ---- Flex ----
 	// p_direction, p_wrap, p_justify: the computed values; p_gaps are the main-axis and cross-axis gap in px. p_items in document
 	// order (the flex items: not display none, not out of flow).
-	static LayoutFlexGeometry flex_geometry(const Rect2 &p_content, const String &p_direction, const String &p_wrap, const String &p_justify, const Vector<LayoutFlexItem> &p_items);
+	static LayoutFlexGeometry flex_geometry(const Rect2 &p_content, const String &p_direction, const String &p_wrap, const String &p_justify, const Vector<LayoutFlexItem> &p_items, bool p_rtl = false);
 
 	// ---- Box model ----
 	// The text of a box model field as a declaration. p_property: margin-top, padding-left, border-bottom-width, width or height.

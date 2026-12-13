@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+body { margin: 0; background: #fff }
+.m { position: absolute; background: linear-gradient(90deg, #1565c0, #e91e63) }
+#a { left: 20px; top: 20px; width: 170px; height: 130px; mask-image: shader(url(../shaders/rings.gdshader)) }
+#b { left: 210px; top: 20px; width: 170px; height: 130px; mask-image: shader(url(../shaders/rings.gdshader)); mask-size: 85px 65px }
+#c { left: 20px; top: 170px; width: 170px; height: 110px; mask-image: shader(url(../shaders/rings.gdshader)); mask-mode: luminance; background: #263238 }
+</style>
+<div class="m" id=a></div><div class="m" id=b></div><div class="m" id=c></div>

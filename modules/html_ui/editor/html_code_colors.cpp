@@ -124,6 +124,9 @@ void HtmlCodeColors::_attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) {
 	if (EditorStylesheetColors *project = EditorStylesheetColors::get_singleton()) {
 		project->connect(SNAME("changed"), callable_mp(this, &HtmlCodeColors::_project_variables_changed));
 	}
+	if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+		language->connect(SNAME("index_changed"), callable_mp(this, &HtmlCodeColors::_index_changed));
+	}
 	if (owner->get_document().is_valid()) {
 		_rebuild();
 	}
@@ -149,6 +152,24 @@ void HtmlCodeColors::_document_changed() {
 void HtmlCodeColors::_rebuild_later() {
 	rebuild_pending = false;
 	_rebuild();
+}
+
+void HtmlCodeColors::_index_changed() {
+	// The contrast of a page reads the style sheets it links: when one of them is analysed anew, the warnings are made again.
+	if (linked_paths.is_empty() || !document.is_valid()) {
+		return;
+	}
+	EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
+	const Ref<ProjectIndexSnapshot> snapshot = language ? language->get_snapshot() : Ref<ProjectIndexSnapshot>();
+	if (snapshot.is_null()) {
+		return;
+	}
+	for (int i = 0; i < linked_paths.size(); i++) {
+		if (snapshot->get_document(linked_paths[i]) != linked_documents[i]) {
+			_document_changed();
+			return;
+		}
+	}
 }
 
 void HtmlCodeColors::_project_variables_changed() {
@@ -246,7 +267,26 @@ void HtmlCodeColors::_rebuild() {
 		_rebuild_index(document);
 		spans = lang_find_colors(**document, &index);
 		problems = lang_find_contrast_problems(**document, spans);
-		problems.append_array(lang_find_cascade_contrast_problems(**document, spans, problems));
+		// The style sheets the page links, as the project index has them.
+		Vector<LangLinkedSheet> linked;
+		linked_documents.clear();
+		linked_paths.clear();
+		EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
+		const Ref<ProjectIndexSnapshot> snapshot = language ? language->get_snapshot() : Ref<ProjectIndexSnapshot>();
+		if (snapshot.is_valid()) {
+			for (const LangSheetLink &link : lang_find_sheet_links(**document)) {
+				LangLinkedSheet sheet;
+				sheet.link = link;
+				sheet.document = snapshot->get_document(link.path);
+				linked_paths.push_back(link.path);
+				linked_documents.push_back(sheet.document);
+				if (sheet.document.is_valid()) {
+					sheet.colors = lang_find_colors(**sheet.document, &index);
+					linked.push_back(sheet);
+				}
+			}
+		}
+		problems.append_array(lang_find_cascade_contrast_problems(**document, spans, problems, linked));
 		const LineIndex &lines = document->get_lines();
 		for (const LangColorSpan &s : spans) {
 			const LangPosition p = lines.position_at(s.range.begin);
@@ -539,6 +579,12 @@ void HtmlCodeColors::_gui_input(const Ref<InputEvent> &p_event) {
 			const int span = at.x >= 0 && at.y >= 0 ? find_color_at(at.y, at.x) : -1;
 			if (span >= 0 && _problem_for_span(span) >= 0 && at.x < span_columns[span] + spans[span].text.length()) {
 				tip = problems[_problem_for_span(span)].message;
+			}
+			// A warning that sits on a link to a style sheet (the text colour is in that sheet).
+			for (int i = 0; tip.is_empty() && i < problems.size(); i++) {
+				if (problem_lines[i] == at.y && at.x >= problem_columns[i] && at.x < problem_columns[i] + problems[i].range.length()) {
+					tip = problems[i].message;
+				}
 			}
 		}
 		if (tip != hover_tooltip) {

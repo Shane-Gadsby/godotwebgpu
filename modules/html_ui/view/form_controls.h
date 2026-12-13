@@ -31,6 +31,7 @@
 #pragma once
 
 #include "../dom/html_dom.h"
+#include "../layout/layout_frame.h"
 #include "../layout/layout_tree.h"
 #include "../paint/display_list.h"
 #include "../style/computed_style.h"
@@ -44,6 +45,8 @@
 class HtmlView;
 
 namespace HtmlUI {
+
+struct FindHighlights;
 
 // Native form controls (HTML Standard section 4.10): the editing state, the input handling and the painting of
 // <input> (text, password, number, email, search, url, tel, checkbox, radio, range, button types), <textarea>,
@@ -153,7 +156,12 @@ private:
 		bool has_ime = false;
 		float built_width = -1.0f;
 		float built_ascent = 0.0f; // The unscrolled position of the first line, for hit testing.
-		Rect2 content; // View space.
+		Rect2 content; // View space; in the control's own frame (to_logical) when it runs down the page.
+		// The frame of a control with a vertical writing mode (layout/layout_frame.h): what lines, content, selection_rects, caret_rect and
+		// ime_rects are measured in is its logical one, box-relative; to_page and to_logical turn that into the page's space and back.
+		uint8_t flow = 0;
+		FrameXf to_page;
+		FrameXf to_logical;
 		float line_height = 0.0f;
 		float ascent = 0.0f;
 		float text_height = 0.0f; // ascent + descent of the font; line_height may be larger (textarea line-height).
@@ -181,6 +189,8 @@ private:
 		Color placeholder_color;
 		Color selection_bg;
 		Color selection_fg;
+		Color find_bg = Color(1, 1, 0); // ::search-text and ::search-text:current backgrounds (find in page)
+		Color find_current_bg = Color(1, 0.588f, 0.196f);
 		bool has_selection_fg = false;
 	};
 
@@ -230,6 +240,7 @@ private:
 	int _line_of(const State &p_state, int p_index) const;
 	float _x_of(const State &p_state, int p_index) const;
 	int _index_at(const State &p_state, const Vector2 &p_view_pos) const;
+	int _index_at_frame(const State &p_state, const Vector2 &p_frame_pos) const;
 	int _move_horizontal(const Dom &p_dom, NodeId p_node, const String &p_value, int p_from, bool p_forward, bool p_word) const;
 	bool _text_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _undo_redo(HtmlView &p_view, NodeId p_node, State &p_state, bool p_redo);
@@ -333,7 +344,7 @@ private:
 	void _sync_bubble(HtmlView &p_view, NodeId p_node);
 
 	// Painting helpers.
-	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops) const;
+	void _paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Kind p_kind, Vector<PaintOp> &r_ops, const FindHighlights *p_find) const;
 
 	void _apply_ellipsis(Box &p_box, State &p_state, const ComputedStyle &p_style, bool p_active);
 	void _build_text(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, BoxId p_box, NodeId p_node, Kind p_kind, State &p_state, NodeId p_focused, bool p_fresh);
@@ -341,6 +352,8 @@ private:
 public:
 	static Kind kind_of(const Dom &p_dom, NodeId p_node);
 	static bool is_text_field(const Dom &p_dom, NodeId p_node); // KIND_TEXT or KIND_TEXTAREA
+	// The locale the fields of the date and time inputs are set out for ("en_AU"; empty: the operating system's, as Chrome follows its own).
+	static void set_datetime_locale_override(const String &p_locale);
 	static bool is_labelable(const Dom &p_dom, NodeId p_node);
 	static NodeId find_form(const Dom &p_dom, NodeId p_node); // The form owner (the `form` attribute or the nearest ancestor form).
 
@@ -451,7 +464,11 @@ public:
 	// true when the box tree was rebuilt since the last call.
 	void prepare(const Dom &p_dom, const StyleResult &p_styles, LayoutTree &p_tree, NodeId p_focused, bool p_layout_fresh);
 	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
-	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops) const;
+	// p_find: the find in page matches (a text field's matches are painted behind its text, as a text node's are).
+	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find = nullptr) const;
+	// The text find in page looks in for a control: what a text field or a textarea shows, its value or, while that is empty, its
+	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
+	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
 	void tick(HtmlView &p_view, double p_delta);
 	// The caret blinks while a text field has focus. Off, it stays visible (tests and golden screenshots: HtmlUITester).

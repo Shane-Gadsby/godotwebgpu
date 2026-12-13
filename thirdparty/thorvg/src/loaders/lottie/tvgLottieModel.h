@@ -277,7 +277,8 @@ struct LottieObject
         PuckerBloat,
         ZigZag,
         TextRange,
-        Audio
+        Audio,
+        MergePath
     };
 
     LottieObject(Type type) : type(type) {}
@@ -431,8 +432,11 @@ struct LottieFont
 
     void prepare()
     {
-        if (path) Text::load(b64src);
-        else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
+        if (path) {
+#ifdef THORVG_LOTTIE_EXTERNAL_ASSETS
+            Text::load(b64src);
+#endif
+        } else TextImpl::load(name, b64src, size, mime, Ownership::Transfer);
     }
 };
 
@@ -1058,6 +1062,13 @@ struct LottieZigZag : LottieObject
     LottieFloat amplitude = 0.0f;
     LottieInteger frequency = 0;
     LottieInteger point = 1; //1: corner, 2: smooth
+};
+
+struct LottieMergePath : LottieObject
+{
+    LottieMergePath() : LottieObject(LottieObject::MergePath) {}
+
+    uint8_t mode = 1;  //1: merge, 2: add, 3: subtract, 4: intersect, 5: exclude intersections
 };
 
 struct LottieGroup : LottieObject, LottieRenderPooler<tvg::Shape>

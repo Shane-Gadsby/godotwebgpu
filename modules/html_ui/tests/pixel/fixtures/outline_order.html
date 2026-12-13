@@ -1,0 +1,13 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.q{position:absolute;width:200px;height:150px}
+.b{margin:30px;width:50px;height:50px;background:#ccc;outline:16px solid #e53935}
+.o{position:absolute;background:#1e40ff}
+</style></head><body>
+<!-- an outline is painted before the positioned boxes above the content it belongs to, whether the box is a layer or not -->
+<div class=q style="left:0;top:0"><div class=b></div><div class=o style="left:60px;top:20px;width:40px;height:70px"></div></div>
+<div class=q style="left:200px;top:0"><div class=b style="position:relative"><div class=o style="left:25px;top:10px;width:50px;height:28px"></div></div></div>
+<!-- the outline of what is inside an overflow clip is clipped by it -->
+<div class=q style="left:0;top:150px;overflow:hidden"><div style="margin:14px;width:100px;height:100px;overflow:hidden;background:#ddd"><div style="margin:30px;width:50px;height:50px;background:#43a047;outline:16px solid #e53935"></div></div></div>
+<div class=q style="left:200px;top:150px"><div class=b><div style="position:relative;margin-left:25px;width:50px;height:28px;background:#1e40ff"></div></div></div>
+</body></html>

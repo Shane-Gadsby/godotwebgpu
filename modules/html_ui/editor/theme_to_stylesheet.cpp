@@ -30,6 +30,8 @@
 
 #include "theme_to_stylesheet.h"
 
+#include "../language/lang_document.h"
+#include "../language/lang_format.h"
 #include "../theme/theme_stylesheet.h"
 #include "../view/css_style_sheet.h"
 
@@ -651,6 +653,7 @@ public:
 	HashMap<String, int> type_family; // Every theme type (and variation) to its family.
 	HashMap<uint64_t, String> resource_urls;
 	HashMap<String, uint64_t> asset_names;
+	HashMap<uint64_t, Ref<Resource>> saved_assets; // What was saved for a resource, read back from its file and held (see resource_url)
 	Vector<Face> faces;
 	HashSet<String> face_names;
 	HashMap<int, BoxPlan> box_plans;
@@ -698,13 +701,33 @@ public:
 			asset_names[file.to_lower()] = id;
 			const String full = assets_dir.path_join(file);
 			DirAccess::make_dir_recursive_absolute(assets_dir);
-			const Error err = ResourceSaver::save(p_res, full);
+			// A font variation of a font file would embed the whole file, once for each variation (a dozen of them in the editor's own
+			// theme, two seconds each): the file is saved once and the variation, copied, refers to it.
+			Ref<Resource> to_save = p_res;
+			if (const FontVariation *variation = Object::cast_to<FontVariation>(p_res.ptr())) {
+				Ref<Font> base = variation->get_base_font();
+				if (Object::cast_to<FontFile>(base.ptr()) && !is_file(base)) {
+					resource_url(base, p_hint + "-base", String(), r_error);
+					if (!r_error.is_empty()) {
+						return String();
+					}
+					if (const Ref<Resource> *saved = saved_assets.getptr(base->get_instance_id())) {
+						Ref<FontVariation> copy = p_res->duplicate();
+						copy->set_base_font(*saved);
+						to_save = copy;
+					}
+				}
+			}
+			const Error err = ResourceSaver::save(to_save, full);
 			if (err != OK) {
 				r_error = vformat("could not save %s (error %d)", full, (int)err);
 				return String();
 			}
-			// A copy loaded earlier from this path must not stand in for the file just written.
-			ResourceLoader::load(full, "", ResourceLoader::CACHE_MODE_REPLACE);
+			// A copy loaded earlier from this path must not stand in for the file just written. It is kept for the whole conversion: a
+			// resource nobody holds leaves the cache, and the importer would read the file again on each of its rounds (a theme of 1,200
+			// icons spent three minutes in that).
+			Ref<Resource> loaded = ResourceLoader::load(full, "", ResourceLoader::CACHE_MODE_REPLACE);
+			saved_assets[id] = loaded;
 			result.files.push_back(full);
 			url = assets_name + "/" + file;
 		}
@@ -1076,7 +1099,7 @@ public:
 						it.skip_why = "a negative font size";
 					} else if (kind == Theme::DATA_TYPE_COLOR && !_colour_range_ok((Color)it.value)) {
 						it.route = Item::ROUTE_SKIP;
-						it.skip_why = "a colour outside 0 to 1, which CSS clamps";
+						it.skip_why = "a colour with a negative channel, or an alpha outside 0 to 1, which CSS cannot hold";
 					}
 					Theme::DataType known_kind;
 					const bool target_ok = f.selectable && f.targets[ti].selectable;
@@ -1105,8 +1128,10 @@ public:
 		}
 	}
 
+	// A channel above 1 (HDR) is written as color(srgb ...) and read back as it is by the Theme sheet; a negative one and an alpha outside
+	// 0 to 1 are not colours CSS has.
 	static bool _colour_range_ok(const Color &p_c) {
-		return p_c.r >= 0 && p_c.r <= 1 && p_c.g >= 0 && p_c.g <= 1 && p_c.b >= 0 && p_c.b <= 1 && p_c.a >= 0 && p_c.a <= 1;
+		return p_c.r >= 0 && p_c.g >= 0 && p_c.b >= 0 && p_c.a >= 0 && p_c.a <= 1;
 	}
 
 	// ---- Variables ----
@@ -1802,6 +1827,18 @@ ThemeToStylesheet::Result ThemeToStylesheet::convert(const Ref<Theme> &p_theme, 
 	}
 	DirAccess::make_dir_recursive_absolute(exporter.css_dir);
 	exporter.run();
+	if (exporter.result.error == OK && p_options.format) {
+		// The formatter the editor's Reformat Code uses, under the project's .editorconfig, so the sheet is laid out as every other
+		// sheet of the project is. It only changes white space and refuses a text that would read differently.
+		LangFormatOptions defaults;
+		defaults.indent = "\t";
+		const LangFormatOptions options = lang_format_options_for_path(p_css_path, defaults);
+		const Ref<LangDocument> doc = LangDocument::analyse(p_css_path, exporter.result.css);
+		const LangFormatResult formatted = lang_format(**doc, options);
+		if (formatted.error == OK && !formatted.text.is_empty()) {
+			exporter.result.css = formatted.text;
+		}
+	}
 	if (exporter.result.error == OK) {
 		Ref<FileAccess> file = FileAccess::open(p_css_path, FileAccess::WRITE);
 		if (file.is_null()) {

@@ -185,6 +185,7 @@ public:
 	HtmlUIKeyframesPanel *get_keyframes_panel() const { return keyframes; }
 	void set_write_to_rule(bool p_rule);
 	bool is_writing_to_rule() const;
+	bool is_snap_enabled() const;
 	// Tests: what a click on the toolbar and in the DOM tree does.
 	void set_visual_editing(bool p_on);
 	void set_snap(bool p_on);

@@ -47,6 +47,8 @@ namespace HtmlUI {
 struct ScrollbarArrow {
 	Rect2 rect; // its bounding box (9 x 5, 6 x 3 on a thin bar; turned for a horizontal bar; smaller on a short bar); zero size draws none
 	int tip = 1; // the width of the row at the tip: each row after it is 2 wider
+	int sizes[3] = { 0, 0, 0 }; // a bar too short for that: the width of each row, in the order of the bar (size_count of them)
+	int size_count = 0;
 	int direction = 0; // 0 up, 1 down, 2 left, 3 right
 	bool pressed = false; // a pressed arrow loses its base row
 	bool thin = false;
@@ -96,6 +98,10 @@ struct FindRange {
 struct FindHighlights {
 	HashMap<BoxId, Vector<FindRange>> boxes;
 };
+// What ::search-text and ::search-text:current give a match (find in page): the background (Chrome's yellow and orange when the sheet has none)
+// and, where it sets one, the text colour. `node` is the element a match's text belongs to.
+Color find_match_background(const struct StyleResult *p_styles, NodeId p_node, bool p_current);
+bool find_match_color(const class Dom &p_dom, const struct StyleResult *p_styles, NodeId p_node, bool p_current, Color &r_color);
 static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
 static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
 
@@ -118,6 +124,8 @@ struct DisplayListContext {
 	float raster_scale = 1.0f; // device pixels per CSS px: SVG is rasterised at this scale
 	const struct TextFxFrame *text_fx = nullptr; // the texts with a typewriter or text effects (paint/text_fx_frame.h); null: none
 	const FindHighlights *find = nullptr; // find in page matches (HtmlView::find_text()); null: none
+	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
+	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
 };
 

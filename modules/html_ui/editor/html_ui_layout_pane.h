@@ -96,6 +96,8 @@ public:
 	Vector<String> describe() const;
 	// The text of every label the last draw wrote.
 	Vector<String> get_label_texts() const;
+	// The flexing arrows of every flex overlay (a tick and an arrow per item that grew or shrank from its base size).
+	int get_arrow_count() const;
 
 	HtmlUILayoutOverlay();
 };

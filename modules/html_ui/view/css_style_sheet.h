@@ -45,6 +45,7 @@ class CssStyleSheet : public Resource {
 	mutable bool data_valid = false;
 	bool has_limits = false; // Set by the view that made the sheet (<style>, add_stylesheet_string()): its caps, not the project's.
 	HtmlUI::Limits limits;
+	Ref<RefCounted> theme_cache; // What a Theme made of this sheet last time (theme/theme_stylesheet.cpp), freed with the sheet.
 
 	void _parse() const;
 
@@ -59,4 +60,7 @@ public:
 	// The parsed sheet. The reference stays valid until the source changes (the engine is told through `changed`).
 	const HtmlUI::CssStyleSheetData &get_data() const;
 	PackedStringArray get_errors() const;
+
+	Ref<RefCounted> get_theme_cache() const { return theme_cache; }
+	void set_theme_cache(const Ref<RefCounted> &p_cache) { theme_cache = p_cache; }
 };

@@ -314,7 +314,6 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] a selector card: specificity of the whol
 	Ref<ProjectIndex> index;
 	const LangHoverContext context = context_of(files, index);
 	const String css = files["res://a.css"];
-	Vector<String> checks;
 
 	const LangHoverCard card = hover("res://a.css", css, ".card", 1, 0, context);
 	REQUIRE_EQ(card.kind, LANG_HOVER_CLASS);

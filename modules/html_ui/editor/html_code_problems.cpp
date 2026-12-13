@@ -30,14 +30,20 @@
 
 #include "html_code_problems.h"
 
+#include "../theme/theme_stylesheet.h"
 #include "editor_html_language.h"
 #include "html_code_colors.h"
 #include "html_code_editor.h"
+#include "html_navigation.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/io/resource.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/string/char_utils.h"
+#include "editor/editor_string_names.h"
+#include "editor/gui/code_editor.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -46,6 +52,7 @@
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/tree.h"
 #include "scene/resources/style_box_flat.h"
+#include "scene/resources/texture.h"
 
 using namespace HtmlUI;
 
@@ -64,8 +71,11 @@ void HtmlCodeProblems::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_problem_rect", "index"), &HtmlCodeProblems::get_problem_rect);
 	ClassDB::bind_method(D_METHOD("get_problem_tooltip", "index"), &HtmlCodeProblems::get_problem_tooltip);
 	ClassDB::bind_method(D_METHOD("show_quick_fixes"), &HtmlCodeProblems::show_quick_fixes);
+	ClassDB::bind_method(D_METHOD("get_gutter_severity", "line"), &HtmlCodeProblems::get_gutter_severity);
 	ClassDB::bind_method(D_METHOD("set_list_visible", "visible"), &HtmlCodeProblems::set_list_visible);
 	ClassDB::bind_method(D_METHOD("is_list_visible"), &HtmlCodeProblems::is_list_visible);
+	ClassDB::bind_method(D_METHOD("get_list"), &HtmlCodeProblems::get_list);
+	ClassDB::bind_method(D_METHOD("get_badge"), &HtmlCodeProblems::get_badge);
 	ADD_SIGNAL(MethodInfo("problems_changed"));
 }
 
@@ -131,6 +141,7 @@ LangProblemOptions HtmlCodeProblems::_read_options() const {
 		options.unknown_names = get("html_ui/editor/problems/unknown_names", true);
 		options.unused_rules = get("html_ui/editor/problems/unused_rules", true);
 		options.duplicate_properties = get("html_ui/editor/problems/duplicate_properties", true);
+		options.missing_files = get("html_ui/editor/problems/missing_files", true);
 	}
 	return options;
 }
@@ -225,6 +236,7 @@ void HtmlCodeProblems::_job_done() {
 
 void HtmlCodeProblems::_adopt(const Ref<LangDocument> &p_doc, const Vector<LangDiagnostic> &p_found) {
 	problems_doc = p_doc;
+	_watch_sheet();
 	found = p_found;
 	_rebuild_entries();
 }
@@ -245,6 +257,9 @@ void HtmlCodeProblems::_rebuild_entries() {
 	// The extra ones were made for the editor's document: they are only placed when it is the one the problems are for.
 	if (owner && owner->get_document() == problems_doc) {
 		for (const LangDiagnostic &d : extra) {
+			all.push_back(d);
+		}
+		for (const LangDiagnostic &d : _theme_sheet_problems(problems_doc)) {
 			all.push_back(d);
 		}
 	}
@@ -270,6 +285,7 @@ void HtmlCodeProblems::_rebuild_entries() {
 		entries.push_back(e);
 	}
 	_update_badge();
+	_update_gutter();
 	if (list_open) {
 		_update_list();
 	}
@@ -279,6 +295,90 @@ void HtmlCodeProblems::_rebuild_entries() {
 	emit_signal(SNAME("problems_changed"));
 }
 
+// A .css file that a Theme reads (Theme.stylesheet, the project theme, or an @import of one) is told what that Theme could not make of
+// it: a rule it has no theme item for, a gradient no StyleBox draws. The warnings are the Themes' own, as of their last resolve.
+Vector<LangDiagnostic> HtmlCodeProblems::_theme_sheet_problems(const Ref<LangDocument> &p_doc) const {
+	Vector<LangDiagnostic> result;
+	if (p_doc.is_null() || p_doc->get_file_kind() != FILE_CSS || p_doc->get_path().is_empty()) {
+		return result;
+	}
+	HashSet<String> warnings;
+	ThemeStylesheet::collect_warnings(warnings);
+	const String &text = p_doc->get_text();
+	const LineIndex &lines = p_doc->get_lines();
+	for (const String &warning : warnings) {
+		// "path:line: message", where the path has colons of its own (res://).
+		int at = -1;
+		int line = 0;
+		for (int i = 0; i + 1 < warning.length(); i++) {
+			if (warning[i] != ':' || !is_digit(warning[i + 1])) {
+				continue;
+			}
+			int j = i + 1;
+			int value = 0;
+			while (j < warning.length() && is_digit(warning[j])) {
+				value = value * 10 + (warning[j] - '0');
+				j++;
+			}
+			if (j + 1 < warning.length() && warning[j] == ':' && warning[j + 1] == ' ') {
+				at = i;
+				line = value;
+				break;
+			}
+		}
+		if (at <= 0 || line < 1 || warning.substr(0, at) != p_doc->get_path()) {
+			continue;
+		}
+		const int start = lines.get_line_start(line - 1);
+		const int end = lines.get_line_end(line - 1, text);
+		int begin = start;
+		while (begin < end && (text[begin] == ' ' || text[begin] == '\t')) {
+			begin++;
+		}
+		if (end <= begin) {
+			continue;
+		}
+		LangDiagnostic d;
+		d.severity = SEVERITY_WARNING;
+		d.range = LangRange{ begin, end };
+		d.code = "css.theme-sheet";
+		d.message = warning.substr(warning.find(": ", at) + 2);
+		result.push_back(d);
+	}
+	return result;
+}
+
+// The sheet's own file is a resource when a Theme (or a page) loaded it: its `changed` is the moment the Themes read it again.
+void HtmlCodeProblems::_watch_sheet() {
+	ObjectID id;
+	if (owner && owner->get_document().is_valid() && owner->get_document()->get_file_kind() == FILE_CSS) {
+		const String path = owner->get_document()->get_path();
+		if (!path.is_empty() && ResourceCache::has(path)) {
+			const Ref<Resource> sheet = ResourceCache::get_ref(path);
+			if (sheet.is_valid()) {
+				id = sheet->get_instance_id();
+			}
+		}
+	}
+	if (id == watched_sheet) {
+		return;
+	}
+	const Callable changed = callable_mp(this, &HtmlCodeProblems::_sheet_changed);
+	if (Resource *old = Object::cast_to<Resource>(ObjectDB::get_instance(watched_sheet))) {
+		old->disconnect_changed(changed);
+	}
+	watched_sheet = id;
+	if (Resource *now = Object::cast_to<Resource>(ObjectDB::get_instance(id))) {
+		now->connect_changed(changed, CONNECT_DEFERRED);
+	}
+}
+
+void HtmlCodeProblems::_sheet_changed() {
+	if (problems_doc.is_valid()) {
+		_rebuild_entries();
+	}
+}
+
 void HtmlCodeProblems::_document_changed() {
 	if (!owner || !owner->is_active()) {
 		if (!entries.is_empty() || problems_doc.is_valid()) {
@@ -286,6 +386,7 @@ void HtmlCodeProblems::_document_changed() {
 			found.clear();
 			entries.clear();
 			_update_badge();
+			_update_gutter();
 			edit->queue_redraw();
 		}
 		return;
@@ -381,7 +482,7 @@ Vector<int> HtmlCodeProblems::_entries_at(int p_text_line, int p_text_column, bo
 }
 
 static bool code_has_fixes(const String &p_code) {
-	return p_code != "css.low-contrast" && p_code != "css.syntax" && p_code != "css.invalid-selector" && !p_code.begins_with("html.interpolation") && p_code != "html.unterminated-tag" && p_code != "html.unterminated-attribute";
+	return p_code != "css.low-contrast" && p_code != "css.theme-sheet" && p_code != "css.syntax" && p_code != "css.invalid-selector" && !p_code.begins_with("html.interpolation") && p_code != "html.unterminated-tag" && p_code != "html.unterminated-attribute";
 }
 
 String HtmlCodeProblems::_tooltip_text_for(const Vector<int> &p_entries) const {
@@ -617,15 +718,22 @@ bool HtmlCodeProblems::show_quick_fixes() {
 void HtmlCodeProblems::_menu_id_pressed(int p_id) {
 	ERR_FAIL_INDEX(p_id, menu_fixes.size());
 	const LangQuickFix fix = menu_fixes[p_id];
-	if (menu_is_header[p_id] || fix.edits.is_empty()) {
+	if (menu_is_header[p_id] || (fix.edits.is_empty() && fix.file_edits.is_empty())) {
 		return;
 	}
 	const Ref<LangDocument> doc = owner->get_current_document();
 	if (doc->get_version() != menu_version) {
 		return; // The text changed under the menu.
 	}
-	apply_quick_fix(fix, doc);
-	edit->grab_focus();
+	if (!fix.edits.is_empty()) {
+		apply_quick_fix(fix, doc);
+		edit->grab_focus();
+	}
+	if (!fix.file_edits.is_empty()) {
+		String report;
+		const bool ok = HtmlNavigation::apply_file_edits(fix.file_edits, report);
+		HtmlNavigation::notify(report, !ok);
+	}
 }
 
 void HtmlCodeProblems::apply_quick_fix(const LangQuickFix &p_fix, const Ref<LangDocument> &p_doc) {
@@ -663,13 +771,144 @@ void HtmlCodeProblems::apply_quick_fix(const LangQuickFix &p_fix, const Ref<Lang
 
 // ---- The list ----
 
+void HtmlCodeProblems::_update_gutter() {
+	if (!edit) {
+		return;
+	}
+	if (gutter < 0) {
+		if (entries.is_empty()) {
+			return; // Nothing to mark, and no gutter made for it.
+		}
+		gutter = edit->get_gutter_count();
+		edit->add_gutter();
+		edit->set_gutter_name(gutter, "html_ui_problems");
+		edit->set_gutter_type(gutter, TextEdit::GUTTER_TYPE_ICON);
+		edit->set_gutter_clickable(gutter, false);
+		edit->set_gutter_overwritable(gutter, false);
+	}
+	const char *icons[] = { "StatusError", "StatusWarning", "NodeInfo", "NodeInfo" };
+	Vector<int> worst;
+	worst.resize_initialized(edit->get_line_count());
+	for (int i = 0; i < worst.size(); i++) {
+		worst.write[i] = -1;
+	}
+	for (const Entry &e : entries) {
+		const int line = _text_line_of(e);
+		if (line >= 0 && line < worst.size() && (worst[line] < 0 || e.problem.severity < worst[line])) {
+			worst.write[line] = e.problem.severity;
+		}
+	}
+	bool any = false;
+	for (int l = 0; l < worst.size(); l++) {
+		if (worst[l] >= 0) {
+			any = true;
+			edit->set_line_gutter_icon(l, gutter, edit->get_theme_icon(StringName(icons[worst[l]]), EditorStringName(EditorIcons)));
+			edit->set_line_gutter_item_color(l, gutter, worst[l] == SEVERITY_ERROR || worst[l] == SEVERITY_WARNING ? Color(1, 1, 1) : Color(1, 1, 1, 0.6));
+		} else {
+			edit->set_line_gutter_icon(l, gutter, Ref<Texture2D>());
+		}
+	}
+	edit->set_gutter_draw(gutter, any);
+	if (any) {
+		edit->set_gutter_width(gutter, int(edit->get_line_height()));
+	}
+}
+
+int HtmlCodeProblems::get_gutter_severity(int p_line) const {
+	if (!edit || gutter < 0 || p_line < 0 || p_line >= edit->get_line_count() || edit->get_line_gutter_icon(p_line, gutter).is_null()) {
+		return -1;
+	}
+	int worst = -1;
+	for (const Entry &e : entries) {
+		if (_text_line_of(e) == p_line && (worst < 0 || e.problem.severity < worst)) {
+			worst = e.problem.severity;
+		}
+	}
+	return worst;
+}
+
+CodeTextEditor *HtmlCodeProblems::get_status_bar() const {
+	if (CodeTextEditor *known = Object::cast_to<CodeTextEditor>(ObjectDB::get_instance(status_bar_id))) {
+		return known;
+	}
+	for (Node *n = edit ? edit->get_parent() : nullptr; n; n = n->get_parent()) {
+		if (CodeTextEditor *bar = Object::cast_to<CodeTextEditor>(n)) {
+			return bar;
+		}
+	}
+	return nullptr;
+}
+
+CodeTextEditor *HtmlCodeProblems::_get_status_bar() {
+	CodeTextEditor *bar = get_status_bar();
+	if (bar && bar->get_instance_id() != status_bar_id) {
+		status_bar_id = bar->get_instance_id();
+		bar->connect(SNAME("show_errors_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(true));
+		bar->connect(SNAME("show_warnings_panel"), callable_mp(this, &HtmlCodeProblems::_status_panel_requested).bind(false));
+	}
+	return bar;
+}
+
+// The script editor lists a script's errors and warnings in its status bar (a button each with a count, the first error beside them)
+// and a panel under the text those buttons open. An .html or .css file in it gets the same: the counts and the first error are set
+// here, and the buttons open this class's list, which holds every problem, notes and hints too.
+void HtmlCodeProblems::_update_status_bar(int p_errors, int p_warnings) {
+	CodeTextEditor *bar = _get_status_bar();
+	if (!bar) {
+		return;
+	}
+	bar->set_error_count(p_errors);
+	bar->set_warning_count(p_warnings);
+	if (p_errors == 0) {
+		status_errors_open = false;
+	}
+	if (p_warnings == 0) {
+		status_warnings_open = false;
+	}
+	int first = -1;
+	for (int i = 0; i < entries.size() && first < 0; i++) {
+		if (entries[i].problem.severity == SEVERITY_ERROR) {
+			first = i;
+		}
+	}
+	if (first >= 0) {
+		const Point2i at = get_problem_position(first);
+		bar->set_error(entries[first].problem.message.replace("[", "[lb]"));
+		bar->set_error_pos(at.x >= 0 ? at.x : entries[first].line, at.y >= 0 ? at.y : entries[first].column);
+		status_error_set = true;
+	} else if (status_error_set) {
+		bar->set_error("");
+		status_error_set = false;
+	}
+}
+
+void HtmlCodeProblems::_status_panel_requested(bool p_show, bool p_errors) {
+	(p_errors ? status_errors_open : status_warnings_open) = p_show;
+	set_list_visible(status_errors_open || status_warnings_open);
+}
+
 void HtmlCodeProblems::_update_badge() {
+	int errors = 0;
+	int warnings = 0;
+	for (const Entry &e : entries) {
+		errors += e.problem.severity == SEVERITY_ERROR ? 1 : 0;
+		warnings += e.problem.severity == SEVERITY_WARNING ? 1 : 0;
+	}
+	_update_status_bar(errors, warnings);
+	const bool in_status_bar = (errors > 0 || warnings > 0) && get_status_bar();
 	if (entries.is_empty()) {
 		if (badge) {
 			badge->hide();
 		}
 		if (list_open) {
 			set_list_visible(false);
+		}
+		return;
+	}
+	if (in_status_bar) {
+		// The script editor's own buttons show the counts; the badge is only for a file with notes and hints and nothing else.
+		if (badge) {
+			badge->hide();
 		}
 		return;
 	}

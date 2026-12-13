@@ -319,10 +319,6 @@ Cache &cache() {
 	return c;
 }
 
-bool is_dimension_unit_char(char32_t p_c) {
-	return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || p_c == '%';
-}
-
 // The engine's verdict on `property: value`, from the same entry the cascade and css_lint use.
 bool probe_valid(const String &p_property, const String &p_value) {
 	Vector<CssDeclaration> declarations;

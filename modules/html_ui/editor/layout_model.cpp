@@ -96,6 +96,81 @@ LayoutTracks LayoutModel::parse_tracks(const String &p_text) {
 	return out;
 }
 
+// The top-level words of a track list as written: names in brackets are dropped, a function stays one word.
+static Vector<String> _specified_tracks(const String &p_text) {
+	Vector<String> out;
+	const String text = p_text.strip_edges();
+	String word;
+	int depth = 0;
+	bool in_names = false;
+	for (int i = 0; i < text.length(); i++) {
+		const char32_t c = text[i];
+		if (c == '[' && depth == 0) {
+			in_names = true;
+			continue;
+		}
+		if (c == ']' && in_names) {
+			in_names = false;
+			continue;
+		}
+		if (in_names) {
+			continue;
+		}
+		if (c == '(') {
+			depth++;
+		} else if (c == ')') {
+			depth = MAX(0, depth - 1);
+		}
+		if ((c == ' ' || c == '\t' || c == '\n') && depth == 0) {
+			if (!word.is_empty()) {
+				out.push_back(word);
+				word = String();
+			}
+			continue;
+		}
+		word += c;
+	}
+	if (!word.is_empty()) {
+		out.push_back(word);
+	}
+	return out;
+}
+
+Vector<String> LayoutModel::track_labels(const String &p_specified, const Vector<float> &p_used) {
+	Vector<String> words = _specified_tracks(p_specified);
+	// repeat(3, 1fr 2fr) as the tracks it makes; the auto repeats make as many as fit, which the words cannot say.
+	Vector<String> expanded;
+	bool expandable = true;
+	for (const String &w : words) {
+		if (w.begins_with("repeat(") && w.ends_with(")")) {
+			const String inner = w.substr(7, w.length() - 8);
+			const int comma = inner.find_char(',');
+			const int count = comma > 0 ? inner.substr(0, comma).strip_edges().to_int() : 0;
+			if (count <= 0) {
+				expandable = false;
+				break;
+			}
+			const Vector<String> body = _specified_tracks(inner.substr(comma + 1));
+			for (int k = 0; k < count; k++) {
+				expanded.append_array(body);
+			}
+		} else {
+			expanded.push_back(w);
+		}
+	}
+	Vector<String> out;
+	const bool matches = expandable && expanded.size() == p_used.size();
+	for (int i = 0; i < p_used.size(); i++) {
+		const String used = format_size(p_used[i]);
+		if (!matches || expanded[i] == used || expanded[i] == format_number(p_used[i])) {
+			out.push_back(used);
+		} else {
+			out.push_back(expanded[i] + String::utf8("·") + used);
+		}
+	}
+	return out;
+}
+
 Vector<LayoutGridArea> LayoutModel::parse_areas(const String &p_text) {
 	Vector<LayoutGridArea> out;
 	const String text = p_text.strip_edges();
@@ -146,18 +221,41 @@ Vector<LayoutGridArea> LayoutModel::parse_areas(const String &p_text) {
 	return out;
 }
 
-// Where the first track starts, for justify-content / align-content values that put the tracks in the middle or at the end.
-static float _distribution_offset(const String &p_value, float p_free) {
-	if (p_free <= 0) {
-		return 0;
+// What justify-content / align-content does to the tracks of one axis (CSS Box Alignment): where the first track starts past the
+// content edge, and the space added to every gap between two tracks. A value of left or right is physical, so the axis direction
+// decides whether it is the start or the end; a container with no free space (or too many tracks) keeps the tracks at the start.
+struct Distribution {
+	float offset = 0;
+	float extra_gap = 0;
+};
+
+static Distribution _distribute(const String &p_value, float p_free, int p_count, bool p_reverse) {
+	Distribution out;
+	if (p_free <= 0 || p_count <= 0) {
+		return out;
 	}
-	if (p_value == "center") {
-		return p_free / 2;
+	String value = p_value;
+	if (value == "left") {
+		value = p_reverse ? "end" : "start";
+	} else if (value == "right") {
+		value = p_reverse ? "start" : "end";
+	} else if (value == "flex-end") {
+		value = "end";
 	}
-	if (p_value == "end" || p_value == "flex-end" || p_value == "right") {
-		return p_free;
+	if (value == "center") {
+		out.offset = p_free / 2;
+	} else if (value == "end") {
+		out.offset = p_free;
+	} else if (value == "space-between") {
+		out.extra_gap = p_count > 1 ? p_free / (p_count - 1) : 0;
+	} else if (value == "space-around") {
+		out.extra_gap = p_free / p_count;
+		out.offset = out.extra_gap / 2;
+	} else if (value == "space-evenly") {
+		out.extra_gap = p_free / (p_count + 1);
+		out.offset = out.extra_gap;
 	}
-	return 0;
+	return out;
 }
 
 // The tracks and lines of one axis, from `p_origin`.
@@ -190,7 +288,28 @@ static void _grid_axis(const LayoutTracks &p_tracks, float p_origin, float p_gap
 	}
 }
 
-LayoutGridGeometry LayoutModel::grid_geometry(const Rect2 &p_content, const String &p_columns, const String &p_rows, const String &p_areas, float p_column_gap, float p_row_gap, const String &p_justify, const String &p_align) {
+// A right-to-left grid is laid out left to right as if it were not, and mirrored across the content box: track 1 is the rightmost.
+static void _mirror_axis(float p_left, float p_right, Vector<LayoutGridTrack> &r_tracks, Vector<LayoutGridLine> &r_lines, Vector<Vector<float>> &r_gaps) {
+	auto mirror = [&](float p_x) { return p_left + p_right - p_x; };
+	for (LayoutGridTrack &t : r_tracks) {
+		const float start = mirror(t.end);
+		const float end = mirror(t.start);
+		t.start = start;
+		t.end = end;
+	}
+	for (LayoutGridLine &l : r_lines) {
+		l.before = mirror(l.before);
+		l.after = mirror(l.after);
+	}
+	for (Vector<float> &g : r_gaps) {
+		const float a = mirror(g[1]);
+		const float b = mirror(g[0]);
+		g.write[0] = a;
+		g.write[1] = b;
+	}
+}
+
+LayoutGridGeometry LayoutModel::grid_geometry(const Rect2 &p_content, const String &p_columns, const String &p_rows, const String &p_areas, float p_column_gap, float p_row_gap, const String &p_justify, const String &p_align, bool p_rtl, const String &p_columns_specified, const String &p_rows_specified) {
 	LayoutGridGeometry out;
 	const LayoutTracks columns = parse_tracks(p_columns);
 	const LayoutTracks rows = parse_tracks(p_rows);
@@ -206,15 +325,35 @@ LayoutGridGeometry LayoutModel::grid_geometry(const Rect2 &p_content, const Stri
 	for (int i = 0; i < rows.sizes.size(); i++) {
 		total_y += rows.sizes[i] + (i > 0 ? p_row_gap : 0);
 	}
-	const float origin_x = p_content.position.x + _distribution_offset(p_justify, p_content.size.x - total_x);
-	const float origin_y = p_content.position.y + _distribution_offset(p_align, p_content.size.y - total_y);
+	const Distribution across = _distribute(p_justify, p_content.size.x - total_x, columns.sizes.size(), p_rtl);
+	const Distribution down = _distribute(p_align, p_content.size.y - total_y, rows.sizes.size(), false);
+	const float origin_x = p_content.position.x + across.offset;
+	const float origin_y = p_content.position.y + down.offset;
 	Vector<Vector<float>> column_gaps, row_gaps;
-	_grid_axis(columns, origin_x, p_column_gap, out.columns, out.column_lines, column_gaps);
-	_grid_axis(rows, origin_y, p_row_gap, out.rows, out.row_lines, row_gaps);
+	_grid_axis(columns, origin_x, p_column_gap + across.extra_gap, out.columns, out.column_lines, column_gaps);
+	_grid_axis(rows, origin_y, p_row_gap + down.extra_gap, out.rows, out.row_lines, row_gaps);
+	const Vector<String> column_labels = track_labels(p_columns_specified, columns.sizes);
+	const Vector<String> row_labels = track_labels(p_rows_specified, rows.sizes);
+	for (int i = 0; i < out.columns.size() && p_columns_specified.length() > 0; i++) {
+		out.columns.write[i].label = column_labels[i];
+	}
+	for (int i = 0; i < out.rows.size() && p_rows_specified.length() > 0; i++) {
+		out.rows.write[i].label = row_labels[i];
+	}
+	if (p_rtl) {
+		_mirror_axis(p_content.position.x, p_content.get_end().x, out.columns, out.column_lines, column_gaps);
+	}
 	const float top = out.rows.is_empty() ? origin_y : out.rows[0].start;
 	const float bottom = out.rows.is_empty() ? origin_y : out.rows[out.rows.size() - 1].end;
-	const float left = out.columns.is_empty() ? origin_x : out.columns[0].start;
-	const float right = out.columns.is_empty() ? origin_x : out.columns[out.columns.size() - 1].end;
+	float left = origin_x, right = origin_x;
+	if (!out.columns.is_empty()) {
+		left = out.columns[0].start;
+		right = out.columns[0].end;
+		for (const LayoutGridTrack &t : out.columns) {
+			left = MIN(left, t.start);
+			right = MAX(right, t.end);
+		}
+	}
 	out.tracks = Rect2(left, top, right - left, bottom - top);
 	for (const Vector<float> &g : column_gaps) {
 		out.gaps.push_back(Rect2(g[0], top, g[1] - g[0], bottom - top));
@@ -230,8 +369,10 @@ LayoutGridGeometry LayoutModel::grid_geometry(const Rect2 &p_content, const Stri
 		}
 		LayoutGridAreaRect r;
 		r.name = area.name;
-		const float x0 = out.columns[area.column_start - 1].start;
-		const float x1 = out.columns[area.column_end - 2].end;
+		const LayoutGridTrack &first_column = out.columns[area.column_start - 1];
+		const LayoutGridTrack &last_column = out.columns[area.column_end - 2];
+		const float x0 = MIN(first_column.start, last_column.start);
+		const float x1 = MAX(first_column.end, last_column.end);
 		const float y0 = out.rows[area.row_start - 1].start;
 		const float y1 = out.rows[area.row_end - 2].end;
 		r.rect = Rect2(x0, y0, x1 - x0, y1 - y0);
@@ -294,7 +435,18 @@ struct SortLinesByStart {
 
 } // namespace
 
-LayoutFlexGeometry LayoutModel::flex_geometry(const Rect2 &p_content, const String &p_direction, const String &p_wrap, const String &p_justify, const Vector<LayoutFlexItem> &p_items) {
+LayoutFlexGeometry LayoutModel::flex_geometry(const Rect2 &p_content, const String &p_direction, const String &p_wrap, const String &p_justify, const Vector<LayoutFlexItem> &p_given_items, bool p_rtl) {
+	// Items are laid out in `order` (document order within one value), so the lines are found in that sequence.
+	Vector<LayoutFlexItem> p_items = p_given_items;
+	for (int i = 1; i < p_items.size(); i++) {
+		const LayoutFlexItem moving = p_items[i];
+		int j = i - 1;
+		while (j >= 0 && p_items[j].order > moving.order) {
+			p_items.write[j + 1] = p_items[j];
+			j--;
+		}
+		p_items.write[j + 1] = moving;
+	}
 	LayoutFlexGeometry out;
 	out.content = p_content;
 	out.column = p_direction.begins_with("column");
@@ -302,7 +454,8 @@ LayoutFlexGeometry LayoutModel::flex_geometry(const Rect2 &p_content, const Stri
 	Axes ax;
 	ax.main = out.column ? 1 : 0;
 	ax.cross = 1 - ax.main;
-	const bool reverse = p_direction.ends_with("-reverse");
+	// A row of a right-to-left container starts at the right: the physical picture of a reversed one.
+	const bool reverse = p_direction.ends_with("-reverse") != (p_rtl && !out.column);
 	const bool wrap_reverse = p_wrap == "wrap-reverse";
 	const bool wraps = p_wrap == "wrap" || wrap_reverse;
 
@@ -313,6 +466,27 @@ LayoutFlexGeometry LayoutModel::flex_geometry(const Rect2 &p_content, const Stri
 	}
 	if (p_items.is_empty()) {
 		return out;
+	}
+	// The flexing of each item (its used size against the base size it started from) as an arrow along the main axis.
+	for (const LayoutFlexItem &item : p_items) {
+		if (item.base_main < 0) {
+			continue;
+		}
+		const float used = item.border.size[ax.main];
+		if (Math::abs(used - item.base_main) < 0.5f) {
+			continue;
+		}
+		const float sign = reverse ? -1.0f : 1.0f;
+		const float origin = reverse ? ax.end(item.border, ax.main) : ax.start(item.border, ax.main);
+		LayoutFlexArrow arrow;
+		Vector2 from, to;
+		from[ax.main] = origin + sign * item.base_main;
+		to[ax.main] = origin + sign * used;
+		from[ax.cross] = to[ax.cross] = item.border.position[ax.cross] + item.border.size[ax.cross] / 2;
+		arrow.from = from;
+		arrow.to = to;
+		arrow.grow = used > item.base_main;
+		out.arrows.push_back(arrow);
 	}
 
 	// The lines: items grouped by where they sit across the container.
@@ -337,10 +511,12 @@ LayoutFlexGeometry LayoutModel::flex_geometry(const Rect2 &p_content, const Stri
 
 	const float main_start = ax.start(p_content, ax.main);
 	const float main_end = ax.end(p_content, ax.main);
-	const bool lead_logical = p_justify == "center" || p_justify == "end" || p_justify == "flex-end" || p_justify == "right" || p_justify == "space-around" || p_justify == "space-evenly";
+	// left and right are physical: whatever the direction, right leaves its free space before the items.
+	const bool physical = !out.column && (p_justify == "left" || p_justify == "right");
+	const bool lead_logical = p_justify == "center" || p_justify == "end" || p_justify == "flex-end" || p_justify == "space-around" || p_justify == "space-evenly";
 	const bool trail_logical = p_justify == "center" || p_justify == "space-around" || p_justify == "space-evenly";
-	const bool lead = reverse ? trail_logical : lead_logical;
-	const bool trail = reverse ? lead_logical : trail_logical;
+	const bool lead = physical ? p_justify == "right" : (reverse ? trail_logical : lead_logical);
+	const bool trail = physical ? p_justify == "left" : (reverse ? lead_logical : trail_logical);
 
 	Vector<Vector2> extents; // The cross extent of each line.
 	for (const Vector<int> &line : lines) {

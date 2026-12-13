@@ -39,6 +39,7 @@
 #include "core/templates/hash_set.h"
 #include "scene/gui/control.h"
 #include "scene/main/node.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/resources/font.h"
 #include "scene/resources/style_box.h"
@@ -725,6 +726,9 @@ void ThemeDB::set_theme_variant(const String &p_variant) {
 PackedStringArray ThemeDB::get_theme_variants() const {
 	HashSet<String> names;
 	Theme::collect_stylesheet_variants(names);
+	if (page_variants_collector) {
+		page_variants_collector(names);
+	}
 	Vector<String> sorted;
 	for (const String &name : names) {
 		sorted.push_back(name);
@@ -763,10 +767,42 @@ void ThemeDB::_update_os_follow() {
 	if (follow_os_color_scheme && !os_callback_set) {
 		ds->set_system_theme_change_callback(callable_mp(this, &ThemeDB::_on_os_theme_callback));
 		os_callback_set = true;
+		if (SceneTree::get_singleton()) {
+			_arm_os_poll();
+		} else if (MessageQueue::get_singleton()) {
+			callable_mp(this, &ThemeDB::_arm_os_poll).call_deferred();
+		}
 	} else if (!follow_os_color_scheme && os_callback_set) {
 		ds->set_system_theme_change_callback(Callable());
 		os_callback_set = false;
 	}
+}
+
+// The scene tree the poll timer is on: a timer dies with its tree (a test makes one for each case), so another tree is armed again.
+static ObjectID _os_poll_tree;
+
+// The poll runs from the scene tree's timers, which do not exist while the project settings are read: it is armed from the message
+// queue's first run (set_follow_os_color_scheme() defers it).
+void ThemeDB::_arm_os_poll() {
+	if (!follow_os_color_scheme) {
+		return;
+	}
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || (os_poll_armed && _os_poll_tree == tree->get_instance_id())) {
+		return;
+	}
+	os_poll_armed = true;
+	_os_poll_tree = tree->get_instance_id();
+	tree->create_timer(os_poll_interval, true, false, false)->connect("timeout", callable_mp(this, &ThemeDB::_poll_os_color_scheme), CONNECT_ONE_SHOT);
+}
+
+void ThemeDB::_poll_os_color_scheme() {
+	os_poll_armed = false;
+	if (!follow_os_color_scheme) {
+		return;
+	}
+	os_color_scheme_changed();
+	_arm_os_poll();
 }
 
 void ThemeDB::set_follow_os_color_scheme(bool p_follow) {

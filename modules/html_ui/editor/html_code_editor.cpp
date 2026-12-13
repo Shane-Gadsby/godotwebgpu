@@ -236,6 +236,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT("html_ui/surround_with_live_template", TTRC("Surround with Live Template"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::T);
 	HtmlCodeSnippets::register_with_editor();
 	HtmlCodeNavigation::register_shortcuts();
+	HtmlCodeNavigation::watch_script_editors(); // The names in scripts and scenes (task 315).
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();
@@ -473,7 +474,7 @@ void HtmlCodeEditor::_share_unsaved_text() {
 }
 
 void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {
-	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, 1);
+	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, uint64_t(1));
 	analysis_next = (analysis_next + 1) % 8;
 }
 

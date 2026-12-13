@@ -480,7 +480,11 @@ bool HtmlView::_fire_mouse(const String &p_type, NodeId p_target, bool p_bubbles
 		ev->related_target = p_related;
 		ev->related_target_generation = dom.get(p_related).generation;
 	}
-	return dispatch_event(ev, p_target);
+	const bool ok = dispatch_event(ev, p_target);
+	if (p_mouse.is_valid() && media.has_machines()) {
+		media.lottie_pointer(p_type, p_target, p_mouse->get_position()); // a <lottie>'s state machine reads the pointer
+	}
+	return ok;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1153,13 +1157,17 @@ Rect2 HtmlView::_rect_of(NodeId p_node, bool p_apply_scroll) const {
 	return r;
 }
 
-Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
+bool HtmlView::_visual_quad_of(NodeId p_node, bool p_apply_scroll, Vector2 *r_corners) const {
+	Vector2 pts[4];
 	HashMap<NodeId, BoxId>::ConstIterator it = layout_tree.node_to_box.find(p_node);
 	if (!it) {
-		return Rect2();
+		return false;
 	}
 	const Rect2 border = layout_tree.boxes[it->value].border_rect;
-	Vector2 pts[4] = { border.position, border.position + Vector2(border.size.x, 0), border.position + border.size, border.position + Vector2(0, border.size.y) };
+	pts[0] = border.position;
+	pts[1] = border.position + Vector2(border.size.x, 0);
+	pts[2] = border.position + border.size;
+	pts[3] = border.position + Vector2(0, border.size.y);
 	// From the box up: its matrix takes its coordinates to its parent's content; then the parent's scroll moves that content.
 	bool scrolls = p_apply_scroll;
 	for (BoxId b = it->value; b != INVALID_BOX && b < layout_tree.boxes.size(); b = layout_tree.boxes[b].parent) {
@@ -1191,9 +1199,11 @@ Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
 			}
 			if (has) {
 				for (Vector2 &pt : pts) {
-					Vector2 projected;
-					if (m.project_plane_point(pt, projected)) {
-						pt = projected;
+					// Where the point lands, divided by w whatever its sign (a plane brought past the viewer's eye is mirrored, which is
+					// what getBoundingClientRect() reports; only a point on the eye's own plane has no place).
+					const double w = m.m[3] * pt.x + m.m[7] * pt.y + m.m[15];
+					if (Math::abs(w) > 1e-9) {
+						pt = Vector2((real_t)((m.m[0] * pt.x + m.m[4] * pt.y + m.m[12]) / w), (real_t)((m.m[1] * pt.x + m.m[5] * pt.y + m.m[13]) / w));
 					}
 				}
 			}
@@ -1210,11 +1220,60 @@ Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
 			}
 		}
 	}
+	for (int i = 0; i < 4; i++) {
+		r_corners[i] = pts[i];
+	}
+	return true;
+}
+
+Rect2 HtmlView::_visual_rect_of(NodeId p_node, bool p_apply_scroll) const {
+	Vector2 pts[4];
+	if (!_visual_quad_of(p_node, p_apply_scroll, pts)) {
+		return Rect2();
+	}
 	Rect2 out(pts[0], Vector2());
 	for (int i = 1; i < 4; i++) {
 		out.expand_to(pts[i]);
 	}
 	return out;
+}
+
+bool HtmlView::_view_point_to_box(NodeId p_node, const Vector2 &p_view_point, Vector2 &r_local) const {
+	Vector2 q[4];
+	if (!_visual_quad_of(p_node, true, q)) {
+		return false;
+	}
+	const Rect2 border = layout_tree.boxes[layout_tree.node_to_box[p_node]].border_rect;
+	if (border.size.x <= 0.0f || border.size.y <= 0.0f) {
+		return false;
+	}
+	// The map from the unit square to the quad is a homography (Heckbert's square to quadrilateral); the point is where it comes from.
+	const double x0 = q[0].x, y0 = q[0].y, x1 = q[1].x, y1 = q[1].y, x2 = q[2].x, y2 = q[2].y, x3 = q[3].x, y3 = q[3].y;
+	const double dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+	const double dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+	double g = 0.0, h = 0.0;
+	if (Math::abs(dx3) > 1e-9 || Math::abs(dy3) > 1e-9) {
+		const double det = dx1 * dy2 - dy1 * dx2;
+		if (Math::abs(det) < 1e-12) {
+			return false;
+		}
+		g = (dx3 * dy2 - dy3 * dx2) / det;
+		h = (dx1 * dy3 - dy1 * dx3) / det;
+	}
+	const double a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, c = x0;
+	const double d = y1 - y0 + g * y1, e = y3 - y0 + h * y3, f = y0;
+	// (a - g X) u + (b - h X) v = X - c and (d - g Y) u + (e - h Y) v = Y - f
+	const double X = p_view_point.x, Y = p_view_point.y;
+	const double m00 = a - g * X, m01 = b - h * X, m10 = d - g * Y, m11 = e - h * Y;
+	const double det = m00 * m11 - m01 * m10;
+	if (Math::abs(det) < 1e-12) {
+		return false;
+	}
+	const double r0 = X - c, r1 = Y - f;
+	const double u = (r0 * m11 - m01 * r1) / det;
+	const double v = (m00 * r1 - r0 * m10) / det;
+	r_local = border.position + Vector2((real_t)(u * border.size.x), (real_t)(v * border.size.y));
+	return true;
 }
 
 Rect2 HtmlView::_focus_rect(NodeId p_node) const {

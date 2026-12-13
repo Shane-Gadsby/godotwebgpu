@@ -37,6 +37,7 @@
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
+#include "scene/main/scene_tree.h"
 
 class EditorFileSystemDirectory;
 
@@ -94,6 +95,12 @@ class EditorHtmlLanguage : public Object {
 	void _filesystem_changed();
 	void _resources_reimported(const PackedStringArray &p_resources);
 	void _connect_filesystem();
+	// External edits: a file changed by another program is not seen by EditorFileSystem until the editor window takes focus again, so
+	// the files the index holds are looked at on a timer too (a stat of each, never a read).
+	Ref<SceneTreeTimer> poll_timer;
+	double poll_interval = 2.0;
+	void _arm_poll();
+	void _poll_timeout();
 
 protected:
 	static void _bind_methods();
@@ -110,6 +117,10 @@ public:
 	void scan_files_now(const Vector<String> &p_paths);
 	// The same on the worker thread; `index_changed` arrives when the index has the result.
 	void scan_files_async(const Vector<String> &p_paths);
+	// Looks at the modification time of every indexed file and scans again when one changed or is gone: what the timer does every
+	// poll_interval seconds. False when nothing changed, or a scan is running (it is looked at again at the next poll).
+	bool poll_external_edits();
+	void set_poll_interval(double p_seconds); // 0 stops the timer
 	bool is_scanning() const { return scan_running; }
 	bool has_scanned() const { return scanned_once; }
 

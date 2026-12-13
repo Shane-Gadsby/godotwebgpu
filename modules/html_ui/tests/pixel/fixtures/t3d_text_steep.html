@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>t3d_text_steep</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:14px}
+body{margin:0;background:#fff;color:#111}
+/* text on planes: seen at an angle (one axis foreshortened), turned both ways, and enlarged by a perspective that brings it near */
+.w{position:absolute;width:190px;height:140px;perspective:500px}
+.a{left:5px;top:5px}.b{left:205px;top:5px}.c{left:5px;top:155px}.d{left:205px;top:155px}
+.p{position:absolute;left:20px;top:15px;width:170px;height:118px;box-sizing:border-box;padding:6px;background:#f3f1ea;border:1px solid #888;line-height:17px;overflow:hidden}
+.p b{font-weight:700}
+.a .p{transform:rotateY(70deg)}
+.b .p{transform:rotateX(72deg)}
+.c .p{transform:rotateY(-62deg) rotateX(30deg)}
+.d .p{transform:translateZ(-80px) rotateY(-60deg)}
+</style>
+</head>
+<body>
+<div class="w a"><div class="p"><b>Quarterly report</b><br>Rendered text on a turned card: the quick brown fox jumps over the lazy dog 0123456789</div></div>
+<div class="w b"><div class="p"><b>Quarterly report</b><br>Rendered text on a turned card: the quick brown fox jumps over the lazy dog 0123456789</div></div>
+<div class="w c"><div class="p"><b>Quarterly report</b><br>Rendered text on a turned card: the quick brown fox jumps over the lazy dog 0123456789</div></div>
+<div class="w d"><div class="p"><b>Quarterly report</b><br>Rendered text on a turned card: the quick brown fox jumps over the lazy dog 0123456789</div></div>
+</body>
+</html>

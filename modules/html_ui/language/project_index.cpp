@@ -31,11 +31,29 @@
 #include "project_index.h"
 
 #include "../view/html_component.h"
+#include "lang_script.h"
+#include "lang_script_refs.h"
 
 #include "core/io/file_access.h"
 #include "core/templates/hash_set.h"
 
 namespace HtmlUI {
+
+namespace {
+
+// A family written bare is a run of identifiers: a space, a digit first or any other character needs quotes.
+bool font_name_needs_quotes(const String &p_name) {
+	for (int i = 0; i < p_name.length(); i++) {
+		const char32_t c = p_name[i];
+		const bool ident = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c > 127 || (c >= '0' && c <= '9' && i > 0 && p_name[i - 1] != ' ');
+		if (!ident) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
 
 // ---- ProjectIndexSnapshot ----
 
@@ -76,7 +94,7 @@ void ProjectIndexSnapshot::_add(const Ref<LangDocument> &p_doc) {
 	const String &path = p_doc->get_path();
 	documents[path] = p_doc;
 	for (const LangSymbol &s : p_doc->get_symbols()) {
-		by_name[s.kind][_key(s.kind, s.name)].push_back(_locate(p_doc, s));
+		by_name[s.kind].get_or_add(_key(s.kind, s.name)).push_back(_locate(p_doc, s));
 	}
 	String tag;
 	if (_component_tag_for(path, tag)) {
@@ -92,7 +110,7 @@ void ProjectIndexSnapshot::_add(const Ref<LangDocument> &p_doc) {
 		LangSymbolLocation loc;
 		loc.file = path;
 		loc.symbol = s;
-		by_name[SYMBOL_COMPONENT][tag].push_back(loc);
+		by_name[SYMBOL_COMPONENT].get_or_add(tag).push_back(loc);
 	}
 	if (p_doc->get_file_kind() == FILE_HTML || p_doc->get_file_kind() == FILE_CSS) {
 		variables.set_file(p_doc->get_variables());
@@ -109,26 +127,26 @@ void ProjectIndexSnapshot::_remove_from_buckets(const String &p_path, const Vect
 	}
 	for (int k = 0; k < SYMBOL_KIND_COUNT; k++) {
 		for (const String &key : touched[k]) {
-			HashMap<String, Vector<LangSymbolLocation>>::Iterator it = by_name[k].find(key);
-			if (!it) {
+			Vector<LangSymbolLocation> *locations = by_name[k].getptr_for_write(key);
+			if (!locations) {
 				continue;
 			}
 			Vector<LangSymbolLocation> kept;
-			for (const LangSymbolLocation &loc : it->value) {
+			for (const LangSymbolLocation &loc : *locations) {
 				if (loc.file != p_path) {
 					kept.push_back(loc);
 				}
 			}
 			if (kept.is_empty()) {
-				by_name[k].remove(it);
+				by_name[k].erase(key);
 			} else {
-				it->value = kept;
+				*locations = kept;
 			}
 		}
 	}
 }
 
-void ProjectIndexSnapshot::_remove(const String &p_path) {
+void ProjectIndexSnapshot::_remove(const String &p_path, bool p_keep_variables) {
 	HashMap<String, Ref<LangDocument>>::Iterator it = documents.find(p_path);
 	if (!it) {
 		return;
@@ -139,7 +157,7 @@ void ProjectIndexSnapshot::_remove(const String &p_path) {
 		tag = String();
 	}
 	_remove_from_buckets(p_path, doc->get_symbols(), tag);
-	if (doc->get_file_kind() == FILE_HTML || doc->get_file_kind() == FILE_CSS) {
+	if (!p_keep_variables && (doc->get_file_kind() == FILE_HTML || doc->get_file_kind() == FILE_CSS)) {
 		variables.remove_file(p_path);
 	}
 	documents.remove(it);
@@ -225,13 +243,13 @@ Vector<String> ProjectIndexSnapshot::get_paths() const {
 }
 
 Ref<LangDocument> ProjectIndexSnapshot::get_document(const String &p_path) const {
-	HashMap<String, Ref<LangDocument>>::ConstIterator it = documents.find(p_path);
+	HashMap<String, Ref<LangDocument>>::ConstIterator it = documents.find(resolve_res(p_path));
 	return it ? it->value : Ref<LangDocument>();
 }
 
 Vector<LangSymbolLocation> ProjectIndexSnapshot::find_all(LangSymbolKind p_kind, const String &p_name) const {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = by_name[p_kind].find(_key(p_kind, p_name));
-	return it ? it->value : Vector<LangSymbolLocation>();
+	const Vector<LangSymbolLocation> *locations = by_name[p_kind].getptr(_key(p_kind, p_name));
+	return locations ? *locations : Vector<LangSymbolLocation>();
 }
 
 Vector<LangSymbolLocation> ProjectIndexSnapshot::find_declarations(LangSymbolKind p_kind, const String &p_name) const {
@@ -255,11 +273,11 @@ Vector<LangSymbolLocation> ProjectIndexSnapshot::find_usages(LangSymbolKind p_ki
 }
 
 bool ProjectIndexSnapshot::is_declared(LangSymbolKind p_kind, const String &p_name) const {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = by_name[p_kind].find(_key(p_kind, p_name));
-	if (!it) {
+	const Vector<LangSymbolLocation> *locations = by_name[p_kind].getptr(_key(p_kind, p_name));
+	if (!locations) {
 		return false;
 	}
-	for (const LangSymbolLocation &loc : it->value) {
+	for (const LangSymbolLocation &loc : *locations) {
 		if (loc.symbol.role == ROLE_DECLARATION) {
 			return true;
 		}
@@ -270,14 +288,14 @@ bool ProjectIndexSnapshot::is_declared(LangSymbolKind p_kind, const String &p_na
 Vector<LangNameInfo> ProjectIndexSnapshot::get_names(LangSymbolKind p_kind, const String &p_prefix) const {
 	Vector<LangNameInfo> out;
 	const String prefix = p_prefix.to_lower();
-	for (const KeyValue<String, Vector<LangSymbolLocation>> &kv : by_name[p_kind]) {
-		if (!prefix.is_empty() && !kv.key.to_lower().begins_with(prefix)) {
-			continue;
+	by_name[p_kind].for_each([&](const String &p_key, const Vector<LangSymbolLocation> &p_locations) {
+		if (!prefix.is_empty() && !p_key.to_lower().begins_with(prefix)) {
+			return;
 		}
 		LangNameInfo info;
-		info.name = kv.key;
+		info.name = p_key;
 		bool have_detail = false;
-		for (const LangSymbolLocation &loc : kv.value) {
+		for (const LangSymbolLocation &loc : p_locations) {
 			if (loc.symbol.role == ROLE_DECLARATION) {
 				info.declarations++;
 				if (!have_detail) {
@@ -291,11 +309,11 @@ Vector<LangNameInfo> ProjectIndexSnapshot::get_names(LangSymbolKind p_kind, cons
 				info.usages++;
 			}
 		}
-		if (!have_detail && !kv.value.is_empty()) {
-			info.name = kv.value[0].symbol.name;
+		if (!have_detail && !p_locations.is_empty()) {
+			info.name = p_locations[0].symbol.name;
 		}
 		out.push_back(info);
-	}
+	});
 	struct NameLess {
 		bool operator()(const LangNameInfo &a, const LangNameInfo &b) const { return a.name < b.name; }
 	};
@@ -333,12 +351,12 @@ Vector<LangSymbol> ProjectIndexSnapshot::get_unresolved_usages(const String &p_p
 	return out;
 }
 
-static bool has_symbol_outside(const HashMap<String, Vector<LangSymbolLocation>> &p_map, const String &p_key, LangSymbolRole p_role, const String &p_exclude_path) {
-	HashMap<String, Vector<LangSymbolLocation>>::ConstIterator it = p_map.find(p_key);
-	if (!it) {
+static bool has_symbol_outside(const CowShardedMap<String, Vector<LangSymbolLocation>> &p_map, const String &p_key, LangSymbolRole p_role, const String &p_exclude_path) {
+	const Vector<LangSymbolLocation> *locations = p_map.getptr(p_key);
+	if (!locations) {
 		return false;
 	}
-	for (const LangSymbolLocation &loc : it->value) {
+	for (const LangSymbolLocation &loc : *locations) {
 		if (loc.symbol.role == p_role && loc.file != p_exclude_path) {
 			return true;
 		}
@@ -355,29 +373,68 @@ bool ProjectIndexSnapshot::is_used_outside(LangSymbolKind p_kind, const String &
 }
 
 bool ProjectIndexSnapshot::has_any_declaration(LangSymbolKind p_kind) const {
-	for (const KeyValue<String, Vector<LangSymbolLocation>> &kv : by_name[p_kind]) {
-		for (const LangSymbolLocation &loc : kv.value) {
+	bool found = false;
+	by_name[p_kind].for_each([&](const String &, const Vector<LangSymbolLocation> &p_locations) {
+		if (found) {
+			return;
+		}
+		for (const LangSymbolLocation &loc : p_locations) {
 			if (loc.symbol.role == ROLE_DECLARATION) {
-				return true;
+				found = true;
+				return;
 			}
 		}
-	}
-	return false;
+	});
+	return found;
 }
 
 bool ProjectIndexSnapshot::is_named_by_script(const String &p_word) const {
 	MutexLock lock(script_words_lock);
 	if (!script_words_made) {
+		const auto add_word = [&](const String &w) {
+			script_words.insert(w);
+			if (w.length() >= 2 && !w.begins_with("--") && (w.ends_with("-") || w.ends_with("_") || (w.begins_with("-") && w.length() >= 3))) {
+				script_prefixes.push_back(w);
+			}
+		};
 		for (const KeyValue<String, Ref<LangDocument>> &kv : documents) {
-			if (kv.value->get_file_kind() == FILE_SCRIPT) {
-				for (const String &w : kv.value->get_script_info().string_words) {
-					script_words.insert(w);
+			const Ref<LangDocument> &d = kv.value;
+			Vector<String> words;
+			if (d->get_file_kind() == FILE_SCRIPT) {
+				words = d->get_script_info().string_words;
+			} else if (d->get_file_kind() == FILE_SCENE) {
+				// A scene's string values (a class set on a node, an override link) name things at run time too.
+				// The [headers] are left out: node names and types are not what a page's rules style.
+				String values;
+				for (const String &line : d->get_text().split("\n")) {
+					if (!line.begins_with("[")) {
+						values += line + "\n";
+					}
 				}
+				lang_scan_string_words(values, words);
+			} else if (d->get_file_kind() == FILE_HTML) {
+				// The code of a <script> element is not read further, but its strings say what it names.
+				for (const LangRegion &r : d->get_regions()) {
+					if (r.kind == REGION_SCRIPT && r.range.is_valid()) {
+						lang_scan_string_words(d->get_text().substr(r.range.begin, r.range.length()), words);
+					}
+				}
+			}
+			for (const String &w : words) {
+				add_word(w);
 			}
 		}
 		script_words_made = true;
 	}
-	return script_words.has(p_word);
+	if (script_words.has(p_word)) {
+		return true;
+	}
+	for (const String &w : script_prefixes) {
+		if (p_word.length() > w.length() && (w.begins_with("-") ? p_word.ends_with(w) : p_word.begins_with(w))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 const LangComponentInfo *ProjectIndexSnapshot::find_component(const String &p_tag) const {
@@ -414,6 +471,25 @@ static void append_script_items(const Ref<LangDocument> &p_doc, bool p_funcs, Ve
 Vector<String> ProjectIndexSnapshot::get_screen_scripts(const String &p_html_path) const {
 	HashMap<String, Vector<String>>::ConstIterator it = screen_scripts.find(p_html_path);
 	return it ? it->value : Vector<String>();
+}
+
+String ProjectIndexSnapshot::get_own_script(const String &p_html_path) const {
+	String tag;
+	if (_component_tag_for(p_html_path, tag)) {
+		if (const LangComponentInfo *c = find_component(tag)) {
+			HashMap<String, Ref<LangDocument>>::ConstIterator doc = documents.find(c->script_path);
+			if (doc && doc->value->get_file_kind() == FILE_SCRIPT) {
+				return c->script_path;
+			}
+		}
+	}
+	for (const String &path : get_screen_scripts(p_html_path)) {
+		HashMap<String, Ref<LangDocument>>::ConstIterator doc = documents.find(path);
+		if (doc && doc->value->get_file_kind() == FILE_SCRIPT) {
+			return path;
+		}
+	}
+	return String();
 }
 
 // The scripts to read candidates from, in the order they are offered: a component's own, a screen's, then every other.
@@ -474,11 +550,16 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 	if (p_new_name.is_empty()) {
 		return fail("The name is empty.");
 	}
+	// A font family is a name of words: Open Sans. Every other kind is one word.
+	const bool words = p_kind == SYMBOL_FONT_FAMILY;
 	for (int i = 0; i < p_new_name.length(); i++) {
 		const char32_t c = p_new_name[i];
-		if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '{' || c == '}' || c == ';' || c == ':' || c == ',' || c == '(' || c == ')' || c == '<' || c == '>' || c == '=' || c == '/' || c == '\\') {
+		if ((c == ' ' && !words) || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '{' || c == '}' || c == ';' || c == ':' || c == ',' || c == '(' || c == ')' || c == '<' || c == '>' || c == '=' || c == '/' || c == '\\') {
 			return fail(vformat("A name cannot contain '%s'.", String::chr(c)));
 		}
+	}
+	if (words && (p_new_name.begins_with(" ") || p_new_name.ends_with(" ") || p_new_name.contains("  "))) {
+		return fail("A font family has single spaces between its words and none at either end.");
 	}
 	switch (p_kind) {
 		case SYMBOL_CUSTOM_PROPERTY:
@@ -509,7 +590,10 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 			}
 		} break;
 		case SYMBOL_COMPONENT:
-			return fail("A component is named by its file: rename components/<tag>.html.");
+			if (!ComponentRegistry::is_valid_tag(p_new_name)) {
+				return fail("A component tag has lower-case letters, digits, `-`, `_` or `.`, a hyphen in it and a letter first.");
+			}
+			break;
 		case SYMBOL_FONT_FAMILY:
 			break;
 		case SYMBOL_PATH:
@@ -522,10 +606,17 @@ bool ProjectIndexSnapshot::is_valid_name(LangSymbolKind p_kind, const String &p_
 
 Vector<LangEdit> ProjectIndexSnapshot::get_rename_edits(LangSymbolKind p_kind, const String &p_old_name, const String &p_new_name, String *r_error) const {
 	Vector<LangEdit> edits;
-	if (!is_valid_name(p_kind, p_new_name, r_error)) {
+	const LangSymbolKind kind = p_kind == SYMBOL_MODEL ? SYMBOL_MEMBER : p_kind; // A page's {{ name }} reads the script's variable.
+	if (!is_valid_name(kind, p_new_name, r_error)) {
 		return edits;
 	}
-	for (const LangSymbolLocation &loc : find_all(p_kind, p_old_name)) {
+	Vector<LangSymbolLocation> locations = find_all(kind, p_old_name);
+	if (kind == SYMBOL_MEMBER) {
+		locations.append_array(find_all(SYMBOL_MODEL, p_old_name));
+	}
+	HashSet<String> seen; // file:begin, so a place found twice is edited once.
+	HashSet<String> scripts; // The scripts that declare the name: their own uses change too.
+	for (const LangSymbolLocation &loc : locations) {
 		if (loc.symbol.site == SITE_FILE || !loc.symbol.range.is_valid() || loc.symbol.range.length() == 0) {
 			continue;
 		}
@@ -533,7 +624,44 @@ Vector<LangEdit> ProjectIndexSnapshot::get_rename_edits(LangSymbolKind p_kind, c
 		edit.file = loc.file;
 		edit.range = loc.symbol.range;
 		edit.new_text = p_new_name;
+		if (kind == SYMBOL_FONT_FAMILY && font_name_needs_quotes(p_new_name)) {
+			// Several words need quotes where the family was written bare (font-family: Fancy, serif). Single quotes, which sit inside
+			// a style attribute and a script's string alike.
+			const Ref<LangDocument> doc = get_document(loc.file);
+			if (doc.is_valid()) {
+				const String &text = doc->get_text();
+				const int before = loc.symbol.range.begin - 1;
+				const bool quoted = before >= 0 && (text[before] == '"' || text[before] == '\'');
+				if (!quoted) {
+					edit.new_text = "'" + p_new_name + "'";
+				}
+			}
+		}
+		if (seen.has(vformat("%s:%d", loc.file, loc.symbol.range.begin))) {
+			continue;
+		}
+		seen.insert(vformat("%s:%d", loc.file, loc.symbol.range.begin));
 		edits.push_back(edit);
+		if ((kind == SYMBOL_HANDLER || kind == SYMBOL_MEMBER) && loc.symbol.role == ROLE_DECLARATION && loc.symbol.site == SITE_SCRIPT) {
+			scripts.insert(loc.file);
+		}
+	}
+	for (const String &file : scripts) {
+		const Ref<LangDocument> doc = get_document(file);
+		if (doc.is_null()) {
+			continue;
+		}
+		for (const LangRange &use : lang_find_script_name_uses(doc->get_text(), p_old_name)) {
+			if (seen.has(vformat("%s:%d", file, use.begin))) {
+				continue;
+			}
+			seen.insert(vformat("%s:%d", file, use.begin));
+			LangEdit edit;
+			edit.file = file;
+			edit.range = use;
+			edit.new_text = p_new_name;
+			edits.push_back(edit);
+		}
 	}
 	// Per file, the last offset first, so applying them in the order given never moves one still to come.
 	struct EditLess {
@@ -580,7 +708,7 @@ void ProjectIndex::_apply(const Vector<Ref<LangDocument>> &p_add, const Vector<S
 		next->by_name[k] = previous->by_name[k];
 	}
 	next->variables = previous->variables;
-	if (p_config && p_config->components_folder != previous->config.components_folder) {
+	if (p_config && (p_config->components_folder != previous->config.components_folder || p_config->res_root != previous->config.res_root)) {
 		// A component's declaration comes from where its file is: every document is added again under the new folder.
 		Vector<Ref<LangDocument>> all;
 		for (const KeyValue<String, Ref<LangDocument>> &kv : previous->documents) {
@@ -599,7 +727,9 @@ void ProjectIndex::_apply(const Vector<Ref<LangDocument>> &p_add, const Vector<S
 		next->_remove(path);
 	}
 	for (const Ref<LangDocument> &d : p_add) {
-		next->_remove(d->get_path());
+		// The same file again (an edit): its style sheets are replaced in place, not removed and added.
+		const bool has_sheets = d->get_file_kind() == FILE_HTML || d->get_file_kind() == FILE_CSS;
+		next->_remove(d->get_path(), has_sheets);
 		next->_add(d);
 	}
 	next->_finish();

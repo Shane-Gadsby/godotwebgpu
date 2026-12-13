@@ -1,0 +1,31 @@
+<!doctype html><html><head><style>
+body{margin:0;background:#fff}
+.r{position:absolute;left:0;width:400px}
+.b{position:absolute;height:20px}
+/* whole-pixel snapping at paint: fractional positions and sizes */
+#r1 .b{top:10.4px;left:10.3px;width:33.3%;background:#c33;border:1px solid #000}
+#r2 .b{top:40.6px;left:20.5px;width:120.5px;background:linear-gradient(90deg,#c33,#33c);border-radius:4px}
+#r3 .b{top:70.5px;left:30.7px;width:90.2px;background:#fff;box-shadow:0 0 0 1px #888, 3px 3px 0 #3a3}
+#r4 .b{top:100.3px;left:40.2px;width:80.4px;outline:2px solid #33c;outline-offset:2px;background:#eee}
+#r5 .b{top:130.5px;left:15.5px;width:50.5px;background:#fff;border:2px dashed #a3a}
+#r6 .b{top:160.7px;left:25.5px;width:70.5px;background:repeating-linear-gradient(45deg,#fc0 0 5px,#c60 5px 10px)}
+#r7 .b{top:190.5px;left:35.5px;width:60.5px;height:20px;background:#3a3;border-radius:50%}
+</style></head><body>
+<div class=r id=r1><div class=b></div></div>
+<div class=r id=r2><div class=b></div></div>
+<div class=r id=r3><div class=b></div></div>
+<div class=r id=r4><div class=b></div></div>
+<div class=r id=r5><div class=b></div></div>
+<div class=r id=r6><div class=b></div></div>
+<div class=r id=r7><div class=b></div></div>
+<input type=checkbox style="position:absolute;left:200.5px;top:10.5px"><input type=radio style="position:absolute;left:230.4px;top:10.4px">
+<button style="position:absolute;left:200.5px;top:40.5px;width:60.5px">btn</button>
+<input style="position:absolute;left:290.5px;top:40.5px;width:80.5px" value="x">
+<select style="position:absolute;left:200.5px;top:80.5px;width:70.5px"><option>a</option></select>
+<progress style="position:absolute;left:290.5px;top:80.5px;width:70.5px" value=3 max=10></progress>
+<input type=range style="position:absolute;left:200.5px;top:110.5px;width:90.5px">
+<meter style="position:absolute;left:300.5px;top:110.5px;width:60.5px" value=.4></meter>
+<div style="position:absolute;left:200.5px;top:150.5px;width:100.5px;height:30.5px;background:url(../art/icon8.png);border:3px solid #333"></div>
+<img src="../art/icon8.png" style="position:absolute;left:320.5px;top:150.5px;width:50.5px;height:30.5px">
+<div style="position:absolute;left:200.5px;top:200.5px;width:150.5px;height:30.5px;border:1px solid #000;overflow:hidden"><div style="width:300px;height:10px;background:#c33"></div></div>
+</body></html>

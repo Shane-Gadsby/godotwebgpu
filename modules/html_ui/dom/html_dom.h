@@ -71,6 +71,9 @@ enum DirtyFlags : uint8_t {
 	DIRTY_LAYOUT_SELF = 1 << 4, // The node's own box or content changed (set together with DIRTY_LAYOUT, by Dom::mark_dirty); only LayoutEngine clears it.
 	DIRTY_SUBTREE_STYLE = 1 << 5, // Every descendant must recompute its style (a class or state a selector reads from an ancestor changed).
 	DIRTY_CHILDREN_CHANGED = 1 << 6, // The child list changed (insert, remove, :empty): siblings that structural selectors read restyle.
+	// The node's child list changed and nothing else about its own box (set with DIRTY_LAYOUT, but not DIRTY_LAYOUT_SELF, by an insert or a
+	// remove): the layout rebuilds the boxes of the children that came and goes, not the node's own. Cleared with DIRTY_LAYOUT_SELF.
+	DIRTY_CHILD_LIST = 1 << 7,
 };
 
 // Element state the selector engine reads (:hover, :focus, ...). Kept as bits so invalidation can diff them.
@@ -240,6 +243,7 @@ private:
 	mutable LocalVector<int32_t> sibling_cache_total;
 
 	void _mark_dirty_up(NodeId p_node, uint8_t p_flags);
+	void _mark_child_list_dirty(NodeId p_parent);
 	void _mark_subtree_dirty(NodeId p_root, uint8_t p_flags);
 	void _mark_siblings_style_dirty(NodeId p_parent, NodeId p_except);
 	NodeId _alloc_node(NodeType p_type);

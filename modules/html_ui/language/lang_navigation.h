@@ -80,8 +80,9 @@ String lang_resolve_path(const String &p_document_path, const String &p_written)
 
 // ---- Rename ----
 
-// Whether a kind can be renamed here: classes, ids, custom properties, keyframes, font families and slots. A component is named by
-// its file, and a script's function or variable is renamed in the script editor (which knows its other uses); r_reason says why not.
+// Whether a kind can be renamed here: classes, ids, custom properties, keyframes, font families, slots, components (the file is
+// renamed with the tag) and the functions and variables of a script that a page names (the script's own uses of them change too, see
+// lang_find_script_name_uses). A path is renamed by moving its file; r_reason says why not.
 bool lang_can_rename_kind(LangSymbolKind p_kind, String *r_reason = nullptr);
 
 struct LangRenameSite {
@@ -91,6 +92,13 @@ struct LangRenameSite {
 	String before; // The line as it is.
 	String after; // The line with this edit made.
 	bool is_declaration = false;
+	bool in_script = false; // A use inside the script that declares the name, found by a line scan: the preview shows it for a check.
+};
+
+// A file the rename moves: a component's template follows its tag. Its uses by path are among the sites.
+struct LangFileRename {
+	String from;
+	String to;
 };
 
 struct LangRenamePlan {
@@ -100,10 +108,23 @@ struct LangRenamePlan {
 	String old_name;
 	String new_name;
 	Vector<LangRenameSite> sites; // By file, then position.
+	Vector<LangFileRename> file_renames;
 	Vector<String> files() const;
 };
 
 LangRenamePlan lang_plan_rename(const ProjectIndexSnapshot &p_snapshot, LangSymbolKind p_kind, const String &p_old_name, const String &p_new_name);
+
+// The name of an element's start tag and of its end tag, when the offset is in either (a tag without an end tag has no pair). For
+// renaming a tag as one: a component's tag is renamed with its file (lang_plan_rename), any other as this pair.
+struct LangTagPair {
+	bool valid = false;
+	String name;
+	LangRange start;
+	LangRange end;
+};
+LangTagPair lang_find_tag_pair(const LangDocument &p_doc, int p_offset);
+// The two edits that give both tags a new name, as a rename plan of the document (kind SYMBOL_COMPONENT, which only labels it).
+LangRenamePlan lang_plan_tag_pair_rename(const LangDocument &p_doc, const LangTagPair &p_pair, const String &p_new_name);
 
 // A file's text with some of its edits made (the edits may be in any order; they must not overlap). An edit whose range is outside the
 // text is skipped.
