@@ -81,6 +81,9 @@ static bool _start_closes(const String &p_open, const String &p_new) {
 	if (p_open == "p") {
 		return _tag_in(p_new, p_closers);
 	}
+	if (p_open == "head") {
+		return p_new == "body"; // Rider's HTML parser closes a <head> that has no end tag at the <body>.
+	}
 	if (p_open == "li") {
 		return p_new == "li";
 	}

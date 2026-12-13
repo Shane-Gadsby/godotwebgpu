@@ -30,6 +30,7 @@ func _ready() -> void:
 	view.load_html_string("<body style='margin:8px'><h1>AT-SPI probe</h1>" \
 		+ "<input id=f aria-label='Name' value='hello world' style='width:200px'><br>" \
 		+ "<textarea id=t aria-label='Notes' cols=30 rows=4>ab\ncd ef</textarea>" \
+		+ "<textarea id=w aria-label='Wrapped' cols=8 rows=6>alpha beta gamma delta</textarea>" \
 		+ "<div id=st role=status></div><div id=al role=alert></div></body>")
 	t0 = Time.get_ticks_msec()
 	view.grab_focus()

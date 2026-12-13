@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>css_nested_at_rule_glue</title>
+    <style>
+        @media (x) {
+            @starting-style {
+                p {
+                    a: 1
+                }
+            }
+            q {
+                a: 1
+            }
+        }
+    </style>
+    <style>
+        @container (min-width:1px) {
+            @layer x {
+                p {
+                    a: 1
+                }
+            }
+            q {
+                a: 1
+            }
+        }
+    </style>
+    <style>
+        @media (x) {
+            @media (y) {
+                p {
+                    a: 1
+                }
+            }
+            q {
+                a: 1
+            }
+        }
+    </style>
+    <style>
+        @media (x) {
+            p {
+                a: 1
+            }
+
+            @media (y) {
+                q {
+                    a: 1
+                }
+            }
+            r {
+                a: 1
+            }
+        }
+    </style>
+    <style>
+        @layer a {
+            @layer b {
+                p {
+                    width: 1px
+                }
+
+                q {
+                    width: 2px
+                }
+            }
+            r {
+                width: 3px
+            }
+
+            s {
+                width: 4px
+            }
+        }
+
+        t {
+            width: 5px
+        }
+    </style>
+    <style>
+        @layer a {
+            @layer b {
+                p {
+                    width: 1px
+                }
+            }
+            r {
+                width: 3px
+            }
+        }
+    </style>
+    <style>
+        @layer a {
+            p {
+                width: 1px
+            }
+
+            @media screen {
+                q {
+                    width: 2px
+                }
+            }
+            r {
+                width: 3px
+            }
+        }
+    </style>
+    <style>
+        @media screen {
+            @media (min-width: 1px) {
+                p {
+                    width: 1px
+                }
+            }
+            q {
+                width: 2px
+            }
+
+            r {
+                width: 3px
+            }
+        }
+    </style>
+    <style>
+        @layer a {
+            @layer b;
+            @layer c {
+                p {
+                    a: 1
+                }
+            }
+        }
+    </style>
+</head>
+<body>
+<p>x</p>
+</body>
+</html>
