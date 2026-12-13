@@ -1856,3 +1856,81 @@ step and checks the scene is open and the inspector shows no `HtmlDocument`; wit
 - **Dev tools.** `HTML_UI_PERF_PROFILE=v1|l5|vbench` (tests/test_html_ui_perf.h, `profile_fn()`) profile a viewport change, an `<li>` append and the vertical bench with the sampling profiler; the binary needs symbols
   (relink the objects without `-s`).
 - Not done: collapsed-table scan and `split_groups` still make a layout full (`layout_incremental` bails); hit_ink O(boxes) in `compute_overflow`; ul/ol numbering per-child path; wasm cold layout.
+
+## Accessibility leftovers, round two: the spacing exception, soft wraps, aria-owns and aria-current limits, contenteditable (task 335)
+
+### Audit: WCAG 2.5.8 spacing exception (`view/html_accessibility_audit.cpp`)
+
+`audit_accessibility()` collects one `TargetEntry` per enabled interactive element (`node`, `rect` = its box merged with the
+`hit_extent` area and the boxes of the labels that activate it, `exempt` for an inline link inside a sentence), then judges each.
+A target under 24 x 24 px passes when a 24 px diameter circle centred on its `rect` (a) comes no nearer than the radius (12 px) to any
+other target's rect, of any size, and (b) does not meet the circle of another undersized target (their centres are at least 24 px
+apart). Otherwise it is still a `target-size` error, and its message says it can also pass by space. A target that passes on spacing
+and is under 44 x 44 still gets the `target-size-comfortable` warning. Inline links in prose are not measured and are not obstacles
+either (their bounding box can span several lines). Nested targets (a button inside a link) count as obstacles for each other:
+that is what the criterion says. Epsilon is 0.01 px, as for the 24 px test itself.
+
+Changed fixtures: the `target-size` tests in `test_html_ui_accessibility.h` kept their meaning by placing the undersized buttons close
+enough together (`#tiny` 2 px above `#mid`; the `.t` buttons of the hit-area test 10 px apart, not 40).
+
+### Soft wraps in a textarea's accessible text (`Accessibility::sync_text`, `A11ySink::create_text_line`)
+
+`AccessibilityServerAccessKit::create_sub_text_edit_elements` appends a `"\n"` text run after every line that is not `p_is_last_line`,
+which is right for TextEdit (it treats a soft wrap as a break in its model) but made the text AT-SPI/UIA read longer than the value by
+one character per wrap, and shifted every offset after it. `sync_text` now passes `p_last = true` for a line that ends in a soft wrap
+as well as for the last line; `p_last` of the sink means "no line break follows this line in the field's text". A hard break is
+recognised by `get_text_access()` having dropped its `"\n"` from the line's range, so the next line starts more than one character
+after this one's end (`lines[l + 1].start > line.end`); a soft wrap leaves the next line starting exactly at the end. No server API
+changed. The caret at a wrap belongs to the line that starts there (`line_of`), as before.
+Harness: `tests/accessibility_atspi` has a `Wrapped` textarea (`cols=8`, "alpha beta gamma delta") and check.py asks that its AT-SPI text is the value.
+
+### aria-owns and aria-current: what AccessKit has and lacks
+
+Sources: accesskit-c 0.23.1 (`bin/build_deps/accesskit`), which links accesskit 0.25.1, accesskit_consumer 0.39.1,
+accesskit_atspi_common 0.21.0, accesskit_unix 0.24.0, accesskit_macos 0.27.1 (checked in the 0.21.1 / 0.39.2 / 0.27.2 / windows 0.35.2
+sources of the same lines in the cargo registry). Nothing was added to the engine for these two, because nothing could reach a
+screen reader.
+
+`aria-owns`:
+- Done and tested already (task 218): the owner's accessibility children include the owned elements, in the order Chrome uses; this is
+  how Chrome's own platform trees show it, since neither AT-SPI nor NSAccessibility nor UIA has an "owns" relation.
+- The data model has it: `accesskit_node_set_owns` / `accesskit_node_push_owned` / `Node::owns` (`accesskit.h`), documented to be set
+  only for nodes that are not descendants. `AccessibilityServer` has no `update_add_related_owns` (its related setters are controls,
+  details, described_by, flow_to, labeled_by, radio_group).
+- Missing in AccessKit: `accesskit_consumer::Node` has no `owns()` accessor (it has `controls()`, `labelled_by()`, `active_descendant()`),
+  and no platform adapter reads `owns`. AT-SPI's relation set (`accesskit_atspi_common::node::relation_set`) maps `controls`
+  to `ControllerFor` and nothing else; `labelled_by`, `described_by`, `details`, `flow_to`, `error_message`, `radio_group` and
+  `active_descendant` are not exposed as AT-SPI relations or properties either. accesskit_macos reads `controls` only
+  (`accessibilityLinkedUIElements`). accesskit_windows reads `controls` and `aria_current` (UIA `ControllerFor`, `AriaProperties`) and no other relation. So an owned element that is not a DOM descendant can only be shown by moving it into the owner (what is done).
+- Needed if AccessKit grows it: a consumer `Node::owns()` and an adapter that reports owned nodes as children of the owner while
+  leaving them where they are, plus `AccessibilityServer::update_add_related_owns` calling `accesskit_node_push_owned`.
+
+`aria-current`:
+- Windows: done (`AccessibilityServer::update_set_current` -> `accesskit_node_set_aria_current`; accesskit_windows writes it as the UIA
+  `AriaProperties` `current=<value>`).
+- AT-SPI (Linux): missing. Chrome exposes an object attribute `current:page`; `accesskit_atspi_common::NodeWrapper::attributes()` emits
+  only `placeholder-text`, `posinset`, `setsize`, `id` (from `html_id`), `braillelabel` and `brailleroledescription`, with no way to
+  pass an arbitrary attribute, and no state for "current". What is missing is a mapping of `Node::aria_current()` to an
+  `AccessibleAttributes` entry `current`.
+- macOS: missing. accesskit_macos has no `accessibilityARIACurrent`-style attribute; it reads `aria_current` nowhere.
+- Not faked: folding "current page" into the description or name would be spoken twice on Windows and is no state anywhere, so it is not done.
+
+### contenteditable (not built): what it would take
+
+Today `contenteditable` gives an element focus and the `textbox` role (`html_accessibility.cpp` role mapping; `HtmlView::_tab_index`),
+and nothing else: no caret, selection, typing or text interface. A real one is an editing engine:
+1. A selection model over the DOM: anchor and focus as (node, offset) on text nodes, `Selection` and `Range` API, a caret and selection
+   rectangle from the layout's text fragments (`Box::text_fragments`, as `FormControls` does for fields), painting of both, and
+   movement by character, word, line and block across inline and block boundaries (bidi, soft wraps, collapsed whitespace: a DOM
+   offset and a rendered offset differ).
+2. Commands: insert text (IME, `insertText`/`insertCompositionText`), delete forward and back across nodes, Enter splitting a block
+   (and `<br>`), merging blocks on Backspace, inserting inside inline elements and between them, normalising adjacent text nodes,
+   paste of plain and HTML text, cut/copy, and `execCommand` or the `beforeinput` and `input` events with `inputType`, all cancellable.
+3. Undo and redo as a stack of DOM mutations that can restore the selection, grouped by typing runs.
+4. Interaction with the incremental style and layout (the engine edits by dirtying text and relayouting only what changed).
+5. Accessibility, once 1 to 3 exist: `TextAccess` would be built for the editing host by walking its text boxes in order, joining
+   blocks with `"\n"`, one line element per laid-out line (the same `create_text_line` path, with `p_last` rules as for textarea); the caret
+   and anchor map DOM positions to offsets in that joined text; `signature` hashes it. Rich content (links and images inside) would
+   need the text interface to carry offsets of embedded objects, which AccessKit's text model (text runs under one node) does not
+   have: such children would be read as plain text.
+It is weeks of work with its own test corpus (Chrome's editing behaviour is the reference), so it stays a separate task.

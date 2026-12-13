@@ -177,8 +177,9 @@ public:
 	// sink cannot speak. Called inside the update.
 	virtual RID speak(const RID &p_parent, const String &p_text, bool p_assertive) { return RID(); }
 	// The text of a native text field, for the assistive technology's text interface (caret, selection, words, character bounds). A line
-	// is an element under p_field made from a shaped text (p_shaped may be invalid for an empty line); p_last is the last line of the
-	// field. Called outside the update. An invalid RID says the sink has no text elements.
+	// is an element under p_field made from a shaped text (p_shaped may be invalid for an empty line); p_last says that no line break
+	// follows it in the field's text: the last line, or a line that ends in a soft wrap (a hard break is a character of the text, so
+	// the line it ends is not "last"), so the text the assistive technology reads is the field's value. Called outside the update. An invalid RID says the sink has no text elements.
 	virtual RID create_text_line(const RID &p_field, const RID &p_shaped, float p_min_height, bool p_last) { return RID(); }
 	// Where each line is (view space) and the selection of the field, inside the update: p_start_line and p_end_line index p_lines, -1
 	// for no selection; the characters are indices into the string the lines were shaped from. Caret = both ends the same.
