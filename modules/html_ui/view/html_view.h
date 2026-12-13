@@ -464,6 +464,11 @@ private:
 	} hdr_test;
 	void _hdr_frame(double p_delta);
 	void _hdr_apply(float p_multiplier);
+	// The Controls in the page's slots draw by themselves, outside the painter's root item: they are scaled here, in the canvas item's
+	// own modulate (the Control's `modulate` property stays what the script set), so they are as bright as the page around them.
+	LocalVector<ObjectID> slot_controls; // the Controls the last placement found a slot for
+	HashSet<ObjectID> hdr_scaled_slots; // the ones whose canvas item carries the multiplier now
+	void _hdr_scale_slots();
 	static void _bind_hdr_methods();
 	// ---- Scopes, actions and gamepad comfort (view/html_view_scopes.cpp) ----
 	struct ModalEntry {
@@ -1041,6 +1046,8 @@ public:
 	// The factor the page is scaled by now: paper white over the window's reference luminance while the window's HDR output is on
 	// and this view's viewport is a HDR 2D one; exactly 1 otherwise, so an SDR display is untouched.
 	float get_hdr_multiplier() const { return hdr_multiplier; }
+	// What a Control in a slot of the page is scaled by on top of its own modulate: the multiplier, or 1 when it is not scaled.
+	float get_slot_brightness(const Control *p_control) const { return p_control && hdr_scaled_slots.has(p_control->get_instance_id()) ? hdr_multiplier : 1.0f; }
 	static float compute_hdr_multiplier(float p_paper_white_nits, float p_reference_nits, bool p_hdr_output);
 	// Tests: answer as if the window's HDR output were on/off with this reference luminance (p_active false: ask the display again).
 	void set_hdr_test_environment(bool p_active, bool p_enabled = false, float p_reference_nits = 0.0f);

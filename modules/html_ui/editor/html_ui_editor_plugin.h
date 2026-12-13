@@ -37,6 +37,7 @@
 #include "core/templates/hash_map.h"
 #include "editor/docks/editor_dock.h"
 #include "editor/plugins/editor_plugin.h"
+#include "editor/scene/3d/node_3d_editor_gizmos.h"
 
 // The "UI" main screen: a live preview of an .html document, its DOM tree, a styles panel, attributes and events,
 // an element palette and the source text. Every edit is a text patch (html_source_patcher / css_source_patcher)
@@ -512,6 +513,8 @@ class HtmlUIEditorPlugin : public EditorPlugin {
 	GDCLASS(HtmlUIEditorPlugin, EditorPlugin);
 
 	HtmlUIEditor *editor = nullptr;
+	Ref<EditorNode3DGizmoPlugin> panel_gizmo; // the gizmo of HtmlView3D panels (html_view_3d_gizmo_plugin.h)
+	void _add_panel_gizmo();
 
 public:
 	virtual String get_plugin_name() const override { return "UI"; }

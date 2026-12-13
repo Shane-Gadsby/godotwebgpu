@@ -253,7 +253,7 @@ bool HtmlView3D::_uv_to_local(const Vector2 &p_uv, Vector3 &r_point, Vector3 *r_
 	return false;
 }
 
-HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended) const {
+HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector3 &p_direction, bool p_extended, int p_tri_hint) const {
 	Hit best;
 	const bool any_side = double_sided || p_extended;
 	switch (shape) {
@@ -341,10 +341,43 @@ HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector
 		}
 		case SHAPE_CUSTOM: {
 			if (p_extended) {
-				return best; // no known way to carry on past the edge of an arbitrary mesh
+				// Past the edge of an arbitrary mesh: the plane of the triangle the pointer was last over, and its UV mapping carried on
+				// linearly, so a drag that leaves a custom surface keeps moving the way it was going instead of freezing at the edge.
+				if (p_tri_hint < 0 || p_tri_hint >= (int)tris.size()) {
+					return best;
+				}
+				const Tri &tri = tris[p_tri_hint];
+				const Vector3 e1 = tri.b - tri.a, e2 = tri.c - tri.a;
+				const Vector3 n = e1.cross(e2);
+				const float denom = n.dot(p_direction);
+				if (n.length_squared() < 1e-18f || Math::abs(denom) < 1e-12f) {
+					return best;
+				}
+				const float t = n.dot(tri.a - p_origin) / denom;
+				if (t <= 0.0f) {
+					return best;
+				}
+				const Vector3 p = p_origin + p_direction * t;
+				const Vector3 w = p - tri.a;
+				const float d00 = e1.dot(e1), d01 = e1.dot(e2), d11 = e2.dot(e2), d20 = w.dot(e1), d21 = w.dot(e2);
+				const float det = d00 * d11 - d01 * d01;
+				if (Math::abs(det) < 1e-18f) {
+					return best;
+				}
+				const float u = (d11 * d20 - d01 * d21) / det;
+				const float v = (d00 * d21 - d01 * d20) / det;
+				best.hit = true;
+				best.t = t;
+				best.local_point = p;
+				best.local_normal = tri.normal != Vector3() ? tri.normal : n.normalized();
+				best.uv = tri.ua + (tri.ub - tri.ua) * u + (tri.uc - tri.ua) * v;
+				best.tri = p_tri_hint;
+				return best;
 			}
 			float best_t = Math::INF;
+			int tri_index = -1;
 			for (const Tri &tri : tris) {
+				tri_index++;
 				const Vector3 e1 = tri.b - tri.a, e2 = tri.c - tri.a;
 				const Vector3 pv = p_direction.cross(e2);
 				const float det = e1.dot(pv);
@@ -375,6 +408,7 @@ HtmlView3D::Hit HtmlView3D::_raycast_local(const Vector3 &p_origin, const Vector
 				best.local_point = p_origin + p_direction * t;
 				best.local_normal = tri.normal;
 				best.uv = tri.ua + (tri.ub - tri.ua) * u + (tri.uc - tri.ua) * v;
+				best.tri = tri_index;
 			}
 			return best;
 		}
@@ -1120,6 +1154,11 @@ bool HtmlView3D::_pointer_move(int p_id, const Vector3 &p_origin, const Vector3 
 		pointer_exit(p_id);
 		return false;
 	}
+	if (_held_elsewhere(p_id)) {
+		// The same pointer holds a button on another panel (a drag that left it): that panel has it, and carries what it holds over
+		// this one (view/html_view_3d_drag.cpp), so this page sees no hover and does not take the event.
+		return false;
+	}
 	Pointer &p = pointers[p_id];
 	const bool holding = p.inside && p.buttons != 0;
 	Hit hit = _pointer_hit(p_id, p_origin, p_direction, holding);
@@ -1127,10 +1166,11 @@ bool HtmlView3D::_pointer_move(int p_id, const Vector3 &p_origin, const Vector3 
 	Vector2 page = p.pos;
 	if (hit.hit) {
 		page = hit.uv * Vector2(resolution);
+		p.last_tri = hit.tri;
 	} else if (holding) {
 		// A drag carries on past the edge: the same ray against the surface's own plane or cylinder, unbounded.
 		const Transform3D inverse = get_global_transform().affine_inverse();
-		const Hit beyond = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), true);
+		const Hit beyond = _raycast_local(inverse.xform(p_origin), inverse.basis.xform(p_direction), true, p.last_tri);
 		if (beyond.hit) {
 			page = beyond.uv * Vector2(resolution);
 		}
@@ -1162,6 +1202,7 @@ bool HtmlView3D::_pointer_move(int p_id, const Vector3 &p_origin, const Vector3 
 	if (!p.has_pos || page != p.pos) {
 		_deliver_motion(p_id, p, page, p_modifiers);
 	}
+	_drag_update(p_id, p_origin, p_direction);
 	return true;
 }
 
@@ -1185,6 +1226,9 @@ bool HtmlView3D::_pointer_button(int p_id, MouseButton p_button, bool p_pressed,
 		p->last_press_msec = now;
 		p->last_press_pos = p->pos;
 		p->last_press_button = dbl ? MouseButton::NONE : p_button; // a third press is a new click
+	}
+	if (!p_pressed && p_button == MouseButton::LEFT) {
+		_drag_release(p_id); // a drag that left the page ends where the ray is
 	}
 	_deliver_button(p_id, *p, p_button, p_pressed, dbl, p_modifiers);
 	if (p_pressed && focus_on_click) {
@@ -1232,6 +1276,7 @@ void HtmlView3D::pointer_exit(int p_id) {
 		return;
 	}
 	const bool was_inside = p->inside;
+	_drag_abort(p_id);
 	p->inside = false;
 	p->on_surface = false;
 	p->has_pos = false;
@@ -1383,6 +1428,13 @@ void HtmlView3D::_notification(int p_what) {
 			if (focused) {
 				release_focus();
 			}
+			Vector<int> routed_ids;
+			for (const KeyValue<int, DragRoute> &kv : drag_routes) {
+				routed_ids.push_back(kv.key);
+			}
+			for (int id : routed_ids) {
+				_drag_abort(id);
+			}
 			for (KeyValue<int, Pointer> &kv : pointers) {
 				kv.value.inside = false;
 				kv.value.buttons = 0;
@@ -1410,6 +1462,9 @@ void HtmlView3D::_notification(int p_what) {
 			}
 		} break;
 		case NOTIFICATION_INTERNAL_PROCESS: {
+			if (!drag_routes.is_empty()) {
+				_drag_tick();
+			}
 			since_redraw += get_process_delta_time();
 			_hdr_poll(get_process_delta_time());
 			if (redraw_mode == REDRAW_ALWAYS) {
@@ -1513,6 +1568,7 @@ void HtmlView3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_pointer_inside", "pointer_id"), &HtmlView3D::is_pointer_inside);
 	ClassDB::bind_method(D_METHOD("get_pointer_position", "pointer_id"), &HtmlView3D::get_pointer_position);
 	ClassDB::bind_method(D_METHOD("get_pointer_owner"), &HtmlView3D::get_pointer_owner);
+	ClassDB::bind_method(D_METHOD("get_drag_route", "pointer_id"), &HtmlView3D::get_drag_route, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("grab_focus"), &HtmlView3D::grab_focus);
 	ClassDB::bind_method(D_METHOD("release_focus"), &HtmlView3D::release_focus);
 	ClassDB::bind_method(D_METHOD("has_focus"), &HtmlView3D::has_focus);

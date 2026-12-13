@@ -43,6 +43,7 @@
 #include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
+#include "html_view_3d_gizmo_plugin.h"
 #include "layout_model.h"
 #include "style_files.h"
 #include "style_model.h"
@@ -2658,9 +2659,21 @@ HtmlUIEditorPlugin::HtmlUIEditorPlugin() {
 	EditorNode::get_singleton()->add_tool_menu_item(TTR("Add UI Kit..."), callable_mp_static(&HtmlUI::UiKitInstaller::show_dialog));
 	// Project > Tools > Preview Theme Variant: the project as dark, high-contrast or at a larger rem, in the editor only.
 	HtmlUI::ThemeVariantPreview::install();
+	// The outline, size handles and pointer reach of an HtmlView3D panel in the 3D viewport.
+	callable_mp(this, &HtmlUIEditorPlugin::_add_panel_gizmo).call_deferred();
+}
+
+void HtmlUIEditorPlugin::_add_panel_gizmo() {
+	Ref<HtmlView3DGizmoPlugin> g;
+	g.instantiate();
+	panel_gizmo = g;
+	add_node_3d_gizmo_plugin(panel_gizmo);
 }
 
 HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
+	if (panel_gizmo.is_valid()) {
+		remove_node_3d_gizmo_plugin(panel_gizmo);
+	}
 	StylesheetLinkEditor::uninstall();
 	HtmlUI::ThemeVariantPreview::uninstall();
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));

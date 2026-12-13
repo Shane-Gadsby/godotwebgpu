@@ -43,6 +43,7 @@
 #include "scene/gui/control.h"
 
 class HtmlView;
+class Viewport;
 
 // HtmlView, part three: drag and drop, pointer events with pointer capture, touch-action and gestures. HtmlView owns one
 // DragDrop and one Pointers and calls them from its input handlers (view/html_view_input.cpp) at a few hook points; the
@@ -58,6 +59,17 @@ float interaction_setting(const char *p_name, float p_default);
 struct DomRef {
 	NodeId id = INVALID_NODE;
 	uint32_t generation = 0;
+};
+
+// A second copy of a drag's ghost, drawn into a viewport of its own (the one on a world-space quad, HtmlView3D's drag routing).
+struct GhostCopy {
+	ObjectID control;
+	CanvasPainter painter;
+	RID holder;
+	Size2 size; // page pixels
+	Vector2 offset; // where the pointer holds it, from its top left, page pixels
+	void free();
+	~GhostCopy() { free(); }
 };
 
 // Drag and drop (HTML Standard section 6.11): the processing model for a pointer, a touch, a keyboard or gamepad, with the
@@ -108,7 +120,12 @@ private:
 	RID ghost_holder;
 	Vector2 ghost_offset;
 	Size2 ghost_size;
+	Vector2 ghost_origin; // the snapshot's top left in page space (the display list is in page space)
 	int ghost_ops = 0;
+
+	// A drag that HtmlView3D carries from one panel to another panel or to a Control (task 252).
+	int external_result = -1; // how the drag ended, when the Viewport cannot say: 1 accepted somewhere, 0 refused, -1 the Viewport decides
+	bool routed = false; // a foreign session a router drives: where the pointer is does not end it, the router does
 
 	bool _start_pending(HtmlView &p_view, NodeId p_node, Kind p_kind, const Vector2 &p_pos, int p_touch_index, bool p_needs_hold);
 	bool _begin(HtmlView &p_view, NodeId p_source, Kind p_kind, const Vector2 &p_pos);
@@ -127,6 +144,9 @@ private:
 	void _move_ghost(HtmlView &p_view);
 	void _read_modifiers(const Ref<InputEvent> &p_event);
 	bool _kbd_navigate(HtmlView &p_view, int p_direction);
+	int pad_repeat_dir = -1; // a pad's D-pad or stick held in a direction while a keyboard or gamepad drag is carried: it repeats
+	double pad_repeat_wait = 0.0;
+	void _pad_repeat(HtmlView &p_view, double p_delta);
 	static bool _kbd_score(const Rect2 &p_cur, const Rect2 &p_c, float &r_score);
 	static Rect2 _control_rect(HtmlView &p_view, Control *p_control);
 	void _collect_controls(HtmlView &p_view, ::Node *p_node, LocalVector<Control *> &r_out, int &r_budget);
@@ -175,6 +195,18 @@ public:
 	void mouse_exit(HtmlView &p_view);
 	void node_removed(HtmlView &p_view, NodeId p_node);
 	void clear(HtmlView &p_view); // the view is being torn down or reloaded: drop everything without events
+
+	// Routing through HtmlView3D panels (view/html_view_3d_drag.cpp). The source side: a mouse (or ray) drag of this page, which a
+	// router takes over once the ray leaves the page; the target side: another panel's page asked as a foreign drag target.
+	bool is_pointer_drag() const { return phase == PHASE_ACTIVE && !foreign && kind == KIND_MOUSE; }
+	bool hand_over(HtmlView &p_view); // as the pointer leaving the view does: dragleave, then the Viewport carries it. True once native.
+	void set_external_result(int p_result) { external_result = p_result; }
+	GhostCopy *make_ghost_copy(HtmlView &p_view, Viewport *p_into) const; // null without a ghost; free it with memdelete
+	void set_ghost_visible(HtmlView &p_view, bool p_visible);
+	bool route_over(HtmlView &p_view, const Point2 &p_point, const Variant &p_data); // can_drop for a router: dragenter, dragover; true when it accepts
+	void route_leave(HtmlView &p_view); // dragleave, and the foreign session is over
+	bool is_routed() const { return routed; }
+	bool route_drop(HtmlView &p_view, const Point2 &p_point); // drop at the last route_over position; true when the page took it
 
 	// A drag from a Control (or from this view, handed over) is above the page: Godot's drag and drop calls these.
 	bool can_drop(HtmlView &p_view, const Point2 &p_point, const Variant &p_data);

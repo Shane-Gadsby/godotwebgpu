@@ -58,6 +58,12 @@ bool joy_accept(const Ref<InputEvent> &p_event) {
 	Ref<InputEventJoypadButton> jb = p_event;
 	return jb.is_valid() && jb->is_pressed() && jb->get_button_index() == JoyButton::A;
 }
+// The face button a pad cancels a carried drag with: ui_cancel has no pad button in Godot's default map, so B is read directly, as
+// the popovers and pickers do.
+bool joy_cancel(const Ref<InputEvent> &p_event) {
+	Ref<InputEventJoypadButton> jb = p_event;
+	return jb.is_valid() && jb->is_pressed() && !jb->is_echo() && jb->get_button_index() == JoyButton::B;
+}
 // The action that picks an element up: `ui_html_pick_up` when the project defines it, otherwise ui_accept (and the bottom
 // face button of a pad).
 bool is_pick_up(const Ref<InputEvent> &p_event) {
@@ -575,6 +581,9 @@ void DragDrop::_reset(HtmlView &p_view) {
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
+	routed = false;
+	external_result = -1;
+	pad_repeat_dir = -1;
 	ctrl_target = ObjectID();
 	transfer.unref();
 	touch_index = -1;
@@ -610,6 +619,8 @@ void DragDrop::clear(HtmlView &p_view) {
 	phase = PHASE_IDLE;
 	source = over = accepted = DomRef();
 	accepting = native = foreign = dropped_here = finishing = only_over = false;
+	routed = false;
+	external_result = -1;
 	ctrl_target = ObjectID();
 	transfer.unref();
 }
@@ -752,7 +763,7 @@ void DragDrop::notification(HtmlView &p_view, int p_what) {
 		return;
 	}
 	finishing = true;
-	const bool success = p_view.is_inside_tree() && p_view.get_viewport()->gui_is_drag_successful();
+	const bool success = external_result >= 0 ? external_result == 1 : (p_view.is_inside_tree() && p_view.get_viewport()->gui_is_drag_successful());
 	if (!dropped_here && ref_alive(p_view.dom, over)) {
 		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
 	}
@@ -772,7 +783,29 @@ void DragDrop::notification(HtmlView &p_view, int p_what) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Each frame
 
+// The D-pad or stick held down while a drag is carried: one more step after a delay, then at a steady rate, until it is let go.
+void DragDrop::_pad_repeat(HtmlView &p_view, double p_delta) {
+	static const char *actions[4] = { "ui_up", "ui_down", "ui_left", "ui_right" };
+	static const int directions[4] = { HtmlView::DIR_UP, HtmlView::DIR_DOWN, HtmlView::DIR_LEFT, HtmlView::DIR_RIGHT };
+	if (pad_repeat_dir < 0) {
+		return;
+	}
+	if (!Input::get_singleton() || !Input::get_singleton()->is_action_pressed(actions[pad_repeat_dir])) {
+		pad_repeat_dir = -1;
+		return;
+	}
+	pad_repeat_wait -= p_delta;
+	if (pad_repeat_wait <= 0.0) {
+		pad_repeat_wait += interaction_setting("html_ui/drag/pad_repeat_interval", 0.18f);
+		_kbd_navigate(p_view, directions[pad_repeat_dir]);
+	}
+}
+
 void DragDrop::tick(HtmlView &p_view, double p_delta) {
+	if (phase == PHASE_ACTIVE && kind == KIND_KEYBOARD && !foreign) {
+		_pad_repeat(p_view, p_delta);
+		return;
+	}
 	if (phase != PHASE_ACTIVE || kind == KIND_KEYBOARD) {
 		return;
 	}
@@ -794,7 +827,7 @@ void DragDrop::tick(HtmlView &p_view, double p_delta) {
 		return;
 	}
 	if (foreign) {
-		if (p_view.is_inside_tree() && !Rect2(Vector2(), p_view.get_size()).has_point(p_view.get_local_mouse_position())) {
+		if (!routed && p_view.is_inside_tree() && !Rect2(Vector2(), p_view.get_size()).has_point(p_view.get_local_mouse_position())) {
 			mouse_exit(p_view);
 			if (phase == PHASE_ACTIVE && !ref_alive(p_view.dom, over)) {
 				// Nothing under it any more; the Viewport's DRAG_END or the next can_drop_data ends the session.
@@ -983,6 +1016,7 @@ void DragDrop::_build_ghost(HtmlView &p_view, NodeId p_source, const Vector2 &p_
 	p_view.queue_update();
 	ghost_offset = offset;
 	ghost_size = visual.size;
+	ghost_origin = visual.position;
 
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs || !p_view.is_inside_tree() || ghost_list.ops.is_empty() || !ghost_painter.is_available()) {
@@ -1096,7 +1130,7 @@ bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 		return false;
 	}
 	if (phase == PHASE_ACTIVE && !foreign) {
-		if (p_event->is_pressed() && p_event->is_action_pressed("ui_cancel")) {
+		if (p_event->is_pressed() && (p_event->is_action_pressed("ui_cancel") || joy_cancel(p_event))) {
 			cancel(p_view);
 			return true;
 		}
@@ -1110,21 +1144,20 @@ bool DragDrop::nav_input(HtmlView &p_view, const Ref<InputEvent> &p_event) {
 			put_down(p_view);
 			return true;
 		}
-		if (p_event->is_action_pressed("ui_up", true)) {
-			_kbd_navigate(p_view, HtmlView::DIR_UP);
-			return true;
-		}
-		if (p_event->is_action_pressed("ui_down", true)) {
-			_kbd_navigate(p_view, HtmlView::DIR_DOWN);
-			return true;
-		}
-		if (p_event->is_action_pressed("ui_left", true)) {
-			_kbd_navigate(p_view, HtmlView::DIR_LEFT);
-			return true;
-		}
-		if (p_event->is_action_pressed("ui_right", true)) {
-			_kbd_navigate(p_view, HtmlView::DIR_RIGHT);
-			return true;
+		static const struct {
+			const char *action;
+			int direction;
+		} dirs[4] = { { "ui_up", HtmlView::DIR_UP }, { "ui_down", HtmlView::DIR_DOWN }, { "ui_left", HtmlView::DIR_LEFT }, { "ui_right", HtmlView::DIR_RIGHT } };
+		for (int i = 0; i < 4; i++) {
+			if (p_event->is_action_pressed(dirs[i].action, true)) {
+				_kbd_navigate(p_view, dirs[i].direction);
+				// A key repeats by itself (echo events); a pad's button or stick does not, so it is repeated here while it is held.
+				if (!p_event->is_echo() && (p_event->is_class("InputEventJoypadButton") || p_event->is_class("InputEventJoypadMotion"))) {
+					pad_repeat_dir = i;
+					pad_repeat_wait = interaction_setting("html_ui/drag/pad_repeat_delay", 0.4f);
+				}
+				return true;
+			}
 		}
 		return false;
 	}
@@ -1341,5 +1374,99 @@ bool DragDrop::_kbd_navigate(HtmlView &p_view, int p_direction) {
 		}
 		return true;
 	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Drags routed through HtmlView3D panels (task 252)
+
+void GhostCopy::free() {
+	painter.clear();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (holder.is_valid() && rs) {
+		rs->free_rid(holder);
+	}
+	holder = RID();
+	Control *c = ObjectDB::get_instance<Control>(control);
+	if (c) {
+		if (c->is_inside_tree()) {
+			c->get_parent()->remove_child(c);
+		}
+		memdelete(c);
+	}
+	control = ObjectID();
+}
+
+bool DragDrop::hand_over(HtmlView &p_view) {
+	if (native) {
+		return true;
+	}
+	if (!is_pointer_drag()) {
+		return false;
+	}
+	_to_native(p_view);
+	return native;
+}
+
+// The same snapshot the page draws under the pointer, drawn again into another viewport at its top left.
+GhostCopy *DragDrop::make_ghost_copy(HtmlView &p_view, Viewport *p_into) const {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!rs || !p_into || ghost_list.ops.is_empty() || ghost_size.x < 1.0f || ghost_size.y < 1.0f) {
+		return nullptr;
+	}
+	GhostCopy *copy = memnew(GhostCopy);
+	if (!copy->painter.is_available()) {
+		memdelete(copy);
+		return nullptr;
+	}
+	Control *g = memnew(Control);
+	g->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+	g->set_focus_mode(Control::FOCUS_NONE);
+	g->set_modulate(Color(1, 1, 1, CLAMP(p_view.drag_ghost_opacity, 0.0f, 1.0f)));
+	g->set_position(Vector2());
+	g->set_size(ghost_size);
+	p_into->add_child(g);
+	copy->control = g->get_instance_id();
+	copy->size = ghost_size;
+	copy->offset = ghost_offset;
+	copy->holder = rs->canvas_item_create();
+	rs->canvas_item_set_parent(copy->holder, g->get_canvas_item());
+	rs->canvas_item_set_transform(copy->holder, Transform2D(0.0f, -ghost_origin));
+	copy->painter.replay(p_view.layout_tree, ghost_list, copy->holder, true);
+	return copy;
+}
+
+void DragDrop::set_ghost_visible(HtmlView &p_view, bool p_visible) {
+	Control *g = get_ghost(p_view);
+	if (g) {
+		g->set_visible(p_visible);
+	}
+}
+
+bool DragDrop::route_over(HtmlView &p_view, const Point2 &p_point, const Variant &p_data) {
+	const bool accepts = can_drop(p_view, p_point, p_data);
+	if (foreign && phase == PHASE_ACTIVE) {
+		routed = true;
+	}
+	return accepts;
+}
+
+void DragDrop::route_leave(HtmlView &p_view) {
+	if (!routed || !foreign || phase != PHASE_ACTIVE) {
+		return;
+	}
+	if (ref_alive(p_view.dom, over)) {
+		_fire(p_view, "dragleave", over.id, INVALID_NODE, false, pos);
+	}
+	if (phase == PHASE_ACTIVE) {
+		_reset(p_view);
+	}
+}
+
+bool DragDrop::route_drop(HtmlView &p_view, const Point2 &p_point) {
+	if (!routed || !foreign || phase != PHASE_ACTIVE || !accepting || !ref_alive(p_view.dom, over)) {
+		return false;
+	}
+	drop(p_view, p_point, foreign_data);
 	return true;
 }

@@ -1207,6 +1207,11 @@ void HtmlView::_position_slots() {
 		}
 	}
 	media.end_sync();
+	slot_controls.clear();
+	for (Control *c : matched) {
+		slot_controls.push_back(c->get_instance_id());
+	}
+	_hdr_scale_slots();
 	// A child Control that no slot names is not part of the layout: hide it, and bring it back when a slot appears.
 	for (int i = 0; i < get_child_count(false); i++) {
 		Control *c = Object::cast_to<Control>(get_child(i));
