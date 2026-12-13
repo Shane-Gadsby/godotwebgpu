@@ -107,6 +107,16 @@ bool find_match_color(const class Dom &p_dom, const struct StyleResult *p_styles
 static const Color FIND_MATCH_COLOR = Color(1.0f, 1.0f, 0.0f, 1.0f);
 static const Color FIND_CURRENT_COLOR = Color(1.0f, 150.0f / 255.0f, 50.0f / 255.0f, 1.0f);
 
+// What culling works out per box (the rectangle everything in it paints inside, and whether it is plain enough to trust that), kept by the
+// view between builds. It depends on the boxes and their styles alone, so a build that comes only from a scroll can reuse it: a 20,000
+// element list spent two thirds of every wheel notch's display list on working it out again (task 203).
+struct CullCache {
+	LocalVector<Rect2> extent;
+	LocalVector<uint8_t> plain;
+	bool valid = false;
+	bool reused = false; // the last build took what the cache held instead of working it out (for the tests)
+};
+
 // Everything build_display_list() needs besides the layout tree: the DOM (image sources, focus state, slots) and the base
 // path relative `src`/`url()` values resolve against. Both optional: without a DOM, only boxes and text are painted.
 struct DisplayListContext {
@@ -132,6 +142,8 @@ struct DisplayListContext {
 	// A page of at least this many boxes does not paint the plain boxes that are nowhere near the part that can be seen (a long list in
 	// a scroll container: only the rows around the scrollport are painted, as the list scrolls the display list follows). 0: never.
 	uint32_t cull_min_boxes = 1500;
+	CullCache *cull_cache = nullptr; // where the culling data of this build goes, to be reused by the next one; null: worked out each time
+	bool cull_cache_reusable = false; // no box and no style changed since the build that filled the cache (only a scroll, a hover): use what it holds
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

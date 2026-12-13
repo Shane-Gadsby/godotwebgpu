@@ -34,6 +34,7 @@
 #include "../layout/layout_tree.h"
 #include "../paint/canvas_painter.h"
 #include "../paint/display_list.h"
+#include "../paint/display_list_builder.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
 #include "../style/stylesheet_variables.h"
@@ -217,6 +218,7 @@ private:
 	HtmlUI::LayoutTree layout_tree;
 	HtmlUI::LayoutTree measure_tree;
 	HtmlUI::DisplayList display_list;
+	HtmlUI::CullCache cull_cache; // what the display list's culling worked out; reused by an update that only scrolled (display_list_builder.h)
 	bool suppress_navigation_transition = false; // a hot reload of the page that is shown is not a navigation
 	uint64_t display_list_serial = 0; // counts the display lists built (a view transition re-records its live new images when it moves)
 	HtmlUI::CanvasPainter painter;
@@ -1186,6 +1188,7 @@ public:
 	HtmlUI::Dom &get_dom() { return dom; }
 	const HtmlUI::LayoutTree &get_layout_tree() const { return layout_tree; }
 	const HtmlUI::DisplayList &get_display_list() const { return display_list; }
+	const HtmlUI::CullCache &get_cull_cache() const { return cull_cache; }
 	HtmlUI::StyleEngine &get_style_engine() { return style_engine; }
 	HtmlUI::FormControls &get_forms() { return forms; }
 	HtmlUI::ViewComponents &get_components() { return components; }

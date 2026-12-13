@@ -695,8 +695,11 @@ class Builder {
 	// (no transform, filter, mask, blend, shader, replaced content, form control or anything else whose paint leaves the rectangle or
 	// is more than painting: slots, pictures, text effects). A plain box whose rectangle is outside the visible part is not painted.
 	bool cull_on = false;
-	LocalVector<Rect2> cull_extent;
-	LocalVector<uint8_t> cull_plain;
+	bool cull_cache_was_valid = false;
+	LocalVector<Rect2> own_cull_extent; // used when the context has no cache
+	LocalVector<uint8_t> own_cull_plain;
+	LocalVector<Rect2> &cull_extent;
+	LocalVector<uint8_t> &cull_plain;
 	static constexpr float CULL_MAX_INK = 128.0f; // shadows and outlines that reach further than this are not trusted to stay in the margin
 
 	bool culled(BoxId p_id) const {
@@ -744,10 +747,20 @@ class Builder {
 
 	void prepare_cull() {
 		cull_on = false;
+		if (ctx.cull_cache) {
+			ctx.cull_cache->valid = false;
+			ctx.cull_cache->reused = false;
+		}
 		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
 			return;
 		}
 		const uint32_t count = tree.boxes.size();
+		if (ctx.cull_cache && ctx.cull_cache_reusable && cull_cache_was_valid && cull_extent.size() == count && cull_plain.size() == count) {
+			cull_on = true;
+			ctx.cull_cache->valid = true;
+			ctx.cull_cache->reused = true;
+			return;
+		}
 		cull_extent.resize(count);
 		cull_plain.resize(count);
 		for (uint32_t i = 0; i < count; i++) {
@@ -799,6 +812,9 @@ class Builder {
 			cull_extent[f.id] = ext;
 		}
 		cull_on = true;
+		if (ctx.cull_cache) {
+			ctx.cull_cache->valid = true;
+		}
 	}
 	// Outlines found while painting a context, drawn after it (CSS 2 Appendix E step 10).
 	Vector<PaintOp> outline_ops;
@@ -4939,7 +4955,7 @@ class Builder {
 
 public:
 	Builder(const LayoutTree &p_tree, const DisplayListContext &p_ctx, DisplayList &r_out) :
-			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom) {}
+			tree(p_tree), ctx(p_ctx), out(r_out), dom(p_ctx.dom), cull_cache_was_valid(p_ctx.cull_cache && p_ctx.cull_cache->valid), cull_extent(p_ctx.cull_cache ? p_ctx.cull_cache->extent : own_cull_extent), cull_plain(p_ctx.cull_cache ? p_ctx.cull_cache->plain : own_cull_plain) {}
 
 	void build() {
 		out.clear();

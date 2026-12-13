@@ -533,4 +533,63 @@ TEST_CASE("[HtmlUI][Paint] a fill run is recorded as a fresh paint records it, a
 	memdelete(view);
 }
 
+// The culling data of a display list is kept for the next build, which reuses it when only a scroll came in between (task 203).
+static String cull_list_html() {
+	String html = "<div id='sc' style='position:absolute;left:0;top:0;width:300px;height:200px;overflow-y:auto'>";
+	for (int i = 0; i < 1000; i++) {
+		html += vformat("<div style='height:20px;background:#%d%d%d'>row %d</div>", i % 10, (i / 3) % 10, (i / 7) % 10, i);
+	}
+	return html + "</div>";
+}
+
+static String list_signature(const DisplayList &p_list) {
+	String sig;
+	for (const PaintOp &op : p_list.ops) {
+		sig += vformat("%d:%.1f,%.1f,%.1f,%.1f;", (int)op.type, op.shape.rect.position.x, op.shape.rect.position.y, op.shape.rect.size.x, op.shape.rect.size.y);
+	}
+	return sig;
+}
+
+TEST_CASE("[HtmlUI][Paint] a scroll reuses the culling data of the last build and paints what a fresh view paints") {
+	HtmlView *view = make_view(cull_list_html());
+	REQUIRE(view->get_layout_tree().boxes.size() >= 1500);
+	CHECK_FALSE(view->get_cull_cache().reused);
+	Ref<HtmlElement> sc = view->get_element_by_id("sc");
+	REQUIRE(sc.is_valid());
+	sc->scroll_to(Vector2(0, 6000));
+	view->update_now();
+	CHECK(view->get_cull_cache().reused);
+	sc->scroll_to(Vector2(0, 11000));
+	view->update_now();
+	CHECK(view->get_cull_cache().reused);
+	HtmlView *fresh = make_view(cull_list_html());
+	fresh->get_element_by_id("sc")->scroll_to(Vector2(0, 11000));
+	fresh->update_now();
+	CHECK(list_signature(view->get_display_list()) == list_signature(fresh->get_display_list()));
+	memdelete(fresh);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Paint] a style change drops the culling data: a far row moved into view is painted") {
+	HtmlView *view = make_view(cull_list_html());
+	Ref<HtmlElement> sc = view->get_element_by_id("sc");
+	sc->scroll_to(Vector2(0, 100));
+	view->update_now();
+	CHECK(view->get_cull_cache().reused);
+	// A row far below (it was plain and culled) is moved up into the visible part by a transform: it has to be painted.
+	Ref<HtmlElement> far_row = view->query_selector("#sc > div:nth-child(900)");
+	REQUIRE(far_row.is_valid());
+	far_row->set_style("translate", "0 -17800px");
+	view->update_now();
+	CHECK_FALSE(view->get_cull_cache().reused);
+	HtmlView *fresh = make_view(cull_list_html());
+	fresh->get_element_by_id("sc")->scroll_to(Vector2(0, 100));
+	fresh->update_now();
+	fresh->query_selector("#sc > div:nth-child(900)")->set_style("translate", "0 -17800px");
+	fresh->update_now();
+	CHECK(list_signature(view->get_display_list()) == list_signature(fresh->get_display_list()));
+	memdelete(fresh);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint
