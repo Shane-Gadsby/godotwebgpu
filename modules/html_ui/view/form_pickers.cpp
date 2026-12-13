@@ -240,7 +240,8 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		const char *parts[] = { "datetime-edit-month", "datetime-edit-day", "datetime-edit-year" };
 		for (int i = 0; i < 3; i++) {
 			const FieldKind k = kinds[ds.order][i];
-			add(k, parts[k == F_MONTH ? 0 : k == F_DAY ? 1 : 2], i == 0 ? String() : ds.sep);
+			const int part = k == F_MONTH ? 0 : (k == F_DAY ? 1 : 2);
+			add(k, parts[part], i == 0 ? String() : ds.sep);
 		}
 	}
 	if (p_type == "datetime-local") {
@@ -305,8 +306,10 @@ String widest_candidates(FieldKind p_k) {
 }
 
 int field_min(FieldKind p_k) {
-	return p_k == F_HOUR ? hour_min() : (p_k == F_MINUTE || p_k == F_SECOND || p_k == F_AMPM) ? 0
-																					 : 1;
+	if (p_k == F_HOUR) {
+		return hour_min();
+	}
+	return (p_k == F_MINUTE || p_k == F_SECOND || p_k == F_AMPM) ? 0 : 1;
 }
 
 int field_max(FieldKind p_k, int p_year, int p_month) {
