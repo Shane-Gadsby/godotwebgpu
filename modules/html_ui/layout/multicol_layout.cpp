@@ -2165,7 +2165,8 @@ struct MulticolState {
 			// edges its cloned ancestors repeat at the bottom.
 			float anc_top, anc_bottom;
 			clone_ancestor_edges(p_id, k, anc_top, anc_bottom);
-			const float t = k == k0 ? top + d.y : column_top(k) + anc_top;
+			// The part of a box below a `column-span: all` starts at the top of the columns: the margin of its first child is inside it.
+			const float t = k == k0 && !(bx.mc_cut & 1) ? top + d.y : column_top(k) + anc_top;
 			const float col_bottom = column_bottom(k);
 			float bot = k == k1 ? top + h + d.y : MAX(col_bottom - anc_bottom, t);
 			if (k == k1 && (bx.mc_cut & 2)) {

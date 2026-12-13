@@ -993,6 +993,8 @@ TEST_CASE("[HtmlUI][Multicol] the part of a box above a column-span: all ends wi
 	CHECK(w.block_fragments[0].border_rect == Rect2(0, 10, 186.65625f, 62));
 	CHECK(w.block_fragments[1].border_rect.size.y == 72.0f);
 	CHECK(w.block_fragments[2].border_rect.size.y == 52.0f);
+	// Below the spanner the box starts at the top of the columns (136 = the spanner's end and its margin), the first paragraph's margin inside it.
+	CHECK(w.block_fragments[3].border_rect.position.y == 136.0f);
 	// Two boxes split by the same spanner: both reach the bottom of the column here, where the margin of the last paragraph goes past it.
 	const Box &w2 = box_of(view, "w2");
 	REQUIRE(w2.block_fragments.size() >= 3);
