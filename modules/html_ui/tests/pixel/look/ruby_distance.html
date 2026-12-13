@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ruby_distance</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:24px;overflow:hidden;background:#fff}
+body{margin:0}
+p{position:absolute;left:10px;width:500px;margin:0;background:#eef}
+</style>
+</head>
+<body>
+<p id="p1" style="top:10px">日本<ruby id="r1">漢字<rt id="t1">かんじ</rt></ruby>の本</p>
+<p id="p2" style="top:80px">日本<ruby id="r2">漢<rt id="t2">かん</rt>字<rt id="t3">じ</rt></ruby>の本</p>
+<p id="p3" style="top:150px">日本<ruby id="r3">漢字<rp>(</rp><rt id="t4">かんじ</rt><rp>)</rp></ruby>の本 abc end</p>
+<p id="p5" style="top:290px;ruby-position:under">日本<ruby id="r6">漢字<rt id="t7">かんじ</rt></ruby>の本</p>
+<p id="p6" style="top:360px;ruby-align:start">日本<ruby id="r7">漢字<rt id="t8">か</rt></ruby>の<ruby id="r8">本<rt id="t9">ほ</rt></ruby></p>
+<p id="p7" style="top:430px;font-size:20px;line-height:30px">振り<ruby id="r9">仮名<rt id="t10">ふりがな</rt></ruby>が付く</p>
+</body>
+</html>

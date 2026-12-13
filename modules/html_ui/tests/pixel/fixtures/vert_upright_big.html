@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>vert_upright_big</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:60px;line-height:80px}
+body{margin:0;background:#fff;color:#000;overflow:hidden}
+.c{position:absolute;top:10px;height:280px;width:90px}
+#a{left:10px;writing-mode:vertical-rl}
+#b{left:120px;writing-mode:vertical-lr}
+#c{left:230px;writing-mode:vertical-rl;font-size:40px;line-height:50px}
+</style>
+</head>
+<body>
+<div class="c" id="a">日本語</div>
+<div class="c" id="b">日本語</div>
+<div class="c" id="c">日本語の</div>
+</body>
+</html>

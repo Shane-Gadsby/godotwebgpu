@@ -278,13 +278,82 @@ TEST_CASE("[HtmlUI][VerticalForms] a vertical select's picker opens beside it, o
 	}
 }
 
-TEST_CASE("[HtmlUI][VerticalForms][Dbg] div") {
-	HtmlView *view = make_view("<style>body{margin:0}</style><div id='d' style='writing-mode:vertical-rl'><input id='i' value='abc'></div>");
-	print_line(vformat("DBG d %s i %s", String(rect_of(view, el(view, "d")->get_node())), String(rect_of(view, el(view, "i")->get_node()))));
+TEST_CASE("[HtmlUI][VerticalForms] a control in a vertical div the page does not size is as long as a horizontal one is wide (the div is an orthogonal flow, laid out in its own frame)") {
+	// Chrome 159 at 400 x 300: the div is 21 x 158 and the field in it the same; the field's own frame holds 158 x 21 until the page's maps are made,
+	// and the maps are made before layout() returns, so a test reads the page's.
+	HtmlView *view = make_view("<style>body{margin:0}</style><div id='d' style='writing-mode:vertical-rl'><input id='i' value='abc' style='font:inherit'></div>");
+	view->update_now();
+	const Rect2 d = rect_of(view, el(view, "d")->get_node());
+	const Rect2 i = rect_of(view, el(view, "i")->get_node());
+	CHECK(i.size.x == d.size.x);
+	CHECK(i.size.y == d.size.y);
+	CHECK(i.size.y > i.size.x);
 	memdelete(view);
-	HtmlView *v2 = make_view("<style>body{margin:0}</style><div id='d' style='writing-mode:vertical-rl'><input id='i' value='abc' style='font:inherit'></div>");
-	print_line(vformat("DBG d %s i %s", String(rect_of(v2, el(v2, "d")->get_node())), String(rect_of(v2, el(v2, "i")->get_node()))));
-	memdelete(v2);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] CJK text in a vertical field stands upright on the central baseline; sideways modes and text-orientation: sideways keep it on its side") {
+	struct Mode {
+		const char *css;
+		bool upright;
+	};
+	const Mode modes[] = {
+		{ "writing-mode:vertical-rl", true },
+		{ "writing-mode:vertical-lr", true },
+		{ "writing-mode:vertical-rl;text-orientation:sideways", false },
+		{ "writing-mode:sideways-rl", false },
+		{ "writing-mode:sideways-lr", false },
+	};
+	for (const Mode &m : modes) {
+		HtmlView *view = make_view(String("<style>body{margin:0}.w{width:300px;height:300px;") + m.css + "}.w input,.w textarea{margin:0;inline-size:150px}</style><div class='w'><input id='i' value='" + String::utf8("日本語abc") + "'><textarea id='t' rows='2' cols='6'>" + String::utf8("日本語の縦") + "</textarea></div>");
+		for (const char *id : { "i", "t" }) {
+			view->update_now();
+			const Box &bx = view->get_layout_tree().boxes[box_of(view, id)];
+			REQUIRE_MESSAGE(!bx.text_fragments.is_empty(), m.css);
+			const TextFragment &f = bx.text_fragments[0];
+			CHECK_MESSAGE(f.central == m.upright, m.css);
+			CHECK_MESSAGE(f.flow != 0, m.css);
+			if (m.upright) {
+				// the central baseline is the middle of the line, the alphabetic one the half of ascent minus descent away from it
+				CHECK_MESSAGE(f.baseline != f.alpha_baseline, m.css);
+				CHECK_MESSAGE(f.orientation == TEXT_ORIENTATION_MIXED, m.css);
+				CHECK_MESSAGE(bx.text.begins_with(String::utf8("日本語")), m.css); // (the paint reads the characters from the box)
+			}
+		}
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a date field in a vertical page is as long as a horizontal one is wide, and as wide as a line (Chrome 159)") {
+	HtmlView *hview = make_view("<style>body{margin:0}</style><input id='h' type='date'>");
+	const Rect2 h = rect_of(hview, el(hview, "h")->get_node());
+	HtmlView *vview = make_view("<style>body{margin:0}.w{writing-mode:vertical-rl;width:300px;height:300px}</style><div class='w'><input id='v' type='date'></div>");
+	const Rect2 v = rect_of(vview, el(vview, "v")->get_node());
+	CHECK(v.size.y == doctest::Approx(h.size.x).epsilon(0.002));
+	CHECK(v.size.x == doctest::Approx(h.size.y).epsilon(0.002));
+	// The fields run down the line, one after another: none stands beside another (that would make the field twice as wide).
+	const NodeId first = part_of(vview, "v", "datetime-edit-month");
+	const NodeId last = part_of(vview, "v", "datetime-edit-year");
+	REQUIRE(first != INVALID_NODE);
+	REQUIRE(last != INVALID_NODE);
+	CHECK(rect_of(vview, first).position.x == doctest::Approx(rect_of(vview, last).position.x).epsilon(0.01));
+	CHECK(rect_of(vview, last).position.y > rect_of(vview, first).position.y);
+	memdelete(hview);
+	memdelete(vview);
+}
+
+TEST_CASE("[HtmlUI][VerticalForms] a line breaks around an atomic inline by its parent's white-space, not the atomic's own (two time fields do not share a line that is too short)") {
+	for (int round = 0; round < 2; round++) {
+		const String css = round == 0 ? "width:100px" : "writing-mode:vertical-rl;height:100px;width:200px";
+		HtmlView *view = make_view("<style>body{margin:0}</style><div style='" + css + "'><input id='a' type='time'><input id='b' type='time'></div>");
+		const Rect2 a = rect_of(view, el(view, "a")->get_node());
+		const Rect2 b = rect_of(view, el(view, "b")->get_node());
+		if (round == 0) {
+			CHECK(b.position.y >= a.position.y + a.size.y - 0.01f);
+		} else {
+			CHECK(b.position.x <= a.position.x - b.size.x + 0.01f); // the next line, to the left in vertical-rl
+		}
+		memdelete(view);
+	}
 }
 
 } // namespace TestHtmlUIVerticalForms

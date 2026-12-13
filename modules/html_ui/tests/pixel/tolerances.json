@@ -179,19 +179,19 @@
  "vert_text": {
   "channel": 60,
   "off": 0.03,
-  "mean": 3.0,
+  "mean": 1.6,
   "blur": 1.5
  },
  "vert_ruby": {
   "channel": 60,
   "off": 0.03,
-  "mean": 3.0,
+  "mean": 1.5,
   "blur": 1.5
  },
  "vert_decor": {
   "channel": 60,
   "off": 0.03,
-  "mean": 4.5,
+  "mean": 3.0,
   "blur": 1.5
  },
  "form_button_active": {
@@ -844,6 +844,18 @@
   "blur": 1.5
  },
  "emphasis_marks": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 4.5,
+  "blur": 1.5
+ },
+ "vert_upright_big": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 3.0,
+  "blur": 1.5
+ },
+ "emphasis_marks_glyphs": {
   "channel": 60,
   "off": 0.03,
   "mean": 4.5,
