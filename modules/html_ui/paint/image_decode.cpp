@@ -29,6 +29,7 @@
 
 #include "image_decode.h"
 
+#include "image_atlas.h"
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
@@ -88,7 +89,7 @@ struct State {
 	LocalVector<String> log;
 	uint64_t log_base = 0;
 	bool hold = false;
-	void (*store)(const String &, const Ref<Texture2D> &) = nullptr;
+	void (*store)(const String &, const Ref<Texture2D> &, const Ref<Image> &) = nullptr;
 };
 
 // Not a Ref in a static: the jobs hold Refs, so the state is cleared by html_ui_clear_image_cache() (the view's teardown and the
@@ -183,14 +184,12 @@ void complete(State &s, Job *p_job) {
 			decode_job(p_job);
 		}
 	}
-	Ref<Texture2D> tex = p_job->resource;
-	if (tex.is_null() && p_job->image.is_valid()) {
-		tex = ImageTexture::create_from_image(p_job->image);
-	}
+	const Ref<Texture2D> resource = p_job->resource;
+	const Ref<Image> image = p_job->image;
 	const String key = p_job->key;
 	release(s, p_job);
 	if (s.store) {
-		s.store(key, tex); // a failed load is cached as null, as the synchronous path does
+		s.store(key, resource, image); // a failed load is cached as null, as the synchronous path does
 	}
 	s.log.push_back(key);
 	if (s.log.size() > LOG_LIMIT) {
@@ -307,6 +306,7 @@ int tick(uint64_t p_budget_usec) {
 			break;
 		}
 	}
+	ImageAtlas::flush(); // one upload for each page that took pictures
 	return arrived;
 }
 
@@ -317,6 +317,7 @@ bool wait_for(const String &p_key) {
 		return false;
 	}
 	complete(s, it->value);
+	ImageAtlas::flush();
 	return true;
 }
 
@@ -325,6 +326,7 @@ void wait_all() {
 	while (!s.order.is_empty()) {
 		complete(s, s.order[0]);
 	}
+	ImageAtlas::flush();
 }
 
 void clear() {
@@ -361,7 +363,7 @@ bool arrivals_since(uint64_t p_since, Vector<String> &r_keys) {
 	return true;
 }
 
-void set_store(void (*p_store)(const String &, const Ref<Texture2D> &)) {
+void set_store(void (*p_store)(const String &, const Ref<Texture2D> &, const Ref<Image> &)) {
 	state().store = p_store;
 }
 

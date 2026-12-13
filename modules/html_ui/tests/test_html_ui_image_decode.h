@@ -32,11 +32,14 @@
 #include "core/crypto/crypto_core.h"
 #include "core/io/image.h"
 #include "core/io/marshalls.h"
+#include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "scene/resources/atlas_texture.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/layout/layout_tree.h"
 #include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/paint/image_atlas.h"
 #include "modules/html_ui/paint/image_decode.h"
 #include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/html_element.h"
@@ -316,6 +319,122 @@ TEST_CASE("[HtmlUI][ImageDecode] a second view that wants the same picture is to
 	CHECK(border_rect_of(two, "a").size == Size2(16, 16));
 	memdelete(one);
 	memdelete(two);
+}
+
+// The atlas is on for the test: small pictures that arrive are copied into a shared page.
+struct AtlasOn {
+	AtlasOn() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", true);
+	}
+	~AtlasOn() {
+		ProjectSettings::get_singleton()->set_setting("html_ui/images/atlas", false);
+	}
+};
+
+TEST_CASE("[HtmlUI][ImageDecode][Atlas] small pictures that arrive together share a page and are uploaded once") {
+	Fixture fixture;
+	AtlasOn atlas;
+	Vector<String> urls;
+	for (int i = 0; i < 40; i++) {
+		urls.push_back(png_url(8 + i % 9, 6 + i % 7, Color::from_hsv(i / 40.0f, 0.7f, 0.9f)));
+	}
+	{
+		ImageDecodeScope scope(true);
+		for (const String &u : urls) {
+			html_ui_load_image(u, String(), nullptr, nullptr, true);
+		}
+	}
+	CHECK(ImageDecode::pending_count() == 40);
+	ImageDecode::wait_all();
+	CHECK(ImageAtlas::page_count() == 1);
+	CHECK(ImageAtlas::upload_count() == 1); // one upload for all forty
+	HashSet<String> regions;
+	for (int i = 0; i < 40; i++) {
+		ImageState state = IMAGE_FAILED;
+		Ref<Texture2D> tex = html_ui_load_image(urls[i], String(), nullptr, &state, true);
+		CHECK(state == IMAGE_READY);
+		const AtlasTexture *at = Object::cast_to<AtlasTexture>(tex.ptr());
+		REQUIRE(at);
+		CHECK(at->get_width() == 8 + i % 9);
+		CHECK(at->get_height() == 6 + i % 7);
+		regions.insert(String(Variant(at->get_region())));
+	}
+	CHECK(regions.size() == 40); // each its own place
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Atlas] a picture has its edge pixels repeated around it, and nothing else touches the page beside it") {
+	Fixture fixture;
+	AtlasOn atlas;
+	const String url = png_url(5, 4, Color(1, 0, 0));
+	{
+		ImageDecodeScope scope(true);
+		html_ui_load_image(url, String(), nullptr, nullptr, true);
+	}
+	ImageDecode::wait_all();
+	Ref<Texture2D> tex = html_ui_load_image(url, String(), nullptr, nullptr, true);
+	const AtlasTexture *at = Object::cast_to<AtlasTexture>(tex.ptr());
+	REQUIRE(at);
+	Ref<Image> page = ImageAtlas::page_image(0);
+	REQUIRE(page.is_valid());
+	const Rect2i r(at->get_region().position, at->get_region().size);
+	for (int y = r.position.y - 1; y <= r.position.y + r.size.y; y++) {
+		for (int x = r.position.x - 1; x <= r.position.x + r.size.x; x++) {
+			CHECK(page->get_pixel(x, y).is_equal_approx(Color(1, 0, 0))); // the picture and the ring around it
+		}
+	}
+	CHECK(page->get_pixel(r.position.x + r.size.x + 1, r.position.y).a == 0.0f); // beyond the ring: empty
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Atlas] only a caller that draws a region gets one: the others get a texture of the picture alone") {
+	Fixture fixture;
+	AtlasOn atlas;
+	const String small = png_url(10, 10, Color(0, 1, 0));
+	const String big = png_url(100, 100, Color(0, 0, 1));
+	{
+		ImageDecodeScope scope(true);
+		html_ui_load_image(small, String(), nullptr, nullptr, true);
+		html_ui_load_image(big, String(), nullptr, nullptr, true);
+	}
+	ImageDecode::wait_all();
+	CHECK(Object::cast_to<AtlasTexture>(html_ui_load_image(small, String(), nullptr, nullptr, true).ptr()));
+	CHECK_FALSE(Object::cast_to<AtlasTexture>(html_ui_load_image(big, String(), nullptr, nullptr, true).ptr())); // too big: a texture of its own
+	Ref<Texture2D> whole = html_ui_load_image(small, String(), nullptr, nullptr, false); // a shader sampler, a mask, a border image
+	REQUIRE(whole.is_valid());
+	CHECK_FALSE(Object::cast_to<AtlasTexture>(whole.ptr()));
+	CHECK(whole->get_width() == 10);
+	CHECK(whole->get_height() == 10);
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Atlas] an <img> drawn from the atlas has its size, and its paint op reads the region") {
+	Fixture fixture;
+	AtlasOn atlas;
+	HtmlView *view = make_view("<img id='a' src='" + png_url(20, 12) + "'><img id='b' src='" + png_url(9, 9, Color(1, 0, 0)) + "'>");
+	REQUIRE(pump(view));
+	CHECK(border_rect_of(view, "a").size == Size2(20, 12));
+	CHECK(border_rect_of(view, "b").size == Size2(9, 9));
+	int ops = 0;
+	for (const PaintOp &op : view->get_display_list().ops) {
+		if (op.type == PAINT_IMAGE) {
+			ops++;
+			CHECK(op.src_rect.size.x <= 20.0f); // a piece of the page, not the 512 px page itself
+			CHECK(op.src_rect.size.y <= 12.0f);
+		}
+	}
+	CHECK(ops == 2);
+	CHECK(ImageAtlas::page_count() == 1);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][ImageDecode][Atlas] off, a picture is a texture of its own") {
+	Fixture fixture;
+	const String url = png_url(10, 10);
+	{
+		ImageDecodeScope scope(true);
+		html_ui_load_image(url, String(), nullptr, nullptr, true);
+	}
+	ImageDecode::wait_all();
+	CHECK(ImageAtlas::page_count() == 0);
+	CHECK_FALSE(Object::cast_to<AtlasTexture>(html_ui_load_image(url, String(), nullptr, nullptr, true).ptr()));
 }
 
 } // namespace TestHtmlUIImageDecode

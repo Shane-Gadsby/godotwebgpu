@@ -143,7 +143,9 @@ Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p
 // Loads (and caches, for the life of the process) the Texture2D a url() / src names. Relative urls resolve against
 // p_base_path's folder. Returns a null Ref when it does not load, or while it is still being decoded (an ImageDecodeScope that is
 // asynchronous, paint/image_decode.h): p_state says which of the two.
-Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr);
+// p_atlas_ok: the caller draws the picture through html_ui_resolve_image() and may be handed a region of a shared atlas page
+// (paint/image_atlas.h); every other caller gets a texture of the picture alone.
+Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr, bool p_atlas_ok = false);
 void html_ui_clear_image_cache();
 // Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
 // files (input glyphs). A null texture forgets the url.

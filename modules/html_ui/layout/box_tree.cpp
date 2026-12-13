@@ -400,7 +400,7 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 			}
 		} else if (!src.is_empty()) {
 			ImageState state = IMAGE_FAILED;
-			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate, &state);
+			Ref<Texture2D> tex = html_ui_load_image(src, p_ctx.eng.base_path, p_ctx.eng.gate, &state, true);
 			if (tex.is_valid()) {
 				// A candidate made for a denser screen covers fewer CSS px: its pixels over its density (srcset `2x`, or a width over
 				// the source size).

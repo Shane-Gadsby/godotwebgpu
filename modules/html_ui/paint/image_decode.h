@@ -29,6 +29,7 @@
 
 #pragma once
 
+#include "core/io/image.h"
 #include "core/object/ref_counted.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
@@ -100,8 +101,10 @@ bool is_hold();
 uint64_t serial();
 bool arrivals_since(uint64_t p_since, Vector<String> &r_keys);
 
-// Where finished textures go: html_ui_load_image()'s cache (set by display_list_builder.cpp).
-void set_store(void (*p_store)(const String &p_key, const Ref<Texture2D> &p_texture));
+// Where finished pictures go: html_ui_load_image()'s cache (set by display_list_builder.cpp). A picture the resource loader made comes
+// as p_resource, one the decoder made as p_image (the store makes its texture, or places it in the atlas, paint/image_atlas.h); a
+// picture that did not load comes as neither.
+void set_store(void (*p_store)(const String &p_key, const Ref<Texture2D> &p_resource, const Ref<Image> &p_image));
 
 } // namespace ImageDecode
 } // namespace HtmlUI
