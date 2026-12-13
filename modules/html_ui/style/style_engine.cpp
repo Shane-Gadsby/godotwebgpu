@@ -715,6 +715,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 						is.native_mask |= 16;
 					} else if (ss.pseudo == PSEUDO_VERTICAL_LR) {
 						is.native_mask |= 32;
+					} else if (ss.pseudo == PSEUDO_DARK) {
+						is.native_mask |= 64;
 					}
 				}
 			}
@@ -2545,6 +2547,9 @@ void StyleEngine::Impl::collect_matches(const Dom &p_dom, NodeId p_node, PseudoE
 			}
 			if ((s->native_mask & 32) && !(p_parent && p_parent->writing_mode == WRITING_MODE_VERTICAL_LR)) {
 				continue; // :-godot-vertical-lr: or not in vertical-lr
+			}
+			if ((s->native_mask & 64) && !(p_parent && p_parent->scheme_dark)) {
+				continue; // :-godot-dark: or the element is not dark
 			}
 			if (((s->native_mask & 1) && appearance == 1) || ((s->native_mask & 8) && (appearance == 1 || appearance == 2 || appearance == 3)) || ((s->native_mask & 2) && appearance != 0 && appearance != 3) || ((s->native_mask & 4) && appearance != 2)) {
 				continue;
