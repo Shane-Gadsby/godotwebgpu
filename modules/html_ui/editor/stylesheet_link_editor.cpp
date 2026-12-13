@@ -298,6 +298,11 @@ void StylesheetLinkButton::setup(Object *p_object, const PropertyInfo &p_info, L
 	if (chip) {
 		set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
 		set_h_size_flags(SIZE_EXPAND_FILL);
+	} else if (info.name.contains_char(':')) {
+		// A component's button is a letter (x, y): wide enough to read, and not as tall as the vector's rows.
+		set_clip_text(false);
+		set_custom_minimum_size(Size2(22 * EDSCALE, 0));
+		set_v_size_flags(SIZE_SHRINK_CENTER);
 	}
 	connect(SceneStringName(pressed), callable_mp(this, &StylesheetLinkButton::_open_popup));
 	popup = memnew(StylesheetLinkPopup);

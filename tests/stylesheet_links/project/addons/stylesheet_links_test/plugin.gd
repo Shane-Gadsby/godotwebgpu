@@ -115,6 +115,15 @@ func _chip_for(prop: String) -> Button:
 	return null
 
 
+# The button of one component of a vector row (position's x): it is named by the component.
+func _component_button(prop: String, component: String) -> Button:
+	for b: Button in _find_all(EditorInterface.get_inspector(), "StylesheetLinkButton", []):
+		var row := _row_of(b)
+		if row and str(row.get_edited_property()) == prop and b.text == component:
+			return b
+	return null
+
+
 func _popup_of(button: Button) -> Window:
 	for c in button.get_children():
 		if c.get_class() == "StylesheetLinkPopup":
@@ -401,6 +410,29 @@ func _run() -> void:
 		await _center("modulate")
 		await _shot("09-sprite-linked")
 
+	# ---- a component of a vector (task 323): a sprite's position x follows a length, y keeps its value ----
+	sprite.position = Vector2(3, 4)
+	await _show(sprite)
+	var x_button := _component_button("position", "x")
+	_check("a position row has a button for x and one for y", x_button != null and _component_button("position", "y") != null)
+	_check("a scale row (no unit to fit) has none", _component_button("scale", "x") == null)
+	if x_button:
+		await _center("position")
+		await _click(x_button)
+		var x_popup := _popup_of(x_button)
+		var x_names := _names(x_popup)
+		_check("the component's list has the lengths, not a colour or a plain number", x_names.has("--radius") and x_names.has("--pad") and not x_names.has("--accent") and not x_names.has("--ratio"), str(x_names))
+		var pad_item := _item_named(x_popup, "--pad")
+		if pad_item:
+			await _click_item(x_popup, pad_item)
+		_check("picking links x (8) and y keeps 4", sprite.position == Vector2(8, 4), str(sprite.position))
+		_check("the link is stored under position:x", str(sprite.get_meta("_stylesheet_links", {}).get("position:x", "")) == "var(--pad)", str(sprite.get_meta("_stylesheet_links", {})))
+		await _show(sprite)
+		await _center("position")
+		await _shot("12-position-component")
+		await _write("res://theme.css", original_css.replace("--pad: 8px;", "--pad: 20px;"))
+		_check("editing the style sheet moves x (8 to 20)", await _wait_for(func(): return sprite.position == Vector2(20, 4)), str(sprite.position))
+		await _write("res://theme.css", original_css)
 	# A vector's linked component reads as read-only (the others stay editable) and has its line under the row.
 	var mover := Node2D.new()
 	mover.name = "Mover"
