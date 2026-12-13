@@ -2435,8 +2435,8 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 			LocalVector<BoxId> siblings;
 			get_child_boxes(p_owner, siblings);
 			for (BoxId k : siblings) {
-				if (!is_plain_block_child(b(k), dom)) {
-					return CHILD_REBUILD_NO;
+				if (!is_plain_block_child(b(k), dom) || dom.get(b(k).node).internal) {
+					return CHILD_REBUILD_NO; // (the parts of a form control are placed after layout: the owner is rebuilt whole)
 				}
 			}
 		}
