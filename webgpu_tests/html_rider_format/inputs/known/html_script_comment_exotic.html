@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>html_script_comment_exotic</title>
+</head>
+<body>
+<div>
+<script>
+if(a){
+b()
+}
+/* c1 */
+// c2
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+/* c1 */ // same line
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+else
+// c
+{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+else // c
+{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a)
+// c
+b()
+</script>
+</div>
+<div>
+<script>
+var a = b
+`tpl`
+</script>
+</div>
+</body>
+</html>

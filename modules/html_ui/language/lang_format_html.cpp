@@ -105,6 +105,7 @@ struct HfLeaf {
 	int css_region = -1;
 	bool reindent = false; // HL_FOREIGN: the lines are moved with the first.
 	bool json = false; // HL_SCRIPT: JSON, not JavaScript.
+	bool template_html = false; // HL_SCRIPT: an HTML template.
 
 	int length = 0; // Characters (the whole text: HF_ANY of them are not needed to measure a line).
 	int last_line_symbols = 0; // The columns the leaf takes on its last line.
@@ -1264,12 +1265,30 @@ private:
 
 	// ---- Leaves ----
 
+	// The columns the text takes, as IntelliJ's formatter counts them: a tab is a tab stop's worth, a character of the Hiragana, Katakana
+	// and CJK ideograph blocks two, any other one.
 	int _width_of(const String &p_text, int p_from, int p_to) const {
 		int width = 0;
 		for (int i = p_from; i < p_to; i++) {
-			width += p_text[i] == '\t' ? opt.tab_width : 1;
+			const char32_t c = p_text[i];
+			width += c == '\t' ? opt.tab_width : (_is_wide(c) ? 2 : 1);
 		}
 		return width;
+	}
+
+	static bool _is_wide(char32_t p_c) {
+		return (p_c >= 0x3040 && p_c <= 0x30FF) || (p_c >= 0x3400 && p_c <= 0x4DBF) || (p_c >= 0x4E00 && p_c <= 0x9FFF) || (p_c >= 0xF900 && p_c <= 0xFAFF);
+	}
+
+	// The length of the text in UTF-16 code units, which is what a leaf's length is to Java.
+	static int _utf16_length(const String &p_text, int p_from, int p_to) {
+		int length = p_to - p_from;
+		for (int i = p_from; i < p_to; i++) {
+			if (p_text[i] > 0xFFFF) {
+				length++;
+			}
+		}
+		return length;
 	}
 
 	int _new_wrap(HfWrapType p_type, bool p_first) {
@@ -1293,17 +1312,17 @@ private:
 		leaf.base_tag = p_base;
 		leaf.first = L.is_empty();
 		if (p_has_literal) {
-			leaf.length = p_literal.length();
+			leaf.length = _utf16_length(p_literal, 0, p_literal.length());
 			leaf.last_line_symbols = _width_of(p_literal, 0, p_literal.length());
 		} else {
 			const int nl = src.find_char('\n', p_begin);
 			if (nl >= 0 && nl < p_end) {
 				leaf.multiline = true;
-				leaf.length = p_end - p_begin;
+				leaf.length = _utf16_length(src, p_begin, p_end);
 				const int last_nl = src.rfind_char('\n', p_end - 1);
 				leaf.last_line_symbols = _width_of(src, last_nl + 1, p_end);
 			} else {
-				leaf.length = p_end - p_begin;
+				leaf.length = _utf16_length(src, p_begin, p_end);
 				leaf.last_line_symbols = _width_of(src, p_begin, p_end);
 			}
 		}
@@ -1447,6 +1466,87 @@ private:
 	}
 
 	// What a <script> holds: 1 JavaScript, 2 JSON, 0 anything else (a template, a data block: left as it is).
+	// The body of a script that holds an HTML template, laid out as the children of a block element would be (the way Rider lays it out):
+	// the text formatted inside a <section> of a document of its own, with the margin that is left, and handed back as operations on
+	// lines, relative to the level the lines start at. r_first_break: the first child goes on a line of its own. False when it cannot be.
+	bool _format_template(int p_begin, int p_end, int p_base_level, Vector<JsOp> &r_ops, bool &r_first_break) const {
+		const String body = src.substr(p_begin, p_end - p_begin);
+		const String lower = body.to_lower();
+		if (lower.contains("<pre") || lower.contains("<textarea") || lower.contains("<listing") || lower.contains("<plaintext") || lower.contains("<xmp")) {
+			return false; // White space that shows would change with the indentation; <section> is the wrapper.
+		}
+		LangFormatOptions nested = opt;
+		nested.eol = "\n";
+		nested.final_newline = 0;
+		if (nested.max_line_length > 0) {
+			nested.max_line_length = MAX(nested.max_line_length - MAX(p_base_level - 1, 0) * unit, 20);
+		}
+		const Ref<LangDocument> fragment = LangDocument::analyse("template.html", "<section>" + body + "</section>");
+		const LangFormatResult result = lang_format(**fragment, nested, Vector<Vector2i>());
+		if (result.error != OK) {
+			return false;
+		}
+		Vector<String> lines = result.text.split("\n", true);
+		if (lines.size() < 1 || !lines[0].begins_with("<section>") || !lines[lines.size() - 1].ends_with("</section>")) {
+			return false;
+		}
+		lines.write[lines.size() - 1] = lines[lines.size() - 1].substr(0, lines[lines.size() - 1].length() - 10);
+		r_first_break = lines[0] == "<section>";
+		if (r_first_break) {
+			lines.remove_at(0);
+		} else {
+			lines.write[0] = lines[0].substr(9);
+		}
+		int blank = 0;
+		bool first = true;
+		for (int i = 0; i < lines.size(); i++) {
+			const String &line = lines[i];
+			if (line.strip_edges().is_empty()) {
+				blank++;
+				continue;
+			}
+			int cols = 0;
+			int k = 0;
+			while (k < line.length() && (line[k] == ' ' || line[k] == '\t')) {
+				cols += line[k] == '\t' ? opt.tab_width : 1;
+				k++;
+			}
+			if (!first) {
+				cols = MAX(cols - unit, 0);
+				JsOp brk;
+				brk.type = JsOp::BRK;
+				brk.a = cols / unit;
+				brk.b = blank;
+				brk.c = cols % unit;
+				r_ops.push_back(brk);
+			}
+			JsOp lit;
+			lit.type = JsOp::LIT;
+			lit.text = line.substr(k);
+			r_ops.push_back(lit);
+			first = false;
+			blank = 0;
+		}
+		return !first;
+	}
+
+	// What a <script> or <style> body is indented by: the indent of its own language (Rider: 4 spaces) rather than the HTML's.
+	int _embedded_own(int p_child_own) const {
+		return p_child_own > 0 && opt.embedded_indent_size > 0 ? opt.embedded_indent_size : p_child_own;
+	}
+
+	LangFormatOptions _embedded_options() const {
+		LangFormatOptions o = opt;
+		o.indent = String(" ").repeat(opt.embedded_indent_size);
+		o.tab_width = opt.embedded_indent_size;
+		return o;
+	}
+
+	// Does the leaf write its lines with the indent of its own language?
+	bool _fixed_indent(const HfLeaf &p_leaf) const {
+		return opt.embedded_indent_size > 0 && ((p_leaf.kind == HL_SCRIPT && !p_leaf.json && !p_leaf.template_html) || p_leaf.kind == HL_CSS);
+	}
+
 	int _script_kind(int p_node) const {
 		const HtmlSourceNode &n = tree.nodes[p_node];
 		String type;
@@ -1463,6 +1563,9 @@ private:
 		if (has_type) {
 			if (type == "application/json" || type == "application/ld+json") {
 				return 2;
+			}
+			if (type == "text/html" || type.contains("template")) {
+				return 3; // A template Rider lays out as HTML (text/template, text/x-template, text/ng-template, ...).
 			}
 			if (type == "text/javascript" || type == "application/javascript" || type == "module" || type == "text/ecmascript" || type == "application/ecmascript") {
 				return 1;
@@ -1598,7 +1701,7 @@ private:
 				if (n.tag == "style") {
 					int region = -1;
 					if (_find_style_region(p_node, region)) {
-						leaf_index = _add(first, last, dflt, -1, child_own, tag_index);
+						leaf_index = _add(first, last, dflt, -1, _embedded_own(child_own), tag_index);
 						L.write[leaf_index].kind = HL_CSS;
 						L.write[leaf_index].css_region = region;
 						L.write[leaf_index].multiline = true;
@@ -1607,20 +1710,25 @@ private:
 				if (leaf_index < 0 && n.tag == "script") {
 					const int script_kind = _script_kind(p_node);
 					Vector<JsOp> ops;
-					if (script_kind != 0 && format_script(src, first, last, script_kind == 2, opt, 0, 0, true, ops)) {
-						leaf_index = _add(first, last, dflt, -1, child_own, tag_index);
+					bool first_break = false;
+					const bool own_indent = script_kind == 1 && opt.embedded_indent_size > 0;
+					if (script_kind != 0 && (script_kind == 3 ? _format_template(first, last, 0, ops, first_break) : format_script(src, first, last, script_kind == 2, own_indent ? _embedded_options() : opt, 0, 0, true, ops))) {
+						leaf_index = _add(first, last, first_break ? _spacing(0, HF_ANY, 1, true) : dflt, -1, script_kind == 1 ? _embedded_own(child_own) : child_own, tag_index);
 						HfLeaf &sl = L.write[leaf_index];
 						sl.kind = HL_SCRIPT;
 						sl.json = script_kind == 2;
+						sl.template_html = script_kind == 3;
 						sl.multiline = script_ops_multiline(ops);
 						int width = 0;
 						for (const JsOp &o : ops) {
 							if (o.type == JsOp::BRK) {
-								width = o.a * unit + o.c;
+								width = o.a * (own_indent ? opt.embedded_indent_size : unit) + o.c;
 							} else if (o.type == JsOp::SPACE) {
 								width++;
 							} else if (o.type == JsOp::EMIT) {
 								width += _width_of(src, o.a, o.b);
+							} else if (o.type == JsOp::LIT) {
+								width += _width_of(o.text, 0, o.text.length());
 							}
 						}
 						sl.last_line_symbols = width;
@@ -2084,7 +2192,7 @@ private:
 				text += w_eol();
 			}
 			const int cols = MAX(b.cols, 0);
-			if (opt.indent.contains("\t") && opt.tab_width > 0) {
+			if (opt.indent.contains("\t") && opt.tab_width > 0 && !_fixed_indent(b)) {
 				text += String("\t").repeat(cols / opt.tab_width) + String(" ").repeat(cols % opt.tab_width);
 			} else {
 				text += String(" ").repeat(cols);
@@ -2123,14 +2231,30 @@ private:
 					}
 					break;
 				case HL_SCRIPT: {
-					const int base = (_contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag)) / unit;
+					const int base_cols = _contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag);
+					const int base = base_cols / unit;
+					const bool fixed = _fixed_indent(b);
 					Vector<JsOp> ops;
-					if (!format_script(src, b.begin, b.end, b.json, opt, base, b.cols, false, ops)) {
+					bool first_break = false;
+					bool laid_out = false;
+					if (b.template_html) {
+						laid_out = _format_template(b.begin, b.end, base, ops, first_break);
+					} else if (fixed) {
+						laid_out = format_script(src, b.begin, b.end, false, _embedded_options(), 0, b.cols, false, ops, base_cols);
+					} else {
+						laid_out = format_script(src, b.begin, b.end, b.json, opt, base, b.cols, false, ops);
+					}
+					if (!laid_out) {
 						w.emit_verbatim(b.begin, b.end);
 						break;
 					}
-					replay_script(w, src, ops, base);
+					if (fixed) {
+						w.fixed_cols = base_cols;
+						w.fixed_unit = opt.embedded_indent_size;
+					}
+					replay_script(w, src, ops, fixed ? 0 : base);
 					w.cancel_break();
+					w.fixed_cols = -1;
 				} break;
 				case HL_CSS: {
 					Vector<LangToken> tokens;
@@ -2145,14 +2269,22 @@ private:
 					}
 					CssFormatter css(src, opt, w, tokens, doc.get_regions()[b.css_region].range.begin);
 					// The sheet starts a line of its own one level in; started on the tag's line it is laid out from the tag's level.
-					const int base = (_contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag)) / unit;
+					const int base_cols = _contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag);
+					int base = base_cols / unit;
 					w.wrap_level = 0;
 					css.inline_start = true;
 					css.verbatim_comments = true;
+					if (_fixed_indent(b)) {
+						w.fixed_cols = base_cols;
+						w.fixed_unit = opt.embedded_indent_size;
+						base = 0;
+					}
 					if (!css.run(base)) {
+						w.fixed_cols = -1;
 						return _fail(css.error_offset, css.error);
 					}
 					w.cancel_break();
+					w.fixed_cols = -1;
 				} break;
 			}
 		}

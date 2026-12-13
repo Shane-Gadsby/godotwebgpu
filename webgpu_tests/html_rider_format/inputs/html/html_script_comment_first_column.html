@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>html_script_comment_first_column</title>
+</head>
+<body>
+<div>
+<script>
+if(a){
+b()
+}
+// comment between
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+function f(){
+if(a){
+b()
+}
+// comment between
+else{
+c()
+}
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+/* block */
+else if(d){
+c()
+}
+// two
+// lines
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+try{
+a()
+}
+// before catch
+catch(e){
+b()
+}
+// before finally
+finally{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+} // trailing
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+
+// blank above and below
+
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a) b();
+// c
+else c();
+</script>
+</div>
+<div>
+<script>
+do{
+a()
+}
+// c
+while(x)
+</script>
+</div>
+<div>
+<script>
+if(a){
+  if(b){
+    c()
+  }
+  // inner
+  else{
+    d()
+  }
+}
+// outer
+else{
+  e()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+// comment between
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+  // comment between
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+/* block */
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+    /* block */
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+if(b){
+c()
+}
+// inner
+else{
+d()
+}
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+if(b){
+c()
+}
+  // inner
+else{
+d()
+}
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+// c1
+// c2
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+// c1
+/* c2 */
+else{
+c()
+}
+</script>
+</div>
+<div>
+<script>
+switch(x){
+case 1:
+a()
+// c
+break
+// d
+default:
+b()
+}
+</script>
+</div>
+<div>
+<script>
+try{a()}
+// c
+catch(e){b()}
+</script>
+</div>
+<div>
+<script>
+function f(){
+a()
+// c
+b()
+}
+</script>
+</div>
+<div>
+<script>
+function f(){
+a()
+// c
+}
+</script>
+</div>
+<div>
+<script>
+function f(){
+// c
+a()
+}
+</script>
+</div>
+<div>
+<script>
+switch(x){
+case 1:
+a()
+break
+// d
+case 2:
+b()
+// e
+default:
+c()
+}
+</script>
+</div>
+<div>
+<script>
+a()
+// c
+b()
+</script>
+</div>
+<div>
+<script>
+switch(x){
+case 1:
+a()
+/* c */
+break
+}
+</script>
+</div>
+<div>
+<script>
+switch(x){
+// first
+case 1:
+a()
+// last
+}
+</script>
+</div>
+<div>
+<script>
+var o = {
+a:1,
+// c
+b:2
+}
+</script>
+</div>
+<div>
+<script>
+foo(a,
+// c
+b)
+</script>
+</div>
+<div>
+<script>
+var x = a
+// c
++ b
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+}
+// after if
+c()
+</script>
+</div>
+<div>
+<script>
+function f(){
+return 1
+}
+// after fn
+function g(){}
+</script>
+</div>
+<div>
+<script>
+for(;;){
+a()
+// c
+}
+// d
+b()
+</script>
+</div>
+<div>
+<script>
+if(a){
+b()
+} else if(c){
+d()
+}
+// before else
+else{
+e()
+}
+</script>
+</div>
+<div>
+<script>
+try{
+a()
+}
+// c
+finally{
+b()
+}
+</script>
+</div>
+<div>
+<script>
+while(a){
+b()
+}
+// c
+else_not()
+</script>
+</div>
+</body>
+</html>

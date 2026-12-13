@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>css_bracket_declarations</title>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns: subgrid [x] [y];
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns: subgrid;
+            grid-column: a / d
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-rows: subgrid [x] [y] [z];
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns: subgrid [x] [y]
+        }
+
+        .t {
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid [a] [b] [c] [d];
+            grid-template-rows: subgrid [e] [f]
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid [a b] [c d] / auto-flow;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid repeat(2, [a]);
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: [a] 1fr [b];
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: repeat(2, [a] 1fr [b]);
+            grid-template-areas: "a b" "c d";
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid: subgrid [x] [y];
+            color: red
+        }
+
+        .t {
+            grid-template: subgrid [x] [y];
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            color: red;
+            grid-template-columns: subgrid [x] [y]
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid [x] [y] !important;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid [x] [y] [z];
+            color: red;
+        }
+
+        @media screen {
+            .t {
+                grid-template-columns: subgrid [x] [y] [z];
+                color: red
+            }
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: [a b] subgrid [c];
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns: subgrid [x];
+            color: red
+        }
+
+        .t {
+            grid-template-columns: subgrid [x] [y] [z] [w];
+            color: red;
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y]
+        ;
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns:subgrid;
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns:[x] [y] [z] [w];
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+            grid-template-columns: subgrid [x] [y] [z] [w];
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-rows:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-row: a / d
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z]
+        ;
+            grid-column: a / d;
+            column-gap: 4px;
+            background: #cfc
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns:subgrid [a]
+        ;
+            grid-column: a
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            column-gap: 4px;
+            background: #cfc
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a;
+            column-gap: 4px
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            column-gap: 4px
+        }
+    </style>
+    <style>
+        .s {
+            display: grid;
+
+            grid-template-columns:subgrid [x] [y] [z] [w]
+        ;
+            grid-column: a / d;
+            color: red;
+            margin: 0
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:auto [x]
+
+            1fr [y];
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:none [x]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:foo [x] [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:foo[x]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:foo [x] [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid
+            [x]
+            [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x]
+
+            1fr;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:repeat(2,1fr) [x]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y]
+
+        !important;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y] [z]
+        ;
+            color: red
+        }
+
+        .t {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y] [z]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            color:subgrid [x]
+        ;
+
+            grid-template-columns:fit-content(10px) [x] [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:minmax(1px,1fr) [x] [y]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            --x:foo [x]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            a:b [c]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            a:b [c] d
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            a:b c [d]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            a:b [c] [d] [e]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            a:hover [c]
+        ;
+            color: red
+        }
+    </style>
+    <style>
+        .s {
+            margin: 0;
+
+            grid-template-columns:subgrid [x] [y] [z]
+        ;
+        }
+    </style>
+    <style>
+        .s {
+            grid-template-columns:subgrid [x] [y] [z]
+        ;
+        }
+    </style>
+</head>
+<body>
+<p>x</p>
+</body>
+</html>

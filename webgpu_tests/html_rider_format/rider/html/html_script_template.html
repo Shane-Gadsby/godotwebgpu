@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>t</title>
+</head>
+<body>
+<div id="app">
+    <script type="text/template" id="card">
+        <div class="card" data-id="<%= id %>"><h2>{{ title }}</h2>
+            <ul class="items">
+                <li class="item" v-for="i in items" :key="i.id" @click="select(i)"
+                    :class="{active: i.id === selected, disabled: i.disabled}">{{ i.name }} <b>{{ i.count }}</b></li>
+            </ul>
+
+
+            <!-- a comment -->
+            <p>Some long text that goes on and on and on and on and on and on and on and on and on and on and on and on
+                and on and on and on and on and on.</p>
+            <button type="button" class="btn btn-primary" onclick="doSomething()">Click</button>
+            <img src="a.png"><br>
+        </div>
+    </script>
+    <span>after</span>
+</div>
+<script type="text/html">
+    <table>
+        <tr>
+            <td>a</td>
+            <td>b</td>
+        </tr>
+    </table>
+</script>
+<script type="text/x-template" id="one">just text with {{ binding }}</script>
+<script type="text/template"></script>
+<script type="text/ng-template" id="n">
+    <div>one line</div></script>
+<script type="text/x-template" id="bad">
+    <div>unclosed</script>
+</body>
+</html>

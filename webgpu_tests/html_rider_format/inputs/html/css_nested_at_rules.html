@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>css_nested_at_rules</title>
+<style>
+p { & q{a:1} @media (x){a:b} & r{a:1} @media (y){a:b} s{a:1} }
+</style>
+<style>
+p { a:1; @media (x){a:b} b:2; @media (y){a:b} }
+</style>
+<style>
+p { @media (x){a:b} & q{a:1} }
+</style>
+<style>
+p { a:1; & q{a:1} b: 2; }
+</style>
+<style>
+@media (x) { p { a:1; @media (y) { b:2 } } q { a: 1 } }
+</style>
+<style>
+@layer a { p { a:1; & q {a:1} } }
+@layer b { r { a:1 } }
+</style>
+<style>
+@scope (.a) { @media (x) { p { a:1 } } q { a: 1 } r { a:1 } }
+</style>
+<style>
+@supports (a:b) { @media (x) { p { a:1 } } }
+q { a: 1 }
+</style>
+<style>
+@layer a { @layer b { p { a:1 } } }
+@layer a { p { a:1 } @layer b { q { a:1 } } }
+</style>
+</head>
+<body>
+<p>x</p>
+</body>
+</html>

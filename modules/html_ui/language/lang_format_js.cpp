@@ -90,6 +90,7 @@ struct JTok {
 	int role = 0;
 	bool is_closer = false;
 	int before_sig = 0; // A comment: the token it comes before.
+	bool compound = false; // `else`, `catch`, `finally` or the `while` of a do: a part of the statement before it.
 };
 
 struct JGroup {
@@ -660,6 +661,7 @@ public:
 		const bool block = _parse_body(it);
 		if (!failed && K(pos, "else")) {
 			const int et = take(1);
+			T.write[et].compound = true;
 			T.write[et].keep = !block;
 			T.write[et].ref = it;
 			T.write[et].add = 0;
@@ -826,6 +828,7 @@ public:
 					return;
 				}
 				const int wt = take(1);
+				T.write[wt].compound = true;
 				T.write[wt].ref = dt;
 				T.write[wt].add = 0;
 				int op = -1;
@@ -842,6 +845,9 @@ public:
 				_parse_block(1, tt);
 				if (!failed && K(pos, "catch")) {
 					const int ct = take(1);
+					T.write[ct].compound = true;
+					T.write[ct].ref = tt;
+					T.write[ct].add = 0;
 					T.write[ct].keep = false;
 					if (P(pos, "(")) {
 						const int op = take(1);
@@ -855,6 +861,9 @@ public:
 				}
 				if (!failed && K(pos, "finally")) {
 					const int ft = take(1);
+					T.write[ft].compound = true;
+					T.write[ft].ref = tt;
+					T.write[ft].add = 0;
 					T.write[ft].keep = false;
 					_parse_block(1, tt);
 				}
@@ -1292,10 +1301,12 @@ public:
 	}
 
 	void _parse_postfix(int p_sp) {
+		bool chain_continued = false; // A member of the chain starts a line, so the lines after it are indented.
 		_parse_primary(p_sp);
 		while (!failed && !_at_end()) {
 			if (P(pos, ".") || P(pos, "?.")) {
 				const bool opt_chain = P(pos, "?.");
+				chain_continued = chain_continued || T[pos].nl > 0;
 				take(0);
 				if (opt_chain && (P(pos, "(") || P(pos, "["))) {
 					continue;
@@ -1324,7 +1335,11 @@ public:
 				continue;
 			}
 			if (P(pos, "(")) {
+				const int open = pos;
 				_parse_args(0);
+				if (T[open].nl > 0 && !chain_continued) {
+					T.write[open].add = 0; // A call whose `(` starts a line is not a continuation for Rider.
+				}
 				continue;
 			}
 			if (T[pos].kind == JK_TPL && src[T[pos].b] == '`') {
@@ -1708,6 +1723,7 @@ class JsPrinter {
 	const String &src;
 	const LangFormatOptions &opt;
 	int base_level;
+	int base_cols; // The column the lines start at, when it is not a whole number of indents (-1: base_level indents).
 	int margin;
 	int unit_w;
 
@@ -1791,8 +1807,13 @@ class JsPrinter {
 		o.b = p_blank;
 		o.c = p_extra;
 		ops.push_back(o);
+		if (p_level == -1000) {
+			cur_level = 0;
+			col = 0;
+			return;
+		}
 		cur_level = p_level;
-		col = (base_level + p_level) * unit_w + p_extra;
+		col = (base_cols >= 0 ? base_cols : base_level * unit_w) + p_level * unit_w + p_extra;
 	}
 
 	void _space(int p_n) {
@@ -1881,6 +1902,26 @@ class JsPrinter {
 		return true;
 	}
 
+	// How many brackets are open before the token.
+	int _depth_before(int p_index) {
+		if (depth_before.is_empty()) {
+			depth_before.resize(L.T.size() + 1);
+			int depth = 0;
+			for (int i = 0; i < L.T.size(); i++) {
+				depth_before.write[i] = depth;
+				const JTok &t = L.T[i];
+				if (t.kind == JK_PUNCT && (t.s == "(" || t.s == "[" || t.s == "{")) {
+					depth++;
+				} else if (t.kind == JK_PUNCT && (t.s == ")" || t.s == "]" || t.s == "}")) {
+					depth = MAX(depth - 1, 0);
+				}
+			}
+			depth_before.write[L.T.size()] = depth;
+		}
+		return depth_before[p_index];
+	}
+	Vector<int> depth_before;
+
 	void _print_comment(int p_c, int p_next) {
 		const JTok &cm = L.C[p_c];
 		const bool is_line = cm.kind == JK_LINE;
@@ -1895,6 +1936,12 @@ class JsPrinter {
 			level = _level_of(nx.ref, nx.add + (nx.is_closer ? 1 : 0), nx.vshift, p_next);
 		}
 		if (lf) {
+			// A line comment at the first column of a line that is inside a statement (a block, an argument list, between the
+			// parts of an if) stays at the first column: the IntelliJ JavaScript formatter's "line comment at first column".
+			const bool first_column = is_line && cm.b > 0 && src[cm.b - 1] == '\n';
+			if (first_column && p_next >= 0 && p_next < L.T.size() && (_depth_before(p_next) > 0 || L.T[p_next].compound)) {
+				level = -1000;
+			}
 			_brk(level, MAX(_blanks(cm.nl), pending_min));
 			pending_min = 0;
 		} else if (started) {
@@ -1967,6 +2014,8 @@ class JsPrinter {
 				lf = true;
 			} else if (t.keep && t.nl > 0) {
 				lf = true;
+			} else if (t.compound && has_lead && t.nl > 0) {
+				lf = true; // `else`, `catch` and the like keep a line break that a comment before them has.
 			}
 			if (lf && prev_own_block && t.nl == 0 && !prev_line_comment) {
 				lf = false;
@@ -1976,7 +2025,7 @@ class JsPrinter {
 		int extra = 0;
 		if (lf && t.align >= 0 && t.align < p_i) {
 			level = line_level[t.align];
-			extra = MAX(col_of[t.align] - (base_level + level) * unit_w, 0);
+			extra = MAX(col_of[t.align] - ((base_cols >= 0 ? base_cols : base_level * unit_w) + level * unit_w), 0);
 		}
 		if (lf) {
 			_brk(level, MAX(_blanks(t.nl), pending_min), extra);
@@ -2008,8 +2057,8 @@ class JsPrinter {
 	}
 
 public:
-	JsPrinter(JsLayout &p_layout, Vector<JsOp> &p_ops, int p_base_level, int p_first_col, bool p_measure) :
-			L(p_layout), ops(p_ops), src(p_layout.src), opt(p_layout.opt), base_level(p_base_level) {
+	JsPrinter(JsLayout &p_layout, Vector<JsOp> &p_ops, int p_base_level, int p_first_col, bool p_measure, int p_base_cols) :
+			L(p_layout), ops(p_ops), src(p_layout.src), opt(p_layout.opt), base_level(p_base_level), base_cols(p_base_cols) {
 		margin = p_measure ? 0 : opt.max_line_length;
 		int w = 0;
 		for (int i = 0; i < opt.indent.length(); i++) {
@@ -2040,31 +2089,108 @@ public:
 		}
 	}
 
-	void run_json() {
+	// The newlines in the source between two offsets.
+	int _newlines_between(int p_from, int p_to) const {
+		int n = 0;
+		for (int i = p_from; i < p_to; i++) {
+			if (src[i] == '\n') {
+				n++;
+			}
+		}
+		return n;
+	}
+
+	// JSON, with the comments Rider's JSON formatter reads: inside a value they are on lines of their own, one level in (a block
+	// comment between a key and its colon or a colon and its value stays where it is, and one before a comma has the comma
+	// glued behind it), outside every value they stay on the line they were on; a blank line is kept after a comment, not before it.
+	bool run_json() {
 		int level = 0;
-		for (int i = 0; i < L.T.size(); i++) {
-			const JTok &t = L.T[i];
-			if (t.role == 13) {
+		int c = 0;
+		bool after_comment = false; // The last thing written is a comment.
+		int comment_end = 0;
+		const int n = L.T.size();
+		for (int i = 0; i <= n; i++) {
+			const bool end_of_text = i == n;
+			const JTok *t = end_of_text ? nullptr : &L.T[i];
+			bool glued = false; // The token follows a comment that stays on its line.
+			bool top_comment = false; // The last comment is outside every value: it stays on the line it was on.
+			while (c < L.C.size() && L.C[c].before_sig == i) {
+				const JTok &cm = L.C[c];
+				const bool is_line = cm.kind == JK_LINE;
+				const bool after_colon = i > 0 && L.P(i - 1, ":");
+				const bool before_colon = !end_of_text && L.P(i, ":");
+				const bool top = level == 0;
+				const int newlines = started ? _newlines_between(after_comment ? comment_end : L.T[i - 1].e, cm.b) : 0;
+				if (top) {
+					if (started) {
+						if (newlines > 0 || prev_line_comment) {
+							_brk(0, after_comment ? _blanks(newlines) : 0);
+						} else {
+							JsOp o;
+							o.type = JsOp::GAP;
+							o.text = src.substr(cm.ws_b, cm.b - cm.ws_b);
+							ops.push_back(o);
+							col += _width(cm.ws_b, cm.b);
+						}
+					}
+				} else if (after_colon || before_colon) {
+					if (is_line) {
+						return false;
+					}
+					if (after_colon || cm.b > cm.ws_b) {
+						_space(1);
+					}
+				} else {
+					_brk(level, after_comment ? _blanks(newlines) : 0);
+				}
+				_emit(cm.b, cm.e, cm.multiline);
+				prev_line_comment = is_line;
+				after_comment = true;
+				comment_end = cm.e;
+				c++;
+				top_comment = top;
+				glued = !top && (after_colon || before_colon);
+			}
+			if (end_of_text) {
+				break;
+			}
+			const bool comma_or_colon = t->kind == JK_PUNCT && (t->s == "," || t->s == ":");
+			const bool empty_close_with_comment = t->role == 12 && after_comment; // `{ /* c */ }`: the brace goes on a line of its own.
+			if (t->role == 13 || empty_close_with_comment) {
 				level--;
 			}
-			if (i > 0 && (t.lf_min > 0 || t.role == 13)) {
-				_brk(level, 0);
-			} else if (i > 0 && L.P(i - 1, ":")) {
-				_space(1);
+			if (started && !comma_or_colon) {
+				const int blank = after_comment ? _blanks(_newlines_between(comment_end, t->b)) : 0;
+				if (top_comment) {
+					if (prev_line_comment || _newlines_between(comment_end, t->b) > 0) {
+						_brk(level, blank);
+					} else {
+						_space(1);
+					}
+				} else if (glued) {
+					_space(1);
+				} else if (t->lf_min > 0 || t->role == 13 || empty_close_with_comment || (after_comment && prev_line_comment)) {
+					_brk(level, blank);
+				} else if (L.P(i - 1, ":")) {
+					_space(1);
+				}
 			}
-			_emit(t.b, t.e, false);
-			if (t.role == 10) {
+			_emit(t->b, t->e, false);
+			after_comment = false;
+			prev_line_comment = false;
+			if (t->role == 10) {
 				level++;
-			} else if (t.role == 12) {
+			} else if (t->role == 12 && !empty_close_with_comment) {
 				level--;
 			}
 		}
+		return true;
 	}
 };
 
 } // namespace
 
-bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, const LangFormatOptions &p_opt, int p_base_level, int p_first_col, bool p_measure, Vector<JsOp> &r_ops) {
+bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, const LangFormatOptions &p_opt, int p_base_level, int p_first_col, bool p_measure, Vector<JsOp> &r_ops, int p_base_cols) {
 	JsLayout L(p_src, p_opt, p_begin, p_end, p_json);
 	if (!L.tokenize()) {
 		return false;
@@ -2073,9 +2199,6 @@ bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, con
 		return false;
 	}
 	if (p_json) {
-		if (!L.C.is_empty()) {
-			return false;
-		}
 		L.json_value();
 		if (L.failed || !L._at_end()) {
 			return false;
@@ -2101,9 +2224,11 @@ bool format_script(const String &p_src, int p_begin, int p_end, bool p_json, con
 		}
 	}
 	Vector<JsOp> ops;
-	JsPrinter printer(L, ops, p_base_level, p_first_col, p_measure);
+	JsPrinter printer(L, ops, p_base_level, p_first_col, p_measure, p_base_cols);
 	if (p_json) {
-		printer.run_json();
+		if (!printer.run_json()) {
+			return false;
+		}
 	} else {
 		printer.run();
 	}
@@ -2124,7 +2249,11 @@ void replay_script(FormatWriter &p_w, const String &p_src, const Vector<JsOp> &p
 	for (const JsOp &o : p_ops) {
 		switch (o.type) {
 			case JsOp::BRK:
-				p_w.brk(p_base_level + o.a, o.b, o.c);
+				if (o.a == -1000) {
+					p_w.brk_col0(o.b);
+				} else {
+					p_w.brk(p_base_level + o.a, o.b, o.c);
+				}
 				break;
 			case JsOp::SPACE:
 				p_w.space(false);

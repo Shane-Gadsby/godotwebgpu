@@ -1,0 +1,12 @@
+@charset "utf-8";
+@import "a.css";
+@import "b.css" screen;
+
+.a {
+    color: red
+}
+
+@import "late.css";
+.b {
+    color: blue
+}

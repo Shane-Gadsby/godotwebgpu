@@ -70,6 +70,7 @@ struct LangFormatOptions {
 	// the flow, between inline things, in a page that makes elements inline) and none that shows is removed. False lays the page out
 	// exactly as Rider does, whatever that does to the page.
 	bool html_render_safe = true;
+	int embedded_indent_size = 4; // The spaces a <script> or <style> body is indented by, whatever the HTML's indent is (Rider keeps 4); 0 follows the HTML's.
 	int continuation_indent = 8; // Columns a wrapped attribute is indented by when no attribute is there to align with.
 	LangHexCase hex_case = HEX_CASE_KEEP;
 	String eol; // "\n" or "\r\n"; empty keeps the first line break of the text.

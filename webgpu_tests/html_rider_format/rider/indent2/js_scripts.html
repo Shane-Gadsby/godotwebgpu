@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>t</title>
+  <script>
+      function f(a, b) {
+          if (a) {
+              b()
+          } else {
+              c({
+                  x: 1,
+                  y: 2
+              })
+          }
+          var o = {
+              a: 1, b: [1, 2, 3],
+              c: function () {
+                  return 1
+              }
+          }
+          foo(function () {
+              bar()
+          })
+          var s = a +
+              b +
+              c
+          a.b()
+              .c()
+              .d()
+      }
+  </script>
+</head>
+<body>
+<div>
+  <script type="application/json">{
+    "a": 1,
+    "b": [
+      1,
+      2
+    ],
+    "c": {
+      "d": null
+    }
+  }</script>
+  <script type="text/template">
+    <div><p>x</p>
+      <ul>
+        <li>a</li>
+      </ul>
+    </div></script>
+  <style>
+      a {
+          color: red
+      }
+  </style>
+</div>
+</body>
+</html>
