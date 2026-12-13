@@ -2099,3 +2099,123 @@ per animating panel per frame; for a wall of always-redrawing panels turn `mipma
 **Decode numbers.** 16 PNG files of 1024x1024 in one page, first frame 331 ms decoding in place, 137 ms with `async_image_decode`; arrival frames 12-13 ms (a 2 ms budget of texture making a frame) against 9.6 ms idle. 500 small imported icons: 155 -> 147 ms (the first frame is mostly the engine's own start).
 
 **Tests** (`tests/test_html_ui_image_decode.h`, `[HtmlUI][ImageDecode]`, 20 cases): pending size and not broken, attribute size kept, arrival relayout, background paint-only arrival, broken on arrival (icon and alt), missing file broken at once, file decode, image removed before decode ends, view freed with pictures pending, 120 images at once, `wait_all`, `update_now()` synchronous, async off, two views on one picture, inline slices (no threads), atlas (4 cases + off).
+
+## Vertical form controls, ruby against em boxes, emphasis shapes, upright glyph origin (tasks 380, 386)
+
+**Controls that run down the page.** The UA rule that forced `horizontal-tb` on `progress`, `meter`, `input[type=range]` and `input[type=color]` is gone, and the
+sheet is written in logical terms for them and for what they hold: `inline-size`/`block-size`, `margin-block`/`margin-inline`, `padding-block`/`padding-inline`
+(progress and meter 10em x 1em and 5em x 1em in their own axes, the slider 129 x 16, the swatch 50 x 27, a list box row `padding-block: 0 1px; padding-inline: 2px`).
+The bar parts of progress and meter centre themselves across the control with the physical offsets a vertical control needs
+(`:-godot-vertical`, `:-godot-vertical-lr`). `_sync_progress()` and `_sync_meter()` write the value part's `inline-size`, not `width`. Chrome 159 sizes them that way (a
+vertical bar is 16 x 160, the slider 16 x 129, the swatch 27 x 50) and draws them turned. The slider runs down the page from its start; `range_runs_down()` says which way
+(down in vertical-rl and vertical-lr, up in sideways-lr and in a right-to-left vertical one). `FormControls::_set_range_from_point()` reads the pointer along the track's axis,
+and `_range_key()` follows Chrome: in a vertical slider Down adds when the track runs down and Up when it runs up, Right adds and Left subtracts (the other way round in
+sideways-lr), whatever the direction; a horizontal slider is as before. The number field's spin buttons and the search field's clear button are not drawn in a vertical field
+(Chrome hides them, hovered or not).
+
+**Date and time fields** in a vertical page: the area's own padding is physical (`1px 0`, as Chrome's wrapper), the field row is a flex row along the line, and
+`datetime_edit_slack()` (layout/box_tree.cpp) puts the room the shown values leave after the last field on the side the line ends at (bottom, top in sideways-lr or a
+right-to-left line) and takes the area's own padding along the line out of it. Not done: `datetime-local` with AM/PM is 0.8 px short of Chrome (the horizontal
+leftover of task 386).
+
+**Select picker beside a vertical select.** `FormControls::place_popup()` opens the picker of a `<select>` whose box runs down the page on the side its blocks
+stack towards (the left of a vertical-rl select, the right of vertical-lr and sideways-lr), when its blocks fit there or there is no more room on the other side; it starts where
+the line starts (the top; the bottom in sideways-lr or a right-to-left line) and is as long as the select at least (`min-height`, `max-width` the room). The base select's
+arrow (`::picker-icon::before`) points at the block end (left in vertical-rl, right in vertical-lr), centred along the line and half a line from the block start, and its
+`min-*`/`padding` are logical. Not done: the checkmark of the chosen option is drawn unturned; a classic `<select>`'s picker follows the writing mode of the select (Chrome's
+native menu is horizontal; the headless browser cannot show it).
+
+**CJK in fields stands upright.** A text field, textarea, button or select with `writing-mode: vertical-rl|vertical-lr` and `text-orientation` other than `sideways`
+marks its fragments `central` with `orientation` = the style's, puts `baseline` on the central baseline and `alpha_baseline` where the sideways glyphs were, and
+stores the shown string in `Box::text` (the paint reads characters from it), exactly as the layout's own vertical text does (`FormControls::_build_text()`).
+Not done: Latin letters in `text-orientation: upright` are measured with their horizontal advance (a textarea wraps later than Chrome's), and the `vert` forms of
+brackets and the long vowel mark are the horizontal glyphs.
+
+**Atomic inlines wrap by their parent's `white-space`** (layout/inline_layout.cpp): the flags of an atomic's character come from the parent's style, not its own. A time or date
+field is `white-space: pre`, which made two of them share a line that was too short, in any writing mode.
+
+**Ruby against the em boxes.** Blink places an annotation by the em boxes of its line and the base's (`ruby_utils.cc` `ComputeEmHeight()`, `RubyBlockPositionCalculator`):
+over the base, the annotation's baseline is `base_em_ascent + annotation_em_descent` above the base's baseline, under it `base_em_descent + annotation_em_ascent` below,
+and the line grows by the annotation's em box, not its line box. An em box is the union over the faces a line was shaped with of the OS/2 typographic ascender and
+descender, scaled to sum to the font size (hhea without a typographic ascender), each rounded up to whole pixels and never beyond the primary font's rounded ascent and
+descent; at the central baseline (upright vertical text) it is the em box split in half. `ruby_em_extent()` (layout/ruby_layout.cpp) computes it from the glyph runs'
+face RIDs, `font_em_split()` (layout/font_resolver.cpp) finds a face's ascender share (`FontVerticalMetrics::typo_ascender`/`typo_descender`; the face behind a RID
+is remembered when a font chain is resolved, `note_font_chain()`, because shaped text is shared between views and names faces of chains the style no longer resolves to).
+Ruby fixtures `ruby_basic`, `ruby_lines`, `ruby_overhang`, `ruby_rb_rtc`, `vert_ruby`, `vert_ruby_sideways` hold the Chrome 159 numbers with no tolerance.
+Not done: Blink puts all the annotations of a line at one level, by the tallest em boxes of the whole line; each column here goes by its own, which is the same unless the
+faces of its columns differ (fixture `ruby_mixed_line`, tolerance 2.1 px: a Latin base beside a Japanese one, or a fallback face in one column).
+
+**Emphasis marks.** Sesame is the silhouette of Noto Sans CJK's tadpole (U+FE45 filled, U+FE46 outlined; 32 points, in ems of the text), double-circle a ring of 0.175 em with a
+0.12 em dot or a 0.07 em inner ring, 0.03 em strokes (measured from Chrome's glyphs, pixel fixture `emphasis_marks_glyphs`); a sesame mark sits like the other large marks.
+
+**Upright glyphs.** A glyph from another face than the line's own (the Japanese fallback of Latin text) stands on its own face's central baseline, which is
+`(rounded ascent - rounded descent) / 2` of that face; Chrome sets it that far (less the same of the line's primary font) to the right of the line's central baseline,
+in vertical-rl and vertical-lr. `CanvasPainter::_draw_vertical_text()` adds `face_shift`; the ink of a 60 px Japanese glyph was 4 to 5 px too far left (about 2 px at 20 px).
+Pixel fixture `vert_upright_big`; the vertical pixel fixtures' mean tolerances came down (`vert_text` 1.6, `vert_ruby` 1.5, `vert_decor` 3).
+
+## Horizontal text and form leftovers (tasks 386, 380)
+
+**A space after an atomic inline.** `layout/inline_layout.cpp`: the break opportunity after an atomic inline is not set when a space or tab follows it
+(UAX 14 LB7), so a collapsible space after an atomic wider than its line hangs at the end of that line instead of starting the next. Fixture
+`inline_space_after_overflow_atomic` (not covered: a pre-wrap hanging space on a line holding only the atomic is not reported as its own text rect, which Chrome does).
+
+**Ellipsis on left-to-right lines with bidi text, and clamped lines.** A left-to-right line with right-to-left runs is cut *after* `reorder_pieces`, at the
+right of what is on screen: a left-to-right run keeps the start of its text, a right-to-left one the end (its visual left). Pieces past the cut are kept
+as `Piece::hidden` at their natural places, as on lines without bidi (`keep_hidden` is now always true: a `-webkit-line-clamp` cut keeps them too).
+`cut_logical()` runs first only when the paragraph has no bidi, or when `reorder_pieces` found nothing to reorder. A box still open at the end of an
+ellipsized (clamped) line gets a fragment reaching `natural_x`, the end of the cut text, not the ellipsis. Fixtures: parity `inline_ellipsis_hidden_clamp`,
+pixel `text_overflow_bidi_ltr_ellipsis`. The "RTL ellipsis glyph spacing" item was already fixed by 036fab9 (the space between two words of one direction).
+
+**List box overflow.** `select[multiple]` and `select[size>1]` carry Chrome's `overflow: hidden scroll` in the UA sheet, so the cascade lets an author
+`overflow` replace it per axis; `select::-godot-select-list` is `overflow: inherit`, and `build_element_box_inner()` lays the select's own box out as
+`overflow: visible` (a copy in `tree.anonymous_styles`). Fixture `sb_form_listbox_overflow`.
+
+**Focused selection.** In a focused field the selection is #3367d1 with white text (#0b3fa9 when `scheme_dark`); an author `::selection` replaces both
+(no background when it gives none, the field's own text colour when it gives no colour). Pixel harness: `godot-state` kind `selectall:#id`.
+Fixtures `form_text_selection*`, `form_dark_text_selection`.
+
+**Date placeholders.** `date_placeholder()` (`view/form_pickers.cpp`): dd, mm, yyyy and the week prefix in the language of the OS locale
+(`DATE_PLACEHOLDERS`, Chrome 159's words for 36 languages; left out: right-to-left languages and patterns with more than a prefix, which keep the English words),
+then `TranslationServer::translate(word, "HtmlUI date field")`, so a project translates `dd`, `mm`, `yyyy`, `Week ` with that context. Not done: the other
+pieces of those patterns (Chrome's ja/zh/ko/hu/bg field order, trailing marks and week/month patterns). Test: `placeholders of a date and week field`.
+
+**Time fields.** An empty AM/PM field shows `--` (Chrome: `--:-- --`); a week or month input's year shows `----` and the month name nine dashes. The
+room for AM and PM was the field's own text ("AM"), which made time fields in proportional faces 0.6 to 1.7 px narrower than Chrome's; they now match.
+Fixture `form_datetime_time_fonts` (Parity and Arial rows), pixel `form_time_empty`. `datetime-local` in proportional faces is still 0.5 to 1.8 px narrower
+(the laid-out text is a little off the linear widths the room is measured with; measuring `shown` at the whole-pixel size made it worse). The picker indicators
+are opaque (Chrome's are, black), their shapes (calendar tabs, a clock hand pointing at four) are not matched.
+
+**Popup colours.** The date picker (`::-godot-picker` and the calendar) takes Chrome's: border #bfbfbf, radius 2px, no shadow, black weekday letters, outside days #767676,
+Clear and Today #0078d4. Not done: its layout (Chrome's is more compact, with a month drop-down and up/down arrows), the select popup (Chrome's follows the system theme),
+hover and focus colours. `tests/pixel/look_date_open.gd` captures ours.
+
+## Date and time fields, the calendar popup, forms in vertical text (task 391)
+
+**Edit area width.** `datetime_edit_extent()` (layout/box_tree.cpp) is the width Blink gives a date or time field's edit area: the sum over its fields of the widest value each can hold
+(`data-godot-widest`) plus the field's padding, rounded up to a whole pixel, less the area's own padding along the line. The area takes it as `min-width` (`min-height` in a vertical
+frame) on its style copy, not as padding added to the shown values' width, so a pair kerned across two fields no longer shortens the area. The fields and separators of an area are
+`display: inline-block` (`margin-block: -1px` on the fields keeps the line box the inline padding gave), each its own paragraph, as Chrome's flex items are: text is not kerned across
+two of them. Fixture `form_datetime_local_fonts` (Parity and Arial rows).
+
+**Calendar popup** (`FormControls::_rebuild_picker()`, the `::-godot-calendar-*` rules of ua_stylesheet.css) is laid out as Chrome's calendar_picker.css (Chrome 159's own resource,
+read from its resources.pak): the picker has 10 px of padding and a 1 px border, so 218 px wide with 7 columns of 28 px; the header has the month and year as a drop-down at the left
+(`-godot-pe-calendar-title`, action `months`, short month name as Chrome does when "September 275760" would not fit, a CSS triangle `-godot-pe-calendar-disclosure`) and the up and down arrows
+(`calendar-prev`/`calendar-next`, 28 x 24, SVG backgrounds) at the right; a 29 px weekday row ("Sun"); 28 px day cells (1 px transparent border, radius 2; out-of-month #767676, today border
+#767676, keyboard cursor #e5ecf8, selected #0075ff bold white with a 2 px #101010 ring when it has the cursor, hover rgba(0,117,255,.3) with a black border); Clear and Today 12 px under the
+grid. `State::pk_months` is the month list the drop-down opens (action `pick-month:N` sets the month and returns to the days; a month input's own list uses `month:N`). The week starts on
+`first_weekday()` (ICU's rule for the locale: Sunday in the Americas, Japan, Korea, Israel, India, Thailand and a few more, Saturday in most Arab countries and Iran, Monday elsewhere).
+The picker indicators are Chrome's own calendar and clock SVGs as `background-image`; the new `:-godot-dark` pseudo-class (UA sheet only, native_mask 64, true when the parent style has a dark
+colour scheme) picks the white ones.
+
+**Locale patterns** (`DateStyle` in view/form_pickers.cpp): besides order and separator, `sep2`, `trail` (text after the last field of a date: Hungarian ".", Bulgarian " г."), the joiner of a
+datetime-local (a space in Japanese, Chinese, French and Swedish, ". " in Korean and Hungarian, " г., " in Bulgarian), `ampm_first` (Korean), the month and week patterns (year first or not, the
+text between and after the fields) and the month names of a month input (`month_name()`: numbers for ja and zh, "N월", Hungarian and Bulgarian names; other languages keep English).
+`layout_of()` puts the pattern's trailing text in the last separator, which `_sync_datetime()` now writes. The test `date, month, week and datetime-local fields take their order,
+separators and words from the OS locale` holds Chrome 159's texts for 13 locales (en-US, en-AU, en-GB, en-NZ, de, nl, ru, ja, zh, ko, hu, bg). The locale is the OS's (`OS::get_locale()`),
+`GODOT_HTML_UI_LOCALE` overrides it for the harnesses, `FormControls::set_datetime_locale_override()` for tests. Chrome's en-AU, en-GB, en-NZ and en-CA fields are all dd/mm/yyyy.
+Not done: right-to-left languages' words, the other month name languages, month patterns beyond ja, zh, ko, hu, bg.
+
+**Forms in vertical text.** A vertical-rl or vertical-lr field with upright characters shapes the upright runs apart with `vert` and no kerning (FormControls::_build_text(), as the layout's
+`add_text_run()`), so brackets and the long vowel mark take their vertical forms. A classic `<select>`'s menu is horizontal and opens below the select whatever the writing mode (Chrome's is a
+native menu): the picker has `writing-mode: horizontal-tb`, the options of a dropdown select too; a base select keeps the select's writing mode and its beside-the-select placement
+(`place_popup()` checks `appearance == 2`). Not done: Latin letters in `text-orientation: upright` are measured with their horizontal advance in a field.
