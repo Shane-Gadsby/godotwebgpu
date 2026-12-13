@@ -637,6 +637,10 @@ void HtmlUIEditorTools::_visual_commit(const PackedStringArray &p_names, const P
 	write_properties(props, vformat(TTR("Move or resize: %s"), p_description), write_target->get_selected() == 1);
 }
 
+bool HtmlUIEditorTools::is_snap_enabled() const {
+	return snap_check && snap_check->is_pressed();
+}
+
 bool HtmlUIEditorTools::is_writing_to_rule() const {
 	return write_target && write_target->get_selected() == 1;
 }
