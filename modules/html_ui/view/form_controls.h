@@ -355,6 +355,8 @@ public:
 	static bool is_text_field(const Dom &p_dom, NodeId p_node); // KIND_TEXT or KIND_TEXTAREA
 	// The locale the fields of the date and time inputs are set out for ("en_AU"; empty: the operating system's, as Chrome follows its own).
 	static void set_datetime_locale_override(const String &p_locale);
+	// Chrome's English of the United States ("Choose File", "Fullscreen"), as against its other Englishes and the languages we have no words for.
+	static bool is_us_english();
 	static bool is_labelable(const Dom &p_dom, NodeId p_node);
 	static NodeId find_form(const Dom &p_dom, NodeId p_node); // The form owner (the `form` attribute or the nearest ancestor form).
 
