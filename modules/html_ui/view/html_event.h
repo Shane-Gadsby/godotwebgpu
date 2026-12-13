@@ -89,6 +89,10 @@ public:
 	String return_value; // `close`: the dialog's return value
 	String old_state; // `beforetoggle`, `toggle`: "closed" or "open"
 	String new_state;
+	String message; // `statemachinecustom`, `statemachineerror` and `statemachineinternal`: the machine's message
+	String input_name; // `statemachineinput`, `statemachinefired`: the input
+	Variant old_value; // `statemachineinput`: the input's value before and after
+	Variant new_value;
 
 	// Pointer events (pointerdown, pointermove, pointerup, pointercancel, gotpointercapture, lostpointercapture) and every
 	// mouse event: which pointer, and what kind. The mouse is pointer 1; a touch is 2 + its index.
@@ -183,6 +187,10 @@ public:
 	String get_return_value() const { return return_value; }
 	String get_old_state() const { return old_state; }
 	String get_new_state() const { return new_state; }
+	String get_message() const { return message; }
+	String get_input_name() const { return input_name; }
+	Variant get_old_value() const { return old_value; }
+	Variant get_new_value() const { return new_value; }
 	Ref<HtmlViewTransition> get_view_transition() const;
 	Ref<HtmlElement> get_source() const { return get_related_target(); } // `beforetoggle`, `toggle`: the element that invoked the popover
 

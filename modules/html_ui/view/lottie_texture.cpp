@@ -47,6 +47,9 @@ LottieTexture::LottieTexture() {
 
 LottieTexture::~LottieTexture() {
 	_disconnect_loop();
+	if (machine) {
+		memdelete(machine);
+	}
 }
 
 bool LottieTexture::is_supported() {
@@ -105,7 +108,8 @@ void LottieTexture::_apply_theme() {
 	if (!id.is_empty() && id != "none" && !slots) {
 		WARN_PRINT(vformat("LottieTexture: the animation has no theme '%s'.", id));
 	}
-	player.set_slots(slots ? *slots : String());
+	applied_slots = slots ? *slots : String();
+	player.set_slots(applied_slots);
 }
 
 void LottieTexture::_start_after_load() {
@@ -122,6 +126,17 @@ void LottieTexture::_start_after_load() {
 		start = start || (info.has_autoplay && info.autoplay);
 	}
 	_apply_theme();
+	if (machine) {
+		memdelete(machine);
+		machine = nullptr;
+	}
+	if (!state_machine_id.is_empty()) {
+		if (load_state_machine(state_machine_id)) {
+			start_state_machine();
+			return; // the machine decides what plays
+		}
+		WARN_PRINT(vformat("LottieTexture: the file has no state machine '%s' it can read.", state_machine_id));
+	}
 	if (start) {
 		play();
 	}
@@ -130,7 +145,7 @@ void LottieTexture::_start_after_load() {
 Error LottieTexture::_load_bytes(const Vector<uint8_t> &p_bytes, const String &p_label) {
 	_disconnect_loop();
 	playing_wanted = false;
-	const Error err = player.load(p_bytes.ptr(), p_bytes.size(), LOTTIE_TEXTURE_MAX_DIMENSION);
+	const Error err = player.load(p_bytes.ptr(), p_bytes.size(), LOTTIE_TEXTURE_MAX_DIMENSION, &info.fonts);
 	if (err == ERR_UNAVAILABLE) {
 		WARN_PRINT("LottieTexture: this build has no Lottie support (built with lottie=no).");
 	} else if (err != OK) {
@@ -252,7 +267,7 @@ void LottieTexture::advance(double p_delta) {
 	if (!player.is_loaded()) {
 		return;
 	}
-	const HtmlUI::LottiePlayer::Tick t = player.advance(p_delta);
+	const HtmlUI::LottiePlayer::Tick t = machine && machine->is_running() ? machine->tick(p_delta) : player.advance(p_delta);
 	if (t.frame_changed) {
 		bool recreated = false;
 		player.get_texture(_pixel_size(), &recreated); // draws the frame into the texture
@@ -264,10 +279,296 @@ void LottieTexture::advance(double p_delta) {
 		emit_signal(SNAME("looped"));
 	}
 	if (t.ended) {
-		_disconnect_loop();
-		playing_wanted = false;
+		if (!(machine && machine->is_running())) {
+			_disconnect_loop();
+			playing_wanted = false;
+		}
 		emit_signal(SNAME("finished"));
 	}
+	_emit_machine_events();
+}
+
+// ---- The state machine ----
+
+void LottieTexture::_draw_now() {
+	bool recreated = false;
+	player.get_texture(_pixel_size(), &recreated);
+	if (recreated) {
+		emit_changed();
+	}
+}
+
+void LottieTexture::_emit_machine_events() {
+	if (!machine) {
+		return;
+	}
+	const Vector<HtmlUI::DotLottieStateMachine::Event> events = machine->take_events();
+	for (const HtmlUI::DotLottieStateMachine::Event &e : events) {
+		switch (e.type) {
+			case HtmlUI::DotLottieStateMachine::Event::STARTED:
+				emit_signal(SNAME("state_machine_started"));
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::STOPPED:
+				emit_signal(SNAME("state_machine_stopped"));
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::TRANSITION:
+				emit_signal(SNAME("state_changed"), e.from, e.to);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::STATE_ENTERED:
+				emit_signal(SNAME("state_entered"), e.name);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::STATE_EXIT:
+				emit_signal(SNAME("state_exited"), e.name);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::CUSTOM:
+				emit_signal(SNAME("custom_event"), e.name);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::ERROR:
+				emit_signal(SNAME("state_machine_error"), e.name);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::INTERNAL:
+				if (!HtmlUI::DotLottieStateMachine::open_url_message(e.name)) { // an allowed OpenUrl is opened, not reported
+					emit_signal(SNAME("internal_message"), e.name);
+				}
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::INPUT_CHANGED:
+				emit_signal(SNAME("input_changed"), e.name, e.old_value, e.new_value);
+				break;
+			case HtmlUI::DotLottieStateMachine::Event::INPUT_FIRED:
+				emit_signal(SNAME("input_fired"), e.name);
+				break;
+		}
+	}
+}
+
+void LottieTexture::_install_machine(const String &p_json, const String &p_label) {
+	if (machine) {
+		machine->stop();
+		_emit_machine_events();
+		memdelete(machine);
+		machine = nullptr;
+	}
+	HtmlUI::DotLottieStateMachine *m = memnew(HtmlUI::DotLottieStateMachine);
+	String message;
+	if (m->parse(p_json, message) != OK) {
+		memdelete(m);
+		ERR_PRINT(vformat("LottieTexture: the state machine %s is not one dotLottie can run: %s", p_label, message));
+		return;
+	}
+	machine = m;
+	machine->set_player(&player);
+	// SetTheme: a theme of the file by id ("" or "none": its own values), as the `theme` property.
+	machine->set_theme_setter([this](const String &p_theme) {
+		const String id = p_theme.is_empty() ? String("none") : p_theme;
+		if (id != "none" && !info.themes.has(id)) {
+			return false;
+		}
+		// dotLottie's setTheme() lays the theme over the values the last one left; only "none" puts the file's own back.
+		theme = id;
+		applied_slots = id == "none" ? String() : HtmlUI::DotLottie::merge_slots(applied_slots, info.themes[id]);
+		player.set_slots(applied_slots);
+		player.render_current();
+		return true;
+	});
+	machine->set_animation_loader([this](const String &p_animation) {
+		Vector<uint8_t> json;
+		HtmlUI::DotLottie::Info other;
+		if (file.is_empty() || HtmlUI::DotLottie::read(file, json, &other, p_animation) != OK) {
+			return false;
+		}
+		if (player.load(json.ptr(), json.size(), LOTTIE_TEXTURE_MAX_DIMENSION, &other.fonts) != OK) {
+			return false;
+		}
+		_apply_theme();
+		_draw_now();
+		emit_changed();
+		return true;
+	},
+			info.animation_id);
+}
+
+bool LottieTexture::load_state_machine(const String &p_id) {
+	ERR_FAIL_COND_V(!player.is_loaded(), false);
+	const String *text = info.state_machines.getptr(p_id);
+	if (!text) {
+		return false;
+	}
+	_install_machine(*text, "'" + p_id + "'");
+	return machine != nullptr;
+}
+
+bool LottieTexture::load_state_machine_data(const String &p_json) {
+	ERR_FAIL_COND_V(!player.is_loaded(), false);
+	_install_machine(p_json, "(text)");
+	return machine != nullptr;
+}
+
+bool LottieTexture::start_state_machine() {
+	if (!machine) {
+		return false;
+	}
+	const bool ok = machine->start();
+	if (ok) {
+		_connect_loop(); // the machine moves with the frames
+	}
+	_draw_now();
+	_emit_machine_events();
+	return ok;
+}
+
+void LottieTexture::stop_state_machine() {
+	if (!machine) {
+		return;
+	}
+	machine->stop();
+	if (!playing_wanted) {
+		_disconnect_loop();
+	}
+	_draw_now();
+	_emit_machine_events();
+}
+
+void LottieTexture::set_state_machine(const String &p_id) {
+	state_machine_id = p_id;
+	if (!player.is_loaded()) {
+		return; // applied when the file has loaded
+	}
+	if (p_id.is_empty()) {
+		stop_state_machine();
+		return;
+	}
+	if (load_state_machine(p_id)) {
+		start_state_machine();
+	} else {
+		WARN_PRINT(vformat("LottieTexture: the file has no state machine '%s' it can read.", p_id));
+	}
+}
+
+PackedStringArray LottieTexture::get_state_machine_ids() const {
+	PackedStringArray ids;
+	for (const String &id : info.state_machine_ids) {
+		ids.push_back(id);
+	}
+	return ids;
+}
+
+String LottieTexture::get_state_machine_state() const {
+	return machine ? machine->get_current_state() : String();
+}
+
+String LottieTexture::get_state_machine_status() const {
+	if (!machine || machine->get_status() == HtmlUI::DotLottieStateMachine::STATUS_STOPPED) {
+		return "stopped";
+	}
+	return machine->get_status() == HtmlUI::DotLottieStateMachine::STATUS_TWEENING ? "tweening" : "running";
+}
+
+Dictionary LottieTexture::get_state_machine_inputs() const {
+	return machine ? machine->get_inputs() : Dictionary();
+}
+
+bool LottieTexture::set_state_machine_input(const String &p_name, const Variant &p_value) {
+	if (!machine) {
+		return false;
+	}
+	bool ok = false;
+	switch (p_value.get_type()) {
+		case Variant::BOOL:
+			ok = machine->set_boolean_input(p_name, p_value);
+			break;
+		case Variant::INT:
+		case Variant::FLOAT:
+			ok = machine->set_numeric_input(p_name, (float)(double)p_value);
+			break;
+		case Variant::STRING:
+		case Variant::STRING_NAME:
+			ok = machine->set_string_input(p_name, p_value);
+			break;
+		default:
+			ERR_PRINT("LottieTexture.set_state_machine_input() takes a bool, a number or a String.");
+			break;
+	}
+	_draw_now();
+	_emit_machine_events();
+	return ok;
+}
+
+Variant LottieTexture::get_state_machine_input(const String &p_name) const {
+	float f = 0.0f;
+	bool b = false;
+	String text;
+	if (machine && machine->get_numeric_input(p_name, f)) {
+		return f;
+	}
+	if (machine && machine->get_boolean_input(p_name, b)) {
+		return b;
+	}
+	if (machine && machine->get_string_input(p_name, text)) {
+		return text;
+	}
+	return Variant();
+}
+
+bool LottieTexture::fire_state_machine_event(const String &p_name) {
+	const bool ok = machine && machine->fire(p_name);
+	_draw_now();
+	_emit_machine_events();
+	return ok;
+}
+
+void LottieTexture::reset_state_machine_input(const String &p_name) {
+	if (machine) {
+		machine->reset_input(p_name);
+		_draw_now();
+		_emit_machine_events();
+	}
+}
+
+bool LottieTexture::override_state_machine_state(const String &p_state, bool p_tick) {
+	const bool ok = machine && machine->override_state(p_state, p_tick);
+	_draw_now();
+	_emit_machine_events();
+	return ok;
+}
+
+void LottieTexture::post_pointer_event(const String &p_kind, const Vector2 &p_position) {
+	if (!machine || !machine->is_running()) {
+		return;
+	}
+	String k = p_kind.to_lower();
+	if (k.begins_with("pointer")) {
+		k = k.substr(7);
+	}
+	HtmlUI::DotLottieStateMachine::PointerKind kind;
+	if (k == "down") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_DOWN;
+	} else if (k == "up") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_UP;
+	} else if (k == "move") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_MOVE;
+	} else if (k == "enter") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_ENTER;
+	} else if (k == "exit" || k == "leave") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_EXIT;
+	} else if (k == "click") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_CLICK;
+	} else {
+		ERR_FAIL_MSG("LottieTexture.post_pointer_event(): the kind is \"down\", \"up\", \"move\", \"enter\", \"exit\" or \"click\".");
+	}
+	machine->post_pointer(kind, p_position);
+	_draw_now();
+	_emit_machine_events();
+}
+
+void LottieTexture::set_state_machine_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction) {
+	if (!machine) {
+		return;
+	}
+	Vector<String> list;
+	for (const String &s : p_whitelist) {
+		list.push_back(s);
+	}
+	machine->set_open_url_policy(list, p_require_user_interaction);
 }
 
 void LottieTexture::seek_frame(float p_frame) {
@@ -359,6 +660,24 @@ void LottieTexture::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &LottieTexture::set_segment);
 	ClassDB::bind_method(D_METHOD("clear_segment"), &LottieTexture::clear_segment);
 	ClassDB::bind_method(D_METHOD("get_marker_names"), &LottieTexture::get_marker_names);
+	ClassDB::bind_method(D_METHOD("set_state_machine", "id"), &LottieTexture::set_state_machine);
+	ClassDB::bind_method(D_METHOD("get_state_machine"), &LottieTexture::get_state_machine);
+	ClassDB::bind_method(D_METHOD("get_state_machine_ids"), &LottieTexture::get_state_machine_ids);
+	ClassDB::bind_method(D_METHOD("load_state_machine", "id"), &LottieTexture::load_state_machine);
+	ClassDB::bind_method(D_METHOD("load_state_machine_data", "json"), &LottieTexture::load_state_machine_data);
+	ClassDB::bind_method(D_METHOD("start_state_machine"), &LottieTexture::start_state_machine);
+	ClassDB::bind_method(D_METHOD("stop_state_machine"), &LottieTexture::stop_state_machine);
+	ClassDB::bind_method(D_METHOD("is_state_machine_running"), &LottieTexture::is_state_machine_running);
+	ClassDB::bind_method(D_METHOD("get_state_machine_state"), &LottieTexture::get_state_machine_state);
+	ClassDB::bind_method(D_METHOD("get_state_machine_status"), &LottieTexture::get_state_machine_status);
+	ClassDB::bind_method(D_METHOD("get_state_machine_inputs"), &LottieTexture::get_state_machine_inputs);
+	ClassDB::bind_method(D_METHOD("set_state_machine_input", "name", "value"), &LottieTexture::set_state_machine_input);
+	ClassDB::bind_method(D_METHOD("get_state_machine_input", "name"), &LottieTexture::get_state_machine_input);
+	ClassDB::bind_method(D_METHOD("fire_state_machine_event", "name"), &LottieTexture::fire_state_machine_event);
+	ClassDB::bind_method(D_METHOD("reset_state_machine_input", "name"), &LottieTexture::reset_state_machine_input);
+	ClassDB::bind_method(D_METHOD("override_state_machine_state", "state", "tick"), &LottieTexture::override_state_machine_state, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("post_pointer_event", "kind", "position"), &LottieTexture::post_pointer_event);
+	ClassDB::bind_method(D_METHOD("set_state_machine_open_url_policy", "whitelist", "require_user_interaction"), &LottieTexture::set_state_machine_open_url_policy, DEFVAL(true));
 
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "file", PROPERTY_HINT_FILE, "*.json,*.lottie"), "set_file", "get_file");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2I, "render_size", PROPERTY_HINT_NONE, "suffix:px"), "set_render_size", "get_render_size");
@@ -367,8 +686,19 @@ void LottieTexture::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "-64,64,0.01,or_less,or_greater"), "set_speed", "get_speed");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "use_manifest_playback"), "set_use_manifest_playback", "get_use_manifest_playback");
 	ADD_PROPERTY(PropertyInfo(Variant::STRING, "theme"), "set_theme", "get_theme");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "state_machine"), "set_state_machine", "get_state_machine");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "playing", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_playing", "is_playing");
 
 	ADD_SIGNAL(MethodInfo("looped"));
 	ADD_SIGNAL(MethodInfo("finished"));
+	ADD_SIGNAL(MethodInfo("state_machine_started"));
+	ADD_SIGNAL(MethodInfo("state_machine_stopped"));
+	ADD_SIGNAL(MethodInfo("state_changed", PropertyInfo(Variant::STRING, "from"), PropertyInfo(Variant::STRING, "to")));
+	ADD_SIGNAL(MethodInfo("state_entered", PropertyInfo(Variant::STRING, "state")));
+	ADD_SIGNAL(MethodInfo("state_exited", PropertyInfo(Variant::STRING, "state")));
+	ADD_SIGNAL(MethodInfo("custom_event", PropertyInfo(Variant::STRING, "message")));
+	ADD_SIGNAL(MethodInfo("state_machine_error", PropertyInfo(Variant::STRING, "message")));
+	ADD_SIGNAL(MethodInfo("internal_message", PropertyInfo(Variant::STRING, "message")));
+	ADD_SIGNAL(MethodInfo("input_changed", PropertyInfo(Variant::STRING, "name"), PropertyInfo(Variant::NIL, "old_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT), PropertyInfo(Variant::NIL, "new_value", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NIL_IS_VARIANT)));
+	ADD_SIGNAL(MethodInfo("input_fired", PropertyInfo(Variant::STRING, "name")));
 }

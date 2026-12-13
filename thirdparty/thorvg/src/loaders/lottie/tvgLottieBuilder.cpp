@@ -38,6 +38,9 @@
 static bool _buildComposition(LottieComposition* comp, LottieRootLayer* parent);
 static bool _draw(LottieGroup* parent, LottieShape* shape, RenderContext* ctx);
 
+LottieMergeFunc tvgLottieMergeHandler = nullptr;  //the application's boolean operation for merge paths
+#define _mergeHandler tvgLottieMergeHandler
+
 static void _dimension3d(LottieTransform* transform, float frameNo, Matrix& m, float angle, LottieTween& tween, LottieExpressions* exps)
 {
     auto x = deg2rad(transform->ddd->rx(frameNo, tween, exps));
@@ -395,6 +398,8 @@ static bool _draw(LottieGroup* parent, LottieShape* shape, RenderContext* ctx)
     } else {
         ctx->merging = static_cast<Shape*>(ctx->propagator->duplicate());
     }
+
+    if (ctx->mergeMode > 1) ctx->mergeShapes.push(ctx->merging);
 
     parent->scene->add(ctx->merging);
 
@@ -807,6 +812,32 @@ void LottieBuilder::updateZigZag(TVG_UNUSED LottieGroup* parent, LottieObject** 
     ctx->update(new LottieZigZagModifier(amplitude, frequency, point));
 }
 
+void LottieBuilder::updateMergePath(TVG_UNUSED LottieGroup* parent, LottieObject** child, TVG_UNUSED float frameNo, TVG_UNUSED Inlist<RenderContext>& contexts, RenderContext* ctx)
+{
+    //the paths above this item (processed after it) are merged by its operation: a new merging shape collects them
+    ctx->mergeMode = static_cast<LottieMergePath*>(*child)->mode;
+    ctx->merging = nullptr;
+}
+
+
+//Applies the merge path operations to the shapes that collected their paths. The boolean operation is the application's.
+static void _merge(RenderContext* ctx)
+{
+    if (!_mergeHandler) return;
+    ARRAY_FOREACH(p, ctx->mergeShapes) {
+        auto& path = to<ShapeImpl>(*p)->rs.path;
+        if (path.cmds.count < 2 || path.pts.count < 2) continue;
+        std::vector<PathCommand> cmds;
+        std::vector<Point> pts;
+        if (!_mergeHandler(ctx->mergeMode, path.cmds.data, path.cmds.count, path.pts.data, path.pts.count, cmds, pts)) continue;
+        path.clear();
+        for (auto c : cmds) path.cmds.push(c);
+        for (auto& pt : pts) path.pts.push(pt);
+        PAINT((*p))->mark(RenderUpdateFlag::Path);
+    }
+}
+
+
 void LottieBuilder::updateRepeater(TVG_UNUSED LottieGroup* parent, LottieObject** child, float frameNo, TVG_UNUSED Inlist<RenderContext>& contexts, RenderContext* ctx)
 {
     auto repeater = static_cast<LottieRepeater*>(*child);
@@ -922,12 +953,17 @@ void LottieBuilder::updateChildren(LottieGroup* parent, float frameNo, Inlist<Re
                     updateZigZag(parent, child, frameNo, contexts, ctx);
                     break;
                 }
+                case LottieObject::MergePath: {
+                    updateMergePath(parent, child, frameNo, contexts, ctx);
+                    break;
+                }
                 default: break;
             }
 
             //stop processing for those invisible contents
             if (stop || ctx->propagator->opacity() == 0) break;
         }
+        if (ctx->mergeMode > 1) _merge(ctx);
         delete(ctx);
     }
 }

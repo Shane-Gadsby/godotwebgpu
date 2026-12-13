@@ -1868,7 +1868,7 @@ class Builder {
 			px *= Math::sqrt(8.0e6f / area);
 		}
 		const Vector2i size(CLAMP((int)Math::ceil(px.x), 1, max_dim), CLAMP((int)Math::ceil(px.y), 1, max_dim));
-		Ref<Texture2D> tex = ctx.media->get_lottie_texture(box(p_id).node, size);
+		Ref<Texture2D> tex = ctx.media->get_lottie_texture(box(p_id).node, size, Rect2(dp, ds));
 		if (tex.is_null()) {
 			return;
 		}

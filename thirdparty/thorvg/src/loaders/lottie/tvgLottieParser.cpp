@@ -891,6 +891,20 @@ LottieZigZag* LottieParser::parseZigZag()
     return zigzag;
 }
 
+LottieMergePath* LottieParser::parseMergePath()
+{
+    auto mergePath = new LottieMergePath;
+
+    context.parent = mergePath;
+
+    while (auto key = nextObjectKey()) {
+        if (parseCommon(mergePath, key)) continue;
+        else if (KEY_AS("mm")) mergePath->mode = (uint8_t) getInt();
+        else skip();
+    }
+    return mergePath;
+}
+
 LottieObject* LottieParser::parseObject(const char* type)
 {
     if (!strcmp(type, "gr")) return parseGroup();
@@ -909,7 +923,7 @@ LottieObject* LottieParser::parseObject(const char* type)
     else if (!strcmp(type, "pb")) return parsePuckerBloat();
     else if (!strcmp(type, "op")) return parseOffsetPath();
     else if (!strcmp(type, "zz")) return parseZigZag();
-    else if (!strcmp(type, "mm")) TVGLOG("LOTTIE", "MergePath(mm) is not supported yet");
+    else if (!strcmp(type, "mm")) return parseMergePath();
     else if (!strcmp(type, "tw")) TVGLOG("LOTTIE", "Twist(tw) is not supported yet");
     return nullptr;
 }

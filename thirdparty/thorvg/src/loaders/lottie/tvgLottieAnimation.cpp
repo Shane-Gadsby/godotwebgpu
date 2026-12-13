@@ -140,6 +140,13 @@ Result LottieAnimation::resolver(std::function<void(const LottieAudioResolver&, 
     return Result::Success;
 }
 
+extern LottieMergeFunc tvgLottieMergeHandler;
+
+void LottieAnimation::mergePaths(LottieMergeFunc func) noexcept
+{
+    tvgLottieMergeHandler = func;
+}
+
 bool LottieAnimation::expressions() noexcept
 {
 #ifdef THORVG_LOTTIE_EXPRESSIONS_SUPPORT

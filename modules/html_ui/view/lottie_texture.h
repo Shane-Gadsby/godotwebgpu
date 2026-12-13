@@ -31,6 +31,7 @@
 #pragma once
 
 #include "dotlottie.h"
+#include "dotlottie_state_machine.h"
 #include "lottie_player.h"
 
 #include "scene/resources/texture.h"
@@ -47,6 +48,7 @@ class LottieTexture : public Texture2D {
 	HtmlUI::DotLottie::Info info;
 	String file;
 	String theme;
+	String applied_slots; // the slot values the player was last given
 	Vector2i render_size;
 	bool autoplay = true;
 	bool use_manifest_playback = true;
@@ -62,6 +64,11 @@ class LottieTexture : public Texture2D {
 	Vector2i _pixel_size() const;
 	void _apply_theme();
 	void _start_after_load();
+	HtmlUI::DotLottieStateMachine *machine = nullptr;
+	String state_machine_id; // the `state_machine` property
+	void _install_machine(const String &p_json, const String &p_label);
+	void _emit_machine_events();
+	void _draw_now();
 	Error _load_bytes(const Vector<uint8_t> &p_bytes, const String &p_label);
 
 protected:
@@ -120,4 +127,26 @@ public:
 	RID get_rid() const override;
 	bool has_alpha() const override { return true; }
 	Ref<Image> get_image() const override;
+
+	// A dotLottie state machine (view/dotlottie_state_machine.h): the file's `s/<id>.json` by id, or JSON text. While one runs it
+	// takes the clock (the autoplay, loop and speed of the texture do not apply), reads post_pointer_event() and answers with the
+	// state_machine_* signals.
+	void set_state_machine(const String &p_id);
+	String get_state_machine() const { return state_machine_id; }
+	PackedStringArray get_state_machine_ids() const;
+	bool load_state_machine(const String &p_id);
+	bool load_state_machine_data(const String &p_json);
+	bool start_state_machine();
+	void stop_state_machine();
+	bool is_state_machine_running() const { return machine && machine->is_running(); }
+	String get_state_machine_state() const;
+	String get_state_machine_status() const;
+	Dictionary get_state_machine_inputs() const;
+	bool set_state_machine_input(const String &p_name, const Variant &p_value);
+	Variant get_state_machine_input(const String &p_name) const;
+	bool fire_state_machine_event(const String &p_name);
+	void reset_state_machine_input(const String &p_name);
+	bool override_state_machine_state(const String &p_state, bool p_tick = false);
+	void post_pointer_event(const String &p_kind, const Vector2 &p_position);
+	void set_state_machine_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction = true);
 };

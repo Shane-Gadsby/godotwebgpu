@@ -10,11 +10,16 @@ tiles.json    rounded rectangles with a linear gradient, group transforms and a 
 circle.lottie the circle as a version 1 dotLottie (manifest.json, animations/circle.json)
 text.json     a text layer drawn from embedded glyph outlines ("chars"): two letters made of straight edges, no font file
 text_bad_glyph.json  the same with a fill inside each glyph, which no exporter writes (a robustness case)
+text_named.json  a text layer in a font that has a name and nothing else (drawn with the fallback font)
+text_embedded.json  a text layer in a font held in the file as a data URI; boxes.ttf is that font (two glyphs: a box and a triangle)
+font_file.lottie  a version 2 dotLottie with the same font as f/boxes.ttf
 image.lottie  a version 2 dotLottie (a/, i/) whose one layer is a PNG kept as a file inside the zip
+statemachine_extras.lottie  a version 2 dotLottie for the state machine background colour, SetTheme and OpenUrl
 themed.lottie a version 2 dotLottie with a still circle whose colour and opacity are slots, three themes (t/), a state machine (s/)
               and a manifest that says autoplay, loop and speed 2
 """
 
+import base64
 import json
 import os
 import struct
@@ -360,6 +365,108 @@ text_bad["chars"] = [
     glyph("L", [[0, 0], [0, -40], [40, -14], [40, 0]], True),
 ]
 
+
+def font_boxes():
+    """samples/boxes.ttf: a font of two glyphs that cannot be mistaken for text, A a filled box and B a triangle (600 units wide, 1000 to the
+    em). Built with fontTools when it is installed, else the file that is there stays."""
+    path = os.path.join(HERE, "samples", "boxes.ttf")
+    try:
+        from fontTools.fontBuilder import FontBuilder
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+    except ImportError:
+        return open(path, "rb").read()
+
+    def poly(points):
+        pen = TTGlyphPen(None)
+        pen.moveTo(points[0])
+        for p in points[1:]:
+            pen.lineTo(p)
+        pen.closePath()
+        return pen.glyph()
+
+    order = [".notdef", "space", "A", "B"]
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(order)
+    fb.setupCharacterMap({32: "space", 65: "A", 66: "B"})
+    fb.setupGlyf({
+        ".notdef": poly([(50, 0), (50, 700), (450, 700), (450, 0)]),
+        "space": TTGlyphPen(None).glyph(),
+        "A": poly([(50, 0), (50, 700), (550, 700), (550, 0)]),
+        "B": poly([(50, 0), (300, 700), (550, 0)]),
+    })
+    fb.setupHorizontalMetrics({g: (600, 50) for g in order})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Gen Boxes", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
+    fb.setupPost()
+    fb.save(path)
+    return open(path, "rb").read()
+
+
+def text_layer(font, string, size=40, pos=(10, 55), colour=(0, 0, 0)):
+    return {
+        "ddd": 0,
+        "ind": 1,
+        "ty": 5,
+        "nm": "words",
+        "sr": 1,
+        "ks": {
+            "o": static(100),
+            "r": static(0),
+            "p": static(list(pos) + [0]),
+            "a": static([0, 0, 0]),
+            "s": static([100, 100, 100]),
+        },
+        "ao": 0,
+        "t": {
+            "d": {
+                "k": [
+                    {
+                        "s": {
+                            "s": size,
+                            "f": font,
+                            "t": string,
+                            "j": 0,
+                            "tr": 0,
+                            "lh": size * 1.2,
+                            "ls": 0,
+                            "fc": list(colour),
+                        },
+                        "t": 0,
+                    }
+                ]
+            },
+            "p": {},
+            "m": {"g": 1, "a": {"a": 0, "k": [0, 0]}},
+            "a": [],
+        },
+        "ip": 0,
+        "op": 30,
+        "st": 0,
+        "bm": 0,
+    }
+
+
+boxes_ttf = font_boxes()
+boxes_b64 = "data:font/ttf;base64," + base64.b64encode(boxes_ttf).decode()
+
+# A text layer in a font that only has a name: no glyph outlines in the file, no font file anywhere. dotLottie's player draws it with its
+# fallback font (DM Sans), and so does this module (modules/svg/lottie_fallback_font.h).
+text_named = comp("text_named", 200, 80, 30, 30, [text_layer("Missing-Regular", "Hag ge 42")])
+text_named["fonts"] = {"list": [{"fName": "Missing-Regular", "fFamily": "Missing", "fStyle": "Regular", "ascent": 75}]}
+
+# The same with the font inside the file as a data URI (fPath).
+text_embedded = comp("text_embedded", 200, 80, 30, 30, [text_layer("Boxes-Regular", "AB BA A")])
+text_embedded["fonts"] = {
+    "list": [{"fName": "Boxes-Regular", "fFamily": "Gen Boxes", "fStyle": "Regular", "fPath": boxes_b64, "ascent": 80}]
+}
+
+# And with the font file in a dotLottie (f/boxes.ttf): the animation names it as a file, and the player has to fetch it from the zip.
+text_filed = comp("text_filed", 200, 80, 30, 30, [text_layer("Boxes-File", "AB BA A")])
+text_filed["fonts"] = {
+    "list": [{"fName": "Boxes-File", "fFamily": "Gen Boxes", "fStyle": "Regular", "fPath": "f/boxes.ttf", "ascent": 80}]
+}
+
 for name, doc in (
     ("circle", circle),
     ("loader", loader),
@@ -367,6 +474,8 @@ for name, doc in (
     ("tiles", tiles),
     ("text", text),
     ("text_bad_glyph", text_bad),
+    ("text_named", text_named),
+    ("text_embedded", text_embedded),
 ):
     with open(os.path.join(HERE, "samples", name + ".json"), "w") as f:
         json.dump(doc, f, separators=(",", ":"))
@@ -495,5 +604,281 @@ write_zip(
         ),
         ("t/elsewhere.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [1, 1, 0]}]})),
         ("s/idle.json", json.dumps({"initial": "a", "states": [{"name": "a", "type": "PlaybackState"}]})),
+    ],
+)
+
+
+# ---- A dotLottie with a state machine (tests/lottie/state_machine_reference.mjs plays it in dotlottie-web, test_html_ui_lottie_state_machine.h
+# plays the same scenarios here). 100x100, 60 fps, 60 frames: markers a, b and c are thirds of a second; "button" is a 40x40 square at
+# (10,10) to (50,50) the pointer interactions test, "dot" slides along the bottom.
+def rect(w, h, p=(0, 0)):
+    return {"ty": "rc", "d": 1, "s": static([w, h]), "p": static(list(p)), "r": static(0), "nm": "Rect"}
+
+
+sm_animation = comp(
+    "sm",
+    100,
+    100,
+    60,
+    60,
+    [
+        # blue while a plays, turning orange through b and green through c, so a look shows which state is playing
+        layer(
+            1,
+            "button",
+            [
+                group([
+                    rect(40, 40, (30, 30)),
+                    fill(kf([(0, [0, 0.4, 1, 1]), (20, [0, 0.4, 1, 1]), (40, [1, 0.5, 0, 1]), (60, [0, 0.8, 0.3, 1])])),
+                    transform(),
+                ])
+            ],
+        ),
+        layer(
+            2,
+            "dot",
+            [group([ellipse(16, 16), fill((1, 0.3, 0)), transform()])],
+            p=kf_pos([(0, [20, 80, 0]), (60, [80, 80, 0])]),
+        ),
+    ],
+    markers=[("a", 0, 20), ("b", 20, 20), ("c", 40, 20)],
+)
+
+
+def playback(name, transitions, segment="", **fields):
+    state = {"type": "PlaybackState", "name": name, "animation": "", "transitions": transitions}
+    if segment:
+        state["segment"] = segment
+    state.update(fields)
+    return state
+
+
+def go(to, *guards, **extra):
+    t = {"type": "Transition", "toState": to}
+    if guards:
+        t["guards"] = list(guards)
+    t.update(extra)
+    return t
+
+
+def tweened(to, duration, easing, *guards):
+    t = {"type": "Tweened", "toState": to, "duration": duration, "easing": easing}
+    if guards:
+        t["guards"] = list(guards)
+    return t
+
+
+def guard_bool(name, value):
+    return {"type": "Boolean", "inputName": name, "conditionType": "Equal", "compareTo": value}
+
+
+def guard_num(name, condition, value):
+    return {"type": "Numeric", "inputName": name, "conditionType": condition, "compareTo": value}
+
+
+def guard_str(name, value):
+    return {"type": "String", "inputName": name, "conditionType": "Equal", "compareTo": value}
+
+
+def guard_event(name):
+    return {"type": "Event", "inputName": name}
+
+
+sm_demo = {
+    "initial": "start",
+    "inputs": [
+        {"type": "Numeric", "name": "count", "value": 0},
+        {"type": "Boolean", "name": "on", "value": False},
+        {"type": "String", "name": "mode", "value": "idle"},
+        {"type": "Event", "name": "go"},
+        {"type": "Event", "name": "reset"},
+    ],
+    "states": [
+        playback(
+            "start",
+            [
+                go("active", guard_bool("on", True)),
+                go("counted", guard_num("count", "GreaterThanOrEqual", 3)),
+                tweened("tweened", 0.2, [0.4, 0, 0.2, 1], guard_event("go")),
+            ],
+            segment="a",
+            loop=True,
+            autoplay=True,
+        ),
+        playback(
+            "active",
+            [go("start", guard_bool("on", False))],
+            segment="b",
+            loop=False,
+            autoplay=True,
+            speed=2,
+            entryActions=[{"type": "SetString", "inputName": "mode", "value": "active"}],
+            exitActions=[{"type": "SetString", "inputName": "mode", "value": "idle"}],
+        ),
+        playback("counted", [], segment="c", loop=False, autoplay=True, speed=4, final=True),
+        playback("tweened", [go("start", guard_str("mode", "back"))], segment="c", loop=True, autoplay=True),
+        {"type": "GlobalState", "name": "global", "transitions": [go("start", guard_event("reset"))]},
+    ],
+    "interactions": [
+        {"type": "Click", "layerName": "button", "actions": [{"type": "Toggle", "inputName": "on"}]},
+        {
+            "type": "PointerDown",
+            "layerName": "button",
+            "actions": [{"type": "Increment", "inputName": "count", "value": 1}],
+        },
+        {
+            "type": "PointerEnter",
+            "layerName": "button",
+            "actions": [{"type": "SetString", "inputName": "mode", "value": "hover"}],
+        },
+        {
+            "type": "PointerExit",
+            "layerName": "button",
+            "actions": [{"type": "SetString", "inputName": "mode", "value": "idle"}],
+        },
+        {
+            "type": "OnComplete",
+            "stateName": "active",
+            "actions": [{"type": "SetBoolean", "inputName": "on", "value": False}],
+        },
+        {"type": "OnLoopComplete", "stateName": "start", "actions": [{"type": "FireCustomEvent", "value": "looped"}]},
+    ],
+}
+
+write_zip(
+    "statemachine.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps({
+                "version": "2",
+                "animations": [{"id": "sm", "autoplay": False, "loop": False}],
+                "stateMachines": [{"id": "demo"}],
+            }),
+        ),
+        ("a/sm.json", json.dumps(sm_animation, separators=(",", ":"))),
+        ("s/demo.json", json.dumps(sm_demo, indent=1)),
+    ],
+)
+
+# ---- A dotLottie for the state machine parts that change the picture itself (tests/lottie/state_machine_extras_*): a state's
+# backgroundColor, the SetTheme action and OpenUrl. 100x100, one still frame. "swatch" is a 20x20 square at (70,10) to (90,30) whose
+# colour is the slot "swatch_color" (grey); the themes "red" and "blue" colour it. "blob" is a green triangle whose path is the slot
+# "blob_path"; the theme "red" replaces it with a square (a BezierPath rule), "blue" leaves it.
+ex_swatch = fill((0.5, 0.5, 0.5))
+ex_swatch["c"]["sid"] = "swatch_color"
+ex_triangle = {
+    "ty": "sh",
+    "ks": {
+        "a": 0,
+        "k": {"i": [[0, 0]] * 3, "o": [[0, 0]] * 3, "v": [[60, 60], [90, 60], [75, 90]], "c": True},
+        "sid": "blob_path",
+    },
+    "nm": "Path",
+}
+ex_animation = comp(
+    "ex",
+    100,
+    100,
+    30,
+    30,
+    [
+        layer(1, "swatch", [group([rect(20, 20, (80, 20)), ex_swatch, transform()])]),
+        layer(2, "blob", [group([ex_triangle, fill((0, 1, 0)), transform()])]),
+    ],
+)
+ex_animation["slots"] = {
+    "swatch_color": {"p": static([0.5, 0.5, 0.5, 1])},
+    "blob_path": {
+        "p": {"a": 0, "k": {"i": [[0, 0]] * 3, "o": [[0, 0]] * 3, "v": [[60, 60], [90, 60], [75, 90]], "c": True}}
+    },
+}
+
+
+def bg(r, g, b, a):
+    return (r << 24) | (g << 16) | (b << 8) | a
+
+
+ex_machine = {
+    "initial": "plain",
+    "inputs": [
+        {"type": "String", "name": "theme", "value": "blue"},
+        {"type": "String", "name": "link", "value": "https://example.com/linked"},
+        {"type": "Event", "name": "to_bg"},
+        {"type": "Event", "name": "to_theme"},
+        {"type": "Event", "name": "to_dynamic"},
+        {"type": "Event", "name": "to_missing"},
+        {"type": "Event", "name": "back"},
+    ],
+    "states": [
+        playback(
+            "plain",
+            [
+                go("bg", guard_event("to_bg")),
+                go("themed", guard_event("to_theme")),
+                go("dynamic", guard_event("to_dynamic")),
+                go("missing", guard_event("to_missing")),
+            ],
+        ),
+        playback("bg", [go("plain", guard_event("back"))], backgroundColor=bg(255, 204, 0, 255)),
+        playback(
+            "themed",
+            [go("plain", guard_event("back"))],
+            backgroundColor=bg(51, 102, 204, 128),
+            entryActions=[{"type": "SetTheme", "value": "red"}],
+        ),
+        playback("dynamic", [go("plain", guard_event("back"))], entryActions=[{"type": "SetTheme", "value": "$theme"}]),
+        playback("missing", [go("plain", guard_event("back"))], entryActions=[{"type": "SetTheme", "value": "nope"}]),
+    ],
+    "interactions": [
+        {"type": "PointerDown", "actions": [{"type": "OpenUrl", "url": "https://example.com/a", "target": "_self"}]},
+        {
+            "type": "PointerUp",
+            "actions": [{"type": "OpenUrl", "url": "https://blocked.example.org/b", "target": "_blank"}],
+        },
+        {"type": "Click", "actions": [{"type": "OpenUrl", "url": "$link", "target": ""}]},
+    ],
+}
+
+write_zip(
+    "statemachine_extras.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps({
+                "version": "2",
+                "animations": [{"id": "ex", "autoplay": False, "loop": False}],
+                "themes": [{"id": "red"}, {"id": "blue"}],
+                "stateMachines": [{"id": "extras"}],
+            }),
+        ),
+        ("a/ex.json", json.dumps(ex_animation, separators=(",", ":"))),
+        (
+            "t/red.json",
+            json.dumps({
+                "rules": [
+                    {"id": "swatch_color", "type": "Color", "value": [1, 0, 0]},
+                    {
+                        "id": "blob_path",
+                        "type": "BezierPath",
+                        "value": {"vertices": [[10, 60], [50, 60], [50, 90], [10, 90]], "closed": True},
+                    },
+                ]
+            }),
+        ),
+        ("t/blue.json", json.dumps({"rules": [{"id": "swatch_color", "type": "Color", "value": [0, 0, 1]}]})),
+        ("s/extras.json", json.dumps(ex_machine, indent=1)),
+    ],
+)
+
+write_zip(
+    "font_file.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps({"version": "2", "animations": [{"id": "text_filed", "autoplay": False, "loop": False}]}),
+        ),
+        ("a/text_filed.json", json.dumps(text_filed, separators=(",", ":"))),
+        ("f/boxes.ttf", boxes_ttf),
     ],
 )

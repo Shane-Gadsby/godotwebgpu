@@ -63,6 +63,109 @@
 				Returns the markers of the animation of a [code]&lt;lottie&gt;[/code] (or an [code]&lt;img&gt;[/code] of a [code].json[/code] Lottie file) as dictionaries with [code]name[/code], [code]begin[/code] and [code]end[/code] (frames). Empty when there are none.
 			</description>
 		</method>
+		<method name="get_state_machine_ids" qualifiers="const" experimental="">
+			<return type="PackedStringArray" />
+			<description>
+				The ids of the state machines of the dotLottie file a [code]&lt;lottie&gt;[/code] plays (its [code]s/[/code] folder). Empty for a plain [code].json[/code]. Name one in the [code]state-machine[/code] attribute, or pass it to [method state_machine_load].
+			</description>
+		</method>
+		<method name="state_machine_load" experimental="">
+			<return type="bool" />
+			<param index="0" name="id" type="String" />
+			<description>
+				Makes the state machine [param id] of the file the one a [code]&lt;lottie&gt;[/code] plays, replacing (and stopping) the one that ran. It does not start; see [method state_machine_start]. [code]false[/code] when the file has none of that name, or it is not one dotLottie can run (duplicate state names, a guard against an input that is not there and so on: the reason goes to the log). A machine is dotLottie's description of an interactive animation: states that play a marker, transitions that wait for input values or fired events, and interactions that read the pointer on named layers. It follows dotlottie-rs 0.1.x, as dotlottie-web plays it. While one runs it has the element's clock: [code]autoplay[/code], [code]loop[/code], [code]speed[/code], [code]segment[/code] and [code]marker[/code] stop applying until [method state_machine_stop] puts back what they said. The element's own mouse events feed it (the position over the picture, as drawn, is worked out from the box, undoing the scrolling and the CSS transforms of the element and everything above it), and it answers with the [code]statemachine*[/code] events: [code]statemachinestart[/code], [code]statemachinestop[/code], [code]statemachinetransition[/code] ([member HtmlEvent.old_state], [member HtmlEvent.new_state]), [code]statemachinestateenter[/code] ([member HtmlEvent.new_state]), [code]statemachinestateexit[/code] ([member HtmlEvent.old_state]), [code]statemachineinput[/code] ([member HtmlEvent.input_name], [member HtmlEvent.old_value], [member HtmlEvent.new_value]), [code]statemachinefired[/code], [code]statemachinecustom[/code], [code]statemachineerror[/code] and [code]statemachineinternal[/code] ([member HtmlEvent.message]).
+			</description>
+		</method>
+		<method name="state_machine_load_data" experimental="">
+			<return type="bool" />
+			<param index="0" name="json" type="String" />
+			<description>
+				The same for a definition written out as JSON text, the format of a dotLottie [code]s/&lt;id&gt;.json[/code].
+			</description>
+		</method>
+		<method name="state_machine_start" experimental="">
+			<return type="bool" />
+			<description>
+				Starts the loaded state machine: the animation takes the first state's settings and the machine takes the clock. Fires [code]statemachinestart[/code] and the enter events of the first state. The [code]state-machine[/code] attribute does this by itself when the file has loaded.
+			</description>
+		</method>
+		<method name="state_machine_stop" experimental="">
+			<return type="void" />
+			<description>
+				Stops the state machine and puts back the loop, speed, mode and segment the element had. Fires [code]statemachinestop[/code].
+			</description>
+		</method>
+		<method name="get_state_machine_state" qualifiers="const" experimental="">
+			<return type="String" />
+			<description>
+				The name of the state the machine is in, empty when none runs. During a tweened transition it is still the state being left.
+			</description>
+		</method>
+		<method name="get_state_machine_status" qualifiers="const" experimental="">
+			<return type="String" />
+			<description>
+				[code]"running"[/code], [code]"tweening"[/code] (a tweened transition is blending) or [code]"stopped"[/code].
+			</description>
+		</method>
+		<method name="get_state_machine_inputs" qualifiers="const" experimental="">
+			<return type="Dictionary" />
+			<description>
+				The inputs of the state machine, each name with its type: [code]"Numeric"[/code], [code]"String"[/code], [code]"Boolean"[/code] or [code]"Event"[/code].
+			</description>
+		</method>
+		<method name="state_machine_set_input" experimental="">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets an input of the state machine and looks for a transition. A number sets a Numeric input, a [code]bool[/code] a Boolean one, a [code]String[/code] a String one. [code]false[/code] when no input of that name and type exists. Fires [code]statemachineinput[/code] when the value changes.
+			</description>
+		</method>
+		<method name="state_machine_get_input" qualifiers="const" experimental="">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value of an input of the state machine: a [code]float[/code], [code]bool[/code] or [code]String[/code], or [code]null[/code] when there is none of that name.
+			</description>
+		</method>
+		<method name="state_machine_fire" experimental="">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Fires an Event input, which a transition with an Event guard waits for, and looks for the transition. [code]false[/code] when there is no Event input of that name.
+			</description>
+		</method>
+		<method name="state_machine_reset_input" experimental="">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Puts a Numeric, String or Boolean input back to the value the definition gave it.
+			</description>
+		</method>
+		<method name="state_machine_override_state" experimental="">
+			<return type="bool" />
+			<param index="0" name="state" type="String" />
+			<param index="1" name="tick" type="bool" default="false" />
+			<description>
+				Moves the machine to a state at once, with no transition and no guard looked at; with [param tick] it then looks for a transition out of it.
+			</description>
+		</method>
+		<method name="state_machine_post_pointer" experimental="">
+			<return type="void" />
+			<param index="0" name="kind" type="String" />
+			<param index="1" name="position" type="Vector2" />
+			<description>
+				Tells the state machine of a [code]&lt;lottie&gt;[/code] the pointer did something at [param position], in the view's coordinates (like a mouse event's): [param kind] is [code]"down"[/code], [code]"up"[/code], [code]"move"[/code], [code]"enter"[/code], [code]"exit"[/code] or [code]"click"[/code]. Real mouse events do this by themselves; this is for scripts and tests. An interaction with a [code]layerName[/code] reacts when the position is inside that layer's bounding box as it is drawn.
+			</description>
+		</method>
+		<method name="state_machine_set_open_url_policy" experimental="">
+			<return type="void" />
+			<param index="0" name="whitelist" type="PackedStringArray" />
+			<param index="1" name="require_user_interaction" type="bool" default="true" />
+			<description>
+				Which URLs an [code]OpenUrl[/code] action of the state machine may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] it only opens after a press or a click. An allowed address is opened with [method OS.shell_open], as dotlottie-web calls [code]window.open[/code] in a browser, and then no event is made; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported as a [code]statemachineinternal[/code] event ([member HtmlEvent.message] is [code]"OpenUrl: &lt;url&gt;"[/code]) for the page to deal with. The action's target is not used.
+			</description>
+		</method>
 		<method name="can_play_type">
 			<return type="String" />
 			<param index="0" name="type" type="String" />

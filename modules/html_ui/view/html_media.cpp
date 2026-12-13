@@ -32,6 +32,7 @@
 
 #include "../layout/image_source.h"
 #include "dotlottie.h"
+#include "html_event.h"
 #include "html_view.h"
 
 #include "core/io/file_access.h"
@@ -664,9 +665,13 @@ LottiePlayer *MediaHost::get_lottie(NodeId p_node) const {
 	return l ? &(*l)->player : nullptr;
 }
 
-Ref<Texture2D> MediaHost::get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const {
+Ref<Texture2D> MediaHost::get_lottie_texture(NodeId p_node, const Vector2i &p_px_size, const Rect2 &p_draw_rect) const {
 	Lottie *const *l = lotties.getptr(p_node);
-	return l ? (*l)->player.get_texture(p_px_size) : Ref<Texture2D>();
+	if (!l) {
+		return Ref<Texture2D>();
+	}
+	(*l)->draw_rect = p_draw_rect;
+	return (*l)->player.get_texture(p_px_size);
 }
 
 void MediaHost::_free_lottie(NodeId p_node) {
@@ -697,6 +702,17 @@ void MediaHost::lottie_refresh(NodeId p_node) {
 	}
 }
 
+// A flag attribute that may carry a value: absent is the default (a dotLottie manifest's), present is on, and "false" (or 0, off, no) is off,
+// so autoplay="false" and loop="false" turn off what the manifest turned on.
+static bool _flag_attribute(const Dom &p_dom, NodeId p_node, const char *p_name, bool p_default) {
+	const String *value = p_dom.get_attribute(p_node, StringName(p_name));
+	if (!value) {
+		return p_default;
+	}
+	const String v = value->strip_edges().to_lower();
+	return !(v == "false" || v == "0" || v == "off" || v == "no");
+}
+
 void MediaHost::_sync_lottie(NodeId p_node) {
 	const Dom &dom = view->dom;
 	const uint32_t gen = dom.get(p_node).generation;
@@ -725,6 +741,13 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.info = DotLottie::Info();
 		l.theme_key = String();
 		const bool was_playing = l.player.is_playing();
+		if (l.machine) {
+			l.machine->stop();
+			memdelete(l.machine);
+			l.machine = nullptr;
+			l.machine_id = String();
+		}
+		l.machine_attr = String();
 		l.player.unload();
 		Error err = ERR_FILE_NOT_FOUND;
 		if (!want.is_empty()) {
@@ -740,6 +763,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 						err = ERR_INVALID_DATA;
 					} else {
 						Vector<uint8_t> bytes = file->get_buffer(size);
+						const HashMap<String, Vector<uint8_t>> *fonts = nullptr;
 						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
 							Vector<uint8_t> json;
 							const Error zip_err = DotLottie::read(path, json, &l.info);
@@ -747,9 +771,10 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
 							}
 							bytes = json; // empty when it could not be read: ThorVG then refuses it
+							fonts = &l.info.fonts;
 						}
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
-						err = l.player.load(bytes.ptr(), bytes.size(), max_dim);
+						err = l.player.load(bytes.ptr(), bytes.size(), max_dim, fonts);
 						if (err == ERR_UNAVAILABLE) {
 							view->gate.warn_once("lottie_unavailable", "HtmlView: this build has no Lottie support (built with lottie=no), <lottie> stays empty.");
 						} else if (err == ERR_PARSE_ERROR) {
@@ -761,8 +786,9 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 				}
 			}
 		}
+		l.path = want.is_empty() ? String() : _resolve(want);
 		if (err == OK) {
-			if (image || dom.has_attribute(p_node, StringName("autoplay")) || was_playing || (l.info.has_autoplay && l.info.autoplay)) {
+			if (image || _flag_attribute(dom, p_node, "autoplay", l.info.has_autoplay && l.info.autoplay) || was_playing) {
 				l.play_requested = true;
 			}
 			_queue_event(p_node, StringName("load"));
@@ -783,35 +809,49 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	// the segment or the time in between is not overridden by every sync.
 	const String *speed_attr = dom.get_attribute(p_node, StringName("speed"));
 	const String speed_text = speed_attr ? speed_attr->strip_edges() : String();
-	if (!l.attrs_applied || speed_text != l.speed_attr) {
+	if ((!l.attrs_applied || speed_text != l.speed_attr) && !(l.machine && l.machine->is_running())) {
 		l.speed_attr = speed_text;
 		// A dotLottie's manifest gives the speed an element that names none; the attribute wins.
 		const float manifest_speed = l.info.has_speed ? l.info.speed : 1.0f;
 		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? manifest_speed : speed_text.to_float());
 	}
-	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")) || (l.info.has_loop && l.info.loop));
+	const bool machine_runs = l.machine && l.machine->is_running();
+	if (!machine_runs) {
+		l.player.set_loop(image || _flag_attribute(dom, p_node, "loop", l.info.has_loop && l.info.loop));
+		// How a play runs: the manifest's playMode (bounce), else the attribute's; a loop count of N stops a loop after N plays.
+		LottiePlayer::Mode mode = l.info.bounce ? LottiePlayer::MODE_BOUNCE : LottiePlayer::MODE_FORWARD;
+		const String *mode_attr = dom.get_attribute(p_node, StringName("mode"));
+		if (mode_attr && !LottiePlayer::parse_mode(*mode_attr, mode)) {
+			view->gate.warn_once("lottie_mode:" + *mode_attr, vformat("HtmlView: mode=\"%s\" is not forward, reverse, bounce or reverse-bounce.", *mode_attr));
+		}
+		l.player.set_mode(mode);
+		const String *count_attr = dom.get_attribute(p_node, StringName("loop-count"));
+		l.player.set_loop_count(count_attr && count_attr->strip_edges().is_valid_int() ? count_attr->strip_edges().to_int() : l.info.loop_count);
+	}
 	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values ("none" asks for those).
+	// A state machine's SetTheme stands until the attribute (or the manifest) names another one.
 	const String *theme_attr = dom.get_attribute(p_node, StringName("theme"));
 	String theme = theme_attr ? theme_attr->strip_edges() : String();
 	if (theme.is_empty()) {
 		theme = l.info.initial_theme;
 	}
+	if (theme != l.theme_attr_seen) {
+		l.theme_attr_seen = theme;
+		l.machine_theme_set = false;
+	}
+	if (l.machine_theme_set) {
+		theme = l.machine_theme;
+	}
 	if (!l.attrs_applied || theme != l.theme_key) {
 		l.theme_key = theme;
-		const String *slots = (theme.is_empty() || theme == "none") ? nullptr : l.info.themes.getptr(theme);
-		if (!theme.is_empty() && theme != "none" && !slots) {
-			view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
-		}
-		if ((slots || l.attrs_applied) && !l.player.set_slots(slots ? *slots : String()) && slots && !slots->is_empty()) {
-			view->gate.warn_once("lottie_slots:" + theme, vformat("HtmlView: theme '%s' names no slot this Lottie animation has.", theme));
-		}
+		_apply_lottie_theme(l, theme, true, false);
 	}
 	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
 	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
 	const String marker = marker_attr ? marker_attr->strip_edges() : String();
 	const String segment = segment_attr ? segment_attr->strip_edges() : String();
 	const String key = marker + "|" + segment;
-	if (!l.attrs_applied || key != l.segment_key) {
+	if ((!l.attrs_applied || key != l.segment_key) && !machine_runs) {
 		const bool had = !l.segment_key.is_empty() && l.segment_key != "|";
 		l.segment_key = key;
 		if (!marker.is_empty()) {
@@ -830,12 +870,342 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		}
 	}
 	l.attrs_applied = true;
-	if (l.play_requested) {
+
+	// The state machine the `state-machine` attribute names (a dotLottie's s/<id>.json): loaded and started when the attribute
+	// or the file changes, stopped when the attribute goes. One a script loaded stays until the attribute changes.
+	const String *machine_attr = dom.get_attribute(p_node, StringName("state-machine"));
+	const String want_machine = machine_attr ? machine_attr->strip_edges() : String();
+	if (want_machine != l.machine_attr) {
+		l.machine_attr = want_machine;
+		if (want_machine.is_empty()) {
+			if (l.machine) {
+				l.machine->stop();
+				_collect_machine_events(p_node, l);
+				memdelete(l.machine);
+				l.machine = nullptr;
+				l.machine_id = String();
+			}
+		} else if (!machine_load(p_node, want_machine)) {
+			view->gate.warn_once("lottie_machine:" + want_machine, vformat("HtmlView: the Lottie file has no state machine '%s' it can read.", want_machine));
+		} else {
+			l.play_requested = false;
+			machine_start(p_node);
+		}
+	}
+	if (l.play_requested && !(l.machine && l.machine->is_running())) {
 		l.play_requested = false;
 		if (l.player.play()) {
 			_queue_event(p_node, StringName("play"));
 		}
 	}
+	l.play_requested = l.play_requested && !(l.machine && l.machine->is_running());
+}
+
+// ---- A <lottie>'s state machine ----
+
+DotLottieStateMachine *MediaHost::get_machine(NodeId p_node) const {
+	Lottie *const *l = lotties.getptr(p_node);
+	return l ? (*l)->machine : nullptr;
+}
+
+bool MediaHost::has_machines() const {
+	for (const KeyValue<NodeId, Lottie *> &kv : lotties) {
+		if (kv.value->machine && kv.value->machine->is_running()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+Vector<String> MediaHost::machine_get_ids(NodeId p_node) const {
+	Lottie *const *l = lotties.getptr(p_node);
+	return l ? (*l)->info.state_machine_ids : Vector<String>();
+}
+
+// Another animation of the dotLottie file, for a state that names one: the player takes it, the page lays out again for its size.
+bool MediaHost::_apply_lottie_theme(Lottie &p_lottie, const String &p_theme, bool p_warn, bool p_reset, bool p_over) {
+	const String &theme = p_theme;
+	const String *slots = (theme.is_empty() || theme == "none") ? nullptr : p_lottie.info.themes.getptr(theme);
+	if (!theme.is_empty() && theme != "none" && !slots && p_warn) {
+		view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
+	}
+	if (slots || p_lottie.attrs_applied || p_reset) {
+		const String json = (slots && p_over) ? DotLottie::merge_slots(p_lottie.slots_json, *slots) : (slots ? *slots : String());
+		if (!p_lottie.player.set_slots(json) && slots && !slots->is_empty() && p_warn) {
+			view->gate.warn_once("lottie_slots:" + theme, vformat("HtmlView: theme '%s' names no slot this Lottie animation has.", theme));
+		}
+		p_lottie.slots_json = json;
+	}
+	return theme.is_empty() || theme == "none" || slots;
+}
+
+bool MediaHost::_load_animation(NodeId p_node, Lottie &p_lottie, const String &p_id) {
+	if (p_lottie.path.is_empty() || !DotLottie::is_supported()) {
+		return false;
+	}
+	Vector<uint8_t> json;
+	DotLottie::Info info;
+	if (DotLottie::read(p_lottie.path, json, &info, p_id) != OK) {
+		return false;
+	}
+	const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
+	if (p_lottie.player.load(json.ptr(), json.size(), max_dim, &info.fonts) != OK) {
+		return false;
+	}
+	p_lottie.attrs_applied = false; // the theme goes on the new picture too
+	p_lottie.theme_key = String();
+	_request_layout();
+	return true;
+}
+
+static bool install_machine(DotLottieStateMachine *&r_machine, const String &p_json, String &r_message) {
+	if (r_machine) {
+		r_machine->stop();
+		memdelete(r_machine);
+		r_machine = nullptr;
+	}
+	DotLottieStateMachine *m = memnew(DotLottieStateMachine);
+	if (m->parse(p_json, r_message) != OK) {
+		memdelete(m);
+		return false;
+	}
+	r_machine = m;
+	return true;
+}
+
+void MediaHost::_wire_machine(NodeId p_node, Lottie &p_lottie) {
+	p_lottie.machine->set_player(&p_lottie.player);
+	p_lottie.machine->set_animation_loader([this, p_node](const String &p_animation) {
+		Lottie **again = lotties.getptr(p_node);
+		return again && _load_animation(p_node, **again, p_animation);
+	},
+			p_lottie.info.animation_id);
+	// SetTheme: the file's theme by id ("" or "none": its own values). It stands until the `theme` attribute names another.
+	p_lottie.machine->set_theme_setter([this, p_node](const String &p_theme) {
+		Lottie **again = lotties.getptr(p_node);
+		if (!again) {
+			return false;
+		}
+		Lottie &l = **again;
+		if (!_apply_lottie_theme(l, p_theme, true, true, true)) {
+			return false;
+		}
+		l.machine_theme_set = true;
+		l.machine_theme = p_theme;
+		l.theme_key = p_theme;
+		return true;
+	});
+}
+
+bool MediaHost::machine_load(NodeId p_node, const String &p_id) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->player.is_loaded()) {
+		return false;
+	}
+	const String *text = (*l)->info.state_machines.getptr(p_id);
+	if (!text) {
+		return false;
+	}
+	Lottie &lottie = **l;
+	String message;
+	if (!install_machine(lottie.machine, *text, message)) {
+		view->gate.warn_once("lottie_machine_parse:" + p_id, vformat("HtmlView: the state machine '%s' is not one dotLottie can run: %s", p_id, message));
+		return false;
+	}
+	lottie.machine_id = p_id;
+	_wire_machine(p_node, lottie);
+	return true;
+}
+
+bool MediaHost::machine_load_data(NodeId p_node, const String &p_json) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->player.is_loaded()) {
+		return false;
+	}
+	Lottie &lottie = **l;
+	String message;
+	if (!install_machine(lottie.machine, p_json, message)) {
+		view->gate.warn_once("lottie_machine_data:" + message, vformat("HtmlView: that state machine is not one dotLottie can run: %s", message));
+		return false;
+	}
+	lottie.machine_id = String();
+	_wire_machine(p_node, lottie);
+	return true;
+}
+
+bool MediaHost::machine_start(NodeId p_node) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->machine) {
+		return false;
+	}
+	const bool ok = (*l)->machine->start();
+	_collect_machine_events(p_node, **l);
+	lottie_refresh(p_node);
+	flush_machine_events();
+	return ok;
+}
+
+void MediaHost::machine_stop(NodeId p_node) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->machine) {
+		return;
+	}
+	(*l)->machine->stop();
+	_collect_machine_events(p_node, **l);
+	lottie_refresh(p_node);
+	flush_machine_events();
+}
+
+void MediaHost::machine_changed(NodeId p_node) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->machine) {
+		return;
+	}
+	_collect_machine_events(p_node, **l);
+	lottie_refresh(p_node);
+	flush_machine_events();
+}
+
+void MediaHost::_collect_machine_events(NodeId p_node, Lottie &p_lottie) {
+	if (!p_lottie.machine || !view->dom.is_alive(p_node)) {
+		return;
+	}
+	const Vector<DotLottieStateMachine::Event> events = p_lottie.machine->take_events();
+	for (const DotLottieStateMachine::Event &e : events) {
+		PendingMachineEvent pe;
+		pe.node = p_node;
+		pe.generation = view->dom.get(p_node).generation;
+		pe.event = e;
+		machine_events.push_back(pe);
+	}
+}
+
+void MediaHost::flush_machine_events() {
+	for (int round = 0; round < 64 && !machine_events.is_empty(); round++) { // a handler may make more
+		const Vector<PendingMachineEvent> batch = machine_events;
+		machine_events.clear();
+		for (const PendingMachineEvent &pe : batch) {
+			if (!view->dom.is_alive(pe.node) || view->dom.get(pe.node).generation != pe.generation) {
+				continue;
+			}
+			const DotLottieStateMachine::Event &e = pe.event;
+			if (e.type == DotLottieStateMachine::Event::INTERNAL && DotLottieStateMachine::open_url_message(e.name)) {
+				continue; // an allowed OpenUrl: opened, and not reported (dotlottie-web in a browser does the same)
+			}
+			const char *name = "statemachinestart";
+			switch (e.type) {
+				case DotLottieStateMachine::Event::STARTED:
+					name = "statemachinestart";
+					break;
+				case DotLottieStateMachine::Event::STOPPED:
+					name = "statemachinestop";
+					break;
+				case DotLottieStateMachine::Event::TRANSITION:
+					name = "statemachinetransition";
+					break;
+				case DotLottieStateMachine::Event::STATE_ENTERED:
+					name = "statemachinestateenter";
+					break;
+				case DotLottieStateMachine::Event::STATE_EXIT:
+					name = "statemachinestateexit";
+					break;
+				case DotLottieStateMachine::Event::CUSTOM:
+					name = "statemachinecustom";
+					break;
+				case DotLottieStateMachine::Event::ERROR:
+					name = "statemachineerror";
+					break;
+				case DotLottieStateMachine::Event::INTERNAL:
+					name = "statemachineinternal";
+					break;
+				case DotLottieStateMachine::Event::INPUT_CHANGED:
+					name = "statemachineinput";
+					break;
+				case DotLottieStateMachine::Event::INPUT_FIRED:
+					name = "statemachinefired";
+					break;
+			}
+			Ref<HtmlEvent> ev = view->_new_event(name, pe.node, false, false);
+			switch (e.type) {
+				case DotLottieStateMachine::Event::TRANSITION:
+					ev->old_state = e.from;
+					ev->new_state = e.to;
+					break;
+				case DotLottieStateMachine::Event::STATE_ENTERED:
+					ev->new_state = e.name;
+					break;
+				case DotLottieStateMachine::Event::STATE_EXIT:
+					ev->old_state = e.name;
+					break;
+				case DotLottieStateMachine::Event::CUSTOM:
+				case DotLottieStateMachine::Event::ERROR:
+				case DotLottieStateMachine::Event::INTERNAL:
+					ev->message = e.name;
+					break;
+				case DotLottieStateMachine::Event::INPUT_CHANGED:
+					ev->input_name = e.name;
+					ev->old_value = e.old_value;
+					ev->new_value = e.new_value;
+					break;
+				case DotLottieStateMachine::Event::INPUT_FIRED:
+					ev->input_name = e.name;
+					break;
+				default:
+					break;
+			}
+			view->dispatch_event(ev, pe.node);
+		}
+	}
+	machine_events.clear();
+}
+
+// The pointer, as the picture's own pixels: the point of the element's box it is over (undoing the scrolling that moved the box and the
+// CSS transforms of the element and of everything above it), taken from where the page drew the picture inside the box.
+bool MediaHost::_view_to_picture(NodeId p_node, const Lottie &p_lottie, const Vector2 &p_view_position, Vector2 &r_pixel) const {
+	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
+	const Vector2i size = p_lottie.player.get_texture_size();
+	if (!box || p_lottie.draw_rect.size.x <= 0.0f || p_lottie.draw_rect.size.y <= 0.0f || size.x <= 0 || size.y <= 0) {
+		return false;
+	}
+	Vector2 page;
+	if (!view->_view_point_to_box(p_node, p_view_position, page)) {
+		page = p_view_position + view->_scroll_of_ancestors(*box);
+	}
+	r_pixel = (page - p_lottie.draw_rect.position) / p_lottie.draw_rect.size * Vector2(size);
+	return true;
+}
+
+void MediaHost::machine_post_pointer(NodeId p_node, DotLottieStateMachine::PointerKind p_kind, const Vector2 &p_view_position) {
+	Lottie **l = lotties.getptr(p_node);
+	if (!l || !(*l)->machine || !(*l)->machine->is_running()) {
+		return;
+	}
+	Vector2 px;
+	if (!_view_to_picture(p_node, **l, p_view_position, px)) {
+		return;
+	}
+	(*l)->machine->post_pointer(p_kind, px);
+	machine_changed(p_node);
+}
+
+void MediaHost::lottie_pointer(const String &p_type, NodeId p_node, const Vector2 &p_position) {
+	DotLottieStateMachine::PointerKind kind;
+	if (p_type == "mousedown") {
+		kind = DotLottieStateMachine::POINTER_DOWN;
+	} else if (p_type == "mouseup") {
+		kind = DotLottieStateMachine::POINTER_UP;
+	} else if (p_type == "mousemove") {
+		kind = DotLottieStateMachine::POINTER_MOVE;
+	} else if (p_type == "click") {
+		kind = DotLottieStateMachine::POINTER_CLICK;
+	} else if (p_type == "mouseenter") {
+		kind = DotLottieStateMachine::POINTER_ENTER;
+	} else if (p_type == "mouseleave") {
+		kind = DotLottieStateMachine::POINTER_EXIT;
+	} else {
+		return;
+	}
+	machine_post_pointer(p_node, kind, p_position);
 }
 
 // Whether the animation's box is on the screen or within half a view of it (so a scroll does not show a stale picture for a frame).
@@ -867,7 +1237,10 @@ void MediaHost::tick(double p_delta) {
 		if (!p.is_loaded()) {
 			continue;
 		}
-		const LottiePlayer::Tick t = p.advance(p_delta);
+		const LottiePlayer::Tick t = kv.value->machine && kv.value->machine->is_running() ? kv.value->machine->tick(p_delta) : p.advance(p_delta);
+		if (kv.value->machine) {
+			_collect_machine_events(kv.key, *kv.value);
+		}
 		// The clock runs whatever is shown, but a frame is rasterised only while the box is (nearly) on screen: scrolled away, behind
 		// a scroll container's clip or display: none it costs nothing, and the frame it should be on is drawn the first tick it is back.
 		if (_lottie_on_screen(kv.key)) {
@@ -890,6 +1263,7 @@ void MediaHost::tick(double p_delta) {
 	for (const PendingEvent &e : now) {
 		lottie_dispatch(e.node, e.name);
 	}
+	flush_machine_events();
 }
 
 // ---- <iframe> ----

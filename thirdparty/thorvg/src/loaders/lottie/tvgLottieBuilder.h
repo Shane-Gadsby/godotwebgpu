@@ -83,6 +83,8 @@ struct RenderContext
     Array<RenderRepeater> repeaters;
     Matrix* transform = nullptr;
     LottieModifier* modifiers = nullptr;
+    Array<Shape*> mergeShapes;  //the merging shapes made after a merge path (mm) was seen: its operation is applied to them last
+    uint8_t mergeMode = 0;  //the operation of the merge path (2: add, 3: subtract, 4: intersect, 5: exclude intersections), 0 for none
     RenderFragment fragment = ByNone;  //render context has been fragmented
     bool reqFragment = false;  //requirement to fragment the render context
 
@@ -103,6 +105,7 @@ struct RenderContext
     RenderContext(const RenderContext& rhs, Shape* propagator, bool mergeable = false) : propagator(propagator)
     {
         if (mergeable) merging = rhs.merging;
+        else mergeMode = rhs.mergeMode;
         propagator->ref();
         repeaters = rhs.repeaters;
         fragment = rhs.fragment;
@@ -220,6 +223,7 @@ private:
     void updateOffsetPath(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
     void updatePuckerBloat(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
     void updateZigZag(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
+    void updateMergePath(LottieGroup* parent, LottieObject** child, float frameNo, Inlist<RenderContext>& contexts, RenderContext* ctx);
 
     LottieExpressions* exps;
 };

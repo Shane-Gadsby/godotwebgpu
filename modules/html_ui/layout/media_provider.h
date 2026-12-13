@@ -64,7 +64,8 @@ public:
 	// A <lottie>, or an <img> naming a .json file, that the view has loaded: the texture of its current frame drawn p_px_size px
 	// big (made on the first ask and again when the size changes). Its natural size is get_media_size().
 	virtual bool is_lottie(NodeId p_node) const { return false; }
-	virtual Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size) const { return Ref<Texture2D>(); }
+	// p_draw_rect: where the page draws it (its coordinates), which a pointer test maps back from.
+	virtual Ref<Texture2D> get_lottie_texture(NodeId p_node, const Vector2i &p_px_size, const Rect2 &p_draw_rect = Rect2()) const { return Ref<Texture2D>(); }
 };
 
 } // namespace HtmlUI
