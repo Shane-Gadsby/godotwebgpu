@@ -79,6 +79,17 @@ TEST_CASE("[HtmlUI][Vertical][Incremental] 200 paragraphs of vertical text, one 
 		const bool root = variant & 2;
 		IncPage page(paragraphs(200, ruby), root ? VCSS_ROOT : VCSS, Vector2(800, 600));
 		CHECK(page.diff_from_scratch().is_empty());
+#ifdef __linux__
+		if (variant == 0 && OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE") == "vbench") {
+			TestHtmlUIPerf::profile_fn([&](int p_iter) {
+				NodeId t = page.dom.get(page.id(vformat("p%d", 60 + (p_iter % 5)).utf8().get_data())).first_child;
+				page.dom.set_text(t, vformat("edited %d of the paragraph", p_iter));
+				page.update();
+			},
+					OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+			return;
+		}
+#endif
 		LocalVector<double> times;
 		int incremental = 0, relaid = 0;
 		for (int i = 0; i < 24; i++) {
