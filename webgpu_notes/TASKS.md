@@ -9753,6 +9753,18 @@ out 0.5 px off the settled layout, and looked like a baseline bug in HtmlView. B
 against a reference, take the reference again after `document.fonts.ready` (or compare a clone made after load) and see whether
 Chrome itself moves.
 
+149. **A box flag a layout reads but the layout cache does not key on goes stale in incremental layout** (2026-12-13, tasks 361
+and 303). `Box::frag_top` (a table row a column cut passes through aligns its cells to the top) was set by the multicol pass and
+read by table layout; each package passed its own incremental soak, and together `[Multicol] incremental ... random edits` failed
+with a 2.5 px baseline difference, because a table cached under the old mark answered the next layout and the mark itself carried
+over from the last layout. Such a flag starts cleared on every layout of the thing that sets it, and changing it drops the cache of
+the box and of everything above it up to the one that set it (`FlowCtx::cache_invalidate`).
+
+150. **After a designer edit the source caret re-selects whatever sits at its place** (2026-12-13, task 384). The UI screen's
+`_sync_from_caret()` (`html_ui_live_preview.cpp`) follows the caret, so a reorder or move that patches the text left the caret
+over the neighbour and selected it. Designer commits put the caret on the moved element first
+(`HtmlUIDesigner::_show_selection_in_source()`); anything else that patches the source while something is selected must too.
+
 ## 4. Archive: completed work
 
 One entry per phase or task arc, kept for cross-reference only. Round-by-round investigation trails,

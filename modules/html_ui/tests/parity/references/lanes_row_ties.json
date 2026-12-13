@@ -1,0 +1,134 @@
+{
+ "viewport": [
+  800,
+  600
+ ],
+ "boxes": [
+  {
+   "path": "html",
+   "id": "",
+   "tag": "html",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body",
+   "id": "",
+   "tag": "body",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)",
+   "id": "m",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 300,
+   "h": 140,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(1)",
+   "id": "a",
+   "tag": "div",
+   "x": 0,
+   "y": 0,
+   "w": 50,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(2)",
+   "id": "b",
+   "tag": "div",
+   "x": 0,
+   "y": 50,
+   "w": 80,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(3)",
+   "id": "c",
+   "tag": "div",
+   "x": 0,
+   "y": 100,
+   "w": 30,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(4)",
+   "id": "d",
+   "tag": "div",
+   "x": 38,
+   "y": 100,
+   "w": 60,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(5)",
+   "id": "e",
+   "tag": "div",
+   "x": 58,
+   "y": 0,
+   "w": 40,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(6)",
+   "id": "f",
+   "tag": "div",
+   "x": 88,
+   "y": 50,
+   "w": 70,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(7)",
+   "id": "g",
+   "tag": "div",
+   "x": 106,
+   "y": 100,
+   "w": 20,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(8)",
+   "id": "h",
+   "tag": "div",
+   "x": 106,
+   "y": 0,
+   "w": 90,
+   "h": 30,
+   "text": []
+  },
+  {
+   "path": "html>body>div:nth-child(1)>div:nth-child(9)",
+   "id": "i",
+   "tag": "div",
+   "x": 134,
+   "y": 100,
+   "w": 35,
+   "h": 30,
+   "text": []
+  }
+ ],
+ "fixture": "lanes_row_ties",
+ "tolerance": 0,
+ "generator": {
+  "browser": "chrome (system)",
+  "version": "159.0.8154.58"
+ }
+}

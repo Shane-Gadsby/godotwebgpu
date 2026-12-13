@@ -1128,6 +1128,9 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 		case CSS_PROP_GRID_LANES_DIRECTION:
 			return css_keyword_name(s.grid_lanes_direction, kw_grid_lanes_direction);
 		case CSS_PROP_FLOW_TOLERANCE:
+			if (s.flow_tolerance.kind == Length::FIXED && s.flow_tolerance.px >= FLOW_TOLERANCE_INFINITE) {
+				return "infinite";
+			}
 			return css_serialize_length(s.flow_tolerance);
 		case CSS_PROP_COLUMN_HEIGHT:
 			return css_serialize_length(s.column_height);

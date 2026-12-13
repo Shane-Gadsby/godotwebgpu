@@ -120,6 +120,17 @@ webgpu_tests/html_language_server/run.sh bin/godot.linuxbsd.editor.x86_64
 # source and a style sheet, the layout with the Styles pane open; SHOTS=/VIDEO= for looks):
 tests/html_ui_live_preview/run.sh
 
+# More of the UI main screen in a windowed editor under Xvfb, each on a scratch copy (OUT=<folder> screenshots, VIDEO=<file> a clip):
+# go to declaration, find usages and rename by keys and clicks; the status bar's problem counts and list; the Styles and
+# Computed panes; the visual page designer by real mouse drags (group resize, arrow keys, Alt-copy); inspector rows linked to
+# style sheet variables; stylesheet colours in the colour picker and the Styles pane:
+tests/html_name_navigation/run.sh && tests/html_error_list/run.sh && tests/html_pane_looks/run.sh && tests/html_ui_designer/run.sh
+tests/stylesheet_links/run.sh && tests/stylesheet_colors/run.sh
+
+# The HTML and CSS formatter (Reformat Code, --html-format) against Rider's own recorded output, by group of settings and line
+# ranges (record.sh re-records through the Rider plugin ../godot-html-rider):
+webgpu_tests/html_rider_format/run.sh
+
 # Editor default folders (editor/default_folders/*): drives the create/save dialogs and their check boxes under Xvfb:
 tests/default_folders/run.sh
 

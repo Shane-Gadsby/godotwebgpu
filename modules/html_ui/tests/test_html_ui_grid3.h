@@ -342,4 +342,45 @@ TEST_CASE("[HtmlUI][Masonry] incremental layout equals a layout from scratch") {
 	}
 }
 
+TEST_CASE("[HtmlUI][Masonry] flow-tolerance: a percentage is of the container's width, infinite deals the items out in order") {
+	const String page = "<style>body{margin:0;font-size:20px}.m{display:grid-lanes;width:200px;grid-template-columns:100px 100px}</style>";
+	const String items = "<div id='a' style='height:65px'></div><div id='b' style='height:50px'></div><div id='c' style='height:10px'></div>";
+	// 10% of the 200px is 20px: the first lane, 15px lower than the best, is within it; 5% is 10px, it is not.
+	HtmlView *view = make_view(page + "<div class='m' style='flow-tolerance:10%'>" + items + "</div>");
+	check_rect(view, "c", 0, 65, 100, 10);
+	memdelete(view);
+	view = make_view(page + "<div class='m' style='flow-tolerance:5%'>" + items + "</div>");
+	check_rect(view, "c", 100, 50, 100, 10);
+	memdelete(view);
+	// infinite: the first lane after the one the last item went to, however much lower it is.
+	const String four = "<div id='a' style='height:100px'></div><div id='b' style='height:10px'></div><div id='c' style='height:10px'></div><div id='d' style='height:10px'></div>";
+	view = make_view(page + "<div class='m'>" + four + "</div>");
+	check_rect(view, "c", 100, 10, 100, 10);
+	check_rect(view, "d", 100, 20, 100, 10);
+	memdelete(view);
+	view = make_view(page + "<div class='m' id='m' style='flow-tolerance:infinite'>" + four + "</div>");
+	check_rect(view, "c", 0, 100, 100, 10);
+	check_rect(view, "d", 100, 10, 100, 10);
+	CHECK(view->get_element_by_id("m")->get_computed_style("flow-tolerance") == "infinite");
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Masonry] grid-lanes-direction: row deals the items out along rows, as wide as their content") {
+	const String page = "<style>body{margin:0}.m{display:grid-lanes;grid-lanes-direction:row;grid-template-rows:repeat(3,40px);width:300px;gap:10px 8px}</style>";
+	const String items = "<div id='a' style='width:50px;height:30px'></div><div id='b' style='width:80px;height:30px'></div><div id='c' style='width:30px;height:30px'></div><div id='d' style='width:60px;height:30px'></div>";
+	HtmlView *view = make_view(page + "<div class='m' id='m'>" + items + "</div>");
+	// Chrome 159 (display: grid-lanes behind its flag): the numbers of the parity fixture lanes_row_ties.
+	check_rect(view, "m", 0, 0, 300, 140);
+	check_rect(view, "a", 0, 0, 50, 30);
+	check_rect(view, "b", 0, 50, 80, 30);
+	check_rect(view, "c", 0, 100, 30, 30);
+	check_rect(view, "d", 38, 100, 60, 30);
+	memdelete(view);
+	// Without a direction the templates decide: only grid-template-rows given, the lanes are rows.
+	view = make_view("<style>body{margin:0}.m{display:grid-lanes;grid-template-rows:40px 40px;width:300px}</style><div class='m'><div id='a' style='width:50px'>x</div><div id='b' style='width:20px'>y</div><div id='c' style='width:30px'>z</div></div>");
+	check_rect(view, "b", 0, 40, 20, 40);
+	check_rect(view, "c", 20, 40, 30, 40);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIGrid3
