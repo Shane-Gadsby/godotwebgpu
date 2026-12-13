@@ -226,14 +226,14 @@ private:
 	HashMap<int, DragRoute> drag_routes;
 	void _drag_update(int p_id, const Vector3 &p_origin, const Vector3 &p_direction);
 	void _drag_release(int p_id);
-	void _drag_abort(int p_id);
+	void _drag_abort(int p_id, bool p_deferred = false);
 	void _drag_tick();
 	void _drag_leave_targets(DragRoute &p_route);
-	void _drag_free_route(DragRoute &p_route);
+	void _drag_free_route(DragRoute &p_route, bool p_deferred = false);
 	void _drag_make_ghost(DragRoute &p_route);
 	void _drag_place_ghost(DragRoute &p_route, const Hit *p_hit, const HtmlView3D *p_over);
 	void _drag_start_viewport_drag(DragRoute &p_route, const Variant &p_data);
-	void _drag_end_viewport_drag(DragRoute &p_route);
+	void _drag_end_viewport_drag(DragRoute &p_route, bool p_deferred = false);
 	Control *_drag_find_control(DragRoute &p_route, const Variant &p_data, Point2 &r_local);
 
 	// ---- HDR ----

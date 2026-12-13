@@ -402,6 +402,39 @@ TEST_CASE("[SceneTree][HtmlUI][World][DragRoute] a cancel lets go of the page an
 	memdelete(target);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][World][DragRoute] a panel that leaves the tree mid-drag lets go of the page it was over") {
+	World w;
+	Window *root = SceneTree::get_singleton()->get_root();
+	w.pick_up_card();
+	w.move(Vector2(200, 150), w.b);
+	REQUIRE(w.b->get_view()->is_dragging());
+	REQUIRE_FALSE(w.a->get_drag_route(1).is_empty());
+	w.rec_b.log.clear();
+	root->remove_child(w.a); // the scene changes under the drag
+	CHECK(w.rec_b.count("dragleave@slot") == 1);
+	CHECK_FALSE(w.b->get_view()->is_dragging());
+	CHECK(w.a->get_drag_route(1).is_empty());
+	root->add_child(w.a); // (the fixture takes it out again)
+}
+
+TEST_CASE("[SceneTree][HtmlUI][World][DragRoute] a panel that leaves the tree mid-drag ends the viewport's own drag") {
+	World w(false);
+	Window *root = SceneTree::get_singleton()->get_root();
+	DropControl *target = memnew(DropControl);
+	target->set_size(root->get_visible_rect().size);
+	root->add_child(target);
+	w.pick_up_card();
+	w.aim_screen(Vector2(root->get_visible_rect().size.x * 0.85f, 100));
+	REQUIRE(root->gui_is_dragging());
+	root->remove_child(w.a);
+	CHECK_FALSE(root->gui_is_dragging());
+	CHECK_FALSE(target->dropped);
+	CHECK(target->ends == 1);
+	root->add_child(w.a);
+	root->remove_child(target);
+	memdelete(target);
+}
+
 TEST_CASE("[SceneTree][HtmlUI][World][DragRoute] the ghost rides a quad in the world where the ray points") {
 	World w;
 	w.pick_up_card();

@@ -94,7 +94,7 @@ void HtmlView3D::_drag_start_viewport_drag(DragRoute &p_route, const Variant &p_
 }
 
 // Ends the viewport's drag as a cancel (a drop is gui_perform_drop_at, which ends it itself).
-void HtmlView3D::_drag_end_viewport_drag(DragRoute &p_route) {
+void HtmlView3D::_drag_end_viewport_drag(DragRoute &p_route, bool p_deferred) {
 	Viewport *vp = get_viewport();
 	if (p_route.viewport_drag && vp && vp->gui_is_dragging()) {
 		vp->gui_cancel_drag();
@@ -102,10 +102,14 @@ void HtmlView3D::_drag_end_viewport_drag(DragRoute &p_route) {
 	p_route.viewport_drag = false;
 	Control *anchor = ObjectDB::get_instance<Control>(p_route.anchor);
 	if (anchor) {
-		if (anchor->is_inside_tree()) {
-			anchor->get_parent()->remove_child(anchor);
+		if (p_deferred) {
+			anchor->queue_free(); // its parent may be in the middle of removing children
+		} else {
+			if (anchor->is_inside_tree()) {
+				anchor->get_parent()->remove_child(anchor);
+			}
+			memdelete(anchor);
 		}
-		memdelete(anchor);
 	}
 	p_route.anchor = ObjectID();
 }
@@ -240,21 +244,27 @@ void HtmlView3D::_drag_place_ghost(DragRoute &p_route, const Hit *p_hit, const H
 	root->set_visible(true);
 }
 
-void HtmlView3D::_drag_free_route(DragRoute &p_route) {
+// p_deferred: the node is leaving the tree, where it cannot take its children away: they are freed at the end of the frame.
+void HtmlView3D::_drag_free_route(DragRoute &p_route, bool p_deferred) {
 	if (p_route.ghost) {
 		memdelete(p_route.ghost); // its Control lives in the ghost's viewport
 		p_route.ghost = nullptr;
 	}
 	Node3D *root = ObjectDB::get_instance<Node3D>(p_route.ghost_root);
 	if (root) {
-		if (root->get_parent()) {
-			root->get_parent()->remove_child(root);
+		if (p_deferred) {
+			root->set_visible(false);
+			root->queue_free();
+		} else {
+			if (root->get_parent()) {
+				root->get_parent()->remove_child(root);
+			}
+			memdelete(root);
 		}
-		memdelete(root);
 	}
 	p_route.ghost_root = ObjectID();
 	p_route.ghost_quad = ObjectID();
-	_drag_end_viewport_drag(p_route);
+	_drag_end_viewport_drag(p_route, p_deferred);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -396,7 +406,7 @@ void HtmlView3D::_drag_release(int p_id) {
 }
 
 // The drag is over without a drop here (the page's own drag ended, the pointer went away): leave everything the ray was over.
-void HtmlView3D::_drag_abort(int p_id) {
+void HtmlView3D::_drag_abort(int p_id, bool p_deferred) {
 	DragRoute *route = drag_routes.getptr(p_id);
 	if (!route) {
 		return;
@@ -404,7 +414,7 @@ void HtmlView3D::_drag_abort(int p_id) {
 	_drag_leave_targets(*route);
 	DragRoute done = *route;
 	drag_routes.erase(p_id);
-	_drag_free_route(done);
+	_drag_free_route(done, p_deferred);
 	if (view && view->get_drag_drop().is_active()) {
 		view->get_drag_drop().set_ghost_visible(*view, true);
 	}

@@ -1433,7 +1433,7 @@ void HtmlView3D::_notification(int p_what) {
 				routed_ids.push_back(kv.key);
 			}
 			for (int id : routed_ids) {
-				_drag_abort(id);
+				_drag_abort(id, true); // leaving the tree: the ghost and the anchor go at the end of the frame
 			}
 			for (KeyValue<int, Pointer> &kv : pointers) {
 				kv.value.inside = false;
