@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>css_prolog_runs</title>
+<style>
+@layer a { p{a:1} }
+@layer b { p{a:1} }
+@layer c { p{a:1} }
+</style>
+<style>
+q{a:1}
+@layer a { p{a:1} }
+@layer b { p{a:1} }
+@layer c { p{a:1} }
+</style>
+<style>
+@layer a;
+@layer b { p{a:1} }
+@layer c { p{a:1} }
+</style>
+<style>
+@layer a, b;
+@layer b { p{a:1} }
+@layer c { p{a:1} }
+@layer d { p{a:1} }
+q{a:1}
+</style>
+<style>
+@layer a { p{a:1} }
+q{a:1}
+@layer b { p{a:1} }
+@layer c { p{a:1} }
+</style>
+<style>
+@layer a { p{a:1} }
+@layer b { p{a:1} }
+q{a:1}
+@layer c { p{a:1} }
+@layer d { p{a:1} }
+</style>
+<style>
+@scope (.a) { p{a:1} }
+@scope (.b) { p{a:1} }
+@scope (.c) { p{a:1} }
+</style>
+<style>
+@font-face { a: 1 }
+@font-face { a: 2 }
+@layer x { p{a:1} }
+@layer y { p{a:1} }
+@layer z { p{a:1} }
+</style>
+<style>
+/* c */
+@layer x { p{a:1} }
+@layer y { p{a:1} }
+@layer z { p{a:1} }
+</style>
+<style>
+@media screen { p{a:1} }
+@layer y { p{a:1} }
+@layer z { p{a:1} }
+@layer w { p{a:1} }
+</style>
+<style>
+@layer y { p{a:1} }
+@layer z { p{a:1} }
+@media screen { p{a:1} }
+@layer w { p{a:1} }
+@layer v { p{a:1} }
+</style>
+<style>
+@position-try --a { a: 1 }
+@position-try --b { a: 1 }
+@position-try --c { a: 1 }
+p{a:1}
+@position-try --d { a: 1 }
+@position-try --e { a: 1 }
+@position-try --f { a: 1 }
+</style>
+<style>
+@foo x{a:b}
+@layer a{p{a:1}}
+@layer b{p{a:1}}
+p{a:1}
+</style>
+<style>
+@layer a{p{a:1}}
+@foo x{a:b}
+@layer b{p{a:1}}
+p{a:1}
+</style>
+<style>
+@document x{a:b}
+@layer a{p{a:1}}
+@layer b{p{a:1}}
+p{a:1}
+</style>
+<style>
+@import "a";
+@foo x{a:b}
+@import "b";
+p{a:1}
+</style>
+<style>
+@scope (.a){p{a:1}}
+@layer a{p{a:1}}
+@layer b{p{a:1}}
+p{a:1}
+</style>
+<style>
+@import "a";
+@layer a;
+@namespace x url(y);
+@layer b{p{a:1}}
+@charset "x";
+p{a:1}
+</style>
+<style>
+@import "a";
+@foo x{a:b}
+p{a:1}
+</style>
+<style>
+@import "a";
+@scope (.a){p{a:1}}
+@scope (.b){p{a:1}}
+</style>
+<style>
+@import "a";
+/* c */
+@import "b";
+
+@layer x;
+/* d */
+p{a:1}
+</style>
+<style>
+@document x{a:b}
+@document y{a:b}
+@layer a{p{a:1}}
+@document z{a:b}
+p{a:1}
+@document w{a:b}
+@document v{a:b}
+</style>
+<style>
+@layer a{p{a:1}}
+@document x{a:b}
+@document y{a:b}
+p{a:1}
+@document z{a:b}
+</style>
+<style>
+@layer a;
+@foo x;
+@layer b;
+@foo y;
+@layer c;
+</style>
+<style>
+@import "a";
+@media screen{p{a:1}}
+@import "b";
+@layer a;
+@layer b{p{a:1}}
+@layer c{p{a:1}}
+</style>
+<style>
+@position-try --a{a:b}
+@layer a;
+@layer b{p{a:1}}
+@layer c{p{a:1}}
+@foo x{a:b}
+@layer d{p{a:1}}
+</style>
+</head>
+<body>
+<p>x</p>
+</body>
+</html>
