@@ -1128,7 +1128,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 				continue;
 			}
 			row.fixed_h = row.fixed_h || c.fixed_h;
-			const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+			const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
 			const bool by_baseline = va != VerticalAlign::TOP && va != VerticalAlign::MIDDLE && va != VerticalAlign::BOTTOM;
 			if (by_baseline) {
 				const float bl = Math::is_nan(c.baseline) ? 0.0f : c.baseline - b(c.box).border_rect.position.y;
@@ -1283,7 +1283,7 @@ float FlowCtx::layout_table(BoxId p_table, float p_min_height) {
 			h += g.rows[r].height;
 		}
 		const TRow &row = g.rows[c.row];
-		const VerticalAlign::Kind va = st(c.box).vertical_align.kind;
+		const VerticalAlign::Kind va = b(c.box).frag_top ? VerticalAlign::TOP : st(c.box).vertical_align.kind;
 		if (c.pct_below && h > c.natural_h + 0.01f) {
 			// Blink lays a cell the row stretched out again at the height the row gave it (one that is as tall as it measured keeps what
 			// the first layout made of a percentage height, which was auto): a percentage height below resolves against that, not
