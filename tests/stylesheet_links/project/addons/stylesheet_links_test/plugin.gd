@@ -433,6 +433,7 @@ func _run() -> void:
 		await _write("res://theme.css", original_css.replace("--pad: 8px;", "--pad: 20px;"))
 		_check("editing the style sheet moves x (8 to 20)", await _wait_for(func(): return sprite.position == Vector2(20, 4)), str(sprite.position))
 		await _write("res://theme.css", original_css)
+		_check("putting the style sheet back moves x back (20 to 8)", await _wait_for(func(): return sprite.position == Vector2(8, 4)), str(sprite.position))
 	# A vector's linked component reads as read-only (the others stay editable) and has its line under the row.
 	var mover := Node2D.new()
 	mover.name = "Mover"
