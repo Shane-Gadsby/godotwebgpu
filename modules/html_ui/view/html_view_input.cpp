@@ -1342,7 +1342,7 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 }
 
 void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
-	update_now();
+	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (every click on a button went through it, about 1 ms on a small page and 20 ms on 5,000 rows, task 219)
 	if (!_is_focusable(p_node)) {
 		// focus() on an element that cannot take focus does nothing, like the DOM method.
 		return;
@@ -1832,7 +1832,7 @@ void HtmlView::_activate(NodeId p_node, bool p_from_keyboard) {
 // Keyboard, gamepad and the entry point
 
 void HtmlView::_key_event(const Ref<InputEventKey> &p_event) {
-	update_now();
+	_update_if_pending(); // (not update_now(): a key press is no reason to run the whole pass again)
 	keyboard_modality = true;
 	NodeId target = _alive(focused) ? focused.id : dom.get_body();
 	if (target == INVALID_NODE) {

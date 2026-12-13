@@ -2596,11 +2596,15 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		return CHILD_REBUILD_NO;
 	}
 	const Display d = effective_display(*cs, parent_flex_or_grid, false);
+	// An absolutely positioned child is only ever replaced by one (its box is placed by its containing block, which the caller finds
+	// again once it replaced it: LayoutEngine::layout_incremental() assigns the containing blocks when a positioned box came or went).
+	// One that appears, goes away or stops being positioned changes what its siblings are: all of them are rebuilt.
+	const bool new_out_of_flow = cs->position == POSITION_ABSOLUTE || cs->position == POSITION_FIXED;
 	// What the new box would be.
 	bool new_box = false;
 	if (d == DISPLAY_NONE) {
 		new_box = false;
-	} else if ((d == DISPLAY_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_GRID || d == DISPLAY_FLOW_ROOT || d == DISPLAY_LIST_ITEM) && cs->position != POSITION_ABSOLUTE && cs->position != POSITION_FIXED && cs->position != POSITION_STICKY && cs->float_side == 0 && !cs->uses_anchor_positioning() && cs->writing_mode == WRITING_MODE_HORIZONTAL_TB && !is_replaced_element(dom, p_child) && (dom.get(p_child).state & STATE_TOP_LAYER) == 0) {
+	} else if ((d == DISPLAY_BLOCK || d == DISPLAY_FLEX || d == DISPLAY_GRID || d == DISPLAY_FLOW_ROOT || d == DISPLAY_LIST_ITEM) && cs->position != POSITION_STICKY && cs->float_side == 0 && !cs->uses_anchor_positioning() && cs->writing_mode == WRITING_MODE_HORIZONTAL_TB && !is_replaced_element(dom, p_child) && (dom.get(p_child).state & STATE_TOP_LAYER) == 0) {
 		new_box = true;
 		const StringName &tag = dom.get(p_child).tag;
 		if (tag == StringName("br") || tag == StringName("wbr") || tag == StringName("select") || tag == StringName("details") || tag == StringName("summary")) {
@@ -2634,13 +2638,28 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	bool old_box = false;
 	if (it) {
 		const Box &old = b(it->value);
-		if (old.parent != p_owner || old.node != p_child || !is_plain_block_child(old, dom) || old.containing_block != INVALID_BOX || old.top_layer) {
+		const bool old_out_of_flow = old.style && (old.style->position == POSITION_ABSOLUTE || old.style->position == POSITION_FIXED);
+		if (old.parent != p_owner || old.node != p_child || !is_plain_block_child(old, dom) || (old.containing_block != INVALID_BOX && !old_out_of_flow) || old.top_layer || old_out_of_flow != new_out_of_flow) {
 			return CHILD_REBUILD_NO;
 		}
 		old_box = true;
 	}
 	const bool has_gone = p_gone && !p_gone->is_empty();
+	if (new_out_of_flow && (!(old_box && new_box) || parent_flex_or_grid || has_gone)) {
+		return CHILD_REBUILD_NO;
+	}
 	if (old_box && new_box) {
+		if (new_out_of_flow) {
+			// Beside inline content a positioned box sits in a line or splits it: only among boxes of elements (the owner's other
+			// children are all plain boxes) is it replaced alone.
+			LocalVector<BoxId> siblings;
+			get_child_boxes(p_owner, siblings);
+			for (BoxId k : siblings) {
+				if (!is_plain_block_child(b(k), dom) || dom.get(b(k).node).internal) {
+					return CHILD_REBUILD_NO; // (the parts of a form control are placed after layout: the owner is rebuilt whole)
+				}
+			}
+		}
 		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_REPLACE;
 	}
 	if (!old_box && !new_box) {

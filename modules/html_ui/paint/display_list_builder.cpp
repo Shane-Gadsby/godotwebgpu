@@ -577,6 +577,116 @@ class Builder {
 	Visible visible;
 	LocalVector<Visible> visible_stack;
 	static constexpr float VISIBLE_MARGIN = 256.0f; // Shadows, outlines and sub-pixel slack of a box that is just off screen.
+	// Culling of plain boxes on a big page (DisplayListContext::cull_min_boxes): for each box the rectangle everything in it paints inside
+	// (its own border box, text and inline pieces, and those of every box below it), and whether the box is plain enough to trust that
+	// (no transform, filter, mask, blend, shader, replaced content, form control or anything else whose paint leaves the rectangle or
+	// is more than painting: slots, pictures, text effects). A plain box whose rectangle is outside the visible part is not painted.
+	bool cull_on = false;
+	LocalVector<Rect2> cull_extent;
+	LocalVector<uint8_t> cull_plain;
+	static constexpr float CULL_MAX_INK = 128.0f; // shadows and outlines that reach further than this are not trusted to stay in the margin
+
+	bool culled(BoxId p_id) const {
+		return cull_on && visible.valid && p_id != root_box && cull_plain[p_id] && !visible.rect.grow(VISIBLE_MARGIN).intersects(cull_extent[p_id]);
+	}
+
+	bool cull_own_plain(const Box &p_box) const {
+		const ComputedStyle *st = p_box.style;
+		if (p_box.position_hidden || p_box.top_layer || p_box.type == BOX_REPLACED || p_box.type == BOX_LINE_BREAK || !p_box.block_fragments.is_empty()) {
+			return false;
+		}
+		if (p_box.node != INVALID_NODE && dom) {
+			const Node &n = dom->get(p_box.node);
+			static const StringName special[] = { "input", "select", "textarea", "progress", "meter", "details", "summary", "video", "audio", "canvas", "iframe", "object", "embed", "svg", "img", "picture", "dialog", "marquee", "label" };
+			if (n.internal) {
+				return false;
+			}
+			for (const StringName &t : special) {
+				if (n.tag == t) {
+					return false;
+				}
+			}
+		}
+		if (!st) {
+			return true;
+		}
+		if (st->has_transform_family() || st->perspective > 0.0f || !st->filter.is_empty() || !st->backdrop_filter.is_empty() || st->has_mask() || st->clip_path.kind != ClipPath::NONE || st->mix_blend_mode != BLEND_NORMAL || st->isolation_isolate || !st->godot_material.is_empty() || !st->box_reflect.none || st->used_content_visibility() != CONTENT_VISIBILITY_VISIBLE || st->position == POSITION_FIXED || st->position == POSITION_STICKY || st->is_multicol() || st->text_stroke_width > 0.0f || st->border_image_source.image_kind != BackgroundLayer::IMAGE_NONE) {
+			return false;
+		}
+		if (st->outline_width + MAX(0.0f, st->outline_offset) > CULL_MAX_INK) {
+			return false;
+		}
+		for (const Shadow &sh : st->box_shadow) {
+			if (MAX(Math::abs(sh.offset_x), Math::abs(sh.offset_y)) + sh.blur * 2.0f + MAX(0.0f, sh.spread) > CULL_MAX_INK) {
+				return false;
+			}
+		}
+		for (const Shadow &sh : st->text_shadow) {
+			if (MAX(Math::abs(sh.offset_x), Math::abs(sh.offset_y)) + sh.blur * 2.0f > CULL_MAX_INK) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void prepare_cull() {
+		cull_on = false;
+		if (ctx.cull_min_boxes == 0 || tree.boxes.size() < ctx.cull_min_boxes || !dom || ctx.text_fx || ctx.find) {
+			return;
+		}
+		const uint32_t count = tree.boxes.size();
+		cull_extent.resize(count);
+		cull_plain.resize(count);
+		for (uint32_t i = 0; i < count; i++) {
+			cull_plain[i] = 0;
+			cull_extent[i] = Rect2();
+		}
+		struct Frame {
+			BoxId id;
+			bool visited;
+		};
+		LocalVector<Frame> stack;
+		stack.push_back({ 0, false });
+		while (!stack.is_empty()) {
+			Frame f = stack[stack.size() - 1];
+			stack.resize(stack.size() - 1);
+			const Box &b = box(f.id);
+			if (!f.visited) {
+				stack.push_back({ f.id, true });
+				for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+					stack.push_back({ c, false });
+				}
+				continue;
+			}
+			bool plain = f.id == 0 ? false : cull_own_plain(b);
+			Rect2 ext = b.border_rect;
+			bool has_ext = b.border_rect.size.x > 0.0f || b.border_rect.size.y > 0.0f;
+			auto merge = [&](const Rect2 &p_r) {
+				if (has_ext) {
+					ext = ext.merge(p_r);
+				} else {
+					ext = p_r;
+					has_ext = true;
+				}
+			};
+			for (const TextFragment &tf : b.text_fragments) {
+				merge(tf.rect);
+			}
+			for (const InlineFragment &fr : b.inline_fragments) {
+				merge(fr.border_rect);
+			}
+			for (BoxId c = b.first_child; c != INVALID_BOX; c = box(c).next_sibling) {
+				if (!cull_plain[c]) {
+					plain = false;
+				} else if (cull_extent[c].size.x > 0.0f || cull_extent[c].size.y > 0.0f) {
+					merge(cull_extent[c]);
+				}
+			}
+			cull_plain[f.id] = plain ? 1 : 0;
+			cull_extent[f.id] = ext;
+		}
+		cull_on = true;
+	}
 	// Outlines found while painting a context, drawn after it (CSS 2 Appendix E step 10).
 	Vector<PaintOp> outline_ops;
 
@@ -815,10 +925,10 @@ class Builder {
 		}
 		visible_stack.push_back(visible);
 		if (visible.valid) {
-			if (p_transform.columns[0] == Vector2(1, 0) && p_transform.columns[1] == Vector2(0, 1)) {
+			if (p_transform.columns[0] == Vector2(1, 0) && p_transform.columns[1] == Vector2(0, 1) && p_viewport < 0 && p_material < 0 && p_filter < 0 && p_mask < 0) {
 				visible.rect.position -= p_transform.columns[2];
 			} else {
-				visible.valid = false;
+				visible.valid = false; // (a layer drawn into a picture of its own may not show what the page's coordinates say)
 			}
 		}
 	}
@@ -2764,6 +2874,8 @@ class Builder {
 			if (box(c).top_layer) {
 				continue; // painted last, from LayoutTree::top_layer, whatever it is inside
 			}
+			// (Not culled here: the lists of a box are collected before its clip and scroll layer are pushed, when `visible` is not what
+			// they are painted in. paint_atomic() culls them.)
 			if (is_positioned(c) || is_stacking_context(c)) {
 				const ComputedStyle *st = style(c);
 				if (st && st->position == POSITION_FIXED) {
@@ -2814,7 +2926,7 @@ class Builder {
 
 	void walk_blocks(BoxId p_parent) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-			if (skipped_in_flow(c) || is_atomic(c)) {
+			if (skipped_in_flow(c) || is_atomic(c) || culled(c)) {
 				continue;
 			}
 			const Box &cb = box(c);
@@ -2851,7 +2963,7 @@ class Builder {
 
 	void walk_inline(BoxId p_parent) {
 		for (BoxId c = box(p_parent).first_child; c != INVALID_BOX; c = box(c).next_sibling) {
-			if (skipped_in_flow(c)) {
+			if (skipped_in_flow(c) || culled(c)) {
 				continue;
 			}
 			if (is_atomic(c)) {
@@ -4260,6 +4372,9 @@ class Builder {
 		if (b.position_hidden) {
 			return; // position-visibility hid it
 		}
+		if (!p_plane && culled(p_id)) {
+			return; // a plain box nowhere near the part that can be seen (prepare_cull())
+		}
 		const ComputedStyle *st = b.style;
 		if (st && !p_plane) {
 			if (transform_is_participant(tree, p_id)) {
@@ -4719,6 +4834,7 @@ public:
 		}
 		root_box = tree.root();
 		find_isolated_contexts();
+		prepare_cull();
 		const Box &icb = tree.boxes[0];
 		const Vector2 viewport(tree.viewport_width > 0.0f ? tree.viewport_width : ctx.viewport_size.x, tree.viewport_height > 0.0f ? tree.viewport_height : ctx.viewport_size.y);
 		const Vector2 canvas_size(MAX(viewport.x, tree.document_scroll_size.x), MAX(viewport.y, tree.document_scroll_size.y));

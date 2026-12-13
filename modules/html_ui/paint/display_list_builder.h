@@ -127,6 +127,9 @@ struct DisplayListContext {
 	RID parent_viewport; // the viewport the page is drawn into: the pictures of shader() layers (masks, border images) render before it
 	uint64_t picture_slot = 0; // what tells this page's pictures from another's (the view)
 	const struct MediaEnvironment *media_env = nullptr; // what an <img>'s srcset and sizes are chosen for (layout/image_source.h)
+	// A page of at least this many boxes does not paint the plain boxes that are nowhere near the part that can be seen (a long list in
+	// a scroll container: only the rows around the scrollport are painted, as the list scrolls the display list follows). 0: never.
+	uint32_t cull_min_boxes = 1500;
 };
 
 // The full builder; the two-argument build_display_list() of display_list.h is this with an empty context.

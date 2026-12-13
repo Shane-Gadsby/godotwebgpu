@@ -41,6 +41,7 @@
 #include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/paint/canvas_painter.h"
 #include "modules/html_ui/paint/display_list_builder.h"
+#include "modules/html_ui/paint/paint_debug.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
@@ -253,6 +254,7 @@ struct Page {
 			DisplayListContext ctx;
 			ctx.dom = &dom;
 			ctx.viewport_size = viewport;
+			ctx.cull_min_boxes = 0; // these rows time and compare the painter on the whole page
 			const uint64_t p0 = OS::get_singleton()->get_ticks_usec();
 			build_display_list(tree, ctx, display_list);
 			const uint64_t p1 = OS::get_singleton()->get_ticks_usec();
@@ -1437,6 +1439,65 @@ TEST_CASE("[HtmlUI][Perf] a hit test that prunes answers as one that does not") 
 	CHECK(compared > 15000);
 	CHECK(hit_something > compared / 2);
 	memdelete(view);
+}
+
+// A big page does not paint the plain boxes nowhere near the part that can be seen (task 219): at every scroll position the list
+// holds every op that can be seen, and far fewer ops than the whole page; boxes that are not plain (a transform, a form control,
+// a far positioned child that reaches into view) are painted wherever they are.
+static String op_key(const LayoutTree &p_tree, const PaintOp &p_op) {
+	const Rect2 r = paint_op_bounds(p_tree, p_op);
+	return vformat("%d %.2f %.2f %.2f %.2f %d", (int)p_op.type, r.position.x, r.position.y, r.size.x, r.size.y, (int)p_op.box);
+}
+
+TEST_CASE("[HtmlUI][Perf] painting skips plain boxes far from the visible part and nothing visible") {
+	String rows;
+	for (int i = 0; i < 1500; i++) {
+		rows += vformat("<li class='r%d'><span class='n'>%d</span><span class='w'>Player %d</span><b>%d</b></li>", i % 3, i, i, 100000 - i);
+	}
+	// Row 700 is a form control, row 900 a transformed row, row 1100 has a child that reaches up to the top of the list.
+	rows = rows.replace("<li class='r1'><span class='n'>700</span>", "<li class='r1'><input value='x'><span class='n'>700</span>");
+	const String html = "<ul id='list'>" + rows + "</ul>";
+	const String css = "body { margin: 0; } #list { margin: 0; padding: 0; list-style: none; height: 400px; width: 600px; overflow-y: auto; } li { height: 28px; display: flex; background: #223; box-shadow: 0 2px 6px #000; position: relative; } .r1 { background: #345; } .r2 { border: 1px solid #567; } li:nth-child(901) { transform: rotate(2deg); } li:nth-child(1101) b { position: absolute; top: -30000px; left: 4px; }";
+	Page page(html, css);
+	page.update(true);
+	REQUIRE(page.tree.boxes.size() >= 1500);
+	const BoxId list_box = page.tree.node_to_box[page.id("list")];
+	int total_full = 0, total_culled = 0, checked = 0;
+	for (float y : { 0.0f, 5000.0f, 21000.0f, 25200.0f, 30800.0f, 41000.0f }) {
+		page.tree.boxes[list_box].scroll_offset = Vector2(0, y);
+		DisplayListContext off;
+		off.dom = &page.dom;
+		off.viewport_size = page.viewport;
+		off.cull_min_boxes = 0;
+		DisplayList full;
+		build_display_list(page.tree, off, full);
+		DisplayListContext on = off;
+		on.cull_min_boxes = 1500;
+		DisplayList culled;
+		build_display_list(page.tree, on, culled);
+		HashSet<String> have;
+		for (const PaintOp &op : culled.ops) {
+			have.insert(op_key(page.tree, op));
+		}
+		// What can be seen: the list's window of its content (the list is at the top of the page, and nothing else is on it).
+		const Rect2 window(Vector2(0, y), Vector2(600, 400));
+		for (const PaintOp &op : full.ops) {
+			if (op.type == PAINT_PUSH_LAYER || op.type == PAINT_POP_LAYER || op.type == PAINT_PUSH_CLIP || op.type == PAINT_POP_CLIP) {
+				continue;
+			}
+			const Rect2 r = paint_op_bounds(page.tree, op);
+			if (r.size.x <= 0.0f || r.size.y <= 0.0f || !r.intersects(window)) {
+				continue;
+			}
+			checked++;
+			CHECK_MESSAGE(have.has(op_key(page.tree, op)), vformat("scroll %d: the culled list lacks op type %d at %s", (int)y, (int)op.type, String(Variant(r))));
+		}
+		total_full += full.ops.size();
+		total_culled += culled.ops.size();
+		CHECK_MESSAGE(culled.ops.size() * 3 < full.ops.size() + 3 * 60, vformat("scroll %d: %d ops culled against %d", (int)y, (int)culled.ops.size(), (int)full.ops.size()));
+	}
+	CHECK(checked > 100);
+	CHECK(total_culled * 4 < total_full);
 }
 
 } // namespace TestHtmlUIPerf

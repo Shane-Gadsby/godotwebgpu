@@ -61,12 +61,13 @@ uniform sampler2D ops : filter_nearest, repeat_disable;
 varying flat vec2 v_op;
 varying flat vec4 v_mod;
 varying vec2 v_pos;
-
-void vertex() {
-	v_op = UV;
-	v_mod = COLOR;
-	v_pos = VERTEX;
-}
+// A box's first five slots (shape, radii, border widths, colour), read once per vertex: a pixel of a box would otherwise fetch
+// 80 texels for them before any maths (task 219). Zero for anything that is not a box.
+varying flat vec4 v_b0;
+varying flat vec4 v_b1;
+varying flat vec4 v_b2;
+varying flat vec4 v_b3;
+varying flat vec4 v_b4;
 
 float fl(ivec2 b, int i) {
 	uvec4 t = uvec4(texelFetch(ops, b + ivec2(i, 0), 0) * 255.0 + vec4(0.5));
@@ -75,6 +76,28 @@ float fl(ivec2 b, int i) {
 
 vec4 f(ivec2 b, int slot) {
 	return vec4(fl(b, slot * 4), fl(b, slot * 4 + 1), fl(b, slot * 4 + 2), fl(b, slot * 4 + 3));
+}
+
+void vertex() {
+	v_op = UV;
+	v_mod = COLOR;
+	v_pos = VERTEX;
+	v_b0 = vec4(0.0);
+	v_b1 = vec4(0.0);
+	v_b2 = vec4(0.0);
+	v_b3 = vec4(0.0);
+	v_b4 = vec4(0.0);
+	if (UV.x >= 2.0) {
+		ivec2 sz = textureSize(ops, 0);
+		ivec2 b = ivec2(floor((UV - vec2(4.0, 0.0)) * vec2(sz) + vec2(0.5)));
+		if (int(fl(b, 60) + 0.5) == 0) {
+			v_b0 = f(b, 0);
+			v_b1 = f(b, 1);
+			v_b2 = f(b, 2);
+			v_b3 = f(b, 3);
+			v_b4 = f(b, 4);
+		}
+	}
 }
 
 float comp(vec4 v, int i) {
@@ -449,11 +472,11 @@ float path_dash(vec4 s, vec4 r1, vec4 r2, vec4 bw, float w, bool dotted, float a
 }
 
 vec4 draw_box(ivec2 b, float aa) {
-	vec4 s = f(b, 0);
-	vec4 r1 = f(b, 1);
-	vec4 r2 = f(b, 2);
-	vec4 bw = f(b, 3);
-	vec4 bg = f(b, 4);
+	vec4 s = v_b0;
+	vec4 r1 = v_b1;
+	vec4 r2 = v_b2;
+	vec4 bw = v_b3;
+	vec4 bg = v_b4;
 	float cov_o = cov(shape_sd(v_pos, s, r1, r2), aa);
 	// The background and the border are one picture inside the outer shape, and the outer edge's coverage applies to it once (as Blink,
 	// which clips the stack, and paints the border as the ring between two shapes): a border over a background that was each
