@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Inter;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Inter;font-size:20px;line-height:30px;background:#fff;color:#222}
+body{margin:0;padding:20px 40px;width:700px}
+h2{font-size:14px;line-height:20px;margin:14px 0 4px;color:#666;font-weight:400}
+p{margin:0}
+.o::before{content:open-quote}.c::after{content:close-quote}
+.n{contain:style}
+.f{quotes:"<<" ">>" "<" ">"}
+.none{quotes:none}
+</style></head><body>
+<h2>q nested three deep</h2>
+<p><q>one <q>two <q>three</q> back to two</q> back to one</q> and none</p>
+<h2>open-quote / close-quote in ::before and ::after, a close-quote at depth 0 shows nothing</h2>
+<p><span class="o c">a</span> <span class="o c"><span class="o c">b</span></span> <span class="c">stray</span></p>
+<h2>contain: style: the depth goes on inside and is put back (the second line starts again at one)</h2>
+<p><span class="o c">outer <span class="n"><span class="o c">in <span class="o c">deeper</span></span></span> <span class="o c">after</span></span></p>
+<h2>quotes: "&lt;&lt;" "&gt;&gt;" "&lt;" "&gt;" and quotes: none</h2>
+<p class="f"><q>one <q>two <q>three</q></q></q> <span class="none"><q>none</q></span></p>
+<h2>quotes: auto by language: en, fr, de, it, pl</h2>
+<p><q lang="en">english</q> <q lang="fr">français</q> <q lang="de">deutsch</q> <q lang="it">italiano</q> <q lang="pl">polski</q></p>
+</body></html>

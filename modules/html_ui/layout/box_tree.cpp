@@ -522,7 +522,8 @@ void compute_replaced_intrinsics(FlowCtx &p_ctx, BoxId p_box, NodeId p_node) {
 		float avg_em = 0.0f;
 		float max_em = 0.0f;
 		const float cols_w = font_control_metrics(fm.font, avg_em, max_em) ? Math::ceil(cols * font_control_char_width(avg_em, s.font_size)) : Math::round(cols * zero_w); // GetAvgCharWidth * cols
-		size = Vector2(cols_w + 15.0f, rows * (fm.ascent + fm.descent + fm.line_gap));
+		// A row is the line height the textarea has: its own when set, else the font's normal one (LayoutTextControlMultiLine).
+		size = Vector2(cols_w + 15.0f, rows * (s.line_height.kind == LineHeight::NORMAL ? fm.ascent + fm.descent + fm.line_gap : s.computed_line_height()));
 	} else if (tag == StringName("select")) {
 		float w = 0;
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {

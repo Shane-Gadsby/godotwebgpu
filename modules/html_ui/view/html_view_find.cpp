@@ -41,7 +41,7 @@ using namespace HtmlUI;
 // processed text of its box when it has been laid out, so a match maps onto the line pieces it is drawn in exactly, else the text of the
 // node with its white space collapsed (content-visibility: auto skipped it, hidden=until-found, a closed <details>). Not looked at:
 // display: none, visibility: hidden, content-visibility: hidden (but hidden=until-found), scripts and styles, and the values of password
-// fields and the options of a select (a text field's or textarea's own value is found, in a stream of its own). A match in text with no layout is revealed when it becomes the current one, as a fragment target is, and looked for again
+// fields and the options of a select (a text field's or textarea's own value, or its placeholder while it shows, is found, in a stream of its own). A match in text with no layout is revealed when it becomes the current one, as a fragment target is, and looked for again
 // once it is laid out.
 
 namespace {

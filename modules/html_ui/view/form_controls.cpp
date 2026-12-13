@@ -2756,14 +2756,20 @@ bool FormControls::find_text(const Dom &p_dom, NodeId p_node, String &r_text) co
 	if (kind != KIND_TEXT && kind != KIND_TEXTAREA) {
 		return false;
 	}
-	if (kind == KIND_TEXT && p_dom.get_attribute(p_node, names().type) && p_dom.get_attribute(p_node, names().type)->strip_edges().to_lower() == "password") {
-		return false;
-	}
 	const State *st = _find_state(p_dom, p_node);
-	if (st && st->shaped_ok && !st->placeholder_shown) {
-		r_text = st->shown; // the string the lines were cut from, so a match's offsets are the ones paint reads
-	} else {
-		r_text = _get_text_value(p_dom, p_node);
+	const bool password = kind == KIND_TEXT && p_dom.get_attribute(p_node, names().type) && p_dom.get_attribute(p_node, names().type)->strip_edges().to_lower() == "password";
+	if (st && st->shaped_ok) {
+		if (password && !st->placeholder_shown) {
+			return false; // the bullets are not text
+		}
+		r_text = st->shown; // the string the lines were cut from, so a match's offsets are the ones paint reads (the placeholder, while it shows: Chrome finds it)
+		return true;
+	}
+	r_text = _get_text_value(p_dom, p_node);
+	if (r_text.is_empty()) {
+		r_text = attr_of(p_dom, p_node, names().placeholder);
+	} else if (password) {
+		return false;
 	}
 	return true;
 }
@@ -2793,7 +2799,7 @@ void FormControls::_paint_text(const Dom &p_dom, const LayoutTree &p_tree, BoxId
 	}
 	push_clip_op(r_ops, p_box, st->content);
 	// Find in page: Chrome's yellow behind each match of the value, orange behind the current one, under the selection and the text.
-	if (p_find && !st->placeholder_shown) {
+	if (p_find) {
 		if (const Vector<FindRange> *ranges = p_find->boxes.getptr(p_box)) {
 			TextServer *ts = TextServerManager::get_singleton()->get_primary_interface().ptr();
 			for (const FindRange &fr : *ranges) {

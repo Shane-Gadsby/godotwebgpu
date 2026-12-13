@@ -457,8 +457,8 @@ public:
 	// Ops for the content of a replaced form-control box. Returns false when p_box is not one of ours.
 	// p_find: the find in page matches (a text field's matches are painted behind its text, as a text node's are).
 	bool paint_control(const Dom &p_dom, const LayoutTree &p_tree, BoxId p_box, Vector<PaintOp> &r_ops, const FindHighlights *p_find = nullptr) const;
-	// The text find in page looks in for a control: what a text field or a textarea shows of its value (not a password, not its
-	// placeholder). False for any other element.
+	// The text find in page looks in for a control: what a text field or a textarea shows, its value or, while that is empty, its
+	// placeholder (Chrome finds it); the bullets of a password are not text. False for any other element.
 	bool find_text(const Dom &p_dom, NodeId p_node, String &r_text) const;
 	// Caret blink. Marks the focused field for repaint when the caret toggles.
 	void tick(HtmlView &p_view, double p_delta);

@@ -44,10 +44,10 @@ namespace TestHtmlUILeftovers368 {
 using namespace HtmlUI;
 using namespace TestHtmlUIFind;
 
-TEST_CASE("[HtmlUI][Leftovers368][Find] the value of a text field or a textarea is found, a password and a placeholder are not") {
+TEST_CASE("[HtmlUI][Leftovers368][Find] the value of a text field or a textarea is found, and the placeholder of an empty one; a password is not") {
 	HtmlView *view = make_view("<p>needle text</p><input id='a' value='an input needle'><textarea id='t'>line one\nneedle two</textarea>"
 							   "<input type='password' value='needle'><input placeholder='needle'><input type='checkbox' value='needle'>");
-	CHECK(view->find_text("needle") == 3);
+	CHECK(view->find_text("needle") == 4); // the paragraph, the field, the textarea and the placeholder
 	CHECK(view->find_text("input needle") == 1);
 	CHECK(view->get_find_match_rects(0).size() == 1);
 	CHECK(view->get_find_match_rects(0)[0].position.y > 10.0f); // inside the field, below the paragraph
