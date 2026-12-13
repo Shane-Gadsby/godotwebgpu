@@ -835,7 +835,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 					Item *owner = ci->canvas_group_owner;
 					Rect2i group_rect;
 					if (!owner->material.is_valid() && !owner->canvas_group->blur_mipmaps && owner->global_rect_cache.size.x > 0 && owner->global_rect_cache.size.y > 0) {
-						group_rect = owner->global_rect_cache;
+						group_rect = Rect2i(owner->global_rect_cache).grow(1); // whole pixels: a fractional edge is cleared too
 					}
 					texture_storage->render_target_clear_back_buffer(p_to_render_target, group_rect, Color(0, 0, 0, 0));
 					backbuffer_cleared = true;
