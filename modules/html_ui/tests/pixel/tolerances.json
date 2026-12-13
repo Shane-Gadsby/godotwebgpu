@@ -4,6 +4,21 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "form_text_selection": {
+  "channel": 40,
+  "off": 0.009,
+  "mean": 1.0
+ },
+ "form_text_selection_fg": {
+  "channel": 40,
+  "off": 0.008,
+  "mean": 1.0
+ },
+ "form_text_selection_ta": {
+  "channel": 40,
+  "off": 0.01,
+  "mean": 1.0
+ },
  "sb_form_listbox_overflow": {
   "channel": 36,
   "off": 0.0006,
