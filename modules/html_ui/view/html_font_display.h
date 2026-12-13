@@ -69,7 +69,7 @@ public:
 		BLOCK,
 		SWAP,
 		FALLBACK,
-		OPTIONAL,
+		OPTIONAL_DISPLAY,
 	};
 	static constexpr double BLOCK_LONG = 3.0; // seconds
 	static constexpr double BLOCK_SHORT = 0.1;

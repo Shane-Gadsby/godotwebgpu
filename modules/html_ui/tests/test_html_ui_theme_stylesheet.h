@@ -98,7 +98,7 @@ static bool has_warning(const Ref<Theme> &p_theme, const String &p_part) {
 	return false;
 }
 
-static bool near(const Color &p_a, const Color &p_b) {
+static bool colors_near(const Color &p_a, const Color &p_b) {
 	return Math::abs(p_a.r - p_b.r) < 0.01f && Math::abs(p_a.g - p_b.g) < 0.01f && Math::abs(p_a.b - p_b.b) < 0.01f && Math::abs(p_a.a - p_b.a) < 0.01f;
 }
 
@@ -152,33 +152,33 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a type selector and its states f
 			"Button:disabled { color: #808080; }\n");
 
 	Ref<StyleBoxFlat> normal = flat(theme, "normal", "Button");
-	CHECK(near(normal->get_bg_color(), Color::html("#202830")));
+	CHECK(colors_near(normal->get_bg_color(), Color::html("#202830")));
 	CHECK(normal->get_border_width(SIDE_LEFT) == 2);
-	CHECK(near(normal->get_border_color(), Color::html("#405060")));
+	CHECK(colors_near(normal->get_border_color(), Color::html("#405060")));
 	CHECK(normal->get_corner_radius(CORNER_TOP_LEFT) == 6);
 	// A content margin is the border plus the padding, so a native button measures what a page's does.
 	CHECK(normal->get_content_margin(SIDE_LEFT) == 12.0f);
 	CHECK(normal->get_content_margin(SIDE_TOP) == 6.0f);
 
-	CHECK(near(flat(theme, "hover", "Button")->get_bg_color(), Color::html("#304050")));
+	CHECK(colors_near(flat(theme, "hover", "Button")->get_bg_color(), Color::html("#304050")));
 	// The hover look inherits the rest of the base rule, as on a page.
 	CHECK(flat(theme, "hover", "Button")->get_corner_radius(CORNER_TOP_LEFT) == 6);
-	CHECK(near(flat(theme, "pressed", "Button")->get_bg_color(), Color::html("#101820")));
+	CHECK(colors_near(flat(theme, "pressed", "Button")->get_bg_color(), Color::html("#101820")));
 
-	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#eeeeee")));
-	CHECK(near(theme->get_color("font_hover_color", "Button"), Color(1, 1, 1)));
-	CHECK(near(theme->get_color("font_disabled_color", "Button"), Color::html("#808080")));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color::html("#eeeeee")));
+	CHECK(colors_near(theme->get_color("font_hover_color", "Button"), Color(1, 1, 1)));
+	CHECK(colors_near(theme->get_color("font_disabled_color", "Button"), Color::html("#808080")));
 	// :focus has no rule of its own: the base rule's colour still applies to it, as on a page.
-	CHECK(near(theme->get_color("font_focus_color", "Button"), Color::html("#eeeeee")));
+	CHECK(colors_near(theme->get_color("font_focus_color", "Button"), Color::html("#eeeeee")));
 	// A box rule never touched the focus stylebox: it has no rule that declares a box property for :focus alone... except the base.
 	// The focus box is drawn over the others: no rule names :focus, so there is none.
 	CHECK_FALSE(theme->has_stylebox("focus", "Button"));
 
 	// hover_pressed is hover and pressed at once: both rules apply, :active last.
 	Ref<Theme> check = make_theme("CheckBox:hover { background: #111111; } CheckBox:active { background: #222222; }");
-	CHECK(near(flat(check, "hover_pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
-	CHECK(near(flat(check, "hover", "CheckBox")->get_bg_color(), Color::html("#111111")));
-	CHECK(near(flat(check, "pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
+	CHECK(colors_near(flat(check, "hover_pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
+	CHECK(colors_near(flat(check, "hover", "CheckBox")->get_bg_color(), Color::html("#111111")));
+	CHECK(colors_near(flat(check, "pressed", "CheckBox")->get_bg_color(), Color::html("#222222")));
 	CHECK_FALSE(check->has_stylebox("normal", "CheckBox"));
 }
 
@@ -205,13 +205,13 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a class beside a type is a type 
 	// The class is used with two types, so each variation carries its type.
 	CHECK(theme->is_type_variation("Button_danger", "Button"));
 	CHECK(theme->is_type_variation("Label_danger", "Label"));
-	CHECK(near(flat(theme, "normal", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
+	CHECK(colors_near(flat(theme, "normal", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
 	// Inherited from the base rule by the cascade, as the page would see it.
 	CHECK(flat(theme, "normal", "Button_danger")->get_corner_radius(CORNER_TOP_LEFT) == 4);
-	CHECK(near(flat(theme, "hover", "Button_danger")->get_bg_color(), Color::html("#cc2222")));
-	CHECK(near(theme->get_color("font_color", "Label_danger"), Color::html("#ff4444")));
+	CHECK(colors_near(flat(theme, "hover", "Button_danger")->get_bg_color(), Color::html("#cc2222")));
+	CHECK(colors_near(theme->get_color("font_color", "Label_danger"), Color::html("#ff4444")));
 	// A rule for the class applies in every state, as on a page.
-	CHECK(near(flat(theme, "pressed", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
+	CHECK(colors_near(flat(theme, "pressed", "Button_danger")->get_bg_color(), Color::html("#aa0000")));
 	CHECK(theme->has_stylebox("disabled", "Button_danger"));
 	CHECK_FALSE(theme->has_stylebox("focus", "Button_danger")); // no :focus rule
 	CHECK_FALSE(theme->has_stylebox("normal", "Label_danger"));
@@ -227,13 +227,13 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] var() chains, calc and units are
 			"Button { background: var(--accent); padding: var(--gap); border: 1px solid var(--missing, #ff00ff); }\n"
 			"Panel { background: color-mix(in srgb, var(--base) 50%, black); }\n");
 	Ref<StyleBoxFlat> normal = flat(theme, "normal", "Button");
-	CHECK(near(normal->get_bg_color(), Color::html("#336699")));
+	CHECK(colors_near(normal->get_bg_color(), Color::html("#336699")));
 	CHECK(normal->get_content_margin(SIDE_LEFT) == 7.0f);
-	CHECK(near(normal->get_border_color(), Color::html("#ff00ff")));
-	CHECK(near(flat(theme, "panel", "Panel")->get_bg_color(), Color::html("#336699").lerp(Color(0, 0, 0), 0.5)));
+	CHECK(colors_near(normal->get_border_color(), Color::html("#ff00ff")));
+	CHECK(colors_near(flat(theme, "panel", "Panel")->get_bg_color(), Color::html("#336699").lerp(Color(0, 0, 0), 0.5)));
 	// The sheet's custom properties, resolved, are what other things read.
 	REQUIRE(theme->has_stylesheet_variable("--accent"));
-	CHECK(near(theme->get_stylesheet_variable("--accent"), Color::html("#336699")));
+	CHECK(colors_near(theme->get_stylesheet_variable("--accent"), Color::html("#336699")));
 	CHECK((float)theme->get_stylesheet_variable("--gap") == 6.0f);
 }
 
@@ -269,8 +269,8 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every kind of item is reachable"
 	CHECK(theme->get_constant("h_separation", "Button") == 11); // --Type-name in :root
 	CHECK(theme->get_constant("icon_max_width", "Button") == 24); // --name in a rule for the type
 	CHECK(theme->get_constant("outline_size", "Button") == 3); // dashes are underscores
-	CHECK(near(theme->get_color("icon_normal_color", "Button"), Color::html("#123456")));
-	CHECK(near(theme->get_color("font_outline_color", "Button"), Color::html("#ab0000"))); // [item=] reads `color`
+	CHECK(colors_near(theme->get_color("icon_normal_color", "Button"), Color::html("#123456")));
+	CHECK(colors_near(theme->get_color("font_outline_color", "Button"), Color::html("#ab0000"))); // [item=] reads `color`
 	CHECK(theme->get_font_size("font_size", "Button") == 21);
 	CHECK(theme->get_font_size("font_size", "Label") == 17);
 	REQUIRE(theme->has_font("font", "Button"));
@@ -284,9 +284,9 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] every kind of item is reachable"
 	CHECK(theme->has_stylebox("panel", "Panel"));
 	Ref<StyleBoxFlat> external = theme->get_stylebox("panel", "Panel");
 	REQUIRE(external.is_valid());
-	CHECK(near(external->get_bg_color(), Color(0, 1, 0)));
+	CHECK(colors_near(external->get_bg_color(), Color(0, 1, 0)));
 	// Any single stylebox by its name.
-	CHECK(near(flat(theme, "hovered_selected_focus", "Tree")->get_bg_color(), Color(0, 0, 1)));
+	CHECK(colors_near(flat(theme, "hovered_selected_focus", "Tree")->get_bg_color(), Color(0, 0, 1)));
 	CHECK_FALSE(theme->has_stylebox("selected", "Tree")); // a row look, not a state of the tree
 	CHECK_FALSE(theme->has_stylebox("hovered", "Tree"));
 	CHECK_FALSE(theme->has_stylebox("focus", "Tree"));
@@ -300,7 +300,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] shadows, corner detail, an invis
 	Ref<StyleBoxFlat> p = flat(theme, "panel", "PanelContainer");
 	CHECK(p->get_shadow_size() == 8);
 	CHECK(p->get_shadow_offset() == Vector2(2, 3));
-	CHECK(near(p->get_shadow_color(), Color::html("#00000080")));
+	CHECK(colors_near(p->get_shadow_color(), Color::html("#00000080")));
 	CHECK(p->get_corner_detail() == 12);
 	CHECK(p->get_skew() == Vector2(5, 0));
 	// Nothing visible: an empty box that still has its content margins.
@@ -310,7 +310,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] shadows, corner detail, an invis
 	Ref<StyleBoxLine> sep = theme->get_stylebox("separator", "HSeparator");
 	REQUIRE(sep.is_valid());
 	CHECK(sep->get_thickness() == 3);
-	CHECK(near(sep->get_color(), Color::html("#ff8800")));
+	CHECK(colors_near(sep->get_color(), Color::html("#ff8800")));
 	CHECK_FALSE(sep->is_vertical());
 }
 
@@ -356,7 +356,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] what has no item is a warning wi
 	// Not for a rule that names no theme type.
 	CHECK_FALSE(has_warning(theme, ":9:"));
 	// The good declaration of a bad rule is still used.
-	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
 	CHECK_FALSE(theme->has_constant("h_separation", "Button"));
 }
 
@@ -381,12 +381,12 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] an item knows the rule that made
 	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_STYLEBOX, "normal", "Button"));
 	Ref<CssStyleSheet> sheet = theme->get_stylesheet();
 	sheet->set_source("Button { color: #ff0000; background: #000000; }\n");
-	CHECK(near(theme->get_color("font_color", "Button"), Color(0, 1, 0)));
-	CHECK(near(flat(theme, "normal", "Button")->get_bg_color(), Color(0, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color(0, 1, 0)));
+	CHECK(colors_near(flat(theme, "normal", "Button")->get_bg_color(), Color(0, 0, 0)));
 
 	// Relinking gives the item back.
 	theme->relink_theme_item(Theme::DATA_TYPE_COLOR, "font_color", "Button");
-	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
 	CHECK(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
 
 	// unlink keeps the value.
@@ -406,14 +406,14 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] an item made by hand wins over t
 	sheet.instantiate();
 	sheet->set_source("Button { color: red; } Label { color: red; }");
 	theme->set_stylesheet(sheet);
-	CHECK(near(theme->get_color("font_color", "Button"), Color(0, 0, 1)));
-	CHECK(near(theme->get_color("font_color", "Label"), Color(1, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color(0, 0, 1)));
+	CHECK(colors_near(theme->get_color("font_color", "Label"), Color(1, 0, 0)));
 
 	ChangeCounter counter;
 	theme->connect_changed(callable_mp(&counter, &ChangeCounter::on_changed));
 	sheet->set_source("Label { color: #00ff00; }");
 	CHECK(counter.changes > 0);
-	CHECK(near(theme->get_color("font_color", "Label"), Color(0, 1, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Label"), Color(0, 1, 0)));
 	theme->disconnect_changed(callable_mp(&counter, &ChangeCounter::on_changed));
 
 	// Dropping the sheet drops what it made, and only that.
@@ -447,15 +447,15 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] linked items are not saved, the 
 
 	Ref<Theme> loaded = ResourceLoader::load(dir.path_join("saved.tres"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	REQUIRE(loaded.is_valid());
-	CHECK(near(loaded->get_color("font_color", "Button"), Color::html("#abcdef")));
-	CHECK(near(loaded->get_color("font_pressed_color", "Button"), Color(1, 0, 1)));
+	CHECK(colors_near(loaded->get_color("font_color", "Button"), Color::html("#abcdef")));
+	CHECK(colors_near(loaded->get_color("font_pressed_color", "Button"), Color(1, 0, 1)));
 	CHECK(loaded->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_color", "Button"));
 	CHECK_FALSE(loaded->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "font_pressed_color", "Button"));
 	CHECK(loaded->has_stylebox("hover", "Button"));
 
 	// The same sheet in memory is shared, so a change to it reaches both themes.
 	sheet->set_source("Button { color: #000001; }");
-	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#000001")));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color::html("#000001")));
 }
 
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet's variables and rules, with their own file and line, and follows its edits") {
@@ -477,9 +477,9 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	theme.instantiate();
 	theme->set_stylesheet(entry);
 	CHECK(theme->get_stylesheet_warnings().is_empty());
-	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#112233")));
-	CHECK(near(theme->get_color("font_color", "Label"), Color::html("#112233")));
-	CHECK(near(flat(theme, "normal", "Button")->get_bg_color(), Color::html("#445566")));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color::html("#112233")));
+	CHECK(colors_near(theme->get_color("font_color", "Label"), Color::html("#112233")));
+	CHECK(colors_near(flat(theme, "normal", "Button")->get_bg_color(), Color::html("#445566")));
 	CHECK(theme->has_stylesheet_variable("--brand"));
 
 	// A link names the file and the line the declaration is in, not the entry sheet's merged text.
@@ -494,8 +494,8 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	Ref<CssStyleSheet> tokens = ResourceLoader::load(dir.path_join("imp_tokens.css"));
 	REQUIRE(tokens.is_valid());
 	tokens->set_source(":root { --brand: #aabbcc; --edge: #445566; }");
-	CHECK(near(theme->get_color("font_color", "Button"), Color::html("#aabbcc")));
-	CHECK(near(theme->get_color("font_color", "Label"), Color::html("#aabbcc")));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color::html("#aabbcc")));
+	CHECK(colors_near(theme->get_color("font_color", "Label"), Color::html("#aabbcc")));
 
 	// An @import after a rule is not an import, as in Chrome: the parse of the file that has it warns, with its own file and line, and the
 	// sheet it named is not read (so its variables are not there). The same holds in an imported file, and the rest still works.
@@ -512,7 +512,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	CHECK(has_warning(theme_late, "@import must come before"));
 	CHECK(has_warning(theme_late, "imp_late.css:2"));
 	CHECK_FALSE(theme_late->has_stylesheet_variable("--brand"));
-	CHECK(near(theme_late->get_color("font_color", "Button"), Color::html("#010203")));
+	CHECK(colors_near(theme_late->get_color("font_color", "Button"), Color::html("#010203")));
 	Ref<CssStyleSheet> late_entry = ResourceLoader::load(dir.path_join("imp_late_entry.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	Ref<Theme> theme_nested;
 	theme_nested.instantiate();
@@ -520,8 +520,8 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	CHECK(has_warning(theme_nested, "imp_late.css:2"));
 	CHECK_MESSAGE(!has_warning(theme_nested, "imp_late_entry.css"), String(" ").join(theme_nested->get_stylesheet_warnings()));
 	CHECK_FALSE(theme_nested->has_stylesheet_variable("--brand"));
-	CHECK(near(theme_nested->get_color("font_color", "Button"), Color::html("#010203")));
-	CHECK(near(theme_nested->get_color("font_color", "CheckBox"), Color::html("#040506")));
+	CHECK(colors_near(theme_nested->get_color("font_color", "Button"), Color::html("#010203")));
+	CHECK(colors_near(theme_nested->get_color("font_color", "CheckBox"), Color::html("#040506")));
 
 	// A missing import and a cycle are warnings, not failures.
 	{
@@ -534,7 +534,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] @import brings in another sheet'
 	theme2->set_stylesheet(cycle);
 	CHECK(has_warning(theme2, "imports itself"));
 	CHECK(has_warning(theme2, "imp_missing.css"));
-	CHECK(near(theme2->get_color("font_color", "Button"), Color::html("#010203")));
+	CHECK(colors_near(theme2->get_color("font_color", "Button"), Color::html("#010203")));
 }
 
 TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] rules in @media and layers follow the cascade") {
@@ -545,8 +545,8 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] rules in @media and layers follo
 			"@media (min-width: 100px) { Label { color: #0000ff; } }\n"
 			"@media (max-width: 10px) { Label { background: red; } }\n");
 	// !important in the earlier layer beats the later layer.
-	CHECK(near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
-	CHECK(near(theme->get_color("font_color", "Label"), Color(0, 0, 1)));
+	CHECK(colors_near(theme->get_color("font_color", "Button"), Color(1, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_color", "Label"), Color(0, 0, 1)));
 	CHECK_FALSE(theme->has_stylebox("normal", "Label"));
 }
 
@@ -610,7 +610,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "var(--accent)");
 	button->set_theme_override_link(Theme::DATA_TYPE_CONSTANT, "h_separation", "--pad");
 	button->set_theme_override_link(Theme::DATA_TYPE_FONT_SIZE, "font_size", "var(--size)");
-	CHECK(near(button->get_theme_color("font_color"), Color::html("#ff8800")));
+	CHECK(colors_near(button->get_theme_color("font_color"), Color::html("#ff8800")));
 	CHECK(button->get_theme_constant("h_separation") == 7);
 	CHECK(button->get_theme_font_size("font_size") == 22);
 	CHECK(button->get_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color") == "var(--accent)");
@@ -618,7 +618,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	// The sheet changing moves it.
 	sheet->set_source(":root { --accent: #00ff00; --pad: 3px; --size: 30px; }\n");
 	MessageQueue::get_singleton()->flush();
-	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	CHECK(colors_near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 	CHECK(button->get_theme_constant("h_separation") == 3);
 	CHECK(button->get_theme_font_size("font_size") == 30);
 
@@ -639,15 +639,15 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a Control override can follow a 
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "");
 	CHECK(button->has_theme_color_override("font_color"));
 	CHECK_FALSE(button->has_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color"));
-	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	CHECK(colors_near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 	sheet->set_source(":root { --accent: #0000ff; --pad: 3px; --size: 30px; }\n");
 	MessageQueue::get_singleton()->flush();
-	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	CHECK(colors_near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 
 	// A variable no theme has leaves the override as it is.
 	button->set_theme_override_link(Theme::DATA_TYPE_COLOR, "font_color", "--nothing");
 	CHECK(button->has_theme_color_override("font_color"));
-	CHECK(near(button->get_theme_color("font_color"), Color(0, 1, 0)));
+	CHECK(colors_near(button->get_theme_color("font_color"), Color(0, 1, 0)));
 	memdelete(button);
 }
 
@@ -765,13 +765,13 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] -webkit-text-stroke is the text 
 			"LineEdit[item=\"font_outline_color\"] { color: #ff0000; }\n"
 			"HSeparator { -webkit-text-stroke: 1px red; }\n");
 	CHECK(theme->get_constant("outline_size", "Label") == 3);
-	CHECK(near(theme->get_color("font_outline_color", "Label"), Color::html("#112233")));
+	CHECK(colors_near(theme->get_color("font_outline_color", "Label"), Color::html("#112233")));
 	// A width alone takes the text colour, as CSS does.
 	CHECK(theme->get_constant("outline_size", "Button") == 2);
-	CHECK(near(theme->get_color("font_outline_color", "Button"), Color::html("#445566")));
+	CHECK(colors_near(theme->get_color("font_outline_color", "Button"), Color::html("#445566")));
 	// The exact item name wins over the friendly property.
 	CHECK(theme->get_constant("outline_size", "LineEdit") == 1);
-	CHECK(near(theme->get_color("font_outline_color", "LineEdit"), Color(1, 0, 0)));
+	CHECK(colors_near(theme->get_color("font_outline_color", "LineEdit"), Color(1, 0, 0)));
 	// A state has no outline item of its own, and a type with none says so.
 	CHECK(has_warning(theme, ":3: the text outline is one item per type"));
 	CHECK(has_warning(theme, "HSeparator has no text outline items"));
@@ -791,16 +791,16 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] caret-color and ::selection are 
 			"RichTextLabel:hover { caret-color: red; }\n"
 			"TextEdit::selection { text-decoration: underline; color: #abcdef; }\n"
 			"TextEdit[item=\"font_selected_color\"] { color: #123456; }\n");
-	CHECK(near(theme->get_color("caret_color", "LineEdit"), Color::html("#ff8800")));
-	CHECK(near(theme->get_color("selection_color", "LineEdit"), Color::html("#224466")));
-	CHECK(near(theme->get_color("font_selected_color", "LineEdit"), Color::html("#ffeedd")));
+	CHECK(colors_near(theme->get_color("caret_color", "LineEdit"), Color::html("#ff8800")));
+	CHECK(colors_near(theme->get_color("selection_color", "LineEdit"), Color::html("#224466")));
+	CHECK(colors_near(theme->get_color("font_selected_color", "LineEdit"), Color::html("#ffeedd")));
 	// :focus is the state a caret is seen in, so a rule that names it wins.
-	CHECK(near(theme->get_color("caret_color", "TextEdit"), Color::html("#00ff00")));
-	CHECK(near(theme->get_color("selection_color", "TextEdit"), Color::html("#112233")));
+	CHECK(colors_near(theme->get_color("caret_color", "TextEdit"), Color::html("#00ff00")));
+	CHECK(colors_near(theme->get_color("selection_color", "TextEdit"), Color::html("#112233")));
 	// The selected text keeps the colour of ::selection although the rule for the plain text gives the type a colour too, and the exact
 	// item name wins over it.
-	CHECK(near(theme->get_color("font_color", "LineEdit"), Color::html("#aabbcc")));
-	CHECK(near(theme->get_color("font_selected_color", "TextEdit"), Color::html("#123456")));
+	CHECK(colors_near(theme->get_color("font_color", "LineEdit"), Color::html("#aabbcc")));
+	CHECK(colors_near(theme->get_color("font_selected_color", "TextEdit"), Color::html("#123456")));
 	// auto leaves the theme's own caret.
 	CHECK_FALSE(theme->is_theme_item_linked(Theme::DATA_TYPE_COLOR, "caret_color", "CodeEdit"));
 	// The selection rule does not make the box of the control, and the link names the rule.
@@ -849,8 +849,8 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a gradient on a plain box is a S
 	CHECK(texture->get_fill() == GradientTexture2D::FILL_LINEAR);
 	CHECK(texture->get_fill_from().is_equal_approx(Vector2(0.5f, 0.0f)));
 	CHECK(texture->get_fill_to().is_equal_approx(Vector2(0.5f, 1.0f)));
-	CHECK(near(texture->get_gradient()->get_color(0), Color(1, 0, 0)));
-	CHECK(near(texture->get_gradient()->get_color(1), Color(0, 0, 1)));
+	CHECK(colors_near(texture->get_gradient()->get_color(0), Color(1, 0, 0)));
+	CHECK(colors_near(texture->get_gradient()->get_color(1), Color(0, 0, 1)));
 	CHECK(down->get_content_margin(SIDE_TOP) == 4.0f);
 	CHECK(down->get_content_margin(SIDE_LEFT) == 6.0f);
 
@@ -867,7 +867,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a gradient on a plain box is a S
 	// With a radius the box keeps its shape and is the colour halfway; the warning says so.
 	Ref<StyleBoxFlat> shaped = flat(theme, "normal", "Button");
 	CHECK(shaped->get_corner_radius(CORNER_TOP_LEFT) == 4);
-	CHECK(near(shaped->get_bg_color(), Color(0.5f, 0, 0.5f)));
+	CHECK(colors_near(shaped->get_bg_color(), Color(0.5f, 0, 0.5f)));
 	CHECK(has_warning(theme, ":3: a gradient on a box with a border, rounded corners or a shadow"));
 	// Conic has no texture of its own.
 	CHECK(has_warning(theme, ":4: a conic-gradient() has no StyleBox equivalent"));
@@ -900,7 +900,7 @@ TEST_CASE("[HtmlUI][ThemeStylesheet][SceneTree] a background image is a stretche
 	CHECK(has_warning(theme, ":2: the background colour behind a background image is not drawn"));
 	// A border means a StyleBoxFlat: the colour and border stay, the image does not.
 	Ref<StyleBoxFlat> bordered = flat(theme, "normal", "Button");
-	CHECK(near(bordered->get_bg_color(), Color::html("#202020")));
+	CHECK(colors_near(bordered->get_bg_color(), Color::html("#202020")));
 	CHECK(has_warning(theme, ":3: a background image on a box with a border"));
 	CHECK(has_warning(theme, ":4: background image: 'user://html_ui_theme_stylesheet/none.png' is not a texture that loads"));
 }

@@ -274,7 +274,7 @@ void add_class_members(const LangModelContext &p_context, const String &p_class_
 		}
 		r_seen.insert(key);
 		LangModelMember m;
-		m.kind = item.kind == LangScriptItem::FUNC ? LangModelMember::METHOD : (item.kind == LangScriptItem::CONST ? LangModelMember::CONSTANT : LangModelMember::PROPERTY);
+		m.kind = item.kind == LangScriptItem::FUNC ? LangModelMember::METHOD : (item.kind == LangScriptItem::CONSTANT ? LangModelMember::CONSTANT : LangModelMember::PROPERTY);
 		m.name = item.name;
 		m.type = item.type.begins_with("const:") ? item.type.substr(6) : item.type;
 		m.detail = item.kind == LangScriptItem::FUNC ? "(" + item.detail + ")" : String();

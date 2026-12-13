@@ -260,13 +260,13 @@ TEST_CASE("[HtmlUI][Vertical] scrollLeft counts from the right end in vertical-r
 	CHECK(d->get_scroll_position().x == doctest::Approx(0.0f));
 	const Vector2 size = d->get_scroll_size(), client = d->get_client_size();
 	CHECK(size.x > client.x + 20.0f);
-	const float far = -(size.x - client.x);
+	const float far_edge = -(size.x - client.x);
 	d->scroll_to(Vector2(-50.0f, 0.0f));
 	view->update_now();
 	CHECK(d->get_scroll_position().x == doctest::Approx(-50.0f));
 	d->scroll_to(Vector2(-100000.0f, 0.0f));
 	view->update_now();
-	CHECK(d->get_scroll_position().x == doctest::Approx(far));
+	CHECK(d->get_scroll_position().x == doctest::Approx(far_edge));
 	d->scroll_to(Vector2(40.0f, 0.0f)); // positive is past the start: clamped
 	view->update_now();
 	CHECK(d->get_scroll_position().x == doctest::Approx(0.0f));

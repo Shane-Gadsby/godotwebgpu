@@ -42,7 +42,7 @@ struct LangScriptItem {
 	enum Kind : uint8_t {
 		FUNC,
 		VAR,
-		CONST,
+		CONSTANT, // Not CONST: a macro in the Windows headers.
 		SIGNAL,
 		ENUM,
 	};
