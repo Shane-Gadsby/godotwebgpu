@@ -392,6 +392,7 @@ public:
 
 	void run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h);
 	void run_masonry(float p_cb_h);
+	void run_masonry_rows(float p_cb_h);
 	float intrinsic_width(bool p_max);
 };
 
@@ -2250,7 +2251,14 @@ void GridLayout::run(const AvailableSpace &p_space, float p_cb_w, float p_cb_h) 
 	const bool pct_row_gap = cs.content_h < 0.0f && style.row_gap.kind == Length::FIXED && style.row_gap.percent != 0.0f;
 	gap[1] = snap(resolve_px(style.row_gap, cs.content_h));
 	// `grid-template-rows: masonry` (the draft's spelling), or display: grid-lanes with lanes that are columns (the default direction).
-	const bool lanes = style.display_grid_lanes && style.grid_lanes_direction != 1;
+	// grid-lanes-direction: normal takes the direction from the templates: lanes that are rows when only grid-template-rows is given.
+	const bool lanes_rows = style.display_grid_lanes && (style.grid_lanes_direction == 1 || (style.grid_lanes_direction == 0 && !style.grid_template_rows.none && style.grid_template_columns.none));
+	const bool lanes = style.display_grid_lanes && !lanes_rows;
+	if (lanes_rows) {
+		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
+		run_masonry_rows(p_cb_h);
+		return;
+	}
 	if (lanes || (style.grid_template_rows.masonry && !style.grid_template_columns.masonry)) {
 		e.box(id).grid_used[0].valid = e.box(id).grid_used[1].valid = false;
 		run_masonry(p_cb_h);
@@ -2446,7 +2454,8 @@ void GridLayout::run_masonry(float p_cb_h) {
 	for (int i = 0; i < (int)items.size(); i++) {
 		order.push_back(i);
 	}
-	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
+	// A percentage is of the content box in the grid axis (the width, for lanes that are columns), `infinite` is a tolerance nothing is outside of.
+	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_w >= 0.0f ? cs.content_w : 0.0f)) : style.font_size;
 	LocalVector<float> top;
 	top.resize(items.size());
 	float tallest = 0.0f;
@@ -2511,6 +2520,148 @@ void GridLayout::run_masonry(float p_cb_h) {
 		const Rect2 area = item_area(it, content_origin);
 		layout_forced(e, it.id, it.used_w, it.used_h, area.size.x, it.used_h + it.m[0] + it.m[2]);
 		place_box(e, it.id, Vector2(area.position.x + it.x_off, content_origin.y + top[i] + it.y_off));
+	}
+	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
+	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));
+	place_out_of_flow(content_origin);
+	set_baselines();
+}
+
+// CSS Grid 3: `display: grid-lanes; grid-lanes-direction: row`, the masonry of rows. The lanes are the rows (grid-template-rows) and the
+// items are dealt out along them, each as wide as its content (a width it has, else max-content: it does not wrap) and as tall as
+// its lane (stretched), to the lane where it starts earliest (within the tolerance of the best, the first after the lane the previous
+// item went to), the next in a lane starting after it and the gap. The columns are not a grid axis: the container's width does not
+// limit where the items go, they run on past it. Chrome 159 (display: grid-lanes behind its flag) is the reference.
+void GridLayout::run_masonry_rows(float p_cb_h) {
+	rtl = style.direction == DIRECTION_RTL;
+	exp[0] = Expanded();
+	exp[1] = Expanded();
+	expand_template(style.grid_template_rows, content_size[1], gap[1], exp[1]);
+	explicit_count[0] = 0;
+	explicit_count[1] = (int)exp[1].tracks.size();
+	build_names();
+	collect_items();
+	int min_start = 0;
+	for (GridItem &it : items) {
+		const ComputedStyle &s = *e.box(it.id).style;
+		resolve_axis(edge_of(s.grid_row_start, true, 1), edge_of(s.grid_row_end, false, 1), 1, it.def[1], it.start[1], it.span[1]);
+		it.def[0] = true;
+		it.start[0] = 0;
+		it.span[0] = 1;
+		it.placed = true;
+		if (it.def[1]) {
+			min_start = MIN(min_start, it.start[1]);
+		}
+	}
+	offset[0] = 0;
+	offset[1] = -min_start;
+	count[0] = 1;
+	count[1] = explicit_count[1] + offset[1];
+	for (GridItem &it : items) {
+		if (it.def[1]) {
+			it.start[1] += offset[1];
+			count[1] = MAX(count[1], it.end(1));
+		} else {
+			count[1] = MAX(count[1], it.span[1]);
+		}
+	}
+	count[1] = MAX(count[1], 1);
+	int turn = 0;
+	for (GridItem &it : items) {
+		if (!it.def[1]) {
+			it.span[1] = MIN(it.span[1], count[1]);
+			it.start[1] = turn % MAX(1, count[1] - it.span[1] + 1);
+			turn++;
+		}
+	}
+	build_tracks(0);
+	build_tracks(1);
+	const Box &self0 = e.box(id);
+	const Vector2 content_origin = self0.border_rect.position + Vector2(self0.border.left + self0.padding.left, self0.border.top + self0.padding.top);
+	// The column axis is one track as wide as nothing limits: item widths are what they are.
+	const float flow_avail = 1.0e7f;
+	tracks[0][0].size = flow_avail;
+	tracks[0][0].pos = 0.0f;
+	for (GridItem &it : items) {
+		it.align[0] = POS_START;
+		resolve_inline(it, flow_avail);
+	}
+
+	LocalVector<float> running;
+	for (int i = 0; i < count[1]; i++) {
+		running.push_back(0.0f);
+	}
+	// A percentage is of the content box in the grid axis (the height, for lanes that are rows).
+	const float tolerance = style.flow_tolerance.kind == Length::FIXED ? MAX(0.0f, resolve_px(style.flow_tolerance, cs.content_h >= 0.0f ? cs.content_h : 0.0f)) : style.font_size;
+	LocalVector<float> left;
+	left.resize(items.size());
+	int prev_lane = -1;
+	for (int idx = 0; idx < (int)items.size(); idx++) {
+		GridItem &it = items[idx];
+		if (!it.def[1]) {
+			float best = INF;
+			for (int c = 0; c + it.span[1] <= count[1]; c++) {
+				float at = 0.0f;
+				for (int k = c; k < c + it.span[1]; k++) {
+					at = MAX(at, running[k]);
+				}
+				best = MIN(best, at);
+			}
+			int chosen = 0;
+			const int lanes_n = MAX(1, count[1]);
+			for (int o = 1; o <= lanes_n; o++) {
+				const int c = (prev_lane + o) % lanes_n;
+				if (c + it.span[1] > count[1]) {
+					continue;
+				}
+				float at = 0.0f;
+				for (int k = c; k < c + it.span[1]; k++) {
+					at = MAX(at, running[k]);
+				}
+				if (at <= best + tolerance + 0.001f) {
+					chosen = c;
+					break;
+				}
+			}
+			it.start[1] = chosen;
+		}
+		float at = 0.0f;
+		for (int k = it.start[1]; k < it.end(1); k++) {
+			at = MAX(at, running[k]);
+		}
+		left[idx] = at;
+		prev_lane = it.start[1];
+		const float outer = it.m[3] + it.used_w + it.m[1];
+		for (int k = it.start[1]; k < it.end(1); k++) {
+			running[k] = at + outer + gap[0];
+		}
+	}
+
+	// The lanes (rows) are sized by what is in them, as the rows of a grid are.
+	size_axis(1, cs.content_h, true);
+	float inner_h;
+	if (cs.content_h >= 0.0f) {
+		inner_h = cs.content_h;
+	} else {
+		float total = 0.0f;
+		for (const Track &t : tracks[1]) {
+			total += t.base + t.gutter_after;
+		}
+		inner_h = snap(clamp_content(1, total));
+	}
+	content_size[1] = inner_h;
+	stretch_auto_tracks(1, inner_h);
+	position_tracks(1, inner_h);
+
+	for (int i = 0; i < (int)items.size(); i++) {
+		GridItem &it = items[i];
+		const Rect2 area = item_area(it, content_origin);
+		resolve_block(it, area.size.y);
+		const float outer = it.m[3] + it.used_w + it.m[1];
+		layout_forced(e, it.id, it.used_w, it.used_h, outer, area.size.y);
+		// Right-to-left lanes start at the right edge.
+		const float x = rtl ? content_origin.x + cs.content_w - left[i] - outer + it.m[3] : content_origin.x + left[i] + it.m[3];
+		place_box(e, it.id, Vector2(x, area.position.y + it.y_off));
 	}
 	const bool size_contained = (e.size_axes(id) & CONTAINER_AXIS_BLOCK) != 0;
 	e.box(id).border_rect.size = Vector2(cs.width, cs.height >= 0.0f ? cs.height : (size_contained ? snap(e.clamp_height(id, cs.pbv + e.contain_intrinsic(id, false), p_cb_h)) : snap(inner_h + cs.pbv)));

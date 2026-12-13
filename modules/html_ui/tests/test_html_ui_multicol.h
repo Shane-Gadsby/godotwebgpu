@@ -691,4 +691,104 @@ TEST_CASE("[HtmlUI][Multicol][Perf] an edit inside columns against one column") 
 	CHECK(inc_three);
 }
 
+// ---- Nested multicol containers (Chrome 159 is the reference: parity fixtures multicol_nested_*)
+
+static String nested_lines(int p_n) {
+	String h;
+	for (int i = 1; i <= p_n; i++) {
+		h += vformat("<p class='l' id='p%d'>%d</p>", i, i);
+	}
+	return h;
+}
+
+TEST_CASE("[HtmlUI][Multicol] a nested multicol container carries on in a new row of columns in the next outer column") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}p{margin:0}.l{height:20px}#o{width:600px;column-gap:20px;columns:2;height:200px;column-fill:auto}#i{columns:2;column-gap:10px;column-rule:2px solid #000}</style>";
+	HtmlView *view = make_view(style + "<div id='o'><p class='l' id='a'>a</p><div id='i'>" + nested_lines(30) + "</div><p class='l' id='z'>z</p></div>");
+	// 180px of the first outer column are left for the nested container: 9 lines in each of its two columns, 18 lines.
+	CHECK(rect_of(view, "p9").position == Point2(0, 180));
+	CHECK(rect_of(view, "p10").position == Point2(150, 20));
+	CHECK(rect_of(view, "p18").position == Point2(150, 180));
+	// The rest in the second outer column: a new row of two columns, balanced (12 lines, 6 each), and what follows under it.
+	CHECK(rect_of(view, "p19").position == Point2(310, 0));
+	CHECK(rect_of(view, "p24").position == Point2(310, 100));
+	CHECK(rect_of(view, "p25").position == Point2(460, 0));
+	CHECK(rect_of(view, "z").position == Point2(310, 120));
+	const Box &i = box_of(view, "i");
+	REQUIRE(i.block_fragments.size() == 2);
+	CHECK(i.block_fragments[0].border_rect == Rect2(0, 20, 290, 180));
+	CHECK(i.block_fragments[1].border_rect == Rect2(310, 0, 290, 120));
+	// One rule between the columns of each row, in the outer column of its row.
+	REQUIRE(i.column_rules.size() == 2);
+	CHECK(i.column_rules[0].position.x < 290.0f);
+	CHECK(i.column_rules[1].position.x > 310.0f);
+	CHECK(i.column_rules[1].size.y == 120.0f);
+	memdelete(view);
+
+	// Balanced outer columns: the nested container's first row is as tall as the outer columns turn out to be.
+	view = make_view(style + "<style>#o{height:auto;column-fill:balance}</style><div id='o'><p class='l' id='a'>a</p><div id='i'>" + nested_lines(30) + "</div><p class='l' id='z'>z</p></div>");
+	CHECK(rect_of(view, "o").size.y == 180.0f);
+	CHECK(rect_of(view, "p9").position == Point2(150, 20));
+	CHECK(rect_of(view, "p17").position == Point2(310, 0));
+	CHECK(rect_of(view, "z").position == Point2(310, 140));
+	memdelete(view);
+
+	// No room for a line in what is left of the column: the whole container starts in the next one.
+	view = make_view(style + "<style>#o{height:183px}</style><div id='o'><p class='l' id='a1' style='height:180px'>a</p><div id='i'>" + nested_lines(10) + "</div></div>");
+	CHECK(rect_of(view, "p1").position == Point2(310, 0));
+	CHECK(box_of(view, "i").block_fragments.is_empty());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] widows are given up when moving lines would leave the column fewer than orphans") {
+	// Three lines of 20px, 80px of column left for two: with orphans 2 and widows 2 Chrome cuts after the second line (the widows
+	// violation costs nothing, moving a line would break the orphans); multicol_orphans_matrix holds the other combinations.
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{width:400px;column-gap:20px;columns:2;height:100px;column-fill:auto}p{margin:0;width:50px}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div style='height:60px'></div><p id='a'>wwwww wwwww wwwww</p></div>");
+	REQUIRE(box_of(view, "a").block_fragments.size() == 2);
+	CHECK(box_of(view, "a").block_fragments[0].border_rect.size.y == 40.0f);
+	CHECK(box_of(view, "a").block_fragments[1].border_rect.size.y == 20.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] column-rule-break: none carries a rule through the gap between rows of columns") {
+	const String style = "<style>body{margin:0}.mc{width:380px;column-count:3;column-gap:20px;column-height:60px;column-wrap:wrap;row-gap:20px;column-rule:4px solid #000}.mc>div{height:26px;margin:2px 0}</style>";
+	String blocks;
+	for (int i = 0; i < 12; i++) {
+		blocks += "<div></div>";
+	}
+	HtmlView *view = make_view(style + "<div class='mc' id='a'>" + blocks + "</div><div class='mc' id='b' style='column-rule-break:none'>" + blocks + "</div>");
+	CHECK(box_of(view, "a").column_rules.size() == 4); // two rules in each of the two rows
+	const Box &b = box_of(view, "b");
+	REQUIRE(b.column_rules.size() == 2);
+	CHECK(b.column_rules[0].size.y == 140.0f); // both rows and the gap between them, the last row as tall as the column-height
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a table row is not cut between the lines of a cell that would leave it one, and breaks inside a one cell row count for the row") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{width:420px;column-gap:20px;columns:2;height:100px;column-fill:auto}table{border-collapse:separate;border-spacing:0;width:100%}td{padding:0;vertical-align:top}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><table><tr><td style='height:60px'></td></tr><tr id='r'><td id='c1'>a</td><td id='c2'>x<br>y<br>z</td></tr></table></div>");
+	// The second cell holds three lines, the row starts at 60: two lines fit, which leaves the cell one for the next column.
+	REQUIRE(box_of(view, "r").block_fragments.size() == 2);
+	memdelete(view);
+	view = make_view(style + "<div id='mc'><table><tr><td style='height:80px'></td></tr><tr id='r'><td id='c1'>a</td><td id='c2'>x<br>y</td></tr></table></div>");
+	// One line of the two cells' two fits: the cell would be left with one line in this column (orphans 2), the row moves on whole.
+	CHECK(box_of(view, "r").block_fragments.is_empty());
+	CHECK(rect_of(view, "r").position.x > 200.0f);
+	memdelete(view);
+	view = make_view(style + "<div id='mc'><table><tr><td><div id='q1' style='height:20px'></div></td></tr><tr><td><div id='q2' style='height:20px;break-after:column'></div></td></tr><tr><td><div id='q3' style='height:20px'></div></td></tr></table></div>");
+	CHECK(rect_of(view, "q3").position.x > 200.0f);
+	CHECK(rect_of(view, "q2").position.x < 200.0f);
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] a table that ends a set of columns drops the spacing under its last row, with or without edges, and keeps it when cut") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}.mc{width:420px;column-gap:20px;columns:2}table{width:100%;border-spacing:6px 4px}td{padding:2px}</style>";
+	HtmlView *view = make_view(style + "<div class='mc' id='a'><table id='t1'><tr><td>one</td></tr></table></div>"
+									   "<div class='mc' id='b'><table id='t2' style='padding:10px;border:5px solid #484'><tr><td>one</td></tr></table></div>");
+	CHECK(rect_of(view, "t1").size == Size2(200, 28)); // 4 above the row, the row of 24: the 4 under it are not in the box
+	CHECK(rect_of(view, "a").size.y == 28.0f);
+	CHECK(rect_of(view, "t2").size == Size2(200, 58)); // the same, inside 5px of border and 10px of padding
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIMulticol

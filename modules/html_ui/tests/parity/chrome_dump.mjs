@@ -262,7 +262,8 @@ export async function main(argv) {
 	// Godot side sets HtmlView.scrollbar_style to classic for them). Fixtures named hyph_* need Chrome's hyphenation dictionaries, which
 	// a fresh profile does not have: they run in a profile that holds them (hyphenProfile()). Every other fixture hides the bars, as it
 	// always did.
-	const kinds = [{name: "plain", match: (n) => !n.startsWith("sb_") && !n.startsWith("hyph_")}, {name: "classic", match: (n) => n.startsWith("sb_")}, {name: "hyphen", match: (n) => n.startsWith("hyph_")}];
+	// Fixtures named lanes_* use display: grid-lanes, which Chrome 159 only has behind --enable-experimental-web-platform-features.
+	const kinds = [{name: "plain", match: (n) => !n.startsWith("sb_") && !n.startsWith("hyph_") && !n.startsWith("lanes_")}, {name: "classic", match: (n) => n.startsWith("sb_")}, {name: "hyphen", match: (n) => n.startsWith("hyph_")}, {name: "lanes", match: (n) => n.startsWith("lanes_")}];
 	for (const kind of kinds) {
 		const classic = kind.name === "classic";
 		const group = todo.filter(kind.match);
@@ -277,6 +278,9 @@ export async function main(argv) {
 		const args = ["--lang=en-US", "--mute-audio", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor=1"];
 		if (!classic) {
 			args.unshift("--hide-scrollbars");
+		}
+		if (kind.name === "lanes") {
+			args.push("--enable-experimental-web-platform-features");
 		}
 		// Playwright adds --hide-scrollbars to a headless Chrome by itself: classic scrollbars need it gone. It adds
 		// --disable-component-update too, which is what keeps the hyphenation dictionaries from loading.
