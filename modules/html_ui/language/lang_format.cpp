@@ -29,9 +29,9 @@
 /**************************************************************************/
 
 #include "lang_format.h"
-#include "lang_format_internal.h"
 
 #include "../editor/source_edit.h"
+#include "lang_format_internal.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
@@ -39,7 +39,6 @@
 namespace HtmlUI {
 
 using namespace LangFormatInternal;
-
 
 // ---- The result ----
 

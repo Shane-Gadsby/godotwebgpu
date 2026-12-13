@@ -30,9 +30,8 @@
 
 #pragma once
 
-#include "lang_format.h"
-
 #include "../editor/source_edit.h"
+#include "lang_format.h"
 
 // The pieces lang_format.cpp (the text and style sheet side, ranges and .editorconfig) and lang_format_html.cpp (the HTML layout) share:
 // the writer that builds the result with its anchors, and the CSS formatter.
@@ -315,7 +314,6 @@ inline String strip_space(const String &p_text, bool p_lower) {
 	}
 	return p_lower ? s.to_lower() : s;
 }
-
 
 // ---- CSS ----
 
