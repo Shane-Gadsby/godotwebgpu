@@ -909,4 +909,77 @@ TEST_CASE("[HtmlUI][Multicol] a table cut over balanced columns: the spacing und
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Multicol] the items of a flex or grid line are cut each on its own: a forced break inside one of them, and what follows the line") {
+	const String style = "<!DOCTYPE html><style>body{margin:0}#mc{width:600px;column-gap:20px;columns:3;height:80px;column-fill:auto}.r{display:flex}.r>div{flex:1}.g{display:grid;grid-template-columns:1fr 1fr}.u{height:20px}</style>";
+	const String items = "<div id='A'><div class='u' id='a1'></div><div class='u' id='a2' style='break-before:column'></div></div><div id='B'><div class='u' id='b1'></div><div class='u' id='b2'></div><div class='u' id='b3'></div><div class='u' id='b4'></div><div class='u' id='b5'></div></div>";
+	for (const char *kind : { "r", "g" }) {
+		HtmlView *view = make_view(style + "<div id='mc'><div class='" + kind + "' id='band'>" + items + "</div><div class='u' id='z'></div></div>");
+		const String k = kind;
+		// A is cut at its forced break, B where its column ends: A's second block and B's fifth are both at the top of the second column.
+		CHECK_MESSAGE(rect_of(view, "a1").position == Point2(0, 0), k);
+		CHECK_MESSAGE(rect_of(view, "a2").position.x == doctest::Approx(COL).epsilon(0.002), k);
+		CHECK_MESSAGE(rect_of(view, "a2").position.y == 0.0f, k);
+		for (int i = 1; i <= 4; i++) {
+			CHECK_MESSAGE(rect_of(view, vformat("b%d", i)).position.y == (float)(i - 1) * 20.0f, k);
+			CHECK_MESSAGE(rect_of(view, vformat("b%d", i)).position.x < COL, k);
+		}
+		CHECK_MESSAGE(rect_of(view, "b5").position.x > COL, k);
+		CHECK_MESSAGE(rect_of(view, "b5").position.y == 0.0f, k);
+		// The line is as tall in the second column as the most its items have left (20), and what follows comes up to it.
+		CHECK_MESSAGE(rect_of(view, "z").position.x == doctest::Approx(COL).epsilon(0.002), k);
+		CHECK_MESSAGE(rect_of(view, "z").position.y == 20.0f, k);
+		// The items are stretched to the line: B's fragment in the second column is as tall as the line there.
+		const Box &b = box_of(view, "B");
+		REQUIRE_MESSAGE(b.block_fragments.size() == 2, k);
+		CHECK_MESSAGE(b.block_fragments[1].border_rect.size.y == 20.0f, k);
+		CHECK_MESSAGE(b.block_fragments[0].border_rect.size.y == 80.0f, k);
+		memdelete(view);
+	}
+}
+
+TEST_CASE("[HtmlUI][Multicol] side by side paragraphs keep their own widows: each is cut where it has enough lines left") {
+	const String style = "<!DOCTYPE html><style>body{margin:0;line-height:20px}#mc{width:600px;column-gap:20px;columns:2;height:80px;column-fill:auto}.r{display:flex}.r>div{flex:1}</style>";
+	HtmlView *view = make_view(style + "<div id='mc'><div class='r'><div id='A'>a<br>b<br>c<br>d<br>e<br>f</div><div id='B'>a<br>b<br>c<br>d<br>e</div></div></div>");
+	// A (six lines) is cut after four, B (five) after three: with four lines it would leave one for the second column, under the two widows.
+	const Box &a = box_of(view, "A");
+	const Box &b = box_of(view, "B");
+	REQUIRE(a.lines.size() == 6);
+	REQUIRE(b.lines.size() == 5);
+	const float a_y[] = { 0, 20, 40, 60, 0, 20 };
+	const float b_y[] = { 0, 20, 40, 0, 20 };
+	for (int i = 0; i < 6; i++) {
+		CHECK(a.lines[i].rect.position.y == a_y[i]);
+	}
+	for (int i = 0; i < 5; i++) {
+		CHECK(b.lines[i].rect.position.y == b_y[i]);
+	}
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Multicol] incremental layout of side by side items cut each on its own equals a layout from scratch") {
+	using namespace TestHtmlUIIncremental;
+	IncPage page("<div id='top' class='card'>before</div><div id='mc' style='columns:3;column-gap:12px;width:500px;height:120px;column-fill:auto'>"
+				 "<p id='p0'>intro</p><div id='band' style='display:flex'><div id='ia'><p id='a1'>one</p><p id='a2' style='break-before:column'>two</p></div><div id='ib'><p id='b1'>Hello world and more text so the paragraph spans some lines</p></div></div><p id='z'>after the line</p></div><div id='after' class='card'>after</div>",
+			"");
+	const Fixture::Edit edits[] = {
+		{ "b1", "t", LONG_TEXT },
+		{ "a1", "t", LONG_TEXT },
+		{ "a2", "s", "break-before:auto" },
+		{ "a2", "s", "break-before:column" },
+		{ "band", "s", "display:grid;grid-template-columns:1fr 1fr" },
+		{ "band", "s", "display:flex;align-items:flex-start" },
+		{ "z", "t", LONG_TEXT },
+		{ "mc", "s", "columns:2;column-gap:12px;width:500px;height:120px;column-fill:auto" },
+		{ "mc", "s", "columns:3;column-gap:12px;width:500px" },
+		{ "ib", "a", "appended" },
+		{ "band", "s", "display:flex" },
+	};
+	for (const Fixture::Edit &e : edits) {
+		apply_edit(page, e);
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
+	}
+	CHECK(page.incremental_count > 0);
+}
+
 } // namespace TestHtmlUIMulticol

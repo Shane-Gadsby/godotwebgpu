@@ -28,7 +28,6 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include <cstdlib> // TEMP-PROOF
 #include "../dom/html_limits.h"
 #include "layout_internal.h"
 
@@ -57,10 +56,9 @@
 // A column-height (Multicol 2) cuts the columns into rows of that height, `column-wrap: wrap` puts rows under one another
 // (arrange()); only the last row is balanced.
 //
-// Differences from Chrome that remain: a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), and side by
-// side items (a flex or grid line, a table row) are cut once for all of them, where Chrome fragments each item on its own (so a forced
-// break or the widows rule inside one of them moves the others too). A `column-span: all` below the container's children splits the
-// boxes between them in two (split_apply(), below).
+// Differences from Chrome that remain: a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), and the cells of
+// a table row are cut once for all of them, where Chrome fragments each on its own (the items of a flex or grid line are cut each on its
+// own, McBand). A `column-span: all` below the container's children splits the boxes between them in two (split_apply(), below).
 
 namespace HtmlUI {
 
@@ -1377,7 +1375,7 @@ struct MulticolState {
 			band_depth++;
 			if (last - first == 1 && bb > bt) {
 				collect(items[first].id, p_avoid, r_out);
-			} else if (!getenv("MCQ_OFF") /* TEMP-PROOF */ && band_depth == 1 && (ctx.b(p_id).type == BOX_FLEX || ctx.b(p_id).type == BOX_GRID)) {
+			} else if (band_depth == 1 && (ctx.b(p_id).type == BOX_FLEX || ctx.b(p_id).type == BOX_GRID)) {
 				// Side by side items of a flex or grid line: each is cut on its own (McBand), and the flow holds a marker for the band.
 				McBand band;
 				band.container = p_id;
