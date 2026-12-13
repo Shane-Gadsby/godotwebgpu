@@ -134,6 +134,22 @@ struct DesignerAlignResult {
 	Vector<StyleProperty> container_properties;
 };
 
+// What dragging a size handle of a multi-selection does: the group's new bounds and, for each element, the properties that put it
+// where the scale says (Figma's group resize).
+struct DesignerGroupResult {
+	bool ok = false;
+	String error;
+	Rect2 rect; // The group's bounds after the drag, view space.
+	struct PerItem {
+		int node = -1;
+		Vector<StyleProperty> properties;
+		Rect2 rect; // The element's border box after the drag.
+	};
+	Vector<PerItem> items; // Only the elements that change.
+	Vector<float> guides_x;
+	Vector<float> guides_y;
+};
+
 struct DesignerSnapResult {
 	Vector2 delta; // The movement after snapping (whole px unless a line was hit).
 	Vector<float> hit_x; // The lines hit.
@@ -162,6 +178,16 @@ public:
 	// VisualEdit::drag() plus the modifiers: p_keep_ratio (Shift on a corner) keeps the width to height ratio, p_from_centre (Alt) grows
 	// or shrinks the box on both sides of its centre (an element placed by offsets only). p_snap may be null.
 	static VisualEditResult drag(const VisualTarget &p_target, VisualHandle p_handle, const Vector2 &p_delta, const VisualSnap *p_snap, float p_threshold, bool p_keep_ratio, bool p_from_centre);
+	// ---- Group resize ----
+	// The bounds of the elements' border boxes.
+	static Rect2 group_bounds(const Vector<DesignerAlignItem> &p_items);
+	// The group as one target the handles act on: the bounds, positioned (all eight handles) when any element is placed by offsets
+	// (absolute, fixed or relative), else in the flow (only the far edges resize, as for one element in the flow).
+	static VisualTarget group_target(const Vector<DesignerAlignItem> &p_items);
+	// Drags a size handle of the group (the modifiers as drag()): the bounds change, and every element's size and position scale by
+	// the same factors about the bounds' origin. An element placed by offsets gets width, height and left, top (or right, bottom);
+	// an element in the flow gets only its size. Whole pixels. p_snap may be null.
+	static DesignerGroupResult group_resize(const Vector<DesignerAlignItem> &p_items, VisualHandle p_handle, const Vector2 &p_delta, const VisualSnap *p_snap, float p_threshold, bool p_keep_ratio, bool p_from_centre);
 	// A move limited to one axis (Shift): the larger of the two deltas wins.
 	static Vector2 constrain_axis(const Vector2 &p_delta);
 

@@ -167,6 +167,26 @@ func _drag(a: Vector2, b: Vector2, mods := {}, steps := 10) -> void:
 	await _release(b, mods)
 
 
+func _key(code: Key, mods := {}) -> void:
+	for pressed in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = code
+		e.physical_keycode = code
+		e.pressed = pressed
+		_event_mods(e, mods)
+		Input.parse_input_event(e)
+		await _frames(2)
+	await _wait(0.6)
+
+
+# The window position of the middle of the index-th element a selector matches.
+func _center_of(selector: String, index: int) -> Vector2:
+	var view := _view()
+	var found: Array = view.query_selector_all(selector)
+	var rect: Rect2 = found[index].get_bounding_rect()
+	return view.get_global_transform() * rect.get_center()
+
+
 func _undo() -> void:
 	var ur := get_undo_redo()
 	var history := ur.get_object_history_id(_editor())
@@ -239,6 +259,9 @@ func _scenario() -> void:
 	await _gaps()
 	await _align()
 	await _reorder()
+	await _group_resize()
+	await _arrow_keys()
+	await _alt_copy()
 	await _insert()
 	await _shot("end")
 
@@ -435,3 +458,118 @@ func _insert() -> void:
 	await _shot("inserted")
 	await _undo()
 	_check(_html() == html_original, "undo removes it")
+
+
+func _group_resize() -> void:
+	# Two absolute boxes (#a 120 x 60 at 400, 20 and #b 100 x 60 at 520, 100): the group's bounds are 220 x 140.
+	await _select("a")
+	await _click(_center("b"), {"shift": true})
+	var s := _scale()
+	var h := _handle("se")
+	_check(h != Vector2.ZERO, "a selection of two shows the group's size handles")
+	await _shot("group_handles")
+	await _drag_to(h, h + Vector2(22, 14) * s, {"ctrl": true})
+	await _shot("group_resizing")
+	_check(String(_state().gesture_text).begins_with("2 elements"), "the chip names the group while it is dragged (%s)" % _state().gesture_text)
+	await _release(h + Vector2(22, 14) * s, {"ctrl": true})
+	# 220 x 140 grows by a tenth: sizes by a tenth, and #b's place measured from the group's top left by a tenth too.
+	var want := css_original.replace(".abs { position: absolute; left: 400px; top: 20px; width: 120px; height: 60px;", ".abs { position: absolute; left: 400px; top: 20px; width: 132px; height: 66px;")
+	want = want.replace(".second { left: 520px; top: 100px; width: 100px;", ".second { left: 532px; top: 108px; width: 110px;")
+	_check(want != css_original and _css() == want, "the group resize writes each box's own size and offsets, nothing else (%s)" % _css().get_slice("\n", 2))
+	_check(_html() == html_original, "the page is untouched")
+	await _undo()
+	_check(_css() == css_original, "one undo puts the sheet back byte for byte")
+	await _redo()
+	_check(_css() == want, "redo writes it again")
+	await _undo()
+	_check(_css() == css_original, "and undo again")
+	await _click(_page_point(600, 400))
+	# Two boxes in the flow: only the far edges resize them, and only their sizes are written (one shared rule, one value).
+	await _select("s2")
+	await _click(_center("s3"), {"shift": true})
+	h = _handle("s")
+	_check(h != Vector2.ZERO and _state().selection_count == 2, "two boxes in the flow show the group's handles")
+	await _drag(h, h + Vector2(0, 32) * s, {"ctrl": true})
+	_check(_css() == css_original.replace("#stack div { height: 30px;", "#stack div { height: 45px;"), "boxes in the flow get only a height, in the rule they share (%s)" % _css().get_slice("\n", 6))
+	await _undo()
+	_check(_css() == css_original, "undo")
+	await _click(_page_point(600, 400))
+
+
+func _arrow_keys() -> void:
+	# Absolute: the arrow keys nudge by a pixel, Shift by ten.
+	await _select("a")
+	await _key(KEY_RIGHT)
+	_check(_css().contains(".abs { position: absolute; left: 401px;"), "an arrow key nudges an absolute element by 1 px (%s)" % _css().get_slice("\n", 1))
+	await _undo()
+	await _key(KEY_DOWN, {"shift": true})
+	_check(_css().contains("top: 30px;"), "Shift and an arrow key nudge it by 10 px")
+	await _undo()
+	_check(_css() == css_original, "undo")
+	# In the flow (a column of blocks): up and down reorder, as in Figma's auto layout; the other keys do nothing.
+	await _select("s1")
+	await _key(KEY_DOWN)
+	var html := _html()
+	_check(html.find("Two") < html.find("One") and html.find("One") < html.find("Three"), "down moves a block after its next neighbour")
+	_check(_state().selection_ids == ["s1"], "and the element stays selected (%s)" % str(_state().selection_ids))
+	await _undo()
+	_check(_html() == html_original, "undo restores the page byte for byte")
+	await _select("s1") # An undo selects by place, so the one that is there now.
+	await _key(KEY_RIGHT)
+	_check(_html() == html_original, "a key across the layout's axis changes nothing")
+	await _key(KEY_UP)
+	_check(_html() == html_original, "the first has no earlier place")
+	await _key(KEY_DOWN, {"shift": true})
+	html = _html()
+	_check(html.find("Two") < html.find("Three") and html.find("Three") < html.find("One"), "Shift and down send it to the last place")
+	await _undo()
+	_check(_html() == html_original, "undo")
+	await _select("s1")
+	await _key(KEY_UP, {"shift": true})
+	_check(_html() == html_original, "the first one cannot go further up")
+	# Two together move as a block past the neighbour.
+	await _select("s1")
+	await _click(_center("s2"), {"shift": true})
+	await _key(KEY_DOWN)
+	html = _html()
+	_check(html.find("Three") < html.find("One") and html.find("One") < html.find("Two"), "two selected move together past the next one")
+	await _undo()
+	_check(_html() == html_original, "undo")
+	await _click(_page_point(600, 400))
+	# A flex row: left and right.
+	await _click(_center_of(".cell", 0))
+	await _key(KEY_RIGHT)
+	html = _html()
+	_check(html.find(">2<") < html.find(">1<") and html.find(">1<") < html.find(">3<"), "right moves a flex item after its neighbour")
+	await _shot("flex_reordered")
+	await _undo()
+	_check(_html() == html_original, "undo")
+	await _click(_center_of(".cell", 0))
+	await _key(KEY_DOWN)
+	_check(_html() == html_original, "up and down do nothing in a row")
+	await _click(_page_point(600, 400))
+
+
+func _alt_copy() -> void:
+	await _select("b")
+	var s := _scale()
+	var c := _center("b")
+	var to := c + Vector2(40, 30) * s
+	await _drag_to(c, to, {"ctrl": true, "alt": true})
+	_check(bool(_state().copy_move), "Alt while dragging shows the copy and leaves the original")
+	await _shot("alt_copy_drag")
+	await _release(to, {"ctrl": true, "alt": true})
+	var html := _html()
+	var copy := "<div id=\"b\" class=\"abs second\" style=\"left: 560px; top: 130px;\"></div>"
+	_check(html.count("class=\"abs second\"") == 2 and html.contains(copy), "the copy has the new offsets in its own style attribute (%d)" % html.count("class=\"abs second\""))
+	_check(html.replace("\n\t" + copy, "") == html_original, "and nothing else of the page changed")
+	_check(_css() == css_original, "the sheet, which the original uses, is untouched")
+	_check(_state().selection_count == 1, "the copy is what is selected (%d)" % _state().selection_count)
+	await _shot("alt_copied")
+	await _undo()
+	_check(_html() == html_original, "one undo takes the copy away")
+	await _redo()
+	_check(_html().count("class=\"abs second\"") == 2, "redo brings it back")
+	await _undo()
+	_check(_html() == html_original and _css() == css_original, "and undo again")
+	await _click(_page_point(600, 400))
