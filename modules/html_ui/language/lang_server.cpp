@@ -1577,15 +1577,20 @@ LangServerReply LangServer::_formatting(const Dictionary &p_params) {
 	if (!result.changed) {
 		return LangServerReply::ok(edits);
 	}
-	Dictionary edit;
-	if (result.merge_src_begin >= 0) {
-		edit["range"] = _range(doc, LangRange(result.merge_src_begin, result.merge_src_end));
-		edit["newText"] = result.text.substr(result.merge_src_begin, result.merge_out_end - result.merge_out_begin);
-	} else {
+	if (result.pieces.is_empty()) {
+		Dictionary edit;
 		edit["range"] = _range(doc, LangRange(0, doc->get_text().length()));
 		edit["newText"] = result.text;
+		edits.push_back(edit);
+		return LangServerReply::ok(edits);
 	}
-	edits.push_back(edit);
+	// A ranged format: one edit for each piece that was laid out again, in the original's offsets (they do not overlap).
+	for (const LangFormatPiece &piece : result.pieces) {
+		Dictionary edit;
+		edit["range"] = _range(doc, LangRange(piece.src_begin, piece.src_end));
+		edit["newText"] = piece.text;
+		edits.push_back(edit);
+	}
 	return LangServerReply::ok(edits);
 }
 
