@@ -31,8 +31,8 @@
 // Native form controls for HtmlView: see form_controls.h.
 
 #include "form_controls.h"
-#include "../paint/display_list_builder.h"
 
+#include "../paint/display_list_builder.h"
 #include "html_view.h"
 
 #include "core/input/input.h"

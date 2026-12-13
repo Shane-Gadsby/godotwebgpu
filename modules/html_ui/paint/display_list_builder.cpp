@@ -89,7 +89,6 @@ bool find_match_color(const Dom &p_dom, const StyleResult *p_styles, NodeId p_no
 	return true;
 }
 
-
 bool RoundedRect::is_rounded() const {
 	for (int i = 0; i < 4; i++) {
 		if (radii[i].x > 0.0f && radii[i].y > 0.0f) {
