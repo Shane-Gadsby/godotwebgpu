@@ -32,12 +32,14 @@
 
 #include "../style/css_lint.h"
 #include "css_source_patcher.h"
+#include "designer_patch.h"
 #include "editor_html_language.h"
 #include "html_code_editor.h"
 #include "html_preview_map.h"
 #include "html_source_patcher.h"
 #include "html_ui_changes_pane.h"
 #include "html_ui_computed_pane.h"
+#include "html_ui_designer.h"
 #include "html_ui_layout_pane.h"
 #include "html_ui_styles_pane.h"
 #include "html_ui_tools.h"
@@ -694,7 +696,9 @@ String _simplify_whitespace(const String &p_text) {
 
 void HtmlUIEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_file_text", "path", "text"), &HtmlUIEditor::set_file_text);
+	ClassDB::bind_method(D_METHOD("set_files_text", "texts"), &HtmlUIEditor::set_files_text);
 	ClassDB::bind_method(D_METHOD("get_preview_state"), &HtmlUIEditor::get_preview_state);
+	ClassDB::bind_method(D_METHOD("get_designer_state"), &HtmlUIEditor::get_designer_state);
 	ClassDB::bind_method(D_METHOD("get_layout_state"), &HtmlUIEditor::get_layout_state);
 }
 
@@ -789,6 +793,8 @@ void HtmlUIEditor::_build_ui() {
 	bar->add_child(pick_button);
 	tools = memnew(HtmlUIEditorTools(this));
 	tools->build_toolbar(bar);
+	designer = memnew(HtmlUIDesigner(this));
+	designer->build_toolbar(bar);
 
 	main_split = memnew(HSplitContainer);
 	main_split->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -845,6 +851,7 @@ void HtmlUIEditor::_build_ui() {
 		palette->add_item(PALETTE[i].label);
 	}
 	palette->connect("item_activated", callable_mp(this, &HtmlUIEditor::_palette_activated));
+	palette->set_drag_forwarding(callable_mp(this, &HtmlUIEditor::_palette_get_drag_data).bind(palette), Callable(), Callable());
 	palette_box->add_child(palette);
 	HBoxContainer *palette_buttons = memnew(HBoxContainer);
 	palette_box->add_child(palette_buttons);
@@ -915,6 +922,7 @@ void HtmlUIEditor::_build_ui() {
 	layout_overlay->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT);
 	stage->add_child(layout_overlay);
 	tools->build_overlay(stage);
+	designer->build_overlay(stage);
 
 	code_edit = memnew(CodeEdit);
 	code_edit->set_v_size_flags(Control::SIZE_EXPAND_FILL);
@@ -1042,6 +1050,7 @@ void HtmlUIEditor::_build_ui() {
 	events_box->add_child(events_hint);
 
 	tools->build_tabs(tabs);
+	designer->build_tabs(tabs);
 	VBoxContainer *audit_box = memnew(VBoxContainer);
 	audit_box->set_name(TTR("Accessibility"));
 	tabs->add_child(audit_box);
@@ -1066,6 +1075,10 @@ void HtmlUIEditor::_build_ui() {
 void HtmlUIEditor::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_PREDELETE: {
+			if (designer) {
+				memdelete(designer);
+				designer = nullptr;
+			}
 			if (tools) {
 				memdelete(tools);
 				tools = nullptr;
@@ -1263,28 +1276,64 @@ void HtmlUIEditor::_write_file(const String &p_file, const String &p_text) {
 	}
 }
 
-void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
-	if (!p_path.is_empty() && !change_originals.has(p_path)) {
-		change_originals[p_path] = p_path == path ? source : FileAccess::get_file_as_string(p_path);
+// What a file other than the page needs when its text changes: the original kept for the Changes tab, the Styles pane shown the new
+// text, the file written, the Source view told when it holds that file.
+void HtmlUIEditor::_write_other_file(const String &p_path, const String &p_text) {
+	if (!change_originals.has(p_path)) {
+		change_originals[p_path] = FileAccess::get_file_as_string(p_path);
 	}
-	if (styles_pane && !p_path.is_empty()) {
+	if (styles_pane) {
 		styles_pane->show_source(p_path, p_text, p_path == last_style_file ? last_style_from : 0, p_path == last_style_file ? last_style_to : 0);
 	}
-	if (p_path != path) {
-		_write_file(p_path, p_text);
-		if (code_role == CODE_STYLESHEET && p_path == code_path) {
-			_set_code_text(p_text);
+	_write_file(p_path, p_text);
+	if (code_role == CODE_STYLESHEET && p_path == code_path) {
+		_set_code_text(p_text);
+	}
+}
+
+void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
+	Dictionary one;
+	one[p_path] = p_text;
+	set_files_text(one);
+}
+
+void HtmlUIEditor::set_files_text(const Dictionary &p_texts) {
+	bool page_changed = false;
+	String page_text;
+	for (const KeyValue<Variant, Variant> &kv : p_texts) {
+		const String file = kv.key;
+		const String text = kv.value;
+		if (file.is_empty()) {
+			continue;
 		}
+		if (file == path) {
+			if (!change_originals.has(file)) {
+				change_originals[file] = source;
+			}
+			if (styles_pane) {
+				styles_pane->show_source(file, text, file == last_style_file ? last_style_from : 0, file == last_style_file ? last_style_to : 0);
+			}
+			page_changed = true;
+			page_text = text;
+		} else {
+			_write_other_file(file, text);
+		}
+	}
+	if (!page_changed) {
 		_reload_preview();
 		_refresh_selection_panels();
 		_refresh_changes();
 		return;
 	}
-	// Keep the selection by its place in the tree, unless an insert asks for the new element.
+	// Keep the selection by its place in the tree, unless an insert asks for the new elements.
 	Vector<int> before;
 	tree.get_elements(before);
-	int ordinal = before.find(selected_node);
-	source = p_text;
+	Vector<int> ordinals;
+	for (int n : selection) {
+		ordinals.push_back(before.find(n));
+	}
+	const int ordinal = before.find(selected_node);
+	source = page_text;
 	_write_file(path, source);
 	_rescan();
 	if (code_role == CODE_PAGE) {
@@ -1293,15 +1342,38 @@ void HtmlUIEditor::set_file_text(const String &p_path, const String &p_text) {
 	Vector<int> after;
 	tree.get_elements(after);
 	selected_node = -1;
-	if (pending_select_offset >= 0) {
+	selection.clear();
+	if (!pending_select_offsets.is_empty()) {
+		for (int i = 0; i < after.size(); i++) {
+			if (pending_select_offsets.has(tree.get(after[i]).start_tag_span.begin)) {
+				selection.push_back(after[i]);
+			}
+		}
+		pending_select_offsets.clear();
+		selected_node = selection.is_empty() ? -1 : selection[selection.size() - 1];
+	} else if (pending_select_offset >= 0) {
 		for (int i = 0; i < after.size(); i++) {
 			if (tree.get(after[i]).start_tag_span.begin == pending_select_offset) {
 				selected_node = after[i];
 			}
 		}
 		pending_select_offset = -1;
-	} else if (ordinal >= 0 && ordinal < after.size()) {
-		selected_node = after[ordinal];
+		if (selected_node >= 0) {
+			selection.push_back(selected_node);
+		}
+	} else {
+		if (ordinal >= 0 && ordinal < after.size()) {
+			selected_node = after[ordinal];
+		}
+		for (int o : ordinals) {
+			if (o >= 0 && o < after.size() && before.size() == after.size()) {
+				selection.push_back(after[o]);
+			}
+		}
+		if (selected_node >= 0 && !selection.has(selected_node)) {
+			selection.clear();
+			selection.push_back(selected_node);
+		}
 	}
 	_refresh_all();
 	_refresh_changes();
@@ -1325,6 +1397,32 @@ void HtmlUIEditor::_commit_file_text(const String &p_action, const String &p_fil
 	ur->commit_action();
 }
 
+void HtmlUIEditor::_commit_files_text(const String &p_action, const Vector<HtmlUI::DesignerWrite> &p_writes) {
+	Dictionary now, old;
+	for (const HtmlUI::DesignerWrite &w : p_writes) {
+		if (w.old_text == w.new_text) {
+			continue;
+		}
+		if (!change_originals.has(w.file)) {
+			change_originals[w.file] = w.old_text;
+		}
+		now[w.file] = w.new_text;
+		old[w.file] = w.old_text;
+	}
+	if (now.is_empty()) {
+		return;
+	}
+	EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+	if (!ur) {
+		set_files_text(now); // No undo history (unit tests): the text is written.
+		return;
+	}
+	ur->create_action(p_action, UndoRedo::MERGE_DISABLE, this, false, false);
+	ur->add_do_method(this, "set_files_text", now);
+	ur->add_undo_method(this, "set_files_text", old);
+	ur->commit_action();
+}
+
 void HtmlUIEditor::_commit_source(const String &p_action, const String &p_new_source) {
 	_commit_file_text(p_action, path, source, p_new_source);
 }
@@ -1332,15 +1430,18 @@ void HtmlUIEditor::_commit_source(const String &p_action, const String &p_new_so
 void HtmlUIEditor::_apply_html_edits(const String &p_action, const Vector<SourceEdit> &p_edits, const String &p_error) {
 	if (!p_error.is_empty()) {
 		pending_select_offset = -1;
+		pending_select_offsets.clear();
 		_show_status(p_error, true);
 		return;
 	}
 	if (p_edits.is_empty()) {
 		pending_select_offset = -1;
+		pending_select_offsets.clear();
 		return;
 	}
 	_commit_source(p_action, SourceText::apply_edits(source, p_edits));
 	pending_select_offset = -1;
+	pending_select_offsets.clear();
 	_show_status(p_action);
 }
 
@@ -1723,6 +1824,10 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 		}
 	}
 	selected_node = tree.is_valid_node(p_node) && tree.get(p_node).type == HtmlSourceNode::ELEMENT ? p_node : -1;
+	selection.clear();
+	if (selected_node >= 0) {
+		selection.push_back(selected_node);
+	}
 	if (p_update_tree) {
 		updating_ui = true;
 		if (selected_node >= 0 && dom_items.has(selected_node)) {
@@ -1743,6 +1848,25 @@ void HtmlUIEditor::_select_node(int p_node, bool p_update_tree, bool p_reveal) {
 	}
 }
 
+void HtmlUIEditor::_set_selection(const Vector<int> &p_nodes, int p_primary, bool p_reveal) {
+	Vector<int> nodes;
+	for (int n : p_nodes) {
+		if (tree.is_valid_node(n) && tree.get(n).type == HtmlSourceNode::ELEMENT && !nodes.has(n)) {
+			nodes.push_back(n);
+		}
+	}
+	int primary = nodes.has(p_primary) ? p_primary : (nodes.is_empty() ? -1 : nodes[nodes.size() - 1]);
+	if (primary >= 0 && primary != selected_node) {
+		_select_node(primary, true, p_reveal);
+	} else if (primary < 0) {
+		_select_node(-1, true, p_reveal);
+	}
+	selection = nodes;
+	if (primary >= 0) {
+		designer->selection_changed();
+	}
+}
+
 void HtmlUIEditor::_dom_item_selected() {
 	if (updating_ui) {
 		return;
@@ -1757,6 +1881,7 @@ void HtmlUIEditor::_refresh_selection_panels() {
 	_refresh_attributes();
 	_refresh_events();
 	tools->selection_changed();
+	designer->selection_changed();
 }
 
 void HtmlUIEditor::_refresh_overlay() {
@@ -2163,15 +2288,19 @@ Variant HtmlUIEditor::_dom_get_drag_data(const Point2 &p_point, Control *p_from)
 
 bool HtmlUIEditor::_dom_can_drop_data(const Point2 &p_point, const Variant &p_data, Control *p_from) const {
 	Dictionary d = p_data;
-	if (d.get("type", "") != "html_ui_node") {
+	const String type = d.get("type", "");
+	if (type != "html_ui_node" && type != "html_ui_insert") {
 		return false;
 	}
 	TreeItem *target = dom_tree->get_item_at_position(p_point);
 	if (!target) {
 		return false;
 	}
-	int node = d["node"];
 	int over = target->get_metadata(0);
+	if (type == "html_ui_insert") {
+		return true;
+	}
+	int node = d["node"];
 	for (int a = over; a >= 0; a = tree.get(a).parent) {
 		if (a == node) {
 			return false;
@@ -2186,9 +2315,12 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 	if (!target) {
 		return;
 	}
-	int node = d["node"];
 	int over = target->get_metadata(0);
 	int section = dom_tree->get_drop_section_at_position(p_point);
+	// Dropped on an element that cannot hold it (an image, a paragraph): after it instead.
+	if (section == 0 && !HtmlUI::DesignerPatch::can_contain(tree.get(over).tag) && tree.get(over).parent >= 0) {
+		section = 1;
+	}
 	int parent = over, before = -1;
 	if (section != 0) {
 		parent = tree.get(over).parent;
@@ -2200,8 +2332,56 @@ void HtmlUIEditor::_dom_drop_data(const Point2 &p_point, const Variant &p_data, 
 		}
 	}
 	String err;
-	Vector<SourceEdit> edits = HtmlSourcePatcher::move_element(source, tree, node, parent, before, &err);
+	if (String(d.get("type", "")) == "html_ui_insert") {
+		const String markup = String(d.get("html", String())).replace("\t", SourceText::detect_indent_unit(source));
+		int offset = -1;
+		Vector<SourceEdit> edits = HtmlUI::DesignerPatch::insert(source, tree, parent, before, markup, offset, &err);
+		pending_select_offset = offset;
+		_apply_html_edits(vformat(TTR("Insert %s"), String(d.get("label", "element"))), edits, err);
+		return;
+	}
+	int node = d["node"];
+	// A node dropped before itself or after the one before it is where it is.
+	Vector<int> nodes;
+	nodes.push_back(node);
+	if (selection.has(node) && selection.size() > 1) {
+		nodes = selection; // Dragging one of several selected elements takes them all.
+	}
+	Vector<SourceEdit> edits = HtmlUI::DesignerPatch::move(source, tree, nodes, parent, before, &err);
+	if (edits.is_empty() && err.is_empty()) {
+		return;
+	}
 	_apply_html_edits(TTR("Move element"), edits, err);
+}
+
+Variant HtmlUIEditor::_palette_get_drag_data(const Point2 &p_point, Control *p_from) {
+	const int index = palette->get_item_at_position(p_point, true);
+	if (index < 0 || index >= PALETTE_COUNT) {
+		return Variant();
+	}
+	Label *preview = memnew(Label);
+	preview->set_text(String("<") + PALETTE[index].label + ">");
+	palette->set_drag_preview(preview);
+	Dictionary d;
+	d["type"] = "html_ui_insert";
+	d["html"] = String(PALETTE[index].html);
+	d["label"] = String("<") + PALETTE[index].label + ">";
+	if (designer) {
+		designer->set_active(true);
+	}
+	return d;
+}
+
+int HtmlUIEditor::get_palette_size() {
+	return PALETTE_COUNT;
+}
+
+String HtmlUIEditor::get_palette_label(int p_index) {
+	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].label) : String();
+}
+
+String HtmlUIEditor::get_palette_html(int p_index) {
+	return p_index >= 0 && p_index < PALETTE_COUNT ? String(PALETTE[p_index].html) : String();
 }
 
 void HtmlUIEditor::_delete_selected() {
@@ -2209,8 +2389,12 @@ void HtmlUIEditor::_delete_selected() {
 		return;
 	}
 	String err;
-	Vector<SourceEdit> edits = HtmlSourcePatcher::remove_element(source, tree, selected_node, &err);
-	_apply_html_edits(TTR("Delete element"), edits, err);
+	Vector<int> nodes = selection;
+	if (!nodes.has(selected_node)) {
+		nodes.push_back(selected_node);
+	}
+	Vector<SourceEdit> edits = HtmlUI::DesignerPatch::remove(source, tree, nodes, &err);
+	_apply_html_edits(nodes.size() > 1 ? vformat(TTR("Delete %d elements"), nodes.size()) : TTR("Delete element"), edits, err);
 }
 
 void HtmlUIEditor::_duplicate_selected() {
@@ -2381,4 +2565,8 @@ HtmlUIEditorPlugin::~HtmlUIEditorPlugin() {
 	EditorNode::get_singleton()->remove_tool_menu_item(TTR("Add UI Kit..."));
 	EditorStylesheetColors::destroy();
 	EditorHtmlLanguage::destroy();
+}
+
+Dictionary HtmlUIEditor::get_designer_state() const {
+	return designer ? designer->get_state() : Dictionary();
 }
