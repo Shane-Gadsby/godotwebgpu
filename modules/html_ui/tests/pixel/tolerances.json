@@ -4,6 +4,11 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "text_space_after_atomic": {
+  "channel": 40,
+  "off": 0.012,
+  "mean": 1.0
+ },
  "form_time_empty": {
   "channel": 40,
   "off": 0.016,
