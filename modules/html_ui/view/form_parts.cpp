@@ -220,51 +220,157 @@ void FormControls::_set_part_style(HtmlView &p_view, NodeId p_part, const String
 	dom.set_attribute(p_part, attr_style(), p_style);
 }
 
-void FormControls::sync_parts(HtmlView &p_view) {
-	Dom &dom = p_view.dom;
-	if (dom.get_version() == parts_version) {
-		return;
+// Does the change the DOM logged for p_touch stay inside the controls it sits in? Marks those controls (and a select around an option)
+// in r_dirty and says yes, or says no when it can reach other controls: a form, fieldset or datalist, a radio (its group), or the
+// attributes that decide group, owner, list and kind.
+bool FormControls::_touch_is_local(const Dom &p_dom, const Touch &p_touch, HashSet<NodeId> &r_dirty) {
+	static const StringName t_progress("progress"), t_meter("meter"), t_input("input"), t_textarea("textarea"), t_form("form"), t_fieldset("fieldset"),
+			t_datalist("datalist"), t_legend("legend"), n_name("name"), n_form("form"), n_list("list"), n_type("type"), n_style("style");
+	if (!p_dom.is_alive(p_touch.node)) {
+		return false;
 	}
-	LocalVector<NodeId> hosts;
-	LocalVector<NodeId> controls;
-	LocalVector<NodeId> forms_seen;
-	for (NodeId i = 1; i < dom.size(); i++) {
-		if (!dom.is_alive(i)) {
+	const Node &n = p_dom.get(p_touch.node);
+	if (n.internal && n.type == NODE_ELEMENT && p_touch.name == n_style) {
+		return true; // a part's size or flex-grow, written by sync_parts() and fit_parts(): nothing a control is made from
+	}
+	if (n.type == NODE_ELEMENT) {
+		if (n.tag == t_form || n.tag == t_fieldset || n.tag == t_datalist || n.tag == t_legend) {
+			return false;
+		}
+		if (p_touch.name == n_name || p_touch.name == n_form || p_touch.name == n_list || p_touch.name == n_type) {
+			return false;
+		}
+		if (n.tag == t_input && kind_of(p_dom, p_touch.node) == KIND_RADIO) {
+			return false;
+		}
+	}
+	for (NodeId a = p_touch.node; a != INVALID_NODE; a = p_dom.get(a).parent) {
+		const StringName &tag = p_dom.get(a).tag;
+		if (tag == t_datalist) {
+			return false;
+		}
+		if (tag == tag_select() || tag == t_input || tag == t_textarea || tag == t_progress || tag == t_meter) {
+			if (!p_dom.get(a).internal) {
+				r_dirty.insert(a);
+			}
+		}
+	}
+	return true;
+}
+
+void FormControls::_sync_host(HtmlView &p_view, NodeId p_host) {
+	Dom &dom = p_view.dom;
+	const StringName tag = dom.get(p_host).tag;
+	if (tag == tag_select()) {
+		_sync_select(p_view, p_host);
+	} else if (tag == StringName("input")) {
+		_sync_input(p_view, p_host);
+	} else if (tag == StringName("progress")) {
+		_sync_progress(p_view, p_host);
+	} else {
+		_sync_meter(p_view, p_host);
+	}
+}
+
+void FormControls::_rescan_controls(const Dom &p_dom) {
+	hosts_cache.clear();
+	controls_cache.clear();
+	forms_cache.clear();
+	for (NodeId i = 1; i < p_dom.size(); i++) {
+		if (!p_dom.is_alive(i)) {
 			continue;
 		}
-		const Node &n = dom.get(i);
+		const Node &n = p_dom.get(i);
 		if (n.type != NODE_ELEMENT || n.internal) {
 			continue;
 		}
 		static const StringName t_progress("progress"), t_meter("meter"), t_input("input"), t_textarea("textarea"), t_form("form");
 		if (n.tag == t_form) {
-			forms_seen.push_back(i);
+			forms_cache.push_back(i);
 		} else if (n.tag == t_input || n.tag == t_textarea || n.tag == tag_select()) {
-			controls.push_back(i);
-			_remember_defaults(dom, i);
+			controls_cache.push_back(i);
+			_remember_defaults(p_dom, i);
 		}
 		if (n.tag == tag_select() || n.tag == t_progress || n.tag == t_meter || n.tag == t_input) {
-			hosts.push_back(i);
+			hosts_cache.push_back(i);
 		}
 	}
-	select_hosts.clear();
-	list_hosts.clear();
-	for (NodeId h : hosts) {
-		if (!dom.is_alive(h)) {
-			continue;
+}
+
+void FormControls::sync_parts(HtmlView &p_view, bool p_full) {
+	Dom &dom = p_view.dom;
+	if (dom.get_version() == parts_version) {
+		return;
+	}
+	// What changed since the last time: the logged attribute, text and state changes, when every one of them stays inside the controls
+	// it sits in (see _touch_is_local()), else the whole tree is scanned, as it is after any insertion, removal or new node (a long list
+	// of changes counts as one too). A page with forty controls and one slider moving costs one control, not forty.
+	HashSet<NodeId> dirty;
+	bool full = p_full || !parts_cache_valid || dom.touched_overflow();
+	for (uint32_t i = 0; !full && i < dom.get_touched().size(); i++) {
+		full = !_touch_is_local(dom, dom.get_touched()[i], dirty);
+	}
+	if (!full && popup_node != popup_synced) {
+		// The picker of one select opened or closed: the select shows it.
+		if (popup_node != INVALID_NODE) {
+			dirty.insert(popup_node);
 		}
-		const StringName tag = dom.get(h).tag;
-		if (tag == tag_select()) {
-			_sync_select(p_view, h);
-		} else if (tag == StringName("input")) {
-			_sync_input(p_view, h);
-		} else if (tag == StringName("progress")) {
-			_sync_progress(p_view, h);
-		} else {
-			_sync_meter(p_view, h);
+		if (popup_synced != INVALID_NODE) {
+			dirty.insert(popup_synced);
 		}
 	}
-	sync_validity(p_view, controls, forms_seen);
+	sync_stats_hosts = 0;
+	if (full) {
+		_rescan_controls(dom);
+		select_hosts.clear();
+		list_hosts.clear();
+		for (NodeId h : hosts_cache) {
+			if (dom.is_alive(h)) {
+				sync_stats_hosts++;
+				_sync_host(p_view, h);
+			}
+		}
+		sync_validity(p_view, controls_cache, forms_cache);
+		sync_stats_full++;
+	} else {
+		for (NodeId h : hosts_cache) {
+			if (!dirty.has(h) || !dom.is_alive(h)) {
+				continue;
+			}
+			select_hosts.erase(h);
+			list_hosts.erase(h);
+			sync_stats_hosts++;
+			_sync_host(p_view, h);
+		}
+		LocalVector<NodeId> forms_to_check;
+		for (NodeId c : controls_cache) {
+			if (!dirty.has(c) || !dom.is_alive(c)) {
+				continue;
+			}
+			const bool was_invalid = (dom.get(c).state & STATE_INVALID) != 0;
+			update_validity(p_view, c);
+			if (was_invalid != ((dom.get(c).state & STATE_INVALID) != 0)) {
+				const NodeId f = find_form(dom, c);
+				if (f != INVALID_NODE && !forms_to_check.has(f)) {
+					forms_to_check.push_back(f);
+				}
+			}
+		}
+		for (NodeId f : forms_to_check) {
+			if (!dom.is_alive(f)) {
+				continue;
+			}
+			bool invalid = false;
+			for (NodeId n : controls_cache) {
+				if (dom.is_alive(n) && find_form(dom, n) == f && (dom.get(n).state & STATE_INVALID)) {
+					invalid = true;
+					break;
+				}
+			}
+			dom.set_state(f, STATE_INVALID, invalid);
+		}
+		sync_stats_incremental++;
+	}
 	if (bubble_node != INVALID_NODE && dom.is_alive(bubble_node, bubble_generation)) {
 		_sync_bubble(p_view, bubble_node);
 	}
@@ -272,6 +378,9 @@ void FormControls::sync_parts(HtmlView &p_view) {
 		popup_node = INVALID_NODE;
 		popup_highlight = INVALID_NODE;
 	}
+	popup_synced = popup_node;
+	parts_cache_valid = true;
+	dom.clear_touched(); // what this wrote is not a change for the next sync_parts() to look at
 	parts_version = dom.get_version();
 }
 

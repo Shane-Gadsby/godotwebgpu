@@ -114,7 +114,7 @@ void Dom::clear() {
 		top_layer_version++;
 	}
 	implicit_anchors.clear();
-	version++;
+	_bump_unlogged();
 }
 
 // ---- Top layer ----
@@ -132,7 +132,7 @@ void Dom::top_layer_add(NodeId p_element) {
 	top_layer_version++;
 	set_state(p_element, STATE_TOP_LAYER, true);
 	_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
-	version++;
+	_bump_unlogged();
 }
 
 void Dom::top_layer_remove(NodeId p_element) {
@@ -146,7 +146,7 @@ void Dom::top_layer_remove(NodeId p_element) {
 		set_state(p_element, STATE_TOP_LAYER, false);
 		_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
 	}
-	version++;
+	_bump_unlogged();
 }
 
 void Dom::set_implicit_anchor(NodeId p_element, NodeId p_anchor) {
@@ -154,7 +154,7 @@ void Dom::set_implicit_anchor(NodeId p_element, NodeId p_anchor) {
 	if (p_anchor == INVALID_NODE) {
 		if (implicit_anchors.erase(p_element)) {
 			_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
-			version++;
+			_bump_unlogged();
 		}
 		return;
 	}
@@ -164,7 +164,7 @@ void Dom::set_implicit_anchor(NodeId p_element, NodeId p_anchor) {
 	}
 	implicit_anchors[p_element] = p_anchor;
 	_mark_dirty_up(p_element, DIRTY_LAYOUT | DIRTY_PAINT);
-	version++;
+	_bump_unlogged();
 }
 
 NodeId Dom::get_implicit_anchor(NodeId p_element) const {
@@ -333,7 +333,7 @@ NodeId Dom::_alloc_node(NodeType p_type) {
 	nodes[id].generation = generation;
 	nodes[id].type = p_type;
 	nodes[id].dirty = DIRTY_ALL_OWN;
-	version++;
+	_bump_unlogged();
 	return id;
 }
 
@@ -551,7 +551,7 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	}
 	_invalidate_dir_auto_from(p_parent);
 	id_index_dirty = true;
-	version++;
+	_bump_unlogged();
 }
 
 void Dom::remove_child(NodeId p_child) {
@@ -577,7 +577,7 @@ void Dom::remove_child(NodeId p_child) {
 	}
 	_invalidate_dir_auto_from(parent);
 	id_index_dirty = true;
-	version++;
+	_bump_unlogged();
 }
 
 void Dom::destroy_subtree(NodeId p_node) {
@@ -599,7 +599,7 @@ void Dom::destroy_subtree(NodeId p_node) {
 		free_list.push_back(n);
 	}
 	id_index_dirty = true;
-	version++;
+	_bump_unlogged();
 }
 
 // ---- Attributes ----
@@ -710,7 +710,7 @@ void Dom::set_attribute(NodeId p_node, const StringName &p_name, const String &p
 		localization_generation++;
 		_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 	}
-	version++;
+	_bump_touched(p_node, name);
 }
 
 void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
@@ -739,7 +739,7 @@ void Dom::remove_attribute(NodeId p_node, const StringName &p_name) {
 				localization_generation++;
 				_mark_subtree_dirty(p_node, DIRTY_LAYOUT | DIRTY_PAINT);
 			}
-			version++;
+			_bump_touched(p_node, name);
 			return;
 		}
 	}
@@ -774,7 +774,7 @@ void Dom::set_text(NodeId p_node, const String &p_text) {
 	if (nodes[p_node].type == NODE_TEXT && nodes[p_node].parent != INVALID_NODE) {
 		_invalidate_dir_auto_from(nodes[p_node].parent);
 	}
-	version++;
+	_bump_touched(p_node, StringName());
 }
 
 const String &Dom::get_display_text(NodeId p_text_node) const {
@@ -904,7 +904,7 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	n.state = next;
 	// Selectors read state; whether it changes a box or only paint is for the style engine to say after it recomputes.
 	_mark_dirty_up(p_node, DIRTY_STYLE);
-	version++;
+	_bump_touched(p_node, StringName());
 }
 
 void Dom::set_view_transition(bool p_active, const Vector<String> &p_types) {
