@@ -759,10 +759,16 @@ TEST_CASE("[HtmlUI][Lottie] the colours of an old file are put on a 0 to 1 scale
 	CHECK(fixed.contains("\"e\":[1,1,1,1]"));
 	CHECK(fixed.contains("\"ty\":4")); // integers stay integers
 	CHECK_FALSE(fixed.contains("\"ty\":4.0"));
-	// 4.1.9 and later, and a file with no version, keep their colours.
-	for (const char *keep : { "4.1.9", "4.4.0", "5.7.0", "" }) {
+	// 4.1.9 and later, and a file with no version, keep their colours (and 4.4.18 and later their paths as they are).
+	for (const char *keep : { "4.4.18", "5.7.0", "" }) {
 		const CharString newer = String(old_file).replace("4.0.0", keep).utf8();
 		CHECK_FALSE(LottieJson::normalise_legacy_colours((const uint8_t *)newer.get_data(), newer.length(), out));
+	}
+	{
+		// 4.1.9 up to 4.4.17 keep their colours but still get their paths closed.
+		const CharString mid = String(old_file).replace("4.0.0", "4.4.0").utf8();
+		REQUIRE(LottieJson::normalise_legacy_colours((const uint8_t *)mid.get_data(), mid.length(), out));
+		CHECK(String::utf8((const char *)out.ptr(), out.size()).contains("\"k\":[255,0,51,255]"));
 	}
 	for (const char *below : { "3.1.6", "4.1.8", "4.0.9" }) {
 		const CharString older = String(old_file).replace("4.0.0", below).utf8();
@@ -771,6 +777,42 @@ TEST_CASE("[HtmlUI][Lottie] the colours of an old file are put on a 0 to 1 scale
 	// A path's vertices are "v" too, but arrays: the version is only the string one.
 	const Vector<uint8_t> circle = read_sample("circle");
 	CHECK_FALSE(LottieJson::normalise_legacy_colours(circle.ptr(), circle.size(), out));
+}
+
+// Task 258 (user look): the dalek's eye and plunger came out with a straight chord across them. An old file says a path is closed on the
+// shape (`"closed"`) or the mask (`"cl"`), and ThorVG reads the flag from the path; the closing curve of an ellipse was left out.
+static String old_ellipse_file(const String &p_version) {
+	// A 60 px ring: four vertices with the usual tangents, stroked white 8 px wide, no fill.
+	return "{\"v\":\"" + p_version + "\",\"fr\":30,\"ip\":0,\"op\":30,\"w\":100,\"h\":100,\"layers\":[{\"ty\":4,\"ind\":0,\"ip\":0,\"op\":30,\"st\":0,"
+									 "\"ks\":{\"o\":{\"k\":100},\"r\":{\"k\":0},\"p\":{\"k\":[50,50,0]},\"a\":{\"k\":[0,0,0]},\"s\":{\"k\":[100,100,100]}},"
+									 "\"shapes\":[{\"ty\":\"gr\",\"it\":[{\"ty\":\"sh\",\"closed\":true,\"ks\":{\"k\":{\"i\":[[0,-16.6],[16.6,0],[0,16.6],[-16.6,0]],\"o\":[[0,16.6],[-16.6,0],[0,-16.6],[16.6,0]],"
+									 "\"v\":[[30,0],[0,30],[-30,0],[0,-30]]}}},{\"ty\":\"st\",\"c\":{\"k\":[255,255,255,255]},\"o\":{\"k\":100},\"w\":{\"k\":8},\"lc\":1,\"lj\":1,\"ml\":10},"
+									 "{\"ty\":\"tr\",\"p\":{\"k\":[0,0]},\"a\":{\"k\":[0,0]},\"s\":{\"k\":[100,100]},\"r\":{\"k\":0},\"o\":{\"k\":100}}]}]}]}";
+}
+
+TEST_CASE("[HtmlUI][Lottie] a path an old file calls closed is closed, so an ellipse keeps its last curve") {
+	SKIP_WITHOUT_LOTTIE();
+	LottiePlayer p;
+	const CharString old_text = old_ellipse_file("3.1.6").utf8();
+	REQUIRE(p.load((const uint8_t *)old_text.get_data(), old_text.length()) == OK);
+	REQUIRE(p.get_texture(Vector2i(100, 100)).is_valid());
+	const Ref<Image> img = p.get_image();
+	// The last curve runs from the top vertex (50, 20) to the right one (80, 50): the quadrant at the upper right, 45 degrees through it.
+	CHECK(img->get_pixel(71, 29).a > 0.9f);
+	CHECK(img->get_pixel(50, 50).a < 0.1f); // a stroke, no fill: the middle is empty, not a chord's fill
+	CHECK(img->get_pixel(29, 71).a > 0.9f); // the opposite side, which was drawn before
+	// The same text from a version that already says it in the path is left alone, and draws the same.
+	Vector<uint8_t> out;
+	const CharString new_text = old_ellipse_file("5.7.0").utf8();
+	CHECK_FALSE(LottieJson::normalise_legacy_colours((const uint8_t *)new_text.get_data(), new_text.length(), out));
+}
+
+TEST_CASE("[HtmlUI][Lottie] the dalek's eye is a whole ring and disc, not cut by a chord") {
+	SKIP_WITHOUT_LOTTIE();
+	const Ref<Image> img = draw_frame("dalek", 100, Vector2i(960, 540));
+	// Upper right of the eye's disc and ring, white in lottie-web's picture; ThorVG drew the chord's black there.
+	CHECK(img->get_pixel(470, 99).r > 0.9f);
+	CHECK(img->get_pixel(471, 100).r > 0.9f);
 }
 
 // Task 258: a text layer set in glyph outlines kept in the file ("chars": the way exporters embed a font) draws; a font that is only

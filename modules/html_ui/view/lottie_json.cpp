@@ -70,23 +70,38 @@ Vector<uint8_t> LottieJson::stringify(const Variant &p_value) {
 	return out;
 }
 
-// lottie-web's checkVersion(): whether the version string is below 4.1.9 (an equal or missing version is not).
-static bool is_legacy_version(const String &p_version) {
+// lottie-web's checkVersion(): whether the version string is below p_minimum (an equal or missing version is not).
+static bool is_below_version(const String &p_version, const int (&p_minimum)[3]) {
 	const Vector<String> parts = p_version.split(".");
 	if (parts.is_empty() || p_version.is_empty()) {
 		return false;
 	}
-	const int minimum[3] = { 4, 1, 9 };
 	for (int i = 0; i < 3; i++) {
 		const int have = i < parts.size() ? parts[i].to_int() : 0;
-		if (minimum[i] > have) {
+		if (p_minimum[i] > have) {
 			return true;
 		}
-		if (have > minimum[i]) {
+		if (have > p_minimum[i]) {
 			return false;
 		}
 	}
 	return false;
+}
+
+// What an old file needs, by the version it names: colours on a 0 to 1 scale (below 4.1.9) and its paths marked closed (below 4.4.18).
+struct Legacy {
+	bool colours = false;
+	bool closing = false;
+	bool any() const { return colours || closing; }
+};
+
+static Legacy legacy_of(const String &p_version) {
+	static const int colours_from[3] = { 4, 1, 9 };
+	static const int closing_from[3] = { 4, 4, 18 };
+	Legacy l;
+	l.colours = is_below_version(p_version, colours_from);
+	l.closing = is_below_version(p_version, closing_from);
+	return l;
 }
 
 static void divide_colour(Variant &r_colour) {
@@ -100,7 +115,44 @@ static void divide_colour(Variant &r_colour) {
 	r_colour = c;
 }
 
-static void fix_shapes(Array &r_shapes) {
+// An old file says a path is closed on the shape (`"closed"`) or the mask (`"cl"`), not in the path itself, where ThorVG reads it:
+// a closed ellipse came out with its last segment a straight chord (lottie-web's checkShapes() puts the flag in, below 4.4.18).
+static void set_path_closed(Variant &r_path_property, bool p_closed) {
+	if (r_path_property.get_type() != Variant::DICTIONARY) {
+		return;
+	}
+	Dictionary prop = r_path_property;
+	Variant k = prop.get("k", Variant());
+	if (k.get_type() == Variant::DICTIONARY) {
+		Dictionary path = k;
+		if (path.has("i")) {
+			path["c"] = p_closed;
+			prop["k"] = path;
+		}
+	} else if (k.get_type() == Variant::ARRAY) {
+		Array keys = k;
+		for (int j = 0; j < keys.size(); j++) {
+			if (keys[j].get_type() != Variant::DICTIONARY) {
+				continue;
+			}
+			Dictionary key = keys[j];
+			for (const char *which : { "s", "e" }) {
+				if (key.has(which) && key[which].get_type() == Variant::ARRAY && Array(key[which]).size() > 0 && Array(key[which])[0].get_type() == Variant::DICTIONARY) {
+					Array values = key[which];
+					Dictionary path = values[0];
+					path["c"] = p_closed;
+					values[0] = path;
+					key[which] = values;
+				}
+			}
+			keys[j] = key;
+		}
+		prop["k"] = keys;
+	}
+	r_path_property = prop;
+}
+
+static void fix_shapes(Array &r_shapes, const Legacy &p_legacy) {
 	for (int i = 0; i < r_shapes.size(); i++) {
 		if (r_shapes[i].get_type() != Variant::DICTIONARY) {
 			continue;
@@ -109,9 +161,13 @@ static void fix_shapes(Array &r_shapes) {
 		const String type = shape.get("ty", "");
 		if (type == "gr") {
 			Array items = shape.get("it", Array());
-			fix_shapes(items);
+			fix_shapes(items, p_legacy);
 			shape["it"] = items;
-		} else if ((type == "fl" || type == "st") && shape.has("c") && shape["c"].get_type() == Variant::DICTIONARY) {
+		} else if (type == "sh" && p_legacy.closing && shape.has("ks")) {
+			Variant ks = shape["ks"];
+			set_path_closed(ks, bool(shape.get("closed", false)));
+			shape["ks"] = ks;
+		} else if (p_legacy.colours && (type == "fl" || type == "st") && shape.has("c") && shape["c"].get_type() == Variant::DICTIONARY) {
 			Dictionary colour = shape["c"];
 			Variant k = colour.get("k", Variant());
 			if (k.get_type() == Variant::ARRAY && Array(k).size() > 0 && Array(k)[0].get_type() == Variant::DICTIONARY && Dictionary(Array(k)[0]).has("i")) {
@@ -146,7 +202,7 @@ static void fix_shapes(Array &r_shapes) {
 	}
 }
 
-static void fix_layers(Array &r_layers) {
+static void fix_layers(Array &r_layers, const Legacy &p_legacy) {
 	for (int i = 0; i < r_layers.size(); i++) {
 		if (r_layers[i].get_type() != Variant::DICTIONARY) {
 			continue;
@@ -154,8 +210,22 @@ static void fix_layers(Array &r_layers) {
 		Dictionary layer = r_layers[i];
 		if (int(layer.get("ty", 0)) == 4 && layer.has("shapes")) {
 			Array shapes = layer["shapes"];
-			fix_shapes(shapes);
+			fix_shapes(shapes, p_legacy);
 			layer["shapes"] = shapes;
+			r_layers[i] = layer;
+		}
+		if (p_legacy.closing && layer.has("masksProperties") && layer["masksProperties"].get_type() == Variant::ARRAY) {
+			Array masks = layer["masksProperties"];
+			for (int j = 0; j < masks.size(); j++) {
+				if (masks[j].get_type() == Variant::DICTIONARY && Dictionary(masks[j]).has("pt")) {
+					Dictionary mask = masks[j];
+					Variant pt = mask["pt"];
+					set_path_closed(pt, bool(mask.get("cl", false)));
+					mask["pt"] = pt;
+					masks[j] = mask;
+				}
+			}
+			layer["masksProperties"] = masks;
 			r_layers[i] = layer;
 		}
 	}
@@ -183,7 +253,7 @@ bool LottieJson::normalise_legacy_colours(const uint8_t *p_data, size_t p_size, 
 		start++;
 	}
 	const int end = text.find_char('"', start + 1);
-	if (end < 0 || !is_legacy_version(text.substr(start + 1, end - start - 1))) {
+	if (end < 0 || !legacy_of(text.substr(start + 1, end - start - 1)).any()) {
 		return false;
 	}
 	Ref<JSON> json;
@@ -192,18 +262,19 @@ bool LottieJson::normalise_legacy_colours(const uint8_t *p_data, size_t p_size, 
 		return false;
 	}
 	Dictionary root = json->get_data();
-	if (!is_legacy_version(String(root.get("v", "")))) {
+	const Legacy legacy = legacy_of(String(root.get("v", "")));
+	if (!legacy.any()) {
 		return false; // that "v" was not the file's own
 	}
 	Array layers = root.get("layers", Array());
-	fix_layers(layers);
+	fix_layers(layers, legacy);
 	root["layers"] = layers;
 	Array assets = root.get("assets", Array());
 	for (int i = 0; i < assets.size(); i++) {
 		if (assets[i].get_type() == Variant::DICTIONARY && Dictionary(assets[i]).has("layers")) {
 			Dictionary asset = assets[i];
 			Array inner = asset["layers"];
-			fix_layers(inner);
+			fix_layers(inner, legacy);
 			asset["layers"] = inner;
 			assets[i] = asset;
 		}
