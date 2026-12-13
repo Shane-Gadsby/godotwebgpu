@@ -73,6 +73,7 @@ struct ParagraphCacheStats {
 	int64_t shared_hits = 0; // hits on a paragraph somebody else was holding at the time
 	int32_t entries = 0;
 	int32_t held = 0; // paragraphs with at least one holder
+	int64_t font_keys_computed = 0; // paragraph_font_key() calls that had to hash the font again (the rest answered from what it knew)
 };
 ParagraphCacheStats paragraph_cache_stats();
 // Off: nothing is shared or kept, every paragraph is shaped afresh (for measuring what the cache gains; on by default).
