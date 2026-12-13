@@ -240,7 +240,11 @@ public:
 		CHILD_REBUILD_INSERT, // the child has none and gets one
 		CHILD_REBUILD_NOTHING, // it has none and gets none
 	};
-	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index);
+	// p_child is INVALID_NODE when children went from the owner and none came (p_gone: the boxes of the ones that went, see find_gone_children());
+	// with a p_child, p_gone are boxes taken out as well as the one that comes.
+	ChildRebuild plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone = nullptr);
+	ChildRebuild plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index);
+	void find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone);
 	BoxId rebuild_child(BoxId p_owner, NodeId p_child);
 	void get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out);
 	void set_child_boxes(BoxId p_owner, const LocalVector<BoxId> &p_children);

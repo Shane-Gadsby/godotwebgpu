@@ -33,6 +33,7 @@
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_perf.h"
+#include "modules/html_ui/tests/test_html_ui_perf_incremental.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -114,6 +115,10 @@ static Vector<PageSpec> perf_pages() {
 	list.html = "<html><body>" + TestHtmlUIPerf::build_list_html(2000) + "</body></html>";
 	list.css = TestHtmlUIPerf::build_list_css().replace("PerfInter", "sans-serif");
 	pages.push_back(list);
+	PageSpec plain = list; // the same rows with no structural selector (:nth-child, :first-child) to restyle after a change of the child list
+	plain.name = "2,000 row list, no structural selectors";
+	plain.css = plain.css.replace(".entry:nth-child(odd) { background: #181e2b; }", "").replace(".entry:first-child { border-top: 1px solid #44506c; }", "");
+	pages.push_back(plain);
 	return pages;
 }
 
@@ -148,53 +153,137 @@ TEST_CASE("[HtmlUI][Perf][LayoutPrereq] a child added to and taken from a big ow
 		print_line("| edit                                                       |   total |   style |  layout |   other |");
 	}
 	{
-		// 100 rows of the game UI: a div appended to the list, then removed again.
+		// 100 rows of the game UI: a div appended to the list, and taken from it.
 		HtmlView *view = load_page(perf_pages()[0]);
 		Ref<HtmlElement> list = view->get_element_by_id("list");
 		Ref<HtmlElement> added;
-		const Row add = measure(view, RUNS, [&](int i) {
-			if ((i & 1) == 0) {
-				added = view->create_element("div");
-				added->set_attribute("class", "row");
-				added->set_text_content("a new quest");
-				list->append_child(added);
-			} else {
+		auto make = [&]() {
+			added = view->create_element("div");
+			added->set_attribute("class", "row");
+			added->set_text_content("a new quest");
+		};
+		const Row add = measure(view, RUNS, [&](int) {
+			if (added.is_valid()) {
 				added->remove();
+				view->update_now();
 			}
+			make();
+			list->append_child(added);
+		});
+		const Row rem = measure(view, RUNS, [&](int) {
+			make();
+			list->append_child(added);
+			view->update_now();
+			added->remove();
 		});
 		if (print) {
-			print_row("game UI, a row appended to the 100 row list / removed", add);
+			print_row("game UI, a row appended to the 100 row list", add);
+			print_row("game UI, a row removed from the 100 row list", rem);
 		}
 		CHECK(add.total > 0.0);
 		memdelete(view);
 	}
-	{
-		// 2,000 list items: one appended to the <ul> and removed again; one hidden and shown (the control that already rebuilds alone).
-		HtmlView *view = load_page(perf_pages()[1]);
+	for (int which = 1; which <= 2; which++) {
+		// 2,000 list items: one appended to the <ul>, and taken from it; one hidden and shown (the control that already rebuilds alone).
+		const PageSpec pg = perf_pages()[which];
+		HtmlView *view = load_page(pg);
 		Ref<HtmlElement> list = view->get_element_by_id("board");
 		Ref<HtmlElement> added;
-		const Row add = measure(view, RUNS, [&](int i) {
-			if ((i & 1) == 0) {
-				added = view->create_element("li");
-				added->set_attribute("class", "entry");
-				added->set_text_content("a new entry");
-				list->append_child(added);
-			} else {
+		auto make = [&]() {
+			added = view->create_element("li");
+			added->set_attribute("class", "entry");
+			added->set_text_content("a new entry");
+		};
+		const uint32_t inc0 = view->get_layout_tree().incremental_layouts, own0 = view->get_layout_tree().owner_rebuilds;
+		const Row add = measure(view, RUNS, [&](int) {
+			if (added.is_valid()) {
 				added->remove();
+				view->update_now();
 			}
+			make();
+			list->append_child(added);
 		});
+		const Row rem = measure(view, RUNS, [&](int) {
+			make();
+			list->append_child(added);
+			view->update_now();
+			added->remove();
+		});
+		const uint32_t inc1 = view->get_layout_tree().incremental_layouts, own1 = view->get_layout_tree().owner_rebuilds;
+		if (print) {
+			print_line(vformat("(the <li> edits, with the ones that are not timed: %d layouts incremental, %d owners rebuilt whole)", (int)(inc1 - inc0), (int)(own1 - own0)));
+		}
 		Ref<HtmlElement> row = view->get_element_by_id("e1500");
 		const Row hide = measure(view, RUNS, [&](int i) { row->set_attribute("class", (i & 1) == 0 ? "entry gone" : "entry"); });
 		Ref<HtmlElement> mid = view->get_element_by_id("e1000");
 		const Row edit = measure(view, RUNS, [&](int i) { mid->set_attribute("class", (i & 1) == 0 ? "entry tall" : "entry"); });
 		if (print) {
-			print_row("2,000 row list, an <li> appended to the <ul> / removed", add);
-			print_row("2,000 row list, row 1500 hidden / shown (control)", hide);
-			print_row("2,000 row list, row 1000 taller / back (control)", edit);
+			print_row(String(pg.name) + ", an <li> appended to the <ul>", add);
+			print_row(String(pg.name) + ", an <li> removed from the <ul>", rem);
+			print_row(String(pg.name) + ", row 1500 hidden / shown (control)", hide);
+			print_row(String(pg.name) + ", row 1000 taller / back (control)", edit);
 		}
 		CHECK(add.total > 0.0);
 		memdelete(view);
 	}
+}
+
+// A child that is added to or taken from an owner is built (or doomed) alone: the siblings keep their boxes and their layout cache, and
+// the result equals a layout from scratch. `owners` is how many owners were rebuilt whole: it must not move on the edits that go child by
+// child (task 303).
+TEST_CASE("[HtmlUI][Perf][Incremental] a child added to or taken from an owner is rebuilt alone") {
+	using namespace TestHtmlUIIncremental;
+	String rows = "<div id='ow' class='card'>";
+	for (int i = 0; i < 30; i++) {
+		rows += vformat("<div id='r%d' class='item'>row %d</div>", i, i);
+	}
+	rows += "</div><div id='after' class='card'>after</div>";
+	IncPage page(rows, "");
+	CHECK(page.diff_from_scratch().is_empty());
+	auto check = [&](const String &p_what) {
+		page.update();
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("%s: %s", p_what, d));
+	};
+	auto make_row = [&](const char *p_text) {
+		NodeId e = page.dom.create_element("div");
+		page.dom.set_attribute(e, "class", "item");
+		page.dom.append_child(e, page.dom.create_text(p_text));
+		return e;
+	};
+	const uint32_t owners0 = page.tree.owner_rebuilds;
+	const uint32_t inserted0 = page.tree.child_kind_counts[2];
+	const uint32_t removed0 = page.tree.child_kind_counts[1];
+	const uint32_t inc0 = page.tree.incremental_layouts;
+
+	page.dom.append_child(page.id("ow"), make_row("appended"));
+	check("append at the end");
+	page.dom.insert_before(page.id("ow"), make_row("inserted"), page.id("r10"));
+	check("insert in the middle");
+	page.dom.destroy_subtree(page.id("r3"));
+	check("remove from the middle");
+	page.dom.destroy_subtree(page.dom.get(page.id("ow")).last_child);
+	check("remove the last");
+	page.dom.destroy_subtree(page.id("r0"));
+	check("remove the first");
+	page.dom.destroy_subtree(page.id("r4"));
+	page.dom.destroy_subtree(page.id("r5"));
+	check("remove two");
+	page.dom.append_child(page.id("ow"), make_row(LONG_TEXT));
+	check("append a tall one");
+	page.dom.set_attribute(page.id("r8"), "style", "display: none");
+	check("hide one");
+	page.dom.append_child(page.id("ow"), make_row("after the hidden one"));
+	check("append beside a hidden one");
+
+	CHECK_MESSAGE(page.tree.owner_rebuilds == owners0, vformat("%d owners were rebuilt whole", (int)(page.tree.owner_rebuilds - owners0)));
+	CHECK_MESSAGE(page.tree.child_kind_counts[2] - inserted0 >= 4, "children were not inserted one by one");
+	CHECK_MESSAGE(page.tree.child_kind_counts[1] - removed0 >= 4, "children were not removed one by one");
+	CHECK(page.tree.incremental_layouts - inc0 >= 9);
+
+	// Random edits on the same page, with the same check.
+	run_random("owner of rows", rows, 77, 150, false);
+	run_random("owner of rows, risky", rows, 78, 100, true);
 }
 
 } // namespace TestHtmlUILayoutPerf

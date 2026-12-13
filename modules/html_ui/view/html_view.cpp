@@ -640,7 +640,7 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
-			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 		}
 	}
 	r_flags = flags;
