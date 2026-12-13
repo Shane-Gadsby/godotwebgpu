@@ -2060,7 +2060,7 @@ static void draw_miter_corners(const RID &p_font, const RID &p_canvas, int p_siz
 // TextServer::shaped_text_draw() (servers/text/text_server.cpp, horizontal text, no clipping), except that with p_msdf each glyph
 // is drawn from the MSDF twin of its font when there is one. Layout shaped the text with the bitmap fonts, so the glyph indices and
 // positions are the ones they have; the twin is the same face with the multichannel signed distance field on.
-void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx, bool p_union) {
+void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline, float p_scale, const GlyphFxDraw *p_fx, bool p_union, int p_glyph_from, int p_glyph_to) {
 	if (!p_pos.is_finite() || Math::abs(p_pos.x) > 1e8f || Math::abs(p_pos.y) > 1e8f) {
 		return; // A position the text server turns into integers (glyph index bits): nothing to see there anyway.
 	}
@@ -2087,7 +2087,9 @@ void CanvasPainter::_draw_glyphs(const RID &p_shaped, const RID &p_canvas, const
 			last_to = FontResolver::msdf_twin_rid(font);
 		}
 		for (int j = 0; j < p_glyph.repeat; j++) {
-			if (p_glyph.font_rid.is_valid()) {
+			// (a glyph outside the range still moves the pen)
+			const bool in_range = p_index < 0 ? p_glyph_to < 0 : (p_index >= p_glyph_from && (p_glyph_to < 0 || p_index < p_glyph_to));
+			if (in_range && p_glyph.font_rid.is_valid()) {
 				Color color = p_color;
 				bool turned = false;
 				bool shown = true;
@@ -2577,6 +2579,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 		cur_digest = hfloat(cur_digest, p_op.stroke_width);
 		cur_digest = hbytes(cur_digest, &p_op.stroke_color, sizeof(Color));
 		cur_digest = hmix(cur_digest, (p_op.stroke_first ? 1 : 0) | (p_op.text_part << 1));
+		cur_digest = hmix(cur_digest, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
 		const Glyph *glyphs = TS->shaped_text_get_glyphs(frag.shaped);
 		const int64_t glyph_count = TS->shaped_text_get_glyph_count(frag.shaped);
 		for (int64_t g = 0; g < glyph_count; g++) {
@@ -2690,7 +2693,7 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			stroke_fx.alpha_only = true;
 			stroke_fx.all_visible = fx_all_visible;
 		}
-		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr, p_op.text_part == 1);
+		_draw_glyphs(p_shaped, run, p_origin, p_op.stroke_color, false, n, scale, fx_states && p_use_fx ? &stroke_fx : nullptr, p_op.text_part == 1, p_use_fx ? p_op.glyph_from : 0, p_use_fx ? p_op.glyph_to : -1); // (the ellipsis is a text of its own: the range is of the line's glyphs)
 		rs_text->canvas_item_add_set_transform(run, base_transform);
 	};
 	auto draw_stroke = [&]() { draw_stroke_of(frag.shaped, origin, true); };
@@ -2719,13 +2722,13 @@ void CanvasPainter::_draw_text(const PaintOp &p_op) {
 			const float ellipsis_x = frag.ellipsis_leading ? -(float)TS->shaped_text_get_width(ellipsis) : frag.rect.size.x;
 			// The ellipsis is text like the rest: -webkit-text-stroke strokes it, on the same side of the fill.
 			const Vector2 ellipsis_origin = origin + Vector2(ellipsis_x, 0);
-			if (p_op.stroke_first) {
+			if (p_op.stroke_first && p_op.glyph_to < 0) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
 			if (do_rest) {
 				_draw_glyphs(ellipsis, run, ellipsis_origin, p_op.color, msdf);
 			}
-			if (!p_op.stroke_first) {
+			if (!p_op.stroke_first && p_op.glyph_to < 0) {
 				draw_stroke_of(ellipsis, ellipsis_origin, false);
 			}
 			TS->free_rid(ellipsis);
@@ -2855,6 +2858,7 @@ uint64_t CanvasPainter::_hash_op(const PaintOp &p_op) const {
 				h = hfloat(h, p_op.stroke_width);
 				h = hbytes(h, &p_op.stroke_color, sizeof(Color));
 				h = hmix(h, (p_op.stroke_first ? 0x57F1 : 0x57F2) + ((uint64_t)p_op.text_part << 16));
+				h = hmix(h, ((uint64_t)(uint32_t)p_op.glyph_from << 32) | (uint32_t)p_op.glyph_to);
 			}
 			if (!tree || p_op.box >= (BoxId)tree->boxes.size()) {
 				break;

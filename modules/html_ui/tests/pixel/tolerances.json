@@ -120,6 +120,11 @@
   "off": 0.001,
   "mean": 0.05
  },
+ "text_stroke_alpha_overlap": {
+  "channel": 24,
+  "off": 0.015,
+  "mean": 1.0
+ },
  "text_stroke_miter_alpha": {
   "channel": 24,
   "off": 0.011,

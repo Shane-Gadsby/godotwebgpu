@@ -236,7 +236,7 @@ private:
 		bool alpha_only = false; // a text-shadow takes the effects' opacity, not their colour
 		bool all_visible = true; // the whole fragment is shown: its ellipsis and hyphen are too
 	};
-	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false);
+	void _draw_glyphs(const RID &p_shaped, const RID &p_canvas, const Vector2 &p_pos, const Color &p_color, bool p_msdf, float p_outline = 0.0f, float p_scale = 1.0f, const GlyphFxDraw *p_fx = nullptr, bool p_union = false, int p_glyph_from = 0, int p_glyph_to = -1);
 
 public:
 	// Brings the canvas items under p_parent (Control::get_canvas_item()) in line with the list: records what changed, keeps
