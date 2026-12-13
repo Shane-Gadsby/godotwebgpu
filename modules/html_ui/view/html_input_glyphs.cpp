@@ -189,10 +189,41 @@ void HtmlInputDevice::actions_for_event(const Ref<InputEvent> &p_event, Vector<S
 	if (!map || p_event.is_null()) {
 		return;
 	}
-	const TypedArray<StringName> names = map->get_actions();
-	for (int i = 0; i < names.size(); i++) {
-		if (p_event->is_action(names[i])) {
-			r_actions.push_back(names[i]);
+	// An action can match only through an input of the event's own kind, so is_action() (a lookup, a cast and a walk over the
+	// action's inputs, about 0.1 us) is asked only of the actions that have one: a click walked all of a game's actions twice.
+	// The kinds the InputMap matches by class; any other event is asked of every action, as before.
+	enum Kind { KIND_KEY,
+		KIND_MOUSE_BUTTON,
+		KIND_JOY_BUTTON,
+		KIND_JOY_MOTION,
+		KIND_TOUCH,
+		KIND_OTHER };
+	auto kind_of = [](const InputEvent *p_input) {
+		if (Object::cast_to<InputEventKey>(p_input)) {
+			return KIND_KEY;
+		}
+		if (Object::cast_to<InputEventMouseButton>(p_input)) {
+			return KIND_MOUSE_BUTTON;
+		}
+		if (Object::cast_to<InputEventJoypadButton>(p_input)) {
+			return KIND_JOY_BUTTON;
+		}
+		if (Object::cast_to<InputEventJoypadMotion>(p_input)) {
+			return KIND_JOY_MOTION;
+		}
+		if (Object::cast_to<InputEventScreenTouch>(p_input)) {
+			return KIND_TOUCH;
+		}
+		return KIND_OTHER;
+	};
+	const Kind kind = kind_of(p_event.ptr());
+	for (const KeyValue<StringName, InputMap::Action> &action : map->get_action_map()) {
+		bool candidate = kind == KIND_OTHER;
+		for (List<Ref<InputEvent>>::ConstIterator input = action.value.inputs.begin(); !candidate && input != action.value.inputs.end(); ++input) {
+			candidate = kind_of((*input).ptr()) == kind;
+		}
+		if (candidate && p_event->is_action(action.key)) {
+			r_actions.push_back(action.key);
 		}
 	}
 	Ref<InputEventJoypadButton> jb = p_event;
