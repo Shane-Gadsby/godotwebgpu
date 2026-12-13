@@ -36,6 +36,7 @@
 #include "../editor/html_code_problems.h"
 #include "../language/lang_problems.h"
 #include "../language/project_index.h"
+#include "../view/css_style_sheet.h"
 #include "test_html_ui_timing.h"
 
 #include "core/input/input_event.h"
@@ -47,6 +48,7 @@
 #include "scene/gui/tree.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/theme.h"
 #include "tests/display_server_mock.h"
 #include "tests/test_macros.h"
 
@@ -819,6 +821,45 @@ TEST_CASE("[HtmlUI][EditorTools][Problems] a misplaced @import is a problem at i
 	CHECK(fixed("res://p.html", html, Ref<ProjectIndex>(), "css.syntax", "Move @import to the top") == "<html><head><style>\n  @import \"m.css\";\n  .x { color: red; }\n</style></head></html>");
 	// A well placed import has no problem, and the quick fix is not offered for other syntax errors.
 	CHECK_FALSE(problems_of("res://ok.css", "@import \"a.css\";\n.x { color: red; }\n").contains("css.syntax"));
+}
+
+TEST_CASE("[SceneTree][HtmlUI][EditorTools][Problems] what a Theme could not make of its style sheet is listed with the file's own problems, and goes when the sheet is fixed") {
+	const String css = "Button { color: red; }\nPanel { background: conic-gradient(red, blue); }\n";
+	Ref<CssStyleSheet> sheet;
+	sheet.instantiate();
+	sheet->set_source(css);
+	sheet->set_path("res://theme_problem_test.css");
+	Ref<Theme> theme;
+	theme.instantiate();
+	theme->set_stylesheet(sheet);
+	REQUIRE(theme->get_stylesheet_warnings().size() >= 1);
+
+	CodeEdit *edit = make_focused_edit("res://theme_problem_test.css", css);
+	HtmlCodeProblems *problems = HtmlCodeProblems::get_for(edit);
+	settle(edit);
+	REQUIRE_EQ(count_of(problems, "css.theme-sheet"), 1);
+	for (int i = 0; i < problems->get_problem_count(); i++) {
+		if (problems->get_problem(i).code == "css.theme-sheet") {
+			CHECK_EQ(problems->get_problem(i).severity, SEVERITY_WARNING);
+			CHECK(problems->get_problem(i).message.contains("conic-gradient()"));
+			CHECK_EQ(problems->get_problem_position(i).x, 1); // the second line, the rule's declaration
+		}
+	}
+
+	// Another file of the same text is not the Theme's sheet.
+	CodeEdit *other = make_focused_edit("res://some_other.css", css);
+	settle(other);
+	CHECK_EQ(count_of(HtmlCodeProblems::get_for(other), "css.theme-sheet"), 0);
+	close_edit(other);
+
+	// The sheet fixed on disk (here: in its resource): the Theme reads it again and the warning is gone.
+	sheet->set_source("Button { color: red; }\nPanel { background: #202020; }\n");
+	MessageQueue::get_singleton()->flush();
+	CHECK(theme->get_stylesheet_warnings().is_empty());
+	CHECK_EQ(count_of(problems, "css.theme-sheet"), 0);
+	close_edit(edit);
+	theme.unref();
+	sheet.unref();
 }
 
 } // namespace TestHtmlUIProblems

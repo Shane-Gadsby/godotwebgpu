@@ -762,7 +762,8 @@ bool parse_color_function(const String &p_name, TokenReader &p_args, const Style
 		}
 		Vec3 p = { { v[0], v[1], v[2] } };
 		if (space == "srgb") {
-			r_out = from_space(p, SP_SRGB, alpha);
+			// A Theme colour is four floats: above 1 is brighter than the display's white (HDR), which the sheet may keep.
+			r_out = p_ctx.allow_hdr_colors ? Color((float)MAX(v[0], 0.0), (float)MAX(v[1], 0.0), (float)MAX(v[2], 0.0), (float)CLAMP(alpha, 0.0, 1.0)) : from_space(p, SP_SRGB, alpha);
 		} else if (space == "srgb-linear") {
 			r_out = from_space(p, SP_SRGB_LINEAR, alpha);
 		} else if (space == "display-p3") {

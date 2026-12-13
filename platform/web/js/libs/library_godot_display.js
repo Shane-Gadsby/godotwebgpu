@@ -905,6 +905,15 @@ const GodotDisplay = {
 		return false;
 	},
 
+	godot_js_display_is_dark_mode__proxy: 'sync',
+	godot_js_display_is_dark_mode__sig: 'i',
+	godot_js_display_is_dark_mode: function () {
+		try {
+			return window.matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0;
+		} catch (e) { /* No matchMedia */ }
+		return 0;
+	},
+
 	/*
 	 * Canvas
 	 */

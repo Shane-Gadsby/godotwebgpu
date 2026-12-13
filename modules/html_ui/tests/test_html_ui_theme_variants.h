@@ -30,8 +30,13 @@
 
 #pragma once
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "core/object/message_queue.h"
+#include "core/os/os.h"
 #include "scene/gui/button.h"
 #include "scene/gui/label.h"
 #include "scene/main/scene_tree.h"
@@ -39,6 +44,7 @@
 #include "scene/theme/theme_db.h"
 #include "tests/test_macros.h"
 
+#include "modules/html_ui/tests/test_html_ui_user_dir.h"
 #include "modules/html_ui/view/css_style_sheet.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -410,6 +416,207 @@ TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] a rule in a Theme sheet that reads
 	db->set_theme_variant("dark");
 	CHECK(near_color(theme->get_color("font_color", "Button"), Color::html("#eeeeee")));
 	CHECK(theme->get_stylesheet_warnings().is_empty());
+}
+
+TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] a Theme's own variant wins over the project's, and the pages under it follow") {
+	Ref<Theme> project = make_theme(SHEET);
+	Scope scope(project);
+	ThemeDB *db = ThemeDB::get_singleton();
+	Ref<Theme> panel = make_theme(SHEET);
+	CHECK(near_color(panel->get_stylesheet_variable("--bg"), Color(1, 1, 1)));
+	panel->set_stylesheet_variant("dark");
+	CHECK(panel->get_stylesheet_variant() == "dark");
+	CHECK(near_color(panel->get_stylesheet_variable("--bg"), Color::html("#101010")));
+	CHECK(near_color(panel->get_color("font_color", "Button"), Color::html("#eeeeee")));
+	CHECK(near_color(project->get_stylesheet_variable("--bg"), Color(1, 1, 1)));
+
+	// The project's variant moves the other themes and leaves this one where it is.
+	db->set_theme_variant("high-contrast");
+	CHECK(near_color(project->get_stylesheet_variable("--bg"), Color(0, 0, 0)));
+	CHECK(near_color(panel->get_stylesheet_variable("--bg"), Color::html("#101010")));
+	db->set_theme_variant(String());
+
+	// A [data-theme] variant of its own; a name that says no colour scheme is light.
+	panel->set_stylesheet_variant("colour-blind");
+	CHECK(near_color(panel->get_color("font_color", "Label"), Color::html("#e69f00")));
+	CHECK(near_color(panel->get_stylesheet_variable("--bg"), Color(1, 1, 1)));
+	panel->set_stylesheet_variant("");
+	CHECK(near_color(panel->get_color("font_color", "Label"), Color::html("#2255cc")));
+	db->set_theme_variant("dark");
+	CHECK(near_color(panel->get_stylesheet_variable("--bg"), Color::html("#101010"))); // no variant of its own: the project's
+	db->set_theme_variant(String());
+
+	// A page in the subtree of a Control with that Theme is in the Theme's variant; its own variant is over the Theme's.
+	panel->set_stylesheet_variant("dark");
+	Control *holder = memnew(Control);
+	holder->set_theme(panel);
+	SceneTree::get_singleton()->get_root()->add_child(holder);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 200));
+	holder->add_child(view);
+	HtmlView *outside = memnew(HtmlView);
+	outside->set_size(Size2(300, 200));
+	SceneTree::get_singleton()->get_root()->add_child(outside);
+	const char *page = "<style>#a { color: #111111; } @media (prefers-color-scheme: dark) { #a { color: #eeeeee; } } [data-theme=\"colour-blind\"] #a { color: #e69f00; }</style><p id='a'>a</p>";
+	view->load_html_string(page);
+	outside->load_html_string(page);
+	view->update_now();
+	outside->update_now();
+	CHECK(computed(view->get_element_by_id("a"), "color") == "rgb(238, 238, 238)");
+	CHECK(computed(outside->get_element_by_id("a"), "color") == "rgb(17, 17, 17)");
+	CHECK(view->get_theme_variant() == "");
+
+	panel->set_stylesheet_variant("colour-blind");
+	view->update_now();
+	CHECK(computed(view->get_element_by_id("a"), "color") == "rgb(230, 159, 0)");
+	view->set_theme_variant("dark");
+	view->update_now();
+	CHECK(computed(view->get_element_by_id("a"), "color") == "rgb(238, 238, 238)");
+	view->set_theme_variant("");
+	panel->set_stylesheet_variant("");
+	view->update_now();
+	CHECK(computed(view->get_element_by_id("a"), "color") == "rgb(17, 17, 17)");
+
+	// A Theme with no style sheet carries a variant too.
+	Ref<Theme> bare;
+	bare.instantiate();
+	bare->set_stylesheet_variant("dark");
+	holder->set_theme(bare);
+	view->update_now();
+	CHECK(computed(view->get_element_by_id("a"), "color") == "rgb(238, 238, 238)");
+	memdelete(outside);
+	memdelete(holder);
+}
+
+TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] the variants of the pages on screen are listed with the themes'") {
+	Ref<Theme> theme = make_theme(":root { --x: 1; }");
+	Scope scope(theme);
+	ThemeDB *db = ThemeDB::get_singleton();
+	CHECK_FALSE(db->get_theme_variants().has("sepia"));
+	Control *holder = memnew(Control);
+	SceneTree::get_singleton()->get_root()->add_child(holder);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(300, 200));
+	holder->add_child(view);
+	view->load_html_string("<style>[data-theme=sepia] #a { color: red; } @media (prefers-color-scheme: dark) { #a { color: blue; } } @media (prefers-contrast: less) { #a { color: gray; } }</style><p id='a'>a</p>");
+	view->update_now();
+	const PackedStringArray own = view->get_theme_variants();
+	CHECK(own.has("sepia"));
+	CHECK(own.has("dark"));
+	CHECK(own.has("low-contrast"));
+	CHECK_FALSE(own.has("light"));
+	const PackedStringArray all = db->get_theme_variants();
+	CHECK(all.has("sepia"));
+	CHECK(all.has("dark"));
+	memdelete(holder);
+	CHECK_FALSE(db->get_theme_variants().has("sepia")); // a page that is gone lists nothing
+}
+
+TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] following the system reads it on a timer where the display server does not call back") {
+	Ref<Theme> theme = make_theme(SHEET);
+	Scope scope(theme);
+	ThemeDB *db = ThemeDB::get_singleton();
+	const bool editor_hint = Engine::get_singleton()->is_editor_hint();
+	Engine::get_singleton()->set_editor_hint(false); // the editor never follows, so never polls
+	const double interval = ThemeDB::os_poll_interval;
+	ThemeDB::os_poll_interval = 0.5;
+	ThemeDB::os_dark_mode_reader = &read_os_dark;
+	g_os_dark = false;
+	Listener listener;
+	db->connect("theme_variant_changed", callable_mp(&listener, &Listener::on_variant));
+
+	db->set_follow_os_color_scheme(true);
+	CHECK(db->get_effective_theme_variant() == "light");
+	// The system changes with no call to os_color_scheme_changed(): only time passes.
+	g_os_dark = true;
+	SceneTree::get_singleton()->process(0.2);
+	CHECK(db->get_effective_theme_variant() == "light");
+	SceneTree::get_singleton()->process(0.4);
+	CHECK(db->get_effective_theme_variant() == "dark");
+	CHECK(near_color(theme->get_stylesheet_variable("--bg"), Color::html("#101010")));
+	CHECK(listener.variants == Vector<String>({ "light", "dark" }));
+
+	// It keeps reading, and a set variant is left alone.
+	g_os_dark = false;
+	SceneTree::get_singleton()->process(0.6);
+	CHECK(db->get_effective_theme_variant() == "light");
+	db->set_theme_variant("high-contrast");
+	g_os_dark = true;
+	SceneTree::get_singleton()->process(0.6);
+	CHECK(db->get_effective_theme_variant() == "high-contrast");
+	db->set_theme_variant("");
+	CHECK(db->get_effective_theme_variant() == "dark");
+
+	// Not followed any more: the timer does nothing and stops.
+	db->set_follow_os_color_scheme(false);
+	g_os_dark = false;
+	SceneTree::get_singleton()->process(0.6);
+	SceneTree::get_singleton()->process(0.6);
+	CHECK(db->get_effective_theme_variant() == "");
+	db->disconnect("theme_variant_changed", callable_mp(&listener, &Listener::on_variant));
+	ThemeDB::os_poll_interval = interval;
+	Engine::get_singleton()->set_editor_hint(editor_hint);
+}
+
+static String variants_test_dir() {
+	TestHtmlUIUserDir::ensure();
+	DirAccess::make_dir_recursive_absolute(OS::get_singleton()->get_user_data_dir().path_join("html_ui_theme_variants"));
+	return "user://html_ui_theme_variants";
+}
+
+static void write_file(const String &p_path, const String &p_text) {
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_string(p_text);
+}
+
+TEST_CASE("[HtmlUI][ThemeVariants][SceneTree] an @import with a media query, supports() or a layer is taken in under it") {
+	const String dir = variants_test_dir();
+	write_file(dir.path_join("imp_base.css"), "Button { color: #111111; }\nLabel { color: #222222; }\nCheckBox { color: #0000ff; }\n");
+	write_file(dir.path_join("imp_dark.css"), "Button {\n  color: #eeeeee;\n}\n");
+	write_file(dir.path_join("imp_hc.css"), "Label { color: #ffff00; }\n");
+	write_file(dir.path_join("imp_never.css"), "Label { color: #ff0000; }\n");
+	write_file(dir.path_join("imp_layer.css"), "CheckBox { color: #00ff00; }\n");
+	write_file(dir.path_join("imp_entry.css"),
+			"@import \"imp_base.css\";\n"
+			"@import \"imp_dark.css\" (prefers-color-scheme: dark);\n"
+			"@import url(\"imp_hc.css\") supports(display: grid) (prefers-contrast: more);\n"
+			"@import \"imp_never.css\" supports(not (display: grid));\n"
+			"@import \"imp_layer.css\" layer(skin);\n"
+			"LineEdit { color: #333333; }\n");
+	Ref<CssStyleSheet> entry = ResourceLoader::load(dir.path_join("imp_entry.css"), "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(entry.is_valid());
+	Ref<Theme> theme;
+	theme.instantiate();
+	Scope scope(theme);
+	theme->set_stylesheet(entry);
+	ThemeDB *db = ThemeDB::get_singleton();
+	CHECK(theme->get_stylesheet_warnings().is_empty());
+
+	CHECK(near_color(theme->get_color("font_color", "Button"), Color::html("#111111"))); // the dark import is not taken in
+	CHECK(near_color(theme->get_color("font_color", "Label"), Color::html("#222222"))); // neither is the high contrast one, nor the unsupported one
+	CHECK(near_color(theme->get_color("font_color", "LineEdit"), Color::html("#333333")));
+	// The layered rules lose to the unlayered one before them, which a plain import after it would not.
+	CHECK(near_color(theme->get_color("font_color", "CheckBox"), Color::html("#0000ff")));
+	// The media queries of the imports are variants of the sheet.
+	CHECK(theme->get_stylesheet_variants().has("dark"));
+	CHECK(theme->get_stylesheet_variants().has("high-contrast"));
+
+	db->set_theme_variant("dark");
+	CHECK(near_color(theme->get_color("font_color", "Button"), Color::html("#eeeeee")));
+	CHECK(near_color(theme->get_color("font_color", "Label"), Color::html("#222222")));
+	db->set_theme_variant("high-contrast");
+	CHECK(near_color(theme->get_color("font_color", "Button"), Color::html("#111111")));
+	CHECK(near_color(theme->get_color("font_color", "Label"), Color::html("#ffff00")));
+	db->set_theme_variant(String());
+	CHECK(near_color(theme->get_color("font_color", "Label"), Color::html("#222222")));
+
+	// What an import brings keeps its own file and line in a link.
+	db->set_theme_variant("dark");
+	Dictionary link = theme->get_theme_item_link(Theme::DATA_TYPE_COLOR, "font_color", "Button");
+	CHECK(String(link["path"]).ends_with("imp_dark.css"));
+	CHECK((int)link["line"] == 2);
+	db->set_theme_variant(String());
 }
 
 } // namespace TestHtmlUIThemeVariants

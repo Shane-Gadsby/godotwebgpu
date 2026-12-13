@@ -46,6 +46,9 @@ EditorHtmlLanguage::EditorHtmlLanguage() {
 }
 
 EditorHtmlLanguage::~EditorHtmlLanguage() {
+	if (poll_timer.is_valid() && poll_timer->is_connected("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout))) {
+		poll_timer->disconnect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout));
+	}
 	if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
 	}
@@ -65,6 +68,7 @@ void EditorHtmlLanguage::create() {
 	singleton = memnew(EditorHtmlLanguage);
 	singleton->_connect_filesystem();
 	singleton->refresh();
+	singleton->_arm_poll();
 	EditorHtmlIdeFiles::create(); // The Web-Types and VS Code files, written from this index.
 }
 
@@ -88,6 +92,52 @@ void EditorHtmlLanguage::_connect_filesystem() {
 
 void EditorHtmlLanguage::_filesystem_changed() {
 	refresh();
+}
+
+void EditorHtmlLanguage::_arm_poll() {
+	SceneTree *tree = SceneTree::get_singleton();
+	if (!tree || poll_interval <= 0.0 || poll_timer.is_valid()) {
+		return;
+	}
+	poll_timer = tree->create_timer(poll_interval, true, false, true);
+	poll_timer->connect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout), CONNECT_ONE_SHOT);
+}
+
+void EditorHtmlLanguage::_poll_timeout() {
+	poll_timer.unref();
+	poll_external_edits();
+	_arm_poll();
+}
+
+void EditorHtmlLanguage::set_poll_interval(double p_seconds) {
+	poll_interval = p_seconds;
+	if (poll_interval <= 0.0 && poll_timer.is_valid()) {
+		poll_timer->disconnect("timeout", callable_mp(this, &EditorHtmlLanguage::_poll_timeout));
+		poll_timer.unref();
+	}
+	_arm_poll();
+}
+
+bool EditorHtmlLanguage::poll_external_edits() {
+	if (scan_running || indexed.is_empty()) {
+		return false;
+	}
+	Vector<String> paths;
+	bool changed = false;
+	for (const KeyValue<String, uint64_t> &kv : indexed) {
+		if (!FileAccess::exists(kv.key)) {
+			changed = true; // left out of the job: the scan drops it from the index
+			continue;
+		}
+		paths.push_back(kv.key);
+		changed = changed || FileAccess::get_modified_time(kv.key) != kv.value;
+	}
+	if (!changed) {
+		return false;
+	}
+	_set_job_files(paths);
+	_start_scan(false);
+	return true;
 }
 
 void EditorHtmlLanguage::_resources_reimported(const PackedStringArray &p_resources) {
