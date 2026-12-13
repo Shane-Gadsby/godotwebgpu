@@ -304,9 +304,25 @@ private:
 		bool prefers_dark = false;
 		bool prefers_reduced_motion = false;
 		int prefers_contrast = 0;
+		bool prefers_reduced_transparency = false;
 		bool touch_only = false;
 	};
 	mutable SystemEnv system_env;
+	// The env() variables of the last update and what they were made from: the display's answers are polled once a second with the rest
+	// of system_env, so an update that changed none of the inputs reuses the map (building it was 0.25 ms of every update, task 219).
+	struct EnvVarsCache {
+		bool valid = false;
+		uint64_t polled_usec = 0;
+		uint32_t overrides_serial = 0;
+		Rect2 on_screen;
+		Size2 size;
+		float scale = 1.0f;
+		bool embedded = false;
+		int keyboard = 0;
+		HashMap<StringName, String> vars;
+	};
+	mutable EnvVarsCache env_vars_cache;
+	uint32_t env_overrides_serial = 0;
 	bool gamepad_connected = false;
 	Size2 laid_out_size = Size2(-1, -1);
 

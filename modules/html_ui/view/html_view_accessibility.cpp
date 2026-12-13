@@ -298,7 +298,6 @@ void HtmlView::_refresh_accessibility_settings() {
 }
 
 void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
-	DisplayServer *ds = DisplayServer::get_singleton();
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
 	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
 	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
@@ -331,13 +330,11 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	if (contrast_pref == CONTRAST_AUTO) {
 		contrast_pref = project_a11y.contrast;
 	}
-	if (contrast_pref == CONTRAST_AUTO && ds && ds->accessibility_should_increase_contrast() > 0) {
-		contrast_pref = CONTRAST_MORE;
+	if (contrast_pref == CONTRAST_AUTO && r_env.prefers_contrast == 1) {
+		contrast_pref = CONTRAST_MORE; // (the display's answer, polled once a second by _make_environment())
 	}
 	r_env.prefers_contrast = contrast_pref == CONTRAST_MORE ? 1 : (contrast_pref == CONTRAST_LESS ? 2 : 0);
-	if (ds && ds->accessibility_should_reduce_transparency() > 0) {
-		r_env.prefers_reduced_transparency = true;
-	}
+	// (r_env.prefers_reduced_transparency holds the display's answer already)
 	const int forced = forced_colors != FORCED_COLORS_AUTO ? forced_colors : project_a11y.forced_colors;
 	r_env.forced_colors = forced == FORCED_COLORS_ACTIVE;
 	if (r_env.forced_colors) {

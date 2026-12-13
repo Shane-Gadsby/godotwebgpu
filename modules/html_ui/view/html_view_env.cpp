@@ -33,6 +33,7 @@
 #include "../style/css_values.h"
 #include "html_view.h"
 
+#include "core/os/os.h"
 #include "scene/main/viewport.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
@@ -50,6 +51,7 @@ void HtmlView::set_env_variable(const String &p_name, const String &p_value) {
 	} else {
 		env_overrides[key] = p_value.strip_edges();
 	}
+	env_overrides_serial++;
 	queue_update();
 }
 
@@ -64,18 +66,31 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	Rect2 on_screen(Vector2(), get_size());
 	DisplayServer *ds = DisplayServer::get_singleton();
 	Window *win = is_inside_tree() ? get_window() : nullptr;
-	Vector2 insets[2]; // (left, top) and (right, bottom), in CSS px
+	bool embedded = false;
 	if (ds && win) {
 		const Transform2D xf = get_viewport()->get_final_transform() * get_global_transform_with_canvas();
 		scale = MAX(0.01f, xf.get_scale().x);
 		on_screen = Rect2(xf.get_origin(), get_size() * xf.get_scale());
-		if (!win->is_embedded()) {
+		embedded = win->is_embedded();
+		if (!embedded) {
 			on_screen.position += Vector2(win->get_position());
 		}
+	}
+	const int keyboard = ds && ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD) ? ds->virtual_keyboard_get_height() : 0;
+	// What the variables are made of did not change, and the display's own answers (the screen, its safe area, the title bar) are
+	// polled once a second: the map of the last update is the same one.
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	EnvVarsCache &cache = env_vars_cache;
+	if (cache.valid && now - cache.polled_usec < 1000000 && cache.overrides_serial == env_overrides_serial && cache.on_screen == on_screen && cache.size == get_size() && cache.scale == scale && cache.embedded == embedded && cache.keyboard == keyboard) {
+		r_env.env_vars = cache.vars;
+		return;
+	}
+	Vector2 insets[2]; // (left, top) and (right, bottom), in CSS px
+	if (ds && win) {
 		const int screen = ds->window_get_current_screen(win->get_window_id());
 		const Rect2 safe = Rect2(ds->get_display_safe_area(screen));
 		const Rect2 full = Rect2(ds->screen_get_position(screen), ds->screen_get_size(screen));
-		if (safe.size.x > 0.0f && safe.size.y > 0.0f && full.size.x > 0.0f && !win->is_embedded()) {
+		if (safe.size.x > 0.0f && safe.size.y > 0.0f && full.size.x > 0.0f && !embedded) {
 			insets[0].x = MAX(0.0f, safe.position.x - on_screen.position.x) / scale;
 			insets[0].y = MAX(0.0f, safe.position.y - on_screen.position.y) / scale;
 			insets[1].x = MAX(0.0f, (on_screen.position.x + on_screen.size.x) - (safe.position.x + safe.size.x)) / scale;
@@ -96,7 +111,6 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 			v[StringName("titlebar-area-width")] = px_text(MAX(0.0f, w - (title.x + title.y) / scale));
 			v[StringName("titlebar-area-height")] = px_text(title.z / scale);
 		}
-		const int keyboard = ds && ds->has_feature(DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD) ? ds->virtual_keyboard_get_height() : 0;
 		const float kb = keyboard > 0 ? keyboard / scale : 0.0f;
 		v[StringName("keyboard-inset-height")] = px_text(kb);
 		v[StringName("keyboard-inset-bottom")] = px_text(kb);
@@ -108,6 +122,15 @@ void HtmlView::_fill_env_vars(MediaEnvironment &r_env) const {
 	for (const KeyValue<StringName, String> &kv : env_overrides) {
 		v[kv.key] = kv.value;
 	}
+	cache.valid = true;
+	cache.polled_usec = now;
+	cache.overrides_serial = env_overrides_serial;
+	cache.on_screen = on_screen;
+	cache.size = get_size();
+	cache.scale = scale;
+	cache.embedded = embedded;
+	cache.keyboard = keyboard;
+	cache.vars = v;
 }
 
 // Device pixels per CSS px: what SVG is rasterised at. The larger of the display's scale and what the canvas transform (content

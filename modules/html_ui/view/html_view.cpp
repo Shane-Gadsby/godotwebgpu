@@ -495,6 +495,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 			sys.prefers_dark = ds->is_dark_mode_supported() && ds->is_dark_mode();
 			sys.prefers_reduced_motion = ds->accessibility_should_reduce_animation() > 0;
 			sys.prefers_contrast = ds->accessibility_should_increase_contrast() > 0 ? 1 : 0;
+			sys.prefers_reduced_transparency = ds->accessibility_should_reduce_transparency() > 0;
 			sys.touch_only = ds->has_feature(DisplayServerEnums::FEATURE_TOUCHSCREEN) && !ds->has_feature(DisplayServerEnums::FEATURE_MOUSE);
 		}
 		system_env = sys;
@@ -503,6 +504,7 @@ HtmlUI::MediaEnvironment HtmlView::_make_environment() const {
 	env.prefers_dark = system_env.prefers_dark;
 	env.prefers_reduced_motion = system_env.prefers_reduced_motion;
 	env.prefers_contrast = system_env.prefers_contrast;
+	env.prefers_reduced_transparency = system_env.prefers_reduced_transparency;
 	if (system_env.touch_only) {
 		env.hover = false;
 		env.pointer_fine = false;
@@ -1365,6 +1367,7 @@ void HtmlView::_notification(int p_what) {
 		case NOTIFICATION_ENTER_TREE: {
 			_tooling_enter_tree();
 			system_env.valid = false; // Another window or screen may answer differently.
+			env_vars_cache.valid = false;
 			set_process_internal(true);
 			ensure_input_actions();
 			set_process_input(true); // the device the player uses (HtmlInputDevice) follows every input event, focused or not
