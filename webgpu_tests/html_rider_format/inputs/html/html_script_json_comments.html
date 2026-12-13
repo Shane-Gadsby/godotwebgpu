@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>html_script_json_comments</title>
+</head>
+<body>
+<div>
+<script type="application/json">
+// c
+{"a":1} // d
+</script>
+</div>
+<div>
+<script type="application/json">
+{
+// lead
+"a":1, // trail a
+"b":2 /* blk */,
+/* before c */ "c":3
+// last
+}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a":1, // x
+"b":[1,2, // y
+3]}
+</script>
+</div>
+<div>
+<script type="application/json">
+/* top */ {"a":1}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a":1} /* end */
+</script>
+</div>
+<div>
+<script type="application/json">
+{ /* in */ }
+</script>
+</div>
+<div>
+<script type="application/json">
+[ // c
+]
+</script>
+</div>
+<div>
+<script type="application/json">
+{
+/* a
+   b */
+"a":1,
+
+// blank above
+
+"b":2
+}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a": /* v */ 1, "b" /* k */ : 2}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a":1 /* c */ , "b":2}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a":{ // open
+"x":1 // after x
+}, // after obj
+"b":[ // open arr
+1, // one
+2 // two
+] // end arr
+} // end
+</script>
+</div>
+<div>
+<script type="application/json">
+// only comment
+</script>
+</div>
+<div>
+<script type="application/json">
+/* c1 */
+/* c2 */
+{"a":1}
+</script>
+</div>
+<div>
+<script type="application/json">
+{
+  // comment
+  "a": 1
+}
+</script>
+</div>
+<div>
+<script type="application/json">
+{"a":1, /* c */
+"b":2}
+</script>
+</div>
+</body>
+</html>

@@ -1,0 +1,17 @@
+@charset "utf-8";
+@import "a.css";
+@layer base, theme;
+@scope (.a) { p { width: 1px } q { width: 2px } }
+p { width: 1px }
+@position-try --a { top: 1px }
+@position-try --b { top: 2px }
+#a1 { left: 1px }
+@layer x { p{a:1} }
+@layer y { p{a:1} }
+@font-feature-values A { @styleset { nice: 1 } }
+q{a:1}
+@foo bar { p { a: 1 } r { a: 2 } }
+@container (min-width: 1px) { p { a: 1 } q { a: 2 } }
+@media screen { @media (min-width: 1px) { p { a: 1 } } }
+.s{display:grid;grid-template-columns:subgrid [x] [y] [z];grid-column:a / d;color:red}
+.t{margin:0;grid-template-columns:auto [x] 1fr [y];color:red}

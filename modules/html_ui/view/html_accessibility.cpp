@@ -1993,7 +1993,12 @@ int Accessibility::sync_text(A11ySink &p_sink) {
 		for (int l = 0; l < access.lines.size(); l++) {
 			const FormControls::TextAccess::Line &line = access.lines[l];
 			RID shaped = ts->shaped_text_substr(access.full, line.start, MAX(0, line.end - line.start));
-			const RID root = p_sink.create_text_line(s->value.rid, shaped, access.line_height, l == access.lines.size() - 1);
+			// A line that ends in a soft wrap is followed by no character of the field's text, so the assistive technology gets no line
+			// break after it (the server adds one after every line that is not "last"): its text is the field's value, the characters
+			// of the lines in order. A hard break is the "\n" the line's range ends with, which get_text_access() leaves out of it, so the next line starts one
+			// character after this one ends.
+			const bool hard_break = l + 1 < access.lines.size() && access.lines[l + 1].start > line.end;
+			const RID root = p_sink.create_text_line(s->value.rid, shaped, access.line_height, l == access.lines.size() - 1 || !hard_break);
 			if (shaped.is_valid()) {
 				ts->free_rid(shaped); // the server copied what it needs
 			}

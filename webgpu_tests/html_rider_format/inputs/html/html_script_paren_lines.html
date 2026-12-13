@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>html_script_paren_lines</title>
+</head>
+<body>
+<div>
+<script>
+a
+(b)
+var f = function(){}
+(function(){})()
+</script>
+</div>
+<div>
+<script>
+x = 1
+(function(){ y() })()
+z = 2
+</script>
+</div>
+<div>
+<script>
+foo()
+(bar)
+baz
+</script>
+</div>
+<div>
+<script>
+var a = b
+[1,2].forEach(f)
+</script>
+</div>
+<div>
+<script>
+a.b
+(c)
+.d
+(e)
+</script>
+</div>
+<div>
+<script>
+function g(){
+call()
+(1)
+return x
+(y)
+}
+</script>
+</div>
+<div>
+<script>
+var s = "x"
++(1+2)
+;(function(){})()
+;[1].map(f)
+</script>
+</div>
+</body>
+</html>

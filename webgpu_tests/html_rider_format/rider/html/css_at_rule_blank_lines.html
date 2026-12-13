@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>css_at_rule_blank_lines</title>
+    <style>
+        @scope (.card) {
+            p {
+                width: 100px
+            }
+            :scope {
+                padding-left: 20px
+            }
+            & > .inner {
+                height: 40px
+            }
+        }
+
+        p {
+            height: 24px
+        }
+
+        a {
+            color: red
+        }
+    </style>
+    <style>
+        @scope (.a) {
+            p {
+                width: 150px
+            }
+        }
+
+        @scope (.b) {
+            p {
+                width: 170px
+            }
+        }
+
+        p.z {
+            width: 99px
+        }
+    </style>
+    <style>
+        @scope {
+            p {
+                width: 1px
+            }
+            q {
+                width: 2px
+            }
+        }
+    </style>
+    <style>
+        @media screen {
+            p {
+                width: 1px
+            }
+
+            q {
+                width: 2px
+            }
+        }
+
+        r {
+            width: 3px
+        }
+    </style>
+    <style>
+        @supports (display: grid) {
+            p {
+                width: 1px
+            }
+
+            q {
+                width: 2px
+            }
+        }
+
+        r {
+            width: 3px
+        }
+    </style>
+    <style>
+        @layer a {
+            p {
+                width: 1px
+            }
+
+            q {
+                width: 2px
+            }
+        }
+
+        r {
+            width: 3px
+        }
+    </style>
+    <style>
+        @layer base, theme;
+        @layer theme {
+            #a {
+                width: 120px
+            }
+
+            #b {
+                width: 120px
+            }
+        }
+        @layer base {
+            #a {
+                width: 80px
+            }
+        }
+        @layer {
+            #g {
+                width: 30px
+            }
+        }
+        @layer;
+        @layer x.y {
+            #h {
+                width: 1px
+            }
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        p {
+            width: 1px
+        }
+
+        @layer a;
+
+        q {
+            width: 1px
+        }
+
+        @layer b, c;
+
+        r {
+            width: 2px
+        }
+    </style>
+    <style>
+        @position-try --a {
+            position-area: left;
+        }
+        @position-try --b {
+            top: anchor(top);
+            left: 1px
+        }
+        #a1 {
+            left: 100px
+        }
+
+        @position-try --c {
+            top: 1px
+        }
+        /* comment */
+        #a2 {
+            left: 1px
+        }
+    </style>
+    <style>
+        @position-try --wide {
+            position-area: left;
+            width: 300px
+        }
+        /* neither fits */
+        #a1 {
+            left: 100px
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @font-face {
+            font-family: A;
+            src: url(a.woff2);
+            font-weight: 400
+        }
+
+        @font-face {
+            font-family: B;
+            src: url(b.woff2);
+            font-weight: 700
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @keyframes k {
+            from {
+                top: 0
+            }
+            to {
+                top: 1px
+            }
+        }
+
+        @keyframes j {
+            0% {
+                top: 0
+            }
+            50% {
+                top: 1px
+            }
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @property --x {
+            syntax: "<length>";
+            inherits: false;
+            initial-value: 0px
+        }
+
+        @property --y {
+            syntax: "<length>";
+            inherits: false;
+            initial-value: 0px
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @page {
+            margin: 1px
+        }
+
+        @page :first {
+            margin: 2px
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        p {
+            width: 1px;
+            @starting-style {
+                width: 0
+            }
+        }
+
+        q {
+            width: 1px
+        }
+
+        @starting-style {
+            r {
+                width: 0
+            }
+
+            s {
+                width: 1px
+            }
+        }
+    </style>
+    <style>
+        @counter-style a {
+            system: cyclic;
+            symbols: "x"
+        }
+
+        @counter-style b {
+            system: cyclic;
+            symbols: "y"
+        }
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @namespace svg url(http://www.w3.org/2000/svg);
+        @namespace url(http://www.w3.org/1999/xhtml);
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @foo bar {
+            p {
+                width: 1px
+            }
+
+            q {
+                width: 2px
+            }
+        }
+        @foo2 {
+            a: b
+        }
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        p {
+            width: 1px;
+
+            & q {
+                width: 2px
+            }
+
+            & r {
+                width: 3px
+            }
+        }
+
+        s {
+            width: 1px
+        }
+
+        p {
+            & q {
+                width: 2px
+            }
+
+            & r {
+                width: 3px
+            }
+
+            s {
+                width: 1px
+            }
+        }
+    </style>
+    <style>
+        @view-transition {
+            navigation: auto
+        }
+
+        @font-palette-values --x {
+            font-family: A
+        }
+
+        @font-feature-values A {
+            @styleset {
+                nice: 1
+            }
+        }
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        @import "a.css";
+        @import "b.css";
+
+        p {
+            width: 1px
+        }
+
+        @import "c.css";
+    </style>
+    <style>
+        @import "a.css";
+
+        @media screen {
+            p {
+                width: 1px
+            }
+        }
+
+        @import "c.css";
+        q {
+            width: 1px
+        }
+    </style>
+    <style>
+        @charset "utf-8";
+        @import "a.css" layer(x);
+        @layer x;
+        @import "b.css";
+
+        p {
+            width: 1px
+        }
+    </style>
+    <style>
+        p {
+            width: 1px
+        }
+
+        @import "a.css";
+        q {
+            width: 1px
+        }
+    </style>
+</head>
+<body>
+<p>x</p>
+</body>
+</html>
