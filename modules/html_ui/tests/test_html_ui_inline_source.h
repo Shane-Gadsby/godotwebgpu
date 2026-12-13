@@ -41,6 +41,7 @@
 
 #include "modules/html_ui/editor/html_ui_changes_pane.h"
 #include "modules/html_ui/editor/html_ui_editor_plugin.h"
+#include "modules/html_ui/editor/html_ui_tools.h"
 #include "modules/html_ui/view/html_element.h"
 #include "modules/html_ui/view/html_view.h"
 
@@ -169,10 +170,10 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] an inline sheet
 	Ref<Resource> sheet(Object::cast_to<Resource>(ClassDB::instantiate("CssStyleSheet")));
 	Ref<Resource> other(Object::cast_to<Resource>(ClassDB::instantiate("CssStyleSheet")));
 	Ref<Resource> page(Object::cast_to<Resource>(ClassDB::instantiate("HtmlDocument")));
-	sheet->set_path_cache("res://menu.tscn::CssStyleSheet_aa111");
+	sheet->set_path("res://menu.tscn::CssStyleSheet_aa111"); // In the resource cache, as a scene's sub-resource is.
 	other->set_path_cache("res://menu.tscn::CssStyleSheet_bb222");
 	page->set_path_cache("res://menu.tscn::HtmlDocument_cc333");
-	sheet->call("set_source", "#one { color: red; }\n");
+	sheet->call("set_source", "#one { color: red; margin-top: 2px; }\n");
 	page->call("set_source", "<!DOCTYPE html>\n<html><body><p id=\"one\">Hello</p></body></html>\n");
 	// A scene with two HtmlViews: only the second uses the sheet being edited.
 	::Node *root = memnew(::Node);
@@ -210,6 +211,12 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] an inline sheet
 	REQUIRE(editor->get_box_model()->test_edit("margin-top", "9"));
 	CHECK(String(page->call("get_source")).contains("margin-top: 9px"));
 	CHECK_FALSE(FileAccess::exists("res://inline-Card.html"));
+	// Writing to the rule that styles the element changes the inline sheet, not a file made up from its path.
+	editor->get_tools()->set_write_to_rule(true);
+	editor->test_select_node(node_with_id(editor, "one"));
+	REQUIRE(editor->get_box_model()->test_edit("margin-top", "7"));
+	CHECK(String(sheet->call("get_source")).contains("margin-top: 7px"));
+	CHECK(String(sheet->call("get_source")).contains("color: red"));
 	editor->clear_document();
 	SceneTree::get_singleton()->get_root()->remove_child(editor);
 	memdelete(editor);

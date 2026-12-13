@@ -33,6 +33,7 @@
 #include "core/io/file_access.h"
 #include "core/io/resource.h"
 #include "core/io/resource_loader.h"
+#include "editor/editor_undo_redo_manager.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/script/script_editor_base.h"
 #include "editor/script/script_editor_plugin.h"
@@ -70,9 +71,22 @@ bool HtmlUIStyleFiles::get_unsaved_buffer(const String &p_path, String &r_text) 
 	return true;
 }
 
+// A built-in resource's path ("res://scene.tscn::CssStyleSheet_x") is no file: the text is the resource's `source`.
+static Ref<Resource> get_built_in(const String &p_path) {
+	if (!p_path.contains("::")) {
+		return Ref<Resource>();
+	}
+	Ref<Resource> res = ResourceCache::get_ref(p_path);
+	return res.is_valid() && res->has_method("get_source") && res->has_method("set_source") ? res : Ref<Resource>();
+}
+
 String HtmlUIStyleFiles::TextSource::get_text(const String &p_file) const {
 	if (!own_path.is_empty() && p_file == own_path) {
 		return own_text;
+	}
+	const Ref<Resource> built_in = get_built_in(p_file);
+	if (built_in.is_valid()) {
+		return String(built_in->call("get_source"));
 	}
 	String buffer;
 	if (get_unsaved_buffer(p_file, buffer)) {
@@ -83,6 +97,16 @@ String HtmlUIStyleFiles::TextSource::get_text(const String &p_file) const {
 
 bool HtmlUIStyleFiles::write_text(const String &p_path, const String &p_text, bool &r_buffer_only, String &r_error) {
 	r_buffer_only = false;
+	const Ref<Resource> built_in = get_built_in(p_path);
+	if (built_in.is_valid()) {
+		built_in->call("set_source", p_text);
+		// No undo action of its own is made here (the callers' are the history), so the scene is told it is unsaved.
+		EditorUndoRedoManager *ur = EditorUndoRedoManager::get_singleton();
+		if (ur && ur->get_history_id_for_object(built_in.ptr()) != EditorUndoRedoManager::INVALID_HISTORY) {
+			ur->set_history_as_unsaved(ur->get_history_id_for_object(built_in.ptr()));
+		}
+		return true;
+	}
 	ScriptEditorBase *seb = find_open_editor(p_path);
 	if (seb && seb->is_unsaved()) {
 		CodeEdit *edit = Object::cast_to<CodeEdit>(seb->get_base_editor());

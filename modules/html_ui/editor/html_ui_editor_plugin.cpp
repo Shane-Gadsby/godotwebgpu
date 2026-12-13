@@ -1300,6 +1300,9 @@ String HtmlUIEditor::_read_text(const String &p_file) const {
 	if (it && it->value.is_valid()) {
 		return String(it->value->call("get_source"));
 	}
+	if (p_file.contains("::")) {
+		return HtmlUIStyleFiles::TextSource().get_text(p_file); // A built-in sheet of a scene: its source.
+	}
 	return FileAccess::get_file_as_string(p_file);
 }
 
