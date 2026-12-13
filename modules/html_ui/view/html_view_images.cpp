@@ -26,12 +26,12 @@
 /* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
 /* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
-
-#include "html_view.h"
+/**************************************************************************/
 
 #include "../layout/image_source.h"
 #include "../paint/display_list_builder.h"
 #include "../paint/image_decode.h"
+#include "html_view.h"
 
 using namespace HtmlUI;
 
