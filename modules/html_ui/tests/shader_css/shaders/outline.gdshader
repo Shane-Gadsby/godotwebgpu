@@ -17,5 +17,9 @@ void fragment() {
 		a = max(a, texture(screen_texture, SCREEN_UV + vec2(cos(ang), sin(ang)) * step_px * 0.5).a);
 	}
 	float edge = a * outline_color.a;
-	COLOR = vec4(mix(outline_color.rgb, c.rgb, c.a), max(c.a, edge));
+	// The screen texture holds the element's picture premultiplied, and COLOR is straight: the outline goes under the picture
+	// (premultiplied: what the element drew plus the outline where it is not covered), then the result is divided by its alpha.
+	// mix(outline, c.rgb, c.a) would weigh the picture's colour by its alpha twice and darken every antialiased edge.
+	float alpha = c.a + edge * (1.0 - c.a);
+	COLOR = vec4(alpha > 0.0001 ? (c.rgb + outline_color.rgb * edge * (1.0 - c.a)) / alpha : outline_color.rgb, alpha);
 }
