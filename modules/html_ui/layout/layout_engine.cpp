@@ -1291,14 +1291,14 @@ struct CbAssignment {
 
 // Containing blocks of the positioned boxes below p_root, the way FlowCtx::build() assigns them. Returns false when one of
 // them is contained by a box outside the subtree.
-bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssignment> &r_out) {
+bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssignment> &r_out, BoxId p_outside_abs_cb = BOX_OUTSIDE, BoxId p_outside_fixed_cb = BOX_OUTSIDE) {
 	struct Frame {
 		BoxId box;
 		BoxId abs_cb;
 		BoxId fixed_cb;
 	};
 	LocalVector<Frame> stack;
-	stack.push_back({ p_root, BOX_OUTSIDE, BOX_OUTSIDE });
+	stack.push_back({ p_root, p_outside_abs_cb, p_outside_fixed_cb });
 	LocalVector<BoxId> kids;
 	while (!stack.is_empty()) {
 		Frame f = stack[stack.size() - 1];
@@ -1896,27 +1896,59 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	bool done = false;
 	if (confined) {
 		done = true;
+		// An absolutely positioned box in a region whose containing block is the initial containing block (a tooltip in a slot) does
+		// not leave the region: the region lays out the place the flow leaves it (its static position), and the box is laid out
+		// against the initial containing block once the region is done, as layout_root() does at the end of a full layout. That holds
+		// only when no box above the region is positioned or makes a containing block (a relative offset would move it, a transform
+		// would contain it), and in a page of one flow with no skipped contents.
+		LocalVector<LocalVector<CbAssignment>> all_cbs;
+		bool any_leak = false;
 		for (BoxId root : tops) {
+			bool icb_contains = !r_tree.has_flows && !r_tree.has_skipped;
+			for (BoxId a = ctx.b(root).parent; a != INVALID_BOX && a != 0 && icb_contains; a = ctx.b(a).parent) {
+				icb_contains = !ctx.establishes_positioned_cb(a) && !(ctx.b(a).style && (ctx.b(a).style->makes_containing_block() || ctx.b(a).style->position != POSITION_STATIC));
+			}
 			LocalVector<CbAssignment> cbs;
-			if (!collect_containing_blocks(ctx, root, cbs)) {
+			if (!collect_containing_blocks(ctx, root, cbs, icb_contains ? 0 : BOX_OUTSIDE, icb_contains ? 0 : BOX_OUTSIDE)) {
 				done = false;
 				positioned_changed = true;
 				break;
 			}
-			// Forget the lists of the containing blocks inside the region, then fill them in tree order.
-			LocalVector<BoxId> walk;
-			walk.push_back(root);
-			while (!walk.is_empty()) {
-				BoxId id = walk[walk.size() - 1];
-				walk.resize(walk.size() - 1);
-				r_tree.positioned_children.erase(id);
-				for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-					walk.push_back(c);
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					if (ctx.st(a.box).uses_anchor_positioning()) {
+						done = false; // placed against its anchors when everything else is: a full layout
+					}
+					any_leak = true;
 				}
 			}
-			for (const CbAssignment &a : cbs) {
-				ctx.b(a.box).containing_block = a.cb;
-				r_tree.positioned_children[a.cb].push_back(a.box);
+			all_cbs.push_back(cbs);
+		}
+		if (!done) {
+			positioned_changed = true;
+		} else if (any_leak) {
+			// The list of the initial containing block holds boxes of regions and boxes of the rest of the page: all of them, in tree order.
+			assign_containing_blocks(ctx, r_tree);
+		}
+		for (uint32_t ti = 0; ti < tops.size() && done; ti++) {
+			const BoxId root = tops[ti];
+			const LocalVector<CbAssignment> &cbs = all_cbs[ti];
+			if (!any_leak) {
+				// Forget the lists of the containing blocks inside the region, then fill them in tree order.
+				LocalVector<BoxId> walk;
+				walk.push_back(root);
+				while (!walk.is_empty()) {
+					BoxId id = walk[walk.size() - 1];
+					walk.resize(walk.size() - 1);
+					r_tree.positioned_children.erase(id);
+					for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+						walk.push_back(c);
+					}
+				}
+				for (const CbAssignment &a : cbs) {
+					ctx.b(a.box).containing_block = a.cb;
+					r_tree.positioned_children[a.cb].push_back(a.box);
+				}
 			}
 			Box &rb = ctx.b(root);
 			// The chain between the owner and the region root: intrinsic sizes read the old content.
@@ -1938,6 +1970,12 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			after.forced_width = -1.0f;
 			after.forced_height = -1.0f;
 			ctx.apply_relative_offsets(root);
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
+					ctx.apply_relative_offsets(a.box);
+				}
+			}
 			bool baselines_kept = floats_equal_or_both_nan(after.first_baseline, d.first_baseline) && floats_equal_or_both_nan(after.last_baseline, d.last_baseline);
 			if (!baselines_kept && after.border_rect.size == d.size && grid_item_ignores_content(ctx, root)) {
 				// A grid takes its own baselines from one item of its first row and one of its last: any other item's baselines are read by

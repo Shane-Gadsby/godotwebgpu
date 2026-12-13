@@ -357,13 +357,24 @@ TEST_CASE("[HtmlUI][Property] typed values interpolate by component and discrete
 static String generated(HtmlView *p_view) {
 	const LayoutTree &tree = p_view->get_layout_tree();
 	String s;
-	for (uint32_t i = 0; i < tree.boxes.size(); i++) {
-		const Box &b = tree.boxes[i];
-		if (b.type != BOX_TEXT || b.pseudo == PSEUDO_ELEMENT_NONE || b.text.is_empty()) {
-			continue;
+	// In tree order: the boxes of an item an incremental layout built again have higher ids than the ones after it.
+	LocalVector<BoxId> stack;
+	stack.push_back(0);
+	while (!stack.is_empty()) {
+		const BoxId id = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		const Box &b = tree.boxes[id];
+		if (b.type == BOX_TEXT && b.pseudo != PSEUDO_ELEMENT_NONE && !b.text.is_empty()) {
+			const char *kind = b.pseudo == PSEUDO_ELEMENT_MARKER ? "m" : (b.pseudo == PSEUDO_ELEMENT_BEFORE ? "b" : "a");
+			s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.marker_symbol.is_empty() ? b.text : b.marker_symbol);
 		}
-		const char *kind = b.pseudo == PSEUDO_ELEMENT_MARKER ? "m" : (b.pseudo == PSEUDO_ELEMENT_BEFORE ? "b" : "a");
-		s += (s.is_empty() ? "" : "|") + String(kind) + ":" + (b.marker_symbol.is_empty() ? b.text : b.marker_symbol);
+		LocalVector<BoxId> kids;
+		for (BoxId c = b.first_child; c != INVALID_BOX; c = tree.boxes[c].next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back(kids[i]);
+		}
 	}
 	return s;
 }

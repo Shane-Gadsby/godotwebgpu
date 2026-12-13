@@ -983,6 +983,82 @@ TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region
 	CHECK(base_page.tree.region_layouts == 0);
 }
 
+// A tooltip in a slot: an absolutely positioned box whose containing block is the page, shown by a change inside a fixed-size grid item.
+static String tooltip_grid_html(const char *p_cell_css, int p_cells) {
+	String h = "<div id='grid' style='display:grid;grid-template-columns:repeat(6,60px);grid-auto-rows:40px;gap:6px 4px;margin:30px 0 0 20px'>";
+	for (int i = 0; i < p_cells; i++) {
+		h += vformat("<div class='cell' id='c%d' style='%s'>A%d<div class='tip' id='tip%d'><b>Item A%d</b><span>Damage %d</span></div></div>", i, p_cell_css, i, i, i, i % 40);
+	}
+	return h + "</div><p id='after'>after the grid</p>";
+}
+
+static const char *TIP_CSS = ".cell { width: 60px; height: 40px; padding: 6px; border: 1px solid #333; } .tip { display: none; position: absolute; margin: -14px 0 0 50px; padding: 4px; width: 120px; border: 1px solid #fa0; }"
+							 " .tip b { display: block; } .tip span { display: block; font-size: 12px; } .shown { display: block; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid item is laid out with the item alone") {
+	IncPage page(tooltip_grid_html("", 24), TIP_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const uint32_t before = page.tree.region_layouts;
+	const int shown_cells[] = { 3, 3, 9, 9, 14, 14, 20 };
+	for (int i = 0; i < 7; i++) {
+		const String tip = vformat("tip%d", shown_cells[i]);
+		const String cls = i % 2 == 0 ? "tip shown" : "tip";
+		const Fixture::Edit e = { tip.utf8().get_data(), "c", cls.utf8().get_data() };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after showing or hiding tip %d: %s", shown_cells[i], diff));
+	}
+	CHECK_MESSAGE(page.tree.region_layouts - before >= 6, vformat("only %d of 7 tooltip edits were laid out as a region of their own", (int)(page.tree.region_layouts - before)));
+	// A tooltip that is shown while the text around it changes, and one that makes the page taller (it is at the bottom of the grid).
+	apply_edit(page, Fixture::Edit{ "tip23", "c", "tip shown" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "tip23", "s", "margin:300px 0 0 0;height:900px" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "tip23", "s", "" });
+	apply_edit(page, Fixture::Edit{ "tip23", "c", "tip" });
+	CHECK(page.diff_from_scratch().is_empty());
+	// Random: tooltips shown and hidden, two at once, their cells' text changed.
+	RandomPCG rng(4242);
+	for (int i = 0; i < 80; i++) {
+		const int cell = rng.rand() % 24;
+		const int what = rng.rand() % 4;
+		const String tip = vformat("tip%d", cell), cid = vformat("c%d", cell);
+		String desc;
+		if (what == 0) {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+			desc = "show";
+		} else if (what == 1) {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "c", "tip" });
+			desc = "hide";
+		} else if (what == 2) {
+			apply_edit(page, Fixture::Edit{ cid.utf8().get_data(), "t", rng.rand() % 2 ? "A long cell text that wraps around" : "x" });
+			desc = "cell text";
+		} else {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "s", rng.rand() % 2 ? "margin:-30px 0 0 20px;width:200px" : "" });
+			desc = "tip style";
+		}
+		const String diff = page.diff_from_scratch();
+		REQUIRE_MESSAGE(diff.is_empty(), vformat("random edit %d (%s of cell %d): %s", i, desc, cell, diff));
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip under a positioned ancestor is still right (the page is laid out from the root)") {
+	// The cell is `position: relative` and so is the containing block of its tooltip, which a region contains; a relative box above it
+	// would move the tooltip's place, which the region cannot tell: both must give what a full layout gives.
+	IncPage inner(tooltip_grid_html("position:relative", 12), TIP_CSS);
+	for (int i = 0; i < 4; i++) {
+		const String tip = vformat("tip%d", 2 + i);
+		apply_edit(inner, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+		CHECK(inner.diff_from_scratch().is_empty());
+	}
+	IncPage outer(String("<div style='position:relative;left:7px;top:5px'>") + tooltip_grid_html("", 12) + "</div>", TIP_CSS);
+	for (int i = 0; i < 4; i++) {
+		const String tip = vformat("tip%d", 2 + i);
+		apply_edit(outer, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+		CHECK(outer.diff_from_scratch().is_empty());
+	}
+}
+
 // ---- The per-frame work of the Control-vs-HtmlView benchmark screens (tests/bench_vs_control, task 203), style and layout only:
 // HTML_UI_PERF_PROFILE=bench_inventory (or bench_hud) with HTML_UI_PERF_PROFILE_OUT=<file> samples one of them for perf_profile.py.
 
