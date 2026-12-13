@@ -3430,15 +3430,33 @@ class Builder {
 	// neighbour), and every image layer reads its place in that. p_reserve slots are left for layers added after this (mask-border, a
 	// clip-path reference). Not packed when the pictures do not fit 4096 x 4096 or one cannot be read back.
 	void pack_mask_images(MaskSpec &r_spec, const HashMap<uint64_t, Ref<Texture2D>> &p_sources, int p_reserve) {
-		HashSet<uint64_t> distinct;
+		// A shader() picture has no pixels to read back until the GPU has drawn it, so it cannot be packed: it keeps a sampler of its own,
+		// and the readable images are packed into the one that is left.
+		auto packable = [&](const MaskLayerSpec &p_layer) {
+			const Ref<Texture2D> *source = p_sources.getptr(p_layer.texture.get_id());
+			return source && source->is_valid() && !Object::cast_to<HtmlShaderPicture>(source->ptr());
+		};
+		HashSet<uint64_t> distinct, loose;
 		for (const MaskLayerSpec &l : r_spec.layers) {
 			if (l.kind == MaskLayerSpec::IMAGE) {
 				distinct.insert(l.texture.get_id());
+				if (!packable(l)) {
+					loose.insert(l.texture.get_id());
+				}
 			}
 		}
-		if ((int)distinct.size() <= MaskSpec::MAX_TEXTURES - p_reserve) {
+		const int budget = MaskSpec::MAX_TEXTURES - p_reserve;
+		if ((int)distinct.size() <= budget) {
 			return;
 		}
+		const int to_pack = (int)distinct.size() - (int)loose.size();
+		if ((int)loose.size() + MIN(to_pack, 1) > budget) {
+			WARN_PRINT_ONCE("html_ui: a mask has more shader() pictures than the mask shader has samplers for (they cannot be packed into one picture: the GPU draws them); the layers past the limit are not drawn.");
+			return;
+		}
+		auto give_up = [&]() {
+			WARN_PRINT_ONCE("html_ui: the pictures of a mask with more image layers than the mask shader has samplers could not be packed into one (too big for 4096 x 4096, or one cannot be read back); the layers past the fourth are not drawn.");
+		};
 		struct Slot {
 			uint64_t rid = 0;
 			Rect2 region;
@@ -3458,14 +3476,14 @@ class Builder {
 		int x = 0, y = 0, row_h = 0, used_w = 0;
 		for (const MaskLayerSpec &l : r_spec.layers) {
 			int found = -1;
-			if (l.kind == MaskLayerSpec::IMAGE) {
+			if (l.kind == MaskLayerSpec::IMAGE && packable(l)) {
 				for (uint32_t i = 0; i < slots.size() && found < 0; i++) {
 					found = (slots[i].rid == l.texture.get_id() && slots[i].region == l.region) ? (int)i : -1;
 				}
 				if (found < 0) {
 					const Vector2i size(MAX(1, (int)Math::ceil(l.region.size.x)), MAX(1, (int)Math::ceil(l.region.size.y)));
 					if (size.x + 2 > MAXPX) {
-						return;
+						return give_up();
 					}
 					if (x + size.x + 2 > MAXPX) {
 						x = 0;
@@ -3480,7 +3498,7 @@ class Builder {
 					row_h = MAX(row_h, size.y + 2);
 					used_w = MAX(used_w, x);
 					if (y + row_h > MAXPX) {
-						return;
+						return give_up();
 					}
 					found = slots.size();
 					slots.push_back(slot);
@@ -3503,7 +3521,7 @@ class Builder {
 				const Ref<Texture2D> *source = p_sources.getptr(slot.rid);
 				Ref<Image> image = source && source->is_valid() ? (*source)->get_image() : Ref<Image>();
 				if (image.is_null() || image->is_empty()) {
-					return;
+					return give_up();
 				}
 				image = image->duplicate();
 				if (image->is_compressed()) {
@@ -3516,7 +3534,7 @@ class Builder {
 				}
 				from = from.intersection(Rect2i(Vector2i(), image->get_size()));
 				if (from.size.x <= 0 || from.size.y <= 0) {
-					return;
+					return give_up();
 				}
 				atlas->blit_rect(image, from, slot.at);
 				// the edge pixels one pixel out
