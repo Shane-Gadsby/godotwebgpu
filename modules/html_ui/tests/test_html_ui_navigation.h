@@ -487,11 +487,10 @@ TEST_CASE("[HtmlUI][Navigation] rename refuses what would break: a name that exi
 	CHECK(!lang_plan_rename(**s, SYMBOL_CLASS, "card", "two words").ok);
 	CHECK(!lang_plan_rename(**s, SYMBOL_CLASS, "card", "a\"b").ok);
 	CHECK(!lang_plan_rename(**s, SYMBOL_CLASS, "card", "").ok);
-	// Components and paths are files; a script's names are the script editor's.
-	CHECK(lang_plan_rename(**s, SYMBOL_COMPONENT, "inventory-slot", "other-slot").error.contains("file"));
+	// A path is a file: it is moved in the file system dock. (Components and a script's names have a rename of their own,
+	// see test_html_ui_navigation_names.h.)
 	CHECK(!lang_plan_rename(**s, SYMBOL_PATH, "style.css", "other.css").ok);
-	CHECK(!lang_plan_rename(**s, SYMBOL_HANDLER, "_ready", "_start").ok);
-	CHECK(!lang_plan_rename(**s, SYMBOL_MEMBER, "label", "text").ok);
+	CHECK(lang_plan_rename(**s, SYMBOL_COMPONENT, "inventory-slot", "x").error.contains("component tag"));
 	// A name nothing uses.
 	CHECK(lang_plan_rename(**s, SYMBOL_CLASS, "nothing-uses-this", "x").error.contains("Nothing"));
 }

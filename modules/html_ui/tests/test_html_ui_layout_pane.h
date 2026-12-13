@@ -225,6 +225,42 @@ TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] the box model s
 	memdelete(editor);
 }
 
+TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] Tab in a box model field commits it and opens the next one, Shift+Tab the one before") {
+	if (!ClassDB::class_exists("HtmlView")) {
+		return;
+	}
+	HtmlUIEditor *editor = open_layout_page("layout_box_tab.html");
+	const int plain = node_with_id(editor, "plain");
+	editor->test_select_node(plain);
+	HtmlUIBoxModel *box = editor->get_layout_pane()->get_box_model();
+	REQUIRE(box->is_editable());
+	Vector<String> fields = box->describe_fields();
+	REQUIRE(fields.size() > 3);
+	const String first = fields[0].get_slicec('=', 0);
+	const String second = fields[1].get_slicec('=', 0);
+	REQUIRE(box->test_begin_edit(first));
+	CHECK(box->get_editing_property() == first);
+	box->test_type("11");
+	box->test_press_tab(false);
+	MessageQueue::get_singleton()->flush();
+	// The value was written, and the next field is open for typing.
+	CHECK(editor->get_source().contains(first + ": 11px"));
+	CHECK(box->is_editing());
+	CHECK(box->get_editing_property() == second);
+	box->test_type("13");
+	box->test_press_tab(true); // back to the first
+	MessageQueue::get_singleton()->flush();
+	CHECK(editor->get_source().contains(second + ": 13px"));
+	CHECK(box->get_editing_property() == first);
+	// A field left as it was is not an edit.
+	const String before = editor->get_source();
+	box->test_press_tab(false);
+	MessageQueue::get_singleton()->flush();
+	CHECK(editor->get_source() == before);
+	editor->clear_document();
+	memdelete(editor);
+}
+
 TEST_CASE("[SceneTree][HtmlUI][Tooling][EditorTools][LayoutPane] the Changes tab lists what the session did to the file, and Revert all puts it back") {
 	if (!ClassDB::class_exists("HtmlView")) {
 		return;

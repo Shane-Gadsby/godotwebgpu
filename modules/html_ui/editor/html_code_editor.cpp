@@ -236,6 +236,7 @@ void HtmlCodeEditor::register_with_editor() {
 	ED_SHORTCUT("html_ui/surround_with_live_template", TTRC("Surround with Live Template"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::ALT | Key::T);
 	HtmlCodeSnippets::register_with_editor();
 	HtmlCodeNavigation::register_shortcuts();
+	HtmlCodeNavigation::watch_script_editors(); // The names in scripts and scenes (task 315).
 	if (ScriptEditor::get_singleton()) {
 		Ref<HtmlCodeHighlighter> highlighter;
 		highlighter.instantiate();

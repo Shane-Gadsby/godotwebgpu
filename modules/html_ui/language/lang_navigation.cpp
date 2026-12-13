@@ -30,6 +30,8 @@
 
 #include "lang_navigation.h"
 
+#include "lang_editing.h"
+
 #include "core/io/file_access.h"
 
 namespace HtmlUI {
@@ -153,7 +155,7 @@ Vector<LangPlace> lang_find_declarations(const ProjectIndexSnapshot &p_snapshot,
 		return out;
 	}
 	if (p_target.kind == SYMBOL_PATH) {
-		const String resolved = lang_resolve_path(p_target.path, p_target.name);
+		const String resolved = p_snapshot.resolve_res(lang_resolve_path(p_target.path, p_target.name));
 		if (!resolved.is_empty() && (p_snapshot.has_document(resolved) || FileAccess::exists(resolved))) {
 			LangPlace place;
 			place.file = resolved;
@@ -189,7 +191,7 @@ Vector<LangPlace> lang_find_path_usages(const ProjectIndexSnapshot &p_snapshot, 
 	for (const String &path : p_snapshot.get_paths()) {
 		const Ref<LangDocument> doc = p_snapshot.get_document(path);
 		for (const LangSymbol &s : doc->get_symbols()) {
-			if (s.kind == SYMBOL_PATH && lang_resolve_path(path, s.name) == p_resolved_path) {
+			if (s.kind == SYMBOL_PATH && p_snapshot.resolve_res(lang_resolve_path(path, s.name)) == p_snapshot.resolve_res(p_resolved_path)) {
 				out.push_back(place_of(doc, s));
 			}
 		}
@@ -214,15 +216,13 @@ bool lang_can_rename_kind(LangSymbolKind p_kind, String *r_reason) {
 		case SYMBOL_KEYFRAMES:
 		case SYMBOL_FONT_FAMILY:
 		case SYMBOL_SLOT:
-			return true;
 		case SYMBOL_COMPONENT:
-			return fail("A component is named by its file: rename components/<tag>.html in the file system dock.");
-		case SYMBOL_PATH:
-			return fail("A file is renamed in the file system dock.");
 		case SYMBOL_HANDLER:
 		case SYMBOL_MODEL:
 		case SYMBOL_MEMBER:
-			return fail("A script's function or variable is renamed in the script editor, which knows its other uses.");
+			return true;
+		case SYMBOL_PATH:
+			return fail("A file is renamed in the file system dock.");
 		default:
 			return fail("Nothing here can be renamed.");
 	}
@@ -252,22 +252,65 @@ LangRenamePlan lang_plan_rename(const ProjectIndexSnapshot &p_snapshot, LangSymb
 		plan.error = "The name is the one it has.";
 		return plan;
 	}
+	const bool script_name = p_kind == SYMBOL_HANDLER || p_kind == SYMBOL_MODEL || p_kind == SYMBOL_MEMBER;
 	Vector<LangEdit> edits = p_snapshot.get_rename_edits(p_kind, p_old_name, p_new_name, &error);
 	if (!error.is_empty()) {
 		plan.error = error;
 		return plan;
 	}
-	// A name that exists would merge the two: its rules and its elements would start to answer to each other.
+	// A component's template follows its tag, and what names the template by path follows the file.
+	if (p_kind == SYMBOL_COMPONENT) {
+		for (const LangSymbolLocation &loc : p_snapshot.find_declarations(SYMBOL_COMPONENT, p_old_name)) {
+			if (loc.symbol.site != SITE_FILE) {
+				continue;
+			}
+			LangFileRename move;
+			move.from = loc.file;
+			move.to = loc.file.get_base_dir().path_join(p_new_name + "." + loc.file.get_extension());
+			if (p_snapshot.has_document(move.to) || FileAccess::exists(move.to)) {
+				plan.error = vformat("%s already exists: renaming %s to it would overwrite it.", move.to, move.from.get_file());
+				return plan;
+			}
+			plan.file_renames.push_back(move);
+			const String old_file = move.from.get_file();
+			const String new_file = move.to.get_file();
+			for (const LangPlace &use : lang_find_path_usages(p_snapshot, move.from)) {
+				const Ref<LangDocument> doc = p_snapshot.get_document(use.file);
+				if (doc.is_null()) {
+					continue;
+				}
+				// The written path ends with the file's name, then perhaps ?query or #fragment.
+				const String written = doc->get_text().substr(use.range.begin, use.range.length());
+				int tail = written.length();
+				for (int i = 0; i < written.length(); i++) {
+					if (written[i] == '?' || written[i] == '#') {
+						tail = i;
+						break;
+					}
+				}
+				if (!written.substr(0, tail).ends_with(old_file)) {
+					continue;
+				}
+				LangEdit edit;
+				edit.file = use.file;
+				edit.range = LangRange(use.range.begin + tail - old_file.length(), use.range.begin + tail);
+				edit.new_text = new_file;
+				edits.push_back(edit);
+			}
+		}
+	}
+	// A name that exists would merge the two: its rules and its elements would start to answer to each other. For a script's name
+	// that is another declaration; a page using a name nothing declares is not merged with anything.
 	const bool same_family = p_kind == SYMBOL_FONT_FAMILY && p_new_name.to_lower() == p_old_name.to_lower();
 	if (!same_family) {
-		const Vector<LangSymbolLocation> clash = p_snapshot.find_all(p_kind, p_new_name);
+		const Vector<LangSymbolLocation> clash = script_name ? p_snapshot.find_declarations(p_kind == SYMBOL_MODEL ? SYMBOL_MEMBER : p_kind, p_new_name) : p_snapshot.find_all(p_kind, p_new_name);
 		if (!clash.is_empty()) {
 			const LangPlace where = place_of_location(p_snapshot, clash[0]);
 			plan.error = vformat("'%s' already exists (%s:%d): renaming would merge the two.", p_new_name, where.file, where.line);
 			return plan;
 		}
 	}
-	if (edits.is_empty()) {
+	if (edits.is_empty() && plan.file_renames.is_empty()) {
 		plan.error = "Nothing uses that name.";
 		return plan;
 	}
@@ -295,13 +338,91 @@ LangRenamePlan lang_plan_rename(const ProjectIndexSnapshot &p_snapshot, LangSymb
 			site.column = pos.column;
 			site.before = text.substr(begin, end - begin);
 			site.after = text.substr(begin, edit.range.begin - begin) + edit.new_text + text.substr(MIN(edit.range.end, end), MAX(end - edit.range.end, 0));
-			for (const LangSymbolLocation &loc : p_snapshot.find_all(p_kind, p_old_name)) {
+			bool known = false;
+			Vector<LangSymbolLocation> named = p_snapshot.find_all(p_kind == SYMBOL_MODEL ? SYMBOL_MEMBER : p_kind, p_old_name);
+			if (p_kind == SYMBOL_MEMBER || p_kind == SYMBOL_MODEL) {
+				named.append_array(p_snapshot.find_all(SYMBOL_MODEL, p_old_name));
+			}
+			for (const LangSymbolLocation &loc : named) {
 				if (loc.file == edit.file && loc.symbol.range == edit.range) {
 					site.is_declaration = loc.symbol.role == ROLE_DECLARATION;
+					known = true;
 					break;
 				}
 			}
+			site.in_script = script_name && !known;
 		}
+		plan.sites.push_back(site);
+	}
+	plan.ok = true;
+	return plan;
+}
+
+LangTagPair lang_find_tag_pair(const LangDocument &p_doc, int p_offset) {
+	LangTagPair pair;
+	const String &text = p_doc.get_text();
+	const HtmlSourceTree &tree = p_doc.get_tree();
+	for (int n = 1; n < tree.nodes.size(); n++) {
+		const HtmlSourceNode &e = tree.nodes[n];
+		if (e.type != HtmlSourceNode::ELEMENT || !e.name_span.is_valid() || !e.end_tag_span.is_valid()) {
+			continue;
+		}
+		const LangRange start(e.name_span.begin, e.name_span.end);
+		const int end_begin = e.end_tag_span.begin + 2;
+		int end_end = end_begin;
+		while (end_end < e.end_tag_span.end && end_end < text.length() && lang_is_tag_name_char(text[end_end])) {
+			end_end++;
+		}
+		const LangRange end(end_begin, end_end);
+		if ((p_offset >= start.begin && p_offset <= start.end) || (p_offset >= end.begin && p_offset <= end.end)) {
+			pair.valid = true;
+			pair.name = text.substr(start.begin, start.length());
+			pair.start = start;
+			pair.end = end;
+			return pair;
+		}
+	}
+	return pair;
+}
+
+LangRenamePlan lang_plan_tag_pair_rename(const LangDocument &p_doc, const LangTagPair &p_pair, const String &p_new_name) {
+	LangRenamePlan plan;
+	plan.kind = SYMBOL_COMPONENT;
+	plan.old_name = p_pair.name;
+	plan.new_name = p_new_name;
+	if (!p_pair.valid) {
+		plan.error = "The caret is not in the name of a tag with an end tag.";
+		return plan;
+	}
+	if (p_new_name.is_empty()) {
+		plan.error = "The name is empty.";
+		return plan;
+	}
+	for (int i = 0; i < p_new_name.length(); i++) {
+		if (!lang_is_tag_name_char(p_new_name[i])) {
+			plan.error = vformat("A tag name cannot contain '%s'.", String::chr(p_new_name[i]));
+			return plan;
+		}
+	}
+	if (p_new_name == p_pair.name) {
+		plan.error = "The name is the one it has.";
+		return plan;
+	}
+	const String &text = p_doc.get_text();
+	const LineIndex &lines = p_doc.get_lines();
+	for (const LangRange &range : { p_pair.start, p_pair.end }) {
+		LangRenameSite site;
+		site.edit.file = p_doc.get_path();
+		site.edit.range = range;
+		site.edit.new_text = p_new_name;
+		const LangPosition pos = lines.position_at(range.begin);
+		const int begin = lines.get_line_start(pos.line);
+		const int end = lines.get_line_end(pos.line, text);
+		site.line = pos.line + 1;
+		site.column = pos.column;
+		site.before = text.substr(begin, end - begin);
+		site.after = text.substr(begin, range.begin - begin) + p_new_name + text.substr(MIN(range.end, end), MAX(end - range.end, 0));
+		site.is_declaration = range.begin == p_pair.start.begin;
 		plan.sites.push_back(site);
 	}
 	plan.ok = true;

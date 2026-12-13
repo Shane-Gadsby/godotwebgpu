@@ -35,6 +35,7 @@
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../paint/shader_picture.h"
+#include "../style/css_lint.h"
 #include "../style/css_values.h"
 #include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
@@ -42,6 +43,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
@@ -334,6 +336,16 @@ void HtmlView::_collect_document_sheets() {
 				print_verbose(vformat("HtmlView: stylesheet '%s' could not be loaded.", path));
 				continue;
 			}
+			HashMap<String, SheetOverride>::Iterator edited = sheet_overrides.find(path);
+			if (edited) {
+				if (FileAccess::get_modified_time(path) == edited->value.modified) {
+					if (sheet->get_source() != edited->value.text) {
+						sheet->set_source(edited->value.text); // before it is connected: this is not a change to react to
+					}
+				} else {
+					sheet_overrides.remove(edited); // the file changed on disk since: its text wins
+				}
+			}
 			_connect_sheet(sheet);
 			document_sheets.push_back(sheet);
 			SheetOrigin origin;
@@ -403,6 +415,9 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	_clear_interaction_state();
 	epoch++;
 	gate.reset();
+	if (!suppress_navigation_transition) {
+		sheet_overrides.clear(); // another page: the edits were to this one
+	}
 	update_suspended = false;
 	warned_budget = false;
 	// Everything that points into the old DOM goes first: the layout tree and display list hold pointers into the styles.
@@ -677,6 +692,9 @@ void HtmlView::_update(bool p_force) {
 	uint64_t t_sheets_done = t_start, t_style_done = t_start, t_layout_done = t_start, t_list_done = t_start;
 
 	// 0. What the view adds to the DOM itself: scopes, the input device, glyph prompts, the virtual cursor.
+	if (tooling.forced.id != INVALID_NODE) {
+		_sync_forced_state(); // the pointer may have let go of what the inspector holds
+	}
 	_sync_theme_variant_attribute();
 	_sync_scopes();
 	_sync_device();
@@ -2030,11 +2048,94 @@ Array HtmlView::get_matched_declarations(const Ref<HtmlElement> &p_element) {
 		d["column"] = location.get("column", 0);
 		result.push_back(d);
 	}
+	// Declarations the cascade drops (an unknown property, a value that does not parse for it): listed after the working ones with
+	// `invalid` true and `invalid_reason`, so the pane can show them struck out with a warning as Chrome does. A rule whose every
+	// declaration is invalid has an entry for each of them and none of its own (below).
+	HashSet<String> rules_with_invalid;
+	for (const MatchedRule &r : style_engine.get_matched_rules(dom, p_element->node)) {
+		if (!r.sheet || r.origin != ORIGIN_AUTHOR || r.rule_index < 0 || r.rule_index >= r.sheet->rules.size()) {
+			continue;
+		}
+		const CssRule &rule = r.sheet->rules[r.rule_index];
+		const String sheet_path = r.sheet->source_path;
+		String selector;
+		if (rule.prelude_span.is_valid()) {
+			selector = r.sheet->source.substr(rule.prelude_span.begin, rule.prelude_span.end - rule.prelude_span.begin).strip_edges();
+		}
+		int sheet_index = -1;
+		for (int i = 0; i < sheet_entries.size(); i++) {
+			if (sheet_entries[i].sheet == r.sheet) {
+				sheet_index = i;
+				break;
+			}
+		}
+		for (int i = 0; i < rule.declarations.size(); i++) {
+			const CssDeclaration &decl = rule.declarations[i];
+			const String reason = css_declaration_invalid_reason(decl.name, decl.value);
+			if (reason.is_empty()) {
+				continue;
+			}
+			rules_with_invalid.insert(vformat("%s:%d", itos((int64_t)(intptr_t)r.sheet), r.rule_index));
+			const Dictionary location = _locate(r.sheet, decl.span.is_valid() ? decl.span.begin : rule.span.begin);
+			Dictionary d;
+			d["kind"] = sheet_path.is_empty() ? "style" : "link";
+			d["selector"] = selector;
+			d["sheet_path"] = sheet_path;
+			d["style_index"] = sheet_path.is_empty() ? _style_element_index(r.sheet) : -1;
+			d["rule_index"] = r.rule_index;
+			d["property"] = String(decl.name);
+			d["value"] = decl.value_span.is_valid() ? r.sheet->source.substr(decl.value_span.begin, decl.value_span.end - decl.value_span.begin).strip_edges() : String();
+			d["important"] = decl.important;
+			d["overridden"] = false;
+			d["invalid"] = true;
+			d["invalid_reason"] = reason;
+			d["specificity"] = (int64_t)r.specificity;
+			d["sheet_index"] = sheet_index;
+			d["declaration_index"] = i;
+			d["file"] = location.get("file", String());
+			d["line"] = location.get("line", 0);
+			d["column"] = location.get("column", 0);
+			result.push_back(d);
+		}
+	}
+	if (const String *style_text = dom.get_attribute(p_element->node, StringName("style"))) {
+		Vector<CssDeclaration> decls;
+		css_parse_declaration_list(*style_text, decls);
+		for (int i = 0; i < decls.size(); i++) {
+			const String reason = css_declaration_invalid_reason(decls[i].name, decls[i].value);
+			if (reason.is_empty()) {
+				continue;
+			}
+			const Dictionary location = _locate_inline(p_element->node, decls[i].span.begin);
+			Dictionary d;
+			d["kind"] = "inline";
+			d["selector"] = "element.style";
+			d["sheet_path"] = String();
+			d["style_index"] = -1;
+			d["rule_index"] = -1;
+			d["property"] = String(decls[i].name);
+			d["value"] = decls[i].value_span.is_valid() ? style_text->substr(decls[i].value_span.begin, decls[i].value_span.end - decls[i].value_span.begin).strip_edges() : String();
+			d["important"] = decls[i].important;
+			d["overridden"] = false;
+			d["invalid"] = true;
+			d["invalid_reason"] = reason;
+			d["specificity"] = (int64_t)0;
+			d["sheet_index"] = -1;
+			d["declaration_index"] = i;
+			d["file"] = location.get("file", String());
+			d["line"] = location.get("line", 0);
+			d["column"] = location.get("column", 0);
+			result.push_back(d);
+		}
+	}
 	// A rule with no declaration (every one removed, or commented out) matches the element all the same: one entry for it,
 	// `rule_only` true and no property, so the pane keeps the rule to add to or switch back on.
 	for (const MatchedRule &r : style_engine.get_matched_rules(dom, p_element->node)) {
 		if (r.declaration_count > 0 || !r.sheet || r.origin != ORIGIN_AUTHOR || r.rule_index < 0 || r.rule_index >= r.sheet->rules.size()) {
 			continue;
+		}
+		if (rules_with_invalid.has(vformat("%s:%d", itos((int64_t)(intptr_t)r.sheet), r.rule_index))) {
+			continue; // its invalid declarations keep the rule in the list
 		}
 		const CssRule &rule = r.sheet->rules[r.rule_index];
 		Dictionary d;
@@ -2432,6 +2533,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_update_timings"), &HtmlView::get_update_timings);
 	ClassDB::bind_method(D_METHOD("get_update_stats"), &HtmlView::get_update_stats);
 	ClassDB::bind_method(D_METHOD("get_css_warnings"), &HtmlView::get_css_warnings);
+	ClassDB::bind_method(D_METHOD("set_forced_state", "element", "hover", "active", "focus"), &HtmlView::set_forced_state);
+	ClassDB::bind_method(D_METHOD("get_forced_state"), &HtmlView::get_forced_state);
 	ClassDB::bind_method(D_METHOD("set_debug_draw", "mode"), &HtmlView::set_debug_draw);
 	ClassDB::bind_method(D_METHOD("get_debug_draw"), &HtmlView::get_debug_draw);
 	ClassDB::bind_method(D_METHOD("highlight_element", "element"), &HtmlView::highlight_element);

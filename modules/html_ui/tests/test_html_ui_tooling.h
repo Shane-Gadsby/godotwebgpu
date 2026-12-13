@@ -155,6 +155,52 @@ TEST_CASE("[HtmlUI][Tooling][Lint] a clean sheet has no warnings, and what the l
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][Tooling][Lint] a @media condition the engine cannot evaluate is listed, one it can is not") {
+	const String css = "@media (min-width: 600px) { a { color: red; } }\n" // 1: fine
+					   "@media (prefers-color-scheme: dark) and (hover: hover) { a { color: red; } }\n" // 2: fine
+					   "@media (video-dynamic-range: high) { a { color: red; } }\n" // 3: not a feature the engine knows
+					   "@media screen and (min-hover: hover) { a { color: red; } }\n" // 4: min- on a keyword feature
+					   "@media (width: banana) { a { color: red; } }\n" // 5: a value the feature does not take
+					   "@media (400px < width < 900px), print and (nav-controls: back) { a { color: red; } }\n"; // 6: fine, then unknown
+	CssStyleSheetData sheet;
+	css_parse_stylesheet(css, sheet);
+	Vector<CssWarning> warnings;
+	css_lint_sheet(sheet, warnings);
+	int count = 0;
+	for (const CssWarning &w : warnings) {
+		if (w.kind == CssWarning::UNKNOWN_MEDIA_FEATURE) {
+			count++;
+		}
+	}
+	CHECK(count == 4);
+	const CssWarning *unknown = find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 3);
+	REQUIRE(unknown != nullptr);
+	CHECK(unknown->property == "video-dynamic-range");
+	CHECK(unknown->message.contains("not a media feature"));
+	CHECK(unknown->value == "video-dynamic-range: high");
+	CHECK(unknown->selector == "@media (video-dynamic-range: high)");
+	CHECK(unknown->column == 9); // the condition inside the parentheses, not the whole rule
+	const CssWarning *prefixed = find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 4);
+	REQUIRE(prefixed != nullptr);
+	CHECK(prefixed->message.contains("min- and max-"));
+	const CssWarning *bad_value = find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 5);
+	REQUIRE(bad_value != nullptr);
+	CHECK(bad_value->message.contains("What is written"));
+	const CssWarning *later = find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 6);
+	REQUIRE(later != nullptr);
+	CHECK(later->property == "nav-controls"); // the first part of the list is true, the lint still reads the rest
+	CHECK(find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 1) == nullptr);
+	CHECK(find_warning(warnings, CssWarning::UNKNOWN_MEDIA_FEATURE, 2) == nullptr);
+
+	// The cascade agrees: a rule under an unknown feature never applies.
+	HtmlView *view = make_view("<style>@media (video-dynamic-range: high) { p { width: 50px; } }</style><p id=p>x</p>");
+	CHECK(view->get_element_by_id("p")->get_computed_style("width") != "50px");
+	Array found = view->get_css_warnings();
+	REQUIRE(found.size() == 1);
+	CHECK(String(Dictionary(found[0])["kind"]) == "unknown_media_feature");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Tooling][Lint] HtmlView.get_css_warnings gives file and line in a <style> element and in a style attribute") {
 	const String html = "<!doctype html>\n" // 1
 						"<html><head>\n" // 2
@@ -516,6 +562,47 @@ TEST_CASE("[HtmlUI][Tooling][SceneTree][Profiler] stats go out for every view wh
 
 // ---- Overdraw ----
 
+TEST_CASE("[HtmlUI][Tooling][ForcedState] set_forced_state holds :hover, :active and :focus on an element and lets go") {
+	HtmlView *view = make_view("<style>#a:hover { color: red; } #a:hover #b { width: 50px; } #b:active { height: 30px; } #b:focus { margin-left: 7px; } #a:focus-within { margin-top: 9px; }</style>"
+							   "<div id=a><p id=b>x</p></div>");
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)");
+	// :hover on b is held on its ancestor a too, as a real pointer does.
+	view->set_forced_state(b, true, false, false);
+	view->update_now();
+	CHECK(a->get_computed_style("color") == "rgb(255, 0, 0)");
+	CHECK(b->get_computed_style("width") == "50px");
+	CHECK(b->get_computed_style("height") != "30px");
+	Dictionary forced = view->get_forced_state();
+	CHECK(bool(forced["hover"]));
+	CHECK_FALSE(bool(forced["active"]));
+	// :active and :focus: focus-within on the ancestor too.
+	view->set_forced_state(b, false, true, true);
+	view->update_now();
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)"); // hover let go
+	CHECK(b->get_computed_style("height") == "30px");
+	CHECK(b->get_computed_style("margin-left") == "7px");
+	CHECK(a->get_computed_style("margin-top") == "9px");
+	// Another element: the first is let go.
+	view->set_forced_state(a, true, false, false);
+	view->update_now();
+	CHECK(b->get_computed_style("height") != "30px");
+	CHECK(b->get_computed_style("margin-left") != "7px");
+	CHECK(a->get_computed_style("color") == "rgb(255, 0, 0)");
+	// Nothing held.
+	view->set_forced_state(Ref<HtmlElement>(), false, false, false);
+	view->update_now();
+	CHECK(a->get_computed_style("color") != "rgb(255, 0, 0)");
+	CHECK(int64_t(view->get_forced_state()["node"]) == -1);
+	// The held state survives the page restyling for other reasons.
+	view->set_forced_state(b, true, false, false);
+	a->set_style("padding", "2px");
+	view->update_now();
+	CHECK(b->get_computed_style("width") == "50px");
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][Tooling][Overdraw] layers are counted per cell, clips and transparent boxes honoured") {
 	// B sits inside A: A's area is one layer, B's two.
 	HtmlView *view = make_view("<body style='margin:0'><div style='position:absolute;left:0;top:0;width:100px;height:100px;background:red'><div style='position:absolute;left:50px;top:50px;width:50px;height:50px;background:blue'></div></div>"
@@ -599,6 +686,59 @@ TEST_CASE("[HtmlUI][Tooling][PaintFlash] only the regions an update drew again f
 	view->process_frame_for_test(1.0);
 	view->update_now();
 	CHECK(view->get_paint_flashes().is_empty());
+	memdelete(view);
+}
+
+TEST_CASE("[HtmlUI][Tooling][Overdraw][PaintFlash] rects follow the layers around an op: a CSS transform, an offscreen picture, a clip") {
+	// A 100x100 box scaled by 2 about its top left corner, with a 10x10 child at its corner: it covers 20x20 on screen.
+	HtmlView *view = make_view("<body style='margin:0'><div id=t style='position:absolute;left:100px;top:100px;width:100px;height:100px;transform-origin:0 0;transform:scale(2);background:red'>"
+							   "<div id=c style='width:10px;height:10px;background:blue'></div></div></body>");
+	OverdrawResult result;
+	compute_overdraw(view->get_layout_tree(), view->get_display_list(), Size2(400, 400), 5, result);
+	CHECK(result.covered_area == 40000); // 200 x 200 on screen
+	CHECK(result.overdrawn_area == 400); // the child, 20 x 20 on screen
+	memdelete(view);
+
+	// The same box in an offscreen picture (mix-blend-mode): the viewport layer's transform used to be left out.
+	view = make_view("<body style='margin:0'><div id=t style='position:absolute;left:100px;top:100px;width:100px;height:100px;transform-origin:0 0;transform:scale(2);mix-blend-mode:multiply;background:red'>"
+					 "<div id=c style='width:10px;height:10px;background:blue'></div></div></body>");
+	compute_overdraw(view->get_layout_tree(), view->get_display_list(), Size2(400, 400), 5, result);
+	CHECK(result.covered_area == 40000);
+	CHECK(result.overdrawn_area == 400);
+	memdelete(view);
+
+	// Paint flashing: what an update draws again is where it is on screen, not where the transform's input is.
+	view = make_view("<body style='margin:0'><div id=t style='position:absolute;left:100px;top:100px;width:100px;height:100px;transform-origin:0 0;transform:scale(2);background:red'>"
+					 "<div id=c style='width:10px;height:10px;background:blue'></div></div></body>");
+	view->set_debug_draw(HtmlView::DEBUG_DRAW_PAINT_FLASH);
+	view->update_now();
+	view->process_frame_for_test(1.0);
+	view->get_element_by_id("c")->set_style("background", "green");
+	view->update_now();
+	bool on_screen = false;
+	for (const Rect2 &r : view->get_paint_flashes()) {
+		on_screen = on_screen || (r.has_point(Point2(115, 115)) && r.size.x < 30.0f);
+	}
+	CHECK(on_screen); // the child, 10 px scaled to 20 (100..120): not its unscaled 10 px
+	for (const Rect2 &r : view->get_paint_flashes()) {
+		CHECK_FALSE(r.has_point(Point2(5, 5)));
+	}
+	memdelete(view);
+
+	// The same through a viewport layer (mix-blend-mode) and a clip.
+	view = make_view("<body style='margin:0'><div id=t style='position:absolute;left:100px;top:100px;width:100px;height:100px;transform-origin:0 0;transform:scale(2);mix-blend-mode:multiply;overflow:hidden;background:red'>"
+					 "<div id=c style='width:10px;height:10px;background:blue'></div></div></body>");
+	view->set_debug_draw(HtmlView::DEBUG_DRAW_PAINT_FLASH);
+	view->update_now();
+	view->process_frame_for_test(1.0);
+	view->get_element_by_id("c")->set_style("background", "green");
+	view->update_now();
+	bool scaled = false;
+	for (const Rect2 &r : view->get_paint_flashes()) {
+		scaled = scaled || (r.has_point(Point2(115, 115)) && r.size.x < 30.0f);
+		CHECK_FALSE(r.has_point(Point2(5, 5)));
+	}
+	CHECK(scaled);
 	memdelete(view);
 }
 

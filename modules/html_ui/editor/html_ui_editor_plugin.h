@@ -90,11 +90,16 @@ private:
 	Vector<Rect2> matches; // The elements the style rule under the code's caret applies to.
 	String matches_label;
 	float zoom = 1.0;
+	int highlight_layer = -1;
 
 protected:
 	void _notification(int p_what);
 
 public:
+	// Which layer of the selection's box the pointer is on in the box model diagram: 0 margin, 1 border, 2 padding, 3 content; -1
+	// none. The overlay then paints that layer and dims the other three, as the dev tools do.
+	void set_highlight_layer(int p_layer);
+	int get_highlight_layer() const { return highlight_layer; }
 	void set_selection(const Box &p_box, const String &p_label);
 	bool has_hover_box() const { return has_hover; }
 	const String &get_hover_label() const { return hover_label; }
@@ -128,12 +133,15 @@ class HtmlUIBoxModel : public Control {
 	bool valid = false;
 	bool editable = false;
 	int hover_field = -1;
+	int hover_layer = -1;
 	LineEdit *field_editor = nullptr;
 	int edit_field = -1;
 	String edit_original;
 
 	void _layout(Rect2 *r_layers, Vector<Field> &r_fields) const;
 	int _field_at(const Point2 &p_point) const;
+	int _layer_at(const Point2 &p_point) const;
+	void _set_hover_layer(int p_layer);
 	void _begin_edit(int p_field);
 	void _end_edit(bool p_commit);
 	void _editor_submitted(const String &p_text);
@@ -156,9 +164,18 @@ public:
 	// The fields as `property=text`, for the tests, and the centre of one in this control's own coordinates (the harness clicks it).
 	Vector<String> describe_fields() const;
 	bool get_field_center(const String &p_property, Point2 &r_center) const;
+	// The layer (0 margin, 1 border, 2 padding, 3 content, -1 none) under a point, and the one the pointer is on now.
+	int get_layer_at(const Point2 &p_point) const { return _layer_at(p_point); }
+	int get_hover_layer() const { return hover_layer; }
+	void test_hover_layer(const Point2 &p_point);
 	// A user types p_text into the field: emits field_edited. False when no such field is shown or the box is not editable.
 	bool test_edit(const String &p_property, const String &p_text);
 	bool is_editing() const { return edit_field >= 0; }
+	// A user clicks a field, types into it, and presses Tab (or Shift+Tab). The property of the field being edited, empty when none.
+	bool test_begin_edit(const String &p_property);
+	void test_type(const String &p_text);
+	void test_press_tab(bool p_shift);
+	String get_editing_property() const;
 	HtmlUIBoxModel();
 };
 
@@ -221,6 +238,11 @@ private:
 	HtmlUILayoutPane *layout_pane = nullptr;
 	HtmlUIChangesPane *changes_pane = nullptr;
 	HashMap<String, String> change_originals; // What each file said when this session first opened or edited it.
+	// A built-in HtmlDocument (the `document` of an HtmlView in a scene, with no file of its own): its text is the resource's `source`,
+	// and it is shown under a made-up path beside the scene so relative links resolve. Writes go to the resource, not to a file.
+	String inline_path;
+	void _inline_document_changed();
+	void _write_inline(const String &p_text);
 	HtmlUILayoutOverlay *layout_overlay = nullptr;
 	Array style_sections; // What the Styles pane was last given (StyleModel::build_sections()): the Computed pane's declarations come from it.
 	Button *pick_button = nullptr;
@@ -354,6 +376,7 @@ private:
 	void _select_node(int p_node, bool p_update_tree = true, bool p_reveal = true);
 
 	void _style_op(const Dictionary &p_edit);
+	void _forced_state_changed(bool p_hover, bool p_active, bool p_focus);
 	Dictionary _style_context() const;
 	void _refresh_computed();
 	void _computed_rule_requested(const String &p_rule_key, const String &p_file, int p_line);
@@ -430,6 +453,8 @@ public:
 	bool are_panels_beside() const { return layout_panels_beside; }
 	void flush_preview() { _preview_timeout(); }
 	void flush_caret() { _sync_from_caret(); }
+	bool is_inline_document() const { return !inline_path.is_empty(); }
+	void flush_save() { _save_timeout(); }
 	// The element of the source tree under a point of the preview (in the page's coordinates), -1 over nothing.
 	int test_node_at(const Point2 &p_point);
 	void test_set_picking(bool p_on);

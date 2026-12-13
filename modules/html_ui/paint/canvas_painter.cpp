@@ -3153,6 +3153,7 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 			const Rect2 bounds = paint_op_bounds(*tree, op);
 			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
 				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
 			}
 		}
 		switch (op.type) {
@@ -3239,7 +3240,8 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (track_repaints) {
-		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	if (op.mask_index >= 0 && op.mask_index < list->masks.size()) {
 		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
@@ -3387,6 +3389,7 @@ void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	p_node->material = rs->material_create();
 	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
@@ -3414,7 +3417,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		const ViewportSpec &tracked = list->viewports[op.viewport_index];
-		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
+		stats.repainted.push_back(tracked.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	if (list->viewports[op.viewport_index].share_user) {
 		_record_shared_plane(p_node, list->viewports[op.viewport_index]);

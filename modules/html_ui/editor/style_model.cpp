@@ -101,6 +101,8 @@ Dictionary make_decl(const Dictionary &p_entry, bool p_editable) {
 	d["value"] = p_entry.get("value", String());
 	d["important"] = p_entry.get("important", false);
 	d["overridden"] = p_entry.get("overridden", false);
+	d["invalid"] = p_entry.get("invalid", false);
+	d["invalid_reason"] = p_entry.get("invalid_reason", String());
 	d["disabled"] = false;
 	d["editable"] = p_editable;
 	d["declaration_index"] = p_entry.get("declaration_index", -1);
@@ -117,6 +119,8 @@ Dictionary make_disabled_decl(const DisabledDeclaration &p_dd, int p_line, int p
 	d["value"] = p_dd.value;
 	d["important"] = p_dd.important;
 	d["overridden"] = false;
+	d["invalid"] = false;
+	d["invalid_reason"] = String();
 	d["disabled"] = true;
 	d["editable"] = true;
 	d["declaration_index"] = -1;

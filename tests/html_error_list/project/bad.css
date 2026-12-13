@@ -1,0 +1,4 @@
+.a { colour: red; }
+.b { width: banana; }
+@media (video-dynamic-range: high) { .a { color: blue; } }
+.c { color: green; }

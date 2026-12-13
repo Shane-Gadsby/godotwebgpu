@@ -462,6 +462,10 @@ bool parse_declaration(const String &p_text, int p_start, int p_indent_end, int 
 
 } // namespace
 
+void lang_scan_string_words(const String &p_text, Vector<String> &r_words) {
+	_scan_string_words(p_text, r_words);
+}
+
 void lang_scan_script(const String &p_text, LangScriptInfo &r_info) {
 	const LineIndex lines(p_text);
 	const int line_count = lines.get_line_count();

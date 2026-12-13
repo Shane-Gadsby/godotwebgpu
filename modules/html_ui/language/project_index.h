@@ -76,6 +76,9 @@ struct LangEdit {
 struct ProjectIndexConfig {
 	// The project setting html_ui/components/folder: every .html under it (recursively) is a component named by its file name.
 	String components_folder = "res://components/";
+	// Where `res://` is on disk, for an index keyed by absolute paths (the language server: its files are found by their path in the
+	// file system, while pages, scenes and scripts write `res://ui/menu.css`). Empty in the editor, whose files are `res://` already.
+	String res_root;
 };
 
 // The index at one moment: immutable, so any thread may read it while the project index goes on to the next one. Get it from
@@ -99,6 +102,7 @@ class ProjectIndexSnapshot : public RefCounted {
 	mutable Mutex script_words_lock;
 	mutable bool script_words_made = false;
 	mutable HashSet<String> script_words;
+	mutable Vector<String> script_prefixes; // Words ending in - or _ ("btn-" + kind), and words starting with - ("-active"): a name built at run time.
 
 	static String _key(LangSymbolKind p_kind, const String &p_name);
 	static LangSymbolLocation _locate(const Ref<LangDocument> &p_doc, const LangSymbol &p_symbol);
@@ -120,7 +124,11 @@ public:
 	int get_document_count() const { return documents.size(); }
 	Vector<String> get_paths() const; // Sorted.
 	Ref<LangDocument> get_document(const String &p_path) const;
-	bool has_document(const String &p_path) const { return documents.has(p_path); }
+	bool has_document(const String &p_path) const { return documents.has(resolve_res(p_path)); }
+	// A `res://` path as the index keys it (under config.res_root); any other path as it is.
+	String resolve_res(const String &p_path) const {
+		return !config.res_root.is_empty() && p_path.begins_with("res://") ? config.res_root.path_join(p_path.substr(6)) : p_path;
+	}
 	const ProjectIndexConfig &get_config() const { return config; }
 
 	// ---- Symbols ----
@@ -143,6 +151,7 @@ public:
 	// `set_custom_property("--accent", ...)`): the name may be set at run time, so it is neither unused nor unknown.
 	// Whether any file declares anything of the kind (a project with no CSS rule at all has no class to be unknown).
 	bool has_any_declaration(LangSymbolKind p_kind) const;
+	// Whether a script's string literal holds the word, or looks like the start or end of it (`"btn-" + kind` names btn-primary).
 	bool is_named_by_script(const String &p_word) const;
 
 	// ---- Components and handlers ----
@@ -151,6 +160,9 @@ public:
 	// The scripts of the scenes that show a page, as HtmlView finds handlers and bind: paths in them (the HtmlView's own script, then
 	// its scene root's); empty when no scene of the project shows it, as for a component.
 	Vector<String> get_screen_scripts(const String &p_html_path) const;
+	// The script a page's handlers and variables live in: a component's own script, else the first script of a scene that shows the
+	// page; empty when the index knows none (task 316).
+	String get_own_script(const String &p_html_path) const;
 	// Handlers a page may name: the funcs of its component's script first (when the file is a component), then those of the scripts of
 	// the scenes that show it, then every func of every script in the project (a page can be loaded from code, so the rest is offered too).
 	Vector<LangSymbolLocation> get_handler_candidates(const String &p_html_path) const;

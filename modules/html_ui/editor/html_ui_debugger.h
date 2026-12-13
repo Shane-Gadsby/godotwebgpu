@@ -182,6 +182,11 @@ class HtmlUIDebuggerTab : public VBoxContainer {
 	Variant _game_style_attribute(int64_t p_owner) const;
 	String _ancestor_tag(int64_t p_owner) const;
 	void _source_requested(const String &p_file, int p_line);
+	// The Styles pane's :hov menu: the game holds :hover, :active or :focus on the selected element (the `force_state` message).
+	void _forced_state_changed(bool p_hover, bool p_active, bool p_focus);
+	void _send_forced_state(int64_t p_node, bool p_hover, bool p_active, bool p_focus);
+	int64_t forced_node = -1; // The element the game was last asked to hold a state on, -1 when none.
+	Dictionary last_forced; // The last `force_state` request: node, hover, active, focus (the tests read it).
 	void _dom_tree_gui_input(const Ref<InputEvent> &p_event);
 	void _dom_tree_exited();
 	void _show_selection_source();
@@ -212,6 +217,9 @@ public:
 
 	// Tests: the tab as if the game had sent this element (HtmlUI::Inspector::serialize_element()), and the last edit it handed the game.
 	void test_set_element(const Dictionary &p_element);
+	// The :hov menu as a user sets it, and what the game was last asked to hold.
+	void test_set_forced_state(bool p_hover, bool p_active, bool p_focus);
+	const Dictionary &get_last_forced() const { return last_forced; }
 	const Dictionary &get_last_live_edit() const { return last_live_edit; }
 	// What undoing that edit hands the game: the sheet or attribute as the game had it before, the game's own copy when it had drifted.
 	const Dictionary &get_last_live_undo() const { return last_live_undo; }

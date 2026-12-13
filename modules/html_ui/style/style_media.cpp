@@ -51,6 +51,7 @@ struct MediaEval {
 	StyleContext ctx; // For length units: em = 16px, viewport from the environment.
 	ComputedStyle style;
 	const ContainerQueryInput *cq = nullptr; // Set when evaluating a container query: the features are the container's.
+	Vector<CssMediaProblem> *problems = nullptr; // Set by css_media_query_problems(): where a condition the engine cannot read is noted.
 
 	MediaEval(const MediaEnvironment &p_env) :
 			env(p_env) {
@@ -497,6 +498,75 @@ Tri eval_anchored(TokenReader inner, MediaEval &me) {
 	return me.cq->fallback_used && me.cq->fallback == options[0] ? T_TRUE : T_FALSE;
 }
 
+// Why a parenthesised condition the engine cannot evaluate is never true: noted for the lint (css_media_query_problems()).
+void note_problem(MediaEval &me, TokenReader p_inner, bool p_function, const CssToken *p_function_token) {
+	if (!me.problems) {
+		return;
+	}
+	CssMediaProblem pr;
+	int first = -1, last = -1;
+	String name;
+	for (int i = p_inner.i; i < p_inner.n; i++) {
+		const CssToken &t = p_inner.t[i];
+		if (t.type == CSS_TOKEN_WHITESPACE || t.type == CSS_TOKEN_EOF) {
+			continue;
+		}
+		if (first < 0) {
+			first = i;
+		}
+		last = i;
+		if (name.is_empty() && t.type == CSS_TOKEN_IDENT) {
+			name = t.value.to_lower();
+		}
+	}
+	if (first < 0) {
+		return;
+	}
+	pr.span.begin = p_inner.t[first].span.begin;
+	pr.span.end = p_inner.t[last].span.end;
+	for (const CssMediaProblem &o : *me.problems) {
+		if (o.span.begin == pr.span.begin) {
+			return; // a nested condition tried first and read again as a feature
+		}
+	}
+	if (p_function && p_function_token) {
+		pr.name = p_function_token->value.to_lower();
+		pr.message = vformat("'%s()' is not a media condition this engine evaluates, so the condition is never true.", pr.name);
+		me.problems->push_back(pr);
+		return;
+	}
+	if (name.is_empty()) {
+		pr.message = "This is not a media condition the engine can read, so it is never true.";
+		me.problems->push_back(pr);
+		return;
+	}
+	String bare = name;
+	bool prefixed = false;
+	if (bare.begins_with("min-") || bare.begins_with("max-")) {
+		bare = bare.substr(4);
+		prefixed = true;
+	}
+	double fv;
+	FeatureValue::Kind fk;
+	bool known = numeric_feature(bare, me, fv, fk);
+	const bool numeric = known;
+	if (!known) {
+		bool discrete_known = false;
+		discrete_feature(bare, me, discrete_known);
+		known = discrete_known || bare == "-godot-input" || bare == "input";
+	}
+	pr.name = name;
+	if (!known) {
+		pr.message = vformat("'%s' is not a media feature this engine evaluates, so the condition is never true.", name);
+	} else if (prefixed && !numeric) {
+		pr.message = vformat("min- and max- only work with numeric features such as width, '%s' is never true.", name);
+	} else {
+		pr.value_problem = true;
+		pr.message = vformat("What is written for '%s' is not something it accepts, so the condition is never true.", bare);
+	}
+	me.problems->push_back(pr);
+}
+
 Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 	const CssToken *k = r.peek();
 	if (!k) {
@@ -513,7 +583,12 @@ Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 				return t;
 			}
 		}
-		return eval_feature(inner, me);
+		const TokenReader before = inner;
+		const Tri feature = eval_feature(inner, me);
+		if (feature == T_UNKNOWN) {
+			note_problem(me, before, false, nullptr);
+		}
+		return feature;
 	}
 	if (k->type == CSS_TOKEN_FUNCTION) {
 		const bool anchored = me.cq && css_ascii_eq(k->value, "anchored");
@@ -522,6 +597,7 @@ Tri eval_in_parens(TokenReader &r, MediaEval &me) {
 		if (anchored) {
 			return eval_anchored(inner, me);
 		}
+		note_problem(me, inner, true, k);
 		return T_UNKNOWN; // <general-enclosed>
 	}
 	return T_UNKNOWN;
@@ -558,12 +634,14 @@ Tri eval_condition(TokenReader &r, MediaEval &me, bool p_allow_or) {
 
 } // namespace
 
-bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env) {
-	MediaEval me(p_env);
+namespace {
+
+bool media_query_matches(const CssTokenList &p_prelude, MediaEval &me) {
 	TokenReader all(p_prelude);
 	if (all.at_end()) {
 		return true;
 	}
+	bool any = false;
 	TokenReader part;
 	while (all.split_comma(part)) {
 		bool negate = false, only = false;
@@ -610,10 +688,27 @@ bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironme
 			}
 		}
 		if (result == T_TRUE) {
-			return true;
+			if (!me.problems) {
+				return true;
+			}
+			any = true; // the lint reads every part
 		}
 	}
-	return false;
+	return any;
+}
+
+} // namespace
+
+bool css_media_query_matches(const CssTokenList &p_prelude, const MediaEnvironment &p_env) {
+	MediaEval me(p_env);
+	return media_query_matches(p_prelude, me);
+}
+
+void css_media_query_problems(const CssTokenList &p_prelude, Vector<CssMediaProblem> &r_problems) {
+	const MediaEnvironment env;
+	MediaEval me(env);
+	me.problems = &r_problems;
+	media_query_matches(p_prelude, me);
 }
 
 // ---- Container queries ----

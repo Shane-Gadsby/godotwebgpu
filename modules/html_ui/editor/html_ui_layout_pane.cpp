@@ -153,13 +153,13 @@ void HtmlUILayoutOverlay::_draw_grid(const Grid &p_grid) {
 	const float x1 = settings.extend_lines ? MAX(extent.x, tr.get_end().x) : tr.get_end().x;
 	for (const LayoutGridLine &l : g.column_lines) {
 		draw_line(Point2(l.before, y0), Point2(l.before, y1), line, px);
-		if (l.after - l.before > 0.01f) {
+		if (Math::abs(l.after - l.before) > 0.01f) {
 			draw_line(Point2(l.after, y0), Point2(l.after, y1), line, px);
 		}
 	}
 	for (const LayoutGridLine &l : g.row_lines) {
 		draw_line(Point2(x0, l.before), Point2(x1, l.before), line, px);
-		if (l.after - l.before > 0.01f) {
+		if (Math::abs(l.after - l.before) > 0.01f) {
 			draw_line(Point2(x0, l.after), Point2(x1, l.after), line, px);
 		}
 	}
@@ -171,10 +171,10 @@ void HtmlUILayoutOverlay::_draw_grid(const Grid &p_grid) {
 	}
 	if (settings.track_sizes) {
 		for (const LayoutGridTrack &t : g.columns) {
-			_pill(Point2((t.start + t.end) / 2, tr.position.y - 2 * px), LayoutModel::format_size(t.end - t.start), p_grid.color, 4);
+			_pill(Point2((t.start + t.end) / 2, tr.position.y - 2 * px), t.label.is_empty() ? LayoutModel::format_size(t.end - t.start) : t.label, p_grid.color, 4);
 		}
 		for (const LayoutGridTrack &t : g.rows) {
-			_pill(Point2(tr.position.x - 3 * px, (t.start + t.end) / 2), LayoutModel::format_size(t.end - t.start), p_grid.color, 1);
+			_pill(Point2(tr.position.x - 3 * px, (t.start + t.end) / 2), t.label.is_empty() ? LayoutModel::format_size(t.end - t.start) : t.label, p_grid.color, 1);
 		}
 	}
 	if (settings.line_labels > 0) {
@@ -233,6 +233,21 @@ void HtmlUILayoutOverlay::_draw_flex(const Flex &p_flex) {
 		draw_rect(item, Color(p_flex.color.r, p_flex.color.g, p_flex.color.b, 0.07));
 		dashed_rect(item, 2 * px);
 	}
+	// What flexing did to each item: a tick where the base size ended and an arrow to where the used size does, pointing the way it
+	// grew or shrank, as the dev tools do.
+	const Color arrow_color = Color(p_flex.color.r, p_flex.color.g, p_flex.color.b, 1.0);
+	for (const LayoutFlexArrow &a : g.arrows) {
+		const Vector2 dir = (a.to - a.from).normalized();
+		const Vector2 normal = Vector2(-dir.y, dir.x);
+		const float head = MIN(6 * px, (a.to - a.from).length() * 0.5f);
+		draw_line(a.from - normal * 4 * px, a.from + normal * 4 * px, arrow_color, 1.5f * px);
+		draw_line(a.from, a.to, arrow_color, 1.5f * px);
+		Vector<Vector2> points;
+		points.push_back(a.to);
+		points.push_back(a.to - dir * head + normal * head * 0.6f);
+		points.push_back(a.to - dir * head - normal * head * 0.6f);
+		draw_colored_polygon(points, arrow_color);
+	}
 }
 
 void HtmlUILayoutOverlay::_notification(int p_what) {
@@ -281,6 +296,14 @@ Vector<String> HtmlUILayoutOverlay::get_label_texts() const {
 		out.push_back(l.text);
 	}
 	return out;
+}
+
+int HtmlUILayoutOverlay::get_arrow_count() const {
+	int n = 0;
+	for (const Flex &f : flexes) {
+		n += f.geometry.arrows.size();
+	}
+	return n;
 }
 
 HtmlUILayoutOverlay::HtmlUILayoutOverlay() {
