@@ -75,6 +75,9 @@ struct LangEdit {
 struct ProjectIndexConfig {
 	// The project setting html_ui/components/folder: every .html under it (recursively) is a component named by its file name.
 	String components_folder = "res://components/";
+	// Where `res://` is on disk, for an index keyed by absolute paths (the language server: its files are found by their path in the
+	// file system, while pages, scenes and scripts write `res://ui/menu.css`). Empty in the editor, whose files are `res://` already.
+	String res_root;
 };
 
 // The index at one moment: immutable, so any thread may read it while the project index goes on to the next one. Get it from
@@ -117,7 +120,11 @@ public:
 	int get_document_count() const { return documents.size(); }
 	Vector<String> get_paths() const; // Sorted.
 	Ref<LangDocument> get_document(const String &p_path) const;
-	bool has_document(const String &p_path) const { return documents.has(p_path); }
+	bool has_document(const String &p_path) const { return documents.has(resolve_res(p_path)); }
+	// A `res://` path as the index keys it (under config.res_root); any other path as it is.
+	String resolve_res(const String &p_path) const {
+		return !config.res_root.is_empty() && p_path.begins_with("res://") ? config.res_root.path_join(p_path.substr(6)) : p_path;
+	}
 	const ProjectIndexConfig &get_config() const { return config; }
 
 	// ---- Symbols ----

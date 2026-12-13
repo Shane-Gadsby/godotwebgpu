@@ -184,6 +184,7 @@ private:
 	LangServerReply _completion(const Dictionary &p_params);
 	LangServerReply _formatting(const Dictionary &p_params);
 	LangServerReply _code_action(const Dictionary &p_params);
+	LangServerReply _semantic_tokens(const Dictionary &p_params);
 	LangServerReply _workspace_symbol(const Dictionary &p_params);
 	LangServerReply _status(const Dictionary &p_params);
 

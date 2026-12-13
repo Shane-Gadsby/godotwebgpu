@@ -134,6 +134,7 @@ struct Fixer {
 	// Fixes that write to another file (task 316): a method in the page's script, a rule in a style sheet the page links.
 	void create_handler();
 	void add_rule_in_linked_sheets(const String &p_name);
+	void add_text_in_linked_sheets(const String &p_title, const String &p_body, const String &p_variable = String());
 	// A new rule at the end of the file's style sheet (or in a new <style> element); the "|" in p_rule is where the caret goes.
 	bool add_rule(const String &p_title, const String &p_rule);
 	bool add_variable(const String &p_name);
@@ -224,9 +225,11 @@ bool Fixer::add_rule(const String &p_title, const String &p_rule) {
 	return true;
 }
 
-bool Fixer::add_variable(const String &p_name) {
-	const String title = vformat("Declare '%s' in :root", p_name);
-	for (const LangSheet &sheet : doc.get_sheets()) {
+// The edit that declares a custom property in the :root (or html) rule of p_doc, when it has one outside a declarations-only sheet.
+// r_caret is where the caret goes after it, in the text after the edit.
+static bool root_declaration_edit(const LangDocument &p_doc, const String &p_name, const String &p_indent, SourceEdit &r_edit, int &r_caret) {
+	const String &text = p_doc.get_text();
+	for (const LangSheet &sheet : p_doc.get_sheets()) {
 		if (sheet.declarations_only) {
 			continue;
 		}
@@ -250,20 +253,30 @@ bool Fixer::add_variable(const String &p_name) {
 			for (int i = line_start; i < close; i++) {
 				own_line = own_line && (text[i] == ' ' || text[i] == '\t');
 			}
-			SourceEdit e;
 			const String declaration = p_name + ": |;";
 			if (own_line) {
-				const String lead = line_indent(text, rule.prelude_span.begin + sheet.base) + indent;
-				e.begin = e.end = line_start;
-				e.replacement = lead + declaration.replace("|", "") + "\n";
-				add_one(title, e, line_start + lead.length() + p_name.length() + 2);
+				const String lead = line_indent(text, rule.prelude_span.begin + sheet.base) + p_indent;
+				r_edit.begin = r_edit.end = line_start;
+				r_edit.replacement = lead + declaration.replace("|", "") + "\n";
+				r_caret = line_start + lead.length() + p_name.length() + 2;
 			} else {
-				e.begin = e.end = close;
-				e.replacement = " " + declaration.replace("|", "") + " ";
-				add_one(title, e, close + 1 + p_name.length() + 2);
+				r_edit.begin = r_edit.end = close;
+				r_edit.replacement = " " + declaration.replace("|", "") + " ";
+				r_caret = close + 1 + p_name.length() + 2;
 			}
 			return true;
 		}
+	}
+	return false;
+}
+
+bool Fixer::add_variable(const String &p_name) {
+	const String title = vformat("Declare '%s' in :root", p_name);
+	SourceEdit e;
+	int caret = -1;
+	if (root_declaration_edit(doc, p_name, indent, e, caret)) {
+		add_one(title, e, caret);
+		return true;
 	}
 	return add_rule(title, vformat(":root {\n%s%s: |;\n}", indent, p_name));
 }
@@ -433,7 +446,9 @@ void Fixer::create_handler() {
 	out.push_back(f);
 }
 
-void Fixer::add_rule_in_linked_sheets(const String &p_name) {
+// A fix per style sheet the page links (or the sheet imports), each writing p_body at the end of that sheet. p_title is a format with
+// the sheet's file name in it.
+void Fixer::add_text_in_linked_sheets(const String &p_title, const String &p_body, const String &p_variable) {
 	if (!snap) {
 		return;
 	}
@@ -450,14 +465,21 @@ void Fixer::add_rule_in_linked_sheets(const String &p_name) {
 		seen.insert(sheet);
 		const String &st = sheet_doc->get_text();
 		LangQuickFix f;
-		f.title = vformat("Create the rule '.%s' in %s", p_name, sheet.get_file());
+		f.title = vformat(p_title, sheet.get_file());
 		LangFileEdit e;
 		e.file = sheet;
-		const String lead = st.is_empty() ? String() : (st.ends_with("\n") ? String("\n") : String("\n\n"));
-		e.edit = SourceEdit(st.length(), st.length(), vformat("%s.%s {\n%s\n}\n", lead, p_name, indent));
+		int caret = -1;
+		if (p_variable.is_empty() || !root_declaration_edit(**sheet_doc, p_variable, indent, e.edit, caret)) {
+			const String lead = st.is_empty() ? String() : (st.ends_with("\n") ? String("\n") : String("\n\n"));
+			e.edit = SourceEdit(st.length(), st.length(), lead + p_body + "\n");
+		}
 		f.file_edits.push_back(e);
 		out.push_back(f);
 	}
+}
+
+void Fixer::add_rule_in_linked_sheets(const String &p_name) {
+	add_text_in_linked_sheets(vformat("Create the rule '.%s' in %%s", p_name), vformat(".%s {\n%s\n}", p_name, indent));
 }
 
 void Fixer::run() {
@@ -472,9 +494,11 @@ void Fixer::run() {
 	} else if (code == "css.unknown-variable") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_CUSTOM_PROPERTY), 3));
 		add_variable(name);
+		add_text_in_linked_sheets(vformat("Declare '%s' in :root of %%s", name), vformat(":root {\n%s%s: ;\n}", indent, name), name);
 	} else if (code == "css.unknown-keyframes") {
 		change_to(String(), lang_nearest_names(name, declared_names(SYMBOL_KEYFRAMES), 3));
 		add_rule(vformat("Create @keyframes '%s'", name), vformat("@keyframes %s {\n%sfrom { | }\n%sto { }\n}", name, indent, indent));
+		add_text_in_linked_sheets(vformat("Create @keyframes '%s' in %%s", name), vformat("@keyframes %s {\n%sfrom { }\n%sto { }\n}", name, indent, indent));
 	} else if (code == "css.unused-rule") {
 		remove("Remove the unused rule", problem.scope);
 	} else if (code == "html.unknown-class") {

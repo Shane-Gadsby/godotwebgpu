@@ -244,6 +244,8 @@ LangServer::LangServer() {
 	_register("textDocument/completion", &LangServer::_completion);
 	_register("textDocument/formatting", &LangServer::_formatting);
 	_register("textDocument/codeAction", &LangServer::_code_action);
+	_register("textDocument/semanticTokens/full", &LangServer::_semantic_tokens);
+	_register("textDocument/semanticTokens/range", &LangServer::_semantic_tokens);
 	_register("workspace/symbol", &LangServer::_workspace_symbol);
 	_register("textDocument/rangeFormatting", &LangServer::_formatting);
 	_register("godotHtml/status", &LangServer::_status);
@@ -423,6 +425,7 @@ void LangServer::_scan_root(const String &p_root, int &r_count) {
 void LangServer::_read_project_config() {
 	ProjectIndexConfig config;
 	config.components_folder = roots.is_empty() ? String() : roots[0] + "/components/";
+	config.res_root = roots.is_empty() ? String() : roots[0];
 	for (const String &root : roots) {
 		Ref<ConfigFile> project;
 		project.instantiate();
@@ -435,6 +438,7 @@ void LangServer::_read_project_config() {
 			if (!config.components_folder.ends_with("/")) {
 				config.components_folder += "/";
 			}
+			config.res_root = root; // The folder of the project.godot that was read: where res:// is.
 			break;
 		}
 	}
@@ -495,6 +499,24 @@ bool LangServer::_resolve_position(const Dictionary &p_params, String &r_path, R
 	r_offset = r_document->get_lines().offset_from_utf16(r_document->get_text(), (int)position["line"], (int)position["character"]);
 	return true;
 }
+
+// The legend of the semantic tokens this server sends: the LSP's own names, in this order (the first number of a token's type).
+static const char *const SEMANTIC_TYPES[] = { "comment", "keyword", "string", "number", "operator", "type", "class", "property", "variable", "function", "enumMember", "event", "macro" };
+enum {
+	SEMANTIC_COMMENT,
+	SEMANTIC_KEYWORD,
+	SEMANTIC_STRING,
+	SEMANTIC_NUMBER,
+	SEMANTIC_OPERATOR,
+	SEMANTIC_TYPE,
+	SEMANTIC_CLASS,
+	SEMANTIC_PROPERTY,
+	SEMANTIC_VARIABLE,
+	SEMANTIC_FUNCTION,
+	SEMANTIC_ENUM_MEMBER,
+	SEMANTIC_EVENT,
+	SEMANTIC_MACRO,
+};
 
 // ---- Conversions ----
 
@@ -890,6 +912,19 @@ LangServerReply LangServer::_initialize(const Dictionary &p_params) {
 	code_action_kinds.push_back("quickfix");
 	code_actions["codeActionKinds"] = code_action_kinds;
 	caps["codeActionProvider"] = code_actions;
+	Dictionary semantic;
+	Dictionary legend;
+	Array legend_types, legend_modifiers;
+	for (const char *t : SEMANTIC_TYPES) {
+		legend_types.push_back(t);
+	}
+	legend_modifiers.push_back("declaration");
+	legend["tokenTypes"] = legend_types;
+	legend["tokenModifiers"] = legend_modifiers;
+	semantic["legend"] = legend;
+	semantic["full"] = true;
+	semantic["range"] = true;
+	caps["semanticTokensProvider"] = semantic;
 	caps["workspaceSymbolProvider"] = true;
 	caps["workspace"] = workspace_caps;
 
@@ -1622,6 +1657,134 @@ LangServerReply LangServer::_code_action(const Dictionary &p_params) {
 		}
 	}
 	return LangServerReply::ok(actions);
+}
+
+// ---- Semantic tokens ----
+
+// What a token of the document is, in the LSP's vocabulary. -1 for the kinds a client leaves to its own colours (text, punctuation).
+static int _semantic_type(LangTokenKind p_kind, bool &r_declaration) {
+	r_declaration = false;
+	switch (p_kind) {
+		case TOKEN_HTML_COMMENT:
+		case TOKEN_SCRIPT_COMMENT:
+		case TOKEN_CSS_COMMENT:
+			return SEMANTIC_COMMENT;
+		case TOKEN_HTML_DIRECTIVE:
+		case TOKEN_CSS_SELECTOR_PSEUDO:
+			return SEMANTIC_MACRO;
+		case TOKEN_HTML_TAG_NAME:
+		case TOKEN_CSS_SELECTOR_TAG:
+			return SEMANTIC_TYPE;
+		case TOKEN_HTML_ATTRIBUTE_NAME:
+		case TOKEN_HTML_BIND_NAME:
+		case TOKEN_CSS_SELECTOR_ATTRIBUTE:
+		case TOKEN_CSS_PROPERTY:
+			return SEMANTIC_PROPERTY;
+		case TOKEN_HTML_ON_NAME:
+			return SEMANTIC_EVENT;
+		case TOKEN_HTML_ATTRIBUTE_VALUE:
+		case TOKEN_SCRIPT_STRING:
+		case TOKEN_CSS_VALUE_STRING:
+		case TOKEN_CSS_VALUE_URL:
+		case TOKEN_EXPR_STRING:
+			return SEMANTIC_STRING;
+		case TOKEN_HTML_CLASS_NAME:
+		case TOKEN_CSS_SELECTOR_CLASS:
+			return SEMANTIC_CLASS;
+		case TOKEN_SCRIPT_KEYWORD:
+		case TOKEN_CSS_AT_KEYWORD:
+		case TOKEN_CSS_IMPORTANT:
+		case TOKEN_EXPR_KEYWORD:
+			return SEMANTIC_KEYWORD;
+		case TOKEN_SCRIPT_NUMBER:
+		case TOKEN_CSS_KEYFRAME_SELECTOR:
+		case TOKEN_CSS_VALUE_NUMBER:
+		case TOKEN_CSS_VALUE_COLOR:
+		case TOKEN_EXPR_NUMBER:
+			return SEMANTIC_NUMBER;
+		case TOKEN_CSS_AT_NAME:
+			r_declaration = true;
+			return SEMANTIC_FUNCTION;
+		case TOKEN_CSS_SELECTOR_ID:
+		case TOKEN_CSS_VAR_NAME:
+		case TOKEN_EXPR_IDENT:
+			return SEMANTIC_VARIABLE;
+		case TOKEN_CSS_CUSTOM_PROPERTY:
+			r_declaration = true;
+			return SEMANTIC_VARIABLE;
+		case TOKEN_CSS_VALUE_KEYWORD:
+			return SEMANTIC_ENUM_MEMBER;
+		case TOKEN_CSS_VALUE_FUNCTION:
+			return SEMANTIC_FUNCTION;
+		case TOKEN_CSS_OPERATOR:
+		case TOKEN_EXPR_OPERATOR:
+		case TOKEN_CSS_SELECTOR_COMBINATOR:
+		case TOKEN_CSS_SELECTOR_NESTING:
+			return SEMANTIC_OPERATOR;
+		default:
+			return -1;
+	}
+}
+
+// textDocument/semanticTokens/full and /range: the document's tokens (the same kinds the code editor colours) as the LSP's delta
+// encoding. A token that spans lines (a comment, a string) is split at the line ends, since clients do not all take those.
+LangServerReply LangServer::_semantic_tokens(const Dictionary &p_params) {
+	String path;
+	Ref<LangDocument> doc;
+	LangServerReply error;
+	if (!_resolve_document(p_params, path, doc, error)) {
+		return error;
+	}
+	const String &text = doc->get_text();
+	const LineIndex &lines = doc->get_lines();
+	int from = 0, to = text.length();
+	if (p_params.has("range")) {
+		const Dictionary range = _dict(p_params.get("range", Variant()));
+		const Dictionary start = _dict(range.get("start", Variant()));
+		const Dictionary end = _dict(range.get("end", Variant()));
+		if (!_is_number(start.get("line", Variant())) || !_is_number(start.get("character", Variant())) || !_is_number(end.get("line", Variant())) || !_is_number(end.get("character", Variant()))) {
+			return LangServerReply::fail(ERROR_INVALID_PARAMS, "range needs a start and an end.");
+		}
+		from = lines.offset_from_utf16(text, (int)start["line"], (int)start["character"]);
+		to = lines.offset_from_utf16(text, (int)end["line"], (int)end["character"]);
+	}
+	Array data;
+	int previous_line = 0, previous_column = 0;
+	for (const LangToken &token : doc->get_tokens()) {
+		bool declaration = false;
+		const int type = _semantic_type(token.kind, declaration);
+		if (type < 0 || token.end <= from || token.begin >= to) {
+			continue;
+		}
+		int at = MAX(token.begin, from);
+		const int stop = MIN(token.end, to);
+		while (at < stop) {
+			int line_end = text.find_char('\n', at);
+			if (line_end < 0 || line_end > stop) {
+				line_end = stop;
+			}
+			int end = line_end;
+			if (end > at && text[end - 1] == '\r') {
+				end--; // A line terminator is not part of the token.
+			}
+			if (end > at) {
+				const LangPosition position = lines.position_at(at);
+				const int column = LineIndex::utf16_column(text, lines.get_line_start(position.line), at);
+				const int length = LineIndex::utf16_column(text, at, end);
+				data.push_back(position.line - previous_line);
+				data.push_back(position.line == previous_line ? column - previous_column : column);
+				data.push_back(length);
+				data.push_back(type);
+				data.push_back(declaration ? 1 : 0);
+				previous_line = position.line;
+				previous_column = column;
+			}
+			at = line_end + 1;
+		}
+	}
+	Dictionary result;
+	result["data"] = data;
+	return LangServerReply::ok(result);
 }
 
 LangServerReply LangServer::_workspace_symbol(const Dictionary &p_params) {

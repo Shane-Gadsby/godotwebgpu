@@ -243,7 +243,7 @@ Vector<String> ProjectIndexSnapshot::get_paths() const {
 }
 
 Ref<LangDocument> ProjectIndexSnapshot::get_document(const String &p_path) const {
-	HashMap<String, Ref<LangDocument>>::ConstIterator it = documents.find(p_path);
+	HashMap<String, Ref<LangDocument>>::ConstIterator it = documents.find(resolve_res(p_path));
 	return it ? it->value : Ref<LangDocument>();
 }
 
@@ -703,7 +703,7 @@ void ProjectIndex::_apply(const Vector<Ref<LangDocument>> &p_add, const Vector<S
 		next->by_name[k] = previous->by_name[k];
 	}
 	next->variables = previous->variables;
-	if (p_config && p_config->components_folder != previous->config.components_folder) {
+	if (p_config && (p_config->components_folder != previous->config.components_folder || p_config->res_root != previous->config.res_root)) {
 		// A component's declaration comes from where its file is: every document is added again under the new folder.
 		Vector<Ref<LangDocument>> all;
 		for (const KeyValue<String, Ref<LangDocument>> &kv : previous->documents) {

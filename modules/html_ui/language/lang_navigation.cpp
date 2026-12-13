@@ -155,7 +155,7 @@ Vector<LangPlace> lang_find_declarations(const ProjectIndexSnapshot &p_snapshot,
 		return out;
 	}
 	if (p_target.kind == SYMBOL_PATH) {
-		const String resolved = lang_resolve_path(p_target.path, p_target.name);
+		const String resolved = p_snapshot.resolve_res(lang_resolve_path(p_target.path, p_target.name));
 		if (!resolved.is_empty() && (p_snapshot.has_document(resolved) || FileAccess::exists(resolved))) {
 			LangPlace place;
 			place.file = resolved;
@@ -191,7 +191,7 @@ Vector<LangPlace> lang_find_path_usages(const ProjectIndexSnapshot &p_snapshot, 
 	for (const String &path : p_snapshot.get_paths()) {
 		const Ref<LangDocument> doc = p_snapshot.get_document(path);
 		for (const LangSymbol &s : doc->get_symbols()) {
-			if (s.kind == SYMBOL_PATH && lang_resolve_path(path, s.name) == p_resolved_path) {
+			if (s.kind == SYMBOL_PATH && p_snapshot.resolve_res(lang_resolve_path(path, s.name)) == p_snapshot.resolve_res(p_resolved_path)) {
 				out.push_back(place_of(doc, s));
 			}
 		}
