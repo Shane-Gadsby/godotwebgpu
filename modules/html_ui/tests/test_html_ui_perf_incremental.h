@@ -33,6 +33,7 @@
 #include "core/math/random_pcg.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "scene/resources/font.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/dom/html_parser.h"
@@ -40,6 +41,7 @@
 #include "modules/html_ui/layout/paragraph_cache.h"
 #include "modules/html_ui/style/style_engine.h"
 #include "modules/html_ui/tests/test_html_ui_perf.h"
+#include "modules/html_ui/view/html_view.h"
 
 #include <initializer_list>
 
@@ -106,6 +108,7 @@ struct IncPage {
 	int update_count = 0;
 	double t_style = 0; // microseconds of the last update()
 	double t_layout = 0;
+	double t_inline = 0; // microseconds the frame spent in set_inline_property (set by the benchmark frames)
 
 	IncPage(const String &p_html, const String &p_css, const Vector2 &p_viewport = Vector2(800, 600)) {
 		viewport = p_viewport;
@@ -926,6 +929,377 @@ TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only th
 	CHECK_MESSAGE(removed >= 8, vformat("only %d children were removed alone", (int)removed));
 	CHECK_MESSAGE(inserted >= 8, vformat("only %d children were inserted alone", (int)inserted));
 	CHECK_MESSAGE(owners >= 5, vformat("only %d owners were rebuilt whole", (int)owners));
+}
+
+// ---- Grid items of definite size are regions of their own (task 203): a count changing in one slot of an inventory grid lays out
+// that slot, not the page around it.
+
+static String slot_grid_html(const char *p_item_css, int p_slots) {
+	String h = "<div id='grid' style='display:grid;grid-template-columns:repeat(6,48px);grid-auto-rows:48px;gap:4px;margin:8px'>";
+	for (int i = 0; i < p_slots; i++) {
+		h += vformat("<div class='slot' id='s%d' style='%s'><div class='ic'></div><span class='ct' id='n%d'>%d</span></div>", i, p_item_css, i, i + 1);
+	}
+	return h + "</div><p id='after'>after the grid</p>";
+}
+
+static const char *SLOT_CSS = ".slot { display: grid; border: 2px solid #444; } .ic { grid-area: 1 / 1; width: 20px; height: 20px; margin: 4px; } .ct { grid-area: 1 / 1; font-size: 11px; margin: 22px 0 0 22px; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a fixed-size grid item is laid out alone") {
+	IncPage page(slot_grid_html("width:48px;height:48px", 24), SLOT_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const char *texts[] = { "7", "1234567890 a long count that wraps and overflows the slot", "", "99" };
+	const uint32_t before = page.tree.region_layouts;
+	for (int i = 0; i < 12; i++) {
+		Fixture::Edit e = { i % 2 ? "n8" : "n14", "t", texts[i % 4] }; // (rows 1 and 2 of 4: the first and last rows give the grid its baselines)
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after text %d: %s", i, diff));
+	}
+	CHECK_MESSAGE(page.tree.region_layouts - before >= 11, vformat("only %d of 12 edits were laid out as a region of their own", (int)(page.tree.region_layouts - before)));
+	// A class that changes the slot's own layout still gives the same result as a full layout.
+	apply_edit(page, Fixture::Edit{ "s5", "s", "width:48px;height:48px;padding:10px" });
+	CHECK(page.diff_from_scratch().is_empty());
+	run_random("fixed-size grid items", slot_grid_html("width:48px;height:48px", 24), 777, 120, false);
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
+	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
+	IncPage page(slot_grid_html("", 24), SLOT_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const uint32_t before = page.tree.region_layouts;
+	for (int i = 0; i < 6; i++) {
+		Fixture::Edit e = { "n3", "t", i % 2 ? "1234567890123456789012345678901234567890" : "5" };
+		apply_edit(page, e);
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "content-sized grid item");
+	}
+	CHECK(page.tree.region_layouts == before);
+	// Baseline-aligned fixed-size items read the baseline inside them.
+	IncPage base_page(slot_grid_html("width:48px;height:48px;align-self:baseline", 12), SLOT_CSS);
+	for (int i = 0; i < 4; i++) {
+		Fixture::Edit e = { "n2", "t", i % 2 ? "x" : "y" };
+		apply_edit(base_page, e);
+		CHECK(base_page.diff_from_scratch().is_empty());
+	}
+	CHECK(base_page.tree.region_layouts == 0);
+}
+
+// A tooltip in a slot: an absolutely positioned box whose containing block is the page, shown by a change inside a fixed-size grid item.
+static String tooltip_grid_html(const char *p_cell_css, int p_cells) {
+	String h = "<div id='grid' style='display:grid;grid-template-columns:repeat(6,60px);grid-auto-rows:40px;gap:6px 4px;margin:30px 0 0 20px'>";
+	for (int i = 0; i < p_cells; i++) {
+		h += vformat("<div class='cell' id='c%d' style='%s'>A%d<div class='tip' id='tip%d'><b>Item A%d</b><span>Damage %d</span></div></div>", i, p_cell_css, i, i, i, i % 40);
+	}
+	return h + "</div><p id='after'>after the grid</p>";
+}
+
+static const char *TIP_CSS = ".cell { width: 60px; height: 40px; padding: 6px; border: 1px solid #333; } .tip { display: none; position: absolute; margin: -14px 0 0 50px; padding: 4px; width: 120px; border: 1px solid #fa0; }"
+							 " .tip b { display: block; } .tip span { display: block; font-size: 12px; } .shown { display: block; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip shown inside a fixed-size grid item is laid out with the item alone") {
+	IncPage page(tooltip_grid_html("", 24), TIP_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const uint32_t before = page.tree.region_layouts;
+	const int shown_cells[] = { 3, 3, 9, 9, 14, 14, 20 };
+	for (int i = 0; i < 7; i++) {
+		const String tip = vformat("tip%d", shown_cells[i]);
+		const String cls = i % 2 == 0 ? "tip shown" : "tip";
+		const Fixture::Edit e = { tip.utf8().get_data(), "c", cls.utf8().get_data() };
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after showing or hiding tip %d: %s", shown_cells[i], diff));
+	}
+	CHECK_MESSAGE(page.tree.region_layouts - before >= 6, vformat("only %d of 7 tooltip edits were laid out as a region of their own", (int)(page.tree.region_layouts - before)));
+	// A tooltip that is shown while the text around it changes, and one that makes the page taller (it is at the bottom of the grid).
+	apply_edit(page, Fixture::Edit{ "tip23", "c", "tip shown" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "tip23", "s", "margin:300px 0 0 0;height:900px" });
+	CHECK(page.diff_from_scratch().is_empty());
+	apply_edit(page, Fixture::Edit{ "tip23", "s", "" });
+	apply_edit(page, Fixture::Edit{ "tip23", "c", "tip" });
+	CHECK(page.diff_from_scratch().is_empty());
+	// Random: tooltips shown and hidden, two at once, their cells' text changed.
+	RandomPCG rng(4242);
+	for (int i = 0; i < 80; i++) {
+		const int cell = rng.rand() % 24;
+		const int what = rng.rand() % 4;
+		const String tip = vformat("tip%d", cell), cid = vformat("c%d", cell);
+		String desc;
+		if (what == 0) {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+			desc = "show";
+		} else if (what == 1) {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "c", "tip" });
+			desc = "hide";
+		} else if (what == 2) {
+			apply_edit(page, Fixture::Edit{ cid.utf8().get_data(), "t", rng.rand() % 2 ? "A long cell text that wraps around" : "x" });
+			desc = "cell text";
+		} else {
+			apply_edit(page, Fixture::Edit{ tip.utf8().get_data(), "s", rng.rand() % 2 ? "margin:-30px 0 0 20px;width:200px" : "" });
+			desc = "tip style";
+		}
+		const String diff = page.diff_from_scratch();
+		REQUIRE_MESSAGE(diff.is_empty(), vformat("random edit %d (%s of cell %d): %s", i, desc, cell, diff));
+	}
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a tooltip under a positioned ancestor is still right (the page is laid out from the root)") {
+	// The cell is `position: relative` and so is the containing block of its tooltip, which a region contains; a relative box above it
+	// would move the tooltip's place, which the region cannot tell: both must give what a full layout gives.
+	IncPage inner(tooltip_grid_html("position:relative", 12), TIP_CSS);
+	for (int i = 0; i < 4; i++) {
+		const String tip = vformat("tip%d", 2 + i);
+		apply_edit(inner, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+		CHECK(inner.diff_from_scratch().is_empty());
+	}
+	IncPage outer(String("<div style='position:relative;left:7px;top:5px'>") + tooltip_grid_html("", 12) + "</div>", TIP_CSS);
+	for (int i = 0; i < 4; i++) {
+		const String tip = vformat("tip%d", 2 + i);
+		apply_edit(outer, Fixture::Edit{ tip.utf8().get_data(), "c", "tip shown" });
+		CHECK(outer.diff_from_scratch().is_empty());
+	}
+}
+
+// ---- The per-frame work of the Control-vs-HtmlView benchmark screens (tests/bench_vs_control, task 203), style and layout only:
+// HTML_UI_PERF_PROFILE=bench_inventory (or bench_hud) with HTML_UI_PERF_PROFILE_OUT=<file> samples one of them for perf_profile.py.
+
+struct BenchScreen {
+	const char *key;
+	String html;
+	const char *css;
+	int frame_edits; // per frame
+};
+
+static String bench_inventory_html() {
+	String h = "<div id='grid'>";
+	for (int i = 0; i < 500; i++) {
+		static const char *rarity[] = { "", " rare", " epic", " legendary", "" };
+		h += vformat("<div class='slot%s%s' id='s%d'><div class='icon' style='background:#%06x'></div><span class='count' id='n%d'>%d</span></div>", rarity[i % 5], i % 17 == 0 ? " locked" : "", i, (i * 2654435) & 0xffffff, i, 1 + i % 99);
+	}
+	return h + "</div><div class='cap'>Inventory: 500 slots</div>";
+}
+
+static const char *BENCH_INVENTORY_CSS = R"(
+	#grid { margin: 24px 0 0 24px; display: grid; grid-template-columns: repeat(36, 48px); grid-auto-rows: 48px; gap: 4px; }
+	.slot { display: grid; width: 48px; height: 48px; background: #2b3243; border: 2px solid transparent; border-radius: 6px; }
+	.slot.rare { border-color: #4a7bd0; } .slot.epic { border-color: #a35bd6; } .slot.legendary { border-color: #ffb000; }
+	.slot.locked { opacity: 0.4; } .slot.sel { background: #4a5578; border-color: #ffffff; }
+	.icon { grid-area: 1 / 1; margin: 4px; width: 36px; height: 36px; }
+	.count { grid-area: 1 / 1; margin: 22px 0 0 22px; font-size: 11px; }
+	.cap { position: absolute; left: 24px; top: 800px; font-size: 20px; color: #ffb000; }
+)";
+
+static void bench_inventory_frame(IncPage &p_page, int p_frame, int &r_selected) {
+	for (int k = 0; k < 5; k++) {
+		const int i = (p_frame * 13 + k * 97) % 500;
+		const NodeId n = p_page.id(vformat("n%d", i).utf8().get_data());
+		p_page.dom.set_text(p_page.dom.get(n).first_child, String::num_int64((p_frame + k) % 99 + 1));
+	}
+	const int sel = (p_frame * 7) % 500;
+	if (r_selected >= 0) {
+		const NodeId o = p_page.id(vformat("s%d", r_selected).utf8().get_data());
+		const String *c = p_page.dom.get_attribute(o, "class");
+		p_page.dom.set_attribute(o, "class", c->replace(" sel", ""));
+	}
+	r_selected = sel;
+	const NodeId n = p_page.id(vformat("s%d", sel).utf8().get_data());
+	const String *c = p_page.dom.get_attribute(n, "class");
+	p_page.dom.set_attribute(n, "class", *c + " sel");
+	p_page.update();
+}
+
+static String bench_hud_html() {
+	String h = "<div class='bar' style='top:32px;height:28px'><div class='fill' id='hp' style='background:#d03a3a;width:100%'><span id='hptxt'>HP 100</span></div></div>";
+	h += "<div class='bar' style='top:68px;height:20px'><div class='fill' id='mana' style='background:#3a6fd0;width:100%;font-size:12px'><span id='mptxt'>MP 100</span></div></div>";
+	h += "<div class='bar' style='top:94px;height:12px'><div class='fill' id='stam' style='background:#3aa05a;width:100%'></div></div>";
+	h += "<div class='a score' id='score'>SCORE 000000</div><div class='a timer' id='timer'>TIME 00:00.0</div><div class='a ammo' id='ammo'>30 / 120</div>";
+	h += "<div class='a fps' id='fps'>FPS 144  PING 23ms</div><div class='a compass'>N   NE   E   SE   S</div><div class='a mini'></div>";
+	for (int k = 0; k < 8; k++) {
+		h += vformat("<div class='a st' style='left:%dpx' id='st%d'>%d</div>", 40 + k * 44, k, k * 3 + 1);
+	}
+	h += "<div class='a quests'><h3>QUESTS</h3>";
+	for (int k = 0; k < 4; k++) {
+		h += vformat("<p id='q%d'>Quest number %d  0/10</p>", k, k);
+	}
+	h += "</div><div class='a chat'>";
+	for (int k = 0; k < 6; k++) {
+		h += vformat("<p id='c%d'>Mira: over here %d</p>", k, k);
+	}
+	return h + "</div><button class='a btn' id='potion'>Use potion</button><div class='a bs' id='bs'></div>";
+}
+
+static const char *BENCH_HUD_CSS = R"(
+	.a { position: absolute; }
+	.bar { position: absolute; left: 40px; background: #151a24; border: 1px solid #333c52; border-radius: 4px; width: 420px; }
+	.fill { height: 100%; border-radius: 3px; white-space: nowrap; overflow: hidden; padding-left: 11px; }
+	.score { right: 40px; width: 380px; text-align: right; font-size: 28px; color: #ffb000; height: 40px; top: 32px; }
+	.timer { right: 40px; width: 380px; text-align: right; font-size: 20px; top: 76px; }
+	.ammo { right: 40px; width: 320px; text-align: right; font-size: 44px; top: 960px; }
+	.fps { left: 40px; top: 1030px; font-size: 14px; color: #8a93a8; }
+	.compass { left: 760px; top: 24px; width: 400px; text-align: center; font-size: 20px; }
+	.mini { left: 1620px; top: 130px; width: 240px; height: 240px; background: #101520; border: 2px solid #ffb000; border-radius: 120px; }
+	.st { top: 120px; width: 36px; height: 36px; background: #2b3243; border: 1px solid #333c52; border-radius: 6px; font-size: 14px; padding: 6px 0 0 8px; }
+	.quests { left: 40px; top: 420px; width: 420px; height: 200px; background: #1d2330; border: 1px solid #333c52; border-radius: 8px; padding: 8px 12px; }
+	.quests h3 { margin: 0 0 12px 0; font-size: 20px; font-weight: normal; color: #ffb000; }
+	.quests p { margin: 0 0 6px 0; height: 24px; }
+	.chat { left: 40px; top: 760px; width: 520px; height: 200px; background: rgba(20,26,36,0.8); border-radius: 6px; padding: 8px 10px; }
+	.chat p { margin: 0 0 4px 0; font-size: 14px; color: #8a93a8; height: 24px; }
+	.btn { left: 1560px; top: 880px; width: 200px; height: 44px; font-size: 16px; }
+	.bs { left: 1780px; top: 890px; color: #8a93a8; }
+)";
+
+static void bench_set_text(IncPage &p_page, const char *p_id, const String &p_text) {
+	const NodeId n = p_page.id(p_id);
+	const NodeId t = p_page.dom.get(n).first_child;
+	if (t != INVALID_NODE) {
+		p_page.dom.set_text(t, p_text);
+	}
+}
+
+static void bench_hud_frame(IncPage &p_page, int p_frame) {
+	const int hp = 50 + (p_frame * 7) % 50;
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("hp"), "width", vformat("%d%%", hp));
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("mana"), "width", vformat("%d%%", 50 + (p_frame * 11) % 50));
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("stam"), "width", vformat("%d%%", 50 + (p_frame * 17) % 50));
+	p_page.t_inline = double(OS::get_singleton()->get_ticks_usec() - t0);
+	bench_set_text(p_page, "hptxt", vformat("HP %d", hp));
+	bench_set_text(p_page, "mptxt", vformat("MP %d", p_frame % 100));
+	bench_set_text(p_page, "score", vformat("SCORE %06d", p_frame * 37));
+	bench_set_text(p_page, "timer", vformat("TIME %02d:%04.1f", p_frame / 3750, Math::fmod(p_frame * 0.016, 60.0)));
+	bench_set_text(p_page, "ammo", vformat("%d / %d", 30 - p_frame % 31, 120 - p_frame / 31 % 120));
+	bench_set_text(p_page, "fps", vformat("FPS %d  PING %dms", 140 + p_frame % 9, 20 + p_frame % 7));
+	bench_set_text(p_page, vformat("st%d", p_frame % 8).utf8().get_data(), String::num_int64(p_frame % 97));
+	bench_set_text(p_page, vformat("q%d", p_frame % 4).utf8().get_data(), vformat("Quest number %d  %d/10", p_frame % 4, p_frame % 11));
+	bench_set_text(p_page, vformat("c%d", p_frame % 6).utf8().get_data(), vformat("Mira: over here %d", p_frame % 100));
+	p_page.update();
+}
+
+TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's inventory and HUD screens") {
+	const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
+	for (int which = 0; which < 2; which++) {
+		const char *key = which == 0 ? "bench_inventory" : "bench_hud";
+		IncPage page(which == 0 ? bench_inventory_html() : bench_hud_html(), which == 0 ? BENCH_INVENTORY_CSS : BENCH_HUD_CSS, Vector2(1920, 1080));
+		int selected = -1;
+		auto frame = [&](int p_frame) {
+			if (which == 0) {
+				bench_inventory_frame(page, p_frame, selected);
+			} else {
+				bench_hud_frame(page, p_frame);
+			}
+		};
+		for (int i = 0; i < 20; i++) {
+			frame(i);
+		}
+#ifdef __linux__
+		if (prof == key) {
+			TestHtmlUIPerf::profile_fn([&](int p_iter) { frame(100 + p_iter); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+			continue;
+		}
+#endif
+		LocalVector<double> style_ms, layout_ms, inline_ms;
+		paragraph_cache_reset_stats();
+		const uint32_t regions0 = page.tree.region_layouts, inc0 = page.tree.incremental_layouts, full0 = page.tree.full_layouts;
+		for (int i = 0; i < 200; i++) {
+			frame(100 + i);
+			style_ms.push_back(page.t_style);
+			layout_ms.push_back(page.t_layout);
+			inline_ms.push_back(page.t_inline);
+		}
+		print_line(vformat("%s: style %.3f ms, layout %.3f ms per frame (200 frames; %d boxes; %d regions, %d incremental, %d full)", key, TestHtmlUIPerf::Sample::median(style_ms) / 1000.0, TestHtmlUIPerf::Sample::median(layout_ms) / 1000.0, (int)page.tree.boxes.size(), (int)(page.tree.region_layouts - regions0), (int)(page.tree.incremental_layouts - inc0), (int)(page.tree.full_layouts - full0)));
+		if (which == 1) {
+			print_line(vformat("%s: set_inline_property x3 %.3f ms per frame", key, TestHtmlUIPerf::Sample::median(inline_ms) / 1000.0));
+		}
+		{
+			const ParagraphCacheStats ps = paragraph_cache_stats();
+			print_line(vformat("%s: paragraph cache per frame: %.1f hits, %.1f misses (shaped)", key, ps.hits / 200.0, ps.misses / 200.0));
+		}
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), key);
+	}
+}
+
+// What a screen costs the first time it is shown, the benchmark's "load: first frame ready" row (task 203): a new HtmlView with the
+// HUD page, up to its first update. HTML_UI_PERF_PROFILE=first_frame with HTML_UI_PERF_PROFILE_OUT=<file> samples it.
+TEST_CASE("[HtmlUI][Perf][FirstFrame] a new view's first update, HUD page") {
+	const String html = bench_hud_html();
+	const String css = String(BENCH_HUD_CSS);
+	auto one = [&](double *r_parts) {
+		HtmlView *view = memnew(HtmlView);
+		view->set_size(Size2(1920, 1080));
+		view->set_content_minimum_size(false);
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		view->add_stylesheet_string("* { box-sizing: border-box; } body { margin: 0; font-size: 16px; } " + css);
+		view->load_html_string(html);
+		const uint64_t t1 = OS::get_singleton()->get_ticks_usec();
+		view->update_now();
+		const uint64_t t2 = OS::get_singleton()->get_ticks_usec();
+		const Dictionary d = view->get_update_timings();
+		if (r_parts) {
+			r_parts[0] = double(t1 - t0) / 1000.0;
+			r_parts[1] = double(t2 - t1) / 1000.0;
+			r_parts[2] = double(int64_t(d["sheets"])) / 1000.0;
+			r_parts[3] = double(int64_t(d["style"])) / 1000.0;
+			r_parts[4] = double(int64_t(d["layout"])) / 1000.0;
+			r_parts[5] = double(int64_t(d["display_list"])) / 1000.0;
+			r_parts[6] = double(int64_t(d["paint"])) / 1000.0;
+		}
+		memdelete(view);
+	};
+	for (int i = 0; i < 3; i++) {
+		one(nullptr); // the first view of the process warms fonts and tables
+	}
+#ifdef __linux__
+	if (OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE") == "first_frame") {
+		TestHtmlUIPerf::profile_fn([&](int) { one(nullptr); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+		return;
+	}
+#endif
+	LocalVector<double> cols[7];
+	for (int i = 0; i < 20; i++) {
+		double parts[7];
+		one(parts);
+		for (int k = 0; k < 7; k++) {
+			cols[k].push_back(parts[k]);
+		}
+	}
+	print_line(vformat("first frame (HUD page, ms): load_html_string %.2f, update_now %.2f = sheets %.2f + style %.2f + layout %.2f + display list %.2f + paint %.2f", TestHtmlUIPerf::Sample::median(cols[0]), TestHtmlUIPerf::Sample::median(cols[1]), TestHtmlUIPerf::Sample::median(cols[2]), TestHtmlUIPerf::Sample::median(cols[3]), TestHtmlUIPerf::Sample::median(cols[4]), TestHtmlUIPerf::Sample::median(cols[5]), TestHtmlUIPerf::Sample::median(cols[6])));
+}
+
+// A new view's first update clears the registered faces; with none registered that must not start over the fonts, the metrics and the
+// system font lookups of the last view (task 203: it was most of the first layout), and what a face being added does clear must not
+// make the engine's emoji copy again.
+TEST_CASE("[HtmlUI][Perf][FirstFrame] clearing no faces keeps the resolved fonts, adding one keeps the emoji copy") {
+	FontResolver::clear_font_faces(true);
+	ComputedStyle style;
+	const Ref<Font> first = FontResolver::resolve(style);
+	REQUIRE(first.is_valid());
+	FontResolver::clear_font_faces(); // what a new view does first
+	CHECK(FontResolver::resolve(style) == first);
+	Ref<FontFile> face;
+	face.instantiate();
+	FontResolver::register_font_face("PerfFace", 400, FONT_STYLE_NORMAL, face);
+	const Ref<Font> second = FontResolver::resolve(style);
+	REQUIRE(second.is_valid());
+	CHECK(second != first); // a face was added: the chains are made again
+	// The theme's default font, sized as Chrome sizes emoji, is a copy the engine makes once: both chains use that one.
+	auto fonts_of = [](const Ref<Font> &p_chain) {
+		HashSet<uint64_t> ids;
+		Ref<FontVariation> fv = p_chain;
+		if (fv.is_valid()) {
+			ids.insert(fv->get_base_font()->get_instance_id());
+			const TypedArray<Font> fb = fv->get_fallbacks();
+			for (int i = 0; i < fb.size(); i++) {
+				ids.insert(Object::cast_to<Font>(fb[i])->get_instance_id());
+			}
+		}
+		return ids;
+	};
+	const HashSet<uint64_t> a = fonts_of(first), b = fonts_of(second);
+	bool shared = false;
+	for (const uint64_t &id : a) {
+		shared = shared || b.has(id);
+	}
+	CHECK(shared);
+	FontResolver::clear_font_faces(true);
 }
 
 } // namespace TestHtmlUIIncremental

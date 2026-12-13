@@ -294,6 +294,7 @@ private:
 	} update_timings;
 	uint64_t update_serial = 0; // Counts the updates that did work, so a profiler knows whether get_update_timings() is new.
 	bool animating = false;
+	uint64_t press_settled_version = UINT64_MAX; // Dom::get_version() when the last mouse press had done: see _mouse_button()
 	double anim_time = 0.0;
 	uint64_t seen_version = UINT64_MAX;
 	bool min_size_requested = false;
@@ -1231,6 +1232,7 @@ public:
 	void remove_listener(HtmlUI::NodeId p_node, const StringName &p_type, const Callable &p_callable, bool p_capture);
 
 	void focus_node(HtmlUI::NodeId p_node, bool p_focus_visible = false);
+	void _focus_node(HtmlUI::NodeId p_node, bool p_focus_visible, bool p_update); // p_update: run the pending pass first (see _mouse_button())
 	void blur_node(HtmlUI::NodeId p_node);
 	HtmlUI::NodeId get_focused_node() const { return _alive(focused) ? focused.id : HtmlUI::INVALID_NODE; }
 	void click_node(HtmlUI::NodeId p_node);

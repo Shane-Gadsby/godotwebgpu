@@ -57,7 +57,9 @@ static bool _has_letter(const String &p_s) {
 
 // White space runs become one space and the ends are trimmed: the text as the page shows it.
 String ViewLocalization::message_of(const String &p_text) {
-	String out;
+	// Built in a buffer and made a String once: appending a character at a time reallocates for each.
+	LocalVector<char32_t> out;
+	out.reserve(p_text.length());
 	bool pending = false;
 	for (int i = 0; i < p_text.length(); i++) {
 		const char32_t c = p_text[i];
@@ -66,12 +68,12 @@ String ViewLocalization::message_of(const String &p_text) {
 			continue;
 		}
 		if (pending) {
-			out += ' ';
+			out.push_back(' ');
 			pending = false;
 		}
-		out += String::chr(c);
+		out.push_back(c);
 	}
-	return out;
+	return out.is_empty() ? String() : String::utf32(Span<char32_t>(out.ptr(), out.size()));
 }
 
 String ViewLocalization::locale_to_language_tag(const String &p_locale) {
@@ -181,33 +183,34 @@ String _fill_count(const String &p_message, int p_n) {
 
 namespace {
 
-// Inline elements whose text is part of the paragraph's message.
-bool _is_phrasing_tag(const StringName &p_tag) {
-	static const char *tags[] = { "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", nullptr };
-	const String t = p_tag;
-	for (int i = 0; tags[i]; i++) {
-		if (t == tags[i]) {
+// Whether a tag is one of the names. Each name is interned once (a StringName compare is a pointer compare), where this used to
+// build a String of the tag and compare it with every name, for every element of every paragraph walked.
+template <size_t N>
+bool _tag_in_table(const StringName &p_tag, const StringName (&p_names)[N]) {
+	for (size_t i = 0; i < N; i++) {
+		if (p_tag == p_names[i]) {
 			return true;
 		}
 	}
 	return false;
+}
+
+// Inline elements whose text is part of the paragraph's message.
+bool _is_phrasing_tag(const StringName &p_tag) {
+	static const StringName names[] = { StringName("a"), StringName("abbr"), StringName("b"), StringName("bdi"), StringName("bdo"), StringName("big"), StringName("cite"), StringName("code"), StringName("data"), StringName("del"), StringName("dfn"), StringName("em"), StringName("font"), StringName("i"), StringName("ins"), StringName("kbd"), StringName("mark"), StringName("q"), StringName("s"), StringName("samp"), StringName("small"), StringName("span"), StringName("strike"), StringName("strong"), StringName("sub"), StringName("sup"), StringName("time"), StringName("tt"), StringName("u"), StringName("var") };
+	return _tag_in_table(p_tag, names);
 }
 
 // Elements that sit in a line as one object: a `[3/]` marker in the message, their own text translated on its own.
 bool _is_atomic_tag(const StringName &p_tag) {
-	static const char *tags[] = { "br", "wbr", "img", "input", "button", "select", "textarea", "svg", "canvas", "video", "audio", "iframe", "object", "embed", "picture", "meter", "progress", "math", "godot-slot", "godot-input", nullptr };
-	const String t = p_tag;
-	for (int i = 0; tags[i]; i++) {
-		if (t == tags[i]) {
-			return true;
-		}
-	}
-	return false;
+	static const StringName names[] = { StringName("br"), StringName("wbr"), StringName("img"), StringName("input"), StringName("button"), StringName("select"), StringName("textarea"), StringName("svg"), StringName("canvas"), StringName("video"), StringName("audio"), StringName("iframe"), StringName("object"), StringName("embed"), StringName("picture"), StringName("meter"), StringName("progress"), StringName("math"), StringName("godot-slot"), StringName("godot-input") };
+	return _tag_in_table(p_tag, names);
 }
 
 // White space runs become one space; the ends keep theirs (a message trims the whole, not each node).
 String _collapse_keep_edges(const String &p_text) {
-	String out;
+	LocalVector<char32_t> out;
+	out.reserve(p_text.length() + 1);
 	bool pending = false;
 	for (int i = 0; i < p_text.length(); i++) {
 		const char32_t c = p_text[i];
@@ -216,15 +219,21 @@ String _collapse_keep_edges(const String &p_text) {
 			continue;
 		}
 		if (pending) {
-			out += ' ';
+			out.push_back(' ');
 			pending = false;
 		}
-		out += String::chr(c);
+		out.push_back(c);
 	}
-	return pending ? out + " " : out;
+	if (pending) {
+		out.push_back(' ');
+	}
+	return out.is_empty() ? String() : String::utf32(Span<char32_t>(out.ptr(), out.size()));
 }
 
 String _escape_brackets(const String &p_text) {
+	if (p_text.find_char('[') < 0 && p_text.find_char(']') < 0) {
+		return p_text; // nearly all text: no two replace() copies
+	}
 	return p_text.replace("[", "[[").replace("]", "]]");
 }
 

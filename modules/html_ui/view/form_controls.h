@@ -39,6 +39,7 @@
 #include "core/input/input_event.h"
 #include "core/object/object_id.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/vector.h"
 
@@ -220,6 +221,19 @@ private:
 	String type_buffer; // Type-ahead in a select.
 	uint64_t type_ms = 0;
 	uint64_t parts_version = UINT64_MAX; // Dom::get_version() at the last sync_parts().
+	// What sync_parts() scanned the last time the tree changed (insertions, removals, new nodes) and reuses while only attributes, text
+	// and state do.
+	LocalVector<NodeId> hosts_cache; // select, progress, meter and input elements
+	LocalVector<NodeId> controls_cache; // input, textarea and select elements
+	LocalVector<NodeId> forms_cache;
+	bool parts_cache_valid = false;
+	NodeId popup_synced = INVALID_NODE; // popup_node as the last sync_parts() saw it
+	uint32_t sync_stats_hosts = 0;
+	uint32_t sync_stats_full = 0;
+	uint32_t sync_stats_incremental = 0;
+	static bool _touch_is_local(const Dom &p_dom, const Touch &p_touch, HashSet<NodeId> &r_dirty);
+	void _sync_host(HtmlView &p_view, NodeId p_host);
+	void _rescan_controls(const Dom &p_dom);
 	LocalVector<NodeId> select_hosts; // The (non list box) selects sync_parts() saw.
 	LocalVector<NodeId> list_hosts; // The list boxes.
 	LocalVector<NodeId> resizer_hosts; // the elements that have a resize corner (place_resizers)
@@ -405,7 +419,12 @@ public:
 	// ---- Parts and the select picker ----
 	// Makes the internal elements every control needs (and removes the ones it no longer does), and refreshes what they show.
 	// Runs before the style pass when the DOM changed.
-	void sync_parts(HtmlView &p_view);
+	// p_full scans every control whatever the DOM logged (the sheets or the environment changed).
+	void sync_parts(HtmlView &p_view, bool p_full = false);
+	// Counters for the tests: the controls the last sync_parts() looked at, and how many ran in full and incrementally.
+	uint32_t get_sync_hosts() const { return sync_stats_hosts; }
+	uint32_t get_sync_full_count() const { return sync_stats_full; }
+	uint32_t get_sync_incremental_count() const { return sync_stats_incremental; }
 	bool popup_open() const { return popup_node != INVALID_NODE; }
 	// The open picker has a highlighted option to scroll into view, which needs the layout it has now.
 	bool popup_needs_placing() const { return popup_node != INVALID_NODE && popup_scroll_pending; }

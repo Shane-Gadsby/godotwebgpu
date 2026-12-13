@@ -238,6 +238,7 @@ void write_attr_quiet(HtmlView &p_view, Dom &p_dom, NodeId p_node, const StringN
 			a.value = p_value;
 			a.span = SourceSpan();
 			a.value_span = SourceSpan();
+			p_dom.note_touched(p_node, p_name); // sync_parts() looks at this control with the next change
 			p_dom.mark_dirty(p_node, DIRTY_PAINT);
 			p_view.queue_update();
 			return;

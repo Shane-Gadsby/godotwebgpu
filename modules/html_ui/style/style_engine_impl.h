@@ -340,10 +340,8 @@ struct StyleEngine::Impl {
 	String base_path;
 	bool force_full = true;
 
-	CssStyleSheetData ua_sheet;
-	bool ua_parsed = false;
-	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
-	bool ua_quirks_parsed = false;
+	// The user-agent sheet and the quirks sheet (the rules of Blink's quirks.css that are style, registered after the UA sheet in quirks
+	// mode) are parsed once for the process and shared by every engine (style_engine.cpp: shared_ua_sheet()).
 	bool quirks_mode = false;
 	// In quirks mode ids and classes match without regard to case: the rule index, the ancestor filter and the sharing fingerprint
 	// key them lower-cased (quirk_name()), and the invalidation sets are widened to every class or id selector.
@@ -636,7 +634,8 @@ struct StyleEngine::Impl {
 	// Checks a registration (an @property rule's descriptors, or the arguments of registerProperty) and builds it.
 	RegistrationError make_registration(const String &p_syntax, bool p_inherits, bool p_has_initial, const CssTokenList &p_initial, RegisteredProperty &r_out);
 	void add_style_rule(const CssStyleSheetData *p_sheet, int p_rule, CascadeOrigin p_origin);
-	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out);
+	// p_validated: the caller has run css_declaration_is_valid() on it, so a longhand is not applied to a scratch style again.
+	void expand_declaration(const CssDeclaration &p_decl, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated = false);
 	const DeclSet *get_hint_set(const Dom &p_dom, NodeId p_node);
 	const DeclSet *get_inline_set(const Dom &p_dom, NodeId p_node);
 

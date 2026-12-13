@@ -574,6 +574,49 @@ TEST_CASE("[HtmlUI][View] display list: paint order and ops") {
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][View] text_content on an element with one text child changes that text node in place") {
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<body style='margin:0'><div id=a style='width:max-content'>one</div><div id=b><span>x</span>two</div><div id=c></div></body>");
+	view->update_now();
+	Dom &dom = view->get_dom();
+	Ref<HtmlElement> a = view->get_element_by_id("a");
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	Ref<HtmlElement> c = view->get_element_by_id("c");
+	REQUIRE((a.is_valid() && b.is_valid() && c.is_valid()));
+	const NodeId text_a = dom.public_first_child(a->get_node());
+	REQUIRE(text_a != INVALID_NODE);
+	const float width_one = a->get_bounding_rect().size.x;
+
+	a->set_text_content("a much longer line");
+	CHECK(dom.public_first_child(a->get_node()) == text_a); // (a freed id is handed out again, so this alone does not tell a kept node from a new one: the accessibility test counts the nodes made and freed)
+	CHECK(dom.public_next_sibling(text_a) == INVALID_NODE);
+	CHECK(a->get_text_content() == "a much longer line");
+	view->update_now();
+	CHECK(a->get_bounding_rect().size.x > width_one * 2.0f); // the box follows the text
+	a->set_text_content("one");
+	view->update_now();
+	CHECK(a->get_bounding_rect().size.x == doctest::Approx(width_one));
+
+	// Several children (or none) are replaced by one new text node, as before.
+	b->set_text_content("only");
+	CHECK(b->get_text_content() == "only");
+	const NodeId text_b = dom.public_first_child(b->get_node());
+	REQUIRE(text_b != INVALID_NODE);
+	CHECK(dom.get(text_b).type == NODE_TEXT);
+	CHECK(dom.public_next_sibling(text_b) == INVALID_NODE);
+	c->set_text_content("new");
+	CHECK(c->get_text_content() == "new");
+	// Empty text leaves no child.
+	a->set_text_content("");
+	CHECK(dom.public_first_child(a->get_node()) == INVALID_NODE);
+	a->set_text_content("back");
+	CHECK(a->get_text_content() == "back");
+	view->update_now();
+	CHECK(a->get_bounding_rect().size.x > 0.0f);
+	memdelete(view);
+}
+
 TEST_CASE("[HtmlUI][View] resources: html and css are text resources") {
 	Ref<CssStyleSheet> sheet;
 	sheet.instantiate();

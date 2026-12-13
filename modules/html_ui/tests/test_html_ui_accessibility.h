@@ -733,12 +733,12 @@ TEST_CASE("[HtmlUI][Accessibility] only changed nodes are sent again") {
 		sink.reset_counts();
 		v->get_element_by_id("para")->set_text_content("changed");
 		sync_all(v, sink);
-		// The paragraph (its name and child list changed) and the new text node; the old text node is freed.
+		// The paragraph (its name changed) and its text node, which keeps its place and takes the new text: none is created or freed.
 		CHECK(sink.pushes <= 3);
 		CHECK(sink.pushes >= 1);
 		CHECK(sink.pushes < total);
-		CHECK(sink.frees == 1);
-		CHECK(sink.creates == 1);
+		CHECK(sink.frees == 0);
+		CHECK(sink.creates == 0);
 	}
 	SUBCASE("a state change sends one node") {
 		sink.reset_counts();

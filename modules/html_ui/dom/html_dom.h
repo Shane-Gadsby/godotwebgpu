@@ -121,6 +121,11 @@ enum InvalidationKind : uint8_t {
 	INVALIDATE_TREE, // node = a parent whose child list changed (an insertion or a removal); logged only while Dom::set_track_tree_changes() is on
 };
 
+struct Touch {
+	NodeId node = INVALID_NODE;
+	StringName name;
+};
+
 struct StyleInvalidation {
 	NodeId node = INVALID_NODE;
 	InvalidationKind kind = INVALIDATE_CLASS;
@@ -220,6 +225,7 @@ private:
 	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	mutable bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	uint64_t content_version = 0; // Bumped by every mutation except a change of element state bits (:hover, :active, :focus ...).
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
@@ -231,6 +237,19 @@ private:
 	int32_t max_nodes = INT32_MAX; // Limits (dom/html_limits.h); the parser and script-made nodes stop here.
 	int32_t max_depth = INT32_MAX;
 	bool dir_auto_possible = false; // some element may be dir=auto (or is a <bdi>): text changes can change a direction
+	LocalVector<Touch> touched; // Attribute, text and state changes since clear_touched(); see get_touched().
+	bool touched_overflowed = false;
+	_FORCE_INLINE_ void _bump_touched(NodeId p_node, const StringName &p_name) {
+		version++;
+		content_version++;
+		note_touched(p_node, p_name);
+	}
+	// A mutation nobody can say a node for (an insertion, a removal, a new node, the top layer): whoever reads the touched list starts over.
+	_FORCE_INLINE_ void _bump_unlogged() {
+		version++;
+		content_version++;
+		touched_overflowed = true;
+	}
 	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
 	void _invalidate_dir_auto_from(NodeId p_element);
 	void _log_class_difference(NodeId p_node, const LocalVector<StringName> &p_before, const LocalVector<StringName> &p_after);
@@ -258,6 +277,8 @@ public:
 
 	void clear();
 	uint64_t get_version() const { return version; }
+	// get_version() without the changes of state bits: what the pointer, the focus and the form controls do to the page as they go.
+	uint64_t get_content_version() const { return content_version; }
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
@@ -374,6 +395,26 @@ public:
 	void clear_style_invalidations() {
 		style_invalidations.clear();
 		invalidations_overflowed = false;
+	}
+	// Which nodes changed since the form controls last looked (FormControls::sync_parts() is the only reader, and clears the list): an
+	// attribute (name = which; removing one too), the text of a text node, or element state bits (name empty). Every other mutation
+	// (nodes made, inserted, removed, the top layer) sets touched_overflow() instead, and so does a list longer than MAX_TOUCHED:
+	// the reader then treats the whole tree as changed. Cheap enough to keep on for a Dom nobody reads (it stops at MAX_TOUCHED).
+	static constexpr uint32_t MAX_TOUCHED = 256;
+	const LocalVector<Touch> &get_touched() const { return touched; }
+	bool touched_overflow() const { return touched_overflowed; }
+	// A change made without Dom's own setters (FormControls writes a typed value straight into its attribute): the reader still sees it.
+	// Bumps nothing, so it is looked at together with the next real mutation, as it always was.
+	void note_touched(NodeId p_node, const StringName &p_name) {
+		if (touched.size() < MAX_TOUCHED) {
+			touched.push_back({ p_node, p_name });
+		} else {
+			touched_overflowed = true;
+		}
+	}
+	void clear_touched() {
+		touched.clear();
+		touched_overflowed = false;
 	}
 	void set_track_tree_changes(bool p_track) { track_tree_changes = p_track; }
 	void mark_all_dirty(uint8_t p_flags);

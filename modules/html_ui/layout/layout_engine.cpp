@@ -1291,14 +1291,14 @@ struct CbAssignment {
 
 // Containing blocks of the positioned boxes below p_root, the way FlowCtx::build() assigns them. Returns false when one of
 // them is contained by a box outside the subtree.
-bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssignment> &r_out) {
+bool collect_containing_blocks(FlowCtx &p_ctx, BoxId p_root, LocalVector<CbAssignment> &r_out, BoxId p_outside_abs_cb = BOX_OUTSIDE, BoxId p_outside_fixed_cb = BOX_OUTSIDE) {
 	struct Frame {
 		BoxId box;
 		BoxId abs_cb;
 		BoxId fixed_cb;
 	};
 	LocalVector<Frame> stack;
-	stack.push_back({ p_root, BOX_OUTSIDE, BOX_OUTSIDE });
+	stack.push_back({ p_root, p_outside_abs_cb, p_outside_fixed_cb });
 	LocalVector<BoxId> kids;
 	while (!stack.is_empty()) {
 		Frame f = stack[stack.size() - 1];
@@ -1383,6 +1383,33 @@ void mark_leaking_boxes(FlowCtx &p_ctx, const LayoutTree &p_tree, uint32_t p_pas
 			}
 		}
 	}
+}
+
+// A grid item whose width and height are definite px and whose min/max sizes name no content: the grid (its tracks, its
+// automatic minimum contributions, its stretching) reads nothing of what is inside it, except the baseline of an item aligned to
+// one. A change inside it cannot reach the grid, so it is a region of its own like a scroll container (GridLayout::contribution()).
+bool grid_item_ignores_content(FlowCtx &p_ctx, BoxId p_box) {
+	const Box &item = p_ctx.b(p_box);
+	if (item.parent == INVALID_BOX || !item.style) {
+		return false;
+	}
+	const Box &grid = p_ctx.b(item.parent);
+	if (grid.type != BOX_GRID || !grid.style || grid.inline_level || grid.style->grid_template_columns.subgrid || grid.style->grid_template_rows.subgrid || grid.style->grid_template_columns.masonry || grid.style->grid_template_rows.masonry) {
+		return false;
+	}
+	const ComputedStyle &s = *item.style;
+	if (!length_is_fixed_px(s.width) || !length_is_fixed_px(s.height)) {
+		return false;
+	}
+	for (const Length *l : { &s.min_width, &s.min_height, &s.max_width, &s.max_height }) {
+		if (l->kind != Length::AUTO && l->kind != Length::NONE && !length_is_fixed_px(*l)) {
+			return false;
+		}
+	}
+	auto baseline = [](Alignment p_a) { return p_a == ALIGN_BASELINE || p_a == ALIGN_LAST_BASELINE; };
+	const Alignment self = s.align_self.value == ALIGN_AUTO ? grid.style->align_items.value : s.align_self.value;
+	const Alignment jself = s.justify_self.value == ALIGN_AUTO ? grid.style->justify_items.value : s.justify_self.value;
+	return !baseline(self) && !baseline(jself);
 }
 
 // Whether a box sits in the content of a multicol container: such a box is moved into its column after it is laid out, so it can
@@ -1625,8 +1652,9 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			bool isolated = !rb.anonymous && rb.node != INVALID_NODE && (rb.type == BOX_BLOCK_CONTAINER || rb.type == BOX_FLEX || rb.type == BOX_GRID) && !rb.inline_level && rb.establishes_bfc && rb.has_last_input && rb.style && !ctx.is_out_of_flow(root) && rb.style->float_side == 0 && (length_is_fixed_px(rb.style->width) || (size_axes(root) & CONTAINER_AXIS_INLINE)) && (length_is_fixed_px(rb.style->height) || (size_axes(root) & CONTAINER_AXIS_BLOCK));
 			isolated = isolated && !inside_multicol(ctx, root) && !(rb.style->display >= DISPLAY_TABLE && rb.style->display <= DISPLAY_TABLE_CAPTION);
 			if (isolated && rb.parent != INVALID_BOX && (ctx.b(rb.parent).type == BOX_FLEX || ctx.b(rb.parent).type == BOX_GRID)) {
-				// An item's automatic minimum size reads its content unless it is a scroll container.
-				isolated = rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE;
+				// An item's automatic minimum size reads its content unless it is a scroll container, or a grid item of definite size
+				// (the grid reads such an item's size alone, GridLayout::contribution()).
+				isolated = (rb.style->overflow_x != OVERFLOW_VISIBLE && rb.style->overflow_y != OVERFLOW_VISIBLE) || grid_item_ignores_content(ctx, root);
 			}
 			if (isolated) {
 				break;
@@ -1868,27 +1896,59 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 	bool done = false;
 	if (confined) {
 		done = true;
+		// An absolutely positioned box in a region whose containing block is the initial containing block (a tooltip in a slot) does
+		// not leave the region: the region lays out the place the flow leaves it (its static position), and the box is laid out
+		// against the initial containing block once the region is done, as layout_root() does at the end of a full layout. That holds
+		// only when no box above the region is positioned or makes a containing block (a relative offset would move it, a transform
+		// would contain it), and in a page of one flow with no skipped contents.
+		LocalVector<LocalVector<CbAssignment>> all_cbs;
+		bool any_leak = false;
 		for (BoxId root : tops) {
+			bool icb_contains = !r_tree.has_flows && !r_tree.has_skipped;
+			for (BoxId a = ctx.b(root).parent; a != INVALID_BOX && a != 0 && icb_contains; a = ctx.b(a).parent) {
+				icb_contains = !ctx.establishes_positioned_cb(a) && !(ctx.b(a).style && (ctx.b(a).style->makes_containing_block() || ctx.b(a).style->position != POSITION_STATIC));
+			}
 			LocalVector<CbAssignment> cbs;
-			if (!collect_containing_blocks(ctx, root, cbs)) {
+			if (!collect_containing_blocks(ctx, root, cbs, icb_contains ? 0 : BOX_OUTSIDE, icb_contains ? 0 : BOX_OUTSIDE)) {
 				done = false;
 				positioned_changed = true;
 				break;
 			}
-			// Forget the lists of the containing blocks inside the region, then fill them in tree order.
-			LocalVector<BoxId> walk;
-			walk.push_back(root);
-			while (!walk.is_empty()) {
-				BoxId id = walk[walk.size() - 1];
-				walk.resize(walk.size() - 1);
-				r_tree.positioned_children.erase(id);
-				for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
-					walk.push_back(c);
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					if (ctx.st(a.box).uses_anchor_positioning()) {
+						done = false; // placed against its anchors when everything else is: a full layout
+					}
+					any_leak = true;
 				}
 			}
-			for (const CbAssignment &a : cbs) {
-				ctx.b(a.box).containing_block = a.cb;
-				r_tree.positioned_children[a.cb].push_back(a.box);
+			all_cbs.push_back(cbs);
+		}
+		if (!done) {
+			positioned_changed = true;
+		} else if (any_leak) {
+			// The list of the initial containing block holds boxes of regions and boxes of the rest of the page: all of them, in tree order.
+			assign_containing_blocks(ctx, r_tree);
+		}
+		for (uint32_t ti = 0; ti < tops.size() && done; ti++) {
+			const BoxId root = tops[ti];
+			const LocalVector<CbAssignment> &cbs = all_cbs[ti];
+			if (!any_leak) {
+				// Forget the lists of the containing blocks inside the region, then fill them in tree order.
+				LocalVector<BoxId> walk;
+				walk.push_back(root);
+				while (!walk.is_empty()) {
+					BoxId id = walk[walk.size() - 1];
+					walk.resize(walk.size() - 1);
+					r_tree.positioned_children.erase(id);
+					for (BoxId c = ctx.b(id).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+						walk.push_back(c);
+					}
+				}
+				for (const CbAssignment &a : cbs) {
+					ctx.b(a.box).containing_block = a.cb;
+					r_tree.positioned_children[a.cb].push_back(a.box);
+				}
 			}
 			Box &rb = ctx.b(root);
 			// The chain between the owner and the region root: intrinsic sizes read the old content.
@@ -1910,10 +1970,35 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 			after.forced_width = -1.0f;
 			after.forced_height = -1.0f;
 			ctx.apply_relative_offsets(root);
-			if (after.border_rect.size != d.size || !floats_equal_or_both_nan(after.first_baseline, d.first_baseline) || !floats_equal_or_both_nan(after.last_baseline, d.last_baseline)) {
+			for (const CbAssignment &a : cbs) {
+				if (a.cb == 0) {
+					ctx.layout_one_positioned(a.box, ctx.positioned_cb_rect(0));
+					ctx.apply_relative_offsets(a.box);
+				}
+			}
+			bool baselines_kept = floats_equal_or_both_nan(after.first_baseline, d.first_baseline) && floats_equal_or_both_nan(after.last_baseline, d.last_baseline);
+			if (!baselines_kept && after.border_rect.size == d.size && grid_item_ignores_content(ctx, root)) {
+				// A grid takes its own baselines from one item of its first row and one of its last: any other item's baselines are read by
+				// nobody (a grid item aligned to a baseline is not a region). The item is that one when its baseline is the grid's.
+				const Box &grid = ctx.b(after.parent);
+				const float bottom = after.border_rect.position.y + after.border_rect.size.y;
+				auto effective = [&](float p_first, float p_last, bool p_want_last) {
+					float v = p_want_last ? p_last : p_first;
+					if (Math::is_nan(v)) {
+						v = p_want_last ? p_first : p_last;
+					}
+					return Math::is_nan(v) ? bottom : v;
+				};
+				const float eff_first = effective(d.first_baseline, d.last_baseline, false), eff_last = effective(d.first_baseline, d.last_baseline, true);
+				baselines_kept = Math::is_nan(grid.first_baseline) || Math::is_nan(grid.last_baseline) ? false : (Math::abs(eff_first - grid.first_baseline) > 0.01f && Math::abs(eff_last - grid.last_baseline) > 0.01f);
+			}
+			if (after.border_rect.size != d.size || !baselines_kept) {
 				done = false; // The page around it moves: lay it all out again, keeping what did not change.
 				break;
 			}
+		}
+		if (done) {
+			r_tree.region_layouts += tops.size();
 		}
 	}
 

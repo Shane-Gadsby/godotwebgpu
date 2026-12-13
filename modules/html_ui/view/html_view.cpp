@@ -762,7 +762,7 @@ void HtmlView::_update(bool p_force) {
 
 	// 3. Style. The controls' own parts (the thumb of a range, a select's picker) are elements the style pass styles.
 	if (dom.size() > 0 && dom.is_alive(dom.get_document())) {
-		forms.sync_parts(*this); // forms
+		forms.sync_parts(*this, style_full); // forms
 		video_controls.sync_parts(*this); // <video controls>
 		const bool style_full_before = style_full;
 		const bool changed = style_engine.update(dom, style_result, style_full);

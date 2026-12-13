@@ -209,6 +209,18 @@ bool HtmlElement::has_class(const String &p_class) const {
 
 void HtmlElement::set_text_content(const String &p_text) {
 	ELEMENT_VIEW_QUIET();
+	// An element whose only child is a text node, given other text (a score, a timer, a label every frame): the text node stays and
+	// takes the new text, so the owner's child list, and with it its boxes, are not rebuilt, and nothing is removed (a text node holds
+	// no listener, focus, hover or state to forget). The same as the "text" binding (view/html_binding.cpp). Text that is empty
+	// goes the long way: the element then has no child at all.
+	if (!p_text.is_empty() && view->dom.is_alive(node)) {
+		const NodeId first = view->dom.public_first_child(node);
+		if (first != INVALID_NODE && view->dom.get(first).type == NODE_TEXT && view->dom.public_next_sibling(first) == INVALID_NODE) {
+			view->dom.set_text(first, p_text);
+			view->note_node_changed(node);
+			return;
+		}
+	}
 	for (NodeId c = view->dom.public_first_child(node); c != INVALID_NODE; c = view->dom.public_next_sibling(c)) {
 		view->notify_subtree_removed(c);
 	}

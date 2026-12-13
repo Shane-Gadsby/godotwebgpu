@@ -303,11 +303,11 @@ struct InlineBuilder {
 	// text-transform: full-width turns the spaces that are left after white space processing into U+3000 (set per character in process_text()).
 	bool space_is_full_width = false;
 
-	void push_char(char32_t p_c, uint8_t p_flags, String &r_out) {
+	void push_char(char32_t p_c, uint8_t p_flags, LocalVector<char32_t> &r_out) {
 		if (p_c == ' ' && space_is_full_width) {
 			p_c = 0x3000;
 		}
-		r_out += String::chr(p_c);
+		r_out.push_back(p_c);
 		ifc.flags.push_back(p_flags);
 	}
 
@@ -426,6 +426,73 @@ struct InlineBuilder {
 		return r;
 	}
 
+	// One character of a text run through white space processing (the characters of its text-transform are already made).
+	void process_char(char32_t c, const ComputedStyle &s, uint8_t base, LocalVector<char32_t> &out) {
+		switch (s.white_space_collapse) {
+			case WS_COLLAPSE: {
+				if (is_css_space(c)) {
+					if (!ifc.last_was_space && !ifc.at_line_start) {
+						push_char(' ', base | F_TRIM | F_JUST, out);
+						ifc.last_was_space = true;
+					}
+					return;
+				}
+				push_char(c, base, out);
+				ifc.last_was_space = false;
+				ifc.at_line_start = false;
+			} break;
+			case WS_PRESERVE_BREAKS: {
+				if (c == '\n') {
+					if (ifc.last_was_space && !out.is_empty() && (out[out.size() - 1] == ' ' || (space_is_full_width && out[out.size() - 1] == 0x3000))) {
+						out.resize(out.size() - 1);
+						ifc.flags.resize(ifc.flags.size() - 1);
+					}
+					push_char('\n', base | F_NL, out);
+					ifc.last_was_space = false;
+					ifc.at_line_start = true;
+					return;
+				}
+				if (is_css_space(c)) {
+					if (!ifc.last_was_space && !ifc.at_line_start) {
+						push_char(' ', base | F_TRIM | F_JUST, out);
+						ifc.last_was_space = true;
+					}
+					return;
+				}
+				push_char(c, base, out);
+				ifc.last_was_space = false;
+				ifc.at_line_start = false;
+			} break;
+			default: { // WS_PRESERVE, WS_BREAK_SPACES
+				uint8_t space_flags = base | F_JUST | (s.white_space_collapse == WS_PRESERVE && s.text_wrap_mode == TEXT_WRAP ? F_HANG : 0);
+				if (c == '\n') {
+					push_char('\n', base | F_NL, out);
+					ifc.column = 0;
+				} else if (c == '\r') {
+					return;
+				} else if (c == '\t') {
+					int tab = MAX(1, (int)s.tab_size);
+					int n = tab - (ifc.column % tab);
+					const bool full_width_space = space_is_full_width;
+					space_is_full_width = false; // a tab keeps its width: it is a tab character, not spaces, in the text Chrome transforms
+					for (int k = 0; k < n; k++) {
+						push_char(' ', space_flags & ~F_JUST, out);
+					}
+					space_is_full_width = full_width_space;
+					ifc.column += n;
+				} else if (c == ' ') {
+					push_char(' ', space_flags, out);
+					ifc.column++;
+				} else {
+					push_char(c, base, out);
+					ifc.column++;
+				}
+				ifc.last_was_space = false;
+				ifc.at_line_start = c == '\n';
+			} break;
+		}
+	}
+
 	// CSS Text 3 section 4.1: white space processing of one text run.
 	String process_text(BoxId p_box, const ComputedStyle *p_first_line) {
 		Box &bx = ctx.b(p_box);
@@ -439,18 +506,27 @@ struct InlineBuilder {
 		} else {
 			raw = bx.text;
 		}
-		String out;
+		// The characters go into a buffer and become the String once: a String grown a character at a time reallocates for each, and the
+		// transform of a character used to make a String of its own even when the text has no text-transform (nearly all of it).
+		LocalVector<char32_t> out;
 		const int len = raw.length();
+		out.reserve(len);
+		ifc.flags.reserve(ifc.flags.size() + len);
 		for (int i = 0; i < len; i++) {
 			// Text before the end of the first line has the first line's style, text after it the box's own.
-			const ComputedStyle &s = p_first_line && ifc.text.length() + out.length() < ifc.fl_limit ? *p_first_line : normal_style;
+			const ComputedStyle &s = p_first_line && ifc.text.length() + (int)out.size() < ifc.fl_limit ? *p_first_line : normal_style;
 			const uint8_t base = style_flags(s);
+			space_is_full_width = (normal_style.text_transform & TEXT_TRANSFORM_FULL_WIDTH) || (&s != &normal_style && ifc.plan && (ifc.plan->transform & TEXT_TRANSFORM_FULL_WIDTH));
+			const bool second_pass = &s != &normal_style && ifc.plan && ifc.plan->transform != TEXT_TRANSFORM_NONE;
+			if (normal_style.text_transform == TEXT_TRANSFORM_NONE && !second_pass) {
+				process_char(raw[i], s, base, out);
+				continue;
+			}
 			// text-transform: the full case mapping, which can change the length (ß is SS in upper case).
 			// The first line's transform applies to what the box's own made of the text (Chrome composes them: an upper case paragraph
 			// whose ::first-line says `capitalize` stays upper case, one that says `none` too).
 			String transformed = transform_char(raw, i, normal_style.text_transform, normal_style.lang, ifc.prev_letter);
-			space_is_full_width = (normal_style.text_transform & TEXT_TRANSFORM_FULL_WIDTH) || (&s != &normal_style && ifc.plan && (ifc.plan->transform & TEXT_TRANSFORM_FULL_WIDTH));
-			if (&s != &normal_style && ifc.plan && ifc.plan->transform != TEXT_TRANSFORM_NONE) {
+			if (second_pass) {
 				String second;
 				for (int tk = 0; tk < transformed.length(); tk++) {
 					second += transform_char(transformed, tk, ifc.plan->transform, normal_style.lang, ifc.prev_letter_fl);
@@ -458,73 +534,10 @@ struct InlineBuilder {
 				transformed = second;
 			}
 			for (int tk = 0; tk < transformed.length(); tk++) {
-				char32_t c = transformed[tk];
-				switch (s.white_space_collapse) {
-					case WS_COLLAPSE: {
-						if (is_css_space(c)) {
-							if (!ifc.last_was_space && !ifc.at_line_start) {
-								push_char(' ', base | F_TRIM | F_JUST, out);
-								ifc.last_was_space = true;
-							}
-							continue;
-						}
-						push_char(c, base, out);
-						ifc.last_was_space = false;
-						ifc.at_line_start = false;
-					} break;
-					case WS_PRESERVE_BREAKS: {
-						if (c == '\n') {
-							if (ifc.last_was_space && !out.is_empty() && (out[out.length() - 1] == ' ' || (space_is_full_width && out[out.length() - 1] == 0x3000))) {
-								out = out.substr(0, out.length() - 1);
-								ifc.flags.resize(ifc.flags.size() - 1);
-							}
-							push_char('\n', base | F_NL, out);
-							ifc.last_was_space = false;
-							ifc.at_line_start = true;
-							continue;
-						}
-						if (is_css_space(c)) {
-							if (!ifc.last_was_space && !ifc.at_line_start) {
-								push_char(' ', base | F_TRIM | F_JUST, out);
-								ifc.last_was_space = true;
-							}
-							continue;
-						}
-						push_char(c, base, out);
-						ifc.last_was_space = false;
-						ifc.at_line_start = false;
-					} break;
-					default: { // WS_PRESERVE, WS_BREAK_SPACES
-						uint8_t space_flags = base | F_JUST | (s.white_space_collapse == WS_PRESERVE && s.text_wrap_mode == TEXT_WRAP ? F_HANG : 0);
-						if (c == '\n') {
-							push_char('\n', base | F_NL, out);
-							ifc.column = 0;
-						} else if (c == '\r') {
-							continue;
-						} else if (c == '\t') {
-							int tab = MAX(1, (int)s.tab_size);
-							int n = tab - (ifc.column % tab);
-							const bool full_width_space = space_is_full_width;
-							space_is_full_width = false; // a tab keeps its width: it is a tab character, not spaces, in the text Chrome transforms
-							for (int k = 0; k < n; k++) {
-								push_char(' ', space_flags & ~F_JUST, out);
-							}
-							space_is_full_width = full_width_space;
-							ifc.column += n;
-						} else if (c == ' ') {
-							push_char(' ', space_flags, out);
-							ifc.column++;
-						} else {
-							push_char(c, base, out);
-							ifc.column++;
-						}
-						ifc.last_was_space = false;
-						ifc.at_line_start = c == '\n';
-					} break;
-				}
+				process_char(transformed[tk], s, base, out);
 			}
 		}
-		return out;
+		return out.is_empty() ? String() : String::utf32(Span<char32_t>(out.ptr(), out.size()));
 	}
 
 	// The characters that give an inline box its unicode-bidi (CSS Writing Modes 3 section 2.4, the HTML Rendering section): an
