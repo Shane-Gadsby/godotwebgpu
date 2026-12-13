@@ -1082,6 +1082,79 @@ TEST_CASE("[HtmlUI][FormParts] the calendar is Chrome's: 218 px wide, 28 px cell
 	memdelete(view);
 }
 
+static String edit_text(HtmlView *p_view, const String &p_locale, const String &p_type, const String &p_value) {
+	FormControls::set_datetime_locale_override(p_locale);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 100));
+	view->load_html_string("<input id='d' type='" + p_type + "'" + (p_value.is_empty() ? String() : " value='" + p_value + "'") + ">");
+	view->update_now();
+	view->update_now();
+	String out;
+	const Dom &dom = view->get_dom();
+	LocalVector<NodeId> stack;
+	stack.push_back(part_of(view, "d", "datetime-edit"));
+	while (!stack.is_empty()) {
+		const NodeId n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (dom.get(n).type == NODE_TEXT) {
+			out += dom.get(n).text;
+			continue;
+		}
+		LocalVector<NodeId> kids;
+		for (NodeId c = dom.get(n).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back(kids[i]);
+		}
+	}
+	memdelete(view);
+	FormControls::set_datetime_locale_override("en_US");
+	return out.replace(String::chr(0x200B), "").replace(String::chr(0x202F), " ");
+}
+
+TEST_CASE("[HtmlUI][FormParts] date, month, week and datetime-local fields take their order, separators and words from the OS locale (Chrome 159's texts)") {
+	struct Row {
+		const char *locale;
+		const char *date; // empty
+		const char *date_filled; // 2026-12-13
+		const char *week; // empty
+		const char *week_filled; // 2026-W50
+		const char *dtl; // empty datetime-local, the date part and what follows it
+		const char *month; // empty month
+	};
+	// The strings are what Chrome 159 shows (text of its shadow tree; a lone space between fields is not in them, so those are written here).
+	const Row rows[] = {
+		{ "en_US", "mm/dd/yyyy", "12/13/2026", "Week --, ----", "Week 50, 2026", "mm/dd/yyyy, --:-- --", nullptr },
+		{ "en_AU", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "en_GB", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "en_NZ", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "de_DE", "tt.mm.jjjj", "13.12.2026", "Woche --, ----", "Woche 50, 2026", "tt.mm.jjjj, --:--", nullptr },
+		{ "nl_NL", "dd-mm-jjjj", "13-12-2026", "Week --, ----", "Week 50, 2026", "dd-mm-jjjj, --:--", nullptr },
+		{ "ru_RU", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3", "13.12.2026", nullptr, nullptr, nullptr, nullptr },
+		{ "ja_JP", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5", "2026/12/13", "----\xE5\xB9\xB4\xE7\xAC\xAC--\xE9\x80\xB1", "2026\xE5\xB9\xB4\xE7\xAC\xAC" "50\xE9\x80\xB1", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5 --:--", "----\xE5\xB9\xB4--\xE6\x9C\x88" },
+		{ "zh_CN", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5", "2026/12/13", "---- \xE5\xB9\xB4\xE7\xAC\xAC -- \xE5\x91\xA8", "2026 \xE5\xB9\xB4\xE7\xAC\xAC 50 \xE5\x91\xA8", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5 --:--", "----\xE5\xB9\xB4--\xE6\x9C\x88" },
+		{ "ko_KR", "\xEC\x97\xB0\xEB\x8F\x84. \xEC\x9B\x94. \xEC\x9D\xBC.", "2026. 12. 13.", "----, --\xEB\xB2\x88\xEC\xA7\xB8 \xEC\xA3\xBC", "2026, 50\xEB\xB2\x88\xEC\xA7\xB8 \xEC\xA3\xBC", "\xEC\x97\xB0\xEB\x8F\x84. \xEC\x9B\x94. \xEC\x9D\xBC. ----:--", "----\xEB\x85\x84 ---" },
+		{ "hu_HU", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9. hh. nn.", "2026. 12. 13.", "--. h\xC3\xA9t, ----", "50. h\xC3\xA9t, 2026", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9. hh. nn. --:--", "----. ----------" },
+		{ "bg_BG", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3 \xD0\xB3.", "13.12.2026 \xD0\xB3.", "\xD0\xA1\xD0\xB5\xD0\xB4\xD0\xBC\xD0\xB8\xD1\x86\xD0\xB0 --, ---- \xD0\xB3.", "\xD0\xA1\xD0\xB5\xD0\xB4\xD0\xBC\xD0\xB8\xD1\x86\xD0\xB0 50, 2026 \xD0\xB3.", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3 \xD0\xB3., --:--", "--------- ---- \xD0\xB3." },
+	};
+	for (const Row &r : rows) {
+		const String loc = r.locale;
+		CHECK_MESSAGE(edit_text(nullptr, loc, "date", "") == String::utf8(r.date), (loc + " date").utf8().get_data());
+		CHECK_MESSAGE(edit_text(nullptr, loc, "date", "2026-12-13") == String::utf8(r.date_filled), (loc + " date filled").utf8().get_data());
+		if (r.week) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "week", "") == String::utf8(r.week), (loc + " week").utf8().get_data());
+			CHECK_MESSAGE(edit_text(nullptr, loc, "week", "2026-W50") == String::utf8(r.week_filled), (loc + " week filled").utf8().get_data());
+		}
+		if (r.dtl) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "datetime-local", "") == String::utf8(r.dtl), (loc + " datetime-local").utf8().get_data());
+		}
+		if (r.month) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "month", "") == String::utf8(r.month), (loc + " month").utf8().get_data());
+		}
+	}
+}
+
 TEST_CASE("[HtmlUI][FormParts] the calendar's week starts on the locale's day (Chrome: ICU): Sunday in en-US, Monday in en-AU, Saturday in ar-EG") {
 	const struct {
 		const char *locale;
