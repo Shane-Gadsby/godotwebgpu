@@ -57,6 +57,16 @@ struct LangFormatOptions {
 	int css_blank_lines_max = 2;
 	int css_blank_lines_between_rules_min = 1; // Blank lines added after a rule when there are fewer. Rider adds one (BLANK_LINES_BETWEEN_BLOCKS).
 	String html_no_indent_children = "html, body, thead, tbody, tfoot"; // Rider's "Do not indent children of".
+	// The rest of Rider's HTML code style (Settings, Editor, Code Style, HTML, Other), as comma separated tag lists and flags.
+	String html_inline_elements = "a,abbr,acronym,b,basefont,bdo,big,br,cite,code,dfn,em,font,i,img,input,kbd,label,q,s,samp,select,small,span,strike,strong,sub,sup,textarea,tt,u,var"; // "Inline elements".
+	String html_dont_break_if_inline_content = "title,h1,h2,h3,h4,h5,h6,p"; // "Don't break if inline content".
+	String html_keep_whitespaces_inside = "span,pre,textarea"; // "Keep white spaces inside".
+	String html_insert_new_line_before = "body,div,p,form,h1,h2,h3"; // "Insert new line before".
+	String html_remove_new_line_before = "br"; // "Remove new line before".
+	bool html_keep_line_breaks = true; // "Keep line breaks".
+	bool html_keep_line_breaks_in_text = true; // "Keep line breaks in text".
+	bool html_align_attributes = true; // "Align attributes".
+	int continuation_indent = 8; // Columns a wrapped attribute is indented by when no attribute is there to align with.
 	LangHexCase hex_case = HEX_CASE_KEEP;
 	String eol; // "\n" or "\r\n"; empty keeps the first line break of the text.
 	int final_newline = -1; // -1 keeps whether the text ends in a line break, 0 removes it, 1 makes it exactly one.
