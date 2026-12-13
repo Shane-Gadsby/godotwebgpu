@@ -58,6 +58,7 @@ struct MediaEnvironment {
 	bool hover = true; // (hover: hover)
 	bool pointer_fine = true; // (pointer: fine)
 	float root_font_size = 16.0f; // updated from the root element's computed font-size
+	bool allow_hdr_colors = false; // color(srgb ...) keeps channels above 1 instead of clamping them (a Theme sheet's colours: Theme colours are floats)
 	// What env() reads, as CSS text keyed by lower-case name (`safe-area-inset-top` -> `12px`). The view fills the standard
 	// ones from the DisplayServer; a name that is not here makes env() use its fallback.
 	HashMap<StringName, String> env_vars;

@@ -54,6 +54,7 @@ class EditorStylesheetColors : public NamedColorSource {
 	ObjectID language_id;
 	Ref<HtmlUI::ProjectIndexSnapshot> snapshot; // Held, so get_index() stays valid until the next change.
 	TypedArray<Dictionary> groups;
+	uint32_t variables_signature = 0; // Of every variable and @font-face of the index, whatever its kind: `variables_changed` follows it.
 
 	void _index_changed();
 	void _rebuild_groups();

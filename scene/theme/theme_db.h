@@ -89,6 +89,9 @@ class ThemeDB : public Object {
 	bool follow_os_color_scheme = false;
 	bool os_dark = false;
 	bool os_callback_set = false;
+	bool os_poll_armed = false;
+	void _arm_os_poll();
+	void _poll_os_color_scheme();
 	float root_font_scale = 1.0f;
 	String effective_variant;
 	void _refresh_effective_variant();
@@ -220,8 +223,13 @@ public:
 	String get_effective_theme_variant() const { return effective_variant; }
 	// A variant in force that names no colour scheme is light: the Controls and the pages then agree whatever the system is in.
 	ThemeVariantInfo get_effective_theme_variant_info() const;
-	// The variants the style sheets of the themes have rules for.
+	// The variants the style sheets of the themes have rules for, and (through page_variants_collector, which the module that reads
+	// pages fills in) those of the pages on screen.
 	PackedStringArray get_theme_variants() const;
+	static inline void (*page_variants_collector)(HashSet<String> &r_variants) = nullptr;
+	// While the operating system's colour scheme is followed it is also read on a timer: not every display server calls back when it
+	// changes (the web and iOS ones do not), and a poll costs one call a second. Seconds between two reads.
+	static inline double os_poll_interval = 1.0;
 	// Whether the operating system is in dark mode; a test sets another reader for it (the display server is asked when it is none).
 	static inline bool (*os_dark_mode_reader)() = nullptr;
 	// The system's colour scheme changed (what the display server's callback calls, deferred): the variant follows when it is followed.

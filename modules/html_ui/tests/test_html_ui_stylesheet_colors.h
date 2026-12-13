@@ -100,6 +100,8 @@ public:
 	Vector<String> order;
 	Color last;
 	bool changed = false;
+	int variables_changed = 0;
+	void on_variables_changed() { variables_changed++; }
 	void on_named(const String &p_name, const Variant &p_source, const Dictionary &p_entry) { order.push_back("named:" + p_name); }
 	void on_color(const Color &p_color) {
 		order.push_back("color");
@@ -477,6 +479,84 @@ TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] the editor's source lists the
 	CHECK(recorder->changed);
 	CHECK(source->get_groups().size() == 2);
 	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] a length or font variable that changes says variables_changed, though no colour moved") {
+	const String dir = test_dir();
+	const String sheet = dir + "/lengths.css";
+	write_file(sheet, ":root { --gap: 5px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(a.ttf); }\n");
+	Vector<String> files;
+	files.push_back(sheet);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	Recorder *recorder = memnew(Recorder);
+	source->connect("changed", callable_mp(recorder, &Recorder::on_changed));
+	source->connect("variables_changed", callable_mp(recorder, &Recorder::on_variables_changed));
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 1);
+	recorder->changed = false;
+
+	OS::get_singleton()->delay_usec(1100000); // modification times are whole seconds
+	write_file(sheet, ":root { --gap: 9px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(a.ttf); }\n");
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 2); // the length moved
+	CHECK_FALSE(recorder->changed); // the colours did not
+
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(sheet, ":root { --gap: 9px; --accent: #3366ff; }\n@font-face { font-family: Face; src: url(b.ttf); }\n");
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 3); // a font face moved
+	source->scan_files_now(files);
+	CHECK(recorder->variables_changed == 3); // nothing moved: nothing said
+	memdelete(recorder);
+	memdelete(language);
+}
+
+TEST_CASE("[HtmlUI][StylesheetColors][EditorTools] a file changed or removed by another program is seen without EditorFileSystem") {
+	const String dir = test_dir();
+	const String theme = dir + "/external.css";
+	const String other = dir + "/external_other.css";
+	write_file(theme, ":root { --ext: #3366ff; }\n");
+	write_file(other, ":root { --other: #112233; }\n");
+	Vector<String> files;
+	files.push_back(theme);
+	files.push_back(other);
+	EditorHtmlLanguage *language = memnew(EditorHtmlLanguage);
+	Ref<EditorStylesheetColors> source;
+	source.instantiate();
+	source->set_language(language);
+	source->scan_files_now(files);
+	REQUIRE(source->get_groups().size() == 2);
+	CHECK_FALSE(language->poll_external_edits()); // nothing changed: nothing is read
+
+	auto wait_scan = [&]() {
+		for (int i = 0; i < 2000 && language->is_scanning(); i++) {
+			OS::get_singleton()->delay_usec(2000);
+			MessageQueue::get_singleton()->flush();
+		}
+		CHECK_FALSE(language->is_scanning());
+	};
+	// The modification time has a resolution of a second.
+	OS::get_singleton()->delay_usec(1100000);
+	write_file(theme, ":root { --ext: #00ff00; }\n");
+	CHECK(language->poll_external_edits());
+	wait_scan();
+	bool found_green = false;
+	for (int g = 0; g < source->get_groups().size(); g++) {
+		for (const Variant &c : Array(Dictionary(source->get_groups()[g])["colors"])) {
+			found_green = found_green || (String(Dictionary(c)["name"]) == "--ext" && close(Dictionary(c)["color"], Color(0, 1, 0)));
+		}
+	}
+	CHECK(found_green);
+	CHECK_FALSE(language->poll_external_edits()); // seen: the next look finds nothing
+
+	DirAccess::remove_absolute(other);
+	CHECK(language->poll_external_edits());
+	wait_scan();
+	CHECK(source->get_groups().size() == 1);
 	memdelete(language);
 }
 

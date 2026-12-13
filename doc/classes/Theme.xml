@@ -736,6 +736,9 @@
 			Setting this needs a build with the HTML UI module; without it the theme keeps no linked items and warns.
 			The editor can write a theme as such a style sheet, which reads back into the same items: [b]Export as Stylesheet...[/b] in the FileSystem dock's menu and in the Theme editor, or [code]godot --headless --theme-to-css theme.tres out.css[/code] ([code]default[/code] instead of a file writes Godot's default theme as a starter).
 		</member>
+		<member name="stylesheet_variant" type="String" setter="set_stylesheet_variant" getter="get_stylesheet_variant" default="&quot;&quot;">
+			The variant this theme's [member stylesheet] answers to, in place of the project's ([member ThemeDB.theme_variant]) while it is not empty. A name works as it does there: [code]"dark"[/code] and [code]"light"[/code] say the colour scheme, [code]"high-contrast"[/code] and [code]"low-contrast"[/code] the contrast, and the name is the [code]data-theme[/code] of the root the sheet's [code][data-theme][/code] rules read; a name that says no colour scheme is light. A theme given to one [Control] (or [Window]) gives that node and all of its subtree the variant, so a dark panel can sit in a light project; the [HtmlView] pages in the subtree follow it too, unless a page sets its own [member HtmlView.theme_variant]. The root font scale stays the project's.
+		</member>
 	</members>
 	<constants>
 		<constant name="DATA_TYPE_COLOR" value="0" enum="DataType">

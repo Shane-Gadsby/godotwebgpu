@@ -2251,6 +2251,8 @@ void Theme::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable", "name"), &Theme::get_stylesheet_variable);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variable_names"), &Theme::get_stylesheet_variable_names);
 	ClassDB::bind_method(D_METHOD("get_stylesheet_variants"), &Theme::get_stylesheet_variants);
+	ClassDB::bind_method(D_METHOD("set_stylesheet_variant", "variant"), &Theme::set_stylesheet_variant);
+	ClassDB::bind_method(D_METHOD("get_stylesheet_variant"), &Theme::get_stylesheet_variant);
 	ClassDB::bind_method(D_METHOD("set_stylesheet_variable_override", "name", "value"), &Theme::set_stylesheet_variable_override);
 	ClassDB::bind_method(D_METHOD("clear_stylesheet_variable_override", "name"), &Theme::clear_stylesheet_variable_override);
 	ClassDB::bind_method(D_METHOD("has_stylesheet_variable_override", "name"), &Theme::has_stylesheet_variable_override);
@@ -2260,6 +2262,7 @@ void Theme::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "default_font", PROPERTY_HINT_RESOURCE_TYPE, Font::get_class_static()), "set_default_font", "get_default_font");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "default_font_size", PROPERTY_HINT_RANGE, "0,256,1,or_greater,suffix:px"), "set_default_font_size", "get_default_font_size");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "stylesheet", PROPERTY_HINT_RESOURCE_TYPE, "CssStyleSheet"), "set_stylesheet", "get_stylesheet");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "stylesheet_variant"), "set_stylesheet_variant", "get_stylesheet_variant");
 
 	BIND_ENUM_CONSTANT(DATA_TYPE_COLOR);
 	BIND_ENUM_CONSTANT(DATA_TYPE_CONSTANT);
@@ -2319,6 +2322,20 @@ void Theme::set_stylesheet(const Ref<Resource> &p_stylesheet) {
 	}
 	_register_stylesheet_theme(stylesheet.is_valid());
 	_apply_stylesheet();
+}
+
+void Theme::set_stylesheet_variant(const String &p_variant) {
+	const String variant = p_variant.strip_edges();
+	if (variant == stylesheet_variant) {
+		return;
+	}
+	stylesheet_variant = variant;
+	if (stylesheet.is_valid()) {
+		_apply_stylesheet(true);
+	} else {
+		// Nothing to resolve, but the pages and Controls styled by this theme read the variant from it.
+		emit_changed();
+	}
 }
 
 void Theme::reload_stylesheet() {
@@ -2544,7 +2561,12 @@ void Theme::_apply_stylesheet(bool p_announce, HashSet<String> *p_collect) {
 			float root_font_scale = 1.0f;
 			if (ThemeDB::get_singleton()) {
 				ThemeDB *db = ThemeDB::get_singleton();
-				const ThemeDB::ThemeVariantInfo info = db->get_effective_theme_variant_info();
+				ThemeDB::ThemeVariantInfo info = db->get_effective_theme_variant_info();
+				if (!stylesheet_variant.is_empty()) {
+					// This theme's own variant: a name that says no colour scheme is light, as for the project's.
+					info = ThemeDB::parse_theme_variant(stylesheet_variant);
+					info.color_scheme = MAX(info.color_scheme, 0);
+				}
 				result.variant = info.name;
 				result.color_scheme = info.color_scheme;
 				result.contrast = info.contrast;

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="StyleBoxCss" inherits="StyleBox" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		The [StyleBox] a [member Theme.stylesheet] makes for a box that a [StyleBoxFlat] cannot show.
+	</brief_description>
+	<description>
+		A Theme style sheet makes a [StyleBoxFlat] for a box with a colour, a border, rounded corners and one shadow. When the rule asks for more, it makes a [StyleBoxCss]: an [code]inset[/code] [code]box-shadow[/code], more than one [code]box-shadow[/code], and a [code]linear-gradient()[/code], [code]radial-gradient()[/code] or [code]url()[/code] background on a box that has a border, rounded corners or a shadow.
+		It draws, bottom first: the outer shadows (the last one in the rule first), the background colour, the background layers, the inner shadows, the border. A shadow's blur is a Gaussian edge with a standard deviation of half the blur radius, as in CSS, approximated by eight rings of vertex colours. An outer shadow is cut out of the border box when the box is not opaque; an inner shadow is clipped to the padding box. It needs no material of its own, so any [Control] can draw it.
+		It is made by the style sheet and is not saved with a theme: the sheet makes it again on load.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_layer_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many background gradients or images the box draws.
+			</description>
+		</method>
+		<method name="get_shadow_color" qualifiers="const">
+			<return type="Color" />
+			<param index="0" name="index" type="int" />
+			<description>
+				The colour of the shadow at [param index] (in the order the rule lists them, the first being on top).
+			</description>
+		</method>
+		<method name="get_shadow_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				How many shadows the box draws, outer and inner.
+			</description>
+		</method>
+		<method name="is_shadow_inset" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="index" type="int" />
+			<description>
+				Whether the shadow at [param index] is an [code]inset[/code] one.
+			</description>
+		</method>
+	</methods>
+</class>

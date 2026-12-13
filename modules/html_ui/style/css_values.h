@@ -244,6 +244,7 @@ struct StyleContext {
 	float text_scale = 1.0f; // MediaEnvironment::text_scale
 	float device_pixel_ratio = 1.0f; // MediaEnvironment::device_pixel_ratio (image-set() picks by it)
 	bool prefers_dark = false; // MediaEnvironment::prefers_dark (color-scheme: light dark follows it)
+	bool allow_hdr_colors = false; // MediaEnvironment::allow_hdr_colors
 	float absolute_scale = 1.0f; // Multiplies absolute and viewport lengths; set to text_scale only while font-size is parsed
 	float viewport_w = 1280.0f;
 	float viewport_h = 720.0f;

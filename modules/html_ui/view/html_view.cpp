@@ -35,6 +35,7 @@
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
 #include "../style/css_values.h"
+#include "../theme/stylesheet_links.h"
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
@@ -383,6 +384,13 @@ void HtmlView::_rebuild_sheet_entries() {
 		e.origin = ORIGIN_USER_AGENT;
 		e.order = order++;
 		sheet_entries.push_back(e);
+	}
+	// A link to a face this page declares (StylesheetLinks) can be followed now.
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (e.sheet && e.sheet->source.contains("@font-face")) {
+			StylesheetLinks::notify_variables_changed();
+			break;
+		}
 	}
 }
 
@@ -1436,6 +1444,12 @@ void HtmlView::_notification(int p_what) {
 			// A page that reads --theme-* variables styles again with the theme's new values.
 			if (theme_variables_used || theme_variables_pending) {
 				sheets_dirty = true;
+				queue_update();
+			}
+			// A Theme above the page moved it to another variant (Theme.stylesheet_variant).
+			const String variant = _get_effective_theme_variant();
+			if (variant != seen_theme_variant) {
+				seen_theme_variant = variant;
 				queue_update();
 			}
 		} break;

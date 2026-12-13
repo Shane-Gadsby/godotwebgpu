@@ -380,6 +380,7 @@ StyleContext StyleEngine::Impl::make_context(ComputedStyle &p_style, const Compu
 	c.text_scale = env.text_scale;
 	c.device_pixel_ratio = env.device_pixel_ratio;
 	c.prefers_dark = env.prefers_dark;
+	c.allow_hdr_colors = env.allow_hdr_colors;
 	c.viewport_w = env.viewport_size.x;
 	c.viewport_h = env.viewport_size.y;
 	c.base_path = &base_path;
@@ -2855,7 +2856,7 @@ String StyleEngine::register_property(const String &p_name, const String &p_synt
 
 void StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.prefers_reduced_sound == p_env.prefers_reduced_sound && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
+	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.allow_hdr_colors == p_env.allow_hdr_colors && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.prefers_reduced_sound == p_env.prefers_reduced_sound && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
 	impl->env = p_env;
 	if (!same) {
 		impl->style_serial++;

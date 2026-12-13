@@ -36,6 +36,7 @@
 #include "../paint/display_list.h"
 #include "../paint/paint_debug.h"
 #include "../style/style_engine.h"
+#include "../style/stylesheet_variables.h"
 #include "css_style_sheet.h"
 #include "form_controls.h"
 #include "html_accessibility.h"
@@ -648,6 +649,12 @@ private:
 	bool variant_attr_had_author = false;
 	String variant_attr_author;
 	void _sync_theme_variant_attribute();
+	// The variant this page is in: its own theme_variant, else the one of the nearest Theme up the tree that has one
+	// (Theme.stylesheet_variant, so a subtree can be in another variant), else the project's. What the page last saw is kept to
+	// restyle when a Theme above it changes only that.
+	String theme_variant;
+	String seen_theme_variant;
+	String _get_effective_theme_variant() const;
 	void _on_theme_variant_changed(const String &p_variant);
 	void _on_root_font_scale_changed(float p_scale);
 	HtmlUI::MediaEnvironment _make_environment() const;
@@ -1068,6 +1075,13 @@ public:
 	// True while an update that ran over update_budget_ms keeps the page as it was last drawn.
 	bool is_update_suspended() const { return update_suspended; }
 	// ---- Accessibility (view/html_view_accessibility.cpp; DESIGN.md "Accessibility") ----
+	void set_theme_variant(const String &p_variant);
+	String get_theme_variant() const { return theme_variant; }
+	// The variant names the page's own style sheets have rules for ([data-theme="x"], prefers-color-scheme, prefers-contrast).
+	PackedStringArray get_theme_variants() const;
+	static void collect_page_theme_variants(HashSet<String> &r_variants);
+	// The @font-face rules of the page's own sheets (<style> and linked), with the file they came from: the document's for an inline one.
+	void collect_font_faces(Vector<HtmlUI::StylesheetFontFace> &r_faces) const;
 	void set_color_scheme(ColorScheme p_scheme);
 	ColorScheme get_color_scheme() const { return color_scheme; }
 	void set_reduced_motion(MotionPreference p_preference);

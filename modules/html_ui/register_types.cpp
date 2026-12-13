@@ -34,6 +34,7 @@
 #include "paint/canvas_painter.h"
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
+#include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
 #include "view/css_style_sheet.h"
@@ -57,6 +58,7 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "scene/theme/theme_db.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/editor_html_language.h"
@@ -125,6 +127,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(HtmlDocument);
 	GDREGISTER_CLASS(CssStyleSheet);
+	GDREGISTER_CLASS(StyleBoxCss);
 	GDREGISTER_ABSTRACT_CLASS(HtmlElement);
 	GDREGISTER_ABSTRACT_CLASS(HtmlAnimation);
 	GDREGISTER_ABSTRACT_CLASS(HtmlCss);
@@ -144,6 +147,7 @@ void initialize_html_ui_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(HtmlUITester);
 	HtmlUI::html_debugger_initialize();
 	HtmlUI::ThemeStylesheet::install();
+	ThemeDB::page_variants_collector = &HtmlView::collect_page_theme_variants;
 	HtmlUI::StylesheetLinks::install();
 	GLOBAL_DEF(PropertyInfo(Variant::STRING, "html_ui/input/glyphs", PROPERTY_HINT_FILE, "*.tres,*.res"), "");
 	// What <godot-input> draws when the glyph set has nothing of its own: the built-in vector glyphs (Icons) or key caps made of text.
@@ -246,6 +250,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	}
 	HtmlUI::StylesheetLinks::uninstall();
 	HtmlUI::ThemeStylesheet::uninstall();
+	ThemeDB::page_variants_collector = nullptr;
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::release_all();
 	HtmlUI::paragraph_cache_clear();
