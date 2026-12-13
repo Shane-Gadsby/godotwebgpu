@@ -167,7 +167,7 @@ select:-godot-native-auto::-godot-select-text, select:-godot-native-auto::-godot
 select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
 select:-godot-native-auto::-godot-select-text { padding-block: 1px; padding-inline: 0; margin-inline-start: 4px }
 select::-godot-select-sizer { display: block; block-size: 0; overflow: hidden; visibility: hidden; white-space: pre }
-select::-godot-select-list { display: block; overflow: hidden scroll; white-space: pre; scrollbar-width: inherit; scrollbar-color: inherit }
+select::-godot-select-list { display: block; overflow: inherit; white-space: pre; scrollbar-width: inherit; scrollbar-color: inherit }
 select:-godot-native-auto::picker-icon { display: block; flex: none; width: 16px; position: relative }
 select:-godot-native-auto::picker-icon::before, select:-godot-native-auto::picker-icon::after { content: ""; position: absolute; height: 2.04px; background-color: currentcolor }
 select:-godot-native-auto::picker-icon::before { left: 3.08px; top: -0.3px; width: 6.63px; transform: rotate(44.2deg) }
@@ -181,7 +181,9 @@ select:-godot-native-auto:-godot-vertical::picker-icon::after { left: -3.52px; t
 select:-godot-native-auto:-godot-vertical-lr::picker-icon::before { left: -2.6px; top: 5.38px; transform: rotate(45.8deg) }
 select:-godot-native-auto:-godot-vertical-lr::picker-icon::after { left: -2.48px; top: 8.87px; transform: rotate(134.9deg) }
 select:-godot-native-auto:disabled::picker-icon::before, select:-godot-native-auto:disabled::picker-icon::after { background-color: #6b6b6b }
-select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal; vertical-align: text-bottom }
+/* A list box scrolls its rows (Chrome: the select itself, overflow hidden scroll, which an author overflow replaces by the cascade); here its list part does,
+   inheriting the select's computed overflow, and the select's own box lays out as overflow: visible (box_tree.cpp). */
+select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal; vertical-align: text-bottom; overflow: hidden scroll }
 select::picker(select) { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
 select:open::picker(select) { display: block }
 select:-godot-native-auto::picker(select) { background-color: #ffffff; border: 1px solid #767676; color: #000000 }

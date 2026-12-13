@@ -4,6 +4,12 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "sb_form_listbox_overflow": {
+  "channel": 36,
+  "off": 0.0006,
+  "mean": 0.1,
+  "worst": 64
+ },
  "sb_form_listbox": {
   "channel": 36,
   "off": 0.0004,
