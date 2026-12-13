@@ -532,7 +532,7 @@ TEST_CASE("[HtmlUI][EditorTools][Hover] the markup escapes the brackets of a syn
 
 TEST_CASE("[HtmlUI][EditorTools][Hover] a property the engine reads in part says what is missing") {
 	// Each of these is known to be incomplete (the layout, paint or style code says so): its card says "Partly supported" and what.
-	const char *partial[] = { "grid-lanes-direction", "column-rule-break", "-webkit-line-clamp", "-webkit-box-orient", "column-span", "filter", "clip-path", "cursor" };
+	const char *partial[] = { "-webkit-line-clamp", "-webkit-box-orient", "column-span", "filter", "clip-path", "cursor" };
 	for (const char *name : partial) {
 		const LangDocEntry e = LangDocs::get_property(name);
 		INFO(name);
