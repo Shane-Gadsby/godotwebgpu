@@ -6,7 +6,7 @@ extends "ui_screen.gd"
 ##   hud.notify("Picked up a lantern", "success")   # "", "success", "warning", "danger"
 ##   hud.show_interact("interact", "Open the door")  # the key glyph follows the device in use
 ##   hud.hide_interact()
-##   hud.set_hotbar([{"icon": "S", "count": 1}, ...], selected_index)
+##   hud.set_hotbar([{"icon": "S", "count": 1}, {"icon": "res://icons/sword.png", "name": "Sword"}], selected_index)
 ##   hud.set_ammo(12, 90)
 
 const NOTIFICATION_SECONDS := 4.0
@@ -76,6 +76,8 @@ func hide_interact() -> void:
 
 
 ## slots: [{"icon": "S", "count": 3}, ...]; the number key's glyph (action "slot_<n>") is shown when the project has the action.
+## `icon` is an image path (anything with a "/" in it, `res://`, `uid://` or `user://`), or a short text when the game has no art yet;
+## `name` is what a screen reader says (the icon's text when it is a letter).
 func set_hotbar(slots: Array, selected: int = 0) -> void:
 	var html := ""
 	for i in slots.size():
@@ -83,7 +85,10 @@ func set_hotbar(slots: Array, selected: int = 0) -> void:
 		var action := "hotbar_%d" % (i + 1)
 		var key := "<span class=\"key\">%d</span>" % (i + 1)
 		var count := "<span class=\"qty\">%d</span>" % slot.count if int(slot.get("count", 0)) > 1 else ""
-		html += "<li class=\"%s\" aria-label=\"%s\">%s%s%s</li>" % ["-selected" if i == selected else "", String(slot.get("name", slot.get("icon", ""))).xml_escape(true), key, String(slot.get("icon", "")).xml_escape(), count]
+		var icon := String(slot.get("icon", ""))
+		var glyph := "<img src=\"%s\" alt=\"\">" % icon.xml_escape(true) if icon.contains("/") else icon.xml_escape()
+		var label := String(slot.get("name", "" if icon.contains("/") else icon))
+		html += "<li class=\"%s\" aria-label=\"%s\">%s%s%s</li>" % ["-selected" if i == selected else "", label.xml_escape(true), key, glyph, count]
 	el("hotbar").inner_html = html
 
 

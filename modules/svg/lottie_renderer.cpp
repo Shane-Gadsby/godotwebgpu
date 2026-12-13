@@ -44,6 +44,7 @@ struct LottieRenderer::Impl {
 	float frame_rate = 0.0f;
 	float frame_count = 0.0f;
 	double duration = 0.0;
+	uint32_t slot_id = 0; // the slot set_slots() applied, 0 for the file's own values
 
 	void release() {
 		// The canvas holds a reference to the picture the animation owns, so it goes first.
@@ -61,6 +62,7 @@ struct LottieRenderer::Impl {
 		frame_rate = 0.0f;
 		frame_count = 0.0f;
 		duration = 0.0;
+		slot_id = 0;
 	}
 };
 
@@ -186,6 +188,30 @@ Error LottieRenderer::render(float p_frame, const Vector2i &p_size, Ref<Image> &
 	}
 	r_image->set_data(p_size.x, p_size.y, false, Image::FORMAT_RGBA8, impl->buffer);
 	return OK;
+}
+
+bool LottieRenderer::set_slots(const String &p_slots_json) {
+	if (!impl->animation) {
+		return false;
+	}
+	if (impl->slot_id != 0) {
+		impl->animation->del(impl->slot_id);
+		impl->slot_id = 0;
+	}
+	impl->animation->apply(0); // the file's own values (a no-op without slots)
+	if (p_slots_json.is_empty()) {
+		return true;
+	}
+	const CharString json = p_slots_json.utf8();
+	const uint32_t id = impl->animation->gen(json.get_data());
+	if (id == 0 || impl->animation->apply(id) != tvg::Result::Success) {
+		if (id != 0) {
+			impl->animation->del(id);
+		}
+		return false;
+	}
+	impl->slot_id = id;
+	return true;
 }
 
 bool LottieRenderer::has_expressions() {

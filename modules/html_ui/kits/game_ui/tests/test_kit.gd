@@ -870,6 +870,14 @@ func test_hud_shows_what_the_game_tells_it_and_never_takes_input() -> void:
 	view.set_hotbar([{"icon": "S", "name": "Sword"}, {"icon": "P", "count": 3}], 1)
 	_eq(ui.query_all("#hotbar li").size(), 2, "hotbar slots")
 	_check(ui.query("#hotbar li:nth-child(2)").has_class("-selected"), "the selected slot")
+	# An icon that is a path is an image (and its name is only what the game gives), a letter stays text.
+	view.set_hotbar([{"icon": "res://tests/art/icon.svg", "name": "Axe"}, {"icon": "S"}, {"icon": "res://tests/art/icon.svg"}], 0)
+	_eq(ui.query_all("#hotbar li img").size(), 2, "hotbar images")
+	_eq(ui.query("#hotbar li:nth-child(1)").get_attribute("aria-label"), "Axe", "the image slot's name")
+	_eq(ui.query("#hotbar li:nth-child(2)").get_attribute("aria-label"), "S", "a text icon names itself")
+	_eq(ui.query("#hotbar li:nth-child(3)").get_attribute("aria-label"), "", "an image with no name has none")
+	ui.settle()
+	_check(ui.query("#hotbar li:nth-child(1) img").get_bounding_rect().size.x > 10.0, "the hotbar image has no size: it did not load")
 	# Notifications expire and the oldest goes when there are too many.
 	for i in 6:
 		view.notify("Line %d" % i)
@@ -893,9 +901,10 @@ func test_inventory_selects_by_focus_and_acts_on_the_selection() -> void:
 	view.set_items([
 		{"id": "sword", "name": "Iron sword", "category": "weapon", "rarity": "rare", "count": 1, "equippable": true, "stats": {"Damage": 12}, "description": "Sharp."},
 		{"id": "potion", "name": "Potion", "category": "consumable", "count": 3, "usable": true},
-		{"id": "pelt", "name": "Wolf pelt", "category": "material", "count": 2, "droppable": false},
+		{"id": "pelt", "name": "Wolf pelt", "category": "material", "count": 2, "droppable": false, "icon": "res://tests/art/icon.svg"},
 	])
 	ui.settle()
+	_eq(ui.query_all(".ui-slot .icon img").size(), 1, "an item whose icon is a path shows an image")
 	_check(ui.assert_text("#gold", "250"), "gold")
 	_eq(ui.query_all(".ui-slot[data-id]").size(), 3, "item slots")
 	_check(ui.query_all(".ui-slot.-empty").size() >= 20, "empty slots fill the grid")

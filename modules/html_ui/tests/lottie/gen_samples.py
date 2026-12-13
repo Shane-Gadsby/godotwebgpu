@@ -7,10 +7,19 @@ circle.json   a red circle moving left to right (the fixture the task asks for),
 loader.json   a rotating arc: stroke, trim path, eased keyframes, a layer rotation (the typical icon animation)
 heart.json    a bezier path with a fill colour, a scale pulse and an opacity change
 tiles.json    rounded rectangles with a linear gradient, group transforms and a rotation
+circle.lottie the circle as a version 1 dotLottie (manifest.json, animations/circle.json)
+text.json     a text layer drawn from embedded glyph outlines ("chars"): two letters made of straight edges, no font file
+text_bad_glyph.json  the same with a fill inside each glyph, which no exporter writes (a robustness case)
+image.lottie  a version 2 dotLottie (a/, i/) whose one layer is a PNG kept as a file inside the zip
+themed.lottie a version 2 dotLottie with a still circle whose colour and opacity are slots, three themes (t/), a state machine (s/)
+              and a manifest that says autoplay, loop and speed 2
 """
 
 import json
 import os
+import struct
+import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -262,7 +271,182 @@ tiles = comp(
     markers=[("pulse", 12, 12)],
 )
 
-for name, doc in (("circle", circle), ("loader", loader), ("heart", heart), ("tiles", tiles)):
+
+def glyph(ch, verts, with_fill=False):
+    out = {
+        "ch": ch,
+        "size": 100,
+        "style": "Regular",
+        "w": 50,
+        "fFamily": "Blocky",
+        "data": {
+            "shapes": [
+                {
+                    "ty": "gr",
+                    "it": [
+                        {"ind": 0, "ty": "sh", "ks": {"a": 0, "k": {"i": [[0, 0]] * len(verts), "o": [[0, 0]] * len(verts), "v": verts, "c": True}}},
+                    ],
+                    "nm": "g",
+                }
+            ]
+        },
+    }
+    if with_fill:  # not what an exporter writes: a glyph holds paths only (ThorVG used to crash on it)
+        out["data"]["shapes"][0]["it"].append({"ty": "fl", "c": static([0, 0, 0]), "o": static(100), "r": 1})
+    return out
+
+
+text = comp("text", 120, 60, 30, 30, [])
+text["fonts"] = {"list": [{"fName": "Blocky-Regular", "fFamily": "Blocky", "fStyle": "Regular", "ascent": 75}]}
+text["chars"] = [
+    glyph("I", [[0, 0], [0, -40], [14, -40], [14, 0]]),  # a bar
+    glyph("L", [[0, 0], [0, -40], [14, -40], [14, -14], [40, -14], [40, 0]]),
+]
+text["layers"] = [
+    {
+        "ddd": 0,
+        "ind": 1,
+        "ty": 5,
+        "nm": "words",
+        "sr": 1,
+        "ks": {"o": static(100), "r": static(0), "p": static([10, 50, 0]), "a": static([0, 0, 0]), "s": static([100, 100, 100])},
+        "ao": 0,
+        "t": {
+            "d": {"k": [{"s": {"s": 100, "f": "Blocky-Regular", "t": "IL", "j": 0, "tr": 0, "lh": 48, "ls": 0, "fc": [1, 0, 0]}, "t": 0}]},
+            "p": {},
+            "m": {"g": 1, "a": {"a": 0, "k": [0, 0]}},
+            "a": [],
+        },
+        "ip": 0,
+        "op": 30,
+        "st": 0,
+        "bm": 0,
+    }
+]
+
+
+text_bad = json.loads(json.dumps(text))
+text_bad["chars"] = [glyph("I", [[0, 0], [0, -40], [14, -40], [14, 0]], True), glyph("L", [[0, 0], [0, -40], [40, -14], [40, 0]], True)]
+
+for name, doc in (("circle", circle), ("loader", loader), ("heart", heart), ("tiles", tiles), ("text", text), ("text_bad_glyph", text_bad)):
     with open(os.path.join(HERE, "samples", name + ".json"), "w") as f:
         json.dump(doc, f, separators=(",", ":"))
     print(f"samples/{name}.json")
+
+
+def png(w, h, rgba):
+    """A solid colour PNG, no library needed."""
+    raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def write_zip(name, files):
+    # Fixed timestamps, so a run writes the same bytes.
+    with zipfile.ZipFile(os.path.join(HERE, "samples", name), "w", zipfile.ZIP_DEFLATED) as z:
+        for fname, data in files:
+            info = zipfile.ZipInfo(fname, (2026, 12, 13, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, data)
+    print(f"samples/{name}")
+
+
+write_zip(
+    "circle.lottie",
+    [
+        ("manifest.json", json.dumps({"version": "1", "generator": "gen_samples.py", "animations": [{"id": "circle"}]})),
+        ("animations/circle.json", json.dumps(circle, separators=(",", ":"))),
+    ],
+)
+
+picture = {
+    "v": "5.7.0",
+    "fr": 30,
+    "ip": 0,
+    "op": 30,
+    "w": 40,
+    "h": 40,
+    "nm": "image",
+    "ddd": 0,
+    "assets": [{"id": "img_0", "w": 20, "h": 20, "u": "/images/", "p": "green.png", "e": 0}],
+    "layers": [
+        {
+            "ddd": 0,
+            "ind": 1,
+            "ty": 2,
+            "nm": "picture",
+            "refId": "img_0",
+            "sr": 1,
+            "ks": {
+                "o": static(100),
+                "r": static(0),
+                "p": static([20, 20, 0]),
+                "a": static([10, 10, 0]),
+                "s": static([100, 100, 100]),
+            },
+            "ao": 0,
+            "ip": 0,
+            "op": 30,
+            "st": 0,
+            "bm": 0,
+        }
+    ],
+}
+write_zip(
+    "image.lottie",
+    [
+        ("manifest.json", json.dumps({"version": "2", "animations": [{"id": "picture"}]})),
+        ("a/picture.json", json.dumps(picture, separators=(",", ":"))),
+        ("i/green.png", png(20, 20, (0, 200, 0, 255))),
+    ],
+)
+
+# A still circle whose fill colour ("dot_color") and opacity ("dot_opacity") are Lottie slots, for the dotLottie themes.
+themed_fill = fill((1, 0, 0))
+themed_fill["c"]["sid"] = "dot_color"
+themed_fill["o"]["sid"] = "dot_opacity"
+themed = comp(
+    "themed",
+    100,
+    100,
+    30,
+    60,
+    [layer(1, "dot", [group([ellipse(60, 60, (50, 50)), themed_fill, transform()])])],
+)
+themed["slots"] = {"dot_color": {"p": static([1, 0, 0, 1])}, "dot_opacity": {"p": static(100)}}
+write_zip(
+    "themed.lottie",
+    [
+        (
+            "manifest.json",
+            json.dumps(
+                {
+                    "version": "2",
+                    "animations": [{"id": "themed", "autoplay": True, "loop": True, "speed": 2, "initialTheme": "green"}],
+                    "themes": [{"id": "green"}, {"id": "blue", "animations": ["themed"]}, {"id": "elsewhere", "animations": ["other"]}],
+                    "stateMachines": [{"id": "idle"}],
+                }
+            ),
+        ),
+        ("a/themed.json", json.dumps(themed, separators=(",", ":"))),
+        ("t/green.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [0, 1, 0]}]})),
+        (
+            "t/blue.json",
+            json.dumps(
+                {
+                    "rules": [
+                        {"id": "dot_color", "type": "Color", "value": [0, 0, 1]},
+                        {"id": "dot_opacity", "type": "Scalar", "value": 50},
+                        {"id": "no_such_slot", "type": "Scalar", "value": 1},
+                    ]
+                }
+            ),
+        ),
+        ("t/elsewhere.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [1, 1, 0]}]})),
+        ("s/idle.json", json.dumps({"initial": "a", "states": [{"name": "a", "type": "PlaybackState"}]})),
+    ],
+)

@@ -47,7 +47,8 @@ inline bool media_is_lottie_path(const String &p_src) {
 	if (cut >= 0) {
 		s = s.left(cut);
 	}
-	return s.to_lower().ends_with(".json");
+	s = s.to_lower();
+	return s.ends_with(".json") || s.ends_with(".lottie");
 }
 
 class MediaProvider {

@@ -1093,8 +1093,10 @@ Shape* LottieBuilder::textShape(LottieText* text, float frameNo, const TextDocum
     shape->reset();
 
     ARRAY_FOREACH(p, glyph->children) {
+        if ((*p)->type != LottieObject::Group) continue;  //a glyph holds groups of paths only: anything else is a malformed file
         auto group = static_cast<LottieGroup*>(*p);
         ARRAY_FOREACH(p, group->children) {
+            if ((*p)->type != LottieObject::Path) continue;
             static_cast<LottiePath*>(*p)->pathset(frameNo, to<ShapeImpl>(shape)->rs.path, nullptr, tween, exps);
             PAINT(shape)->mark(RenderUpdateFlag::Path);
         }

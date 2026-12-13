@@ -30,6 +30,8 @@
 
 #include "lottie_player.h"
 
+#include "lottie_json.h"
+
 #ifdef LOTTIE_ENABLED
 #include "modules/svg/lottie_renderer.h"
 #endif
@@ -75,6 +77,12 @@ void LottiePlayer::unload() {
 Error LottiePlayer::load(const uint8_t *p_data, size_t p_size, int p_max_dimension) {
 	unload();
 
+	// A file from before 4.1.9 keeps its colours as 0 to 255 (lottie-web converts them on load, ThorVG does not).
+	Vector<uint8_t> legacy;
+	if (LottieJson::normalise_legacy_colours(p_data, p_size, legacy)) {
+		p_data = legacy.ptr();
+		p_size = legacy.size();
+	}
 	LottieRenderer *r = memnew(LottieRenderer);
 	const Error err = r->load(p_data, p_size);
 	if (err != OK) {
@@ -273,12 +281,25 @@ Ref<Texture2D> LottiePlayer::get_texture(const Vector2i &p_size, bool *r_recreat
 	}
 	render_count++;
 	rendered_frame = frame;
-	texture = ImageTexture::create_from_image(image);
+	if (texture.is_valid() && keep_texture) {
+		texture->set_image(image); // the same object and RID: whoever holds the texture (a LottieTexture on a material) keeps a valid one
+	} else {
+		texture = ImageTexture::create_from_image(image);
+	}
 	texture_size = p_size;
 	if (r_recreated) {
 		*r_recreated = true;
 	}
 	return texture;
+}
+
+bool LottiePlayer::set_slots(const String &p_slots_json) {
+	if (!renderer) {
+		return false;
+	}
+	const bool ok = renderer->set_slots(p_slots_json);
+	rendered_frame = -1.0f; // draw again, with the new values
+	return ok;
 }
 
 bool LottiePlayer::render_current() {
@@ -352,6 +373,9 @@ Ref<Texture2D> LottiePlayer::get_texture(const Vector2i &, bool *r_recreated) {
 	return Ref<Texture2D>();
 }
 bool LottiePlayer::render_current() {
+	return false;
+}
+bool LottiePlayer::set_slots(const String &) {
 	return false;
 }
 

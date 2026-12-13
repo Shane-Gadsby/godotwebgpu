@@ -31,6 +31,7 @@
 #include "html_media.h"
 
 #include "../layout/image_source.h"
+#include "dotlottie.h"
 #include "html_view.h"
 
 #include "core/io/file_access.h"
@@ -721,6 +722,8 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 		l.failed = false;
 		l.attrs_applied = false;
 		l.segment_key = String();
+		l.info = DotLottie::Info();
+		l.theme_key = String();
 		const bool was_playing = l.player.is_playing();
 		l.player.unload();
 		Error err = ERR_FILE_NOT_FOUND;
@@ -736,7 +739,15 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 						view->gate.warn_once("lottie_size:" + path, vformat("HtmlView: '%s' is over %d MB, too big to be a Lottie animation the page may play.", path, MAX_FILE_BYTES / (1024 * 1024)));
 						err = ERR_INVALID_DATA;
 					} else {
-						const Vector<uint8_t> bytes = file->get_buffer(size);
+						Vector<uint8_t> bytes = file->get_buffer(size);
+						if (DotLottie::is_zip(bytes.ptr(), bytes.size())) {
+							Vector<uint8_t> json;
+							const Error zip_err = DotLottie::read(path, json, &l.info);
+							if (zip_err == ERR_UNAVAILABLE) {
+								view->gate.warn_once("lottie_zip", "HtmlView: this build has no zip module, so a dotLottie (.lottie) file cannot be read.");
+							}
+							bytes = json; // empty when it could not be read: ThorVG then refuses it
+						}
 						const int max_dim = view->limits.max_image_dimension > 0 ? view->limits.max_image_dimension : 8192;
 						err = l.player.load(bytes.ptr(), bytes.size(), max_dim);
 						if (err == ERR_UNAVAILABLE) {
@@ -751,7 +762,7 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 			}
 		}
 		if (err == OK) {
-			if (image || dom.has_attribute(p_node, StringName("autoplay")) || was_playing) {
+			if (image || dom.has_attribute(p_node, StringName("autoplay")) || was_playing || (l.info.has_autoplay && l.info.autoplay)) {
 				l.play_requested = true;
 			}
 			_queue_event(p_node, StringName("load"));
@@ -774,9 +785,27 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	const String speed_text = speed_attr ? speed_attr->strip_edges() : String();
 	if (!l.attrs_applied || speed_text != l.speed_attr) {
 		l.speed_attr = speed_text;
-		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? 1.0f : speed_text.to_float());
+		// A dotLottie's manifest gives the speed an element that names none; the attribute wins.
+		const float manifest_speed = l.info.has_speed ? l.info.speed : 1.0f;
+		l.player.set_speed(speed_text.is_empty() || !speed_text.is_valid_float() ? manifest_speed : speed_text.to_float());
 	}
-	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")));
+	l.player.set_loop(image || dom.has_attribute(p_node, StringName("loop")) || (l.info.has_loop && l.info.loop));
+	// The theme of a dotLottie: the attribute's id, else the manifest's initial one, else the file's own values ("none" asks for those).
+	const String *theme_attr = dom.get_attribute(p_node, StringName("theme"));
+	String theme = theme_attr ? theme_attr->strip_edges() : String();
+	if (theme.is_empty()) {
+		theme = l.info.initial_theme;
+	}
+	if (!l.attrs_applied || theme != l.theme_key) {
+		l.theme_key = theme;
+		const String *slots = (theme.is_empty() || theme == "none") ? nullptr : l.info.themes.getptr(theme);
+		if (!theme.is_empty() && theme != "none" && !slots) {
+			view->gate.warn_once("lottie_theme:" + theme, vformat("HtmlView: the Lottie animation has no theme '%s'.", theme));
+		}
+		if ((slots || l.attrs_applied) && !l.player.set_slots(slots ? *slots : String()) && slots && !slots->is_empty()) {
+			view->gate.warn_once("lottie_slots:" + theme, vformat("HtmlView: theme '%s' names no slot this Lottie animation has.", theme));
+		}
+	}
 	const String *marker_attr = dom.get_attribute(p_node, StringName("marker"));
 	const String *segment_attr = dom.get_attribute(p_node, StringName("segment"));
 	const String marker = marker_attr ? marker_attr->strip_edges() : String();
@@ -809,6 +838,15 @@ void MediaHost::_sync_lottie(NodeId p_node) {
 	}
 }
 
+// Whether the animation's box is on the screen or within half a view of it (so a scroll does not show a stale picture for a frame).
+bool MediaHost::_lottie_on_screen(NodeId p_node) const {
+	const BoxId *box = view->layout_tree.node_to_box.getptr(p_node);
+	if (!box) {
+		return false; // no box (display: none, or not laid out yet): nothing shows it
+	}
+	return view->_cv_on_screen(*box, view->get_size() * 0.5f);
+}
+
 void MediaHost::tick(double p_delta) {
 	if (!pending_events.is_empty()) {
 		const Vector<PendingEvent> events = pending_events;
@@ -830,7 +868,11 @@ void MediaHost::tick(double p_delta) {
 			continue;
 		}
 		const LottiePlayer::Tick t = p.advance(p_delta);
-		drawn = p.render_current() || drawn;
+		// The clock runs whatever is shown, but a frame is rasterised only while the box is (nearly) on screen: scrolled away, behind
+		// a scroll container's clip or display: none it costs nothing, and the frame it should be on is drawn the first tick it is back.
+		if (_lottie_on_screen(kv.key)) {
+			drawn = p.render_current() || drawn;
+		}
 		PendingEvent e;
 		e.node = kv.key;
 		if (t.looped) {

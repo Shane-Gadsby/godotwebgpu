@@ -32,6 +32,7 @@
 
 #include "../dom/html_dom.h"
 #include "../layout/media_provider.h"
+#include "dotlottie.h"
 #include "lottie_player.h"
 
 #include "core/object/object_id.h"
@@ -110,6 +111,8 @@ class MediaHost : public MediaProvider {
 		bool attrs_applied = false;
 		String speed_attr;
 		String segment_key;
+		DotLottie::Info info; // a dotLottie's manifest: the defaults of autoplay, loop and speed, and its themes
+		String theme_key; // the theme last applied ("" for the file's own values)
 		bool seen = false;
 	};
 	struct PendingEvent {
@@ -161,6 +164,7 @@ public:
 	// Once per frame with the view's time step (HtmlView::_frame, so a manual clock drives it): Lottie clocks move, the frames that
 	// changed are drawn into their textures and loop/ended events go out.
 	void tick(double p_delta);
+	bool _lottie_on_screen(NodeId p_node) const;
 
 	// <canvas>
 	void set_canvas_texture(NodeId p_node, const Ref<Texture2D> &p_texture);

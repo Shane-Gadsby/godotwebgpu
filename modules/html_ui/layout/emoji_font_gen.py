@@ -17,6 +17,11 @@ SYSTEM_PATHS = [
     "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
     "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
     "/usr/share/fonts/NotoColorEmoji.ttf",
+    "/Library/Fonts/NotoColorEmoji.ttf",
+    "~/Library/Fonts/NotoColorEmoji.ttf",
+    "~/.fonts/NotoColorEmoji.ttf",
+    "~/.local/share/fonts/NotoColorEmoji.ttf",
+    "C:/Windows/Fonts/NotoColorEmoji.ttf",
 ]
 
 
@@ -54,16 +59,18 @@ def resolve_font(p_option):
     """The path the option names: `yes` looks in the places a distribution puts Noto Color Emoji, anything else is the path itself."""
     if p_option.lower() in ("yes", "true", "1", "on"):
         for path in SYSTEM_PATHS:
+            path = os.path.expanduser(path)
             if os.path.isfile(path):
                 return path
         raise ValueError(
-            "html_ui_emoji_font=yes: Noto Color Emoji is not installed in a known place ({}); give its path: html_ui_emoji_font=<path to NotoColorEmoji.ttf>".format(
+            "html_ui_emoji_font=yes: Noto Color Emoji is not installed in a known place ({}); install it (Debian and Ubuntu: apt install fonts-noto-color-emoji; Fedora: google-noto-color-emoji-fonts) or give its path: html_ui_emoji_font=<path to NotoColorEmoji.ttf>".format(
                 ", ".join(SYSTEM_PATHS[:2])
             )
         )
-    if not os.path.isfile(p_option):
+    path = os.path.expanduser(p_option)
+    if not os.path.isfile(path):
         raise ValueError(f"html_ui_emoji_font: no such file: {p_option}")
-    return p_option
+    return path
 
 
 def write_header(p_font_path, p_out_path):

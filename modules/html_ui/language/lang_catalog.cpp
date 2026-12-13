@@ -165,11 +165,12 @@ const Vector<LangElementInfo> &LangCatalog::get_elements() {
 
 		LangElementInfo lottie;
 		lottie.name = "lottie";
-		lottie.description = "Plays a Lottie animation (a `.json` file). An `<img>` whose `src` ends in `.json` plays one too.";
+		lottie.description = "Plays a Lottie animation (a `.json` file, or a dotLottie `.lottie`). An `<img>` whose `src` ends in `.json` plays one too.";
 		lottie.doc_url = get_docs_url(css_page);
 		lottie.attributes.push_back(doc("src", "The Lottie `.json` file.", lottie.doc_url));
 		lottie.attributes.push_back(doc("loop", "Play again from the start when it ends.", lottie.doc_url, true));
 		lottie.attributes.push_back(doc("autoplay", "Start playing as soon as it is in the page.", lottie.doc_url, true));
+		lottie.attributes.push_back(doc("theme", "The theme of a dotLottie file to show (its manifest's own initial theme when this is left out, `none` for the file's own colours).", lottie.doc_url));
 		elements.push_back(lottie);
 	}
 	return elements;
