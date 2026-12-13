@@ -133,6 +133,9 @@ struct HfLeaf {
 
 struct HfTag {
 	int node = -1;
+	int parent = -1; // The index of the element it is in.
+	int item_index = 0; // Where it is among what that element holds.
+	Vector<int> items_first; // The first leaf of each thing the element holds.
 	int first_leaf = -1;
 	int last_leaf = -1;
 	bool indent_children = true;
@@ -982,8 +985,12 @@ private:
 			return false;
 		}
 		for (int i = 0; i < items.size(); i++) {
-			HfSpacing sp = _spacing(0, HF_ANY, 0, true);
+			HfSpacing sp = _spacing(0, HF_ANY, 0, keep_lb);
 			if (i > 0) {
+				// A line break after a comment or a declaration is always kept; between other things the code style decides.
+				if (items[i - 1].kind == CItem::COMMENT || items[i - 1].kind == CItem::DIRECTIVE) {
+					sp = _spacing(0, HF_ANY, 0, true);
+				}
 				// Words of one run of text stand a space apart, as in any XmlText.
 				const CItem &a = items[i - 1];
 				const CItem &b = items[i];
@@ -1052,6 +1059,7 @@ private:
 		const int tag_index = T.size();
 		HfTag tag;
 		tag.node = p_node;
+		tag.parent = p_base;
 		tag.indent_children = _indent_children(p_node);
 		T.push_back(tag);
 		const bool always_begin = _always_begin(p_node);
@@ -1183,9 +1191,14 @@ private:
 					sp = _content_spacing(items, i - 1, i, p_node);
 				}
 				const int before = L.size();
+				const int tag_before = T.size();
 				if (!_build_item(items[i], items, i, sp, child_own, tag_index, text_wrap)) {
 					return false;
 				}
+				if (items[i].kind == CItem::TAG) {
+					T.write[tag_before].item_index = i;
+				}
+				T.write[tag_index].items_first.push_back(before);
 				if (before < L.size()) {
 					L.write[before].guard = _sensitive(i > 0 ? &items[i - 1] : nullptr, &items[i], p_node);
 				}
@@ -1405,11 +1418,35 @@ private:
 
 	// ---- The engine: indentation ----
 
-	int _tag_line_indent(int p_tag) const {
-		if (p_tag < 0) {
+	// What a tag's lines are indented from: where the nearest element (it or the ones it is in) that starts a line starts. A tag in
+	// the middle of a line, such as an inline element or one that follows an attribute, is indented from the element around it.
+	// A tag in the middle of a line that follows something that went to a new line in the same element is indented once more, for what
+	// goes on a line of its own inside it (the platform's indentAlreadyUsedBefore()).
+	int _tag_extra_indent(int p_tag) const {
+		const int parent = T[p_tag].parent;
+		if (parent < 0 || T[parent].items_first.is_empty() || _contains_lf(T[parent].items_first[0])) {
 			return 0;
 		}
-		return L[T[p_tag].first_leaf].line_indent;
+		for (int j = 0; j < T[p_tag].item_index && j < T[parent].items_first.size(); j++) {
+			if (_contains_lf(T[parent].items_first[j])) {
+				return L[T[p_tag].first_leaf].own_indent;
+			}
+		}
+		return 0;
+	}
+
+	int _tag_line_indent(int p_tag) const {
+		int tag = p_tag;
+		int extra = 0;
+		while (tag >= 0) {
+			const HfLeaf &first = L[T[tag].first_leaf];
+			if (first.first || first.lf > 0) {
+				return first.cols + extra;
+			}
+			extra += _tag_extra_indent(tag);
+			tag = T[tag].parent;
+		}
+		return extra;
 	}
 
 	// The columns a leaf takes when it starts a line: what it is indented by, from the line its base tag starts on; an attribute that
