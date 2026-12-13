@@ -240,26 +240,26 @@ Error LottieRenderer::load(const uint8_t *p_data, size_t p_size, const HashMap<S
 	}
 	tvg::LottieAnimation *animation = tvg::LottieAnimation::gen();
 	// ThorVG asks for the font of a text layer whose font it does not have (it asks again every frame, so a font found is loaded once).
-	const auto resolve_font = [](tvg::Paint *p_paint, const char *p_src, void *p_data) -> bool {
-		Impl *impl = static_cast<Impl *>(p_data);
-		if (!p_paint || !p_src || !impl || p_paint->type() != tvg::Type::Text) {
+	const auto resolve_font = [](tvg::Paint *p_paint, const char *p_src, void *p_user_data) -> bool {
+		Impl *state = static_cast<Impl *>(p_user_data);
+		if (!p_paint || !p_src || !state || p_paint->type() != tvg::Type::Text) {
 			return false;
 		}
 		tvg::Text *text = static_cast<tvg::Text *>(p_paint);
 		const String src = String::utf8(p_src);
-		const CharString key = impl->font_key(src).utf8();
-		if (impl->loaded_fonts.has(src)) {
+		const CharString key = state->font_key(src).utf8();
+		if (state->loaded_fonts.has(src)) {
 			return text->font(key.get_data()) == tvg::Result::Success;
 		}
-		if (impl->failed_fonts.has(src)) {
+		if (state->failed_fonts.has(src)) {
 			return false;
 		}
-		const Vector<uint8_t> *bytes = impl->find_font(src);
+		const Vector<uint8_t> *bytes = state->find_font(src);
 		if (bytes && !bytes->is_empty() && tvg::Text::load(key.get_data(), (const char *)bytes->ptr(), (uint32_t)bytes->size(), "ttf", true) == tvg::Result::Success && text->font(key.get_data()) == tvg::Result::Success) {
-			impl->loaded_fonts.insert(src);
+			state->loaded_fonts.insert(src);
 			return true;
 		}
-		impl->failed_fonts.insert(src);
+		state->failed_fonts.insert(src);
 		return false;
 	};
 	animation->picture()->resolver(resolve_font, impl);
