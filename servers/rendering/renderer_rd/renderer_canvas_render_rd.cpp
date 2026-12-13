@@ -829,7 +829,15 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 						items[item_count++] = ci->canvas_group_owner;
 					}
 				} else if (!backbuffer_cleared) {
-					texture_storage->render_target_clear_back_buffer(p_to_render_target, Rect2i(), Color(0, 0, 0, 0));
+					// A group with no material of its own is drawn by the engine's default group shader, which reads back exactly the
+					// group's rectangle, so only that is cleared: clearing the whole back buffer for each of many small groups cost
+					// more than drawing them (HTML UI, task 219). A group with a material (a filter, a mask) may sample past it.
+					Item *owner = ci->canvas_group_owner;
+					Rect2i group_rect;
+					if (!owner->material.is_valid() && !owner->canvas_group->blur_mipmaps && owner->global_rect_cache.size.x > 0 && owner->global_rect_cache.size.y > 0) {
+						group_rect = owner->global_rect_cache;
+					}
+					texture_storage->render_target_clear_back_buffer(p_to_render_target, group_rect, Color(0, 0, 0, 0));
 					backbuffer_cleared = true;
 				}
 
