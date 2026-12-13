@@ -1667,6 +1667,7 @@ void HtmlUIDesigner::_update_pane() {
 	if (!pane) {
 		return;
 	}
+	pane->set_last(String()); // What the last gesture wrote is about what was selected then.
 	const int count = editor->selection.size();
 	if (!active) {
 		pane->set_selection_text(TTR("Design mode is off. Switch Design on in the toolbar to select and edit on the canvas."));
