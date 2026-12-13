@@ -498,4 +498,39 @@ TEST_CASE("[HtmlUI][Paint] pixel snapping works in 1/64 px like Blink's LayoutUn
 	CHECK(Math::round(layout_unit_floor(7.3f) + layout_unit_floor(389.2f)) == 396.0f);
 }
 
+// A plain rectangle that covers a good part of the screen is drawn by the engine's rectangle, not the painter's shader (task 203).
+static int fill_runs_of(const String &p_html) {
+	HtmlView *view = make_digest_view(p_html);
+	const int runs = view->get_painter().get_stats().fill_runs;
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+	return runs;
+}
+
+TEST_CASE("[HtmlUI][Paint] big plain rectangles are drawn without the painter's shader, anything else is not") {
+	CHECK(fill_runs_of("<div style='height:200px;background:#246'></div>") == 1);
+	CHECK(fill_runs_of("<div style='height:200px;background:#246'></div><p>text</p><div style='height:150px;background:#642'></div>") >= 1);
+	CHECK(fill_runs_of("<div style='height:20px;background:#246'></div>") == 0); // too small to matter
+	CHECK(fill_runs_of("<div style='height:200px;background:#246;border-radius:8px'></div>") == 0); // a corner
+	CHECK(fill_runs_of("<div style='height:200px;background:#246;border:1px solid #fff'></div>") == 0); // a border
+	CHECK(fill_runs_of("<div style='height:200px;background:#246;opacity:.5'></div>") == 0); // inside a layer
+	CHECK(fill_runs_of("<div style='height:200px;background:#246;transform:translateX(0.5px)'></div>") == 0);
+}
+
+TEST_CASE("[HtmlUI][Paint] a fill run is recorded as a fresh paint records it, and follows a change of colour") {
+	const String a = "<div id='b' style='height:200px;background:#246'></div><p>x</p>";
+	HtmlView *view = make_digest_view(a);
+	CHECK(view->get_painter().get_stats().fill_runs == 1);
+	Ref<HtmlElement> b = view->get_element_by_id("b");
+	REQUIRE(b.is_valid());
+	b->set_style("background", "#a31");
+	view->update_now();
+	HtmlView *fresh = make_digest_view("<div id='b' style='height:200px;background:#a31'></div><p>x</p>");
+	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	CHECK(view->get_painter().get_stats().fill_runs == 1);
+	memdelete(fresh);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint

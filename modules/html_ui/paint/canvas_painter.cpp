@@ -3192,6 +3192,60 @@ void CanvasPainter::_end_record(Node *p_node) {
 	stack.clear();
 }
 
+// A plain rectangle that covers a good part of the screen (a page or panel background) costs far more through the painter's shader than
+// the engine's own rectangle does: that shader holds every border, dash and corner case, so the card runs it at low occupancy over
+// every pixel (a full 1080p page background was 0.27 ms of GPU, the Control version of the page 0.12 ms in all). Such a box is drawn
+// as a rectangle of the default canvas shader instead, when that gives the same pixels: no corner, no border, and every edge on a
+// whole device pixel (the engine's rectangle has no anti-aliased edge), and not inside a layer, whose transform could move the edges.
+bool CanvasPainter::_fill_eligible(const PaintOp &p_op) const {
+	if (p_op.type != PAINT_BOX || p_op.color.a <= 0.0f || p_op.shape.is_rounded()) {
+		return false;
+	}
+	for (int i = 0; i < 4; i++) {
+		if (p_op.border_widths[i] > 0.0f) {
+			return false;
+		}
+	}
+	const Rect2 r = snap_box_rect(p_op.shape.rect);
+	if (r.size.x * r.size.y < FILL_MIN_AREA) {
+		return false;
+	}
+	const float edges[4] = { r.position.x, r.position.y, r.position.x + r.size.x, r.position.y + r.size.y };
+	for (int i = 0; i < 4; i++) {
+		const float d = edges[i] * render_scale;
+		if (Math::abs(d - Math::round(d)) > 0.002f) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void CanvasPainter::_record_fill_run(Node *p_node, const Spec &p_spec) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	p_node->row_start = 0;
+	p_node->row_count = 0;
+	stats.fill_runs++;
+	cur_digest = 0xC0FFEEULL;
+	for (int i = p_spec.op_begin; i < p_spec.op_end; i++) {
+		const PaintOp &op = list->ops[i];
+		if (track_repaints) {
+			stats.repainted.push_back(op.shape.rect);
+			stats.repainted_ops.push_back(i);
+		}
+		const Rect2 r = snap_box_rect(op.shape.rect);
+		if (r.size.x > 0.0f && r.size.y > 0.0f) {
+			rs->canvas_item_add_rect(p_node->item, r, op.color);
+		}
+		if (record_digest) {
+			cur_digest = hbytes(hbytes(cur_digest, &r, sizeof(Rect2)), &op.color, sizeof(Color));
+		}
+	}
+	if (record_digest) {
+		p_node->rows_digest = 0;
+		p_node->digest = hmix(cur_digest, 0);
+	}
+}
+
 void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 	const int rows = _run_rows(p_spec.op_begin, p_spec.op_end);
 	const int start = _alloc_range(rows);
@@ -3807,7 +3861,9 @@ CanvasPainter::Node *CanvasPainter::_create_node(Node *p_parent, int p_spec) {
 	node->in_viewport = p_parent->in_viewport || p_parent->kind == Node::VIEWPORT;
 	node->item = _new_item(p_parent->kind == Node::VIEWPORT ? p_parent->anchor : p_parent->item);
 	stats.created++;
-	if (spec.kind == Node::RUN) {
+	if (spec.kind == Node::RUN && spec.fill) {
+		_record_fill_run(node, spec);
+	} else if (spec.kind == Node::RUN) {
 		RenderingServer::get_singleton()->canvas_item_set_material(node->item, material);
 		if (spec.nearest) {
 			RenderingServer::get_singleton()->canvas_item_set_default_texture_filter(node->item, RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
@@ -3970,7 +4026,10 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		uint64_t key = 0;
 		uint64_t acc = 0;
 		bool nearest = false;
+		bool fill = false; // the run is plain rectangles, drawn without the painter shader (_fill_eligible())
+		bool is_layer = false; // a PUSH_LAYER frame (its transform moves everything below it)
 	};
+	int layers_open = 0;
 	tree = &p_tree;
 	list = &p_list;
 	specs.clear();
@@ -3987,8 +4046,9 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		}
 		Spec run;
 		run.kind = Node::RUN;
-		run.key = hmix(f.key, f.nearest ? 0xA11CF : 0xA11CE);
+		run.key = hmix(f.key, f.nearest ? 0xA11CF : (f.fill ? 0xA11D0 : 0xA11CE));
 		run.nearest = f.nearest;
+		run.fill = f.fill;
 		run.content = run.key;
 		run.op_begin = f.begin;
 		run.op_end = f.end;
@@ -4002,6 +4062,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 		flush_run();
 		const Frame f = frames[frames.size() - 1];
 		frames.resize(frames.size() - 1);
+		layers_open -= f.is_layer ? 1 : 0;
 		Spec &group = specs[f.spec];
 		group.kids = f.acc;
 		group.content = hmix(hmix(hmix(group.key, group.params), group.extra), f.acc);
@@ -4036,6 +4097,8 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				group.op_end = i + 1;
 				Frame f;
 				f.spec = _add_spec(frames[frames.size() - 1].spec, group);
+				f.is_layer = op.type == PAINT_PUSH_LAYER;
+				layers_open += f.is_layer ? 1 : 0;
 				frames.push_back(f);
 			} break;
 			case PAINT_BACKDROP_FILTER: {
@@ -4075,10 +4138,12 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Frame &f = frames[frames.size() - 1];
 				// A run is drawn by one canvas item, whose texture filter is one: images that sample nearest get runs of their own.
 				const bool nearest = op.type == PAINT_IMAGE && op.nearest;
-				if (f.count > 0 && f.nearest != nearest) {
+				const bool fill = layers_open == 0 && _fill_eligible(op);
+				if (f.count > 0 && (f.nearest != nearest || f.fill != fill)) {
 					flush_run();
 				}
 				f.nearest = nearest;
+				f.fill = fill;
 				if (f.count == 0) {
 					f.begin = i;
 				}
