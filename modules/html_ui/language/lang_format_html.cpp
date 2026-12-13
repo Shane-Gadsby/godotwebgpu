@@ -92,6 +92,7 @@ struct HfWrap {
 enum HfLeafKind : uint8_t {
 	HL_TEXT, // Printed as it is in the source (or as `literal`).
 	HL_FOREIGN, // The body of a <script>: lines moved as a block.
+	HL_SCRIPT, // The body of a <script> that holds JavaScript or JSON, laid out by lang_format_js.cpp.
 	HL_CSS, // The body of a <style>.
 };
 
@@ -103,6 +104,7 @@ struct HfLeaf {
 	bool has_literal = false;
 	int css_region = -1;
 	bool reindent = false; // HL_FOREIGN: the lines are moved with the first.
+	bool json = false; // HL_SCRIPT: JSON, not JavaScript.
 
 	int length = 0; // Characters (the whole text: HF_ANY of them are not needed to measure a line).
 	int last_line_symbols = 0; // The columns the leaf takes on its last line.
@@ -155,13 +157,12 @@ struct CItem {
 		TAG,
 		DIRECTIVE,
 		FOREIGN,
-		BRACES, // `{{ ... }}`: one word whatever it holds.
 	};
 	Kind kind = WORD;
 	int node = -1;
 	int begin = 0;
 	int end = 0;
-	bool is_text() const { return kind == WORD || kind == ENTITY || kind == BRACES; }
+	bool is_text() const { return kind == WORD || kind == ENTITY; }
 };
 
 enum SbKind : uint8_t {
@@ -206,7 +207,17 @@ class HtmlLayout {
 	bool keep_lb_text = true;
 	int keep_blank = 2;
 
-	bool inline_risk = false; // The page makes something inline: no white space is added where there was none.
+	bool inline_risk = false; // A script or a rule this reads only roughly may make anything inline: no white space is added where there was none.
+	// What the page's own style sheets and style attributes say about one element: bit 0 it may be inline-level (or leave the flow of
+	// its parent), bit 1 it is a flex or grid container. Only elements a rule can reach are marked.
+	struct DisplayRule {
+		String tag;
+		String id;
+		Vector<String> classes;
+		int kind = 0;
+	};
+	Vector<DisplayRule> display_rules;
+	mutable Vector<int8_t> node_display; // Per node, -1 until asked.
 	bool flow_risk = false; // The page takes blocks out of the flow (position: absolute or fixed, float): a block between two pieces of text is no line break.
 	bool text_risk = false; // The page keeps white space somewhere (white-space: pre, pre-wrap, ...): text is left as written.
 
@@ -237,21 +248,8 @@ public:
 		keep_blank = opt.html_blank_lines_max;
 		const String lower = src.to_lower();
 		int from = 0;
-		while (opt.html_render_safe) {
-			const int at = lower.find("display", from);
-			if (at < 0) {
-				break;
-			}
-			from = at + 7;
-			int i = from;
-			while (i < lower.length() && (is_ws(lower[i]) || lower[i] == ':')) {
-				i++;
-			}
-			const String rest = lower.substr(i, 14);
-			if (rest.begins_with("inline") || rest.begins_with("contents") || rest.begins_with("table-cell") || rest.begins_with("table-row") || rest.begins_with("flow")) {
-				inline_risk = true;
-				break;
-			}
+		if (opt.html_render_safe) {
+			_read_display_rules();
 		}
 		for (const char *property : { "position", "float" }) {
 			from = 0;
@@ -293,6 +291,334 @@ public:
 			}
 		}
 	}
+
+	// ---- What the page's CSS does to the display of an element ----
+
+	static int _display_kind(const String &p_value) {
+		String v = p_value.to_lower().strip_edges();
+		const int bang = v.find_char('!');
+		if (bang >= 0) {
+			v = v.substr(0, bang).strip_edges();
+		}
+		if (v.begins_with("inline-flex") || v.begins_with("inline-grid")) {
+			return 3;
+		}
+		if (v.begins_with("inline") || v.begins_with("contents") || v.begins_with("table-cell") || v.begins_with("table-row") || v.begins_with("flow")) {
+			return 1;
+		}
+		if (v == "flex" || v == "grid" || v.begins_with("flex ") || v.begins_with("grid ")) {
+			return 2;
+		}
+		return 0;
+	}
+
+	// The kind of display the declarations of p_body (the inside of a rule, or a style attribute) give: 0 when they leave it alone.
+	static int _declarations_kind(const String &p_body) {
+		int kind = 0;
+		for (const String &decl : p_body.split(";", false)) {
+			const int colon = decl.find_char(':');
+			if (colon < 0) {
+				continue;
+			}
+			if (decl.substr(0, colon).strip_edges().to_lower() == "display") {
+				kind = _display_kind(decl.substr(colon + 1));
+			}
+		}
+		return kind;
+	}
+
+	static int _matching_brace(const String &p_text, int p_open, int p_end) {
+		int depth = 0;
+		char32_t quote = 0;
+		for (int i = p_open; i < p_end; i++) {
+			const char32_t c = p_text[i];
+			if (quote != 0) {
+				if (c == '\\') {
+					i++;
+				} else if (c == quote) {
+					quote = 0;
+				}
+			} else if (c == '"' || c == '\'') {
+				quote = c;
+			} else if (c == '{') {
+				depth++;
+			} else if (c == '}') {
+				depth--;
+				if (depth == 0) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	static String _without_css_comments(const String &p_css) {
+		String out;
+		int i = 0;
+		while (i < p_css.length()) {
+			if (p_css[i] == '/' && i + 1 < p_css.length() && p_css[i + 1] == '*') {
+				const int close = p_css.find("*/", i + 2);
+				i = close < 0 ? p_css.length() : close + 2;
+				out += " ";
+				continue;
+			}
+			out += String::chr(p_css[i]);
+			i++;
+		}
+		return out;
+	}
+
+	// The compound selector the rule's last one ends in (what the element has to be), or false when it has a pseudo-element.
+	static bool _subject_of(const String &p_selector, DisplayRule &r_rule) {
+		int depth = 0;
+		int start = 0;
+		bool in_combinator = false;
+		char32_t quote = 0;
+		for (int i = 0; i < p_selector.length(); i++) {
+			const char32_t c = p_selector[i];
+			if (quote != 0) {
+				if (c == quote) {
+					quote = 0;
+				}
+				continue;
+			}
+			if (c == '"' || c == '\'') {
+				quote = c;
+			} else if (c == '(' || c == '[') {
+				depth++;
+			} else if (c == ')' || c == ']') {
+				depth--;
+			} else if (depth == 0 && (is_ws(c) || c == '>' || c == '+' || c == '~')) {
+				in_combinator = true;
+				continue;
+			}
+			if (in_combinator && depth == 0) {
+				start = i;
+				in_combinator = false;
+			}
+		}
+		const String compound = p_selector.substr(start).strip_edges();
+		int i = 0;
+		const int n = compound.length();
+		auto ident = [&]() {
+			const int from = i;
+			while (i < n && (is_ascii_alphanumeric_char(compound[i]) || compound[i] == '-' || compound[i] == '_' || compound[i] > 127)) {
+				i++;
+			}
+			return compound.substr(from, i - from);
+		};
+		if (i < n && compound[i] == '*') {
+			i++;
+		} else if (i < n && (is_ascii_alphabet_char(compound[i]) || compound[i] == '_' || compound[i] > 127)) {
+			r_rule.tag = ident().to_lower();
+		}
+		while (i < n) {
+			const char32_t c = compound[i];
+			if (c == '.') {
+				i++;
+				r_rule.classes.push_back(ident());
+			} else if (c == '#') {
+				i++;
+				r_rule.id = ident();
+			} else if (c == '[' || c == '(') {
+				int d = 0;
+				while (i < n) {
+					if (compound[i] == '[' || compound[i] == '(') {
+						d++;
+					} else if (compound[i] == ']' || compound[i] == ')') {
+						d--;
+						if (d == 0) {
+							i++;
+							break;
+						}
+					}
+					i++;
+				}
+			} else if (c == ':') {
+				i++;
+				if (i < n && compound[i] == ':') {
+					return false;
+				}
+				ident();
+				if (i < n && compound[i] == '(') {
+					int d = 0;
+					while (i < n) {
+						if (compound[i] == '(') {
+							d++;
+						} else if (compound[i] == ')') {
+							d--;
+							if (d == 0) {
+								i++;
+								break;
+							}
+						}
+						i++;
+					}
+				}
+			} else {
+				i++;
+			}
+		}
+		return true;
+	}
+
+	void _scan_css(const String &p_css, int p_begin, int p_end) {
+		int i = p_begin;
+		while (i < p_end) {
+			while (i < p_end && is_ws(p_css[i])) {
+				i++;
+			}
+			if (i >= p_end) {
+				break;
+			}
+			int j = i;
+			char32_t quote = 0;
+			while (j < p_end) {
+				const char32_t c = p_css[j];
+				if (quote != 0) {
+					if (c == quote) {
+						quote = 0;
+					}
+				} else if (c == '"' || c == '\'') {
+					quote = c;
+				} else if (c == '{' || c == ';') {
+					break;
+				}
+				j++;
+			}
+			if (j >= p_end) {
+				break;
+			}
+			if (p_css[j] == ';') {
+				i = j + 1;
+				continue;
+			}
+			int close = _matching_brace(p_css, j, p_end);
+			if (close < 0) {
+				close = p_end;
+			}
+			const String prelude = p_css.substr(i, j - i).strip_edges();
+			const String body = p_css.substr(j + 1, close - j - 1);
+			if (prelude.begins_with("@")) {
+				const String at = prelude.substr(1, 12).to_lower();
+				if (at.begins_with("media") || at.begins_with("supports") || at.begins_with("layer") || at.begins_with("container") || at.begins_with("scope") || at.begins_with("document")) {
+					_scan_css(p_css, j + 1, close);
+				}
+			} else if (body.contains_char('{')) {
+				// A rule with rules inside it: where they apply cannot be read here.
+				if (body.to_lower().contains("display")) {
+					inline_risk = true;
+				}
+			} else {
+				const int kind = _declarations_kind(body);
+				if (kind != 0) {
+					int sel_start = 0;
+					int depth = 0;
+					for (int k = 0; k <= prelude.length(); k++) {
+						const char32_t c = k < prelude.length() ? prelude[k] : char32_t(',');
+						if (c == '(' || c == '[') {
+							depth++;
+						} else if (c == ')' || c == ']') {
+							depth--;
+						} else if (c == ',' && depth == 0) {
+							DisplayRule rule;
+							rule.kind = kind;
+							if (_subject_of(prelude.substr(sel_start, k - sel_start), rule)) {
+								display_rules.push_back(rule);
+							}
+							sel_start = k + 1;
+						}
+					}
+				}
+			}
+			i = close + 1;
+		}
+	}
+
+	// Reads the page's style sheets (`<style>`) and the display of its script text; the rest is read per element by _node_display().
+	void _read_display_rules() {
+		for (int i = 0; i < tree.nodes.size(); i++) {
+			const HtmlSourceNode &n = tree.nodes[i];
+			if (n.type != HtmlSourceNode::ELEMENT || (n.tag != "style" && n.tag != "script")) {
+				continue;
+			}
+			const int begin = n.start_tag_span.end;
+			const int end = n.end_tag_span.is_valid() ? n.end_tag_span.begin : n.span.end;
+			if (end <= begin) {
+				continue;
+			}
+			if (n.tag == "style") {
+				const String css = _without_css_comments(src.substr(begin, end - begin));
+				_scan_css(css, 0, css.length());
+			} else {
+				const String text = src.substr(begin, end - begin).to_lower();
+				int from = 0;
+				while (true) {
+					const int at = text.find("display", from);
+					if (at < 0) {
+						break;
+					}
+					from = at + 7;
+					int k = from;
+					while (k < text.length() && (is_ws(text[k]) || text[k] == ':' || text[k] == '=' || text[k] == '"' || text[k] == '\'')) {
+						k++;
+					}
+					if ((_display_kind(text.substr(k, 14)) & 1) != 0) {
+						inline_risk = true;
+						break;
+					}
+				}
+			}
+		}
+		node_display.resize(tree.nodes.size());
+		for (int i = 0; i < node_display.size(); i++) {
+			node_display.write[i] = -1;
+		}
+	}
+
+	int _node_display(int p_node) const {
+		if (!opt.html_render_safe || p_node <= 0 || p_node >= node_display.size()) {
+			return 0;
+		}
+		if (node_display[p_node] >= 0) {
+			return node_display[p_node];
+		}
+		const HtmlSourceNode &n = tree.nodes[p_node];
+		int kind = 0;
+		if (const HtmlSourceNode::Attr *style = n.find_attribute("style")) {
+			kind |= _declarations_kind(style->value);
+		}
+		const HtmlSourceNode::Attr *cls = n.find_attribute("class");
+		const HtmlSourceNode::Attr *id = n.find_attribute("id");
+		Vector<String> classes;
+		if (cls) {
+			classes = cls->value.split_spaces();
+		}
+		for (const DisplayRule &r : display_rules) {
+			if (!r.tag.is_empty() && r.tag != n.tag) {
+				continue;
+			}
+			if (!r.id.is_empty() && (!id || id->value != r.id)) {
+				continue;
+			}
+			bool all = true;
+			for (const String &c : r.classes) {
+				if (!classes.has(c)) {
+					all = false;
+					break;
+				}
+			}
+			if (all) {
+				kind |= r.kind;
+			}
+		}
+		node_display.write[p_node] = kind;
+		return kind;
+	}
+
+	// The element may be inline-level (or leave the flow of its parent): white space around it can show.
+	bool _may_be_inline(int p_node) const { return (_node_display(p_node) & 1) != 0; }
+	bool _is_flex_container(int p_node) const { return (_node_display(p_node) & 2) != 0; }
 
 	bool run() {
 		if (!tree.stray_end_tags.is_empty()) {
@@ -337,7 +663,7 @@ private:
 	}
 
 	bool _is_block_item(const CItem &p_item) const {
-		return p_item.kind == CItem::DIRECTIVE || (p_item.kind == CItem::TAG && _is_ua_block(tree.nodes[p_item.node].tag));
+		return p_item.kind == CItem::DIRECTIVE || (p_item.kind == CItem::TAG && _is_ua_block(tree.nodes[p_item.node].tag) && !_may_be_inline(p_item.node));
 	}
 
 	// Does white space between p_a and p_b (the start or the end of the container when null) show on the page? Between two siblings
@@ -353,17 +679,25 @@ private:
 			}
 			// The edges of a block (or of a button, whose content is a block of its own) collapse their white space.
 			const String &tag = p_container > 0 ? tree.nodes[p_container].tag : String();
-			return !(p_container == 0 || _is_ua_block(tag) || _is_structural(tag) || tag == "button");
+			if (p_container > 0 && _is_flex_container(p_container)) {
+				return false;
+			}
+			return !(p_container == 0 || (_is_ua_block(tag) && !_may_be_inline(p_container)) || _is_structural(tag) || tag == "button");
 		}
 		if (p_a->is_text() || p_b->is_text()) {
 			// Text and a block that stays in the flow: the block ends the line, and white space at the end of a line is not shown.
 			const CItem *other = p_a->is_text() ? p_b : p_a;
-			return !(!flow_risk && other->kind == CItem::TAG && _is_ua_block(tree.nodes[other->node].tag));
+			return !(!flow_risk && other->kind == CItem::TAG && _is_block_item(*other));
 		}
 		if (_is_block_item(*p_a) || _is_block_item(*p_b)) {
 			return false;
 		}
-		return !(p_container > 0 && _is_structural(tree.nodes[p_container].tag));
+		if (p_container > 0 && _is_flex_container(p_container)) {
+			return false; // The children of a flex or grid container are blocks of their own: nothing between them shows.
+		}
+		const bool a_inline = p_a->kind == CItem::TAG && _may_be_inline(p_a->node);
+		const bool b_inline = p_b->kind == CItem::TAG && _may_be_inline(p_b->node);
+		return !(p_container > 0 && _is_structural(tree.nodes[p_container].tag) && !a_inline && !b_inline);
 	}
 
 	// The elements an element holds (`getSubTags()`).
@@ -510,6 +844,7 @@ private:
 				if (src[i] == '{' && i + 1 < p_end && src[i + 1] == '{') {
 					const int close = src.find("}}", i + 2);
 					if (close >= 0 && close + 2 <= p_end) {
+						// `{{ a  +  b }}` is text to Rider: words, a space apart. Spaces inside a string stay.
 						if (piece < i) {
 							CItem d;
 							d.kind = CItem::WORD;
@@ -517,12 +852,36 @@ private:
 							d.end = i;
 							r_items.push_back(d);
 						}
-						CItem b;
-						b.kind = CItem::BRACES;
-						b.begin = i;
-						b.end = close + 2;
-						r_items.push_back(b);
-						i = close + 2;
+						int j = i;
+						const int braces_end = close + 2;
+						while (j < braces_end) {
+							while (j < braces_end && is_ws(src[j])) {
+								j++;
+							}
+							if (j >= braces_end) {
+								break;
+							}
+							const int word_begin = j;
+							char32_t quote = 0;
+							while (j < braces_end && (quote != 0 || !is_ws(src[j]))) {
+								if (quote != 0) {
+									if (src[j] == '\\' && j + 1 < braces_end) {
+										j++;
+									} else if (src[j] == quote) {
+										quote = 0;
+									}
+								} else if (src[j] == '"' || src[j] == '\'' || src[j] == '`') {
+									quote = src[j];
+								}
+								j++;
+							}
+							CItem w;
+							w.kind = CItem::WORD;
+							w.begin = word_begin;
+							w.end = j;
+							r_items.push_back(w);
+						}
+						i = braces_end;
 						piece = i;
 						continue;
 					}
@@ -741,7 +1100,7 @@ private:
 		// After a comment the platform looks at the thing before the comment.
 		bool first_is_text = a.is_text();
 		bool first_is_tag = a.kind == CItem::TAG;
-		bool first_is_data = a.kind == CItem::WORD || a.kind == CItem::BRACES;
+		bool first_is_data = a.kind == CItem::WORD;
 		bool first_is_entity = a.kind == CItem::ENTITY;
 		bool first_is_inline_text_el = a.is_text() || (a.kind == CItem::TAG && _is_inline(a.node));
 		const CItem *first_tag_item = a.kind == CItem::TAG ? &a : nullptr;
@@ -770,7 +1129,7 @@ private:
 		}
 		const bool second_is_text = b.is_text();
 		const bool second_is_tag = b.kind == CItem::TAG;
-		const bool second_is_data = b.kind == CItem::WORD || b.kind == CItem::BRACES;
+		const bool second_is_data = b.kind == CItem::WORD;
 		const bool second_is_entity = b.kind == CItem::ENTITY;
 		const bool second_inline_text_el = b.is_text() || (b.kind == CItem::TAG && _is_inline(b.node));
 
@@ -781,7 +1140,8 @@ private:
 			return _safe(keep_lb);
 		}
 		if (first_is_data && second_is_data) {
-			return _spacing(1, 1, 0, keep_lb_text);
+			// Pieces of one word (`(x{{ a }})`) stay together.
+			return ws_between ? _spacing(1, 1, 0, keep_lb_text) : _safe(keep_lb_text);
 		}
 		// child1.isTextElement() && child2.isTextElement(): a comment is none; a tag is when it is inline.
 		const bool first_text_element = a.kind == CItem::COMMENT ? false : first_is_inline_text_el;
@@ -994,8 +1354,8 @@ private:
 				// Words of one run of text stand a space apart, as in any XmlText.
 				const CItem &a = items[i - 1];
 				const CItem &b = items[i];
-				if ((a.kind == CItem::WORD || a.kind == CItem::BRACES) && (b.kind == CItem::WORD || b.kind == CItem::BRACES)) {
-					sp = _spacing(1, 1, 0, keep_lb_text);
+				if (a.kind == CItem::WORD && b.kind == CItem::WORD) {
+					sp = _item_end(a) < b.begin ? _spacing(1, 1, 0, keep_lb_text) : _safe(keep_lb_text);
 				} else if ((a.kind == CItem::ENTITY || b.kind == CItem::ENTITY) && a.is_text() && b.is_text()) {
 					sp = _safe(keep_lb);
 				}
@@ -1014,11 +1374,15 @@ private:
 	// One thing of a container's content. p_own is the indentation of its line from p_base's line.
 	bool _build_item(const CItem &p_item, const Vector<CItem> &p_items, int p_index, const HfSpacing &p_sp, int p_own, int p_base, int p_text_wrap) {
 		switch (p_item.kind) {
+			case CItem::DIRECTIVE:
+				if (_build_doctype(p_item, p_sp, p_own, p_base)) {
+					return true;
+				}
+				_add(p_item.begin, p_item.end, p_sp, -1, p_own, p_base);
+				return true;
 			case CItem::WORD:
 			case CItem::ENTITY:
-			case CItem::BRACES:
-			case CItem::DIRECTIVE:
-				_add(p_item.begin, p_item.end, p_sp, p_item.kind == CItem::DIRECTIVE ? -1 : p_text_wrap, p_own, p_base);
+				_add(p_item.begin, p_item.end, p_sp, p_text_wrap, p_own, p_base);
 				return true;
 			case CItem::COMMENT: {
 				// A comment next to text is part of the run of text, and wraps as it does.
@@ -1037,6 +1401,75 @@ private:
 			default:
 				return true;
 		}
+	}
+
+	// `<!DOCTYPE html PUBLIC "..." "...">` as Rider lays it out: its words stand as far apart as they were written, a line break in it
+	// stays (and is indented as a wrapped attribute is), and a line that runs over breaks before the word that does. False when the
+	// directive is not a doctype of more than one word.
+	bool _build_doctype(const CItem &p_item, const HfSpacing &p_sp, int p_own, int p_base) {
+		if (p_item.end - p_item.begin < 10 || src.substr(p_item.begin, 9).to_lower() != "<!doctype") {
+			return false;
+		}
+		Vector<Vector2i> words;
+		int i = p_item.begin;
+		while (i < p_item.end) {
+			while (i < p_item.end && is_ws(src[i])) {
+				i++;
+			}
+			if (i >= p_item.end) {
+				break;
+			}
+			const int word_begin = i;
+			char32_t quote = 0;
+			while (i < p_item.end && (quote != 0 || !is_ws(src[i]))) {
+				if (quote != 0) {
+					if (src[i] == quote) {
+						quote = 0;
+					}
+				} else if (src[i] == '"' || src[i] == '\'') {
+					quote = src[i];
+				}
+				i++;
+			}
+			words.push_back(Vector2i(word_begin, i));
+		}
+		if (words.size() < 2) {
+			return false;
+		}
+		_add(words[0].x, words[0].y, p_sp, -1, p_own, p_base);
+		const int wrap = _new_wrap(HW_NORMAL, false);
+		for (int k = 1; k < words.size(); k++) {
+			const Gap g = measure_gap(src, words[k - 1].y, words[k].x);
+			const int spaces = g.newlines > 0 ? 1 : words[k].x - words[k - 1].y;
+			_add(words[k].x, words[k].y, _spacing(spaces, spaces, 0, true), wrap, opt.continuation_indent, p_base);
+		}
+		return true;
+	}
+
+	// What a <script> holds: 1 JavaScript, 2 JSON, 0 anything else (a template, a data block: left as it is).
+	int _script_kind(int p_node) const {
+		const HtmlSourceNode &n = tree.nodes[p_node];
+		String type;
+		bool has_type = false;
+		String language;
+		for (const HtmlSourceNode::Attr &a : n.attributes) {
+			if (a.name == "type") {
+				type = a.value.strip_edges().to_lower();
+				has_type = true;
+			} else if (a.name == "language") {
+				language = a.value.strip_edges().to_lower();
+			}
+		}
+		if (has_type) {
+			if (type == "application/json" || type == "application/ld+json") {
+				return 2;
+			}
+			if (type == "text/javascript" || type == "application/javascript" || type == "module" || type == "text/ecmascript" || type == "application/ecmascript") {
+				return 1;
+			}
+			return 0;
+		}
+		return language.is_empty() || language == "javascript" || language == "js" ? 1 : 0;
 	}
 
 	bool _find_style_region(int p_node, int &r_region) const {
@@ -1169,6 +1602,28 @@ private:
 						L.write[leaf_index].kind = HL_CSS;
 						L.write[leaf_index].css_region = region;
 						L.write[leaf_index].multiline = true;
+					}
+				}
+				if (leaf_index < 0 && n.tag == "script") {
+					const int script_kind = _script_kind(p_node);
+					Vector<JsOp> ops;
+					if (script_kind != 0 && format_script(src, first, last, script_kind == 2, opt, 0, 0, true, ops)) {
+						leaf_index = _add(first, last, dflt, -1, child_own, tag_index);
+						HfLeaf &sl = L.write[leaf_index];
+						sl.kind = HL_SCRIPT;
+						sl.json = script_kind == 2;
+						sl.multiline = script_ops_multiline(ops);
+						int width = 0;
+						for (const JsOp &o : ops) {
+							if (o.type == JsOp::BRK) {
+								width = o.a * unit + o.c;
+							} else if (o.type == JsOp::SPACE) {
+								width++;
+							} else if (o.type == JsOp::EMIT) {
+								width += _width_of(src, o.a, o.b);
+							}
+						}
+						sl.last_line_symbols = width;
 					}
 				}
 				if (leaf_index < 0) {
@@ -1667,6 +2122,16 @@ private:
 						w.emit_verbatim(b.begin, b.end);
 					}
 					break;
+				case HL_SCRIPT: {
+					const int base = (_contains_lf(i) ? b.cols : _tag_line_indent(b.base_tag)) / unit;
+					Vector<JsOp> ops;
+					if (!format_script(src, b.begin, b.end, b.json, opt, base, b.cols, false, ops)) {
+						w.emit_verbatim(b.begin, b.end);
+						break;
+					}
+					replay_script(w, src, ops, base);
+					w.cancel_break();
+				} break;
 				case HL_CSS: {
 					Vector<LangToken> tokens;
 					for (const LangToken &t : doc.get_tokens()) {

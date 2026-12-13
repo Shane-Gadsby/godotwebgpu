@@ -225,7 +225,7 @@ body{margin:0}
         <li>One</li>
         <li>Two <b>bold</b> text</li>
     </ul>
-    <p>Hello {{ user.name  }}!
+    <p>Hello {{ user.name }}!
         second line</p>
     <img src="a.png"/>
     <input type="text" name="field" class="a-very-long-class-name another-long-class-name"
@@ -285,8 +285,21 @@ TEST_CASE("[HtmlUI][Format] HTML: preformatted text, scripts and comments keep t
 TEST_CASE("[HtmlUI][Format] HTML: white space that means something is not added or removed") {
 	// Between inline things only an existing white space is kept (as one space, or the line break that was there).
 	CHECK_EQ(format("a.html", "<p>a<b>b</b>c <i>d</i>\n\n\n\ne</p>"), String("<p>a<b>b</b>c <i>d</i>\n\n\n    e</p>"));
-	// A page that makes something inline adds no white space between elements that touch.
-	CHECK_EQ(format("a.html", "<style>li{display:inline}</style><ul><li>a</li><li>b</li></ul>"), String("<style>li {\n    display: inline\n}</style><ul><li>a</li><li>b</li></ul>"));
+	// An element the page makes inline gets no white space between it and its neighbours where there was none (the edges of the list
+	// are a block's, so those are laid out).
+	CHECK_EQ(format("a.html", "<style>li{display:inline}</style><ul><li>a</li><li>b</li></ul>"), String("<style>li {\n    display: inline\n}</style>\n<ul>\n    <li>a</li><li>b</li>\n</ul>"));
+	// A rule that reaches no element changes nothing: the blocks are laid out as Rider does.
+	CHECK_EQ(format("a.html", "<style>.x{display:inline-block}</style><div>a</div><div>b</div>"), String("<style>.x {\n    display: inline-block\n}</style>\n<div>a</div>\n<div>b</div>"));
+	// By class, by id and by the element's own style attribute: two of them that touch stay touching (one next to a block is at the
+	// end of its line, and white space there shows nothing).
+	CHECK_EQ(format("a.html", "<style>.x{display:inline-block}</style><div class=\"a x\">a</div><div class=\"x\">b</div>"), String("<style>.x {\n    display: inline-block\n}</style>\n<div class=\"a x\">a</div><div class=\"x\">b</div>"));
+	CHECK_EQ(format("a.html", "<style>div{display:inline}</style><div>a</div><div>b</div>"), String("<style>div {\n    display: inline\n}</style>\n<div>a</div><div>b</div>"));
+	CHECK_EQ(format("a.html", "<style>#i,#j{display:inline}</style><div id=\"i\">a</div><div id=\"j\">b</div>"), String("<style>#i, #j {\n    display: inline\n}</style>\n<div id=\"i\">a</div><div id=\"j\">b</div>"));
+	CHECK_EQ(format("a.html", "<div style=\"display:inline\">a</div><div style=\"display:inline-block\">b</div>"), String("<div style=\"display:inline\">a</div><div style=\"display:inline-block\">b</div>"));
+	CHECK_EQ(format("a.html", "<style>.x{display:inline-block}</style><div class=\"a x\">a</div><div>b</div>"), String("<style>.x {\n    display: inline-block\n}</style>\n<div class=\"a x\">a</div>\n<div>b</div>"));
+	// The children of a flex container are blocks of their own: a line break between them shows nothing.
+	CHECK_EQ(format("a.html", "<div style=\"display:flex\"><button>a</button><button>b</button></div>"), String("<div style=\"display:flex\">\n    <button>a</button>\n    <button>b</button>\n</div>"));
+	CHECK_EQ(format("a.html", "<div><button>a</button><button>b</button></div>"), String("<div>\n    <button>a</button><button>b</button>\n</div>"));
 	// A span's space inside stays; a div's goes.
 	CHECK_EQ(format("a.html", "<span> x </span><div> y </div>"), String("<span> x </span>\n<div> y</div>"));
 }
@@ -309,7 +322,11 @@ TEST_CASE("[HtmlUI][Format] HTML and CSS: the dialect survives: {{ }}, bind:, on
 	const String html = "<my-card  bind:text = \"label\"   bind:class.active=\"on\" on:click='go( 1, \"a\" )'><slot  name=\"x\"></slot>{{  a  +  b  }} and {{ c }}</my-card>";
 	LangFormatOptions unwrapped = rider();
 	unwrapped.max_line_length = 0;
-	CHECK_EQ(format("a.html", html, unwrapped), String("<my-card bind:text=\"label\" bind:class.active=\"on\" on:click='go( 1, \"a\" )'><slot name=\"x\"></slot>{{  a  +  b  }} and {{ c }}</my-card>"));
+	CHECK_EQ(format("a.html", html, unwrapped), String("<my-card bind:text=\"label\" bind:class.active=\"on\" on:click='go( 1, \"a\" )'><slot name=\"x\"></slot>{{ a + b }} and {{ c }}</my-card>"));
+	// Spaces in a binding are collapsed like any text's, except inside a string.
+	CHECK_EQ(format("a.html", "<p>{{  a  +  \"b  c\"  }}</p>"), String("<p>{{ a + \"b  c\" }}</p>"));
+	// A binding wraps at its spaces, and `(x{{ a }})` is one word.
+	CHECK_EQ(format("a.html", "<p>(x{{ a }})</p>"), String("<p>(x{{ a }})</p>"));
 	CHECK_EQ(format("a.css", "button{-godot-icon-max-width:4px;-godot-theme-type:Button}:-godot-gamepad{outline:0}"),
 			String("button {\n    -godot-icon-max-width: 4px;\n    -godot-theme-type: Button\n}\n\n:-godot-gamepad {\n    outline: 0\n}"));
 	// A style element inside a page, and a style attribute, which is left as written.
@@ -793,6 +810,71 @@ TEST_CASE("[HtmlUI][Format][Rider] HTML: line ends, tabs and a document with no 
 	// An attribute on a line of its own is indented by a continuation of 8 columns, two tabs more.
 	CHECK_EQ(format("a.html", "<div>\n<p\nclass=\"a\">x</p></div>", tabs), String("<div>\n\t<p\n\t\t\tclass=\"a\">x</p></div>"));
 	CHECK_EQ(format("a.html", "<ul><li>a<li>b</ul>"), String("<ul>\n    <li>a\n    <li>b\n</ul>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] JavaScript in a script: statements, spaces, braces and blank lines as Rider lays them out (task 383)") {
+	// One statement to a line, spaces around operators and after commas, braces at the end of the line.
+	CHECK_EQ(format("a.html", "<script>\nvar a=1,b = 2 ;a+=1;b-=2;\nx = new Foo(1,2);z = a in b;\n</script>"),
+			String("<script>\n    var a = 1, b = 2;\n    a += 1;\n    b -= 2;\n    x = new Foo(1, 2);\n    z = a in b;\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nif(a){b()}else if(c){d()}else{e()}\n</script>"),
+			String("<script>\n    if (a) {\n        b()\n    } else if (c) {\n        d()\n    } else {\n        e()\n    }\n</script>"));
+	// Blank lines are kept up to two, one is added around a function, an empty body has its own lines.
+	CHECK_EQ(format("a.html", "<script>\nvar a=1;\n\n\n\nvar b=2;\nfunction f(){}\nvar c=3;\n</script>"),
+			String("<script>\n    var a = 1;\n\n\n    var b = 2;\n\n    function f() {\n    }\n\n    var c = 3;\n</script>"));
+	// A block keeps the line of what it belongs to, a chain and a wrapped list hang from it, parameters line up.
+	CHECK_EQ(format("a.html", "<script>\npromise\n.then(r=>r.json())\n.then(d=>{use(d)});\n</script>"),
+			String("<script>\n    promise\n        .then(r => r.json())\n        .then(d => {\n            use(d)\n        });\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nfunction f(a,\n b){\nreturn 1;\n}\n</script>"),
+			String("<script>\n    function f(a,\n               b) {\n        return 1;\n    }\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nif (a &&\n b) {\n}\n</script>"), String("<script>\n    if (a &&\n        b) {\n    }\n</script>"));
+	// A template literal is as written, what is in its ${ } is laid out.
+	CHECK_EQ(format("a.html", "<script>\nvar t=`a\n  ${b+c} d`;\n</script>"), String("<script>\n    var t = `a\n  ${b + c} d`;\n</script>"));
+	// A one line script starts on the tag's line, the rest hangs from the tag.
+	CHECK_EQ(format("a.html", "<script>function f(){return 1}</script>"), String("<script>function f() {\n    return 1\n}</script>"));
+	CHECK_EQ(format("a.html", "<script>var a=1;</script>"), String("<script>var a = 1;</script>"));
+	// Tabs follow the options.
+	LangFormatOptions tabs = rider();
+	tabs.indent = "\t";
+	CHECK_EQ(format("a.html", "<script>\nif(a){b()}\n</script>", tabs), String("<script>\n\tif (a) {\n\t\tb()\n\t}\n</script>"));
+	// What it cannot read is left as it was, moved with its tag.
+	CHECK_EQ(format("a.html", "<div>\n<script>\n@dec class A {}\n</script>\n</div>"), String("<div>\n    <script>\n        @dec class A {}\n    </script>\n</div>"));
+	CHECK_EQ(format("a.html", "<script type=\"text/template\">\n<b>  x </b>\n</script>"), String("<script type=\"text/template\">\n    <b>  x </b>\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] JavaScript: object literals, comments and classes (task 383)") {
+	// Braces of an object that spans lines are on lines of their own, its properties stay where they are.
+	CHECK_EQ(format("a.html", "<script>\nvar big = {a: function(){ return 1 }, b: () => 2, c(){ return 3 }};\n</script>"),
+			String("<script>\n    var big = {\n        a: function () {\n            return 1\n        }, b: () => 2, c() {\n            return 3\n        }\n    };\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nx = {a:1,\n b:2};\ny = {a:1, b:2};\n</script>"), String("<script>\n    x = {\n        a: 1,\n        b: 2\n    };\n    y = {a: 1, b: 2};\n</script>"));
+	// One that runs over the margin gives every property a line.
+	LangFormatOptions narrow = rider();
+	narrow.max_line_length = 20;
+	CHECK_EQ(format("a.html", "<script>\nvar o = {a: 1, b: 2, c: 3};\n</script>", narrow), String("<script>\n    var o = {\n        a: 1,\n        b: 2,\n        c: 3\n    };\n</script>"));
+	// A comment keeps its spaces before it, a doc comment is lined up.
+	CHECK_EQ(format("a.html", "<script>\nvar a=1;   // c\n/**\n   * doc\n */\nfunction f(){}\n</script>"),
+			String("<script>\n    var a = 1;   // c\n    /**\n     * doc\n     */\n    function f() {\n    }\n</script>"));
+	CHECK_EQ(format("a.html", "<script>\nclass A extends B{constructor(x){super(x)}\nm(){return 1}\nstatic s=1;\n}\n</script>"),
+			String("<script>\n    class A extends B {\n        constructor(x) {\n            super(x)\n        }\n\n        m() {\n            return 1\n        }\n\n        static s = 1;\n    }\n</script>"));
+	// Formatting twice changes nothing.
+	const String once = format("a.html", "<script>\nvar o={a:1,\n b:{c:function(){return 1}}};\nfoo(function(){x()},\n 2);\n</script>");
+	CHECK_EQ(format("a.html", once), once);
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] JSON in a script: every member and element on a line (task 383)") {
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">{\"a\":[1,{\"b\":2}],\"c\":{},\"d\":[]}</script>"),
+			String("<script type=\"application/json\">{\n    \"a\": [\n        1,\n        {\n            \"b\": 2\n        }\n    ],\n    \"c\": {},\n    \"d\": []\n}</script>"));
+	CHECK_EQ(format("a.html", "<div>\n<script type=\"application/ld+json\">\n{\"a\":-1.5e3}\n</script>\n</div>"),
+			String("<div>\n    <script type=\"application/ld+json\">\n        {\n            \"a\": -1.5e3\n        }\n    </script>\n</div>"));
+	// JSON the formatter does not read (a comment, a trailing comma) stays as it was.
+	CHECK_EQ(format("a.html", "<script type=\"application/json\">\n{\"a\":1,}\n</script>"), String("<script type=\"application/json\">\n    {\"a\":1,}\n</script>"));
+}
+
+TEST_CASE("[HtmlUI][Format][Rider] A doctype keeps its spaces, a line break stays and a line too long breaks before its last word (task 383)") {
+	CHECK_EQ(format("a.html", "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html></html>"),
+			String("<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"\n        \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html></html>"));
+	CHECK_EQ(format("a.html", "<!DOCTYPE   html   >\n<html></html>"), String("<!DOCTYPE   html   >\n<html></html>"));
+	CHECK_EQ(format("a.html", "<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\n   \"http://www.w3.org/TR/html4/strict.dtd\">\n<html></html>"),
+			String("<!DOCTYPE html PUBLIC \"-//W3C//DTD HTML 4.01//EN\"\n        \"http://www.w3.org/TR/html4/strict.dtd\">\n<html></html>"));
 }
 
 } // namespace TestHtmlUIFormat
