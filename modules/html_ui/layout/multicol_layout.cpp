@@ -344,12 +344,12 @@ void mc_decide(const LocalVector<McCandidate> &p_cands, uint32_t &r_ci, float p_
 			ci = (uint32_t)best + 1;
 		}
 	} else if (ci < p_cands.size() && [&]() {
-				// (a band's marker is no place to cut)
-				while (ci < p_cands.size() && p_cands[ci].band >= 0) {
-					ci++;
-				}
-				return ci < p_cands.size();
-			}()) {
+				   // (a band's marker is no place to cut)
+				   while (ci < p_cands.size() && p_cands[ci].band >= 0) {
+					   ci++;
+				   }
+				   return ci < p_cands.size();
+			   }()) {
 		// Nothing fits: the column overflows up to the first place it may end.
 		const McCandidate &k = p_cands[ci];
 		r_d.cut = true;
@@ -393,9 +393,9 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 	// The band the columns are cutting now: where each item starts in this column (INFINITY: it has ended) and which candidate it is at.
 	int ab = -1;
 	uint32_t ab_marker = 0;
-	LocalVector<float> ist;
+	LocalVector<float> istart;
 	LocalVector<uint32_t> ici;
-	LocalVector<float> tmp_ist;
+	LocalVector<float> tmp_istart;
 	LocalVector<uint32_t> tmp_ici;
 	struct BandOut {
 		bool any_cut = false;
@@ -414,17 +414,17 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 	auto band_advance = [&](const McBand &p_b, bool p_entering, float p_s, float p_limit, BandOut &r_o) {
 		r_o = BandOut();
 		const uint32_t n = p_b.items.size();
-		tmp_ist.resize(n);
+		tmp_istart.resize(n);
 		tmp_ici.resize(n);
 		McNoBandHook none;
 		for (uint32_t i = 0; i < n; i++) {
-			tmp_ist[i] = INFINITY;
+			tmp_istart[i] = INFINITY;
 			tmp_ici[i] = p_entering ? 0 : ici[i];
-			if (!p_entering && ist[i] == INFINITY) {
+			if (!p_entering && istart[i] == INFINITY) {
 				continue;
 			}
 			const McBandItem &it = p_b.items[i];
-			const float si = p_entering ? p_s : ist[i];
+			const float si = p_entering ? p_s : istart[i];
 			const float li = p_entering ? p_limit : si + (p_limit - p_s);
 			bool cut = false;
 			bool forced = false;
@@ -469,7 +469,7 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 				if (ns <= si + MC_EPS) {
 					ns = si + MC_EPS * 2.0f;
 				}
-				tmp_ist[i] = ns;
+				tmp_istart[i] = ns;
 				r_o.any_cut = true;
 				r_o.forced = r_o.forced || forced;
 				r_o.kind = MIN(r_o.kind, kind);
@@ -518,8 +518,8 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 			// The band carries on in this column: each item from where it was cut.
 			const McBand &bd = (*p_bands)[ab];
 			McBandRun &run = r_out.band_runs[r_out.band_runs.size() - 1];
-			for (uint32_t i = 0; i < ist.size(); i++) {
-				run.starts[i].push_back(ist[i]);
+			for (uint32_t i = 0; i < istart.size(); i++) {
+				run.starts[i].push_back(istart[i]);
 			}
 			BandOut o;
 			band_advance(bd, false, s, limit_base, o);
@@ -531,7 +531,7 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 				r_out.imperfect = true;
 			}
 			if (o.any_cut) {
-				ist = tmp_ist;
+				istart = tmp_istart;
 				ici = tmp_ici;
 				push_column(s + o.extent, o.next_start, p_cands[ab_marker].res_bottom, p_cands[ab_marker].res_top);
 				if (UpdateBudget::exceeded()) {
@@ -594,14 +594,14 @@ void mc_fill(const LocalVector<McCandidate> &p_cands, float p_y0, float p_end, f
 			McBandRun run;
 			run.band = mk.band;
 			run.first_col = (int)r_out.starts.size() - 1;
-			run.starts.resize(tmp_ist.size());
+			run.starts.resize(tmp_istart.size());
 			for (uint32_t i = 0; i < run.starts.size(); i++) {
 				run.starts[i].push_back(s);
 			}
 			r_out.band_runs.push_back(run);
 			ab = mk.band;
 			ab_marker = d.band_marker;
-			ist = tmp_ist;
+			istart = tmp_istart;
 			ici = tmp_ici;
 			if (tmp_out.overflowed) {
 				r_out.overflowed = true;
