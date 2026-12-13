@@ -277,6 +277,11 @@ public:
 	double get_timeline_time() const; // ms: document.timeline.currentTime
 	uint32_t get_script_animation_count() const; // tests: the animations made from script the engine still keeps
 
+	// Frees the user-agent sheets every engine shares (the module's teardown).
+	static void release_shared_sheets();
+	// The built-in sheet (or the quirks sheet) the engines share; tests read it.
+	static const CssStyleSheetData *get_user_agent_sheet_for_test(bool p_quirks);
+
 	// Script-set inline style (element.style.set_property). p_value "" removes it.
 	void set_inline_property(Dom &p_dom, NodeId p_node, const StringName &p_property, const String &p_value);
 	String get_inline_property(const Dom &p_dom, NodeId p_node, const StringName &p_property) const;

@@ -35,6 +35,7 @@
 #include "paint/css_shader.h"
 #include "paint/display_list_builder.h"
 #include "paint/shader_picture.h"
+#include "style/style_engine.h"
 #include "theme/style_box_css.h"
 #include "theme/stylesheet_links.h"
 #include "theme/theme_stylesheet.h"
@@ -266,6 +267,7 @@ void uninitialize_html_ui_module(ModuleInitializationLevel p_level) {
 	ThemeDB::page_variants_collector = nullptr;
 	HtmlUI::html_debugger_deinitialize();
 	HtmlUI::FontResolver::release_all();
+	HtmlUI::StyleEngine::release_shared_sheets();
 	HtmlUI::paragraph_cache_clear();
 	HtmlUI::CanvasPainter::free_shared_shader();
 	HtmlView3D::free_shared_shaders();

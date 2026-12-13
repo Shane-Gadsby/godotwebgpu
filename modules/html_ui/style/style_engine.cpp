@@ -547,6 +547,51 @@ bool StyleEngine::Impl::cascade_uses_cq(const CascadeResult &p_cascade) const {
 	return false;
 }
 
+namespace {
+
+// The built-in sheets, parsed once however many views and engines there are: parsing them was a third of a new view's first update.
+// Freed by StyleEngine::release_shared_sheets() when the module goes away (a StringName in them must not outlive the engine's own).
+Mutex ua_sheet_mutex;
+CssStyleSheetData *ua_sheet_shared[2] = { nullptr, nullptr };
+
+const CssStyleSheetData *shared_ua_sheet(bool p_quirks) {
+	MutexLock lock(ua_sheet_mutex);
+	CssStyleSheetData *&sheet = ua_sheet_shared[p_quirks ? 1 : 0];
+	if (!sheet) {
+		sheet = memnew(CssStyleSheetData);
+		if (p_quirks) {
+			// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
+			// keeps 3px from the text beside it
+			// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
+			css_parse_stylesheet(String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }"), *sheet);
+		} else {
+			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text), *sheet); // + the media controls (style/ua_media.css)
+		}
+	}
+	return sheet;
+}
+
+// Whether a sheet is one of those two: its declarations are known to be valid, so expanding them does not check each against a scratch style.
+bool is_shared_ua_sheet(const CssStyleSheetData *p_sheet) {
+	return p_sheet && (p_sheet == ua_sheet_shared[0] || p_sheet == ua_sheet_shared[1]);
+}
+
+} // namespace
+
+const CssStyleSheetData *StyleEngine::get_user_agent_sheet_for_test(bool p_quirks) {
+	return shared_ua_sheet(p_quirks);
+}
+
+void StyleEngine::release_shared_sheets() {
+	MutexLock lock(ua_sheet_mutex);
+	for (int i = 0; i < 2; i++) {
+		if (ua_sheet_shared[i]) {
+			memdelete(ua_sheet_shared[i]);
+			ua_sheet_shared[i] = nullptr;
+		}
+	}
+}
+
 void StyleEngine::Impl::expand_declaration(const CssDeclaration &d, int p_index, const String *p_base, LocalVector<ExpandedDecl> &r_out, bool p_validated) {
 	ExpandedDecl e;
 	e.important = d.important;
@@ -657,8 +702,9 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 	set.starting = starting_depth > 0;
 	has_starting_rules = has_starting_rules || set.starting;
 	const String *base = p_sheet->source_path.is_empty() ? &base_path : &p_sheet->source_path;
+	const bool ua_checked = is_shared_ua_sheet(p_sheet); // the built-in sheets hold valid declarations only (a test says so)
 	for (int i = 0; i < rule.declarations.size(); i++) {
-		expand_declaration(rule.declarations[i], i, base, set.decls);
+		expand_declaration(rule.declarations[i], i, base, set.decls, ua_checked);
 	}
 	if (set.decls.is_empty()) {
 		// Nothing to cascade, but the styles inspector still lists the rule on the elements it matches.
@@ -2241,20 +2287,9 @@ void StyleEngine::Impl::rebuild_index() {
 	hint_cache.clear();
 	shared_styles.clear();
 	if (ua_enabled) {
-		if (!ua_parsed) {
-			css_parse_stylesheet(String::utf8(css_ua_stylesheet_text) + "\n" + String::utf8(css_ua_media_text), ua_sheet); // + the media controls (style/ua_media.css)
-			ua_parsed = true;
-		}
-		register_sheet(&ua_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+		register_sheet(shared_ua_sheet(false), ORIGIN_USER_AGENT, false, String(), nullptr);
 		if (quirks_mode) {
-			if (!ua_quirks_parsed) {
-				// A table does not inherit the text properties of the page, a form keeps the margin the old browsers gave it and an aligned image
-				// keeps 3px from the text beside it
-				// (Quirks Mode Standard, "The Table Cell..." and "The Tables Inherit Color from Body Quirk"; measured against Chrome).
-				css_parse_stylesheet(String::utf8("table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial; line-height: initial; white-space: initial; text-align: initial; text-indent: initial }\nform { margin-bottom: 1em }\nimg[align=\"left\" i] { margin-right: 3px }\nimg[align=\"right\" i] { margin-left: 3px }"), ua_quirks_sheet);
-				ua_quirks_parsed = true;
-			}
-			register_sheet(&ua_quirks_sheet, ORIGIN_USER_AGENT, false, String(), nullptr);
+			register_sheet(shared_ua_sheet(true), ORIGIN_USER_AGENT, false, String(), nullptr);
 		}
 	}
 	for (const StyleSheetEntry &e : sheets) {

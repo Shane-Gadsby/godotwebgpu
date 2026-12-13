@@ -770,6 +770,27 @@ TEST_CASE("[HtmlUI][Style] set_inline_property: the cache it leaves equals a par
 	CHECK(p.computed("a", "height") == "6px");
 }
 
+// The built-in sheets are expanded without checking each declaration against a scratch style (task 203): every declaration of a
+// property we know must therefore pass the check. (A declaration that fails it would have been left out before and is in now.)
+TEST_CASE("[HtmlUI][Style] the built-in sheets hold only declarations that pass validation") {
+	Page p("<div></div>"); // makes the engine parse and register both built-in sheets
+	int checked = 0;
+	for (int quirks = 0; quirks < 2; quirks++) {
+		const CssStyleSheetData *sheet = StyleEngine::get_user_agent_sheet_for_test(quirks == 1);
+		REQUIRE(sheet != nullptr);
+		for (const CssRule &rule : sheet->rules) {
+			for (const CssDeclaration &d : rule.declarations) {
+				if (css_property_from_name(d.name) == CSS_PROP_INVALID && !String(d.name).begins_with("--")) {
+					continue; // dropped on expansion either way
+				}
+				checked++;
+				CHECK_MESSAGE(css_declaration_is_valid(d.name, d.value), String(d.name), ": ", css_serialize_tokens(d.value));
+			}
+		}
+	}
+	CHECK(checked > 200);
+}
+
 TEST_CASE("[HtmlUI][Style] easing functions") {
 	EasingFunction e;
 	CHECK_NEAR(css_easing_eval(e, 0.0f), 0.0);

@@ -340,10 +340,8 @@ struct StyleEngine::Impl {
 	String base_path;
 	bool force_full = true;
 
-	CssStyleSheetData ua_sheet;
-	bool ua_parsed = false;
-	CssStyleSheetData ua_quirks_sheet; // The rules of Blink's quirks.css that are style, registered after the UA sheet in quirks mode
-	bool ua_quirks_parsed = false;
+	// The user-agent sheet and the quirks sheet (the rules of Blink's quirks.css that are style, registered after the UA sheet in quirks
+	// mode) are parsed once for the process and shared by every engine (style_engine.cpp: shared_ua_sheet()).
 	bool quirks_mode = false;
 	// In quirks mode ids and classes match without regard to case: the rule index, the ancestor filter and the sharing fingerprint
 	// key them lower-cased (quirk_name()), and the invalidation sets are widened to every class or id selector.
