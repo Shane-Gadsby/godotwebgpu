@@ -1,0 +1,5 @@
+<godot-slot name="a"><p>x</p></godot-slot>
+<div bind:class.active="selected" bind:style.width="w + 'px'" on:click="pick(item)" hold-duration="0.8s">{{ a + b }} text {{ c }}</div>
+<ul><li bind:for="n in names" bind:key="n">{{ n }}</li></ul>
+<my-component prop-a="1" prop-b="{{ x }}"></my-component>
+<div bind:if="show">visible</div><div bind:else>hidden</div>

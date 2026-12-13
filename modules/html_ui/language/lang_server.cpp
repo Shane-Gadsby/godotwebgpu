@@ -32,8 +32,15 @@
 
 #include "../style/css_values.h"
 #include "lang_catalog.h"
+#include "lang_completion.h"
 #include "lang_dialect.h"
+#include "lang_docs.h"
+#include "lang_format.h"
+#include "lang_hover.h"
 #include "lang_ide_files.h"
+#include "lang_navigation.h"
+#include "lang_problems.h"
+#include "lang_structure.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/config_file.h"
@@ -236,6 +243,10 @@ LangServer::LangServer() {
 	_register("textDocument/hover", &LangServer::_hover);
 	_register("textDocument/completion", &LangServer::_completion);
 	_register("textDocument/formatting", &LangServer::_formatting);
+	_register("textDocument/codeAction", &LangServer::_code_action);
+	_register("textDocument/semanticTokens/full", &LangServer::_semantic_tokens);
+	_register("textDocument/semanticTokens/range", &LangServer::_semantic_tokens);
+	_register("workspace/symbol", &LangServer::_workspace_symbol);
 	_register("textDocument/rangeFormatting", &LangServer::_formatting);
 	_register("godotHtml/status", &LangServer::_status);
 
@@ -414,6 +425,7 @@ void LangServer::_scan_root(const String &p_root, int &r_count) {
 void LangServer::_read_project_config() {
 	ProjectIndexConfig config;
 	config.components_folder = roots.is_empty() ? String() : roots[0] + "/components/";
+	config.res_root = roots.is_empty() ? String() : roots[0];
 	for (const String &root : roots) {
 		Ref<ConfigFile> project;
 		project.instantiate();
@@ -426,6 +438,7 @@ void LangServer::_read_project_config() {
 			if (!config.components_folder.ends_with("/")) {
 				config.components_folder += "/";
 			}
+			config.res_root = root; // The folder of the project.godot that was read: where res:// is.
 			break;
 		}
 	}
@@ -486,6 +499,24 @@ bool LangServer::_resolve_position(const Dictionary &p_params, String &r_path, R
 	r_offset = r_document->get_lines().offset_from_utf16(r_document->get_text(), (int)position["line"], (int)position["character"]);
 	return true;
 }
+
+// The legend of the semantic tokens this server sends: the LSP's own names, in this order (the first number of a token's type).
+static const char *const SEMANTIC_TYPES[] = { "comment", "keyword", "string", "number", "operator", "type", "class", "property", "variable", "function", "enumMember", "event", "macro" };
+enum {
+	SEMANTIC_COMMENT,
+	SEMANTIC_KEYWORD,
+	SEMANTIC_STRING,
+	SEMANTIC_NUMBER,
+	SEMANTIC_OPERATOR,
+	SEMANTIC_TYPE,
+	SEMANTIC_CLASS,
+	SEMANTIC_PROPERTY,
+	SEMANTIC_VARIABLE,
+	SEMANTIC_FUNCTION,
+	SEMANTIC_ENUM_MEMBER,
+	SEMANTIC_EVENT,
+	SEMANTIC_MACRO,
+};
 
 // ---- Conversions ----
 
@@ -818,6 +849,8 @@ LangServerReply LangServer::_initialize(const Dictionary &p_params) {
 	const Dictionary text_document = _dict(capabilities.get("textDocument", Variant()));
 	const Dictionary workspace = _dict(capabilities.get("workspace", Variant()));
 	client_prepare_rename = (bool)_dict(text_document.get("rename", Variant())).get("prepareSupport", false);
+	const Dictionary workspace_edit = _dict(workspace.get("workspaceEdit", Variant()));
+	client_rename_files = (bool)workspace_edit.get("documentChanges", false) && _array(workspace_edit.get("resourceOperations", Variant())).has("rename");
 	client_watch_files = (bool)_dict(workspace.get("didChangeWatchedFiles", Variant())).get("dynamicRegistration", false);
 	const Array hover_formats = _array(_dict(text_document.get("hover", Variant())).get("contentFormat", Variant()));
 	client_markdown_hover = hover_formats.is_empty() || hover_formats.has("markdown");
@@ -874,6 +907,25 @@ LangServerReply LangServer::_initialize(const Dictionary &p_params) {
 	caps["completionProvider"] = completion;
 	caps["documentFormattingProvider"] = true;
 	caps["documentRangeFormattingProvider"] = true;
+	Dictionary code_actions;
+	Array code_action_kinds;
+	code_action_kinds.push_back("quickfix");
+	code_actions["codeActionKinds"] = code_action_kinds;
+	caps["codeActionProvider"] = code_actions;
+	Dictionary semantic;
+	Dictionary legend;
+	Array legend_types, legend_modifiers;
+	for (const char *t : SEMANTIC_TYPES) {
+		legend_types.push_back(t);
+	}
+	legend_modifiers.push_back("declaration");
+	legend["tokenTypes"] = legend_types;
+	legend["tokenModifiers"] = legend_modifiers;
+	semantic["legend"] = legend;
+	semantic["full"] = true;
+	semantic["range"] = true;
+	caps["semanticTokensProvider"] = semantic;
+	caps["workspaceSymbolProvider"] = true;
 	caps["workspace"] = workspace_caps;
 
 	Dictionary info;
@@ -965,8 +1017,8 @@ Vector<LangSymbolKind> LangServer::_kinds_for(LangSymbolKind p_kind) {
 }
 
 bool LangServer::_is_renamable(LangSymbolKind p_kind) {
-	// What the index can rename completely: a handler or member is also used inside its script, a component is its file's name, and
-	// a path is a file.
+	// What the index can rename: a handler or script variable with the uses in its script (task 315) and a component with its file (which
+	// needs a client that can rename files, see _rename). A path is a file.
 	switch (p_kind) {
 		case SYMBOL_CLASS:
 		case SYMBOL_ID:
@@ -974,6 +1026,10 @@ bool LangServer::_is_renamable(LangSymbolKind p_kind) {
 		case SYMBOL_KEYFRAMES:
 		case SYMBOL_FONT_FAMILY:
 		case SYMBOL_SLOT:
+		case SYMBOL_COMPONENT:
+		case SYMBOL_HANDLER:
+		case SYMBOL_MODEL:
+		case SYMBOL_MEMBER:
 			return true;
 		default:
 			return false;
@@ -1103,13 +1159,14 @@ LangServerReply LangServer::_prepare_rename(const Dictionary &p_params) {
 	}
 	if (!_is_renamable(symbol->kind)) {
 		switch (symbol->kind) {
-			case SYMBOL_COMPONENT:
-				return LangServerReply::fail(ERROR_REQUEST_FAILED, "A component is named by its file: rename components/<tag>.html instead.");
 			case SYMBOL_PATH:
 				return LangServerReply::fail(ERROR_REQUEST_FAILED, "A file path is renamed by moving the file.");
 			default:
 				return LangServerReply::fail(ERROR_REQUEST_FAILED, vformat("A %s is also used inside scripts, which the HTML/CSS server does not rename yet.", _kind_name(symbol->kind)));
 		}
+	}
+	if (symbol->kind == SYMBOL_COMPONENT && !client_rename_files) {
+		return LangServerReply::fail(ERROR_REQUEST_FAILED, "A component's file is renamed with its tag, and this client cannot rename files: rename components/<tag>.html instead.");
 	}
 	Dictionary out;
 	out["range"] = _range(doc, symbol->range);
@@ -1136,15 +1193,18 @@ LangServerReply LangServer::_rename(const Dictionary &p_params) {
 	if (!_is_renamable(symbol->kind)) {
 		return _prepare_rename(p_params);
 	}
-	// The range of a custom property is its name with the two dashes, which is also what the index names it.
-	String reason;
-	const Vector<LangEdit> edits = index->get_snapshot()->get_rename_edits(symbol->kind, symbol->name, new_name, &reason);
-	if (edits.is_empty()) {
-		return LangServerReply::fail(ERROR_REQUEST_FAILED, reason.is_empty() ? String("Nothing to rename.") : reason);
+	if (symbol->kind == SYMBOL_COMPONENT && !client_rename_files) {
+		return _prepare_rename(p_params);
+	}
+	// The plan is the editor's own (lang_plan_rename): the sites, and the file a component's rename moves.
+	const LangRenamePlan plan = lang_plan_rename(**index->get_snapshot(), symbol->kind, symbol->name, new_name);
+	if (!plan.ok) {
+		return LangServerReply::fail(ERROR_REQUEST_FAILED, plan.error.is_empty() ? String("Nothing to rename.") : plan.error);
 	}
 	HashMap<String, Array> by_file;
 	Vector<String> order;
-	for (const LangEdit &edit : edits) {
+	for (const LangRenameSite &site : plan.sites) {
+		const LangEdit &edit = site.edit;
 		Ref<LangDocument> target = index->get_snapshot()->get_document(edit.file);
 		if (target.is_null()) {
 			continue;
@@ -1157,12 +1217,34 @@ LangServerReply LangServer::_rename(const Dictionary &p_params) {
 		text_edit["newText"] = edit.new_text;
 		by_file[edit.file].push_back(text_edit);
 	}
-	Dictionary changes;
-	for (const String &file : order) {
-		changes[path_to_uri(file)] = by_file[file];
-	}
 	Dictionary out;
-	out["changes"] = changes;
+	if (plan.file_renames.is_empty()) {
+		Dictionary changes;
+		for (const String &file : order) {
+			changes[path_to_uri(file)] = by_file[file];
+		}
+		out["changes"] = changes;
+		return LangServerReply::ok(out);
+	}
+	// A component: the edits first (at the old paths), then the file moves.
+	Array document_changes;
+	for (const String &file : order) {
+		Dictionary identifier;
+		identifier["uri"] = path_to_uri(file);
+		identifier["version"] = Variant();
+		Dictionary text_document_edit;
+		text_document_edit["textDocument"] = identifier;
+		text_document_edit["edits"] = by_file[file];
+		document_changes.push_back(text_document_edit);
+	}
+	for (const LangFileRename &move : plan.file_renames) {
+		Dictionary rename;
+		rename["kind"] = "rename";
+		rename["oldUri"] = path_to_uri(move.from);
+		rename["newUri"] = path_to_uri(move.to);
+		document_changes.push_back(rename);
+	}
+	out["documentChanges"] = document_changes;
 	return LangServerReply::ok(out);
 }
 
@@ -1258,6 +1340,48 @@ LangServerReply LangServer::_hover(const Dictionary &p_params) {
 	if (!_resolve_position(p_params, path, doc, offset, error)) {
 		return error;
 	}
+	// The hover card of the editor (task 280): the same words, as Markdown. What it has nothing on falls back to the pieces below.
+	{
+		LangHoverContext context;
+		context.snapshot = index->get_snapshot();
+		const LangHoverCard card = LangHover::at_character(doc, offset, context);
+		if (!card.is_empty()) {
+			String markdown = vformat("**`%s`**", card.title.is_empty() ? card.kind_label : card.title);
+			if (!card.kind_label.is_empty() && !card.title.is_empty()) {
+				markdown += vformat(" (%s)", card.kind_label);
+			}
+			if (!card.syntax.is_empty()) {
+				markdown += "\n\n```css\n" + card.syntax + "\n```";
+			}
+			if (!card.description.is_empty()) {
+				markdown += "\n\n" + card.description;
+			}
+			for (const LangHoverFact &fact : card.facts) {
+				markdown += vformat("\n\n%s: %s", fact.label, fact.value);
+			}
+			if (card.has_support) {
+				markdown += "\n\nSupport: " + LangDocs::support_label(card.support) + (card.support_note.is_empty() ? String() : " " + card.support_note);
+			}
+			if (!card.problem.is_empty()) {
+				markdown += "\n\n" + card.problem;
+			}
+			for (const String &place : card.places) {
+				markdown += "\n\n" + place;
+			}
+			if (!card.doc_url.is_empty()) {
+				markdown += vformat("\n\n[Documentation](%s)", card.doc_url);
+			}
+			Dictionary contents;
+			contents["kind"] = client_markdown_hover ? "markdown" : "plaintext";
+			contents["value"] = client_markdown_hover ? markdown : _strip_markdown(markdown);
+			Dictionary result;
+			result["contents"] = contents;
+			if (card.range.is_valid()) {
+				result["range"] = _range(doc, card.range);
+			}
+			return LangServerReply::ok(result);
+		}
+	}
 	const LangPositionInfo info = doc->query_position(offset);
 	String text;
 	LangRange range;
@@ -1287,32 +1411,426 @@ LangServerReply LangServer::_hover(const Dictionary &p_params) {
 	return LangServerReply::ok(out);
 }
 
+namespace {
+
+int _lsp_completion_kind(LangCompletionKind p_kind) {
+	switch (p_kind) {
+		case COMPLETION_PROPERTY:
+		case COMPLETION_ATTRIBUTE:
+		case COMPLETION_BINDING:
+		case COMPLETION_MEDIA_FEATURE:
+			return 10; // Property
+		case COMPLETION_VALUE:
+			return 12; // Value
+		case COMPLETION_UNIT:
+			return 11; // Unit
+		case COMPLETION_FUNCTION:
+			return 3; // Function
+		case COMPLETION_COLOR:
+			return 16; // Color
+		case COMPLETION_CLASS:
+		case COMPLETION_TAG:
+		case COMPLETION_DIALECT_TAG:
+		case COMPLETION_COMPONENT:
+			return 7; // Class
+		case COMPLETION_HANDLER:
+		case COMPLETION_METHOD:
+			return 2; // Method
+		case COMPLETION_MEMBER:
+			return 5; // Field
+		case COMPLETION_EVENT:
+			return 23; // Event
+		case COMPLETION_KEYWORD:
+		case COMPLETION_AT_RULE:
+			return 14; // Keyword
+		case COMPLETION_PSEUDO_CLASS:
+		case COMPLETION_PSEUDO_ELEMENT:
+			return 20; // EnumMember
+		case COMPLETION_PATH:
+			return 17; // File
+		case COMPLETION_ACTION:
+			return 21; // Constant
+		case COMPLETION_EMMET:
+		case COMPLETION_TEMPLATE:
+			return 15; // Snippet
+		default:
+			return 6; // Variable
+	}
+}
+
+// A snippet as the LSP writes one: `${1:default}` for a field's own range, `$1` for its mirrors, `$0` where the caret ends.
+String _snippet_to_lsp(const LangSnippet &p_snippet) {
+	struct Mark {
+		LangRange range;
+		String text;
+	};
+	Vector<Mark> marks;
+	for (int i = 0; i < p_snippet.fields.size(); i++) {
+		const LangSnippetField &field = p_snippet.fields[i];
+		for (int r = 0; r < field.ranges.size(); r++) {
+			Mark m;
+			m.range = field.ranges[r];
+			if (r == 0) {
+				m.text = vformat("${%d:%s}", i + 1, p_snippet.text.substr(m.range.begin, m.range.length()).replace("\\", "\\\\").replace("}", "\\}").replace("$", "\\$"));
+			} else {
+				m.text = vformat("$%d", i + 1);
+			}
+			marks.push_back(m);
+		}
+	}
+	Mark exit;
+	exit.range = LangRange(p_snippet.get_exit(), p_snippet.get_exit());
+	exit.text = "$0";
+	marks.push_back(exit);
+	struct MarkLess {
+		bool operator()(const Mark &a, const Mark &b) const { return a.range.begin < b.range.begin; }
+	};
+	marks.sort_custom<MarkLess>();
+	const auto escape = [](const String &p_text) { return p_text.replace("\\", "\\\\").replace("$", "\\$").replace("}", "\\}"); };
+	String out;
+	int at = 0;
+	for (const Mark &m : marks) {
+		if (m.range.begin < at) {
+			continue; // Overlapping: the first wins.
+		}
+		out += escape(p_snippet.text.substr(at, m.range.begin - at)) + m.text;
+		at = m.range.end;
+	}
+	return out + escape(p_snippet.text.substr(at));
+}
+
+} // namespace
+
 LangServerReply LangServer::_completion(const Dictionary &p_params) {
-	// TODO(task 275): context-aware completion (properties and values from properties.json, classes and ids, var(--, bind: and on:,
-	// components, handlers). It builds on LangDocument::query_position() and the ProjectIndex; hu-275 has the engine-side lists. Until it
-	// is merged the server answers with an empty list, so a client does not fall back to word completion from this server.
 	String path;
 	Ref<LangDocument> doc;
+	int offset = 0;
 	LangServerReply error;
-	if (!_resolve_document(p_params, path, doc, error)) {
+	if (!_resolve_position(p_params, path, doc, offset, error)) {
 		return error;
+	}
+	// A trigger by Ctrl+Space (invoked, 1) lists everything the place allows; a typed character only where the word is being typed.
+	const Dictionary context = _dict(p_params.get("context", Variant()));
+	const bool forced = !context.has("triggerKind") || (int)context["triggerKind"] == 1;
+	const LangCompletionEnvironment environment;
+	const LangCompletionResult result = lang_complete(**doc, offset, index->get_snapshot(), environment, forced);
+	Array items;
+	Dictionary replace = _range(doc, LangRange(result.replace.is_valid() ? result.replace.begin : offset, offset));
+	int sort = 0;
+	for (const LangCompletionItem &item : result.items) {
+		Dictionary entry;
+		entry["label"] = item.label;
+		entry["kind"] = _lsp_completion_kind(item.kind);
+		if (!item.detail.is_empty()) {
+			entry["detail"] = item.detail;
+		}
+		if (!item.documentation.is_empty()) {
+			Dictionary documentation;
+			documentation["kind"] = client_markdown_hover ? "markdown" : "plaintext";
+			documentation["value"] = item.documentation;
+			entry["documentation"] = documentation;
+		}
+		entry["sortText"] = vformat("%04d_%05d", item.rank, sort++);
+		Dictionary edit;
+		edit["range"] = replace;
+		if (item.is_snippet) {
+			edit["newText"] = _snippet_to_lsp(item.snippet);
+			entry["insertTextFormat"] = 2;
+		} else {
+			edit["newText"] = item.insert.is_empty() ? item.label : item.insert;
+		}
+		entry["textEdit"] = edit;
+		entry["filterText"] = item.label;
+		items.push_back(entry);
 	}
 	Dictionary out;
 	out["isIncomplete"] = false;
-	out["items"] = Array();
+	out["items"] = items;
 	return LangServerReply::ok(out);
 }
 
 LangServerReply LangServer::_formatting(const Dictionary &p_params) {
-	// TODO(task 283): reformat for .html and .css. It returns the TextEdits that turn the document (or params.range) into the formatted
-	// text; an empty array means "already formatted", which is what it answers until 283 is merged.
 	String path;
 	Ref<LangDocument> doc;
 	LangServerReply error;
 	if (!_resolve_document(p_params, path, doc, error)) {
 		return error;
 	}
-	return LangServerReply::ok(Array());
+	Vector<Vector2i> line_ranges;
+	const Dictionary range = _dict(p_params.get("range", Variant()));
+	if (!range.is_empty()) {
+		const Dictionary start = _dict(range.get("start", Variant()));
+		const Dictionary end = _dict(range.get("end", Variant()));
+		if (_is_number(start.get("line", Variant())) && _is_number(end.get("line", Variant()))) {
+			int last = (int)end["line"];
+			if (_is_number(end.get("character", Variant())) && (int)end["character"] == 0 && last > (int)start["line"]) {
+				last--; // A selection that ends at the start of a line does not take that line.
+			}
+			line_ranges.push_back(Vector2i((int)start["line"] + 1, last + 1));
+		}
+	}
+	const LangFormatResult result = lang_format(**doc, lang_format_options_for_path(path), line_ranges);
+	if (result.error != OK) {
+		return LangServerReply::fail(ERROR_REQUEST_FAILED, result.line > 0 ? vformat("%s (line %d)", result.message, result.line) : result.message);
+	}
+	Array edits;
+	if (!result.changed) {
+		return LangServerReply::ok(edits);
+	}
+	if (result.pieces.is_empty()) {
+		Dictionary edit;
+		edit["range"] = _range(doc, LangRange(0, doc->get_text().length()));
+		edit["newText"] = result.text;
+		edits.push_back(edit);
+		return LangServerReply::ok(edits);
+	}
+	// A ranged format: one edit for each piece that was laid out again, in the original's offsets (they do not overlap).
+	for (const LangFormatPiece &piece : result.pieces) {
+		Dictionary edit;
+		edit["range"] = _range(doc, LangRange(piece.src_begin, piece.src_end));
+		edit["newText"] = piece.text;
+		edits.push_back(edit);
+	}
+	return LangServerReply::ok(edits);
+}
+
+LangServerReply LangServer::_code_action(const Dictionary &p_params) {
+	String path;
+	Ref<LangDocument> doc;
+	LangServerReply error;
+	if (!_resolve_document(p_params, path, doc, error)) {
+		return error;
+	}
+	const Dictionary range = _dict(p_params.get("range", Variant()));
+	const Dictionary start = _dict(range.get("start", Variant()));
+	const Dictionary end = _dict(range.get("end", Variant()));
+	if (!_is_number(start.get("line", Variant())) || !_is_number(start.get("character", Variant())) || !_is_number(end.get("line", Variant())) || !_is_number(end.get("character", Variant()))) {
+		return LangServerReply::fail(ERROR_INVALID_PARAMS, "range needs a start and an end.");
+	}
+	const int begin = doc->get_lines().offset_from_utf16(doc->get_text(), (int)start["line"], (int)start["character"]);
+	const int finish = doc->get_lines().offset_from_utf16(doc->get_text(), (int)end["line"], (int)end["character"]);
+	const Ref<ProjectIndexSnapshot> snapshot = index->get_snapshot();
+	Array actions;
+	for (const LangDiagnostic &problem : lang_find_problems(**doc, snapshot.ptr())) {
+		if (!problem.range.is_valid() || problem.range.end < begin || problem.range.begin > finish) {
+			continue;
+		}
+		for (const LangQuickFix &fix : lang_quick_fixes(**doc, snapshot.ptr(), problem)) {
+			Dictionary changes;
+			Array own;
+			for (const SourceEdit &e : fix.edits) {
+				Dictionary text_edit;
+				text_edit["range"] = _range(doc, LangRange(e.begin, e.end));
+				text_edit["newText"] = e.replacement;
+				own.push_back(text_edit);
+			}
+			if (!own.is_empty()) {
+				changes[path_to_uri(path)] = own;
+			}
+			for (const LangFileEdit &fe : fix.file_edits) {
+				const Ref<LangDocument> other = snapshot->get_document(fe.file);
+				if (other.is_null()) {
+					continue;
+				}
+				Dictionary text_edit;
+				text_edit["range"] = _range(other, LangRange(fe.edit.begin, fe.edit.end));
+				text_edit["newText"] = fe.edit.replacement;
+				const String uri = path_to_uri(fe.file);
+				Array list = changes.has(uri) ? Array(changes[uri]) : Array();
+				list.push_back(text_edit);
+				changes[uri] = list;
+			}
+			if (changes.is_empty()) {
+				continue;
+			}
+			Dictionary workspace_edit;
+			workspace_edit["changes"] = changes;
+			Dictionary action;
+			action["title"] = fix.title;
+			action["kind"] = "quickfix";
+			action["edit"] = workspace_edit;
+			action["isPreferred"] = actions.is_empty();
+			Array covers;
+			Dictionary diagnostic;
+			diagnostic["range"] = _range(doc, problem.range);
+			diagnostic["code"] = problem.code;
+			diagnostic["source"] = "godot-html-ui";
+			diagnostic["message"] = problem.message;
+			covers.push_back(diagnostic);
+			action["diagnostics"] = covers;
+			actions.push_back(action);
+		}
+	}
+	return LangServerReply::ok(actions);
+}
+
+// ---- Semantic tokens ----
+
+// What a token of the document is, in the LSP's vocabulary. -1 for the kinds a client leaves to its own colours (text, punctuation).
+static int _semantic_type(LangTokenKind p_kind, bool &r_declaration) {
+	r_declaration = false;
+	switch (p_kind) {
+		case TOKEN_HTML_COMMENT:
+		case TOKEN_SCRIPT_COMMENT:
+		case TOKEN_CSS_COMMENT:
+			return SEMANTIC_COMMENT;
+		case TOKEN_HTML_DIRECTIVE:
+		case TOKEN_CSS_SELECTOR_PSEUDO:
+			return SEMANTIC_MACRO;
+		case TOKEN_HTML_TAG_NAME:
+		case TOKEN_CSS_SELECTOR_TAG:
+			return SEMANTIC_TYPE;
+		case TOKEN_HTML_ATTRIBUTE_NAME:
+		case TOKEN_HTML_BIND_NAME:
+		case TOKEN_CSS_SELECTOR_ATTRIBUTE:
+		case TOKEN_CSS_PROPERTY:
+			return SEMANTIC_PROPERTY;
+		case TOKEN_HTML_ON_NAME:
+			return SEMANTIC_EVENT;
+		case TOKEN_HTML_ATTRIBUTE_VALUE:
+		case TOKEN_SCRIPT_STRING:
+		case TOKEN_CSS_VALUE_STRING:
+		case TOKEN_CSS_VALUE_URL:
+		case TOKEN_EXPR_STRING:
+			return SEMANTIC_STRING;
+		case TOKEN_HTML_CLASS_NAME:
+		case TOKEN_CSS_SELECTOR_CLASS:
+			return SEMANTIC_CLASS;
+		case TOKEN_SCRIPT_KEYWORD:
+		case TOKEN_CSS_AT_KEYWORD:
+		case TOKEN_CSS_IMPORTANT:
+		case TOKEN_EXPR_KEYWORD:
+			return SEMANTIC_KEYWORD;
+		case TOKEN_SCRIPT_NUMBER:
+		case TOKEN_CSS_KEYFRAME_SELECTOR:
+		case TOKEN_CSS_VALUE_NUMBER:
+		case TOKEN_CSS_VALUE_COLOR:
+		case TOKEN_EXPR_NUMBER:
+			return SEMANTIC_NUMBER;
+		case TOKEN_CSS_AT_NAME:
+			r_declaration = true;
+			return SEMANTIC_FUNCTION;
+		case TOKEN_CSS_SELECTOR_ID:
+		case TOKEN_CSS_VAR_NAME:
+		case TOKEN_EXPR_IDENT:
+			return SEMANTIC_VARIABLE;
+		case TOKEN_CSS_CUSTOM_PROPERTY:
+			r_declaration = true;
+			return SEMANTIC_VARIABLE;
+		case TOKEN_CSS_VALUE_KEYWORD:
+			return SEMANTIC_ENUM_MEMBER;
+		case TOKEN_CSS_VALUE_FUNCTION:
+			return SEMANTIC_FUNCTION;
+		case TOKEN_CSS_OPERATOR:
+		case TOKEN_EXPR_OPERATOR:
+		case TOKEN_CSS_SELECTOR_COMBINATOR:
+		case TOKEN_CSS_SELECTOR_NESTING:
+			return SEMANTIC_OPERATOR;
+		default:
+			return -1;
+	}
+}
+
+// textDocument/semanticTokens/full and /range: the document's tokens (the same kinds the code editor colours) as the LSP's delta
+// encoding. A token that spans lines (a comment, a string) is split at the line ends, since clients do not all take those.
+LangServerReply LangServer::_semantic_tokens(const Dictionary &p_params) {
+	String path;
+	Ref<LangDocument> doc;
+	LangServerReply error;
+	if (!_resolve_document(p_params, path, doc, error)) {
+		return error;
+	}
+	const String &text = doc->get_text();
+	const LineIndex &lines = doc->get_lines();
+	int from = 0, to = text.length();
+	if (p_params.has("range")) {
+		const Dictionary range = _dict(p_params.get("range", Variant()));
+		const Dictionary start = _dict(range.get("start", Variant()));
+		const Dictionary end = _dict(range.get("end", Variant()));
+		if (!_is_number(start.get("line", Variant())) || !_is_number(start.get("character", Variant())) || !_is_number(end.get("line", Variant())) || !_is_number(end.get("character", Variant()))) {
+			return LangServerReply::fail(ERROR_INVALID_PARAMS, "range needs a start and an end.");
+		}
+		from = lines.offset_from_utf16(text, (int)start["line"], (int)start["character"]);
+		to = lines.offset_from_utf16(text, (int)end["line"], (int)end["character"]);
+	}
+	Array data;
+	int previous_line = 0, previous_column = 0;
+	for (const LangToken &token : doc->get_tokens()) {
+		bool declaration = false;
+		const int type = _semantic_type(token.kind, declaration);
+		if (type < 0 || token.end <= from || token.begin >= to) {
+			continue;
+		}
+		int at = MAX(token.begin, from);
+		const int stop = MIN(token.end, to);
+		while (at < stop) {
+			int line_end = text.find_char('\n', at);
+			if (line_end < 0 || line_end > stop) {
+				line_end = stop;
+			}
+			int end = line_end;
+			if (end > at && text[end - 1] == '\r') {
+				end--; // A line terminator is not part of the token.
+			}
+			if (end > at) {
+				const LangPosition position = lines.position_at(at);
+				const int column = LineIndex::utf16_column(text, lines.get_line_start(position.line), at);
+				const int length = LineIndex::utf16_column(text, at, end);
+				data.push_back(position.line - previous_line);
+				data.push_back(position.line == previous_line ? column - previous_column : column);
+				data.push_back(length);
+				data.push_back(type);
+				data.push_back(declaration ? 1 : 0);
+				previous_line = position.line;
+				previous_column = column;
+			}
+			at = line_end + 1;
+		}
+	}
+	Dictionary result;
+	result["data"] = data;
+	return LangServerReply::ok(result);
+}
+
+LangServerReply LangServer::_workspace_symbol(const Dictionary &p_params) {
+	const String query = _string(p_params.get("query", Variant()));
+	_analyse_dirty();
+	const Ref<ProjectIndexSnapshot> snapshot = index->get_snapshot();
+	const Vector<LangGotoEntry> entries = lang_collect_goto_entries(**snapshot);
+	const Vector<int> found = lang_goto_search(entries, query, 200);
+	Array out;
+	for (int i : found) {
+		const LangGotoEntry &entry = entries[i];
+		int kind = 13;
+		switch (entry.kind) {
+			case GOTO_CLASS:
+			case GOTO_COMPONENT:
+				kind = 5;
+				break;
+			case GOTO_CUSTOM_PROPERTY:
+				kind = 14;
+				break;
+			case GOTO_KEYFRAMES:
+			case GOTO_HANDLER:
+				kind = 12;
+				break;
+			case GOTO_MEMBER:
+				kind = 7;
+				break;
+			case GOTO_FONT_FAMILY:
+				kind = 23;
+				break;
+			default:
+				break;
+		}
+		Dictionary symbol;
+		symbol["name"] = entry.display;
+		symbol["kind"] = kind;
+		symbol["containerName"] = String(lang_goto_kind_name(entry.kind));
+		symbol["location"] = _location(entry.file, entry.range);
+		out.push_back(symbol);
+	}
+	return LangServerReply::ok(out);
 }
 
 // ---- Standard input and output ----

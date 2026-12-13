@@ -83,21 +83,24 @@ def main():
 
 
 SHORT = [14, 17, 20, 23, 26, 29, 30, 31, 33, 36, 40, 44, 50, 60]
+# Bars too short for a whole button each (task 346): the vertical table starts at 8, the horizontal one at 14.
+TINY = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
 
 
-def short_page(thin, scheme="light"):
+def short_page(thin, scheme="light", lengths=None):
     """Bars shorter than two buttons, and just longer: a column of vertical bars of each length in SHORT above a column of horizontal
     ones (the box is the bar's length; Chrome halves the buttons between the two, and below the thumb's room draws none)."""
     cls = " t" if thin else ""
+    lengths = lengths or SHORT
     boxes, actions = [], []
-    for i, n in enumerate(SHORT):
+    for i, n in enumerate(lengths):
         boxes.append((f"v{i}", "sv" + cls, 8 + i * 27, 8))
         actions.append(f"scroll #v{i} 0 100")
         boxes.append((f"h{i}", "sh" + cls, 8 + (i % 7) * 54, 90 + (i // 7) * 40))
         actions.append(f"scroll #h{i} 100 0")
     css = CSS.replace("SCHEME", scheme).replace("BG", "#202124" if scheme == "dark" else "#fff")
     css += ".sv{overflow-x:hidden;width:20px}.sv .in{width:5px;height:600px}.sh{overflow-y:hidden;height:20px}.sh .in{height:5px;width:600px}"
-    sizes = "".join(f"#v{i}{{height:{n}px}}#h{i}{{width:{n}px}}" for i, n in enumerate(SHORT))
+    sizes = "".join(f"#v{i}{{height:{n}px}}#h{i}{{width:{n}px}}" for i, n in enumerate(lengths))
     body = "\n".join(
         f'<div class="b {c}" id="{i}" style="left:{x}px;top:{y}px"><div class="in"></div></div>'
         for (i, c, x, y) in boxes
@@ -108,6 +111,8 @@ def short_page(thin, scheme="light"):
 def write_short():
     write("sb_short_bars", short_page(False))
     write("sb_short_bars_thin", short_page(True))
+    write("sb_tiny_bars", short_page(False, lengths=TINY))
+    write("sb_tiny_bars_thin", short_page(True, lengths=TINY))
 
 
 COLOURS = [

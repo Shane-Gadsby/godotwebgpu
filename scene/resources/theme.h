@@ -179,6 +179,7 @@ protected:
 	HashMap<String, Variant> stylesheet_variables;
 	HashMap<String, String> stylesheet_variable_texts;
 	Vector<String> stylesheet_variants;
+	String stylesheet_variant; // This theme's own variant (empty: the project's, ThemeDB::get_effective_theme_variant()).
 	// Runtime overrides of this theme's variables (set_stylesheet_variable_override): not saved, kept over a reload of the sheet.
 	HashMap<String, Variant> stylesheet_variable_overrides;
 	HashMap<String, String> stylesheet_variable_override_texts;
@@ -359,6 +360,10 @@ public:
 	// The variants the sheet has rules for, as the last resolve found them.
 	PackedStringArray get_stylesheet_variants() const;
 	static void collect_stylesheet_variants(HashSet<String> &r_variants);
+	// The theme's own variant: the sheet of this theme (and so the Controls and pages it styles) answers to it in place of the
+	// project's (ThemeDB::set_theme_variant()) while it is not empty. A theme given to one Control gives its whole subtree a variant.
+	void set_stylesheet_variant(const String &p_variant);
+	String get_stylesheet_variant() const { return stylesheet_variant; }
 	const HashMap<String, Variant> &get_stylesheet_variables() const { return stylesheet_variables; }
 	const HashMap<String, String> &get_stylesheet_variable_texts() const { return stylesheet_variable_texts; }
 

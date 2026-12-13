@@ -33,8 +33,10 @@
 #include "../style/style_engine.h"
 #include "../view/html_component.h"
 #include "lang_catalog.h"
+#include "lang_navigation.h"
 #include "lang_text.h"
 
+#include "core/io/file_access.h"
 #include "core/object/class_db.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -237,6 +239,7 @@ struct Finder {
 	void collect();
 	void refine_document_diagnostics();
 	void check_names();
+	void check_files();
 	void check_unused_rules();
 	void check_duplicates();
 
@@ -404,6 +407,24 @@ void Finder::check_names() {
 			default:
 				break;
 		}
+	}
+}
+
+// A path in the text that names a file of the project and no such file is there: a font, a picture, a style sheet, a page.
+void Finder::check_files() {
+	for (const LangSymbol &s : doc.get_symbols()) {
+		if (s.kind != SYMBOL_PATH || s.role != ROLE_USAGE || !s.range.is_valid() || s.range.length() == 0 || s.name.contains_char('{') || s.name.contains_char('$')) {
+			continue;
+		}
+		if (s.site == SITE_STRING) {
+			continue; // A script's string may name a file for another reason.
+		}
+		const String resolved = lang_resolve_path(doc.get_path(), s.name);
+		if (resolved.is_empty() || snap->has_document(resolved) || FileAccess::exists(resolved)) {
+			continue;
+		}
+		const bool css = doc.get_file_kind() == FILE_CSS || s.site == SITE_CSS_VALUE || s.site == SITE_CSS_AT_RULE;
+		add(SEVERITY_WARNING, s.range, css ? "css.missing-file" : "html.missing-file", vformat("There is no file '%s'.", resolved));
 	}
 }
 
@@ -622,6 +643,9 @@ Vector<LangDiagnostic> lang_find_problems(const LangDocument &p_doc, const Proje
 		}
 		if (p_options.unused_rules) {
 			f.check_unused_rules();
+		}
+		if (p_options.missing_files) {
+			f.check_files();
 		}
 	}
 	if (p_options.duplicate_properties) {

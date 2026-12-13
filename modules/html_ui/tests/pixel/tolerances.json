@@ -4,6 +4,12 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "sb_form_listbox": {
+  "channel": 36,
+  "off": 0.0004,
+  "mean": 0.15,
+  "worst": 64
+ },
  "sb_*": {
   "channel": 36,
   "off": 2e-05,
@@ -987,5 +993,30 @@
   "channel": 24,
   "off": 0.007,
   "mean": 0.5
+ },
+ "outline_under_positioned": {
+  "channel": 24,
+  "off": 1e-05,
+  "mean": 0.05
+ },
+ "anchor_straddle_paint": {
+  "channel": 24,
+  "off": 1e-05,
+  "mean": 0.1
+ },
+ "ellipsis_hidden_paint": {
+  "channel": 24,
+  "off": 0.033,
+  "mean": 1.8
+ },
+ "form_vertical_rl": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 2.1
+ },
+ "form_vertical_lr": {
+  "channel": 24,
+  "off": 0.02,
+  "mean": 2.1
  }
 }

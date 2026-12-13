@@ -333,14 +333,151 @@ int StylesheetVariableIndex::_find_file(const String &p_path) const {
 void StylesheetVariableIndex::clear() {
 	by_name.clear();
 	by_name_valid = false;
+	resolved_valid = false;
+	pending_names.clear();
 	files.clear();
 	resolved_tokens.clear();
 	resolved_ok.clear();
 }
 
+namespace {
+
+bool tokens_equal(const CssTokenList &p_a, const CssTokenList &p_b) {
+	if (p_a.size() != p_b.size()) {
+		return false;
+	}
+	for (int i = 0; i < p_a.size(); i++) {
+		const CssToken &a = p_a[i];
+		const CssToken &b = p_b[i];
+		// Not the spans: where a token is written does not change what it means.
+		if (a.type != b.type || a.number_is_integer != b.number_is_integer || a.hash_is_id != b.hash_is_id || a.number != b.number || a.value != b.value) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether two declarations resolve the same way: the same name, the same rule of the file (a var() prefers the declarations of its own
+// rule), the same scope, the same value.
+bool same_declaration(const StylesheetVariable &p_a, const StylesheetVariable &p_b) {
+	return p_a.rule == p_b.rule && p_a.root_scope == p_b.root_scope && p_a.initial_value == p_b.initial_value && p_a.name == p_b.name && tokens_equal(p_a.tokens, p_b.tokens);
+}
+
+} // namespace
+
+void StylesheetVariableIndex::_rewrite_by_name(const String &p_name, int p_file, const Vector<int> &p_new_indices) {
+	Vector<VarRef> &list = by_name.get_or_add(p_name);
+	Vector<VarRef> out;
+	int i = 0;
+	for (; i < list.size() && list[i].file < p_file; i++) {
+		out.push_back(list[i]);
+	}
+	for (const int vi : p_new_indices) {
+		VarRef r;
+		r.file = p_file;
+		r.variable = vi;
+		out.push_back(r);
+	}
+	for (; i < list.size(); i++) {
+		if (list[i].file > p_file) {
+			out.push_back(list[i]);
+		}
+	}
+	if (out.is_empty()) {
+		by_name.erase(p_name);
+	} else {
+		list = out;
+	}
+}
+
+bool StylesheetVariableIndex::_replace_file(int p_index, const StylesheetFileScan &p_scan) {
+	const StylesheetFileScan old = files[p_index];
+	StylesheetFileScan next = p_scan;
+	const Vector<StylesheetVariable> &old_vars = old.variables;
+	Vector<StylesheetVariable> &new_vars = next.variables;
+
+	// The usual edit changes no declaration: the same variables in the same places with the same values (only where they are written
+	// moved). Nothing is resolved again, and the new scan takes over what the old one resolved.
+	bool same = old_vars.size() == new_vars.size();
+	for (int i = 0; same && i < old_vars.size(); i++) {
+		same = same_declaration(old_vars[i], new_vars[i]);
+	}
+	if (same) {
+		for (int i = 0; i < new_vars.size(); i++) {
+			StylesheetVariable &v = new_vars.write[i];
+			v.is_color = old_vars[i].is_color;
+			v.color = old_vars[i].color;
+			v.problem = old_vars[i].problem;
+		}
+		files.write[p_index] = next;
+		return true;
+	}
+
+	// Declarations by name, old and new: a name is unchanged when the same declarations come in the same order.
+	HashMap<String, Vector<int>> old_by_name;
+	HashMap<String, Vector<int>> new_by_name;
+	for (int i = 0; i < old_vars.size(); i++) {
+		old_by_name[old_vars[i].name].push_back(i);
+	}
+	for (int i = 0; i < new_vars.size(); i++) {
+		new_by_name[new_vars[i].name].push_back(i);
+	}
+	Vector<CssTokenList> next_tokens;
+	next_tokens.resize(new_vars.size());
+	Vector<uint8_t> next_ok;
+	next_ok.resize(new_vars.size());
+	next_ok.fill(0);
+	const Vector<CssTokenList> &old_tokens = resolved_tokens[p_index];
+	const Vector<uint8_t> &old_ok = resolved_ok[p_index];
+
+	for (const KeyValue<String, Vector<int>> &kv : new_by_name) {
+		const Vector<int> *old_list = old_by_name.getptr(kv.key);
+		bool unchanged = old_list && old_list->size() == kv.value.size();
+		for (int k = 0; unchanged && k < kv.value.size(); k++) {
+			unchanged = same_declaration(old_vars[(*old_list)[k]], new_vars[kv.value[k]]);
+		}
+		if (unchanged) {
+			bool moved = false;
+			for (int k = 0; k < kv.value.size(); k++) {
+				const int from = (*old_list)[k];
+				const int to = kv.value[k];
+				StylesheetVariable &v = new_vars.write[to];
+				v.is_color = old_vars[from].is_color;
+				v.color = old_vars[from].color;
+				v.problem = old_vars[from].problem;
+				next_tokens.write[to] = old_tokens[from];
+				next_ok.write[to] = old_ok[from];
+				moved = moved || from != to;
+			}
+			if (moved) {
+				_rewrite_by_name(kv.key, p_index, kv.value);
+			}
+		} else {
+			pending_names.insert(kv.key);
+			_rewrite_by_name(kv.key, p_index, kv.value);
+		}
+	}
+	for (const KeyValue<String, Vector<int>> &kv : old_by_name) {
+		if (!new_by_name.has(kv.key)) {
+			// A name the file no longer declares.
+			pending_names.insert(kv.key);
+			_rewrite_by_name(kv.key, p_index, Vector<int>());
+		}
+	}
+	files.write[p_index] = next;
+	resolved_tokens.write[p_index] = next_tokens;
+	resolved_ok.write[p_index] = next_ok;
+	return true;
+}
+
 void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
-	by_name_valid = false;
 	const int existing = _find_file(p_scan.path);
+	if (existing >= 0 && by_name_valid && resolved_valid) {
+		_replace_file(existing, p_scan);
+		return;
+	}
+	by_name_valid = false;
+	resolved_valid = false;
 	if (existing >= 0) {
 		files.write[existing] = p_scan;
 		return;
@@ -357,6 +494,7 @@ void StylesheetVariableIndex::set_file(const StylesheetFileScan &p_scan) {
 
 void StylesheetVariableIndex::remove_file(const String &p_path) {
 	by_name_valid = false;
+	resolved_valid = false;
 	const int existing = _find_file(p_path);
 	if (existing >= 0) {
 		files.remove_at(existing);
@@ -410,9 +548,9 @@ StylesheetVariableIndex::VarRef StylesheetVariableIndex::_lookup(const String &p
 		best[4] = r;
 	};
 	if (by_name_valid) {
-		HashMap<String, Vector<VarRef>>::ConstIterator it = by_name.find(p_name);
-		if (it) {
-			for (const VarRef &r : it->value) {
+		const Vector<VarRef> *declarations = by_name.getptr(p_name);
+		if (declarations) {
+			for (const VarRef &r : *declarations) {
 				consider(r.file, r.variable);
 			}
 		}
@@ -455,9 +593,18 @@ public:
 	int cur_rule = 0;
 	bool failed_by_cycle = false;
 
-	IndexResolver(StylesheetVariableIndex &p_index) :
+	// p_all: every declaration is made again. Otherwise the tables describe the files already, every declaration is taken as resolved,
+	// and the caller marks the ones to make again with invalidate().
+	IndexResolver(StylesheetVariableIndex &p_index, bool p_all = true) :
 			index(p_index) {
 		state.resize(index.files.size());
+		if (!p_all) {
+			for (int i = 0; i < index.files.size(); i++) {
+				state.write[i].resize(index.files[i].variables.size());
+				state.write[i].fill(2);
+			}
+			return;
+		}
 		index.resolved_tokens.resize(index.files.size());
 		index.resolved_ok.resize(index.files.size());
 		for (int i = 0; i < index.files.size(); i++) {
@@ -471,6 +618,12 @@ public:
 				index.resolved_tokens.write[i].write[v].clear();
 			}
 		}
+	}
+
+	void invalidate(int p_file, int p_variable) {
+		state.write[p_file].write[p_variable] = 0;
+		index.resolved_ok.write[p_file].write[p_variable] = 0;
+		index.resolved_tokens.write[p_file].write[p_variable].clear();
 	}
 
 	// False when the declaration is invalid.
@@ -549,22 +702,100 @@ public:
 };
 
 void StylesheetVariableIndex::resolve() {
+	if (by_name_valid && resolved_valid) {
+		if (pending_names.is_empty()) {
+			return;
+		}
+		// Files were replaced in place. What needs resolving again: the declarations of the names that changed, and every declaration
+		// that reads one of those names or the name of another such declaration, to any depth (a var() reads declarations of the
+		// names it names, so nothing else can change). A name a declaration of another file shares is read by the same references.
+		HashMap<String, Vector<VarRef>> readers; // Name read -> the declarations that name it.
+		for (int fi = 0; fi < files.size(); fi++) {
+			const Vector<StylesheetVariable> &vars = files[fi].variables;
+			for (int vi = 0; vi < vars.size(); vi++) {
+				VarRef r;
+				r.file = fi;
+				r.variable = vi;
+				for (const CssToken &t : vars[vi].tokens) {
+					// Any custom property name in the value, a fallback's included, which is a superset of what var() reads.
+					if (t.type == CSS_TOKEN_IDENT && t.value.length() > 2 && t.value.begins_with("--")) {
+						Vector<VarRef> &list = readers[t.value];
+						if (list.is_empty() || list[list.size() - 1].file != fi || list[list.size() - 1].variable != vi) {
+							list.push_back(r);
+						}
+					}
+				}
+			}
+		}
+		Vector<Vector<uint8_t>> dirty;
+		dirty.resize(files.size());
+		for (int fi = 0; fi < files.size(); fi++) {
+			dirty.write[fi].resize(files[fi].variables.size());
+			dirty.write[fi].fill(0);
+		}
+		Vector<VarRef> to_resolve;
+		Vector<String> queue;
+		HashSet<String> queued;
+		auto mark = [&](const VarRef &r) {
+			if (dirty[r.file][r.variable]) {
+				return;
+			}
+			dirty.write[r.file].write[r.variable] = 1;
+			to_resolve.push_back(r);
+			const String &name = files[r.file].variables[r.variable].name;
+			if (!queued.has(name)) {
+				queued.insert(name);
+				queue.push_back(name);
+			}
+		};
+		for (const String &name : pending_names) {
+			const Vector<VarRef> *declarations = by_name.getptr(name);
+			if (declarations) {
+				for (const VarRef &r : *declarations) {
+					mark(r);
+				}
+			}
+			if (!queued.has(name)) {
+				queued.insert(name);
+				queue.push_back(name);
+			}
+		}
+		for (int q = 0; q < queue.size(); q++) {
+			const Vector<VarRef> *list = readers.getptr(queue[q]);
+			if (list) {
+				for (const VarRef &r : *list) {
+					mark(r);
+				}
+			}
+		}
+		pending_names.clear();
+		IndexResolver resolver(*this, false);
+		for (const VarRef &r : to_resolve) {
+			resolver.invalidate(r.file, r.variable);
+		}
+		for (const VarRef &r : to_resolve) {
+			resolver.resolve(r.file, r.variable);
+		}
+		return;
+	}
 	by_name.clear();
 	for (int fi = 0; fi < files.size(); fi++) {
 		for (int vi = 0; vi < files[fi].variables.size(); vi++) {
 			VarRef r;
 			r.file = fi;
 			r.variable = vi;
-			by_name[files[fi].variables[vi].name].push_back(r);
+			by_name.get_or_add(files[fi].variables[vi].name).push_back(r);
 		}
 	}
 	by_name_valid = true;
+	pending_names.clear();
 	IndexResolver resolver(*this);
 	for (int fi = 0; fi < files.size(); fi++) {
 		for (int vi = 0; vi < files[fi].variables.size(); vi++) {
 			resolver.resolve(fi, vi);
 		}
 	}
+	resolved_valid = true;
 }
 
 Vector<StylesheetVariable> StylesheetVariableIndex::get_color_variables() const {

@@ -152,7 +152,7 @@ static void run_html(const Input &p_in) {
 		for (const NodeId n : made) {
 			dom.append_child(ctx, n);
 		}
-		dom.serialize(ctx);
+		(void)dom.serialize(ctx);
 	}
 	// Text, comments and attributes through the DOM API.
 	Bytes ops(p_in.ops);
@@ -173,7 +173,7 @@ static void run_html(const Input &p_in) {
 				dom.destroy_subtree(e);
 				break;
 			default:
-				dom.get_text_content(e);
+				(void)dom.get_text_content(e);
 				break;
 		}
 	}
@@ -247,7 +247,7 @@ static void run_cascade(const Input &p_in) {
 				break;
 			case 6:
 				for (int i = 0; i < 12; i++) {
-					engine.get_computed_value_text(dom, result, el, StringName(fuzz_props[ops.next(18)]));
+					(void)engine.get_computed_value_text(dom, result, el, StringName(fuzz_props[ops.next(18)]));
 				}
 				engine.get_matched_declarations(dom, el);
 				break;
@@ -358,7 +358,7 @@ static void run_layout(const Input &p_in) {
 		view->update_now();
 	}
 	view->process_frame_for_test(0.5);
-	view->get_combined_minimum_size();
+	(void)view->get_combined_minimum_size();
 	memdelete(view);
 }
 

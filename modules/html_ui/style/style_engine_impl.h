@@ -111,7 +111,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
-	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control and for base-select, whose look is its own): the rule applies only for those appearances (see collect_matches()).
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control and for base-select, whose look is its own), :-godot-vertical (16: only where the parent style has a vertical writing mode), :-godot-vertical-lr (32: vertical-lr): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.
@@ -378,6 +378,9 @@ struct StyleEngine::Impl {
 	bool has_pseudo_rules[PSEUDO_ELEMENT_COUNT] = {};
 	TimelineProvider *timeline_provider = nullptr;
 	uint32_t style_serial = 1; // bumped whenever an update changed a style, the sheets or the environment
+	// Something this engine styled (or indexed) was computed from the size of the viewport or from env(): a vw or vh unit, a media query on the
+	// width, the height, the aspect ratio or the orientation (css_viewport_read_count()). Once true it stays true; while false, a resize restyles nothing.
+	bool viewport_dependent = false;
 	uint32_t computed_stamp = 1; // bumped whenever a computed style may have changed: an update that changed one, and any frame of animation
 	bool has_ancestor_deps = false;
 	bool has_structural = false; // A structural pseudo-class (:nth-child, :first-child, :empty...) in any selector.

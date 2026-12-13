@@ -1083,6 +1083,14 @@ void DisplayServerWeb::clipboard_set(const String &p_text) {
 	ERR_FAIL_COND_MSG(err, "Clipboard API is not supported.");
 }
 
+bool DisplayServerWeb::is_dark_mode_supported() const {
+	return true;
+}
+
+bool DisplayServerWeb::is_dark_mode() const {
+	return godot_js_display_is_dark_mode() != 0;
+}
+
 String DisplayServerWeb::clipboard_get() const {
 	godot_js_display_clipboard_get(update_clipboard_callback);
 	return clipboard;

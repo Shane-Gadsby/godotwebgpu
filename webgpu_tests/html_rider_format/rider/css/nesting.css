@@ -1,0 +1,45 @@
+.card {
+    color: red;
+
+    &:hover {
+        color: blue
+    }
+
+    .title {
+        font-weight: bold;
+
+        & > span {
+            margin: 0
+        }
+    }
+}
+
+@media (min-width: 1px) {
+    .a {
+        .b {
+            color: red
+        }
+    }
+}
+
+@supports (display:grid) {
+    .g {
+        display: grid;
+        grid-template-columns:repeat(2, 1fr);
+        grid-template-areas:"a b" "c d"
+    }
+}
+
+@layer base, theme;
+
+@layer base {
+    html {
+        color: red
+    }
+}
+
+@container (min-width:400px) {
+    .c {
+        margin: 0
+    }
+}

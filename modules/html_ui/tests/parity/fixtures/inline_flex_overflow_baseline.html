@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_flex_overflow_baseline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px}
+body{margin:0}
+.r{height:70px;margin:0 0 6px 0}
+.f{display:inline-flex;width:100px;height:60px;background:#eee}
+.g{display:inline-grid;width:100px;height:60px;background:#eee;align-content:start}
+.b{display:inline-block;width:100px;height:60px;background:#eee}
+</style>
+</head>
+<body>
+<div class="r"><span id="x1">x</span><div class="f" id="f1">flex visible</div><div class="f" id="f2" style="overflow:hidden">flex hidden</div><div class="f" id="f3" style="overflow:auto">flex auto</div><div class="f" id="f4" style="overflow:clip">flex clip</div></div>
+<div class="r"><span id="x2">x</span><div class="g" id="g1">grid visible</div><div class="g" id="g2" style="overflow:hidden">grid hidden</div><div class="g" id="g3" style="overflow:scroll">grid scroll</div></div>
+<div class="r"><span id="x3">x</span><div class="b" id="b1">block visible</div><div class="b" id="b2" style="overflow:hidden">block hidden</div><div class="f" id="f5" style="overflow:hidden;align-items:flex-end">flex end</div></div>
+<div class="r"><span id="x4">x</span><div class="f" id="f6" style="overflow:hidden"><div id="f6c" style="margin-top:20px">second line item</div></div><div class="f" id="f7" style="overflow:hidden;flex-direction:column;justify-content:flex-end">column end</div></div>
+</body>
+</html>

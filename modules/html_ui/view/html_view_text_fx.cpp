@@ -106,6 +106,7 @@ struct Walk {
 		int end;
 	};
 	Vector<Run> runs;
+	Vector<Run> effect_runs; // elements with an effect and no typewriter, in the text of a typewriter and not inside a nested one
 	NodeId root_node = INVALID_NODE;
 	int nested_depth = 0;
 
@@ -113,13 +114,30 @@ struct Walk {
 			view(p_view), dom(p_dom), tree(p_tree), frame(p_frame), root_index(p_root_index), before_boxes(p_before), after_boxes(p_after) {}
 
 	// The text of a ::before or ::after box, in order.
-	void add_generated(const HashMap<NodeId, LocalVector<BoxId>> &p_map, NodeId p_element) {
+	// A pseudo-element with a typewriter of its own is a root of its own (keyed by its element and p_flag), nested in this one when this
+	// one has a typewriter; one with an effect only is an effect run.
+	void add_generated(const HashMap<NodeId, LocalVector<BoxId>> &p_map, NodeId p_element, NodeId p_flag) {
 		HashMap<NodeId, LocalVector<BoxId>>::ConstIterator it = p_map.find(p_element);
 		if (!it) {
 			return;
 		}
 		for (const BoxId top : it->value) {
+			const ComputedStyle *cs = top < tree.boxes.size() ? tree.boxes[top].style : nullptr;
+			const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
+			const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
+			const int start = chars;
+			if (nested) {
+				nested_depth++;
+			}
 			generated_text(top, 0);
+			if (nested) {
+				nested_depth--;
+				if (nested_depth == 0 && chars > start) {
+					runs.push_back({ p_element | p_flag, start, chars });
+				}
+			} else if (effect && chars > start) {
+				effect_runs.push_back({ p_element | p_flag, start, chars });
+			}
 		}
 	}
 
@@ -154,6 +172,9 @@ struct Walk {
 			return;
 		}
 		if (wait) {
+			if (nested_depth > 0) {
+				return; // a wait inside the text of a nested typewriter is that one's
+			}
 			if (waits.is_empty() || waits[waits.size() - 1] != chars) {
 				waits.push_back(chars);
 			}
@@ -256,7 +277,7 @@ struct Walk {
 		if (p_depth > 256 || too_big) {
 			return;
 		}
-		add_generated(before_boxes, p_node);
+		add_generated(before_boxes, p_node, ROOT_KEY_BEFORE);
 		for (NodeId c = dom.get(p_node).first_child; c != INVALID_NODE && !too_big; c = dom.get(c).next_sibling) {
 			const HtmlUI::Node &cn = dom.get(c);
 			if (cn.internal) {
@@ -275,6 +296,7 @@ struct Walk {
 				HashMap<NodeId, BoxId>::ConstIterator cb = tree.node_to_box.find(c);
 				const ComputedStyle *cs = cb && cb->value < tree.boxes.size() ? tree.boxes[cb->value].style : nullptr;
 				const bool nested = cs && cs->typewriter_interval > 0.0f && root_node != INVALID_NODE;
+				const bool effect = cs && cs->typewriter_interval <= 0.0f && cs->text_effect.is_valid() && root_node != INVALID_NODE && nested_depth == 0;
 				const int start = chars;
 				if (nested) {
 					nested_depth++;
@@ -285,11 +307,13 @@ struct Walk {
 					if (nested_depth == 0 && chars > start) {
 						runs.push_back({ c, start, chars });
 					}
+				} else if (effect && chars > start) {
+					effect_runs.push_back({ c, start, chars });
 				}
 				add_pause(c);
 			}
 		}
-		add_generated(after_boxes, p_node);
+		add_generated(after_boxes, p_node, ROOT_KEY_AFTER);
 	}
 };
 
@@ -297,8 +321,20 @@ struct Walk {
 
 // ---- Style and structure ----
 
+const ComputedStyle *TextFx::_style_of_root(HtmlView &p_view, NodeId p_key) const {
+	if (root_key_node(p_key) == p_key) {
+		return p_view._style_of(p_key);
+	}
+	HashMap<NodeId, BoxId>::ConstIterator it = pseudo_box.find(p_key);
+	return it && it->value < p_view.layout_tree.boxes.size() ? p_view.layout_tree.boxes[it->value].style : nullptr;
+}
+
+bool TextFx::_alive(const HtmlView &p_view, NodeId p_key, uint32_t p_generation) const {
+	return p_view.dom.is_alive(root_key_node(p_key), p_generation);
+}
+
 void TextFx::_read_style(HtmlView &p_view, NodeId p_node, Root &r_root, bool &r_changed) {
-	const ComputedStyle *st = p_view._style_of(p_node);
+	const ComputedStyle *st = _style_of_root(p_view, p_node);
 	if (!st) {
 		return;
 	}
@@ -337,10 +373,18 @@ void TextFx::_restart(HtmlView &p_view, Root &r_root) {
 	// The typewriters nested in it start again too, and wait for it to reach them.
 	for (Delegate &d : r_root.delegates) {
 		d.synced = 0;
-		HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+		HashMap<NodeId, Root>::Iterator it = _alive(p_view, d.node, d.generation) ? roots.find(d.node) : roots.end();
 		if (it && it->value.built && &it->value != &r_root) {
 			_restart(p_view, it->value);
 			it->value.held = true;
+		}
+	}
+	// The effects in its text start again with it.
+	for (const Delegate &d : r_root.effect_runs) {
+		HashMap<NodeId, Root>::Iterator it = _alive(p_view, d.node, d.generation) ? roots.find(d.node) : roots.end();
+		if (it && it->value.built && &it->value != &r_root) {
+			it->value.elapsed = 0.0;
+			it->value.settled = false;
 		}
 	}
 }
@@ -349,8 +393,15 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	Walk w(p_view, p_view.dom, p_view.layout_tree, frame, p_root_index, before_boxes, after_boxes);
 	w.unit = r_root.unit;
 	w.root_node = r_root.typewriter ? p_node : INVALID_NODE; // only a typewriter hands its text over to nested ones
-	w.walk(p_node, 0);
-	w.add_pause(p_node); // a pause on the root itself comes after all of its text: nothing to do
+	if (root_key_node(p_node) != p_node) {
+		HashMap<NodeId, BoxId>::ConstIterator pb = pseudo_box.find(p_node);
+		if (pb) {
+			w.generated_text(pb->value, 0); // the text of a ::before or ::after
+		}
+	} else {
+		w.walk(p_node, 0);
+		w.add_pause(p_node); // a pause on the root itself comes after all of its text: nothing to do
+	}
 	const bool first = !r_root.built;
 	const bool text_changed = !first && r_root.text_hash != w.hash;
 	r_root.boxes.clear();
@@ -370,11 +421,9 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	r_root.text_hash = w.hash;
 	r_root.waits.clear();
 	for (int i = 0; i < w.waits.size(); i++) {
-		bool inside = false; // a wait inside the text of a nested typewriter is that one's
-		for (const Walk::Run &run : w.runs) {
-			inside = inside || (w.waits[i] > run.start && w.waits[i] < run.end);
-		}
-		if (w.waits[i] > 0 && w.waits[i] < w.chars && !inside) {
+		// (A wait inside the text of a nested typewriter never gets here: the walk leaves it to that one. A wait at the very start is
+		// the typewriter's own, held before its first grapheme.)
+		if (w.waits[i] >= 0 && w.waits[i] < w.chars) {
 			r_root.waits.push_back(w.waits[i]);
 		}
 	}
@@ -384,7 +433,7 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 	for (const Walk::Run &run : w.runs) {
 		Delegate d;
 		d.node = run.node;
-		d.generation = p_view.dom.get(run.node).generation;
+		d.generation = p_view.dom.get(root_key_node(run.node)).generation;
 		d.start = run.start;
 		d.end = run.end;
 		for (const Delegate &o : old_delegates) {
@@ -394,6 +443,16 @@ void TextFx::_build_root(HtmlView &p_view, NodeId p_node, Root &r_root, int p_ro
 			}
 		}
 		r_root.delegates.push_back(d);
+	}
+	// The effects in its text: their clocks run from the reveal of their first glyph.
+	r_root.effect_runs.clear();
+	for (const Walk::Run &run : w.effect_runs) {
+		Delegate d;
+		d.node = run.node;
+		d.generation = p_view.dom.get(root_key_node(run.node)).generation;
+		d.start = run.start;
+		d.end = run.end;
+		r_root.effect_runs.push_back(d);
 	}
 	// The schedule: when each unit appears, from the style of its own text, the pauses of the root and of its elements. The text of a
 	// nested typewriter takes no time here: it is typed by that one, and this one goes on when it is done.
@@ -528,7 +587,7 @@ void TextFx::_link_nested(HtmlView &p_view) {
 	for (KeyValue<NodeId, Root> &kv : roots) {
 		for (const Delegate &d : kv.value.delegates) {
 			HashMap<NodeId, Root>::Iterator it = roots.find(d.node);
-			if (!it || !p_view.dom.is_alive(d.node, d.generation)) {
+			if (!it || !_alive(p_view, d.node, d.generation)) {
 				continue;
 			}
 			nested.insert(d.node);
@@ -536,6 +595,24 @@ void TextFx::_link_nested(HtmlView &p_view) {
 				it->value.parent = kv.key;
 				it->value.held = it->value.typewriter && !kv.value.finished && kv.value.revealed <= d.start;
 			}
+		}
+	}
+	// The effects in a typewriter's text take their clock from its reveal.
+	HashSet<NodeId> clocked;
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		for (const Delegate &d : kv.value.effect_runs) {
+			HashMap<NodeId, Root>::Iterator it = roots.find(d.node);
+			if (!it || it->value.typewriter || !_alive(p_view, d.node, d.generation) || &it->value == &kv.value) {
+				continue;
+			}
+			clocked.insert(d.node);
+			it->value.clock_parent = kv.key;
+			it->value.clock_start = d.start;
+		}
+	}
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		if (kv.value.clock_parent != INVALID_NODE && !clocked.has(kv.key)) {
+			kv.value.clock_parent = INVALID_NODE;
 		}
 	}
 	for (KeyValue<NodeId, Root> &kv : roots) {
@@ -564,15 +641,28 @@ void TextFx::_refresh_frame() {
 const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
 	const LayoutTree &t = p_view.layout_tree;
 	Vector<NodeId> found;
+	pseudo_box.clear();
 	for (uint32_t i = 0; i < t.boxes.size(); i++) {
 		const Box &b = t.boxes[i];
-		if (b.node == INVALID_NODE || b.type == BOX_TEXT || b.pseudo != PSEUDO_ELEMENT_NONE || !b.style) {
+		if (b.node == INVALID_NODE || b.type == BOX_TEXT || !b.style) {
 			continue;
 		}
 		if (!b.style->text_effect.is_valid() && b.style->typewriter_interval <= 0.0f) {
 			continue;
 		}
 		if (!p_view.dom.is_alive(b.node) || p_view.dom.get(b.node).type != NODE_ELEMENT) {
+			continue;
+		}
+		if (b.pseudo == PSEUDO_ELEMENT_BEFORE || b.pseudo == PSEUDO_ELEMENT_AFTER) {
+			// A ::before or ::after with a typewriter or effects of its own: a root, keyed by its element and which one it is.
+			const NodeId key = b.node | (b.pseudo == PSEUDO_ELEMENT_BEFORE ? ROOT_KEY_BEFORE : ROOT_KEY_AFTER);
+			if (!pseudo_box.has(key)) {
+				pseudo_box[key] = (BoxId)i;
+				found.push_back(key);
+			}
+			continue;
+		}
+		if (b.pseudo != PSEUDO_ELEMENT_NONE) {
 			continue;
 		}
 		HashMap<NodeId, BoxId>::ConstIterator it = t.node_to_box.find(b.node);
@@ -599,7 +689,7 @@ const TextFxFrame *TextFx::sync(HtmlView &p_view, bool p_laid_out) {
 		set_changed = true;
 	}
 	for (const NodeId node : found) {
-		const uint32_t generation = p_view.dom.get(node).generation;
+		const uint32_t generation = p_view.dom.get(root_key_node(node)).generation;
 		HashMap<NodeId, Root>::Iterator it = roots.find(node);
 		if (!it || it->value.generation != generation) {
 			Root fresh;
@@ -642,12 +732,13 @@ void TextFx::clear() {
 // ---- Time ----
 
 void TextFx::_queue(const HtmlView &p_view, NodeId p_node, const String &p_type, const String &p_key, int p_index, float p_progress) {
-	if (!p_view.dom.is_alive(p_node)) {
+	const NodeId element = root_key_node(p_node); // (a pseudo-element's events go to its element)
+	if (!p_view.dom.is_alive(element)) {
 		return;
 	}
 	PendingEvent e;
-	e.node = p_node;
-	e.generation = p_view.dom.get(p_node).generation;
+	e.node = element;
+	e.generation = p_view.dom.get(element).generation;
 	e.type = p_type;
 	e.key = p_key;
 	e.index = p_index;
@@ -691,7 +782,7 @@ void TextFx::_reveal_to(HtmlView &p_view, NodeId p_node, Root &r_root, int p_to,
 void TextFx::_finish(HtmlView &p_view, NodeId p_node, Root &r_root, const String &p_how) {
 	// The typewriters nested in the text are done with it.
 	for (const Delegate &d : r_root.delegates) {
-		HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+		HashMap<NodeId, Root>::Iterator it = _alive(p_view, d.node, d.generation) ? roots.find(d.node) : roots.end();
 		if (it && it->value.built && it->value.typewriter && !it->value.finished && &it->value != &r_root) {
 			if (!it->value.started) {
 				it->value.started = true;
@@ -716,7 +807,7 @@ bool TextFx::_delegate_active(HtmlView &p_view, const Root &p_root, int &r_index
 		return false;
 	}
 	const Delegate &d = p_root.delegates[p_root.next_delegate];
-	if (p_root.revealed != d.start || !p_view.dom.is_alive(d.node, d.generation)) {
+	if (p_root.revealed != d.start || !_alive(p_view, d.node, d.generation)) {
 		return false;
 	}
 	HashMap<NodeId, Root>::ConstIterator it = roots.find(d.node);
@@ -760,7 +851,7 @@ void TextFx::_advance(HtmlView &p_view, NodeId p_node, Root &r_root, double p_de
 				_reveal_to(p_view, p_node, r_root, to, true); // what comes before it
 			}
 			Delegate &d = r_root.delegates.write[r_root.next_delegate];
-			HashMap<NodeId, Root>::Iterator it = p_view.dom.is_alive(d.node, d.generation) ? roots.find(d.node) : roots.end();
+			HashMap<NodeId, Root>::Iterator it = _alive(p_view, d.node, d.generation) ? roots.find(d.node) : roots.end();
 			Root *child = it && it->value.built && it->value.typewriter && &it->value != &r_root ? &it->value : nullptr;
 			if (child && child->held) {
 				child->held = false;
@@ -815,7 +906,7 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 	Vector<NodeId> blips;
 	for (KeyValue<NodeId, Root> &kv : roots) {
 		Root &r = kv.value;
-		if (!r.built || !p_view.dom.is_alive(kv.key, r.generation)) {
+		if (!r.built || !_alive(p_view, kv.key, r.generation)) {
 			continue;
 		}
 		if (reduced) {
@@ -828,6 +919,9 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 		}
 		if (r.held) {
 			continue; // nested in a typewriter that has not got to it yet
+		}
+		if (r.clock_parent != INVALID_NODE) {
+			continue; // an effect in a typewriter's text: its clock is set below, from when the typewriter revealed it
 		}
 		r.elapsed += p_delta;
 		const int before = r.revealed;
@@ -849,6 +943,32 @@ void TextFx::tick(HtmlView &p_view, double p_delta) {
 			paint = true;
 			if (r.settle_end >= 0.0 && r.elapsed >= r.settle_end && (!r.typewriter || r.finished)) {
 				r.settled = true; // this is the last frame it changes
+			}
+		}
+	}
+	// The effects in the text of a typewriter run from the moment it revealed their first glyph, not from when the page was built.
+	for (KeyValue<NodeId, Root> &kv : roots) {
+		const Root &t = kv.value;
+		if (!t.built || reduced || !_alive(p_view, kv.key, t.generation)) {
+			continue;
+		}
+		for (const Delegate &d : t.effect_runs) {
+			HashMap<NodeId, Root>::Iterator it = _alive(p_view, d.node, d.generation) ? roots.find(d.node) : roots.end();
+			if (!it || !it->value.built || it->value.clock_parent != kv.key) {
+				continue;
+			}
+			Root &e = it->value;
+			double want = 0.0;
+			if (t.finished || t.revealed > d.start) {
+				const float at = d.start < t.revealed_at.size() ? t.revealed_at[d.start] : 0.0f;
+				want = MAX(0.0, t.elapsed - (double)at);
+			}
+			e.elapsed = want;
+			if (e.program.is_valid() && e.program->uses_elapsed && !e.settled && want > 0.0) {
+				paint = true;
+				if (e.settle_end >= 0.0 && e.elapsed >= e.settle_end) {
+					e.settled = true;
+				}
 			}
 		}
 	}
@@ -882,11 +1002,11 @@ void TextFx::flush_events(HtmlView &p_view) {
 // ---- The API ----
 
 TextFx::Root *TextFx::_root(const HtmlView &p_view, NodeId p_node) {
-	if (p_node == INVALID_NODE || !p_view.dom.is_alive(p_node)) {
+	if (p_node == INVALID_NODE || !p_view.dom.is_alive(root_key_node(p_node))) {
 		return nullptr;
 	}
 	HashMap<NodeId, Root>::Iterator it = roots.find(p_node);
-	if (!it || it->value.generation != p_view.dom.get(p_node).generation || !it->value.built) {
+	if (!it || it->value.generation != p_view.dom.get(root_key_node(p_node)).generation || !it->value.built) {
 		return nullptr;
 	}
 	return &it->value;

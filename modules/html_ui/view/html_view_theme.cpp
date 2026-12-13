@@ -32,6 +32,8 @@
 #include "html_view.h"
 
 #include "core/templates/hash_set.h"
+#include "scene/main/window.h"
+#include "scene/resources/theme.h"
 #include "scene/theme/theme_db.h"
 
 // The project theme's items as CSS custom properties: var(--theme-Button-font_color) reads the font_color of Button the way a
@@ -129,6 +131,71 @@ void HtmlView::_on_theme_variant_changed(const String &p_variant) {
 	queue_update();
 }
 
+void HtmlView::set_theme_variant(const String &p_variant) {
+	const String variant = p_variant.strip_edges();
+	if (variant == theme_variant) {
+		return;
+	}
+	theme_variant = variant;
+	queue_update();
+}
+
+// The variant of the nearest Theme above the page that names one, the page's own first. Windows and Controls are the nodes that
+// carry a Theme; the project's own variant (ThemeDB) is what is left when none does.
+String HtmlView::_get_effective_theme_variant() const {
+	if (!theme_variant.is_empty()) {
+		return theme_variant;
+	}
+	for (const Node *n = this; n; n = n->get_parent()) {
+		Ref<Theme> theme;
+		if (const Control *c = Object::cast_to<Control>(n)) {
+			theme = c->get_theme();
+		} else if (const Window *w = Object::cast_to<Window>(n)) {
+			theme = w->get_theme();
+		}
+		if (theme.is_valid() && !theme->get_stylesheet_variant().is_empty()) {
+			return theme->get_stylesheet_variant();
+		}
+	}
+	return ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_effective_theme_variant() : String();
+}
+
+PackedStringArray HtmlView::get_theme_variants() const {
+	HashSet<String> names;
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (e.sheet && e.sheet != (theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr) && e.sheet != (style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr)) {
+			ThemeStylesheet::collect_variants(*e.sheet, names);
+		}
+	}
+	Vector<String> sorted;
+	for (const String &name : names) {
+		sorted.push_back(name);
+	}
+	sorted.sort();
+	PackedStringArray out;
+	for (const String &name : sorted) {
+		out.push_back(name);
+	}
+	return out;
+}
+
+void HtmlView::collect_font_faces(Vector<StylesheetFontFace> &r_faces) const {
+	for (const StyleSheetEntry &e : sheet_entries) {
+		if (e.sheet && e.sheet != (theme_variables_sheet.is_valid() ? &theme_variables_sheet->get_data() : nullptr) && e.sheet != (style_overrides_sheet.is_valid() ? &style_overrides_sheet->get_data() : nullptr) && e.sheet->source.contains("@font-face")) {
+			StylesheetVariables::scan_font_faces(*e.sheet, e.sheet->source_path.is_empty() ? _document_path() : e.sheet->source_path, r_faces);
+		}
+	}
+}
+
+// What ThemeDB::get_theme_variants() adds for the pages on screen.
+void HtmlView::collect_page_theme_variants(HashSet<String> &r_variants) {
+	for (const HtmlView *view : get_live_views()) {
+		for (const String &name : view->get_theme_variants()) {
+			r_variants.insert(name);
+		}
+	}
+}
+
 void HtmlView::_on_root_font_scale_changed(float p_scale) {
 	queue_update();
 }
@@ -141,7 +208,8 @@ void HtmlView::_sync_theme_variant_attribute() {
 		return;
 	}
 	static const StringName attribute("data-theme");
-	const String want = ThemeDB::get_singleton() ? ThemeDB::get_singleton()->get_effective_theme_variant() : String();
+	const String want = _get_effective_theme_variant();
+	seen_theme_variant = want;
 	if (want.is_empty()) {
 		if (variant_attr_applied) {
 			if (variant_attr_had_author) {

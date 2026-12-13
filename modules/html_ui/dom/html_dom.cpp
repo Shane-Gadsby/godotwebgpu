@@ -268,6 +268,19 @@ void Dom::_mark_dirty_up(NodeId p_node, uint8_t p_flags) {
 	}
 }
 
+// A child came or went: the parent's own box is what it was, only its list of children changed (DIRTY_CHILD_LIST), and what is above
+// it learns that something below changed, as ever.
+void Dom::_mark_child_list_dirty(NodeId p_parent) {
+	if (!is_alive(p_parent)) {
+		return;
+	}
+	constexpr uint8_t up = DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE;
+	nodes[p_parent].dirty |= up | DIRTY_CHILD_LIST;
+	for (NodeId p = nodes[p_parent].parent; p != INVALID_NODE; p = nodes[p].parent) {
+		nodes[p].dirty |= up;
+	}
+}
+
 void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	for (NodeId n = p_root; n != INVALID_NODE; n = next_in_tree_order(n, p_root)) {
 		nodes[n].dirty |= p_flags | ((p_flags & DIRTY_STYLE) ? DIRTY_CHILD_STYLE : 0) | ((p_flags & DIRTY_LAYOUT) ? DIRTY_LAYOUT_SELF : 0);
@@ -523,7 +536,7 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 		_mark_siblings_style_dirty(p_parent, p_child);
 	}
 	nodes[p_parent].dirty |= DIRTY_CHILDREN_CHANGED;
-	_mark_dirty_up(p_parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	_mark_child_list_dirty(p_parent);
 	if (track_tree_changes) {
 		_log_invalidation(p_parent, INVALIDATE_TREE, StringName());
 	}
@@ -551,7 +564,7 @@ void Dom::remove_child(NodeId p_child) {
 		_mark_siblings_style_dirty(parent, INVALID_NODE);
 	}
 	nodes[parent].dirty |= DIRTY_CHILDREN_CHANGED;
-	_mark_dirty_up(parent, DIRTY_LAYOUT | DIRTY_PAINT | DIRTY_CHILD_STYLE);
+	_mark_child_list_dirty(parent);
 	if (track_tree_changes) {
 		_log_invalidation(parent, INVALIDATE_TREE, StringName());
 	}

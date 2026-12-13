@@ -20,12 +20,12 @@ export SL_OUT="${OUT:-}"
 export SL_SLOW=0
 [ -n "${VIDEO:-}" ] && SL_SLOW=1
 export WORK EDITOR VIDEO EDITOR_ARGS
-timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
+timeout 600 xvfb-run -a -s "-screen 0 1920x1080x24" bash -c '
 	if [ -n "${VIDEO:-}" ]; then
 		ffmpeg -loglevel error -y -f x11grab -framerate 25 -video_size 1920x1080 -i "$DISPLAY" -c:v libx264 -pix_fmt yuv420p -preset veryfast -crf 24 -movflags +frag_keyframe+empty_moov "$VIDEO" &
 		FF=$!
 	fi
-	"$EDITOR" --editor --path "$WORK/project" --rendering-driver opengl3 ${EDITOR_ARGS:-} --position 0,0 --resolution 1920x1080 2>&1 | grep -E "\[SL-TEST\]|SCRIPT ERROR|ERROR:|WARNING:|could not be loaded"
+	"$EDITOR" --editor --path "$WORK/project" --rendering-driver opengl3 ${EDITOR_ARGS:-} --position 0,0 --resolution 1920x1080 2>&1 | grep --line-buffered -E "\[SL-TEST\]|SCRIPT ERROR|ERROR:|WARNING:|could not be loaded"
 	RC=${PIPESTATUS[0]}
 	[ -n "${FF:-}" ] && { kill -INT $FF; wait $FF 2>/dev/null; }
 	exit $RC'

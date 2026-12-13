@@ -55,8 +55,22 @@ struct LangFormatOptions {
 	int max_line_length = 120; // Where text and attributes wrap; 0 never wraps.
 	int html_blank_lines_max = 2; // The most blank lines kept between two things in HTML. More are removed.
 	int css_blank_lines_max = 2;
-	int css_blank_lines_between_rules_min = 0; // Blank lines added after a rule when there are fewer. Rider adds none.
+	int css_blank_lines_between_rules_min = 1; // Blank lines added after a rule when there are fewer. Rider adds one (BLANK_LINES_BETWEEN_BLOCKS).
 	String html_no_indent_children = "html, body, thead, tbody, tfoot"; // Rider's "Do not indent children of".
+	// The rest of Rider's HTML code style (Settings, Editor, Code Style, HTML, Other), as comma separated tag lists and flags.
+	String html_inline_elements = "a,abbr,acronym,b,basefont,bdo,big,br,cite,code,dfn,em,font,i,img,input,kbd,label,q,s,samp,select,small,span,strike,strong,sub,sup,textarea,tt,u,var"; // "Inline elements".
+	String html_dont_break_if_inline_content = "title,h1,h2,h3,h4,h5,h6,p"; // "Don't break if inline content".
+	String html_keep_whitespaces_inside = "span,pre,textarea"; // "Keep white spaces inside".
+	String html_insert_new_line_before = "body,div,p,form,h1,h2,h3"; // "Insert new line before".
+	String html_remove_new_line_before = "br"; // "Remove new line before".
+	bool html_keep_line_breaks = true; // "Keep line breaks".
+	bool html_keep_line_breaks_in_text = true; // "Keep line breaks in text".
+	bool html_align_attributes = true; // "Align attributes".
+	// True keeps the page rendering as it did: no white space is added where it would show (between text and an element that may leave
+	// the flow, between inline things, in a page that makes elements inline) and none that shows is removed. False lays the page out
+	// exactly as Rider does, whatever that does to the page.
+	bool html_render_safe = true;
+	int continuation_indent = 8; // Columns a wrapped attribute is indented by when no attribute is there to align with.
 	LangHexCase hex_case = HEX_CASE_KEEP;
 	String eol; // "\n" or "\r\n"; empty keeps the first line break of the text.
 	int final_newline = -1; // -1 keeps whether the text ends in a line break, 0 removes it, 1 makes it exactly one.
@@ -70,6 +84,14 @@ struct LangFormatAnchor {
 	int length = 0;
 };
 
+struct LangFormatPiece {
+	int src_begin = 0;
+	int src_end = 0;
+	int text_begin = 0;
+	int text_end = 0;
+	String text;
+};
+
 struct LangFormatResult {
 	Error error = OK;
 	String message; // Why it could not format.
@@ -79,12 +101,10 @@ struct LangFormatResult {
 
 	Vector<LangFormatAnchor> anchors; // Of the whole formatted text, sorted.
 	HashSet<int> gap_breaks; // The anchors that a line break follows in the original, before the next anchor.
-	// With line ranges: the original [src_begin, src_end) was replaced by [out_begin, out_end) of the whole formatted text, which
-	// is [src_begin, src_begin + out_end - out_begin) of `text`. -1 when the whole text was formatted.
-	int merge_src_begin = -1;
-	int merge_src_end = -1;
-	int merge_out_begin = -1;
-	int merge_out_end = -1;
+	// With line ranges: the pieces of the original that were laid out again, [src_begin, src_end) of the original being
+	// [text_begin, text_end) of `text`; the rest of the text is as it was. Empty when the whole text was formatted. The anchors of a
+	// ranged result are those inside the pieces, with offsets into `text`.
+	Vector<LangFormatPiece> pieces;
 
 	// Where an offset of the text that was formatted is in `text`: inside a token the same place in it, in white space the end of the
 	// token before (the start of the next one when a line break lies between).

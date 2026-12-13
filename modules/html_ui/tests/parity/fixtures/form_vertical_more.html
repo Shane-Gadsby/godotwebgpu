@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_vertical_more</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.w{width:700px;height:330px;padding:10px;margin-bottom:10px}
+.w>*{margin:0 6px 6px 0}
+#rl{writing-mode:vertical-rl}
+#slr{writing-mode:sideways-lr}
+#srl{writing-mode:sideways-rl}
+#rtl{writing-mode:vertical-rl;direction:rtl}
+</style>
+</head>
+<body>
+<div class="w" id="rl"><input id="n1" type="number" value="42"><input id="s1" type="search" value="find"><input id="p1" type="password" value="secret"><input id="b1" type="button" value="Push"><input id="u1" type="submit"><input id="e1" type="email" placeholder="mail"><textarea id="ta1" rows="3" cols="10" wrap="off">x</textarea></div>
+<div class="w" id="slr"><input id="t2" value="hello"><button id="b2">Go</button><select id="s2"><option>One<option>Two</select><textarea id="ta2" rows="2" cols="6">abc</textarea></div>
+<div class="w" id="srl"><input id="t3" value="hello"><button id="b3">Go</button><select id="s3"><option>One<option>Two</select><textarea id="ta3" rows="2" cols="6">abc</textarea></div>
+<div class="w" id="rtl"><input id="t4" value="hello"><button id="b4">Go</button><select id="s4"><option>One<option>Two</select><textarea id="ta4" rows="2" cols="6">abc</textarea></div>
+</body>
+</html>

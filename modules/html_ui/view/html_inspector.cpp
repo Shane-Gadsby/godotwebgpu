@@ -340,6 +340,13 @@ void Inspector::handle_message(const String &p_message, const Array &p_args, Vec
 		if (v && n != INVALID_NODE) {
 			v->highlight_node(n, hover);
 		}
+	} else if (p_message == "force_state") {
+		// [view, node, hover, active, focus]: the Styles pane's :hov menu in the editor's debugger tab. A node of -1 lets go.
+		HtmlView *v = _view_arg(p_args, 0);
+		const NodeId n = _node_arg(v, p_args, 1);
+		if (v) {
+			v->set_forced_node_state(n, p_args.size() > 2 && bool(p_args[2]), p_args.size() > 3 && bool(p_args[3]), p_args.size() > 4 && bool(p_args[4]));
+		}
 	} else if (p_message == "edit") {
 		HtmlView *v = _view_arg(p_args, 0);
 		const NodeId n = _node_arg(v, p_args, 1);

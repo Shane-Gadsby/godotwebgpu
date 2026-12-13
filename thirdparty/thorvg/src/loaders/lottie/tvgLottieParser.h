@@ -99,6 +99,7 @@ private:
     LottieOffsetPath* parseOffsetPath();
     LottiePuckerBloat* parsePuckerBloat();
     LottieZigZag* parseZigZag();
+    LottieMergePath* parseMergePath();
     LottieFont* parseFont();
     void parseFontData(LottieFont* font, const char* data);
     LottieMarker* parseMarker();

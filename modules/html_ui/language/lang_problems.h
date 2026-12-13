@@ -42,7 +42,7 @@
 // The kinds, by code (a quick fix keys on the code, so the codes are stable):
 //   error        css.syntax, css.invalid-selector, css.unclosed-comment, html.unterminated-tag, html.unterminated-attribute,
 //                html.unterminated-comment, html.interpolation-unclosed, html.interpolation-empty
-//   warning      css.unknown-property, css.unsupported-property, css.invalid-value, css.unsupported-at-rule, css.unknown-variable,
+//   warning      css.unknown-property, css.unsupported-property, css.invalid-value, css.unsupported-at-rule, css.unknown-media-feature, css.unknown-variable,
 //                css.unknown-keyframes, css.duplicate-property (the same value twice), html.unknown-binding, html.unknown-handler,
 //                html.unknown-component, html.unknown-id, html.unclosed-tag, html.duplicate-attribute, html.unexpected-end-tag,
 //                html.empty-handler, html.empty-binding, css.low-contrast (task 276)
@@ -58,6 +58,8 @@ struct LangProblemOptions {
 	bool unused_rules = true;
 	// The same property twice in one rule.
 	bool duplicate_properties = true;
+	// A url(), @import, src or href that names a file of the project that is not there (`css.missing-file`, `html.missing-file`).
+	bool missing_files = true;
 };
 
 // What the document has wrong, sorted by position. p_snapshot is the project's index (null while it has not been scanned: the
@@ -72,9 +74,17 @@ Vector<LangDiagnostic> lang_find_problems(const LangDocument &p_doc, const Proje
 Vector<String> lang_get_ignored_codes(const LangDocument &p_doc);
 
 // One Alt+Enter action: edits against the text the document was made from, and where the caret goes afterwards.
+// An edit of another file of the project (a fix that writes a rule into a linked style sheet, or a method into the page's script). The
+// offsets are of the text the index holds for that file; the editor checks it is still that text before writing.
+struct LangFileEdit {
+	String file;
+	SourceEdit edit;
+};
+
 struct LangQuickFix {
 	String title;
 	Vector<SourceEdit> edits;
+	Vector<LangFileEdit> file_edits; // Instead of `edits`, or with them.
 	int caret = -1; // Offset in the text after the edits; -1 leaves the caret where it was (moved by the edits).
 	bool is_suppress = false; // The "ignore in this file" action: listed last.
 };

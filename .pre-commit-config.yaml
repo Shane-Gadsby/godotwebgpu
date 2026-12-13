@@ -184,6 +184,8 @@ repos:
         language: node
         entry: svgo
         files: \.svg$
+        # A mask or pattern only another file refers to (mask-image: url(x.svg#id)) looks unused to svgo.
+        exclude: ^modules/html_ui/tests/pixel/art/mask_defs\.svg$
         args: [--quiet, --config, misc/utility/svgo.config.mjs]
         additional_dependencies: [svgo@4.0.1]
 

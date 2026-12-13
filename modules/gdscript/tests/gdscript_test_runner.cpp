@@ -48,6 +48,7 @@
 #include "core/string/string_builder.h"
 #include "scene/resources/packed_scene.h"
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
 
 namespace GDScriptTests {
 
@@ -111,7 +112,18 @@ void init_autoloads() {
 	}
 }
 
+// The resource path the test run started with, kept while a language test has `res://` pointed at its own folder, so
+// finish_language() can give it back: later tests (the HTML UI ones read `res://modules/html_ui/tests/...`) must not
+// depend on which test ran before them. ProjectSettings::setup() keeps a res:// it already has, so only the test
+// accessor can put it back. A String, not a Ref or Object: nothing here outlives ObjectDB.
+static String saved_resource_path;
+static bool resource_path_saved = false;
+
 void init_language(const String &p_base_path) {
+	if (!resource_path_saved) {
+		saved_resource_path = TestProjectSettingsInternalsAccessor::resource_path();
+		resource_path_saved = true;
+	}
 	// Setup project settings since it's needed by the languages to get the global scripts.
 	// This also sets up the base resource path.
 	Error err = ProjectSettings::get_singleton()->setup(p_base_path, String(), true);
@@ -128,6 +140,10 @@ void init_language(const String &p_base_path) {
 void finish_language() {
 	GDScriptLanguage::get_singleton()->finish();
 	ScriptServer::global_classes_clear();
+	if (resource_path_saved) {
+		resource_path_saved = false;
+		TestProjectSettingsInternalsAccessor::resource_path() = saved_resource_path;
+	}
 }
 
 StringName GDScriptTestRunner::test_function_name;

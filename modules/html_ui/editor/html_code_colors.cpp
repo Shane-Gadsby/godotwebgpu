@@ -31,8 +31,10 @@
 #include "html_code_colors.h"
 
 #include "../theme/theme_stylesheet.h"
+#include "editor_html_language.h"
 #include "html_code_completion.h"
 #include "html_code_editor.h"
+#include "style_files.h"
 #include "stylesheet_colors.h"
 
 #include "core/input/input_event.h"
@@ -122,6 +124,9 @@ void HtmlCodeColors::_attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) {
 	if (EditorStylesheetColors *project = EditorStylesheetColors::get_singleton()) {
 		project->connect(SNAME("changed"), callable_mp(this, &HtmlCodeColors::_project_variables_changed));
 	}
+	if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+		language->connect(SNAME("index_changed"), callable_mp(this, &HtmlCodeColors::_index_changed));
+	}
 	if (owner->get_document().is_valid()) {
 		_rebuild();
 	}
@@ -147,6 +152,24 @@ void HtmlCodeColors::_document_changed() {
 void HtmlCodeColors::_rebuild_later() {
 	rebuild_pending = false;
 	_rebuild();
+}
+
+void HtmlCodeColors::_index_changed() {
+	// The contrast of a page reads the style sheets it links: when one of them is analysed anew, the warnings are made again.
+	if (linked_paths.is_empty() || !document.is_valid()) {
+		return;
+	}
+	EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
+	const Ref<ProjectIndexSnapshot> snapshot = language ? language->get_snapshot() : Ref<ProjectIndexSnapshot>();
+	if (snapshot.is_null()) {
+		return;
+	}
+	for (int i = 0; i < linked_paths.size(); i++) {
+		if (snapshot->get_document(linked_paths[i]) != linked_documents[i]) {
+			_document_changed();
+			return;
+		}
+	}
 }
 
 void HtmlCodeColors::_project_variables_changed() {
@@ -244,6 +267,26 @@ void HtmlCodeColors::_rebuild() {
 		_rebuild_index(document);
 		spans = lang_find_colors(**document, &index);
 		problems = lang_find_contrast_problems(**document, spans);
+		// The style sheets the page links, as the project index has them.
+		Vector<LangLinkedSheet> linked;
+		linked_documents.clear();
+		linked_paths.clear();
+		EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton();
+		const Ref<ProjectIndexSnapshot> snapshot = language ? language->get_snapshot() : Ref<ProjectIndexSnapshot>();
+		if (snapshot.is_valid()) {
+			for (const LangSheetLink &link : lang_find_sheet_links(**document)) {
+				LangLinkedSheet sheet;
+				sheet.link = link;
+				sheet.document = snapshot->get_document(link.path);
+				linked_paths.push_back(link.path);
+				linked_documents.push_back(sheet.document);
+				if (sheet.document.is_valid()) {
+					sheet.colors = lang_find_colors(**sheet.document, &index);
+					linked.push_back(sheet);
+				}
+			}
+		}
+		problems.append_array(lang_find_cascade_contrast_problems(**document, spans, problems, linked));
 		const LineIndex &lines = document->get_lines();
 		for (const LangColorSpan &s : spans) {
 			const LangPosition p = lines.position_at(s.range.begin);
@@ -348,7 +391,24 @@ String HtmlCodeColors::_tooltip_for_span(int p_span) const {
 	if (problem >= 0) {
 		tip += "\n" + problems[problem].message;
 	}
+	const String declaration = _declaration_for_span(p_span);
+	if (!declaration.is_empty()) {
+		return tip + "\n" + vformat(TTR("Click to pick a colour for %s. Shift+click replaces this var() only."), declaration);
+	}
 	return tip + "\n" + TTR("Click to pick a colour.");
+}
+
+String HtmlCodeColors::_declaration_for_span(int p_span) const {
+	const LangColorSpan &s = spans[p_span];
+	PickTarget target;
+	if (s.notation != COLOR_NOTATION_VAR || !_find_pick_target(s, target)) {
+		return String();
+	}
+	const StylesheetVariable *v = index.find_variable(target.name, document->get_path());
+	if (!v) {
+		return target.name;
+	}
+	return vformat(TTR("%s (%s, line %d)"), target.name, v->file.get_file(), v->line);
 }
 
 // ---- Drawing ----
@@ -498,7 +558,7 @@ void HtmlCodeColors::_gui_input(const Ref<InputEvent> &p_event) {
 		for (const Hit &h : hits) {
 			if (h.rect.grow(2).has_point(button->get_position())) {
 				edit->accept_event();
-				open_picker(h.span, h.rect);
+				open_picker(h.span, h.rect, button->is_shift_pressed());
 				return;
 			}
 		}
@@ -519,6 +579,12 @@ void HtmlCodeColors::_gui_input(const Ref<InputEvent> &p_event) {
 			const int span = at.x >= 0 && at.y >= 0 ? find_color_at(at.y, at.x) : -1;
 			if (span >= 0 && _problem_for_span(span) >= 0 && at.x < span_columns[span] + spans[span].text.length()) {
 				tip = problems[_problem_for_span(span)].message;
+			}
+			// A warning that sits on a link to a style sheet (the text colour is in that sheet).
+			for (int i = 0; tip.is_empty() && i < problems.size(); i++) {
+				if (problem_lines[i] == at.y && at.x >= problem_columns[i] && at.x < problem_columns[i] + problems[i].range.length()) {
+					tip = problems[i].message;
+				}
 			}
 		}
 		if (tip != hover_tooltip) {
@@ -565,7 +631,7 @@ void HtmlCodeColors::_ensure_popup() {
 	popup->connect("popup_hide", callable_mp(this, &HtmlCodeColors::_popup_hidden));
 }
 
-bool HtmlCodeColors::open_picker(int p_span, const Rect2 &p_anchor) {
+bool HtmlCodeColors::open_picker(int p_span, const Rect2 &p_anchor, bool p_replace_use) {
 	if (!owner || !edit || !edit->is_editable() || !_span_is_shown(p_span) || spans[p_span].text.contains_char('\n')) {
 		return false;
 	}
@@ -579,6 +645,10 @@ bool HtmlCodeColors::open_picker(int p_span, const Rect2 &p_anchor) {
 	pick_original = s.text;
 	pick_current = s.text;
 	pick_variable = String();
+	pick_target = PickTarget();
+	if (!p_replace_use && s.notation == COLOR_NOTATION_VAR) {
+		_find_pick_target(s, pick_target);
+	}
 	pick_setting_up = true;
 	picker->set_pick_color(s.color);
 	pick_setting_up = false;
@@ -629,6 +699,14 @@ void HtmlCodeColors::apply_picked_color(const Color &p_color, const String &p_va
 	if (!picking) {
 		return;
 	}
+	if (pick_target.valid) {
+		if (p_variable.is_empty()) {
+			_write_variable(p_color);
+			return;
+		}
+		// A variable of the list: this use points at it instead. The declaration is left as it is, and later picks replace the use.
+		pick_target = PickTarget();
+	}
 	const String text = p_variable.is_empty() ? lang_format_color(p_color, pick_original) : vformat("var(%s)", p_variable);
 	if (text == pick_current) {
 		return;
@@ -641,4 +719,109 @@ void HtmlCodeColors::apply_picked_color(const Color &p_color, const String &p_va
 	edit->remove_text(pick_line, pick_column, pick_line, pick_column + pick_current.length());
 	edit->insert_text(text, pick_line, pick_column);
 	pick_current = text;
+}
+
+// The declaration a pick on a var() writes into: the variable the cascade gives this file (a var() of another variable is followed to the
+// one that holds a value of its own).
+bool HtmlCodeColors::_find_pick_target(const LangColorSpan &p_span, PickTarget &r_target) const {
+	if (document.is_null() || p_span.variable.is_empty()) {
+		return false;
+	}
+	const String own_path = document->get_path();
+	HtmlUIStyleFiles::TextSource source;
+	source.set_own(own_path, document->get_text());
+	String name = p_span.variable;
+	String from = own_path;
+	for (int hops = 0; hops < 8; hops++) {
+		const StylesheetVariable *v = index.find_variable(name, from);
+		if (!v || v->file.begins_with("!")) {
+			return false; // None, or one the page does not spell out (a --theme-* name).
+		}
+		const String text = source.get_text(v->file);
+		const int declaration_end = MIN(v->end_offset, text.length());
+		if (v->offset < 0 || v->offset >= declaration_end) {
+			return false;
+		}
+		const String declaration = text.substr(v->offset, declaration_end - v->offset);
+		if (!declaration.begins_with(v->initial_value ? String("initial-value") : v->name)) {
+			return false; // The file is not what the index read: a scan is on its way.
+		}
+		const int colon = declaration.find_char(':');
+		if (colon < 0) {
+			return false;
+		}
+		int begin = colon + 1;
+		int end = declaration.length();
+		while (begin < end && lang_is_space(declaration[begin])) {
+			begin++;
+		}
+		while (end > begin && (lang_is_space(declaration[end - 1]) || declaration[end - 1] == ';')) {
+			end--;
+		}
+		String value = declaration.substr(begin, end - begin);
+		if (value.ends_with("!important")) {
+			value = value.substr(0, value.length() - 10).strip_edges(false, true);
+		}
+		if (value.is_empty()) {
+			return false;
+		}
+		// `--a: var(--b)`: the colour is --b's.
+		if (value.begins_with("var(") && value.ends_with(")") && value.find_char(',') < 0 && value.count("(") == 1) {
+			const String next = value.substr(4, value.length() - 5).strip_edges();
+			if (next.begins_with("--")) {
+				name = next;
+				from = v->file;
+				continue;
+			}
+		}
+		r_target.valid = true;
+		r_target.file = v->file;
+		r_target.name = v->name;
+		r_target.offset = v->offset + begin;
+		r_target.original = value;
+		r_target.current = value;
+		r_target.own = v->file == own_path;
+		if (r_target.own) {
+			const LangPosition position = document->get_lines().position_at(r_target.offset);
+			r_target.line = position.line;
+			r_target.column = position.column;
+		}
+		return true;
+	}
+	return false;
+}
+
+void HtmlCodeColors::_write_variable(const Color &p_color) {
+	const String text = lang_format_color(p_color, pick_target.original);
+	if (text == pick_target.current) {
+		return;
+	}
+	if (pick_target.own) {
+		if (pick_target.line >= edit->get_line_count() || edit->get_line(pick_target.line).substr(pick_target.column, pick_target.current.length()) != pick_target.current) {
+			close_picker(); // The text under the picker is not what it opened on (an undo, a reload): stop rather than write over something else.
+			return;
+		}
+		edit->remove_text(pick_target.line, pick_target.column, pick_target.line, pick_target.column + pick_target.current.length());
+		edit->insert_text(text, pick_target.line, pick_target.column);
+		pick_target.current = text;
+		return;
+	}
+	HtmlUIStyleFiles::TextSource source;
+	const String file_text = source.get_text(pick_target.file);
+	if (file_text.substr(pick_target.offset, pick_target.current.length()) != pick_target.current) {
+		close_picker();
+		return;
+	}
+	const String result = file_text.substr(0, pick_target.offset) + text + file_text.substr(pick_target.offset + pick_target.current.length());
+	bool buffer_only = false;
+	String error;
+	if (!HtmlUIStyleFiles::write_text(pick_target.file, result, buffer_only, error)) {
+		WARN_PRINT(error);
+		close_picker();
+		return;
+	}
+	if (EditorHtmlLanguage *language = EditorHtmlLanguage::get_singleton()) {
+		language->update_buffer(pick_target.file, result);
+	}
+	pick_target.current = text;
 }

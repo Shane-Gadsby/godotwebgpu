@@ -1,0 +1,15 @@
+/* a */
+.a/* b */ { /* c */
+    color/* d */: /* e */red/* f */; /* g */
+}
+
+/* h */
+.x /* sel */ > .y {
+    color: red
+}
+
+.z {
+    color: red; /* one */
+    margin: 0 /* two */;
+    /* three */
+}

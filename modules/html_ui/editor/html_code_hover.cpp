@@ -88,8 +88,10 @@ HtmlCodeHover *HtmlCodeHover::attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) 
 }
 
 void HtmlCodeHover::register_shortcut() {
-	// Ctrl and not Cmd: Cmd+Q stays Quit on macOS. Where Ctrl+Q is Quit, the code editor of .html and .css takes it first.
-	ED_SHORTCUT_ARRAY("html_ui/quick_documentation", TTRC("Quick Documentation"), { int32_t(KeyModifierMask::CTRL | Key::Q) });
+	// Ctrl+F1 and not Ctrl+Q (IntelliJ's own Quick Documentation key): Ctrl+Q is Quit on Windows and Linux, and a code editor that
+	// takes it first made Quit stop working while the caret was in an .html or .css file. Ctrl+Q can still be bound in the Editor
+	// Settings' shortcuts, which is then the user's choice.
+	ED_SHORTCUT_ARRAY("html_ui/quick_documentation", TTRC("Quick Documentation"), { int32_t(KeyModifierMask::CTRL | Key::F1) });
 }
 
 void HtmlCodeHover::_attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit) {

@@ -1,0 +1,3 @@
+@font-face { font-family: "Open Sans"; src: url(fonts/os.ttf); }
+.panel { font-family: Open Sans, serif; }
+my-card { color: red; }

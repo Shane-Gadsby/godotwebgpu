@@ -1,0 +1,9 @@
+body { margin: 0; font: 14px sans-serif; }
+.abs { position: absolute; left: 400px; top: 20px; width: 120px; height: 60px; background: #8ac; }
+.second { left: 520px; top: 100px; width: 100px; background: #c8a; }
+.pad { margin: 8px; padding: 10px; background: #ddd; width: 300px; }
+#row { display: flex; gap: 12px; margin: 8px; }
+.cell { width: 80px; height: 40px; background: #cda; }
+#stack { width: 300px; margin: 8px; }
+#stack div { height: 30px; background: #eee; margin-bottom: 4px; }
+#empty { width: 300px; height: 40px; margin: 8px; background: #fed; }

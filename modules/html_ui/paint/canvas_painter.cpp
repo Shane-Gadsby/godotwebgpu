@@ -759,7 +759,8 @@ vec4 draw_polygon(ivec2 b, float aa) {
 static String mask_shader_code() {
 	String code = PAINTER_SHADER;
 	code = code.replace("uniform sampler2D ops : filter_nearest, repeat_disable;", "uniform sampler2D ops : filter_nearest, repeat_disable;\nuniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;");
-	code = code.replace("COLOR = res * v_mod;", "COLOR = vec4(textureLod(screen_texture, SCREEN_UV, 0.0).rgb, res.a);");
+	// The group's picture is premultiplied: a child that draws nothing there (a transparent button) stays transparent instead of black.
+	code = code.replace("COLOR = res * v_mod;", "vec4 group_pic = textureLod(screen_texture, SCREEN_UV, 0.0);\n\tif (group_pic.a > 0.0001) {\n\t\tgroup_pic.rgb /= group_pic.a;\n\t}\n\tCOLOR = vec4(group_pic.rgb, group_pic.a * res.a);");
 	code = code.replace("res = draw_gradient(b, aa);", "res = kind == 3 ? draw_polygon(b, aa) : draw_gradient(b, aa);");
 	code = code.replace("void fragment() {", String(POLYGON_SHADER_CODE) + "void fragment() {");
 	return code;
@@ -3179,6 +3180,7 @@ void CanvasPainter::_record_run(Node *p_node, const Spec &p_spec) {
 			const Rect2 bounds = paint_op_bounds(*tree, op);
 			if (bounds.size.x > 0.0f && bounds.size.y > 0.0f) {
 				stats.repainted.push_back(bounds);
+				stats.repainted_ops.push_back(i);
 			}
 		}
 		switch (op.type) {
@@ -3265,7 +3267,8 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (track_repaints) {
-		stats.repainted.push_back(op.transform.xform(op.shape.rect));
+		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	if (op.mask_index >= 0 && op.mask_index < list->masks.size()) {
 		// mask-image: a transparent canvas group whose own draw, a quad over what the mask lets through, runs the mask shader over the picture.
@@ -3413,6 +3416,7 @@ void CanvasPainter::_record_shader(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		stats.repainted.push_back(op.shape.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	p_node->material = rs->material_create();
 	rs->material_set_shader(p_node->material, spec.material->get_shader()->get_rid());
@@ -3440,7 +3444,8 @@ void CanvasPainter::_record_viewport(Node *p_node, const Spec &p_spec) {
 	}
 	if (track_repaints) {
 		const ViewportSpec &tracked = list->viewports[op.viewport_index];
-		stats.repainted.push_back(tracked.transform.xform(tracked.rect));
+		stats.repainted.push_back(tracked.rect);
+		stats.repainted_ops.push_back(p_spec.op_begin);
 	}
 	if (list->viewports[op.viewport_index].share_user) {
 		_record_shared_plane(p_node, list->viewports[op.viewport_index]);

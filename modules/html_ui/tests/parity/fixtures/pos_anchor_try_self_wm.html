@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_try_self_wm</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* The try tactics on a box with insets and anchor() sides and no position-area, its writing mode different from its containing block's (Chrome 159): the base place overflows on the block axis of a horizontal block, so a tactic that does not mirror it, or mirrors the wrong inset, leaves the box where it was. Each box takes the first tactic that makes it fit. flip-block with flip-inline mirrors the anchor() sides of both axes of the containing block's mode, whichever inset a tactic moved. */
+.w{position:absolute;width:130px;height:90px;background:#eee;anchor-scope:--a}
+.a{position:absolute;width:30px;height:20px;background:#ccc;left:10px;top:50px;anchor-name:--a}
+.t{position:absolute;background:#aaa;position-anchor:--a;width:40px;height:30px;left:anchor(right);top:anchor(bottom)}
+</style>
+</head>
+<body>
+<div class="w" style="left:5px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t0" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-block"></div></div>
+<div class="w" style="left:140px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t1" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-inline"></div></div>
+<div class="w" style="left:275px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t2" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-start"></div></div>
+<div class="w" style="left:410px;top:5px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t3" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-block flip-inline"></div></div>
+<div class="w" style="left:5px;top:105px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t4" style="writing-mode:vertical-lr;position-try-fallbacks:flip-block"></div></div>
+<div class="w" style="left:140px;top:105px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t5" style="writing-mode:vertical-lr;position-try-fallbacks:flip-inline"></div></div>
+<div class="w" style="left:275px;top:105px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t6" style="writing-mode:vertical-lr;position-try-fallbacks:flip-start"></div></div>
+<div class="w" style="left:410px;top:105px;writing-mode:horizontal-tb"><div class="a"></div><div class="t" id="t7" style="writing-mode:vertical-lr;position-try-fallbacks:flip-block flip-inline"></div></div>
+<div class="w" style="left:5px;top:205px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t8" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-block"></div></div>
+<div class="w" style="left:140px;top:205px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t9" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-inline"></div></div>
+<div class="w" style="left:275px;top:205px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t10" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-start"></div></div>
+<div class="w" style="left:410px;top:205px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t11" style="writing-mode:horizontal-tb;position-try-fallbacks:flip-block flip-inline"></div></div>
+<div class="w" style="left:5px;top:305px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t12" style="writing-mode:vertical-lr;position-try-fallbacks:flip-block"></div></div>
+<div class="w" style="left:140px;top:305px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t13" style="writing-mode:vertical-lr;position-try-fallbacks:flip-inline"></div></div>
+<div class="w" style="left:275px;top:305px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t14" style="writing-mode:vertical-lr;position-try-fallbacks:flip-start"></div></div>
+<div class="w" style="left:410px;top:305px;writing-mode:vertical-rl"><div class="a"></div><div class="t" id="t15" style="writing-mode:vertical-lr;position-try-fallbacks:flip-block flip-inline"></div></div>
+</body></html>

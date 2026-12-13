@@ -24,6 +24,7 @@
 .outlined {
 	border: 1px solid var(--brand);
 	outline-color: rgb(10, 20, 30);
+	box-shadow: 0 0 4px #ff0000, 2px 2px 6px var(--accent);
 }
 
 @property --glow {

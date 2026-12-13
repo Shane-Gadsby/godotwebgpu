@@ -208,6 +208,22 @@ public:
 	bool set_segment(double p_begin, double p_end);
 	bool set_marker(const String &p_name);
 	TypedArray<Dictionary> get_markers() const;
+	// A <lottie>'s dotLottie state machine (view/dotlottie_state_machine.h).
+	PackedStringArray get_state_machine_ids() const;
+	bool state_machine_load(const String &p_id);
+	bool state_machine_load_data(const String &p_json);
+	bool state_machine_start();
+	void state_machine_stop();
+	String get_state_machine_state() const;
+	String get_state_machine_status() const;
+	Dictionary get_state_machine_inputs() const;
+	bool state_machine_set_input(const String &p_name, const Variant &p_value);
+	Variant state_machine_get_input(const String &p_name) const;
+	bool state_machine_fire(const String &p_name);
+	void state_machine_reset_input(const String &p_name);
+	bool state_machine_override_state(const String &p_state, bool p_tick = false);
+	void state_machine_post_pointer(const String &p_kind, const Vector2 &p_position);
+	void state_machine_set_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction = true);
 	class HtmlView *get_frame_view() const;
 
 	// scrollTo, scrollBy, scrollLeft/scrollTop, scrollWidth/scrollHeight and clientWidth/clientHeight of a scroll container.

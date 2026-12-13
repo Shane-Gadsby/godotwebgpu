@@ -85,4 +85,8 @@ struct LangScriptInfo {
 
 void lang_scan_script(const String &p_text, LangScriptInfo &r_info);
 
+// The words of the one-line string literals of any text (a scene's values, a <script> element's code), as LangScriptInfo::string_words
+// holds them for a script. Sorted, without duplicates.
+void lang_scan_string_words(const String &p_text, Vector<String> &r_words);
+
 } // namespace HtmlUI

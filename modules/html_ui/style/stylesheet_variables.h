@@ -31,10 +31,12 @@
 #pragma once
 
 #include "../css/css_types.h"
+#include "cow_sharded_map.h"
 
 #include "core/math/color.h"
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/vector.h"
 
 // The custom properties (`--name: value`) of a project's style sheets, and which of them are colours: what the colour picker's
@@ -132,24 +134,36 @@ class StylesheetVariableIndex {
 		int file = -1;
 		int variable = -1;
 	};
-	// Every declaration of a name, in file and file order: what resolve() makes so a var() finds its declarations without reading every
-	// variable of the project (a project of thousands of tokens re-resolved for each edit was quadratic). Dropped by anything that
-	// changes the files; _lookup() reads the files themselves until resolve() has made it again.
-	HashMap<String, Vector<VarRef>> by_name;
+	// Every declaration of a name, in file and file order: what a var() reads to find its declarations without reading every variable of
+	// the project (a project of thousands of tokens re-resolved for each edit was quadratic). Kept in step with the files by set_file()
+	// when a file is replaced in place and made again by resolve() when files come or go; _lookup() reads the files themselves while it
+	// is not valid. Sharded and copy on write: a copy of the index (one per change of the project) shares the shards it does not change.
+	CowShardedMap<String, Vector<VarRef>> by_name;
 	bool by_name_valid = false;
+	// The files and the resolved_* tables agree (a full resolve() has been made and no file has come or gone since): what lets a file
+	// that is replaced in place be patched instead of every variable resolved again.
+	bool resolved_valid = false;
+	// Names declared differently by a file replaced in place since the last resolve(); resolve() makes these declarations again, and every
+	// variable that reads one of them, and no other.
+	HashSet<String> pending_names;
+	bool _replace_file(int p_index, const StylesheetFileScan &p_scan);
+	void _rewrite_by_name(const String &p_name, int p_file, const Vector<int> &p_new_indices);
 	VarRef _lookup(const String &p_name, int p_from_file, int p_from_rule) const;
 
 	friend class IndexResolver;
 
 public:
 	void clear();
-	// Adds the scan, or replaces the scan of the same path. The index needs resolve() before it is read.
+	// Adds the scan, or replaces the scan of the same path. The index needs resolve() before it is read. Replacing a file that is
+	// already in the index keeps the resolved state of every declaration the new scan did not change (see resolve()).
 	void set_file(const StylesheetFileScan &p_scan);
 	void remove_file(const String &p_path);
 	bool has_file(const String &p_path) const { return _find_file(p_path) >= 0; }
 	Vector<String> get_paths() const;
 
-	// Fills is_color, color and problem of every variable.
+	// Fills is_color, color and problem of every variable. After files were replaced in place (the usual edit) only the declarations
+	// that changed and the variables that read them, directly or through other variables, are resolved again, and the result is the
+	// one a resolve() of every variable would give; after a file was added or removed, every variable is.
 	void resolve();
 
 	const Vector<StylesheetFileScan> &get_files() const { return files; }

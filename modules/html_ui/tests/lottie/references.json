@@ -55,7 +55,13 @@
 			"name": "dalek",
 			"file": "samples/dalek.json",
 			"size": [480, 270],
-			"frames": [0, 200]
+			"frames": [0, 100, 200]
+		},
+		{
+			"name": "adrock",
+			"file": "samples/adrock.json",
+			"size": [345, 456],
+			"frames": [0]
 		}
 	]
 }

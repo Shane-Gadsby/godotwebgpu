@@ -857,6 +857,163 @@ TypedArray<Dictionary> HtmlElement::get_markers() const {
 	return markers;
 }
 
+// ---- A <lottie>'s dotLottie state machine ----
+
+PackedStringArray HtmlElement::get_state_machine_ids() const {
+	PackedStringArray ids;
+	LOTTIE_ELEMENT(ids);
+	for (const String &id : view->media.machine_get_ids(node)) {
+		ids.push_back(id);
+	}
+	return ids;
+}
+
+bool HtmlElement::state_machine_load(const String &p_id) {
+	LOTTIE_ELEMENT(false);
+	return view->media.machine_load(node, p_id);
+}
+
+bool HtmlElement::state_machine_load_data(const String &p_json) {
+	LOTTIE_ELEMENT(false);
+	return view->media.machine_load_data(node, p_json);
+}
+
+bool HtmlElement::state_machine_start() {
+	LOTTIE_ELEMENT(false);
+	return view->media.machine_start(node);
+}
+
+void HtmlElement::state_machine_stop() {
+	LOTTIE_ELEMENT_VOID();
+	view->media.machine_stop(node);
+}
+
+String HtmlElement::get_state_machine_state() const {
+	LOTTIE_ELEMENT(String());
+	const HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	return m ? m->get_current_state() : String();
+}
+
+String HtmlElement::get_state_machine_status() const {
+	LOTTIE_ELEMENT(String("stopped"));
+	const HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	if (!m) {
+		return "stopped";
+	}
+	return m->get_status() == HtmlUI::DotLottieStateMachine::STATUS_RUNNING ? "running" : (m->get_status() == HtmlUI::DotLottieStateMachine::STATUS_TWEENING ? "tweening" : "stopped");
+}
+
+Dictionary HtmlElement::get_state_machine_inputs() const {
+	LOTTIE_ELEMENT(Dictionary());
+	const HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	return m ? m->get_inputs() : Dictionary();
+}
+
+bool HtmlElement::state_machine_set_input(const String &p_name, const Variant &p_value) {
+	LOTTIE_ELEMENT(false);
+	HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	if (!m) {
+		return false;
+	}
+	bool ok = false;
+	switch (p_value.get_type()) {
+		case Variant::BOOL:
+			ok = m->set_boolean_input(p_name, p_value);
+			break;
+		case Variant::INT:
+		case Variant::FLOAT:
+			ok = m->set_numeric_input(p_name, (float)(double)p_value);
+			break;
+		case Variant::STRING:
+		case Variant::STRING_NAME:
+			ok = m->set_string_input(p_name, p_value);
+			break;
+		default:
+			ERR_PRINT("state_machine_set_input() takes a bool, a number or a String.");
+			break;
+	}
+	view->media.machine_changed(node);
+	return ok;
+}
+
+Variant HtmlElement::state_machine_get_input(const String &p_name) const {
+	LOTTIE_ELEMENT(Variant());
+	const HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	float f = 0.0f;
+	bool b = false;
+	String text;
+	if (m && m->get_numeric_input(p_name, f)) {
+		return f;
+	}
+	if (m && m->get_boolean_input(p_name, b)) {
+		return b;
+	}
+	if (m && m->get_string_input(p_name, text)) {
+		return text;
+	}
+	return Variant();
+}
+
+bool HtmlElement::state_machine_fire(const String &p_name) {
+	LOTTIE_ELEMENT(false);
+	HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	const bool ok = m && m->fire(p_name);
+	view->media.machine_changed(node);
+	return ok;
+}
+
+void HtmlElement::state_machine_reset_input(const String &p_name) {
+	LOTTIE_ELEMENT_VOID();
+	if (HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node)) {
+		m->reset_input(p_name);
+		view->media.machine_changed(node);
+	}
+}
+
+bool HtmlElement::state_machine_override_state(const String &p_state, bool p_tick) {
+	LOTTIE_ELEMENT(false);
+	HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node);
+	const bool ok = m && m->override_state(p_state, p_tick);
+	view->media.machine_changed(node);
+	return ok;
+}
+
+void HtmlElement::state_machine_post_pointer(const String &p_kind, const Vector2 &p_position) {
+	LOTTIE_ELEMENT_VOID();
+	String k = p_kind.to_lower();
+	if (k.begins_with("pointer")) {
+		k = k.substr(7);
+	}
+	HtmlUI::DotLottieStateMachine::PointerKind kind;
+	if (k == "down") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_DOWN;
+	} else if (k == "up") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_UP;
+	} else if (k == "move") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_MOVE;
+	} else if (k == "enter") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_ENTER;
+	} else if (k == "exit" || k == "leave") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_EXIT;
+	} else if (k == "click") {
+		kind = HtmlUI::DotLottieStateMachine::POINTER_CLICK;
+	} else {
+		ERR_FAIL_MSG("state_machine_post_pointer(): the kind is \"down\", \"up\", \"move\", \"enter\", \"exit\" or \"click\".");
+	}
+	view->media.machine_post_pointer(node, kind, p_position);
+}
+
+void HtmlElement::state_machine_set_open_url_policy(const PackedStringArray &p_whitelist, bool p_require_user_interaction) {
+	LOTTIE_ELEMENT_VOID();
+	if (HtmlUI::DotLottieStateMachine *m = view->media.get_machine(node)) {
+		Vector<String> list;
+		for (const String &s : p_whitelist) {
+			list.push_back(s);
+		}
+		m->set_open_url_policy(list, p_require_user_interaction);
+	}
+}
+
 VideoStreamPlayer *HtmlElement::get_video_player() const {
 	MEDIA_ELEMENT("video", nullptr);
 	return view->media.get_video_player(node);
@@ -1118,6 +1275,21 @@ void HtmlElement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_segment", "begin", "end"), &HtmlElement::set_segment);
 	ClassDB::bind_method(D_METHOD("set_marker", "name"), &HtmlElement::set_marker);
 	ClassDB::bind_method(D_METHOD("get_markers"), &HtmlElement::get_markers);
+	ClassDB::bind_method(D_METHOD("get_state_machine_ids"), &HtmlElement::get_state_machine_ids);
+	ClassDB::bind_method(D_METHOD("state_machine_load", "id"), &HtmlElement::state_machine_load);
+	ClassDB::bind_method(D_METHOD("state_machine_load_data", "json"), &HtmlElement::state_machine_load_data);
+	ClassDB::bind_method(D_METHOD("state_machine_start"), &HtmlElement::state_machine_start);
+	ClassDB::bind_method(D_METHOD("state_machine_stop"), &HtmlElement::state_machine_stop);
+	ClassDB::bind_method(D_METHOD("get_state_machine_state"), &HtmlElement::get_state_machine_state);
+	ClassDB::bind_method(D_METHOD("get_state_machine_status"), &HtmlElement::get_state_machine_status);
+	ClassDB::bind_method(D_METHOD("get_state_machine_inputs"), &HtmlElement::get_state_machine_inputs);
+	ClassDB::bind_method(D_METHOD("state_machine_set_input", "name", "value"), &HtmlElement::state_machine_set_input);
+	ClassDB::bind_method(D_METHOD("state_machine_get_input", "name"), &HtmlElement::state_machine_get_input);
+	ClassDB::bind_method(D_METHOD("state_machine_fire", "name"), &HtmlElement::state_machine_fire);
+	ClassDB::bind_method(D_METHOD("state_machine_reset_input", "name"), &HtmlElement::state_machine_reset_input);
+	ClassDB::bind_method(D_METHOD("state_machine_override_state", "state", "tick"), &HtmlElement::state_machine_override_state, DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("state_machine_post_pointer", "kind", "position"), &HtmlElement::state_machine_post_pointer);
+	ClassDB::bind_method(D_METHOD("state_machine_set_open_url_policy", "whitelist", "require_user_interaction"), &HtmlElement::state_machine_set_open_url_policy, DEFVAL(true));
 	ClassDB::bind_method(D_METHOD("get_frame_view"), &HtmlElement::get_frame_view);
 	ClassDB::bind_method(D_METHOD("scroll_into_view"), &HtmlElement::scroll_into_view);
 	ClassDB::bind_method(D_METHOD("scroll_to", "position", "behavior"), &HtmlElement::scroll_to, DEFVAL(0));

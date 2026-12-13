@@ -263,6 +263,156 @@ TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] box model fields become de
 	CHECK(LayoutModel::box_edit("border-top-width", "thick", ctx).properties[0].value == "thick");
 }
 
+TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] a grid shares its free space out for space-between, space-around and space-evenly") {
+	// Three 60px columns in 300px: 120px free.
+	const LayoutGridGeometry between = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "60px 60px 60px", "50px", "none", 0, 0, "space-between");
+	REQUIRE(between.columns.size() == 3);
+	CHECK(between.columns[0].start == doctest::Approx(0));
+	CHECK(between.columns[1].start == doctest::Approx(120)); // 60 + 60 of free space.
+	CHECK(between.columns[2].end == doctest::Approx(300));
+	CHECK(between.gaps.size() == 2);
+	CHECK(between.gaps[0].size.x == doctest::Approx(60));
+	const LayoutGridGeometry around = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "60px 60px 60px", "50px", "none", 0, 0, "space-around");
+	CHECK(around.columns[0].start == doctest::Approx(20)); // 40 per track, half either side.
+	CHECK(around.columns[1].start == doctest::Approx(120));
+	const LayoutGridGeometry evenly = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "60px 60px 60px", "50px", "none", 0, 0, "space-evenly");
+	CHECK(evenly.columns[0].start == doctest::Approx(30)); // 120 / 4.
+	CHECK(evenly.columns[1].start == doctest::Approx(120));
+	// A gap adds to the shared space; one track has nothing to share between; no free space leaves it alone.
+	const LayoutGridGeometry gap = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "60px 60px", "50px", "none", 20, 0, "space-between");
+	CHECK(gap.columns[1].start == doctest::Approx(240));
+	CHECK(LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "60px", "50px", "none", 0, 0, "space-between").columns[0].start == doctest::Approx(0));
+	CHECK(LayoutModel::grid_geometry(Rect2(0, 0, 100, 50), "60px 60px", "50px", "none", 0, 0, "space-between").columns[1].start == doctest::Approx(60));
+	// align-content does the same down the rows.
+	const LayoutGridGeometry rows = LayoutModel::grid_geometry(Rect2(0, 0, 100, 300), "50px", "60px 60px 60px", "none", 0, 0, "normal", "space-between");
+	CHECK(rows.rows[1].start == doctest::Approx(120));
+}
+
+TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] a right-to-left grid runs its columns from the right, with line 1 and the areas mirrored") {
+	const LayoutGridGeometry g = LayoutModel::grid_geometry(Rect2(100, 0, 300, 100), "[a] 50px [b] 100px [c]", "40px", "\"x y\"", 20, 0, "normal", "normal", true);
+	REQUIRE(g.columns.size() == 2);
+	CHECK(g.columns[0].start == doctest::Approx(350)); // The first track is the rightmost: 400 - 50.
+	CHECK(g.columns[0].end == doctest::Approx(400));
+	CHECK(g.columns[1].start == doctest::Approx(230)); // 350 - 20 gap - 100.
+	CHECK(g.columns[1].end == doctest::Approx(330));
+	CHECK(g.tracks.position.x == doctest::Approx(230));
+	CHECK(g.tracks.get_end().x == doctest::Approx(400));
+	REQUIRE(g.gaps.size() == 1);
+	CHECK(g.gaps[0].position.x == doctest::Approx(330));
+	CHECK(g.gaps[0].size.x == doctest::Approx(20));
+	CHECK(g.column_lines[0].number == 1);
+	CHECK(g.column_lines[0].before == doctest::Approx(400)); // Line 1 is at the right edge.
+	CHECK(g.column_lines[1].names.has("a") == false);
+	CHECK(g.column_lines[0].names.has("a"));
+	for (const LayoutGridAreaRect &a : g.areas) {
+		if (a.name == "x") {
+			CHECK(a.rect.position.x == doctest::Approx(350));
+		}
+		if (a.name == "y") {
+			CHECK(a.rect.position.x == doctest::Approx(230));
+			CHECK(a.rect.size.x == doctest::Approx(100));
+		}
+	}
+	// start is the right edge, end the left, and left and right are physical.
+	const LayoutGridGeometry end = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "100px", "50px", "none", 0, 0, "end", "normal", true);
+	CHECK(end.columns[0].start == doctest::Approx(0));
+	const LayoutGridGeometry left = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "100px", "50px", "none", 0, 0, "left", "normal", true);
+	CHECK(left.columns[0].start == doctest::Approx(0));
+	const LayoutGridGeometry right = LayoutModel::grid_geometry(Rect2(0, 0, 300, 50), "100px", "50px", "none", 0, 0, "right", "normal", false);
+	CHECK(right.columns[0].start == doctest::Approx(200));
+}
+
+TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] a track's label says what the template wrote when that is not the size it came to") {
+	const Vector<float> used = { 120, 312, 80 };
+	const Vector<String> plain = LayoutModel::track_labels("[a] 120px 312px [b] 80px", used);
+	REQUIRE(plain.size() == 3);
+	CHECK(plain[0] == "120px");
+	CHECK(plain[1] == "312px");
+	const Vector<String> fr = LayoutModel::track_labels("120px 1fr minmax(50px, 100px)", used);
+	CHECK(fr[0] == "120px");
+	CHECK(fr[1] == String::utf8("1fr·312px"));
+	CHECK(fr[2] == String::utf8("minmax(50px, 100px)·80px"));
+	const Vector<String> repeated = LayoutModel::track_labels("repeat(2, 60px 2fr) auto", { 60, 100, 60, 100, 30 });
+	CHECK(repeated[1] == String::utf8("2fr·100px"));
+	CHECK(repeated[3] == String::utf8("2fr·100px"));
+	CHECK(repeated[4] == String::utf8("auto·30px"));
+	// Auto repeats and a count that does not match give plain sizes.
+	CHECK(LayoutModel::track_labels("repeat(auto-fill, 1fr)", used)[0] == "120px");
+	CHECK(LayoutModel::track_labels("1fr 1fr", used)[1] == "312px");
+	// The grid carries them, in template order whichever way it runs.
+	const LayoutGridGeometry g = LayoutModel::grid_geometry(Rect2(0, 0, 600, 50), "120px 312px 80px", "50px", "none", 0, 0, "normal", "normal", true, "120px 1fr auto", "50px");
+	CHECK(g.columns[1].label == String::utf8("1fr·312px"));
+	CHECK(g.rows[0].label == "50px");
+	CHECK(LayoutModel::grid_geometry(Rect2(0, 0, 600, 50), "120px", "50px", "none", 0, 0).columns[0].label.is_empty());
+}
+
+TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] flex items are found in `order`, and a right-to-left row keeps its free space on the right of its items") {
+	// Document order A B C, with A and C on the second line and B on the first: only the order puts B first, so that A and C make
+	// one line and B another. In document order A starts the line, B's top is inside it, and all three are one line.
+	Vector<LayoutFlexItem> items;
+	items.push_back(item(0, 38, 90, 30)); // A: order 1.
+	items.push_back(item(0, 0, 90, 30)); // B: order 0.
+	items.push_back(item(98, 38, 90, 30)); // C: order 2.
+	items.write[0].order = 1;
+	items.write[1].order = 0;
+	items.write[2].order = 2;
+	const LayoutFlexGeometry g = LayoutModel::flex_geometry(Rect2(0, 0, 300, 68), "row", "wrap", "normal", items);
+	CHECK(g.lines.size() == 2);
+	// RTL: flex-end is the left edge, so the free space of an end-justified row is on the right, after the items.
+	Vector<LayoutFlexItem> at_left;
+	at_left.push_back(item(110, 0, 100, 30));
+	at_left.push_back(item(0, 0, 100, 30));
+	const LayoutFlexGeometry rtl_end = LayoutModel::flex_geometry(Rect2(0, 0, 300, 30), "row", "nowrap", "flex-end", at_left, true);
+	REQUIRE(rtl_end.spaces.size() == 2);
+	CHECK(rtl_end.spaces[1].position.x == doctest::Approx(210));
+	CHECK(rtl_end.spaces[1].size.x == doctest::Approx(90));
+	// Start-justified in RTL: nothing is shared out.
+	Vector<LayoutFlexItem> at_right;
+	at_right.push_back(item(200, 0, 100, 30));
+	at_right.push_back(item(90, 0, 100, 30));
+	CHECK(LayoutModel::flex_geometry(Rect2(0, 0, 300, 30), "row", "nowrap", "flex-start", at_right, true).spaces.size() == 1);
+	// left and right are physical in either direction: right leaves its free space on the left of the items.
+	CHECK(LayoutModel::flex_geometry(Rect2(0, 0, 300, 30), "row", "nowrap", "right", at_right, true).spaces.size() == 2);
+	CHECK(LayoutModel::flex_geometry(Rect2(0, 0, 300, 30), "row", "nowrap", "left", at_left, false).spaces.size() == 2);
+}
+
+TEST_CASE("[HtmlUI][Tooling][EditorTools][LayoutPane] an item that flexed away from its base size has an arrow from the base size to the used one") {
+	Vector<LayoutFlexItem> items;
+	items.push_back(item(0, 0, 150, 30)); // Base 100, grew to 150.
+	items.push_back(item(150, 0, 50, 30)); // Base 80, shrank to 50.
+	items.push_back(item(200, 0, 100, 30)); // Base 100, still 100: no arrow.
+	items.push_back(item(300, 0, 40, 30)); // Content-sized: no arrow.
+	items.write[0].base_main = 100;
+	items.write[1].base_main = 80;
+	items.write[2].base_main = 100;
+	const LayoutFlexGeometry g = LayoutModel::flex_geometry(Rect2(0, 0, 400, 30), "row", "nowrap", "normal", items);
+	REQUIRE(g.arrows.size() == 2);
+	CHECK(g.arrows[0].grow);
+	CHECK(g.arrows[0].from.x == doctest::Approx(100));
+	CHECK(g.arrows[0].to.x == doctest::Approx(150));
+	CHECK(g.arrows[0].from.y == doctest::Approx(15)); // Middle of the item across the main axis.
+	CHECK_FALSE(g.arrows[1].grow);
+	CHECK(g.arrows[1].from.x == doctest::Approx(230));
+	CHECK(g.arrows[1].to.x == doctest::Approx(200));
+	// Reversed, a row flexes from the right: the base size is measured from the item's right edge.
+	Vector<LayoutFlexItem> reversed;
+	reversed.push_back(item(250, 0, 150, 30));
+	reversed.write[0].base_main = 100;
+	const LayoutFlexGeometry r = LayoutModel::flex_geometry(Rect2(0, 0, 400, 30), "row-reverse", "nowrap", "normal", reversed);
+	REQUIRE(r.arrows.size() == 1);
+	CHECK(r.arrows[0].from.x == doctest::Approx(300));
+	CHECK(r.arrows[0].to.x == doctest::Approx(250));
+	// A column measures down.
+	Vector<LayoutFlexItem> column;
+	column.push_back(item(0, 0, 50, 90));
+	column.write[0].base_main = 40;
+	const LayoutFlexGeometry c = LayoutModel::flex_geometry(Rect2(0, 0, 50, 200), "column", "nowrap", "normal", column);
+	REQUIRE(c.arrows.size() == 1);
+	CHECK(c.arrows[0].from.y == doctest::Approx(40));
+	CHECK(c.arrows[0].to.y == doctest::Approx(90));
+	CHECK(c.arrows[0].from.x == doctest::Approx(25));
+}
+
 } // namespace TestHtmlUILayoutModel
 
 #endif // TOOLS_ENABLED

@@ -64,6 +64,8 @@ public:
 		bool pull_variables = true;
 		// The first comment of the sheet; "" for the default one.
 		String title;
+		// The sheet laid out by the language service's formatter (the editor's Reformat Code, under the project's .editorconfig).
+		bool format = true;
 	};
 
 	struct Result {

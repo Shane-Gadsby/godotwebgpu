@@ -30,6 +30,7 @@
 
 #include "html_ui_styles_pane.h"
 
+#include "html_ui_value_editors.h"
 #include "style_tools.h"
 #include "stylesheet_colors.h"
 
@@ -46,10 +47,13 @@
 #include "scene/gui/code_edit.h"
 #include "scene/gui/color_picker.h"
 #include "scene/gui/label.h"
+#include "scene/gui/menu_button.h"
 #include "scene/gui/popup.h"
+#include "scene/gui/popup_menu.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/split_container.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/resources/style_box_flat.h"
 #include "servers/display/display_server.h"
 
@@ -187,6 +191,29 @@ void HtmlUIStylesPane::_notification(int p_what) {
 void HtmlUIStylesPane::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("style_op", PropertyInfo(Variant::DICTIONARY, "edit")));
 	ADD_SIGNAL(MethodInfo("source_requested", PropertyInfo(Variant::STRING, "file"), PropertyInfo(Variant::INT, "line")));
+	ADD_SIGNAL(MethodInfo("forced_state_changed", PropertyInfo(Variant::BOOL, "hover"), PropertyInfo(Variant::BOOL, "active"), PropertyInfo(Variant::BOOL, "focus")));
+}
+
+void HtmlUIStylesPane::clear_forced_state() {
+	PopupMenu *popup = force_menu->get_popup();
+	for (int i = 0; i < popup->get_item_count(); i++) {
+		popup->set_item_checked(i, false);
+	}
+}
+
+void HtmlUIStylesPane::_force_menu_pressed(int p_id) {
+	PopupMenu *popup = force_menu->get_popup();
+	const int index = popup->get_item_index(p_id);
+	popup->set_item_checked(index, !popup->is_item_checked(index));
+	emit_signal(SNAME("forced_state_changed"), popup->is_item_checked(popup->get_item_index(0)), popup->is_item_checked(popup->get_item_index(1)), popup->is_item_checked(popup->get_item_index(2)));
+}
+
+void HtmlUIStylesPane::test_set_forced_state(bool p_hover, bool p_active, bool p_focus) {
+	PopupMenu *popup = force_menu->get_popup();
+	popup->set_item_checked(popup->get_item_index(0), p_hover);
+	popup->set_item_checked(popup->get_item_index(1), p_active);
+	popup->set_item_checked(popup->get_item_index(2), p_focus);
+	emit_signal(SNAME("forced_state_changed"), p_hover, p_active, p_focus);
 }
 
 // Copy puts text on the clipboard; the tests read it back from the returned string.
@@ -232,6 +259,16 @@ HtmlUIStylesPane::HtmlUIStylesPane() {
 	copy_all_button->set_tooltip_text(TTR("Copy every declaration that applies to the selected element, as CSS."));
 	copy_all_button->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_copy_all));
 	bar->add_child(copy_all_button);
+	force_menu = memnew(MenuButton);
+	force_menu->set_text(":hov");
+	force_menu->set_flat(false);
+	force_menu->set_tooltip_text(TTR("Hold :hover, :active or :focus on the selected element, to see and edit the rules that only apply then. Selecting another element lets go."));
+	PopupMenu *force_popup = force_menu->get_popup();
+	force_popup->add_check_item(":hover", 0);
+	force_popup->add_check_item(":active", 1);
+	force_popup->add_check_item(":focus", 2);
+	force_popup->connect(SceneStringName(id_pressed), callable_mp(this, &HtmlUIStylesPane::_force_menu_pressed));
+	bar->add_child(force_menu);
 
 	VSplitContainer *split = memnew(VSplitContainer);
 	split->set_v_size_flags(SIZE_EXPAND_FILL);
@@ -408,6 +445,7 @@ void HtmlUIStylesPane::_rebuild() {
 		}
 	}
 	rebuilding = false;
+	_refresh_value_popup();
 	_apply_filter();
 
 	if (!pending_rule_key.is_empty()) {
@@ -554,6 +592,7 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	const bool editable = bool(p_block->rule.get("editable", false)) && bool(p_decl.get("editable", true));
 	const bool disabled = p_decl.get("disabled", false);
 	const bool overridden = bool(p_decl.get("overridden", false)) && !disabled;
+	const bool invalid = bool(p_decl.get("invalid", false)) && !disabled;
 
 	HBoxContainer *line = memnew(HBoxContainer);
 	line->add_theme_constant_override("separation", 2);
@@ -587,17 +626,40 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 
 	String shown = p_decl.get("value", String());
 	if (!p_new) {
-		Color swatch_color;
-		if (EditorStylesheetColors::find_color_in_value(p_decl.get("property", String()), shown, p_block->rule.get("file", String()), swatch_color, row->swatch_begin, row->swatch_end)) {
-			const int swatch_size = int(14 * EDSCALE);
-			ColorPresetButton *swatch = memnew(ColorPresetButton(swatch_color, swatch_size, true));
+		const Vector<EditorStylesheetColors::ValueColor> colors = EditorStylesheetColors::find_colors_in_value(p_decl.get("property", String()), shown, p_block->rule.get("file", String()));
+		const int swatch_size = int(14 * EDSCALE);
+		for (int k = 0; k < colors.size(); k++) {
+			ColorPresetButton *swatch = memnew(ColorPresetButton(colors[k].color, swatch_size, true));
 			swatch->set_toggle_mode(false);
 			swatch->set_v_size_flags(SIZE_SHRINK_CENTER);
 			swatch->set_disabled(!editable);
 			swatch->set_tooltip_override(editable ? vformat(TTR("%s\nPick a colour or a stylesheet variable."), shown) : shown);
-			swatch->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_color_swatch_pressed).bind(index));
+			swatch->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_color_swatch_pressed).bind(index, k));
 			line->add_child(swatch);
-			row->swatch = swatch;
+			row->swatches.push_back({ swatch, colors[k].begin, colors[k].end });
+			if (k == 0) {
+				row->swatch = swatch;
+			}
+		}
+		// One button per part of the value an editor reads: an angle dial, a shadow, an easing curve, a gradient bar.
+		const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(p_decl.get("property", String()), shown);
+		for (int i = 0; i < spans.size() && i < 6; i++) {
+			static const char *ICONS[] = { "ToolRotate", "StyleBoxFlat", "CurveEdit", "Gradient" };
+			const String tips[4] = { TTR("Turn the angle with a dial."), TTR("Edit the shadow."), TTR("Shape the easing curve."), TTR("Edit the gradient's stops and direction.") };
+			Button *edit = memnew(Button);
+			edit->set_flat(true);
+			edit->set_name(vformat("ValueEditor%d", i));
+			edit->set_v_size_flags(SIZE_SHRINK_CENTER);
+			if (has_theme_icon(StringName(ICONS[spans[i].kind]), EditorStringName(EditorIcons))) {
+				edit->set_button_icon(get_editor_theme_icon(StringName(ICONS[spans[i].kind])));
+			} else {
+				edit->set_text(spans[i].kind == HtmlUI::ValueEditors::KIND_ANGLE ? String::utf8("∠") : String::utf8("◧"));
+			}
+			edit->set_disabled(!editable);
+			edit->set_tooltip_text(editable ? tips[spans[i].kind] : shown.substr(spans[i].begin, spans[i].end - spans[i].begin));
+			edit->connect(SceneStringName(pressed), callable_mp(this, &HtmlUIStylesPane::_value_editor_pressed).bind(index, i));
+			line->add_child(edit);
+			row->value_buttons.push_back(edit);
 		}
 	}
 	if (bool(p_decl.get("important", false))) {
@@ -617,9 +679,20 @@ int HtmlUIStylesPane::_add_row(Block *p_block, const Dictionary &p_decl, bool p_
 	Label *semi = memnew(Label);
 	semi->set_text(";");
 	line->add_child(semi);
-	if (overridden) {
+	if (overridden || invalid) {
 		name->set_strike(true);
 		value->set_strike(true);
+	}
+	if (invalid) {
+		// As Chrome: the declaration the cascade drops is struck out, with a warning mark that says why.
+		TextureRect *warning = memnew(TextureRect);
+		warning->set_name("InvalidMark");
+		warning->set_texture(get_editor_theme_icon(SNAME("NodeWarning")));
+		warning->set_stretch_mode(TextureRect::STRETCH_KEEP_CENTERED);
+		warning->set_tooltip_text(vformat(TTR("%s The declaration is ignored."), String(p_decl.get("invalid_reason", String()))));
+		warning->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+		line->add_child(warning);
+		line->move_child(warning, check->get_index() + 1);
 	}
 	if (!p_new) {
 		const String why = HtmlUI::StyleTools::declaration_tooltip(p_block->rule, p_decl, sections);
@@ -945,19 +1018,21 @@ HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_color_row() const {
 	return nullptr;
 }
 
-void HtmlUIStylesPane::_color_swatch_pressed(int p_row) {
+void HtmlUIStylesPane::_color_swatch_pressed(int p_row, int p_swatch) {
 	ERR_FAIL_INDEX(p_row, rows.size());
 	Row *row = rows[p_row];
-	if (!row->swatch) {
+	if (p_swatch < 0 || p_swatch >= row->swatches.size()) {
 		return;
 	}
+	ColorPresetButton *button = row->swatches[p_swatch].button;
+	color_swatch = p_swatch;
 	_ensure_color_popup();
 	color_rule_key = row->rule.get("key", String());
 	color_property = row->decl.get("property", String());
 	color_named_variable = String();
-	color_picker->set_pick_color(row->swatch->get_preset_color());
-	if (row->swatch->is_inside_tree()) {
-		color_popup->set_position(row->swatch->get_screen_position() + Vector2(0, row->swatch->get_size().y));
+	color_picker->set_pick_color(button->get_preset_color());
+	if (button->is_inside_tree()) {
+		color_popup->set_position(button->get_screen_position() + Vector2(0, button->get_size().y));
 		color_popup->popup();
 	}
 }
@@ -973,7 +1048,11 @@ void HtmlUIStylesPane::_color_changed(const Color &p_color) {
 	if (!row || !bool(row->rule.get("editable", false))) {
 		return;
 	}
-	String text = EditorStylesheetColors::write_color_in_value(row->decl.get("value", String()), row->swatch_begin, row->swatch_end, p_color, variable);
+	if (color_swatch < 0 || color_swatch >= row->swatches.size()) {
+		return;
+	}
+	const Row::Swatch &target = row->swatches[color_swatch];
+	String text = EditorStylesheetColors::write_color_in_value(row->decl.get("value", String()), target.begin, target.end, p_color, variable);
 	if (bool(row->decl.get("important", false))) {
 		text += " !important";
 	}
@@ -981,12 +1060,109 @@ void HtmlUIStylesPane::_color_changed(const Color &p_color) {
 	_commit_value(rows.find(row), false);
 }
 
-bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable) {
+// ---- Value editors ----
+
+HtmlUIStylesPane::Row *HtmlUIStylesPane::_find_value_row() const {
+	for (Row *r : rows) {
+		if (!r->is_new && String(r->rule.get("key", String())) == value_rule_key && String(r->decl.get("property", String())) == value_property) {
+			return r;
+		}
+	}
+	return nullptr;
+}
+
+void HtmlUIStylesPane::_value_editor_pressed(int p_row, int p_span) {
+	ERR_FAIL_INDEX(p_row, rows.size());
+	Row *row = rows[p_row];
+	const String value = row->decl.get("value", String());
+	const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(row->decl.get("property", String()), value);
+	ERR_FAIL_INDEX(p_span, spans.size());
+	if (!value_popup) {
+		value_popup = memnew(HtmlUIValueEditorPopup);
+		add_child(value_popup);
+		value_popup->connect("value_changed", callable_mp(this, &HtmlUIStylesPane::_value_editor_changed));
+	}
+	value_rule_key = row->rule.get("key", String());
+	value_property = row->decl.get("property", String());
+	value_span = p_span;
+	value_text = value;
+	const HtmlUI::ValueEditors::Span span = spans[p_span];
+	if (!value_popup->edit(span.kind, value_property, value.substr(span.begin, span.end - span.begin), row->rule.get("file", String()))) {
+		return;
+	}
+	Button *button = p_span < row->value_buttons.size() ? row->value_buttons[p_span] : nullptr;
+	if (button && button->is_inside_tree()) {
+		// Below the button, or above it when the editor would not fit under it; inside the screen either way.
+		const Size2i size = value_popup->get_contents_minimum_size();
+		const Rect2i screen = DisplayServer::get_singleton()->screen_get_usable_rect(get_window()->get_current_screen());
+		const Point2i below = Point2i(button->get_screen_position()) + Point2i(0, int(button->get_size().y));
+		Point2i at = below;
+		if (at.y + size.y > screen.get_end().y) {
+			at.y = Point2i(button->get_screen_position()).y - size.y;
+		}
+		at.x = CLAMP(at.x, screen.position.x, MAX(screen.position.x, screen.get_end().x - size.x));
+		at.y = MAX(at.y, screen.position.y);
+		value_popup->set_position(at);
+		value_popup->popup();
+	}
+}
+
+void HtmlUIStylesPane::_value_editor_changed(const String &p_text) {
+	Row *row = _find_value_row();
+	if (!row || !bool(row->rule.get("editable", false))) {
+		return;
+	}
+	const Vector<HtmlUI::ValueEditors::Span> spans = HtmlUI::ValueEditors::find(value_property, value_text);
+	if (value_span >= spans.size()) {
+		return;
+	}
+	value_text = HtmlUI::ValueEditors::replace(value_text, spans[value_span], p_text);
+	String text = value_text;
+	if (bool(row->decl.get("important", false))) {
+		text += " !important";
+	}
+	row->value->set_text(text);
+	_commit_value(rows.find(row), false);
+}
+
+// After the rows were rebuilt: the editor goes on with the declaration's new text, or closes when it is gone.
+void HtmlUIStylesPane::_refresh_value_popup() {
+	if (!value_popup || value_rule_key.is_empty()) {
+		return;
+	}
+	Row *row = _find_value_row();
+	if (!row) {
+		value_popup->hide();
+		value_rule_key = String();
+		return;
+	}
+	value_text = row->decl.get("value", String());
+	if (value_span >= HtmlUI::ValueEditors::find(value_property, value_text).size()) {
+		value_popup->hide();
+		value_rule_key = String();
+	}
+}
+
+int HtmlUIStylesPane::test_value_editor_count(const String &p_selector, const String &p_property, bool p_inherited) const {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	return r ? r->value_buttons.size() : -1;
+}
+
+HtmlUIValueEditorPopup *HtmlUIStylesPane::test_open_value_editor(const String &p_selector, const String &p_property, int p_index, bool p_inherited) {
+	Row *r = _find_row(p_selector, p_property, false, p_inherited);
+	if (!r || p_index < 0 || p_index >= r->value_buttons.size()) {
+		return nullptr;
+	}
+	_value_editor_pressed(rows.find(r), p_index);
+	return value_popup;
+}
+
+bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p_property, const Color &p_color, const String &p_variable, int p_swatch) {
 	Row *r = _find_row(p_selector, p_property);
-	if (!r || !r->swatch) {
+	if (!r || p_swatch < 0 || p_swatch >= r->swatches.size()) {
 		return false;
 	}
-	_color_swatch_pressed(rows.find(r));
+	_color_swatch_pressed(rows.find(r), p_swatch);
 	if (!p_variable.is_empty()) {
 		color_picker->emit_signal(SNAME("named_color_picked"), p_variable, Variant(), Dictionary());
 	}
@@ -994,13 +1170,18 @@ bool HtmlUIStylesPane::test_pick_color(const String &p_selector, const String &p
 	return true;
 }
 
-bool HtmlUIStylesPane::test_get_swatch(const String &p_selector, const String &p_property, Color &r_color) const {
+bool HtmlUIStylesPane::test_get_swatch(const String &p_selector, const String &p_property, Color &r_color, int p_swatch) const {
 	Row *r = _find_row(p_selector, p_property);
-	if (!r || !r->swatch) {
+	if (!r || p_swatch < 0 || p_swatch >= r->swatches.size()) {
 		return false;
 	}
-	r_color = r->swatch->get_preset_color();
+	r_color = r->swatches[p_swatch].button->get_preset_color();
 	return true;
+}
+
+int HtmlUIStylesPane::test_get_swatch_count(const String &p_selector, const String &p_property) const {
+	Row *r = _find_row(p_selector, p_property);
+	return r ? r->swatches.size() : 0;
 }
 
 bool HtmlUIStylesPane::reveal_rule(const String &p_key) {
@@ -1041,6 +1222,12 @@ Vector<String> HtmlUIStylesPane::describe_rows() const {
 		String flags;
 		if (bool(r->decl.get("overridden", false)) && !bool(r->decl.get("disabled", false))) {
 			flags += " struck";
+		}
+		if (bool(r->decl.get("invalid", false)) && !bool(r->decl.get("disabled", false))) {
+			flags += " invalid";
+			if (r->line && r->line->find_child("InvalidMark", false, false)) {
+				flags += " marked";
+			}
 		}
 		if (bool(r->decl.get("disabled", false))) {
 			flags += " off";

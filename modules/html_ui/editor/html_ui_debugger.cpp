@@ -272,6 +272,7 @@ void HtmlUIDebuggerTab::_build_ui() {
 	styles_pane->set_v_size_flags(SIZE_EXPAND_FILL);
 	styles_pane->connect("style_op", callable_mp(this, &HtmlUIDebuggerTab::_style_op));
 	styles_pane->connect("source_requested", callable_mp(this, &HtmlUIDebuggerTab::_source_requested));
+	styles_pane->connect("forced_state_changed", callable_mp(this, &HtmlUIDebuggerTab::_forced_state_changed));
 	styles_box->add_child(styles_pane);
 
 	// Computed.
@@ -456,6 +457,8 @@ void HtmlUIDebuggerTab::stopped() {
 	warnings_tree->clear();
 	view_id = 0;
 	selected_node = -1;
+	forced_node = -1;
+	styles_pane->clear_forced_state();
 	element.clear();
 	profiling = false;
 	refresh_timer->stop();
@@ -757,7 +760,42 @@ void HtmlUIDebuggerTab::_element(const Array &p_args) {
 	_show_element();
 }
 
+void HtmlUIDebuggerTab::_send_forced_state(int64_t p_node, bool p_hover, bool p_active, bool p_focus) {
+	last_forced.clear();
+	last_forced["node"] = p_node;
+	last_forced["hover"] = p_hover;
+	last_forced["active"] = p_active;
+	last_forced["focus"] = p_focus;
+	Array a;
+	a.push_back(view_id);
+	a.push_back(p_node);
+	a.push_back(p_hover);
+	a.push_back(p_active);
+	a.push_back(p_focus);
+	_send("force_state", a);
+}
+
+void HtmlUIDebuggerTab::_forced_state_changed(bool p_hover, bool p_active, bool p_focus) {
+	if (selected_node < 0) {
+		styles_pane->clear_forced_state();
+		return;
+	}
+	forced_node = (p_hover || p_active || p_focus) ? selected_node : -1;
+	_send_forced_state(selected_node, p_hover, p_active, p_focus);
+	_request_element(); // The rules that match change with the state.
+}
+
+void HtmlUIDebuggerTab::test_set_forced_state(bool p_hover, bool p_active, bool p_focus) {
+	styles_pane->test_set_forced_state(p_hover, p_active, p_focus);
+}
+
 void HtmlUIDebuggerTab::_show_element() {
+	if (forced_node != -1 && forced_node != selected_node) {
+		// What was held was on the element that is no longer selected.
+		_send_forced_state(-1, false, false, false);
+		forced_node = -1;
+		styles_pane->clear_forced_state();
+	}
 	updating_ui = true;
 	_show_styles();
 	_show_computed();

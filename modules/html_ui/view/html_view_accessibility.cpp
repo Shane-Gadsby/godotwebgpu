@@ -301,9 +301,9 @@ void HtmlView::_apply_accessibility_environment(MediaEnvironment &r_env) const {
 	// Colour scheme: the view's own choice, else the project's, else the operating system's (already in r_env).
 	// The theme variant the project is in (ThemeDB.theme_variant) comes between the view's choice and the project setting: `dark`
 	// and `light` say the colour scheme, `high-contrast` and `low-contrast` the contrast.
-	ThemeDB::ThemeVariantInfo variant;
-	if (ThemeDB::get_singleton()) {
-		variant = ThemeDB::get_singleton()->get_effective_theme_variant_info();
+	ThemeDB::ThemeVariantInfo variant = ThemeDB::parse_theme_variant(_get_effective_theme_variant());
+	if (!variant.name.is_empty() && variant.color_scheme < 0) {
+		variant.color_scheme = 0; // a variant that says no colour scheme is light, as for the Controls
 	}
 	int scheme = color_scheme != COLOR_SCHEME_AUTO ? color_scheme : COLOR_SCHEME_AUTO;
 	if (scheme == COLOR_SCHEME_AUTO && variant.color_scheme >= 0) {
@@ -530,6 +530,9 @@ void HtmlView::announce(const String &p_text, bool p_assertive) {
 }
 
 void HtmlView::_bind_accessibility_methods() {
+	ClassDB::bind_method(D_METHOD("set_theme_variant", "variant"), &HtmlView::set_theme_variant);
+	ClassDB::bind_method(D_METHOD("get_theme_variant"), &HtmlView::get_theme_variant);
+	ClassDB::bind_method(D_METHOD("get_theme_variants"), &HtmlView::get_theme_variants);
 	ClassDB::bind_method(D_METHOD("set_color_scheme", "scheme"), &HtmlView::set_color_scheme);
 	ClassDB::bind_method(D_METHOD("get_color_scheme"), &HtmlView::get_color_scheme);
 	ClassDB::bind_method(D_METHOD("set_reduced_motion", "preference"), &HtmlView::set_reduced_motion);
@@ -552,6 +555,7 @@ void HtmlView::_bind_accessibility_methods() {
 	ClassDB::bind_method(D_METHOD("announce", "text", "assertive"), &HtmlView::announce, DEFVAL(false));
 
 	ADD_GROUP("Accessibility", "");
+	ADD_PROPERTY(PropertyInfo(Variant::STRING, "theme_variant"), "set_theme_variant", "get_theme_variant");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "color_scheme", PROPERTY_HINT_ENUM, "Auto,Light,Dark"), "set_color_scheme", "get_color_scheme");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "reduced_motion", PROPERTY_HINT_ENUM, "Auto,No Preference,Reduce"), "set_reduced_motion", "get_reduced_motion");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "contrast", PROPERTY_HINT_ENUM, "Auto,No Preference,More,Less"), "set_contrast", "get_contrast");

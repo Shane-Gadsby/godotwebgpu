@@ -265,7 +265,7 @@ struct Page {
 		}
 		for (uint32_t i = 0; i < dom.size(); i++) {
 			if (dom.is_alive(i)) {
-				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+				dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 			}
 		}
 		t_style = double(t1 - t0);
@@ -896,7 +896,7 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle") {
 			if (!page.dom.is_alive(i)) {
 				continue;
 			}
-			page.dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
+			page.dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
 			if (page.dom.get(i).type != NODE_ELEMENT) {
 				continue;
 			}
@@ -1017,7 +1017,7 @@ TEST_CASE("[HtmlUI][Perf] incremental style equals a full restyle: state on the 
 			CHECK_MESSAGE(bad == 0, css, " | ", p_what);
 			for (uint32_t i = 0; i < dom.size(); i++) {
 				if (dom.is_alive(i)) {
-					dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
+					dom.get_mut(i).dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT | DIRTY_STYLE | DIRTY_CHILD_STYLE);
 				}
 			}
 		};

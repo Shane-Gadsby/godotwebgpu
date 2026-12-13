@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>pos_anchor_oversize_scroll_wm</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A box too big for its position-area cell in a scroll container: it may overflow the side the container scrolls to, which is the left for direction: rtl, and the bottom or the right for vertical-rl (block axis leftwards, inline axis down) and vertical-lr (rightwards, down) (Chrome 159); the other sides keep it in. */
+.w{position:absolute;width:150px;height:90px;background:#eee;anchor-scope:--a;overflow:auto}
+.a{position:absolute;width:40px;height:24px;background:#ccc;left:55px;top:30px}
+.t{position:absolute;background:#aaa;position-anchor:--a}
+.h{width:200px;height:30px}.v{width:30px;height:140px}
+
+</style>
+</head>
+<body>
+<div class="w" style="left:5px;top:5px;direction:rtl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t0" style="position-area:right"></div></div>
+<div class="w" style="left:200px;top:5px;direction:rtl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t1" style="position-area:left"></div></div>
+<div class="w" style="left:395px;top:5px;direction:rtl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t2" style="position-area:top"></div></div>
+<div class="w" style="left:590px;top:5px;direction:rtl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t3" style="position-area:bottom"></div></div>
+<div class="w" style="left:5px;top:105px;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t4" style="position-area:right"></div></div>
+<div class="w" style="left:200px;top:105px;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t5" style="position-area:left"></div></div>
+<div class="w" style="left:395px;top:105px;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t6" style="position-area:top"></div></div>
+<div class="w" style="left:590px;top:105px;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t7" style="position-area:bottom"></div></div>
+<div class="w" style="left:5px;top:205px;writing-mode:vertical-lr"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t8" style="position-area:right"></div></div>
+<div class="w" style="left:200px;top:205px;writing-mode:vertical-lr"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t9" style="position-area:left"></div></div>
+<div class="w" style="left:395px;top:205px;writing-mode:vertical-lr"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t10" style="position-area:top"></div></div>
+<div class="w" style="left:590px;top:205px;writing-mode:vertical-lr"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t11" style="position-area:bottom"></div></div>
+<div class="w" style="left:5px;top:305px;direction:rtl;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t12" style="position-area:right"></div></div>
+<div class="w" style="left:200px;top:305px;direction:rtl;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t h" id="t13" style="position-area:left"></div></div>
+<div class="w" style="left:395px;top:305px;direction:rtl;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t14" style="position-area:top"></div></div>
+<div class="w" style="left:590px;top:305px;direction:rtl;writing-mode:vertical-rl"><div class="a" style="anchor-name:--a"></div><div class="t v" id="t15" style="position-area:bottom"></div></div>
+</body></html>

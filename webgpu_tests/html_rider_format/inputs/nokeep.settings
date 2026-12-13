@@ -1,0 +1,3 @@
+# Line breaks of the text are not kept.
+html.HTML_KEEP_LINE_BREAKS=false
+html.HTML_KEEP_LINE_BREAKS_IN_TEXT=false

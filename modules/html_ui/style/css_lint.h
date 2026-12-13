@@ -48,6 +48,7 @@ struct CssWarning {
 		UNKNOWN_PROPERTY, // the property is not one this engine has
 		INVALID_VALUE, // the property is known, the value does not parse for it
 		UNSUPPORTED_AT_RULE, // the at-rule (and what is inside it) is ignored
+		UNKNOWN_MEDIA_FEATURE, // a @media condition the engine cannot evaluate: it is never true, so the rules inside never apply
 	};
 	Kind kind = SYNTAX;
 	String message;
@@ -64,6 +65,10 @@ struct CssWarning {
 
 	static const char *kind_name(Kind p_kind);
 };
+
+// Why the cascade drops a declaration, in the words the Styles pane shows ("Unknown property name.", "Invalid property value."); empty
+// for a declaration that has an effect (or is a custom property).
+String css_declaration_invalid_reason(const StringName &p_name, const CssTokenList &p_value);
 
 // Line and column (1-based) of a code point offset in p_source; a lone "\r", "\n", "\r\n" and "\f" each end a line.
 void css_offset_to_line_column(const String &p_source, int p_offset, int &r_line, int &r_column);

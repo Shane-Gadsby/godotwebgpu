@@ -1,0 +1,24 @@
+.a {
+}
+
+.b {
+}
+
+.c {
+
+}
+
+.d { /* note */
+}
+
+@media (min-width: 600px) {
+}
+
+@media print {
+    .e {
+    }
+}
+
+.f {
+    color: red
+}

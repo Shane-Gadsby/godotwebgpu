@@ -182,6 +182,11 @@ protected:
 		BOOKMARK_GOTO_PREV,
 		BOOKMARK_REMOVE_ALL,
 
+		// HTML UI (task 315): the name commands a language service gives the text edit (see has_text_command()).
+		NAME_GO_TO_DECLARATION,
+		NAME_FIND_USAGES,
+		NAME_RENAME,
+
 		BASE_ENUM_COUNT,
 	};
 
@@ -203,6 +208,7 @@ protected:
 		TextEditorBase *_get_active_editor();
 		void _edit_option(int p_op);
 		void _prepare_edit_menu();
+		void _prepare_goto_menu(); // HTML UI: the name commands of the active editor.
 		void _update_highlighter_menu();
 		void _change_syntax_highlighter(int p_idx);
 		void _update_bookmark_list();
@@ -267,6 +273,14 @@ public:
 	virtual CodeTextEditor *get_code_editor() const { return code_editor; }
 
 	virtual void set_tooltip_request_func(const Callable &p_toolip_callback);
+
+	// HTML UI (task 307, 315): a language service gives the text edit commands as Callable metas without arguments
+	// ("toggle_comment", "jump_to_match", "go_to_declaration", "find_usages", "rename"). Each is a plugin slot: an editor that has
+	// one shows its menu entry and runs it, and one that has none shows nothing.
+	bool has_text_command(const StringName &p_meta) const;
+	void run_text_command(const StringName &p_meta);
+	// Puts the entries of the name commands the editor has into a menu: p_go_to the Go To ones, else the refactoring (Rename) one.
+	static void update_name_command_items(PopupMenu *p_menu, const TextEditorBase *p_editor, bool p_go_to);
 
 	virtual void ensure_focus() override { code_editor->get_text_editor()->grab_focus(); }
 	virtual void convert_indent() { code_editor->get_text_editor()->convert_indent(); }

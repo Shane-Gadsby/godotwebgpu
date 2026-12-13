@@ -1,0 +1,353 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LottieTexture" inherits="Texture2D" experimental="" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		A Lottie animation as a [Texture2D], for 2D and 3D, with no [HtmlView] needed.
+	</brief_description>
+	<description>
+		Plays a Lottie animation (a [code].json[/code] file, or a dotLottie [code].lottie[/code]) into a texture that a [Sprite2D], a [TextureRect], a [Sprite3D] or a material's albedo shows like any other. It draws through the same player a [code]&lt;lottie&gt;[/code] element uses, so a file looks the same in both, and it is rendered in software, on the CPU, only when the frame changes: a 30 fps file draws 30 pictures a second whatever the display's rate.
+		[codeblock]
+		var tex := LottieTexture.new()
+		tex.file = "res://ui/spinner.json"
+		tex.render_size = Vector2i(128, 128)
+		$Sprite2D.texture = tex
+		[/codeblock]
+		The texture keeps one RID however the file, the size or the frame change, so a material that took it keeps working. It follows the main loop's frames while it plays, scaled by [member Engine.time_scale]; use [method advance] to drive it yourself.
+		It is drawn without expressions and without image files read by path (a dotLottie keeps its images in the zip, which works). It does not know whether anything shows it: a texture nobody sees keeps drawing its frames, so [method pause] it, or set [member playing], when it is off screen.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="advance">
+			<return type="void" />
+			<param index="0" name="delta" type="float" />
+			<description>
+				Moves the clock by [param delta] seconds (the [member speed] applies) and draws the frame it lands on. This is what the main loop does every frame while the animation plays; call it yourself to drive a paused or manual animation. Emits [signal looped] and [signal finished].
+			</description>
+		</method>
+		<method name="clear_segment">
+			<return type="void" />
+			<description>
+				Plays the whole animation again, after [method set_marker] or [method set_segment].
+			</description>
+		</method>
+		<method name="fire_state_machine_event">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Fires an Event input of the state machine, which a transition with an Event guard waits for, and looks for the transition. [code]false[/code] when no machine runs or there is no Event input of that name.
+			</description>
+		</method>
+		<method name="get_duration" qualifiers="const">
+			<return type="float" />
+			<description>
+				How long the animation (or its segment) runs at speed 1, in seconds.
+			</description>
+		</method>
+		<method name="get_frame" qualifiers="const">
+			<return type="float" />
+			<description>
+				The composition frame being shown.
+			</description>
+		</method>
+		<method name="get_frame_count" qualifiers="const">
+			<return type="float" />
+			<description>
+				How many frames the animation has.
+			</description>
+		</method>
+		<method name="get_frame_rate" qualifiers="const">
+			<return type="float" />
+			<description>
+				The animation's own frames per second.
+			</description>
+		</method>
+		<method name="get_marker_names" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The names of the markers the file defines, for [method set_marker].
+			</description>
+		</method>
+		<method name="get_progress" qualifiers="const">
+			<return type="float" />
+			<description>
+				How far through the animation (or its segment) it is, 0 to 1.
+			</description>
+		</method>
+		<method name="get_state_machine_ids" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The ids of the state machines a dotLottie file holds (its [code]s/[/code] folder), for [method load_state_machine] and [member state_machine].
+			</description>
+		</method>
+		<method name="get_state_machine_input" qualifiers="const">
+			<return type="Variant" />
+			<param index="0" name="name" type="String" />
+			<description>
+				The value of an input of the state machine: a [float], a [bool] or a [String], [code]null[/code] when there is none of that name.
+			</description>
+		</method>
+		<method name="get_state_machine_inputs" qualifiers="const">
+			<return type="Dictionary" />
+			<description>
+				The inputs of the state machine: each name with its type, [code]"Numeric"[/code], [code]"String"[/code], [code]"Boolean"[/code] or [code]"Event"[/code].
+			</description>
+		</method>
+		<method name="get_state_machine_state" qualifiers="const">
+			<return type="String" />
+			<description>
+				The name of the state the machine is in, empty when none runs. While a tweened transition blends, it is still the state being left.
+			</description>
+		</method>
+		<method name="get_state_machine_status" qualifiers="const">
+			<return type="String" />
+			<description>
+				[code]"running"[/code], [code]"tweening"[/code] (a tweened transition is blending) or [code]"stopped"[/code].
+			</description>
+		</method>
+		<method name="get_theme_ids" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				The themes a dotLottie file offers for this animation, in the order of its manifest. Empty for a plain [code].json[/code].
+			</description>
+		</method>
+		<method name="is_playing" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether the animation is playing.
+			</description>
+		</method>
+		<method name="is_state_machine_running" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Whether a state machine runs and so has the clock.
+			</description>
+		</method>
+		<method name="is_supported" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Whether this build can play Lottie at all (the [code]lottie[/code] build option). Without it the texture stays empty.
+			</description>
+		</method>
+		<method name="load_from_buffer">
+			<return type="int" />
+			<param index="0" name="json" type="PackedByteArray" />
+			<description>
+				Loads a Lottie animation from the text of its JSON (a dotLottie zip needs a file: use [member file]). Returns an [enum Error]; [constant ERR_PARSE_ERROR] when ThorVG cannot read it.
+			</description>
+		</method>
+		<method name="load_state_machine">
+			<return type="bool" />
+			<param index="0" name="id" type="String" />
+			<description>
+				Makes the state machine [param id] of the dotLottie file the one to play (replacing the one that ran, which is stopped). It does not start; see [method start_state_machine]. [code]false[/code] when the file has none of that name or it is not one dotLottie can run (duplicate state names, a guard against an input that does not exist, and so on: the error is printed).
+			</description>
+		</method>
+		<method name="load_state_machine_data">
+			<return type="bool" />
+			<param index="0" name="json" type="String" />
+			<description>
+				The same for a definition written out as JSON text, the format of a dotLottie [code]s/&lt;id&gt;.json[/code].
+			</description>
+		</method>
+		<method name="override_state_machine_state">
+			<return type="bool" />
+			<param index="0" name="state" type="String" />
+			<param index="1" name="tick" type="bool" default="false" />
+			<description>
+				Moves the machine to a state at once, with no transition and no guard looked at; with [param tick] it then looks for a transition out of it.
+			</description>
+		</method>
+		<method name="pause">
+			<return type="void" />
+			<description>
+				Stops the clock where it is.
+			</description>
+		</method>
+		<method name="play">
+			<return type="void" />
+			<description>
+				Starts the clock; from the end of an animation that finished, it starts again.
+			</description>
+		</method>
+		<method name="post_pointer_event">
+			<return type="void" />
+			<param index="0" name="kind" type="String" />
+			<param index="1" name="position" type="Vector2" />
+			<description>
+				Tells the state machine the pointer did something at [param position], in pixels of this texture ([member render_size], or the animation's size): [param kind] is [code]"down"[/code], [code]"up"[/code], [code]"move"[/code], [code]"enter"[/code], [code]"exit"[/code] or [code]"click"[/code]. The machine decides what it hit: an interaction with a [code]layerName[/code] reacts when the position is inside the layer's bounding box as it is drawn now (the test dotLottie players make). A texture has no pointer of its own, so map a mouse or a ray hit to texture pixels yourself (for a [Sprite2D], [code]local_pos / sprite_size * tex.get_size()[/code]). Does nothing when no machine runs.
+			</description>
+		</method>
+		<method name="reset_state_machine_input">
+			<return type="void" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Puts a Numeric, String or Boolean input back to the value the definition gave it.
+			</description>
+		</method>
+		<method name="seek_frame">
+			<return type="void" />
+			<param index="0" name="frame" type="float" />
+			<description>
+				Shows the composition frame [param frame] (clamped to the segment) and keeps it there until the clock moves.
+			</description>
+		</method>
+		<method name="seek_progress">
+			<return type="void" />
+			<param index="0" name="progress" type="float" />
+			<description>
+				Shows the animation [param progress] of the way through (0 to 1).
+			</description>
+		</method>
+		<method name="set_marker">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<description>
+				Plays between the marker called [param name] and its end. Returns [code]false[/code] when the file has no such marker.
+			</description>
+		</method>
+		<method name="set_segment">
+			<return type="void" />
+			<param index="0" name="begin" type="float" />
+			<param index="1" name="end" type="float" />
+			<description>
+				Plays only from frame [param begin] up to (not including) frame [param end]. An end at or before the begin means the rest of the animation.
+			</description>
+		</method>
+		<method name="set_state_machine_input">
+			<return type="bool" />
+			<param index="0" name="name" type="String" />
+			<param index="1" name="value" type="Variant" />
+			<description>
+				Sets an input of the state machine and looks for a transition. A [float] or [int] sets a Numeric input, a [bool] a Boolean one, a [String] a String one. [code]false[/code] when there is no input of that name and type. Emits [signal input_changed] when the value changes.
+			</description>
+		</method>
+		<method name="set_state_machine_open_url_policy">
+			<return type="void" />
+			<param index="0" name="whitelist" type="PackedStringArray" />
+			<param index="1" name="require_user_interaction" type="bool" default="true" />
+			<description>
+				Which URLs an [code]OpenUrl[/code] action may open: [code]"*"[/code] for any, or patterns such as [code]"*.example.com/*"[/code]. Nothing is allowed until a list is given. With [param require_user_interaction] the action only opens after a [code]"down"[/code] or [code]"click"[/code] pointer event. An allowed address is opened with [method OS.shell_open], and no signal is emitted; only [code]http[/code], [code]https[/code] and [code]mailto[/code] addresses are opened, and any other is reported by [signal internal_message]. The action's target is not used.
+			</description>
+		</method>
+		<method name="start_state_machine">
+			<return type="bool" />
+			<description>
+				Starts the loaded state machine: the player takes the first state's settings and the machine takes the clock, so [member autoplay], [member loop] and [member speed] stop applying until [method stop_state_machine], which puts them back. Emits [signal state_machine_started].
+			</description>
+		</method>
+		<method name="stop">
+			<return type="void" />
+			<description>
+				Pauses and goes back to the first frame (the last, at a negative speed).
+			</description>
+		</method>
+		<method name="stop_state_machine">
+			<return type="void" />
+			<description>
+				Stops the state machine and puts back the loop, speed, mode and segment the texture had. Emits [signal state_machine_stopped].
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="autoplay" type="bool" setter="set_autoplay" getter="get_autoplay" default="true">
+			Start playing as soon as a file is loaded.
+		</member>
+		<member name="file" type="String" setter="set_file" getter="get_file" default="&quot;&quot;">
+			The Lottie file to play: a [code].json[/code] or a dotLottie [code].lottie[/code]. A dotLottie's first animation plays, its images come out of the zip, and [member theme] picks one of its themes. The state machines in the zip are played through [member state_machine]. Setting it loads the file.
+		</member>
+		<member name="loop" type="bool" setter="set_loop" getter="get_loop" default="true">
+			Start again from the beginning when the end is reached. Without it the animation stops there and [signal finished] is emitted.
+		</member>
+		<member name="playing" type="bool" setter="set_playing" getter="is_playing" default="false">
+			Whether the animation is playing. Not stored.
+		</member>
+		<member name="render_size" type="Vector2i" setter="set_render_size" getter="get_render_size" default="Vector2i(0, 0)">
+			The size the animation is drawn at, in pixels, which is also the texture's size. (0, 0) is the composition's own size. The picture is drawn again for the size, so a larger one costs more per frame.
+		</member>
+		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1.0">
+			How fast the clock runs; negative plays backwards.
+		</member>
+		<member name="theme" type="String" setter="set_theme" getter="get_theme" default="&quot;&quot;">
+			The id of the dotLottie theme to show. Empty is the manifest's initial theme, or the file's own colours when it names none; [code]"none"[/code] is the file's own colours whatever the manifest says. An unknown id also shows the file's own colours, with a warning. A theme replaces the slots of the animation it names (Color, Scalar, Vector, Position, Gradient, BezierPath, Text and Image rules). A state machine's [code]SetTheme[/code] action lays its theme over the values the last one left, as dotLottie's [code]setTheme()[/code] does, and changes this member to its id; a state's [code]backgroundColor[/code] draws a colour behind the picture while the state is current.
+		</member>
+		<member name="state_machine" type="String" setter="set_state_machine" getter="get_state_machine" default="&quot;&quot;">
+			The id of a state machine of the dotLottie file to load and start (see [method get_state_machine_ids]), so a scene can name it in the inspector. Empty stops the machine. A machine is dotLottie's way of describing an interactive animation: states that play segments, transitions between them that wait for inputs, and interactions that read the pointer on named layers. See [method post_pointer_event] and the [code]state_*[/code] signals.
+		</member>
+		<member name="use_manifest_playback" type="bool" setter="set_use_manifest_playback" getter="get_use_manifest_playback" default="true">
+			For a dotLottie: take [member loop], [member speed] and [member autoplay] from the file's manifest when it states them, over this resource's own values. Turn it off to have the resource decide.
+		</member>
+	</members>
+	<signals>
+		<signal name="custom_event">
+			<param index="0" name="message" type="String" />
+			<description>
+				Emitted when a [code]FireCustomEvent[/code] action of the state machine runs.
+			</description>
+		</signal>
+		<signal name="finished">
+			<description>
+				Emitted when a non-looping animation reaches its end and stops.
+			</description>
+		</signal>
+		<signal name="input_changed">
+			<param index="0" name="name" type="String" />
+			<param index="1" name="old_value" type="Variant" />
+			<param index="2" name="new_value" type="Variant" />
+			<description>
+				Emitted when a Numeric, String or Boolean input of the state machine gets another value, from a script or from an action.
+			</description>
+		</signal>
+		<signal name="input_fired">
+			<param index="0" name="name" type="String" />
+			<description>
+				Emitted when an Event input of the state machine is fired.
+			</description>
+		</signal>
+		<signal name="internal_message">
+			<param index="0" name="message" type="String" />
+			<description>
+				Emitted when an [code]OpenUrl[/code] action runs, the policy ([method set_state_machine_open_url_policy]) allows it, and the address is not one the texture opens itself (not [code]http[/code], [code]https[/code] or [code]mailto[/code]): [code]"OpenUrl: &lt;url&gt;"[/code], or [code]"OpenUrl: &lt;url&gt; | Target: &lt;target&gt;"[/code]. What to do with it is the game's.
+			</description>
+		</signal>
+		<signal name="looped">
+			<description>
+				Emitted each time a looping animation wraps round to the other end.
+			</description>
+		</signal>
+		<signal name="state_changed">
+			<param index="0" name="from" type="String" />
+			<param index="1" name="to" type="String" />
+			<description>
+				Emitted when the state machine starts to move from one state to another (the first state comes from an empty [param from]). With a tweened transition the new state is entered when the blend is over.
+			</description>
+		</signal>
+		<signal name="state_entered">
+			<param index="0" name="state" type="String" />
+			<description>
+				Emitted when the state machine has entered a state.
+			</description>
+		</signal>
+		<signal name="state_exited">
+			<param index="0" name="state" type="String" />
+			<description>
+				Emitted when the state machine leaves a state (an empty name for the first state).
+			</description>
+		</signal>
+		<signal name="state_machine_error">
+			<param index="0" name="message" type="String" />
+			<description>
+				Emitted when the state machine meets a problem it cannot go on from, such as a definition that only goes round in circles ([code]"InfiniteLoop"[/code]), which stops it.
+			</description>
+		</signal>
+		<signal name="state_machine_started">
+			<description>
+				Emitted when the state machine has started.
+			</description>
+		</signal>
+		<signal name="state_machine_stopped">
+			<description>
+				Emitted when the state machine stops: by [method stop_state_machine], or by entering a state marked [code]final[/code].
+			</description>
+		</signal>
+	</signals>
+</class>

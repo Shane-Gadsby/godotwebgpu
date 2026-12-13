@@ -32,8 +32,23 @@
 
 namespace HtmlUI {
 
+void CounterScope::push_isolated_frame() {
+	Isolated frame;
+	frame.mark = marks.size();
+	frame.saved = stack;
+	isolated.push_back(frame);
+	stack.clear();
+	marks.push_back(0);
+}
+
 void CounterScope::pop_frame() {
 	if (marks.is_empty()) {
+		return;
+	}
+	if (!isolated.is_empty() && isolated[isolated.size() - 1].mark == marks.size() - 1) {
+		stack = isolated[isolated.size() - 1].saved;
+		isolated.resize(isolated.size() - 1);
+		marks.resize(marks.size() - 1);
 		return;
 	}
 	if (stack.size() > marks[marks.size() - 1]) {

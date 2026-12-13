@@ -1307,6 +1307,11 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 					r += quote(it.text);
 					continue;
 				}
+				if (it.kind >= ContentItem::OPEN_QUOTE) {
+					static const char *const names[] = { "open-quote", "close-quote", "no-open-quote", "no-close-quote" };
+					r += names[it.kind - ContentItem::OPEN_QUOTE];
+					continue;
+				}
 				if (it.kind == ContentItem::IMAGE) {
 					r += it.is_gradient() ? gradient_text(it.gradient.gradient) : "url(" + quote(it.text) + ")";
 					continue;
@@ -1907,6 +1912,19 @@ String css_serialize_property(CssProp p, const ComputedStyle &s) {
 			return css_keyword_name(s.box_decoration_break, kw_box_decoration_break);
 		case CSS_PROP_HYPHENS:
 			return css_keyword_name(s.hyphens, kw_hyphens);
+		case CSS_PROP_QUOTES: {
+			if (s.quotes_mode == 1) {
+				return "none";
+			}
+			if (s.quotes_mode == 0) {
+				return "auto";
+			}
+			String r;
+			for (int i = 0; i < s.quotes.size(); i++) {
+				r += (i > 0 ? " " : "") + quote(s.quotes[i]);
+			}
+			return r;
+		}
 		case CSS_PROP_HYPHENATE_CHARACTER:
 			return s.hyphenate_character.is_empty() ? String("auto") : quote(s.hyphenate_character);
 		case CSS_PROP_HYPHENATE_LIMIT_CHARS: {

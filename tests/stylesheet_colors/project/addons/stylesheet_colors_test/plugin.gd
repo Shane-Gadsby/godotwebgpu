@@ -387,3 +387,26 @@ func _shorthand_test(dom: Tree, pane: Control) -> void:
 	await _shot("12-ui-shorthand-picked")
 	popup.hide()
 	await _frames(5)
+	# One swatch for each colour of a list: the shadow has two, and the second one picks its own part.
+	var shadow := []
+	for s: BaseButton in _find_all(pane, "ColorPresetButton", []):
+		if s.is_visible_in_tree() and s.get_tooltip(Vector2()).begins_with("0 0 4px"):
+			shadow.push_back(s)
+	_check("box-shadow with two colours has two swatches", shadow.size() == 2, str(shadow.size()))
+	await _shot("14-ui-two-swatches")
+	if shadow.size() != 2:
+		return
+	await _click(shadow[1])
+	await _frames(10)
+	popup = null
+	for w: Window in _find_all(pane, "PopupPanel", []):
+		popup = w
+	picker = _find_all(popup, "ColorPicker", [])[0]
+	picker.color_changed.emit(Color(0.0, 0.0, 1.0))
+	await _frames(20)
+	css = FileAccess.get_file_as_string("res://theme.css")
+	_check("the second swatch writes the second colour and leaves the first", css.contains("box-shadow: 0 0 4px #ff0000, 2px 2px 6px #0000ff;"), css)
+	await _shot("15-ui-second-swatch-picked")
+	popup.hide()
+	await _frames(5)
+	await _shot("16-ui-second-swatch-written")

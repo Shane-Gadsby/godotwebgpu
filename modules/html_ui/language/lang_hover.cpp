@@ -34,6 +34,7 @@
 #include "../style/css_values.h"
 #include "../style/stylesheet_variables.h"
 #include "lang_catalog.h"
+#include "lang_media.h"
 
 namespace HtmlUI {
 
@@ -722,6 +723,85 @@ static LangHoverCard at_rule_card(const String &p_text, const LangRange &p_range
 	return card;
 }
 
+static bool is_ident_char(char32_t p_c) {
+	return (p_c >= 'a' && p_c <= 'z') || (p_c >= 'A' && p_c <= 'Z') || (p_c >= '0' && p_c <= '9') || p_c == '-' || p_c == '_';
+}
+
+// The name before the colon that ends the text before p_begin: `min-width` of `(min-width: 600px)`. Empty when no colon is there.
+static String feature_before(const String &p_text, int p_begin) {
+	int i = p_begin - 1;
+	while (i >= 0 && (p_text[i] == ' ' || p_text[i] == '\t' || p_text[i] == '\n' || p_text[i] == '\r')) {
+		i--;
+	}
+	if (i < 0 || p_text[i] != ':') {
+		return String();
+	}
+	i--;
+	while (i >= 0 && (p_text[i] == ' ' || p_text[i] == '\t')) {
+		i--;
+	}
+	const int end = i + 1;
+	while (i >= 0 && is_ident_char(p_text[i])) {
+		i--;
+	}
+	return p_text.substr(i + 1, end - i - 1);
+}
+
+// A word or a number in the condition of a @media query, other than the feature's name: its value, a media type, an operator.
+static LangHoverCard media_prelude_card(const Ref<LangDocument> &p_doc, const LangToken &p_token, const String &p_text) {
+	LangHoverCard none;
+	if (p_text.is_empty()) {
+		return none;
+	}
+	const LangRange range = p_token.range();
+	const char32_t first = p_text[0];
+	if ((first >= '0' && first <= '9') || first == '.' || first == '-' || first == '+') {
+		return unit_card(p_text, range);
+	}
+	if (!is_ident_char(first)) {
+		return none;
+	}
+	const String feature = feature_before(p_doc->get_text(), p_token.begin);
+	if (!feature.is_empty()) {
+		const LangDocEntry e = LangDocs::get_media_value(feature, p_text);
+		if (e.found) {
+			LangHoverCard card;
+			set_card(card, LANG_HOVER_MEDIA_VALUE, "Media feature value", p_text.to_lower(), range);
+			card.description = e.description;
+			add_fact(card, "Feature", "`" + feature.to_lower() + "`");
+			card.has_support = true;
+			card.support = LANG_SUPPORT_SUPPORTED;
+			card.doc_url = e.doc_url;
+			return card;
+		}
+		return none;
+	}
+	const LangDocEntry word = LangDocs::get_media_word(p_text);
+	if (!word.found) {
+		return none;
+	}
+	LangHoverCard card;
+	set_card(card, LANG_HOVER_MEDIA_WORD, word.name == "and" || word.name == "or" || word.name == "not" || word.name == "only" ? "Media query operator" : "Media type", p_text.to_lower(), range);
+	card.syntax = word.syntax;
+	card.description = word.description;
+	set_support(card, word);
+	card.doc_url = word.doc_url;
+	return card;
+}
+
+// The text of a <script> element: the engine runs none of it, and says so.
+static LangHoverCard script_text_card(const LangRange &p_range) {
+	LangHoverCard card;
+	const LangDocEntry e = LangDocs::get_element("script");
+	set_card(card, LANG_HOVER_SCRIPT_TEXT, "Script text", "<script>", p_range);
+	card.description = "This text is not run: the engine reads no script that sits in a page. Put the code in a GDScript and name its methods in `on:click`, its members in `bind:text`.";
+	card.has_support = true;
+	card.support = LANG_SUPPORT_UNSUPPORTED;
+	card.support_note = e.found ? e.support_note : String();
+	card.doc_url = e.doc_url;
+	return card;
+}
+
 static LangHoverCard html_token_card(const Ref<LangDocument> &p_doc, const LangPositionInfo &p_info, const LangToken &p_token, const String &p_text, const LangHoverContext &p_context) {
 	LangHoverCard card;
 	const LangRange range = p_token.range();
@@ -847,9 +927,19 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 		// ---- CSS ----
 		case TOKEN_CSS_PROPERTY: {
 			if (info.context == CONTEXT_CSS_AT_RULE_PRELUDE && info.at_rule != "supports") {
-				const LangDocEntry e = LangDocs::get_media_feature(text);
+				LangDocEntry e = LangDocs::get_media_feature(text);
 				if (!e.found) {
-					return none;
+					// The features the engine evaluates that the documentation has no row of its own for: the probe's words.
+					const LangMediaFeature *feature = LangMedia::find_feature(text.to_lower());
+					if (!feature) {
+						return none;
+					}
+					e.found = true;
+					e.name = feature->name;
+					e.syntax = feature->syntax;
+					e.description = feature->description;
+					e.support = feature->name.begins_with("-godot-") || feature->name == "input" ? LANG_SUPPORT_EXTENSION : LANG_SUPPORT_SUPPORTED;
+					e.doc_url = LangCatalog::get_docs_url("HTML-CSS-UI-CSS-Support#at-rules");
 				}
 				LangHoverCard card;
 				set_card(card, LANG_HOVER_MEDIA_FEATURE, "Media feature", text.to_lower(), range);
@@ -866,6 +956,9 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 		case TOKEN_CSS_VAR_NAME:
 			return custom_property_card(p_document, text, range, false, p_context);
 		case TOKEN_CSS_VALUE_KEYWORD: {
+			if (info.context == CONTEXT_CSS_AT_RULE_PRELUDE && (info.at_rule == "media" || info.at_rule == "container" || info.at_rule == "import")) {
+				return media_prelude_card(p_document, token, text);
+			}
 			if (info.has_symbol && info.symbol.range.contains(range.begin) && info.symbol.range.end >= range.end && info.symbol.kind != SYMBOL_CUSTOM_PROPERTY) {
 				return symbol_card(p_document, info.symbol, range, p_context, info);
 			}
@@ -939,6 +1032,15 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 		case TOKEN_HTML_ON_NAME:
 		case TOKEN_HTML_CLASS_NAME:
 			return html_token_card(p_document, info, token, text, p_context);
+		case TOKEN_SCRIPT_TEXT:
+		case TOKEN_SCRIPT_KEYWORD:
+		case TOKEN_SCRIPT_STRING:
+		case TOKEN_SCRIPT_NUMBER:
+		case TOKEN_SCRIPT_PUNCT:
+			if (info.has_symbol && (p_caret ? info.symbol.range.touches(p_offset) : info.symbol.range.contains(p_offset))) {
+				return symbol_card(p_document, info.symbol, info.symbol.range, p_context, info);
+			}
+			return script_text_card(range);
 		case TOKEN_HTML_ATTRIBUTE_VALUE:
 		case TOKEN_EXPR_IDENT: {
 			if (info.has_symbol && (p_caret ? info.symbol.range.touches(p_offset) : info.symbol.range.contains(p_offset))) {
@@ -948,6 +1050,10 @@ LangHoverCard LangHover::_build(const Ref<LangDocument> &p_document, int p_offse
 		}
 		default:
 			break;
+	}
+	// The values of a media query have no token kind of their own.
+	if (info.context == CONTEXT_CSS_AT_RULE_PRELUDE && (info.at_rule == "media" || info.at_rule == "container" || info.at_rule == "import")) {
+		return media_prelude_card(p_document, token, text);
 	}
 	return none;
 }

@@ -107,6 +107,10 @@ public:
 	static LangDocEntry get_at_rule(const String &p_name);
 	static LangDocEntry get_combinator(const String &p_combinator);
 	static LangDocEntry get_media_feature(const String &p_name);
+	// What a keyword means as the value of a media feature (`dark` of `prefers-color-scheme`, any case, `min-` and `max-` removed), and a
+	// word of a media query that is not a feature: a media type (`screen`) or an operator (`and`, `not`). `found` is false for others.
+	static LangDocEntry get_media_value(const String &p_feature, const String &p_value);
+	static LangDocEntry get_media_word(const String &p_word);
 	// An HTML element by its tag (any case): the standard ones, then the dialect's (LangCatalog::get_elements()). A component is the
 	// index's to describe.
 	static LangDocEntry get_element(const String &p_tag);

@@ -3,6 +3,8 @@
 # with the editor and the nothreads WebGPU template in bin/ (never installed anywhere), checks the style sheet went into the pack as a
 # dependency of theme.tres, then runs the export in real-GPU Chrome on Xvfb and checks the page logs the linked theme and draws what
 # the sheet says (pixels at the buttons and the panel against the sheet's colours).
+# With RUNVAR=1 the page also moves the runtime variable --surface-hi (Theme.set_stylesheet_variable_override, task 326's incremental
+# re-resolve) for 120 frames, prints the frame times (RUNVAR lines) and the check expects the plain button to end on the last value.
 #   ./export.sh [--keep <dir>]     WEBGPU_REAL_GPU=1 is implied. EDITOR_BIN overrides the editor.
 set -uo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../../../webgpu_tests/lib/silent.sh"
@@ -17,6 +19,9 @@ KEEP=""
 WORK="$(mktemp -d)"
 trap '[[ -z "$KEEP" ]] && rm -rf "$WORK"' EXIT
 cp -r "$ROOT/modules/html_ui/examples/theme_stylesheet" "$WORK/project"
+if [[ -n "${RUNVAR:-}" ]]; then
+	cat "$HERE/runvar_addendum.gd" >> "$WORK/project/main.gd"
+fi
 cat > "$WORK/project/export_presets.cfg" <<CFG
 [preset.0]
 
