@@ -62,7 +62,9 @@ bool is_list_box_select(const Dom &p_dom, NodeId p_select) {
 const Color ACCENT = Color(0.0f, 0.4588f, 1.0f, 1.0f); // Chrome's default accent colour, #0075ff
 const Color CONTROL_BORDER = Color(0.4627f, 0.4627f, 0.4627f, 1.0f); // #767676
 const Color PLACEHOLDER_DEFAULT = Color(0.4588f, 0.4588f, 0.4588f, 1.0f); // #757575
-const Color SELECTION_DEFAULT = Color(0.70f, 0.84f, 1.0f, 1.0f);
+// Chrome 159's selection in the focused field (Linux): a dark blue with white text, a deeper blue in the dark scheme.
+const Color SELECTION_DEFAULT = Color(51.0f / 255.0f, 103.0f / 255.0f, 209.0f / 255.0f, 1.0f);
+const Color SELECTION_DEFAULT_DARK = Color(11.0f / 255.0f, 63.0f / 255.0f, 169.0f / 255.0f, 1.0f);
 const float CARET_BLINK_HALF_PERIOD = 0.53f;
 
 struct Names {
@@ -2556,21 +2558,20 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.text_color = style->color;
 	st.caret_color = style->caret_auto ? style->color : style->caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
-	st.selection_bg = SELECTION_DEFAULT;
+	st.selection_bg = style->scheme_dark ? SELECTION_DEFAULT_DARK : SELECTION_DEFAULT;
+	st.selection_fg = Color(1, 1, 1, 1);
 	st.find_bg = find_match_background(&p_styles, p_node, false);
 	st.find_current_bg = find_match_background(&p_styles, p_node, true);
-	st.has_selection_fg = false;
+	st.has_selection_fg = true;
 	if (const ComputedStyle *ph = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_PLACEHOLDER)) {
 		st.placeholder_color = ph->color;
 	}
 	if (const ComputedStyle *sel = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_SELECTION)) {
-		if (sel->background_color.a > 0.0f) {
-			st.selection_bg = sel->background_color;
-		}
-		if (sel->color != style->color) {
-			st.selection_fg = sel->color;
-			st.has_selection_fg = true;
-		}
+		// An author ::selection replaces both of Chrome's colours: the background it gives (none when it gives none) and the text colour it
+		// gives, else the field's own.
+		st.selection_bg = sel->background_color;
+		st.selection_fg = sel->color;
+		st.has_selection_fg = sel->color != style->color;
 	}
 
 	// (Re)shape when the text, the width or the layout changed.

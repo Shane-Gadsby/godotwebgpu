@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_ellipsis_hidden_clamp</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+@font-face{font-family:ParityHe;src:url(../fonts/NotoSansHebrew_Regular.woff2);font-weight:400}
+html{font-family:Parity,ParityHe;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* What -webkit-line-clamp and text-overflow: ellipsis cut away on a line with bidirectional text keeps its natural place beyond the ellipsis (Chrome 159), as it does on a plain left-to-right line. */
+p{width:150px;margin:0 0 6px 0;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.c1{-webkit-line-clamp:1}
+.c2{-webkit-line-clamp:2}
+.t{white-space:nowrap;text-overflow:ellipsis;display:block;width:150px;overflow:hidden;margin-bottom:6px}
+span{background:#ddd}
+b{background:#bbb}
+.pb{padding:0 6px;border:2px solid #888}
+.ib{display:inline-block;width:40px;height:10px;background:#999}
+</style>
+</head>
+<body>
+<p id="a" class="c1">Alpha beta gamma <span id="a1">delta epsilon zeta</span> <b id="a2">eta theta</b> iota</p>
+<p id="b" class="c2">Alpha beta gamma delta <span class="pb" id="b1">epsilon zeta eta</span> theta <b id="b2">iota kappa</b> lambda mu nu xi omicron</p>
+<p id="c" class="c1">Short <span class="ib" id="c1"></span> then <span class="ib" id="c2"></span> and a few more words to overflow</p>
+<p id="d" class="c1">Lead <span id="d1">one <b id="d2">two</b> three four five six</span> seven</p>
+<div id="e" class="t">Latin text then <span id="e1" dir="rtl">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514;</span> <b id="e2">tail words after</b> more</div>
+<div id="f" class="t">Alpha <span class="pb" id="f1">beta gamma delta</span> <bdi id="f2">&#1513;&#1500;&#1493;&#1501;</bdi> <b id="f3">epsilon</b> zeta</div>
+<div id="g" class="t">Abc <span id="g1" dir="rtl">&#1513;&#1500;&#1493;&#1501;</span> def ghi <span id="g2">jkl mno pqr</span> stu <b id="g3">vwx</b></div>
+</body>
+</html>

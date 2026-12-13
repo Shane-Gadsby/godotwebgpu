@@ -1349,9 +1349,13 @@ static String date_order(const String &p_locale, const String &p_type = "date") 
 	view->update_now();
 	const float m = field_x(view, "datetime-edit-month"), d = field_x(view, "datetime-edit-day"), y = field_x(view, "datetime-edit-year");
 	String am;
-	for (const Box &b : view->get_layout_tree().boxes) {
-		if (b.type == BOX_TEXT && (b.text == "am" || b.text == "AM" || b.text == "a.m.")) {
-			am = b.text;
+	const NodeId ampm = part_of(view, "d", "datetime-edit-ampm");
+	if (ampm != INVALID_NODE) {
+		const String *widest = view->get_dom().get_attribute(ampm, StringName("data-godot-widest")); // "--|AM|PM": the words the field can hold
+		for (const char *w : { "AM", "am", "a.m." }) {
+			if (widest && widest->contains(String("|") + w + "|")) {
+				am = w;
+			}
 		}
 	}
 	memdelete(view);
@@ -1381,6 +1385,49 @@ TEST_CASE("[HtmlUI][FormParts] the fields of a date input are in the order of th
 	CHECK(date_order("en_AU", "datetime-local") == "dmy"); // Chrome's en-AU is its en-GB: a 24-hour clock, no AM/PM field
 	CHECK(date_order("en_US", "datetime-local") == "mdy,AM");
 	CHECK(date_order("hi_IN", "datetime-local") == "dmy,AM");
+}
+
+// The texts of the boxes of a date, week or month input made under a locale.
+static Vector<String> date_texts(const String &p_locale, const String &p_type) {
+	FormControls::set_datetime_locale_override(p_locale);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<input id='d' type='" + p_type + "' style='width:300px'>");
+	view->update_now();
+	Vector<String> texts;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		if (b.type == BOX_TEXT && !b.text.is_empty()) {
+			texts.push_back(b.text);
+		}
+	}
+	memdelete(view);
+	FormControls::set_datetime_locale_override(String());
+	return texts;
+}
+
+TEST_CASE("[HtmlUI][FormParts] the placeholders of a date and week field are the words of the operating system's language, then the project's translation of them (Chrome 159)") {
+	CHECK(date_texts("en_US", "date").has("dd"));
+	CHECK(date_texts("en_US", "date").has("yyyy"));
+	Vector<String> de = date_texts("de_DE.UTF-8", "date");
+	CHECK(de.has("tt"));
+	CHECK(de.has("jjjj"));
+	CHECK(!de.has("yyyy"));
+	CHECK(date_texts("fr_FR", "date").has("aaaa"));
+	CHECK(date_texts("ru_RU", "date").has(String::utf8("\u0433\u0433\u0433\u0433")));
+	CHECK(date_texts("de_DE", "week").has("Woche "));
+	CHECK(date_texts("en_AU", "week").has("Week "));
+	CHECK(date_texts("tr_TR", "week").has("Week ")); // a pattern that is more than a prefix: not translated
+
+	Ref<Translation> tr;
+	tr.instantiate();
+	tr->set_locale(TranslationServer::get_singleton()->get_locale());
+	tr->add_message("dd", "ZZ", "HtmlUI date field");
+	tr->add_message("Week ", "Semaine-x ", "HtmlUI date field");
+	TranslationServer::get_singleton()->add_translation(tr);
+	CHECK(date_texts("en_US", "date").has("ZZ"));
+	CHECK(date_texts("en_US", "week").has("Semaine-x "));
+	TranslationServer::get_singleton()->remove_translation(tr);
+	CHECK(date_texts("en_US", "date").has("dd"));
 }
 
 TEST_CASE("[HtmlUI][FormParts] a time input of a 24-hour locale has hours 0 to 23 and no AM/PM field") {

@@ -38,6 +38,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
+#include "core/string/translation_server.h"
 #include "scene/gui/file_dialog.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
@@ -151,7 +152,8 @@ struct DateStyle {
 	bool twelve = true; // a 12-hour clock with an AM/PM field; else 24 hours
 };
 
-DateStyle date_style() {
+// The locale the fields follow, as "en_us".
+String datetime_locale() {
 	String l = g_datetime_locale_override;
 	if (l.is_empty() && OS::get_singleton()) {
 		l = OS::get_singleton()->get_environment("GODOT_HTML_UI_LOCALE"); // the harnesses ask for en_US, which the Chrome references are made with
@@ -163,6 +165,11 @@ DateStyle date_style() {
 	if (l.is_empty() || l == "c" || l == "posix") {
 		l = "en_us";
 	}
+	return l;
+}
+
+DateStyle date_style() {
+	const String l = datetime_locale();
 	const String lang = l.get_slicec('_', 0);
 	auto in = [&](const char *p_list) {
 		return (String(" ") + p_list + " ").contains(" " + lang + " ");
@@ -189,6 +196,76 @@ DateStyle date_style() {
 	}
 	st.ampm = lang == "en" && !us ? 1 : 0;
 	return st;
+}
+
+// The words an empty date field and a week field show, as Chrome writes them in the language of the operating system (measured in Chrome 159
+// with each language as its UI language; the languages whose date or week pattern has more to it than these words, and the right-to-left
+// ones, are left out and show the English words). `week` is the text before the week number ("Week 07, 2026"), empty where the pattern is
+// not that one.
+struct DatePlaceholders {
+	const char *lang;
+	const char *day;
+	const char *month;
+	const char *year;
+	const char *week;
+};
+const DatePlaceholders DATE_PLACEHOLDERS[] = {
+	{ "de", "tt", "mm", "jjjj", "Woche " },
+	{ "fr", "jj", "mm", "aaaa", "Semaine " },
+	{ "es", "dd", "mm", "aaaa", "Semana " },
+	{ "it", "gg", "mm", "aaaa", "Settimana " },
+	{ "pt", "dd", "mm", "aaaa", "Semana " },
+	{ "ca", "dd", "mm", "aaaa", "Setmana " },
+	{ "nl", "dd", "mm", "jjjj", "Week " },
+	{ "sv", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "" },
+	{ "da", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uge " },
+	{ "nb", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uke " },
+	{ "no", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uke " },
+	{ "fi", "pp", "kk", "vvvv", "Viikko " },
+	{ "pl", "dd", "mm", "rrrr", "Tydzie\u0144 " },
+	{ "cs", "dd", "mm", "rrrr", "" },
+	{ "sk", "dd", "mm", "rrrr", "" },
+	{ "hu", "nn", "hh", "\u00e9\u00e9\u00e9\u00e9", "" },
+	{ "ro", "zz", "ll", "aaaa", "S\u0103pt\u0103m\u00e2na " },
+	{ "hr", "dd", "mm", "gggg", "" },
+	{ "sl", "dd", "mm", "llll", "" },
+	{ "et", "pp", "kk", "aaaa", "N\u00e4dal " },
+	{ "lv", "dd", "mm", "gggg", "" },
+	{ "lt", "dd", "mm", "mmmm", "" },
+	{ "tr", "gg", "aa", "yyyy", "" },
+	{ "ru", "\u0434\u0434", "\u043c\u043c", "\u0433\u0433\u0433\u0433", "\u041d\u0435\u0434\u0435\u043b\u044f " },
+	{ "uk", "\u0434\u0434", "\u043c\u043c", "\u0440\u0440\u0440\u0440", "\u0422\u0438\u0436\u0434\u0435\u043d\u044c " },
+	{ "bg", "\u0434\u0434", "\u043c\u043c", "\u0433\u0433\u0433\u0433", "\u0421\u0435\u0434\u043c\u0438\u0446\u0430 " },
+	{ "el", "\u03b7\u03b7", "\u03bc\u03bc", "\u03b5\u03b5\u03b5\u03b5", "\u0395\u03b2\u03b4\u03bf\u03bc\u03ac\u03b4\u03b1 " },
+	{ "th", "\u0e27\u0e27", "\u0e14\u0e14", "\u0e1b\u0e1b\u0e1b\u0e1b", "\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c\u0e17\u0e35\u0e48 " },
+	{ "vi", "dd", "mm", "yyyy", "Tu\u1ea7n " },
+	{ "id", "dd", "mm", "tttt", "Minggu " },
+	{ "ms", "dd", "mm", "yyyy", "Minggu " },
+	{ "fil", "dd", "mm", "yyyy", "Linggo " },
+	{ "ja", "\u65e5", "\u6708", " \u5e74 ", "" },
+	{ "zh", "\u65e5", "\u6708", " \u5e74 ", "" },
+	{ "ko", "\uc77c", "\uc6d4", "\uc5f0\ub3c4", "" },
+};
+
+// The text of a date placeholder, kind 0 day, 1 month, 2 year, 3 week (the prefix of a week field): the language's own words, then the
+// project's translation of them (the TranslationServer's, with the context "HtmlUI date field" and the English word as the key).
+String date_placeholder(int p_kind) {
+	static const char *english[] = { "dd", "mm", "yyyy", "Week " };
+	const String lang = datetime_locale().get_slicec('_', 0);
+	String text = english[p_kind];
+	for (const DatePlaceholders &dp : DATE_PLACEHOLDERS) {
+		if (lang == dp.lang) {
+			const char *own[] = { dp.day, dp.month, dp.year, dp.week };
+			if (own[p_kind][0] != '\0') {
+				text = String::utf8(own[p_kind]);
+			}
+			break;
+		}
+	}
+	if (TranslationServer::get_singleton()) {
+		text = String(TranslationServer::get_singleton()->translate(StringName(text), StringName("HtmlUI date field")));
+	}
+	return text;
 }
 
 // The hours of the clock a field or a column has, and the hour of a day a time of it is.
@@ -269,7 +346,7 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		add(F_YEAR, "datetime-edit-year", " ");
 	}
 	if (p_type == "week") {
-		add(F_WEEK, "datetime-edit-week", "Week ");
+		add(F_WEEK, "datetime-edit-week", date_placeholder(3));
 		add(F_YEAR, "datetime-edit-year", ", ");
 	}
 	r_seps.push_back("");
@@ -280,11 +357,11 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 String widest_candidates(FieldKind p_k) {
 	switch (p_k) {
 		case F_MONTH:
-			return "mm|12";
+			return date_placeholder(1) + "|12";
 		case F_DAY:
-			return "dd|31";
+			return date_placeholder(0) + "|31";
 		case F_YEAR:
-			return "yyyy|275760";
+			return date_placeholder(2) + "|275760";
 		case F_HOUR:
 			return date_style().twelve ? "--|12" : "--|23";
 		case F_MINUTE:
@@ -334,15 +411,16 @@ int field_max(FieldKind p_k, int p_year, int p_month) {
 	return 0;
 }
 
-String field_text(FieldKind p_k, int p_v) {
+// p_type: a week and a month input show dashes in their year (Chrome: "Week --, ----"), a date input "yyyy".
+String field_text(FieldKind p_k, int p_v, const String &p_type = String()) {
 	if (p_v < 0) {
 		switch (p_k) {
 			case F_MONTH:
-				return "mm";
+				return date_placeholder(1);
 			case F_DAY:
-				return "dd";
+				return date_placeholder(0);
 			case F_YEAR:
-				return "yyyy";
+				return (p_type == "week" || p_type == "month") ? String("----") : date_placeholder(2);
 			case F_HOUR:
 				return "--";
 			case F_MINUTE:
@@ -350,11 +428,11 @@ String field_text(FieldKind p_k, int p_v) {
 			case F_SECOND:
 				return "--";
 			case F_AMPM:
-				return ampm_word(0);
+				return "--"; // (Chrome shows "--:-- --" in an empty time field; the room for AM and PM is the field's, not its text's)
 			case F_WEEK:
 				return "--";
 			case F_MONTHNAME:
-				return "------";
+				return "---------"; // as many dashes as the longest month name has letters
 		}
 	}
 	switch (p_k) {
@@ -577,7 +655,7 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		if (dom.get(tt).text != t) {
 			dom.set_text(tt, t);
 		}
-		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i]);
+		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i], type);
 		NodeId fn = INVALID_NODE;
 		for (NodeId c = dom.get(field).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			if (dom.get(c).type == NODE_TEXT) {

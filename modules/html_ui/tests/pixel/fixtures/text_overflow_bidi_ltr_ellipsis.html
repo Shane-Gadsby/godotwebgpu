@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Px;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:PxHe;src:url(../fonts/NotoSansHebrew_Regular.woff2)}
+html{font-family:Px,PxHe;font-size:16px;line-height:24px}
+body{margin:0;background:#fff;color:#102040}
+/* text-overflow: ellipsis on a left-to-right line with right-to-left runs cuts it at the right of what is on screen: a left-to-right run
+   keeps the start of its text, a right-to-left one the end (the left of the run), and the ellipsis follows the last glyph shown. */
+.e{position:absolute;left:10px;width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#e8eefc;border:1px solid #6b7fb5;padding:0 4px}
+span{background:#c8e0c0}
+</style></head><body>
+<div class=e style="top:8px">Latin text then &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514; and more</div>
+<div class=e style="top:44px">Go &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514; &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; tail</div>
+<div class=e style="top:80px;left:200px">ab <span>cd &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514;</span> end here</div>
+<div class=e style="top:116px;left:200px">&#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514; &#1513;&#1500;&#1493;&#1501; Latin tail words</div>
+<div class=e style="top:152px">Fits &#1513;&#1500;&#1493;&#1501;</div>
+<div class=e style="top:188px;letter-spacing:1px">Latin &#1513;&#1500;&#1493;&#1501; &#1506;&#1493;&#1500;&#1501; &#1489;&#1497;&#1514; end</div>
+</body></html>

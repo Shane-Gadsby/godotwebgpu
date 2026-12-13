@@ -1128,9 +1128,10 @@ struct InlineBuilder {
 		for (const Item &it : ifc.items) {
 			if (it.kind == ITEM_ATOMIC) {
 				ifc.adv[it.start] = it.w;
-				// A line may break before and after an atomic inline (ICU gives none between two object characters).
+				// A line may break before and after an atomic inline (ICU gives none between two object characters), but not between it
+				// and a space that follows it (UAX 14 LB7): that space hangs at the end of the atomic's line, so it does not start the next.
 				ifc.brk[it.start] = 1;
-				ifc.brk[it.end] = 1;
+				ifc.brk[it.end] = (it.end < n && (ifc.text[it.end] == 0x20 || ifc.text[it.end] == 0x09)) ? ifc.brk[it.end] : 1;
 			} else if (it.kind == ITEM_BREAK || it.kind == ITEM_BIDI) {
 				ifc.adv[it.start] = 0.0f;
 			}
@@ -2833,9 +2834,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 				if (cut_piece >= 0 || acc > limit) {
 					// What comes after the cut is hidden, not dropped (Chrome keeps it at its natural place beyond the ellipsis, so the
-					// boxes it makes and the text it holds have the geometry they would have without the cut). A line-clamp cut and a
-					// line with bidirectional text drop it, as before.
-					const bool keep_hidden = !clamp_here && !ifc.has_bidi;
+					// boxes it makes and the text it holds have the geometry they would have without the cut). A line-clamp cut drops it.
+					const bool keep_hidden = true;
 					LocalVector<Piece> kept;
 					bool dropping = false;
 					for (int pi = 0; pi < (int)pieces.size(); pi++) {
@@ -2883,8 +2883,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 				}
 			}
 		};
-		if (!rtl) {
-			cut_logical(); // a right-to-left line is cut after it has been put in visual order, at its left
+		if (!rtl && !ifc.has_bidi) {
+			cut_logical(); // a line with right-to-left text is cut after it has been put in visual order, at the end of what is on screen
 		}
 
 		// ---- Visual order, for a paragraph with right-to-left text or bidi controls.
@@ -2892,8 +2892,120 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		if (ifc.has_bidi) {
 			reorder_pieces(s, ce, pieces, open_stack, visual);
 		}
-		if (rtl && !visual) {
+		if (!visual && (rtl || ifc.has_bidi)) {
 			cut_logical();
+		} else if (!rtl && visual && (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f))) {
+			// A left-to-right line with right-to-left runs is cut at its right, on screen: the part that stays is the visual left of the
+			// line, a left-to-right run keeping the start of its text and a right-to-left one the end. What is cut stays where it would
+			// be, past the ellipsis.
+			const float limit = avail - line_ell_w;
+			float acc = 0.0f;
+			int boundary = -1;
+			bool cut = false;
+			for (int pi = 0; pi < (int)pieces.size() && !cut; pi++) {
+				Piece &p = pieces[pi];
+				if (p.kind == PK_TEXT) {
+					if (acc + p.w > limit) {
+						float a2 = acc;
+						p.cut_lo = p.lo;
+						p.cut_hi = p.hi;
+						if (!p.seg_rtl) {
+							int c = p.lo;
+							while (c < p.hi && a2 + ifc.adv[c] <= limit) {
+								a2 += ifc.adv[c];
+								c++;
+							}
+							while (c > p.lo && !ifc.gend[c]) {
+								c--;
+							}
+							if (c <= p.lo && acc <= 0.0f) {
+								// the first glyph stays whatever the room
+								c = p.lo + 1;
+								while (c < p.hi && !ifc.gend[c]) {
+									c++;
+								}
+								c = MIN(c, p.hi);
+							}
+							p.hi = c;
+						} else {
+							int c = p.hi;
+							while (c > p.lo && a2 + ifc.adv[c - 1] <= limit) {
+								a2 += ifc.adv[c - 1];
+								c--;
+							}
+							while (c < p.hi && !ifc.gend[c]) {
+								c++;
+							}
+							if (c >= p.hi && acc <= 0.0f && p.hi > p.lo) {
+								c = p.hi - 1;
+								while (c > p.lo && !ifc.gend[c]) {
+									c--;
+								}
+							}
+							p.lo = c;
+						}
+						p.full_w = p.w;
+						p.w = 0.0f;
+						for (int i = p.lo; i < p.hi; i++) {
+							p.w += ifc.adv[i];
+						}
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
+					}
+				} else if (p.kind == PK_ATOMIC) {
+					if (acc + p.w > limit) {
+						boundary = pi;
+						cut = true;
+					} else {
+						acc += p.w;
+					}
+				} else {
+					acc += p.w;
+				}
+			}
+			if (cut || clamp_here) {
+				LocalVector<Piece> kept;
+				for (int pi = 0; pi < (int)pieces.size(); pi++) {
+					Piece &p = pieces[pi];
+					const bool box_part = p.kind == PK_TEXT || p.kind == PK_ATOMIC || p.kind == PK_OPEN || p.kind == PK_CLOSE;
+					const bool gone = cut && (pi > boundary || (pi == boundary && (p.kind == PK_ATOMIC || (p.kind == PK_TEXT && p.hi <= p.lo))));
+					if (gone && !clamp_here && box_part) {
+						if (pi == boundary && p.kind == PK_TEXT) {
+							p.lo = p.cut_lo;
+							p.hi = p.cut_hi;
+							p.w = p.full_w;
+							p.full_w = 0.0f;
+						}
+						p.hidden = true;
+						kept.push_back(p);
+						continue;
+					}
+					if (gone && (p.kind == PK_TEXT || p.kind == PK_ATOMIC)) {
+						continue;
+					}
+					if (cut && pi > boundary && (p.kind == PK_OPEN || p.kind == PK_CLOSE)) {
+						p.w = 0.0f; // the content of the boxes to the right is gone
+					}
+					kept.push_back(p);
+				}
+				pieces = kept;
+				used = 0.0f;
+				for (const Piece &p : pieces) {
+					if (!p.hidden) {
+						used += p.w;
+					}
+				}
+				used += line_ell_w;
+				ellipsized = true;
+				for (int pi = (int)pieces.size() - 1; pi >= 0; pi--) {
+					if (pieces[pi].kind == PK_TEXT && !pieces[pi].hidden) {
+						pieces[pi].ellipsis = true; // after the last text on screen
+						break;
+					}
+				}
+			}
 		} else if (rtl && (clamp_here || (ell_w >= 0.0f && used > avail + 0.01f))) {
 			// A right-to-left line is cut at its left, where its end is: the part that stays is the visual right of the line, a
 			// left-to-right run keeping the end of its text and a right-to-left one the start.
@@ -3119,7 +3231,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// Logical x positions from the line's start edge (a leading ellipsis takes the first of it).
 		float x = ell_leading ? line_ell_w : 0.0f;
 		float natural_x = x; // where the next hidden piece goes: after the text as it was before the cut
-		if (visual && ellipsized && !pieces.is_empty() && pieces[0].hidden) {
+		if (visual && rtl && ellipsized && !pieces.is_empty() && pieces[0].hidden) {
 			// A right-to-left line cut at its left: what is hidden goes left of what is shown, back from where the shown text would begin
 			// had the cut not taken part of it.
 			int first = 0;
@@ -3140,7 +3252,7 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		}
 		for (Piece &p : pieces) {
 			if (p.hidden) {
-				if (visual) {
+				if (visual && rtl) {
 					continue; // placed above
 				}
 				p.x = natural_x;
@@ -3742,7 +3854,8 @@ void FlowCtx::layout_inline(BoxId p_root, float p_content_width, float p_content
 		// Boxes still open at the end of the line continue on the next one.
 		for (const OpenRec &orc : open_recs) {
 			if (!visual) {
-				frag_recs.push_back({ orc.box, orc.x0, used - inside_clone_edges(orc.box, false), orc.first, false });
+				// (on a clamped line the box goes on to a line that is not shown: its fragment reaches where the cut text ends, not the ellipsis)
+				frag_recs.push_back({ orc.box, orc.x0, (ellipsized && !rtl ? natural_x : used) - inside_clone_edges(orc.box, false), orc.first, false });
 			}
 		}
 		if (ellipsized && !ellipsis_placed) {

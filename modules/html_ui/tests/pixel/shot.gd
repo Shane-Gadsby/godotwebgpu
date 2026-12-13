@@ -194,6 +194,10 @@ func _apply_states(view: Control) -> void:
 				e.call("show_modal")
 			"focus":
 				e.focus()
+			"selectall":
+				# Focus and select the whole value (Chrome: focus, then select()).
+				e.focus()
+				e.set_selection_range(0, 100000)
 			"focusvisible":
 				# Focus reached from the keyboard: a step forward and one back (Tab, Shift+Tab) ends on the element with the ring showing.
 				e.focus()

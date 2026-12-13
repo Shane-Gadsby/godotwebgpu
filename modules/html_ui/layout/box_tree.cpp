@@ -1525,6 +1525,19 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			alt_text = String();
 		}
 	}
+	// A list box's rows scroll in its list part, which takes the select's overflow (Chrome's select is the scroller itself, so the author's
+	// overflow decides its bars): the select's own box is not a scroll container.
+	if (tag == StringName("select") && !dom.get(p_node).internal && (p_style->overflow_x != OVERFLOW_VISIBLE || p_style->overflow_y != OVERFLOW_VISIBLE)) {
+		const String *size_attr = dom.get_attribute(p_node, StringName("size"));
+		if (dom.has_attribute(p_node, StringName("multiple")) || (size_attr && size_attr->strip_edges().is_valid_int() && size_attr->strip_edges().to_int() > 1)) {
+			ComputedStyle *plain = memnew(ComputedStyle);
+			*plain = *p_style;
+			plain->overflow_x = OVERFLOW_VISIBLE;
+			plain->overflow_y = OVERFLOW_VISIBLE;
+			p_ctx.tree.anonymous_styles.push_back(plain);
+			p_style = plain;
+		}
+	}
 	Display d = p_display;
 	BoxType type = BOX_BLOCK_CONTAINER;
 	bool inline_level = false;

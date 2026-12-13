@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_datetime_time_fonts</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* time fields (an empty one shows "--" in its AM/PM field) with an AM/PM field in several faces and sizes: the field's width is the widest of its candidates (Blink's MaximumWidth). */
+.r{white-space:nowrap;height:36px}
+input{font:inherit}
+</style>
+</head>
+<body>
+<div class="r" style="font-family:Parity;font-size:11px"><input id="t1" type="time"> <input id="s1" type="time" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:13.3333px"><input id="t2" type="time"> <input id="s2" type="time" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:16px"><input id="t3" type="time"> <input id="s3" type="time" step="1"></div>
+<div class="r" style="font-family:Parity;font-size:22px"><input id="t4" type="time"> <input id="s4" type="time" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:11px"><input id="t5" type="time"> <input id="s5" type="time" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:13.3333px"><input id="t6" type="time"> <input id="s6" type="time" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:16px"><input id="t7" type="time"> <input id="s7" type="time" step="1"></div>
+<div class="r" style="font-family:Arial;font-size:22px"><input id="t8" type="time"> <input id="s8" type="time" step="1"></div>
+</body>
+</html>
