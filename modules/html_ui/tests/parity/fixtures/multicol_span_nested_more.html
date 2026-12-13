@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>multicol_span_nested_more</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.mc{columns:3;column-gap:20px;width:600px;background:#eee;padding:7px;border:3px solid #888;margin-bottom:10px}
+p{margin:12px 0;background:#ccf}
+h2{margin:15px 0 25px;font-size:20px;line-height:24px;background:#fcc;column-span:all}
+.w{padding:8px 6px;border:2px solid #080;margin:30px 0 40px;background:#efe}
+.x{padding:4px;border:1px solid #a60;margin:6px 0;background:#ffe}
+</style>
+</head>
+<body>
+<div class="mc" id="mc1"><p id="p0">first first first first first first</p><div class="w" id="w1"><p id="a1">aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll</p><h2 id="s1">Span one</h2><p id="b1">ttt uuu vvv www xxx yyy zzz aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk</p><h2 id="s2">Span two</h2><p id="c1">mmm nnn ooo ppp qqq rrr sss ttt uuu vvv www xxx yyy zzz</p></div><p id="p1">last last last last last last last</p></div>
+<div class="mc" id="mc2"><div class="w" id="w2"><div class="x" id="x1"><p id="a2">one two three four five six seven eight nine ten eleven twelve</p><h2 id="s3">Span three</h2><p id="b2">alpha beta gamma delta epsilon zeta eta theta iota kappa</p></div><div class="x" id="x2"><p id="c2">lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega</p><h2 id="s4">Span four</h2><p id="d2">tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail tail</p><p id="e2">end end end end end end end end end end end end end end end</p></div></div></div>
+<div class="mc" id="mc3"><div class="w" id="w3">text before the spanner text before the spanner text before<h2 id="s5">Span five</h2>text after the spanner text after the spanner text after text after<div id="in3" style="overflow:hidden;background:#fdf"><h2 id="s6" style="background:#ccc">not a spanner</h2></div></div></div>
+<div id="after">after</div>
+</body>
+</html>

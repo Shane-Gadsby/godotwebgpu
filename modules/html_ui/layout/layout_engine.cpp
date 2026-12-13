@@ -97,6 +97,16 @@ void FlowCtx::resolve_edges(BoxId p_box, float p_cb_width) {
 	if (bx.has_border_override) {
 		bx.border = bx.border_override;
 	}
+	if (bx.mc_cut != 0) {
+		// One part of a box that a column-span: all descendant splits (multicol_layout.cpp): the edges the other part has are not here.
+		const uint8_t cut = bx.mc_cut;
+		if (cut & 1) {
+			bx.margin.top = bx.padding.top = bx.border.top = 0.0f;
+		}
+		if (cut & 2) {
+			bx.margin.bottom = bx.padding.bottom = bx.border.bottom = 0.0f;
+		}
+	}
 	if (s.border_collapse && (s.display == DISPLAY_TABLE || s.display == DISPLAY_INLINE_TABLE)) {
 		bx.padding = EdgeSizes(); // CSS 2.1 17.6.2: the padding of a table with collapsed borders does not apply
 	}
@@ -476,7 +486,7 @@ float LayoutEngine::clamp_height(BoxId p_box, float p_border_box_height, float p
 	// already resolved edges when the caller has laid the box out, else the fixed part only.
 	const Box &bx = tree->boxes[p_box];
 	float bp = bx.padding.top + bx.padding.bottom + bx.border.top + bx.border.bottom;
-	if (bp == 0.0f) {
+	if (bp == 0.0f && bx.mc_cut != 3) { // (a part of a split box with neither edge has none)
 		bp = vertical_bp(s, -1.0f);
 	}
 	bool border_box = s.box_sizing == BOX_SIZING_BORDER_BOX;

@@ -56,10 +56,10 @@
 // A column-height (Multicol 2) cuts the columns into rows of that height, `column-wrap: wrap` puts rows under one another
 // (arrange()); only the last row is balanced.
 //
-// Differences from Chrome that remain: nested multicol containers are not cut across the outer columns (they move whole to the
-// next column when they do not fit), a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), a
-// forced break inside a band is ignored, and `column-span: all` only applies to children of the multicol container, not to deeper
-// descendants (Chrome splits the boxes in between around it).
+// Differences from Chrome that remain: a `thead` and `tfoot` are not repeated in each column (Chrome 159 does not either), and side by
+// side items (a flex or grid line, a table row) are cut once for all of them, where Chrome fragments each item on its own (so a forced
+// break or the widows rule inside one of them moves the others too). A `column-span: all` below the container's children splits the
+// boxes between them in two (split_apply(), below).
 
 namespace HtmlUI {
 
@@ -112,6 +112,16 @@ struct McFill {
 	float shortage = INFINITY; // the least extra height that changes what some column holds
 	bool overflowed = false; // a column holds something taller than itself
 	bool imperfect = false; // a column ends at a break that violates an avoid, orphans or widows
+};
+
+// What a block that a `column-span: all` descendant splits has had laid out so far (one entry per box while its parts are laid out): its
+// pieces, and the block-start edges of the first part, which the last part's layout has to give back to the box.
+struct McSplitAcc {
+	Vector<InlineFragment> frags;
+	float top_margin = 0.0f;
+	float top_padding = 0.0f;
+	float top_border = 0.0f;
+	bool have_top = false;
 };
 
 // How good a cut between two lines of a paragraph is: p_in_column lines of its p_total precede it in this column (p_idx in all). Fewer
@@ -749,18 +759,14 @@ struct MulticolState {
 
 	// The vertical border-spacing after the last row of a separated-borders table that ends the flow of p_id (through its last
 	// children), which Chrome does not ask a column to have room for.
-	// p_exempt: a table with edges under its rows keeps the spacing (a table cut over columns does; one that is not, does not).
-	float trailing_spacing(BoxId p_id, bool p_exempt = false, BoxId *r_table = nullptr) {
+	float trailing_spacing(BoxId p_id) {
 		for (int depth = 0; depth < 64 && p_id != INVALID_BOX; depth++) {
 			const Box &bx = ctx.b(p_id);
 			if (!bx.style || monolithic(p_id) || bx.has_inline_children) {
 				return 0.0f;
 			}
 			if (bx.style->display == DISPLAY_TABLE) {
-				if (r_table) {
-					*r_table = p_id;
-				}
-				return bx.style->border_collapse ? 0.0f : (p_exempt && bx.border.bottom + bx.padding.bottom > 0.0f ? 0.0f : bx.style->border_spacing_v);
+				return bx.style->border_collapse ? 0.0f : bx.style->border_spacing_v;
 			}
 			if (bx.border.bottom + bx.padding.bottom > 0.0f || bx.type != BOX_BLOCK_CONTAINER) {
 				return 0.0f;
@@ -1179,6 +1185,241 @@ struct MulticolState {
 		}
 	}
 
+	// ---- Spanners that are not children of the container ----
+	//
+	// A `column-span: all` box may be a deeper descendant, through boxes that are plain blocks: Chrome splits each of those around it, into a
+	// part before and a part after, the parts laid out in the column sets above and below the spanner (the first part has no block-end
+	// edges, the next no block-start edges). Here the container lays a run of its children out, a spanner, the next run, and so on, as it
+	// does for a child spanner; the boxes in between are shown to the layout cut in two (split_apply(): only the children before or after the
+	// spanner are linked, and Box::mc_cut keeps the edges the other part has out), and their pieces are put together afterwards
+	// (split_merge()).
+
+	bool is_spanner(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		return bx.style && bx.style->column_span == 1 && !bx.inline_level && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id) && !ctx.is_outside_marker(p_id) && bx.type != BOX_TEXT;
+	}
+
+	// A box a spanner inside it splits: a plain block that holds blocks (no inline content of its own, no new formatting context, no
+	// columns of its own).
+	bool splittable(BoxId p_id) {
+		const Box &bx = ctx.b(p_id);
+		if (bx.type != BOX_BLOCK_CONTAINER || bx.inline_level || bx.has_inline_children || !bx.style || monolithic(p_id) || bx.establishes_bfc || bx.orthogonal || bx.frame_root) {
+			return false;
+		}
+		const Display d = bx.style->display;
+		return (d == DISPLAY_BLOCK || d == DISPLAY_LIST_ITEM) && !bx.style->is_scroll_container() && bx.style->overflow_y == OVERFLOW_VISIBLE && !ctx.is_out_of_flow(p_id) && !ctx.is_float(p_id);
+	}
+
+	// The first spanner in p_top (not p_top itself) that comes after p_after in tree order (any, for INVALID_BOX), reached through boxes
+	// that can be split.
+	BoxId find_nested_spanner(BoxId p_top, BoxId p_after) {
+		if (!splittable(p_top)) {
+			return INVALID_BOX;
+		}
+		bool seen = p_after == INVALID_BOX;
+		return find_nested_spanner_in(p_top, p_after, seen, 0);
+	}
+	BoxId find_nested_spanner_in(BoxId p_box, BoxId p_after, bool &r_seen, int p_depth) {
+		if (p_depth > 32) {
+			return INVALID_BOX;
+		}
+		for (BoxId c = ctx.b(p_box).first_child; c != INVALID_BOX; c = ctx.b(c).next_sibling) {
+			if (is_spanner(c)) {
+				if (r_seen) {
+					return c;
+				}
+				if (c == p_after) {
+					r_seen = true;
+				}
+			} else if (splittable(c)) {
+				const BoxId r = find_nested_spanner_in(c, p_after, r_seen, p_depth + 1);
+				if (r != INVALID_BOX) {
+					return r;
+				}
+			}
+		}
+		return INVALID_BOX;
+	}
+
+	struct SplitSaved {
+		BoxId box = INVALID_BOX;
+		BoxId first = INVALID_BOX;
+		BoxId last = INVALID_BOX;
+		BoxId hi = INVALID_BOX; // the child that now ends the list, and what followed it
+		BoxId hi_next = INVALID_BOX;
+		uint8_t cut = 0; // what Box::mc_cut was
+		uint8_t now = 0; // what it is while the part is laid out
+	};
+	LocalVector<SplitSaved> split_saved;
+	HashMap<BoxId, McSplitAcc> split_acc;
+
+	// Shows the boxes from p_top down to the spanners p_in (the part after it is wanted) and p_out (the part before it is wanted) with
+	// only the children that part has. Either may be INVALID_BOX.
+	void split_apply(BoxId p_top, BoxId p_in, BoxId p_out) {
+		LocalVector<BoxId> in_chain, out_chain; // the parent of the spanner first, p_top last
+		for (int w = 0; w < 2; w++) {
+			const BoxId sp = w == 0 ? p_in : p_out;
+			LocalVector<BoxId> &chain = w == 0 ? in_chain : out_chain;
+			if (sp == INVALID_BOX) {
+				continue;
+			}
+			for (BoxId a = ctx.b(sp).parent; a != INVALID_BOX; a = ctx.b(a).parent) {
+				chain.push_back(a);
+				if (a == p_top) {
+					break;
+				}
+			}
+		}
+		LocalVector<BoxId> boxes;
+		for (BoxId a : in_chain) {
+			boxes.push_back(a);
+		}
+		for (BoxId a : out_chain) {
+			if (!boxes.has(a)) {
+				boxes.push_back(a);
+			}
+		}
+		struct Plan {
+			BoxId box, lo, hi;
+			uint8_t now;
+		};
+		LocalVector<Plan> plans;
+		for (BoxId a : boxes) {
+			const Box &ab = ctx.b(a);
+			Plan pl;
+			pl.box = a;
+			pl.lo = ab.first_child;
+			pl.hi = ab.last_child;
+			pl.now = ab.mc_cut;
+			for (uint32_t i = 0; i < in_chain.size(); i++) {
+				if (in_chain[i] == a) {
+					pl.lo = i == 0 ? ctx.b(p_in).next_sibling : in_chain[i - 1];
+					pl.now |= 1;
+				}
+			}
+			for (uint32_t i = 0; i < out_chain.size(); i++) {
+				if (out_chain[i] == a) {
+					if (i == 0) {
+						BoxId prev = INVALID_BOX;
+						for (BoxId c = ab.first_child; c != INVALID_BOX && c != p_out; c = ctx.b(c).next_sibling) {
+							prev = c;
+						}
+						pl.hi = prev;
+					} else {
+						pl.hi = out_chain[i - 1];
+					}
+					pl.now |= 2;
+				}
+			}
+			// The children from lo to hi; none when hi does not come after lo.
+			bool ok = false;
+			for (BoxId c = pl.lo; c != INVALID_BOX && pl.hi != INVALID_BOX; c = ctx.b(c).next_sibling) {
+				if (c == pl.hi) {
+					ok = true;
+					break;
+				}
+			}
+			if (!ok) {
+				pl.lo = INVALID_BOX;
+				pl.hi = INVALID_BOX;
+			}
+			plans.push_back(pl);
+		}
+		for (const Plan &pl : plans) {
+			Box &ab = ctx.b(pl.box);
+			SplitSaved sv;
+			sv.box = pl.box;
+			sv.first = ab.first_child;
+			sv.last = ab.last_child;
+			sv.cut = ab.mc_cut;
+			sv.now = pl.now;
+			if (pl.hi != INVALID_BOX) {
+				sv.hi = pl.hi;
+				sv.hi_next = ctx.b(pl.hi).next_sibling;
+				ctx.b(pl.hi).next_sibling = INVALID_BOX;
+			}
+			ab.first_child = pl.lo;
+			ab.last_child = pl.hi;
+			ab.mc_cut = pl.now;
+			ab.block_fragments.clear(); // what the part before left is in split_acc
+			split_saved.push_back(sv);
+		}
+	}
+
+	// Puts the children and marks back as split_apply() found them.
+	void split_restore() {
+		for (int i = (int)split_saved.size() - 1; i >= 0; i--) {
+			const SplitSaved &sv = split_saved[i];
+			Box &ab = ctx.b(sv.box);
+			if (sv.hi != INVALID_BOX) {
+				ctx.b(sv.hi).next_sibling = sv.hi_next;
+			}
+			ab.first_child = sv.first;
+			ab.last_child = sv.last;
+			ab.mc_cut = sv.cut;
+		}
+		split_saved.clear();
+	}
+
+	// The parts of each split box that were just placed are added to the ones before, and the box gets all of them as its pieces (the box
+	// is the union). The last part gives the box back its block-start edges.
+	void split_merge() {
+		for (const SplitSaved &sv : split_saved) {
+			Box &bx = ctx.b(sv.box);
+			McSplitAcc &acc = split_acc[sv.box];
+			Vector<InlineFragment> pieces = bx.block_fragments;
+			if (pieces.is_empty()) {
+				InlineFragment f;
+				f.border_rect = bx.border_rect;
+				pieces.push_back(f);
+			}
+			if (sv.now & 1) {
+				pieces.write[0].first = false;
+			}
+			if (sv.now & 2) {
+				pieces.write[pieces.size() - 1].last = false;
+			}
+			if (!(sv.now & 1)) {
+				acc.top_margin = bx.margin.top;
+				acc.top_padding = bx.padding.top;
+				acc.top_border = bx.border.top;
+				acc.have_top = true;
+			}
+			const Rect2 pre = bx.border_rect;
+			for (int i = 0; i < pieces.size(); i++) {
+				acc.frags.push_back(pieces[i]);
+			}
+			Rect2 uni;
+			bool have = false;
+			for (int pass = 0; pass < 2 && !have; pass++) {
+				for (int i = 0; i < acc.frags.size(); i++) {
+					const Rect2 &r = acc.frags[i].border_rect;
+					if (pass == 0 && r.size.y <= 0.0f) {
+						continue; // a part that holds nothing does not stretch the box
+					}
+					uni = have ? uni.merge(r) : r;
+					have = true;
+				}
+			}
+			bx.block_fragments = acc.frags;
+			bx.border_rect = uni;
+			bx.anchor = uni.position;
+			if (journal) {
+				McUndo un;
+				un.kind = McUndo::FRAG;
+				un.box = sv.box;
+				un.r = Rect2(pre.position - uni.position, pre.size);
+				journal->push_back(un);
+			}
+			if (!(sv.now & 2) && acc.have_top) {
+				bx.margin.top = acc.top_margin;
+				bx.padding.top = acc.top_padding;
+				bx.border.top = acc.top_border;
+				split_acc.erase(sv.box);
+			}
+		}
+	}
+
 	// ---- Moving things into their columns ----
 
 	void shift_line_box(Box &p_ifc, int p_line, const Vector2 &p_delta) {
@@ -1300,7 +1541,8 @@ struct MulticolState {
 		const int k0 = col_of(top);
 		const int k1 = h > MC_EPS ? MAX(k0, col_of(top + h - 3.0f * MC_EPS)) : k0;
 		const bool nested = monolithic(p_id) && nested_split(p_id);
-		if (k0 == k1 || (monolithic(p_id) && !nested)) {
+		// A part of a box a spanner splits is always placed piece by piece: the boxes after the part are not its to shift as a whole.
+		if ((k0 == k1 && bx.mc_cut == 0) || (monolithic(p_id) && !nested)) {
 			ctx.shift_subtree(p_id, delta(k0), false);
 			note_shift(p_id, delta(k0));
 			return;
@@ -1806,36 +2048,57 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 		}
 	} else {
 		BoxId c = bx.first_child;
+		BoxId in_span = INVALID_BOX; // the spanner inside c that the run starts after: c's part below it
+		// A spanner across the whole width, between two runs: laid out under what came before.
+		auto lay_spanner = [&](BoxId p_span) {
+			saw_spanner = true;
+			FloatContext fc;
+			BlockMargins m;
+			bool run_empty = true;
+			const float h = layout_run(p_span, p_span, p_content_left, W, cursor, fc, m, run_empty, false);
+			if (Math::is_nan(first_bl)) {
+				first_bl = run_first_bl;
+			}
+			if (!Math::is_nan(run_last_bl)) {
+				last_bl = run_last_bl;
+			}
+			cursor += h;
+			r_empty = false;
+		};
 		while (c != INVALID_BOX) {
 			if (UpdateBudget::exceeded()) {
 				break;
 			}
-			const bool spans = b(c).style && b(c).style->column_span == 1 && !b(c).inline_level && !is_out_of_flow(c) && !is_float(c) && !is_outside_marker(c) && b(c).type != BOX_TEXT;
-			if (spans) {
-				saw_spanner = true;
-				FloatContext fc;
-				BlockMargins m;
-				bool run_empty = true;
-				const float h = layout_run(c, c, p_content_left, W, cursor, fc, m, run_empty, false);
-				if (Math::is_nan(first_bl)) {
-					first_bl = run_first_bl;
-				}
-				if (!Math::is_nan(run_last_bl)) {
-					last_bl = run_last_bl;
-				}
-				cursor += h;
-				r_empty = false;
+			if (in_span == INVALID_BOX && mc.is_spanner(c)) {
+				lay_spanner(c);
 				c = b(c).next_sibling;
 				continue;
 			}
 			// A run of children up to the next spanner.
+			// It also ends at a spanner inside one of the children (that child is then in the run up to the spanner, and again after it).
 			BoxId last = c;
-			for (BoxId k = b(c).next_sibling; k != INVALID_BOX; k = b(k).next_sibling) {
-				const bool ks = b(k).style && b(k).style->column_span == 1 && !b(k).inline_level && !is_out_of_flow(k) && !is_float(k) && !is_outside_marker(k) && b(k).type != BOX_TEXT;
-				if (ks) {
+			BoxId out_span = mc.find_nested_spanner(c, in_span);
+			for (BoxId k = b(c).next_sibling; k != INVALID_BOX && out_span == INVALID_BOX; k = b(k).next_sibling) {
+				if (mc.is_spanner(k)) {
 					break;
 				}
 				last = k;
+				out_span = mc.find_nested_spanner(k, INVALID_BOX);
+			}
+			const bool split = in_span != INVALID_BOX || out_span != INVALID_BOX;
+			if (split) {
+				// The boxes that spanners inside them split are shown cut in two: this run holds the part above out_span of the last, and
+				// the part under in_span of the first. They are laid out with no cache (the cache does not know what part it is asked for).
+				if (c == last) {
+					mc.split_apply(c, in_span, out_span);
+				} else {
+					if (in_span != INVALID_BOX) {
+						mc.split_apply(c, in_span, INVALID_BOX);
+					}
+					if (out_span != INVALID_BOX) {
+						mc.split_apply(last, INVALID_BOX, out_span);
+					}
+				}
 			}
 			const BoxId after = b(last).next_sibling;
 			bool run_empty = true;
@@ -1859,7 +2122,7 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				FloatContext fc;
 				BlockMargins m;
 				run_empty = true;
-				if (pass > 0 || restart) {
+				if (pass > 0 || restart || split) {
 					eng.cache_enabled = false;
 				}
 				const float h = layout_run(c, last, p_content_left, mc.col_width, y0, fc, m, run_empty, true);
@@ -1869,27 +2132,17 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 				}
 				const float end_full = end;
 				LocalVector<McCandidate> cands;
-				for (int attempt = 0; attempt < 2; attempt++) {
-					BoxId table = INVALID_BOX;
-					mc.trail_slack = MIN(mc.trailing_spacing(last, attempt == 1, &table), MAX(0.0f, end_full - y0));
-					end = end_full - mc.trail_slack;
-					cands.clear();
-					mc.nested_seen.clear();
-					mc.collect_sequence(c, last, false, cands);
-					if (sets.is_empty()) {
-						first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
-					}
-					hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()), avail, after == INVALID_BOX, fill);
-					if (attempt == 0 && table != INVALID_BOX && mc.trail_slack > 0.0f && b(table).border.bottom + b(table).padding.bottom > 0.0f) {
-						// A table with edges under its rows that is cut over columns keeps its spacing: arranged again with it.
-						const Box &tb = b(table);
-						if (mc.col_of(tb.border_rect.position.y + MC_EPS) != mc.col_of(tb.border_rect.position.y + tb.border_rect.size.y - 3.0f * MC_EPS)) {
-							continue;
-						}
-					}
-					break;
+				mc.trail_slack = MIN(mc.trailing_spacing(last), MAX(0.0f, end_full - y0));
+				end = end_full - mc.trail_slack;
+				mc.nested_seen.clear();
+				mc.collect_sequence(c, last, false, cands);
+				if (sets.is_empty()) {
+					first_min = MAX(0.0f, (cands.is_empty() ? end : cands[0].prev_end) - p_content_top);
 				}
-				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts) && pass == 0;
+				// Chrome's first guess for the height of balanced columns counts the border-spacing under the last row of a table that ends
+				// the set too, as it counts the margin after the last block: neither takes room in a column.
+				hcol = mc.arrange(s, cands, y0, end, MAX(0.0f, m.bottom.value()) + mc.trail_slack, avail, after == INVALID_BOX && out_span == INVALID_BOX, fill);
+				const bool marks_changed = mc.mark_cut_rows(c, last, fill.starts);
 				const bool replanned = plan_nested(mc, fill, c, last, old_planned, planned_now);
 				if (pass >= 6 || (!replanned && !marks_changed)) {
 					break;
@@ -1904,6 +2157,10 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			}
 			if (mc.trail_slack > 0.0f) {
 				mc.trim_trailing(last, mc.trail_slack);
+			}
+			if (split) {
+				mc.split_merge();
+				mc.split_restore();
 			}
 			SetOut so;
 			so.top = y0;
@@ -1922,7 +2179,14 @@ float FlowCtx::layout_multicol(BoxId p_box, float p_content_left, float p_conten
 			if (!Math::is_nan(run_last_bl)) {
 				last_bl = run_last_bl + mc.delta(mc.col_of(run_last_bl)).y;
 			}
-			c = after;
+			if (out_span != INVALID_BOX) {
+				lay_spanner(out_span);
+				c = last;
+				in_span = out_span;
+			} else {
+				c = after;
+				in_span = INVALID_BOX;
+			}
 		}
 		Box &xb = b(p_box);
 		xb.first_baseline = first_bl;
