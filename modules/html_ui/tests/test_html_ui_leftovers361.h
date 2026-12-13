@@ -76,7 +76,7 @@ TEST_CASE("[HtmlUI][Leftovers361] numbers and percentages are written as Chrome 
 	CHECK(LocaleFormat::format_percent(0.256, 0, "hy_AM") == String::utf8("26%"));
 	// A bare language writes what Chrome writes for the bare tag, and an unknown locale what English does.
 	CHECK(LocaleFormat::format_number(1234.5, 1, "xx_YY") == "1,234.5");
-	CHECK(LocaleFormat::format_percent(0.5, 0, "") .length() > 0);
+	CHECK(LocaleFormat::format_percent(0.5, 0, "").length() > 0);
 }
 
 } // namespace TestHtmlUILeftovers361
