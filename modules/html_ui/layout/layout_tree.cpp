@@ -80,6 +80,7 @@ void LayoutTree::clear() {
 	has_flows = false;
 	frame_views.clear();
 	split_groups.clear();
+	mc_undo.clear();
 	viewport_width = 0.0f;
 	viewport_height = 0.0f;
 	document_scroll_size = Vector2();

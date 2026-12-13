@@ -386,6 +386,74 @@ TEST_CASE("[HtmlUI][Multicol] incremental layout equals a layout from scratch") 
 	CHECK(page.incremental_count > 0);
 }
 
+// A page with every kind of content a container's columns cut: paragraphs, a block that holds paragraphs and is cut through, a block
+// that stays whole, an inline-block, a nested container, a float, spanners and a table.
+static String multicol_soak_html() {
+	String h = "<div id='top' class='card'>before</div><div id='mc' style='columns:3;column-gap:12px;width:560px;column-rule:1px solid'>";
+	h += "<h3 id='h1' style='column-span:all'>heading one</h3>";
+	for (int i = 0; i < 6; i++) {
+		h += vformat("<p id='p%d'>Paragraph %d with <b>bold</b> and <i>italic</i> text that wraps over a few lines in a narrow column.</p>", i, i);
+	}
+	h += "<div id='w1' class='card'><p id='w1a'>A block cut through, first paragraph with some text that goes on for a while.</p><p id='w1b'>second paragraph of the cut block</p><div id='w1c'>a nested <span id='sp'>span <em>em</em></span> line</div></div>";
+	h += "<div id='keep' class='card' style='break-inside:avoid'>kept together<br>over two lines</div>";
+	h += "<p id='ib'>text <span id='ibx' style='display:inline-block;width:40px;height:20px;background:#ccc'>x</span> after</p>";
+	h += "<div id='nest' style='columns:2;column-gap:8px'><p id='n1'>nested one two three four five six seven eight</p><p id='n2'>nested second</p></div>";
+	h += "<div id='fl' style='float:left;width:50px;height:30px;background:#888'></div><p id='pf'>beside a float, with a little more text than fits one line</p>";
+	h += "<h3 id='h2' style='column-span:all'>heading two</h3>";
+	for (int i = 6; i < 10; i++) {
+		h += vformat("<p id='p%d'>Paragraph %d with <b>bold</b> text.</p>", i, i);
+	}
+	h += "<table id='tb' style='border-collapse:separate'><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
+	h += "</div><div id='after' class='card'>after</div>";
+	return h;
+}
+
+TEST_CASE("[HtmlUI][Multicol] incremental layout inside columns: scripted edits equal a layout from scratch") {
+	using namespace TestHtmlUIIncremental;
+	IncPage page(multicol_soak_html(), "");
+	const Fixture::Edit edits[] = {
+		{ "p3", "t", LONG_TEXT },
+		{ "p3", "t", "short" },
+		{ "w1a", "t", LONG_TEXT },
+		{ "w1b", "s", "height: 90px" },
+		{ "w1", "s", "break-before: column" },
+		{ "w1", "s", "" },
+		{ "keep", "s", "height: 150px" },
+		{ "ibx", "s", "display:inline-block;width:90px;height:50px" },
+		{ "n1", "t", LONG_TEXT },
+		{ "nest", "s", "columns:3;column-gap:8px" },
+		{ "pf", "t", LONG_TEXT },
+		{ "h1", "t", LONG_TEXT },
+		{ "p8", "s", "margin: 20px 0" },
+		{ "mc", "a", "appended" },
+		{ "w1", "a", "inside the cut block" },
+		{ "mc", "r", "" },
+		{ "mc", "s", "columns:2;column-gap:12px;width:560px;column-rule:1px solid" },
+		{ "mc", "s", "columns:3;column-gap:12px;width:560px;column-rule:1px solid;height:200px" },
+		{ "p0", "t", LONG_TEXT },
+		{ "mc", "s", "columns:3;column-gap:12px;width:560px;column-rule:1px solid" },
+		{ "p9", "s", "position:relative;top:4px;left:3px" },
+		{ "p1", "t", "x" },
+	};
+	for (const Fixture::Edit &e : edits) {
+		apply_edit(page, e);
+		const String d = page.diff_from_scratch();
+		CHECK_MESSAGE(d.is_empty(), vformat("after editing %s (%s): %s", e.id, e.kind, d));
+	}
+	CHECK(page.incremental_count > 0);
+}
+
+TEST_CASE("[HtmlUI][Multicol] incremental layout inside columns: random edits equal a layout from scratch") {
+	using namespace TestHtmlUIIncremental;
+	int laid_out = 0, incremental = 0;
+	for (uint32_t seed = 31; seed < 37; seed++) {
+		const RandomStats st = run_random("multicol page", multicol_soak_html(), seed, 60, seed >= 34);
+		laid_out += st.laid_out;
+		incremental += st.incremental;
+	}
+	CHECK_MESSAGE(incremental > 0, vformat("only %d of %d layouts were incremental", incremental, laid_out));
+}
+
 TEST_CASE("[HtmlUI][Multicol] column-height and column-wrap (Multicol 2): rows of columns") {
 	// Eight 30px blocks, two columns 100px tall, a 14px gap between the rows (font-size 14 is the normal row gap).
 	HtmlView *view = make_view("<style>body{margin:0;font-size:14px}.b{height:30px}#mc{width:600px;columns:2;column-gap:20px;column-height:100px}</style><div id='mc'>" + blocks(8) + "</div>");
@@ -587,7 +655,7 @@ TEST_CASE("[HtmlUI][Multicol][Perf] a layout in columns against one column") {
 }
 
 // An edit of one paragraph, laid out incrementally: in one column the paragraph's own region is laid out again, in columns the
-// whole container is.
+// paragraph and the container's own flow are, and what did not change is put back from its columns and moved into them again.
 static double multicol_edit_cpu_ms(const String &p_css, const String &p_html, int p_runs, bool &r_incremental) {
 	TestHtmlUIPerf::Page page(p_html, "body{margin:0;font-family:PerfInter;font-size:14px;line-height:20px}" + p_css);
 	page.update(true);
@@ -620,6 +688,7 @@ TEST_CASE("[HtmlUI][Multicol][Perf] an edit inside columns against one column") 
 		print_line(vformat("multicol edit perf, 300 paragraphs, one paragraph resized: one column %.3f ms (incremental: %s), 3 columns %.3f ms (incremental: %s, %.2fx)", one, inc_one ? "yes" : "no", three, inc_three ? "yes" : "no", three / one));
 	}
 	CHECK(one > 0.0);
+	CHECK(inc_three);
 }
 
 } // namespace TestHtmlUIMulticol

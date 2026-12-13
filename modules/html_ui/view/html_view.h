@@ -273,6 +273,8 @@ private:
 
 	bool style_full = true;
 	bool layout_forced = true;
+	bool images_read_viewport = false; // a layout chose an image source with the viewport's size (srcset sizes, <source media>): a resize lays out in full
+	void _layout_main(const Size2 &p_size);
 	bool picture_in_picture_enabled = false;
 	bool paint_forced = true;
 	HtmlUI::FindState find; // find in page

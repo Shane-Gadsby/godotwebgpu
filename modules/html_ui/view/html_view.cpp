@@ -665,10 +665,18 @@ void HtmlView::_scan_and_clear_dirty(uint8_t &r_flags, bool p_clear) {
 		HtmlUI::Node &n = dom.get_mut(i);
 		flags |= n.dirty;
 		if (p_clear) {
-			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_PAINT);
+			n.dirty &= ~(DIRTY_LAYOUT | DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST | DIRTY_PAINT);
 		}
 	}
 	r_flags = flags;
+}
+
+void HtmlView::_layout_main(const Size2 &p_size) {
+	const uint32_t viewport_reads = css_viewport_read_count();
+	layout_engine.layout(dom, style_result, p_size, layout_tree);
+	if (css_viewport_read_count() != viewport_reads) {
+		images_read_viewport = true;
+	}
 }
 
 void HtmlView::_update(bool p_force) {
@@ -709,14 +717,18 @@ void HtmlView::_update(bool p_force) {
 	// 1. Environment: media and container queries read it.
 	const MediaEnvironment env = _make_environment();
 	if (!env_valid || !env_equal(env, last_env)) {
-		const bool size_changed = !env_valid || env.viewport_size != last_env.viewport_size;
+		const bool first = !env_valid;
+		const bool size_changed = env.viewport_size != last_env.viewport_size;
 		const float old_dpr = last_env.device_pixel_ratio;
 		last_env = env;
 		env_valid = true;
-		style_engine.set_environment(env);
-		style_full = true;
-		if (size_changed || env.device_pixel_ratio != old_dpr) {
-			layout_forced = true; // an <img>'s srcset is chosen for the viewport and the device pixel ratio
+		// A resize restyles nothing when nothing styled has read the viewport's size (StyleEngine::set_environment()).
+		if (style_engine.set_environment(env) || first) {
+			style_full = true;
+		}
+		// An <img>'s srcset is chosen for the viewport and the device pixel ratio: a resize lays out in full only for a page that chose.
+		if (first || env.device_pixel_ratio != old_dpr || (size_changed && images_read_viewport)) {
+			layout_forced = true;
 		}
 	}
 
@@ -777,7 +789,7 @@ void HtmlView::_update(bool p_force) {
 		}
 		layout_tree.incremental_enabled = true;
 		layout_engine.base_path = _document_path();
-		layout_engine.layout(dom, style_result, size, layout_tree);
+		_layout_main(size);
 		laid_out_size = size;
 		layout_forced = false;
 		laid_out = true;
@@ -794,7 +806,7 @@ void HtmlView::_update(bool p_force) {
 				if (style_engine.update(dom, style_result, false)) {
 					animating = true;
 				}
-				layout_engine.layout(dom, style_result, size, layout_tree);
+				_layout_main(size);
 			}
 		}
 		// A select's picker goes where the select is, which only layout knows: place it, and lay out again for it.
@@ -807,7 +819,7 @@ void HtmlView::_update(bool p_force) {
 			if (style_engine.update(dom, style_result, false)) {
 				animating = true;
 			}
-			layout_engine.layout(dom, style_result, size, layout_tree);
+			_layout_main(size);
 		}
 		_apply_scroll_offsets();
 		_content_visibility_pass(size, true); // content-visibility: auto elements that became relevant (or stopped being) are laid out again
@@ -822,7 +834,7 @@ void HtmlView::_update(bool p_force) {
 				if (style_engine.update(dom, style_result, false)) {
 					animating = true;
 				}
-				layout_engine.layout(dom, style_result, size, layout_tree);
+				_layout_main(size);
 				_apply_scroll_offsets();
 			}
 		}

@@ -1451,72 +1451,111 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		LocalVector<NodeId> children; // the owner's children that are dirty or have a dirty descendant that reaches the owner
 		LocalVector<FlowCtx::ChildRebuild> kinds; // how each is rebuilt alone, when it can be
 		LocalVector<int> indexes;
+		LocalVector<BoxId> gone; // boxes of children the DOM has taken from the owner (its child list changed: Dom::DIRTY_CHILD_LIST)
+		bool structural = false; // the owner's child list changed (its own box did not)
 		bool full = false; // the owner's boxes are all rebuilt
 	};
 	LocalVector<OwnerPlan> plans;
-	for (uint32_t i = 1; i < p_dom.size(); i++) {
-		const Node &n = p_dom.get(i);
-		if (n.type == NODE_FREE || !(n.dirty & DIRTY_LAYOUT_SELF)) {
-			continue;
-		}
-		NodeId owner = n.parent;
-		NodeId cur = i; // the child of the owner that the change is below, or is
-		while (true) {
-			if (owner == INVALID_NODE || owner == 0) {
-				return false;
-			}
-			const Node &on = p_dom.get(owner);
-			if (on.dirty & DIRTY_LAYOUT_SELF) {
-				cur = owner;
-				owner = on.parent; // Its own box may change: its parent rebuilds it.
+	// Nodes whose change of child list could not be taken child by child: they are owned by their parent, as a change of their own box is.
+	LocalVector<NodeId> demoted;
+	for (bool again = true; again;) {
+		again = false;
+		plans.clear();
+		for (uint32_t i = 1; i < p_dom.size(); i++) {
+			const Node &n = p_dom.get(i);
+			if (n.type == NODE_FREE || !(n.dirty & (DIRTY_LAYOUT_SELF | DIRTY_CHILD_LIST))) {
 				continue;
 			}
-			HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(owner);
-			if (!it) {
-				cur = owner;
-				owner = on.parent;
-				continue;
-			}
-			const Box &ob = r_tree.boxes[it->value];
-			if (ob.anonymous || (ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID)) {
-				cur = owner;
-				owner = on.parent;
-				continue;
-			}
-			break;
-		}
-		int at = -1;
-		for (uint32_t pi = 0; pi < plans.size(); pi++) {
-			if (plans[pi].node == owner) {
-				at = pi;
+			// A node whose child list changed (and nothing else about its own box) is the owner of what came and went; one that needs its own
+			// box rebuilt has its parent as the owner.
+			const bool child_list_only = !(n.dirty & DIRTY_LAYOUT_SELF) && !demoted.has((NodeId)i);
+			NodeId owner = child_list_only ? (NodeId)i : n.parent;
+			NodeId cur = child_list_only ? INVALID_NODE : (NodeId)i; // the child of the owner that the change is below, or is
+			while (true) {
+				if (owner == INVALID_NODE || owner == 0) {
+					return false;
+				}
+				const Node &on = p_dom.get(owner);
+				if ((on.dirty & DIRTY_LAYOUT_SELF) || demoted.has(owner)) {
+					cur = owner;
+					owner = on.parent; // Its own box may change: its parent rebuilds it.
+					continue;
+				}
+				HashMap<NodeId, BoxId>::ConstIterator it = r_tree.node_to_box.find(owner);
+				if (!it) {
+					cur = owner;
+					owner = on.parent;
+					continue;
+				}
+				const Box &ob = r_tree.boxes[it->value];
+				if (ob.anonymous || (ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID)) {
+					cur = owner;
+					owner = on.parent;
+					continue;
+				}
 				break;
 			}
-		}
-		if (at < 0) {
-			OwnerPlan np;
-			np.node = owner;
-			np.box = r_tree.node_to_box[owner];
-			plans.push_back(np);
-			at = plans.size() - 1;
-		}
-		if (!plans[at].children.has(cur)) {
-			plans[at].children.push_back(cur);
-		}
-	}
-	if (plans.is_empty()) {
-		return true; // Nothing in the layout changed.
-	}
-	// How each owner is rebuilt: only the children the change reaches, when each of them can be built apart, else all of them.
-	for (OwnerPlan &pl : plans) {
-		for (NodeId c : pl.children) {
-			int index = -1;
-			const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1, index);
-			if (kind == FlowCtx::CHILD_REBUILD_NO) {
-				pl.full = true;
-				break;
+			int at = -1;
+			for (uint32_t pi = 0; pi < plans.size(); pi++) {
+				if (plans[pi].node == owner) {
+					at = pi;
+					break;
+				}
 			}
-			pl.kinds.push_back(kind);
-			pl.indexes.push_back(index);
+			if (at < 0) {
+				OwnerPlan np;
+				np.node = owner;
+				np.box = r_tree.node_to_box[owner];
+				plans.push_back(np);
+				at = plans.size() - 1;
+			}
+			if (cur != INVALID_NODE && !plans[at].children.has(cur)) {
+				plans[at].children.push_back(cur);
+			}
+			if (child_list_only && owner == (NodeId)i) {
+				plans[at].structural = true;
+			}
+		}
+		if (plans.is_empty()) {
+			return true; // Nothing in the layout changed.
+		}
+		// How each owner is rebuilt: only the children the change reaches, when each of them can be built apart, else all of them.
+		for (OwnerPlan &pl : plans) {
+			if (pl.structural) {
+				ctx.find_gone_children(pl.box, pl.gone);
+				if (pl.gone.is_empty() && pl.children.is_empty()) {
+					pl.full = true; // (a change that left no box to find, such as a child inside an anonymous box: not one to take on trust)
+					continue;
+				}
+				if (!pl.gone.is_empty() && pl.children.is_empty()) {
+					// Children went and none came: the boxes of the ones that went are taken out.
+					int index = -1;
+					if (ctx.plan_child_rebuild(pl.box, INVALID_NODE, true, index, &pl.gone) != FlowCtx::CHILD_REBUILD_REMOVE) {
+						pl.full = true;
+					}
+					continue;
+				}
+			}
+			for (NodeId c : pl.children) {
+				int index = -1;
+				const FlowCtx::ChildRebuild kind = ctx.plan_child_rebuild(pl.box, c, pl.children.size() == 1, index, pl.gone.is_empty() ? nullptr : &pl.gone);
+				if (kind == FlowCtx::CHILD_REBUILD_NO) {
+					pl.full = true;
+					break;
+				}
+				pl.kinds.push_back(kind);
+				pl.indexes.push_back(index);
+			}
+		}
+		for (const OwnerPlan &pl : plans) {
+			bool fails = pl.full;
+			for (FlowCtx::ChildRebuild k : pl.kinds) {
+				fails = fails || k == FlowCtx::CHILD_REBUILD_REPLACE || k == FlowCtx::CHILD_REBUILD_NOTHING;
+			}
+			if (pl.structural && fails) {
+				demoted.push_back(pl.node);
+				again = true;
+			}
 		}
 	}
 	// Drop an owner that lies below another one's rebuilt boxes: it is rebuilt with them.
@@ -1668,6 +1707,12 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				if (old != INVALID_BOX) {
 					doom(old);
 				}
+			}
+			// The children the DOM took away (their indexes below count the list without them).
+			for (BoxId g : plan.gone) {
+				doom(g);
+				kids.erase(g);
+				r_tree.child_kind_counts[1]++;
 			}
 			for (uint32_t k = 0; k < plan.children.size(); k++) {
 				const FlowCtx::ChildRebuild kind = plan.kinds[k];

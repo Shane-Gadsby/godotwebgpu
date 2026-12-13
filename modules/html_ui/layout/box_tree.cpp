@@ -2550,18 +2550,42 @@ bool is_plain_block_child(const Box &p_box, const Dom &p_dom) {
 	return !p_box.anonymous && p_box.pseudo == PSEUDO_ELEMENT_NONE && p_box.node != INVALID_NODE && p_dom.is_alive(p_box.node) && p_dom.get(p_box.node).type == NODE_ELEMENT && !p_box.inline_level && (p_box.type == BOX_BLOCK_CONTAINER || p_box.type == BOX_FLEX || p_box.type == BOX_GRID);
 }
 
+// The box of a child element the DOM has taken away (so its element is gone, or is somewhere else): what plan_child_rebuild() accepts
+// as a plain block child, when the element cannot be asked.
+bool is_plain_gone_block(const Box &p_box) {
+	if (p_box.anonymous || p_box.pseudo != PSEUDO_ELEMENT_NONE || p_box.node == INVALID_NODE || p_box.inline_level || (p_box.type != BOX_BLOCK_CONTAINER && p_box.type != BOX_FLEX && p_box.type != BOX_GRID) || p_box.containing_block != INVALID_BOX || p_box.top_layer || !p_box.style) {
+		return false;
+	}
+	const ComputedStyle &s = *p_box.style;
+	// (What plan_child_rebuild() takes for a box that comes, less what only the element could say.)
+	return (s.display == DISPLAY_BLOCK || s.display == DISPLAY_FLEX || s.display == DISPLAY_GRID || s.display == DISPLAY_FLOW_ROOT || s.display == DISPLAY_LIST_ITEM) && s.position != POSITION_ABSOLUTE && s.position != POSITION_FIXED && s.position != POSITION_STICKY && s.float_side == 0 && !s.uses_anchor_positioning() && s.writing_mode == WRITING_MODE_HORIZONTAL_TB;
+}
+
 } // namespace
 
-FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index) {
+// The boxes of the owner's children whose element the DOM has taken from it (removed, or put somewhere else): only a plain block child
+// is looked at, anything else among the boxes (white space, inline content, a part) is left for plan_child_rebuild() to refuse.
+void FlowCtx::find_gone_children(BoxId p_owner, LocalVector<BoxId> &r_gone) {
+	r_gone.clear();
+	const Box &ob = b(p_owner);
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId k : kids) {
+		const Box &kb = b(k);
+		if (kb.node != INVALID_NODE && !kb.anonymous && kb.pseudo == PSEUDO_ELEMENT_NONE && (!dom.is_alive(kb.node) || dom.get(kb.node).parent != ob.node)) {
+			r_gone.push_back(k);
+		}
+	}
+}
+
+FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child, bool p_allow_shape_change, int &r_index, const LocalVector<BoxId> *p_gone) {
 	r_index = -1;
 	const Box &ob = b(p_owner);
-	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style || ob.style->is_multicol()) {
+	if ((ob.type != BOX_BLOCK_CONTAINER && ob.type != BOX_FLEX && ob.type != BOX_GRID) || ob.has_inline_children || ob.anonymous || ob.node == INVALID_NODE || !ob.style) {
 		return CHILD_REBUILD_NO;
 	}
-	for (BoxId a = ob.parent; a != INVALID_BOX; a = b(a).parent) {
-		if (b(a).style && b(a).type == BOX_BLOCK_CONTAINER && b(a).style->is_multicol()) {
-			return CHILD_REBUILD_NO; // a box in a column is moved after it is laid out
-		}
+	if (p_child == INVALID_NODE) {
+		return p_gone && !p_gone->is_empty() ? plan_children_gone(p_owner, *p_gone, r_index) : CHILD_REBUILD_NO;
 	}
 	if (!dom.is_alive(p_child) || dom.get(p_child).type != NODE_ELEMENT || dom.get(p_child).parent != ob.node) {
 		return CHILD_REBUILD_NO;
@@ -2615,11 +2639,12 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 		}
 		old_box = true;
 	}
+	const bool has_gone = p_gone && !p_gone->is_empty();
 	if (old_box && new_box) {
-		return CHILD_REBUILD_REPLACE;
+		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_REPLACE;
 	}
 	if (!old_box && !new_box) {
-		return CHILD_REBUILD_NOTHING;
+		return has_gone ? CHILD_REBUILD_NO : CHILD_REBUILD_NOTHING;
 	}
 	// A box that appears or goes away: the children of the owner stay what a full build makes of them only when each of them is
 	// a plain box of an element (so there is no inline content around that the box would split or join, no pseudo-element box
@@ -2629,6 +2654,14 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	}
 	LocalVector<BoxId> kids;
 	get_child_boxes(p_owner, kids);
+	if (has_gone) {
+		for (BoxId g : *p_gone) {
+			if (!is_plain_gone_block(b(g)) || (b(g).style && b(g).style->display == DISPLAY_LIST_ITEM && is_list_container(dom.get(ob.node).tag))) {
+				return CHILD_REBUILD_NO;
+			}
+			kids.erase(g);
+		}
+	}
 	for (BoxId k : kids) {
 		if (!is_plain_block_child(b(k), dom)) {
 			return CHILD_REBUILD_NO;
@@ -2677,6 +2710,61 @@ FlowCtx::ChildRebuild FlowCtx::plan_child_rebuild(BoxId p_owner, NodeId p_child,
 	}
 	r_index = index;
 	return old_box ? CHILD_REBUILD_REMOVE : CHILD_REBUILD_INSERT;
+}
+
+// Children went from an owner and none came: the owner's boxes are what a full build makes of what is left when each box that
+// stays is a plain element box, in the DOM's order, and one of them is in flow.
+FlowCtx::ChildRebuild FlowCtx::plan_children_gone(BoxId p_owner, const LocalVector<BoxId> &p_gone, int &r_index) {
+	r_index = -1;
+	const Box &ob = b(p_owner);
+	if (is_table_display(ob.style->display)) {
+		return CHILD_REBUILD_NO;
+	}
+	const bool list = is_list_container(dom.get(ob.node).tag);
+	LocalVector<BoxId> kids;
+	get_child_boxes(p_owner, kids);
+	for (BoxId g : p_gone) {
+		if (!is_plain_gone_block(b(g)) || (list && b(g).style && b(g).style->display == DISPLAY_LIST_ITEM)) {
+			return CHILD_REBUILD_NO; // (the items of a list number each other)
+		}
+		kids.erase(g);
+	}
+	for (BoxId k : kids) {
+		if (!is_plain_block_child(b(k), dom)) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	uint32_t at = 0;
+	bool in_flow = false;
+	for (NodeId c = dom.get(ob.node).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+		const Node &cn = dom.get(c);
+		if (cn.type != NODE_ELEMENT) {
+			continue;
+		}
+		if (at < kids.size() && b(kids[at]).node == c) {
+			in_flow = in_flow || !is_out_of_flow(kids[at]);
+			at++;
+			continue;
+		}
+		const ComputedStyle *ss = styles.get(dom, c);
+		if (!ss || ss->display != DISPLAY_NONE || cn.internal) {
+			return CHILD_REBUILD_NO;
+		}
+		if (list && ss->display == DISPLAY_LIST_ITEM) {
+			return CHILD_REBUILD_NO;
+		}
+	}
+	if (at != kids.size() || !in_flow) {
+		return CHILD_REBUILD_NO;
+	}
+	if (list) {
+		for (BoxId k : kids) {
+			if (b(k).style && b(k).style->display == DISPLAY_LIST_ITEM) {
+				return CHILD_REBUILD_NO;
+			}
+		}
+	}
+	return CHILD_REBUILD_REMOVE;
 }
 
 void FlowCtx::get_child_boxes(BoxId p_owner, LocalVector<BoxId> &r_out) {

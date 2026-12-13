@@ -2114,7 +2114,26 @@ bool StyleEngine::Impl::scoped_match(const Dom &p_dom, NodeId p_node, const Sele
 	return in_scope(scopes[p_set.scope_conds[p_set.scope_conds.size() - 1]], &p_selector, r_distance);
 }
 
+namespace {
+
+// Whether anything styled or indexed while it lives was computed from the viewport's size (see Impl::viewport_dependent).
+template <typename T>
+struct ViewportReadWatch {
+	T &impl;
+	const uint32_t before = css_viewport_read_count();
+	explicit ViewportReadWatch(T &p_impl) :
+			impl(p_impl) {}
+	~ViewportReadWatch() {
+		if (css_viewport_read_count() != before) {
+			impl.viewport_dependent = true;
+		}
+	}
+};
+
+} // namespace
+
 void StyleEngine::Impl::rebuild_index() {
+	ViewportReadWatch<Impl> watch(*this);
 	sets.clear();
 	selectors.clear();
 	empty_sets.clear();
@@ -2864,14 +2883,20 @@ String StyleEngine::register_property(const String &p_name, const String &p_synt
 	return String();
 }
 
-void StyleEngine::set_environment(const MediaEnvironment &p_env) {
+bool StyleEngine::set_environment(const MediaEnvironment &p_env) {
 	const MediaEnvironment &o = impl->env;
-	bool same = o.viewport_size == p_env.viewport_size && o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.allow_hdr_colors == p_env.allow_hdr_colors && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.prefers_reduced_sound == p_env.prefers_reduced_sound && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine && o.same_env_vars(p_env);
+	const bool same_but_size = o.device_pixel_ratio == p_env.device_pixel_ratio && o.prefers_dark == p_env.prefers_dark && o.allow_hdr_colors == p_env.allow_hdr_colors && o.prefers_reduced_motion == p_env.prefers_reduced_motion && o.prefers_contrast == p_env.prefers_contrast && o.forced_colors == p_env.forced_colors && o.prefers_reduced_transparency == p_env.prefers_reduced_transparency && o.prefers_reduced_sound == p_env.prefers_reduced_sound && o.text_scale == p_env.text_scale && o.min_font_size == p_env.min_font_size && o.input_gamepad == p_env.input_gamepad && o.hover == p_env.hover && o.pointer_fine == p_env.pointer_fine;
+	const bool same = same_but_size && o.viewport_size == p_env.viewport_size && o.same_env_vars(p_env);
 	impl->env = p_env;
-	if (!same) {
-		impl->style_serial++;
-		impl->index_valid = false;
+	if (same) {
+		return false;
 	}
+	if (same_but_size && !impl->viewport_dependent) {
+		return false; // Only the size (and what env() reads from the view's place) changed, and nothing that was styled has read either.
+	}
+	impl->style_serial++;
+	impl->index_valid = false;
+	return true;
 }
 
 void StyleEngine::set_style_sharing_enabled(bool p_enabled) {
@@ -3110,6 +3135,7 @@ void StyleEngine::set_max_animations(int32_t p_max) {
 
 bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 	Impl &I = *impl;
+	ViewportReadWatch<Impl> viewport_watch(I);
 	I.ensure_index();
 	I.picker_parent_select = INVALID_NODE; // the picker style options inherit is made again each update
 	r_result.position_try_rules = &I.position_try;
