@@ -2269,6 +2269,7 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 	float u = p_frag.inset;
 	RID last_from, last_to;
 	bool has_fx_t = false;
+	HashMap<uint64_t, float> face_shifts; // (font, size) -> how far its upright glyphs stand off the line's central baseline
 	for (int i = 0; i < count; i++) {
 		const Glyph &g = glyphs[i];
 		const Cell &cell = cells[i];
@@ -2327,8 +2328,24 @@ void CanvasPainter::_draw_vertical_text(const Box &p_box, const TextFragment &p_
 						TS->free_rid(one);
 						upright_origins[key] = origin;
 					}
+					// A glyph from another face than the line's own (a fallback for the CJK in Latin text) stands on the central baseline of its
+					// face's ascent and descent, which is not the line's: Chrome sets it that much to the right of the line's (the difference of
+					// the two halves of ascent minus descent, from the rounded metrics of each).
+					float face_shift = 0.0f;
+					if (p_frag.central && p_frag.alpha_baseline != p_frag.baseline) {
+						const uint64_t face_key = (g.font_rid.get_id() << 8) ^ (uint64_t)g.font_size;
+						if (const float *known = face_shifts.getptr(face_key)) {
+							face_shift = *known;
+						} else {
+							const float size_k = (float)g.font_size / 1000.0f;
+							const float face_asc = Math::round((float)TS->font_get_ascent(g.font_rid, 1000) * size_k);
+							const float face_desc = Math::round((float)TS->font_get_descent(g.font_rid, 1000) * size_k);
+							face_shift = (face_asc - face_desc) * 0.5f - Math::abs(p_frag.alpha_baseline - p_frag.baseline);
+							face_shifts[face_key] = face_shift;
+						}
+					}
 					// (a translation alone moves the glyph; a turn or a scale goes through a transform of its own)
-					const Vector2 pos = Vector2(p_frag.baseline, y0 + u * stretch) + origin + p_offset + (gfx && !has_fx_t ? Vector2(gfx->dx, gfx->dy) : Vector2());
+					const Vector2 pos = Vector2(p_frag.baseline + face_shift, y0 + u * stretch) + origin + p_offset + (gfx && !has_fx_t ? Vector2(gfx->dx, gfx->dy) : Vector2());
 					if (has_fx_t) {
 						rs->canvas_item_add_set_transform(p_canvas, fx_t);
 					}
@@ -2436,7 +2453,7 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 	}
 	// The side the marks go: over a horizontal line, to the right of a vertical one (left with `left`, or in sideways-lr, where over is the left).
 	// the marks sit against the content area, their middle a little into the room beside it (Chrome's measured)
-	const float reach = 0.1f * em * (p_style->text_emphasis_shape == 1 || p_style->text_emphasis_shape == 5 ? 1.0f : 1.9f);
+	const float reach = 0.1f * em * (p_style->text_emphasis_shape == 1 ? 1.0f : 1.9f);
 	float across;
 	if (vertical) {
 		across = p_style->text_emphasis_left ? p_frag.rect.position.x - reach : p_frag.rect.get_end().x + reach;
@@ -2454,6 +2471,39 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 		}
 		pts.push_back(pts[0]);
 		rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), p_w, true);
+	};
+	// A mark drawn as a glyph, as Blink does: the character in the text's font (and its fallbacks) at half the size, its box centred on the
+	// character, clear of the content area. With p_must_have, false when no font has the glyph (the mark is then drawn as a shape).
+	auto draw_mark_string = [&](const String &p_text, float p_mid, bool p_must_have) -> bool {
+		Ref<Font> mark_font = FontResolver::resolve(*p_style);
+		if (mark_font.is_null() || mark_font->get_rids().is_empty() || p_text.is_empty()) {
+			return false;
+		}
+		RID mark = TS->create_shaped_text();
+		TS->shaped_text_add_string(mark, p_text.substr(0, 1), mark_font->get_rids(), MAX(1, (int)Math::round(em * 0.5f)), Dictionary(), String());
+		TS->shaped_text_shape(mark);
+		if (p_must_have) {
+			const Glyph *mg = TS->shaped_text_get_glyphs(mark);
+			if (TS->shaped_text_get_glyph_count(mark) < 1 || !mg || !mg[0].font_rid.is_valid() || mg[0].index == 0) {
+				TS->free_rid(mark);
+				return false;
+			}
+		}
+		const float mark_adv = (float)TS->shaped_text_get_size(mark).x;
+		const float mark_asc = (float)TS->shaped_text_get_ascent(mark), mark_desc = (float)TS->shaped_text_get_descent(mark);
+		Vector2 origin;
+		if (vertical) {
+			// beside the content area on the side the marks go, the mark's box centred on the character
+			const float side = p_style->text_emphasis_left ? -1.0f : 1.0f;
+			const float edge = p_style->text_emphasis_left ? p_frag.rect.position.x : p_frag.rect.get_end().x;
+			origin = Vector2(edge + side * (mark_asc + mark_desc) * 0.5f - mark_adv * 0.5f, p_mid + (mark_asc - mark_desc) * 0.5f);
+		} else {
+			// Blink: the mark's descent (its ascent under) clears the text's content area
+			origin = Vector2(p_mid - mark_adv * 0.5f, p_style->text_emphasis_under ? p_frag.rect.get_end().y + mark_asc : p_frag.rect.position.y - mark_desc);
+		}
+		TS->shaped_text_draw(mark, p_canvas, origin, -1, -1, color);
+		TS->free_rid(mark);
+		return true;
 	};
 	for (int i = 0; i < count; i++) {
 		const Glyph &g = glyphs[i];
@@ -2491,38 +2541,17 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 						ring(c, r - stroke * 0.5f, 24, stroke);
 					}
 				} break;
-				case 3: { // double circle: a ring with a dot in it (U+25C9 and U+25CE)
-					const float r = em * 0.2f;
-					const float stroke = MAX(0.7f, em * 0.04f);
-					ring(c, r - stroke * 0.5f, 24, stroke);
+				case 3: { // double circle: a ring with a dot in it (U+25C9 and U+25CE), the sizes measured from Noto Sans CJK's glyphs
+					const float stroke = MAX(0.5f, em * 0.03f);
+					ring(c, em * 0.175f, 24, stroke);
 					if (filled > 0.0f) {
-						rs->canvas_item_add_circle(p_canvas, c, r * 0.55f, color);
+						rs->canvas_item_add_circle(p_canvas, c, em * 0.12f, color);
 					} else {
-						ring(c, r * 0.55f, 16, stroke);
+						ring(c, em * 0.07f, 16, stroke);
 					}
 				} break;
 				case 6: { // a string: its first character, in the text's font at half the size (Blink's emphasis mark font)
-					Ref<Font> mark_font = FontResolver::resolve(*p_style);
-					if (mark_font.is_null() || mark_font->get_rids().is_empty() || p_style->text_emphasis_string.is_empty()) {
-						break;
-					}
-					RID mark = TS->create_shaped_text();
-					TS->shaped_text_add_string(mark, p_style->text_emphasis_string.substr(0, 1), mark_font->get_rids(), MAX(1, (int)Math::round(em * 0.5f)), Dictionary(), String());
-					TS->shaped_text_shape(mark);
-					const float mark_adv = (float)TS->shaped_text_get_size(mark).x;
-					const float mark_asc = (float)TS->shaped_text_get_ascent(mark), mark_desc = (float)TS->shaped_text_get_descent(mark);
-					Vector2 origin;
-					if (vertical) {
-						// beside the content area on the side the marks go, the mark's box centred on the character
-						const float side = p_style->text_emphasis_left ? -1.0f : 1.0f;
-						const float edge = p_style->text_emphasis_left ? p_frag.rect.position.x : p_frag.rect.get_end().x;
-						origin = Vector2(edge + side * (mark_asc + mark_desc) * 0.5f - mark_adv * 0.5f, mid + (mark_asc - mark_desc) * 0.5f);
-					} else {
-						// Blink: the mark's descent (its ascent under) clears the text's content area
-						origin = Vector2(mid - mark_adv * 0.5f, p_style->text_emphasis_under ? p_frag.rect.get_end().y + mark_asc : p_frag.rect.position.y - mark_desc);
-					}
-					TS->shaped_text_draw(mark, p_canvas, origin, -1, -1, color);
-					TS->free_rid(mark);
+					draw_mark_string(p_style->text_emphasis_string, mid, false);
 				} break;
 				case 4: { // triangle: the glyph is ▲, pointing up whichever way the text runs
 					const float w = em * 0.211f, h = em * 0.359f;
@@ -2539,22 +2568,21 @@ void CanvasPainter::_draw_emphasis(const Box &p_box, const TextFragment &p_frag,
 						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.7f, em * 0.035f), true);
 					}
 				} break;
-				default: { // sesame, and a string drawn as a small glyph: a tilted drop
-					const float w = em * 0.09f, h = em * 0.22f;
+				default: { // sesame (U+FE45 and U+FE46): the silhouette of Noto Sans CJK's tadpole, in ems of the text's font, about the mark's middle
+					static const float SESAME_FILLED[][2] = { { -0.163f, -0.150f }, { -0.141f, -0.160f }, { -0.119f, -0.155f }, { -0.098f, -0.150f }, { -0.076f, -0.140f }, { -0.054f, -0.130f }, { -0.033f, -0.125f }, { -0.011f, -0.115f }, { 0.011f, -0.100f }, { 0.033f, -0.090f }, { 0.054f, -0.075f }, { 0.076f, -0.060f }, { 0.098f, -0.040f }, { 0.119f, -0.020f }, { 0.141f, 0.020f }, { 0.163f, 0.095f }, { 0.163f, 0.105f }, { 0.141f, 0.150f }, { 0.119f, 0.165f }, { 0.098f, 0.165f }, { 0.076f, 0.160f }, { 0.054f, 0.135f }, { 0.033f, 0.095f }, { 0.011f, 0.055f }, { -0.011f, 0.015f }, { -0.033f, -0.010f }, { -0.054f, -0.040f }, { -0.076f, -0.065f }, { -0.098f, -0.085f }, { -0.119f, -0.105f }, { -0.141f, -0.125f }, { -0.163f, -0.145f } };
+					static const float SESAME_OPEN[][2] = { { -0.155f, -0.145f }, { -0.134f, -0.165f }, { -0.114f, -0.155f }, { -0.093f, -0.150f }, { -0.072f, -0.140f }, { -0.052f, -0.135f }, { -0.031f, -0.125f }, { -0.010f, -0.115f }, { 0.010f, -0.105f }, { 0.031f, -0.095f }, { 0.052f, -0.080f }, { 0.072f, -0.065f }, { 0.093f, -0.045f }, { 0.114f, -0.020f }, { 0.134f, 0.005f }, { 0.155f, 0.060f }, { 0.155f, 0.120f }, { 0.134f, 0.150f }, { 0.114f, 0.160f }, { 0.093f, 0.165f }, { 0.072f, 0.160f }, { 0.052f, 0.140f }, { 0.031f, 0.110f }, { 0.010f, 0.075f }, { -0.010f, 0.040f }, { -0.031f, 0.010f }, { -0.052f, -0.020f }, { -0.072f, -0.050f }, { -0.093f, -0.080f }, { -0.114f, -0.100f }, { -0.134f, -0.120f }, { -0.155f, -0.135f } };
+					const float (*shape)[2] = filled > 0.0f ? SESAME_FILLED : SESAME_OPEN;
 					Vector<Vector2> pts;
-					const Vector2 axis = vertical ? Vector2(1, 0.5f).normalized() : Vector2(0.5f, 1).normalized();
-					const Vector2 normal = Vector2(-axis.y, axis.x);
-					pts.push_back(c + axis * h);
-					pts.push_back(c + normal * w);
-					pts.push_back(c - axis * h);
-					pts.push_back(c - normal * w);
+					for (int k = 0; k < 32; k++) {
+						pts.push_back(c + Vector2(shape[k][0], shape[k][1]) * em);
+					}
 					if (filled > 0.0f) {
 						Vector<Color> cols;
 						cols.push_back(color);
 						rs->canvas_item_add_polygon(p_canvas, pts, cols);
 					} else {
 						pts.push_back(pts[0]);
-						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), line, true);
+						rs->canvas_item_add_polyline(p_canvas, pts, Vector<Color>({ color }), MAX(0.5f, em * 0.025f), true);
 					}
 				} break;
 			}

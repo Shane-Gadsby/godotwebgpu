@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>forms_vertical_cjk</title>
+<style>
+@font-face{font-family:Latin;src:url(../fonts/Inter_Regular.woff2)}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2)}
+html{font-family:Latin,JP;font-size:16px;line-height:20px;background:#fff}
+body{margin:0;overflow:hidden}
+button,input,textarea,select{font:inherit}
+.w{position:absolute;top:10px;height:260px;width:200px}
+#w1{left:10px;writing-mode:vertical-rl}
+#w2{left:230px;writing-mode:vertical-lr}
+#w3{left:450px;writing-mode:vertical-rl;text-orientation:upright}
+#w4{left:620px;writing-mode:sideways-rl}
+.w>*{margin:0 8px 8px 0}
+</style>
+</head>
+<body>
+<div class="w" id="w1"><input id="a1" value="日本語のabc縦"><input id="a2" value="あいう" style="inline-size:80px"><textarea id="a3" rows="2" cols="7">日本語の縦書きabcテキスト</textarea><button>日本</button></div>
+<div class="w" id="w2"><input id="b1" value="日本語のabc縦"><input id="b2" placeholder="名前" style="inline-size:80px"><textarea id="b3" rows="2" cols="7">日本語の縦書きabcテキスト</textarea></div>
+<div class="w" id="w3"><input id="c1" value="日本語abc"><textarea id="c3" rows="2" cols="7">日本語の縦書きabc</textarea></div>
+<div class="w" id="w4"><input id="d1" value="日本語abc"></div>
+</body>
+</html>

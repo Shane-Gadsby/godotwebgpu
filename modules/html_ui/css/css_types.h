@@ -155,6 +155,7 @@ enum PseudoClass : uint8_t {
 	PSEUDO_NATIVE, // :-godot-native: only in the user agent sheet; the rule is the native look, dropped when `appearance: none`.
 	PSEUDO_NATIVE_AUTO, // :-godot-native-auto: the native look of appearance: auto only (a classic select's list)
 	PSEUDO_NATIVE_BASE, // :-godot-native-base: the look of appearance: base-select only
+	PSEUDO_DARK, // :-godot-dark: only in the user agent sheet, on a pseudo-element or a part: its originating element has a dark colour scheme
 	PSEUDO_VERTICAL_LR, // :-godot-vertical-lr: the same, for vertical-lr only (the frame is a reflection, not a quarter turn)
 	PSEUDO_VERTICAL, // :-godot-vertical: only in the user agent sheet, on a pseudo-element or a part: its originating element runs down the page (a vertical writing mode)
 	PSEUDO_THEMED, // :-godot-themed: the native look of a control Chrome's theme gives up on once the author styles its border or background

@@ -38,6 +38,7 @@
 #include "core/object/callable_mp.h"
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
+#include "core/string/translation_server.h"
 #include "scene/gui/file_dialog.h"
 #include "scene/main/window.h"
 #include "servers/display/display_server.h"
@@ -112,7 +113,9 @@ void week_start(int p_year, int p_week, int &r_y, int &r_m, int &r_d) {
 }
 
 const char *MONTH_NAMES[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-const char *WEEKDAY_SHORT[] = { "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" };
+const char *MONTH_NAMES_HU[] = { "janu\u00e1r", "febru\u00e1r", "m\u00e1rcius", "\u00e1prilis", "m\u00e1jus", "j\u00fanius", "j\u00falius", "augusztus", "szeptember", "okt\u00f3ber", "november", "december" };
+const char *MONTH_NAMES_BG[] = { "\u044f\u043d\u0443\u0430\u0440\u0438", "\u0444\u0435\u0432\u0440\u0443\u0430\u0440\u0438", "\u043c\u0430\u0440\u0442", "\u0430\u043f\u0440\u0438\u043b", "\u043c\u0430\u0439", "\u044e\u043d\u0438", "\u044e\u043b\u0438", "\u0430\u0432\u0433\u0443\u0441\u0442", "\u0441\u0435\u043f\u0442\u0435\u043c\u0432\u0440\u0438", "\u043e\u043a\u0442\u043e\u043c\u0432\u0440\u0438", "\u043d\u043e\u0435\u043c\u0432\u0440\u0438", "\u0434\u0435\u043a\u0435\u043c\u0432\u0440\u0438" };
+const char *WEEKDAY_SHORT[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
 String two(int p_v) {
 	return vformat("%02d", p_v);
@@ -149,9 +152,21 @@ struct DateStyle {
 	String joiner = ", "; // between the date and the time of datetime-local
 	int ampm = 0; // 0 AM and PM, 1 am and pm, 2 a.m. and p.m.
 	bool twelve = true; // a 12-hour clock with an AM/PM field; else 24 hours
+	bool ampm_first = false; // the AM/PM field comes before the hour (Korean)
+	String sep2; // between the second and third field of a date, where it is not `sep` (empty: `sep`)
+	String trail; // after the last field of a date input (Hungarian "yyyy. mm. dd.", Bulgarian " \u0433.")
+	// A month and a week input: which of the year and the other field comes first, the text before the first, between them and after the last
+	// (the week field has the word for week before it, English "Week ", unless `week_lead` is off).
+	bool month_year_first = false;
+	String month_mid = " ", month_trail;
+	bool week_year_first = false;
+	String week_mid = ", ", week_trail;
+	bool week_lead = true; // the week field has the word for week before it (not in Hungarian)
+	int names = 0; // the month names: 0 English, 1 numbers (ja, zh), 2 Korean, 3 Hungarian, 4 Bulgarian
 };
 
-DateStyle date_style() {
+// The locale the fields follow, as "en_us".
+String datetime_locale() {
 	String l = g_datetime_locale_override;
 	if (l.is_empty() && OS::get_singleton()) {
 		l = OS::get_singleton()->get_environment("GODOT_HTML_UI_LOCALE"); // the harnesses ask for en_US, which the Chrome references are made with
@@ -163,6 +178,11 @@ DateStyle date_style() {
 	if (l.is_empty() || l == "c" || l == "posix") {
 		l = "en_us";
 	}
+	return l;
+}
+
+DateStyle date_style() {
+	const String l = datetime_locale();
 	const String lang = l.get_slicec('_', 0);
 	auto in = [&](const char *p_list) {
 		return (String(" ") + p_list + " ").contains(" " + lang + " ");
@@ -184,11 +204,162 @@ DateStyle date_style() {
 	} else if (in("nl sv lt")) {
 		st.sep = "-";
 	}
-	if (in("ja zh ko")) {
+	// The joiner of a datetime-local: Chrome's patterns put a space, not ", ", between the date and the time in Japanese, Chinese, French and Swedish.
+	if (in("ja zh fr sv")) {
 		st.joiner = " ";
+	}
+	if (lang == "ko") {
+		st.sep = ". ";
+		st.trail = ".";
+		st.joiner = ". ";
+		st.ampm_first = true;
+		st.month_year_first = true;
+		st.month_mid = String::utf8("\uB144 ");
+		st.week_year_first = true;
+		st.week_trail = String::utf8("\uBC88\uC9F8 \uC8FC");
+		st.names = 2;
+	} else if (lang == "ja" || lang == "zh") {
+		st.sep = "/";
+		st.month_year_first = true;
+		st.month_mid = String::utf8("\u5E74");
+		st.month_trail = String::utf8("\u6708");
+		st.week_year_first = true;
+		st.week_mid = String::utf8(lang == "ja" ? "\u5E74\u7B2C" : " \u5E74\u7B2C ");
+		st.week_trail = String::utf8(lang == "ja" ? "\u9031" : " \u5468");
+		st.names = 1;
+	} else if (lang == "hu") {
+		st.sep = ". ";
+		st.trail = ".";
+		st.joiner = ". ";
+		st.month_year_first = true;
+		st.month_mid = ". ";
+		st.week_mid = String::utf8(". h\u00E9t, ");
+		st.week_lead = false;
+		st.names = 3;
+	} else if (lang == "bg") {
+		st.trail = String::utf8(" \u0433.");
+		st.joiner = String::utf8(" \u0433., ");
+		st.month_trail = String::utf8(" \u0433.");
+		st.week_trail = String::utf8(" \u0433.");
+		st.names = 4;
 	}
 	st.ampm = lang == "en" && !us ? 1 : 0;
 	return st;
+}
+
+// The name of a month in a month input's field (1 to 12): the locale's, where it is a short list (Chrome's month field shows "2026. december" in
+// Hungarian, "12" in Japanese); every other language shows the English one.
+String month_name(int p_month) {
+	const int i = CLAMP(p_month, 1, 12) - 1;
+	switch (date_style().names) {
+		case 1:
+			return two(i + 1);
+		case 2:
+			return itos(i + 1) + String::utf8("\uC6D4");
+		case 3:
+			return String::utf8(MONTH_NAMES_HU[i]);
+		case 4:
+			return String::utf8(MONTH_NAMES_BG[i]);
+		default:
+			return MONTH_NAMES[i];
+	}
+}
+
+// The day a calendar's week starts on (0 Sunday .. 6 Saturday), as Chrome has it from ICU for the locale: Sunday in the Americas, Japan, Korea,
+// Israel, India, Thailand and a few others, Saturday in most of the Arab world and Iran, Monday elsewhere, which is every region without
+// its own entry (en-AU, en-GB, Europe, China).
+int first_weekday() {
+	const String l = datetime_locale();
+	const String lang = l.get_slicec('_', 0);
+	String region = l.contains("_") ? l.get_slicec('_', 1).to_upper() : String();
+	if (region.is_empty()) {
+		static const char *const LIKELY[][2] = { { "en", "US" }, { "ar", "EG" }, { "fa", "IR" }, { "fil", "PH" }, { "he", "IL" }, { "hi", "IN" }, { "id", "ID" }, { "ja", "JP" }, { "ko", "KR" }, { "pt", "BR" }, { "th", "TH" } };
+		for (const auto &p : LIKELY) {
+			if (lang == p[0]) {
+				region = p[1];
+			}
+		}
+	}
+	auto in = [&](const char *p_list) {
+		return (String(" ") + p_list + " ").contains(" " + region + " ");
+	};
+	if (in("AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY")) {
+		return 6;
+	}
+	if (in("AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN IS JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW")) {
+		return 0;
+	}
+	return 1;
+}
+
+// The words an empty date field and a week field show, as Chrome writes them in the language of the operating system (measured in Chrome 159
+// with each language as its UI language; the languages whose date or week pattern has more to it than these words, and the right-to-left
+// ones, are left out and show the English words). `week` is the text before the week number ("Week 07, 2026"), empty where the pattern is
+// not that one.
+struct DatePlaceholders {
+	const char *lang;
+	const char *day;
+	const char *month;
+	const char *year;
+	const char *week;
+};
+const DatePlaceholders DATE_PLACEHOLDERS[] = {
+	{ "de", "tt", "mm", "jjjj", "Woche " },
+	{ "fr", "jj", "mm", "aaaa", "Semaine " },
+	{ "es", "dd", "mm", "aaaa", "Semana " },
+	{ "it", "gg", "mm", "aaaa", "Settimana " },
+	{ "pt", "dd", "mm", "aaaa", "Semana " },
+	{ "ca", "dd", "mm", "aaaa", "Setmana " },
+	{ "nl", "dd", "mm", "jjjj", "Week " },
+	{ "sv", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "" },
+	{ "da", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uge " },
+	{ "nb", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uke " },
+	{ "no", "dd", "mm", "\u00e5\u00e5\u00e5\u00e5", "Uke " },
+	{ "fi", "pp", "kk", "vvvv", "Viikko " },
+	{ "pl", "dd", "mm", "rrrr", "Tydzie\u0144 " },
+	{ "cs", "dd", "mm", "rrrr", "" },
+	{ "sk", "dd", "mm", "rrrr", "" },
+	{ "hu", "nn", "hh", "\u00e9\u00e9\u00e9\u00e9", "" },
+	{ "ro", "zz", "ll", "aaaa", "S\u0103pt\u0103m\u00e2na " },
+	{ "hr", "dd", "mm", "gggg", "" },
+	{ "sl", "dd", "mm", "llll", "" },
+	{ "et", "pp", "kk", "aaaa", "N\u00e4dal " },
+	{ "lv", "dd", "mm", "gggg", "" },
+	{ "lt", "dd", "mm", "mmmm", "" },
+	{ "tr", "gg", "aa", "yyyy", "" },
+	{ "ru", "\u0434\u0434", "\u043c\u043c", "\u0433\u0433\u0433\u0433", "\u041d\u0435\u0434\u0435\u043b\u044f " },
+	{ "uk", "\u0434\u0434", "\u043c\u043c", "\u0440\u0440\u0440\u0440", "\u0422\u0438\u0436\u0434\u0435\u043d\u044c " },
+	{ "bg", "\u0434\u0434", "\u043c\u043c", "\u0433\u0433\u0433\u0433", "\u0421\u0435\u0434\u043c\u0438\u0446\u0430 " },
+	{ "el", "\u03b7\u03b7", "\u03bc\u03bc", "\u03b5\u03b5\u03b5\u03b5", "\u0395\u03b2\u03b4\u03bf\u03bc\u03ac\u03b4\u03b1 " },
+	{ "th", "\u0e27\u0e27", "\u0e14\u0e14", "\u0e1b\u0e1b\u0e1b\u0e1b", "\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c\u0e17\u0e35\u0e48 " },
+	{ "vi", "dd", "mm", "yyyy", "Tu\u1ea7n " },
+	{ "id", "dd", "mm", "tttt", "Minggu " },
+	{ "ms", "dd", "mm", "yyyy", "Minggu " },
+	{ "fil", "dd", "mm", "yyyy", "Linggo " },
+	{ "ja", "\u65e5", "\u6708", " \u5e74 ", "" },
+	{ "zh", "\u65e5", "\u6708", " \u5e74 ", "" },
+	{ "ko", "\uc77c", "\uc6d4", "\uc5f0\ub3c4", "" },
+};
+
+// The text of a date placeholder, kind 0 day, 1 month, 2 year, 3 week (the prefix of a week field): the language's own words, then the
+// project's translation of them (the TranslationServer's, with the context "HtmlUI date field" and the English word as the key).
+String date_placeholder(int p_kind) {
+	static const char *english[] = { "dd", "mm", "yyyy", "Week " };
+	const String lang = datetime_locale().get_slicec('_', 0);
+	String text = english[p_kind];
+	for (const DatePlaceholders &dp : DATE_PLACEHOLDERS) {
+		if (lang == dp.lang) {
+			const char *own[] = { dp.day, dp.month, dp.year, dp.week };
+			if (own[p_kind][0] != '\0') {
+				text = String::utf8(own[p_kind]);
+			}
+			break;
+		}
+	}
+	if (TranslationServer::get_singleton()) {
+		text = String(TranslationServer::get_singleton()->translate(StringName(text), StringName("HtmlUI date field")));
+	}
+	return text;
 }
 
 // The hours of the clock a field or a column has, and the hour of a day a time of it is.
@@ -241,7 +412,19 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 		for (int i = 0; i < 3; i++) {
 			const FieldKind k = kinds[ds.order][i];
 			const int part = k == F_MONTH ? 0 : (k == F_DAY ? 1 : 2);
-			add(k, parts[part], i == 0 ? String() : ds.sep);
+			add(k, parts[part], i == 0 ? String() : (i == 2 && !ds.sep2.is_empty() ? ds.sep2 : ds.sep));
+		}
+	}
+	if (p_type == "datetime-local" || p_type == "time") {
+		if (date_style().twelve && date_style().ampm_first) {
+			add(F_AMPM, "datetime-edit-ampm", p_type == "time" ? String() : date_style().joiner);
+			add(F_HOUR, "datetime-edit-hour", "");
+			add(F_MINUTE, "datetime-edit-minute", ":");
+			if (p_seconds) {
+				add(F_SECOND, "datetime-edit-second", ":");
+			}
+			r_seps.push_back("");
+			return;
 		}
 	}
 	if (p_type == "datetime-local") {
@@ -264,15 +447,33 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 			add(F_AMPM, "datetime-edit-ampm", String::chr(0x202F));
 		}
 	}
+	String trail;
+	if (p_type == "date") {
+		trail = date_style().trail;
+	}
 	if (p_type == "month") {
-		add(F_MONTHNAME, "datetime-edit-month", "");
-		add(F_YEAR, "datetime-edit-year", " ");
+		const DateStyle ds = date_style();
+		if (ds.month_year_first) {
+			add(F_YEAR, "datetime-edit-year", "");
+			add(F_MONTHNAME, "datetime-edit-month", ds.month_mid);
+		} else {
+			add(F_MONTHNAME, "datetime-edit-month", "");
+			add(F_YEAR, "datetime-edit-year", ds.month_mid);
+		}
+		trail = ds.month_trail;
 	}
 	if (p_type == "week") {
-		add(F_WEEK, "datetime-edit-week", "Week ");
-		add(F_YEAR, "datetime-edit-year", ", ");
+		const DateStyle ds = date_style();
+		if (ds.week_year_first) {
+			add(F_YEAR, "datetime-edit-year", "");
+			add(F_WEEK, "datetime-edit-week", ds.week_mid);
+		} else {
+			add(F_WEEK, "datetime-edit-week", ds.week_lead ? date_placeholder(3) : String());
+			add(F_YEAR, "datetime-edit-year", ds.week_mid);
+		}
+		trail = ds.week_trail;
 	}
-	r_seps.push_back("");
+	r_seps.push_back(trail);
 }
 
 // The strings a field's width is the widest of (Blink's DateTimeNumericFieldElement::MaximumWidth: the placeholder and the largest
@@ -280,11 +481,11 @@ void layout_of(const String &p_type, bool p_seconds, Vector<FieldSpec> &r_fields
 String widest_candidates(FieldKind p_k) {
 	switch (p_k) {
 		case F_MONTH:
-			return "mm|12";
+			return date_placeholder(1) + "|12";
 		case F_DAY:
-			return "dd|31";
+			return date_placeholder(0) + "|31";
 		case F_YEAR:
-			return "yyyy|275760";
+			return date_placeholder(2) + "|275760";
 		case F_HOUR:
 			return date_style().twelve ? "--|12" : "--|23";
 		case F_MINUTE:
@@ -296,8 +497,8 @@ String widest_candidates(FieldKind p_k) {
 			return "--|53";
 		case F_MONTHNAME: {
 			String r = "mmmm";
-			for (int i = 0; i < 12; i++) {
-				r += String("|") + MONTH_NAMES[i];
+			for (int i = 1; i <= 12; i++) {
+				r += "|" + month_name(i);
 			}
 			return r;
 		}
@@ -334,15 +535,16 @@ int field_max(FieldKind p_k, int p_year, int p_month) {
 	return 0;
 }
 
-String field_text(FieldKind p_k, int p_v) {
+// p_type: a week and a month input show dashes in their year (Chrome: "Week --, ----"), a date input "yyyy".
+String field_text(FieldKind p_k, int p_v, const String &p_type = String()) {
 	if (p_v < 0) {
 		switch (p_k) {
 			case F_MONTH:
-				return "mm";
+				return date_placeholder(1);
 			case F_DAY:
-				return "dd";
+				return date_placeholder(0);
 			case F_YEAR:
-				return "yyyy";
+				return (p_type == "week" || p_type == "month") ? String("----") : date_placeholder(2);
 			case F_HOUR:
 				return "--";
 			case F_MINUTE:
@@ -350,11 +552,16 @@ String field_text(FieldKind p_k, int p_v) {
 			case F_SECOND:
 				return "--";
 			case F_AMPM:
-				return ampm_word(0);
+				return "--"; // (Chrome shows "--:-- --" in an empty time field; the room for AM and PM is the field's, not its text's)
 			case F_WEEK:
 				return "--";
-			case F_MONTHNAME:
-				return "------";
+			case F_MONTHNAME: {
+				int longest = 0;
+				for (int i = 1; i <= 12; i++) {
+					longest = MAX(longest, month_name(i).length());
+				}
+				return String("-").repeat(longest); // as many dashes as the longest month name has letters
+			}
 		}
 	}
 	switch (p_k) {
@@ -370,7 +577,7 @@ String field_text(FieldKind p_k, int p_v) {
 		case F_AMPM:
 			return ampm_word(p_v);
 		case F_MONTHNAME:
-			return MONTH_NAMES[CLAMP(p_v, 1, 12) - 1];
+			return month_name(p_v);
 	}
 	return String();
 }
@@ -577,7 +784,7 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 		if (dom.get(tt).text != t) {
 			dom.set_text(tt, t);
 		}
-		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i]);
+		const String ft = (st.dt_active == i && !st.dt_typed.is_empty() && focused) ? st.dt_typed : field_text(fields[i].kind, st.dt_fields[i], type);
 		NodeId fn = INVALID_NODE;
 		for (NodeId c = dom.get(field).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			if (dom.get(c).type == NODE_TEXT) {
@@ -612,17 +819,20 @@ void FormControls::_sync_datetime(HtmlView &p_view, NodeId p_node) {
 	}
 	// The area is as wide as the widest values its fields can hold, not the ones shown (Blink sizes a year for six digits and a
 	// month name for "September"): layout puts the room the shown ones leave after the last field.
-	// The last separator (nothing after the last field).
+	// The last separator: the text after the last field (Hungarian's "." after the day), mostly nothing.
 	{
 		const NodeId last = ids[1 + fields.size() * 2];
+		const String t = seps.size() > fields.size() && !seps[fields.size()].is_empty() ? seps[fields.size()] : String::chr(0x200B);
 		NodeId ln = INVALID_NODE;
 		for (NodeId c = dom.get(last).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 			ln = dom.get(c).type == NODE_TEXT ? c : ln;
 		}
 		if (ln == INVALID_NODE) {
-			ln = dom.create_text(String::chr(0x200B));
+			ln = dom.create_text(t);
 			dom.get_mut(ln).internal = true;
 			dom.append_child(last, ln);
+		} else if (dom.get(ln).text != t) {
+			dom.set_text(ln, t);
 		}
 	}
 	const bool open = popup_node == p_node;
@@ -929,6 +1139,7 @@ void FormControls::_open_picker(HtmlView &p_view, NodeId p_node) {
 		st.pk_hour = h;
 		st.pk_minute = get(F_MINUTE, 0);
 		st.pk_column = 0;
+		st.pk_months = false;
 		st.pk_hour = h;
 	}
 	dom.set_state(p_node, STATE_OPEN, true);
@@ -1003,30 +1214,34 @@ void FormControls::_rebuild_picker(HtmlView &p_view, NodeId p_node) {
 		const int i = field_index(fields, k);
 		return i >= 0 && i < st.dt_fields.size() ? st.dt_fields[i] : -1;
 	};
-	if (type == "month") {
+	if (type == "month" || (has_date && st.pk_months)) {
+		// The year's twelve months: a month input's own picker, and what the date picker's month drop-down opens.
+		const bool pick_for_date = type != "month";
 		const NodeId header = make(picker, "calendar-header");
-		make(header, "calendar-prev", "<", "year-prev");
 		make(header, "calendar-title", itos(st.pk_year));
-		make(header, "calendar-next", ">", "year-next");
+		make(header, "calendar-prev", String(), "year-prev");
+		make(header, "calendar-next", String(), "year-next");
 		const NodeId grid = make(picker, "calendar-month-grid");
 		for (int m = 1; m <= 12; m++) {
-			const NodeId cell = make(grid, "calendar-month", String(MONTH_NAMES[m - 1]).substr(0, 3), "month:" + itos(m));
-			const bool selected = field_value(F_MONTHNAME) == m && field_value(F_YEAR) == st.pk_year;
+			const NodeId cell = make(grid, "calendar-month", String(MONTH_NAMES[m - 1]).substr(0, 3), (pick_for_date ? "pick-month:" : "month:") + itos(m));
+			const bool selected = pick_for_date ? m == st.pk_month : (field_value(F_MONTHNAME) == m && field_value(F_YEAR) == st.pk_year);
 			dom.set_state(cell, STATE_SELECTED, selected);
 			dom.set_state(cell, STATE_FOCUS | STATE_FOCUS_VISIBLE, m == st.pk_month);
 		}
 	}
-	if (has_date) {
+	if (has_date && !st.pk_months) {
+		// Chrome's calendar: the month and year as a drop-down at the left, the arrows that step a month up and down at the right.
 		const NodeId header = make(picker, "calendar-header");
-		make(header, "calendar-prev", "<", "prev");
-		make(header, "calendar-title", String(MONTH_NAMES[st.pk_month - 1]) + " " + itos(st.pk_year));
-		make(header, "calendar-next", ">", "next");
+		const NodeId title = make(header, "calendar-title", String(MONTH_NAMES[st.pk_month - 1]).substr(0, 3) + " " + itos(st.pk_year), "months"); // Chrome shortens the month when the longest ("September 275760") would not fit
+		make(title, "calendar-disclosure");
+		make(header, "calendar-prev", String(), "prev");
+		make(header, "calendar-next", String(), "next");
 		const NodeId days = make(picker, "calendar-weekdays");
 		for (int i = 0; i < 7; i++) {
-			make(days, "calendar-weekday", WEEKDAY_SHORT[i]);
+			make(days, "calendar-weekday", WEEKDAY_SHORT[(first_weekday() + i) % 7]);
 		}
 		const NodeId grid = make(picker, "calendar-grid");
-		const int first_wd = weekday(st.pk_year, st.pk_month, 1);
+		const int first_wd = (weekday(st.pk_year, st.pk_month, 1) - first_weekday() + 7) % 7;
 		const int64_t start = days_from_civil(st.pk_year, st.pk_month, 1) - first_wd;
 		const OS::DateTime now = OS::get_singleton()->get_datetime();
 		const int64_t today = days_from_civil(now.year, now.month, now.day);
@@ -1328,6 +1543,18 @@ bool FormControls::_picker_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, 
 				p_view._fire("change", p_node, true, false);
 				_rebuild_picker(p_view, p_node);
 			}
+			return true;
+		}
+		if (action == "months") {
+			st.pk_months = true;
+			_rebuild_picker(p_view, p_node);
+			return true;
+		}
+		if (action.begins_with("pick-month:")) {
+			st.pk_month = action.substr(11).to_int();
+			st.pk_day = MIN(st.pk_day, days_in(st.pk_year, st.pk_month));
+			st.pk_months = false;
+			_rebuild_picker(p_view, p_node);
 			return true;
 		}
 		if (action == "prev" || action == "next" || action == "year-prev" || action == "year-next") {

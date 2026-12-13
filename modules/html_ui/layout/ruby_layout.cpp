@@ -67,7 +67,83 @@ struct LineInfo {
 	float font_size = 16.0f;
 };
 
+// Blink's "em height" of a line of text (ruby_utils.cc ComputeEmHeight): how far the em boxes of the faces its glyphs were shaped with reach
+// above and below the baseline (the central baseline in upright vertical text). Each face's em box is split by its OS/2 typographic ascender
+// and descender, rounded up to whole pixels, and never above the primary font's own ascent and descent. A ruby annotation sits against it, not
+// against the line box. Sizes in the frame's terms: `up` is the side the glyphs' tops point to.
+struct EmExtent {
+	float up = 0.0f;
+	float down = 0.0f;
+};
+
+float lu_round(float p_v) {
+	return Math::round(p_v * 64.0f) / 64.0f; // LayoutUnit::FromFloatRound
+}
+
 } // namespace
+
+// The em extent of the first line of a block (the text of the whole block: a column's base and annotation are one line).
+static EmExtent ruby_em_extent(FlowCtx &p_ctx, BoxId p_block, bool p_central, bool p_flipped) {
+	LocalVector<BoxId> texts;
+	collect_text_boxes(p_ctx, p_block, texts);
+	Ref<TextServer> ts = TextServerManager::get_singleton()->get_primary_interface();
+	float asc = 0.0f, desc = 0.0f;
+	bool any = false;
+	for (BoxId t : texts) {
+		const Box &tb = p_ctx.b(t);
+		for (const TextFragment &frag : tb.text_fragments) {
+			const ComputedStyle &style = frag.style ? *frag.style : *tb.style;
+			const FontMetricsPx fm = p_ctx.font_metrics(style);
+			const float size = style.font_size;
+			if (p_central) {
+				// the em box is split in half at the central baseline
+				const float h = lu_round(size);
+				const float a = h - lu_round(h * 0.5f);
+				const float primary = (fm.ascent + fm.descent) / 2.0f;
+				asc = MAX(asc, MIN(Math::ceil(a), primary));
+				desc = MAX(desc, MIN(Math::ceil(h - a), primary));
+				any = true;
+				continue;
+			}
+			HashSet<RID> faces;
+			if (frag.shaped.is_valid() && ts.is_valid()) {
+				const Glyph *glyphs = ts->shaped_text_get_glyphs(frag.shaped);
+				const int glyph_count = ts->shaped_text_get_glyph_count(frag.shaped);
+				for (int gi = 0; glyphs && gi < glyph_count; gi++) {
+					if (glyphs[gi].font_rid.is_valid() && glyphs[gi].count > 0) {
+						faces.insert(glyphs[gi].font_rid);
+					}
+				}
+			}
+			float run_asc = 0.0f, run_desc = 0.0f;
+			bool known = false;
+			const Ref<Font> run_font = FontResolver::resolve(style);
+			for (const RID &face : faces) {
+				float fraction = 0.0f;
+				if (font_em_split(run_font, face, fraction)) {
+					const float a = lu_round(fraction * size);
+					run_asc = MAX(run_asc, a);
+					run_desc = MAX(run_desc, lu_round(size) - a);
+					known = true;
+				}
+			}
+			if (!known) {
+				run_asc = fm.ascent;
+				run_desc = fm.descent;
+			}
+			asc = MAX(asc, MIN(Math::ceil(run_asc), fm.ascent));
+			desc = MAX(desc, MIN(Math::ceil(run_desc), fm.descent));
+			any = true;
+		}
+	}
+	EmExtent out;
+	if (!any) {
+		return out;
+	}
+	out.up = p_flipped ? desc : asc;
+	out.down = p_flipped ? asc : desc;
+	return out;
+}
 
 BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_space, float p_cb_width, float p_cb_height) {
 	{
@@ -208,25 +284,27 @@ BlockMargins FlowCtx::layout_ruby_column(BoxId p_box, const AvailableSpace &p_sp
 		const RubyPosition pos = st(ann).ruby_position;
 		// over is the top of the logical frame, except in vertical-lr, where lines stack from the left but the over side is the right
 		const bool before = (pos != RUBY_POSITION_UNDER) != (b(p_box).frame == FRAME_LR);
-		// Chrome puts the annotation's baseline one em of the base above the base's baseline (a quarter em less below it); in vertical text,
-		// where both keep to their central baselines, its centre is three quarters of an em from the base's. Measured, not specified.
+		// Chrome puts the annotation's baseline against the em boxes of the two lines (ruby_utils.cc): the base's em box reaches `up` above its
+		// baseline, the annotation's em box `down` below its own, and nothing is left between them (the annotation over the base).
 		const bool central = frame_vertical(b(p_box).frame) && st(base).text_orientation != TEXT_ORIENTATION_SIDEWAYS && (st(base).writing_mode == WRITING_MODE_VERTICAL_RL || st(base).writing_mode == WRITING_MODE_VERTICAL_LR);
-		const float em = bi.font_size;
-		const float edge = Math::round(0.1f * ai.font_size); // the column does not count the last bit of the annotation's far side
+		const bool flipped = b(p_box).frame == FRAME_LR && !central; // the glyphs' tops point down the frame
+		const EmExtent be = ruby_em_extent(*this, base, central, flipped);
+		const EmExtent ae = ruby_em_extent(*this, ann, central, flipped);
+		// The line grows by the annotation's em box, not by its line box (the box may hang over the line's edge by what the em box leaves).
 		if (before) {
-			const float ann_baseline = bi.baseline - (central ? 0.75f : 1.0f) * em;
+			const float ann_baseline = bi.baseline - be.up - ae.down;
 			const float ann_block_y = ann_baseline - ai.baseline;
-			const float column_top = MIN(0.0f, ann_block_y + (central ? edge : 0.0f)); // (not above a horizontal line: Chrome's measures there)
-			const float column_bottom = MAX(bi.height, ann_block_y + ai.height);
+			const float column_top = MIN(0.0f, ann_baseline - ae.up);
+			const float column_bottom = MAX(bi.height, ann_baseline + ae.down);
 			base_y = -column_top;
 			ann_y = ann_block_y - column_top;
 			column_h = column_bottom - column_top;
 			b(p_box).ruby_top = -column_top;
 			b(p_box).ruby_bottom = MAX(0.0f, column_bottom - bi.height);
 		} else {
-			const float ann_baseline = bi.baseline + (central ? 0.75f : 0.625f) * em;
+			const float ann_baseline = bi.baseline + be.down + ae.up;
 			const float ann_block_y = ann_baseline - ai.baseline;
-			const float column_bottom = MAX(bi.height, ann_block_y + ai.height - edge);
+			const float column_bottom = MAX(bi.height, ann_baseline + ae.down);
 			base_y = 0.0f;
 			ann_y = ann_block_y;
 			column_h = column_bottom;

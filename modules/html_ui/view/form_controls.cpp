@@ -32,6 +32,7 @@
 
 #include "form_controls.h"
 
+#include "../layout/layout_frame.h"
 #include "../paint/display_list_builder.h"
 #include "html_view.h"
 
@@ -62,7 +63,9 @@ bool is_list_box_select(const Dom &p_dom, NodeId p_select) {
 const Color ACCENT = Color(0.0f, 0.4588f, 1.0f, 1.0f); // Chrome's default accent colour, #0075ff
 const Color CONTROL_BORDER = Color(0.4627f, 0.4627f, 0.4627f, 1.0f); // #767676
 const Color PLACEHOLDER_DEFAULT = Color(0.4588f, 0.4588f, 0.4588f, 1.0f); // #757575
-const Color SELECTION_DEFAULT = Color(0.70f, 0.84f, 1.0f, 1.0f);
+// Chrome 159's selection in the focused field (Linux): a dark blue with white text, a deeper blue in the dark scheme.
+const Color SELECTION_DEFAULT = Color(51.0f / 255.0f, 103.0f / 255.0f, 209.0f / 255.0f, 1.0f);
+const Color SELECTION_DEFAULT_DARK = Color(11.0f / 255.0f, 63.0f / 255.0f, 169.0f / 255.0f, 1.0f);
 const float CARET_BLINK_HALF_PERIOD = 0.53f;
 
 struct Names {
@@ -1213,6 +1216,13 @@ void FormControls::_sync_range(HtmlView &p_view, NodeId p_node) {
 	_set_part_style(p_view, ids[3], vformat("flex-grow:%s", String::num(1.0 - t, 6)));
 }
 
+// Along which way a slider's track runs: the track is the control's line, so in a vertical control it runs down the page, or up it in
+// a sideways-lr one and in a right-to-left one (the other way round when both), and the minimum is at its start.
+static bool range_runs_down(const ComputedStyle *p_style, uint8_t p_frame) {
+	const bool rtl = p_style && p_style->direction == DIRECTION_RTL;
+	return (p_frame != FRAME_SLR) != rtl;
+}
+
 bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event) {
 	Dom &dom = p_view.dom;
 	const RangeParams p = range_params(dom, p_node);
@@ -1222,14 +1232,24 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	// The track runs right to left in a right-to-left slider, so the arrows point the way the thumb moves (Up and Down do not change).
 	const ComputedStyle *rs = p_view._style_of(p_node);
 	const bool rtl = rs && rs->direction == DIRECTION_RTL;
+	// A vertical slider (Chrome 159): Down moves along a track that runs down the page and Up along one that runs up it; Right adds and Left
+	// subtracts, the other way round in sideways-lr, whatever the direction.
+	HashMap<NodeId, BoxId>::ConstIterator fit = p_view.layout_tree.node_to_box.find(p_node);
+	const uint8_t frame = fit ? p_view.layout_tree.boxes[fit->value].frame : (uint8_t)FRAME_H;
+	const bool vertical = frame_vertical(frame);
+	const bool down = range_runs_down(rs, frame);
 	switch (p_event->get_keycode()) {
 		case Key::LEFT:
+			v += vertical ? (frame == FRAME_SLR ? step : -step) : (rtl ? step : -step);
+			break;
 		case Key::DOWN:
-			v += (rtl && p_event->get_keycode() == Key::LEFT) ? step : -step;
+			v += vertical && !down ? -step : (vertical ? step : -step);
 			break;
 		case Key::RIGHT:
+			v += vertical ? (frame == FRAME_SLR ? -step : step) : (rtl ? -step : step);
+			break;
 		case Key::UP:
-			v += (rtl && p_event->get_keycode() == Key::RIGHT) ? -step : step;
+			v += vertical && !down ? step : (vertical ? -step : step);
 			break;
 		case Key::PAGEDOWN:
 			v -= MAX(step, (p.max - p.min) / 10.0);
@@ -1257,12 +1277,14 @@ bool FormControls::_range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEv
 	return true;
 }
 
-bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x, bool p_fire) {
+bool FormControls::_set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire) {
 	Dom &dom = p_view.dom;
 	HashMap<NodeId, BoxId>::ConstIterator it = p_view.layout_tree.node_to_box.find(p_node);
 	if (!it) {
 		return false;
 	}
+	const uint8_t frame = p_view.layout_tree.boxes[it->value].frame;
+	const bool vertical = frame_vertical(frame);
 	// The thumb travels the track less its own width: where the pointer puts its centre is the value.
 	Rect2 c = p_view.layout_tree.boxes[it->value].content_rect();
 	float thumb_w = 16.0f;
@@ -1275,14 +1297,15 @@ bool FormControls::_set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x,
 	HashMap<NodeId, BoxId>::ConstIterator hit = thumb != INVALID_NODE ? p_view.layout_tree.node_to_box.find(thumb) : HashMap<NodeId, BoxId>::ConstIterator();
 	if (hit) {
 		const Box &tb = p_view.layout_tree.boxes[hit->value];
-		thumb_w = tb.border_rect.size.x + tb.margin.left + tb.margin.right; // the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
+		// the margin box: Chrome's thumb overhangs the track (and its border) by two pixels at each end
+		thumb_w = vertical ? tb.border_rect.size.y + tb.margin.top + tb.margin.bottom : tb.border_rect.size.x + tb.margin.left + tb.margin.right;
 	}
 	const float r = thumb_w * 0.5f;
-	const float usable = MAX(1.0f, c.size.x - 2.0f * r);
-	double t = CLAMP((p_x - c.position.x - r) / usable, 0.0f, 1.0f);
+	const float usable = MAX(1.0f, (vertical ? c.size.y : c.size.x) - 2.0f * r);
 	const ComputedStyle *rs = p_view._style_of(p_node);
-	if (rs && rs->direction == DIRECTION_RTL) {
-		t = 1.0 - t; // the minimum is at the right
+	double t = CLAMP(((vertical ? p_point.y - c.position.y : p_point.x - c.position.x) - r) / usable, 0.0f, 1.0f);
+	if (vertical ? !range_runs_down(rs, frame) : (rs && rs->direction == DIRECTION_RTL)) {
+		t = 1.0 - t; // the minimum is at the far end
 	}
 	const RangeParams p = range_params(dom, p_node);
 	const double v = range_snap(p, p.min + t * (p.max - p.min));
@@ -1485,7 +1508,7 @@ bool FormControls::mouse_press(HtmlView &p_view, NodeId p_node, NodeId p_hit, co
 	if (kind == KIND_RANGE) {
 		State &st = _state(dom, node);
 		st.range_dragging = true;
-		st.range_changed = _set_range_from_x(p_view, node, pos.x, true);
+		st.range_changed = _set_range_from_point(p_view, node, pos, true);
 		return true;
 	}
 	if (kind != KIND_TEXT && kind != KIND_TEXTAREA) {
@@ -1655,7 +1678,7 @@ void FormControls::mouse_motion(HtmlView &p_view, const Ref<InputEventMouseMotio
 		}
 		const Vector2 pos = p_event->get_position() + p_view._scroll_of_ancestors(it->value);
 		if (st.range_dragging) {
-			if (_set_range_from_x(p_view, node, pos.x, true)) {
+			if (_set_range_from_point(p_view, node, pos, true)) {
 				st.range_changed = true;
 			}
 			continue;
@@ -2536,21 +2559,20 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	st.text_color = style->color;
 	st.caret_color = style->caret_auto ? style->color : style->caret_color;
 	st.placeholder_color = PLACEHOLDER_DEFAULT;
-	st.selection_bg = SELECTION_DEFAULT;
+	st.selection_bg = style->scheme_dark ? SELECTION_DEFAULT_DARK : SELECTION_DEFAULT;
+	st.selection_fg = Color(1, 1, 1, 1);
 	st.find_bg = find_match_background(&p_styles, p_node, false);
 	st.find_current_bg = find_match_background(&p_styles, p_node, true);
-	st.has_selection_fg = false;
+	st.has_selection_fg = true;
 	if (const ComputedStyle *ph = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_PLACEHOLDER)) {
 		st.placeholder_color = ph->color;
 	}
 	if (const ComputedStyle *sel = p_styles.get_pseudo(p_node, PSEUDO_ELEMENT_SELECTION)) {
-		if (sel->background_color.a > 0.0f) {
-			st.selection_bg = sel->background_color;
-		}
-		if (sel->color != style->color) {
-			st.selection_fg = sel->color;
-			st.has_selection_fg = true;
-		}
+		// An author ::selection replaces both of Chrome's colours: the background it gives (none when it gives none) and the text colour it
+		// gives, else the field's own.
+		st.selection_bg = sel->background_color;
+		st.selection_fg = sel->color;
+		st.has_selection_fg = sel->color != style->color;
 	}
 
 	// (Re)shape when the text, the width or the layout changed.
@@ -2605,7 +2627,31 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 			}
 		}
 		RID full = ts->create_shaped_text();
-		ts->shaped_text_add_string(full, shown, font->get_rids(), size, font->get_opentype_features(), String());
+		{
+			// A vertical-rl or vertical-lr control with upright characters shapes them apart with the font's vertical forms (the `vert` feature: brackets,
+			// the long vowel mark and the small kana of Japanese turn to their vertical forms), as the layout does for text of the page; they are not kerned.
+			const bool upright_runs = (style->writing_mode == WRITING_MODE_VERTICAL_RL || style->writing_mode == WRITING_MODE_VERTICAL_LR) && style->text_orientation != TEXT_ORIENTATION_SIDEWAYS;
+			if (!upright_runs || shown.is_empty()) {
+				ts->shaped_text_add_string(full, shown, font->get_rids(), size, font->get_opentype_features(), String());
+			} else {
+				const int n = shown.length();
+				int from = 0;
+				while (from < n) {
+					const bool upright = char_is_upright(shown[from], style->text_orientation);
+					int to = from + 1;
+					while (to < n && char_is_upright(shown[to], style->text_orientation) == upright) {
+						to++;
+					}
+					Dictionary features = font->get_opentype_features();
+					if (upright) {
+						features["vert"] = 1;
+						features["kern"] = 0;
+					}
+					ts->shaped_text_add_string(full, shown.substr(from, to - from), font->get_rids(), size, features, String());
+					from = to;
+				}
+			}
+		}
 		box.paragraph = full;
 		st.full = full;
 
@@ -2747,14 +2793,29 @@ void FormControls::_build_text(const Dom &p_dom, const StyleResult &p_styles, La
 	if (frame_vertical(st.flow)) {
 		// The lines were placed in the control's own frame; the fragments are the page's (layout/layout_frame.cpp's map_frame_subtree() does
 		// the same to the ones the layout makes): every glyph sideways, on the alphabetic baseline.
+		// A vertical-rl or vertical-lr control with `text-orientation: mixed` (the default) sets its CJK characters upright, as the layout does
+		// for text of the page: the line keeps to the central baseline, and the characters that lie sideways sit on the alphabetic one, where
+		// the glyphs of a field always were. The paint reads the characters from the box's text.
+		const bool upright_ok = (style->writing_mode == WRITING_MODE_VERTICAL_RL || style->writing_mode == WRITING_MODE_VERTICAL_LR) && style->text_orientation != TEXT_ORIENTATION_SIDEWAYS;
+		if (upright_ok) {
+			p_tree.boxes[p_box].text = shown;
+		}
+		const float half_lead = (2.0f * st.ascent - st.text_height) * 0.5f * (st.flow == FRAME_LR ? -1.0f : 1.0f);
 		for (int i = 0; i < box.text_fragments.size(); i++) {
 			TextFragment &f = box.text_fragments.write[i];
+			const float alpha_frame = f.baseline;
 			f.rect = st.to_page.rect(f.rect);
-			st.to_page.baseline(f.baseline, false, f.baseline, f.baseline_x);
+			st.to_page.baseline(alpha_frame, false, f.baseline, f.baseline_x);
 			f.flow = st.flow;
 			f.alpha_baseline = f.baseline;
 			f.central = false;
 			f.orientation = TEXT_ORIENTATION_SIDEWAYS;
+			if (upright_ok) {
+				bool central_x = false;
+				st.to_page.baseline(alpha_frame - half_lead, false, f.baseline, central_x);
+				f.central = true;
+				f.orientation = style->text_orientation;
+			}
 		}
 	}
 

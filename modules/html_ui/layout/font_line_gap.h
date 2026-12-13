@@ -41,6 +41,10 @@ struct FontVerticalMetrics {
 	int ascender = 0;
 	int descender = 0; // negative below the baseline
 	int line_gap = 0;
+	// The OS/2 typographic ascender and descender (descender negative), 0 when the table does not hold them: Blink's "em height" of a
+	// font (ruby annotations sit against it).
+	int typo_ascender = 0;
+	int typo_descender = 0;
 };
 
 // Reads them from the font file's bytes: a TrueType or OpenType font (or a collection, face p_face_index), or the same as WOFF or

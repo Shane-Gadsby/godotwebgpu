@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inline_space_after_overflow_atomic</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:Parity;src:url(../fonts/Inter_Bold.woff2);font-weight:700}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+/* A collapsible space after an atomic inline that is wider than its line hangs at the end of that line and takes no room at the start of the next (Chrome 159). */
+div{width:100px;margin-bottom:8px;background:#eee}
+.ib{display:inline-block;height:10px;background:#999}
+.w{width:150px}
+.n{width:60px}
+span.pb{padding:0 6px;border:2px solid #888}
+</style>
+</head>
+<body>
+<div id="a"><span class="ib w" id="a1"></span> after text</div>
+<div id="b"><span class="ib w" id="b1"></span> <b id="b2">bold</b> tail</div>
+<div id="c">Lead <span class="ib w" id="c1"></span> after text</div>
+<div id="d"><span class="ib n" id="d1"></span> <span class="ib n" id="d2"></span> <span id="d3">tail text</span></div>
+<div id="e"><span class="ib w" id="e1"></span>   <span class="pb" id="e2">padded span</span></div>
+<div id="f" style="direction:rtl"><span class="ib w" id="f1"></span> after text</div>
+<div id="g"><img id="g1" src="img_40x30.png" width="150" height="20"> after text</div>
+<div id="h" style="text-align:center"><span class="ib w" id="h1"></span> after text</div>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_vertical_parts</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+@font-face{font-family:JP;src:url(../fonts/NotoSansJP_Regular_subset.woff2);font-weight:400}
+html{font-family:Parity,JP;font-size:16px;line-height:20px;overflow:hidden}
+button,input,textarea,select{font:inherit}
+body{margin:0}
+.w{position:absolute;top:10px;height:240px;width:130px;writing-mode:vertical-rl}
+.w>*{margin:0 6px 6px 0}
+#w1{left:10px}
+#w2{left:160px}
+#w3{left:310px;writing-mode:vertical-lr}
+#w4{left:460px}
+#w5{left:460px}
+#d1{position:absolute;left:620px;top:10px;writing-mode:vertical-rl}
+</style>
+</head>
+<body>
+<div class="w" id="w1"><input id="rg" type="range"><progress id="pg" value="3" max="10"></progress><meter id="mt" value="0.5"></meter><input id="co" type="color"></div>
+<div class="w" id="w2"><select id="ls" size="3"><option>One<option>Two<option>Three</select><select id="ls2" size="2"><option>A<option>B</select><input id="dt" type="date"><input id="wk" type="week"></div>
+<div class="w" id="w3"><input id="rg3" type="range"><progress id="pg3" value="3" max="10"></progress><meter id="mt3" value="0.5"></meter><input id="co3" type="color"><select id="ls3" size="3"><option>One<option>Two<option>Three</select></div>
+<div class="w" id="w4"><input id="n1" type="number" value="42"><input id="s1" type="search" value="find"></div>
+<div class="w" id="w5" style="left:460px;top:270px;height:300px;width:60px"><input id="dtl" type="month"></div>
+<div class="w" id="w6" style="left:540px;top:270px;height:300px;width:60px"><input id="tm" type="time"></div>
+<div id="d1"><input id="i1"></div>
+</body>
+</html>

@@ -37,7 +37,7 @@ const server = http.createServer((req, res) => {
 	fs.createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--font-render-hinting=none"];
+const args = ["--hide-scrollbars", "--mute-audio", "--force-device-scale-factor=1", "--font-render-hinting=none", "--lang=en-US"];
 if (process.env.CHROME_EXPERIMENTAL) {
 	args.push("--enable-experimental-web-platform-features"); // Chrome 159 has text-transform: full-width and full-size-kana behind this
 }

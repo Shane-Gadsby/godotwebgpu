@@ -229,6 +229,10 @@ bool read_font_vertical_metrics(const PackedByteArray &p_data, int p_face_index,
 	r_metrics.ascender = (int16_t)be16(t.hhea + 4);
 	r_metrics.descender = (int16_t)be16(t.hhea + 6);
 	r_metrics.line_gap = (int16_t)be16(t.hhea + 8);
+	if (t.os2 && t.os2_size >= 72) {
+		r_metrics.typo_ascender = (int16_t)be16(t.os2 + 68);
+		r_metrics.typo_descender = (int16_t)be16(t.os2 + 70);
+	}
 	if (r_metrics.ascender == 0 && r_metrics.descender == 0 && t.os2 && t.os2_size >= 74) {
 		// FreeType: a font with no horizontal ascent and descent takes the typographic ones.
 		r_metrics.ascender = (int16_t)be16(t.os2 + 68);

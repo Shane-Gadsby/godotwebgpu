@@ -598,6 +598,7 @@ class SelectorParser {
 			{ "-godot-themed", PSEUDO_THEMED },
 			{ "-godot-vertical", PSEUDO_VERTICAL },
 			{ "-godot-vertical-lr", PSEUDO_VERTICAL_LR },
+			{ "-godot-dark", PSEUDO_DARK },
 			{ "open", PSEUDO_OPEN },
 			{ "popover-open", PSEUDO_POPOVER_OPEN },
 			{ "-godot-top-layer", PSEUDO_TOP_LAYER },
@@ -1586,6 +1587,7 @@ static bool _match_pseudo_class(const SimpleSelector &p_simple, const Dom &p_dom
 		case PSEUDO_THEMED:
 		case PSEUDO_VERTICAL:
 		case PSEUDO_VERTICAL_LR:
+		case PSEUDO_DARK:
 			return true; // The style engine decides whether this rule applies (appearance).
 		case PSEUDO_OPEN:
 			return node.state & STATE_OPEN;

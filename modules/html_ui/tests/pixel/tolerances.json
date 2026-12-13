@@ -4,6 +4,37 @@
   "off": 0.01,
   "mean": 1.5
  },
+ "text_space_after_atomic": {
+  "channel": 40,
+  "off": 0.012,
+  "mean": 1.0
+ },
+ "form_time_empty": {
+  "channel": 40,
+  "off": 0.016,
+  "mean": 2.1
+ },
+ "form_text_selection": {
+  "channel": 40,
+  "off": 0.009,
+  "mean": 1.0
+ },
+ "form_text_selection_fg": {
+  "channel": 40,
+  "off": 0.008,
+  "mean": 1.0
+ },
+ "form_text_selection_ta": {
+  "channel": 40,
+  "off": 0.01,
+  "mean": 1.0
+ },
+ "sb_form_listbox_overflow": {
+  "channel": 36,
+  "off": 0.0006,
+  "mean": 0.1,
+  "worst": 64
+ },
  "sb_form_listbox": {
   "channel": 36,
   "off": 0.0004,
@@ -179,19 +210,19 @@
  "vert_text": {
   "channel": 60,
   "off": 0.03,
-  "mean": 3.0,
+  "mean": 1.6,
   "blur": 1.5
  },
  "vert_ruby": {
   "channel": 60,
   "off": 0.03,
-  "mean": 3.0,
+  "mean": 1.5,
   "blur": 1.5
  },
  "vert_decor": {
   "channel": 60,
   "off": 0.03,
-  "mean": 4.5,
+  "mean": 3.0,
   "blur": 1.5
  },
  "form_button_active": {
@@ -476,6 +507,11 @@
   "channel": 32,
   "off": 0.07,
   "mean": 3.0
+ },
+ "text_overflow_bidi_ltr_ellipsis": {
+  "channel": 40,
+  "off": 0.012,
+  "mean": 1.2
  },
  "text_overflow_rtl_ellipsis": {
   "channel": 32,
@@ -847,6 +883,18 @@
   "channel": 60,
   "off": 0.03,
   "mean": 4.5,
+  "blur": 1.5
+ },
+ "vert_upright_big": {
+  "channel": 60,
+  "off": 0.03,
+  "mean": 3.0,
+  "blur": 1.5
+ },
+ "emphasis_marks_glyphs": {
+  "channel": 60,
+  "off": 0.001,
+  "mean": 3.2,
   "blur": 1.5
  },
  "vert_leftovers": {

@@ -1048,6 +1048,148 @@ TEST_CASE("[HtmlUI][FormParts] the date picker is a calendar of boxes: click a d
 	memdelete(view);
 }
 
+TEST_CASE("[HtmlUI][FormParts] the calendar is Chrome's: 218 px wide, 28 px cells, the month as a drop-down, the arrows at the right") {
+	HtmlView *view = make_view("<style>body{margin:0}</style><input id='d' type='date' value='2024-05-17'>", Size2(500, 400));
+	Ref<HtmlElement> d = el(view, "d");
+	d->focus();
+	press(view, Key::SPACE);
+	view->update_now();
+	view->update_now();
+	REQUIRE(d->matches(":open"));
+	const Rect2 pr = rect_of(view, part_of(view, "d", "picker"));
+	CHECK(pr.size.x == doctest::Approx(218.0f)); // 196 of cells, 10 px of padding and a 1 px border each side
+	CHECK(pr.size.y == doctest::Approx(281.0f));
+	const Rect2 day = rect_of(view, cell_of(view, "d", "day:2024-05-20"));
+	CHECK(day.size == Size2(28, 28));
+	const Rect2 prev = rect_of(view, cell_of(view, "d", "prev")), next = rect_of(view, cell_of(view, "d", "next"));
+	CHECK(prev.size == Size2(28, 24));
+	CHECK(next.size == Size2(28, 24));
+	CHECK(next.position.x - prev.position.x == doctest::Approx(32.0f)); // 28 and a 4 px gap
+	CHECK(next.position.x + next.size.x == doctest::Approx(pr.position.x + pr.size.x - 11.0f)); // the content edge
+	const Rect2 title = rect_of(view, cell_of(view, "d", "months"));
+	CHECK(title.position.x == doctest::Approx(pr.position.x + 11.0f)); // at the left
+	// The month drop-down lists the year's months; one of them shows that month's days again.
+	click_at(view, title.get_center());
+	view->update_now();
+	CHECK(cell_of(view, "d", "day:2024-05-20") == INVALID_NODE);
+	const NodeId march = cell_of(view, "d", "pick-month:3");
+	REQUIRE(march != INVALID_NODE);
+	click_at(view, rect_of(view, march).get_center());
+	view->update_now();
+	CHECK(d->matches(":open"));
+	CHECK(cell_of(view, "d", "day:2024-03-20") != INVALID_NODE);
+	CHECK(d->get_value() == "2024-05-17"); // browsing chose nothing
+	memdelete(view);
+}
+
+static String edit_text(HtmlView *p_view, const String &p_locale, const String &p_type, const String &p_value) {
+	FormControls::set_datetime_locale_override(p_locale);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(600, 100));
+	view->load_html_string("<input id='d' type='" + p_type + "'" + (p_value.is_empty() ? String() : " value='" + p_value + "'") + ">");
+	view->update_now();
+	view->update_now();
+	String out;
+	const Dom &dom = view->get_dom();
+	LocalVector<NodeId> stack;
+	stack.push_back(part_of(view, "d", "datetime-edit"));
+	while (!stack.is_empty()) {
+		const NodeId n = stack[stack.size() - 1];
+		stack.resize(stack.size() - 1);
+		if (dom.get(n).type == NODE_TEXT) {
+			out += dom.get(n).text;
+			continue;
+		}
+		LocalVector<NodeId> kids;
+		for (NodeId c = dom.get(n).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+			kids.push_back(c);
+		}
+		for (int i = (int)kids.size() - 1; i >= 0; i--) {
+			stack.push_back(kids[i]);
+		}
+	}
+	memdelete(view);
+	FormControls::set_datetime_locale_override("en_US");
+	return out.replace(String::chr(0x200B), "").replace(String::chr(0x202F), " ");
+}
+
+TEST_CASE("[HtmlUI][FormParts] date, month, week and datetime-local fields take their order, separators and words from the OS locale (Chrome 159's texts)") {
+	struct Row {
+		const char *locale;
+		const char *date; // empty
+		const char *date_filled; // 2026-12-13
+		const char *week; // empty
+		const char *week_filled; // 2026-W50
+		const char *dtl; // empty datetime-local, the date part and what follows it
+		const char *month; // empty month
+	};
+	// The strings are what Chrome 159 shows (text of its shadow tree; a lone space between fields is not in them, so those are written here).
+	const Row rows[] = {
+		{ "en_US", "mm/dd/yyyy", "12/13/2026", "Week --, ----", "Week 50, 2026", "mm/dd/yyyy, --:-- --", nullptr },
+		{ "en_AU", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "en_GB", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "en_NZ", "dd/mm/yyyy", "13/12/2026", "Week --, ----", "Week 50, 2026", "dd/mm/yyyy, --:--", nullptr },
+		{ "de_DE", "tt.mm.jjjj", "13.12.2026", "Woche --, ----", "Woche 50, 2026", "tt.mm.jjjj, --:--", nullptr },
+		{ "nl_NL", "dd-mm-jjjj", "13-12-2026", "Week --, ----", "Week 50, 2026", "dd-mm-jjjj, --:--", nullptr },
+		{ "ru_RU", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3", "13.12.2026", nullptr, nullptr, nullptr, nullptr },
+		{ "ja_JP", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5", "2026/12/13", "----\xE5\xB9\xB4\xE7\xAC\xAC--\xE9\x80\xB1", "2026\xE5\xB9\xB4\xE7\xAC\xAC"
+																														   "50\xE9\x80\xB1",
+				" \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5 --:--", "----\xE5\xB9\xB4--\xE6\x9C\x88" },
+		{ "zh_CN", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5", "2026/12/13", "---- \xE5\xB9\xB4\xE7\xAC\xAC -- \xE5\x91\xA8", "2026 \xE5\xB9\xB4\xE7\xAC\xAC 50 \xE5\x91\xA8", " \xE5\xB9\xB4 /\xE6\x9C\x88/\xE6\x97\xA5 --:--", "----\xE5\xB9\xB4--\xE6\x9C\x88" },
+		{ "ko_KR", "\xEC\x97\xB0\xEB\x8F\x84. \xEC\x9B\x94. \xEC\x9D\xBC.", "2026. 12. 13.", "----, --\xEB\xB2\x88\xEC\xA7\xB8 \xEC\xA3\xBC", "2026, 50\xEB\xB2\x88\xEC\xA7\xB8 \xEC\xA3\xBC", "\xEC\x97\xB0\xEB\x8F\x84. \xEC\x9B\x94. \xEC\x9D\xBC. ----:--", "----\xEB\x85\x84 ---" },
+		{ "hu_HU", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9. hh. nn.", "2026. 12. 13.", "--. h\xC3\xA9t, ----", "50. h\xC3\xA9t, 2026", "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9. hh. nn. --:--", "----. ----------" },
+		{ "bg_BG", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3 \xD0\xB3.", "13.12.2026 \xD0\xB3.", "\xD0\xA1\xD0\xB5\xD0\xB4\xD0\xBC\xD0\xB8\xD1\x86\xD0\xB0 --, ---- \xD0\xB3.", "\xD0\xA1\xD0\xB5\xD0\xB4\xD0\xBC\xD0\xB8\xD1\x86\xD0\xB0 50, 2026 \xD0\xB3.", "\xD0\xB4\xD0\xB4.\xD0\xBC\xD0\xBC.\xD0\xB3\xD0\xB3\xD0\xB3\xD0\xB3 \xD0\xB3., --:--", "--------- ---- \xD0\xB3." },
+	};
+	for (const Row &r : rows) {
+		const String loc = r.locale;
+		CHECK_MESSAGE(edit_text(nullptr, loc, "date", "") == String::utf8(r.date), (loc + " date").utf8().get_data());
+		CHECK_MESSAGE(edit_text(nullptr, loc, "date", "2026-12-13") == String::utf8(r.date_filled), (loc + " date filled").utf8().get_data());
+		if (r.week) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "week", "") == String::utf8(r.week), (loc + " week").utf8().get_data());
+			CHECK_MESSAGE(edit_text(nullptr, loc, "week", "2026-W50") == String::utf8(r.week_filled), (loc + " week filled").utf8().get_data());
+		}
+		if (r.dtl) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "datetime-local", "") == String::utf8(r.dtl), (loc + " datetime-local").utf8().get_data());
+		}
+		if (r.month) {
+			CHECK_MESSAGE(edit_text(nullptr, loc, "month", "") == String::utf8(r.month), (loc + " month").utf8().get_data());
+		}
+	}
+}
+
+TEST_CASE("[HtmlUI][FormParts] the calendar's week starts on the locale's day (Chrome: ICU): Sunday in en-US, Monday in en-AU, Saturday in ar-EG") {
+	const struct {
+		const char *locale;
+		const char *first;
+		const char *first_cell; // 2024-05-01 is a Wednesday: the cell the grid starts on
+	} rows[] = { { "en_US", "Sun", "day:2024-04-28" }, { "en_AU", "Mon", "day:2024-04-29" }, { "ar_EG", "Sat", "day:2024-04-27" }, { "ja_JP", "Sun", "day:2024-04-28" }, { "de_DE", "Mon", "day:2024-04-29" } };
+	for (const auto &row : rows) {
+		HtmlView *view = make_view("<style>body{margin:0}</style><input id='d' type='date' value='2024-05-17'>", Size2(500, 400));
+		FormControls::set_datetime_locale_override(row.locale); // (make_view sets en_US)
+		Ref<HtmlElement> d = el(view, "d");
+		d->focus();
+		press(view, Key::SPACE);
+		view->update_now();
+		view->update_now();
+		const NodeId picker = part_of(view, "d", "picker");
+		REQUIRE(picker != INVALID_NODE);
+		NodeId first_weekday = INVALID_NODE;
+		for (NodeId c = view->get_dom().get(picker).first_child; c != INVALID_NODE; c = view->get_dom().get(c).next_sibling) {
+			if (view->get_dom().get(c).tag == StringName("-godot-pe-calendar-weekdays")) {
+				first_weekday = view->get_dom().get(c).first_child;
+			}
+		}
+		REQUIRE(first_weekday != INVALID_NODE);
+		CHECK_MESSAGE(view->get_dom().get(view->get_dom().get(first_weekday).first_child).text == row.first, row.locale);
+		const Rect2 first = rect_of(view, cell_of(view, "d", row.first_cell));
+		const Rect2 pr = rect_of(view, picker);
+		CHECK_MESSAGE(first.position.y < pr.position.y + 100.0f, row.locale); // the first row
+		CHECK_MESSAGE(first.position.x < pr.position.x + 13.0f, row.locale); // its first column
+		memdelete(view);
+		FormControls::set_datetime_locale_override("en_US");
+	}
+}
+
 TEST_CASE("[HtmlUI][FormParts] the time picker's columns set the time, the month picker the month, the week picker a week") {
 	HtmlView *view = make_view("<style>body{margin:0}</style><input id='t' type='time' value='09:15'><input id='m' type='month' value='2024-05'><input id='w' type='week' value='2024-W20'>", Size2(500, 500));
 	Ref<HtmlElement> t = el(view, "t");
@@ -1349,9 +1491,13 @@ static String date_order(const String &p_locale, const String &p_type = "date") 
 	view->update_now();
 	const float m = field_x(view, "datetime-edit-month"), d = field_x(view, "datetime-edit-day"), y = field_x(view, "datetime-edit-year");
 	String am;
-	for (const Box &b : view->get_layout_tree().boxes) {
-		if (b.type == BOX_TEXT && (b.text == "am" || b.text == "AM" || b.text == "a.m.")) {
-			am = b.text;
+	const NodeId ampm = part_of(view, "d", "datetime-edit-ampm");
+	if (ampm != INVALID_NODE) {
+		const String *widest = view->get_dom().get_attribute(ampm, StringName("data-godot-widest")); // "--|AM|PM": the words the field can hold
+		for (const char *w : { "AM", "am", "a.m." }) {
+			if (widest && widest->contains(String("|") + w + "|")) {
+				am = w;
+			}
 		}
 	}
 	memdelete(view);
@@ -1381,6 +1527,49 @@ TEST_CASE("[HtmlUI][FormParts] the fields of a date input are in the order of th
 	CHECK(date_order("en_AU", "datetime-local") == "dmy"); // Chrome's en-AU is its en-GB: a 24-hour clock, no AM/PM field
 	CHECK(date_order("en_US", "datetime-local") == "mdy,AM");
 	CHECK(date_order("hi_IN", "datetime-local") == "dmy,AM");
+}
+
+// The texts of the boxes of a date, week or month input made under a locale.
+static Vector<String> date_texts(const String &p_locale, const String &p_type) {
+	FormControls::set_datetime_locale_override(p_locale);
+	HtmlView *view = memnew(HtmlView);
+	view->set_size(Size2(400, 300));
+	view->load_html_string("<input id='d' type='" + p_type + "' style='width:300px'>");
+	view->update_now();
+	Vector<String> texts;
+	for (const Box &b : view->get_layout_tree().boxes) {
+		if (b.type == BOX_TEXT && !b.text.is_empty()) {
+			texts.push_back(b.text);
+		}
+	}
+	memdelete(view);
+	FormControls::set_datetime_locale_override(String());
+	return texts;
+}
+
+TEST_CASE("[HtmlUI][FormParts] the placeholders of a date and week field are the words of the operating system's language, then the project's translation of them (Chrome 159)") {
+	CHECK(date_texts("en_US", "date").has("dd"));
+	CHECK(date_texts("en_US", "date").has("yyyy"));
+	Vector<String> de = date_texts("de_DE.UTF-8", "date");
+	CHECK(de.has("tt"));
+	CHECK(de.has("jjjj"));
+	CHECK(!de.has("yyyy"));
+	CHECK(date_texts("fr_FR", "date").has("aaaa"));
+	CHECK(date_texts("ru_RU", "date").has(String::utf8("\u0433\u0433\u0433\u0433")));
+	CHECK(date_texts("de_DE", "week").has("Woche "));
+	CHECK(date_texts("en_AU", "week").has("Week "));
+	CHECK(date_texts("tr_TR", "week").has("Week ")); // a pattern that is more than a prefix: not translated
+
+	Ref<Translation> tr;
+	tr.instantiate();
+	tr->set_locale(TranslationServer::get_singleton()->get_locale());
+	tr->add_message("dd", "ZZ", "HtmlUI date field");
+	tr->add_message("Week ", "Semaine-x ", "HtmlUI date field");
+	TranslationServer::get_singleton()->add_translation(tr);
+	CHECK(date_texts("en_US", "date").has("ZZ"));
+	CHECK(date_texts("en_US", "week").has("Semaine-x "));
+	TranslationServer::get_singleton()->remove_translation(tr);
+	CHECK(date_texts("en_US", "date").has("dd"));
 }
 
 TEST_CASE("[HtmlUI][FormParts] a time input of a 24-hour locale has hours 0 to 23 and no AM/PM field") {

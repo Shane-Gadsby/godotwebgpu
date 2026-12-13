@@ -1243,7 +1243,18 @@ void HtmlView::_update_min_size(bool p_main_layout_current) {
 	if (layout_tree.root() == INVALID_BOX) {
 		return;
 	}
-	const float min_w = layout_engine.min_content_width(layout_tree.root());
+	float min_w = 0.0f;
+	if (layout_tree.has_flows) {
+		// A box of another flow (a vertical block in a horizontal page) is measured by laying it out in its own frame, which leaves its subtree
+		// there: the view's own tree must not be the one measured, or its boxes stay turned (an input in a vertical div 158 x 21 instead of 21 x 158).
+		measure_engine.base_path = _document_path();
+		measure_tree.incremental_enabled = true;
+		measure_engine.layout(dom, style_result, get_size(), measure_tree);
+		min_w = measure_tree.root() != INVALID_BOX ? measure_engine.min_content_width(measure_tree.root()) : 0.0f;
+		measure_tree.retained = false;
+	} else {
+		min_w = layout_engine.min_content_width(layout_tree.root());
+	}
 	float min_h = 0.0f;
 	bool derive = p_main_layout_current && laid_out_size == Size2(min_w, get_size().y);
 	for (uint32_t i = 0; derive && i < layout_tree.boxes.size(); i++) {

@@ -360,9 +360,9 @@ void FormControls::_sync_progress(HtmlView &p_view, NodeId p_node) {
 	const bool determinate = dom.has_attribute(p_node, StringName("value")) && attr_text(dom, p_node, "value").strip_edges().is_valid_float();
 	if (determinate) {
 		const double v = CLAMP(attr_number(dom, p_node, "value", 0.0) / max, 0.0, 1.0);
-		_set_part_style(p_view, ids[1], "width:" + percent_text(v));
+		_set_part_style(p_view, ids[1], "inline-size:" + percent_text(v));
 	} else {
-		_set_part_style(p_view, ids[1], "width:25%");
+		_set_part_style(p_view, ids[1], "inline-size:25%");
 	}
 	if (((dom.get(p_node).state & STATE_INDETERMINATE) != 0) == determinate) {
 		dom.set_state(p_node, STATE_INDETERMINATE, !determinate);
@@ -386,7 +386,7 @@ void FormControls::_sync_meter(HtmlView &p_view, NodeId p_node) {
 	LocalVector<NodeId> ids;
 	_ensure_parts(p_view, p_node, specs, 2, ids);
 	const double t = mx > mn ? (v - mn) / (mx - mn) : 0.0;
-	_set_part_style(p_view, ids[1], "width:" + percent_text(t));
+	_set_part_style(p_view, ids[1], "inline-size:" + percent_text(t));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1482,6 +1482,37 @@ bool FormControls::place_popup(HtmlView &p_view) {
 	const Rect2 host = p_view._rect_of(popup_node, true);
 	const Size2 view = p_view.get_size();
 	const float gap = 0.0f;
+	// A base select that runs down the page opens its picker beside it (a classic select's menu is a horizontal native one, below it), on the side its blocks stack towards (the left of a vertical-rl select, the
+	// right of a vertical-lr and a sideways-lr one), as long as the picker's blocks fit there and there is no more room on the other side,
+	// from where the line starts (the top; the bottom of a sideways-lr one, or of a right-to-left line) and at least as long as the select.
+	HashMap<NodeId, BoxId>::ConstIterator hit = p_view.layout_tree.node_to_box.find(popup_node);
+	const Box *host_box = hit && hit->value < p_view.layout_tree.boxes.size() ? &p_view.layout_tree.boxes[hit->value] : nullptr;
+	if (host_box && host_box->node == popup_node && dom.get(popup_node).tag == tag_select() && frame_vertical(host_box->frame) && host_box->style && host_box->style->appearance == 2) {
+		const bool blocks_to_left = host_box->frame == FRAME_RL;
+		const bool start_at_bottom = (host_box->frame == FRAME_SLR) != (host_box->style && host_box->style->direction == DIRECTION_RTL);
+		const float natural_w = pb.border_rect.size.x + MAX(0.0f, pb.scroll_size.x - pb.padding_rect().size.x);
+		const float length = MAX(pb.border_rect.size.y, host.size.y);
+		const float room_left = host.position.x - gap;
+		const float room_right = view.x - (host.position.x + host.size.x) - gap;
+		const float room_end = blocks_to_left ? room_left : room_right;
+		const float room_start = blocks_to_left ? room_right : room_left;
+		const bool at_end = natural_w <= room_end || room_end >= room_start;
+		const bool to_left = at_end == blocks_to_left;
+		const float room = MAX(40.0f, at_end ? room_end : room_start);
+		const float w = MIN(natural_w, room);
+		float left = to_left ? host.position.x - gap - w : host.position.x + host.size.x + gap;
+		left = CLAMP(left, 0.0f, MAX(0.0f, view.x - w));
+		float top = start_at_bottom ? host.position.y + host.size.y - length : host.position.y;
+		top = CLAMP(top, 0.0f, MAX(0.0f, view.y - length));
+		const String style = vformat("left:%spx;top:%spx;min-height:%spx;max-width:%spx;max-height:%spx", String::num(left, 2), String::num(top, 2), String::num(host.size.y, 2), String::num(room, 2), String::num(view.y, 2));
+		const String *cur = dom.get_attribute(picker, attr_style());
+		if (!cur || *cur != style) {
+			dom.set_attribute(picker, attr_style(), style);
+			p_view.queue_update();
+			return true;
+		}
+		return false;
+	}
 	// The height it would have without a limit.
 	const float natural_h = pb.border_rect.size.y + MAX(0.0f, pb.scroll_size.y - pb.padding_rect().size.y);
 	const float width = MAX(pb.border_rect.size.x, host.size.x);

@@ -1461,9 +1461,12 @@ BoxId build_element_box(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const Com
 }
 
 // A date or time field's edit area is as wide as the widest values its fields can hold (Blink's DateTimeEditElement::CustomStyleForLayoutObject
-// sums each field's maximum width, its padding and the separators' text): the room the shown values leave goes after the last field. The
-// view lists what a field must have room for in `data-godot-widest` ('|' between the strings).
-float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_style) {
+// sums each field's maximum width, its padding and the separators' text, and rounds the sum up to a whole pixel): this returns that width,
+// less the area's own padding along the line. The view lists what a field must have room for in `data-godot-widest` ('|' between the strings).
+// The area takes it as its minimum size along the line (the fields keep their natural widths: the room goes after the last one), not as
+// padding added to the shown values' width, which is a little off Chrome's wherever the laid-out text differs from the linear widths
+// (a pair kerned across two fields).
+float datetime_edit_extent(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_style) {
 	const Dom &dom = p_ctx.dom;
 	FontMetricsPx fm = p_ctx.font_metrics(p_style);
 	if (fm.font.is_null()) {
@@ -1472,7 +1475,7 @@ float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_
 	auto width_of = [&](const String &p_text) {
 		return fm.font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 1000).x * (Math::floor(p_style.font_size * 64.0f) / 64.0f) / 1000.0f; // Skia sizes in 26.6 fixed point
 	};
-	float widest = 0.0f, shown = 0.0f;
+	float widest = 0.0f;
 	for (NodeId c = dom.get(p_edit).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
 		if (dom.get(c).type != NODE_ELEMENT || !dom.get(c).internal) {
 			continue;
@@ -1487,9 +1490,8 @@ float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_
 				text += dom.get(t).text;
 			}
 		}
-		const float pad = cs->padding[1].px + cs->padding[3].px;
+		const float pad = frame_vertical(frame_of_writing_mode(p_style.writing_mode)) ? cs->padding[0].px + cs->padding[2].px : cs->padding[1].px + cs->padding[3].px; // along the line
 		float w = width_of(text);
-		shown += w + pad;
 		const String *candidates = dom.get_attribute(c, StringName("data-godot-widest"));
 		if (candidates) {
 			for (const String &cand : candidates->split("|")) {
@@ -1501,7 +1503,9 @@ float datetime_edit_slack(FlowCtx &p_ctx, NodeId p_edit, const ComputedStyle &p_
 
 	// Blink rounds the sum up to a whole pixel. This font's widths are a few hundredths of a pixel off Skia's per string, so a sum within
 	// 0.08 px above a whole pixel stays on it.
-	return MAX(0.0f, Math::ceil(widest - 0.08f) - shown);
+	// (The area's own padding along the line, which a horizontal one has none of, is part of the room Chrome gives it.)
+	const float own_padding = frame_vertical(frame_of_writing_mode(p_style.writing_mode)) ? p_style.padding[0].px + p_style.padding[2].px : 0.0f;
+	return MAX(0.0f, Math::ceil(widest - 0.08f) - own_padding);
 }
 
 BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, const ComputedStyle *p_style, Display p_display, bool p_parent_flex_or_grid, bool p_is_root) {
@@ -1531,6 +1535,19 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 			}
 		} else {
 			alt_text = String();
+		}
+	}
+	// A list box's rows scroll in its list part, which takes the select's overflow (Chrome's select is the scroller itself, so the author's
+	// overflow decides its bars): the select's own box is not a scroll container.
+	if (tag == StringName("select") && !dom.get(p_node).internal && (p_style->overflow_x != OVERFLOW_VISIBLE || p_style->overflow_y != OVERFLOW_VISIBLE)) {
+		const String *size_attr = dom.get_attribute(p_node, StringName("size"));
+		if (dom.has_attribute(p_node, StringName("multiple")) || (size_attr && size_attr->strip_edges().is_valid_int() && size_attr->strip_edges().to_int() > 1)) {
+			ComputedStyle *plain = memnew(ComputedStyle);
+			*plain = *p_style;
+			plain->overflow_x = OVERFLOW_VISIBLE;
+			plain->overflow_y = OVERFLOW_VISIBLE;
+			p_ctx.tree.anonymous_styles.push_back(plain);
+			p_style = plain;
 		}
 	}
 	Display d = p_display;
@@ -1639,13 +1656,16 @@ BoxId build_element_box_inner(FlowCtx &p_ctx, BoxId p_parent, NodeId p_node, con
 		build_list_marker(p_ctx, id, p_node, p_style);
 	}
 	if (tag == StringName("-godot-pe-datetime-edit") && dom.get(p_node).internal) {
-		const float slack = datetime_edit_slack(p_ctx, p_node, *p_style);
-		if (slack > 0.0f) {
-			ComputedStyle *padded = memnew(ComputedStyle);
-			*padded = *p_style;
-			padded->padding[1].px += slack;
-			p_ctx.tree.anonymous_styles.push_back(padded);
-			p_ctx.b(id).style = padded;
+		const float extent = datetime_edit_extent(p_ctx, p_node, *p_style);
+		if (extent > 0.0f) {
+			ComputedStyle *sized = memnew(ComputedStyle);
+			*sized = *p_style;
+			// the room goes after the last field: at the right of a horizontal area, at the bottom of one that runs down the page (the top in
+			// sideways-lr, and when the direction is right to left), where the fields' own start is
+			Length &min_along = frame_vertical(frame_of_writing_mode(p_style->writing_mode)) ? sized->min_height : sized->min_width;
+			min_along = Length::make_px(extent);
+			p_ctx.tree.anonymous_styles.push_back(sized);
+			p_ctx.b(id).style = sized;
 		}
 	}
 	build_pseudo(p_ctx, id, p_node, PSEUDO_ELEMENT_BEFORE, flex_or_grid);

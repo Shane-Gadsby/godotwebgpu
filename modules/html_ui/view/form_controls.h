@@ -141,6 +141,7 @@ private:
 		String dt_typed;
 		// The picker: the date its cursor is on, the month it shows, the time column the keys are in, the colour, the files.
 		int pk_year = 2000, pk_month = 1, pk_day = 1, pk_hour = 12, pk_minute = 0, pk_column = 0;
+		bool pk_months = false; // the date picker shows the year's months (the month drop-down of Chrome's calendar) instead of the days
 		float col_h = 0.0f, col_s = 0.0f, col_v = 0.0f;
 		Vector<String> files;
 		bool edited_since_focus = false; // `input` fired while it had the focus
@@ -256,7 +257,7 @@ private:
 	// Range and number.
 	bool _range_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
 	bool _number_step_key(HtmlView &p_view, NodeId p_node, State &p_state, int p_direction);
-	bool _set_range_from_x(HtmlView &p_view, NodeId p_node, float p_x, bool p_fire);
+	bool _set_range_from_point(HtmlView &p_view, NodeId p_node, Vector2 p_point, bool p_fire);
 
 	// Select (view/form_select.cpp).
 	bool _select_key(HtmlView &p_view, NodeId p_node, const Ref<InputEventKey> &p_event);
