@@ -38,6 +38,11 @@ await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
 for (let i = 0; i < 120 && !logs.some((l) => l.includes('--accent =')); i++) {
 	await page.waitForTimeout(500);
 }
+if (process.env.RUNVAR) {
+	for (let i = 0; i < 120 && !logs.some((l) => l.includes('RUNVAR done')); i++) {
+		await page.waitForTimeout(500);
+	}
+}
 await page.waitForTimeout(3000);
 const png = await page.screenshot();
 if (shot) {
@@ -70,11 +75,17 @@ const check = (name, ok, detail = '') => {
 };
 const near = (a, b, tol = 12) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 check('the project theme was linked to the sheet at startup', logs.some((l) => l.includes('linked: Button/normal = true')), logs.filter((l) => l.includes('linked')).join('|'));
-check('the sheet\'s custom properties reached the theme', logs.some((l) => /--accent = \(0\.3098/.test(l)), logs.filter((l) => l.includes('--accent')).join('|'));
+check('the sheet\'s custom properties reached the theme', logs.some((l) => /--accent = \(0\.3098/.test(l)), logs.filter((l) => l.includes('--accent')).slice(0, 2).join('|'));
 check('no theme warnings or page errors', !logs.some((l) => l.includes('theme stylesheet')) && errors.length === 0, errors.slice(0, 3).join('|'));
 check('Accent button is --accent (#4f8cff)', near(pixels.accent, [0x4f, 0x8c, 0xff]), JSON.stringify(pixels.accent));
 check('Danger button is --danger (#e5484d)', near(pixels.danger, [0xe5, 0x48, 0x4d]), JSON.stringify(pixels.danger));
 check('the panel is --surface (#1e222b)', near(pixels.panel, [0x1e, 0x22, 0x2b]), JSON.stringify(pixels.panel));
-check('the plain button is --surface-hi (#2a303c)', near(pixels.plain, [0x2a, 0x30, 0x3c]), JSON.stringify(pixels.plain));
+if (!process.env.RUNVAR) {
+	check('the plain button is --surface-hi (#2a303c)', near(pixels.plain, [0x2a, 0x30, 0x3c]), JSON.stringify(pixels.plain));
+}
+if (process.env.RUNVAR) {
+	check('the runtime variable ran to its end', logs.some((l) => l.includes('RUNVAR done')), logs.filter((l) => l.includes('RUNVAR')).join('|'));
+	check('the plain button follows the moved --surface-hi (#cc3399)', near(pixels.plain, [0xcc, 0x33, 0x99]), JSON.stringify(pixels.plain));
+}
 console.log(`DONE ${failed}`);
 process.exit(failed ? 1 : 0);
