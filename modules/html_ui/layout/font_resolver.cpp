@@ -1258,7 +1258,47 @@ void register_font_chain(const Ref<Font> &p_font, int p_depth) {
 	register_font_chain(base, p_depth + 1);
 }
 
+HashMap<ObjectID, float> &em_split_cache();
+
+// Drops what belongs to freed fonts. Views come and go with their own font chains, so without this the three maps grow for as long as the
+// process runs (a font's RIDs are freed with it, and the text server hands them out again to the chain that registers them next).
+void prune_freed_font_ids() {
+	LocalVector<uint64_t> dead_rids;
+	for (const KeyValue<uint64_t, ObjectID> &kv : rid_file_map()) {
+		if (!ObjectDB::get_instance(kv.value)) {
+			dead_rids.push_back(kv.key);
+		}
+	}
+	for (uint64_t rid : dead_rids) {
+		rid_file_map().erase(rid);
+	}
+	LocalVector<ObjectID> dead;
+	for (const ObjectID &id : seen_chains()) {
+		if (!ObjectDB::get_instance(id)) {
+			dead.push_back(id);
+		}
+	}
+	for (const ObjectID &id : dead) {
+		seen_chains().erase(id);
+	}
+	dead.clear();
+	for (const KeyValue<ObjectID, float> &kv : em_split_cache()) {
+		if (!ObjectDB::get_instance(kv.key)) {
+			dead.push_back(kv.key);
+		}
+	}
+	for (const ObjectID &id : dead) {
+		em_split_cache().erase(id);
+	}
+}
+
 void note_font_chain(const Ref<Font> &p_font) {
+	// Amortised: prune each time the chains seen have doubled since the last pruning.
+	static uint32_t prune_at = 256;
+	if (seen_chains().size() >= prune_at) {
+		prune_freed_font_ids();
+		prune_at = MAX(256u, seen_chains().size() * 2);
+	}
 	if (p_font.is_valid() && !seen_chains().has(p_font->get_instance_id())) {
 		seen_chains().insert(p_font->get_instance_id());
 		register_font_chain(p_font, 0);
@@ -1305,7 +1345,8 @@ void clear_font_metrics_cache() {
 	clear_font_control_metrics_cache();
 	metrics_cache().clear();
 	line_gap_cache().clear();
-	// (not the faces by RID: shaped text kept across the clear still names them)
+	// The faces by RID stay for live fonts: shaped text kept across the clear still names them.
+	prune_freed_font_ids();
 }
 
 bool font_em_split(const Ref<Font> &p_font, RID p_font_rid, float &r_ascent_fraction) {
