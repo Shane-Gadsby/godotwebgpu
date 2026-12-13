@@ -32,6 +32,7 @@
 
 #include "../dom/html_limits.h"
 #include "../layout/image_source.h"
+#include "image_decode.h"
 #include "../layout/layout_frame.h"
 #include "../layout/media_provider.h"
 #include "../layout/text_range_rects.h"
@@ -47,6 +48,7 @@
 #include "text_fx_frame.h"
 
 #include "core/io/image.h"
+#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
@@ -125,6 +127,7 @@ static HashMap<String, Ref<ShaderMaterial>> &material_cache();
 void html_ui_clear_image_cache() {
 	svg_clear_files();
 	svg_cache_clear();
+	ImageDecode::clear();
 	image_cache().clear();
 	oversized_images().clear();
 	stylebox_cache().clear();
@@ -163,7 +166,38 @@ static String resolve_url(const String &p_url, const String &p_base_path) {
 	return p_base_path.get_base_dir().path_join(url).simplify_path();
 }
 
-Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const ResourceGate *p_gate) {
+static void store_decoded_image(const String &p_key, const Ref<Texture2D> &p_texture) {
+	image_cache()[p_key] = p_texture; // (a failed decode is cached as null: the file is not read again)
+}
+
+// Whether a decode job for p_key is on its way. Asynchronous: the caller answers "pending". Synchronous: it is waited for and
+// taken into the cache now, and the caller looks again.
+static bool image_job_pending(const String &p_key, bool &r_pending) {
+	if (!ImageDecode::is_pending(p_key)) {
+		return false;
+	}
+	if (ImageDecodeScope::is_async()) {
+		ImageDecodeScope::note_pending(p_key);
+		r_pending = true;
+		return true;
+	}
+	ImageDecode::wait_for(p_key);
+	return false;
+}
+
+static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_path, const ResourceGate *p_gate, bool &r_pending);
+
+Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const ResourceGate *p_gate, ImageState *r_state) {
+	bool pending = false;
+	ImageDecode::set_store(store_decoded_image);
+	Ref<Texture2D> tex = load_image_impl(p_url, p_base_path, p_gate, pending);
+	if (r_state) {
+		*r_state = tex.is_valid() ? IMAGE_READY : (pending ? IMAGE_PENDING : IMAGE_FAILED);
+	}
+	return tex;
+}
+
+static Ref<Texture2D> load_image_impl(const String &p_url, const String &p_base_path, const ResourceGate *p_gate, bool &r_pending) {
 	if (p_url.strip_edges().to_lower().begins_with("data:image/")) {
 		// An image written into the URL: decoded once, cached under the URL, no path to check.
 		const String key = p_url.strip_edges();
@@ -183,6 +217,12 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 				oversized_images().erase(key); // the limit was raised since
 			}
 		}
+		if (image_job_pending(key, r_pending)) {
+			return Ref<Texture2D>();
+		}
+		if (cache.find(key)) {
+			return load_image_impl(p_url, p_base_path, p_gate, r_pending); // a job that was waited for: its result is cached now
+		}
 		String mime;
 		Vector<uint8_t> bytes;
 		Ref<Texture2D> tex;
@@ -194,6 +234,12 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 					oversized_images()[key] = declared;
 					return Ref<Texture2D>();
 				}
+			}
+			if (ImageDecodeScope::is_async()) {
+				ImageDecode::start_data(key, mime, bytes); // decoded off the main thread: the picture is pending until it arrives
+				ImageDecodeScope::note_pending(key);
+				r_pending = true;
+				return Ref<Texture2D>();
 			}
 			Ref<Image> img;
 			img.instantiate();
@@ -247,6 +293,12 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 		}
 		return it->value;
 	}
+	if (image_job_pending(path, r_pending)) {
+		return Ref<Texture2D>();
+	}
+	if (cache.find(path)) {
+		return load_image_impl(p_url, p_base_path, p_gate, r_pending); // a job that was waited for: its result is cached now
+	}
 	if (p_gate && !registered_image_urls().has(path)) {
 		// Before the decoder sees it: the size the file's header declares. (An imported texture has no source file to read in
 		// an export, and is the game's own: it is checked once loaded.)
@@ -255,6 +307,16 @@ Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path
 			oversized_images()[path] = declared;
 			return Ref<Texture2D>();
 		}
+	}
+	if (ImageDecodeScope::is_async() && !registered_image_urls().has(path)) {
+		if (!ResourceLoader::exists(path) && !FileAccess::exists(path)) {
+			cache[path] = Ref<Texture2D>(); // nothing to wait for: it is broken at once
+			return Ref<Texture2D>();
+		}
+		ImageDecode::start_file(path, path);
+		ImageDecodeScope::note_pending(path);
+		r_pending = true;
+		return Ref<Texture2D>();
 	}
 	Ref<Texture2D> tex;
 	if (ResourceLoader::exists(path)) {
@@ -2226,10 +2288,11 @@ class Builder {
 				}
 				return;
 			}
-			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate));
+			ImageState image_state = IMAGE_FAILED;
+			const ResolvedImage img = html_ui_resolve_image(html_ui_load_image(*src, ctx.base_path, ctx.gate, &image_state));
 			if (img.is_valid()) {
 				emit_fitted_image(p_id, p_style, p_content, img, img.size);
-			} else if (!dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
+			} else if (image_state != IMAGE_PENDING && !dom->has_attribute(b.node, StringName("alt")) && !src->is_empty()) {
 				emit_broken_image_icon(c.position); // no alt text to show: the icon alone
 			}
 		} else if (node.tag == lottie_tag) {

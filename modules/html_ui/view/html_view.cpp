@@ -34,6 +34,7 @@
 #include "../layout/layout_used_values.h"
 #include "../layout/transform_context.h"
 #include "../paint/display_list_builder.h"
+#include "../paint/image_decode.h"
 #include "../paint/shader_picture.h"
 #include "../style/css_lint.h"
 #include "../style/css_values.h"
@@ -41,6 +42,7 @@
 #include "html_locale_format.h"
 #include "html_parser_decl.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/io/file_access.h"
@@ -67,6 +69,7 @@ HtmlView::HtmlView() {
 	if (ProjectSettings::get_singleton()) {
 		text_rendering = (TextRendering)CLAMP((int)GLOBAL_GET("html_ui/text/rendering"), 0, 2);
 		msdf_min_size = MAX(1.0f, (float)GLOBAL_GET("html_ui/text/msdf_min_size"));
+		async_image_decode = (bool)GLOBAL_GET("html_ui/images/async_decode") && !Engine::get_singleton()->is_editor_hint();
 	}
 	set_focus_mode(FOCUS_ALL);
 	set_clip_contents(true);
@@ -414,6 +417,7 @@ void HtmlView::load_html_string(const String &p_html, const String &p_base_path)
 	components.clear(*this, true); // components
 	_clear_interaction_state();
 	epoch++;
+	image_waits.clear(); // the pictures the old page was waiting for are nothing to this one
 	gate.reset();
 	if (!suppress_navigation_transition) {
 		sheet_overrides.clear(); // another page: the edits were to this one
@@ -604,6 +608,9 @@ void HtmlView::_fonts_arrived(const Vector<String> &p_families) {
 }
 
 void HtmlView::update_now() {
+	if (!image_waits.is_empty()) {
+		_images_poll(true); // the pictures this page was waiting for are taken now, and what uses them is marked
+	}
 	_update(true);
 	// A synchronous update is for a caller that wants the page as it will look: the fonts on their way are waited for.
 	if (font_display.is_loading()) {
@@ -694,6 +701,8 @@ void HtmlView::_update(bool p_force) {
 	}
 	updating = true;
 	update_queued = false;
+	// A frame's update does not wait for pictures; a forced one (update_now()) is the synchronous update and decodes them in place.
+	HtmlUI::ImageDecodeScope image_scope(async_image_decode && !p_force, &image_waits);
 	UpdateBudget::begin(limits.update_budget_ms);
 	const uint64_t restyled_before = style_engine.get_restyled_element_count();
 	bool painted = false;
@@ -1026,6 +1035,7 @@ void HtmlView::_frame(double p_delta) {
 	if (font_display.tick(p_delta, &font_families)) {
 		_fonts_arrived(font_families); // a face arrived, or a block period ended: the text set in it is measured and drawn again
 	}
+	_images_poll(false);
 	if (touch.inertia && !touch.active) {
 		// Inertial scrolling: the release velocity decays exponentially.
 		const Vector2 step = touch.velocity * (float)p_delta;
@@ -2330,6 +2340,44 @@ void HtmlView::_register_font_faces() {
 	}
 }
 
+// Takes the pictures that have been decoded (the ones any view is waiting for are made into textures here, within a time budget a
+// frame), and marks what this view lays out and paints from them. p_wait: this view's own pending pictures are waited for first.
+void HtmlView::_images_poll(bool p_wait) {
+	if (p_wait) {
+		for (const String &key : image_waits) {
+			HtmlUI::ImageDecode::wait_for(key);
+		}
+	} else {
+		HtmlUI::ImageDecode::tick();
+	}
+	const uint64_t serial = HtmlUI::ImageDecode::serial();
+	if (serial == image_serial_seen) {
+		return;
+	}
+	Vector<String> arrived;
+	const bool complete = HtmlUI::ImageDecode::arrivals_since(image_serial_seen, arrived);
+	image_serial_seen = serial;
+	if (image_waits.is_empty()) {
+		return;
+	}
+	if (!complete) {
+		arrived.clear();
+		for (const String &key : image_waits) {
+			arrived.push_back(key); // the log no longer reaches back: every picture this view waits for may have arrived
+		}
+	}
+	Vector<String> mine;
+	for (const String &key : arrived) {
+		if (image_waits.has(key)) {
+			mine.push_back(key);
+			image_waits.erase(key);
+		}
+	}
+	if (!mine.is_empty()) {
+		_images_arrived(mine);
+	}
+}
+
 void HtmlView::set_font_load_delay(float p_seconds) {
 	font_display.set_load_delay(MAX(0.0f, p_seconds));
 	fonts_dirty = true;
@@ -2460,6 +2508,8 @@ void HtmlView::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_msdf_min_size"), &HtmlView::get_msdf_min_size);
 	ClassDB::bind_method(D_METHOD("set_picture_in_picture_enabled", "enabled"), &HtmlView::set_picture_in_picture_enabled);
 	ClassDB::bind_method(D_METHOD("is_picture_in_picture_enabled"), &HtmlView::is_picture_in_picture_enabled);
+	ClassDB::bind_method(D_METHOD("set_async_image_decode", "enabled"), &HtmlView::set_async_image_decode);
+	ClassDB::bind_method(D_METHOD("get_async_image_decode"), &HtmlView::get_async_image_decode);
 	ClassDB::bind_method(D_METHOD("set_font_load_delay", "seconds"), &HtmlView::set_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_font_load_delay"), &HtmlView::get_font_load_delay);
 	ClassDB::bind_method(D_METHOD("get_matched_declarations", "element"), &HtmlView::get_matched_declarations);
@@ -2508,6 +2558,7 @@ void HtmlView::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "text_rendering", PROPERTY_HINT_ENUM, "Auto,Bitmap,MSDF"), "set_text_rendering", "get_text_rendering");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "msdf_min_size", PROPERTY_HINT_RANGE, "1,512,0.5,suffix:px"), "set_msdf_min_size", "get_msdf_min_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "picture_in_picture_enabled"), "set_picture_in_picture_enabled", "is_picture_in_picture_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "async_image_decode"), "set_async_image_decode", "get_async_image_decode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "font_load_delay", PROPERTY_HINT_RANGE, "0,60,0.01,or_greater,suffix:s"), "set_font_load_delay", "get_font_load_delay");
 
 	ClassDB::bind_method(D_METHOD("set_model", "model"), &HtmlView::set_model);

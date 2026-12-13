@@ -40,6 +40,8 @@ class Texture2D;
 
 namespace HtmlUI {
 
+enum ImageState : uint8_t;
+
 // One scrollbar of a scroll container as the painter draws it: where its parts are and what they look like. The view works it out
 // (view/html_view_scroll.cpp) because it knows the scrollbar style, the styles of the ::-webkit-scrollbar parts and which part the
 // pointer is on. A part with no style of its own is drawn as a plain filled box in the colour given.
@@ -139,8 +141,9 @@ void build_display_list(const LayoutTree &p_tree, const DisplayListContext &p_co
 Transform2D html_ui_build_transform(const ComputedStyle &p_style, const Rect2 &p_rect);
 
 // Loads (and caches, for the life of the process) the Texture2D a url() / src names. Relative urls resolve against
-// p_base_path's folder. Returns a null Ref when it does not load.
-Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr);
+// p_base_path's folder. Returns a null Ref when it does not load, or while it is still being decoded (an ImageDecodeScope that is
+// asynchronous, paint/image_decode.h): p_state says which of the two.
+Ref<Texture2D> html_ui_load_image(const String &p_url, const String &p_base_path, const class ResourceGate *p_gate = nullptr, enum ImageState *p_state = nullptr);
 void html_ui_clear_image_cache();
 // Makes an `src` / url() of the form `scheme://name` (one that contains "://") resolve to p_texture, for images that are not
 // files (input glyphs). A null texture forgets the url.
