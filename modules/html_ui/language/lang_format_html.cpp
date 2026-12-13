@@ -1232,10 +1232,15 @@ private:
 			while (i < n.end_tag_span.end && !is_ws(src[i]) && src[i] != '>') {
 				i++;
 			}
-			// The end tag of an element with elements in it breaks where the line is full; one without is only a place to go back to
-			// when its name or `>` runs over (as Rider does, whatever the platform's source says).
-			const int wrap = _new_wrap(HW_NORMAL, true);
-			W.write[wrap].candidate_only = !_has_sub_tags(p_node);
+			// The end tag of an element with elements in it breaks where the line is full. One after text in a block (white space that is
+			// dependent) is only a place to go back to when its name or `>` runs over, as Rider does whatever the platform's source says.
+			int wrap = -1;
+			if (_has_sub_tags(p_node)) {
+				wrap = _new_wrap(HW_NORMAL, true);
+			} else if (sp.dependent) {
+				wrap = _new_wrap(HW_NORMAL, true);
+				W.write[wrap].candidate_only = true;
+			}
 			const int end_lt = _add(n.end_tag_span.begin, n.end_tag_span.begin + 2, sp, wrap, 0, tag_index);
 			const bool has_content = last_leaf != desc_start_last;
 			if (n.tag != "script" && n.tag != "style") {
