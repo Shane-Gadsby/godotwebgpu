@@ -73,6 +73,10 @@ class HtmlCodeColors : public Node {
 	Vector<HtmlUI::LangDiagnostic> problems;
 	Vector<int> problem_lines;
 	Vector<int> problem_columns;
+	// The style sheets the page links, as the project index had them when the contrast was last worked out: the warnings are made again
+	// when one of them is analysed anew (a linked sheet edited or saved).
+	Vector<Ref<HtmlUI::LangDocument>> linked_documents;
+	Vector<String> linked_paths;
 	String hover_tooltip; // What this class put in the CodeEdit's tooltip, so it only ever clears its own.
 
 	// Where the swatches were drawn last, for the clicks.
@@ -108,6 +112,7 @@ class HtmlCodeColors : public Node {
 	void _attach(HtmlCodeEditor *p_owner, CodeEdit *p_edit);
 	void _document_changed();
 	void _project_variables_changed();
+	void _index_changed();
 	void _rebuild();
 	void _rebuild_later();
 	uint64_t rebuild_usec = 0; // What the last rebuild took.

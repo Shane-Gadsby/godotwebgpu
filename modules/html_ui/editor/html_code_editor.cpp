@@ -473,7 +473,7 @@ void HtmlCodeEditor::_share_unsaved_text() {
 }
 
 void HtmlCodeEditor::_note_analysis(uint64_t p_usec) {
-	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, 1);
+	analysis_usec[analysis_next] = MAX<uint64_t>(p_usec, uint64_t(1));
 	analysis_next = (analysis_next + 1) % 8;
 }
 

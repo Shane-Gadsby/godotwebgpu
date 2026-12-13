@@ -658,7 +658,7 @@ TEST_CASE("[HtmlUI][Scroll] the shoulder buttons page a snap container") {
 
 TEST_CASE("[HtmlUI][Scroll] overscroll-behavior stops the scroll from chaining to the container outside") {
 	const String page = "<div id='outer' style='overflow-y:auto;height:150px;width:200px'><div id='inner' style='overflow-y:auto;height:100px;%s'><div style='height:300px'></div></div><div style='height:600px'></div></div>";
-	for (const String style : { String(""), String("overscroll-behavior: contain"), String("overscroll-behavior-y: none") }) {
+	for (const String &style : { String(""), String("overscroll-behavior: contain"), String("overscroll-behavior-y: none") }) {
 		HtmlView *view = make_view(vformat(page, style));
 		Ref<HtmlElement> inner = view->get_element_by_id("inner");
 		Ref<HtmlElement> outer = view->get_element_by_id("outer");

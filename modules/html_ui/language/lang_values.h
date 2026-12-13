@@ -83,6 +83,8 @@ class LangValues {
 public:
 	// p_property in lower case (or a custom property: then everything is taken and nothing is known). Never null.
 	static const LangPropertyValues &get_property(const String &p_property);
+	// A literal name: no String is made at the call, so a reference kept from it does not look dangling to GCC (-Wdangling-reference).
+	static const LangPropertyValues &get_property(const char *p_property) { return get_property(String(p_property)); }
 	// A value written after the property: does the engine take it? The same test the cascade makes.
 	static bool is_valid_value(const String &p_property, const String &p_value);
 	// inherit, initial, unset, revert, revert-layer: every property takes them.

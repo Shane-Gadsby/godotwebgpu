@@ -1852,7 +1852,6 @@ const CssAtRule *find_css_at_rule(const String &p_abbreviation) {
 // The snippet of a CssAtRule or a selector rule's text: p_wrap, when given, replaces {BODY}, indented under the block.
 LangSnippet css_block_snippet(const String &p_text, const String *p_wrap) {
 	String out;
-	Vector<LangSnippetField> fields;
 	Vector<int> ends;
 	Vector<int> begins;
 	int i = 0;

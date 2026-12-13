@@ -85,7 +85,7 @@ static String page(float p_bx, float p_by, const String &p_extra = String(), con
 			p_extra + "</style><div id='b'></div><div id='t'></div>";
 }
 
-static float centre_x(const Rect2 &p_r) {
+[[maybe_unused]] static float centre_x(const Rect2 &p_r) {
 	return p_r.position.x + p_r.size.x * 0.5f;
 }
 

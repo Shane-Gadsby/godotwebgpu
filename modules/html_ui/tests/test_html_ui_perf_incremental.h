@@ -586,7 +586,7 @@ static void dump_both(IncPage &p_page) {
 	print_line("INCREMENTAL\n" + a + "\nFRESH\n" + b);
 }
 
-static void dump_both_forward(IncPage &p_page) {
+[[maybe_unused]] static void dump_both_forward(IncPage &p_page) {
 	dump_both(p_page);
 }
 

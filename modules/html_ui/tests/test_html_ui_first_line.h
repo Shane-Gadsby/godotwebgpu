@@ -205,6 +205,11 @@ static const Box &box_of(HtmlView *p_view, const String &p_id) {
 	return tree.boxes[*id];
 }
 
+// A literal id: no String is made at the call, so a reference kept from it does not look dangling to GCC (-Wdangling-reference).
+static const Box &box_of(HtmlView *p_view, const char *p_id) {
+	return box_of(p_view, String(p_id));
+}
+
 TEST_CASE("[HtmlUI][FirstLine] a ::first-line background is one rectangle behind the first line, in the first line's own font") {
 	HtmlView *view = make("<p id='a'>First line with a background and then more words so that the paragraph wraps onto a second line.</p><p id='b'>Plain paragraph that wraps over several lines, with no first line background at all in it.</p>",
 			"#a::first-line{background:#ff0000} #a{background:#0000ff} #a::first-line{font-size:30px}");

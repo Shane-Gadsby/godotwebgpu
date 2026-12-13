@@ -243,7 +243,7 @@ TEST_CASE("[HtmlUI][LanguageServer] bad messages get the JSON-RPC error and the 
 	const String uri = "file:///nowhere/a.css";
 	CHECK(talk.error_code(talk.request("textDocument/hover", "{\"position\":{\"line\":0,\"character\":0}}")) == LangServer::ERROR_INVALID_PARAMS);
 	CHECK(talk.error_code(talk.request("textDocument/hover", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri))) == LangServer::ERROR_REQUEST_FAILED); // The file cannot be read.
-	open_text(talk, uri, "a { color: red; }\n");
+	(void)open_text(talk, uri, "a { color: red; }\n");
 	CHECK(talk.error_code(talk.request("textDocument/hover", vformat("{\"textDocument\":{\"uri\":\"%s\"}}", uri))) == LangServer::ERROR_INVALID_PARAMS); // No position.
 	CHECK(talk.error_code(talk.request("textDocument/hover", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":\"x\",\"character\":1}}", uri))) == LangServer::ERROR_INVALID_PARAMS);
 	// Positions past the text are clamped.
@@ -257,7 +257,7 @@ TEST_CASE("[HtmlUI][LanguageServer] incremental changes count UTF-16 columns and
 	const String uri = LangServer::path_to_uri(OS::get_singleton()->get_user_data_dir().path_join("lsp_sync/a.html"));
 	// The emoji is two UTF-16 units, so the `class` after it is at column 12 for the client and 11 for a code point count.
 	const String text = String::utf8("<p>\U0001F600</p><div class=\"a\"></div>\n");
-	open_text(talk, uri, text);
+	(void)open_text(talk, uri, text);
 	talk.server.flush();
 	Vector<Dictionary> first = talk.diagnostics(uri);
 	REQUIRE(first.size() == 1);
@@ -301,7 +301,7 @@ TEST_CASE("[HtmlUI][LanguageServer] a request that analyses a changed buffer fir
 	Talk talk;
 	start(talk, make_project("lsp_pending"));
 	const String uri = LangServer::path_to_uri(OS::get_singleton()->get_user_data_dir().path_join("lsp_pending/a.css"));
-	open_text(talk, uri, "a { color: red; }\n");
+	(void)open_text(talk, uri, "a { color: red; }\n");
 	talk.server.flush();
 	REQUIRE(talk.diagnostics(uri).size() == 1);
 	talk.notify("textDocument/didChange", vformat("{\"textDocument\":{\"uri\":\"%s\",\"version\":2},\"contentChanges\":[{\"text\":\"a { frobnicate: 1; }\\n\"}]}", uri));
@@ -398,7 +398,7 @@ TEST_CASE("[HtmlUI][LanguageServer] definition, references, highlights, rename a
 	CHECK(hover.contains("Inherited: no"));
 	CHECK(hover.contains("implemented"));
 	// A property the engine does not know says so.
-	open_text(talk, css_uri, "a { frobnicate: 1; }\n", 2);
+	(void)open_text(talk, css_uri, "a { frobnicate: 1; }\n", 2);
 	r = talk.request("textDocument/hover", vformat("{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":6}}", css_uri));
 	CHECK(String(Dictionary(Dictionary(talk.result(r))["contents"])["value"]).contains("ignored"));
 }

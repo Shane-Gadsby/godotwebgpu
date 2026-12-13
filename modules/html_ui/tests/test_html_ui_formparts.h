@@ -896,7 +896,7 @@ TEST_CASE("[HtmlUI][FormParts] a reset button puts the controls back") {
 	memdelete(view);
 }
 
-static NodeId picker_node(HtmlView *p_view, const String &p_host, const char *p_part) {
+[[maybe_unused]] static NodeId picker_node(HtmlView *p_view, const String &p_host, const char *p_part) {
 	return part_of(p_view, p_host, p_part);
 }
 

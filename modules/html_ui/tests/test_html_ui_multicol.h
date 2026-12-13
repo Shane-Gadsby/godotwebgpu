@@ -61,6 +61,11 @@ static const Box &box_of(HtmlView *p_view, const String &p_id) {
 	return p_view->get_layout_tree().boxes[p_view->get_layout_tree().node_to_box[e->get_node()]];
 }
 
+// A literal id: no String is made at the call, so a reference kept from it does not look dangling to GCC (-Wdangling-reference).
+static const Box &box_of(HtmlView *p_view, const char *p_id) {
+	return box_of(p_view, String(p_id));
+}
+
 static Rect2 rect_of(HtmlView *p_view, const String &p_id) {
 	return box_of(p_view, p_id).border_rect;
 }
