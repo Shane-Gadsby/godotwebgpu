@@ -79,16 +79,17 @@ lottie { object-fit: contain }
 iframe { border: 2px inset }
 
 label { cursor: default }
-/* Text editing, the caret and the pickers are drawn horizontally: the controls are boxes of a horizontal flow in a vertical page (an orthogonal flow, laid out and hit as such). */
-button, input, select, textarea { writing-mode: horizontal-tb }
+/* Text fields, buttons, selects and text areas turn with the page (their text, caret and selection are drawn in the control's own frame, view/form_controls.cpp). The controls whose parts are drawn
+   horizontally (progress and meter bars, the range slider, the colour swatch) stay boxes of a horizontal flow in a vertical page (an orthogonal flow, laid out and hit as such). */
+progress, meter, input[type=range], input[type=color] { writing-mode: horizontal-tb }
 /* Forms: the base rules are Chrome 159's html.css (what a control keeps when the author styles its border or background); the
    native look Chrome's theme paints is `:-godot-native` rules (dropped by `appearance: none`, and by an author border or background on
    the controls Chrome's theme gives up on): the 2px border turns transparent and `-godot-edge-color` paints the 1px edge. */
 button, input, select, textarea { display: inline-block; text-indent: 0; text-shadow: none; letter-spacing: normal; word-spacing: normal; text-transform: none; text-align: start; font-size: 13.3333px; font-family: Arial; font-weight: 400; font-style: normal; line-height: normal; color: FieldText; margin: 0em; cursor: default }
 button, input[type=button], input[type=submit], input[type=reset], input[type=search], input[type=checkbox], input[type=radio], input[type=color], select { box-sizing: border-box }
-button { padding: 1px 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText; text-align: center }
-input[type=button], input[type=submit], input[type=reset] { padding: 1px 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText }
-input { padding: 1px 2px; border: 2px inset light-dark(#767676, #858585); background-color: Field; text-align: start; cursor: text }
+button { padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText; text-align: center }
+input[type=button], input[type=submit], input[type=reset] { padding-block: 1px; padding-inline: 6px; border: 2px outset ButtonBorder; background-color: ButtonFace; color: ButtonText }
+input { padding-block: 1px; padding-inline: 2px; border: 2px inset light-dark(#767676, #858585); background-color: Field; text-align: start; cursor: text }
 input[type=checkbox]:not([switch]), input[type=radio] { margin: 3px 3px 3px 4px; padding: 0; border: none; background-color: transparent; cursor: default }
 input[type=range] { margin: 2px; padding: 0; border: none; background-color: transparent; width: 129px; height: 16px; display: inline-flex; align-items: center; color: #9d968e }
 input[type=hidden] { display: none }
@@ -162,13 +163,21 @@ select { display: inline-flex; align-items: center; white-space: pre }
 select::-godot-select-text { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; align-self: center; min-width: 0; overflow: hidden; text-overflow: inherit }
 select:-godot-native-auto::-godot-select-text, select:-godot-native-auto::-godot-select-line { line-height: normal }
 select::-godot-select-line { display: block; min-width: 0; overflow: hidden; white-space: pre; text-overflow: inherit }
-select:-godot-native-auto::-godot-select-text { padding: 1px 0; margin-left: 4px }
-select::-godot-select-sizer { display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre }
+select:-godot-native-auto::-godot-select-text { padding-block: 1px; padding-inline: 0; margin-inline-start: 4px }
+select::-godot-select-sizer { display: block; block-size: 0; overflow: hidden; visibility: hidden; white-space: pre }
 select::-godot-select-list { display: block; overflow: auto; white-space: pre }
 select:-godot-native-auto::picker-icon { display: block; flex: none; width: 16px; position: relative }
 select:-godot-native-auto::picker-icon::before, select:-godot-native-auto::picker-icon::after { content: ""; position: absolute; height: 2.04px; background-color: currentcolor }
 select:-godot-native-auto::picker-icon::before { left: 3.08px; top: -0.3px; width: 6.63px; transform: rotate(44.2deg) }
 select:-godot-native-auto::picker-icon::after { left: 6.89px; top: -0.5px; width: 5.99px; transform: rotate(-44.9deg) }
+/* The arrow turns with the text, a quarter clockwise (Chrome draws it in the control's own frame): the icon is a box 16px along the line and none across it, and the two
+   strokes sit where they are in a horizontal select about the middle of that box, turned a quarter about it. */
+select:-godot-native-auto:-godot-vertical::picker-icon { width: 0; height: 16px }
+select:-godot-native-auto:-godot-vertical::picker-icon::before { left: -4.04px; top: 5.38px; transform: rotate(134.2deg) }
+select:-godot-native-auto:-godot-vertical::picker-icon::after { left: -3.52px; top: 8.87px; transform: rotate(45.1deg) }
+/* vertical-lr is the horizontal frame reflected about its diagonal, not turned: the arrow points the other way. */
+select:-godot-native-auto:-godot-vertical-lr::picker-icon::before { left: -2.6px; top: 5.38px; transform: rotate(45.8deg) }
+select:-godot-native-auto:-godot-vertical-lr::picker-icon::after { left: -2.48px; top: 8.87px; transform: rotate(134.9deg) }
 select:-godot-native-auto:disabled::picker-icon::before, select:-godot-native-auto:disabled::picker-icon::after { background-color: #6b6b6b }
 select[multiple], select[size]:not([size="0"]):not([size="1"]) { display: inline-block; align-items: normal; vertical-align: text-bottom }
 select::picker(select) { display: none; position: fixed; left: 0; top: 0; box-sizing: border-box; margin: 0; padding: 0; overflow: auto; white-space: pre; text-align: start; text-indent: 0 }
@@ -216,6 +225,9 @@ input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::before { le
 input[type=checkbox]:not([switch]):-godot-native:checked::checkmark::after { left: 3.14px; top: 5.14px; width: 8.93px; transform: rotate(-51.8deg) }
 input[type=checkbox]:not([switch]):-godot-native:indeterminate::checkmark::before { content: ""; position: absolute; left: 2.5px; top: 5.5px; width: 8px; height: 2px; background-color: -godot-accent-text }
 input[type=radio]:-godot-native::checkmark { width: 7.8px; height: 7.8px; margin: 1.6px 0 0 1.6px; border-radius: 50%; background-color: -godot-accent }
+/* In a vertical control the mark starts at the block start (the right, in vertical-rl) and the inline start (the top): its offsets are the ones of the horizontal box, on those sides. */
+input[type=checkbox]:not([switch]):-godot-native:-godot-vertical::checkmark, input[type=radio]:-godot-native:-godot-vertical::checkmark { margin-block: -1px 0; margin-inline: -1px 0 }
+input[type=radio]:-godot-native:-godot-vertical::checkmark { margin-block: 1.6px 0; margin-inline: 1.6px 0 }
 input[type=radio]:-godot-native:checked:enabled:hover::checkmark { background-color: light-dark(#005cc8, #d1e6ff) }
 input[type=radio]:-godot-native:checked:enabled:active::checkmark { background-color: light-dark(#3793ff, #61a9ff) }
 input[type=radio]:-godot-native:checked:disabled::checkmark { background-color: light-dark(#d1d1d1, #757575) }
@@ -305,6 +317,8 @@ input[type=color]::-webkit-color-swatch { display: block; flex: 1 1 auto; min-wi
    layout leaves room for them: layout/positioned_layout.cpp, FormControls::prepare), hidden until the field is hovered or focused (and the
    cancel button while the field is empty) but never out of the layout, as in Blink. The glyphs are `:-godot-native`; `appearance: none`
    leaves an empty, zero-wide box for the author to draw. */
+/* The spin and clear buttons are drawn horizontally: a vertical field has none (Chrome draws them turned, on hover) */
+input[type=number]:-godot-vertical::-webkit-inner-spin-button, input[type=search]:-godot-vertical::-webkit-search-cancel-button { display: none !important }
 input[type=number]::-webkit-inner-spin-button { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; box-sizing: content-box; opacity: 0; pointer-events: none; cursor: default; user-select: none }
 input[type=number]:enabled:not([readonly]):is(:hover, :focus)::-webkit-inner-spin-button { opacity: 1; pointer-events: auto }
 input[type=number]:-godot-native::-webkit-inner-spin-button { width: 15px; --godot-spin-up: light-dark(#8b8b8b, #9f9f9f); --godot-spin-down: light-dark(#8b8b8b, #9f9f9f); background-image: linear-gradient(light-dark(#fcfcfc, #2c2c2c), light-dark(#fcfcfc, #2c2c2c)); background-repeat: no-repeat; background-size: 100% calc(100% - 1px) }
@@ -346,11 +360,14 @@ select:-godot-native-base { display: inline-flex; align-items: center; box-sizin
 select:-godot-native-base:enabled:hover:not(:open) { background-color: color-mix(in oklab, currentcolor 10%, transparent) } /* the options are children of the select, so the pointer over one is over the select too; Chrome's picker is not */
 select:-godot-native-base:focus-visible { outline-offset: 0 }
 select:-godot-native-base:open { outline-color: transparent } /* the focus is in the picker while it is open (`outline-style: none` would bring the engine's own ring back) */
+select:-godot-native-base { white-space: normal } /* its label wraps in a narrow select (the classic one is one line) */
+select:-godot-native-base::-godot-select-line { white-space: inherit; overflow: visible }
+select:-godot-native-base::-godot-select-text { overflow: visible; align-self: stretch; justify-content: flex-start } /* the text starts at the top of a select taller than it, and the first baseline is that line's (Chrome: align-items is normal) */
 select:-godot-native-base::-godot-select-sizer { display: none } /* Chrome sizes the customisable select by what it shows, not by its widest option */
 select:-godot-native-base > button { display: contents; flex: 1 1 auto; align-items: center; box-sizing: border-box; min-width: 0; margin: 0; padding: 0; border: none; border-radius: 3px; background-color: transparent; color: inherit; font: inherit; text-align: start }
 selectedcontent { display: flex; align-items: center; align-self: stretch; flex: 1 1 auto; min-width: 0 }
-select:-godot-native-base::picker-icon { display: block; flex: none; width: 0.659em; position: relative; margin-inline-start: auto }
-select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -0.24em 0 0 -0.36em; border-left: 0.36em solid transparent; border-right: 0.36em solid transparent; border-top: 0.6em solid currentcolor } /* Chrome draws the glyph that closes a disclosure */
+select:-godot-native-base::picker-icon { display: block; flex: none; align-self: stretch; width: 0.659em; position: relative; margin-inline-start: auto }
+select:-godot-native-base::picker-icon::before { content: ""; position: absolute; left: 50%; top: 0.5lh; width: 0; height: 0; margin: -0.24em 0 0 -0.36em; border-left: 0.36em solid transparent; border-right: 0.36em solid transparent; border-top: 0.6em solid currentcolor } /* Chrome draws the glyph that closes a disclosure, on the first line of a select that wraps its label */
 select:-godot-native-base::picker(select) { overflow-x: hidden; background-color: Canvas; border: 1px solid; padding: 0; color: CanvasText }
 select:-godot-native-base option { display: flex; align-items: center; gap: 0.5em; padding: 0 0.5em; min-height: 24px }
 select:-godot-native-base option:hover { background-color: color-mix(in oklab, currentcolor 10%, transparent) }

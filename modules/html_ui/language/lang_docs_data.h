@@ -252,6 +252,7 @@ static const PropertyRow property_rows[] = {
 	{ "font-variant-position", "normal | sub | super", "Uses the font's own subscript or superscript glyphs.", 3, LANG_SUPPORT_SUPPORTED, "" },
 	{ "hyphens", "none | manual | auto", "Whether words may be hyphenated when a line breaks.", 3, LANG_SUPPORT_SUPPORTED, "" },
 	{ "hyphenate-character", "auto | <string>", "The string drawn at a hyphenation break instead of a hyphen.", 3, LANG_SUPPORT_SUPPORTED, "" },
+	{ "quotes", "auto | none | [<string> <string>]+", "The quotation marks open-quote and close-quote produce at each depth of nesting.", 3, LANG_SUPPORT_SUPPORTED, "" },
 	{ "hyphenate-limit-chars", "[ auto | <integer> ]{1,3}", "The fewest letters a word needs, and may leave before and after a break, to be hyphenated.", 3, LANG_SUPPORT_SUPPORTED, "" },
 	{ "text-shadow", "none | [ <color>? && <length>{2,3} ]#", "One or more shadows cast by the text.", 3, LANG_SUPPORT_SUPPORTED, "" },
 	{ "text-decoration-line", "none | [ underline || overline || line-through || blink ]", "Which lines are drawn on the text.", 3, LANG_SUPPORT_SUPPORTED, "" },

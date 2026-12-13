@@ -111,7 +111,7 @@ struct IndexedSelector {
 	PseudoElement pseudo = PSEUDO_ELEMENT_NONE;
 	uint32_t hashes[4] = {};
 	uint8_t hash_count = 0;
-	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control and for base-select, whose look is its own): the rule applies only for those appearances (see collect_matches()).
+	uint8_t native_mask = 0; // :-godot-native (1), -auto (2), -base (4), -themed (8: also dropped for an author-styled control and for base-select, whose look is its own), :-godot-vertical (16: only where the parent style has a vertical writing mode), :-godot-vertical-lr (32: vertical-lr): the rule applies only for those appearances (see collect_matches()).
 };
 
 // Counting Bloom filter over the tags, ids and classes of the current element's ancestors.

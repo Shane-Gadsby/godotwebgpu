@@ -186,6 +186,12 @@ AnchorSession::AnchorSession(FlowCtx &p_ctx, BoxId p_box, const Rect2 &p_cb, boo
 		const float ys[4] = { y0, y1, y2, y3 };
 		resolve_area(pa, cbw, selfw, cell);
 		imcb = Rect2(xs[cell[0]], ys[cell[2]], xs[cell[1] + 1] - xs[cell[0]], ys[cell[3] + 1] - ys[cell[2]]);
+		const float xu[4] = { x0, ar.position.x, ar.position.x + ar.size.x, x3 };
+		const float yu[4] = { y0, ar.position.y, ar.position.y + ar.size.y, y3 };
+		area_excess_lo[0] = xu[cell[0]] - xs[cell[0]];
+		area_excess_hi[0] = xu[cell[1] + 1] - xs[cell[1] + 1];
+		area_excess_lo[1] = yu[cell[2]] - ys[cell[2]];
+		area_excess_hi[1] = yu[cell[3] + 1] - ys[cell[3] + 1];
 		area_active = true;
 		used.push_back(anchor_box);
 	}
@@ -508,8 +514,9 @@ AnchorSession::Align AnchorSession::alignment(bool p_x) const {
 
 float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin_lo, float p_margin_hi, float p_inset_lo, float p_inset_hi, bool p_lo_auto, bool p_hi_auto) const {
 	const float cb_size = p_x ? imcb.size.x : imcb.size.y;
-	const float range_lo = p_lo_auto ? 0.0f : p_inset_lo;
-	const float range_hi = cb_size - (p_hi_auto ? 0.0f : p_inset_hi);
+	// A cell whose anchor reaches past the containing block's edge is placed by the anchor's own edge, not the clamped one.
+	const float range_lo = p_lo_auto ? (area_active ? area_excess_lo[p_x ? 0 : 1] : 0.0f) : p_inset_lo;
+	const float range_hi = cb_size - (p_hi_auto ? -(area_active ? area_excess_hi[p_x ? 0 : 1] : 0.0f) : p_inset_hi);
 	const float outer = p_size + p_margin_lo + p_margin_hi;
 	const AlignValue &av = align_value(p_x);
 	// A `normal` alignment with exactly one inset set is no alignment in Chrome: the box sits at that inset, however far it overflows.
@@ -564,6 +571,12 @@ float AnchorSession::place(bool p_x, Align p_align, float p_size, float p_margin
 		} else {
 			cb_hi = Math::INF;
 		}
+	}
+	// A cell with no room (the anchor reaches or passes the containing block's edge on the side the box goes) leaves the box where the
+	// cell is: the block's edge is taken to be at the cell's edge when that is farther out, so the box hangs flush with the anchor.
+	if (area_active) {
+		cb_hi = MAX(cb_hi, range_lo);
+		cb_lo = MIN(cb_lo, range_hi);
 	}
 	pos = MAX(cb_lo + p_margin_lo, MIN(pos, cb_hi - p_margin_hi - p_size));
 	return snap_lu(pos);
@@ -652,6 +665,10 @@ namespace {
 struct FlipCtx {
 	int tactic = 0;
 	bool mirror_vertical = true; // flip-block, flip-inline: the axis that is mirrored is the vertical one (the keywords' and the area's)
+	// The axes of the keywords' mirroring over every flip-block and flip-inline of the option (a combination mirrors the keywords of both
+	// axes in the containing block's mode, whichever inset the tactic moved).
+	bool keywords_vertical = true;
+	bool keywords_horizontal = false;
 	uint8_t side_map[4] = { 0, 1, 2, 3 }; // flip-start: where each physical side (top, right, bottom, left) goes (the keywords')
 	bool prop_mirror_vertical = true; // the same two, for the insets and margins
 	uint8_t prop_side_map[4] = { 0, 1, 2, 3 };
@@ -674,7 +691,7 @@ void flip_start_map(const WritingDir &p_w, uint8_t r_map[4]) {
 uint8_t flipped_side(uint8_t p_side, const FlipCtx &p_flip, bool p_vertical_property) {
 	using N = CalcNode;
 	if (p_flip.tactic == PositionTryOption::FLIP_BLOCK || p_flip.tactic == PositionTryOption::FLIP_INLINE) {
-		if (p_vertical_property != p_flip.mirror_vertical) {
+		if (!(p_vertical_property ? p_flip.keywords_vertical : p_flip.keywords_horizontal)) {
 			return p_side; // the other axis keeps its sides
 		}
 		switch (p_side) {
@@ -744,7 +761,7 @@ Ref<CalcNode> flip_calc(const CalcNode *p_node, const FlipCtx &p_flip, bool p_ve
 	n->anchor_percent = p_node->anchor_percent;
 	if (p_node->op == CalcNode::OP_ANCHOR) {
 		n->anchor_side = flipped_side(p_node->anchor_side, p_flip, p_vertical_property);
-		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && p_flip.tactic != PositionTryOption::FLIP_START && p_vertical_property == p_flip.mirror_vertical) {
+		if (p_node->anchor_side == CalcNode::ANCHOR_PERCENT && p_flip.tactic != PositionTryOption::FLIP_START && (p_vertical_property ? p_flip.keywords_vertical : p_flip.keywords_horizontal)) {
 			n->anchor_percent = 100.0f - p_node->anchor_percent;
 		}
 	} else if (p_node->op == CalcNode::OP_ANCHOR_SIZE) {
@@ -801,7 +818,8 @@ AlignValue mirror_align(AlignValue p_value) {
 	return p_value;
 }
 
-void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const WritingDir &p_self) {
+// p_keyword_axes: bit 0 the vertical and bit 1 the horizontal axis the option's flip-block and flip-inline mirror in the containing block's mode.
+void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const WritingDir &p_self, int p_keyword_axes) {
 	const ComputedStyle old = s;
 	FlipCtx fc;
 	fc.tactic = p_tactic;
@@ -815,6 +833,8 @@ void flip_style(ComputedStyle &s, int p_tactic, const WritingDir &p_cb, const Wr
 		const bool block = p_tactic == PositionTryOption::FLIP_BLOCK;
 		fc.mirror_vertical = block == !p_cb.vertical;
 		fc.prop_mirror_vertical = block == !p_self.vertical;
+		fc.keywords_vertical = (p_keyword_axes & 1) != 0;
+		fc.keywords_horizontal = (p_keyword_axes & 2) != 0;
 		const int lo = fc.prop_mirror_vertical ? 0 : 3, hi = fc.prop_mirror_vertical ? 2 : 1; // top and bottom, or left and right
 		s.inset[lo] = flip_length(old.inset[hi], fc, fc.prop_mirror_vertical);
 		s.inset[hi] = flip_length(old.inset[lo], fc, fc.prop_mirror_vertical);
@@ -921,8 +941,15 @@ bool make_option_style(const StyleResult &p_styles, const ComputedStyle &p_base,
 			}
 		}
 	}
+	int keyword_axes = 0;
 	for (int i = 0; i < p_option.tactic_count; i++) {
-		flip_style(r_out, p_option.tactics[i], p_cb_writing, WritingDir::of(&r_out));
+		if (p_option.tactics[i] == PositionTryOption::FLIP_BLOCK || p_option.tactics[i] == PositionTryOption::FLIP_INLINE) {
+			const bool block = p_option.tactics[i] == PositionTryOption::FLIP_BLOCK;
+			keyword_axes ^= (block == !p_cb_writing.vertical) ? 1 : 2;
+		}
+	}
+	for (int i = 0; i < p_option.tactic_count; i++) {
+		flip_style(r_out, p_option.tactics[i], p_cb_writing, WritingDir::of(&r_out), keyword_axes);
 	}
 	return true;
 }

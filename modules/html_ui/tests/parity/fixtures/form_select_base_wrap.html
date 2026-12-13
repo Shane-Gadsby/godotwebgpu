@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_select_base_wrap</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px}
+body{margin:0} select{font:inherit}
+.w{margin:0 0 12px 0}
+select{appearance:base-select}
+select::picker(select){appearance:base-select}
+</style></head><body>
+<div class="w"><select id="a" style="width:100px"><option>A long label that needs several lines</option></select></div>
+<div class="w"><select id="b" style="width:140px"><option>Short</option><option selected>Another quite long option label</option></select></div>
+<div class="w"><select id="c" style="width:100px;height:40px"><option>A long label that needs several lines</option></select></div>
+<div class="w"><select id="d" style="width:100px;white-space:nowrap"><option>A long label that needs several lines</option></select></div>
+<div class="w"><select id="e" style="max-width:100px"><option>A long label that needs several lines</option></select></div>
+<div class="w"><select id="f" style="width:100px"><option>Unbreakablelabelthatiswide</option></select></div>
+<div class="w"><select id="g" style="width:100px;text-overflow:ellipsis;overflow:hidden"><option>A long label that needs several lines</option></select></div>
+<div class="w" style="display:flex;width:200px"><select id="h" style="flex:1 1 0;min-width:0"><option>A long label that needs several lines</option></select></div>
+</body></html>

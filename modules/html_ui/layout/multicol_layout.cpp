@@ -919,6 +919,10 @@ struct MulticolState {
 					u = have ? u.merge(f.rect) : f.rect;
 					have = true;
 				}
+				for (int i = 0; i < cb.hidden_text.size(); i++) {
+					Rect2 &hr = cb.hidden_text.write[i].rect;
+					hr.position += delta_for(hr.position.y + hr.size.y * 0.5f);
+				}
 				if (have) {
 					cb.border_rect = u;
 				}

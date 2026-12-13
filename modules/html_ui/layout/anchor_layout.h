@@ -71,6 +71,10 @@ private:
 	Rect2 cb; // the containing block's padding box (what the insets are measured from), in layout space
 	Rect2 imcb; // cb narrowed to the position-area cell
 	bool area_active = false;
+	// How far the position-area's cell edges lie outside what the grid lines were clamped to (the anchor reaches past the containing
+	// block's edge): per axis, the cell's start and end line unclamped minus clamped. Chrome places the box by the unclamped lines.
+	float area_excess_lo[2] = { 0.0f, 0.0f };
+	float area_excess_hi[2] = { 0.0f, 0.0f };
 	BoxId anchor_box = INVALID_BOX; // the default anchor
 	bool anchor_valid = false; // there is a default anchor (position-area and its default alignment use it)
 	bool fn_anchor_valid = false; // and anchor(), anchor-size() and anchor-center may use it: it is named, or `position-anchor: auto`

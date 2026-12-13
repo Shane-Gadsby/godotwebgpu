@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>form_details_file_fonts</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;overflow:hidden}
+body{margin:0}
+.r{white-space:nowrap;margin:4px 0}
+input,select,textarea,button{font-family:inherit}
+</style>
+</head>
+<body>
+<div class="r"><input id="f1" type="file"> <input id="f2" type="file" style="font-family:monospace"> <input id="f3" type="file" style="font-size:20px;font-family:monospace"></div>
+<div class="r"><details id="dt1"></details><details id="dt2"><summary id="s2"></summary></details><details id="dt3" open><summary>Sum</summary></details><details id="dt4"><summary>Sum</summary></details></div>
+<div class="r"><select id="s1"><option>One</option></select><select id="s3" style="font-size:13.3333px"><option>One</option></select><select id="s4" size="3"><option>One</option><option>Two</option><option>Three</option><option>Four</option></select></div>
+<div class="r"><select id="x1" style="font-size:11.5px"><option>One</option></select> text <select id="x2" style="font-size:14.5px"><option>Two</option></select> <select id="x3" style="font-size:17.5px"><option>Two</option></select> <select id="x4" style="font-size:12.5px"><option>Two</option></select></div>
+<div class="r"><input id="c1" type="checkbox"> <input id="c2" type="radio"> <input id="c3" type="range"> <input id="c4" type="color"> <button id="b1">Btn</button> <input id="p1" type="password"> <progress id="pg"></progress> <meter id="mt" value="0.5"></meter></div>
+</body>
+</html>

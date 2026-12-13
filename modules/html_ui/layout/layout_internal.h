@@ -218,6 +218,7 @@ public:
 	LayoutTree &tree;
 	const Dom &dom;
 	const StyleResult &styles;
+	int quote_depth = 0; // How deep in open-quotes the box tree being built is (open-quote and close-quote count it in document order)
 	CounterScope counters; // The CSS counters in scope at the point of the document the box tree is being built.
 
 	explicit FlowCtx(LayoutEngine &p_engine) :

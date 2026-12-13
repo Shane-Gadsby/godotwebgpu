@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>table_baseline_inline</title>
+<style>
+@font-face{font-family:Parity;src:url(../fonts/Inter_Regular.woff2);font-weight:400}
+html{font-family:Parity;font-size:16px;line-height:20px;overflow:hidden}
+body{margin:0}
+.r{height:100px;margin:0 0 2px 0}
+.fx{display:flex;align-items:baseline;height:100px;margin:0 0 2px 0}
+table{display:inline-table;border-collapse:separate;border-spacing:2px}
+.fx table{display:table}
+td{border:1px solid #333;padding:3px 5px}
+</style>
+</head>
+<body>
+<div class="r" id="r0"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r1"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td>one<br>two<br>three</td></tr></table>y</div>
+<div class="r" id="r2"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><caption>cap</caption><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r3"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><caption style="caption-side:bottom">cap</caption><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r4"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td rowspan=2>one<br>two</td><td>c</td></tr><tr><td>d</td></tr></table>y</div>
+<div class="r" id="r5"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><thead><tr><td>h</td></tr></thead><tbody><tr><td>one<br>two</td></tr></tbody></table>y</div>
+<div class="r" id="r6"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tfoot><tr><td>f</td></tr></tfoot><tbody><tr><td>one<br>two</td></tr></tbody></table>y</div>
+<div class="r" id="r7"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td></td></tr></table>y</div>
+<div class="r" id="r8"><b class="m" style="display:inline-block;width:1px;height:0"></b><table></table>y</div>
+<div class="r" id="r9"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td style="vertical-align:bottom;height:80px">one</td><td>b<br>c<br>d</td></tr></table>y</div>
+<div class="r" id="r10"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td style="vertical-align:top">one<br>two</td><td style="vertical-align:top">b</td></tr></table>y</div>
+<div class="r" id="r11"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td style="line-height:30px">one</td><td>b</td></tr></table>y</div>
+<div class="r" id="r12"><b class="m" style="display:inline-block;width:1px;height:0"></b><table style="border:5px solid red"><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r13"><b class="m" style="display:inline-block;width:1px;height:0"></b><table style="padding:7px"><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r14"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr style="height:50px"><td>one</td></tr></table>y</div>
+<div class="r" id="r15"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td><table style="display:table"><tr><td>in<br>ner</td></tr></table></td></tr></table>y</div>
+<div class="r" id="r16"><b class="m" style="display:inline-block;width:1px;height:0"></b><table style="border-collapse:collapse"><tr><td>one<br>two</td></tr></table>y</div>
+<div class="r" id="r17"><b class="m" style="display:inline-block;width:1px;height:0"></b><table style="border-spacing:0"><tr><td>one</td></tr></table>y</div>
+<div class="r" id="r99"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td style="height:60px;vertical-align:top">one</td></tr></table>y</div>
+<div class="r" id="r98"><b class="m" style="display:inline-block;width:1px;height:0"></b><table><tr><td style="height:60px">one</td></tr></table>y</div>
+<div class="fx" id="f0"><b class="m" style="width:1px;height:0"></b><table><tr><td>one</td></tr></table><span>y</span></div>
+<div class="fx" id="f1"><b class="m" style="width:1px;height:0"></b><table><tr><td>one<br>two<br>three</td></tr></table><span>y</span></div>
+<div class="fx" id="f2"><b class="m" style="width:1px;height:0"></b><table><caption>cap</caption><tr><td>one</td></tr></table><span>y</span></div>
+</body>
+</html>

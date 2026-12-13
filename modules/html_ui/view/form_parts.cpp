@@ -1273,13 +1273,14 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 			stack.resize(stack.size() - 1);
 			const Box &box = p_view.layout_tree.boxes[b];
 			for (int i = 0; i < box.text_fragments.size(); i++) {
-				widest = MAX(widest, box.text_fragments[i].rect.size.x);
+				const Rect2 &fr = box.text_fragments[i].rect;
+				widest = MAX(widest, frame_vertical(box.text_fragments[i].flow) ? fr.size.y : fr.size.x); // along the line
 			}
 			for (BoxId c = box.first_child; c != INVALID_BOX; c = p_view.layout_tree.boxes[c].next_sibling) {
 				stack.push_back(c);
 			}
 		}
-		const String want = widest > 0.0f ? vformat("width:%dpx", (int)Math::ceil(widest - 0.01f)) : String();
+		const String want = widest > 0.0f ? vformat("inline-size:%dpx", (int)Math::ceil(widest - 0.01f)) : String();
 		const String *cur = dom.get_attribute(sizer, attr_style());
 		if ((cur ? *cur : String()) != want) {
 			_set_part_style(p_view, sizer, want);
@@ -1307,11 +1308,12 @@ bool FormControls::fit_parts(HtmlView &p_view) {
 			if (!it || it->value >= p_view.layout_tree.boxes.size()) {
 				continue;
 			}
-			row = p_view.layout_tree.boxes[it->value].border_rect.size.y;
+			const Box &ob = p_view.layout_tree.boxes[it->value];
+			row = frame_vertical(ob.frame) ? ob.border_rect.size.x : ob.border_rect.size.y; // across the lines
 		}
 		const String *size = dom.get_attribute(select, StringName("size"));
 		const int rows = size && size->strip_edges().is_valid_int() && size->strip_edges().to_int() > 1 ? size->strip_edges().to_int() : 4;
-		const String want = row > 0.0f ? vformat("height:%spx", String::num(row * rows, 3)) : String();
+		const String want = row > 0.0f ? vformat("block-size:%spx", String::num(row * rows, 3)) : String();
 		const String *cur = dom.get_attribute(list, attr_style());
 		if ((cur ? *cur : String()) != want) {
 			_set_part_style(p_view, list, want);
