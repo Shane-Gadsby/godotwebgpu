@@ -1429,7 +1429,14 @@ void tombstone_box(LayoutTree &p_tree, BoxId p_id, TextServer *p_ts) {
 } // namespace
 
 bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_styles, const Vector2 &p_viewport, LayoutTree &r_tree) {
-	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_viewport != p_viewport || r_tree.retained_styles != p_styles.styles.ptr()) {
+	if (!r_tree.incremental_enabled || !r_tree.retained || r_tree.boxes.size() < 2 || r_tree.retained_styles != p_styles.styles.ptr()) {
+		return false;
+	}
+	// A new viewport: the page is laid out again from the initial containing block, and every box that is asked for what it was asked last
+	// time (the viewport is in the keys of the ones that read it: the root's available space, a percentage height, a fixed box's
+	// containing block) answers from its cache. A page in a vertical writing mode, or with the boxes that read the whole view, is laid out in full.
+	const bool viewport_changed = r_tree.retained_viewport != p_viewport;
+	if (viewport_changed && (r_tree.has_flows || r_tree.has_skipped || r_tree.has_cv_auto)) {
 		return false;
 	}
 	if (r_tree.dead_boxes > 512 && r_tree.dead_boxes * 2 > r_tree.boxes.size()) {
@@ -1531,7 +1538,7 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 				plans[at].structural = true;
 			}
 		}
-		if (plans.is_empty()) {
+		if (plans.is_empty() && !viewport_changed) {
 			return true; // Nothing in the layout changed.
 		}
 		// How each owner is rebuilt: only the children the change reaches, when each of them can be built apart, else all of them.
@@ -1849,6 +1856,14 @@ bool LayoutEngine::layout_incremental(const Dom &p_dom, const StyleResult &p_sty
 		}
 	}
 
+	if (viewport_changed) {
+		confined = false; // nothing is confined to a region when the page itself got another size
+		r_tree.viewport_width = p_viewport.x;
+		r_tree.viewport_height = p_viewport.y;
+		r_tree.document_scroll_size = p_viewport;
+		phys_viewport = p_viewport;
+	}
+
 	// 4. Lay the confined regions out again.
 	bool done = false;
 	if (confined) {
@@ -1998,6 +2013,7 @@ void LayoutEngine::layout_pass(const Dom &p_dom, const StyleResult &p_styles, co
 	cache_pass++; // names this layout, whichever way it goes
 	if (layout_incremental(p_dom, p_styles, p_viewport, r_tree)) {
 		r_tree.incremental_layouts++;
+		r_tree.retained_viewport = p_viewport;
 		return;
 	}
 	const bool incremental = r_tree.incremental_enabled;

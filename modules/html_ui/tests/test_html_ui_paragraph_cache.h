@@ -252,4 +252,26 @@ TEST_CASE("[HtmlUI][ParagraphCache] an entry whose font changed is never handed 
 	paragraph_cache_clear();
 }
 
+// A run that has made thousands of fonts (a long session of tests, a page that loads fonts as it goes) keeps answering a font's key from
+// what it knows: the table of keys forgets the fonts that are gone, it does not hash a live font's bytes again on every lookup.
+TEST_CASE("[HtmlUI][ParagraphCache] the font keys of thousands of dead fonts do not make the live ones hash their data again") {
+	Ref<FontFile> live;
+	live.instantiate();
+	{
+		LocalVector<Ref<FontFile>> many;
+		for (int i = 0; i < 4300; i++) {
+			Ref<FontFile> f;
+			f.instantiate();
+			(void)paragraph_font_key(f);
+			many.push_back(f);
+		}
+	}
+	(void)paragraph_font_key(live);
+	paragraph_cache_reset_stats();
+	for (int i = 0; i < 20; i++) {
+		(void)paragraph_font_key(live);
+	}
+	CHECK_MESSAGE(paragraph_cache_stats().font_keys_computed == 0, "a live font's key was hashed again by lookups after thousands of fonts were made");
+}
+
 } // namespace TestHtmlUIParagraphCache

@@ -270,6 +270,43 @@ void each_match(StyleEngine::Impl &I, const Dom &p_dom, NodeId p_node, PseudoEle
 }
 
 bool selector_is_structural(const Selector &s);
+bool selector_reads_from_end(const Selector &s);
+
+// Whether a compound reads where its element stands counting from the end, past its neighbour: a child added or taken at the end of the list
+// then changes elements far from it (:nth-last-child(odd)), which the Dom's marks of the neighbour do not reach.
+bool simple_reads_from_end(const SimpleSelector &ss) {
+	if (ss.type != SEL_PSEUDO_CLASS) {
+		return false;
+	}
+	switch (ss.pseudo) {
+		case PSEUDO_NTH_LAST_CHILD:
+		case PSEUDO_NTH_LAST_OF_TYPE:
+		case PSEUDO_LAST_OF_TYPE:
+		case PSEUDO_ONLY_OF_TYPE:
+			return true;
+		default:
+			break;
+	}
+	if (ss.argument && ss.pseudo != PSEUDO_HAS) {
+		for (const Selector &inner : ss.argument->selectors) {
+			if (selector_reads_from_end(inner)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool selector_reads_from_end(const Selector &s) {
+	for (const CompoundSelector &c : s.compounds) {
+		for (const SimpleSelector &ss : c.simple) {
+			if (simple_reads_from_end(ss)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 
 bool selector_is_structural_simple(const SimpleSelector &ss) {
 	switch (ss.pseudo) {
@@ -721,8 +758,8 @@ void StyleEngine::Impl::add_style_rule(const CssStyleSheetData *p_sheet, int p_r
 				}
 			}
 		}
-		if (selector_is_structural(sel)) {
-			has_structural = true;
+		if (selector_reads_from_end(sel)) {
+			has_structural_from_end = true;
 		}
 		fp_collect_selector(sel);
 		register_invalidation(sel);
@@ -1823,8 +1860,8 @@ void StyleEngine::Impl::walk_rule(const CssStyleSheetData *p_sheet, int p_rule, 
 					register_invalidation_all(sel, INV_DESCENDANTS | INV_SIBLINGS);
 					register_has_selector(sel, INV_DESCENDANTS);
 					if (selector_is_structural(sel)) {
-						has_structural = true;
 						has_structural_nonsubject = true;
+						has_structural_from_end = true;
 					}
 					has_ancestor_deps = has_ancestor_deps || sel.compounds.size() > 1;
 				}
@@ -2154,7 +2191,7 @@ void StyleEngine::Impl::rebuild_index() {
 		has_pseudo_rules[i] = false;
 	}
 	has_ancestor_deps = false;
-	has_structural = false;
+	has_structural_from_end = false;
 	has_structural_nonsubject = false;
 	has_inherit_keyword = false;
 	has_attr_function = false;
@@ -3199,10 +3236,11 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		uint32_t fp; // Style sharing fingerprint of parent_node.
 	};
 	LocalVector<Frame> stack;
-	// A structural selector reads the child list: when it changed, every child restyles (the Dom marks only the ones next
-	// to the change, and :nth-child() and friends see further).
+	// A selector that counts from the end reads the child list: when it changed, every child restyles. The Dom marks every sibling of a
+	// child put in or taken from before the end, and only the neighbour of one at the end, which the selectors that count from the start
+	// (:nth-child(), :first-child, + and ~) cannot see past.
 	auto children_force = [&](NodeId parent, bool force) {
-		return force || (I.has_structural && (p_dom.get(parent).dirty & DIRTY_CHILDREN_CHANGED));
+		return force || (I.has_structural_from_end && (p_dom.get(parent).dirty & DIRTY_CHILDREN_CHANGED));
 	};
 	static constexpr uint8_t STYLE_BITS = DIRTY_STYLE | DIRTY_CHILD_STYLE | DIRTY_SUBTREE_STYLE | DIRTY_CHILDREN_CHANGED;
 	auto has_pseudo_styles = [&](NodeId p_element) {
@@ -3554,9 +3592,9 @@ bool StyleEngine::update(Dom &p_dom, StyleResult &r_result, bool p_full) {
 		(void)parent_node;
 		(void)changed;
 		if (descend) {
-			bool force_children = subtree || (need && (inherits_changed || I.has_structural_nonsubject)) || (I.has_structural && children_changed) || root_overflow_flip;
+			bool force_children = subtree || (need && (inherits_changed || I.has_structural_nonsubject)) || (I.has_structural_from_end && children_changed) || root_overflow_flip;
 			// Children of a node forced only for its custom properties keep that reason when nothing else forces them.
-			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural && children_changed);
+			const bool children_customs_only = customs_only && !subtree && !I.has_structural_nonsubject && !(I.has_structural_from_end && children_changed);
 			I.filter.add(hash_tag(cn2.tag));
 			if (cn2.id != StringName()) {
 				I.filter.add(hash_id(I.quirk_name(cn2.id)));

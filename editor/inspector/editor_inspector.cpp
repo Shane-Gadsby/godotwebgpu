@@ -5664,13 +5664,18 @@ void EditorInspector::cleanup_object() {
 
 void EditorInspector::edit(Object *p_object) {
 	Object *object = ObjectDB::get_instance(edited_object_id);
-	if (object == p_object) {
+	// The edited object may have been freed since (a plugin let go of the last reference to a resource): its property editors still
+	// point at it, so they must go too, even when the object to edit now is none.
+	const bool edited_object_freed = !object && edited_object_id.is_valid();
+	if (object == p_object && !edited_object_freed) {
 		return;
 	}
 
 	next_object = p_object; // Some plugins need to know the next edited object when clearing the inspector.
 	if (object) {
 		object->disconnect(CoreStringName(property_list_changed), callable_mp(this, &EditorInspector::_changed_callback));
+		_clear();
+	} else if (edited_object_freed) {
 		_clear();
 	}
 	per_array_page.clear();
@@ -6487,6 +6492,11 @@ void EditorInspector::_notification(int p_what) {
 		} break;
 
 		case NOTIFICATION_PROCESS: {
+			if (edited_object_id.is_valid() && !ObjectDB::get_instance(edited_object_id)) {
+				// The edited object was freed without the inspector being told: its property editors point at it.
+				edit(nullptr);
+				break;
+			}
 			if (update_scroll_request >= 0) {
 				callable_mp((Range *)get_v_scroll_bar(), &Range::set_value).call_deferred(update_scroll_request);
 				update_scroll_request = -1;

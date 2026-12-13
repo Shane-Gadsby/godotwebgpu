@@ -287,6 +287,17 @@ void Dom::_mark_subtree_dirty(NodeId p_root, uint8_t p_flags) {
 	}
 }
 
+// A child came or went at the end of the list: the element before it, which a selector sees as the neighbour (:last-child, +), restyles. The
+// nodes between it and the change (text, parts of a control) restyle too, to be safe about which of them a selector counts.
+void Dom::_mark_last_element_style_dirty(NodeId p_prev) {
+	for (NodeId n = p_prev; n != INVALID_NODE; n = nodes[n].prev_sibling) {
+		nodes[n].dirty |= DIRTY_STYLE;
+		if (nodes[n].type == NODE_ELEMENT && !nodes[n].internal) {
+			break;
+		}
+	}
+}
+
 // A structural change can alter :first-child, :nth-child(), + and ~ for every sibling, so they all restyle.
 void Dom::_mark_siblings_style_dirty(NodeId p_parent, NodeId p_except) {
 	for (NodeId c = nodes[p_parent].first_child; c != INVALID_NODE; c = nodes[c].next_sibling) {
@@ -527,10 +538,8 @@ void Dom::insert_before(NodeId p_parent, NodeId p_child, NodeId p_reference) {
 	// The inserted subtree has no valid style (and may carry the old one from another position): all of it restyles.
 	_mark_subtree_dirty(p_child, DIRTY_ALL_OWN);
 	if (appended) {
-		// Only the neighbour changes (:last-child, +).
-		if (prev != INVALID_NODE) {
-			nodes[prev].dirty |= DIRTY_STYLE;
-		}
+		// Only the neighbour changes (:last-child, +), and what reads the position from the end (the engine knows which).
+		_mark_last_element_style_dirty(prev);
 		nodes[p_parent].dirty |= DIRTY_CHILD_STYLE;
 	} else {
 		_mark_siblings_style_dirty(p_parent, p_child);
@@ -556,9 +565,7 @@ void Dom::remove_child(NodeId p_child) {
 	_unlink(p_child);
 
 	if (was_last) {
-		if (prev != INVALID_NODE) {
-			nodes[prev].dirty |= DIRTY_STYLE;
-		}
+		_mark_last_element_style_dirty(prev);
 		nodes[parent].dirty |= DIRTY_CHILD_STYLE;
 	} else {
 		_mark_siblings_style_dirty(parent, INVALID_NODE);
