@@ -121,8 +121,8 @@ TEST_CASE("[HtmlUI][VerticalForms] the caret is a bar across the line, and a sel
 	view->update_now();
 	int bands = 0;
 	for (const PaintOp &op : view->get_display_list().ops) {
-		if (op.type == PAINT_BOX && op.color.b > 0.9f && op.color.r < 0.8f && op.color.g > 0.8f && op.color.a > 0.99f && op.shape.rect.size.y > 10.0f) {
-			bands++; // the selection's colour
+		if (op.type == PAINT_BOX && op.color.b > 0.8f && op.color.r < 0.3f && op.color.g > 0.3f && op.color.g < 0.5f && op.color.a > 0.99f && op.shape.rect.size.y > 10.0f) {
+			bands++; // the selection's colour (#3367d1 in a focused field)
 			CHECK(op.shape.rect.size.x > 10.0f); // a line's height
 		}
 	}
