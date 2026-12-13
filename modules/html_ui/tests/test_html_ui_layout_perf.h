@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/random_pcg.h"
 #include "tests/test_macros.h"
 
 #include "modules/html_ui/tests/test_html_ui_perf.h"
@@ -326,6 +327,165 @@ TEST_CASE("[HtmlUI][Perf] a resize restyles only a page that reads the viewport"
 		CHECK_MESSAGE((int)view->get_update_stats()["restyled_elements"] > 0, "a page that reads env() was not restyled by a resize");
 		memdelete(view);
 	}
+}
+
+// A child put in or taken from a list restyles the siblings the structural selectors read, and no others: after every edit the styles equal
+// those of a restyle of everything. The Dom marks only the neighbour of a child added at the end, so the selectors that count from the end
+// (:nth-last-child, :last-of-type, :only-of-type) are the ones the engine must restyle every sibling for.
+TEST_CASE("[HtmlUI][Style][Incremental] children added and taken at either end or between restyle what structural selectors read") {
+	// The first sheet reads from the end too, the second only from the start and the neighbours (the engine restyles no sibling for it:
+	// the Dom's marks must be enough).
+	const char *sheets_css[2] = { R"(
+li:nth-last-child(2) { width: 10px; }
+li:last-of-type { width: 20px; }
+li:only-of-type { width: 30px; }
+li:last-child { width: 40px; }
+li:first-child { width: 50px; }
+li:nth-child(odd) { height: 7px; }
+li:nth-last-of-type(odd) { margin-top: 9px; }
+li + li { margin-left: 3px; }
+li ~ .x { margin-bottom: 2px; }
+:is(div:nth-last-child(3)) { padding-left: 6px; }
+)",
+		R"(
+li:last-child { width: 40px; }
+li:first-child { width: 50px; }
+li:only-child { width: 30px; }
+li:nth-child(odd) { height: 7px; }
+li:first-of-type { margin-top: 9px; }
+li + li { margin-left: 3px; }
+li ~ .x { margin-bottom: 2px; }
+div:nth-child(2n+1) { padding-left: 6px; }
+)" };
+	for (uint32_t seed = 1; seed <= 12; seed++) {
+		const char *css = sheets_css[seed & 1];
+		Dom dom;
+		StyleEngine engine;
+		StyleResult result;
+		CssStyleSheetData sheet;
+		html_parse_document("<html><body><ul id='u'><li>a</li> <li class='x'>b</li>\n<div>c</div><li>d</li></ul></body></html>", dom);
+		css_parse_stylesheet(css, sheet);
+		Vector<StyleSheetEntry> sheets;
+		StyleSheetEntry e;
+		e.sheet = &sheet;
+		sheets.push_back(e);
+		engine.set_sheets(sheets);
+		MediaEnvironment env;
+		env.viewport_size = Vector2(800, 600);
+		engine.set_environment(env);
+		engine.update(dom, result, true);
+		const NodeId ul = dom.get_element_by_id(StringName("u"));
+		RandomPCG rng(seed);
+		int checked = 0;
+		for (int step = 0; step < 150; step++) {
+			LocalVector<NodeId> kids;
+			for (NodeId c = dom.get(ul).first_child; c != INVALID_NODE; c = dom.get(c).next_sibling) {
+				kids.push_back(c);
+			}
+			const int op = rng.rand() % 6;
+			NodeId made = INVALID_NODE;
+			if (op <= 2 || kids.size() < 2) {
+				const int kind = rng.rand() % 4;
+				made = kind == 0 ? dom.create_text(" ") : dom.create_element(StringName(kind == 1 ? "div" : "li"));
+				if (kind == 3) {
+					dom.set_attribute(made, StringName("class"), "x");
+				}
+			}
+			if (made != INVALID_NODE) {
+				if (op == 0 || kids.is_empty()) {
+					dom.append_child(ul, made);
+				} else if (op == 1) {
+					dom.insert_before(ul, made, kids[0]);
+				} else {
+					dom.insert_before(ul, made, kids[rng.rand() % kids.size()]);
+				}
+			} else if (op == 3) {
+				dom.destroy_subtree(kids[kids.size() - 1]);
+			} else if (op == 4) {
+				dom.destroy_subtree(kids[0]);
+			} else {
+				dom.destroy_subtree(kids[rng.rand() % kids.size()]);
+			}
+			engine.update(dom, result);
+			// What every element looks like now, then after a restyle of everything.
+			LocalVector<NodeId> nodes;
+			Vector<ComputedStyle> before;
+			for (uint32_t i = 0; i < dom.size(); i++) {
+				if (dom.is_alive(i) && dom.get(i).type == NODE_ELEMENT && dom.get(i).style_index >= 0) {
+					nodes.push_back(i);
+					before.push_back(result.styles[dom.get(i).style_index]);
+				}
+			}
+			engine.update(dom, result, true);
+			for (uint32_t i = 0; i < nodes.size(); i++) {
+				const ComputedStyle &after = result.styles[dom.get(nodes[i]).style_index];
+				CHECK_MESSAGE(css_diff_styles(before[i], after) == 0, vformat("seed %d step %d op %d: node %d (%s) is styled differently from a full restyle", (int)seed, step, op, (int)nodes[i], String(dom.get(nodes[i]).tag)));
+				checked++;
+			}
+		}
+		CHECK(checked > 100);
+	}
+}
+
+// A resize is laid out from the initial containing block with every box that is asked what it was asked before answering from its
+// cache, not from scratch, and the result is a full layout's: random edits and random viewports (media queries and viewport units
+// restyling too, a percentage height and a fixed box reading the view) against a layout of the whole page from scratch.
+static const char *VIEWPORT_PAGE =
+		"<div class='card' id='c1'><p id='t1'>A paragraph of text that wraps at some widths and not at others, with <b>bold</b> and <span>spans</span>.</p></div>"
+		"<div class='flex' id='f1'><div class='item grow' id='i1'>one flexible item with some words in it</div><div class='item' id='i2'>fixed</div><div class='item grow' id='i3'>another</div></div>"
+		"<div class='grid' id='g1'><div id='g2'>a</div><div id='g3'>bb</div><div id='g4'>ccc</div><div id='g5'>dddd</div></div>"
+		"<div id='h1' style='width:300px;height:80px;overflow:auto'><p id='t2'>content in a box of fixed size, which does not care about the page</p></div>"
+		"<div class='pad' id='p1'><div class='fl' id='fl1'></div><span id='t3'>text beside a float, wrapping around it when the page is narrow enough to need it</span></div>"
+		"<div class='rel' id='r1' style='height:50%'><div class='abs' id='a1'>abs</div>percentage height</div>"
+		"<table id='tb1' style='border-collapse:separate'><tr><td id='td1'>cell one</td><td id='td2'>cell two with more</td></tr></table>";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a change of the viewport equals a full layout, alone and between random edits") {
+	const char *css = R"(
+.card { max-width: 90vw; }
+section { min-height: 20px; }
+@media (max-width: 500px) { section { padding: 3px; } .card { border: 2px solid #444; } }
+@media (min-height: 650px) { .pad { padding: 20px; } }
+#vp_fixed { position: fixed; right: 10px; bottom: 10px; width: 40px; height: 30px; }
+#vp_abs { position: absolute; left: 5%; top: 2%; width: 20vw; height: 10px; }
+)";
+	static const int WIDTHS[] = { 320, 480, 500, 501, 640, 800, 801, 1024, 1280 };
+	static const int HEIGHTS[] = { 400, 600, 649, 650, 720 };
+	int resizes = 0, incremental_resizes = 0;
+	for (uint32_t seed = 1; seed <= 4; seed++) {
+		const String html = String("<div id='vp_fixed'>f</div><div id='vp_abs'>a</div>") + (seed <= 2 ? String(VIEWPORT_PAGE) : TestHtmlUIIncremental::all_docs_html(seed & 1));
+		TestHtmlUIIncremental::IncPage page(html, css);
+		RandomPCG rng(seed);
+		const int steps = 60 * TestHtmlUIIncremental::soak_factor();
+		for (int i = 0; i < steps; i++) {
+			String what;
+			const int mode = rng.rand() % 4;
+			if (mode != 0) {
+				what = TestHtmlUIIncremental::random_edit(page, rng, false);
+			}
+			const bool resize = mode != 1;
+			if (resize) {
+				page.viewport = Vector2(WIDTHS[rng.rand() % 9], HEIGHTS[rng.rand() % 5]);
+				MediaEnvironment env;
+				env.viewport_size = page.viewport;
+				page.engine.set_environment(env);
+				what += vformat(" resize to %s", String(page.viewport));
+			}
+			const int before = page.incremental_count;
+			page.update();
+			if (mode == 1 && seed <= 2 && page.relaid_out) {
+				resizes++;
+				incremental_resizes += page.incremental_count - before;
+			}
+			const String diff = page.diff_from_scratch();
+			if (!diff.is_empty()) {
+				TestHtmlUIIncremental::dump_both(page);
+			}
+			REQUIRE_MESSAGE(diff.is_empty(), vformat("seed %d step %d (%s, incremental %d): %s", (int)seed, i, what, (int)page.layout_was_incremental, diff));
+		}
+	}
+	CHECK_MESSAGE(resizes > 20, "few resizes were laid out");
+	// (Only the resizes with nothing else edited, on the page this test writes, are counted: an edit of the root or a collapsed table is laid out in full.)
+	CHECK_MESSAGE(incremental_resizes * 10 >= resizes * 6, vformat("only %d of %d layouts after a resize were incremental", incremental_resizes, resizes));
 }
 
 } // namespace TestHtmlUILayoutPerf

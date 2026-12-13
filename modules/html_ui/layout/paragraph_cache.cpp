@@ -194,9 +194,16 @@ struct Cache {
 	HashMap<uint64_t, Entry> by_paragraph; // RID id -> entry: every paragraph the cache knows, held or not
 	HashMap<uint64_t, uint64_t> by_signature; // signature -> RID id: the ones that may be handed out
 	int32_t available = 0; // entries with no holder
+	int32_t held = 0; // entries with a holder
+	int32_t held_peak = 0; // the most of them since the cache was last emptied: a layout that lets go of all its paragraphs and asks for them again must find them
 	ParagraphCacheStats stats;
 	bool enabled = true;
 	static constexpr int32_t MAX_AVAILABLE = 4096;
+	static constexpr int32_t MAX_AVAILABLE_CEILING = 262144;
+	// How many may wait with no holder: 4096, or twice what was held at the most (a page of 8,000 paragraphs gives them all back at
+	// the start of each full layout, a resize for one, and takes them again; emptying the cache at 4,097 made every one of those shape all
+	// its text afresh).
+	int32_t max_available() const { return CLAMP(held_peak * 2, MAX_AVAILABLE, MAX_AVAILABLE_CEILING); }
 };
 
 Cache &cache() {
@@ -238,17 +245,28 @@ uint64_t paragraph_font_key(const Ref<Font> &p_font) {
 	}
 	const uint64_t id = p_font->get_instance_id();
 	HashMap<uint64_t, FontKeyEntry> &keys = font_keys();
-	if (keys.size() > 4096) {
-		// Entries of fonts that are gone: start over (every live font is recomputed once, the connections stay).
-		for (KeyValue<uint64_t, FontKeyEntry> &kv : keys) {
-			kv.value.valid = false;
+	static uint32_t sweep_at = 4096;
+	if (keys.size() > sweep_at) {
+		// Forget the fonts that are gone (an object id is never given out twice, so nothing can find an entry again). Marking every entry
+		// invalid instead, as this once did, kept the table over its limit for good: each lookup then hashed the font's bytes again, which
+		// made every layout of text after a few thousand fonts had been made (a long run of tests) a hundred times slower.
+		LocalVector<uint64_t> gone;
+		for (const KeyValue<uint64_t, FontKeyEntry> &kv : keys) {
+			if (!ObjectDB::get_instance(ObjectID(kv.key))) {
+				gone.push_back(kv.key);
+			}
 		}
+		for (uint64_t g : gone) {
+			keys.erase(g);
+		}
+		sweep_at = MAX(4096u, (uint32_t)keys.size() * 2);
 	}
 	FontKeyEntry &e = keys[id];
 	if (e.valid) {
 		return e.key;
 	}
 	e.key = compute_font_key(p_font, 0);
+	cache().stats.font_keys_computed++;
 	e.valid = true;
 	if (!e.watching) {
 		e.watching = true;
@@ -284,6 +302,8 @@ RID paragraph_cache_acquire(uint64_t p_signature) {
 	}
 	if (e->holders == 0) {
 		c.available--;
+		c.held++;
+		c.held_peak = MAX(c.held_peak, c.held);
 	} else {
 		c.stats.shared_hits++;
 	}
@@ -328,6 +348,8 @@ void paragraph_cache_register(RID p_paragraph, uint64_t p_signature, const Vecto
 	}
 	c.by_signature[p_signature] = p_paragraph.get_id();
 	c.by_paragraph[p_paragraph.get_id()] = e;
+	c.held++;
+	c.held_peak = MAX(c.held_peak, c.held);
 }
 
 void paragraph_cache_release(RID p_paragraph) {
@@ -346,6 +368,7 @@ void paragraph_cache_release(RID p_paragraph) {
 	if (--e.holders > 0) {
 		return;
 	}
+	c.held--;
 	const uint64_t id = p_paragraph.get_id();
 	HashMap<uint64_t, uint64_t>::Iterator sig = c.by_signature.find(e.signature);
 	if (!sig || sig->value != id) {
@@ -353,7 +376,7 @@ void paragraph_cache_release(RID p_paragraph) {
 		return;
 	}
 	c.available++;
-	if (c.available > Cache::MAX_AVAILABLE) {
+	if (c.available > c.max_available()) {
 		paragraph_cache_clear();
 	}
 }
@@ -370,6 +393,7 @@ void paragraph_cache_clear() {
 		free_entry(id);
 	}
 	c.available = 0;
+	c.held_peak = c.held;
 }
 
 ParagraphCacheStats paragraph_cache_stats() {

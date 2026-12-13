@@ -334,6 +334,7 @@ static const Op OPS[] = {
 	{ "g2", "g2 list row height changed (owner: the 100 row list)", 0.6 },
 	{ "g3", "g3 list row hidden, shown again", 0.6 },
 	{ "g4", "g4 slot hidden, shown again", 0.6 },
+	{ "v1", "v1 viewport width changed by 1 px (layout only)", 99.0 },
 };
 
 // One run of operation p_op (index into OPS): applies the edit and runs the update; the timings are left in the page.
@@ -397,6 +398,13 @@ static void run_op(Page &p_page, int p_op, int p_iter) {
 	} else if (key == "g4") {
 		p.dom.set_attribute(p.id("s46"), "class", (p_iter & 1) == 0 ? "slot hide" : "slot");
 		p.update();
+	} else if (key == "v1") {
+		p.viewport.x = (p_iter & 1) == 0 ? 1281 : 1280;
+		const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		p.layout.layout(p.dom, p.result, p.viewport, p.tree);
+		p.t_layout = double(OS::get_singleton()->get_ticks_usec() - t0);
+		p.t_style = 0;
+		p.relaid_out = true;
 	} else if (key == "e") {
 		static String frag;
 		if (frag.is_empty()) {
@@ -445,7 +453,8 @@ static void prof_handler(int) {
 	prof_count = prof_count + 1;
 }
 
-static void profile(Page &p_page, int p_op, const String &p_out) {
+template <typename F>
+static void profile_fn(F p_run, const String &p_out) {
 	void *warm[4];
 	backtrace(warm, 4);
 	struct sigaction sa;
@@ -460,7 +469,7 @@ static void profile(Page &p_page, int p_op, const String &p_out) {
 	int iter = 0;
 	setitimer(ITIMER_PROF, &tv, nullptr);
 	while (OS::get_singleton()->get_ticks_usec() - start < 4000000) {
-		run_op(p_page, p_op, iter++);
+		p_run(iter++);
 	}
 	tv.it_value.tv_usec = 0;
 	tv.it_interval.tv_usec = 0;
@@ -477,6 +486,10 @@ static void profile(Page &p_page, int p_op, const String &p_out) {
 		f->store_line(line);
 	}
 	print_line(vformat("profile: %d iterations, %d samples written to %s", iter, (int)prof_count, p_out));
+}
+
+static void profile(Page &p_page, int p_op, const String &p_out) {
+	profile_fn([&](int p_iter) { run_op(p_page, p_op, p_iter); }, p_out);
 }
 #endif
 
@@ -1199,6 +1212,7 @@ static const ListOp LIST_OPS[] = {
 	{ "l2 row height changed", "l2" },
 	{ "l3 row hidden, shown again", "l3" },
 	{ "l4 text of a cell changed", "l4" },
+	{ "l5 an <li> appended to the <ul> and taken from it", "l5" },
 };
 
 static void run_list_op(Page &p_page, int p_op, int p_iter) {
@@ -1209,6 +1223,13 @@ static void run_list_op(Page &p_page, int p_op, int p_iter) {
 		p_page.dom.set_attribute(p_page.id("e1000"), "class", (p_iter & 1) == 0 ? "entry tall" : "entry");
 	} else if (key == "l3") {
 		p_page.dom.set_attribute(p_page.id("e1500"), "class", (p_iter & 1) == 0 ? "entry gone" : "entry");
+	} else if (key == "l5") {
+		const NodeId board = p_page.id("board");
+		const NodeId li = p_page.dom.create_element("li");
+		p_page.dom.set_attribute(li, "class", "entry");
+		p_page.dom.append_child(board, li);
+		p_page.update();
+		p_page.dom.destroy_subtree(li);
 	} else if (key == "l4") {
 		NodeId text = p_page.dom.get(p_page.dom.get(p_page.dom.get(p_page.id("e700")).first_child).next_sibling).first_child;
 		p_page.dom.set_text(text, vformat("Player %d", 9000 + p_iter));
@@ -1238,6 +1259,25 @@ TEST_CASE("[HtmlUI][Perf] list edits timing") {
 	Page page(build_list_html(2000), build_list_css());
 	page.update(true);
 	page.update(true);
+#ifdef __linux__
+	{
+		const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
+		if (prof == "v1") {
+			for (int o = 0; o < (int)(sizeof(OPS) / sizeof(OPS[0])); o++) {
+				if (String(OPS[o].key) == "v1") {
+					profile(page, o, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+					return;
+				}
+			}
+		}
+		for (int o = 0; o < (int)(sizeof(LIST_OPS) / sizeof(LIST_OPS[0])); o++) {
+			if (prof == LIST_OPS[o].key) {
+				profile_fn([&](int p_iter) { run_list_op(page, o, p_iter); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+				return;
+			}
+		}
+	}
+#endif
 	print_line("");
 	print_line("html_ui perf, 2,000 row list: median of 30 runs, milliseconds");
 	print_line("| operation                                            |    total |    style |   layout |    build |    paint | layouts of 30    |");

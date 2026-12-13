@@ -497,7 +497,9 @@ func _quick_fix() -> void:
 
 func _inline_sheet() -> void:
 	# A built-in CssStyleSheet (a scene's inline sheet) opens in the UI screen as a style sheet and is applied to a page of the project
-	# (task 376). The scene is saved and loaded, not opened: opening one with an HtmlView in this headless-GL harness crashes the editor.
+	# (task 376). The scene is opened first, as a user would, while the UI screen still holds the inline source of the step before:
+	# opening a scene lets the UI screen go of that resource, which freed it under the inspector (task 389: the editor died within
+	# a second). The inspector must then show nothing of it, and the editor must keep running.
 	var root := Control.new()
 	root.name = "Menu"
 	var card := HtmlView.new()
@@ -511,8 +513,13 @@ func _inline_sheet() -> void:
 	packed.pack(root)
 	ResourceSaver.save(packed, "res://sheet_scene.tscn")
 	root.free()
-	var loaded: Node = (load("res://sheet_scene.tscn") as PackedScene).instantiate()
-	var sheet: CssStyleSheet = loaded.get_node("Card").stylesheets[0]
+	EditorInterface.open_scene_from_path("res://sheet_scene.tscn")
+	await _wait(2.0)
+	var edited := EditorInterface.get_edited_scene_root()
+	_check(edited != null and edited.name == "Menu", "the scene with the HtmlView is open and the editor still runs")
+	var shown := EditorInterface.get_inspector().get_edited_object()
+	_check(shown == null or not (shown is HtmlDocument), "the inspector no longer shows the freed inline source")
+	var sheet: CssStyleSheet = edited.get_node("Card").stylesheets[0]
 	_check(sheet.resource_path.contains("::"), "the scene's sheet is built in (%s)" % sheet.resource_path)
 	EditorInterface.edit_resource(sheet)
 	EditorInterface.set_main_screen_editor("UI")
