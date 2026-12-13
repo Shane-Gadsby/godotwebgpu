@@ -284,7 +284,14 @@ def glyph(ch, verts, with_fill=False):
                 {
                     "ty": "gr",
                     "it": [
-                        {"ind": 0, "ty": "sh", "ks": {"a": 0, "k": {"i": [[0, 0]] * len(verts), "o": [[0, 0]] * len(verts), "v": verts, "c": True}}},
+                        {
+                            "ind": 0,
+                            "ty": "sh",
+                            "ks": {
+                                "a": 0,
+                                "k": {"i": [[0, 0]] * len(verts), "o": [[0, 0]] * len(verts), "v": verts, "c": True},
+                            },
+                        },
                     ],
                     "nm": "g",
                 }
@@ -309,10 +316,32 @@ text["layers"] = [
         "ty": 5,
         "nm": "words",
         "sr": 1,
-        "ks": {"o": static(100), "r": static(0), "p": static([10, 50, 0]), "a": static([0, 0, 0]), "s": static([100, 100, 100])},
+        "ks": {
+            "o": static(100),
+            "r": static(0),
+            "p": static([10, 50, 0]),
+            "a": static([0, 0, 0]),
+            "s": static([100, 100, 100]),
+        },
         "ao": 0,
         "t": {
-            "d": {"k": [{"s": {"s": 100, "f": "Blocky-Regular", "t": "IL", "j": 0, "tr": 0, "lh": 48, "ls": 0, "fc": [1, 0, 0]}, "t": 0}]},
+            "d": {
+                "k": [
+                    {
+                        "s": {
+                            "s": 100,
+                            "f": "Blocky-Regular",
+                            "t": "IL",
+                            "j": 0,
+                            "tr": 0,
+                            "lh": 48,
+                            "ls": 0,
+                            "fc": [1, 0, 0],
+                        },
+                        "t": 0,
+                    }
+                ]
+            },
             "p": {},
             "m": {"g": 1, "a": {"a": 0, "k": [0, 0]}},
             "a": [],
@@ -326,9 +355,19 @@ text["layers"] = [
 
 
 text_bad = json.loads(json.dumps(text))
-text_bad["chars"] = [glyph("I", [[0, 0], [0, -40], [14, -40], [14, 0]], True), glyph("L", [[0, 0], [0, -40], [40, -14], [40, 0]], True)]
+text_bad["chars"] = [
+    glyph("I", [[0, 0], [0, -40], [14, -40], [14, 0]], True),
+    glyph("L", [[0, 0], [0, -40], [40, -14], [40, 0]], True),
+]
 
-for name, doc in (("circle", circle), ("loader", loader), ("heart", heart), ("tiles", tiles), ("text", text), ("text_bad_glyph", text_bad)):
+for name, doc in (
+    ("circle", circle),
+    ("loader", loader),
+    ("heart", heart),
+    ("tiles", tiles),
+    ("text", text),
+    ("text_bad_glyph", text_bad),
+):
     with open(os.path.join(HERE, "samples", name + ".json"), "w") as f:
         json.dump(doc, f, separators=(",", ":"))
     print(f"samples/{name}.json")
@@ -342,7 +381,12 @@ def png(w, h, rgba):
         c = struct.pack(">I", len(data)) + tag + data
         return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
 
 
 def write_zip(name, files):
@@ -358,7 +402,10 @@ def write_zip(name, files):
 write_zip(
     "circle.lottie",
     [
-        ("manifest.json", json.dumps({"version": "1", "generator": "gen_samples.py", "animations": [{"id": "circle"}]})),
+        (
+            "manifest.json",
+            json.dumps({"version": "1", "generator": "gen_samples.py", "animations": [{"id": "circle"}]}),
+        ),
         ("animations/circle.json", json.dumps(circle, separators=(",", ":"))),
     ],
 )
@@ -423,28 +470,28 @@ write_zip(
     [
         (
             "manifest.json",
-            json.dumps(
-                {
-                    "version": "2",
-                    "animations": [{"id": "themed", "autoplay": True, "loop": True, "speed": 2, "initialTheme": "green"}],
-                    "themes": [{"id": "green"}, {"id": "blue", "animations": ["themed"]}, {"id": "elsewhere", "animations": ["other"]}],
-                    "stateMachines": [{"id": "idle"}],
-                }
-            ),
+            json.dumps({
+                "version": "2",
+                "animations": [{"id": "themed", "autoplay": True, "loop": True, "speed": 2, "initialTheme": "green"}],
+                "themes": [
+                    {"id": "green"},
+                    {"id": "blue", "animations": ["themed"]},
+                    {"id": "elsewhere", "animations": ["other"]},
+                ],
+                "stateMachines": [{"id": "idle"}],
+            }),
         ),
         ("a/themed.json", json.dumps(themed, separators=(",", ":"))),
         ("t/green.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [0, 1, 0]}]})),
         (
             "t/blue.json",
-            json.dumps(
-                {
-                    "rules": [
-                        {"id": "dot_color", "type": "Color", "value": [0, 0, 1]},
-                        {"id": "dot_opacity", "type": "Scalar", "value": 50},
-                        {"id": "no_such_slot", "type": "Scalar", "value": 1},
-                    ]
-                }
-            ),
+            json.dumps({
+                "rules": [
+                    {"id": "dot_color", "type": "Color", "value": [0, 0, 1]},
+                    {"id": "dot_opacity", "type": "Scalar", "value": 50},
+                    {"id": "no_such_slot", "type": "Scalar", "value": 1},
+                ]
+            }),
         ),
         ("t/elsewhere.json", json.dumps({"rules": [{"id": "dot_color", "type": "Color", "value": [1, 1, 0]}]})),
         ("s/idle.json", json.dumps({"initial": "a", "states": [{"name": "a", "type": "PlaybackState"}]})),
