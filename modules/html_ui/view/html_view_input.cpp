@@ -601,7 +601,13 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		}
 		return;
 	}
-	_update_if_pending();
+	// The release of a press that nothing has changed the page since (what the press set, :active and the focus ring, is drawn by the next
+	// frame) hit-tests the layout the press did: it needs no pass of its own before the click reaches the page.
+	const bool settled = !p_event->is_pressed() && dom.get_version() == press_settled_version && laid_out_size == get_size() && !sheets_dirty && !layout_forced && !style_full;
+	if (!settled) {
+		_update_if_pending();
+	}
+	const uint64_t content_before = dom.get_content_version(); // what the press itself changes (:hover, :active) is not content
 	if (scroller.bar_button(*this, p_event)) { // a press on a scrollbar, or the release that ends one
 		accept_event();
 		return;
@@ -656,7 +662,9 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 			}
 			const NodeId f = _focusable_ancestor(node);
 			if (f != INVALID_NODE) {
-				focus_node(f, false);
+				// The layout above is the one the hit test and _focusable_ancestor() used: when no listener changed the page since,
+				// the :active the press set needs no pass before the click (it is drawn by the next frame's, as before).
+				_focus_node(f, false, dom.get_content_version() != content_before);
 			} else if (_alive(focused)) {
 				_set_focus(INVALID_NODE, false);
 			}
@@ -684,6 +692,7 @@ void HtmlView::_mouse_button(const Ref<InputEventMouseButton> &p_event) {
 		if (button == 2) {
 			_fire_mouse("contextmenu", node, true, true, p_event, button);
 		}
+		press_settled_version = dom.get_version();
 		accept_event();
 	} else {
 		if (drag_drop.mouse_release(*this, p_event)) { // a drag ends: drop, dragend; no mouseup and no click
@@ -1342,7 +1351,13 @@ void HtmlView::_set_focus(NodeId p_node, bool p_visible) {
 }
 
 void HtmlView::focus_node(NodeId p_node, bool p_focus_visible) {
-	_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (every click on a button went through it, about 1 ms on a small page and 20 ms on 5,000 rows, task 219)
+	_focus_node(p_node, p_focus_visible, true);
+}
+
+void HtmlView::_focus_node(NodeId p_node, bool p_focus_visible, bool p_update) {
+	if (p_update) {
+		_update_if_pending(); // not update_now(): that runs the whole pass again even when nothing changed (every click on a button went through it, about 1 ms on a small page and 20 ms on 5,000 rows, task 219)
+	}
 	if (!_is_focusable(p_node)) {
 		// focus() on an element that cannot take focus does nothing, like the DOM method.
 		return;

@@ -904,7 +904,8 @@ void Dom::set_state(NodeId p_node, uint32_t p_state_bits, bool p_on) {
 	n.state = next;
 	// Selectors read state; whether it changes a box or only paint is for the style engine to say after it recomputes.
 	_mark_dirty_up(p_node, DIRTY_STYLE);
-	_bump_touched(p_node, StringName());
+	version++; // not content_version: only what a selector reads changed
+	note_touched(p_node, StringName());
 }
 
 void Dom::set_view_transition(bool p_active, const Vector<String> &p_types) {

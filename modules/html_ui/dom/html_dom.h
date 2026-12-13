@@ -225,6 +225,7 @@ private:
 	mutable HashMap<StringName, NodeId> id_index; // First element with each id, in tree order at the time of the last rebuild.
 	mutable bool id_index_dirty = true;
 	uint64_t version = 0; // Bumped by every mutation.
+	uint64_t content_version = 0; // Bumped by every mutation except a change of element state bits (:hover, :active, :focus ...).
 	CompatMode compat_mode = COMPAT_NO_QUIRKS;
 	bool input_prompt_seen = false; // A <godot-input> element was created: the view scans for them (view/html_view_scopes.cpp).
 	LocalVector<StyleInvalidation> style_invalidations;
@@ -240,11 +241,13 @@ private:
 	bool touched_overflowed = false;
 	_FORCE_INLINE_ void _bump_touched(NodeId p_node, const StringName &p_name) {
 		version++;
+		content_version++;
 		note_touched(p_node, p_name);
 	}
 	// A mutation nobody can say a node for (an insertion, a removal, a new node, the top layer): whoever reads the touched list starts over.
 	_FORCE_INLINE_ void _bump_unlogged() {
 		version++;
+		content_version++;
 		touched_overflowed = true;
 	}
 	bool track_tree_changes = false; // log INVALIDATE_TREE on insertions and removals (the style engine turns it on while a :has() selector exists)
@@ -274,6 +277,8 @@ public:
 
 	void clear();
 	uint64_t get_version() const { return version; }
+	// get_version() without the changes of state bits: what the pointer, the focus and the form controls do to the page as they go.
+	uint64_t get_content_version() const { return content_version; }
 	bool has_seen_input_prompt() const { return input_prompt_seen; }
 
 	_FORCE_INLINE_ uint32_t size() const { return nodes.size(); }
