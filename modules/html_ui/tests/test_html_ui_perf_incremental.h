@@ -928,4 +928,203 @@ TEST_CASE("[HtmlUI][Perf][Incremental] owners with many children rebuild only th
 	CHECK_MESSAGE(owners >= 5, vformat("only %d owners were rebuilt whole", (int)owners));
 }
 
+// ---- Grid items of definite size are regions of their own (task 203): a count changing in one slot of an inventory grid lays out
+// that slot, not the page around it.
+
+static String slot_grid_html(const char *p_item_css, int p_slots) {
+	String h = "<div id='grid' style='display:grid;grid-template-columns:repeat(6,48px);grid-auto-rows:48px;gap:4px;margin:8px'>";
+	for (int i = 0; i < p_slots; i++) {
+		h += vformat("<div class='slot' id='s%d' style='%s'><div class='ic'></div><span class='ct' id='n%d'>%d</span></div>", i, p_item_css, i, i + 1);
+	}
+	return h + "</div><p id='after'>after the grid</p>";
+}
+
+static const char *SLOT_CSS = ".slot { display: grid; border: 2px solid #444; } .ic { grid-area: 1 / 1; width: 20px; height: 20px; margin: 4px; } .ct { grid-area: 1 / 1; font-size: 11px; margin: 22px 0 0 22px; }";
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a fixed-size grid item is laid out alone") {
+	IncPage page(slot_grid_html("width:48px;height:48px", 24), SLOT_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const char *texts[] = { "7", "1234567890 a long count that wraps and overflows the slot", "", "99" };
+	const uint32_t before = page.tree.region_layouts;
+	for (int i = 0; i < 12; i++) {
+		Fixture::Edit e = { i % 2 ? "n8" : "n14", "t", texts[i % 4] }; // (rows 1 and 2 of 4: the first and last rows give the grid its baselines)
+		apply_edit(page, e);
+		const String diff = page.diff_from_scratch();
+		CHECK_MESSAGE(diff.is_empty(), vformat("after text %d: %s", i, diff));
+	}
+	CHECK_MESSAGE(page.tree.region_layouts - before >= 11, vformat("only %d of 12 edits were laid out as a region of their own", (int)(page.tree.region_layouts - before)));
+	// A class that changes the slot's own layout still gives the same result as a full layout.
+	apply_edit(page, Fixture::Edit{ "s5", "s", "width:48px;height:48px;padding:10px" });
+	CHECK(page.diff_from_scratch().is_empty());
+	run_random("fixed-size grid items", slot_grid_html("width:48px;height:48px", 24), 777, 120, false);
+}
+
+TEST_CASE("[HtmlUI][Perf][Incremental] a content-sized grid item is not a region, and the layout stays right") {
+	// No fixed size: the item's size is the content's, so a change inside it moves the grid (never confined).
+	IncPage page(slot_grid_html("", 24), SLOT_CSS);
+	CHECK(page.diff_from_scratch().is_empty());
+	const uint32_t before = page.tree.region_layouts;
+	for (int i = 0; i < 6; i++) {
+		Fixture::Edit e = { "n3", "t", i % 2 ? "1234567890123456789012345678901234567890" : "5" };
+		apply_edit(page, e);
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), "content-sized grid item");
+	}
+	CHECK(page.tree.region_layouts == before);
+	// Baseline-aligned fixed-size items read the baseline inside them.
+	IncPage base_page(slot_grid_html("width:48px;height:48px;align-self:baseline", 12), SLOT_CSS);
+	for (int i = 0; i < 4; i++) {
+		Fixture::Edit e = { "n2", "t", i % 2 ? "x" : "y" };
+		apply_edit(base_page, e);
+		CHECK(base_page.diff_from_scratch().is_empty());
+	}
+	CHECK(base_page.tree.region_layouts == 0);
+}
+
+// ---- The per-frame work of the Control-vs-HtmlView benchmark screens (tests/bench_vs_control, task 203), style and layout only:
+// HTML_UI_PERF_PROFILE=bench_inventory (or bench_hud) with HTML_UI_PERF_PROFILE_OUT=<file> samples one of them for perf_profile.py.
+
+struct BenchScreen {
+	const char *key;
+	String html;
+	const char *css;
+	int frame_edits; // per frame
+};
+
+static String bench_inventory_html() {
+	String h = "<div id='grid'>";
+	for (int i = 0; i < 500; i++) {
+		static const char *rarity[] = { "", " rare", " epic", " legendary", "" };
+		h += vformat("<div class='slot%s%s' id='s%d'><div class='icon' style='background:#%06x'></div><span class='count' id='n%d'>%d</span></div>", rarity[i % 5], i % 17 == 0 ? " locked" : "", i, (i * 2654435) & 0xffffff, i, 1 + i % 99);
+	}
+	return h + "</div><div class='cap'>Inventory: 500 slots</div>";
+}
+
+static const char *BENCH_INVENTORY_CSS = R"(
+	#grid { margin: 24px 0 0 24px; display: grid; grid-template-columns: repeat(36, 48px); grid-auto-rows: 48px; gap: 4px; }
+	.slot { display: grid; width: 48px; height: 48px; background: #2b3243; border: 2px solid transparent; border-radius: 6px; }
+	.slot.rare { border-color: #4a7bd0; } .slot.epic { border-color: #a35bd6; } .slot.legendary { border-color: #ffb000; }
+	.slot.locked { opacity: 0.4; } .slot.sel { background: #4a5578; border-color: #ffffff; }
+	.icon { grid-area: 1 / 1; margin: 4px; width: 36px; height: 36px; }
+	.count { grid-area: 1 / 1; margin: 22px 0 0 22px; font-size: 11px; }
+	.cap { position: absolute; left: 24px; top: 800px; font-size: 20px; color: #ffb000; }
+)";
+
+static void bench_inventory_frame(IncPage &p_page, int p_frame, int &r_selected) {
+	for (int k = 0; k < 5; k++) {
+		const int i = (p_frame * 13 + k * 97) % 500;
+		const NodeId n = p_page.id(vformat("n%d", i).utf8().get_data());
+		p_page.dom.set_text(p_page.dom.get(n).first_child, String::num_int64((p_frame + k) % 99 + 1));
+	}
+	const int sel = (p_frame * 7) % 500;
+	if (r_selected >= 0) {
+		const NodeId o = p_page.id(vformat("s%d", r_selected).utf8().get_data());
+		const String *c = p_page.dom.get_attribute(o, "class");
+		p_page.dom.set_attribute(o, "class", c->replace(" sel", ""));
+	}
+	r_selected = sel;
+	const NodeId n = p_page.id(vformat("s%d", sel).utf8().get_data());
+	const String *c = p_page.dom.get_attribute(n, "class");
+	p_page.dom.set_attribute(n, "class", *c + " sel");
+	p_page.update();
+}
+
+static String bench_hud_html() {
+	String h = "<div class='bar' style='top:32px;height:28px'><div class='fill' id='hp' style='background:#d03a3a;width:100%'><span id='hptxt'>HP 100</span></div></div>";
+	h += "<div class='bar' style='top:68px;height:20px'><div class='fill' id='mana' style='background:#3a6fd0;width:100%;font-size:12px'><span id='mptxt'>MP 100</span></div></div>";
+	h += "<div class='bar' style='top:94px;height:12px'><div class='fill' id='stam' style='background:#3aa05a;width:100%'></div></div>";
+	h += "<div class='a score' id='score'>SCORE 000000</div><div class='a timer' id='timer'>TIME 00:00.0</div><div class='a ammo' id='ammo'>30 / 120</div>";
+	h += "<div class='a fps' id='fps'>FPS 144  PING 23ms</div><div class='a compass'>N   NE   E   SE   S</div><div class='a mini'></div>";
+	for (int k = 0; k < 8; k++) {
+		h += vformat("<div class='a st' style='left:%dpx' id='st%d'>%d</div>", 40 + k * 44, k, k * 3 + 1);
+	}
+	h += "<div class='a quests'><h3>QUESTS</h3>";
+	for (int k = 0; k < 4; k++) {
+		h += vformat("<p id='q%d'>Quest number %d  0/10</p>", k, k);
+	}
+	h += "</div><div class='a chat'>";
+	for (int k = 0; k < 6; k++) {
+		h += vformat("<p id='c%d'>Mira: over here %d</p>", k, k);
+	}
+	return h + "</div><button class='a btn' id='potion'>Use potion</button><div class='a bs' id='bs'></div>";
+}
+
+static const char *BENCH_HUD_CSS = R"(
+	.a { position: absolute; }
+	.bar { position: absolute; left: 40px; background: #151a24; border: 1px solid #333c52; border-radius: 4px; width: 420px; }
+	.fill { height: 100%; border-radius: 3px; white-space: nowrap; overflow: hidden; padding-left: 11px; }
+	.score { right: 40px; width: 380px; text-align: right; font-size: 28px; color: #ffb000; height: 40px; top: 32px; }
+	.timer { right: 40px; width: 380px; text-align: right; font-size: 20px; top: 76px; }
+	.ammo { right: 40px; width: 320px; text-align: right; font-size: 44px; top: 960px; }
+	.fps { left: 40px; top: 1030px; font-size: 14px; color: #8a93a8; }
+	.compass { left: 760px; top: 24px; width: 400px; text-align: center; font-size: 20px; }
+	.mini { left: 1620px; top: 130px; width: 240px; height: 240px; background: #101520; border: 2px solid #ffb000; border-radius: 120px; }
+	.st { top: 120px; width: 36px; height: 36px; background: #2b3243; border: 1px solid #333c52; border-radius: 6px; font-size: 14px; padding: 6px 0 0 8px; }
+	.quests { left: 40px; top: 420px; width: 420px; height: 200px; background: #1d2330; border: 1px solid #333c52; border-radius: 8px; padding: 8px 12px; }
+	.quests h3 { margin: 0 0 12px 0; font-size: 20px; font-weight: normal; color: #ffb000; }
+	.quests p { margin: 0 0 6px 0; height: 24px; }
+	.chat { left: 40px; top: 760px; width: 520px; height: 200px; background: rgba(20,26,36,0.8); border-radius: 6px; padding: 8px 10px; }
+	.chat p { margin: 0 0 4px 0; font-size: 14px; color: #8a93a8; height: 24px; }
+	.btn { left: 1560px; top: 880px; width: 200px; height: 44px; font-size: 16px; }
+	.bs { left: 1780px; top: 890px; color: #8a93a8; }
+)";
+
+static void bench_set_text(IncPage &p_page, const char *p_id, const String &p_text) {
+	const NodeId n = p_page.id(p_id);
+	const NodeId t = p_page.dom.get(n).first_child;
+	if (t != INVALID_NODE) {
+		p_page.dom.set_text(t, p_text);
+	}
+}
+
+static void bench_hud_frame(IncPage &p_page, int p_frame) {
+	const int hp = 50 + (p_frame * 7) % 50;
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("hp"), "width", vformat("%d%%", hp));
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("mana"), "width", vformat("%d%%", 50 + (p_frame * 11) % 50));
+	p_page.engine.set_inline_property(p_page.dom, p_page.id("stam"), "width", vformat("%d%%", 50 + (p_frame * 17) % 50));
+	bench_set_text(p_page, "hptxt", vformat("HP %d", hp));
+	bench_set_text(p_page, "mptxt", vformat("MP %d", p_frame % 100));
+	bench_set_text(p_page, "score", vformat("SCORE %06d", p_frame * 37));
+	bench_set_text(p_page, "timer", vformat("TIME %02d:%04.1f", p_frame / 3750, Math::fmod(p_frame * 0.016, 60.0)));
+	bench_set_text(p_page, "ammo", vformat("%d / %d", 30 - p_frame % 31, 120 - p_frame / 31 % 120));
+	bench_set_text(p_page, "fps", vformat("FPS %d  PING %dms", 140 + p_frame % 9, 20 + p_frame % 7));
+	bench_set_text(p_page, vformat("st%d", p_frame % 8).utf8().get_data(), String::num_int64(p_frame % 97));
+	bench_set_text(p_page, vformat("q%d", p_frame % 4).utf8().get_data(), vformat("Quest number %d  %d/10", p_frame % 4, p_frame % 11));
+	bench_set_text(p_page, vformat("c%d", p_frame % 6).utf8().get_data(), vformat("Mira: over here %d", p_frame % 100));
+	p_page.update();
+}
+
+TEST_CASE("[HtmlUI][Perf][Bench] per-frame style and layout of the benchmark's inventory and HUD screens") {
+	const String prof = OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE");
+	for (int which = 0; which < 2; which++) {
+		const char *key = which == 0 ? "bench_inventory" : "bench_hud";
+		IncPage page(which == 0 ? bench_inventory_html() : bench_hud_html(), which == 0 ? BENCH_INVENTORY_CSS : BENCH_HUD_CSS, Vector2(1920, 1080));
+		int selected = -1;
+		auto frame = [&](int p_frame) {
+			if (which == 0) {
+				bench_inventory_frame(page, p_frame, selected);
+			} else {
+				bench_hud_frame(page, p_frame);
+			}
+		};
+		for (int i = 0; i < 20; i++) {
+			frame(i);
+		}
+#ifdef __linux__
+		if (prof == key) {
+			TestHtmlUIPerf::profile_fn([&](int p_iter) { frame(100 + p_iter); }, OS::get_singleton()->get_environment("HTML_UI_PERF_PROFILE_OUT"));
+			continue;
+		}
+#endif
+		LocalVector<double> style_ms, layout_ms;
+		const uint32_t regions0 = page.tree.region_layouts, inc0 = page.tree.incremental_layouts, full0 = page.tree.full_layouts;
+		for (int i = 0; i < 200; i++) {
+			frame(100 + i);
+			style_ms.push_back(page.t_style);
+			layout_ms.push_back(page.t_layout);
+		}
+		print_line(vformat("%s: style %.3f ms, layout %.3f ms per frame (200 frames; %d boxes; %d regions, %d incremental, %d full)", key, TestHtmlUIPerf::Sample::median(style_ms) / 1000.0, TestHtmlUIPerf::Sample::median(layout_ms) / 1000.0, (int)page.tree.boxes.size(), (int)(page.tree.region_layouts - regions0), (int)(page.tree.incremental_layouts - inc0), (int)(page.tree.full_layouts - full0)));
+		CHECK_MESSAGE(page.diff_from_scratch().is_empty(), key);
+	}
+}
+
 } // namespace TestHtmlUIIncremental
