@@ -647,4 +647,47 @@ TEST_CASE("[HtmlUI][Paint] a run follows its element from the simple shader to t
 	memdelete(view);
 }
 
+// A rounded overflow clip whose content stays out of its corners is a scissor, not a clip-mode canvas group (task 203).
+static int square_clips_of(const String &p_html) {
+	HtmlView *view = make_digest_view(p_html);
+	const int n = view->get_painter().get_stats().square_clips;
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	memdelete(view);
+	return n;
+}
+
+TEST_CASE("[HtmlUI][Paint] a rounded clip is a scissor when its content stays out of the corners, a mask when it does not") {
+	const String clip = "width:120px;height:24px;border-radius:4px;overflow:hidden;background:#123;";
+	CHECK(square_clips_of("<div style='" + clip + "'><span style='margin-left:12px'>text</span></div>") == 1);
+	CHECK(square_clips_of("<div style='" + clip + "'><div style='width:50px;height:24px;margin-left:10px;background:#246'></div></div>") == 1);
+	CHECK(square_clips_of("<div style='" + clip + "'><div style='height:24px;background:#246'></div></div>") == 0); // reaches the corners
+	CHECK(square_clips_of("<div style='" + clip + "'>text</div>") == 0); // the text starts in the top left corner
+	CHECK(square_clips_of("<div style='" + clip + "'><span style='margin-left:12px;text-shadow:1px 1px #000'>text</span></div>") == 0); // a shadow is unbounded
+	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:12px;width:40px;height:24px;opacity:.5;background:#246'></div></div>") == 0); // a layer
+	CHECK(square_clips_of("<div style='" + clip + "'><div style='margin-left:6px;width:40px;height:24px;box-shadow:0 0 8px #000'></div></div>") == 0); // a shadow spreads
+	CHECK(square_clips_of("<div style='width:120px;height:24px;overflow:hidden'><span>text</span></div>") == 0); // no corner: a scissor already, not counted
+}
+
+TEST_CASE("[HtmlUI][Paint] a rounded clip follows its content from a scissor to a mask and back") {
+	const String a = "<div id='c' style='width:120px;height:24px;border-radius:4px;overflow:hidden'><span style='margin-left:12px'>text</span><div id='k' style='width:0;height:24px;background:#246'></div></div>";
+	HtmlView *view = make_digest_view(a);
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	Ref<HtmlElement> k = view->get_element_by_id("k");
+	REQUIRE(k.is_valid());
+	k->set_style("width", "120px");
+	view->update_now();
+	String error;
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	CHECK(view->get_painter().get_stats().square_clips == 0);
+	HtmlView *fresh = make_digest_view("<div id='c' style='width:120px;height:24px;border-radius:4px;overflow:hidden'><span style='margin-left:12px'>text</span><div id='k' style='width:120px;height:24px;background:#246'></div></div>");
+	CHECK(view->get_painter().get_recorded_digest() == fresh->get_painter().get_recorded_digest());
+	memdelete(fresh);
+	k->set_style("width", "0");
+	view->update_now();
+	CHECK_MESSAGE(view->get_painter().check_integrity(error), error);
+	CHECK(view->get_painter().get_stats().square_clips == 1);
+	memdelete(view);
+}
+
 } // namespace TestHtmlUIPaint

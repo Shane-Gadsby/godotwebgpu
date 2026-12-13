@@ -71,6 +71,7 @@ public:
 		int kept = 0; // nodes of the last replay that were matched and not touched
 		int freed = 0; // canvas items freed by the last replay
 		int simple_runs = 0; // of the nodes recorded by the last replay, the runs drawn by the simple variant of the painter's shader (_simple_eligible())
+		int square_clips = 0; // of the nodes recorded by the last replay, the rounded clips drawn as a scissor because their content never reaches a corner (_find_square_clips())
 		int fill_runs = 0; // of the nodes recorded by the last replay, the runs of plain rectangles drawn without the painter's shader (_fill_eligible())
 		int rows = 0; // rows of the data texture in use
 		bool full = false; // the last replay recorded everything
@@ -130,6 +131,7 @@ private:
 		uint64_t kids = 0; // groups: the content of what is inside, alone
 		uint64_t extra = 0; // groups: what changes the node without changing its key (the uniforms of a -godot-material)
 		bool nearest = false; // RUN: its images sample with nearest filtering
+		bool square = false; // CLIP: a rounded clip whose content stays out of its corners, drawn as a scissor (_find_square_clips())
 		bool simple = false; // RUN: drawn by the simple variant of the shader (_simple_eligible())
 		bool fill = false; // RUN: plain rectangles drawn by the default canvas shader, no op rows (_fill_eligible())
 		int op_begin = 0; // RUN: the ops [op_begin, op_end); groups: op_begin is the push op
@@ -155,6 +157,7 @@ private:
 
 	Node *root = nullptr;
 	LocalVector<Spec> specs;
+	LocalVector<uint8_t> square_clips; // per op of the display list: a PUSH_CLIP drawn as a scissor
 	LocalVector<uint64_t> op_hashes;
 	LocalVector<Level> stack;
 	RID parent_item;
@@ -183,6 +186,7 @@ private:
 	uint64_t _rows_digest(int p_start, int p_count) const;
 	int _count_rows_used() const;
 
+	void _find_square_clips();
 	void _build_specs(const LayoutTree &p_tree, const DisplayList &p_list);
 	int _add_spec(int p_parent, const Spec &p_spec);
 	uint64_t _hash_op(const PaintOp &p_op) const;

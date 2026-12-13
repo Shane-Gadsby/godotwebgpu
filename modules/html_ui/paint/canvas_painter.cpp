@@ -3389,7 +3389,10 @@ void CanvasPainter::_record_group(Node *p_node, const Spec &p_spec) {
 		return;
 	}
 	if (p_spec.kind == Node::CLIP) {
-		if (!op.shape.is_rounded() && !op.force_mask && op.polygon_index < 0) {
+		if ((!op.shape.is_rounded() || p_spec.square) && !op.force_mask && op.polygon_index < 0) {
+			if (p_spec.square) {
+				stats.square_clips++;
+			}
 			// A scissor: the item has no commands of its own, so its clip rectangle is given explicitly.
 			rs->canvas_item_set_clip(p_node->item, true);
 			rs->canvas_item_set_custom_rect(p_node->item, true, op.shape.rect);
@@ -4101,6 +4104,114 @@ int CanvasPainter::_add_spec(int p_parent, const Spec &p_spec) {
 	return idx;
 }
 
+// A rounded clip (overflow: hidden with a border-radius) is a canvas group in clip mode: an offscreen pass per clip and a mask draw, which
+// costs far more on the GPU than a scissor does (a HUD with three rounded progress bars: 0.34 of its 0.47 ms). Most of them clip content that
+// never reaches a corner (a bar's label, a row of icons), where the mask changes nothing a scissor on the same rectangle would not. So a
+// rounded clip whose content provably stays out of its four corner boxes is recorded as a scissor. Ink that cannot be bounded cheaply
+// (layers, filters, outlines, vertical or animated text, text shadows, strokes, styleboxes) keeps the mask.
+// Fills square_clips with 1 at the index of each such PAINT_PUSH_CLIP.
+void CanvasPainter::_find_square_clips() {
+	const int n = list->ops.size();
+	square_clips.resize(n);
+	for (int i = 0; i < n; i++) {
+		square_clips[i] = 0;
+	}
+	struct Open {
+		int op = 0;
+		Rect2 ink;
+		bool has_ink = false;
+		bool bounded = true;
+	};
+	LocalVector<Open> open;
+	auto add = [&](const Rect2 &p_rect) {
+		if (open.is_empty() || p_rect.size.x <= 0.0f || p_rect.size.y <= 0.0f) {
+			return;
+		}
+		Open &o = open[open.size() - 1];
+		o.ink = o.has_ink ? o.ink.merge(p_rect) : p_rect;
+		o.has_ink = true;
+	};
+	auto unbounded = [&]() {
+		for (Open &o : open) {
+			o.bounded = false;
+		}
+	};
+	for (int i = 0; i < n; i++) {
+		const PaintOp &op = list->ops[i];
+		switch (op.type) {
+			case PAINT_PUSH_CLIP: {
+				Open o;
+				o.op = i;
+				o.bounded = op.shape.is_rounded() && !op.force_mask && op.polygon_index < 0;
+				open.push_back(o);
+			} break;
+			case PAINT_POP_CLIP: {
+				if (open.is_empty()) {
+					break;
+				}
+				const Open o = open[open.size() - 1];
+				open.resize(open.size() - 1);
+				const PaintOp &push = list->ops[o.op];
+				const Rect2 rect = push.shape.rect;
+				bool square = o.bounded;
+				if (square && o.has_ink) {
+					const Rect2 ink = o.ink.intersection(rect);
+					const Vector2 *r = push.shape.radii; // top left, top right, bottom right, bottom left
+					const Rect2 corners[4] = {
+						Rect2(rect.position, r[0]),
+						Rect2(Vector2(rect.position.x + rect.size.x - r[1].x, rect.position.y), r[1]),
+						Rect2(Vector2(rect.position.x + rect.size.x - r[2].x, rect.position.y + rect.size.y - r[2].y), r[2]),
+						Rect2(Vector2(rect.position.x, rect.position.y + rect.size.y - r[3].y), r[3]),
+					};
+					for (int c = 0; c < 4 && square; c++) {
+						square = !(r[c].x > 0.0f && r[c].y > 0.0f && ink.size.x > 0.0f && ink.size.y > 0.0f && ink.intersects(corners[c]));
+					}
+				}
+				square_clips[o.op] = square ? 1 : 0;
+				if (!open.is_empty()) {
+					open[open.size() - 1].bounded = open[open.size() - 1].bounded && o.bounded;
+					add(o.has_ink ? o.ink.intersection(rect) : Rect2());
+				}
+			} break;
+			case PAINT_PUSH_LAYER:
+			case PAINT_POP_LAYER:
+			case PAINT_BACKDROP_FILTER:
+			case PAINT_SHADER_IMAGE:
+			case PAINT_OUTLINE:
+			case PAINT_FOCUS_RING:
+			case PAINT_STYLEBOX:
+				unbounded();
+				break;
+			case PAINT_SLOT:
+				break;
+			case PAINT_TEXT: {
+				if (open.is_empty()) {
+					break;
+				}
+				bool ok = op.stroke_width <= 0.0f && op.fx_count == 0 && op.box != INVALID_BOX && (uint32_t)op.box < tree->boxes.size();
+				if (ok) {
+					const Box &box = tree->boxes[op.box];
+					ok = op.text_fragment >= 0 && op.text_fragment < box.text_fragments.size();
+					if (ok) {
+						const TextFragment &frag = box.text_fragments[op.text_fragment];
+						const ComputedStyle *style = frag.style ? frag.style : box.style;
+						ok = frag.flow == FRAME_H && style && style->text_shadow.is_empty();
+						if (ok) {
+							add(frag.rect.grow(2.0f)); // a glyph can reach a little past its line box
+						}
+					}
+				}
+				if (!ok) {
+					unbounded();
+				}
+			} break;
+			default:
+				add(paint_op_bounds(*tree, op));
+				break;
+		}
+	}
+}
+
 void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_list) {
 	// Runs end where the op's own hash says so (about one op in 32, after at least 8), so the cuts find their places again
 	// after an op is inserted or removed; and they end at RUN_MAX in any case.
@@ -4122,6 +4233,7 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 	int layers_open = 0;
 	tree = &p_tree;
 	list = &p_list;
+	_find_square_clips();
 	specs.clear();
 	Spec root_spec;
 	root_spec.kind = Node::ROOT;
@@ -4173,6 +4285,10 @@ void CanvasPainter::_build_specs(const LayoutTree &p_tree, const DisplayList &p_
 				Spec group;
 				group.kind = op.type == PAINT_PUSH_CLIP ? Node::CLIP : (op.viewport_index >= 0 ? Node::VIEWPORT : Node::LAYER);
 				group.key = hmix(_hash_op(op), (uint64_t)group.kind);
+				if (op.type == PAINT_PUSH_CLIP && square_clips[i]) {
+					group.square = true;
+					group.key = hmix(group.key, 0x5C1A5ULL);
+				}
 				if (op.type == PAINT_PUSH_LAYER) {
 					group.params = _layer_params(op);
 					if (op.viewport_index >= 0 && op.viewport_index < p_list.viewports.size()) {
